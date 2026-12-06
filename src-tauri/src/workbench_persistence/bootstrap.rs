@@ -2,10 +2,9 @@ use rusqlite::{OptionalExtension, params};
 use sage_core::error::{AppError, AppResult};
 use sage_db::error::SqliteResultExt;
 
-use crate::{
-    harnesses::HarnessCatalog, project_registry::MAX_PROJECTS, workbench_restore::MAX_RESTORED_TABS,
-};
+use crate::harnesses::HarnessCatalog;
 use sage_acp_protocol::intent::CapabilitySnapshotV1;
+use sage_acp_store::persisted_limits::MAX_RESTORED_TABS;
 use sage_db::database::Database;
 use sage_domain::{
     chat::WorkbenchTab,
@@ -13,6 +12,7 @@ use sage_domain::{
     project::{BootstrapSnapshot, ProjectListItem},
     repository::ProjectRepositoryStatus,
 };
+use sage_project::MAX_PROJECTS;
 
 pub(super) fn restore_harnesses(
     connection: &rusqlite::Connection,

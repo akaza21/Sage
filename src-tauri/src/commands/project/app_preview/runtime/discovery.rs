@@ -6,16 +6,16 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::project_registry::RootRecord;
 use sage_acp_protocol::contract::{
     ProjectGeneration, RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageRootId,
 };
 use sage_core::limits::PREVIEW_LIMITS;
+use sage_project::RootRecord;
 
 use super::error::PreviewError;
 #[cfg(test)]
 use super::lifecycle;
-use crate::acp::package_manifest::{PackageManifestError, read_bounded_package_manifest};
+use sage_acp_core::package_manifest::{PackageManifestError, read_bounded_package_manifest};
 
 const MAX_DEPTH: usize = PREVIEW_LIMITS.discovery_depth as usize;
 const MAX_PACKAGES_PER_ROOT: usize = PREVIEW_LIMITS.packages_per_root as usize;

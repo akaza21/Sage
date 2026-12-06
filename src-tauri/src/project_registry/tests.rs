@@ -22,6 +22,7 @@ use crate::{editor, state::AppState};
 use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId, SageRootId};
 use sage_db::database::Database;
 use sage_domain::{chat::ProjectLayoutRequest, project::ProjectSwitchRequest};
+use sage_project::MAX_PROJECTS;
 
 fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Runtime::new().unwrap()

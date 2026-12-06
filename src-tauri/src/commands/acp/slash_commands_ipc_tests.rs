@@ -1,13 +1,11 @@
 use super::*;
-use crate::acp::{
-    goal::GoalState,
-    ipc::AcpConflictResource,
-    store::{
-        SendObservation, TurnMutationCommand, apply_turn_terminal, begin_send, prepare_turn,
-        record_send_observation,
-    },
-};
+use sage_acp_core::goal::GoalState;
 use sage_acp_protocol::lifecycle::{DeliveryState, TurnState};
+use sage_acp_service::ipc::AcpConflictResource;
+use sage_acp_store::store::{
+    SendObservation, TurnMutationCommand, apply_turn_terminal, begin_send, prepare_turn,
+    record_send_observation,
+};
 use std::{future::Future, task::Poll};
 
 #[tokio::test]

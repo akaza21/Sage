@@ -1,11 +1,13 @@
 use rusqlite::{Connection, params};
 use sage_db::database::Database;
 
-use crate::acp::migration::{schema_upgrade::item_kind::apply_through_v18, test_schema::create_v4};
 #[cfg(windows)]
 use crate::project_registry::ProjectRegistryStore;
 use crate::session_events::SessionEventStore;
 use crate::workbench_persistence::store::WorkbenchStore;
+use sage_acp_store::migration::{
+    schema_upgrade::item_kind::apply_through_v18, test_schema::create_v4,
+};
 
 struct TestDir(sage_test_support::temp_dir::TestTempDir);
 

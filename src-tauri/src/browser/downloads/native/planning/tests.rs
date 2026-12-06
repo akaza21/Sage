@@ -2,10 +2,8 @@ use std::{path::Path, sync::mpsc, time::Duration};
 
 use super::super::choice::Step;
 use super::*;
-use crate::{
-    browser::downloads::{folder, worker},
-    settings_store::DownloadFolderRecord,
-};
+use crate::settings_store::DownloadFolderRecord;
+use sage_browser::downloads::{folder, worker};
 
 fn request(folder: &Path, name: &str) -> Request {
     Request::new(
@@ -103,7 +101,7 @@ fn saturated_probes_refuse_more_work_and_late_plans_release_their_files() {
     ));
     start.recv_timeout(Duration::from_secs(1)).unwrap();
     completions.push(completion);
-    for index in 1..crate::browser::downloads::MAX_ACTIVE_DOWNLOADS {
+    for index in 1..sage_browser::downloads::MAX_ACTIVE_DOWNLOADS {
         let request = request(&folder, &format!("report-{index}.txt"));
         let (done, completion) = mpsc::sync_channel(1);
         assert!(executor.acquire(&folder).unwrap().run(

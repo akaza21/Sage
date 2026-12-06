@@ -85,7 +85,7 @@ pub(crate) async fn start_acp_session_inner(
     let started = started_result.map_err(|error| {
         errors::persisted_sign_in_error(
             state,
-            crate::acp::store::commands::sign_in_evidence::RefusalCommand {
+            sage_acp_store::store::commands::sign_in_evidence::RefusalCommand {
                 project_id: project_id.as_str(),
                 chat_id: chat_id.as_str(),
                 client_intent_id: client_intent_id.as_str(),
@@ -127,7 +127,7 @@ pub(crate) async fn activate_acp_session_inner(
             .database
             .selected_project_root_authority(&transition)
             .map_err(|_| AcpIpcError::Unavailable {
-                reason: crate::acp::ipc::AcpUnavailableReason::CapabilityUnavailable,
+                reason: sage_acp_service::ipc::AcpUnavailableReason::CapabilityUnavailable,
                 message: safe_message(
                     "The selected project root is unavailable or changed; reselect it and retry.",
                 ),
@@ -169,7 +169,7 @@ pub(crate) async fn activate_acp_session_inner(
         .map_err(|error| {
             errors::persisted_sign_in_error(
                 state,
-                crate::acp::store::commands::sign_in_evidence::RefusalCommand {
+                sage_acp_store::store::commands::sign_in_evidence::RefusalCommand {
                     project_id: project_id.as_str(),
                     chat_id: chat_id.as_str(),
                     client_intent_id: client_intent_id.as_str(),
@@ -184,7 +184,7 @@ pub(crate) async fn activate_acp_session_inner(
 
 fn effort_unconfirmed() -> AcpIpcError {
     AcpIpcError::Unavailable {
-        reason: crate::acp::ipc::AcpUnavailableReason::CapabilityUnavailable,
+        reason: sage_acp_service::ipc::AcpUnavailableReason::CapabilityUnavailable,
         message: safe_message(
             "The chosen thinking level could not be confirmed. Select the harness again to refresh its models, then send.",
         ),
@@ -193,7 +193,7 @@ fn effort_unconfirmed() -> AcpIpcError {
 
 fn effort_not_offered() -> AcpIpcError {
     AcpIpcError::Unavailable {
-        reason: crate::acp::ipc::AcpUnavailableReason::CapabilityUnavailable,
+        reason: sage_acp_service::ipc::AcpUnavailableReason::CapabilityUnavailable,
         message: safe_message(
             "The chosen thinking level is not offered for this model any more. Choose another level, then send.",
         ),
@@ -203,11 +203,11 @@ fn effort_not_offered() -> AcpIpcError {
 /// A missing, moved or changed project folder is a launch step the chat
 /// names; any other refusal keeps the route's own error.
 pub(super) fn project_root_error(
-    error: crate::project_registry::ProjectRootAcquisitionError,
+    error: sage_project::ProjectRootAcquisitionError,
     otherwise: fn() -> AcpIpcError,
 ) -> AcpIpcError {
-    use crate::acp::service::{CodexLaunchSetupError, CodexSessionError};
-    use crate::project_registry::ProjectRootAcquisitionError;
+    use sage_acp_service::service::{CodexLaunchSetupError, CodexSessionError};
+    use sage_project::ProjectRootAcquisitionError;
 
     tracing::warn!(?error, "ACP project root acquisition failed");
     match error {
@@ -220,7 +220,7 @@ pub(super) fn project_root_error(
 
 fn root_unavailable() -> AcpIpcError {
     AcpIpcError::Unavailable {
-        reason: crate::acp::ipc::AcpUnavailableReason::CapabilityUnavailable,
+        reason: sage_acp_service::ipc::AcpUnavailableReason::CapabilityUnavailable,
         message: safe_message("Codex beta requires one unchanged Project root."),
     }
 }
@@ -228,7 +228,7 @@ fn root_unavailable() -> AcpIpcError {
 pub(super) fn durable_binding_id(
     state: &AppState,
     session_id: &sage_acp_protocol::contract::SageAgentSessionId,
-) -> Result<sage_acp_protocol::intent::BindingId, crate::acp::store::StoreError> {
+) -> Result<sage_acp_protocol::intent::BindingId, sage_acp_store::store::StoreError> {
     let binding_id: String = state
         .database
         .connection()
@@ -237,9 +237,9 @@ pub(super) fn durable_binding_id(
             [session_id.as_str()],
             |row| row.get(0),
         )
-        .map_err(crate::acp::store::StoreError::Database)?;
+        .map_err(sage_acp_store::store::StoreError::Database)?;
     sage_acp_protocol::intent::BindingId::new("bindingId", binding_id)
-        .map_err(|_| crate::acp::store::StoreError::Corrupt("session binding identity"))
+        .map_err(|_| sage_acp_store::store::StoreError::Corrupt("session binding identity"))
 }
 
 /// Runs while holding the project transition lock, which archive also takes.
@@ -267,8 +267,10 @@ pub(super) fn session_capabilities(
     project_id: &sage_acp_protocol::contract::SageProjectId,
     chat_id: &sage_acp_protocol::contract::SageChatId,
     session_id: &sage_acp_protocol::contract::SageAgentSessionId,
-) -> Result<Option<sage_acp_protocol::intent::CapabilitySnapshotV1>, crate::acp::store::StoreError>
-{
+) -> Result<
+    Option<sage_acp_protocol::intent::CapabilitySnapshotV1>,
+    sage_acp_store::store::StoreError,
+> {
     use rusqlite::OptionalExtension;
     let capabilities: Option<String> = state
         .database
@@ -279,25 +281,25 @@ pub(super) fn session_capabilities(
             |row| row.get(0),
         )
         .optional()
-        .map_err(crate::acp::store::StoreError::Database)?;
+        .map_err(sage_acp_store::store::StoreError::Database)?;
     capabilities
         .map(|capabilities| serde_json::from_str(&capabilities))
         .transpose()
-        .map_err(|_| crate::acp::store::StoreError::Corrupt("capabilities"))
+        .map_err(|_| sage_acp_store::store::StoreError::Corrupt("capabilities"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::acp::store::{
-        ActivateSessionCommand, CompleteActivationCommand, StartSessionCommand, activate_session,
-        complete_activation, start_session,
-    };
     use crate::project_registry::create::ProjectCreateStore;
     use crate::workbench_persistence::store::WorkbenchStore;
     use sage_acp_protocol::{
         contract::{ClientIntentId, RequiredText, RuntimeEpoch, SageChatId, SageProjectId},
         intent::{BindingId, CapabilitySnapshotV1, ExternalId},
+    };
+    use sage_acp_store::store::{
+        ActivateSessionCommand, CompleteActivationCommand, StartSessionCommand, activate_session,
+        complete_activation, start_session,
     };
 
     #[test]

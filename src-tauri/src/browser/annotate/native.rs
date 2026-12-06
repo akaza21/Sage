@@ -2,8 +2,9 @@ use std::{sync::mpsc, time::Duration};
 
 use tauri::{Manager, Webview};
 
-use super::{InspectOverlay, NativeOverlay, element, selection::Selection};
+use super::{InspectOverlay, NativeOverlay, selection::Selection};
 use crate::browser::devtools;
+use sage_acp_service::browser::element;
 
 impl NativeOverlay<'_> {
     fn webview(&self, label: &str) -> Result<Webview, String> {

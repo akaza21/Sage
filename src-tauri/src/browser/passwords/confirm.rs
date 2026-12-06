@@ -1,4 +1,4 @@
-use super::{VaultError, VaultResult};
+use sage_browser::passwords::{VaultError, VaultResult};
 
 #[cfg(windows)]
 pub(super) fn confirm_user(window: &tauri::Window, message: &str) -> VaultResult<()> {

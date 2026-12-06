@@ -1,9 +1,9 @@
 use super::*;
-use crate::acp::service::registry::access::governs_session_modes;
 use sage_acp_protocol::{
     contract::*,
     session_config::{ConfigId, ConfigIntent, ConfigMutation, ConfigRevision, ConfigValue},
 };
+use sage_acp_service::service::registry::access::governs_session_modes;
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -129,7 +129,7 @@ pub(crate) async fn configure(
         .map_err(|error| {
             errors::persisted_sign_in_error(
                 state,
-                crate::acp::store::commands::sign_in_evidence::RefusalCommand {
+                sage_acp_store::store::commands::sign_in_evidence::RefusalCommand {
                     project_id: request.project_id.as_str(),
                     chat_id: request.chat_id.as_str(),
                     client_intent_id: request.client_intent_id.as_str(),
@@ -213,7 +213,7 @@ pub(crate) async fn queue_acp_session_config_choice(
     // with none the session it ran last, which a started session goes on from.
     let target = match snapshot.session_id.clone() {
         Some(head) => Some(head),
-        None => crate::acp::store::ended_head(
+        None => sage_acp_store::store::ended_head(
             &state.database.connection(),
             request.project_id.as_str(),
             request.chat_id.as_str(),
@@ -249,30 +249,31 @@ pub(crate) async fn queue_acp_session_config_choice(
         .acp
         .queue_session_config_choice(&request.session_id, runtime.as_ref(), &choice)
         .map_err(|error| match error {
-            crate::acp::service::QueueError::NotOffered | crate::acp::service::QueueError::Live => {
-                AcpIpcError::Conflict {
-                    resource: crate::acp::ipc::AcpConflictResource::ConfigRevision,
-                    message: safe_message("The session configuration changed; reload and retry."),
-                }
+            sage_acp_service::service::QueueError::NotOffered
+            | sage_acp_service::service::QueueError::Live => AcpIpcError::Conflict {
+                resource: sage_acp_service::ipc::AcpConflictResource::ConfigRevision,
+                message: safe_message("The session configuration changed; reload and retry."),
+            },
+            sage_acp_service::service::QueueError::Foreign => {
+                intent_error(IntentError::ForeignSession)
             }
-            crate::acp::service::QueueError::Foreign => intent_error(IntentError::ForeignSession),
-            crate::acp::service::QueueError::Store => AcpIpcError::RecoveryRequired {
+            sage_acp_service::service::QueueError::Store => AcpIpcError::RecoveryRequired {
                 message: safe_message("The session configuration choice could not be saved."),
             },
         })?;
     mutation_response(&state, request.project_id, request.chat_id)
 }
 
-pub(super) fn map_config_error(error: crate::acp::runtime::HostError) -> AcpIpcError {
+pub(super) fn map_config_error(error: sage_acp_service::runtime::HostError) -> AcpIpcError {
     match error {
-        crate::acp::runtime::HostError::Intent => AcpIpcError::Conflict {
-            resource: crate::acp::ipc::AcpConflictResource::ConfigRevision,
+        sage_acp_service::runtime::HostError::Intent => AcpIpcError::Conflict {
+            resource: sage_acp_service::ipc::AcpConflictResource::ConfigRevision,
             message: safe_message("The live session configuration changed; reload and retry."),
         },
-        crate::acp::runtime::HostError::ConfigMutationRejected => AcpIpcError::Rejected {
+        sage_acp_service::runtime::HostError::ConfigMutationRejected => AcpIpcError::Rejected {
             message: safe_message("The harness rejected this session configuration change."),
         },
-        crate::acp::runtime::HostError::SignInRequired => AcpIpcError::SignInRequired {
+        sage_acp_service::runtime::HostError::SignInRequired => AcpIpcError::SignInRequired {
             terminal_at: None,
             message: safe_message("The harness requires sign-in before it can continue."),
         },
@@ -291,7 +292,7 @@ mod tests {
     #[test]
     fn correlated_harness_refusal_maps_to_bounded_rejected_ipc_failure() {
         assert!(matches!(
-            map_config_error(crate::acp::runtime::HostError::ConfigMutationRejected),
+            map_config_error(sage_acp_service::runtime::HostError::ConfigMutationRejected),
             AcpIpcError::Rejected { message }
                 if message.as_str()
                     == "The harness rejected this session configuration change."
@@ -301,7 +302,7 @@ mod tests {
     #[test]
     fn transport_failure_still_requires_authoritative_recovery() {
         assert!(matches!(
-            map_config_error(crate::acp::runtime::HostError::DeliveryUnknown),
+            map_config_error(sage_acp_service::runtime::HostError::DeliveryUnknown),
             AcpIpcError::RecoveryRequired { .. }
         ));
     }
@@ -309,7 +310,7 @@ mod tests {
     #[test]
     fn sign_in_refusal_maps_to_the_stable_sign_in_ipc_failure() {
         assert!(matches!(
-            map_config_error(crate::acp::runtime::HostError::SignInRequired),
+            map_config_error(sage_acp_service::runtime::HostError::SignInRequired),
             AcpIpcError::SignInRequired { message, .. }
                 if message.as_str() == "The harness requires sign-in before it can continue."
         ));

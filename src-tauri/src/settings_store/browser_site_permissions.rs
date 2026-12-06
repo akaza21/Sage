@@ -4,7 +4,7 @@ use sage_db::error::SqliteResultExt;
 
 use super::SettingsStore;
 use sage_browser::site_permissions::{Decision, PermissionKind, SitePermissionStore};
-pub use sage_browser::site_permissions::{MAX_SITE_ORIGIN_BYTES, MAX_SITE_PERMISSIONS};
+use sage_browser::site_permissions::{MAX_SITE_ORIGIN_BYTES, MAX_SITE_PERMISSIONS};
 
 pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
     connection

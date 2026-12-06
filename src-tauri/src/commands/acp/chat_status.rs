@@ -2,8 +2,8 @@
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::*;
-use crate::acp::store::StoreError;
 use sage_acp_protocol::{contract::SafeText, lifecycle::TurnState};
+use sage_acp_store::store::StoreError;
 
 const MAX_BATCH_CHAT_STATUS_IDS: usize = 64;
 
@@ -76,7 +76,7 @@ async fn get_acp_chat_status_inner(
     sage_core::blocking::in_place(|| {
         let connection = state.database.read_connection();
         let welcome =
-            crate::session_events::legacy_welcome::turn_id(&connection, request.chat_id.as_str())
+            sage_acp_store::store::legacy_welcome::turn_id(&connection, request.chat_id.as_str())
                 .map_err(|error| store_error(StoreError::Database(error)))?;
         load(
             &connection,
@@ -111,7 +111,7 @@ pub(crate) async fn get_acp_chat_statuses_inner(
                 continue;
             }
             let welcome =
-                crate::session_events::legacy_welcome::turn_id(&connection, chat_id.as_str())
+                sage_acp_store::store::legacy_welcome::turn_id(&connection, chat_id.as_str())
                     .map_err(|error| store_error(StoreError::Database(error)))?;
             match load(
                 &connection,
@@ -141,11 +141,11 @@ fn load(
              WHERE latest.session_id=(SELECT s.id FROM agent_sessions s
                WHERE s.project_id=c.project_id AND s.chat_id=c.id
                  AND EXISTS(SELECT 1 FROM turns present WHERE present.session_id=s.id AND present.id<>?3 AND ",
-            crate::acp::store::turn_undo::visible_turn!("present.session_id", "present.id"),
+            sage_acp_store::store::turn_undo::visible_turn!("present.session_id", "present.id"),
             ")
                ORDER BY s.ordinal DESC,s.id DESC LIMIT 1)
              AND latest.id<>?3 AND ",
-            crate::acp::store::turn_undo::visible_turn!("latest.session_id", "latest.id"),
+            sage_acp_store::store::turn_undo::visible_turn!("latest.session_id", "latest.id"),
             " ORDER BY latest.ordinal DESC,latest.id DESC LIMIT 1)
              WHERE c.project_id=?1 AND c.id=?2"
         ),
@@ -155,7 +155,7 @@ fn load(
     let latest_turn = row
         .1
         .map(|state| {
-            let state = crate::acp::store::parse_turn_state(&state)?;
+            let state = sage_acp_store::store::parse_turn_state(&state)?;
             let turn = row.5.as_deref().unwrap_or_default();
             let session = row.6.as_deref().unwrap_or_default();
             Ok::<_, StoreError>(TurnStatus {
@@ -163,7 +163,7 @@ fn load(
                 // Display decoration: a surface that cannot be read means
                 // no background work.
                 background: row.4.is_some()
-                    && crate::acp::store::session_surface::runs_background_work(
+                    && sage_acp_store::store::session_surface::runs_background_work(
                         connection,
                         project_id.as_str(),
                         chat_id.as_str(),
@@ -376,7 +376,7 @@ mod tests {
                 .unwrap();
                 transaction.commit().unwrap();
                 assert!(
-                    crate::session_events::legacy_welcome::turn_id(&connection, &chat)
+                    sage_acp_store::store::legacy_welcome::turn_id(&connection, &chat)
                         .unwrap()
                         .is_some()
                 );
@@ -389,7 +389,7 @@ mod tests {
             assert!(matches!(
                 get_acp_chat_status_inner(&state, request.clone()).await,
                 Err(AcpIpcError::Conflict {
-                    resource: crate::acp::ipc::AcpConflictResource::ProjectGeneration,
+                    resource: sage_acp_service::ipc::AcpConflictResource::ProjectGeneration,
                     ..
                 })
             ));

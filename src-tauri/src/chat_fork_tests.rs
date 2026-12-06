@@ -1,7 +1,6 @@
 use rusqlite::params;
 
 use super::*;
-use crate::acp::store::{chat_fork::fork_source, load_chat_page};
 use crate::native_session_import::ImportChatStore;
 use crate::project_registry::create::ProjectCreateStore;
 use crate::workbench_persistence::store::WorkbenchStore;
@@ -9,6 +8,7 @@ use sage_acp_protocol::{
     contract::{SageChatId, SageProjectId, SageTurnId},
     intent::ExternalId,
 };
+use sage_acp_store::store::{chat_fork::fork_source, load_chat_page};
 use sage_db::database::Database;
 use sage_domain::chat::ProjectLayoutRequest;
 
@@ -22,8 +22,8 @@ fn forkable() -> String {
 
 #[test]
 fn inherited_history_keeps_the_parent_ledger_position_when_the_parent_is_rewound() {
-    use crate::acp::store::{TurnUndoneCommand, load_fork_history, record_turn_undone};
     use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId};
+    use sage_acp_store::store::{TurnUndoneCommand, load_fork_history, record_turn_undone};
     let fixture = Fixture::new(&forkable());
     let child = fixture.fork("thread-frozen-fork").unwrap();
     let (project, parent) = fixture.ids();
@@ -123,8 +123,8 @@ impl Fixture {
         };
         fixture.turn("turn-1", 0, "completed");
         if recorded {
-            use crate::acp::store::{AdapterStoreOwner, rewind::record_native_turn};
             use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId};
+            use sage_acp_store::store::{AdapterStoreOwner, rewind::record_native_turn};
             let (project_id, chat_id) = fixture.ids();
             let mut connection = fixture.database.connection();
             let tx = connection.transaction().unwrap();
@@ -169,7 +169,7 @@ impl Fixture {
         )
     }
 
-    fn source(&self, turn: &str) -> Result<ForkSource, crate::acp::store::StoreError> {
+    fn source(&self, turn: &str) -> Result<ForkSource, sage_acp_store::store::StoreError> {
         let (project, chat) = self.ids();
         fork_source(
             &self.database.connection(),
@@ -218,7 +218,7 @@ fn the_fork_title_is_the_parent_title_with_the_next_free_number() {
     let title = fork_title(&long, none.iter().copied());
     let name = title.strip_prefix("Chat: ").unwrap();
     assert!(name.len() <= MAX_CHAT_TITLE_BYTES && name.ends_with(" (2)"));
-    assert!(crate::chat_lifecycle::canonical_chat_title(name).is_ok());
+    assert!(sage_acp_store::chat_title::canonical_chat_title(name).is_ok());
 }
 
 #[test]
@@ -227,7 +227,7 @@ fn a_fork_keeps_its_derived_title_when_its_harness_names_the_thread() {
     let fork = fixture.fork("thread-fork").expect("fork chat");
     let mut connection = fixture.database.connection();
     let transaction = connection.transaction().unwrap();
-    crate::chat_lifecycle::apply_harness_title_in(
+    sage_acp_store::chat_title::apply_harness_title_in(
         &transaction,
         &fixture.project,
         &fork,
@@ -385,7 +385,7 @@ fn fork_fails_closed_without_the_capability_or_an_idle_completed_anchor() {
     let legacy = Fixture::with_identity(&targeted.to_string(), false);
     assert!(matches!(
         legacy.source("turn-1"),
-        Err(crate::acp::store::StoreError::RewindUnavailable { .. })
+        Err(sage_acp_store::store::StoreError::RewindUnavailable { .. })
     ));
     let unforkable = Fixture::new(&forkable().replace(
         r#""nativeSessionFork":true"#,
@@ -513,11 +513,11 @@ fn only_a_refusal_before_the_commit_deletes_the_native_fork() {
 
 #[test]
 fn a_fork_starts_with_the_config_choices_of_its_parent() {
-    use crate::acp::session_config::choices;
     use sage_acp_protocol::{
         contract::SageAgentSessionId,
         session_config::{ConfigId, ConfigMutation, ConfigValue},
     };
+    use sage_acp_store::session_config::choices;
     let fixture = Fixture::new(&forkable());
     let parent = SageAgentSessionId::parse("session-parent").unwrap();
     let mode = ConfigMutation::Mode(ConfigId::new("modeId", "plan").unwrap());
@@ -551,7 +551,7 @@ fn a_fork_starts_with_the_config_choices_of_its_parent() {
 
 #[test]
 fn an_imported_session_becomes_a_resumable_chat_once_per_thread() {
-    use crate::acp::store::native_import::{import_lister, imported_session, imported_threads};
+    use sage_acp_store::store::native_import::{import_lister, imported_session, imported_threads};
     let fixture = Fixture::new(&forkable());
     let (project, _) = fixture.ids();
     assert!(
@@ -644,7 +644,7 @@ fn an_imported_session_becomes_a_resumable_chat_once_per_thread() {
 
 #[test]
 fn a_listing_leaves_out_every_thread_the_project_holds() {
-    use crate::acp::store::native_import::{
+    use sage_acp_store::store::native_import::{
         HELD_THREADS, held_threads, import_lister, imported_threads,
     };
     let importable = forkable().replace(
@@ -707,8 +707,8 @@ fn a_listing_leaves_out_every_thread_the_project_holds() {
 
 #[test]
 fn an_import_reads_only_on_the_runtime_that_listed_it() {
-    use crate::acp::store::native_import::import_lister;
     use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId};
+    use sage_acp_store::store::native_import::import_lister;
     let importable = forkable().replace(
         r#""nativeSessionFork":true"#,
         r#""nativeSessionFork":true,"nativeSessionImport":true"#,

@@ -1,10 +1,10 @@
 use super::*;
-use crate::acp::{
+use sage_acp_core::{
+    command_list::{AvailableCommand, CommandDispatch, CommandList, CommandMark},
     session_action::SessionAction,
-    slash_commands::{AvailableCommand, CommandDispatch, CommandList, CommandMark},
-    transcript_quote::Prompt,
 };
 use sage_acp_protocol::contract::RequiredText;
+use sage_acp_service::transcript_quote::Prompt;
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -27,7 +27,7 @@ fn unavailable() -> AcpIpcError {
 async fn list(
     state: &AppState,
     request: &ActivateAcpSessionRequest,
-) -> Result<std::sync::Arc<crate::acp::slash_commands::CommandState>, AcpIpcError> {
+) -> Result<std::sync::Arc<sage_acp_core::command_list::CommandState>, AcpIpcError> {
     let (_transition, snapshot) = snapshot_for(
         state,
         request.project_id.clone(),
@@ -230,7 +230,7 @@ mod tests {
 #[cfg(test)]
 mod prompt_tests {
     use super::*;
-    use crate::acp::slash_commands::{CommandPanel, CommandSource};
+    use sage_acp_core::command_list::{CommandPanel, CommandSource};
 
     fn listed(name: &str, dispatch: CommandDispatch) -> AvailableCommand {
         AvailableCommand::new(name, "", None, CommandSource::Builtin, dispatch).unwrap()

@@ -1,19 +1,19 @@
 use super::*;
-use crate::acp::service::registry::CodexRootAuthorityStore;
-use crate::acp::{
-    bindings::codex::{CodexDiscoveryDeadline, CodexDiscoveryRunError},
-    ipc::{AcpUnavailableReason, CodexDiscoveryResponse, GetCodexDiscoveryRequest},
+use sage_acp_service::ipc::{
+    AcpUnavailableReason, CodexDiscoveryResponse, GetCodexDiscoveryRequest,
 };
+use sage_acp_service::service::registry::CodexRootAuthorityStore;
+use sage_binding_codex::{CodexDiscoveryDeadline, CodexDiscoveryRunError};
 
 #[tauri::command]
 pub async fn get_codex_discovery(
     state: State<'_, AppState>,
     request: GetCodexDiscoveryRequest,
-) -> Result<CodexDiscoveryResponse, crate::acp::ipc::AccountReadFailure> {
+) -> Result<CodexDiscoveryResponse, sage_acp_service::ipc::AccountReadFailure> {
     let account_read_started_at = sage_core::time::now_millis();
     get_codex_discovery_inner(&state, request)
         .await
-        .map_err(|failure| crate::acp::ipc::AccountReadFailure {
+        .map_err(|failure| sage_acp_service::ipc::AccountReadFailure {
             failure,
             account_read_started_at,
         })
@@ -57,7 +57,7 @@ pub(crate) async fn get_codex_discovery_with_deadline(
 
 pub(crate) async fn await_codex_discovery(
     task: tauri::async_runtime::JoinHandle<
-        Result<CodexDiscoveryResponse, crate::acp::bindings::codex::CodexDiscoveryRunError>,
+        Result<CodexDiscoveryResponse, sage_binding_codex::CodexDiscoveryRunError>,
     >,
     deadline: CodexDiscoveryDeadline,
     on_timeout: impl FnOnce(),

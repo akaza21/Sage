@@ -13,17 +13,13 @@ use sage_acp_protocol::{
 };
 use sage_domain::harness::{OfferedAuthKind, OfferedAuthMethod};
 
-use crate::acp::service::registry::AuthProvider;
-use crate::{
-    acp::{
-        bindings::standard_acp::{
-            AdmittedStandardAcpBinding,
-            antigravity_probe::{binding_environment, invalidate_models_cache, profile_directory},
-            auth_probe::{StandardAcpAuthError, probe_acp_auth_methods, run_acp_authenticate},
-        },
-        ipc::{AcpIpcError, AcpUnavailableReason},
-    },
-    state::AppState,
+use crate::state::AppState;
+use sage_acp_service::ipc::{AcpIpcError, AcpUnavailableReason};
+use sage_acp_service::service::registry::AuthProvider;
+use sage_binding_acp::{
+    AdmittedStandardAcpBinding,
+    antigravity_probe::{binding_environment, invalidate_models_cache, profile_directory},
+    auth_probe::{StandardAcpAuthError, probe_acp_auth_methods, run_acp_authenticate},
 };
 
 use super::errors::{binding_unavailable, safe_message};
@@ -77,7 +73,7 @@ pub(crate) async fn authenticate_acp_harness_inner(
 }
 
 fn execute_authenticate(
-    registry: &crate::acp::service::registry::BindingRegistry,
+    registry: &sage_acp_service::service::registry::BindingRegistry,
     binding_id: &str,
     method_id: &str,
 ) -> Result<AuthenticateAcpHarnessResponse, AcpIpcError> {
@@ -182,13 +178,13 @@ fn launch_terminal_console(
         },
     };
     let application =
-        crate::acp::process::windows_wide_z(path.as_os_str()).map_err(|_| terminal_failed())?;
+        sage_acp_core::process::windows_wide_z(path.as_os_str()).map_err(|_| terminal_failed())?;
     let mut command_line =
-        crate::acp::process::windows_command_line(path, args).map_err(|_| terminal_failed())?;
-    let env_block = crate::acp::process::windows_environment_block(environment)
+        sage_acp_core::process::windows_command_line(path, args).map_err(|_| terminal_failed())?;
+    let env_block = sage_acp_core::process::windows_environment_block(environment)
         .map_err(|_| terminal_failed())?;
     let cwd_wide =
-        crate::acp::process::windows_wide_z(cwd.as_os_str()).map_err(|_| terminal_failed())?;
+        sage_acp_core::process::windows_wide_z(cwd.as_os_str()).map_err(|_| terminal_failed())?;
     let startup = STARTUPINFOW {
         cb: u32::try_from(size_of::<STARTUPINFOW>()).map_err(|_| terminal_failed())?,
         ..STARTUPINFOW::default()
@@ -282,14 +278,12 @@ fn map_auth_error(error: StandardAcpAuthError) -> AcpIpcError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::acp::bindings::{
-        codex::CodexBindingRegistration,
-        standard_acp::{
-            ANTIGRAVITY_BINDING_ID, AntigravityBindingRegistration, StandardAcpBindingSource,
-            custom_executable::write_test_executable,
-        },
+    use sage_acp_service::service::registry::BindingRegistry;
+    use sage_binding_acp::{
+        ANTIGRAVITY_BINDING_ID, AntigravityBindingRegistration, StandardAcpBindingSource,
+        custom_executable::write_test_executable,
     };
-    use crate::acp::service::registry::BindingRegistry;
+    use sage_binding_codex::CodexBindingRegistration;
 
     #[test]
     fn terminal_args_combine_fixed_args_once_with_method_args() {

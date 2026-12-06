@@ -8,12 +8,12 @@ use sage_core::{
 use sage_db::error::SqliteResultExt;
 use sha2::{Digest, Sha256};
 
-use crate::project_registry::RootRecord;
 use sage_db::database::Database;
 use sage_domain::{
     file_operations::{TrashProjectResourceRequest, TrashResourceKind},
     resource::ResourceRef,
 };
+use sage_project::RootRecord;
 use sage_workspace::{
     MAX_DIRECTORY_ENTRIES,
     resource_trash::{ResourceTrashIdentity, TRASH_NAME},

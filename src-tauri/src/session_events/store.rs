@@ -70,7 +70,7 @@ pub(super) fn append_turn(
     };
     let user_payload: serde_json::Value = serde_json::from_str(&payloads[0])
         .map_err(|error| AppError::InvalidRequest(error.to_string()))?;
-    crate::chat_lifecycle::auto_title_first_prompt_in(
+    sage_acp_store::chat_title::auto_title_first_prompt_in(
         transaction,
         &owner.project,
         &owner.chat,

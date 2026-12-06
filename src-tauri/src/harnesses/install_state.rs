@@ -1,5 +1,6 @@
-use super::{HarnessCatalog, SIMULATOR_ID, simulator_admission, simulator_in_catalog};
-use crate::harness_discovery::known_harness_spec;
+use super::{HarnessCatalog, simulator_admission, simulator_in_catalog};
+use sage_acp_core::harness_discovery::known_harness_spec;
+use sage_acp_store::store::legacy_welcome::SIMULATOR_ID;
 use sage_domain::harness::HarnessInstallState;
 
 impl HarnessCatalog {
@@ -50,7 +51,7 @@ impl HarnessCatalog {
                 Some(HarnessInstallState::Available)
             }
             "codex" => Some(self.codex_install_state()),
-            custom if crate::settings_store::custom_acp_number(custom).is_some() => {
+            custom if sage_acp_core::custom_agent::custom_acp_number(custom).is_some() => {
                 self.custom_acp_install_state(custom)
             }
             curated if known_harness_spec(curated).is_some() => Some(self.install_state(curated)),
@@ -66,11 +67,10 @@ mod tests {
     use std::sync::Arc;
 
     use super::super::test_support::by_id;
-    use crate::acp::service::registry::BindingRegistry;
-    use crate::{
-        acp::bindings::codex::{CodexBindingRegistration, CodexHostPresence},
-        harnesses::{HarnessCatalog, SIMULATOR_ID},
-    };
+    use crate::harnesses::HarnessCatalog;
+    use sage_acp_service::service::registry::BindingRegistry;
+    use sage_acp_store::store::legacy_welcome::SIMULATOR_ID;
+    use sage_binding_codex::{CodexBindingRegistration, CodexHostPresence};
     use sage_domain::harness::{HarnessInstallState, HarnessUnavailableReason};
 
     #[test]
@@ -99,7 +99,7 @@ mod tests {
                 );
             }
             // Every harness with a state is listed, so neither side can grow alone.
-            for id in crate::harness_discovery::KNOWN_HARNESS_SPECS
+            for id in sage_acp_core::harness_discovery::KNOWN_HARNESS_SPECS
                 .iter()
                 .map(|spec| spec.id)
                 .chain([SIMULATOR_ID])
@@ -168,11 +168,9 @@ mod tests {
         )
         .unwrap();
         let registry = Arc::new(
-            crate::acp::service::registry::BindingRegistry::new_with_opencode_for_test(
+            sage_acp_service::service::registry::BindingRegistry::new_with_opencode_for_test(
                 CodexBindingRegistration::unavailable_for_test(),
-                crate::acp::bindings::standard_acp::OpenCodeBindingRegistration::admitted_for_test(
-                    &shim, version,
-                ),
+                sage_binding_acp::OpenCodeBindingRegistration::admitted_for_test(&shim, version),
             ),
         );
         HarnessCatalog::with_registry(registry).settled_for_test()
@@ -231,7 +229,7 @@ mod tests {
     #[test]
     fn catalog_reports_absent_codex_as_not_installed() {
         let catalog = HarnessCatalog::with_codex_registration_and_presence(
-            crate::acp::bindings::codex::CodexBindingRegistration::unavailable_for_test(),
+            sage_binding_codex::CodexBindingRegistration::unavailable_for_test(),
             CodexHostPresence::Absent,
         )
         .settled_for_test();
@@ -285,7 +283,7 @@ mod tests {
         let catalog = HarnessCatalog::with_registry(Arc::new(BindingRegistry::new(
             CodexBindingRegistration::unavailable_for_test(),
         )));
-        catalog.apply_discovery(vec![crate::harness_discovery::InstalledHarness {
+        catalog.apply_discovery(vec![sage_acp_core::harness_discovery::InstalledHarness {
             id: "claude-code",
             executable: launcher,
             version: Some("2.1.250".into()),
@@ -304,7 +302,7 @@ mod tests {
     #[test]
     fn catalog_reports_present_unadmitted_codex_as_unavailable() {
         let catalog = HarnessCatalog::with_codex_registration_and_presence(
-            crate::acp::bindings::codex::CodexBindingRegistration::unavailable_for_test(),
+            sage_binding_codex::CodexBindingRegistration::unavailable_for_test(),
             CodexHostPresence::Present,
         )
         .settled_for_test();
@@ -317,8 +315,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn catalog_keeps_admitted_codex_available_without_host_presence() {
-        let registration =
-            crate::acp::bindings::codex::CodexBindingRegistration::admitted_for_test();
+        let registration = sage_binding_codex::CodexBindingRegistration::admitted_for_test();
         let catalog = HarnessCatalog::with_codex_registration_and_presence(
             registration,
             CodexHostPresence::Absent,

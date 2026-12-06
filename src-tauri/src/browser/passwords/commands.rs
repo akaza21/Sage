@@ -3,9 +3,10 @@ use tauri::{AppHandle, State, Window};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use uuid::Uuid;
 
-use super::{
-    PasswordsState, VaultError, VaultResult, clipboard, confirm::confirm_user, secret::Secret,
-    state::PasswordsOverview, store::MergeCounts,
+use super::confirm::confirm_user;
+use sage_browser::passwords::{
+    PasswordsState, VaultError, VaultResult, clipboard, secret::Secret, state::PasswordsOverview,
+    store::MergeCounts,
 };
 
 #[derive(Debug, Serialize)]

@@ -1,6 +1,6 @@
 pub(crate) use super::sign_in_evidence::send_acp_turn_inner;
 use super::*;
-use crate::acp::attached_context::effective_prompt;
+use sage_acp_service::attached_context::effective_prompt;
 
 mod lifecycle;
 mod prompt_images;
@@ -22,7 +22,10 @@ pub(super) async fn send_acp_turn(
         .map_err(prompt_not_dispatched)?;
     validate_send(state, &request, &snapshot).map_err(prompt_not_dispatched)?;
     // A batch staged in a tab that has since closed must never be sent.
-    crate::acp::attached_context::files::release_detached(&state.acp.file_stages, &state.database);
+    sage_acp_service::attached_context::files::release_detached(
+        &state.acp.file_stages,
+        &state.database,
+    );
     match &request {
         SendAcpTurnRequest::Session {
             attached_context, ..
@@ -148,7 +151,7 @@ pub(super) async fn send_acp_turn(
             message: safe_message("The prompt and attached context exceed the native byte limit."),
         })
         .map_err(prompt_not_dispatched)?;
-    prompt = crate::acp::service::handoff_context::attach_harness_switch_context(
+    prompt = sage_acp_service::service::handoff_context::attach_harness_switch_context(
         &state.database.connection(),
         project_id.as_str(),
         chat_id.as_str(),
@@ -248,7 +251,7 @@ pub(super) async fn send_acp_turn(
         super::turn_workspace::forget_unprepared(state, &session_id, &client_intent_id);
         return Err(prompt_not_dispatched(AcpIpcError::InvalidRequest {
             message: safe_message(
-                crate::acp::attached_context::files::limits::DISPATCH_OVER.as_str(),
+                sage_acp_service::attached_context::files::limits::DISPATCH_OVER.as_str(),
             ),
         }));
     }
@@ -266,7 +269,7 @@ pub(super) async fn send_acp_turn(
             prompt_not_dispatched(error)
         })?;
     prompt.resources = files.clone();
-    if binding_id.as_str() == crate::acp::bindings::codex::CODEX_BINDING_ID
+    if binding_id.as_str() == sage_binding_codex::CODEX_BINDING_ID
         && !prompt
             .images
             .echo_fits(&prompt.resources.inline(prompt.as_str()))
@@ -284,7 +287,7 @@ pub(super) async fn send_acp_turn(
         .acp
         .dispatch_session_turn(
             &binding_id,
-            crate::acp::runtime::HostPromptIntent {
+            sage_acp_service::runtime::HostPromptIntent {
                 command: PrepareTurnCommand {
                     project_id: project_id.clone(),
                     project_generation,

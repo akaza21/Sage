@@ -1,8 +1,8 @@
-use super::*;
-use crate::acp::browser::attachment::DiagnosticScope;
-use crate::acp::browser::{BrowserFailure, permission::BrowserDispatchPermit};
 use crate::browser::devtools::cdp;
-use crate::browser::devtools::diagnostics::DiagnosticRings;
+use sage_acp_service::browser::attachment::DiagnosticScope;
+use sage_acp_service::browser::{BrowserFailure, permission::BrowserDispatchPermit};
+use sage_browser::devtools::diagnostics::DiagnosticRings;
+use sage_browser::devtools::events::{Subscription, SubscriptionTable, ingest};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},

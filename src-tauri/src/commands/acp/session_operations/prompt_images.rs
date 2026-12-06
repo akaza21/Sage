@@ -5,7 +5,8 @@
 use std::sync::Arc;
 
 use super::*;
-use crate::acp::{
+use sage_acp_protocol::{contract::SageAgentSessionId, intent::ImageMediaType};
+use sage_acp_service::{
     attached_context::{
         AttachedContext,
         files::images::{ImagePreview, ImageRefusal, PromptImage, PromptImages, admit_sizes},
@@ -13,7 +14,6 @@ use crate::acp::{
     ipc::AcpUnavailableReason,
     transcript_quote::Prompt,
 };
-use sage_acp_protocol::{contract::SageAgentSessionId, intent::ImageMediaType};
 use sage_core::limits::{
     ECHOED_PROMPT_IMAGE_TOTAL_BYTES, IMAGE_PREVIEW_BYTES, PROMPT_IMAGE_COUNT,
     PROMPT_IMAGE_TOTAL_BYTES,
@@ -40,7 +40,7 @@ fn unsupported() -> AcpIpcError {
 
 /// Page elements must pass admission on every send target.
 pub(super) fn admit_elements(contexts: &AttachedContexts) -> Result<(), AcpIpcError> {
-    crate::acp::attached_context::admit_browser_elements(contexts).map_err(|refusal| {
+    sage_acp_service::attached_context::admit_browser_elements(contexts).map_err(|refusal| {
         AcpIpcError::InvalidRequest {
             message: safe_message(refusal.message()),
         }
@@ -114,7 +114,8 @@ pub(super) async fn attach(
 /// Codex and Pi repeat each prompt image in their own events, so their
 /// images are normalised to, and admitted against, the echoed bound.
 fn prompt_bounds(binding_id: &str) -> (sage_images::Bounds, usize) {
-    use crate::acp::bindings::{codex::CODEX_BINDING_ID, pi::native_admission::PI_BINDING_ID};
+    use sage_binding_codex::CODEX_BINDING_ID;
+    use sage_binding_pi::native_admission::PI_BINDING_ID;
     if matches!(binding_id, CODEX_BINDING_ID | PI_BINDING_ID) {
         (
             sage_images::ECHOED_PROMPT_IMAGE_BOUNDS,

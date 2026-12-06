@@ -21,8 +21,8 @@ pub(super) struct Dispatch {
     pub raw_session_id: Option<String>,
 }
 
-use crate::acp::browser::BrowserFailure;
-use crate::acp::browser::permission::BrowserDispatchPermit;
+use sage_acp_service::browser::BrowserFailure;
+use sage_acp_service::browser::permission::BrowserDispatchPermit;
 
 use super::super::BrowserState;
 
@@ -117,19 +117,19 @@ pub(super) fn call_with_permit(
     permit: Option<BrowserDispatchPermit>,
     dispatch: Dispatch,
 ) -> Result<String, BrowserFailure> {
-    super::transport::admit_request(method, params)?;
+    sage_browser::devtools::transport::admit_request(method, params)?;
     // Keep successful by-reference evaluation and serializer state handles
     // until the complete serialization finishes.
     // Failed and late completions release even if the caller stopped waiting.
     let release_on_completion =
-        crate::acp::browser::developer::releases_on_completion(method, params);
+        sage_acp_service::browser::developer::releases_on_completion(method, params);
     let defer_release = matches!(method, "Runtime.evaluate" | "Runtime.callFunctionOn")
         && serde_json::from_str::<serde_json::Value>(params)
             .is_ok_and(|params| params["returnByValue"] == false);
     let capture_clip = if dispatch.session.is_some() && method == "Page.captureScreenshot" {
         let params = serde_json::from_str(params).map_err(|_| BrowserFailure::InvalidRequest)?;
         Some(
-            crate::acp::browser::developer::ScreenshotCapture::parse(&params)?
+            sage_acp_service::browser::developer::ScreenshotCapture::parse(&params)?
                 .clip
                 .ok_or(BrowserFailure::InvalidRequest)?,
         )
@@ -307,7 +307,7 @@ pub(super) fn release_developer_objects(
     notify(
         core,
         "Runtime.releaseObjectGroup",
-        &crate::acp::browser::developer::release_params(),
+        &sage_acp_service::browser::developer::release_params(),
     );
 }
 

@@ -7,7 +7,7 @@ use tauri::State;
 use crate::project_registry::ProjectRegistryStore;
 use crate::state::AppState;
 use sage_acp_protocol::intent::ImageMediaType;
-pub(crate) use sage_acp_service::service::prompt_files::picked_images::{
+use sage_acp_service::service::prompt_files::picked_images::{
     PreparedImage, prepare_image, store_image,
 };
 use sage_db::database::Database;

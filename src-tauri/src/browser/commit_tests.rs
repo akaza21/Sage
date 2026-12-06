@@ -1,4 +1,5 @@
-use super::super::{BrowserTabs, browsing_history::BrowsingHistory, navigation};
+use super::super::{BrowserTabs, navigation};
+use sage_browser::browsing_history::BrowsingHistory;
 
 fn recorded_tab() -> (BrowserTabs<usize>, BrowsingHistory) {
     let history = BrowsingHistory::in_memory();

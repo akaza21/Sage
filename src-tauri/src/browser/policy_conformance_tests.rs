@@ -1,5 +1,5 @@
 use super::*;
-use crate::browser::{
+use sage_browser::{
     downloads::{DownloadRegistry, NavigationProvenance},
     site_permissions::{PermissionKind, RequestOutcome, SitePermissions},
 };

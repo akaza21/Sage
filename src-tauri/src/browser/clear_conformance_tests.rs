@@ -1,5 +1,6 @@
 use super::*;
-use crate::acp::browser::{
+use sage_acp_protocol::contract::{SageChatId, SageProjectId};
+use sage_acp_service::browser::{
     BrowserCapability, BrowserCommand, BrowserFailure, BrowserRequest, BrowserResult, BrowserScope,
     attachment::BrowserAttachments,
     permission::{
@@ -7,7 +8,6 @@ use crate::acp::browser::{
         BrowserPermissionGate, BrowserPermissionPrompt, PendingBrowserResult,
     },
 };
-use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 #[test]

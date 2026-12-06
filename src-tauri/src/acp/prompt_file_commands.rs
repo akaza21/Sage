@@ -1,12 +1,12 @@
-use crate::acp::service::prompt_files::{
+use crate::project_registry::ProjectRegistryStore;
+use crate::state::AppState;
+use sage_acp_service::service::prompt_files::{
     StagedFiles, attachment,
     draft::DraftOwner,
     picked_images::{self, DraftImage},
     read::{Picked, read_picked},
     release_detached,
 };
-use crate::project_registry::ProjectRegistryStore;
-use crate::state::AppState;
 use sage_images::attachment::ImageAttachedContext;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State, Window};

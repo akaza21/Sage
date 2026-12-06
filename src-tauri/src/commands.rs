@@ -13,9 +13,10 @@ use tauri::State;
 
 use crate::session_events::SessionEventStore;
 use crate::{
-    harnesses::{HarnessCatalog, SIMULATOR_DEFAULT_MODEL_ID, SIMULATOR_ID},
+    harnesses::{HarnessCatalog, SIMULATOR_DEFAULT_MODEL_ID},
     state::AppState,
 };
+use sage_acp_store::store::legacy_welcome::SIMULATOR_ID;
 use sage_domain::{
     chat::SimulatorTurnResult,
     harness::{HarnessDefinition, ModelOption},

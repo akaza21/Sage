@@ -73,7 +73,7 @@ fn preview_projection_is_discriminated_and_revision_is_lossless() {
     assert_eq!(value["kind"], "preview");
     assert_eq!(value["preview"]["previewRevision"], "1");
     assert!(value.get("projectionRevision").is_none());
-    assert!(serde_json::from_value::<crate::acp::ipc::ProjectionChangedV1>(value).is_err());
+    assert!(serde_json::from_value::<sage_acp_service::ipc::ProjectionChangedV1>(value).is_err());
 }
 
 #[test]

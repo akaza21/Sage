@@ -1,5 +1,5 @@
-use super::super::io;
 use super::choice::{Planned, Request};
+use sage_browser::downloads::io;
 
 pub(super) fn submit(
     request: Request,

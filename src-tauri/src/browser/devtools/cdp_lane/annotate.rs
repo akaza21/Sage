@@ -194,7 +194,7 @@ fn annotate_highlights_the_hovered_element_natively_and_leaving_clears_it() {
     assert!(overlay_event(&mut lane, "Overlay.nodeHighlightRequested").is_none());
 
     // What `devtools/picks.rs` does with the event on WebView2.
-    let named = crate::browser::devtools::cdp_port::inspect::hovered_node(&hovered.to_string())
+    let named = sage_browser::devtools::cdp_port::inspect::hovered_node(&hovered.to_string())
         .expect("the event names the node");
     lane.capability
         .port_mut()

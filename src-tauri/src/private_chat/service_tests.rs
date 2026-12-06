@@ -1,10 +1,3 @@
-use crate::acp::service::registry::{BindingProjectRoot, BindingRegistry};
-use crate::acp::service::*;
-use crate::acp::{
-    bindings::codex::CodexBindingRegistration,
-    runtime::ActivationMode,
-    store::{ActivateSessionCommand, StartSessionCommand},
-};
 use crate::{
     project_registry::{ProjectRegistryStore, create::ProjectCreateStore},
     workbench_persistence::store::WorkbenchStore,
@@ -13,6 +6,11 @@ use sage_acp_protocol::{
     contract::{ClientIntentId, ProjectGeneration, RuntimeEpoch, SageChatId, SageProjectId},
     intent::BindingId,
 };
+use sage_acp_service::runtime::ActivationMode;
+use sage_acp_service::service::registry::{BindingProjectRoot, BindingRegistry};
+use sage_acp_service::service::*;
+use sage_acp_store::store::{ActivateSessionCommand, StartSessionCommand};
+use sage_binding_codex::CodexBindingRegistration;
 use std::{fs, sync::Arc};
 
 #[cfg(all(windows, feature = "acp-fixture"))]
@@ -48,7 +46,7 @@ fn private_chat_session_uses_its_registered_folder_and_freezes_scope_before_a_tu
         let authority = database.selected_project_root_authority(&context).unwrap();
         let registry = BindingRegistry::new(CodexBindingRegistration::unavailable_for_test());
         registry.claude_sdk_admission().apply_discovery(Some(
-            &crate::harness_discovery::InstalledHarness {
+            &sage_acp_core::harness_discovery::InstalledHarness {
                 id: "claude-code",
                 executable: launcher,
                 version: Some("2.1.300".into()),

@@ -1,6 +1,6 @@
-use crate::acp::bindings::adapter::HarnessAdapter;
-use crate::acp::service::registry::BindingRegistry;
+use sage_acp_core::adapter::HarnessAdapter;
 use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId};
+use sage_acp_service::service::registry::BindingRegistry;
 use sage_binding_pi::fixture_admission;
 use std::fs;
 
@@ -75,7 +75,7 @@ fn fixture_registry_isolated_and_native_activation_revalidates_without_consuming
         )
         .unwrap()
     };
-    let mcp = crate::acp::mcp::McpAdmission::browser_stdio(
+    let mcp = sage_acp_core::mcp::McpAdmission::browser_stdio(
         selection.artifact_path.to_string_lossy().into_owned(),
         [
             ("SAGE_BROWSER_MCP_PIPE".into(), "pipe".into()),
@@ -90,7 +90,11 @@ fn fixture_registry_isolated_and_native_activation_revalidates_without_consuming
     fs::create_dir_all(&foreign).unwrap();
     assert!(
         binding
-            .launch(1, root(&foreign), &crate::acp::mcp::McpAdmission::default())
+            .launch(
+                1,
+                root(&foreign),
+                &sage_acp_core::mcp::McpAdmission::default()
+            )
             .is_err()
     );
     assert!(
@@ -101,8 +105,8 @@ fn fixture_registry_isolated_and_native_activation_revalidates_without_consuming
     );
     let mut native = admitted
         .into_factory(
-            crate::acp::service::registry::BindingProjectRoot::Pi(root(&project)),
-            crate::acp::mcp::McpAdmission::default(),
+            sage_acp_service::service::registry::BindingProjectRoot::Pi(root(&project)),
+            sage_acp_core::mcp::McpAdmission::default(),
         )
         .construct(
             RuntimeEpoch::new(1).unwrap(),
@@ -121,7 +125,11 @@ fn fixture_registry_isolated_and_native_activation_revalidates_without_consuming
     assert_native_activation(native, &binding, &selection);
     assert!(
         binding
-            .launch(1, root(&project), &crate::acp::mcp::McpAdmission::default())
+            .launch(
+                1,
+                root(&project),
+                &sage_acp_core::mcp::McpAdmission::default()
+            )
             .is_err()
     );
     fs::write(artifact, b"changed artifact!").unwrap();
@@ -130,19 +138,17 @@ fn fixture_registry_isolated_and_native_activation_revalidates_without_consuming
 }
 
 fn assert_native_activation(
-    mut runtime: crate::acp::bindings::runtime::NativeRuntime,
+    mut runtime: sage_acp_core::runtime::NativeRuntime,
     binding: &fixture_admission::PiFixtureBinding,
     selection: &sage_acp_core::fixture_selection::FixtureSelection,
 ) {
-    use crate::acp::{
-        runtime::{
-            ActivationFlush, ActivationIntent, ActivationJournal, ActivationJournalError,
-            ActivationMode, ActivationPump, ActivationReceipt, ActivationTransport,
-        },
-        store::CompleteActivationCommand,
-        transport::{FrameWriteOutcome, OutboundFrame},
-    };
+    use sage_acp_core::transport::{FrameWriteOutcome, OutboundFrame};
     use sage_acp_protocol::contract::{ProjectionRevision, SageChatId, SageProjectId};
+    use sage_acp_service::runtime::{
+        ActivationFlush, ActivationIntent, ActivationJournal, ActivationJournalError,
+        ActivationMode, ActivationPump, ActivationReceipt, ActivationTransport,
+    };
+    use sage_acp_store::store::CompleteActivationCommand;
 
     struct Journal(Option<CompleteActivationCommand>);
     impl ActivationJournal for Journal {
@@ -176,7 +182,7 @@ fn assert_native_activation(
     }
 
     struct Resources;
-    impl crate::acp::bindings::adapter::ResourceMapper for Resources {
+    impl sage_acp_core::adapter::ResourceMapper for Resources {
         fn map_existing(
             &self,
             _: &str,
@@ -194,7 +200,7 @@ fn assert_native_activation(
         session_id: SageAgentSessionId::parse("fixture-native-session").unwrap(),
         runtime_epoch: RuntimeEpoch::new(1).unwrap(),
     };
-    let channel = std::sync::Arc::new(crate::acp::session_config::ConfigChannel::default());
+    let channel = std::sync::Arc::new(sage_acp_store::session_config::ConfigChannel::default());
     channel.reserve(owner.clone());
     runtime.attach_config(owner.clone(), channel.clone());
     let registry = BindingRegistry::desktop_pi_fixture(selection.clone()).unwrap();

@@ -7,10 +7,9 @@ use super::{
     usage::{AcpUsageRequest, current_owner},
     *,
 };
-use crate::acp::{
-    errors::SessionControlError, ipc::AcpUnavailableReason, mcp::inventory::McpInventory,
-};
+use sage_acp_core::{errors::SessionControlError, mcp::inventory::McpInventory};
 use sage_acp_protocol::contract::{RequiredText, RuntimeEpoch, SageAgentSessionId};
+use sage_acp_service::ipc::AcpUnavailableReason;
 use serde::Deserialize;
 
 /// Names a server of one live runtime.
@@ -93,12 +92,12 @@ pub(crate) async fn sign_in_acp_mcp_server(
 ) -> Result<(), AcpIpcError> {
     let (runtime, name) = request.split();
     // Codex starts a login only when Sage can open its page.
-    if !crate::system_browser::available() {
+    if !sage_acp_core::system_browser::available() {
         return Err(no_browser());
     }
     let owner = live_owner(&state, runtime).await?;
     let url = blocking(app, move |state| state.acp.sign_in_mcp_server(owner, name)).await?;
-    crate::system_browser::open_https(url.as_str()).map_err(|_| no_browser())
+    sage_acp_core::system_browser::open_https(url.as_str()).map_err(|_| no_browser())
 }
 
 fn no_browser() -> AcpIpcError {

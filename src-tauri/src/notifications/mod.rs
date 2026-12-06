@@ -6,11 +6,10 @@ mod platform;
 mod receipts;
 mod visibility;
 
-use crate::{
-    acp::ipc::ProjectionChangedV1, settings_store::NotificationPreference, state::AppState,
-};
+use crate::{settings_store::NotificationPreference, state::AppState};
 pub use commands::*;
 use receipts::Event;
+use sage_acp_service::ipc::ProjectionChangedV1;
 use std::sync::{
     Arc, Mutex, OnceLock,
     atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering},

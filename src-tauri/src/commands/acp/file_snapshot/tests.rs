@@ -1,6 +1,6 @@
 use super::*;
-use crate::acp::ipc::{AcpConflictResource, AcpUnavailableReason};
 use sage_acp_protocol::contract::ProjectionRevision;
+use sage_acp_service::ipc::{AcpConflictResource, AcpUnavailableReason};
 
 #[test]
 fn snapshot_read_failures_preserve_the_frontend_ipc_contract() {

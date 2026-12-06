@@ -18,18 +18,18 @@ pub(crate) async fn send_acp_turn_inner(
     };
     // A clean refusal while Sage switches branches. The store re-checks the
     // lease inside the PrepareTurn commit, which is the actual guarantee.
-    let pause = crate::repository_mutation_guard::project_pause(
+    let pause = sage_acp_service::repository_mutation_guard::project_pause(
         &state.database.connection(),
         project.as_str(),
     )
     .map_err(|error| {
         session_operations::prompt_not_dispatched(errors::store_error(
-            crate::acp::store::StoreError::Database(error),
+            sage_acp_store::store::StoreError::Database(error),
         ))
     })?;
     if let Some(pause) = pause {
         return Err(session_operations::prompt_not_dispatched(
-            errors::store_error(crate::acp::store::StoreError::RepositoryBusy(pause)),
+            errors::store_error(sage_acp_store::store::StoreError::RepositoryBusy(pause)),
         ));
     }
     session_operations::send_acp_turn(state, request)
@@ -37,7 +37,7 @@ pub(crate) async fn send_acp_turn_inner(
         .map_err(|mut failure| {
             failure.failure = errors::persisted_sign_in_error(
                 state,
-                crate::acp::store::commands::sign_in_evidence::RefusalCommand {
+                sage_acp_store::store::commands::sign_in_evidence::RefusalCommand {
                     project_id: project.as_str(),
                     chat_id: chat.as_str(),
                     client_intent_id: intent.as_str(),

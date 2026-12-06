@@ -9,7 +9,7 @@ use uuid::Uuid;
 fn complete_legacy_upgrade_for_runtime(path: &Path) {
     let mut connection = Connection::open(path).unwrap();
     crate::project_migration::migrate(&mut connection).unwrap();
-    crate::acp::migration::complete_v4_upgrade_for_test(&mut connection).unwrap();
+    sage_acp_store::migration::complete_v4_upgrade_for_test(&mut connection).unwrap();
     connection.close().unwrap();
 }
 
@@ -132,7 +132,7 @@ fn migrates_legacy_root_tabs_session_and_dirty_buffer() {
         .unwrap();
     assert_eq!(
         versions,
-        (1..=i64::from(crate::acp::migration::CURRENT_SCHEMA_VERSION)).collect::<Vec<i64>>()
+        (1..=i64::from(sage_acp_store::migration::CURRENT_SCHEMA_VERSION)).collect::<Vec<i64>>()
     );
     let abort_trigger: String = connection
         .query_row(

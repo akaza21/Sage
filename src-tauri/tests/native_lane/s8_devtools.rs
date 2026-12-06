@@ -1,12 +1,10 @@
 use std::time::Duration;
 
-use sage_lib::{
-    acp::browser::{
-        BrowserAction, BrowserCommand, BrowserResult, ElementHandle, FillSecret, SnapshotNode,
-        WaitCondition,
-    },
-    native_lane::{AgentTab, Lane},
+use sage_acp_service::browser::{
+    BrowserAction, BrowserCommand, BrowserResult, ElementHandle, FillSecret, SnapshotNode,
+    WaitCondition,
 };
+use sage_lib::native_lane::{AgentTab, Lane};
 use serde_json::{Value, json};
 
 use crate::{

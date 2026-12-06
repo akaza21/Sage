@@ -1,5 +1,5 @@
 use super::BrowserTabs;
-pub(super) use sage_browser::favicon::{MAX_FAVICON_BYTES, admitted_data_url};
+use sage_browser::favicon::admitted_data_url;
 
 impl<T> BrowserTabs<T> {
     pub(super) fn set_favicon_png(

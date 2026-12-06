@@ -7,7 +7,7 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
 };
 use windows_core::{HRESULT, PCWSTR, implement};
 
-use crate::acp::browser::BrowserFailure;
+use sage_acp_service::browser::BrowserFailure;
 
 type Completed = Box<dyn FnOnce(Result<String, BrowserFailure>) -> windows_core::Result<()>>;
 

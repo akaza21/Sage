@@ -1,23 +1,23 @@
-use crate::acp::{
-    bindings::codex::CodexDiscoveryRunError,
-    ipc::{
-        AcpCapacityResource, AcpConflictResource, AcpIpcError, AcpUnavailableReason, IntentError,
-    },
-    store::StoreError,
-};
 use sage_acp_protocol::{contract::SafeText, page_admission::PageAdmissionError};
+use sage_acp_service::ipc::{
+    AcpCapacityResource, AcpConflictResource, AcpIpcError, AcpUnavailableReason, IntentError,
+};
+use sage_acp_store::store::StoreError;
+use sage_binding_codex::CodexDiscoveryRunError;
 use sage_process::error::LaunchError;
 
-pub(super) fn dispatch_error(error: crate::acp::service::SessionDispatchError) -> AcpIpcError {
+pub(super) fn dispatch_error(
+    error: sage_acp_service::service::SessionDispatchError,
+) -> AcpIpcError {
     match error {
-        crate::acp::service::SessionDispatchError::Binding => binding_unavailable(),
-        crate::acp::service::SessionDispatchError::Operation(error) => session_error(error),
+        sage_acp_service::service::SessionDispatchError::Binding => binding_unavailable(),
+        sage_acp_service::service::SessionDispatchError::Operation(error) => session_error(error),
     }
 }
 
 pub(super) fn persisted_sign_in_error(
     state: &crate::state::AppState,
-    command: crate::acp::store::commands::sign_in_evidence::RefusalCommand<'_>,
+    command: sage_acp_store::store::commands::sign_in_evidence::RefusalCommand<'_>,
     mut failure: AcpIpcError,
 ) -> AcpIpcError {
     if let AcpIpcError::SignInRequired { terminal_at, .. } = &mut failure {
@@ -29,7 +29,7 @@ pub(super) fn persisted_sign_in_error(
                 return failure;
             }
         };
-        match crate::acp::store::commands::sign_in_evidence::command_terminal_at(
+        match sage_acp_store::store::commands::sign_in_evidence::command_terminal_at(
             &mut connection,
             command,
             refused_at,
@@ -60,67 +60,77 @@ fn launch_step(error: LaunchError) -> &'static str {
     }
 }
 
-pub(super) fn session_error(error: crate::acp::service::CodexSessionError) -> AcpIpcError {
+pub(super) fn session_error(error: sage_acp_service::service::CodexSessionError) -> AcpIpcError {
     tracing::warn!(
         acp_failure = ?error,
         "ACP session request failed"
     );
     match error {
-        crate::acp::service::CodexSessionError::Binding(_) => binding_unavailable(),
-        crate::acp::service::CodexSessionError::RewindUnavailable => {
+        sage_acp_service::service::CodexSessionError::Binding(_) => binding_unavailable(),
+        sage_acp_service::service::CodexSessionError::RewindUnavailable => {
             AcpIpcError::RecoveryRequired {
                 message: safe_message(
                     "The pending undo could not be applied. The session was not resumed; the rewind remains pending.",
                 ),
             }
         }
-        crate::acp::service::CodexSessionError::Intent => AcpIpcError::Conflict {
+        sage_acp_service::service::CodexSessionError::Intent => AcpIpcError::Conflict {
             resource: AcpConflictResource::Session,
             message: safe_message("The native session identity is stale or foreign."),
         },
-        crate::acp::service::CodexSessionError::SteerOutcomeUnknown => AcpIpcError::Conflict {
-            resource: AcpConflictResource::SteerOutcomeUnknown,
-            message: safe_message(
-                "Steer acknowledgement timed out. The message may have been delivered; the session is still live. Retry the queued message explicitly.",
-            ),
-        },
-        crate::acp::service::CodexSessionError::Capacity => AcpIpcError::Capacity {
+        sage_acp_service::service::CodexSessionError::SteerOutcomeUnknown => {
+            AcpIpcError::Conflict {
+                resource: AcpConflictResource::SteerOutcomeUnknown,
+                message: safe_message(
+                    "Steer acknowledgement timed out. The message may have been delivered; the session is still live. Retry the queued message explicitly.",
+                ),
+            }
+        }
+        sage_acp_service::service::CodexSessionError::Capacity => AcpIpcError::Capacity {
             resource: AcpCapacityResource::LiveTree,
             limit: sage_core::limits::LIMITS.process.operational_live_trees,
             message: safe_message("The native live runtime capacity is occupied."),
         },
-        crate::acp::service::CodexSessionError::RepositoryBusy(pause) => AcpIpcError::Rejected {
-            message: safe_message(pause.message()),
-        },
-        crate::acp::service::CodexSessionError::PromptRefused(reason) => AcpIpcError::Rejected {
-            message: safe_message(reason),
-        },
-        crate::acp::service::CodexSessionError::CapacityAnswering => AcpIpcError::Capacity {
+        sage_acp_service::service::CodexSessionError::RepositoryBusy(pause) => {
+            AcpIpcError::Rejected {
+                message: safe_message(pause.message()),
+            }
+        }
+        sage_acp_service::service::CodexSessionError::PromptRefused(reason) => {
+            AcpIpcError::Rejected {
+                message: safe_message(reason),
+            }
+        }
+        sage_acp_service::service::CodexSessionError::CapacityAnswering => AcpIpcError::Capacity {
             resource: AcpCapacityResource::LiveTree,
             limit: sage_core::limits::LIMITS.process.operational_live_trees,
             message: safe_message(
                 "Every live agent is busy, and an idle one is still answering a request; try again in a moment.",
             ),
         },
-        crate::acp::service::CodexSessionError::SignInRequired => AcpIpcError::SignInRequired {
-            terminal_at: None,
-            message: safe_message("The harness requires sign-in before it can continue."),
-        },
-        crate::acp::service::CodexSessionError::Recovery => AcpIpcError::RecoveryRequired {
+        sage_acp_service::service::CodexSessionError::SignInRequired => {
+            AcpIpcError::SignInRequired {
+                terminal_at: None,
+                message: safe_message("The harness requires sign-in before it can continue."),
+            }
+        }
+        sage_acp_service::service::CodexSessionError::Recovery => AcpIpcError::RecoveryRequired {
             message: safe_message("The native runtime requires authoritative recovery."),
         },
-        crate::acp::service::CodexSessionError::LaunchFailure(error) => {
+        sage_acp_service::service::CodexSessionError::LaunchFailure(error) => {
             launch_failed(launch_step(error))
         }
-        crate::acp::service::CodexSessionError::LaunchSetup(error) => launch_failed(error.step()),
-        crate::acp::service::CodexSessionError::Session(
-            crate::acp::runtime::SessionCoordinatorError::BootstrapRequired,
+        sage_acp_service::service::CodexSessionError::LaunchSetup(error) => {
+            launch_failed(error.step())
+        }
+        sage_acp_service::service::CodexSessionError::Session(
+            sage_acp_service::runtime::SessionCoordinatorError::BootstrapRequired,
         ) => AcpIpcError::RecoveryRequired {
             message: safe_message("Native activation requires authoritative projection recovery."),
         },
-        crate::acp::service::CodexSessionError::Session(
-            crate::acp::runtime::SessionCoordinatorError::Journal(
-                crate::acp::runtime::JournalError::Store(StoreError::Conflict {
+        sage_acp_service::service::CodexSessionError::Session(
+            sage_acp_service::runtime::SessionCoordinatorError::Journal(
+                sage_acp_service::runtime::JournalError::Store(StoreError::Conflict {
                     resource: "chatSessionHead",
                 }),
             ),
@@ -130,7 +140,7 @@ pub(super) fn session_error(error: crate::acp::service::CodexSessionError) -> Ac
                 "This Chat already belongs to another harness session; start a new Chat.",
             ),
         },
-        crate::acp::service::CodexSessionError::Session(_) => AcpIpcError::RecoveryRequired {
+        sage_acp_service::service::CodexSessionError::Session(_) => AcpIpcError::RecoveryRequired {
             message: safe_message(
                 "Native activation coordination failed safely; reload authoritative history.",
             ),

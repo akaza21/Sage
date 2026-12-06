@@ -4,10 +4,10 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 use tauri::{Manager, Webview};
 
-use crate::acp::browser::{
+use crate::browser::BrowserState;
+use sage_acp_service::browser::{
     BrowserFailure, attachment::DeveloperScope, permission::BrowserDispatchPermit,
 };
-use crate::browser::BrowserState;
 
 mod completion;
 mod native;
@@ -21,7 +21,7 @@ pub(in crate::browser) struct Session {
     webview: Webview,
     slot: Weak<SharedSlot>,
     state: Mutex<State>,
-    pub(super) serializer: super::cdp_port::evaluate::Serializer,
+    pub(super) serializer: sage_browser::devtools::cdp_port::evaluate::Serializer,
 }
 
 #[derive(Default)]

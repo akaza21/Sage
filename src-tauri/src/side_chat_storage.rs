@@ -33,7 +33,7 @@ pub(crate) fn validate_parent(
 }
 
 pub(crate) fn is_temporary(connection: &rusqlite::Connection, chat_id: &str) -> AppResult<bool> {
-    crate::acp::store::chat_fork::is_temporary(connection, chat_id).db()
+    sage_acp_store::store::chat_fork::is_temporary(connection, chat_id).db()
 }
 
 pub(crate) fn refuse_persistence(

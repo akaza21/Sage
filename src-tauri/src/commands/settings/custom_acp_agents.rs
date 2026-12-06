@@ -1,10 +1,8 @@
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use crate::{
-    acp::bindings::standard_acp::custom_executable::check_custom_executable,
-    settings_store::{CustomAcpAgent, CustomAcpAgentDraft},
-    state::AppState,
-};
+use crate::{settings_store::CustomAcpAgentDraft, state::AppState};
+use sage_acp_core::custom_agent::CustomAcpAgent;
+use sage_binding_acp::custom_executable::check_custom_executable;
 
 #[tauri::command]
 pub(crate) async fn custom_acp_agents(
@@ -95,10 +93,8 @@ pub(crate) fn apply_saved(state: &AppState) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        acp::bindings::standard_acp::custom_executable::write_test_executable,
-        settings_store::CustomAcpAgentDraft,
-    };
+    use crate::settings_store::CustomAcpAgentDraft;
+    use sage_binding_acp::custom_executable::write_test_executable;
 
     fn draft(executable: &std::path::Path) -> CustomAcpAgentDraft {
         CustomAcpAgentDraft {

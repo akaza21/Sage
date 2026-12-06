@@ -3,9 +3,9 @@ use std::time::{Duration, Instant};
 use serde_json::{Map, Value, json};
 
 use super::{Lane, handle};
-use crate::acp::browser::developer::DEVELOPER_OBJECT_GROUP;
-use crate::acp::browser::{BrowserAction, BrowserCommand, BrowserFailure, BrowserResult};
-use crate::browser::devtools::transport::CdpTransport;
+use sage_acp_service::browser::developer::DEVELOPER_OBJECT_GROUP;
+use sage_acp_service::browser::{BrowserAction, BrowserCommand, BrowserFailure, BrowserResult};
+use sage_browser::devtools::transport::CdpTransport;
 
 fn object_marker() -> Value {
     json!({"kind":"object", "preview":false, "reason":"not-inspectable-within-budget"})

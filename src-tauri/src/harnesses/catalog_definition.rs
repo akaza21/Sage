@@ -2,7 +2,7 @@ use sage_domain::harness::{HarnessDefinition, HarnessTransport};
 
 pub(super) fn annotate_binding(
     definition: &mut HarnessDefinition,
-    record: &crate::acp::service::registry::BindingRecord,
+    record: &sage_acp_service::service::registry::BindingRecord,
 ) {
     definition.requires_project_root = record.requires_project_root();
     match record.bound_build() {
@@ -10,12 +10,13 @@ pub(super) fn annotate_binding(
             definition.bound_version = safe_display_version(&bound.reported_version);
             definition.characterisation = Some(bound.characterisation);
             definition.account_model_discovery = bound.account_model_discovery;
-            definition.access_modes = crate::acp::service::registry::access::starting_access_modes(
-                record.access_policy_binding_id(),
-                &bound.reported_version,
-                bound.characterisation.runs_tested_features(),
-                bound.start_mode,
-            );
+            definition.access_modes =
+                sage_acp_service::service::registry::access::starting_access_modes(
+                    record.access_policy_binding_id(),
+                    &bound.reported_version,
+                    bound.characterisation.runs_tested_features(),
+                    bound.start_mode,
+                );
         }
         None => {
             definition.unavailable_reason = record.unavailable_reason();
@@ -102,14 +103,15 @@ impl super::HarnessCatalog {
     pub(crate) fn onboarding_definitions(&self) -> Vec<HarnessDefinition> {
         let mut definitions = self.definitions();
         for definition in &mut definitions {
-            if let Some(spec) = crate::harness_discovery::known_harness_spec(&definition.id) {
+            if let Some(spec) = sage_acp_core::harness_discovery::known_harness_spec(&definition.id)
+            {
                 definition.install_command = spec.install_command.map(str::to_owned);
                 definition.config_dir_env_var = spec.config_dir_env_var.map(str::to_owned);
             }
             if let Some((installed, source)) = self.discovered_with_source(&definition.id) {
-                definition.resolved_path = Some(crate::harness_discovery::clean_display_path(
-                    &installed.executable,
-                ));
+                definition.resolved_path = Some(
+                    sage_acp_core::harness_discovery::clean_display_path(&installed.executable),
+                );
                 definition.binary_source = source.map(Into::into);
             }
         }
@@ -189,12 +191,12 @@ mod tests {
             "/usr/local/bin/claude"
         };
         catalog.apply_presence_with_sources(vec![(
-            crate::harness_discovery::InstalledHarness {
+            sage_acp_core::harness_discovery::InstalledHarness {
                 id: "claude-code",
                 executable: std::path::PathBuf::from(path),
                 version: Some("2.1.0".into()),
             },
-            crate::harness_discovery::DiscoverySource::Override,
+            sage_acp_core::harness_discovery::DiscoverySource::Override,
         )]);
 
         let bootstrap = catalog.definitions();

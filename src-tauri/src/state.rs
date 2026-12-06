@@ -4,17 +4,15 @@ use sage_core::error::AppResult;
 
 use crate::project_registry::ProjectRegistryStore;
 use crate::{
-    acp::{
-        ipc::{ACP_PROJECTION_CHANGED_EVENT, ProjectionChangedV1},
-        runtime::{NotificationError, NotificationSink, NotificationSinkFuture},
-        service::AcpService,
-        service::registry::BindingRegistry,
-    },
-    editor_coordination::EditorOperationCoordinator,
-    harnesses::HarnessCatalog,
+    editor_coordination::EditorOperationCoordinator, harnesses::HarnessCatalog,
     settings_store::SettingsStore,
 };
 use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId};
+use sage_acp_service::{
+    ipc::{ACP_PROJECTION_CHANGED_EVENT, ProjectionChangedV1},
+    runtime::{NotificationError, NotificationSink, NotificationSinkFuture},
+    service::{AcpService, registry::BindingRegistry},
+};
 use sage_db::database::Database;
 use tauri::Manager;
 
@@ -71,7 +69,7 @@ pub struct AppState {
     pub settings: SettingsStore,
     pub acp: AcpService,
     pub harnesses: HarnessCatalog,
-    pub harness_version_cache: crate::harness_discovery::DisplayVersionCache,
+    pub harness_version_cache: sage_acp_core::harness_discovery::DisplayVersionCache,
     pub editor_operations: EditorOperationCoordinator,
     pub project_transitions: ProjectTransitionLock,
     pub startup_recovery_notice: Option<String>,
@@ -82,7 +80,7 @@ pub struct AppState {
 impl AppState {
     pub(crate) fn release_idle_runtimes_periodically(app: tauri::AppHandle) {
         tauri::async_runtime::spawn(async move {
-            let interval = crate::acp::service::AcpService::IDLE_SWEEP_INTERVAL;
+            let interval = sage_acp_service::service::AcpService::IDLE_SWEEP_INTERVAL;
             let mut sweeps =
                 tokio::time::interval_at(tokio::time::Instant::now() + interval, interval);
             sweeps.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -152,7 +150,7 @@ impl AppState {
             settings,
             acp,
             harnesses: HarnessCatalog::with_registry(registry),
-            harness_version_cache: crate::harness_discovery::DisplayVersionCache::default(),
+            harness_version_cache: sage_acp_core::harness_discovery::DisplayVersionCache::default(),
             editor_operations: EditorOperationCoordinator::default(),
             project_transitions: ProjectTransitionLock::new(transition_epoch),
             startup_recovery_notice: trash_recovery.map(|recovery| recovery.notice),
@@ -234,7 +232,7 @@ impl AppState {
             let _ = goal_app.emit("acp-goal-changed-v1", notice);
         }));
         acp.set_mcp_notice_sink(std::sync::Arc::new(
-            move |notice: crate::acp::mcp::McpChangedV1| {
+            move |notice: sage_acp_core::mcp::McpChangedV1| {
                 use tauri::Emitter;
                 let _ = mcp_app.emit("acp-mcp-changed-v1", notice);
             },
@@ -251,7 +249,7 @@ impl AppState {
             settings,
             acp,
             harnesses,
-            harness_version_cache: crate::harness_discovery::DisplayVersionCache::default(),
+            harness_version_cache: sage_acp_core::harness_discovery::DisplayVersionCache::default(),
             editor_operations: EditorOperationCoordinator::default(),
             project_transitions: ProjectTransitionLock::new(transition_epoch),
             startup_recovery_notice: trash_recovery.map(|recovery| recovery.notice),
@@ -265,7 +263,7 @@ impl AppState {
         database: Database,
         settings: SettingsStore,
         app: tauri::AppHandle,
-        binding: crate::acp::service::CharacterizationBinding,
+        binding: sage_acp_service::service::CharacterizationBinding,
     ) -> AppResult<Self> {
         let trash_recovery =
             crate::commands::editor::resource_trash::recover_pending_at_startup(&database)?;
@@ -292,7 +290,7 @@ impl AppState {
             settings,
             acp,
             harnesses: HarnessCatalog::with_registry_and_characterization(registry),
-            harness_version_cache: crate::harness_discovery::DisplayVersionCache::default(),
+            harness_version_cache: sage_acp_core::harness_discovery::DisplayVersionCache::default(),
             editor_operations: EditorOperationCoordinator::default(),
             project_transitions: ProjectTransitionLock::new(transition_epoch),
             startup_recovery_notice: trash_recovery.map(|recovery| recovery.notice),
@@ -304,7 +302,7 @@ impl AppState {
     #[cfg(all(test, windows, feature = "acp-fixture"))]
     pub(crate) fn try_new_characterization(
         database: Database,
-        binding: crate::acp::service::CharacterizationBinding,
+        binding: sage_acp_service::service::CharacterizationBinding,
     ) -> AppResult<Self> {
         let settings = SettingsStore::in_memory()?;
         settings.editor_settings()?;
@@ -326,7 +324,7 @@ impl AppState {
             settings,
             acp,
             harnesses: HarnessCatalog::with_registry_and_characterization(registry),
-            harness_version_cache: crate::harness_discovery::DisplayVersionCache::default(),
+            harness_version_cache: sage_acp_core::harness_discovery::DisplayVersionCache::default(),
             editor_operations: EditorOperationCoordinator::default(),
             project_transitions: ProjectTransitionLock::new(transition_epoch),
             startup_recovery_notice: trash_recovery.map(|recovery| recovery.notice),
@@ -344,8 +342,8 @@ impl AppState {
 struct DesktopProjectionSink {
     app: tauri::AppHandle,
     database: Database,
-    routes: std::sync::Mutex<crate::acp::ipc::ProjectionNoticeRoutes>,
-    deltas: std::sync::Mutex<crate::acp::store::projection_delta::ProjectionDeltaTracker>,
+    routes: std::sync::Mutex<sage_acp_service::ipc::ProjectionNoticeRoutes>,
+    deltas: std::sync::Mutex<sage_acp_store::store::projection_delta::ProjectionDeltaTracker>,
 }
 
 impl DesktopProjectionSink {
@@ -370,7 +368,7 @@ impl NotificationSink for DesktopProjectionSink {
                 .routes
                 .lock()
                 .unwrap_or_else(|error| error.into_inner());
-            match crate::acp::ipc::route_projection_notice(&mut routes, event) {
+            match sage_acp_service::ipc::route_projection_notice(&mut routes, event) {
                 Ok(event) => {
                     drop(routes);
                     let delta = {
@@ -384,13 +382,14 @@ impl NotificationSink for DesktopProjectionSink {
                     if let Some(delta) = delta {
                         let _ = self
                             .app
-                            .emit(crate::acp::ipc::ACP_PROJECTION_DELTA_EVENT, delta);
+                            .emit(sage_acp_service::ipc::ACP_PROJECTION_DELTA_EVENT, delta);
                     }
                     self.app.emit(ACP_PROJECTION_CHANGED_EVENT, event)
                 }
-                Err(child) => self
-                    .app
-                    .emit(crate::acp::ipc::ACP_CHILD_PROJECTION_CHANGED_EVENT, child),
+                Err(child) => self.app.emit(
+                    sage_acp_service::ipc::ACP_CHILD_PROJECTION_CHANGED_EVENT,
+                    child,
+                ),
             }
             .map_err(|_| NotificationError::SinkUnavailable)
         })

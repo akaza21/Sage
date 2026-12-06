@@ -43,14 +43,11 @@ pub use chat_access::{ACCESS_CONFIRMATION_MILLIS, forget_removed_chat_access};
 #[cfg(test)]
 pub(crate) use chat_read_marks::MAX_CHAT_READ_MARKS;
 pub use chat_read_marks::{ChatReadMark, ChatReadMarkWrite, ChatReadMarks};
-pub use custom_acp_agents::{
-    CustomAcpAgent, CustomAcpAgentDraft, custom_acp_number, validate_custom_acp_agent,
-};
+pub use custom_acp_agents::{CustomAcpAgentDraft, validate_custom_acp_agent};
 pub use editor_settings::{EditorSettings, EditorValue};
 pub use harness_overrides::HarnessOverride;
 pub use new_chat_defaults::NewChatDefaults;
 use sage_core::error::{AppError, AppResult};
-pub use title_preferences::TitlePreferences;
 #[cfg(test)]
 pub use ui_appearance::UiDensity;
 pub use ui_appearance::{UiAppearance, UiTheme};

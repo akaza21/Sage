@@ -35,7 +35,7 @@ impl BrowserCapabilityDispatch for AttachedTabPort<'_> {
         let generation = self.lease.resource_generation();
         let cdp = matches!(
             request.command,
-            crate::acp::browser::BrowserCommand::Cdp { .. }
+            sage_acp_service::browser::BrowserCommand::Cdp { .. }
         );
         let operation = if cdp {
             None

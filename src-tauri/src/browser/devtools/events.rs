@@ -1,5 +1,3 @@
-pub(crate) use sage_browser::devtools::events::*;
-
 #[cfg(windows)]
 mod native;
 #[cfg(windows)]

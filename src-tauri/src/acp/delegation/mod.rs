@@ -8,7 +8,6 @@ mod mcp_transport;
 pub(crate) mod store;
 mod store_queries;
 
-pub(crate) use crate::acp::core::host_tools::AGENTS_MCP_SERVER_NAME;
 pub(crate) const AGENTS_MCP_BRIDGE_ARG: &str = "--agents-mcp-bridge";
 pub(crate) const AGENTS_MCP_ADDR_ENV: &str = "SAGE_AGENTS_MCP_ADDR";
 pub(crate) const AGENTS_MCP_TOKEN_ENV: &str = "SAGE_AGENTS_MCP_TOKEN";

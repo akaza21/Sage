@@ -1,13 +1,13 @@
 use tauri::{AppHandle, Emitter, State};
 
 use super::BrowserState;
+use sage_browser::downloads::{DownloadView, NavigationProvenance, cancel_after_native};
 
 #[cfg(windows)]
 mod native;
 pub(crate) mod show;
 #[cfg(windows)]
 pub(super) use native::{cancel_native, register_native};
-pub(crate) use sage_browser::downloads::*;
 #[cfg(test)]
 #[path = "downloads/folder_settings_tests.rs"]
 mod folder_settings_tests;

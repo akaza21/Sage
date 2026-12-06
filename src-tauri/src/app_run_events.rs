@@ -11,16 +11,16 @@ use exit_cleanup::GIT_EXIT;
 #[derive(Debug, PartialEq, Eq)]
 enum ExitRequestOutcome {
     Allowed,
-    AllowedAfterRetry(crate::acp::runtime::HostError),
+    AllowedAfterRetry(sage_acp_service::runtime::HostError),
     AllowedAfterFailedRetry {
-        first_error: crate::acp::runtime::HostError,
-        retry_error: crate::acp::runtime::HostError,
+        first_error: sage_acp_service::runtime::HostError,
+        retry_error: sage_acp_service::runtime::HostError,
     },
-    Deferred(crate::acp::runtime::HostError),
+    Deferred(sage_acp_service::runtime::HostError),
 }
 
 fn handle_exit_request(
-    mut shutdown: impl FnMut() -> Result<(), crate::acp::runtime::HostError>,
+    mut shutdown: impl FnMut() -> Result<(), sage_acp_service::runtime::HostError>,
     prevent_exit: impl FnOnce(),
     window_gone: bool,
 ) -> ExitRequestOutcome {
@@ -58,7 +58,7 @@ pub(crate) fn handle_run_event(app_handle: &AppHandle, event: RunEvent) {
         } if label == "main"
     ) || matches!(&event, RunEvent::Exit)
     {
-        if !GIT_EXIT.finished() && !crate::workspace_notify::cancel_all_workspace_watches() {
+        if !GIT_EXIT.finished() && !sage_workspace_notify::cancel_all_workspace_watches() {
             warn!("workspace watcher Git cleanup did not settle before window teardown");
             GIT_EXIT.start(app_handle.clone(), 0);
         }
@@ -87,7 +87,7 @@ pub(crate) fn handle_run_event(app_handle: &AppHandle, event: RunEvent) {
             .state::<BrowserState>()
             .clear_teardown_after_window_destroy();
         app_handle
-            .state::<crate::browser::passwords::PasswordsState>()
+            .state::<sage_browser::passwords::PasswordsState>()
             .clear_clipboard_on_exit();
         if let Some(voice) = app_handle.try_state::<crate::voice_input::VoiceInputState>() {
             voice.shutdown();
@@ -101,7 +101,7 @@ pub(crate) fn handle_run_event(app_handle: &AppHandle, event: RunEvent) {
         // the same budget the lanes' shutdown has.
         if !state
             .archive_releases
-            .wait_settled(crate::acp::service::explicit_close_deadline())
+            .wait_settled(sage_acp_service::service::explicit_close_deadline())
         {
             warn!("an archived Chat's runtime release did not settle before exit");
         }
@@ -118,7 +118,7 @@ pub(crate) fn handle_run_event(app_handle: &AppHandle, event: RunEvent) {
         );
         if !matches!(&outcome, ExitRequestOutcome::Deferred(_))
             && GIT_EXIT.defer(
-                crate::workspace_notify::cancel_all_workspace_watches,
+                sage_workspace_notify::cancel_all_workspace_watches,
                 || api.prevent_exit(),
                 || GIT_EXIT.start(app_handle.clone(), code.unwrap_or(0)),
             )

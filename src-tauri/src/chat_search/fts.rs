@@ -110,7 +110,7 @@ pub(super) fn load_fts_matches(
             cached.as_deref()
         } else {
             let found = map_deadline(
-                crate::session_events::legacy_welcome::turn_id(connection, &hit.chat_id),
+                sage_acp_store::store::legacy_welcome::turn_id(connection, &hit.chat_id),
                 started,
                 deadline,
             )?;
@@ -131,7 +131,7 @@ pub(super) fn load_fts_matches(
                 .query_row(
                     concat!(
                         "SELECT EXISTS(SELECT 1 FROM turns t WHERE t.session_id=?1 AND t.id=?2 AND ",
-                        crate::acp::store::turn_undo::visible_turn!("t.session_id", "t.id"),
+                        sage_acp_store::store::turn_undo::visible_turn!("t.session_id", "t.id"),
                         ")"
                     ),
                     params![&hit.session_id, &hit.turn_id],

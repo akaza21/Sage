@@ -3,9 +3,10 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, Webview};
 
 use super::{
-    BrowserHistory, BrowserState, BrowserTab, BrowserTabs, admit_url, downloads, lifecycle,
-    platform::{self, BrowserPlatformBridge},
+    BrowserHistory, BrowserState, BrowserTab, BrowserTabs, lifecycle, platform,
+    platform::BrowserPlatformBridge,
 };
+use sage_browser::admission::admit_url;
 
 pub(crate) const FREEZE_AFTER: Duration = Duration::from_secs(45);
 pub(crate) const HIBERNATE_AFTER: Duration = Duration::from_secs(180);
@@ -299,9 +300,9 @@ pub(crate) async fn ensure_live_tab(
         downloads.set_provenance(
             tab_id,
             if agent {
-                downloads::NavigationProvenance::Agent
+                sage_browser::downloads::NavigationProvenance::Agent
             } else {
-                downloads::NavigationProvenance::User
+                sage_browser::downloads::NavigationProvenance::User
             },
         );
     }

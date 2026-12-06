@@ -1,4 +1,4 @@
-pub(crate) use sage_acp_service::browser::attached::{self, with_session_owner_guards};
+use sage_acp_service::browser::attached;
 use tauri::{AppHandle, Emitter, Manager};
 mod developer;
 #[cfg(test)]
@@ -8,24 +8,22 @@ mod pinned_app;
 mod tab;
 
 use crate::{
-    acp::{
-        browser::{
-            BrowserCapability, BrowserFailure, BrowserRequest, BrowserResult,
-            attachment::{AttachmentLease, MAX_AGENT_TABS_PER_SESSION},
-            permission::{
-                BrowserAuthority, BrowserCapabilityDispatch, BrowserDispatchPermit,
-                BrowserPermissionGate, PendingBrowserResult,
-            },
-        },
-        service::browser_permission::{BrowserPermissionOwner, ServiceBrowserPermissionDecider},
-    },
-    browser::{
-        BrowserState,
-        devtools::{NativeDevtools, lanes::AttachmentLanes},
-    },
+    browser::{BrowserState, devtools::NativeDevtools},
     state::AppState,
 };
 use sage_acp_protocol::contract::{SageAgentSessionId, SageChatId, SageProjectId};
+use sage_acp_service::{
+    browser::{
+        BrowserCapability, BrowserFailure, BrowserRequest, BrowserResult,
+        attachment::{AttachmentLease, MAX_AGENT_TABS_PER_SESSION},
+        permission::{
+            BrowserAuthority, BrowserCapabilityDispatch, BrowserDispatchPermit,
+            BrowserPermissionGate, PendingBrowserResult,
+        },
+    },
+    service::browser_permission::{BrowserPermissionOwner, ServiceBrowserPermissionDecider},
+};
+use sage_browser::devtools::lanes::AttachmentLanes;
 
 pub(crate) struct SessionBrowserCapability {
     app: AppHandle,
@@ -46,7 +44,7 @@ impl BrowserCapabilityDispatch for OpenTabPort {
         request: &BrowserRequest,
         permit: BrowserDispatchPermit,
     ) -> Result<PendingBrowserResult, BrowserFailure> {
-        let crate::acp::browser::BrowserCommand::OpenTab { url } = &request.command else {
+        let sage_acp_service::browser::BrowserCommand::OpenTab { url } = &request.command else {
             return Err(BrowserFailure::InvalidRequest);
         };
         let app = self.app.clone();
@@ -199,7 +197,7 @@ impl SessionBrowserCapability {
             return Err(BrowserFailure::Denied);
         }
         let app_state = self.app.state::<AppState>();
-        if let crate::acp::browser::BrowserCommand::OpenTab { url } = &request.command {
+        if let sage_acp_service::browser::BrowserCommand::OpenTab { url } = &request.command {
             if app_state
                 .acp
                 .browser_chat_under_user_control(&self.project_id, &self.chat_id)
@@ -264,8 +262,8 @@ impl BrowserCapability for SessionBrowserCapability {
     fn perform_pinned_app(
         &mut self,
         app_id: &str,
-        command: &crate::acp::browser::BrowserCommand,
-    ) -> Result<BrowserResult, crate::acp::browser::PinnedAppCallError> {
+        command: &sage_acp_service::browser::BrowserCommand,
+    ) -> Result<BrowserResult, sage_acp_service::browser::PinnedAppCallError> {
         pinned_app::perform_pinned_app(self, app_id, command)
     }
 
@@ -282,7 +280,7 @@ impl BrowserCapability for SessionBrowserCapability {
         );
         let open_tab = matches!(
             request.command,
-            crate::acp::browser::BrowserCommand::OpenTab { .. }
+            sage_acp_service::browser::BrowserCommand::OpenTab { .. }
         );
         if !open_tab {
             return attached::AttachedSessionCapability::new(
@@ -319,14 +317,14 @@ impl attached::BrowserSessionContext for AppSessionContext {
         }
     }
 
-    fn service(&self) -> &crate::acp::service::AcpService {
+    fn service(&self) -> &sage_acp_service::service::AcpService {
         &self.0.state::<AppState>().inner().acp
     }
 
     fn developer_policy(
         &self,
         lease: &AttachmentLease,
-    ) -> Option<std::sync::Arc<dyn crate::acp::browser::developer::DeveloperModePolicy>> {
+    ) -> Option<std::sync::Arc<dyn sage_acp_service::browser::developer::DeveloperModePolicy>> {
         Some(developer::LeaseDeveloperPolicy::new(
             lease.clone(),
             self.0.state::<AppState>().settings.clone(),

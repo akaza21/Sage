@@ -6,25 +6,21 @@ use std::{
 use rusqlite::OptionalExtension;
 use tauri::{Emitter, Manager};
 
-use crate::{
-    acp::{
-        mcp::{McpAdmission, McpEnv, McpServerDescriptor},
-        transcript_quote::Prompt,
-    },
-    state::AppState,
-};
+use crate::state::AppState;
+use sage_acp_core::mcp::{McpAdmission, McpEnv, McpServerDescriptor};
 use sage_acp_protocol::{
     access_mode::SessionAccessMode,
     contract::RequiredText,
     intent::{BindingId, ModelId},
     scheduler::RuntimeOwner,
 };
+use sage_acp_service::transcript_quote::Prompt;
 
 pub(crate) use super::host_turns::{cancel_child_chat_inner, cancel_delegated_descendants};
 use super::{
-    AGENTS_MCP_BRIDGE_ARG, AGENTS_MCP_SERVER_NAME, DELEGATED_SUBTHREADS_CHANGED_EVENT,
-    DelegatedSubthreadRead, DelegatedSubthreadSummary, DelegatedSubthreadsChangedV1,
-    MAX_DELEGATION_DEPTH, WorkspaceMode, access_mode_wire, clamp_access_mode,
+    AGENTS_MCP_BRIDGE_ARG, DELEGATED_SUBTHREADS_CHANGED_EVENT, DelegatedSubthreadRead,
+    DelegatedSubthreadSummary, DelegatedSubthreadsChangedV1, MAX_DELEGATION_DEPTH, WorkspaceMode,
+    access_mode_wire, clamp_access_mode,
     host_turns::{run_child_turn, send_child_followup},
     mcp::{
         AgentsMcpServer, AgentsMcpTcpHost, AgentsOrchestrationPort, HarnessListing, MessageArgs,
@@ -37,6 +33,7 @@ use super::{
         verify_parent_owns_child,
     },
 };
+use sage_acp_core::host_tools::AGENTS_MCP_SERVER_NAME;
 
 pub(crate) struct ServiceAgentsPort {
     app: tauri::AppHandle,

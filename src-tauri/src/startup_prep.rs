@@ -3,12 +3,12 @@ use std::{fs, path::PathBuf, time::Instant};
 use sage_core::error::{AppError, AppResult};
 use sage_db::database::Database;
 
-use crate::{browser, launch_profile::LaunchProfile, launch_trace, settings_store::SettingsStore};
+use crate::{launch_profile::LaunchProfile, launch_trace, settings_store::SettingsStore};
 
 pub(crate) struct ParallelStores {
     pub database: AppResult<Database>,
     pub settings: AppResult<SettingsStore>,
-    pub passwords: browser::passwords::PasswordsState,
+    pub passwords: sage_browser::passwords::PasswordsState,
 }
 
 pub(crate) fn open_parallel_stores(profile: &LaunchProfile) -> ParallelStores {
@@ -24,7 +24,7 @@ pub(crate) fn open_parallel_stores(profile: &LaunchProfile) -> ParallelStores {
             if let Some(dir) = webview_dir.as_deref() {
                 let _ = fs::create_dir_all(dir);
             }
-            let passwords = browser::passwords::PasswordsState::new(&durable_dir);
+            let passwords = sage_browser::passwords::PasswordsState::new(&durable_dir);
             let settings = SettingsStore::open(&durable_dir.join("settings.db"));
             let elapsed = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
             (settings, passwords, elapsed)
@@ -45,8 +45,8 @@ pub(crate) fn open_parallel_stores(profile: &LaunchProfile) -> ParallelStores {
         }
     });
     launch_trace::record_parallel_prep_ms(parallel_prep_ms);
-    let passwords =
-        passwords.unwrap_or_else(|| browser::passwords::PasswordsState::new(profile.durable_dir()));
+    let passwords = passwords
+        .unwrap_or_else(|| sage_browser::passwords::PasswordsState::new(profile.durable_dir()));
     ParallelStores {
         database,
         settings,

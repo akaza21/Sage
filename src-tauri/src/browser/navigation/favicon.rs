@@ -10,7 +10,7 @@ use windows::Win32::System::Com::IStream;
 use windows_core::{Interface, PWSTR};
 
 use super::{BrowserState, emit_snapshot};
-use crate::browser::favicon::MAX_FAVICON_BYTES;
+use sage_browser::favicon::MAX_FAVICON_BYTES;
 
 pub(super) fn register(app: AppHandle, webview: Webview, label: String, core: &ICoreWebView2) {
     let Ok(version) = core.cast::<ICoreWebView2_15>() else {

@@ -1,7 +1,8 @@
 use std::collections::VecDeque;
 
 use super::outcome::{Commit, Completion, Outcome, Settled, classify, failure_reason};
-use crate::browser::{BrowserTabs, admit_url};
+use crate::browser::BrowserTabs;
+use sage_browser::admission::admit_url;
 
 /// Trace entries hold ids, flags and statuses only; no URLs.
 const MAX_TRACE: usize = 16;

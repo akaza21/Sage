@@ -23,12 +23,11 @@ mod version_details;
 use discovery_state::DiscoveryState;
 use published_releases::PublishedReleases;
 
+use sage_acp_service::service::registry::BindingRegistry;
 #[cfg(test)]
-use crate::acp::bindings::codex::CodexHostPresence;
-use crate::acp::service::registry::BindingRegistry;
+use sage_binding_codex::CodexHostPresence;
 use sage_domain::harness::HarnessInstallState;
 
-pub use crate::acp::store::legacy_welcome::SIMULATOR_ID;
 pub const SIMULATOR_DEFAULT_MODEL_ID: &str = "sim-fast";
 pub const SIMULATOR_DEEP_MODEL_ID: &str = "sim-deep";
 

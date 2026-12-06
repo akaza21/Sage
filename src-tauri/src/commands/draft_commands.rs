@@ -5,7 +5,8 @@ use sage_acp_protocol::scheduler::RuntimeOwner;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::{acp::slash_commands::CommandsChangedV1, state::AppState};
+use crate::state::AppState;
+use sage_acp_core::command_list::CommandsChangedV1;
 
 const CHANGED_EVENT: &str = "draft-commands-changed-v1";
 

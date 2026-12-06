@@ -1,11 +1,9 @@
 use std::sync::{Arc, Mutex};
 
-use crate::{
-    acp::browser::{
-        attachment::{AttachmentLease, DeveloperCommand},
-        developer::{self, CdpAuditEntry, DeveloperModePolicy},
-    },
-    settings_store::SettingsStore,
+use crate::settings_store::SettingsStore;
+use sage_acp_service::browser::{
+    attachment::{AttachmentLease, DeveloperCommand},
+    developer::{self, CdpAuditEntry, DeveloperModePolicy},
 };
 
 pub(crate) struct LeaseDeveloperPolicy {
@@ -106,10 +104,10 @@ mod tests;
 
 pub(crate) fn audit_refused(
     settings: &SettingsStore,
-    request: &crate::acp::browser::BrowserRequest,
-    failure: crate::acp::browser::BrowserFailure,
+    request: &sage_acp_service::browser::BrowserRequest,
+    failure: sage_acp_service::browser::BrowserFailure,
 ) {
-    let crate::acp::browser::BrowserCommand::Cdp { method, params } = &request.command else {
+    let sage_acp_service::browser::BrowserCommand::Cdp { method, params } = &request.command else {
         return;
     };
     let mut method = method.clone();
@@ -132,7 +130,7 @@ pub(crate) fn audit_refused(
             method,
             params: serde_json::to_string(params).unwrap_or_default(),
             result_bytes: None,
-            outcome: crate::acp::browser::developer::CdpAuditOutcome::Failed(failure),
+            outcome: sage_acp_service::browser::developer::CdpAuditOutcome::Failed(failure),
         },
     );
 }

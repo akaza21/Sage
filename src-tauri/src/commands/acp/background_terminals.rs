@@ -1,8 +1,6 @@
 use super::*;
-use crate::acp::{
-    background_terminals::{BackgroundTerminal, TerminalAction, valid_handle},
-    service::background_terminals::{TerminalsError, absent_runtime},
-};
+use sage_acp_core::background_terminals::{BackgroundTerminal, TerminalAction, valid_handle};
+use sage_acp_service::service::background_terminals::{TerminalsError, absent_runtime};
 use usage::{AcpUsageRequest, current_owner};
 
 #[tauri::command]

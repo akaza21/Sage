@@ -9,10 +9,8 @@ use sage_core::{
 use sage_db::error::SqliteResultExt;
 use uuid::Uuid;
 
-use crate::{
-    chat_lifecycle::{ChatTitleSource, canonical_chat_title},
-    workbench_persistence::MAX_RESTORED_TABS,
-};
+use sage_acp_store::chat_title::{ChatTitleSource, canonical_chat_title};
+use sage_acp_store::persisted_limits::MAX_RESTORED_TABS;
 
 pub(crate) use super::store_queries::{
     active_descendant_chat_ids, list_delegated_subthreads, mark_subthread_lifecycle,

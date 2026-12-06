@@ -1,13 +1,10 @@
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
-use super::{
-    AnnotateChange, AnnotateMode, BrowserState, Exit, InspectOverlay, change,
-    element::{self, BrowserElement, ElementBox, Picked, Viewport},
-    emit,
-};
+use super::{AnnotateChange, AnnotateMode, BrowserState, Exit, InspectOverlay, change, emit};
+use sage_acp_service::browser::element::{self, BrowserElement, ElementBox, Picked, Viewport};
 
-pub(crate) use sage_browser::annotate::Frame;
+use sage_browser::annotate::Frame;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Selection {

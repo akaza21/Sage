@@ -2,14 +2,7 @@ use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
-use crate::{
-    acp::{
-        ipc::{AcpIpcError, AcpUnavailableReason, IntentError, validate_base_intent},
-        service::{ChildTranscriptRead, ChildTranscriptReadError},
-        store::child_transcript::{ChildTranscriptScope, SpawnModel, load_spawn_model},
-    },
-    state::AppState,
-};
+use crate::state::AppState;
 use sage_acp_protocol::{
     codex_protocol::ChildTranscriptSnapshot,
     contract::{
@@ -18,6 +11,11 @@ use sage_acp_protocol::{
     intent::ExternalId,
     scheduler::RuntimeOwner,
 };
+use sage_acp_service::{
+    ipc::{AcpIpcError, AcpUnavailableReason, IntentError, validate_base_intent},
+    service::{ChildTranscriptRead, ChildTranscriptReadError},
+};
+use sage_acp_store::store::child_transcript::{ChildTranscriptScope, SpawnModel, load_spawn_model};
 
 use super::{intent_error, safe_message, snapshot_for};
 
@@ -169,7 +167,7 @@ fn read_error(error: ChildTranscriptReadError) -> AcpIpcError {
         },
         ChildTranscriptReadError::Stale
         | ChildTranscriptReadError::Store(
-            crate::acp::store::child_transcript::ChildTranscriptStoreError::Stale,
+            sage_acp_store::store::child_transcript::ChildTranscriptStoreError::Stale,
         ) => intent_error(IntentError::StaleRuntimeEpoch),
         ChildTranscriptReadError::RecoveryRequired | ChildTranscriptReadError::Store(_) => {
             AcpIpcError::RecoveryRequired {

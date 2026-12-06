@@ -6,7 +6,7 @@ use sage_core::error::AppResult;
 use sage_db::error::SqliteResultExt;
 
 use super::SettingsStore;
-use crate::acp::browser::developer::{CdpAuditEntry, CdpAuditOutcome};
+use sage_acp_service::browser::developer::{CdpAuditEntry, CdpAuditOutcome};
 
 /// The newest rows the audit log keeps.
 pub const CDP_AUDIT_ROWS: i64 = 5_000;
@@ -99,7 +99,7 @@ fn safe_method(method: &str, grant_event: bool) -> &str {
     if grant_event {
         return "Grant";
     }
-    if crate::acp::browser::developer::allowed_methods().contains(&method) {
+    if sage_acp_service::browser::developer::allowed_methods().contains(&method) {
         method
     } else {
         "[unrecognized]"
@@ -219,7 +219,7 @@ impl SettingsStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::acp::browser::developer::CdpAuditOutcome;
+    use sage_acp_service::browser::developer::CdpAuditOutcome;
 
     fn entry(params: String) -> CdpAuditEntry {
         CdpAuditEntry {

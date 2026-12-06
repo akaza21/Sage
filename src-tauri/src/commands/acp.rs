@@ -39,28 +39,26 @@ use errors::{
 
 use tauri::State;
 
-use crate::{
-    acp::{
-        attached_context::AttachedContexts,
-        ipc::{
-            AcpChatPage, AcpFileSnapshotResponse, AcpIpcError, AcpMutationResponse,
-            ActivateAcpSessionRequest, CancelAcpTurnRequest, CloseAcpSessionRequest,
-            GetAcpChatPageRequest, GetAcpFileSnapshotRequest, IntentError, IntentSnapshot,
-            PromptDispatch, SendAcpTurnFailure, SendAcpTurnRequest, StartAcpSessionRequest,
-            SteerAcpTurnRequest, validate_base_intent, validate_cancel_intent,
-            validate_session_intent, validate_steer_intent,
-        },
-        runtime::{HostCancelIntent, HostSteerIntent},
-        store::{
-            ActivateSessionCommand, CloseSessionCommand, PrepareTurnCommand, StartSessionCommand,
-            read_snapshot,
-        },
-    },
-    state::{ActiveProjectContext, ActiveProjectError, AppState},
-};
+use crate::state::{ActiveProjectContext, ActiveProjectError, AppState};
 use sage_acp_protocol::{
     contract::{ProjectGeneration, SageChatId, SageProjectId},
     scheduler::RuntimeOwner,
+};
+use sage_acp_service::{
+    attached_context::AttachedContexts,
+    ipc::{
+        AcpChatPage, AcpFileSnapshotResponse, AcpIpcError, AcpMutationResponse,
+        ActivateAcpSessionRequest, CancelAcpTurnRequest, CloseAcpSessionRequest,
+        GetAcpChatPageRequest, GetAcpFileSnapshotRequest, IntentError, IntentSnapshot,
+        PromptDispatch, SendAcpTurnFailure, SendAcpTurnRequest, StartAcpSessionRequest,
+        SteerAcpTurnRequest, validate_base_intent, validate_cancel_intent, validate_session_intent,
+        validate_steer_intent,
+    },
+    runtime::{HostCancelIntent, HostSteerIntent},
+};
+use sage_acp_store::store::{
+    ActivateSessionCommand, CloseSessionCommand, PrepareTurnCommand, StartSessionCommand,
+    read_snapshot,
 };
 
 #[tauri::command]
@@ -82,7 +80,7 @@ pub(crate) async fn get_acp_chat_page_inner(
         lock_acp_context(state, &request.project_id, request.project_generation).await?;
     let authoritative_bootstrap = request.cursor.is_none();
     if let Some(child) = request.fork_history_for {
-        return crate::acp::store::load_fork_history(
+        return sage_acp_store::store::load_fork_history(
             &state.database.read_connection(),
             request.project_id,
             request.chat_id,
@@ -297,14 +295,14 @@ fn validate_attached_context(
     if contexts.as_slice().iter().all(|context| {
         matches!(
             context,
-            crate::acp::attached_context::AttachedContext::BrowserPage(_)
-                | crate::acp::attached_context::AttachedContext::BrowserElement(_)
+            sage_acp_service::attached_context::AttachedContext::BrowserPage(_)
+                | sage_acp_service::attached_context::AttachedContext::BrowserElement(_)
         )
     }) {
         return Ok(());
     }
     let connection = state.database.connection();
-    crate::acp::transcript_quote::validate_quote_sources(&connection, project_id, contexts)?;
+    sage_acp_service::transcript_quote::validate_quote_sources(&connection, project_id, contexts)?;
     let mut statement = connection
         .prepare("SELECT id FROM project_roots WHERE project_id=?1 ORDER BY ordinal,id LIMIT 9")
         .map_err(|_| internal_error())?;
@@ -323,7 +321,7 @@ fn validate_attached_context(
         })
         .collect::<Result<Vec<_>, _>>()?;
     for context in contexts.as_slice() {
-        let crate::acp::attached_context::AttachedContext::DiffLineComment(context) = context
+        let sage_acp_service::attached_context::AttachedContext::DiffLineComment(context) = context
         else {
             continue;
         };
@@ -333,32 +331,35 @@ fn validate_attached_context(
                 message: safe_message("Attached context belongs to a different project or Chat."),
             });
         }
-        let snapshot =
-            crate::acp::service::verify_current_owner(&connection, expected_revision, reference)
-                .and_then(|()| read_snapshot(&connection, reference, &roots))
-                .map_err(|error| match error {
-                    sage_acp_protocol::file_diff::SnapshotReadError::Stale
-                    | sage_acp_protocol::file_diff::SnapshotReadError::Unavailable => {
-                        AcpIpcError::Conflict {
-                            resource: crate::acp::ipc::AcpConflictResource::Session,
-                            message: safe_message(
-                                "Attached context belongs to an unavailable file snapshot.",
-                            ),
-                        }
-                    }
-                    sage_acp_protocol::file_diff::SnapshotReadError::Forbidden => {
-                        AcpIpcError::InvalidRequest {
-                            message: safe_message(
-                                "Attached context is not available to the current owner.",
-                            ),
-                        }
-                    }
-                    sage_acp_protocol::file_diff::SnapshotReadError::Corrupt => {
-                        AcpIpcError::RecoveryRequired {
-                            message: safe_message("Attached context failed its integrity check."),
-                        }
-                    }
-                })?;
+        let snapshot = sage_acp_service::service::verify_current_owner(
+            &connection,
+            expected_revision,
+            reference,
+        )
+        .and_then(|()| read_snapshot(&connection, reference, &roots))
+        .map_err(|error| match error {
+            sage_acp_protocol::file_diff::SnapshotReadError::Stale
+            | sage_acp_protocol::file_diff::SnapshotReadError::Unavailable => {
+                AcpIpcError::Conflict {
+                    resource: sage_acp_service::ipc::AcpConflictResource::Session,
+                    message: safe_message(
+                        "Attached context belongs to an unavailable file snapshot.",
+                    ),
+                }
+            }
+            sage_acp_protocol::file_diff::SnapshotReadError::Forbidden => {
+                AcpIpcError::InvalidRequest {
+                    message: safe_message(
+                        "Attached context is not available to the current owner.",
+                    ),
+                }
+            }
+            sage_acp_protocol::file_diff::SnapshotReadError::Corrupt => {
+                AcpIpcError::RecoveryRequired {
+                    message: safe_message("Attached context failed its integrity check."),
+                }
+            }
+        })?;
         context
             .validate_line_exists(&snapshot.old_text, &snapshot.new_text)
             .map_err(|_| AcpIpcError::InvalidRequest {

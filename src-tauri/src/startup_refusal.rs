@@ -7,7 +7,8 @@
 
 use std::{io, path::Path};
 
-use crate::launch_profile::{LaunchProfile, PROFILE_MARKER_BYTES, PROFILE_MARKER_NAME};
+use crate::launch_profile::LaunchProfile;
+use sage_acp_core::fixture_selection::{PROFILE_MARKER_BYTES, PROFILE_MARKER_NAME};
 
 #[derive(Debug)]
 pub(crate) enum Refusal {

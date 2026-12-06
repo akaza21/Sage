@@ -95,7 +95,7 @@ impl From<TerminalError> for TerminalSpawnFailure {
 trait TerminalFactory: Send + Sync {
     fn spawn(
         &self,
-        root: &crate::project_registry::ProjectRootAuthority,
+        root: &sage_project::ProjectRootAuthority,
         columns: u16,
         rows: u16,
         output: TerminalOutputSink,
@@ -138,7 +138,7 @@ struct UnsupportedFactory;
 impl TerminalFactory for UnsupportedFactory {
     fn spawn(
         &self,
-        _root: &crate::project_registry::ProjectRootAuthority,
+        _root: &sage_project::ProjectRootAuthority,
         _columns: u16,
         _rows: u16,
         _output: TerminalOutputSink,

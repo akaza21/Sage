@@ -8,12 +8,9 @@ use sage_core::{
 };
 use sage_db::error::SqliteResultExt;
 
-use crate::{
-    acp::{
-        projection::TextRole, redaction::text::redact_prose_hiding_paths, store::decode_payload,
-    },
-    chat_lifecycle::chat_display_title,
-};
+use sage_acp_core::redaction::text::redact_prose_hiding_paths;
+use sage_acp_store::chat_title::chat_display_title;
+use sage_acp_store::{projection::TextRole, store::decode_payload};
 
 use super::{DelegatedSubthreadRead, DelegatedSubthreadSummary, MAX_READ_OUTPUT_BYTES};
 
@@ -171,7 +168,7 @@ pub(crate) fn read_delegated_subthread(
                  WHERE i.project_id=?1 AND i.chat_id=?2 AND i.origin='primary' AND i.kind='text'
                    AND i.payload_bytes <= 262144
                    AND ",
-                crate::acp::store::turn_undo::visible_turn!("i.session_id", "i.turn_id"),
+                sage_acp_store::store::turn_undo::visible_turn!("i.session_id", "i.turn_id"),
                 " ORDER BY t.created_at DESC, t.ordinal DESC, i.ordinal DESC LIMIT 1"
             ),
             params![project_id, child_chat_id],

@@ -4,17 +4,17 @@ use std::{
     time::Duration,
 };
 
-use super::{
+use sage_acp_core::harness_discovery::{
     InstalledHarness, ProbeLimits,
     validation::{authentic_descendant_file, authentic_regular_file},
     version_probe::run_bounded_command,
 };
-use crate::acp::core::release_version::ReleaseVersion;
+use sage_acp_core::release_version::ReleaseVersion;
 
 const NPM_PACKAGES: &[(&str, &str)] = &[
     ("codex", "@openai/codex"),
     ("claude-code", "@anthropic-ai/claude-code"),
-    ("pi", super::PI_PACKAGE),
+    ("pi", sage_acp_core::harness_discovery::PI_PACKAGE),
     ("gemini-cli", "@google/gemini-cli"),
     ("opencode", "opencode-ai"),
 ];
@@ -116,7 +116,7 @@ fn npm_owned(executable: &Path, package: &str) -> bool {
 fn claude_installer_owned(executable: &Path) -> bool {
     #[cfg(unix)]
     {
-        super::native_claude::target(executable).is_some()
+        sage_acp_core::harness_discovery::native_claude::target(executable).is_some()
     }
     #[cfg(windows)]
     {
@@ -129,7 +129,7 @@ fn claude_installer_owned(executable: &Path) -> bool {
 
 fn npm_cli() -> Option<(PathBuf, PathBuf)> {
     let script = Path::new("node_modules/npm/bin/npm-cli.js");
-    super::claude::node_candidates()
+    sage_acp_core::harness_discovery::claude::node_candidates()
         .into_iter()
         .find_map(|node| {
             let dir = node.parent()?;

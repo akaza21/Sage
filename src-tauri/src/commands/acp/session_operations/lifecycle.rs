@@ -140,7 +140,9 @@ pub(crate) async fn end_acp_session_inner(
             runtime_epoch: request.runtime_epoch,
         })
         .map_err(|error| {
-            dispatch_error(crate::acp::service::SessionDispatchError::Operation(error))
+            dispatch_error(sage_acp_service::service::SessionDispatchError::Operation(
+                error,
+            ))
         })?;
     mutation_response(state, project_id, chat_id)
 }

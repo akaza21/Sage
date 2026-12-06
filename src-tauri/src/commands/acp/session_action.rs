@@ -1,5 +1,6 @@
 use super::*;
-use crate::acp::{session_action::SessionAction, transcript_quote::Prompt};
+use sage_acp_core::session_action::SessionAction;
+use sage_acp_service::transcript_quote::Prompt;
 use serde::Deserialize;
 
 #[derive(Deserialize)]

@@ -3,11 +3,10 @@ use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, State, Webview};
 
 use super::{
-    BrowserState, BrowserTabs,
-    page_controls::browser_hide,
-    platform::{self, BrowserPlatformBridge},
-    visibility::PageVisibility,
+    BrowserState, BrowserTabs, page_controls::browser_hide, platform,
+    platform::BrowserPlatformBridge,
 };
+use sage_browser::visibility::PageVisibility;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum PlacementGrid {

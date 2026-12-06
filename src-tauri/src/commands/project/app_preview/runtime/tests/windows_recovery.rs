@@ -1,5 +1,5 @@
 use super::super::lifecycle_windows;
-use crate::acp::process::retained_preview_recovery_with_retry_fault_for_test;
+use sage_acp_core::process::retained_preview_recovery_with_retry_fault_for_test;
 
 struct RecoveryCleanup;
 

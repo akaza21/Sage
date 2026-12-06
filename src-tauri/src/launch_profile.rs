@@ -5,14 +5,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(crate) use crate::acp::core::fixture_selection::{
-    PROFILE_MARKER_BYTES, PROFILE_MARKER_NAME, require_plain_directory,
-};
-use crate::acp::core::fixture_selection::{
+#[cfg(test)]
+use sage_acp_core::fixture_selection::PROFILE_MARKER_BYTES;
+use sage_acp_core::fixture_selection::{PROFILE_MARKER_NAME, require_plain_directory};
+use sage_acp_core::fixture_selection::{
     invalid_profile, is_local_absolute, overlaps, require_marker,
 };
 #[cfg(all(windows, feature = "acp-fixture"))]
-use crate::acp::service::{
+use sage_acp_service::service::{
     CharacterizationArtifact, CharacterizationBinding, CharacterizationCase,
 };
 
@@ -22,9 +22,9 @@ mod desktop_codex_fixture;
 #[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
 mod desktop_pi_fixture;
 mod fixture_selector;
-#[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
-pub(crate) use crate::acp::core::fixture_selection::{CodexFixtureSelection, FixtureSelection};
 pub(crate) use fixture_selector::reject_unavailable_fixture_environment_inputs;
+#[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
+use sage_acp_core::fixture_selection::{CodexFixtureSelection, FixtureSelection};
 #[cfg(test)]
 mod fixture_selector_tests;
 #[cfg(all(test, windows, feature = "acp-fixture", debug_assertions))]
@@ -275,9 +275,9 @@ mod tests {
     use super::*;
 
     #[cfg(all(windows, feature = "acp-fixture"))]
-    use crate::acp::service::CHARACTERIZATION_BINDING_ID;
-    #[cfg(all(windows, feature = "acp-fixture"))]
     use sage_acp_protocol::intent::BindingId;
+    #[cfg(all(windows, feature = "acp-fixture"))]
+    use sage_acp_service::service::CHARACTERIZATION_BINDING_ID;
 
     static NEXT_ROOT: AtomicUsize = AtomicUsize::new(1);
 
@@ -480,14 +480,12 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        let first = crate::acp::bindings::codex::CodexBindingRegistration::desktop_fixture(
-            selection.clone(),
-        )
-        .unwrap();
-        let second = crate::acp::bindings::codex::CodexBindingRegistration::desktop_fixture(
-            reconstructed.clone(),
-        )
-        .unwrap();
+        let first =
+            sage_binding_codex::CodexBindingRegistration::desktop_fixture(selection.clone())
+                .unwrap();
+        let second =
+            sage_binding_codex::CodexBindingRegistration::desktop_fixture(reconstructed.clone())
+                .unwrap();
         let admitted = first.refresh().unwrap();
         assert!(admitted.is_desktop_fixture());
         assert!(admitted.capability_ceiling().unwrap().active_turn_steer);
@@ -522,13 +520,13 @@ mod tests {
             };
             assert_eq!(Path::new(value).canonicalize().unwrap(), *expected);
         }
-        let registry = crate::acp::service::registry::BindingRegistry::desktop_codex_fixture(
+        let registry = sage_acp_service::service::registry::BindingRegistry::desktop_codex_fixture(
             selection.clone(),
         )
         .unwrap();
         assert!(matches!(
             registry.codex().auth_provider,
-            crate::acp::service::registry::AuthProvider::None
+            sage_acp_service::service::registry::AuthProvider::None
         ));
         assert!(
             !registry
@@ -554,8 +552,8 @@ mod tests {
             "catalog work must not consume the fixture"
         );
         let root_authority = || {
-            crate::acp::bindings::codex::CodexProjectRootAuthority::for_test(
-                crate::project_registry::ProjectRootAuthority::for_test(
+            sage_binding_codex::CodexProjectRootAuthority::for_test(
+                sage_project::ProjectRootAuthority::for_test(
                     sage_acp_protocol::contract::SageProjectId::parse("project-cp14").unwrap(),
                     sage_acp_protocol::contract::ProjectGeneration::ZERO,
                     sage_acp_protocol::contract::SageRootId::parse("root-cp14").unwrap(),
@@ -565,11 +563,11 @@ mod tests {
             )
         };
         for session_kind in ["discovery", "auth"] {
-            let refused = crate::acp::bindings::codex::CodexProcessTransport::launch(
+            let refused = sage_binding_codex::CodexProcessTransport::launch(
                 std::sync::Arc::clone(&admitted),
                 root_authority(),
                 sage_acp_protocol::contract::RuntimeEpoch::new(1).unwrap(),
-                crate::acp::bindings::codex::ProcessLaunchPolicy {
+                sage_binding_codex::ProcessLaunchPolicy {
                     session_kind,
                     spawn_timeout: std::time::Duration::from_secs(1),
                     cleanup_end: std::time::Instant::now() + std::time::Duration::from_secs(2),
@@ -586,7 +584,7 @@ mod tests {
                 "direct {session_kind} must not consume the fixture"
             );
         }
-        let browser_mcp = crate::acp::mcp::McpAdmission::browser_stdio(
+        let browser_mcp = sage_acp_core::mcp::McpAdmission::browser_stdio(
             selection.artifact_path.to_string_lossy().into_owned(),
             [
                 ("SAGE_BROWSER_MCP_PIPE".into(), "pipe".into()),
@@ -596,15 +594,14 @@ mod tests {
             ],
         )
         .unwrap();
-        let mut mcp_runtime =
-            crate::acp::bindings::codex::CodexRuntime::from_admitted_binding_with_mcp(
-                std::sync::Arc::clone(&admitted),
-                root_authority(),
-                sage_acp_protocol::contract::RuntimeEpoch::new(1).unwrap(),
-                sage_acp_protocol::contract::SageAgentSessionId::parse("session-cp14-mcp").unwrap(),
-                browser_mcp,
-            )
-            .unwrap();
+        let mut mcp_runtime = sage_binding_codex::CodexRuntime::from_admitted_binding_with_mcp(
+            std::sync::Arc::clone(&admitted),
+            root_authority(),
+            sage_acp_protocol::contract::RuntimeEpoch::new(1).unwrap(),
+            sage_acp_protocol::contract::SageAgentSessionId::parse("session-cp14-mcp").unwrap(),
+            browser_mcp,
+        )
+        .unwrap();
         assert!(mcp_runtime.launch_spec().is_err());
         assert!(
             !receipt.exists(),
@@ -612,8 +609,8 @@ mod tests {
         );
         let foreign_root = root("cp14-foreign-project");
         fs::create_dir_all(&foreign_root).unwrap();
-        let foreign_authority = crate::acp::bindings::codex::CodexProjectRootAuthority::for_test(
-            crate::project_registry::ProjectRootAuthority::for_test(
+        let foreign_authority = sage_binding_codex::CodexProjectRootAuthority::for_test(
+            sage_project::ProjectRootAuthority::for_test(
                 sage_acp_protocol::contract::SageProjectId::parse("project-cp14-foreign").unwrap(),
                 sage_acp_protocol::contract::ProjectGeneration::ZERO,
                 sage_acp_protocol::contract::SageRootId::parse("root-cp14-foreign").unwrap(),
@@ -621,7 +618,7 @@ mod tests {
             )
             .unwrap(),
         );
-        let mut foreign_runtime = crate::acp::bindings::codex::CodexRuntime::from_admitted_binding(
+        let mut foreign_runtime = sage_binding_codex::CodexRuntime::from_admitted_binding(
             std::sync::Arc::clone(&admitted),
             foreign_authority,
             sage_acp_protocol::contract::RuntimeEpoch::new(1).unwrap(),
@@ -633,7 +630,7 @@ mod tests {
             !receipt.exists(),
             "foreign Project root must not consume the case"
         );
-        let mut runtime = crate::acp::bindings::codex::CodexRuntime::from_admitted_binding(
+        let mut runtime = sage_binding_codex::CodexRuntime::from_admitted_binding(
             std::sync::Arc::clone(&admitted),
             root_authority(),
             sage_acp_protocol::contract::RuntimeEpoch::new(2).unwrap(),
@@ -666,15 +663,14 @@ mod tests {
             b"sage:cp14:codex-fixture-launch-once:v1\n"
         );
         assert!(reconstructed.consume_one_shot().is_err());
-        let mut reopened_runtime =
-            crate::acp::bindings::codex::CodexRuntime::from_admitted_binding(
-                second.refresh().unwrap(),
-                root_authority(),
-                sage_acp_protocol::contract::RuntimeEpoch::new(3).unwrap(),
-                sage_acp_protocol::contract::SageAgentSessionId::parse("session-cp14-reopened")
-                    .unwrap(),
-            )
-            .unwrap();
+        let mut reopened_runtime = sage_binding_codex::CodexRuntime::from_admitted_binding(
+            second.refresh().unwrap(),
+            root_authority(),
+            sage_acp_protocol::contract::RuntimeEpoch::new(3).unwrap(),
+            sage_acp_protocol::contract::SageAgentSessionId::parse("session-cp14-reopened")
+                .unwrap(),
+        )
+        .unwrap();
         assert!(reopened_runtime.launch_spec().is_err());
         assert!(
             resolve_codex_fixture_selection(
@@ -734,7 +730,7 @@ mod tests {
             first
                 .authenticate_observed_for_test(
                     artifact.clone(),
-                    crate::acp::bindings::codex::test_identity::version_line("codex"),
+                    sage_binding_codex::test_identity::version_line("codex"),
                 )
                 .is_err()
         );

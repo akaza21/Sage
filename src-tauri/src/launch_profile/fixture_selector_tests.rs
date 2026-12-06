@@ -92,8 +92,8 @@ fn claude_selector_rejects_wrong_protocol_hash_drift_and_reuse() {
 #[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
 #[test]
 fn desktop_codex_model_listing_is_enabled_only_for_model_and_effort_cases() {
-    use crate::acp::bindings::codex::{AdmittedCodexBinding, CodexAdapter};
     use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId};
+    use sage_binding_codex::{AdmittedCodexBinding, CodexAdapter};
     use sha2::{Digest, Sha256};
     let proof = sage_test_support::test_paths::temp_dir()
         .join(format!("sage-nc1-models-{}", uuid::Uuid::new_v4()));
@@ -140,7 +140,7 @@ fn desktop_codex_model_listing_is_enabled_only_for_model_and_effort_cases() {
             SageAgentSessionId::parse("fixture-session").unwrap(),
         );
         let initialize = serde_json::json!({
-            "userAgent":crate::acp::bindings::codex::test_identity::user_agent("sage", "unknown"),
+            "userAgent":sage_binding_codex::test_identity::user_agent("sage", "unknown"),
             "codexHome":proof.to_str().unwrap(),"platformFamily":"windows","platformOs":"windows"
         });
         adapter
@@ -159,19 +159,20 @@ fn a_restart_journey_may_launch_once_more_after_the_app_restarts() {
     ));
     for spans_restart in [false, true] {
         fs::create_dir_all(&durable).unwrap();
-        fixture_selector::claim_launch(&durable, spans_restart).unwrap();
+        sage_acp_core::fixture_selection::claim_launch(&durable, spans_restart).unwrap();
         assert_eq!(
             fs::read(durable.join("codex-fixture-launch-once-v1")).unwrap(),
             b"sage:cp14:codex-fixture-launch-once:v1\n"
         );
         if spans_restart {
-            fixture_selector::claim_launch(&durable, spans_restart).unwrap();
+            sage_acp_core::fixture_selection::claim_launch(&durable, spans_restart).unwrap();
             assert_eq!(
                 fs::read(durable.join("fixture-relaunch-once-v1")).unwrap(),
                 b"sage:fixture-relaunch-once:v1\n"
             );
         }
-        let refused = fixture_selector::claim_launch(&durable, spans_restart).unwrap_err();
+        let refused =
+            sage_acp_core::fixture_selection::claim_launch(&durable, spans_restart).unwrap_err();
         assert_eq!(refused.kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(
             durable.join("fixture-relaunch-once-v1").exists(),

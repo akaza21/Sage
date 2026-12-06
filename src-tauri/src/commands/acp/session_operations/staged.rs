@@ -1,14 +1,14 @@
 use super::*;
-use crate::acp::attached_context::files::{Resources, Selection, attachment, retry_origin};
+use sage_acp_service::attached_context::files::{Resources, Selection, attachment, retry_origin};
 
 pub(super) fn resolve(
     state: &AppState,
     project: &SageProjectId,
     chat: &SageChatId,
-    staged: Option<crate::acp::ipc::StagedSelection>,
-    prompt: &crate::acp::transcript_quote::Prompt,
+    staged: Option<sage_acp_service::ipc::StagedSelection>,
+    prompt: &sage_acp_service::transcript_quote::Prompt,
 ) -> Result<Selection, AcpIpcError> {
-    use crate::acp::ipc::StagedSelection;
+    use sage_acp_service::ipc::StagedSelection;
     if prompt.action.is_some() {
         return Ok(Selection::None);
     }
@@ -153,7 +153,7 @@ mod tests {
 
     #[test]
     fn a_session_action_leaves_the_staged_files_for_the_next_prompt() {
-        use crate::acp::{ipc::StagedSelection, transcript_quote::Prompt};
+        use sage_acp_service::{ipc::StagedSelection, transcript_quote::Prompt};
         let (state, project, chat, files, root) = sent_batch();
         let revision = state
             .acp

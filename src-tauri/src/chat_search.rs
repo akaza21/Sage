@@ -8,8 +8,8 @@ use sage_core::error::{AppError, AppResult};
 use sage_db::{database::Database, error::SqliteResultExt};
 use serde::{Deserialize, Serialize};
 
-use crate::acp::store::decode_payload;
 use sage_acp_protocol::intent::NormalizedPayload;
+use sage_acp_store::store::decode_payload;
 
 pub const MAX_CHAT_SEARCH_QUERY_BYTES: usize = 256;
 pub const MAX_CHAT_SEARCH_RESULTS: usize = 64;

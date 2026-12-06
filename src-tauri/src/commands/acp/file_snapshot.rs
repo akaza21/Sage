@@ -83,11 +83,11 @@ fn snapshot_error(error: sage_acp_protocol::file_diff::SnapshotReadError) -> Acp
     use sage_acp_protocol::file_diff::SnapshotReadError;
     match error {
         SnapshotReadError::Unavailable => AcpIpcError::Unavailable {
-            reason: crate::acp::ipc::AcpUnavailableReason::SessionUnavailable,
+            reason: sage_acp_service::ipc::AcpUnavailableReason::SessionUnavailable,
             message: safe_message(error.message()),
         },
         SnapshotReadError::Stale => AcpIpcError::Conflict {
-            resource: crate::acp::ipc::AcpConflictResource::Session,
+            resource: sage_acp_service::ipc::AcpConflictResource::Session,
             message: safe_message(error.message()),
         },
         SnapshotReadError::Corrupt => AcpIpcError::RecoveryRequired {

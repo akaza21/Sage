@@ -5,16 +5,17 @@ use std::{
 
 use tauri::{AppHandle, Manager};
 
-use super::super::{
-    BrowserState, DownloadRegistry,
-    folder::{self, Plan},
-    io::{Deadline, Destination},
-    reservation::Reservation,
-};
+use super::super::BrowserState;
 use crate::{
     commands::settings::browser_download_folder::{emit_folder_changed, remember_first_choice},
     settings_store::DownloadFolderRecord,
     state::AppState,
+};
+use sage_browser::downloads::{
+    DownloadRegistry,
+    folder::{self, Plan},
+    io::{Deadline, Destination},
+    reservation::Reservation,
 };
 
 pub(super) enum Step {
@@ -75,10 +76,13 @@ impl Request {
 
     #[cfg(test)]
     pub(super) fn plan(self) -> Planned {
-        let Some(destination) = self.destination().and_then(super::super::io::acquire) else {
+        let Some(destination) = self
+            .destination()
+            .and_then(sage_browser::downloads::io::acquire)
+        else {
             return self.fallback();
         };
-        self.plan_on(destination, super::super::io::test_deadline())
+        self.plan_on(destination, sage_browser::downloads::io::test_deadline())
     }
 
     pub(super) fn plan_on(self, destination: Destination, deadline: Deadline) -> Planned {
@@ -179,7 +183,7 @@ pub(super) fn accept_destination(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::browser::downloads::NavigationProvenance;
+    use sage_browser::downloads::NavigationProvenance;
     use std::time::Duration;
 
     #[test]

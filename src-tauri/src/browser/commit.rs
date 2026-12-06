@@ -1,4 +1,6 @@
-use super::{BrowserTab, BrowserTabs, admit_url, browsing_history::BrowsingHistory};
+use super::{BrowserTab, BrowserTabs};
+use sage_browser::admission::admit_url;
+use sage_browser::browsing_history::BrowsingHistory;
 use sage_browser::history::HistoryFinish;
 
 impl<T> BrowserTabs<T> {

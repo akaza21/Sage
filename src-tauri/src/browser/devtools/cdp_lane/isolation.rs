@@ -6,7 +6,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::{CdpTransport, Lane, handle, page_context};
-use crate::acp::browser::{BrowserAction, BrowserFailure, BrowserResult, FillSecret};
+use sage_acp_service::browser::{BrowserAction, BrowserFailure, BrowserResult, FillSecret};
 
 const FAKE: &str = "FAKE-PHRASE-9d1";
 const TRUTH: &str = "hostile-truth-41";

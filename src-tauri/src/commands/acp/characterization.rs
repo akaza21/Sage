@@ -1,22 +1,20 @@
-use crate::{
-    acp::{
-        attached_context::effective_prompt,
-        ipc::{
-            AcpCapacityResource, AcpConflictResource, AcpIpcError, AcpMutationResponse,
-            AcpUnavailableReason, ActivateAcpSessionRequest, CancelAcpTurnRequest,
-            CloseAcpSessionRequest, SendAcpTurnFailure, SendAcpTurnRequest, StartAcpSessionRequest,
-        },
-        runtime::HostCancelIntent,
-        service::{CHARACTERIZATION_BINDING_DIGEST, CharacterizationError},
-        store::{
-            ActivateSessionCommand, CloseSessionCommand, PrepareTurnCommand, StartSessionCommand,
-        },
-    },
-    project_registry::ProjectRootAuthority,
-    state::AppState,
-};
+use crate::state::AppState;
 use sage_acp_protocol::{contract::SafeText, scheduler::RuntimeOwner};
+use sage_acp_service::{
+    attached_context::effective_prompt,
+    ipc::{
+        AcpCapacityResource, AcpConflictResource, AcpIpcError, AcpMutationResponse,
+        AcpUnavailableReason, ActivateAcpSessionRequest, CancelAcpTurnRequest,
+        CloseAcpSessionRequest, SendAcpTurnFailure, SendAcpTurnRequest, StartAcpSessionRequest,
+    },
+    runtime::HostCancelIntent,
+    service::{CHARACTERIZATION_BINDING_DIGEST, CharacterizationError},
+};
+use sage_acp_store::store::{
+    ActivateSessionCommand, CloseSessionCommand, PrepareTurnCommand, StartSessionCommand,
+};
 use sage_core::limits::LIMITS;
+use sage_project::ProjectRootAuthority;
 
 use super::{
     errors::safe_message,
@@ -209,11 +207,11 @@ pub(super) fn map_error(error: CharacterizationError) -> AcpIpcError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::acp::{ipc::PromptDispatch, transcript_quote::Prompt};
     use sage_acp_protocol::contract::{
         ClientIntentId, ProjectGeneration, RuntimeEpoch, SageAgentSessionId, SageChatId,
         SageProjectId,
     };
+    use sage_acp_service::{ipc::PromptDispatch, transcript_quote::Prompt};
 
     #[test]
     fn characterization_missing_runtime_proves_prompt_not_started() {

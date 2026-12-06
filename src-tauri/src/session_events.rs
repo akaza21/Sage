@@ -1,4 +1,4 @@
-pub(crate) use crate::acp::store::legacy_welcome;
+use sage_acp_store::store::legacy_welcome;
 mod store;
 
 use sage_db::error::SqliteResultExt;
@@ -216,7 +216,7 @@ fn messages_for_chat_in(
         .query(params![
             chat_id,
             MAX_BOOTSTRAP_MESSAGES,
-            crate::harnesses::SIMULATOR_ID,
+            sage_acp_store::store::legacy_welcome::SIMULATOR_ID,
             welcome
         ])
         .db()?;

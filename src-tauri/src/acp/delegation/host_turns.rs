@@ -10,12 +10,10 @@ use sage_acp_protocol::{
     scheduler::RuntimeOwner,
 };
 
-use crate::{
-    acp::{
-        ipc::{ActivateAcpSessionRequest, SendAcpTurnRequest, StartAcpSessionRequest},
-        transcript_quote::Prompt,
-    },
-    state::AppState,
+use crate::state::AppState;
+use sage_acp_service::{
+    ipc::{ActivateAcpSessionRequest, SendAcpTurnRequest, StartAcpSessionRequest},
+    transcript_quote::Prompt,
 };
 
 use super::store::{active_descendant_chat_ids, mark_subthread_lifecycle};
@@ -197,7 +195,7 @@ pub(crate) fn cancel_child_chat_inner(state: &AppState, project_id: &str, child_
     {
         let _ = state.acp.dispatch_session_cancel(
             &binding_id,
-            crate::acp::runtime::HostCancelIntent {
+            sage_acp_service::runtime::HostCancelIntent {
                 owner: RuntimeOwner {
                     project_id,
                     chat_id,

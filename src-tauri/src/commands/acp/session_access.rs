@@ -10,17 +10,17 @@
 
 use super::session_config::map_config_error;
 use super::*;
-use crate::acp::{
+use sage_acp_protocol::access_mode::SessionAccessMode;
+use sage_acp_protocol::{
+    contract::{RequiredText, SageAgentSessionId},
+    session_config::{ConfigIntent, ModeSelection, SessionConfigOverlay},
+};
+use sage_acp_service::{
     runtime::HostError,
     service::{
         AcpService,
         registry::access::{offers_mode, session_mode_for_binding, turn_mode_for_binding},
     },
-};
-use sage_acp_protocol::access_mode::SessionAccessMode;
-use sage_acp_protocol::{
-    contract::{RequiredText, SageAgentSessionId},
-    session_config::{ConfigIntent, ModeSelection, SessionConfigOverlay},
 };
 use serde::{Deserialize, Serialize};
 
@@ -62,8 +62,8 @@ fn access_unreadable() -> AcpIpcError {
 }
 
 fn default_binding_key(binding_id: &str) -> &str {
-    if binding_id == crate::acp::bindings::claude::LEGACY_CLAUDE_BINDING_ID {
-        crate::acp::bindings::claude::sdk::CLAUDE_SDK_BINDING_ID
+    if binding_id == sage_binding_claude::LEGACY_CLAUDE_BINDING_ID {
+        sage_binding_claude::sdk::CLAUDE_SDK_BINDING_ID
     } else {
         binding_id
     }
@@ -151,7 +151,7 @@ pub(super) fn carry_chat_access(
             .map_err(|_| access_unreadable())?;
         let earlier = match held {
             Some(_) => None,
-            None => crate::acp::store::preceding_session(&state.database.connection(), last)
+            None => sage_acp_store::store::preceding_session(&state.database.connection(), last)
                 .map_err(|_| access_unreadable())?,
         };
         let Some(earlier) = earlier else {

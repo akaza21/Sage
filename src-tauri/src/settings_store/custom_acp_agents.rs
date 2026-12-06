@@ -5,7 +5,7 @@ use sage_core::error::{AppError, AppResult};
 use sage_db::error::SqliteResultExt;
 use serde::Deserialize;
 
-pub use sage_acp_core::custom_agent::{
+use sage_acp_core::custom_agent::{
     CustomAcpAgent, MAX_CUSTOM_ACP_AGENTS, custom_acp_id, custom_acp_number,
 };
 

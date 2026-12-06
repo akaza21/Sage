@@ -78,7 +78,7 @@ fn owner() -> RuntimeOwner {
 }
 
 fn select(session: &Session, mode: SessionAccessMode) -> Result<(), AcpIpcError> {
-    let native = crate::acp::bindings::access_policy::session_mode("claude-code-sdk", mode);
+    let native = sage_acp_core::access_policy::session_mode("claude-code-sdk", mode);
     apply_session_mode(session, owner(), "claude-code-sdk", mode, native)
 }
 
@@ -224,7 +224,7 @@ impl chat::LiveChatHost for Session {
 }
 
 fn choose(session: &Session, mode: SessionAccessMode, stepped_down: bool) -> bool {
-    let native = crate::acp::bindings::access_policy::session_mode("claude-code-sdk", mode);
+    let native = sage_acp_core::access_policy::session_mode("claude-code-sdk", mode);
     chat::apply_live_chat_access(
         session,
         owner(),
@@ -292,7 +292,7 @@ fn leaving_a_default_auto_steps_down_and_choosing_it_again_does_not() {
 #[test]
 fn a_chat_can_step_down_while_its_harness_is_unavailable() {
     use SessionAccessMode::{AcceptEdits, Ask, Auto, FullAccess, Plan, ReadOnly, WorkspaceWrite};
-    let registry = crate::acp::service::registry::BindingRegistry::default();
+    let registry = sage_acp_service::service::registry::BindingRegistry::default();
     for binding in ["claude-code-sdk", "claude-agent-acp"] {
         for mode in [Ask, AcceptEdits, Plan, Auto] {
             assert!(chat::carries_mode(&registry, binding, mode));
@@ -306,18 +306,16 @@ fn a_chat_can_step_down_while_its_harness_is_unavailable() {
 
 #[test]
 fn every_mode_a_binding_admits_is_in_its_own_table() {
-    use crate::acp::bindings::standard_acp::CUSTOM_ACP_POLICY_ID;
-    use crate::acp::{core::access_policy::admitted_modes, service::registry::access::lists_mode};
-    let registry = crate::acp::service::registry::BindingRegistry::default();
+    use sage_acp_core::access_policy::admitted_modes;
+    use sage_acp_service::service::registry::access::lists_mode;
+    use sage_binding_acp::CUSTOM_ACP_POLICY_ID;
+    let registry = sage_acp_service::service::registry::BindingRegistry::default();
     let custom_dir =
         std::env::temp_dir().join(format!("sage-access-custom-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&custom_dir).unwrap();
     let custom_exe = custom_dir.join(if cfg!(windows) { "agent.exe" } else { "agent" });
-    crate::acp::bindings::standard_acp::custom_executable::write_test_executable(
-        &custom_exe,
-        b"custom-acp",
-    );
-    registry.apply_custom_acp_agents(&[crate::settings_store::CustomAcpAgent {
+    sage_binding_acp::custom_executable::write_test_executable(&custom_exe, b"custom-acp");
+    registry.apply_custom_acp_agents(&[sage_acp_core::custom_agent::CustomAcpAgent {
         id: "custom-acp-1".into(),
         name: "Custom Agent".into(),
         executable: custom_exe.to_string_lossy().into_owned(),
@@ -575,11 +573,11 @@ fn claude_chat_in_plan(root: &std::path::Path) -> AppState {
     let plain = chat_going_on_from_plan(&[]);
     let launcher = root.join("claude.exe");
     std::fs::write(&launcher, b"claude").unwrap();
-    let registry = std::sync::Arc::new(crate::acp::service::registry::BindingRegistry::new(
-        crate::acp::bindings::codex::CodexBindingRegistration::unavailable_for_test(),
+    let registry = std::sync::Arc::new(sage_acp_service::service::registry::BindingRegistry::new(
+        sage_binding_codex::CodexBindingRegistration::unavailable_for_test(),
     ));
     registry.claude_sdk_admission().apply_discovery(Some(
-        &crate::harness_discovery::InstalledHarness {
+        &sage_acp_core::harness_discovery::InstalledHarness {
             id: "claude-code",
             executable: launcher,
             version: Some("2.1.300".into()),

@@ -6,7 +6,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::acp::store::commands::PrepareTurnStore;
 use crate::chat_archive::ChatArchiveStore;
 use crate::chat_archive::delete::ArchivedChatDeleteStore;
 use crate::chat_lifecycle::create::ChatCreateStore;
@@ -20,6 +19,7 @@ use sage_acp_protocol::{
     scheduler::RuntimeOwner,
 };
 use sage_acp_service::test_support::runtime::*;
+use sage_acp_store::store::commands::PrepareTurnStore;
 
 fn app_with_idle_runtime(
     label: &str,
@@ -57,12 +57,12 @@ fn app_with_engine(
     ));
     let host = Arc::new(
         if parkable {
-            crate::acp::runtime::RuntimeHost::start_with_shutdown_recovery(
+            sage_acp_service::runtime::RuntimeHost::start_with_shutdown_recovery(
                 engine,
                 Arc::new(SuccessfulShutdownRecovery(owner.runtime_epoch.get())),
             )
         } else {
-            crate::acp::runtime::RuntimeHost::start(engine)
+            sage_acp_service::runtime::RuntimeHost::start(engine)
         }
         .unwrap(),
     );
@@ -147,11 +147,11 @@ fn live_epochs(state: &crate::state::AppState, owner: &RuntimeOwner) -> i64 {
         .unwrap()
 }
 
-fn assert_archived_refusal(outcome: Result<(), crate::acp::ipc::AcpIpcError>) {
+fn assert_archived_refusal(outcome: Result<(), sage_acp_service::ipc::AcpIpcError>) {
     assert!(
         matches!(
             &outcome,
-            Err(crate::acp::ipc::AcpIpcError::InvalidRequest { message })
+            Err(sage_acp_service::ipc::AcpIpcError::InvalidRequest { message })
                 if message.as_str() == "This Chat is archived. Restore it to continue."
         ),
         "{outcome:?}"
@@ -202,7 +202,7 @@ fn archiving_a_chat_after_its_turn_parks_its_runtime_and_it_then_deletes() {
         sage_acp_protocol::contract::ProjectGeneration::new(archived.transition_epoch).unwrap();
     let started = runtime.block_on(crate::commands::acp::start_acp_session_inner(
         &state,
-        crate::acp::ipc::StartAcpSessionRequest {
+        sage_acp_service::ipc::StartAcpSessionRequest {
             project_id: owner.project_id.clone(),
             project_generation: generation,
             chat_id: owner.chat_id.clone(),
@@ -218,7 +218,7 @@ fn archiving_a_chat_after_its_turn_parks_its_runtime_and_it_then_deletes() {
     assert_archived_refusal(started.map(|_| ()));
     let activated = runtime.block_on(crate::commands::acp::activate_acp_session_inner(
         &state,
-        crate::acp::ipc::ActivateAcpSessionRequest {
+        sage_acp_service::ipc::ActivateAcpSessionRequest {
             project_id: owner.project_id.clone(),
             project_generation: generation,
             chat_id: owner.chat_id.clone(),
@@ -283,9 +283,9 @@ fn delete_waits_for_the_harness_to_answer_a_control_then_releases_the_runtime() 
     let control = {
         let owner = owner.clone();
         std::thread::spawn(move || {
-            host.native_rpc(crate::acp::goal::NativeRpcIntent {
+            host.native_rpc(sage_acp_core::goal::NativeRpcIntent {
                 owner,
-                request: crate::acp::goal::NativeRpcRequest::UsageRead,
+                request: sage_acp_core::goal::NativeRpcRequest::UsageRead,
             })
         })
     };
@@ -313,7 +313,7 @@ fn delete_waits_for_the_harness_to_answer_a_control_then_releases_the_runtime() 
         std::thread::yield_now();
     }
     let answer = pending.lock().unwrap().take().unwrap();
-    answer.complete(Ok(crate::acp::goal::NativeRpcReply::UsageRead));
+    answer.complete(Ok(sage_acp_core::goal::NativeRpcReply::UsageRead));
     assert!(control.join().unwrap().is_ok());
     let deleted = deleting.join().unwrap();
     assert!(deleted.committed, "{:?}", deleted.recovery_error);
@@ -383,7 +383,7 @@ fn archive_refuses_a_running_turn_and_an_archived_chat_takes_no_prompt() {
         .unwrap();
     let refused = runtime.block_on(crate::commands::acp::send_acp_turn_inner(
         &state,
-        crate::acp::ipc::SendAcpTurnRequest::Session {
+        sage_acp_service::ipc::SendAcpTurnRequest::Session {
             project_id: owner.project_id.clone(),
             project_generation: sage_acp_protocol::contract::ProjectGeneration::ZERO,
             chat_id: owner.chat_id.clone(),
@@ -391,7 +391,7 @@ fn archive_refuses_a_running_turn_and_an_archived_chat_takes_no_prompt() {
             client_intent_id: ClientIntentId::new(),
             session_id: owner.session_id.clone(),
             runtime_epoch: owner.runtime_epoch,
-            prompt: crate::acp::transcript_quote::Prompt::new("prompt", "archived").unwrap(),
+            prompt: sage_acp_service::transcript_quote::Prompt::new("prompt", "archived").unwrap(),
             attached_context: Default::default(),
             staged: None,
         },
@@ -399,12 +399,12 @@ fn archive_refuses_a_running_turn_and_an_archived_chat_takes_no_prompt() {
     let failure = refused.expect_err("an archived Chat takes no prompt");
     assert_eq!(
         failure.prompt_dispatch,
-        crate::acp::ipc::PromptDispatch::NotStarted
+        sage_acp_service::ipc::PromptDispatch::NotStarted
     );
     assert!(
         matches!(
             &failure.failure,
-            crate::acp::ipc::AcpIpcError::InvalidRequest { message }
+            sage_acp_service::ipc::AcpIpcError::InvalidRequest { message }
                 if message.as_str() == "This Chat is archived. Restore it to continue."
         ),
         "{:?}",
@@ -428,7 +428,7 @@ fn temporary_disposal_retries_supervisor_shutdown_without_protocol_close() {
     let (service, owner) = tauri::async_runtime::block_on(ready_runtime_fixture("side-disposal"));
     let attempts = Arc::new(AtomicUsize::new(0));
     let host = Arc::new(
-        crate::acp::runtime::RuntimeHost::start_with_shutdown_recovery(
+        sage_acp_service::runtime::RuntimeHost::start_with_shutdown_recovery(
             TestRuntime::default(),
             Arc::new(RetryingShutdownRecovery {
                 attempts: Arc::clone(&attempts),
@@ -493,7 +493,7 @@ fn temporary_disposal_retries_supervisor_shutdown_without_protocol_close() {
 fn releasing_a_chat_parks_only_its_idle_runtime_and_frees_the_lane() {
     let (service, owner) = tauri::async_runtime::block_on(ready_runtime_fixture("release-chat"));
     let host = Arc::new(
-        crate::acp::runtime::RuntimeHost::start_with_shutdown_recovery(
+        sage_acp_service::runtime::RuntimeHost::start_with_shutdown_recovery(
             TestRuntime::default(),
             Arc::new(SuccessfulShutdownRecovery(owner.runtime_epoch.get())),
         )
@@ -507,7 +507,7 @@ fn releasing_a_chat_parks_only_its_idle_runtime_and_frees_the_lane() {
         service.release_chat_runtime(
             &owner.project_id,
             &other,
-            crate::acp::service::explicit_close_deadline(),
+            sage_acp_service::service::explicit_close_deadline(),
             || true
         ),
         Ok(())
@@ -552,7 +552,7 @@ fn releasing_a_chat_parks_only_its_idle_runtime_and_frees_the_lane() {
         service.release_chat_runtime(
             &owner.project_id,
             &owner.chat_id,
-            crate::acp::service::explicit_close_deadline(),
+            sage_acp_service::service::explicit_close_deadline(),
             || false,
         ),
         Ok(())
@@ -564,7 +564,7 @@ fn releasing_a_chat_parks_only_its_idle_runtime_and_frees_the_lane() {
         service.release_chat_runtime(
             &owner.project_id,
             &owner.chat_id,
-            crate::acp::service::explicit_close_deadline(),
+            sage_acp_service::service::explicit_close_deadline(),
             || true
         ),
         Ok(())
@@ -587,7 +587,7 @@ fn releasing_a_chat_parks_only_its_idle_runtime_and_frees_the_lane() {
         service.release_chat_runtime(
             &owner.project_id,
             &owner.chat_id,
-            crate::acp::service::explicit_close_deadline(),
+            sage_acp_service::service::explicit_close_deadline(),
             || true
         ),
         Ok(())

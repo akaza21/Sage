@@ -32,11 +32,11 @@ pub(crate) async fn browser_page_context(
     }
 }
 
-pub(super) use sage_acp_service::browser::valid_page_context_tab_id;
+use sage_acp_service::browser::valid_page_context_tab_id;
 
 #[cfg(test)]
 mod tests {
-    use super::valid_page_context_tab_id;
+    use sage_acp_service::browser::valid_page_context_tab_id;
 
     #[test]
     fn rejects_noncanonical_or_oversized_tab_ids() {

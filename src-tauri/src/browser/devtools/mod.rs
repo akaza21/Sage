@@ -9,9 +9,6 @@ compile_error!("the cdp-lane feature runs headless Chromium and is unix-only");
 mod events;
 #[cfg(windows)]
 pub(super) use events::detach;
-pub(crate) use sage_browser::devtools::{
-    capability, cdp_port, diagnostics, lanes, snapshot, transport,
-};
 #[cfg(windows)]
 mod native;
 #[cfg(windows)]
@@ -46,7 +43,7 @@ pub(crate) fn device_call(
     webview: &tauri::Webview,
     method: &'static str,
     params: &str,
-) -> Result<String, crate::acp::browser::BrowserFailure> {
+) -> Result<String, sage_acp_service::browser::BrowserFailure> {
     debug_assert!(
         method.starts_with("Emulation.")
             || matches!(method, "Browser.getVersion" | "Page.getLayoutMetrics")
@@ -66,6 +63,6 @@ pub(crate) fn lane_call(
     method: &str,
     params: &str,
     timeout: std::time::Duration,
-) -> Result<String, crate::acp::browser::BrowserFailure> {
+) -> Result<String, sage_acp_service::browser::BrowserFailure> {
     cdp::call(webview, method, params, 1_048_576, timeout)
 }

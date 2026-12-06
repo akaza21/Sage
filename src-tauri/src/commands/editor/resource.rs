@@ -342,7 +342,8 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
-    use crate::workbench_restore::{MAX_RESOURCE_TABS, MAX_RESTORED_TABS};
+    use crate::workbench_restore::MAX_RESOURCE_TABS;
+    use sage_acp_store::persisted_limits::MAX_RESTORED_TABS;
     use sage_domain::{chat::WorkbenchTab, editor::RecoveredEditorBuffer};
 
     fn snapshot() -> (std::path::PathBuf, BootstrapSnapshot, String) {

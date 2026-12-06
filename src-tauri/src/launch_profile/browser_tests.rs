@@ -3,7 +3,8 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-use super::{PROFILE_MARKER_BYTES, PROFILE_MARKER_NAME, resolve_launch_profile};
+use super::resolve_launch_profile;
+use sage_acp_core::fixture_selection::{PROFILE_MARKER_BYTES, PROFILE_MARKER_NAME};
 
 static NEXT_ROOT: AtomicUsize = AtomicUsize::new(1);
 

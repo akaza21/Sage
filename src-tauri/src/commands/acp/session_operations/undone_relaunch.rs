@@ -3,7 +3,7 @@
 //! the turn first and goes to the new runtime.
 
 use super::*;
-use crate::acp::{ipc::AcpConflictResource, service::UndoneRelaunchError};
+use sage_acp_service::{ipc::AcpConflictResource, service::UndoneRelaunchError};
 
 /// Runs under the project transition lock `transition`, as an activation does.
 pub(super) async fn relaunch_undone(

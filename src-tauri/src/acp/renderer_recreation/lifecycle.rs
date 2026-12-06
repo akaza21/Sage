@@ -4,16 +4,16 @@ use std::{
 };
 
 use super::MainWindowRendererReload;
-use crate::acp::service::{
+use crate::state::AppState;
+use crate::workbench_persistence::store::WorkbenchStore;
+use sage_acp_protocol::contract::{SageChatId, SageProjectId};
+use sage_acp_service::service::{
     RendererRecreationUsage,
     renderer_recreation::RendererRecreationNativeSnapshot,
     renderer_recreation_orchestrator::{
         RendererRecreationPairError, pair_renderer_recreation_after_observed_reload,
     },
 };
-use crate::state::AppState;
-use crate::workbench_persistence::store::WorkbenchStore;
-use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 
 const START_CAPTURE_WAIT: Duration = Duration::from_secs(30);
 
@@ -218,8 +218,8 @@ fn admitted_codex_page(state: &AppState) -> Option<(SageProjectId, SageChatId)> 
 #[cfg(test)]
 mod tests {
     use super::RendererRecreationReloadLifecycle;
-    use crate::acp::service::AcpService;
     use sage_acp_protocol::contract::{SageChatId, SageProjectId};
+    use sage_acp_service::service::AcpService;
     use sage_db::database::Database;
 
     fn fixture_database() -> Database {
