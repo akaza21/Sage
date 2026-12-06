@@ -1,5 +1,3 @@
-//! Reuse the main process's environment and auth/model configuration; fail
-//! closed if those files change while the main session holds cached authority.
 use crate::acp::{bindings::adapter::AdapterRuntimeError, process::LaunchSpec};
 use std::{path::PathBuf, process::Command};
 
@@ -86,7 +84,7 @@ impl TitleLaunch {
 fn fingerprint(path: &PathBuf) -> Option<Option<String>> {
     match std::fs::metadata(path) {
         Ok(metadata) if metadata.len() <= 256 * 1024 => {
-            crate::harness_discovery::cached_sha256_file(path).map(Some)
+            sage_acp_core::harness_discovery::cached_sha256_file(path).map(Some)
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(None),
         _ => None,

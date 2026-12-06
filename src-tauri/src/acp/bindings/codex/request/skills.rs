@@ -3,7 +3,6 @@ use serde_json::{Value, json};
 use super::{OutgoingRequest, RequestError, RequestKind};
 
 impl OutgoingRequest {
-    /// `skills/list` for the thread's root; `reload` skips Codex's cache.
     pub(crate) fn skills_list(id: u64, root: &str, reload: bool) -> Result<Self, RequestError> {
         let params = if reload {
             json!({"cwds": [root], "forceReload": true})
@@ -13,9 +12,6 @@ impl OutgoingRequest {
         Self::build(id, RequestKind::SkillsList, params)
     }
 
-    /// Attaches a skill in place of the `/name` that picked it: the skill
-    /// item comes first, then whatever was typed after the name, as Pi
-    /// sends a command's input without its name.
     pub(crate) fn with_skill(self, name: &str, path: &str) -> Result<Self, RequestError> {
         let mut value: Value =
             serde_json::from_slice(&self.bytes).map_err(|_| RequestError::Encoding)?;
@@ -43,7 +39,7 @@ impl OutgoingRequest {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::acp::transcript_quote::Prompt;
+    use sage_acp_core::prompt::Prompt;
     use sage_acp_protocol::contract::RequiredText;
 
     #[test]

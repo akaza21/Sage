@@ -12,16 +12,16 @@ use super::{
 };
 
 #[derive(Clone)]
-pub(super) struct Candidate {
-    pub(super) executable: PathBuf,
-    pub(super) source: DiscoverySource,
+pub struct Candidate {
+    pub executable: PathBuf,
+    pub source: DiscoverySource,
 }
 
 fn candidate(executable: PathBuf, source: DiscoverySource) -> Candidate {
     Candidate { executable, source }
 }
 
-pub(super) fn production_present_candidates_with_overrides(
+pub fn production_present_candidates_with_overrides(
     specs: &[KnownHarnessSpec],
     overrides: &HashMap<String, PathBuf>,
 ) -> Vec<(&'static str, Candidate)> {
@@ -80,7 +80,7 @@ pub(super) fn production_present_candidates_with_overrides(
         .collect()
 }
 
-pub(super) fn select_spec_candidate(
+pub fn select_spec_candidate(
     spec: &KnownHarnessSpec,
     override_path: Option<&PathBuf>,
     path_candidates: &[Candidate],
@@ -111,7 +111,7 @@ pub(super) fn select_spec_candidate(
     found
 }
 
-pub(super) fn path_candidates_for_basename(expected_basename: &str) -> Vec<PathBuf> {
+pub fn path_candidates_for_basename(expected_basename: &str) -> Vec<PathBuf> {
     path_roots()
         .into_iter()
         .map(|root| root.join(expected_basename))
@@ -122,14 +122,14 @@ fn path_roots() -> Vec<PathBuf> {
     path_roots_from(std::env::var_os("PATH").as_deref())
 }
 
-pub(super) fn path_roots_from(path: Option<&OsStr>) -> Vec<PathBuf> {
+pub fn path_roots_from(path: Option<&OsStr>) -> Vec<PathBuf> {
     let roots: Vec<PathBuf> = path
         .map(|path| std::env::split_paths(path).collect())
         .unwrap_or_default();
     bounded_path_roots(roots)
 }
 
-pub(super) fn bounded_path_roots(roots: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
+pub fn bounded_path_roots(roots: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
     let mut seen = HashSet::new();
     roots
         .into_iter()
@@ -142,8 +142,6 @@ fn normalized_probe_root(root: PathBuf) -> Option<PathBuf> {
     if !is_local_probe_root(&root) {
         return None;
     }
-    // Follow directory symlinks and NTFS junctions (nvm-windows, fnm, scoop,
-    // Homebrew), then verify the resolved target stays a local non-symlink dir.
     if !std::fs::metadata(&root).ok()?.is_dir() {
         return None;
     }
@@ -155,7 +153,7 @@ fn normalized_probe_root(root: PathBuf) -> Option<PathBuf> {
     is_local_probe_root(&canonical).then_some(canonical)
 }
 
-pub(super) fn known_install_roots(install_layout: InstallLayout) -> Vec<PathBuf> {
+pub fn known_install_roots(install_layout: InstallLayout) -> Vec<PathBuf> {
     #[cfg(windows)]
     {
         known_install_roots_from_windows_env(
@@ -172,7 +170,7 @@ pub(super) fn known_install_roots(install_layout: InstallLayout) -> Vec<PathBuf>
 }
 
 #[cfg(windows)]
-pub(crate) fn known_install_roots_from_windows_env(
+pub fn known_install_roots_from_windows_env(
     install_layout: InstallLayout,
     user_profile: Option<&OsStr>,
     app_data: Option<&OsStr>,
@@ -223,7 +221,7 @@ pub(crate) fn known_install_roots_from_windows_env(
 }
 
 #[cfg(all(test, windows))]
-pub(crate) fn known_install_roots_from_windows(
+pub fn known_install_roots_from_windows(
     install_layout: InstallLayout,
     app_data: Option<&OsStr>,
     local_app_data: Option<&OsStr>,
@@ -232,12 +230,12 @@ pub(crate) fn known_install_roots_from_windows(
 }
 
 #[cfg(all(test, windows))]
-pub(crate) fn known_install_roots_from_app_data(app_data: Option<&OsStr>) -> Vec<PathBuf> {
+pub fn known_install_roots_from_app_data(app_data: Option<&OsStr>) -> Vec<PathBuf> {
     known_install_roots_from_windows(InstallLayout::NpmGlobal, app_data, None)
 }
 
 #[cfg(not(windows))]
-pub(crate) fn known_install_roots_from_home(
+pub fn known_install_roots_from_home(
     install_layout: InstallLayout,
     home: Option<&OsStr>,
 ) -> Vec<PathBuf> {
@@ -280,7 +278,7 @@ fn dedup_local_roots(raw: Vec<PathBuf>) -> Vec<PathBuf> {
 }
 
 #[cfg(test)]
-pub(super) fn candidates_from_roots(
+pub fn candidates_from_roots(
     basenames: &[&str],
     roots: impl IntoIterator<Item = (DiscoverySource, PathBuf)>,
 ) -> Vec<Candidate> {
@@ -296,7 +294,7 @@ pub(super) fn candidates_from_roots(
         .collect()
 }
 
-pub(super) fn scan_candidates_from_roots(
+pub fn scan_candidates_from_roots(
     wanted_names: &[&str],
     roots: impl IntoIterator<Item = (DiscoverySource, PathBuf)>,
 ) -> Vec<Candidate> {
@@ -321,7 +319,7 @@ pub(super) fn scan_candidates_from_roots(
 }
 
 #[cfg(test)]
-pub(super) fn candidates_for_test(
+pub fn candidates_for_test(
     harness: HarnessExecutable,
     roots: impl IntoIterator<Item = (DiscoverySource, PathBuf)>,
 ) -> Vec<Candidate> {

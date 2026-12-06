@@ -4,10 +4,7 @@ use std::{
     path::PathBuf,
 };
 
-use super::{
-    DiscoverySource, HarnessDiscovery, HarnessExecutable, InstalledHarness, ProbeLimits,
-    candidates, validation,
-};
+use super::InstalledHarness;
 
 struct Profile(sage_test_support::temp_dir::TestTempDir);
 
@@ -36,71 +33,24 @@ impl Profile {
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
         path
     }
+
+    fn installed(&self, version: &str) -> InstalledHarness {
+        InstalledHarness {
+            id: "claude-code",
+            executable: self.launcher(),
+            version: Some(version.into()),
+        }
+    }
 }
 
 #[test]
-fn native_claude_install_is_discovered_and_available_to_sign_in() {
+fn native_claude_install_is_available_to_sign_in() {
     let profile = Profile::new();
     let binary = profile.version("2.1.319");
     symlink("../share/claude/versions/2.1.319", profile.launcher()).unwrap();
-    let launcher = super::native_claude::launcher(&profile.0).unwrap();
-    let present = candidates::candidates_from_roots(
-        &["claude"],
-        [(
-            DiscoverySource::KnownInstallRoot,
-            launcher.parent().unwrap().to_owned(),
-        )],
-    );
-    assert!(matches!(
-        super::discover_from_candidates(
-            HarnessExecutable::Claude,
-            present,
-            ProbeLimits::PRODUCTION
-        ),
-        HarnessDiscovery::Present(_)
-    ));
     let catalog = crate::harnesses::HarnessCatalog::default();
-    catalog.apply_presence(vec![InstalledHarness {
-        id: "claude-code",
-        executable: profile.launcher(),
-        version: Some("2.1.319".into()),
-    }]);
+    catalog.apply_presence(vec![profile.installed("2.1.319")]);
     assert_eq!(catalog.claude_cli_path(), Some(binary));
-}
-
-#[test]
-fn native_claude_rejects_link_chains_broken_links_and_escapes() {
-    let profile = Profile::new();
-    let binary = profile.version("2.1.319");
-    let launcher = profile.launcher();
-    let codex = launcher.with_file_name("codex");
-    symlink(&binary, &codex).unwrap();
-    assert!(!validation::authentic_harness_file(&codex, "codex"));
-
-    let outside = profile.0.join("outside");
-    fs::write(&outside, "outside").unwrap();
-    let chain = binary.with_file_name("2.1.320");
-    symlink(&binary, &chain).unwrap();
-    for target in [outside, chain, binary.with_file_name("2.1.321")] {
-        symlink(target, &launcher).unwrap();
-        assert!(!validation::authentic_harness_file(&launcher, "claude"));
-        fs::remove_file(&launcher).unwrap();
-    }
-
-    fs::write(&launcher, "regular executable").unwrap();
-    assert!(validation::authentic_harness_file(&launcher, "claude"));
-}
-
-#[test]
-fn native_claude_refuses_symlinked_install_store_parents() {
-    let profile = Profile::new();
-    let binary = profile.version("2.1.319");
-    symlink(&binary, profile.launcher()).unwrap();
-    let share = profile.0.join(".local/share");
-    let moved = profile.0.join("moved-share");
-    fs::rename(&share, &moved).unwrap();
-    symlink(&moved, &share).unwrap();
-    assert!(super::native_claude::launcher(&profile.0).is_none());
 }
 
 #[test]
@@ -110,11 +60,7 @@ fn native_claude_revalidates_the_link_and_artifact_when_the_cli_updates() {
     let profile = Profile::new();
     symlink(profile.version("2.1.319"), profile.launcher()).unwrap();
     let registration = ClaudeSdkBindingRegistration::startup();
-    registration.apply_discovery(Some(&InstalledHarness {
-        id: "claude-code",
-        executable: profile.launcher(),
-        version: Some("2.1.319".into()),
-    }));
+    registration.apply_discovery(Some(&profile.installed("2.1.319")));
     let old = registration.admitted().unwrap();
     assert!(old.revalidate().is_ok());
     fs::remove_file(profile.launcher()).unwrap();
@@ -122,11 +68,7 @@ fn native_claude_revalidates_the_link_and_artifact_when_the_cli_updates() {
     symlink(&updated, profile.launcher()).unwrap();
     assert!(old.revalidate().is_err());
     let stale = ClaudeSdkBindingRegistration::startup();
-    stale.apply_discovery(Some(&InstalledHarness {
-        id: "claude-code",
-        executable: profile.launcher(),
-        version: Some("2.1.319".into()),
-    }));
+    stale.apply_discovery(Some(&profile.installed("2.1.319")));
     assert!(stale.admitted().is_none());
 
     let new = registration.refresh().unwrap();

@@ -79,7 +79,7 @@ impl HarnessAdapter for CodexRuntime {
     }
     fn prompt_refusal(
         &self,
-        prompt: &crate::acp::transcript_quote::Prompt,
+        prompt: &sage_acp_core::prompt::Prompt,
         access: sage_acp_protocol::access_mode::SessionAccessMode,
     ) -> Option<&'static str> {
         self.inner.prompt_refusal(prompt, access)
@@ -178,8 +178,6 @@ impl HarnessAdapter for CodexRuntime {
         self.request(|adapter, id| adapter.background_terminals(id, action))
     }
 
-    /// Each read whose reply may be past the frame bound keeps the decoder
-    /// in recoverable mode.
     fn child_read_pending(&self) -> bool {
         self.inner.oversize_recoverable() || self.may_receive_title_response()
     }
@@ -235,8 +233,6 @@ impl HarnessAdapter for CodexRuntime {
             return Ok(());
         }
         let native = if self.inner.fork_pending() == Some(id) {
-            // The native fork happened, but its new thread id is beyond the
-            // frame bound; Sage creates no Chat for it.
             self.inner.complete_fork(id).map(|_| true)
         } else {
             self.inner.oversized_child_response(id)

@@ -1,6 +1,3 @@
-//! Direct translation for Claude Code permission, plan-approval, question,
-//! and MCP elicitation requests + mandatory denial settlement.
-
 use std::collections::BTreeMap;
 
 use serde::Serialize;
@@ -29,8 +26,8 @@ use super::{MAX_TRACKED_TOOLS, SdkTranslator, TrackedTool, TurnIds, map_location
 use crate::acp::bindings::{
     adapter::{AdapterEvent, AdapterRuntimeError, ResourceMapper},
     claude::option_admitted,
-    standard_acp::sanitize::normalized_label_text,
 };
+use sage_acp_core::sanitize::normalized_label_text;
 
 #[derive(Serialize)]
 struct DigestEnvelope<'a> {

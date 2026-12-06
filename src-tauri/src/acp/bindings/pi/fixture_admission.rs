@@ -10,7 +10,7 @@ use crate::acp::{
 pub(crate) const PI_FIXTURE_BINDING_ID: &str = "pi-rpc";
 
 pub(crate) struct PiFixtureBinding {
-    selection: crate::launch_profile::FixtureSelection,
+    selection: sage_acp_core::fixture_selection::FixtureSelection,
     digest: [u8; 32],
     digest_hex: String,
     artifact_hex: String,
@@ -18,7 +18,7 @@ pub(crate) struct PiFixtureBinding {
 
 impl PiFixtureBinding {
     pub(crate) fn admit(
-        selection: crate::launch_profile::FixtureSelection,
+        selection: sage_acp_core::fixture_selection::FixtureSelection,
     ) -> Result<Arc<Self>, AdapterRuntimeError> {
         if !sage_acp_protocol::native_cases::native_case_matches(&selection.case, "pi") {
             return Err(AdapterRuntimeError::LaunchUnavailable);

@@ -10,14 +10,12 @@ pub(crate) fn known_commands() -> &'static crate::acp::command_placement::KnownC
 pub const PI_VERSION: &str = "1.5.0";
 #[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
 pub const PI_SOURCE_COMMIT: &str = "f9a26365568127461c47a07a37dcb42c140a3ac5";
-pub const PI_PACKAGE: &str = "@earendil-works/pi-coding-agent";
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct LaunchAdmission {
     capabilities: PiBindingCapabilities,
 }
 
-/// What a read-only Pi launch may do: prompt, never write.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PiBindingCapabilities {
     prompt: bool,

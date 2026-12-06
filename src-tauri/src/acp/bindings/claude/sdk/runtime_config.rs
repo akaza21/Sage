@@ -1,6 +1,3 @@
-//! Session configuration mutations, mode guard validation, and command
-//! catalog placement for `ClaudeSdkRuntime`.
-
 use crate::acp::{
     bindings::{
         adapter::{
@@ -8,11 +5,11 @@ use crate::acp::{
         },
         claude::{known_mode, manifest, mode_change_admitted, option_target_mode, wider_mode},
         release_version::ReleaseVersion,
-        standard_acp::surface::panel,
     },
     command_placement::{NativeControl, place_commands},
     slash_commands::{AvailableCommand, CommandPanel, CommandSource},
 };
+use sage_acp_core::command_list::surface::panel;
 use std::sync::Arc;
 
 use sage_acp_protocol::{

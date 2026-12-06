@@ -6,7 +6,7 @@ mod antigravity_usage;
 pub(crate) mod auth_probe;
 mod custom;
 pub(crate) mod custom_executable;
-pub(crate) mod elicitation;
+pub(crate) use crate::acp::core::elicitation;
 mod environment;
 mod handshake;
 mod launch;
@@ -18,7 +18,7 @@ mod runtime;
 pub(crate) use crate::acp::core::sanitize;
 pub(crate) mod surface;
 pub(crate) mod translator;
-pub(crate) mod wire;
+pub(crate) use crate::acp::core::wire;
 
 #[cfg(test)]
 mod conformance_tests;

@@ -2,8 +2,6 @@ use serde_json::json;
 
 use super::*;
 
-/// `CreateElicitationRequest` params as claude-agent-acp 0.76 sends them for
-/// a one-question AskUserQuestion (`askUserQuestionsToCreateRequest`).
 fn ask_params(session: &str) -> Value {
     json!({
         "mode": "form",

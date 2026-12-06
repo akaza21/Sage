@@ -41,7 +41,6 @@ impl PiRuntime {
         self.translator.bridge_tools = true;
     }
 
-    /// Callers enable it only when the bundled extension is present in Pi.
     pub(crate) fn enable_bridge_for_root(
         &mut self,
         root: &sage_project::ProjectRootAuthority,
@@ -124,14 +123,12 @@ impl PiRuntime {
             if bridge.mode == SessionAccessMode::ReadOnly && !request.is_extension() {
                 return refused(Refusal::ReadOnly);
             }
-            // Each tool call gets one approval request, whatever its answer was.
             if bridge.used.contains(&request.tool_call_id) {
                 return refused(Refusal::Replayed);
             }
             if bridge.pending.is_some() || self.deny.is_some() {
                 return refused(Refusal::Busy);
             }
-            // Bind the request to an observed, current tool, never a free-standing filesystem RPC.
             if !self
                 .active_turn
                 .as_ref()
@@ -166,7 +163,7 @@ impl PiRuntime {
                 request_payload_digest(frame).map_err(|_| AdapterRuntimeError::Frame)?,
             )?;
             if let AdapterEvent::PermissionRequest { payload, .. } = &event
-                && !crate::acp::runtime::permission_payload_fits(payload)
+                && !sage_acp_core::payload::permission_payload_fits(payload)
             {
                 self.discard_bridge_edit();
                 self.translator.take_pending_ui();
@@ -191,7 +188,6 @@ impl PiRuntime {
         let Some(pending) = bridge.pending.take() else {
             return refused(Refusal::NotApproved);
         };
-        // A shell approval has nothing to commit: Pi runs the command itself.
         let files::Prepared::Edit(edit) = pending.prepared else {
             return refused(Refusal::NotApproved);
         };
@@ -262,10 +258,6 @@ impl PiRuntime {
         )
     }
 
-    /// Pi expires or aborts an extension dialog without telling Sage, so the
-    /// bridge asks Sage to settle a prepare that got no answer. Sage alone
-    /// decides: a recorded approval stands, an undecided request is cancelled
-    /// durably and frees the turn's single pending slot, anything else is denied.
     fn withdraw_bridge_edit(
         &mut self,
         id: &str,
@@ -297,7 +289,7 @@ impl PiRuntime {
         }
         let request_id = pending.request_id.clone();
         if !self.translator.permission_waiting_for(&request_id) {
-            return answer(Refusal::Denied.message()); // A denial is already on its way.
+            return answer(Refusal::Denied.message());
         }
         self.discard_bridge_edit();
         self.translator.take_pending_ui();
@@ -360,9 +352,6 @@ impl PiRuntime {
             }
         }
         self.translator.take_pending_ui();
-        // The bridge extension hands any answer but "approved" or "written"
-        // to the model as the tool's error, so the user's reason is sent
-        // after a fixed lead that can never equal either.
         let refusal = decision.deny_reason().map_or_else(
             || Refusal::Denied.message().to_owned(),
             |reason| format!("{}: {reason}", Refusal::Denied.message()),
@@ -393,8 +382,6 @@ impl PiRuntime {
         {
             if resolution == EgressResolution::Written {
                 pending.written = true;
-                // Pi runs approved tools without a commit, so the
-                // approval reaching Pi frees the Turn's single pending slot.
                 if !matches!(pending.prepared, files::Prepared::Edit(_)) {
                     bridge.approved_tool = Some(pending.prepared.tool_id().to_owned());
                     bridge.pending = None;

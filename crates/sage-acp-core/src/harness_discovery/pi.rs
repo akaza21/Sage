@@ -12,18 +12,18 @@ use super::{
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct DiscoveredPiLaunch {
-    pub(crate) entrypoint_path: PathBuf,
-    pub(crate) package_version: String,
-    pub(crate) node_engine: String,
-    pub(crate) node_path: PathBuf,
-    pub(crate) node_version: String,
-    pub(crate) entrypoint_sha256: String,
-    pub(crate) node_sha256: String,
+pub struct DiscoveredPiLaunch {
+    pub entrypoint_path: PathBuf,
+    pub package_version: String,
+    pub node_engine: String,
+    pub node_path: PathBuf,
+    pub node_version: String,
+    pub entrypoint_sha256: String,
+    pub node_sha256: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum PiLaunchDiscovery {
+pub enum PiLaunchDiscovery {
     Absent,
     PackageUnreadable,
     NodeAbsent,
@@ -31,12 +31,12 @@ pub(crate) enum PiLaunchDiscovery {
     Present(Box<DiscoveredPiLaunch>),
 }
 
-#[cfg(test)]
-pub(crate) fn discover_pi_launch() -> PiLaunchDiscovery {
+#[cfg(any(test, feature = "test-support"))]
+pub fn discover_pi_launch() -> PiLaunchDiscovery {
     discover_pi_launch_near(None)
 }
 
-pub(crate) fn discover_pi_launch_near(executable: Option<&Path>) -> PiLaunchDiscovery {
+pub fn discover_pi_launch_near(executable: Option<&Path>) -> PiLaunchDiscovery {
     let mut roots = Vec::new();
     if let Some(executable) = executable
         && let Some(parent) = executable.parent()
@@ -56,11 +56,11 @@ pub(crate) fn discover_pi_launch_near(executable: Option<&Path>) -> PiLaunchDisc
 
 fn package_relative(name: impl AsRef<Path>) -> PathBuf {
     Path::new("node_modules")
-        .join(crate::acp::bindings::pi::PI_PACKAGE)
+        .join(crate::harness_discovery::PI_PACKAGE)
         .join(name)
 }
 
-pub(super) fn discover_pi_launch_from(
+pub fn discover_pi_launch_from(
     npm_roots: Vec<PathBuf>,
     node_paths: Vec<PathBuf>,
     limits: ProbeLimits,
@@ -74,7 +74,6 @@ pub(super) fn discover_pi_launch_from(
     let Some(package) = read_package(&npm_root) else {
         return PiLaunchDiscovery::PackageUnreadable;
     };
-    // npm can install a private Node beside the shim; prefer it, then PATH.
     let bundled = npm_root.join(if cfg!(windows) { "node.exe" } else { "node" });
     let mut candidates = vec![bundled];
     candidates.extend(node_paths);
@@ -112,7 +111,7 @@ struct PiPackage {
 fn read_package(npm_root: &Path) -> Option<PiPackage> {
     let manifest = read_json(&npm_root.join(package_relative("package.json")))?;
     let name = manifest.get("name").and_then(Value::as_str)?;
-    if name != crate::acp::bindings::pi::PI_PACKAGE {
+    if name != crate::harness_discovery::PI_PACKAGE {
         return None;
     }
     let entry = super::npm_package::bin_entry(&manifest, "pi")?;
@@ -124,7 +123,7 @@ fn read_package(npm_root: &Path) -> Option<PiPackage> {
         .and_then(|engines| engines.get("node"))
         .and_then(Value::as_str)
         .filter(|engine| {
-            !engine.is_empty() && engine.len() <= crate::acp::bindings::node_engine::RANGE_BYTES_MAX
+            !engine.is_empty() && engine.len() <= crate::node_engine::RANGE_BYTES_MAX
         })?;
     Some(PiPackage {
         version: required_package_text(&manifest, "version")?,

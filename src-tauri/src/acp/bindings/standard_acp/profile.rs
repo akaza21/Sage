@@ -1,21 +1,17 @@
 #[cfg(test)]
-use crate::harness_discovery::{KnownHarnessSignIn, known_harness_spec};
+use sage_acp_core::harness_discovery::{KnownHarnessSignIn, known_harness_spec};
 
 use super::surface::UnmappedUpdate;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StandardAcpVersionShape {
     DottedNumeric,
-    /// A user-defined agent: Sage never runs it to read a version, so the
-    /// admitted version is empty.
     Unprobed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StandardAcpLaunchPolicy {
     Inherit,
-    /// OpenCode reads its permission policy from `OPENCODE_CONFIG_CONTENT`;
-    /// Sage pins every non-read action to `ask`.
     OpenCodeAskConfig,
 }
 
@@ -53,8 +49,6 @@ impl StandardAcpCapabilityCeiling {
         collaboration_event_projection: true,
     };
 
-    /// Full ACP capabilities except unverified mid-turn steering (for arbitrary
-    /// user-configured Custom ACP servers).
     pub(crate) const CUSTOM: Self = Self {
         active_turn_steer: false,
         ..Self::FULL
@@ -101,23 +95,12 @@ pub(crate) struct StandardAcpProfile {
     pub(crate) session_mode: Option<&'static str>,
     pub(crate) launch_policy: StandardAcpLaunchPolicy,
     pub(crate) elicitation: bool,
-    /// Whether a `session/new` refused for sign-in leads Sage to call
-    /// `authenticate` with a method that needs no input and to keep a notice
-    /// naming the offered methods. Only user-defined agents: a curated
-    /// agent fails with sign-in required and keeps its own guidance.
     pub(crate) authenticate_on_auth_required: bool,
-    /// Characterisation proved `session/close` even where the agent does not
-    /// advertise it; otherwise only an advertised close is used.
     pub(crate) close_characterised: bool,
-    /// Extra CLI flag appended when `McpAdmission` includes any HTTP/SSE MCP server.
     pub(crate) http_mcp_arg: Option<&'static str>,
-    /// Extra CLI flag appended when OS sandbox launch option is enabled.
     pub(crate) sandbox_arg: Option<&'static str>,
-    /// Extra CLI flag repeated for each secondary project root.
     pub(crate) add_dir_arg: Option<&'static str>,
-    /// Whether access enforcement delegates to the harness's advertised ACP session modes.
     pub(crate) mode_governed_access: bool,
-    /// Curated session-capability ceiling enforced at registry and `initialize` negotiation.
     pub(crate) capability_ceiling: StandardAcpCapabilityCeiling,
 }
 

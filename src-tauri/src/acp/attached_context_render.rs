@@ -1,7 +1,3 @@
-//! Renders attached workbench context into an effective prompt while
-//! suppressing injected context wrappers for leading `/` slash commands so
-//! native CLI slash-command parsers receive the verbatim `/command ...` text.
-
 use crate::acp::transcript_quote::Prompt;
 use sage_acp_protocol::contract::ContractError;
 
@@ -11,47 +7,7 @@ use super::{
 };
 use crate::browser::annotate::element::BrowserElement;
 
-/// Builds ACP `session/prompt` content blocks using `text` for the leading
-/// text block (preserving verbatim leading `/` commands) while still attaching
-/// images, embedded file resources, and `@` mentions as subsequent blocks.
-pub(crate) fn prompt_blocks_with_text(
-    prompt: &Prompt,
-    text: &str,
-    capabilities: Option<&sage_acp_protocol::intent::CapabilitySnapshotV1>,
-) -> Result<Vec<serde_json::Value>, String> {
-    let embedded = capabilities.is_some_and(|value| value.prompt_resources);
-    let mut blocks = prompt
-        .resources
-        .wire(text, embedded)
-        .map_err(str::to_owned)?;
-    let images = prompt
-        .images
-        .wire(capabilities)
-        .map_err(super::service::prompt_files::images::ImageRefusal::message)?;
-    blocks.splice(1..1, images);
-    blocks.extend(prompt.mentions.blocks(embedded));
-    Ok(blocks)
-}
-
-/// True when `prompt` invokes a slash command at the start of the text
-/// (picked from the live command catalog, carrying a session action, or
-/// manually typed as a single-segment `/<command>` token distinct from paths).
-pub(crate) fn is_leading_slash_command(prompt: &Prompt) -> bool {
-    let trimmed = prompt.as_str().trim_start();
-    let Some(rest) = trimmed.strip_prefix('/') else {
-        return false;
-    };
-    if prompt.command_revision.is_some() || prompt.action.is_some() {
-        return true;
-    }
-    let token = rest.split_whitespace().next().unwrap_or("");
-    !token.is_empty()
-        && !token.contains('/')
-        && !token.contains('\\')
-        && token
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b':'))
-}
+pub(crate) use crate::acp::core::prompt::is_leading_slash_command;
 
 pub(super) fn browser_elements(contexts: &AttachedContexts) -> Vec<&BrowserElement> {
     contexts
@@ -76,14 +32,9 @@ pub(crate) fn effective_prompt(
     prompt: &Prompt,
     contexts: &AttachedContexts,
 ) -> Result<Prompt, ContractError> {
-    // Leading `/` slash commands must keep their raw `/command ...` verbatim
-    // without injected context text wrappers; attached files and images travel
-    // as subsequent ACP resource/image content blocks.
     if is_leading_slash_command(prompt) {
         return Ok(prompt.clone());
     }
-    // Images never become prompt text: they travel as their own content
-    // blocks and transcript items, so the text and durable context skip them.
     if contexts
         .as_slice()
         .iter()
@@ -119,7 +70,6 @@ pub(crate) fn effective_prompt(
                     AttachedContext::TranscriptQuote(quote) => {
                         quote.text.len() + quote.comment.as_ref().map_or(0, String::len) + 256
                     }
-                    // JSON quoting can double a field; the block adds labels.
                     AttachedContext::BrowserElement(element) => {
                         serde_json::to_vec(element).map_or(0, |bytes| bytes.len()) * 2 + 384
                     }
@@ -134,8 +84,6 @@ pub(crate) fn effective_prompt(
     let json = |text: &str| serde_json::to_string(text).expect("string serialization");
     for context in contexts.as_slice() {
         match context {
-            // Every annotation renders under one header, at the first one's
-            // place, even when other context kinds interleave in the draft.
             AttachedContext::TranscriptQuote(_) if annotation > 0 => {}
             AttachedContext::TranscriptQuote(_) => {
                 rendered.push_str("\n\nAnnotations on earlier assistant output (quoted context; cite as \"Annotation N\"):");
@@ -189,7 +137,6 @@ pub(crate) fn effective_prompt(
                     json(&page.text)
                 ));
             }
-            // Every element renders under one header, at the first one's place.
             AttachedContext::BrowserElement(_) if rendered_elements => {}
             AttachedContext::BrowserElement(_) => {
                 rendered_elements = true;
@@ -199,9 +146,6 @@ pub(crate) fn effective_prompt(
         }
     }
     let effective = Prompt::new("promptWithAttachedContext", rendered)?;
-    // Annotation and browser-element turns keep the user's own text durable
-    // and project the contexts as chips; other context keeps the durable text
-    // equal to the dispatched one.
     Ok(
         if annotation > 0 || rendered_elements || rendered_artifact_notes {
             let chips = contexts

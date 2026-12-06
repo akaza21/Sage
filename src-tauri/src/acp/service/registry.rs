@@ -25,6 +25,7 @@ mod pi_native;
 mod record;
 mod record_reason;
 mod record_root;
+pub(crate) use record_root::CodexRootAuthorityStore;
 mod standard_acp;
 pub(crate) use record::TitleCapability;
 use record::{Admission, AdmittedBinding, RootPolicy};
@@ -262,8 +263,6 @@ impl BindingRegistry {
         admission
     }
 
-    /// The harness the Claude Code SDK binding serves while discovery has
-    /// not settled yet, so a restored Chat keeps its harness.
     pub(crate) fn pending_claude_harness(&self, binding_id: &str) -> Option<&'static str> {
         (self.claude_sdk_admission().discovery_pending()
             && self.claude_sdk.serves_binding(binding_id))

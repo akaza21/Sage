@@ -29,7 +29,7 @@ pub(crate) struct CodexBindingRegistration {
 impl CodexBindingRegistration {
     #[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
     pub(crate) fn desktop_fixture(
-        selection: crate::launch_profile::CodexFixtureSelection,
+        selection: sage_acp_core::fixture_selection::CodexFixtureSelection,
     ) -> Result<Self, CodexAdmissionUnavailable> {
         let binding = Arc::new(AdmittedCodexBinding::admit_desktop_fixture(selection)?);
         Ok(Self {
@@ -68,8 +68,6 @@ impl CodexBindingRegistration {
         )?);
         let mut state = self.lock_state();
         match &*state {
-            // An updated CLI replaces the drifted or earlier observed build;
-            // a live session keeps the binding it started with.
             CodexRegistrationState::Unavailable(
                 CodexAdmissionUnavailable::IndependentAdmission | CodexAdmissionUnavailable::Drift,
             ) => {
@@ -137,8 +135,6 @@ impl CodexBindingRegistration {
         &self.authority.models
     }
 
-    /// The models the admitted build lists before a session; `probe` may run
-    /// the installed CLI once, so call it off the main thread.
     pub(crate) fn launch_models(&self, probe: bool) -> Option<Vec<ModelOption>> {
         let binding = self.admitted()?;
         if probe {

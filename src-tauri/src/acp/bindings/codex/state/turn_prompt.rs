@@ -1,10 +1,8 @@
-use crate::acp::{
-    bindings::codex::{
-        request::OutgoingRequest,
-        turn_policy::{TurnPolicySurface, TurnSettings},
-    },
-    transcript_quote::Prompt,
+use crate::acp::bindings::codex::{
+    request::OutgoingRequest,
+    turn_policy::{TurnPolicySurface, TurnSettings},
 };
+use sage_acp_core::prompt::Prompt;
 use sage_acp_protocol::{access_mode::SessionAccessMode, contract::RequiredText};
 
 use super::{AdapterError, CodexAdapter};

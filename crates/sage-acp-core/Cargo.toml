@@ -41,10 +41,11 @@ sage-test-support.workspace = true
 libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+windows.workspace = true
 windows-sys.workspace = true
 
 [features]
 diagnostics = []
 e2e = []
-fixture = []
+fixture = ["sage-acp-protocol/fixture"]
 test-support = ["sage-project/test-support"]

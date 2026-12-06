@@ -286,7 +286,7 @@ fn an_oversized_skills_reply_is_a_refused_read_not_a_broken_session() {
 
 #[test]
 fn a_long_catalogue_lists_the_skills_that_fit_the_byte_bound() {
-    use crate::acp::bindings::standard_acp::surface::command_list::MAX_COMMAND_BYTES;
+    use sage_acp_core::command_list::MAX_COMMAND_BYTES;
     let mut runtime = fixture_runtime();
     ready(&mut runtime);
     let skills: Vec<Value> = (0..400)

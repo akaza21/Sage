@@ -1,9 +1,7 @@
-//! MCP elicitations are answered `accept` (with typed form content), `decline`
-//! or `cancel`, as ACP `elicitation/create` requests are.
-
 use serde_json::{Map, Value};
 
-use crate::acp::{bindings::standard_acp::elicitation::refused, elicitation_form};
+use crate::acp::elicitation_form;
+use sage_acp_core::elicitation::refused;
 
 use super::super::{
     IncomingEvent, IngressDisposition, IngressError, record_unprojected,
@@ -23,8 +21,6 @@ pub(super) fn request(
     if adapter.bound_thread_id().is_none() {
         return answer_now(id, refused(false));
     }
-    // A subagent's MCP server asks on its own thread, which has no card here;
-    // that is a refusal for that server, not a broken session.
     if adapter
         .expect_thread(text(params, "threadId", 512)?)
         .is_err()
@@ -35,8 +31,6 @@ pub(super) fn request(
         record_unprojected(ELICITATION_METHOD);
         return answer_now(id, refused(true));
     };
-    // The turn is Codex's correlation, not part of the request: without a
-    // running Turn to hold the card nothing can ask, so it is cancelled.
     let turn = match params.get("turnId") {
         Some(Value::String(turn))
             if adapter.has_active_turn() && adapter.expect_turn(turn).is_ok() =>
@@ -71,7 +65,6 @@ pub(super) fn request(
             elicitation_form::question_payload(summary, message.as_deref(), request.clone())?;
         Some((payload, request))
     });
-    // A form or link Sage cannot show exactly is declined, not guessed at.
     let Some((payload, request)) = asked else {
         record_unprojected(ELICITATION_METHOD);
         return answer_now(id, refused(true));
@@ -93,8 +86,6 @@ pub(super) fn request(
     )
 }
 
-/// Codex re-serializes the MCP schema from typed fields, so a rule it
-/// lacks may arrive as `null`; that means no rule, so it is dropped.
 fn strip_nulls(value: &mut Value) {
     match value {
         Value::Object(map) => {

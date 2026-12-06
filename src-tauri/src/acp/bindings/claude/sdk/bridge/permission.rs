@@ -1,6 +1,3 @@
-//! Requests beyond the session's card limit are declined here, before the session sees them. A
-//! request with no turn open (a background subagent's) opens one once Sage has prompted.
-
 use serde_json::{Value, json};
 
 use super::permission_suggestions::{
@@ -12,15 +9,13 @@ use super::{
     AfterAnswer, BridgeError, BridgeEvent, Inbound, MAX_TRACKED_TOOLS, OPEN_APPROVALS, Permission,
     PermissionAsk, PermissionChoice, SdkBridge,
 };
-use crate::acp::bindings::{claude::option_admitted, standard_acp::elicitation::refused};
+use crate::acp::bindings::claude::option_admitted;
+use sage_acp_core::elicitation::refused;
 use sage_acp_protocol::{intent::PermissionOptionKind, permissions::PermissionDecision};
 
-/// Longest refusal reason forwarded as Claude Code's deny message.
 const REASON_MAX_BYTES: usize = 2048;
 const TOO_MANY: &str = "Too many approvals are already waiting for the user.";
 const NO_TURN: &str = "No turn has started yet, so no one can approve this now.";
-/// Questions beyond what a Sage card shows; declining with this reason makes
-/// Claude ask in its reply instead.
 const QUESTIONS_UNSUPPORTED: &str = "Sage cannot show these questions. \
 Ask the user the question in your reply instead.";
 
@@ -161,7 +156,6 @@ impl SdkBridge {
         Ok(())
     }
 
-    /// Claude Code withdrew an approval it asked for.
     pub(super) fn withdraw(
         &mut self,
         sdk: &Value,
@@ -186,7 +180,6 @@ impl SdkBridge {
         Ok(())
     }
 
-    /// Declines every open approval: Claude Code still waits on them.
     pub(super) fn decline_open(&mut self, inbound: &mut Inbound) {
         let wires = self.deny_open(inbound);
         for wire_id in wires {
@@ -196,7 +189,6 @@ impl SdkBridge {
         }
     }
 
-    /// Declines every open approval; returns their cards' wire ids.
     pub(super) fn deny_open(&mut self, inbound: &mut Inbound) -> Vec<String> {
         let mut wires = Vec::with_capacity(self.permissions.len());
         for (wire_id, permission) in std::mem::take(&mut self.permissions) {

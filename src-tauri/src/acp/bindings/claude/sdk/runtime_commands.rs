@@ -139,7 +139,7 @@ impl ClaudeSdkRuntime {
 
     fn start_prompt(
         &mut self,
-        prompt: crate::acp::transcript_quote::Prompt,
+        prompt: sage_acp_core::prompt::Prompt,
         client_message_id: RequiredText<512>,
         access_mode: sage_acp_protocol::access_mode::SessionAccessMode,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {

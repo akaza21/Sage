@@ -40,12 +40,11 @@ pub(crate) use factory::CodexRuntimeFactory;
 pub(crate) struct CodexRuntime {
     launch_authority: RuntimeLaunchAuthority,
     mcp: crate::acp::mcp::McpAdmission,
-    artifact_stream: crate::acp::artifacts::ArtifactStreamTracker,
+    artifact_stream: sage_acp_core::artifacts::ArtifactStreamTracker,
     declared_test_commands: DeclaredTestCommands,
     inner: CodexAdapter,
     next_request_id: u64,
     snapshots: ItemSnapshots,
-    /// What a turn's end could not fit in its batch, drained by the pump.
     held: HeldOutput,
     poisoned: bool,
     pending_browser_failure_details: Vec<(String, String, usize)>,
@@ -104,8 +103,6 @@ impl CodexRuntime {
                 }
                 let mut batch = AdapterBatchBuilder::new();
                 for event in events {
-                    // A notice needs the Turn's durable scope, so emit it only
-                    // after the first running Turn has been bound.
                     let browser_notice = if matches!(
                         &event,
                         IncomingEvent::Turn {
@@ -190,8 +187,6 @@ impl CodexRuntime {
             }
             IngressDisposition::SettingsUpdated { model, effort } => {
                 self.adopt_reported_settings(Some(model), effort);
-                // Hydration belongs to the idle owner after handoff. Activation
-                // must be able to drain this notification without new requests.
                 one(AdapterEvent::IgnoredLate)
             }
             IngressDisposition::DuplicateTerminal => one(AdapterEvent::IgnoredDuplicate),

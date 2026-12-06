@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex};
 
-use crate::acp::artifacts::{ArtifactCapability, ArtifactStreamEventV1, ArtifactToolError};
+use sage_acp_core::artifacts::{ArtifactCapability, ArtifactStreamEventV1, ArtifactToolError};
 
 use super::*;
 
@@ -128,7 +128,6 @@ fn pi_tool_execution_lifecycle_emits_artifact_stream_and_clears_on_turn_end() {
         )
         .expect("patch end");
 
-    // Fill all 4 concurrent slots without ending them, then end the turn.
     for index in 0..4 {
         runtime
             .ingest(
@@ -157,7 +156,6 @@ fn pi_tool_execution_lifecycle_emits_artifact_stream_and_clears_on_turn_end() {
         .ingest(&frame(json!({"type": "agent_settled"})), &Mapper)
         .expect("agent settled");
 
-    // Start a second turn and verify cleared tracker emits for a new artifact call.
     let prompt = runtime
         .command(AdapterCommand::Prompt {
             prompt: Prompt::new("prompt", "Second Pi turn").expect("prompt"),
@@ -283,7 +281,6 @@ fn pi_toolcall_streaming_deltas_emit_live_previews_without_duplicate_on_executio
     assert_eq!(last.tool_call_id, "pi-stream-1");
     assert_eq!(last.content, "# Hello world");
 
-    // Subsequent tool_execution_start for the same call does not emit a duplicate preview.
     runtime
         .ingest(
             &frame(json!({

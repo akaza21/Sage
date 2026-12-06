@@ -1,7 +1,3 @@
-//! Sage never runs the update command it shows. The lookup runs npm through
-//! the user's own Node, so the user's registry, proxy and certificate settings
-//! apply.
-
 use std::{
     ffi::OsStr,
     path::{Path, PathBuf},
@@ -13,19 +9,16 @@ use super::{
     validation::{authentic_descendant_file, authentic_regular_file},
     version_probe::run_bounded_command,
 };
-use crate::acp::bindings::release_version::ReleaseVersion;
+use crate::acp::core::release_version::ReleaseVersion;
 
 const NPM_PACKAGES: &[(&str, &str)] = &[
     ("codex", "@openai/codex"),
     ("claude-code", "@anthropic-ai/claude-code"),
-    ("pi", crate::acp::bindings::pi::PI_PACKAGE),
+    ("pi", super::PI_PACKAGE),
     ("gemini-cli", "@google/gemini-cli"),
     ("opencode", "opencode-ai"),
 ];
 
-/// npm starts Node and reaches the registry; its own fetch timeout is
-/// shorter, so the deadline only catches a stalled process. npm config
-/// warnings on stderr can be long, and truncated output reads as a failure.
 const LOOKUP_LIMITS: ProbeLimits = ProbeLimits {
     command_deadline: Duration::from_secs(20),
     reap_deadline: Duration::from_millis(500),
@@ -60,13 +53,8 @@ pub(crate) fn update_sources(installed: &[InstalledHarness]) -> Vec<UpdateSource
         .collect()
 }
 
-/// Runs one npm lookup: `(node, arguments, working folder)` to its stdout.
 type LookupRunner<'a> = &'a dyn Fn(&Path, &[&OsStr], &Path) -> Option<Vec<u8>>;
 
-/// `None` when checking is off, no lookup could run or every lookup failed
-/// (offline, no npm), so the caller can try again rather than wait out the
-/// check interval. `npm_check` reads the switch: it is asked before each
-/// package, so once it turns off no further npm process starts.
 pub(crate) fn published_releases(
     sources: &[UpdateSource],
     npm_check: &dyn Fn() -> bool,
@@ -106,7 +94,6 @@ fn npm_package(harness_id: &str) -> Option<&'static str> {
         .find_map(|(id, package)| (*id == harness_id).then_some(*package))
 }
 
-/// `None` when Sage cannot attribute the install (Homebrew, a manual copy).
 fn update_command(harness_id: &str, package: &str, executable: &Path) -> Option<String> {
     if npm_owned(executable, package) {
         Some(format!("npm install -g {package}@latest"))
@@ -117,8 +104,6 @@ fn update_command(harness_id: &str, package: &str, executable: &Path) -> Option<
     }
 }
 
-/// On Unix npm links its bins, and discovery does not follow links, so only
-/// the Windows layout reaches this.
 fn npm_owned(executable: &Path, package: &str) -> bool {
     executable.parent().is_some_and(|bin| {
         authentic_descendant_file(
@@ -142,8 +127,6 @@ fn claude_installer_owned(executable: &Path) -> bool {
     }
 }
 
-/// Running npm's CLI script with Node directly keeps the lookup one process,
-/// which the deadline can stop, rather than a shell wrapper that would outlive it.
 fn npm_cli() -> Option<(PathBuf, PathBuf)> {
     let script = Path::new("node_modules/npm/bin/npm-cli.js");
     super::claude::node_candidates()
@@ -160,7 +143,6 @@ fn npm_cli() -> Option<(PathBuf, PathBuf)> {
         })
 }
 
-/// npm's `latest` tag, only if it is a final release.
 fn latest_version(
     node: &Path,
     npm_cli: &Path,
@@ -174,14 +156,9 @@ fn latest_version(
         OsStr::new("version"),
         OsStr::new("--fetch-retries=0"),
         OsStr::new("--fetch-timeout=15000"),
-        // One registry request, and no log file per lookup.
         OsStr::new("--no-update-notifier"),
         OsStr::new("--logs-max=0"),
     ];
-    // From the folder that holds npm itself, so the only project config npm
-    // can load is one beside the trusted runtime: never a project's
-    // `.npmrc` (and its registry tokens), nor a file another user planted in
-    // a shared temporary folder. The user's own and global config still apply.
     let npm_root = npm_cli.ancestors().nth(4)?;
     parse_published_version(&run(node, &args, npm_root)?)
 }

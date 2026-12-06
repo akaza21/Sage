@@ -6,26 +6,19 @@ use std::{
 
 use sha2::{Digest, Sha256};
 
-use crate::{
-    acp::{
-        bindings::{
-            adapter::AdapterRuntimeError,
-            native_launch::{contained_launch_spec, digest_identity, hex, present_environment},
-            release_version::{ReleaseVersion, characterise_against},
-        },
-        process::{ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec},
+use crate::acp::{
+    bindings::{
+        adapter::AdapterRuntimeError,
+        native_launch::{contained_launch_spec, digest_identity, hex, present_environment},
+        release_version::{ReleaseVersion, characterise_against},
     },
-    harness_discovery::{DiscoveredPiLaunch, PiLaunchDiscovery},
+    process::{ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec},
 };
+use sage_acp_core::harness_discovery::{DiscoveredPiLaunch, PiLaunchDiscovery};
 use sage_domain::harness::HarnessCharacterisation;
 
 pub(crate) const PI_BINDING_ID: &str = "pi-rpc";
 const BINDING_DIGEST_DOMAIN: &[u8] = b"sage:pi-rpc:native:v1:";
-/// Launch arguments with the pinned bridge. Pi's `--tools` allowlist also
-/// filters extension tools, so the bridge's managed write, edit and bash would
-/// never register under `--tools read`. Built-in tools instead start disabled;
-/// the bridge registers read and managed tools. Sage enforces access mode on
-/// each request, while every discovered extension tool requires approval.
 const PI_BRIDGE_ARGS: [&str; 4] = ["--mode", "rpc", "--no-builtin-tools", "--no-themes"];
 
 pub(crate) fn pi_launch_args(bridge: PathBuf) -> Vec<OsString> {
@@ -70,7 +63,6 @@ fn engine_satisfied(engine: &str, node_version: &str) -> Option<bool> {
 }
 
 pub(crate) fn version_admitted(version: &str) -> bool {
-    // Every access mode now needs the bridge's tool-call interception API.
     characterise_against(version, super::bridge::install::BRIDGE_PI_VERSION).runs_tested_features()
 }
 
@@ -127,7 +119,7 @@ impl AdmittedPiBinding {
 
     pub(crate) fn revalidate(&self) -> Result<(), PiAdmissionUnavailable> {
         let same = |path: &PathBuf, expected: &str| {
-            crate::harness_discovery::cached_sha256_file(path).as_deref() == Some(expected)
+            sage_acp_core::harness_discovery::cached_sha256_file(path).as_deref() == Some(expected)
         };
         if same(&self.launch.entrypoint_path, &self.launch.entrypoint_sha256)
             && same(&self.launch.node_path, &self.launch.node_sha256)
@@ -214,7 +206,6 @@ fn append_model_args(args: &mut Vec<OsString>, model: &str) {
     args.extend([OsString::from("--model"), OsString::from(model)]);
 }
 
-/// Only the variables Pi needs to find its own `~/.pi` profile and Node.
 pub(super) fn launch_environment() -> Vec<(OsString, OsString)> {
     let keys: &[&str] = if cfg!(windows) {
         &[

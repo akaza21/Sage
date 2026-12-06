@@ -1,12 +1,9 @@
-//! Shared admission-state machine for curated Standard ACP bindings
-//! (Antigravity, OpenCode).
-
 use std::{
     path::Path,
     sync::{Arc, Mutex, MutexGuard},
 };
 
-use crate::harness_discovery::InstalledHarness;
+use sage_acp_core::harness_discovery::InstalledHarness;
 
 use super::AdmittedStandardAcpBinding;
 

@@ -1,7 +1,7 @@
 use serde_json::Value;
 
-use crate::acp::artifacts::canonical_artifact_tool_name;
 use crate::acp::bindings::pi::{AdapterError, AdapterOutput, decode::Record};
+use sage_acp_core::artifacts::canonical_artifact_tool_name;
 
 use super::super::PiRuntime;
 

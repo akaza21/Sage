@@ -1,4 +1,3 @@
-//! No bytes or paths are persisted.
 use sage_core::limits::prompt_files::{FILE_COUNT, TOTAL_BYTES};
 use serde::Serialize;
 use std::{collections::BTreeMap, sync::Arc};
@@ -23,33 +22,11 @@ pub(crate) use attachment::{attachment, release_detached, retry_origin};
 
 pub(crate) use crate::acp::core::prompt::{Resource, Resources};
 
-/// The standard ACP `session/prompt` content: text, then images, then files,
-/// then `@` mentions. Each kind is sent only when the session's negotiated
-/// capabilities admit it; a mention without embedded context is a link.
-pub(crate) fn prompt_blocks(
-    prompt: &crate::acp::transcript_quote::Prompt,
-    capabilities: Option<&sage_acp_protocol::intent::CapabilitySnapshotV1>,
-) -> Result<Vec<serde_json::Value>, String> {
-    let embedded = capabilities.is_some_and(|value| value.prompt_resources);
-    let mut blocks = prompt
-        .resources
-        .wire(prompt.as_str(), embedded)
-        .map_err(str::to_owned)?;
-    let images = prompt
-        .images
-        .wire(capabilities)
-        .map_err(images::ImageRefusal::message)?;
-    blocks.splice(1..1, images);
-    blocks.extend(prompt.mentions.blocks(embedded));
-    Ok(blocks)
-}
-
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct StagedFiles {
     pub revision: String,
     pub files: Vec<FileSummary>,
-    /// The resource a paste just added, so its preview attaches by id.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub added: Option<String>,
 }
@@ -62,31 +39,20 @@ pub(crate) struct FileSummary {
 }
 struct Batch {
     revision: String,
-    /// The `chat_tabs.attached_at` of the tab the batch was staged in. A batch
-    /// belongs to that one attachment: closing the tab ends it, and reopening
-    /// the chat later starts a new attachment that never inherits it.
     attached_at: i64,
     resources: Resources,
 }
-/// What a chat's latest dispatched prompt carried, kept so Retry of that
-/// one turn can resend it. A send without files is recorded as empty, and
-/// `None` marks files released to stay within the shared caps.
 struct Sent {
     attached_at: i64,
     client_intent_id: String,
     resources: Option<Resources>,
-    /// Recency: the least recent record is released first.
     sequence: u64,
 }
 pub(crate) struct RetryOrigin {
     pub client_intent_id: String,
-    /// How many resources its prompt carried; persisted as a count only.
-    /// `None` when its prompt record is missing or unreadable: such a turn
-    /// may have carried files, so Retry without a kept record is refused.
     pub attachments: Option<usize>,
 }
 pub(crate) enum Selection {
-    /// None: a queued message or slash command never takes a batch.
     None,
     Revision(String),
     Retry(RetryOrigin),
@@ -96,7 +62,6 @@ pub(crate) struct FileStages {
     batches: BTreeMap<(String, String), Batch>,
     sent: BTreeMap<(String, String), Sent>,
     sequence: u64,
-    /// The draft batch last handed to a chat, the one move that may undo.
     handed: Option<draft::Handed>,
 }
 impl FileStages {
@@ -126,7 +91,6 @@ impl FileStages {
         if current.is_none() && self.batches.len() >= OWNER_COUNT {
             return Err("Too many chats have staged attachments.");
         }
-        // Files kept for Retry share the memory cap and give way first.
         while self.retained(Some(&key)) + resources.retained_bytes() > STORE_BYTES {
             if !self.release_oldest_sent(None) {
                 return Err(
@@ -225,8 +189,6 @@ impl FileStages {
                     .resources
                     .clone()
                     .ok_or("The attachments sent with that message were released; attach them again and send a new message."),
-                // No record for that turn (a restart, a reopened tab): resend
-                // nothing only when the turn is known to have carried nothing.
                 _ => match origin.attachments {
                     Some(0) => Ok(Resources::default()),
                     Some(_) => Err(
@@ -277,9 +239,6 @@ impl FileStages {
         batch.revision = uuid::Uuid::new_v4().to_string();
         Ok(Some(summary(batch)))
     }
-    /// A dispatched batch leaves the stage, matched by pointer so a batch
-    /// staged after it stays, even when the send cannot be recorded for
-    /// Retry; otherwise the next message would carry the same files again.
     pub(crate) fn unstage_sent(&mut self, project: &str, chat: &str, sent: &Resources) {
         self.forget_handoff(project, chat);
         let key = (project.to_owned(), chat.to_owned());
@@ -342,7 +301,6 @@ impl FileStages {
     }
     fn owners(&self) -> Vec<(String, String, i64)> {
         let sent = self.sent.iter().map(|(k, s)| (k, s.attached_at));
-        // A draft's batch belongs to no chat tab, so no tab ends it.
         self.batches
             .iter()
             .filter(|((project, _), _)| !draft::is_draft(project))

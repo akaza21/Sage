@@ -4,8 +4,6 @@ use sage_acp_protocol::access_mode::SessionAccessMode;
 use super::request::RequestError;
 use sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION;
 
-/// Settings supplied to `turn/start` persist for that Turn and later Turns;
-/// omitted settings retain the thread's values.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct TurnSettings<'a> {
     pub(crate) model: Option<&'a sage_acp_protocol::intent::ModelId>,
@@ -19,7 +17,6 @@ pub(crate) enum TurnPolicySurface {
 }
 
 impl TurnPolicySurface {
-    /// None denotes the curated package, which must match the pinned version.
     pub(super) fn from_identity(observed: Option<Characterisation>, runtime_version: &str) -> Self {
         let supported = match observed {
             Some(characterisation) => {
@@ -96,7 +93,7 @@ pub(super) fn validate_turn_policy(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::acp::transcript_quote::Prompt;
+    use sage_acp_core::prompt::Prompt;
     use sage_acp_protocol::contract::RequiredText;
     use serde_json::Value;
 

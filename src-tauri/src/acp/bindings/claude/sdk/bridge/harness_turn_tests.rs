@@ -1,12 +1,8 @@
-//! Claude Code runs on its own after a background task ends: it reports the
-//! task, then runs the main agent from a `system/init` to a `result`, all
-//! after the turn Sage prompted has ended.
-
 use serde_json::{Value, json};
 
 use super::tests::{SESSION, initialized, prompt, success};
 use super::*;
-use crate::acp::transcript_quote::Prompt;
+use sage_acp_core::prompt::Prompt;
 use sage_acp_protocol::permissions::PermissionDecision;
 
 fn send_prompt(bridge: &mut SdkBridge, id: u64, msg_id: Option<&str>) -> Value {
@@ -21,8 +17,6 @@ fn send_prompt(bridge: &mut SdkBridge, id: u64, msg_id: Option<&str>) -> Value {
         .unwrap()
 }
 
-/// Sage's first prompt runs and ends, reported by Claude Code's lifecycle
-/// frames as every stamped prompt is.
 fn finish_prompted_turn(bridge: &mut SdkBridge) {
     const FIRST: &str = "0b7c4ad2-5f0e-4c1e-9d3a-2a6f8e1c7b90";
     let msg_id = format!("turn-{FIRST}");
@@ -138,7 +132,6 @@ fn a_run_claude_code_starts_on_its_own_opens_a_turn_that_its_result_ends() {
         .unwrap();
     assert!(!notified.started, "the notice alone opens no turn");
 
-    // The turn says why it opened with no message of the user's.
     let run = bridge.inbound(&run_start()).unwrap();
     assert!(run.started);
     let labels: Vec<_> = run
@@ -618,8 +611,6 @@ fn requeuing_run_start() -> Value {
         "capabilities":["interrupt_receipt_v1","interrupt_requeue_taken_v1"]})
 }
 
-/// Sage declines a run from a build that can queue a prompt again, then the
-/// user prompts while its interrupt is on the way.
 fn prompt_while_declining(bridge: &mut SdkBridge) -> (Value, Value) {
     finish_prompted_turn(bridge);
     assert!(bridge.inbound(&requeuing_run_start()).unwrap().started);

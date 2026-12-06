@@ -53,15 +53,12 @@ struct ClaudeSdkRuntime {
     usage: Arc<sage_acp_protocol::usage::UsageCell>,
     sent: Vec<InflightEgress>,
     steering: Steering,
-    /// What Claude Code reported for a turn it started on its own, held
-    /// until Sage opens that turn. Sage reads nothing more meanwhile.
     started: Option<Inbound>,
     launch: Option<SessionLaunch>,
     binding: Arc<AdmittedClaudeSdkBinding>,
     root: Option<sage_project::ProjectRootAuthority>,
     mcp: crate::acp::mcp::McpAdmission,
-    artifact_stream: crate::acp::artifacts::ArtifactStreamTracker,
-    /// Where Claude Code runs: it may name the files it rewinds relative to it.
+    artifact_stream: sage_acp_core::artifacts::ArtifactStreamTracker,
     cwd: Option<std::path::PathBuf>,
     titles: super::title_request::ClaudeTitleState,
     epoch: RuntimeEpoch,
@@ -144,14 +141,10 @@ impl ClaudeSdkRuntime {
     }
 }
 
-/// Deliveries the pump settles before more egress; beyond this, undelivered
-/// frames are not undone (the pump fails the session on such writes anyway).
 const MAX_OPEN_DELIVERIES: usize = 64;
 
 fn sdk_frame(value: &Value) -> Result<OutboundFrame, AdapterRuntimeError> {
     let bytes = serde_json::to_vec(value).map_err(|_| AdapterRuntimeError::Frame)?;
-    // A user message carries the prompt's images and files, so it takes the
-    // prompt frame bound, as the ACP `session/prompt` it came from did.
     if value.get("type").and_then(Value::as_str) == Some("user") {
         OutboundFrame::new_prompt(bytes)
     } else {
@@ -267,7 +260,6 @@ impl HarnessAdapter for ClaudeSdkRuntime {
             })
     }
 
-    /// Goal support follows the built-in `/goal` in the live catalog.
     fn catalog_capabilities(&self) -> Option<CapabilitySnapshotV1> {
         self.capabilities()
     }
@@ -283,7 +275,6 @@ impl HarnessAdapter for ClaudeSdkRuntime {
         self.fork_egress()
     }
 
-    /// Claude Code holds nothing for a fork until its chat launches.
     fn release_fork(
         &mut self,
         _fork: &ExternalId,

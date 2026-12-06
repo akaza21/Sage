@@ -1,4 +1,8 @@
 use super::*;
+#[cfg(test)]
+pub(super) use crate::acp::core::fixture_selection::claim_launch;
+#[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
+use crate::acp::core::fixture_selection::verify_fixture_artifact;
 
 pub(super) const CODEX_ENVIRONMENT_KEYS: [&str; 4] = [
     "SAGE_CODEX_FIXTURE_PATH",
@@ -55,141 +59,6 @@ pub(crate) fn reject_unavailable_fixture_environment_inputs() -> io::Result<()> 
         cfg!(all(windows, feature = "acp-fixture", debug_assertions)),
     )?;
     Ok(())
-}
-
-#[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
-#[derive(Debug, Clone)]
-pub(crate) struct FixtureSelection {
-    pub(crate) proof_root: PathBuf,
-    pub(crate) profile_root: PathBuf,
-    pub(crate) durable_dir: PathBuf,
-    pub(crate) project_root: PathBuf,
-    pub(crate) artifact_path: PathBuf,
-    pub(crate) artifact_sha256: [u8; 32],
-    pub(crate) artifact_bytes: u64,
-    pub(crate) case: String,
-}
-
-#[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
-impl FixtureSelection {
-    /// The replay child's identity, artifact and arguments: the case and
-    /// seed, then `harness_args`, the arguments the real harness would take.
-    pub(crate) fn launch_metadata(
-        &self,
-        binding_digest: [u8; 32],
-        harness_args: Vec<std::ffi::OsString>,
-    ) -> Result<
-        (
-            uuid::Uuid,
-            crate::acp::process::ArtifactExpectation,
-            crate::acp::process::BoundedOsArgs,
-        ),
-        crate::acp::bindings::adapter::AdapterRuntimeError,
-    > {
-        use crate::acp::{
-            bindings::adapter::AdapterRuntimeError,
-            process::{ArtifactExpectation, BoundedOsArgs},
-        };
-        let identity = |digest: [u8; 32]| {
-            let mut bytes = [0; 16];
-            bytes.copy_from_slice(&digest[..16]);
-            uuid::Uuid::from_bytes(bytes)
-        };
-        let artifact = ArtifactExpectation::new(
-            identity(self.artifact_sha256),
-            self.artifact_path.clone(),
-            self.artifact_sha256,
-            self.artifact_bytes,
-        )
-        .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
-        let mut args = vec![
-            "--case".into(),
-            self.case.clone().into(),
-            "--seed".into(),
-            "0".into(),
-        ];
-        args.extend(harness_args);
-        let fixed_args =
-            BoundedOsArgs::new(args).map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
-        Ok((identity(binding_digest), artifact, fixed_args))
-    }
-
-    pub(crate) fn revalidate(&self) -> io::Result<()> {
-        require_plain_directory(&self.proof_root)?;
-        if !self.profile_root.starts_with(&self.proof_root) || self.profile_root == self.proof_root
-        {
-            return Err(invalid_profile());
-        }
-        let mut suffix = self.proof_root.clone();
-        for component in self
-            .profile_root
-            .strip_prefix(&self.proof_root)
-            .map_err(|_| invalid_profile())?
-            .components()
-        {
-            suffix.push(component);
-            require_plain_directory(&suffix)?;
-        }
-        require_plain_directory(&self.profile_root)?;
-        require_marker(&self.profile_root)?;
-        require_plain_directory(&self.durable_dir)?;
-        require_plain_directory(&self.project_root)?;
-        if self.durable_dir.parent() != Some(self.profile_root.as_path())
-            || overlaps(&self.project_root, &self.profile_root)
-        {
-            return Err(invalid_profile());
-        }
-        verify_fixture_artifact(
-            &self.artifact_path,
-            self.artifact_sha256,
-            self.artifact_bytes,
-        )
-    }
-
-    /// Claims this profile's launch of the fixture case. A case that resumes
-    /// its session after an app restart gets one more launch for that run.
-    pub(crate) fn consume_one_shot(&self) -> io::Result<()> {
-        self.revalidate()?;
-        claim_launch(
-            &self.durable_dir,
-            sage_acp_protocol::native_cases::native_case_spans_restart(&self.case),
-        )
-    }
-}
-
-#[cfg(any(test, all(windows, feature = "acp-fixture", debug_assertions)))]
-const LAUNCH_RECEIPTS: [(&str, &[u8]); 2] = [
-    (
-        "codex-fixture-launch-once-v1",
-        b"sage:cp14:codex-fixture-launch-once:v1\n",
-    ),
-    (
-        "fixture-relaunch-once-v1",
-        b"sage:fixture-relaunch-once:v1\n",
-    ),
-];
-
-/// Writes the first launch receipt not yet in `durable_dir`, so each launch
-/// a profile allows is claimed once and survives the process that took it.
-#[cfg(any(test, all(windows, feature = "acp-fixture", debug_assertions)))]
-pub(super) fn claim_launch(durable_dir: &Path, spans_restart: bool) -> io::Result<()> {
-    use std::io::Write;
-
-    let allowed = if spans_restart { 2 } else { 1 };
-    for (name, body) in &LAUNCH_RECEIPTS[..allowed] {
-        let mut file = match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(durable_dir.join(name))
-        {
-            Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(error),
-        };
-        file.write_all(body)?;
-        return file.sync_all();
-    }
-    Err(io::ErrorKind::AlreadyExists.into())
 }
 
 #[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
@@ -272,48 +141,4 @@ pub(crate) fn resolve_selection(
     };
     selection.revalidate()?;
     Ok(Some(selection))
-}
-
-#[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
-fn verify_fixture_artifact(path: &Path, sha256: [u8; 32], bytes: u64) -> io::Result<()> {
-    use sha2::{Digest, Sha256};
-
-    if !is_local_absolute(path) || path.extension() != Some(OsStr::new("exe")) {
-        return Err(invalid_profile());
-    }
-    let mut prefix = PathBuf::new();
-    for component in path.components() {
-        if matches!(component, std::path::Component::ParentDir) {
-            return Err(invalid_profile());
-        }
-        prefix.push(component);
-        if prefix.is_dir() {
-            require_plain_directory(&prefix)?;
-        }
-    }
-    let metadata = fs::symlink_metadata(path)?;
-    if !metadata.is_file() || is_reparse(&metadata) || metadata.len() != bytes {
-        return Err(invalid_profile());
-    }
-    let mut file = File::open(path)?;
-    let mut digest = Sha256::new();
-    let mut chunk = [0_u8; 64 * 1024];
-    let mut observed_bytes = 0_u64;
-    loop {
-        let read = file.read(&mut chunk)?;
-        if read == 0 {
-            break;
-        }
-        observed_bytes = observed_bytes
-            .checked_add(read as u64)
-            .ok_or_else(invalid_profile)?;
-        if observed_bytes > bytes {
-            return Err(invalid_profile());
-        }
-        digest.update(&chunk[..read]);
-    }
-    if observed_bytes != bytes || <[u8; 32]>::from(digest.finalize()) != sha256 {
-        return Err(invalid_profile());
-    }
-    Ok(())
 }

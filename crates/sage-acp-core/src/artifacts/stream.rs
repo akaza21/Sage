@@ -5,7 +5,7 @@ use sage_db::artifacts::MAX_CONTENT_BYTES;
 use serde_json::Value;
 
 use super::mcp_tools::ArtifactCapability;
-pub(crate) use super::partial_json::{
+pub use super::partial_json::{
     canonical_artifact_tool_name, clip_utf8_bytes, compute_diff_focus,
     extract_active_block_excerpt, extract_partial_json_bool, extract_partial_json_string,
 };
@@ -25,12 +25,12 @@ struct ActiveStream {
 }
 
 #[derive(Default)]
-pub(crate) struct ArtifactStreamTracker {
+pub struct ArtifactStreamTracker {
     active: BTreeMap<String, ActiveStream>,
 }
 
 impl ArtifactStreamTracker {
-    pub(crate) fn start_tool(&mut self, tool_call_id: &str, tool_name: &str) -> bool {
+    pub fn start_tool(&mut self, tool_call_id: &str, tool_name: &str) -> bool {
         let Some(canonical) = canonical_artifact_tool_name(tool_name) else {
             return false;
         };
@@ -51,7 +51,7 @@ impl ArtifactStreamTracker {
         true
     }
 
-    pub(crate) fn push_json_delta(
+    pub fn push_json_delta(
         &mut self,
         tool_call_id: &str,
         partial_json: &str,
@@ -77,11 +77,7 @@ impl ArtifactStreamTracker {
         Self::emit_from_raw(tool_call_id, entry, capability, true, now);
     }
 
-    pub(crate) fn finish_tool(
-        &mut self,
-        tool_call_id: &str,
-        capability: Option<&dyn ArtifactCapability>,
-    ) {
+    pub fn finish_tool(&mut self, tool_call_id: &str, capability: Option<&dyn ArtifactCapability>) {
         let Some(mut entry) = self.active.remove(tool_call_id) else {
             return;
         };
@@ -92,7 +88,7 @@ impl ArtifactStreamTracker {
         }
     }
 
-    pub(crate) fn observe_raw_input(
+    pub fn observe_raw_input(
         &mut self,
         tool_call_id: &str,
         tool_name: &str,
@@ -180,7 +176,7 @@ impl ArtifactStreamTracker {
         );
     }
 
-    pub(crate) fn clear(&mut self) {
+    pub fn clear(&mut self) {
         self.active.clear();
     }
 

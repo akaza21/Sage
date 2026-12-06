@@ -1,6 +1,3 @@
-//! Names that hold credentials. They are never attached, even when no ignore
-//! rule excludes them (a home folder has no repository to supply rules).
-
 const FOLDERS: &[&str] = &[".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker"];
 const FILES: &[&str] = &[
     ".netrc",
@@ -17,8 +14,7 @@ const FILES: &[&str] = &[
 ];
 const EXTENSIONS: &[&str] = &["pem", "key", "p12", "pfx", "jks", "keystore", "kdbx", "ppk"];
 
-/// Matching ignores ASCII case, as the file systems that matter here do.
-pub(crate) fn is_secret(name: &str, is_dir: bool) -> bool {
+pub fn is_secret(name: &str, is_dir: bool) -> bool {
     let name = name.to_ascii_lowercase();
     if is_dir {
         return FOLDERS.contains(&name.as_str());
@@ -31,7 +27,7 @@ pub(crate) fn is_secret(name: &str, is_dir: bool) -> bool {
             .is_some_and(|(stem, ext)| !stem.is_empty() && EXTENSIONS.contains(&ext))
 }
 
-pub(crate) fn path_is_secret(path: &std::path::Path, is_dir: bool) -> bool {
+pub fn path_is_secret(path: &std::path::Path, is_dir: bool) -> bool {
     let mut components = path.components().filter_map(|c| match c {
         std::path::Component::Normal(name) => name.to_str(),
         _ => None,

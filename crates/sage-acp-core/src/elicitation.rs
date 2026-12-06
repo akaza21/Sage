@@ -1,24 +1,19 @@
-//! ACP `elicitation/create` (schema 1.4, the unstable elicitation capability): the reply is
-//! `{action: "accept", content}`, `decline` (the user refused) or `cancel` (nothing could ask,
-//! or the Turn ended under it).
-
 use serde_json::{Value, json};
 
-use crate::acp::elicitation_form;
+use crate::elicitation_form;
 use sage_acp_protocol::intent::{
     NormalizedPayload,
     user_input::{UserInputAnswers, UserInputRequest},
 };
 
-pub(crate) const ELICITATION_CREATE: &str = "elicitation/create";
+pub const ELICITATION_CREATE: &str = "elicitation/create";
 
-pub(crate) fn client_capability() -> Value {
+pub fn client_capability() -> Value {
     json!({"form": {}, "url": {}})
 }
 
 #[derive(Debug, PartialEq)]
-pub(crate) enum Elicitation {
-    /// Show the card; keep `form` to type the answer.
+pub enum Elicitation {
     Ask {
         payload: Box<NormalizedPayload>,
         form: Box<UserInputRequest>,
@@ -26,9 +21,7 @@ pub(crate) enum Elicitation {
     Reply(Value),
 }
 
-/// Only a session-scoped request inside a running Turn can be asked; a form or link Sage cannot
-/// show exactly is declined.
-pub(crate) fn admit(params: &Value, session_id: &str, turn_running: bool) -> Elicitation {
+pub fn admit(params: &Value, session_id: &str, turn_running: bool) -> Elicitation {
     if !turn_running || params.get("sessionId").and_then(Value::as_str) != Some(session_id) {
         return Elicitation::Reply(refused(false));
     }
@@ -58,8 +51,7 @@ pub(crate) fn admit(params: &Value, session_id: &str, turn_running: bool) -> Eli
     asked.unwrap_or_else(|| Elicitation::Reply(refused(true)))
 }
 
-/// The result for admitted answers: link requests carry no content.
-pub(crate) fn accepted(form: &UserInputRequest, answers: &UserInputAnswers) -> Value {
+pub fn accepted(form: &UserInputRequest, answers: &UserInputAnswers) -> Value {
     if form.url.is_some() {
         json!({"action": "accept"})
     } else {
@@ -67,7 +59,7 @@ pub(crate) fn accepted(form: &UserInputRequest, answers: &UserInputAnswers) -> V
     }
 }
 
-pub(crate) fn refused(declined: bool) -> Value {
+pub fn refused(declined: bool) -> Value {
     json!({"action": if declined { "decline" } else { "cancel" }})
 }
 

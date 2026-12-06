@@ -49,7 +49,7 @@ impl AdmittedCodexBinding {
 
     #[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
     pub(crate) fn admit_desktop_fixture(
-        selection: crate::launch_profile::CodexFixtureSelection,
+        selection: sage_acp_core::fixture_selection::CodexFixtureSelection,
     ) -> Result<Self, CodexAdmissionUnavailable> {
         use sha2::{Digest, Sha256};
 

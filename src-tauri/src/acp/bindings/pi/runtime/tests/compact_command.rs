@@ -195,7 +195,7 @@ fn other_slash_text_still_goes_to_pi_as_a_prompt() {
 fn a_full_catalog_keeps_its_size_and_still_lists_compact() {
     let mut runtime = fixture_runtime(1);
     ready(&mut runtime);
-    let max = crate::acp::bindings::standard_acp::surface::command_list::MAX_COMMANDS;
+    let max = sage_acp_core::command_list::MAX_COMMANDS;
     let templates: Vec<_> = (0..max)
         .map(|n| json!({"name":format!("t{n}"),"source":"prompt","description":"T"}))
         .collect();

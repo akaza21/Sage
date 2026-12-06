@@ -3,14 +3,10 @@ use crate::acp::bindings::adapter::{
     AdapterEgress, AdapterEvent, AdapterRuntimeError, EgressResolution, EgressToken,
 };
 
-/// Request ids for mid-turn messages, apart from the session's own.
 const STEER_REQUESTS: u64 = 1 << 62;
 
-/// Mid-turn messages awaiting Claude Code's word, by id, with the request
-/// id Sage waits on.
 pub(super) struct Steering {
     open: Vec<(String, u64)>,
-    /// Messages never written, whose refusal the next batch carries.
     unsent: Vec<u64>,
     next: u64,
 }
@@ -26,12 +22,10 @@ impl Default for Steering {
 }
 
 impl Steering {
-    /// The message as Claude Code's own queued input; the session's ACP
-    /// state never sees it.
     pub(super) fn egress(
         &mut self,
         bridge: &mut SdkBridge,
-        prompt: &crate::acp::transcript_quote::Prompt,
+        prompt: &sage_acp_core::prompt::Prompt,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
         let text = prompt.resources.inline(prompt.as_str());
         let (sdk, uuid) = bridge

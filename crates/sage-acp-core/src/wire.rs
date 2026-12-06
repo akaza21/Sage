@@ -6,14 +6,14 @@ use serde::{
 };
 use serde_json::{Map, Number, Value};
 
-use crate::acp::transport::CommandWirePath;
+use crate::transport::CommandWirePath;
 use sage_core::limits::LIMITS;
 
-pub(crate) fn decode_frame(raw: &[u8]) -> Result<Value, WireError> {
+pub fn decode_frame(raw: &[u8]) -> Result<Value, WireError> {
     decode_frame_with_catalog(raw, || CommandWirePath::for_frame(raw))
 }
 
-pub(crate) fn decode_frame_with_catalog(
+pub fn decode_frame_with_catalog(
     raw: &[u8],
     catalog: impl FnOnce() -> CommandWirePath,
 ) -> Result<Value, WireError> {
@@ -240,7 +240,7 @@ fn validate_value(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum WireError {
+pub enum WireError {
     #[error("Claude ACP frame is empty, oversized, or contains NUL")]
     ByteLimitOrNul,
     #[error("Claude ACP frame is not UTF-8")]

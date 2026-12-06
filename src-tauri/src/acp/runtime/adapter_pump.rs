@@ -52,13 +52,10 @@ pub(crate) use completion::{
 };
 pub(crate) use error::{AdapterPumpError, NonfatalRefusal};
 use payload::hex;
-pub(crate) use payload::permission_payload_fits;
 
 #[cfg(all(test, feature = "acp-fixture"))]
 pub(crate) use payload::normalized_payload_bytes;
 
-/// Output of the separately owned activation/negotiation coordinator. The
-/// turn-stream pump is created only after this durable session tuple exists.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SessionPumpIntent {
     pub binding_digest: [u8; 32],
@@ -70,7 +67,6 @@ pub(crate) struct SessionPumpIntent {
 }
 
 impl SessionPumpIntent {
-    /// Owner of the session-scoped facts this pump commits.
     pub(crate) fn session_scope(&self) -> SessionScope {
         SessionScope {
             project_id: self.project_id.clone(),
@@ -81,7 +77,6 @@ impl SessionPumpIntent {
         }
     }
 
-    /// Whether an adapter identity names exactly this session and epoch.
     pub(crate) fn owns(&self, id: &crate::acp::bindings::adapter::AdapterIdentity) -> bool {
         id.is_exact_session(
             &self.binding_digest,
@@ -107,7 +102,6 @@ impl SessionPumpIntent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum QueueDisposition {
     Queued,
-    /// The adapter holds the frame until its Turn is named.
     Deferred,
 }
 
@@ -139,14 +133,10 @@ pub(crate) struct AdapterPump<A, J, R> {
     teardown: bool,
     projection_recovery_required: bool,
     pending_permissions: Vec<PendingPermission>,
-    /// Recent requests the harness withdrew before the user answered.
     withdrawn_permissions: std::collections::VecDeque<SageServerRequestId>,
     pending_steer_request: Option<u64>,
-    /// The pending steer's item, journaled only when the harness accepts it.
     pending_steer_item: Option<Box<(ExternalId, NormalizedPayload)>>,
     steer_response: Option<bool>,
-    /// The harness started its next Turn after this one ended. The rest of
-    /// stdout belongs to that Turn, so it stays in the decoder for it.
     next_turn_started: bool,
 }
 
@@ -163,10 +153,7 @@ struct StdoutPreambleWindow {
 struct PendingPermission {
     intent: PermissionIntent,
     written: bool,
-    /// The terminal state this request settles in once its reply is
-    /// written; `None` until the user (or auto-resolution) decides.
     settles_as: Option<ServerRequestState>,
-    /// When a question request resolves itself without answers.
     auto_resolve_at_millis: Option<i64>,
 }
 
@@ -267,9 +254,6 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         self.teardown
     }
 
-    /// Exposes only the store-minted durable cursor, including after a
-    /// post-commit projection publication failure. The host can therefore
-    /// release the exact Turn lease before it tears the process tree down.
     pub(crate) fn latest_durable_turn_cursor(&self) -> Option<&AdapterTurnCursor> {
         self.durable_turn_cursor.as_ref()
     }

@@ -44,9 +44,6 @@ type CancelDispatch =
         &crate::acp::service::AcpService,
         crate::acp::runtime::HostCancelIntent,
     ) -> Result<crate::acp::runtime::HostOutcome, crate::acp::service::CodexSessionError>;
-/// The config option through which a session that starts on the listed
-/// `model` takes thinking level `effort`, set to it and offering every level
-/// the binding lists for that model; `None` when it does not offer `effort`.
 type LaunchEffort =
     fn(&ModelOption, &str) -> Option<sage_acp_protocol::session_config::ConfigOption>;
 type CloseDispatch =
@@ -70,7 +67,6 @@ pub(crate) struct BoundBuild {
     pub(crate) reported_version: String,
     pub(crate) characterisation: HarnessCharacterisation,
     pub(crate) account_model_discovery: bool,
-    /// The harness session mode the person's own harness settings start a session in.
     pub(crate) start_mode: Option<&'static str>,
 }
 
@@ -86,7 +82,6 @@ pub(super) enum AdmittedBinding {
     },
 }
 
-/// No Serialize or Debug: admission authority can contain native paths.
 pub(crate) struct BindingRecord {
     pub(super) harness_id: &'static str,
     pub(super) binding_id: &'static str,
@@ -99,8 +94,6 @@ pub(crate) struct BindingRecord {
     pub(super) turn_dispatch: TurnDispatch,
     pub(super) cancel_dispatch: CancelDispatch,
     pub(super) close_dispatch: CloseDispatch,
-    /// How a session takes a thinking level drafted before it started;
-    /// `None` when the binding takes none at start.
     pub(super) launch_effort: Option<LaunchEffort>,
     pub(crate) model_provider: ModelProvider,
     pub(crate) auth_provider: AuthProvider,
@@ -111,8 +104,6 @@ impl BindingRecord {
     pub(crate) fn harness_id(&self) -> &'static str {
         self.harness_id
     }
-    /// The curated harness this record serves, admitted or not; a
-    /// user-defined agent's id lives in its registration.
     pub(crate) fn curated_harness_id(&self) -> Option<&'static str> {
         (!matches!(self.admission, Admission::CustomAcp(_))).then_some(self.harness_id)
     }
@@ -121,8 +112,6 @@ impl BindingRecord {
         self.binding_id
     }
 
-    /// A user-defined agent's record answers to the id of the agent its
-    /// registration holds now, never to its internal profile id.
     pub(super) fn serves_harness(&self, id: &str) -> bool {
         match &self.admission {
             Admission::CustomAcp(registration) => registration.serves(id),
@@ -244,10 +233,8 @@ impl AdmittedBindingRecord<'_> {
         match self.record.root_policy {
             RootPolicy::Pi => super::record_root::single_root_authority(database, context)
                 .map(BindingProjectRoot::Pi),
-            RootPolicy::Codex => {
-                crate::acp::bindings::codex::CodexProjectRootAuthority::acquire(database, context)
-                    .map(BindingProjectRoot::Codex)
-            }
+            RootPolicy::Codex => super::record_root::codex_root_authority(database, context)
+                .map(BindingProjectRoot::Codex),
             RootPolicy::Claude => super::record_root::single_root_authority(database, context)
                 .map(BindingProjectRoot::Claude),
             RootPolicy::StandardAcp => {

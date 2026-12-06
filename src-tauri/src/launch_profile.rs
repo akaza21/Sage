@@ -1,17 +1,20 @@
 use std::{
     ffi::OsStr,
-    fs::{self, File},
-    io::{self, ErrorKind, Read},
+    fs,
+    io::{self, ErrorKind},
     path::{Path, PathBuf},
 };
 
+pub(crate) use crate::acp::core::fixture_selection::{
+    PROFILE_MARKER_BYTES, PROFILE_MARKER_NAME, require_plain_directory,
+};
+use crate::acp::core::fixture_selection::{
+    invalid_profile, is_local_absolute, overlaps, require_marker,
+};
 #[cfg(all(windows, feature = "acp-fixture"))]
 use crate::acp::service::{
     CharacterizationArtifact, CharacterizationBinding, CharacterizationCase,
 };
-
-pub(crate) const PROFILE_MARKER_NAME: &str = ".sage-disposable-profile-v1";
-pub(crate) const PROFILE_MARKER_BYTES: &[u8] = b"sage-disposable-profile-v1\n";
 
 #[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
 mod desktop_claude_fixture;
@@ -20,10 +23,8 @@ mod desktop_codex_fixture;
 mod desktop_pi_fixture;
 mod fixture_selector;
 #[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
-pub(crate) use fixture_selector::FixtureSelection;
+pub(crate) use crate::acp::core::fixture_selection::{CodexFixtureSelection, FixtureSelection};
 pub(crate) use fixture_selector::reject_unavailable_fixture_environment_inputs;
-#[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
-pub(crate) type CodexFixtureSelection = FixtureSelection;
 #[cfg(test)]
 mod fixture_selector_tests;
 #[cfg(all(test, windows, feature = "acp-fixture", debug_assertions))]
@@ -206,30 +207,6 @@ fn parse_sha256(value: &OsStr) -> io::Result<[u8; 32]> {
     Ok(digest)
 }
 
-fn invalid_profile() -> io::Error {
-    io::Error::new(ErrorKind::InvalidInput, "disposable profile is invalid")
-}
-
-fn overlaps(left: &Path, right: &Path) -> bool {
-    left.starts_with(right) || right.starts_with(left)
-}
-
-#[cfg(windows)]
-fn is_local_absolute(path: &Path) -> bool {
-    use std::path::{Component, Prefix};
-
-    matches!(
-        path.components().next(),
-        Some(Component::Prefix(prefix))
-            if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
-    ) && path.is_absolute()
-}
-
-#[cfg(not(windows))]
-fn is_local_absolute(path: &Path) -> bool {
-    path.is_absolute()
-}
-
 pub(crate) fn normalize_without_creating(path: &Path) -> io::Result<PathBuf> {
     if !path.is_absolute() {
         return Err(invalid_profile());
@@ -246,41 +223,6 @@ pub(crate) fn normalize_without_creating(path: &Path) -> io::Result<PathBuf> {
         normalized.push(name);
     }
     Ok(normalized)
-}
-
-fn require_marker(root: &Path) -> io::Result<()> {
-    let marker = root.join(PROFILE_MARKER_NAME);
-    let file = open_marker(&marker)?;
-    let metadata = file.metadata()?;
-    if !metadata.file_type().is_file()
-        || is_reparse(&metadata)
-        || metadata.len() != PROFILE_MARKER_BYTES.len() as u64
-    {
-        return Err(invalid_profile());
-    }
-    let mut bytes = Vec::with_capacity(PROFILE_MARKER_BYTES.len() + 1);
-    file.take(PROFILE_MARKER_BYTES.len() as u64 + 1)
-        .read_to_end(&mut bytes)?;
-    if bytes != PROFILE_MARKER_BYTES {
-        return Err(invalid_profile());
-    }
-    Ok(())
-}
-
-#[cfg(windows)]
-fn open_marker(path: &Path) -> io::Result<File> {
-    use std::os::windows::fs::OpenOptionsExt;
-
-    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-    fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(path)
-}
-
-#[cfg(not(windows))]
-fn open_marker(path: &Path) -> io::Result<File> {
-    File::open(path)
 }
 
 fn require_profile_inventory(root: &Path) -> io::Result<()> {
@@ -319,27 +261,6 @@ fn ensure_plain_child(root: &Path, name: &str) -> io::Result<PathBuf> {
         return Err(invalid_profile());
     }
     Ok(canonical)
-}
-
-pub(crate) fn require_plain_directory(path: &Path) -> io::Result<()> {
-    let metadata = fs::symlink_metadata(path)?;
-    if !metadata.file_type().is_dir() || is_reparse(&metadata) {
-        return Err(invalid_profile());
-    }
-    Ok(())
-}
-
-#[cfg(windows)]
-fn is_reparse(metadata: &fs::Metadata) -> bool {
-    use std::os::windows::fs::MetadataExt;
-
-    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
-    metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-}
-
-#[cfg(not(windows))]
-fn is_reparse(metadata: &fs::Metadata) -> bool {
-    metadata.file_type().is_symlink()
 }
 
 #[cfg(test)]

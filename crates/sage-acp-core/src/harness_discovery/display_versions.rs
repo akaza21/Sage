@@ -20,7 +20,7 @@ struct DisplayFileIdentity {
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct DisplayVersionCache {
+pub struct DisplayVersionCache {
     entries: Mutex<HashMap<DisplayFileIdentity, String>>,
 }
 
@@ -57,7 +57,7 @@ fn display_file_identity(path: &Path) -> Option<DisplayFileIdentity> {
     })
 }
 
-pub(crate) fn discover_installed_harness_presence_with_overrides(
+pub fn discover_installed_harness_presence_with_overrides(
     overrides: &HashMap<String, PathBuf>,
 ) -> Vec<(InstalledHarness, DiscoverySource)> {
     candidates::production_present_candidates_with_overrides(KNOWN_HARNESS_SPECS, overrides)
@@ -75,19 +75,16 @@ pub(crate) fn discover_installed_harness_presence_with_overrides(
         .collect()
 }
 
-#[cfg(test)]
-pub(crate) fn enrich_installed_harness_versions(
+#[cfg(any(test, feature = "test-support"))]
+pub fn enrich_installed_harness_versions(
     present: &[InstalledHarness],
     cache: &DisplayVersionCache,
 ) -> Vec<InstalledHarness> {
     enrich_installed_harness_versions_each(present, cache, |_| {})
 }
 
-/// Probes every present harness at once and hands each result to `on_each`
-/// as soon as that harness answers, so a slow `--version` (a Node CLI's cold
-/// start) never holds back the harnesses that already answered.
-#[cfg(test)]
-pub(crate) fn enrich_installed_harness_versions_each(
+#[cfg(any(test, feature = "test-support"))]
+pub fn enrich_installed_harness_versions_each(
     present: &[InstalledHarness],
     cache: &DisplayVersionCache,
     on_each: impl Fn(&InstalledHarness) + Sync,
@@ -104,7 +101,7 @@ pub(crate) fn enrich_installed_harness_versions_each(
     )
 }
 
-pub(crate) fn enrich_installed_harness_versions_each_with_sources(
+pub fn enrich_installed_harness_versions_each_with_sources(
     present: &[(InstalledHarness, DiscoverySource)],
     cache: &DisplayVersionCache,
     on_each: impl Fn(&(InstalledHarness, DiscoverySource)) + Sync,
@@ -146,7 +143,7 @@ pub(crate) fn enrich_installed_harness_versions_each_with_sources(
 
 const MAX_CONCURRENT_VERSION_PROBES: usize = 2;
 
-pub(super) fn each_probed(
+pub fn each_probed(
     present: &[InstalledHarness],
     probe: impl Fn(&InstalledHarness) -> Option<String> + Sync,
     on_each: impl Fn(&InstalledHarness) + Sync,
@@ -215,8 +212,6 @@ fn display_version(
             .or_else(|| parse_harness_display_version(spec.executable, &output.stderr))
             .map(|version| version.to_string())
     });
-    // A failed probe is not remembered: the first run of a just-updated CLI
-    // can miss the deadline, and a refresh must try it again.
     if let (Some(identity), Some(version)) = (identity, &version) {
         cache.insert(identity, version.clone());
     }
@@ -250,7 +245,6 @@ mod tests {
             &[present("pi"), present("claude-code")],
             |harness| {
                 if harness.id == "pi" {
-                    // Pi answers only once Claude Code was handed on first.
                     let first = seen
                         .lock()
                         .unwrap()

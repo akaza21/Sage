@@ -1,8 +1,3 @@
-//! MCP elicitation (`control_request/elicitation`, Agent SDK 0.3.332): an MCP server asks the
-//! user to fill a form or open a link mid-tool. The shared elicitation form decides what Sage can
-//! show exactly; the card is a question card on a row of its own, and Claude Code is answered as
-//! MCP expects: `{action: "accept", content}`, `decline` or `cancel`.
-
 use serde_json::Value;
 
 use super::permission::{ANSWER, REJECT, decision};
@@ -10,22 +5,18 @@ use super::{
     BridgeEvent, Inbound, MAX_TRACKED_TOOLS, OPEN_APPROVALS, Permission, PermissionAsk,
     PermissionChoice, SdkBridge,
 };
-use crate::acp::{
-    bindings::standard_acp::elicitation::{accepted, refused},
-    elicitation_form,
-};
+use crate::acp::elicitation_form;
+use sage_acp_core::elicitation::{accepted, refused};
 use sage_acp_protocol::intent::{
     PermissionOptionKind,
     user_input::{UserInputAnswers, UserInputRequest},
 };
 
 const ROW_TOOL: &str = "Elicitation";
-/// The server's message is the row's title; a longer one is cut here.
 const MESSAGE_CHARS: usize = 300;
 
 impl SdkBridge {
     pub(super) fn elicitation(&mut self, request_id: &str, request: &Value, inbound: &mut Inbound) {
-        // Only a running turn can hold the card; nothing can ask otherwise.
         if self.prompt.is_none()
             || self.declining
             || self.permissions.len() + self.answering.len() >= OPEN_APPROVALS
@@ -105,8 +96,6 @@ impl SdkBridge {
     }
 }
 
-/// Claude Code's answer for an elicitation card: its typed content once the user
-/// answered, else a decline. Answers the form does not admit are a decline too.
 pub(super) fn result(form: &UserInputRequest, answers: Option<&UserInputAnswers>) -> Value {
     match answers {
         Some(answers) if form.admit(answers).is_ok() => accepted(form, answers),

@@ -31,15 +31,15 @@ fn receive(
 )]
 fn installed_pi_renders_extension_messages_and_follows_extension_models() {
     let _serial = sage_test_support::test_wait::serial_process_guard();
-    let crate::harness_discovery::PiLaunchDiscovery::Present(launch) =
-        crate::harness_discovery::discover_pi_launch()
+    let sage_acp_core::harness_discovery::PiLaunchDiscovery::Present(launch) =
+        sage_acp_core::harness_discovery::discover_pi_launch()
     else {
         panic!("Pi must be installed")
     };
     check(&launch);
 }
 
-fn check(launch: &crate::harness_discovery::DiscoveredPiLaunch) {
+fn check(launch: &sage_acp_core::harness_discovery::DiscoveredPiLaunch) {
     let root = std::env::temp_dir().join(format!("sage-pi-render-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(root.join("profile/extensions")).unwrap();
     let mut j = Journey {
@@ -116,8 +116,6 @@ fn check(launch: &crate::harness_discovery::DiscoveredPiLaunch) {
     assert_eq!(info.scope.as_deref(), Some("user"));
     assert_eq!(info.origin.as_deref(), Some("top-level"));
     assert!(info.path.as_ref().unwrap().ends_with("render.js"));
-    // A configuration read waits for the next prompt: the state, then the
-    // model registry and thinking levels when the model may have changed.
     let settled = |runtime: &PiRuntime| {
         !runtime.configuration_dirty
             && !runtime.translator.configuration_refresh_pending()
@@ -154,8 +152,6 @@ fn check(launch: &crate::harness_discovery::DiscoveredPiLaunch) {
                 1
             );
             assert!(events.iter().any(|event| matches!(event, AdapterEvent::Item { payload: NormalizedPayload::ExtensionMessage { label, text, details: Some(details) }, .. } if label.as_str() == "fixture-report" && text.as_str() == "<script>safe text</script>" && details.as_str().len() <= 16384)));
-            // The extension's sendUserMessage shows once; Sage's own prompt
-            // echo does not.
             let users = events
                 .iter()
                 .filter_map(|event| match event {
@@ -167,8 +163,6 @@ fn check(launch: &crate::harness_discovery::DiscoveredPiLaunch) {
                 })
                 .collect::<Vec<_>>();
             assert_eq!(users, ["Injected request"]);
-            // The extension's setModel reached the model option within the
-            // turn, before any prompt-time configuration read.
             assert_eq!(
                 j.runtime.current_model.as_deref(),
                 Some("sage-router:virtual")
@@ -186,7 +180,6 @@ fn check(launch: &crate::harness_discovery::DiscoveredPiLaunch) {
         if !settled(&j.runtime) {
             receive(&mut j.runtime, &mut pi, |runtime, _| settled(runtime));
         }
-        // The render turn's setModel and setThinkingLevel.
         assert_eq!(
             j.runtime.current_model.as_deref(),
             Some("sage-router:virtual")

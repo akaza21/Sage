@@ -20,7 +20,7 @@ const HASHED_FILE_BYTES_MAX: u64 = 512 * 1024 * 1024;
 const DIGEST_CACHE_BYTES_MAX: u64 = 16 * 1024;
 const DIGEST_CACHE_ENTRIES_MAX: usize = 32;
 
-pub(super) fn npm_global_roots() -> Vec<PathBuf> {
+pub fn npm_global_roots() -> Vec<PathBuf> {
     #[cfg(windows)]
     {
         super::candidates::known_install_roots(super::InstallLayout::NpmGlobal)
@@ -39,10 +39,7 @@ pub(super) fn npm_global_roots() -> Vec<PathBuf> {
     }
 }
 
-pub(super) fn discover_node_from(
-    paths: Vec<PathBuf>,
-    limits: ProbeLimits,
-) -> Option<(PathBuf, String)> {
+pub fn discover_node_from(paths: Vec<PathBuf>, limits: ProbeLimits) -> Option<(PathBuf, String)> {
     paths.into_iter().find_map(|path| {
         authentic_harness_file(&path, node_basename())
             .then_some(path)
@@ -55,9 +52,7 @@ pub(super) fn discover_node_from(
     })
 }
 
-/// PATH first, as a shell would, so a version manager's active Node (nvm, fnm,
-/// Volta) is the one Sage runs.
-pub(super) fn node_candidates() -> Vec<PathBuf> {
+pub fn node_candidates() -> Vec<PathBuf> {
     #[cfg_attr(
         not(windows),
         expect(unused_mut, reason = "only the Windows build uses it")
@@ -96,7 +91,7 @@ fn parse_node_version(output: &super::version_probe::StreamOutput) -> Option<Str
     valid_semver(version).then(|| version.to_owned())
 }
 
-pub(super) fn read_json(path: &Path) -> Option<Value> {
+pub fn read_json(path: &Path) -> Option<Value> {
     let metadata = path.metadata().ok()?;
     if metadata.len() > PACKAGE_JSON_BYTES_MAX {
         return None;
@@ -112,7 +107,7 @@ pub(super) fn read_json(path: &Path) -> Option<Value> {
         .flatten()
 }
 
-pub(super) fn required_package_text(value: &Value, key: &str) -> Option<String> {
+pub fn required_package_text(value: &Value, key: &str) -> Option<String> {
     value
         .get(key)
         .and_then(Value::as_str)
@@ -137,7 +132,7 @@ fn valid_text(value: &str) -> bool {
     !value.is_empty() && value.len() <= 256 && !value.contains('\0')
 }
 
-pub(crate) fn sha256_file(path: &Path) -> Option<String> {
+pub fn sha256_file(path: &Path) -> Option<String> {
     #[cfg(windows)]
     let mut file = {
         use std::os::windows::fs::OpenOptionsExt;
@@ -185,7 +180,7 @@ struct DigestCacheEntry {
     digest: String,
 }
 
-pub(crate) fn cached_sha256_file(path: &Path) -> Option<String> {
+pub fn cached_sha256_file(path: &Path) -> Option<String> {
     let cache_path = digest_cache_path()?;
     digest_with_cache(path, &cache_path, sha256_file)
 }

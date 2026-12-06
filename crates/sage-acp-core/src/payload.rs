@@ -1,0 +1,73 @@
+use sage_acp_protocol::intent::NormalizedPayload;
+use sage_core::limits::LIMITS;
+use sha2::{Digest, Sha256};
+
+pub fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+pub struct PayloadMeasurement {
+    pub digest: String,
+    pub bytes: usize,
+}
+
+pub struct PayloadWriter {
+    bytes: usize,
+    maximum: usize,
+    digest: Sha256,
+    retained: Option<Vec<u8>>,
+}
+
+impl PayloadWriter {
+    pub fn new(maximum: usize, retain: bool) -> Self {
+        Self {
+            bytes: 0,
+            maximum,
+            digest: Sha256::new(),
+            retained: retain.then(Vec::new),
+        }
+    }
+
+    pub fn finish(self) -> Option<(Option<String>, PayloadMeasurement)> {
+        let json = self.retained.map(String::from_utf8).transpose().ok()?;
+        Some((
+            json,
+            PayloadMeasurement {
+                digest: hex(&self.digest.finalize()),
+                bytes: self.bytes,
+            },
+        ))
+    }
+}
+
+impl std::io::Write for PayloadWriter {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let next = self
+            .bytes
+            .checked_add(bytes.len())
+            .filter(|next| *next <= self.maximum)
+            .ok_or_else(|| std::io::Error::other("normalized payload capacity"))?;
+        if let Some(retained) = self.retained.as_mut() {
+            if retained.capacity() < next {
+                let doubled = retained.capacity().saturating_mul(2).max(1024);
+                let target = next.max(doubled).min(self.maximum);
+                retained
+                    .try_reserve_exact(target - retained.capacity())
+                    .map_err(|_| std::io::Error::other("normalized payload allocation"))?;
+            }
+            retained.extend_from_slice(bytes);
+        }
+        self.digest.update(bytes);
+        self.bytes = next;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+pub fn permission_payload_fits(payload: &NormalizedPayload) -> bool {
+    let mut writer = PayloadWriter::new(LIMITS.wire.permission_payload_bytes as usize, false);
+    serde_json::to_writer(&mut writer, payload).is_ok()
+}

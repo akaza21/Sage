@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use crate::acp::{runtime::host_browse::MAX_HARNESS_BROWSE_URL_BYTES, transcript_quote::Prompt};
+use sage_acp_core::{host_browse::MAX_HARNESS_BROWSE_URL_BYTES, prompt::Prompt};
 use sage_acp_protocol::{contract::RequiredText, intent::ModelId};
 use sage_core::limits::LIMITS;
 
@@ -23,14 +23,8 @@ mod thread_revert;
 
 use prompt_input::prompt_input;
 
-// The shared writer owns the single LF delimiter. Keeping the payload one
-// byte below the wire ceiling makes the eventual payload + LF write fit the
-// existing bounded stdin endpoint without adapter-specific framing.
 const JSON_PAYLOAD_BYTES: usize = LIMITS.wire.frame_bytes as usize - 1;
 
-/// High-volume notifications Sage never projects, suppressed by Codex at the
-/// source: the whole-turn unified diff (Sage reads each file change from its
-/// own item) and the deprecated apply_patch output stream.
 const OPTED_OUT_NOTIFICATIONS: [&str; 2] = ["turn/diff/updated", "item/fileChange/outputDelta"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,20 +65,14 @@ pub(crate) enum RequestKind {
     Start,
     Resume,
     Read,
-    /// `thread/turns/list`: one page of a child's or an importable session's Turns.
     TurnsList,
-    /// `thread/list`: one page of the project's importable sessions.
     SessionList,
     Fork,
-    /// `thread/unsubscribe` of a thread this runtime forked, never its own.
     ForkRelease,
-    /// `thread/delete` of a refused fork: unloads it and removes its rollout.
     ForkDelete,
     Models,
     TurnStart,
-    /// `review/start`: an inline review that runs as the correlated Turn.
     Review,
-    /// `thread/compact/start`: a compaction that runs as the correlated Turn.
     Compact,
     Steer,
     Interrupt,
@@ -96,17 +84,11 @@ pub(crate) enum RequestKind {
     TerminalsList,
     TerminalsStop,
     TerminalsStopAll,
-    /// `skills/list` for the `/` menu.
     SkillsList,
-    /// `thread/revert`: drops a Turn and every later one from the history.
     ThreadRevert,
-    /// `mcpServerStatus/list` for `/mcp`.
     McpList,
-    /// `mcpServerStatus/list` triggered by OAuth completion.
     McpListRefresh,
-    /// `config/mcpServer/reload`.
     McpReload,
-    /// `mcpServer/oauth/login`.
     McpSignIn,
 }
 
@@ -177,7 +159,6 @@ impl OutgoingRequest {
         };
         let bytes = serde_json::to_vec(&json!({"id": id, "method": method, "params": params}))
             .map_err(|_| RequestError::Encoding)?;
-        // A turn may carry images, so it is sent as a prompt frame.
         let limit = if kind == RequestKind::TurnStart {
             sage_core::limits::PROMPT_FRAME_BYTES - 1
         } else {
@@ -200,8 +181,6 @@ impl OutgoingRequest {
                     "title": client.title,
                     "version": client.version
                 },
-                // Codex requires this initialize capability before it
-                // accepts the documented thread/start.dynamicTools field.
                 "capabilities": {
                     "experimentalApi": true,
                     "optOutNotificationMethods": OPTED_OUT_NOTIFICATIONS
@@ -229,8 +208,6 @@ impl OutgoingRequest {
         )
     }
 
-    /// `thread/resume` without the thread's Turns, which Sage does not
-    /// import; asking for them draws a `deprecationNotice`.
     pub(crate) fn resume(
         id: u64,
         thread_id: &RequiredText<512>,
@@ -259,11 +236,6 @@ impl OutgoingRequest {
         )
     }
 
-    /// The pinned schema requires only `threadId`; omitted overrides inherit
-    /// the source thread. `beforeTurnId` (experimental schema) cuts the fork
-    /// before that native Turn; without it the fork carries every Turn. The
-    /// copied Turns keep their native ids. Sage imports no native history, so
-    /// they are excluded; asking for them draws a `deprecationNotice`.
     pub(crate) fn fork(
         id: u64,
         thread_id: &RequiredText<512>,

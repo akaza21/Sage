@@ -15,8 +15,6 @@ pub(super) enum RootPolicy {
 }
 
 impl RootPolicy {
-    /// Only Codex is frozen to one unchanged registered Project root, so a
-    /// chat without a Project cannot start on it.
     pub(super) const fn requires_project_root(self) -> bool {
         matches!(self, Self::Codex)
     }
@@ -189,4 +187,38 @@ impl BindingProjectRoot {
             }],
         }
     }
+}
+
+pub(crate) trait CodexRootAuthorityStore {
+    fn codex_project_root_authority(
+        &self,
+        context: &crate::state::ActiveProjectContext<'_>,
+    ) -> sage_core::error::AppResult<CodexProjectRootAuthority>;
+}
+
+impl CodexRootAuthorityStore for sage_db::database::Database {
+    fn codex_project_root_authority(
+        &self,
+        context: &crate::state::ActiveProjectContext<'_>,
+    ) -> sage_core::error::AppResult<CodexProjectRootAuthority> {
+        codex_root_authority(self, context).map_err(Into::into)
+    }
+}
+
+pub(super) fn codex_root_authority(
+    database: &sage_db::database::Database,
+    context: &crate::state::ActiveProjectContext<'_>,
+) -> Result<CodexProjectRootAuthority, ProjectRootAcquisitionError> {
+    let roots = database.root_records(context.project_id().as_str())?;
+    let [root] = roots.as_slice() else {
+        return Err(AppError::HarnessUnavailable(
+            "Codex beta requires a Project with exactly one root".into(),
+        )
+        .into());
+    };
+    let root_id = sage_acp_protocol::contract::SageRootId::parse(root.id.clone())
+        .map_err(|_| AppError::InvalidRequest("Codex project root identity is invalid".into()))?;
+    database
+        .project_root_authority(context, &root_id)
+        .map(CodexProjectRootAuthority::new)
 }

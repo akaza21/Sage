@@ -31,7 +31,7 @@ const reviewedSpawnModules = new Map([
     "User-requested app preview server",
   ],
   [
-    "src-tauri/src/harness_discovery/version_probe.rs",
+    "crates/sage-acp-core/src/harness_discovery/version_probe.rs",
     "Bounded harness version discovery",
   ],
   [
@@ -48,7 +48,7 @@ const reviewedSpawnModules = new Map([
     "Generic Standard ACP terminal sign-in launcher",
   ],
   [
-    "src-tauri/src/system_browser.rs",
+    "crates/sage-acp-core/src/system_browser.rs",
     "Validated HTTPS system browser opener on macOS and Linux",
   ],
   [

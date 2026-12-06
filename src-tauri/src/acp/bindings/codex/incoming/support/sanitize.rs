@@ -1,25 +1,17 @@
-//! How Codex text is redacted: replies and notices as every harness's are,
-//! tool content with its paths kept private, and command output token by
-//! token.
-
 use sage_core::limits::{COMMAND_OUTPUT_REDACTION_BYTES, LIMITS};
 
 use super::IngressError;
-use crate::acp::bindings::standard_acp::sanitize::sanitized_content_output;
 use crate::acp::redaction::text::reply_text;
+use sage_acp_core::sanitize::sanitized_content_output;
 
-/// Harness prose, redacted as every harness's replies and notices are.
 pub(in crate::acp::bindings::codex) fn sanitize(value: &str) -> String {
     reply_text(value)
 }
 
-/// Tool content, which keeps absolute paths private as every harness's does.
 pub(in crate::acp::bindings::codex) fn sanitize_tool_text(value: &str) -> String {
     sanitized_content_output(value).unwrap_or_else(|_| "[redacted]".to_owned())
 }
 
-/// Like [`sanitize`], but a token naming an absolute path becomes `[path]`,
-/// for summaries of commands that keep their paths private.
 pub(in crate::acp::bindings::codex) fn sanitize_hiding_paths(value: &str) -> String {
     sanitize_with_limit(value, usize::MAX, false).unwrap_or_default()
 }
@@ -83,8 +75,6 @@ fn sanitize_with_limit(value: &str, maximum: usize, command_output: bool) -> Opt
             append_command_output(&mut output, whitespace, maximum)?;
             redact_next = command_output_next;
         } else {
-            // Keep the generic sanitizer's historical `Bearer` transition:
-            // `Bearer:` redacts itself but never carries into a later token.
             let bare = token.trim_matches(command_output_trim_character);
             let embedded_bearer = bare
                 .get(..7)
@@ -104,9 +94,6 @@ fn sanitize_with_limit(value: &str, maximum: usize, command_output: bool) -> Opt
     Some(output)
 }
 
-/// Callers that receive output in frames must keep incomplete tokens private
-/// until a whitespace boundary, then pass the complete token and the carried
-/// Bearer state here.
 pub(in crate::acp::bindings::codex) fn command_output_token(
     token: &str,
     redact_next: bool,
@@ -185,9 +172,6 @@ fn looks_like_unc_path(rest: &[u8]) -> bool {
         && rest[3..].contains(&b'\\')
 }
 
-/// In prose a session-action command such as `/review` reads as itself;
-/// command output keeps every rooted host path private while leaving quoted
-/// search/regex patterns readable.
 fn contains_absolute_path(token: &str, prose: bool) -> bool {
     let lower = token.to_ascii_lowercase();
     if lower.contains("file:///") || lower.contains("file://\\\\") {

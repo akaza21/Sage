@@ -6,17 +6,15 @@ use sage_acp_protocol::{
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
 
-/// Room for a harness with many skills, plugins and MCP prompts; the byte
-/// cap bounds the list's memory whatever the count.
 pub const MAX_COMMANDS: usize = 512;
 pub const MAX_COMMAND_BYTES: usize = 256 * 1024;
 
 mod entry;
 pub mod placement;
 mod refresh;
+pub mod surface;
 pub use entry::*;
 
-/// Curated commands survive admission ahead of other built-ins and external commands.
 fn priority(command: &AvailableCommand) -> u8 {
     if command.placement.known {
         0
@@ -71,8 +69,6 @@ pub struct CommandList {
 }
 
 impl CommandList {
-    /// A failed parse still counts as a new revision and leaves the list empty, so stale command
-    /// authority is never usable.
     pub fn replace(
         &mut self,
         parsed: Result<Vec<AvailableCommand>, AdapterRuntimeError>,
@@ -117,8 +113,6 @@ impl CommandList {
     }
 }
 
-/// Shared with the runtime lane so process/project teardown revokes and frees
-/// command data even when a failed driver remains retained for recovery.
 pub struct CommandState(Mutex<Option<CommandList>>);
 impl Default for CommandState {
     fn default() -> Self {
@@ -126,9 +120,6 @@ impl Default for CommandState {
     }
 }
 impl CommandState {
-    /// Projects the binding's curated terminal handoff onto the shown list. It
-    /// keeps the revision: a typed send reads the list afresh, and a pick made
-    /// from the shown list must still run.
     pub fn update_terminal_handoff(
         &self,
         metadata: &'static placement::TerminalMetadata,
@@ -157,8 +148,6 @@ impl CommandState {
             .ok_or(AdapterRuntimeError::Operation)?
             .replace(parsed)
     }
-    /// Takes a binding's new list unless it equals the shown one, so an
-    /// unchanged list keeps its revision and a pick made from it still runs.
     pub fn replace_if_changed(
         &self,
         commands: Vec<AvailableCommand>,
@@ -172,7 +161,6 @@ impl CommandState {
             .clone()
             .unwrap_or_default()
     }
-    /// Refresh catalog-derived controls when their configuration or capabilities change.
     pub fn recompute_placement(
         &self,
         table: &placement::KnownCommandTable,
@@ -233,7 +221,6 @@ impl CommandState {
     }
 }
 
-/// Tells the WebView that one live owner has a new catalog revision; no command data.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandsChangedV1 {
@@ -253,7 +240,6 @@ struct Slot {
     announced: u64,
 }
 
-/// One slot per bounded live runtime lane. Old epochs cannot publish or clear a new owner.
 #[derive(Default)]
 pub struct CommandChannel {
     slot: Mutex<Option<Slot>>,
@@ -289,14 +275,11 @@ impl CommandChannel {
                 return;
             };
             if !Arc::ptr_eq(&current.state, &list) {
-                // Another list counts its revisions afresh (OpenCode can hand
-                // over a new empty state), so its first revision is news.
                 current.state.close();
                 current.state = list;
                 current.announced = 0;
             }
             match current.state.revision() {
-                // Revision 0 is the empty list before any advertisement.
                 Some(revision) if revision != 0 && revision != current.announced => {
                     current.announced = revision;
                     revision
@@ -306,8 +289,6 @@ impl CommandChannel {
         };
         self.emit(owner, revision);
     }
-    /// Announces commands already received during activation once the runtime
-    /// slot is published and addressable by `list_acp_commands`.
     pub fn publish(&self, owner: &RuntimeOwner) {
         let revision = {
             let mut slot = self.slot();

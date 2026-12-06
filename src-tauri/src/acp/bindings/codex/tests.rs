@@ -1,7 +1,7 @@
 use sage_test_support::test_diagnostics::capture_diagnostics;
 use serde_json::{Map, Value, json};
 
-use crate::acp::transcript_quote::Prompt;
+use sage_acp_core::prompt::Prompt;
 use sage_acp_protocol::{
     contract::{RequiredText, RuntimeEpoch, SageAgentSessionId, SageRootId},
     intent::{ExternalId, NormalizedPayload, SafeResourceRef},
@@ -1169,8 +1169,6 @@ fn turn_started_rejection_diagnostic_classifies_only_safe_adapter_state() {
     overlapping_turn
         .observe_turn_started("turn-1")
         .expect("first turn starts");
-    // While a Turn runs, another one is not announced as Codex's own: it
-    // stays the identity conflict it was before.
     assert_eq!(
         overlapping_turn.announce_native_turn("turn-2").unwrap(),
         None
@@ -1182,9 +1180,6 @@ fn turn_started_rejection_diagnostic_classifies_only_safe_adapter_state() {
         TurnStartedRejection::OverlappingTurn
     );
 
-    // Idle and bound, a Turn Codex starts on its own is announced on the
-    // thread's session identity; a second one before Sage opens the first,
-    // or one while a Sage turn start is unanswered, is not.
     let mut native = adapter();
     ready(&mut native);
     let announced = native
@@ -1821,7 +1816,7 @@ fn all_outgoing_lifecycle_methods_are_exact_and_bounded() {
 fn codex_turns_and_steers_carry_attached_files_in_their_text_input() {
     use super::request::OutgoingRequest;
     use crate::acp::service::prompt_files::{Resource, Resources};
-    let mut prompt = crate::acp::transcript_quote::Prompt::new("prompt", "Review").unwrap();
+    let mut prompt = sage_acp_core::prompt::Prompt::new("prompt", "Review").unwrap();
     prompt.resources = Resources(std::sync::Arc::new(vec![Resource {
         id: "res-1".into(),
         name: "notes.md".into(),

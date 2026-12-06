@@ -1,6 +1,6 @@
 use serde_json::{Map, Value};
 
-use crate::acp::runtime::host_browse::browse_tool_summary;
+use sage_acp_core::host_browse::browse_tool_summary;
 use sage_acp_protocol::{
     contract::{BoundedVec, RequiredText, SafeText},
     intent::{ExternalId, NormalizedPayload, SafeResourceLocation, ToolCategory},
@@ -103,8 +103,6 @@ impl StandardAcpTranslator {
             late: false,
         };
         let mut outcome = self.content_events(&id, update, resources, frame)?;
-        // Only a stated label persists; a fallback is derived again each
-        // frame so a command line reported later can replace it.
         let label =
             match file_action_label(update, category, &locations, &outcome.observed, resources)? {
                 Some(file) => {
@@ -162,8 +160,6 @@ impl StandardAcpTranslator {
             .copied()
             .ok_or(TranslationError::OrphanToolUpdate)?;
         let parsed = parse_tool_state(update.get("status"), current)?;
-        // ACP has no `waiting_for_approval` wire status; a running tool that
-        // reports `pending` again is pausing for user approval or elicitation.
         let next = if matches!(
             current,
             sage_acp_protocol::lifecycle::ToolState::InProgress

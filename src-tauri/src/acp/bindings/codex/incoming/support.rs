@@ -88,11 +88,6 @@ pub(super) fn parse_usage(params: &Map<String, Value>) -> Result<NormalizedPaylo
     })
 }
 
-/// Computes an accurate per-turn `TurnSpendReport` from Codex's
-/// `thread/tokenUsage/updated` payload when `tokenUsage.total` or cached token
-/// breakdowns are present. Uses cumulative `tokenUsage.total` deltas so
-/// multi-step turns sum every LLM step and separate `cachedInputTokens` from
-/// uncached `input_tokens` without double-counting.
 pub(super) fn parse_turn_spend(
     adapter: &mut CodexAdapter,
     turn_id: &str,
@@ -136,7 +131,6 @@ pub(super) fn parse_turn_spend(
                     .unwrap_or(0),
             )
         };
-    // OpenAI Responses API `input_tokens` includes `cached_input_tokens`.
     let uncached_input = delta_input.saturating_sub(delta_cached);
     let (acc_in, acc_out, acc_cached) = match &mut adapter.turn_spend_accum {
         Some((tid, acc_in, acc_out, acc_cached)) if tid == turn_id => {
@@ -227,10 +221,6 @@ pub(super) fn text<'a>(
     }
 }
 
-/// The Codex turn a `turn/started` names. An inline review starts a nested
-/// turn whose `rootTurnId` is the turn `review/start` answers, so that root
-/// names the Sage Turn when `root_names_turn` admits it. Any other root, such
-/// as an earlier finished turn, leaves the started turn as its own.
 pub(super) fn started_turn_id(
     turn: &Map<String, Value>,
     root_names_turn: impl FnOnce(&str) -> bool,
@@ -278,7 +268,7 @@ pub(super) fn error_payload(
 pub(in crate::acp::bindings::codex) fn is_browse_alias(label: &str) -> bool {
     matches!(
         label,
-        crate::acp::runtime::host_browse::CURATED_BROWSE_TOOL_NAME | "sage.browse"
+        sage_acp_core::host_browse::CURATED_BROWSE_TOOL_NAME | "sage.browse"
     )
 }
 

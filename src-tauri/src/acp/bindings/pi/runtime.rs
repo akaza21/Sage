@@ -48,7 +48,6 @@ pub(super) struct DenyIntent {
     pub(super) request_id: ExternalId,
     pub(super) command_id: String,
     pub(super) stage: DenyStage,
-    /// A declined question only cancels its dialog, so the Turn goes on.
     pub(super) releases: bool,
 }
 
@@ -60,7 +59,6 @@ pub(crate) struct PiRuntime {
     pub(super) session_id: SageAgentSessionId,
     pub(super) external_session: Option<ExternalId>,
     session_dir: Option<std::path::PathBuf>,
-    /// Pi's own session file, which `pi --session` reopens in a terminal.
     session_file: Option<RequiredText<3072>>,
     pub(super) active_turn: Option<TurnIntent>,
     steering: support::Steering,
@@ -77,18 +75,13 @@ pub(crate) struct PiRuntime {
     pub(super) available_models: Vec<ModelSummary>,
     pub(super) current_thinking: Option<String>,
     pub(super) available_thinking: Vec<String>,
-    /// Pi's auto-compaction setting, once `get_state` has reported it.
     pub(super) auto_compaction: Option<bool>,
     commands: std::sync::Arc<crate::acp::slash_commands::CommandState>,
     commands_pending: bool,
     commands_discovered: bool,
     configuration_dirty: bool,
-    /// The model Sage's own `set_model` asked for, while it is in flight.
     model_request: Option<(String, String)>,
-    /// Pi reported another model while that request was in flight.
     model_disagreed: bool,
-    /// A configuration read asked for the model registry; its reply continues
-    /// to the thinking levels.
     configuration_models_pending: bool,
     pub(super) thinking_request_session: Option<ExternalId>,
     pub(super) thinking_request_owner: Option<(SageAgentSessionId, RuntimeEpoch)>,
@@ -99,11 +92,8 @@ pub(crate) struct PiRuntime {
     pub(super) native_pending: Option<String>,
     pub(super) native_rpc_reply: Option<crate::acp::goal::NativeRpcReply>,
     pub(super) usage: std::sync::Arc<sage_acp_protocol::usage::UsageCell>,
-    /// Fire-and-forget extension UI, reported as one snapshot per change.
     pub(super) chrome: super::chrome::PiChrome,
-    /// A fork under way, while Pi is away from the chat's session.
     fork: Option<support::Fork>,
-    /// Unsettled forks and refused copies whose cleanup has not succeeded.
     forks: Vec<support::ForkCopy>,
     launch: Option<Box<dyn PiLaunch>>,
     pub(super) title_launch: Option<super::title_launch::TitleLaunch>,
@@ -111,7 +101,7 @@ pub(crate) struct PiRuntime {
     pub(super) title_result: Option<Option<String>>,
     pub(super) title_model_override: Option<String>,
     pub(super) artifact_capability:
-        Option<std::sync::Arc<dyn crate::acp::artifacts::ArtifactCapability>>,
+        Option<std::sync::Arc<dyn sage_acp_core::artifacts::ArtifactCapability>>,
     artifact_stream: support::PiArtifactStream,
     #[cfg(test)]
     pub(super) remove_file_for_test: fn(&std::path::Path) -> std::io::Result<()>,
@@ -162,8 +152,6 @@ impl HarnessAdapter for PiRuntime {
         self.poll_title();
         self.title_result.take()
     }
-    /// Pi ends each run with `agent_end`, which repeats the whole run and can outgrow a frame.
-    /// Everything Sage needs from it already arrived in the streamed events.
     fn skips_oversize_frames(&self) -> bool {
         self.translator.skips_oversize_frames()
     }
@@ -247,7 +235,6 @@ impl HarnessAdapter for PiRuntime {
         self.release_fork_copy(fork, committed)
     }
 
-    // Releasing touches only Pi's saved copy, never the running session.
     fn defer_fork_release(&mut self, fork: &ExternalId, committed: bool) -> bool {
         self.release_fork_copy(fork, committed).is_ok()
     }
@@ -305,7 +292,6 @@ impl HarnessAdapter for PiRuntime {
                 self.commands_discovered = false;
                 self.chrome.clear_offer();
                 self.active_turn = Some(TurnIntent::new(external_id, client_message_id));
-                // Bridge authority is scoped to the turn that was actually reserved.
                 self.begin_bridge_turn(access_mode);
                 Ok(egress)
             }

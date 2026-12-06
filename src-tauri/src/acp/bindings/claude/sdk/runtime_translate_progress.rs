@@ -1,5 +1,3 @@
-//! Live progress updates for running Claude Code tools (`tool_progress`).
-
 use sage_acp_protocol::{
     contract::SafeText,
     intent::{TOOL_PROGRESS_BYTES, ToolCategory},
@@ -7,11 +5,9 @@ use sage_acp_protocol::{
 };
 
 use super::{SdkTranslator, TurnIds};
-use crate::acp::bindings::{
-    adapter::{AdapterEvent, AdapterRuntimeError},
-    standard_acp::sanitize::{
-        normalized_label_text, sanitized_command_output, sanitized_content_output,
-    },
+use crate::acp::bindings::adapter::{AdapterEvent, AdapterRuntimeError};
+use sage_acp_core::sanitize::{
+    normalized_label_text, sanitized_command_output, sanitized_content_output,
 };
 
 impl SdkTranslator {

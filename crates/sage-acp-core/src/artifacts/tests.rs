@@ -8,9 +8,8 @@ use super::partial_json::{
     canonical_artifact_tool_name, extract_active_block_excerpt, extract_partial_json_bool,
     extract_partial_json_string,
 };
-use super::service::harness_label_for_binding;
 use super::{ArtifactCapability, ArtifactStreamEventV1, ArtifactStreamTracker, ArtifactToolError};
-use crate::acp::core::host_tools::ARTIFACT_TOOL_NAMES;
+use crate::host_tools::ARTIFACT_TOOL_NAMES;
 
 #[test]
 fn exposes_all_five_tools_with_anti_ascii_and_patch_instructions() {
@@ -291,11 +290,6 @@ fn extracts_partial_json_fields_and_streams_create_and_patch_previews() {
         extract_active_block_excerpt("# Title\n\nParagraph text", 15).as_deref(),
         Some("Paragraph text")
     );
-    assert_eq!(harness_label_for_binding("claude-sdk"), "Claude");
-    assert_eq!(harness_label_for_binding("codex"), "Codex");
-    assert_eq!(harness_label_for_binding("pi-native"), "Pi");
-    assert_eq!(harness_label_for_binding("opencode"), "OpenCode");
-    assert_eq!(harness_label_for_binding("antigravity"), "Antigravity");
 
     let cap = RecordingCapability {
         latest: Some("# Outline\n\n[Intro placeholder]\n\n## End".into()),

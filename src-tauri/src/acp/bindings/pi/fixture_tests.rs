@@ -19,7 +19,7 @@ fn fixture_registry_isolated_and_native_activation_revalidates_without_consuming
     let artifact = directory.join("fixture.exe");
     fs::write(&artifact, b"synthetic fixture").unwrap();
     use sha2::{Digest, Sha256};
-    let selection = crate::launch_profile::FixtureSelection {
+    let selection = sage_acp_core::fixture_selection::FixtureSelection {
         proof_root: directory.canonicalize().unwrap(),
         profile_root: profile.canonicalize().unwrap(),
         durable_dir: profile.join("durable").canonicalize().unwrap(),
@@ -132,7 +132,7 @@ fn fixture_registry_isolated_and_native_activation_revalidates_without_consuming
 fn assert_native_activation(
     mut runtime: crate::acp::bindings::runtime::NativeRuntime,
     binding: &fixture_admission::PiFixtureBinding,
-    selection: &crate::launch_profile::FixtureSelection,
+    selection: &sage_acp_core::fixture_selection::FixtureSelection,
 ) {
     use crate::acp::{
         runtime::{

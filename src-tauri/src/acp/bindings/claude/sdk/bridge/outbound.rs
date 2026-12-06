@@ -2,16 +2,11 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 
 use super::{BridgeError, Pending, SdkBridge};
-use crate::acp::{
-    attached_context::files::images::admit_sizes,
-    bindings::claude::sdk::config::{EFFORT_ID, MODE_ID, MODEL_ID, SessionSettings},
-    transcript_quote::Prompt,
-};
+use crate::acp::bindings::claude::sdk::config::{EFFORT_ID, MODE_ID, MODEL_ID, SessionSettings};
+use sage_acp_core::{prompt::Prompt, prompt_images::admit_sizes};
 use sage_acp_protocol::{intent::CapabilitySnapshotV1, permissions::PermissionDecision};
 use sage_core::limits::PROMPT_IMAGE_TOTAL_BYTES;
 
-/// Claude Code reads at most ten seconds from the start of the model request
-/// that carries the prompt.
 const REQUEUE_WITHIN_MS: u64 = 10_000;
 
 #[derive(Debug, Clone)]
@@ -40,16 +35,11 @@ pub(in crate::acp::bindings::claude::sdk) enum BridgeCommand<'a> {
 }
 
 impl SdkBridge {
-    /// Every command maps directly to a single native SDK frame, with no
-    /// synthetic ACP JSON-RPC envelope in between.
     pub(in crate::acp::bindings::claude::sdk) fn outbound(
         &mut self,
         command: BridgeCommand<'_>,
     ) -> Result<Value, BridgeError> {
         match command {
-            // Sage shows a stop control on each background task, so a
-            // cancelled turn leaves the others running. Subagent text is
-            // forwarded so the subagent view shows what it wrote.
             BridgeCommand::Initialize => self.control(
                 json!({
                     "subtype": "initialize",
@@ -79,11 +69,8 @@ impl SdkBridge {
                     "message": {"role": "user", "content": content},
                     "parent_tool_use_id": null,
                 });
-                // The turn's id names its checkpoint, for undo.
                 if let Some(uuid) = message_id.and_then(super::controls::message_uuid) {
                     self.waiting_prompt = Some(uuid.clone());
-                    // Sage's interrupt of the run it declines may stop the run
-                    // that takes this prompt in; Claude Code then queues it again.
                     if self.declining && self.requeue {
                         user["requeue_if_interrupted_within_ms"] = REQUEUE_WITHIN_MS.into();
                         self.requeuable = Some(uuid.clone());
@@ -145,8 +132,6 @@ impl SdkBridge {
     }
 }
 
-/// Encodes a prompt directly into Claude Code `user` content blocks: main text,
-/// attached images, embedded/attached files, and `@path` mentions.
 pub(super) fn prompt_content(
     prompt: &Prompt,
     capabilities: Option<&CapabilitySnapshotV1>,
@@ -230,7 +215,7 @@ pub(super) fn prompt_content(
                     .filter(|url| url.scheme() == "file")
                     .and_then(|url| url.to_file_path().ok())
                     .ok_or(BridgeError::Unsupported)?;
-                if crate::acp::prompt_files::secrets::path_is_secret(&path, false) {
+                if sage_acp_core::prompt_secrets::path_is_secret(&path, false) {
                     let context = format!(
                         "<context ref=\"{uri}\">\n(Not attached: Sage does not send credential files.)\n</context>"
                     );
