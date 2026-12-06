@@ -13,12 +13,8 @@ const BINDING_FORBIDDEN_UPWARD = new Set([
   "sage-dev-bridge",
 ]);
 
-// Temporary layering edges still present on base cf46c7a26. Empty this list as
-// S7 (binding -> sage-acp-store) and S3 (sage-browser -> sage-acp-service) land.
+// Temporary layering edge still present until S3 (sage-browser -> sage-acp-service) lands.
 export const ALLOWED_TEMPORARY_LAYER_EDGES = new Set([
-  "sage-binding-acp -> sage-acp-store",
-  "sage-binding-codex -> sage-acp-store",
-  "sage-binding-pi -> sage-acp-store",
   "sage-browser -> sage-acp-service",
 ]);
 
