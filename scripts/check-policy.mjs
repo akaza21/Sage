@@ -65,7 +65,7 @@ const reviewedSpawnModules = new Map([
     "Bounded passive model probe stdio exchange for Pi and Claude Code",
   ],
   [
-    "src-tauri/src/acp/bindings/standard_acp/antigravity_probe.rs",
+    "crates/sage-binding-acp/src/antigravity_probe.rs",
     "Bounded Antigravity model probe and generic Standard ACP auth handshake",
   ],
   [

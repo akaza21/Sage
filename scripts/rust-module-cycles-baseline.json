@@ -1,5 +1,5 @@
 {
-  "count": 466,
+  "count": 463,
   "pairs": [
     "sage_lib::acp::attached_context <-> sage_lib::acp::attached_context_artifact",
     "sage_lib::acp::attached_context <-> sage_lib::acp::attached_context_render",
@@ -9,9 +9,6 @@
     "sage_lib::acp::bindings::codex::incoming <-> sage_lib::acp::bindings::codex::state",
     "sage_lib::acp::bindings::codex::request <-> sage_lib::acp::bindings::codex::turn_policy",
     "sage_lib::acp::bindings::codex::runtime::harness <-> sage_lib::acp::bindings::codex::runtime::ingress",
-    "sage_lib::acp::bindings::standard_acp::profile <-> sage_lib::acp::bindings::standard_acp::surface",
-    "sage_lib::acp::bindings::standard_acp::runtime::ingress <-> sage_lib::acp::bindings::standard_acp::runtime::session_ops",
-    "sage_lib::acp::bindings::standard_acp::translator::events <-> sage_lib::acp::bindings::standard_acp::translator::terminal",
     "sage_lib::acp::browser::attachment::agent <-> sage_lib::acp::browser::attachment::control",
     "sage_lib::acp::browser::attachment::agent <-> sage_lib::acp::browser::attachment::developer",
     "sage_lib::acp::browser::attachment::agent <-> sage_lib::acp::browser::attachment::pinned",

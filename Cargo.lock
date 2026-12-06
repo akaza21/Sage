@@ -3222,6 +3222,7 @@ dependencies = [
  "sage-acp-core",
  "sage-acp-protocol",
  "sage-acp-store",
+ "sage-binding-acp",
  "sage-binding-claude",
  "sage-binding-pi",
  "sage-core",
@@ -3324,6 +3325,30 @@ dependencies = [
  "thiserror 2.0.19",
  "tracing",
  "unicode-segmentation",
+ "uuid",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "sage-binding-acp"
+version = "0.0.0"
+dependencies = [
+ "sage-acp-core",
+ "sage-acp-protocol",
+ "sage-acp-store",
+ "sage-core",
+ "sage-domain",
+ "sage-images",
+ "sage-process",
+ "sage-project",
+ "sage-test-support",
+ "sage-workspace",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.19",
+ "time",
+ "tracing",
  "uuid",
  "windows-sys 0.61.2",
 ]

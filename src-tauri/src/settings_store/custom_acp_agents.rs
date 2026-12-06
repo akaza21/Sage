@@ -1,57 +1,31 @@
-//! Only variable names are stored, never their values, so a secret stays in
-//! the user's environment. Ids come from a persisted counter that never goes
-//! back, so chats bound to a removed agent never pass to a later one.
-
 use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, params};
 use sage_core::error::{AppError, AppResult};
 use sage_db::error::SqliteResultExt;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
+
+pub use sage_acp_core::custom_agent::{
+    CustomAcpAgent, MAX_CUSTOM_ACP_AGENTS, custom_acp_id, custom_acp_number,
+};
 
 use super::SettingsStore;
 
-pub const MAX_CUSTOM_ACP_AGENTS: usize = 4;
 const NAME_CHARS: usize = 64;
 const EXECUTABLE_BYTES: usize = 1024;
 const MAX_ARGS: usize = 16;
 const ARG_BYTES: usize = 512;
 const MAX_ENV_NAMES: usize = 16;
 const ENV_NAME_BYTES: usize = 128;
-const ID_PREFIX: &str = "custom-acp-";
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct CustomAcpAgent {
-    pub id: String,
-    pub name: String,
-    pub executable: String,
-    pub args: Vec<String>,
-    pub env: Vec<String>,
-}
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CustomAcpAgentDraft {
-    /// Absent for a new agent.
     pub id: Option<String>,
     pub name: String,
     pub executable: String,
     pub args: Vec<String>,
     pub env: Vec<String>,
-}
-
-/// `custom-acp-<n>`, `n` in `1..=u32::MAX` without sign or leading zeros.
-pub fn custom_acp_number(id: &str) -> Option<u32> {
-    let digits = id.strip_prefix(ID_PREFIX)?;
-    if digits.is_empty() || digits.starts_with('0') || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    digits.parse::<u32>().ok().filter(|number| *number >= 1)
-}
-
-pub fn custom_acp_id(number: u32) -> String {
-    format!("{ID_PREFIX}{number}")
 }
 
 pub(super) fn migrate(connection: &Connection) -> rusqlite::Result<()> {
@@ -69,8 +43,6 @@ pub(super) fn migrate(connection: &Connection) -> rusqlite::Result<()> {
          ) STRICT;
          INSERT OR IGNORE INTO custom_acp_agent_ids(singleton, last) VALUES (1, 0);",
     )?;
-    // Pre-release builds kept agents in four reusable slots; carry them over
-    // under their ids and start the counter past them.
     let legacy: bool = connection.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='custom_acp_agents')",
         [],
@@ -92,8 +64,6 @@ fn invalid(message: &str) -> AppError {
     AppError::InvalidRequest(format!("custom ACP agent {message}"))
 }
 
-/// Whether the executable exists is the caller's check, made against the disk
-/// when the agent is admitted.
 pub fn validate_custom_acp_agent(
     draft: &CustomAcpAgentDraft,
 ) -> AppResult<(String, String, Vec<String>, Vec<String>)> {
@@ -352,7 +322,6 @@ mod tests {
             "custom-acp-6",
             "the counter survives reopening and removal of the newest agent"
         );
-        // Windows refuses to delete a database a live connection holds open.
         drop(store);
         std::fs::remove_dir_all(directory).unwrap();
     }

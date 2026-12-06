@@ -34,6 +34,7 @@ rusqlite.workspace = true
 sage-acp-core.workspace = true
 sage-acp-protocol.workspace = true
 sage-acp-store.workspace = true
+sage-binding-acp.workspace = true
 sage-binding-claude.workspace = true
 sage-binding-pi.workspace = true
 sage-test-fixtures.workspace = true
@@ -68,6 +69,7 @@ zeroize.workspace = true
 sage-acp-core = { workspace = true, features = ["test-support"] }
 sage-acp-protocol = { workspace = true, features = ["test-support"] }
 sage-acp-store = { workspace = true, features = ["test-support"] }
+sage-binding-acp = { workspace = true, features = ["test-support"] }
 sage-binding-claude = { workspace = true, features = ["test-support"] }
 sage-binding-pi = { workspace = true, features = ["test-support"] }
 sage-db = { workspace = true, features = ["test-support"] }
@@ -130,6 +132,6 @@ cdp-lane = []
 custom-protocol = ["tauri/custom-protocol"]
 diagnostics = ["sage-acp-core/diagnostics"]
 # Tests that drive installed, signed-in harnesses (`npm run test:e2e`).
-e2e = ["sage-acp-core/e2e", "sage-binding-pi/e2e"]
+e2e = ["sage-acp-core/e2e", "sage-binding-acp/e2e", "sage-binding-pi/e2e"]
 # The WebView2 native test lane: a test-only seam plus its TLS fixture deps.
 native-lane = ["dep:log", "dep:rcgen", "dep:rustls"]

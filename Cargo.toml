@@ -14,6 +14,7 @@ publish = false
 sage-acp-core = { path = "crates/sage-acp-core" }
 sage-acp-protocol = { path = "crates/sage-acp-protocol" }
 sage-acp-store = { path = "crates/sage-acp-store" }
+sage-binding-acp = { path = "crates/sage-binding-acp" }
 sage-binding-claude = { path = "crates/sage-binding-claude" }
 sage-binding-pi = { path = "crates/sage-binding-pi" }
 sage-core = { path = "crates/sage-core" }
