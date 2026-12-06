@@ -194,6 +194,12 @@ fn moving_a_linked_worktree_never_reaches_a_neighbouring_git_dir() {
     // neither assert below would mean anything. A different size would not
     // do: Git reports a size change as modified without filtering.
     fs::write(linked.join("a.txt"), "b\n").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(linked.join("a.txt"))
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() + Duration::from_secs(2))
+        .unwrap();
     let moved = attacker.join("linked");
     let swapped = Arc::new(AtomicBool::new(false));
     let (hook_from, hook_to, hook_swapped) = (linked.clone(), moved.clone(), Arc::clone(&swapped));
