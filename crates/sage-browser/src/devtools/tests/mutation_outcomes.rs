@@ -1,5 +1,5 @@
 use super::*;
-use sage_acp_service::browser::{ElementHandle, FillSecret};
+use crate::{ElementHandle, FillSecret};
 
 #[derive(Clone)]
 struct MutatingPort {

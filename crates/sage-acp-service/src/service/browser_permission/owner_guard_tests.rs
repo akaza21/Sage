@@ -1,8 +1,8 @@
 use super::*;
-use crate::browser::permission::{
+use sage_browser::permission::{
     BrowserCapabilityDispatch, BrowserDispatchPermit, BrowserPermissionGate, PendingBrowserResult,
 };
-use crate::browser::{
+use sage_browser::{
     BrowserCapability, BrowserCommand, BrowserFailure, BrowserRequest, BrowserResult,
 };
 

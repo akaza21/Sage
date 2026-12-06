@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use std::time::Duration;
 
-use sage_acp_service::browser::BrowserFailure;
+use crate::BrowserFailure;
 
 use super::{CdpPort, CdpTransport};
 

@@ -15,11 +15,11 @@ use std::{
 use serde_json::{Value, json};
 
 use super::wire::Wire;
+use crate::BrowserFailure;
 use crate::devtools::{
     snapshot::DocumentStamp,
     transport::{CdpTransport, Settled},
 };
-use sage_acp_service::browser::BrowserFailure;
 
 const FRAME_BYTES: usize = 16 * 1024 * 1024;
 const PENDING_RESPONSES: usize = 16;
@@ -164,10 +164,7 @@ impl Chromium {
             _ => None,
         };
         let link = self.link.lock().map_err(|_| BrowserFailure::Unavailable)?;
-        let release = sage_acp_service::browser::developer::releases_on_completion(
-            method,
-            &params.to_string(),
-        );
+        let release = crate::developer::releases_on_completion(method, &params.to_string());
         let waiting = (release
             && matches!(method, "Runtime.evaluate" | "Runtime.callFunctionOn")
             && params["returnByValue"] == false)

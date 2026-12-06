@@ -5,9 +5,7 @@ use std::time::{Duration, Instant};
 use tauri::{Manager, Webview};
 
 use crate::browser::BrowserState;
-use sage_acp_service::browser::{
-    BrowserFailure, attachment::DeveloperScope, permission::BrowserDispatchPermit,
-};
+use sage_browser::{BrowserFailure, attachment::DeveloperScope, permission::BrowserDispatchPermit};
 
 mod completion;
 mod native;

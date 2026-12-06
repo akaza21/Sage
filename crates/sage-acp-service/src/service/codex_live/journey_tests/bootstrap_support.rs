@@ -1,16 +1,18 @@
 use super::*;
 use crate::test_support::BrowserDocumentFixture;
 use crate::{
-    browser::{
-        BrowserCapability, BrowserFailure, BrowserRequest, BrowserResult, FakeBrowserCapability,
-        attached::{AttachedSessionCapability, AttachedTabFactory, BrowserSessionContext},
-        permission::{BrowserCapabilityDispatch, BrowserDispatchPermit, PendingBrowserResult},
-    },
     runtime::{BoundedThread, JournalHandle, SessionCoordinator},
+    service::browser_attached::{
+        AttachedSessionCapability, AttachedTabFactory, BrowserSessionContext,
+    },
 };
 use sage_acp_protocol::contract::SageServerRequestId;
 use sage_acp_store::store::{
     AcpStore, DatabaseAcpStore, StoreCommit, StoreError, StoreMutation, StoreMutationResult,
+};
+use sage_browser::{
+    BrowserCapability, BrowserFailure, BrowserRequest, BrowserResult, FakeBrowserCapability,
+    permission::{BrowserCapabilityDispatch, BrowserDispatchPermit, PendingBrowserResult},
 };
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
@@ -173,7 +175,7 @@ impl AttachedTabFactory<Context> for Factory {
     fn port<'a>(
         &'a mut self,
         context: &'a Context,
-        _: crate::browser::attachment::AttachmentLease,
+        _: sage_browser::attachment::AttachmentLease,
     ) -> Port {
         Port {
             trace: self.0.clone(),

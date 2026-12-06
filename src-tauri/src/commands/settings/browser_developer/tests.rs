@@ -1,7 +1,7 @@
 use super::*;
 use crate::settings_store::SettingsStore;
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
-use sage_acp_service::browser::{BrowserScope, attachment::BrowserAttachments};
+use sage_browser::{BrowserScope, attachment::BrowserAttachments};
 use std::sync::{Arc, Mutex};
 
 #[test]

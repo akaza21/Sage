@@ -88,7 +88,7 @@ impl AcpService {
             file_stages: Arc::new(std::sync::Mutex::new(Default::default())),
             file_stage_reader: Arc::new(tokio::sync::Mutex::new(())),
             browser_permissions: std::sync::Mutex::new(std::collections::HashMap::new()),
-            browser_attachments: crate::browser::attachment::BrowserAttachments::default(),
+            browser_attachments: sage_browser::attachment::BrowserAttachments::default(),
             host: configuration.host_config.host,
             agents_mcp: AtomicBool::new(false),
             browser_enabled: AtomicBool::new(false),

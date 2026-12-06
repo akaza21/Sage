@@ -2,7 +2,7 @@ use serde_json::{Map, Value, json};
 use std::time::{Duration, Instant};
 
 use super::{CdpPort, CdpTransport, world::left};
-use sage_acp_service::browser::{BrowserFailure, developer::ScreenshotCapture};
+use crate::{BrowserFailure, developer::ScreenshotCapture};
 
 impl<T: CdpTransport> CdpPort<T> {
     pub fn bounded_screenshot(

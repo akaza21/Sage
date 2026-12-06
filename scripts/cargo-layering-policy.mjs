@@ -13,10 +13,7 @@ const BINDING_FORBIDDEN_UPWARD = new Set([
   "sage-dev-bridge",
 ]);
 
-// Temporary layering edge still present until S3 (sage-browser -> sage-acp-service) lands.
-export const ALLOWED_TEMPORARY_LAYER_EDGES = new Set([
-  "sage-browser -> sage-acp-service",
-]);
+export const ALLOWED_TEMPORARY_LAYER_EDGES = new Set();
 
 function isForbiddenTauriStackCrate(name) {
   return (

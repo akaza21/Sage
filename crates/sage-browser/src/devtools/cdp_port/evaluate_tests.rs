@@ -12,7 +12,7 @@ use crate::devtools::{
     snapshot::DocumentStamp,
     transport::{CdpTransport, Settled},
 };
-use sage_acp_service::browser::{BrowserFailure, developer::DEVELOPER_OBJECT_GROUP};
+use crate::{BrowserFailure, developer::DEVELOPER_OBJECT_GROUP};
 
 struct Inspector {
     child: Child,
@@ -234,7 +234,7 @@ fn plain_objects_fail_closed_and_selected_paths_remain_available() {
 #[test]
 fn a_capacity_rejected_mutating_evaluate_invalidates_snapshot_handles() {
     use crate::devtools::capability::DevtoolsCapability;
-    use sage_acp_service::browser::{
+    use crate::{
         BrowserAction, BrowserCapability, BrowserCommand, BrowserRequest, BrowserResult,
         BrowserScope,
     };

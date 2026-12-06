@@ -36,6 +36,7 @@ use sage_binding_codex::{CodexProjectRootAuthority, CodexRuntime};
 
 pub mod background_terminals;
 mod bootstrap;
+pub mod browser_attached;
 mod browser_attachment;
 #[cfg(windows)]
 mod browser_mcp;
@@ -146,7 +147,7 @@ pub struct AcpService {
             browser_permission::PendingBrowserPermission,
         >,
     >,
-    browser_attachments: crate::browser::attachment::BrowserAttachments,
+    browser_attachments: sage_browser::attachment::BrowserAttachments,
     host: Option<Arc<dyn AcpHost>>,
     agents_mcp: AtomicBool,
     browser_enabled: AtomicBool,

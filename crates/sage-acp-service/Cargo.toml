@@ -23,6 +23,7 @@ sage-binding-acp.workspace = true
 sage-binding-claude.workspace = true
 sage-binding-codex.workspace = true
 sage-binding-pi.workspace = true
+sage-browser.workspace = true
 sage-core.workspace = true
 sage-db.workspace = true
 sage-domain.workspace = true
@@ -57,6 +58,7 @@ sage-binding-acp = { workspace = true, features = ["test-support"] }
 sage-binding-claude = { workspace = true, features = ["test-support"] }
 sage-binding-codex = { workspace = true, features = ["test-support"] }
 sage-binding-pi = { workspace = true, features = ["test-support"] }
+sage-browser = { workspace = true, features = ["test-support"] }
 sage-db = { workspace = true, features = ["test-support"] }
 sage-git = { workspace = true, features = ["test-support"] }
 sage-images = { workspace = true, features = ["test-support"] }

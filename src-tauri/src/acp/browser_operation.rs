@@ -5,12 +5,12 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::state::AppState;
 use sage_acp_protocol::scheduler::RuntimeOwner;
-use sage_acp_service::browser::{
+use sage_acp_store::{projection::BrowserOperationProjection, store::browser_operations};
+use sage_browser::{
     BrowserAction, BrowserCommand, BrowserFailure, BrowserRequest, BrowserResponse, BrowserResult,
     mcp::{BrowserMcpError, BrowserOperationObserver},
     redact_console,
 };
-use sage_acp_store::{projection::BrowserOperationProjection, store::browser_operations};
 use sage_core::limits::BROWSER_LIMITS;
 
 mod open_tab;
@@ -266,7 +266,7 @@ fn outcome_summary(outcome: &Result<BrowserResponse, BrowserFailure>) -> (&'stat
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sage_acp_service::browser::{ElementHandle, FillSecret, SnapshotNode};
+    use sage_browser::{ElementHandle, FillSecret, SnapshotNode};
 
     #[test]
     fn a_call_refused_under_user_control_reads_as_paused() {
@@ -353,7 +353,7 @@ mod tests {
     #[test]
     fn unapplied_action_is_a_visible_failure() {
         let response = BrowserResponse {
-            scope: sage_acp_service::browser::BrowserScope {
+            scope: sage_browser::BrowserScope {
                 session_id: "session-one".into(),
                 tab_id: 7,
             },

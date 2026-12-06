@@ -3,9 +3,9 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::BrowserFailure;
 use crate::devtools::transport::OopifSession;
-use sage_acp_service::browser::BrowserFailure;
-use sage_acp_service::browser::element::{PageElement, Viewport};
+use crate::element::{PageElement, Viewport};
 
 use super::{
     CdpPort, CdpTransport,

@@ -1,5 +1,6 @@
 use super::*;
-use crate::browser::{
+use sage_acp_store::store::{AcpStore, DatabaseAcpStore, StoreCommit, StoreError, StoreMutation};
+use sage_browser::{
     BrowserCapability, BrowserCommand, BrowserFailure, BrowserRequest, BrowserScope,
     FakeBrowserCapability,
     mcp::{
@@ -12,7 +13,6 @@ use crate::browser::{
         BrowserPermissionPrompt, PendingBrowserResult,
     },
 };
-use sage_acp_store::store::{AcpStore, DatabaseAcpStore, StoreCommit, StoreError, StoreMutation};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicUsize, Ordering},

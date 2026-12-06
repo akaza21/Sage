@@ -7,7 +7,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::{BrowserSnapshot, BrowserState, BrowserTabs};
-use sage_acp_service::browser::valid_page_context_tab_id;
+use sage_browser::valid_page_context_tab_id;
 
 #[cfg(windows)]
 mod native;

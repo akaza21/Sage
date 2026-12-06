@@ -12,11 +12,10 @@ use sage_acp_protocol::{
 
 use crate::state::AppState;
 use sage_acp_service::{
+    delegation::store::{active_descendant_chat_ids, mark_subthread_lifecycle},
     ipc::{ActivateAcpSessionRequest, SendAcpTurnRequest, StartAcpSessionRequest},
     transcript_quote::Prompt,
 };
-
-use super::store::{active_descendant_chat_ids, mark_subthread_lifecycle};
 
 pub(super) async fn current_generation(state: &AppState) -> ProjectGeneration {
     let epoch = *state.project_transitions.lock().await;

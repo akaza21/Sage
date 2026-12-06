@@ -1,4 +1,4 @@
-use sage_acp_service::browser::BrowserFailure;
+use crate::BrowserFailure;
 use sage_core::limits::BROWSER_LIMITS;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

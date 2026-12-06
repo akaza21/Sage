@@ -9,7 +9,7 @@ use std::{
 use serde_json::Value;
 
 use super::diagnostics::DiagnosticRings;
-use sage_acp_service::browser::attachment::DiagnosticScope;
+use crate::attachment::DiagnosticScope;
 
 pub const EVENTS: [&str; 4] = [
     "Runtime.consoleAPICalled",
@@ -33,21 +33,21 @@ const PENDING: u8 = 0;
 const ACTIVE: u8 = 1;
 const FAILED: u8 = 2;
 
-pub struct AttachmentLease {
+pub struct SubscriptionLease {
     pub rings: Arc<Mutex<DiagnosticRings>>,
     state: Arc<AtomicU8>,
     pub existing: bool,
 }
 
-impl AttachmentLease {
-    pub fn activate(&self) -> Result<(), sage_acp_service::browser::BrowserFailure> {
+impl SubscriptionLease {
+    pub fn activate(&self) -> Result<(), crate::BrowserFailure> {
         if self.rings.lock().is_ok_and(|rings| rings.is_suspended()) {
-            return Err(sage_acp_service::browser::BrowserFailure::Denied);
+            return Err(crate::BrowserFailure::Denied);
         }
         self.state
             .compare_exchange(PENDING, ACTIVE, Ordering::AcqRel, Ordering::Acquire)
             .map(|_| ())
-            .map_err(|_| sage_acp_service::browser::BrowserFailure::Denied)
+            .map_err(|_| crate::BrowserFailure::Denied)
     }
 }
 
@@ -72,8 +72,8 @@ impl<R: Subscription> SubscriptionTable<R> {
         register: impl FnMut(
             &'static str,
             Arc<Mutex<DiagnosticRings>>,
-        ) -> Result<R, sage_acp_service::browser::BrowserFailure>,
-    ) -> Result<AttachmentLease, sage_acp_service::browser::BrowserFailure> {
+        ) -> Result<R, crate::BrowserFailure>,
+    ) -> Result<SubscriptionLease, crate::BrowserFailure> {
         self.attach_scoped_once(label, None, cancelled, DiagnosticRings::default(), register)
     }
 
@@ -86,16 +86,16 @@ impl<R: Subscription> SubscriptionTable<R> {
         mut register: impl FnMut(
             &'static str,
             Arc<Mutex<DiagnosticRings>>,
-        ) -> Result<R, sage_acp_service::browser::BrowserFailure>,
-    ) -> Result<AttachmentLease, sage_acp_service::browser::BrowserFailure> {
-        use sage_acp_service::browser::BrowserFailure;
+        ) -> Result<R, crate::BrowserFailure>,
+    ) -> Result<SubscriptionLease, crate::BrowserFailure> {
+        use crate::BrowserFailure;
         if let Some(tab) = self.tabs.get(label) {
             match tab.state.load(Ordering::Acquire) {
                 ACTIVE
                     if tab.owner == owner
                         && tab.rings.lock().is_ok_and(|rings| !rings.is_suspended()) =>
                 {
-                    return Ok(AttachmentLease {
+                    return Ok(SubscriptionLease {
                         rings: tab.rings.clone(),
                         state: tab.state.clone(),
                         existing: true,
@@ -140,7 +140,7 @@ impl<R: Subscription> SubscriptionTable<R> {
                 state: state.clone(),
             },
         );
-        Ok(AttachmentLease {
+        Ok(SubscriptionLease {
             rings,
             state,
             existing: false,

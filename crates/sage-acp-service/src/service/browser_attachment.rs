@@ -3,11 +3,9 @@
     allow(dead_code, reason = "the in-app browser runtime is WebView2-only")
 )]
 
-use crate::{
-    browser::{BrowserFailure, attachment::AttachmentLease},
-    service::browser_permission::BrowserPermissionOwner,
-};
+use crate::service::browser_permission::BrowserPermissionOwner;
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
+use sage_browser::{BrowserFailure, attachment::AttachmentLease};
 
 #[derive(Debug, PartialEq, Eq)]
 enum SweepResult {
@@ -328,7 +326,7 @@ impl super::AcpService {
     pub fn begin_browser_agent_action(
         &self,
         label: &str,
-    ) -> crate::browser::attachment::AgentAction<'_> {
+    ) -> sage_browser::attachment::AgentAction<'_> {
         self.browser_attachments.begin_agent_action(label)
     }
 
@@ -368,7 +366,7 @@ impl super::AcpService {
     pub fn browser_agent_control(
         &self,
         label: &str,
-    ) -> Option<crate::browser::attachment::AgentControl> {
+    ) -> Option<sage_browser::attachment::AgentControl> {
         self.browser_attachments.agent_control(label)
     }
 
@@ -526,7 +524,7 @@ mod tests {
 
     #[tokio::test]
     async fn concurrent_revoke_does_not_drop_lease_during_first_failed_close() {
-        let registry = crate::browser::attachment::BrowserAttachments::default();
+        let registry = sage_browser::attachment::BrowserAttachments::default();
         let project = SageProjectId::parse("project-one").unwrap();
         let chat = SageChatId::parse("chat-one").unwrap();
         registry
@@ -588,7 +586,7 @@ mod tests {
 
     #[test]
     fn failed_shutdown_close_retains_retiring_lease_for_retry() {
-        let registry = crate::browser::attachment::BrowserAttachments::default();
+        let registry = sage_browser::attachment::BrowserAttachments::default();
         let project = SageProjectId::parse("project-one").unwrap();
         let chat = SageChatId::parse("chat-one").unwrap();
         registry

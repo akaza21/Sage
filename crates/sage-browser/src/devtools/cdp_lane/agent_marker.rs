@@ -6,7 +6,7 @@ use super::{
     handle,
 };
 use crate::devtools::cdp_port::highlight::{self, CLEAR};
-use sage_acp_service::browser::{BrowserAction, BrowserResult};
+use crate::{BrowserAction, BrowserResult};
 
 fn button(lane: &mut Lane) -> u64 {
     let root = cdp(lane, "DOM.getDocument", json!({"depth": 0}))["root"]["nodeId"].clone();

@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use super::{CSRF_CANARY, Lane, PASSWORD_CANARY, handle};
 use crate::devtools::{cdp_port::page_context, screenshot::admit_jpeg, transport::CdpTransport};
-use sage_acp_service::browser::{
+use crate::{
     BrowserAction, BrowserCommand, BrowserFailure, BrowserResult, FillSecret, ViewportRegion,
 };
 use sage_core::limits::BROWSER_LIMITS;

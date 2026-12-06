@@ -4,10 +4,6 @@
 )]
 
 use crate::{
-    browser::permission::{
-        BrowserAuthority, BrowserPermissionChoice, BrowserPermissionDecider,
-        BrowserPermissionPrompt,
-    },
     ipc::ProjectionChangedV1,
     runtime::{JournalLane, TurnNotice},
 };
@@ -19,6 +15,9 @@ use sage_acp_protocol::{
     lifecycle::ServerRequestState,
 };
 use sage_acp_store::store::{RequestStateCommand, StoreMutation};
+use sage_browser::permission::{
+    BrowserAuthority, BrowserPermissionChoice, BrowserPermissionDecider, BrowserPermissionPrompt,
+};
 use std::time::{Duration, Instant};
 
 #[derive(Clone)]
@@ -56,7 +55,7 @@ pub struct ServiceBrowserPermissionDecider<'a> {
     pub service: &'a super::AcpService,
     pub owner: BrowserPermissionOwner,
     pub authority: BrowserAuthority,
-    pub attachment: Option<crate::browser::attachment::AttachmentLease>,
+    pub attachment: Option<sage_browser::attachment::AttachmentLease>,
 }
 
 impl BrowserPermissionDecider for ServiceBrowserPermissionDecider<'_> {

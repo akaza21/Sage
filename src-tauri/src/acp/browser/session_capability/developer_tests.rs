@@ -1,7 +1,7 @@
 use super::*;
 use rusqlite::Connection;
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
-use sage_acp_service::browser::{
+use sage_browser::{
     BrowserCommand, BrowserFailure, BrowserRequest, BrowserScope, attachment::BrowserAttachments,
 };
 use serde_json::json;
@@ -136,7 +136,7 @@ fn approving_the_same_site_again_cannot_revive_a_revoked_call() {
 
 #[test]
 fn mcp_validation_and_preflight_denials_reach_durable_audit() {
-    use sage_acp_service::browser::{BrowserCapability, BrowserResult, mcp::BrowserMcpServer};
+    use sage_browser::{BrowserCapability, BrowserResult, mcp::BrowserMcpServer};
     struct AuditPort(SettingsStore);
     impl BrowserCapability for AuditPort {
         fn perform(&mut self, _: &BrowserRequest) -> Result<BrowserResult, BrowserFailure> {
