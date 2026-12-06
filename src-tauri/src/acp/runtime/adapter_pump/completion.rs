@@ -3,7 +3,7 @@ use sage_acp_protocol::intent::session_event::PendingSessionEvents;
 
 mod harness_turn;
 mod rebind;
-pub(crate) use harness_turn::{JOINED_TURN_REFUSED, REVIEW_ACCESS_REFUSED, refused_turn_notice};
+pub(crate) use harness_turn::{JOINED_TURN_REFUSED, refused_turn_notice};
 
 pub(crate) struct CompletedPumpParts<A, J, R> {
     pub(super) adapter: A,
@@ -14,15 +14,12 @@ pub(crate) struct CompletedPumpParts<A, J, R> {
     terminal_cursor: AdapterTurnCursor,
     next_synthetic_item: u64,
     pub(super) idle_decoder: IncrementalFrameDecoder,
-    /// The harness started a Turn on its own; the stdout after the frame
-    /// that started it waits in `idle_decoder` until that Turn is open.
     pub(super) turn_started: bool,
 }
 
 type PumpHandoff<T, P> = Result<T, Box<(P, AdapterPumpError)>>;
 
 impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPumpParts<A, J, R> {
-    /// At most four auxiliary slots; foreground work interrupts before writing its prompt.
     pub(crate) fn poll_title(
         &mut self,
         cancel: bool,
@@ -61,8 +58,6 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
         } else {
             self.idle_decoder.disable_recoverable_oversize();
         }
-        // Between turns the skip follows the adapter again, so a read sent
-        // after the turn cannot have its oversized answer dropped.
         self.idle_decoder
             .set_oversize_skip(self.adapter.skips_oversize_frames());
         let frame = self.idle_decoder.push_chunk(chunk).map_err(|error| {
@@ -86,8 +81,6 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
         transport: &mut impl super::EgressTransport,
     ) -> Result<(), AdapterPumpError> {
         let mut nonfatal_refusal = None;
-        // Session events in one chunk coalesce into one commit and at most
-        // one projection notice, so a burst of progress costs one write.
         let mut session_events = PendingSessionEvents::default();
         loop {
             if let Some(id) = self.idle_decoder.take_oversize_id() {
@@ -201,7 +194,6 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
                                     self.publish_child_epoch(&receipt);
                                 }
                                 AdapterEvent::Session { id, event } => {
-                                    // A foreign identity is dropped, as the Turn pump drops it.
                                     if self.session_intent.owns(&id) {
                                         session_events.push(event);
                                     }
@@ -255,9 +247,6 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
         nonfatal_refusal.map_or(Ok(()), Err)
     }
 
-    /// Commits the session-scoped facts that arrived after the Turn terminal.
-    /// The same exact-session rule as the Turn pump applies; a foreign
-    /// identity is dropped, as the Turn pump drops it.
     async fn commit_session_events(
         &mut self,
         mut events: PendingSessionEvents,
@@ -296,10 +285,6 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
         Ok(())
     }
 
-    /// Publishes an idle child change through the projection-changed event.
-    /// Only the child epoch moves; the projection revision is unchanged, so
-    /// a user action keyed to it stays current. A dropped notice is
-    /// recovered by the next page load, which carries the epoch.
     fn publish_child_epoch(&self, receipt: &super::JournalReceipt) {
         let Some(child_projection_epoch) = receipt.child_projection_epoch else {
             return;
@@ -328,11 +313,6 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         self.decoder_frame_aligned = decoder.is_frame_aligned();
         self.decoder = decoder;
     }
-    /// Stdout still queued behind a durable terminal may cross the reusable
-    /// handoff only when the adapter proves every frame in it, read in order
-    /// as idle ingestion would, repeats that terminal and changes nothing.
-    /// Unknown frames, a frame error, or bytes left mid-frame keep the Turn
-    /// active so it reads them itself.
     pub(crate) fn queued_stdout_repeats_terminal(&self, chunks: &[Vec<u8>]) -> bool {
         let mut decoder = IncrementalFrameDecoder::new();
         let mut frames = Vec::new();
@@ -342,8 +322,6 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                 Err(_) => return false,
             };
             loop {
-                // The same structural check idle ingestion applies first: a
-                // frame it would discard is never a proven duplicate.
                 if let Some(frame) = frame {
                     if self.adapter.validate_ingress(&frame).is_err() {
                         return false;
@@ -379,8 +357,6 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             && control_empty
     }
 
-    /// Hands the sequential session-owned resources back only after the exact
-    /// Turn terminal is durable and every stream/queue boundary is quiescent.
     pub(crate) fn try_into_completed_parts(
         mut self,
     ) -> PumpHandoff<CompletedPumpParts<A, J, R>, Self> {

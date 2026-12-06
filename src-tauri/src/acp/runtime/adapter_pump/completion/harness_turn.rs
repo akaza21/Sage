@@ -4,14 +4,8 @@ use sage_acp_protocol::intent::session_event::{
 };
 
 pub(crate) const REFUSED_TURN: &str = "The agent started a turn this chat cannot run with its current access or state, so the session was stopped. Send a message to continue.";
-/// Why the session stopped when the harness took the user's message into a
-/// Turn it was already running under other access: that message never ran.
 pub(crate) const JOINED_TURN_REFUSED: &str = "The agent was already running a turn under different access, so your message was not run and the session was stopped. Send it again to continue.";
-/// Why a review was refused before it was sent: the reviewer would run under
-/// the access the agent still holds, which differs from the chat's.
-pub(crate) const REVIEW_ACCESS_REFUSED: &str = "This review was not started because the agent's access still differs from this chat's. Send a message first, then ask for the review again.";
 
-/// Why the session stopped when a harness keeps running a Turn Sage refused.
 pub(crate) fn refused_turn_notice() -> Result<SessionNotice, AdapterPumpError> {
     Ok(SessionNotice {
         usage_limit: None,
@@ -38,10 +32,6 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
         self.adapter.harness_turn_authority()
     }
 
-    /// Refuses the Turn the harness started, then reads on through the
-    /// stdout that followed the frame starting it. A harness that cannot
-    /// decline it keeps running it, so the session must stop: the chat is
-    /// told why first, before any later frame is read.
     pub(crate) async fn decline_started_turn(
         &mut self,
         now_millis: i64,
@@ -75,8 +65,6 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
         self.read_idle_frames(frame, 0, now_millis, transport).await
     }
 
-    /// Binds the Turn the harness started. The stdout that followed the
-    /// frame starting it stays in the decoder for that Turn to read.
     pub(crate) fn bind_harness_turn(
         self,
         active_turn: ActiveTurnIntent,

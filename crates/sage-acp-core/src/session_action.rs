@@ -1,7 +1,8 @@
-//! Each action runs as an ordinary Turn on an idle session whose negotiated capabilities admit it.
 use serde::{Deserialize, Serialize};
 
 use sage_acp_protocol::{contract::RequiredText, intent::CapabilitySnapshotV1};
+
+pub const REVIEW_ACCESS_REFUSED: &str = "This review was not started because the agent's access still differs from this chat's. Send a message first, then ask for the review again.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
@@ -22,7 +23,6 @@ pub enum SessionAction {
     rename_all_fields = "camelCase",
     deny_unknown_fields
 )]
-/// What a review covers, as Codex's `review/start` names its targets.
 pub enum ReviewTarget {
     UncommittedChanges {},
     BaseBranch { branch: Branch },
@@ -30,10 +30,6 @@ pub enum ReviewTarget {
     Custom { instructions: Instructions },
 }
 
-/// A branch a `/review` names, in the characters git ref names commonly
-/// use. Codex writes it into git commands it suggests to the model, so it
-/// carries no quoting or shell syntax, and it cannot read as an option or
-/// a range.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
 pub struct Branch(String);
@@ -68,8 +64,6 @@ impl Sha {
     }
 }
 
-/// What a custom review looks for, as `/review <instructions>` reads back:
-/// trimmed, and not in the form that names a branch or commit.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
 pub struct Instructions(RequiredText<16384>);
@@ -117,8 +111,6 @@ impl SessionAction {
         }
     }
 
-    /// The Turn's user-visible prompt, in the form a `/` command takes;
-    /// [`Self::from_command`] reads it back.
     pub fn prompt_text(&self) -> String {
         match self {
             Self::Compact {} => "/compact".to_owned(),

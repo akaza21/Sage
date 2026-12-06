@@ -36,6 +36,7 @@ sage-acp-protocol.workspace = true
 sage-acp-store.workspace = true
 sage-binding-acp.workspace = true
 sage-binding-claude.workspace = true
+sage-binding-codex.workspace = true
 sage-binding-pi.workspace = true
 sage-test-fixtures.workspace = true
 sage-core.workspace = true
@@ -57,7 +58,6 @@ tauri-plugin-dialog.workspace = true
 thiserror.workspace = true
 time.workspace = true
 tokio.workspace = true
-toml.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 ureq.workspace = true
@@ -71,6 +71,7 @@ sage-acp-protocol = { workspace = true, features = ["test-support"] }
 sage-acp-store = { workspace = true, features = ["test-support"] }
 sage-binding-acp = { workspace = true, features = ["test-support"] }
 sage-binding-claude = { workspace = true, features = ["test-support"] }
+sage-binding-codex = { workspace = true, features = ["test-support"] }
 sage-binding-pi = { workspace = true, features = ["test-support"] }
 sage-db = { workspace = true, features = ["test-support"] }
 sage-git = { workspace = true, features = ["test-support"] }
@@ -126,7 +127,7 @@ required-features = ["native-lane"]
 [features]
 default = []
 browser-bridge = ["dep:sage-dev-bridge", "tokio/net"]
-acp-fixture = ["sage-acp-core/fixture", "sage-acp-protocol/fixture", "sage-acp-store/fixture", "sage-binding-claude/fixture", "sage-binding-pi/fixture", "sage-db/fixture", "sage-test-fixtures/fixture"]
+acp-fixture = ["sage-acp-core/fixture", "sage-acp-protocol/fixture", "sage-acp-store/fixture", "sage-binding-claude/fixture", "sage-binding-codex/fixture", "sage-binding-pi/fixture", "sage-db/fixture", "sage-test-fixtures/fixture"]
 # Runs browser::devtools tests against a real headless Chromium (unix only).
 cdp-lane = []
 custom-protocol = ["tauri/custom-protocol"]

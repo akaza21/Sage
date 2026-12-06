@@ -44,7 +44,7 @@ Two capabilities exist in `agy` CLI today that ACP v1 does **not** yet expose ov
 **Architectural Boundary**:
 - Both probes live strictly behind Sage's **existing curated binding metadata boundary** (`BindingRecord::launch_models(probe)` and `BindingRecord::probe_usage()` / `known_probed_usage()` in `src-tauri/src/acp/bindings/registry/record.rs`), following the exact precedent set by:
   - `src-tauri/src/acp/bindings/claude/sdk/probe.rs` (reviewed spawn module)
-  - `src-tauri/src/acp/bindings/codex/discovery/probe.rs` (reviewed spawn module)
+  - `crates/sage-binding-codex/src/discovery/probe.rs` (reviewed spawn module)
   - `src-tauri/src/acp/bindings/pi/probe.rs` (reviewed spawn module)
 - Every probe runs in a dedicated reviewed module (`src-tauri/src/acp/bindings/standard_acp/antigravity_probe.rs`, registered in `reviewedSpawnModules` in `scripts/check-policy.mjs`) with strict bounds (10s timeout, 64 KiB stdout/stderr cap, process-tree reap on timeout, cached per `binding_digest`, never run on the UI thread).
 - **Zero protocol branching**: Once a session is live, `StandardAcpRuntime` speaks pure protocol-driven ACP and never inspects vendor `_meta.antigravity.*` keys. If `agy acp` later adds native quota/model pre-session RPCs, the CLI probe degrades cleanly or can be retired without touching `StandardAcpRuntime` or WebView UI.

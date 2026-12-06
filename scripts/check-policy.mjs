@@ -56,7 +56,7 @@ const reviewedSpawnModules = new Map([
     "Bounded Claude Code model probe",
   ],
   [
-    "src-tauri/src/acp/bindings/codex/discovery/probe.rs",
+    "crates/sage-binding-codex/src/discovery/probe.rs",
     "Bounded Codex model probe",
   ],
   ["crates/sage-binding-pi/src/probe.rs", "Bounded Pi model probe"],
