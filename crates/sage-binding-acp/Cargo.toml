@@ -1,5 +1,6 @@
 [package]
 name = "sage-binding-acp"
+version = "0.1.0"
 description = "Standard ACP binding: admits and launches curated and custom ACP agents (Antigravity, OpenCode) and translates their wire to Sage's adapter contract."
 edition.workspace = true
 rust-version.workspace = true

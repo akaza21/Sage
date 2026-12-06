@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use tauri::State;
 
 #[cfg(all(test, windows, feature = "acp-fixture", debug_assertions))]
-pub(crate) mod bootstrap_fixture;
+mod late_metadata_tests;
 
 #[tauri::command]
 pub(crate) async fn browser_live_tabs(

@@ -6,7 +6,7 @@ use sage_db::{
     physical_storage::StorageLimits,
 };
 
-pub(crate) fn open_database(path: &Path) -> AppResult<Database> {
+pub fn open_database(path: &Path) -> AppResult<Database> {
     let (connection, live_path_anchor) = crate::migration::open_or_migrate(path)?.into_parts();
     crate::store::workspace_settle::invalidate_active(&connection)
         .map_err(|_| AppError::InvalidRequest("workspace summary recovery failed".into()))?;

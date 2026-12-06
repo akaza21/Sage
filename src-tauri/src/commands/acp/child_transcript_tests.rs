@@ -133,8 +133,6 @@ async fn native_child_ipc_validates_binding_and_returns_persisted_typed_reply() 
     .await;
 }
 
-/// The native capture's desktop fixture replays the pinned `thread/read` wire
-/// under its own identity; its child view reads that replay (wave 9 C1).
 #[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
 #[tokio::test]
 async fn native_child_ipc_reads_the_desktop_fixture_replay() {
@@ -325,7 +323,6 @@ async fn child_ipc_journey(
             rusqlite::params![project_id.as_str(), encoded.len() as i64]).unwrap();
         connection.execute("UPDATE acp_store_usage SET turn_count=turn_count+1,item_count=item_count+1,item_bytes=item_bytes+?1,shared_payload_bytes=shared_payload_bytes+?1 WHERE singleton=1",
             [encoded.len() as i64]).unwrap();
-        // Child reads require a completed parent Turn while its runtime epoch remains running.
         connection
             .execute(
                 "UPDATE turns SET state='completed',terminal_at=4 WHERE id='turn-one'",
@@ -333,7 +330,9 @@ async fn child_ipc_journey(
             )
             .unwrap();
     }
-    let wire = include_bytes!("../../acp/runtime/adapter_pump/fixtures/cp18d_child_read.json");
+    let wire = include_bytes!(
+        "../../../../crates/sage-acp-service/src/runtime/adapter_pump/fixtures/cp18d_child_read.json"
+    );
     let mapper = crate::acp::resource_mapper::NativeResourceMapper::new([]).unwrap();
     let snapshot = child_read_for_test(wire, 17, "child-one", "adapter-session", &mapper).unwrap();
     let owner = RuntimeOwner {
@@ -343,8 +342,6 @@ async fn child_ipc_journey(
         runtime_epoch: epoch,
     };
     if protocol == STORED_ONLY {
-        // No native child read: the stored transcript, kept current as the
-        // child runs, is what the view reads.
         let scope = crate::acp::store::child_transcript::ChildTranscriptScope {
             owner,
             item_id: "item-one".into(),
@@ -432,8 +429,6 @@ async fn child_ipc_journey(
             .is_err()
     );
     assert_eq!(calls.load(Ordering::SeqCst), 0);
-    // A child read carries no projection revision: steady parent activity
-    // never makes it stale (B2), and the read never moves the revision.
     let mut foreign_session = request.clone();
     foreign_session.session_id = SageAgentSessionId::parse("foreign-session").unwrap();
     assert!(matches!(

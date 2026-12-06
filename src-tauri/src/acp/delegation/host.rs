@@ -1,11 +1,5 @@
-//! Host implementation of `AgentsOrchestrationPort` backed by `tauri::AppHandle`
-//! and `AppState`, plus `AcpService` activation wiring and cancellation cascade.
-
 use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, atomic::AtomicBool},
     time::{Duration, Instant},
 };
 
@@ -43,25 +37,6 @@ use super::{
         verify_parent_owns_child,
     },
 };
-
-pub(crate) struct AgentsMcpActivationGuard {
-    stop: Arc<AtomicBool>,
-    committed: bool,
-}
-
-impl AgentsMcpActivationGuard {
-    pub(crate) fn commit(&mut self) {
-        self.committed = true;
-    }
-}
-
-impl Drop for AgentsMcpActivationGuard {
-    fn drop(&mut self) {
-        if !self.committed {
-            self.stop.store(true, Ordering::Release);
-        }
-    }
-}
 
 pub(crate) struct ServiceAgentsPort {
     app: tauri::AppHandle,
@@ -350,14 +325,12 @@ impl AgentsOrchestrationPort for ServiceAgentsPort {
     }
 }
 
-/// Attaches the cross-platform `sage-agents` stdio MCP server to `admission`
-/// when `owner`'s Chat depth is `< MAX_DELEGATION_DEPTH`.
 pub(crate) fn attach_agents_mcp(
     app: &tauri::AppHandle,
     database: &sage_db::database::Database,
     owner: &RuntimeOwner,
     admission: &mut McpAdmission,
-) -> Option<AgentsMcpActivationGuard> {
+) -> Option<sage_acp_service::service::McpListenerGuard> {
     if chat_delegation_depth(
         &database.connection(),
         owner.project_id.as_str(),
@@ -410,8 +383,5 @@ pub(crate) fn attach_agents_mcp(
                 live
             });
         });
-    Some(AgentsMcpActivationGuard {
-        stop,
-        committed: false,
-    })
+    Some(sage_acp_service::service::McpListenerGuard::new(stop))
 }

@@ -1,0 +1,150 @@
+use std::sync::Arc;
+
+use crate::{
+    runtime::{NotificationSink, ProjectionNotifier},
+    service::registry::BindingRegistry,
+    store::StoreError,
+};
+use sage_db::database::Database;
+
+#[cfg(any(test, feature = "test-support"))]
+use crate::bindings::codex::CodexBindingRegistration;
+
+use super::AcpService;
+#[cfg(all(windows, feature = "fixture"))]
+use super::CharacterizationBinding;
+
+pub(super) struct ServiceConfiguration {
+    pub(super) registry: Arc<BindingRegistry>,
+    #[cfg(all(windows, feature = "fixture"))]
+    pub(super) characterization: Option<CharacterizationBinding>,
+}
+
+impl AcpService {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn new(database: Database) -> Result<Self, StoreError> {
+        Self::new_with_registry_for_test(database, Arc::new(BindingRegistry::default()))
+    }
+
+    #[cfg(test)]
+    pub fn new_with_notification_sink(
+        database: Database,
+        sink: Arc<dyn NotificationSink>,
+    ) -> Result<Self, StoreError> {
+        Self::new_with_notification_sink_and_registry(
+            database,
+            sink,
+            Arc::new(BindingRegistry::default()),
+        )
+    }
+
+    pub fn new_with_notification_sink_and_registry(
+        database: Database,
+        sink: Arc<dyn NotificationSink>,
+        registry: Arc<BindingRegistry>,
+    ) -> Result<Self, StoreError> {
+        let notifier = Arc::new(ProjectionNotifier::start_with(sink, sage_core::rt::spawn));
+        Self::build(
+            database,
+            notifier.clone(),
+            Some(notifier),
+            ServiceConfiguration {
+                registry,
+                #[cfg(all(windows, feature = "fixture"))]
+                characterization: None,
+            },
+        )
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn new_with_registry_for_test(
+        database: Database,
+        registry: Arc<BindingRegistry>,
+    ) -> Result<Self, StoreError> {
+        Self::build(
+            database,
+            Arc::new(crate::runtime::ProjectionMailbox::default()),
+            None,
+            ServiceConfiguration {
+                registry,
+                #[cfg(all(windows, feature = "fixture"))]
+                characterization: None,
+            },
+        )
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn new_with_codex_for_test(
+        database: Database,
+        codex: CodexBindingRegistration,
+    ) -> Result<Self, StoreError> {
+        Self::new_with_registry_for_test(database, Arc::new(BindingRegistry::with_codex(codex)))
+    }
+
+    #[cfg(all(test, windows))]
+    pub fn new_with_codex_publisher_for_test(
+        database: Database,
+        codex: CodexBindingRegistration,
+        publisher: Arc<dyn crate::runtime::ProjectionPublisher>,
+    ) -> Result<Self, StoreError> {
+        Self::new_with_registry_publisher_for_test(
+            database,
+            Arc::new(BindingRegistry::with_codex(codex)),
+            publisher,
+        )
+    }
+
+    #[cfg(test)]
+    pub fn new_with_registry_publisher_for_test(
+        database: Database,
+        registry: Arc<BindingRegistry>,
+        publisher: Arc<dyn crate::runtime::ProjectionPublisher>,
+    ) -> Result<Self, StoreError> {
+        Self::build(
+            database,
+            publisher,
+            None,
+            ServiceConfiguration {
+                registry,
+                #[cfg(all(windows, feature = "fixture"))]
+                characterization: None,
+            },
+        )
+    }
+
+    #[cfg(all(windows, feature = "fixture"))]
+    pub fn new_with_characterization_sink(
+        database: Database,
+        sink: Arc<dyn NotificationSink>,
+        binding: CharacterizationBinding,
+        registry: Arc<BindingRegistry>,
+    ) -> Result<Self, StoreError> {
+        let notifier = Arc::new(ProjectionNotifier::start_with(sink, sage_core::rt::spawn));
+        Self::build(
+            database,
+            notifier.clone(),
+            Some(notifier),
+            ServiceConfiguration {
+                registry,
+                characterization: Some(binding),
+            },
+        )
+    }
+
+    #[cfg(all(any(test, feature = "test-support"), windows, feature = "fixture"))]
+    pub fn new_characterization_for_test(
+        database: Database,
+        binding: CharacterizationBinding,
+        registry: Arc<BindingRegistry>,
+    ) -> Result<Self, StoreError> {
+        Self::build(
+            database,
+            Arc::new(crate::runtime::ProjectionMailbox::default()),
+            None,
+            ServiceConfiguration {
+                registry,
+                characterization: Some(binding),
+            },
+        )
+    }
+}

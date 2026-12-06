@@ -32,13 +32,7 @@ pub(crate) async fn browser_page_context(
     }
 }
 
-pub(super) fn valid_page_context_tab_id(tab_id: &str) -> bool {
-    tab_id.len() <= 64
-        && tab_id
-            .strip_prefix("browser-")
-            .and_then(|digits| digits.parse::<u64>().ok())
-            .is_some_and(|number| number > 0 && tab_id == format!("browser-{number}"))
-}
+pub(super) use sage_acp_service::browser::valid_page_context_tab_id;
 
 #[cfg(test)]
 mod tests {

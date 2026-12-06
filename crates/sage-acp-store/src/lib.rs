@@ -8,5 +8,5 @@ pub mod projection;
 pub mod recovery;
 pub mod session_config;
 pub mod store;
-#[cfg(test)]
-mod test_database;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_database;

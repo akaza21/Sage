@@ -89,7 +89,7 @@ const reviewedSpawnModules = new Map([
     "Feature-gated adversarial process fixture",
   ],
   [
-    "src-tauri/src/acp/fixture/host/redaction_observer.rs",
+    "crates/sage-acp-service/src/fixture/host/redaction_observer.rs",
     "Feature-gated redaction observer",
   ],
   [
@@ -599,7 +599,7 @@ const productionLineExceptions = new Map([
     },
   ],
   [
-    "src-tauri/src/acp/fixture/host/store_bounds.rs",
+    "crates/sage-acp-service/src/fixture/host/store_bounds.rs",
     {
       limit: 475,
       reason: "closed bounded adversarial fixture dispatch table",

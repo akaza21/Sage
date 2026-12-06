@@ -149,9 +149,6 @@ fn is_sage_target(metadata: &tracing::Metadata<'_>) -> bool {
 #[cfg(not(any(debug_assertions, feature = "diagnostics")))]
 fn initialize_tracing() {}
 
-/// Code outside the app reaches the async runtime through `sage_core::rt`.
-/// Hands that runtime to Tauri before anything touches Tauri's, so the process
-/// keeps one Tokio runtime. Call it before building any `tauri::Builder`.
 pub(crate) fn share_async_runtime() {
     tauri::async_runtime::set(sage_core::rt::handle().clone());
 }
@@ -176,8 +173,6 @@ pub fn run() {
                 app.path().app_data_dir()?,
                 app.path().app_local_data_dir()?,
             )?;
-            // Nothing below may touch the profile until this process owns it:
-            // startup recovery would otherwise rewrite a running Sage's state.
             fs::create_dir_all(profile.durable_dir())?;
             let profile_lock = match ProfileLock::acquire(profile.durable_dir()) {
                 Ok(lock) => lock,
@@ -311,7 +306,7 @@ pub fn run() {
                     )
                 })?;
             let renderer_recreation =
-                Arc::new(crate::acp::service::RendererRecreationReloadLifecycle::default());
+                Arc::new(crate::acp::RendererRecreationReloadLifecycle::default());
             #[cfg(all(feature = "browser-bridge", debug_assertions))]
             let main_window_config = {
                 let mut config = main_window_config;

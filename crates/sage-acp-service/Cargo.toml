@@ -1,0 +1,80 @@
+[package]
+name = "sage-acp-service"
+version = "0.1.0"
+description = "ACP service layer: harness registry, session runtime, adapter pumps and journal orchestration over the Sage store, with narrow host traits for the app shell."
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+base64.workspace = true
+rusqlite.workspace = true
+sage-acp-core.workspace = true
+sage-acp-protocol.workspace = true
+sage-acp-store.workspace = true
+sage-binding-acp.workspace = true
+sage-binding-claude.workspace = true
+sage-binding-codex.workspace = true
+sage-binding-pi.workspace = true
+sage-core.workspace = true
+sage-db.workspace = true
+sage-domain.workspace = true
+sage-git.workspace = true
+sage-images.workspace = true
+sage-process.workspace = true
+sage-project.workspace = true
+sage-test-fixtures = { workspace = true, optional = true }
+sage-workspace.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+time.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+url.workspace = true
+uuid.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[dev-dependencies]
+sage-acp-core = { workspace = true, features = ["test-support"] }
+sage-acp-protocol = { workspace = true, features = ["test-support"] }
+sage-acp-store = { workspace = true, features = ["test-support"] }
+sage-binding-acp = { workspace = true, features = ["test-support"] }
+sage-binding-claude = { workspace = true, features = ["test-support"] }
+sage-binding-codex = { workspace = true, features = ["test-support"] }
+sage-binding-pi = { workspace = true, features = ["test-support"] }
+sage-db = { workspace = true, features = ["test-support"] }
+sage-git = { workspace = true, features = ["test-support"] }
+sage-images = { workspace = true, features = ["test-support"] }
+sage-project = { workspace = true, features = ["test-support"] }
+sage-test-support.workspace = true
+sage-workspace = { workspace = true, features = ["test-support"] }
+
+[features]
+diagnostics = ["sage-acp-core/diagnostics"]
+e2e = ["sage-acp-core/e2e", "sage-binding-acp/e2e", "sage-binding-pi/e2e"]
+fixture = [
+    "sage-acp-core/fixture",
+    "sage-acp-protocol/fixture",
+    "sage-acp-store/fixture",
+    "sage-binding-claude/fixture",
+    "sage-binding-codex/fixture",
+    "sage-binding-pi/fixture",
+    "sage-db/fixture",
+    "sage-test-fixtures/fixture",
+]
+test-support = [
+    "sage-acp-core/test-support",
+    "sage-acp-store/test-support",
+    "sage-binding-codex/test-support",
+]

@@ -1,6 +1,3 @@
-//! Native ownership of project-less Chats. Paths are derived from the profile,
-//! never accepted from the WebView. Native forks retain their source workspace
-//! under the existing immutable same-project lineage rule. Empty private projects are cleanup receipts.
 use crate::{
     chat_move::move_chat_in,
     project_registry::seed::{insert_root, seed_empty_project, seed_project},
@@ -24,8 +21,6 @@ mod cleanup;
 pub(crate) const MAX_UNSCOPED_CHATS: i64 = 64;
 const MAX_PRIVATE_PROJECTS: i64 = MAX_UNSCOPED_CHATS + 64;
 
-// Serializes private-folder ownership and root registration, without keeping
-// SQLite locked during filesystem reclamation. Acquire before the DB mutex.
 static STORAGE: Mutex<()> = Mutex::new(());
 pub(crate) fn lock_storage() -> MutexGuard<'static, ()> {
     STORAGE
@@ -41,7 +36,6 @@ pub(crate) fn require_user_root(database: &Database, root: &std::path::Path) -> 
     use crate::project_registry::conservative_overlap_key;
     let profile = match database.profile_directory() {
         Ok(profile) => profile,
-        // Memory databases cannot own private workspace folders.
         Err(AppError::Unsupported(_)) => return Ok(()),
         Err(error) => return Err(error),
     };
@@ -75,12 +69,8 @@ fn allocate_folder(
         )
         .db()?;
     if count >= MAX_PRIVATE_PROJECTS {
-        // Reclaim a bounded, fair batch before deciding whether capacity is
-        // available. A failed deletion must keep its durable ownership receipt.
         let _ = cleanup::empty_projects_with_storage(database, storage, |_| {});
     }
-    // Commit the ownership receipt before creating anything on disk. A crash
-    // at any later point leaves an empty hidden project startup can reclaim.
     {
         let mut connection = database.write_connection()?;
         let transaction = connection.transaction().db()?;
@@ -193,8 +183,6 @@ pub(crate) fn set_project(
             require_user_target(&transaction, target)?;
         }
         crate::side_chat_storage::refuse_persistence(&transaction, chat)?;
-        // Keep allocation and re-parenting in the same native transaction:
-        // failure changes neither ownership nor the active workbench.
         persist_layout_in(&transaction, current)?;
         let target = if let Some((project, folder)) = &allocation {
             insert_in(&transaction, project, folder, None)?;
@@ -236,8 +224,6 @@ pub(crate) fn require_empty_source(database: &Database, project: &str) -> AppRes
     Ok(())
 }
 
-/// Preflight New project before creating or switching any durable state.
-/// Reassignment checks again because files or a session can arrive afterward.
 pub(crate) fn require_movable_source(
     database: &Database,
     project: &str,
@@ -325,7 +311,6 @@ pub(crate) fn cleanup_empty(database: &Database) {
     }
 }
 
-/// The same bounded ownership set drives navigation, attention and retention.
 pub(crate) fn visible_chat_set() -> String {
     format!("(SELECT c.project_id,c.id FROM projects p JOIN chats c ON c.project_id=p.id
         WHERE p.kind='privateChat' AND c.id NOT LIKE 'side-%'
@@ -333,8 +318,6 @@ pub(crate) fn visible_chat_set() -> String {
         LIMIT {MAX_UNSCOPED_CHATS})")
 }
 
-/// Separate from the public project registry; capped exactly like rail Chats.
-/// Archived private Chats remain reachable here so they can be restored/deleted.
 pub(crate) fn list(database: &Database) -> AppResult<Vec<ProjectListItem>> {
     let connection = database.connection();
     let mut select = connection.prepare(&format!("SELECT p.id,p.last_opened_at,c.id,c.title,
@@ -396,5 +379,7 @@ pub(crate) fn list(database: &Database) -> AppResult<Vec<ProjectListItem>> {
 mod cleanup_ownership_tests;
 #[cfg(test)]
 mod cleanup_tests;
+#[cfg(test)]
+mod service_tests;
 #[cfg(test)]
 mod tests;

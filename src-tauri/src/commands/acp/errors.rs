@@ -15,7 +15,6 @@ pub(super) fn dispatch_error(error: crate::acp::service::SessionDispatchError) -
     }
 }
 
-/// Only persisted native terminal times may enter the shared sign-in cache.
 pub(super) fn persisted_sign_in_error(
     state: &crate::state::AppState,
     command: crate::acp::store::commands::sign_in_evidence::RefusalCommand<'_>,
@@ -42,7 +41,6 @@ pub(super) fn persisted_sign_in_error(
     failure
 }
 
-/// The launch step that failed, as the chat names it.
 fn launch_step(error: LaunchError) -> &'static str {
     match error {
         LaunchError::ArgumentLimit | LaunchError::InvalidArgument => {
@@ -238,7 +236,6 @@ pub(super) fn page_admission_error(error: PageAdmissionError) -> AcpIpcError {
     }
 }
 
-/// A launch that failed before the session was live; it names the step.
 fn launch_failed(step: &'static str) -> AcpIpcError {
     AcpIpcError::Unavailable {
         reason: AcpUnavailableReason::CapabilityUnavailable,
@@ -254,7 +251,6 @@ pub(super) fn safe_message(message: &'static str) -> SafeText<8192> {
     SafeText::new("message", message).expect("static ACP message is bounded")
 }
 
-/// An archived Chat runs no agent: no prompt, session start or activation.
 pub(super) fn archived_chat() -> AcpIpcError {
     AcpIpcError::InvalidRequest {
         message: safe_message("This Chat is archived. Restore it to continue."),
@@ -318,7 +314,6 @@ pub(super) fn intent_error(error: IntentError) -> AcpIpcError {
             AcpConflictResource::TurnState
         }
         IntentError::StaleTurnRevision => AcpConflictResource::TurnRevision,
-        #[cfg(test)]
         IntentError::InvalidProjectionRevision => AcpConflictResource::ProjectionRevision,
     };
     AcpIpcError::Conflict {

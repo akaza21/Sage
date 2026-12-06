@@ -45,8 +45,7 @@ pub use chat_access::{ACCESS_CONFIRMATION_MILLIS, forget_removed_chat_access};
 pub(crate) use chat_read_marks::MAX_CHAT_READ_MARKS;
 pub use chat_read_marks::{ChatReadMark, ChatReadMarkWrite, ChatReadMarks};
 pub use custom_acp_agents::{
-    CustomAcpAgent, CustomAcpAgentDraft, MAX_CUSTOM_ACP_AGENTS, custom_acp_number,
-    validate_custom_acp_agent,
+    CustomAcpAgent, CustomAcpAgentDraft, custom_acp_number, validate_custom_acp_agent,
 };
 pub use editor_settings::{EditorSettings, EditorValue};
 pub use harness_overrides::HarnessOverride;
