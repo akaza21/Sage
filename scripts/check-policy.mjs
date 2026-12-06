@@ -27,7 +27,7 @@ const reviewedSpawnModules = new Map([
   ],
   ["src-tauri/src/user_terminal/unix.rs", "User terminal shell launch on Unix"],
   [
-    "src-tauri/src/app_preview/lifecycle.rs",
+    "src-tauri/src/commands/project/app_preview/runtime/lifecycle.rs",
     "User-requested app preview server",
   ],
   [

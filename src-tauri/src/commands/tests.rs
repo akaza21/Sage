@@ -788,7 +788,7 @@ fn legacy_access_migration_requires_a_restored_session_not_a_catalog_default() {
         assert!(snapshot.session_id.is_none());
         assert_eq!(snapshot.selected_harness_id.as_deref(), Some("codex"));
         assert!(
-            crate::settings_commands::access_preferences(&state)
+            crate::commands::settings::access_preferences(&state)
                 .unwrap()
                 .is_empty()
         );
@@ -800,7 +800,7 @@ fn legacy_access_migration_requires_a_restored_session_not_a_catalog_default() {
         )
         .await;
         assert!(
-            crate::settings_commands::access_preferences(&state)
+            crate::commands::settings::access_preferences(&state)
                 .unwrap()
                 .is_empty()
         );
@@ -812,7 +812,7 @@ fn legacy_access_migration_requires_a_restored_session_not_a_catalog_default() {
             )
             .unwrap();
         assert!(state.settings.session_access_modes().is_err());
-        let modes = crate::settings_commands::access_preferences(&state).unwrap();
+        let modes = crate::commands::settings::access_preferences(&state).unwrap();
         assert_eq!(modes.len(), 1);
         assert_eq!(
             modes["codex-app-server"],

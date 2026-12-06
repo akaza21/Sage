@@ -76,7 +76,7 @@ pub struct AppState {
     pub project_transitions: ProjectTransitionLock,
     pub startup_recovery_notice: Option<String>,
     pub terminals: crate::user_terminal::TerminalSessionPort,
-    pub archive_releases: crate::chat_archive_commands::ArchiveReleases,
+    pub archive_releases: crate::commands::chat::archive::ArchiveReleases,
 }
 
 impl AppState {
@@ -135,7 +135,8 @@ impl AppState {
     #[cfg(test)]
     pub fn try_new(database: Database) -> AppResult<Self> {
         let settings = SettingsStore::in_memory()?;
-        let trash_recovery = crate::resource_trash_commands::recover_pending_at_startup(&database)?;
+        let trash_recovery =
+            crate::commands::editor::resource_trash::recover_pending_at_startup(&database)?;
         let transition_epoch = trash_recovery
             .as_ref()
             .map_or(0, |recovery| recovery.transition_epoch);
@@ -181,7 +182,8 @@ impl AppState {
         registry: std::sync::Arc<BindingRegistry>,
         fixture_isolation: bool,
     ) -> AppResult<Self> {
-        let trash_recovery = crate::resource_trash_commands::recover_pending_at_startup(&database)?;
+        let trash_recovery =
+            crate::commands::editor::resource_trash::recover_pending_at_startup(&database)?;
         let transition_epoch = trash_recovery
             .as_ref()
             .map_or(0, |recovery| recovery.transition_epoch);
@@ -237,9 +239,9 @@ impl AppState {
                 let _ = mcp_app.emit("acp-mcp-changed-v1", notice);
             },
         ));
-        crate::chat_archive_commands::forget_read_marks_of_deleted_chats(&database, &settings);
+        crate::commands::chat::archive::forget_read_marks_of_deleted_chats(&database, &settings);
         let harnesses = HarnessCatalog::with_registry(registry);
-        crate::settings_commands::harness_overrides::apply_saved_to_catalog(&settings, &harnesses);
+        crate::commands::settings::harness_overrides::apply_saved_to_catalog(&settings, &harnesses);
         if fixture_isolation {
             harnesses.apply_presence(Vec::new());
         }
@@ -265,7 +267,8 @@ impl AppState {
         app: tauri::AppHandle,
         binding: crate::acp::service::CharacterizationBinding,
     ) -> AppResult<Self> {
-        let trash_recovery = crate::resource_trash_commands::recover_pending_at_startup(&database)?;
+        let trash_recovery =
+            crate::commands::editor::resource_trash::recover_pending_at_startup(&database)?;
         let transition_epoch = trash_recovery
             .as_ref()
             .map_or(0, |recovery| recovery.transition_epoch);
@@ -305,7 +308,8 @@ impl AppState {
     ) -> AppResult<Self> {
         let settings = SettingsStore::in_memory()?;
         settings.editor_settings()?;
-        let trash_recovery = crate::resource_trash_commands::recover_pending_at_startup(&database)?;
+        let trash_recovery =
+            crate::commands::editor::resource_trash::recover_pending_at_startup(&database)?;
         let transition_epoch = trash_recovery
             .as_ref()
             .map_or(0, |recovery| recovery.transition_epoch);

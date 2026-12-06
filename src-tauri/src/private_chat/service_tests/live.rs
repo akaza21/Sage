@@ -55,7 +55,7 @@ fn private_chat_fixture_answer_reaches_the_view_after_command_creates_its_worksp
         )
         .unwrap();
         let chat = uuid::Uuid::new_v4().to_string();
-        let created = crate::chat_commands::create_chat_inner(
+        let created = crate::commands::chat::create_chat_inner(
             &state,
             Some(current),
             0,

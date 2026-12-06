@@ -175,7 +175,7 @@ async fn an_archive_during_the_unlocked_capture_fails_the_send_as_stale() {
     );
     let archive = async {
         capturing.await.unwrap();
-        let archived = crate::chat_archive_commands::archive_chat_inner(&state, archive, 0).await;
+        let archived = crate::commands::chat::archive::archive_chat_inner(&state, archive, 0).await;
         archived_tx.send(()).unwrap();
         archived
     };
@@ -281,8 +281,6 @@ fn read_only_and_plan_turns_never_claim_untracked_workspace_edits() {
             )
             .unwrap();
     };
-    // Pure read-only + plan-only + read-only shell turn (using real stored
-    // nested `payload` JSON shape) -> false.
     insert_item(
         "item-read",
         0,
@@ -314,7 +312,6 @@ fn read_only_and_plan_turns_never_claim_untracked_workspace_edits() {
         )
         .unwrap()
     );
-    // Adding a mutating shell execute tool -> true.
     insert_item(
         "item-exec",
         3,

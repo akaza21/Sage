@@ -15,9 +15,6 @@ impl AppState {
         });
     }
 
-    /// Pre-warms model catalogs, draft commands, and promptless quota snapshots
-    /// for installed harnesses with bounded staggered concurrency (at most 2
-    /// CLIs at a time) after first paint.
     pub(crate) fn prewarm_installed_harnesses(app: &tauri::AppHandle) {
         use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
         use tauri::Emitter;
@@ -60,10 +57,6 @@ impl AppState {
         }
     }
 
-    /// Discovers the installed harnesses again and re-admits them, so a
-    /// harness installed or updated while Sage runs is picked up without a
-    /// restart. Blocking: it runs each harness's bounded version probe. A
-    /// due update check continues in the background.
     pub(crate) fn rediscover_harnesses(
         app: &tauri::AppHandle,
     ) -> Vec<sage_domain::harness::HarnessDefinition> {
@@ -81,8 +74,6 @@ impl AppState {
             let app = app.clone();
             tauri::async_runtime::spawn_blocking(move || {
                 use tauri::Emitter;
-                // The switch is read again before each npm lookup, and a check
-                // begun before it turned off is dropped by its epoch.
                 let harnesses = &app.state::<AppState>().harnesses;
                 let found = crate::harness_discovery::published_releases(
                     &sources,
@@ -98,7 +89,6 @@ impl AppState {
         harnesses.onboarding_definitions()
     }
 
-    /// An unreadable setting counts as off: no npm process on doubt.
     pub(crate) fn npm_check_enabled(app: &tauri::AppHandle) -> bool {
         app.state::<AppState>()
             .settings
@@ -111,10 +101,10 @@ impl AppState {
     ) -> Vec<crate::harness_discovery::InstalledHarness> {
         use tauri::Emitter;
         let state = app.state::<AppState>();
-        crate::settings_commands::custom_acp_agents::apply_saved(&state);
-        crate::settings_commands::harness_overrides::apply_saved(&state);
+        crate::commands::settings::custom_acp_agents::apply_saved(&state);
+        crate::commands::settings::harness_overrides::apply_saved(&state);
         let binary_overrides =
-            crate::settings_commands::harness_overrides::binary_overrides(&state.settings);
+            crate::commands::settings::harness_overrides::binary_overrides(&state.settings);
         let presence = crate::harness_discovery::discover_installed_harness_presence_with_overrides(
             &binary_overrides,
         );
@@ -126,8 +116,6 @@ impl AppState {
             state.harnesses.onboarding_definitions(),
         );
         let discovered = std::thread::scope(|_scope| {
-            // Each harness is admitted and shown as soon as its own probe
-            // answers; a slow one never holds back the rest.
             crate::harness_discovery::enrich_installed_harness_versions_each_with_sources(
                 &presence,
                 &state.harness_version_cache,

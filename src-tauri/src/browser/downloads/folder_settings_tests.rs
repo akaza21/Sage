@@ -6,7 +6,7 @@ use sage_browser::downloads::{
 };
 
 use crate::{
-    settings_commands::browser_download_folder::{remember_first_choice, remember_folder},
+    commands::settings::browser_download_folder::{remember_first_choice, remember_folder},
     settings_store::SettingsStore,
 };
 

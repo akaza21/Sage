@@ -1,15 +1,29 @@
-pub fn commands_from_checkout(manifest_dir: &std::path::Path) -> Result<Vec<String>, String> {
-    // A shared Cargo target can reuse this build-script binary in another checkout.
-    let source = std::fs::read_to_string(manifest_dir.join("src/ipc_commands.rs"))
+pub fn handler_bodies(manifest_dir: &std::path::Path) -> Result<String, String> {
+    let mut files = std::fs::read_dir(manifest_dir.join("src/commands/ipc"))
+        .map_err(|error| format!("read active Sage command registry: {error}"))?
+        .map(|entry| entry.map(|entry| entry.path()))
+        .collect::<Result<Vec<_>, _>>()
         .map_err(|error| format!("read active Sage command registry: {error}"))?;
-    let body = source
-        .split_once("tauri::generate_handler![")
-        .ok_or("Sage command handler must exist")?
-        .1
-        .split_once("];")
-        .ok_or("Sage command handler must close inside the main-webview guard")?
-        .0;
-    parse_handler_body(body).map(|commands| commands.into_iter().map(str::to_owned).collect())
+    files.sort();
+    let mut bodies = String::new();
+    for file in files {
+        let source = std::fs::read_to_string(&file)
+            .map_err(|error| format!("read {}: {error}", file.display()))?;
+        let body = source
+            .split_once("[$($commands)*")
+            .ok_or_else(|| format!("{} must extend the Sage command list", file.display()))?
+            .1
+            .split_once("] $($rest)*)")
+            .ok_or_else(|| format!("{} must close its Sage command list", file.display()))?
+            .0;
+        bodies.push_str(body);
+    }
+    Ok(bodies)
+}
+
+pub fn commands_from_checkout(manifest_dir: &std::path::Path) -> Result<Vec<String>, String> {
+    let bodies = handler_bodies(manifest_dir)?;
+    parse_handler_body(&bodies).map(|commands| commands.into_iter().map(str::to_owned).collect())
 }
 
 pub fn parse_handler_body(body: &str) -> Result<Vec<&str>, String> {
@@ -62,22 +76,25 @@ mod tests {
         let first = root.join("main");
         let second = root.join("agent");
         for checkout in [&first, &second] {
-            std::fs::create_dir_all(checkout.join("src")).unwrap();
+            std::fs::create_dir_all(checkout.join("src/commands/ipc")).unwrap();
         }
+        let area = |commands: &str| {
+            format!(
+                "macro_rules! x {{\n        $next!([$($commands)*\n{commands},\n        ] $($rest)*)\n}}\n"
+            )
+        };
+        let chat = area("crate::commands::chat::rename_chat");
+        std::fs::write(first.join("src/commands/ipc/chat.rs"), &chat).unwrap();
+        std::fs::write(second.join("src/commands/ipc/chat.rs"), &chat).unwrap();
         std::fs::write(
-            first.join("src/ipc_commands.rs"),
-            "tauri::generate_handler![\nchat_commands::rename_chat,\n];",
-        )
-        .unwrap();
-        std::fs::write(
-            second.join("src/ipc_commands.rs"),
-            "tauri::generate_handler![\nchat_commands::rename_chat,\ncommands::acp::turn_workspace::get_acp_turn_workspace_changes,\n];",
+            second.join("src/commands/ipc/acp.rs"),
+            area("crate::commands::acp::turn_workspace::get_acp_turn_workspace_changes"),
         )
         .unwrap();
         assert_eq!(commands_from_checkout(&first).unwrap(), ["rename_chat"]);
         assert_eq!(
             commands_from_checkout(&second).unwrap(),
-            ["rename_chat", "get_acp_turn_workspace_changes"]
+            ["get_acp_turn_workspace_changes", "rename_chat"]
         );
         std::fs::remove_dir_all(root).unwrap();
     }

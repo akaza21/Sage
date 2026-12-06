@@ -44,8 +44,8 @@ const clippyCommand =
 const clippyLibCommand =
   'cargo clippy --workspace --lib --features "${{ matrix.lint-features }}" -- -D warnings';
 const rustTestPhases = [
-  'cargo test --workspace --features "${{ matrix.test-features }}" -- --skip repository_mutation_commands::tests:: --skip app_preview',
-  'cargo test --workspace --features "${{ matrix.test-features }}" repository_mutation_commands::tests:: -- --test-threads=1',
+  'cargo test --workspace --features "${{ matrix.test-features }}" -- --skip commands::git::mutation::tests:: --skip app_preview',
+  'cargo test --workspace --features "${{ matrix.test-features }}" commands::git::mutation::tests:: -- --test-threads=1',
   'cargo test --workspace --features "${{ matrix.test-features }}" app_preview -- --test-threads=1',
 ];
 const rustJobs = ["rust-lint", "rust", "rust-bridge"];
