@@ -246,7 +246,17 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/rust-setup
-      - run: cargo check -p sage --all-targets
+      - name: Choose Windows lint features
+        id: features
+        shell: bash
+        run: |
+          echo "lint-features=$(node --input-type=module -e '
+            import { runnerFeatures } from "./scripts/cargo-features.mjs";
+            console.log(runnerFeatures("windows-latest")["lint-features"]);
+          ')" >> "$GITHUB_OUTPUT"
+      - name: Check workspace with Windows lint features
+        shell: bash
+        run: cargo check --workspace --all-targets --features "${{ steps.features.outputs.lint-features }}"
 
   # The browser-backed Windows budget lane, on request: label the pull
   # request `perf`. After merge runs it on every push to main.

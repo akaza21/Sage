@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  buildWorkspaceBaseline,
   compareCycleBaseline,
+  compareWorkspaceCycles,
+  discoverWorkspaceLibCrates,
   findTwoWayModuleCycles,
 } from "./rust-module-cycles.mjs";
 
@@ -114,4 +117,142 @@ test("compareCycleBaseline flags regressions and reports reductions", () => {
     added: ["x <-> y"],
     resolved: ["c <-> d"],
   });
+});
+
+test("discoverWorkspaceLibCrates selects lib/rlib workspace members and skips bin-only and non-members", () => {
+  const metadata = {
+    workspace_members: ["id-sage", "id-core", "id-bin", "id-proc"],
+    packages: [
+      {
+        id: "id-core",
+        name: "sage-core",
+        targets: [{ name: "sage_core", kind: ["lib"] }],
+      },
+      {
+        id: "id-sage",
+        name: "sage",
+        targets: [
+          { name: "sage_lib", kind: ["rlib"] },
+          { name: "sage", kind: ["bin"] },
+        ],
+      },
+      {
+        id: "id-bin",
+        name: "sage-cli-only",
+        targets: [{ name: "sage-cli-only", kind: ["bin"] }],
+      },
+      {
+        id: "id-proc",
+        name: "sage-macros",
+        targets: [{ name: "sage_macros", kind: ["proc-macro"] }],
+      },
+      {
+        id: "id-ext",
+        name: "external-dep",
+        targets: [{ name: "external_dep", kind: ["lib"] }],
+      },
+    ],
+  };
+  assert.deepEqual(discoverWorkspaceLibCrates(metadata), [
+    "sage",
+    "sage-core",
+    "sage-macros",
+  ]);
+});
+
+test("buildWorkspaceBaseline sorts crates and pairs and totals counts", () => {
+  assert.deepEqual(
+    buildWorkspaceBaseline({
+      "sage-core": [],
+      sage: ["b <-> c", "a <-> b", "a <-> b"],
+      "sage-acp-service": ["x <-> y"],
+    }),
+    {
+      total: 3,
+      crates: {
+        sage: { count: 2, pairs: ["a <-> b", "b <-> c"] },
+        "sage-acp-service": { count: 1, pairs: ["x <-> y"] },
+        "sage-core": { count: 0, pairs: [] },
+      },
+    },
+  );
+});
+
+test("compareWorkspaceCycles catches a new pair in any crate even when another crate resolves one", () => {
+  const baseline = buildWorkspaceBaseline({
+    sage: ["sage::a <-> sage::b", "sage::c <-> sage::d"],
+    "sage-acp-service": ["svc::x <-> svc::y"],
+    "sage-core": [],
+  });
+
+  // Exact match passes.
+  const exact = compareWorkspaceCycles(
+    {
+      sage: ["sage::a <-> sage::b", "sage::c <-> sage::d"],
+      "sage-acp-service": ["svc::x <-> svc::y"],
+      "sage-core": [],
+    },
+    baseline,
+  );
+  assert.equal(exact.failed, false);
+  assert.equal(exact.totalCurrent, 3);
+  assert.equal(exact.totalBaseline, 3);
+  assert.equal(exact.totalAdded, 0);
+  assert.equal(exact.totalResolved, 0);
+
+  // Reduction in one crate passes and reports resolved pair cleanly.
+  const reduced = compareWorkspaceCycles(
+    {
+      sage: ["sage::a <-> sage::b"],
+      "sage-acp-service": ["svc::x <-> svc::y"],
+      "sage-core": [],
+    },
+    baseline,
+  );
+  assert.equal(reduced.failed, false);
+  assert.equal(reduced.totalCurrent, 2);
+  assert.equal(reduced.totalResolved, 1);
+  assert.deepEqual(reduced.crateResults.sage.resolved, ["sage::c <-> sage::d"]);
+
+  // Adding a cycle in sage-core fails even when sage resolved one (total stayed equal).
+  const shifted = compareWorkspaceCycles(
+    {
+      sage: ["sage::a <-> sage::b"],
+      "sage-acp-service": ["svc::x <-> svc::y"],
+      "sage-core": ["core::m <-> core::n"],
+    },
+    baseline,
+  );
+  assert.equal(shifted.failed, true);
+  assert.equal(shifted.totalExceeded, false);
+  assert.equal(shifted.crateResults["sage-core"].exceeded, true);
+  assert.deepEqual(shifted.crateResults["sage-core"].added, [
+    "core::m <-> core::n",
+  ]);
+  assert.deepEqual(shifted.crateResults.sage.resolved, ["sage::c <-> sage::d"]);
+
+  // A brand-new crate not yet in the baseline passes at 0 pairs and fails if > 0.
+  const newClean = compareWorkspaceCycles(
+    {
+      sage: ["sage::a <-> sage::b", "sage::c <-> sage::d"],
+      "sage-acp-service": ["svc::x <-> svc::y"],
+      "sage-core": [],
+      "sage-new": [],
+    },
+    baseline,
+  );
+  assert.equal(newClean.failed, false);
+
+  const newCyclic = compareWorkspaceCycles(
+    {
+      sage: ["sage::a <-> sage::b", "sage::c <-> sage::d"],
+      "sage-acp-service": ["svc::x <-> svc::y"],
+      "sage-core": [],
+      "sage-new": ["new::a <-> new::b"],
+    },
+    baseline,
+  );
+  assert.equal(newCyclic.failed, true);
+  assert.equal(newCyclic.totalExceeded, true);
+  assert.equal(newCyclic.crateResults["sage-new"].exceeded, true);
 });
