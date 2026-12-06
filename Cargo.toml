@@ -53,7 +53,7 @@ ort = { version = "=2.0.0-rc.15", default-features = false, features = ["load-dy
 ureq = { version = "=3.5.2", default-features = false, features = ["rustls", "gzip"] }
 # Gitignore rules for workspace walks; only its matcher is used.
 ignore = "=0.4.34"
-png = "=0.17.16"
+png = "=0.18.1"
 jpeg-decoder = { version = "=0.3.2", default-features = false }
 # Re-encodes downscaled prompt images that PNG cannot fit (photos, gradients).
 # Pure Rust with no dependencies (about 190 KiB of source); it runs only when
