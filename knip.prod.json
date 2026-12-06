@@ -1,0 +1,16 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": ["src/main.tsx", "src/devBridge/bridgeEntry.ts"],
+  "project": [
+    "src/**/*.{ts,tsx}",
+    "!src/**/*.test.{ts,tsx}",
+    "!src/**/*.fixture.{ts,tsx}",
+    "!src/test/**"
+  ],
+  "ignore": ["src/**/*.d.ts"],
+  "vite": false,
+  "vitest": false,
+  "playwright": false,
+  "node": false,
+  "github-actions": false
+}

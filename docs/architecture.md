@@ -130,3 +130,33 @@ src/domain/, src/ui/, src/ports/, src/services/, src/styles/
 - **No circular module dependencies:** Circular import chains across `src/**` are ratcheted to decrease toward zero.
 - **Public feature boundaries:** Cross-feature imports go through a feature's barrel/contract boundary rather than deep internal files.
 
+
+## 9. Policy Ratchets & Tooling
+
+### Bidirectional ratchets
+
+Every debt baseline is a ratchet in both directions: new debt fails, and so does a baseline entry the code no longer produces, because a stale entry would let the same debt return unnoticed. Tighten a stale baseline by rerunning its script with `--update` (then `npx prettier --write` on the JSON); never hand-edit one.
+
+| Ratchet                    | Script                                                 | Baseline                                                                      |
+| -------------------------- | ------------------------------------------------------ | ----------------------------------------------------------------------------- |
+| Production lines per area  | `scripts/line-count-ratchet.mjs` (via `check-policy`)  | `scripts/line-count-baseline.json`                                            |
+| Frontend boundaries/cycles | `scripts/depcruise-ratchet.mjs` (`check:boundaries`)   | `.dependency-cruiser-known-violations.json`                                   |
+| Dead code, full and prod   | `scripts/knip-ratchet.mjs` (`check:knip`)              | `scripts/knip-baseline.json` (`knip.json`), `scripts/knip-prod-baseline.json` |
+| Rust module two-way cycles | `scripts/rust-module-cycles.mjs` (`check:rust-cycles`) | `scripts/rust-module-cycles-baseline.json`                                    |
+
+- **Line counts:** production lines may grow by at most 200 per area and in total; `SAGE_ALLOW_LOC_INCREASE=1` (the `loc-increase` pull request label) admits more. Files headed `// @generated` are not counted. Rust modules that compile only for tests count as test lines: test paths, the `fixture/`, `test_support/`, `wire_replay`, `wire_contract`, and `store_fixtures` trees, the `sage-test-support` and `sage-test-fixtures` crates, modules declared behind `#[cfg(test)]` (and everything below them), and files with no production items left once `cfg(test)` items are removed. Individually `cfg(test)`-gated items count as test lines too.
+- **Knip:** the full pass (`knip.json`) treats tests as entries; the production pass (`knip.prod.json`) starts only from `src/main.tsx` and leaves tests and test fixtures out of the project, so exports kept alive only by tests are reported there.
+- **Pull request base comparison:** `scripts/baseline-diff-check.mjs --base <sha>` runs on every pull request (`ci.yml`, Frontend and policy) and fails when any baselined count is higher than at the pull request base, so regenerating a baseline upward is never how a change admits debt. Line counts opt in with `loc-increase`; the knip, dependency-cruiser, and module-cycle baselines opt in with `baseline-increase` (`SAGE_ALLOW_BASELINE_INCREASE=1`).
+
+### Source rules in `scripts/check-policy.mjs`
+
+- **400-line cap exemption for pure data tables:** a `.ts` module whose top level holds only imports, re-exports, type aliases, interfaces, and `const` data, with no function, arrow function, method, accessor, class, or JSX anywhere (checked on the TypeScript AST), is exempt from the production line cap; its length is data, not logic.
+- **No test doubles in production Rust:** `struct Fake*`, `Mock*`, or `Stub*` outside `cfg(test)` items, test files, `cfg(test)`-declared modules, and the fixture and test-support trees fails the policy.
+
+### CSS policy scripts
+
+The five `scripts/css-*-policy.mjs` checks share comment/string masking, line lookup, and file reading through `scripts/lib/css-source.mjs`. The generic rules (comment-safe declaration scans, type scale, breakpoints, custom-property definitions) stay hand-written beside the custom cross-file rules (token authority, selector and z-index inventories, focus-ring parity, inline-control geometry) on purpose: the cross-file rules need the whole stylesheet inventory at once, which a per-file linter rule set cannot express, and splitting the generic half into Stylelint would add a dependency tree and a second configuration for a few dozen lines of shared, already-tested scanning code.
+
+### Development-only tooling dependencies
+
+`@eslint-community/eslint-plugin-eslint-comments`, `dependency-cruiser`, and `knip` are `devDependencies` used only by lint and policy gates. They add **96** packages to `package-lock.json` that nothing else reaches (55 through `knip`, 39 through `dependency-cruiser`, 2 through the ESLint plugin; 39 of the 96 are platform-specific optional binaries that install only on their own OS), about 13.6 MB installed on Windows. None of them is imported by `src/`, so the shipped web bundle and the desktop app carry **zero** bytes of them and no runtime cost; they only lengthen `npm ci` and the policy gates.

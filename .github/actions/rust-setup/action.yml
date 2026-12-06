@@ -4,6 +4,14 @@ description: >-
   the pinned toolchain from rust-toolchain.toml, the Cargo cache, and the empty
   frontend directory that tauri::generate_context! needs.
 
+inputs:
+  save-cache:
+    description: >-
+      "true" saves the Cargo cache on main. Only the lanes pull requests
+      restore (ci.yml's Linux Rust jobs and Windows check) set it.
+    required: false
+    default: "false"
+
 runs:
   using: composite
   steps:
@@ -32,12 +40,13 @@ runs:
       with:
         workspaces: . -> target
         # Branches restore main's cache instead of each writing their own,
-        # which would evict it under the repository's cache quota. Linux and
-        # Windows caches are saved: pull requests run the Linux lanes and the
-        # Windows `cargo check` lane, so both restore main's cache. macOS runs
-        # only after merge, and its cache would push the others out of the
-        # quota.
-        save-if: ${{ github.ref == 'refs/heads/main' && (runner.os == 'Linux' || runner.os == 'Windows') }}
+        # which would evict it under the repository's 10 GB cache quota. On
+        # main, only the jobs pull requests restore save: ci.yml's Linux
+        # rust-lint, rust and rust-bridge jobs and its Windows check. The
+        # after-merge lanes (Windows and macOS Rust, native, CDP) never save;
+        # no pull request reads their caches, and they would push the others
+        # out of the quota.
+        save-if: ${{ inputs.save-cache == 'true' && github.ref == 'refs/heads/main' }}
         cache-on-failure: true
         # Keep Sage's own build outputs too. tauri::generate_context! writes
         # the window icon into the crate's OUT_DIR while rustc runs, and

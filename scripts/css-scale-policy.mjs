@@ -1,5 +1,4 @@
-import { readFile } from "node:fs/promises";
-import path from "node:path";
+import { lineAt, maskCssComments, readSourceFiles } from "./lib/css-source.mjs";
 
 const TYPE_SCALE_AUTHORITY = "src/styles/global.css";
 // Sizes off the type scale, each drawn once for one glyph.
@@ -11,14 +10,6 @@ const FONT_SIZE_EXCEPTIONS = new Map([
 /** Window widths the app adapts at; a pane uses a container query. */
 export const WINDOW_BREAKPOINTS = new Set([640, 760, 960]);
 
-function stripComments(source) {
-  return source.replace(/\/\*[\s\S]*?(?:\*\/|$)/gu, (match) =>
-    match.replace(/[^\n]/gu, " "),
-  );
-}
-
-const lineAt = (source, offset) => source.slice(0, offset).split("\n").length;
-
 /**
  * Font sizes come from the `--font-size-*` scale, and `@media` widths from
  * the shared window breakpoints, so a size or breakpoint changes in one place.
@@ -26,7 +17,7 @@ const lineAt = (source, offset) => source.slice(0, offset).split("\n").length;
 export function offScaleDeclarations(files) {
   const findings = [];
   for (const { relativePath, source } of files) {
-    const css = stripComments(source);
+    const css = maskCssComments(source);
     if (relativePath !== TYPE_SCALE_AUTHORITY) {
       for (const match of css.matchAll(
         /(?<![\w-])font-size\s*:\s*(-?[\d.]+px)\b/giu,
@@ -56,12 +47,7 @@ export function offScaleDeclarations(files) {
 }
 
 export async function cssScalePolicyErrors(root, cssFiles) {
-  const files = await Promise.all(
-    cssFiles.map(async (relativePath) => ({
-      relativePath: relativePath.split(path.sep).join("/"),
-      source: await readFile(path.join(root, relativePath), "utf8"),
-    })),
-  );
+  const files = await readSourceFiles(root, cssFiles);
   return offScaleDeclarations(files).map(
     ({ line, message, relativePath }) => `${relativePath}:${line} ${message}.`,
   );
