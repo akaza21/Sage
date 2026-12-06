@@ -41,6 +41,7 @@ sage-domain.workspace = true
 sage-git.workspace = true
 sage-images.workspace = true
 sage-process.workspace = true
+sage-resource-monitor.workspace = true
 sage-project.workspace = true
 sage-voice.workspace = true
 sage-workspace.workspace = true

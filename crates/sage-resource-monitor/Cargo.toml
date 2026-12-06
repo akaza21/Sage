@@ -1,0 +1,17 @@
+[package]
+name = "sage-resource-monitor"
+version = "0.1.0"
+description = "Bounded, on-demand process-tree CPU, memory and I/O telemetry for the Sage app."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true
+sysinfo.workspace = true
