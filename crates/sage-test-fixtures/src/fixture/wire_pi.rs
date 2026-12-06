@@ -276,7 +276,7 @@ fn bridge_digest() -> String {
     format!(
         "{:x}",
         Sha256::digest(include_bytes!(
-            "../../../../src-tauri/src/acp/bindings/pi/bridge/extension.mjs"
+            "../../../../crates/sage-binding-pi/src/bridge/extension.mjs"
         ))
     )
 }

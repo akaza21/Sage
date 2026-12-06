@@ -66,7 +66,7 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "resources": ["src/acp/bindings/pi/bridge/extension.mjs"],
+    "resources": ["../crates/sage-binding-pi/src/bridge/extension.mjs"],
     "shortDescription": "Persistent ACP-native agent development environment."
   }
 }

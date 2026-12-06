@@ -1,0 +1,140 @@
+use super::super::{ANSWER_ID, PendingUiRequest, PiTranslator};
+use crate::{AdapterError, AdapterOutput, decode::external_id};
+use sage_acp_core::elicitation_form;
+use sage_acp_protocol::{
+    contract::{BoundedVec, RequiredText},
+    intent::{
+        session_event::SessionNoticeLevel,
+        user_input::{UserInputKind, UserInputQuestion, UserInputRequest},
+    },
+};
+use serde_json::Value;
+
+impl PiTranslator {
+    pub(super) fn extension_request(
+        &mut self,
+        value: &Value,
+    ) -> Result<Vec<AdapterOutput>, AdapterError> {
+        let authority_denied = self
+            .active
+            .as_ref()
+            .is_some_and(|turn| turn.authority_denied && turn.lifecycle.terminal().is_none());
+        let method = value
+            .get("method")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if method == "notify" {
+            let level = match value.get("notifyType").and_then(Value::as_str) {
+                Some("error") => SessionNoticeLevel::Error,
+                Some("warning") => SessionNoticeLevel::Warning,
+                _ => SessionNoticeLevel::Info,
+            };
+            return Ok(vec![super::notice(level, "Pi", value.get("message"))]);
+        }
+        if let Some(update) = crate::chrome::parse(method, value) {
+            return Ok(vec![AdapterOutput::Chrome(update)]);
+        }
+        if !matches!(method, "confirm" | "select" | "input" | "editor") {
+            if self
+                .active
+                .as_ref()
+                .is_none_or(|turn| turn.lifecycle.terminal().is_some() || turn.authority_denied)
+            {
+                return Ok(vec![AdapterOutput::LateIgnored]);
+            }
+            self.live_turn()?;
+            return self.unknown_event("extension_ui_request");
+        }
+        let id = external_id(value.get("id"))?.ok_or(AdapterError::Malformed)?;
+        if authority_denied {
+            return Ok(vec![AdapterOutput::DialogCancelled { external_id: id }]);
+        }
+        if method == "select" {
+            let values = value
+                .get("options")
+                .and_then(Value::as_array)
+                .ok_or(AdapterError::Malformed)?;
+            if values.len() > 50 {
+                return Ok(vec![AdapterOutput::DialogRefused { external_id: id }]);
+            }
+            if values.iter().any(|value| {
+                value
+                    .as_str()
+                    .is_none_or(|option| option.len() > 256 || option.contains('\0'))
+            }) {
+                return Ok(vec![AdapterOutput::DialogRefused { external_id: id }]);
+            }
+        }
+        let form = match question(method, value) {
+            Some(form) => Some(Box::new(form)),
+            None => return Ok(vec![AdapterOutput::DialogCancelled { external_id: id }]),
+        };
+        self.remember_pending_ui(PendingUiRequest {
+            id: id.clone(),
+            method: method.to_owned(),
+            form,
+            received_at: self.question_now(),
+            timeout_ms: value.get("timeout").and_then(Value::as_u64).map(|timeout| {
+                timeout
+                    .min(sage_acp_protocol::intent::user_input::USER_INPUT_MAX_AUTO_RESOLUTION_MS)
+            }),
+            digest: sage_acp_core::transport::request_value_digest(value),
+        });
+        Ok(vec![AdapterOutput::PermissionRequested { external_id: id }])
+    }
+}
+
+fn question(method: &str, value: &Value) -> Option<UserInputRequest> {
+    let title = value
+        .get("title")
+        .and_then(Value::as_str)
+        .filter(|title| !title.trim().is_empty())?;
+    let mut question = UserInputQuestion::text(
+        RequiredText::new("userInputQuestionId", ANSWER_ID).ok()?,
+        elicitation_form::display("userInputHeader", "Pi extension")?,
+        elicitation_form::display("userInputQuestion", title)?,
+    );
+    match method {
+        "input" => {
+            question.question = elicitation_form::display(
+                "userInputQuestion",
+                value
+                    .get("placeholder")
+                    .and_then(Value::as_str)
+                    .unwrap_or(""),
+            )?;
+            question.header = elicitation_form::display("userInputHeader", title)?;
+        }
+        "confirm" => {
+            question.kind = UserInputKind::Confirm;
+            question.question = elicitation_form::display(
+                "userInputQuestion",
+                value.get("message").and_then(Value::as_str).unwrap_or(""),
+            )?;
+            question.header = elicitation_form::display("userInputHeader", title)?;
+        }
+        "editor" => {
+            question.kind = UserInputKind::Multiline;
+            question.initial_text = match value.get("prefill").and_then(Value::as_str) {
+                Some(text) if !text.is_empty() => {
+                    Some(elicitation_form::display("userInputInitialText", text)?)
+                }
+                _ => None,
+            };
+        }
+
+        "select" => {
+            question.kind = UserInputKind::Choice;
+            question.options = Some(elicitation_form::plain_options(
+                value.get("options")?,
+                None,
+            )?)
+        }
+        _ => return None,
+    }
+    Some(UserInputRequest {
+        questions: BoundedVec::new("userInputQuestions", vec![question]).ok()?,
+        auto_resolution_ms: value.get("timeout").and_then(Value::as_u64),
+        url: None,
+    })
+}

@@ -59,7 +59,7 @@ const reviewedSpawnModules = new Map([
     "src-tauri/src/acp/bindings/codex/discovery/probe.rs",
     "Bounded Codex model probe",
   ],
-  ["src-tauri/src/acp/bindings/pi/probe.rs", "Bounded Pi model probe"],
+  ["crates/sage-binding-pi/src/probe.rs", "Bounded Pi model probe"],
   [
     "crates/sage-acp-core/src/native_probe.rs",
     "Bounded passive model probe stdio exchange for Pi and Claude Code",
@@ -69,8 +69,12 @@ const reviewedSpawnModules = new Map([
     "Bounded Antigravity model probe and generic Standard ACP auth handshake",
   ],
   [
-    "src-tauri/src/acp/bindings/pi/title_launch.rs",
+    "crates/sage-binding-pi/src/title_launch.rs",
     "Admitted Pi title launch with the main session's configuration",
+  ],
+  [
+    "crates/sage-binding-pi/src/test_support/titles.rs",
+    "Test-support Pi title runtime over a caller-built fixture command",
   ],
   [
     "crates/sage-acp-core/src/title_process.rs",

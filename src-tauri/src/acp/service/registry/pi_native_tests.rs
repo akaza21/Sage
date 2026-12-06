@@ -51,3 +51,20 @@ fn isolated_titles_require_the_characterised_pi_build() {
     }
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn installation_admission_does_not_invent_session_model_or_config_counts() {
+    let (discovery, root) = sage_binding_pi::test_support::discovered("1.5.2");
+    let registry = BindingRegistry::default();
+    registry.pi_admission().apply_discovery(discovery);
+    let record = registry.resolve("pi-rpc").unwrap();
+    let capabilities = record.supported_capabilities().unwrap();
+    assert_eq!(
+        (capabilities.model_count, capabilities.config_count),
+        (0, 0)
+    );
+    assert!(record.supported_capabilities().is_ok());
+    std::fs::write(root.join("node.exe"), b"changed synthetic node").unwrap();
+    assert!(record.supported_capabilities().is_err());
+    std::fs::remove_dir_all(root).unwrap();
+}

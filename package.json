@@ -15,7 +15,7 @@
     "test:budgets:windows": "node --test --test-concurrency=1 scripts/chat-performance-budget.node-test.mjs scripts/app-smoke-cli.node-test.mjs",
     "test:native-lane": "node scripts/native-lane.mjs",
     "test:cdp-lane": "cargo test -p sage --features cdp-lane --lib browser::devtools",
-    "test:e2e": "cargo build -p sage --features acp-fixture --bin acp-adversarial-fixture && cargo test -p sage --lib --features acp-fixture,e2e -- --test-threads=1 installed_pi_ real_opencode_ external_ windows_literal_tests:: process::tests::windows_",
+    "test:e2e": "cargo build -p sage --features acp-fixture --bin acp-adversarial-fixture && cargo test -p sage --lib --features acp-fixture,e2e -- --test-threads=1 installed_pi_ real_opencode_ external_ windows_literal_tests:: process::tests::windows_ && cargo test -p sage-binding-pi --features e2e -- --test-threads=1 installed_pi_",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",

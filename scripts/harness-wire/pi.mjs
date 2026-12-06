@@ -18,10 +18,10 @@ import { PROMPTS } from "./prompts.mjs";
 import { Wire } from "./wire.mjs";
 
 export const BRIDGE_RELATIVE_PATH =
-  "src-tauri/src/acp/bindings/pi/bridge/extension.mjs";
+  "crates/sage-binding-pi/src/bridge/extension.mjs";
 const BRIDGE = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
-  "../../src-tauri/src/acp/bindings/pi/bridge/extension.mjs",
+  "../../crates/sage-binding-pi/src/bridge/extension.mjs",
 );
 
 export const SCENARIOS = [
