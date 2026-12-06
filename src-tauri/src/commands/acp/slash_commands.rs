@@ -1,11 +1,25 @@
-use super::*;
+use serde::Deserialize;
+use tauri::State;
+
+use crate::state::AppState;
 use sage_acp_core::{
     command_list::{AvailableCommand, CommandDispatch, CommandList, CommandMark},
     session_action::SessionAction,
 };
-use sage_acp_protocol::contract::RequiredText;
-use sage_acp_service::transcript_quote::Prompt;
-use serde::Deserialize;
+use sage_acp_protocol::{contract::RequiredText, scheduler::RuntimeOwner};
+use sage_acp_service::{
+    attached_context::AttachedContexts,
+    ipc::{
+        AcpIpcError, AcpMutationResponse, ActivateAcpSessionRequest, SendAcpTurnFailure,
+        SendAcpTurnRequest, SteerAcpTurnRequest, validate_base_intent,
+    },
+    transcript_quote::Prompt,
+};
+
+use super::errors::{intent_error, internal_error, safe_message};
+use super::helpers::snapshot_for;
+use super::session_operations;
+use super::sign_in_evidence;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -80,7 +94,6 @@ pub(crate) async fn refresh_acp_commands(
         session_id: request.session_id,
         runtime_epoch: request.runtime_epoch,
     };
-    // The native RPC waits on the session worker; keep it off the async runtime.
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
         app.state::<AppState>().acp.refresh_commands(owner)
@@ -104,8 +117,6 @@ pub(crate) async fn run(
     run_command_turn(state, request, None).await
 }
 
-/// Reported commands may join a current turn through the harness's admitted
-/// steering path. They keep the same live command validation as new turns.
 pub(crate) async fn run_command_turn(
     state: &AppState,
     request: RunCommandRequest,
@@ -155,7 +166,7 @@ pub(crate) async fn run_command_turn(
         )
         .await;
     }
-    session_operations::send_acp_turn_inner(
+    sign_in_evidence::send_acp_turn_inner(
         state,
         SendAcpTurnRequest::Session {
             project_id: r.project_id,

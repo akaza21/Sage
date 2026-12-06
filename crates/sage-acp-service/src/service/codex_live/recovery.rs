@@ -1,8 +1,17 @@
-use super::*;
-use crate::runtime::terminal_detail::runtime_stopped;
+use std::time::Instant;
 
-mod pending;
-pub(crate) use pending::PendingCodexRecovery;
+use crate::{
+    process::TreeExit,
+    runtime::{
+        CoordinatorShutdownHandoff, SessionTreeLease, ZeroProcessProof,
+        terminal_detail::runtime_stopped,
+    },
+    service::live_lanes::Lane,
+    store::ActivationAbortCategory,
+};
+use sage_acp_protocol::scheduler::RuntimeOwner;
+
+use super::types::{ActivationAbortIntent, PendingCodexRecovery};
 
 impl Lane<'_> {
     pub(super) fn retain_codex_recovery(&self, recovery: PendingCodexRecovery) {

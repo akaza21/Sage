@@ -1,4 +1,6 @@
-use super::{DurableAdapterEvent, NormalizedFact, NormalizedPayload};
+use sage_acp_protocol::intent::NormalizedPayload;
+
+use super::super::{coalescer::NormalizedFact, events::DurableAdapterEvent};
 
 pub(crate) fn control_critical(fact: &NormalizedFact) -> bool {
     match &fact.event {

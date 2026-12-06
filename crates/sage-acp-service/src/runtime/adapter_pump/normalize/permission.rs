@@ -1,6 +1,21 @@
 use sha2::{Digest, Sha256};
 
-use super::*;
+use crate::bindings::adapter::{AdapterCommand, HarnessAdapter, ResourceMapper};
+use sage_acp_protocol::{
+    contract::{RequiredText, SageServerRequestId},
+    intent::{ExternalId, NormalizedPayload},
+    lifecycle::TurnState,
+    permissions::PermissionIntent,
+};
+
+use super::super::{
+    AdapterPump,
+    batch_journal::AdapterBatchJournal,
+    coalescer::NormalizedFact,
+    error::AdapterPumpError,
+    events::DurableAdapterEvent,
+    payload::{hex, payload_json},
+};
 
 pub(super) struct PermissionRequestEvent {
     pub(super) turn_id: crate::bindings::adapter::AdapterIdentity,

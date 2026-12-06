@@ -1,4 +1,7 @@
-use super::*;
+use crate::bindings::adapter::{HarnessAdapter, ResourceMapper};
+
+use super::super::{AdapterPump, batch_journal::AdapterBatchJournal, error::AdapterPumpError};
+use super::shape::IngestMode;
 
 impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A, J, R> {
     pub(crate) fn next_request_deadline_millis(&self, now_millis: i64) -> Option<i64> {

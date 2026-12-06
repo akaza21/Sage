@@ -1,18 +1,25 @@
-use super::*;
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
+use sage_core::{error::AppResult, time::now_millis};
 use sage_db::error::SqliteResultExt;
+
+use crate::project_migration;
+
+use super::{
+    INITIAL, V2, V3, V6, V7, V8, V9, V10, V11, V12, V13, V14,
+    fingerprint::{self, SchemaClass},
+    invalid, legacy, tool_result_fold,
+};
 
 pub mod child_thread;
 pub mod item_kind;
 #[cfg(test)]
-pub(super) use child_thread::apply_through_v16;
+pub(super) use child_thread::{apply_through_v16, build_fresh_v16};
 #[cfg(test)]
-pub(super) use child_thread::apply_through_v17;
-#[cfg(test)]
-pub(super) use child_thread::build_fresh_v16;
-pub(super) use child_thread::upgrade_current_through_v9;
-#[cfg(test)]
-pub(super) use item_kind::apply_v18;
-pub(super) use item_kind::{apply_through_v18, apply_v17_steps, apply_v18_steps, build_fresh_v18};
+pub(super) use item_kind::{apply_through_v17, apply_v18};
+pub(super) use item_kind::{
+    apply_through_v18, apply_v17_steps, apply_v18_steps, build_fresh_v18,
+    upgrade_current_through_v9,
+};
 
 pub(super) fn apply_through_v11(connection: &mut Connection) -> AppResult<()> {
     let versions = connection

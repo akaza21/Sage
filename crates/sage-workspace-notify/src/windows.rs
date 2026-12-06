@@ -1,48 +1,31 @@
 use std::{
-    fs::OpenOptions,
-    os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
 };
 
-use windows_sys::Win32::{
-    Foundation::HANDLE,
-    Storage::FileSystem::{
-        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED, FILE_LIST_DIRECTORY,
-        FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE,
-        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
-    },
-    System::Threading::WaitForSingleObject,
+use windows_sys::Win32::Storage::FileSystem::{
+    FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE,
 };
 
 use super::{
     OVERFLOW_NOTIFY_ACTION, OVERFLOW_RELATIVE_PATH, WorkspaceNotifyError,
-    apply_unwatch_if_generation, batch::NoticeSink, reject, watch::root_delivery,
+    apply_unwatch_if_generation,
+    batch::NoticeSink,
+    overlapped::{
+        open_notify_directory, overflow_watch_completion, parse_notify_records,
+        watch_directory_changes,
+    },
+    reject,
+    watch::root_delivery,
 };
 
-const ERROR_NOTIFY_ENUM_DIR: i32 = 1022;
-
-/// A full buffer loses every record (one resync), so this is 64 KiB: the
-/// largest size `ReadDirectoryChangesW` accepts for a folder on a network share.
 const NOTIFY_BUFFER_BYTES: usize = 64 * 1024;
 
-/// The call needs a DWORD-aligned buffer.
 #[repr(C, align(8))]
 struct NotifyBuffer([u8; NOTIFY_BUFFER_BYTES]);
-
-const WAIT_OBJECT_0: u32 = 0;
-const WAIT_TIMEOUT: u32 = 258;
-
-fn open_notify_directory(directory: &Path) -> std::io::Result<std::fs::File> {
-    OpenOptions::new()
-        .access_mode(FILE_LIST_DIRECTORY)
-        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
-        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED)
-        .open(directory)
-}
 
 pub(super) fn spawn_workspace_root_watch(
     sink: Arc<NoticeSink>,
@@ -77,7 +60,7 @@ pub(super) fn spawn_workspace_root_watch(
 #[cfg(test)]
 fn run_workspace_root_watch(
     cancelled: &AtomicBool,
-    directory: &Path,
+    directory: &std::path::Path,
     deliver: impl FnMut(String, u32),
 ) -> std::io::Result<()> {
     watch_opened_directory(cancelled, open_notify_directory(directory)?, deliver)
@@ -88,207 +71,50 @@ fn watch_opened_directory(
     directory_handle: std::fs::File,
     mut deliver: impl FnMut(String, u32),
 ) -> std::io::Result<()> {
-    let event = EventHandle::new()?;
-    let handle = directory_handle.as_raw_handle() as HANDLE;
     let mut buffer = Box::new(NotifyBuffer([0; NOTIFY_BUFFER_BYTES]));
-    let buffer = &mut buffer.0;
-
-    while !cancelled.load(Ordering::Acquire) {
-        let mut overlapped = RawOverlapped::with_event(event.raw());
-        let requested = unsafe {
-            read_directory_changes(
-                handle,
-                buffer.as_mut_ptr().cast(),
-                u32::try_from(buffer.len()).expect("watch buffer fits in u32"),
-                1,
-                FILE_NOTIFY_CHANGE_FILE_NAME
-                    | FILE_NOTIFY_CHANGE_DIR_NAME
-                    | FILE_NOTIFY_CHANGE_LAST_WRITE,
-                std::ptr::null_mut(),
-                &mut overlapped,
-            )
-        };
-        if requested == 0 && std::io::Error::last_os_error().raw_os_error() != Some(997) {
-            return Err(std::io::Error::last_os_error());
-        }
-        loop {
-            let result = unsafe { WaitForSingleObject(event.raw(), 100) };
-            if cancelled.load(Ordering::Acquire) {
-                unsafe { cancel_io(handle, &overlapped) };
+    let notify_filter =
+        FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE;
+    watch_directory_changes(
+        directory_handle,
+        &mut buffer.0,
+        true,
+        notify_filter,
+        cancelled,
+        || {},
+        |completion, buf| {
+            if completion.cancelled {
+                return Ok(false);
             }
-            if result == WAIT_OBJECT_0 || cancelled.load(Ordering::Acquire) {
-                break;
-            }
-            if result != WAIT_TIMEOUT {
-                return Err(std::io::Error::last_os_error());
-            }
-        }
-        let mut received = 0_u32;
-        let completed = unsafe { get_overlapped_result(handle, &overlapped, &mut received, 1) };
-        if cancelled.load(Ordering::Acquire) {
-            return Ok(());
-        }
-        if completed == 0 {
-            let last_error = std::io::Error::last_os_error();
-            if overflow_watch_completion(0, received, last_error.raw_os_error()) {
+            if overflow_watch_completion(
+                completion.completed,
+                completion.received,
+                completion.last_error,
+            ) {
                 deliver(OVERFLOW_RELATIVE_PATH.to_string(), OVERFLOW_NOTIFY_ACTION);
-                continue;
+                return Ok(true);
             }
-            return Err(last_error);
-        }
-        if overflow_watch_completion(completed, received, None) {
-            deliver(OVERFLOW_RELATIVE_PATH.to_string(), OVERFLOW_NOTIFY_ACTION);
-            continue;
-        }
-        for (name, action) in parse_notify_records(
-            &buffer[..],
-            usize::try_from(received).expect("Windows byte count fits usize"),
-        ) {
-            if let Ok(relative) = super::relative_from_notify_name(&name) {
-                deliver(relative, action);
+            if completion.completed == 0 {
+                return Err(completion.last_error.map_or_else(
+                    std::io::Error::last_os_error,
+                    std::io::Error::from_raw_os_error,
+                ));
             }
-        }
-    }
-    Ok(())
-}
-
-fn overflow_watch_completion(completed: i32, received: u32, last_error: Option<i32>) -> bool {
-    if completed != 0 {
-        return received == 0;
-    }
-    last_error == Some(ERROR_NOTIFY_ENUM_DIR)
-}
-
-fn parse_notify_records(buffer: &[u8], received: usize) -> Vec<(String, u32)> {
-    let mut offset = 0_usize;
-    let mut records = Vec::new();
-    while offset.checked_add(12).is_some_and(|end| end <= received) {
-        let Some(next) = buffer
-            .get(offset..offset + 4)
-            .and_then(|bytes| bytes.try_into().ok())
-        else {
-            return records;
-        };
-        let Some(action) = buffer
-            .get(offset + 4..offset + 8)
-            .and_then(|bytes| bytes.try_into().ok())
-        else {
-            return records;
-        };
-        let Some(name_len) = buffer
-            .get(offset + 8..offset + 12)
-            .and_then(|bytes| bytes.try_into().ok())
-            .and_then(|bytes| usize::try_from(u32::from_le_bytes(bytes)).ok())
-        else {
-            return records;
-        };
-        let Some(name_end) = offset
-            .checked_add(12)
-            .and_then(|start| start.checked_add(name_len))
-        else {
-            return records;
-        };
-        if name_len % 2 != 0 || name_end > received {
-            return records;
-        }
-        let name = (offset + 12..name_end)
-            .step_by(2)
-            .map(|index| u16::from_le_bytes([buffer[index], buffer[index + 1]]))
-            .collect::<Vec<_>>();
-        records.push((String::from_utf16_lossy(&name), u32::from_le_bytes(action)));
-        let next = u32::from_le_bytes(next);
-        if next == 0 {
-            return records;
-        }
-        let Ok(next) = usize::try_from(next) else {
-            return records;
-        };
-        if next < 12
-            || offset
-                .checked_add(next)
-                .is_none_or(|value| value >= received)
-        {
-            return records;
-        }
-        offset += next;
-    }
-    records
-}
-
-#[repr(C)]
-struct RawOverlapped {
-    internal: usize,
-    internal_high: usize,
-    offset: [u32; 2],
-    event: HANDLE,
-}
-
-impl RawOverlapped {
-    fn with_event(event: HANDLE) -> Self {
-        Self {
-            internal: 0,
-            internal_high: 0,
-            offset: [0, 0],
-            event,
-        }
-    }
-}
-
-struct EventHandle(HANDLE);
-
-impl EventHandle {
-    fn new() -> std::io::Result<Self> {
-        let handle = unsafe {
-            windows_sys::Win32::System::Threading::CreateEventW(
-                std::ptr::null(),
-                0,
-                0,
-                std::ptr::null(),
-            )
-        };
-        if handle.is_null() {
-            Err(std::io::Error::last_os_error())
-        } else {
-            Ok(Self(handle))
-        }
-    }
-
-    fn raw(&self) -> HANDLE {
-        self.0
-    }
-}
-
-impl Drop for EventHandle {
-    fn drop(&mut self) {
-        unsafe { windows_sys::Win32::Foundation::CloseHandle(self.0) };
-    }
-}
-
-#[link(name = "kernel32")]
-unsafe extern "system" {
-    #[link_name = "ReadDirectoryChangesW"]
-    fn read_directory_changes(
-        directory: HANDLE,
-        buffer: *mut std::ffi::c_void,
-        buffer_len: u32,
-        watch_subtree: i32,
-        notify_filter: u32,
-        bytes_returned: *mut u32,
-        overlapped: *mut RawOverlapped,
-    ) -> i32;
-    #[link_name = "GetOverlappedResult"]
-    fn get_overlapped_result(
-        handle: HANDLE,
-        overlapped: *const RawOverlapped,
-        bytes_transferred: *mut u32,
-        wait: i32,
-    ) -> i32;
-    #[link_name = "CancelIoEx"]
-    fn cancel_io(handle: HANDLE, overlapped: *const RawOverlapped) -> i32;
+            for (name, action) in parse_notify_records(
+                buf,
+                usize::try_from(completion.received).expect("Windows byte count fits usize"),
+            ) {
+                if let Ok(relative) = super::relative_from_notify_name(&name) {
+                    deliver(relative, action);
+                }
+            }
+            Ok(true)
+        },
+    )
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::overlapped::ERROR_NOTIFY_ENUM_DIR;
     use super::*;
     use std::{
         fs,

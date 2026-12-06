@@ -17,19 +17,21 @@ use crate::{
     custom_executable::write_test_executable,
 };
 
+struct CleanupDirs(Vec<PathBuf>);
+
+impl Drop for CleanupDirs {
+    fn drop(&mut self) {
+        for dir in &self.0 {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
 pub struct AgyM3Fixture {
     pub root: PathBuf,
     pub extra_roots: Vec<PathBuf>,
     pub runtime: NativeRuntime,
-}
-
-impl Drop for AgyM3Fixture {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
-        for extra in &self.extra_roots {
-            let _ = std::fs::remove_dir_all(extra);
-        }
-    }
+    _cleanup: CleanupDirs,
 }
 
 pub fn make_agy_fixture(label: &str, extra_count: usize, mcp: McpAdmission) -> AgyM3Fixture {
@@ -85,10 +87,13 @@ pub fn make_agy_fixture(label: &str, extra_count: usize, mcp: McpAdmission) -> A
     )
     .expect("construct");
 
+    let mut cleanup = vec![root.clone()];
+    cleanup.extend(extra_roots.iter().cloned());
     AgyM3Fixture {
         root,
         extra_roots,
         runtime,
+        _cleanup: CleanupDirs(cleanup),
     }
 }
 

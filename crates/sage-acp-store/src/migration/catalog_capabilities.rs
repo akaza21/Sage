@@ -1,4 +1,11 @@
-use super::*;
+use rusqlite::Connection;
+use sage_core::error::AppResult;
+
+use super::{
+    fingerprint::{self, SchemaClass},
+    invalid,
+    step::apply_step,
+};
 
 pub(super) const VERSION: u32 = 35;
 pub(super) const SQL: &str = include_str!("../../migrations/035_catalog_capabilities.sql");

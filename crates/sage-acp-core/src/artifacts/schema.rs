@@ -1,4 +1,4 @@
-use sage_db::artifacts::{MAX_CONTENT_BYTES, MAX_SUMMARY_BYTES, MAX_TITLE_BYTES};
+use sage_core::artifacts::{MAX_CONTENT_BYTES, MAX_SUMMARY_BYTES, MAX_TITLE_BYTES};
 use serde_json::{Value, json};
 
 pub fn artifact_mcp_tools() -> Vec<Value> {

@@ -1,6 +1,17 @@
-use super::*;
-use sage_acp_protocol::intent::session_event::{
-    PendingSessionEvents, SessionNotice, SessionNoticeLevel, SessionScopedEvent,
+use crate::{
+    bindings::adapter::{HarnessAdapter, ResourceMapper},
+    core::host::ActiveTurnIntent,
+};
+use sage_acp_protocol::{
+    contract::RequiredText,
+    intent::session_event::{
+        PendingSessionEvents, SessionNotice, SessionNoticeLevel, SessionScopedEvent,
+    },
+};
+
+use super::super::{
+    AdapterPump, CompletedPumpParts, PumpHandoff, batch_journal::AdapterBatchJournal,
+    error::AdapterPumpError,
 };
 
 pub(super) const REFUSED_TURN: &str = "The agent started a turn this chat cannot run with its current access or state, so the session was stopped. Send a message to continue.";

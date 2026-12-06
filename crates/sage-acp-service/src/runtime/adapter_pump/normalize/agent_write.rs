@@ -1,11 +1,18 @@
 use std::collections::HashSet;
 
-use super::{
-    AdapterBatchJournal, AdapterEvent, AdapterPump, DurableAdapterEvent, HarnessAdapter,
-    ItemLifecycle, NormalizedFact, NormalizedPayload, ResourceMapper, TurnState,
+use crate::{
+    bindings::adapter::{AdapterEvent, HarnessAdapter, ResourceMapper},
+    resource_mapper::ContentState,
 };
-use crate::resource_mapper::ContentState;
-use sage_acp_protocol::intent::{SafeResourceLocation, SafeResourceRef};
+use sage_acp_protocol::{
+    intent::{NormalizedPayload, SafeResourceLocation, SafeResourceRef},
+    lifecycle::{ItemLifecycle, TurnState},
+};
+
+use super::super::{
+    AdapterPump, batch_journal::AdapterBatchJournal, coalescer::NormalizedFact,
+    events::DurableAdapterEvent,
+};
 
 const BATCH_HASH_BYTES: u64 = 32 * 1024 * 1024;
 

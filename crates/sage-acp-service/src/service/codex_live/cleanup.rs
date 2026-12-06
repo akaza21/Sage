@@ -1,4 +1,23 @@
-use super::*;
+use std::{sync::Arc, time::Instant};
+
+use crate::{
+    bindings::runtime::NativeRuntime,
+    process::TreeExit,
+    resource_mapper::NativeResourceMapper,
+    runtime::{
+        ActivationStartFailure, ActivationZeroProcessHandoff, CoordinatorActivationJournal,
+        CoordinatorShutdownHandoff, LiveRunnerHandle, RunnerControl, RuntimeHost, ZeroProcessProof,
+    },
+    service::{CodexSessionError, codex_operation::ActiveCodexOperation, live_lanes::Lane},
+    store::ActivationAbortCategory,
+};
+use sage_acp_protocol::scheduler::RuntimeOwner;
+
+use super::{
+    helpers::map_slot_error,
+    shared::CodexStdin,
+    types::{ActivationAbortIntent, CodexActivationDriver, PendingCodexRecovery},
+};
 
 impl Lane<'_> {
     #[allow(clippy::result_large_err, reason = "Err returns owned recovery state")]

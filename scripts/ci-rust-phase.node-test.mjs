@@ -297,9 +297,10 @@ test("pull request CI stays on Linux with bounded jobs", async () => {
     if (/^ {4}uses: /m.test(block) || windowsJobs.includes(id)) continue;
     assert.match(block, /^ {4}runs-on: ubuntu-latest$/m, id);
   }
+  const windowsCheck = jobBlock(workflow, "windows-check");
   assert.match(
-    jobBlock(workflow, "windows-check"),
-    /uses: \.\/\.github\/actions\/rust-setup[\s\S]*run: cargo check -p sage --all-targets/,
+    windowsCheck,
+    /uses: \.\/\.github\/actions\/rust-setup[\s\S]*runnerFeatures\("windows-latest"\)\["lint-features"\][\s\S]*run: cargo check --workspace --all-targets --features "\$\{\{ steps\.features\.outputs\.lint-features \}\}"/,
   );
   assert.match(
     jobBlock(workflow, "perf-budgets"),

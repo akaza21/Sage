@@ -1,5 +1,15 @@
-use super::{IngestMode, *};
-use crate::runtime::terminal_detail;
+use crate::{
+    bindings::adapter::{AdapterRuntimeError, HarnessAdapter, HeldOutput, ResourceMapper},
+    runtime::terminal_detail,
+    transport::Frame,
+};
+use sage_acp_protocol::lifecycle::{TurnState, TurnTerminalReason};
+
+use super::super::{
+    AdapterPump, batch_journal::AdapterBatchJournal, error::AdapterPumpError,
+    events::DurableAdapterEvent,
+};
+use super::shape::IngestMode;
 
 impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A, J, R> {
     pub(super) async fn fail_turn_for_sign_in(

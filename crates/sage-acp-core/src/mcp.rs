@@ -6,10 +6,12 @@ use std::sync::Arc;
 mod browser_notice;
 pub mod channel;
 mod claude;
+pub mod envelope;
 pub mod http;
 pub mod inventory;
 
 pub use channel::{McpChangedV1, McpChannel, McpNoticeSink};
+pub use envelope::JsonRpcEnvelope;
 pub use http::McpHeader;
 
 const MAX_SERVERS: usize = 32;

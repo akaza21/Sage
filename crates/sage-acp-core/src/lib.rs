@@ -10,6 +10,7 @@ pub mod bounded_read;
 pub mod characterisation;
 #[cfg(feature = "fixture")]
 pub mod characterization_observation;
+pub mod chat_title;
 pub mod command_list;
 pub mod command_summary;
 pub mod config_channel;
@@ -38,6 +39,7 @@ pub mod prompt_secrets;
 pub mod redaction;
 pub mod release_version;
 pub mod resource_mapper;
+pub mod rewind;
 pub mod runtime;
 pub mod sanitize;
 pub mod scope_policy;

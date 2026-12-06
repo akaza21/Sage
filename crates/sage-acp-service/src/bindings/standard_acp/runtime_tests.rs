@@ -166,7 +166,8 @@ fn idle_receive_command_update_persists_catalog_capabilities_to_sqlite() {
         .unwrap();
 
     let notices = Arc::new(crate::runtime::ProjectionMailbox::default());
-    fix.runtime.attach_catalog_capabilities(
+    let mut runtime: crate::bindings::runtime::NativeRuntime = fix.runtime.into_lanes();
+    runtime.attach_catalog_capabilities(
         crate::service::catalog_capabilities::CatalogCapabilities::new(
             sage_acp_protocol::scheduler::RuntimeOwner {
                 project_id,
@@ -180,7 +181,7 @@ fn idle_receive_command_update_persists_catalog_capabilities_to_sqlite() {
         ),
     );
 
-    fix.runtime
+    runtime
         .receive_command_update(&frame(json!({
             "jsonrpc": "2.0",
             "method": "session/update",

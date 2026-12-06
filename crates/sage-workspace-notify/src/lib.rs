@@ -18,6 +18,8 @@ use serde_json::Value;
 
 mod batch;
 mod git_relevance;
+#[cfg(windows)]
+pub mod overlapped;
 mod relevance;
 mod tracked;
 #[cfg(any(target_os = "macos", target_os = "linux"))]

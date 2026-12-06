@@ -1,4 +1,12 @@
-use super::*;
+use rusqlite::Connection;
+use sage_core::error::AppResult;
+use sage_db::error::SqliteResultExt;
+
+use super::{
+    fingerprint::{self, SchemaClass},
+    invalid,
+    step::apply_step,
+};
 
 pub(super) const VERSION: u32 = 37;
 pub(super) const SQL: &str = include_str!("../../migrations/037_delegation_and_limits.sql");

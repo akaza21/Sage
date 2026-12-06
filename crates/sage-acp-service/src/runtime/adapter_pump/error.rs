@@ -1,6 +1,6 @@
 use crate::bindings::adapter::AdapterRuntimeError;
 
-use super::PumpJournalError;
+use super::batch_journal::PumpJournalError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum NonfatalRefusal {

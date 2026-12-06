@@ -1,4 +1,11 @@
-use super::*;
+use rusqlite::Connection;
+use sage_core::error::AppResult;
+
+use super::{
+    fingerprint::{self, SchemaClass},
+    invalid,
+    step::apply_step,
+};
 
 pub(super) const VERSION: u32 = 28;
 pub(super) const SQL: &str = include_str!("../../migrations/028_turn_undo_intent_indexes.sql");

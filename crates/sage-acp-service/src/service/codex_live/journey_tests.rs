@@ -3,8 +3,8 @@ use std::{
     time::Instant,
 };
 
-use super::*;
 use crate::chat_queue::ChatQueueStore;
+use crate::service::{AcpService, CodexSessionError};
 use crate::test_support::ChatCreateStore;
 use crate::test_support::ProjectCreateStore;
 use crate::test_support::WorkbenchStore;

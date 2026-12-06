@@ -1,5 +1,6 @@
 use super::*;
 use sage_acp_protocol::contract::RuntimeEpoch;
+use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 use sage_acp_protocol::session_config::{
     ConfigId, ConfigMutation, ConfigRevision, ConfigValue, SessionConfig,
 };
@@ -51,7 +52,6 @@ impl SessionModeHost for Session {
     }
     fn configure(&self, intent: ConfigIntent) -> Result<(), HostError> {
         self.configure.clone()?;
-        // As Claude's runtime does, a running turn keeps its mode.
         if self.turn.is_some() {
             return Err(HostError::State);
         }
@@ -114,8 +114,6 @@ fn a_failed_select_stops_the_prompt() {
 
 #[test]
 fn a_mode_the_session_does_not_offer_is_refused() {
-    // A session advertising only default/acceptEdits/plan refuses auto and any
-    // unoffered native bypass mode.
     let session = Session::reporting("default", &["default", "acceptEdits", "plan"]);
     assert!(matches!(
         select(&session, SessionAccessMode::Auto),
@@ -429,8 +427,6 @@ async fn a_grant_needs_a_pending_token_and_a_deliberate_allow() {
     ));
 }
 
-/// A chat whose session A holds Plan, then sessions that went on from it on
-/// the same binding without running a turn: `later` of them, in order.
 fn chat_going_on_from_plan(later: &[&str]) -> AppState {
     let database = crate::database::open_database(std::path::Path::new(":memory:")).unwrap();
     {
@@ -473,8 +469,6 @@ fn session(id: &str) -> SageAgentSessionId {
 
 #[test]
 fn a_session_after_an_interrupted_activation_keeps_the_chats_access() {
-    // Sage stopped while activating B, which took nothing over; C then
-    // started from B.
     let state = chat_going_on_from_plan(&["session-b", "session-c"]);
     assert_eq!(
         session_chat_access(&state, &session("session-c")).unwrap(),
@@ -488,22 +482,15 @@ fn a_session_after_an_interrupted_activation_keeps_the_chats_access() {
 
 #[test]
 fn a_refused_activation_shows_the_access_its_retry_runs_under() {
-    // B replaced A, and its activation was refused before taking anything
-    // over. The composer reloads B's access, and the retry then runs.
     let state = chat_going_on_from_plan(&["session-b"]);
     let b = session("session-b");
     let shown = session_chat_access(&state, &b).unwrap();
     assert_eq!(shown, Some(SessionAccessMode::Plan));
-    // The successful retry takes the access over again, and a prompt reads
-    // what the composer showed.
     carry_chat_access(&state, &b).unwrap();
     assert_eq!(session_chat_access(&state, &b).unwrap(), shown);
     assert_eq!(state.settings.chat_access("session-b").unwrap(), shown);
 }
 
-/// A chat on OpenCode whose first session holds Read-only, under a broader
-/// binding default, followed by sessions that ran no turn: `sessions` in
-/// all. Returns the state and the last session.
 #[cfg(windows)]
 fn read_only_chat_of(sessions: usize) -> (AppState, SageAgentSessionId, std::path::PathBuf) {
     let (state, project, chat, root) =
@@ -558,8 +545,6 @@ fn a_prompt_after_a_chats_full_run_of_failed_starts_keeps_its_access() {
 #[cfg(windows)]
 #[test]
 fn a_prompt_whose_inherited_access_cannot_be_resolved_is_refused() {
-    // More sessions than a chat holds: the walk stops at the limit, and the
-    // prompt is refused rather than run under the broader default.
     let limit = sage_core::limits::LIMITS.durable.sessions_per_chat as usize;
     let (state, last, root) = read_only_chat_of(limit + 1);
     assert!(turn_access_mode(&state, "opencode-acp", &last).is_err());
@@ -568,7 +553,6 @@ fn a_prompt_whose_inherited_access_cannot_be_resolved_is_refused() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
-/// `chat_going_on_from_plan`'s chat, its Claude SDK binding admitted.
 fn claude_chat_in_plan(root: &std::path::Path) -> AppState {
     let plain = chat_going_on_from_plan(&[]);
     let launcher = root.join("claude.exe");

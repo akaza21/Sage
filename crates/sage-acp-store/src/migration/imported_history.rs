@@ -1,7 +1,11 @@
-use super::*;
+use rusqlite::Connection;
+use sage_core::error::AppResult;
 
-/// The schema version that adds imported session histories. The migration's
-/// file name carries the same number; nothing else names it.
+use super::{
+    fingerprint::{self, SchemaClass},
+    invalid,
+    step::apply_step,
+};
 pub(super) const VERSION: u32 = 29;
 pub(super) const SQL: &str = include_str!("../../migrations/029_imported_session_history.sql");
 
@@ -26,6 +30,7 @@ pub(super) fn apply(connection: &mut Connection) -> AppResult<()> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::*;
     use super::*;
 
     fn upgraded() -> Connection {

@@ -1,4 +1,9 @@
-use super::super::*;
+use crate::{
+    bindings::adapter::{HarnessAdapter, ResourceMapper},
+    transport::Frame,
+};
+
+use super::super::{AdapterPump, batch_journal::AdapterBatchJournal, error::AdapterPumpError};
 
 impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A, J, R> {
     pub(super) fn decode_chunk(&mut self, chunk: &[u8]) -> Result<Option<Frame>, AdapterPumpError> {

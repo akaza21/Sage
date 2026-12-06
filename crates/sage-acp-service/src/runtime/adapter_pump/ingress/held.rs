@@ -1,4 +1,7 @@
-use super::{IngestMode, *};
+use crate::bindings::adapter::{AdapterBatch, HarnessAdapter, ResourceMapper};
+
+use super::super::{AdapterPump, batch_journal::AdapterBatchJournal, error::AdapterPumpError};
+use super::shape::IngestMode;
 
 impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A, J, R> {
     pub(super) async fn accept_ingested(

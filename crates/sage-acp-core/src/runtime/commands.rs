@@ -1,20 +1,17 @@
 use super::*;
 use crate::{adapter::AdapterEvent, command_list::placement::NativeControl};
 
-/// The live command catalog: its WebView channel, the revision a picked command
-/// must match, and the events that ask the binding to re-read it.
-impl NativeRuntime {
-    /// Re-reads what the harness advertises once its catalog revision moves,
-    /// so a stored capability never lags the catalog the menu shows.
-    /// A batch that readied the session lets a change held back by its
-    /// activation go out with the next frame, once the activation committed.
-    pub(super) fn follow_catalog_capabilities(&mut self, batch: Option<&AdapterBatch>) {
-        let Some(capabilities) = self.6.as_mut() else {
+impl<T, C> NativeRuntime<T, C> {
+    pub(super) fn follow_catalog_capabilities(&mut self, batch: Option<&AdapterBatch>)
+    where
+        C: CatalogLane,
+    {
+        let Some(capabilities) = self.catalog.as_mut() else {
             return;
         };
-        let revision = self.0.available_commands().revision();
+        let revision = self.inner.available_commands().revision();
         if !capabilities.settled(revision) {
-            capabilities.observe(revision, self.0.catalog_capabilities());
+            capabilities.observe(revision, self.inner.catalog_capabilities());
         }
         if batch.is_some_and(|batch| {
             (batch.events().iter()).any(|event| matches!(event, AdapterEvent::SessionReady { .. }))
@@ -24,26 +21,23 @@ impl NativeRuntime {
     }
 
     pub(super) fn publish_commands(&self) {
-        if let Some((owner, channel)) = &self.3 {
-            channel.update(owner, self.0.available_commands());
+        if let Some((owner, channel)) = &self.channels.commands {
+            channel.update(owner, self.inner.available_commands());
         }
     }
 
     pub(super) fn publish_mcp(&self) {
-        if let Some((owner, channel)) = &self.7 {
-            channel.update(owner, self.0.mcp_revision());
+        if let Some((owner, channel)) = &self.mcp {
+            channel.update(owner, self.inner.mcp_revision());
         }
     }
 
     pub(super) fn discover_catalog(
         &mut self,
     ) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
-        let commands = self.0.available_commands();
+        let commands = self.inner.available_commands();
         let result = if commands.take_refresh_request() {
-            let result = self.0.refresh_commands();
-            // An unsent refresh stays asked for until the next discovery: a
-            // read already out may predate the change. A harness that cannot
-            // refresh never will.
+            let result = self.inner.refresh_commands();
             if !matches!(
                 result,
                 Ok(Some(_)) | Err(AdapterRuntimeError::UnsupportedCommand)
@@ -52,20 +46,22 @@ impl NativeRuntime {
             }
             result
         } else {
-            self.0.discover_commands()
+            self.inner.discover_commands()
         };
-        if let Some((owner, channel)) = &self.3 {
+        if let Some((owner, channel)) = &self.channels.commands {
             channel.update(owner, commands);
         }
         result
     }
 
-    /// Sends a prompt only when its picked command belongs to the current
-    /// catalog revision, and re-reads the catalog after a reload command.
     pub(super) fn command_with_refresh(
         &mut self,
         command: AdapterCommand,
-    ) -> Result<AdapterEgress, AdapterRuntimeError> {
+    ) -> Result<AdapterEgress, AdapterRuntimeError>
+    where
+        T: TitleLane,
+        C: CatalogLane,
+    {
         if let AdapterCommand::Prompt { prompt, .. } | AdapterCommand::Steer { prompt, .. } =
             &command
             && ((!prompt.resources.0.is_empty()
@@ -76,7 +72,7 @@ impl NativeRuntime {
         {
             return Err(AdapterRuntimeError::UnsupportedCommand);
         }
-        let commands = self.0.available_commands();
+        let commands = self.inner.available_commands();
         if let AdapterCommand::Prompt { prompt, .. } | AdapterCommand::Steer { prompt, .. } =
             &command
             && let Some(revision) = prompt.command_revision
@@ -92,7 +88,7 @@ impl NativeRuntime {
                 }),
             _ => false,
         };
-        let egress = self.0.command(command)?;
+        let egress = self.inner.command(command)?;
         if reload {
             commands.refresh_after_turn();
         }
@@ -101,12 +97,12 @@ impl NativeRuntime {
 
     pub(super) fn refresh_after_fork(&self, reply: Option<&crate::goal::NativeRpcReply>) {
         if matches!(reply, Some(crate::goal::NativeRpcReply::Forked(_))) {
-            self.0.available_commands().request_refresh();
+            self.inner.available_commands().request_refresh();
         }
     }
 
     pub(super) fn follow_catalog_triggers(&self, batch: &AdapterBatch) {
-        let commands = self.0.available_commands();
+        let commands = self.inner.available_commands();
         for event in batch.events() {
             if let AdapterEvent::Turn { state, .. } = event
                 && state.is_terminal()

@@ -4,6 +4,7 @@ use super::{
 use crate::artifacts::{
     ARTIFACT_MCP_FRAME_BYTES, ArtifactCapability, artifact_mcp_tools, is_artifact_tool,
 };
+use sage_acp_core::mcp::JsonRpcEnvelope;
 use sage_core::limits::BROWSER_LIMITS;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -58,16 +59,6 @@ pub enum BrowserMcpError {
 }
 
 pub const MAX_SESSION_CONNECTIONS: u8 = 4;
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Envelope {
-    jsonrpc: String,
-    id: Value,
-    method: String,
-    #[serde(default)]
-    params: Value,
-}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -156,7 +147,7 @@ impl<P: BrowserCapability> BrowserMcpServer<P> {
         {
             return Ok(Vec::new());
         }
-        let envelope: Envelope =
+        let envelope: JsonRpcEnvelope =
             serde_json::from_value(value).map_err(|_| BrowserMcpError::InvalidRequest)?;
         if envelope.jsonrpc != "2.0" || (!envelope.id.is_string() && !envelope.id.is_number()) {
             return Err(BrowserMcpError::InvalidRequest);

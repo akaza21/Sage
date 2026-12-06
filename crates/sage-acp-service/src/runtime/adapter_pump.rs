@@ -1,26 +1,19 @@
 use std::sync::Arc;
 
 use crate::{
-    bindings::adapter::{
-        AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, AdapterRuntimeError,
-        EgressResolution, HarnessAdapter, HeldOutput, ResourceMapper,
-    },
-    runtime::{ProjectionPublishStatus, ProjectionPublisher, TurnNotice},
+    bindings::adapter::{AdapterEgress, HarnessAdapter, ResourceMapper},
+    runtime::ProjectionPublisher,
     store::AdapterTurnCursor,
-    transport::{Frame, FrameWriteOutcome, IncrementalFrameDecoder, ReservedQueue},
+    transport::{IncrementalFrameDecoder, ReservedQueue},
 };
 use sage_acp_protocol::{
-    contract::{
-        ProjectionRevision, RequiredText, RuntimeEpoch, SageAgentSessionId, SageChatId,
-        SageProjectId, SageServerRequestId, SageTurnId,
-    },
+    contract::{RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageServerRequestId},
     intent::{ExternalId, NormalizedPayload},
-    lifecycle::{ItemLifecycle, ServerRequestState, ToolState, TurnState, TurnTerminalReason},
+    lifecycle::{ServerRequestState, TurnState},
     permissions::PermissionIntent,
 };
 use sage_core::limits::LIMITS;
 
-mod activity;
 mod auto_resolution;
 mod batch_journal;
 mod cancel;
@@ -32,6 +25,7 @@ use egress::queue;
 pub(super) use egress::write_idle_egress;
 mod error;
 mod events;
+pub(super) use events::DurableActivityItem;
 pub(crate) use events::{DurableAdapterEvent, SessionScope, TurnScope};
 mod ingress;
 mod normalize;
@@ -43,17 +37,28 @@ pub(super) mod steer;
 
 pub use crate::core::host::PumpIntent;
 pub(crate) use crate::core::host::{ActiveTurnIntent, EgressTransport};
-#[cfg(test)]
-use crate::core::transport::OutboundFrame;
-pub(super) use activity::DurableActivityItem;
 pub(crate) use batch_journal::{AdapterBatchJournal, JournalReceipt, PumpJournalError};
 use coalescer::PendingIngress;
-pub(crate) use completion::{CompletedPumpParts, JOINED_TURN_REFUSED, refused_turn_notice};
+pub(crate) use completion::{JOINED_TURN_REFUSED, refused_turn_notice};
 pub(crate) use error::{AdapterPumpError, NonfatalRefusal};
 use payload::hex;
 
 #[cfg(all(test, feature = "fixture"))]
 pub(crate) use payload::normalized_payload_bytes;
+
+pub(crate) struct CompletedPumpParts<A, J, R> {
+    pub(super) adapter: A,
+    pub(super) journal: J,
+    resources: R,
+    publisher: Arc<dyn ProjectionPublisher>,
+    session_intent: SessionPumpIntent,
+    terminal_cursor: AdapterTurnCursor,
+    next_synthetic_item: u64,
+    pub(super) idle_decoder: IncrementalFrameDecoder,
+    pub(super) turn_started: bool,
+}
+
+type PumpHandoff<T, P> = Result<T, Box<(P, AdapterPumpError)>>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SessionPumpIntent {

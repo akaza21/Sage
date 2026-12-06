@@ -59,7 +59,7 @@ impl ImageRefusal {
             ),
             Self::TooLarge(total) => format!(
                 "Images in one message can total at most {} after resizing to {PROMPT_IMAGE_EDGE_PX} px. Remove some images or crop them.",
-                sage_images::byte_size(total)
+                sage_core::limits::byte_size(total)
             ),
         }
     }

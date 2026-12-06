@@ -1,7 +1,6 @@
 use std::{
     collections::VecDeque,
     future::Future,
-    pin::Pin,
     sync::{
         Arc, Condvar, Mutex,
         atomic::{AtomicI64, Ordering},
@@ -236,34 +235,38 @@ struct FakeJournal {
 }
 
 impl AdapterBatchJournal for FakeJournal {
-    fn commit<'a>(
-        &'a mut self,
+    fn commit(
+        &mut self,
         events: Vec<DurableAdapterEvent>,
         _: usize,
-    ) -> Pin<Box<dyn Future<Output = Result<JournalReceipt, PumpJournalError>> + Send + 'a>> {
-        if let Some(error) = self.shared.0.lock().expect("shared").commit_error.take() {
-            return Box::pin(async move { Err(error) });
-        }
-        self.next_revision += 1;
-        for event in &events {
-            if let DurableAdapterEvent::Turn { state, .. } = event
-                && *state != self.turn_state
-            {
-                self.turn_state = *state;
-                self.turn_revision += 1;
+    ) -> impl Future<Output = Result<JournalReceipt, PumpJournalError>> + Send {
+        let result = if let Some(error) = self.shared.0.lock().expect("shared").commit_error.take()
+        {
+            Err(error)
+        } else {
+            self.next_revision += 1;
+            for event in &events {
+                if let DurableAdapterEvent::Turn { state, .. } = event
+                    && *state != self.turn_state
+                {
+                    self.turn_state = *state;
+                    self.turn_revision += 1;
+                }
             }
-        }
-        let turn_cursor = crate::store::AdapterTurnCursor::test_only(
-            self.turn_id.clone(),
-            self.turn_state,
-            DeliveryState::Correlated,
-            sage_acp_protocol::contract::EntityRevision::new(self.turn_revision)
-                .expect("turn revision"),
-            ProjectionRevision::new(self.next_revision).expect("projection revision"),
-        );
-        self.shared.0.lock().expect("shared").durable.push(events);
-        let projection_revision = ProjectionRevision::new(self.next_revision).expect("revision");
-        Box::pin(async move { Ok(JournalReceipt::committed(projection_revision, turn_cursor)) })
+            let turn_cursor = crate::store::AdapterTurnCursor::test_only(
+                self.turn_id.clone(),
+                self.turn_state,
+                DeliveryState::Correlated,
+                sage_acp_protocol::contract::EntityRevision::new(self.turn_revision)
+                    .expect("turn revision"),
+                ProjectionRevision::new(self.next_revision).expect("projection revision"),
+            );
+            self.shared.0.lock().expect("shared").durable.push(events);
+            let projection_revision =
+                ProjectionRevision::new(self.next_revision).expect("revision");
+            Ok(JournalReceipt::committed(projection_revision, turn_cursor))
+        };
+        std::future::ready(result)
     }
 
     fn try_rebind(mut self, intent: PumpIntent) -> Result<Self, (Self, PumpJournalError)> {
@@ -279,13 +282,12 @@ impl AdapterBatchJournal for FakeJournal {
         Ok(self)
     }
 
-    fn transition_permission<'a>(
-        &'a mut self,
-        _: &'a sage_acp_protocol::permissions::PermissionIntent,
+    fn transition_permission(
+        &mut self,
+        _: &sage_acp_protocol::permissions::PermissionIntent,
         state: ServerRequestState,
         _: i64,
-    ) -> Pin<Box<dyn Future<Output = Result<ProjectionRevision, PumpJournalError>> + Send + 'a>>
-    {
+    ) -> impl Future<Output = Result<ProjectionRevision, PumpJournalError>> + Send {
         self.next_revision += 1;
         self.shared
             .0
@@ -294,7 +296,7 @@ impl AdapterBatchJournal for FakeJournal {
             .permission_states
             .push(state);
         let revision = ProjectionRevision::new(self.next_revision).expect("revision");
-        Box::pin(async move { Ok(revision) })
+        std::future::ready(Ok(revision))
     }
 }
 

@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use sage_db::artifacts::MAX_CONTENT_BYTES;
+use sage_core::artifacts::MAX_CONTENT_BYTES;
 use serde_json::Value;
 
 use super::mcp_tools::ArtifactCapability;

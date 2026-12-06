@@ -1,4 +1,11 @@
-use super::*;
+use rusqlite::Connection;
+use sage_core::error::AppResult;
+
+use super::{
+    fingerprint::{self, SchemaClass},
+    invalid,
+    step::apply_step,
+};
 
 pub(super) const V21: &str = include_str!("../../migrations/021_acp_session_scope.sql");
 
@@ -19,6 +26,7 @@ pub(super) fn apply(connection: &mut Connection) -> AppResult<()> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::*;
     use super::*;
 
     #[test]

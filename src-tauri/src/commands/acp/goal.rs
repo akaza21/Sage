@@ -1,9 +1,21 @@
-use super::*;
-use sage_acp_core::goal::GoalAction;
-use sage_acp_protocol::contract::{
-    ClientIntentId, ProjectionRevision, RuntimeEpoch, SageAgentSessionId,
-};
 use serde::Deserialize;
+use tauri::State;
+
+use crate::state::AppState;
+use sage_acp_core::goal::GoalAction;
+use sage_acp_protocol::{
+    contract::{
+        ClientIntentId, ProjectGeneration, ProjectionRevision, RuntimeEpoch, SageAgentSessionId,
+        SageChatId, SageProjectId,
+    },
+    scheduler::RuntimeOwner,
+};
+use sage_acp_service::ipc::{
+    AcpIpcError, AcpMutationResponse, ActivateAcpSessionRequest, IntentError, validate_base_intent,
+};
+
+use super::errors::{intent_error, safe_message};
+use super::helpers::{mutation_response, snapshot_for};
 
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

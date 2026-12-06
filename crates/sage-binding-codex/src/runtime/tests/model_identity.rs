@@ -60,7 +60,8 @@ fn oversized_combined_config_preserves_identity_through_native_config_channel() 
         let channel = std::sync::Arc::new(sage_acp_store::session_config::ConfigChannel::default());
         channel.reserve(owner.clone());
         channel.publish(&owner);
-        let mut runtime = sage_acp_core::runtime::NativeRuntime::new(adapter);
+        let mut runtime: sage_acp_core::runtime::NativeRuntime =
+            sage_acp_core::runtime::NativeRuntime::new(adapter);
         runtime.attach_config(owner.clone(), std::sync::Arc::clone(&channel));
         let start = runtime
             .command(AdapterCommand::NewSession {

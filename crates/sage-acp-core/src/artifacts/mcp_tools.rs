@@ -1,8 +1,9 @@
+use sage_core::artifacts::{
+    ArtifactKind, ArtifactRecord, ArtifactRepository, CreateArtifactInput,
+    MAX_ANNOTATIONS_PER_ARTIFACT, MAX_CONTENT_BYTES, UpdateArtifactInput,
+};
 use sage_core::error::AppError;
 use sage_core::time::now_millis;
-use sage_db::artifacts::{
-    ArtifactKind, ArtifactStore, CreateArtifactInput, MAX_CONTENT_BYTES, UpdateArtifactInput,
-};
 use serde_json::{Value, json};
 
 pub use super::schema::artifact_mcp_tools;
@@ -29,8 +30,8 @@ pub fn map_store_error(error: AppError) -> ArtifactToolError {
     }
 }
 
-pub fn execute_artifact_tool(
-    store: &ArtifactStore,
+pub fn execute_artifact_tool<S: ArtifactRepository>(
+    store: &S,
     project_id: &str,
     chat_id: &str,
     turn_id: Option<String>,
@@ -239,25 +240,22 @@ fn mutation_result_json(summary: &ArtifactSummaryDto, message: String) -> Value 
     })
 }
 
-fn apply_resolved_annotations(
-    store: &ArtifactStore,
+fn apply_resolved_annotations<S: ArtifactRepository>(
+    store: &S,
     project_id: &str,
     chat_id: &str,
     artifact_id: &str,
     resolved_ids: Option<Vec<String>>,
     now_ms: i64,
-    record: sage_db::artifacts::ArtifactRecord,
-) -> Result<sage_db::artifacts::ArtifactRecord, ArtifactToolError> {
+    record: ArtifactRecord,
+) -> Result<ArtifactRecord, ArtifactToolError> {
     let Some(ids) = resolved_ids else {
         return Ok(record);
     };
     if ids.is_empty() {
         return Ok(record);
     }
-    for annotation_id in ids
-        .into_iter()
-        .take(sage_db::artifacts::MAX_ANNOTATIONS_PER_ARTIFACT)
-    {
+    for annotation_id in ids.into_iter().take(MAX_ANNOTATIONS_PER_ARTIFACT) {
         store
             .set_annotation_resolved(
                 project_id,

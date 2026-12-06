@@ -1,7 +1,11 @@
-use super::*;
+use rusqlite::Connection;
+use sage_core::error::AppResult;
 
-/// The schema version that keys browser operation terminals by their start.
-/// The migration's file name carries the same number; nothing else names it.
+use super::{
+    fingerprint::{self, SchemaClass},
+    invalid,
+    step::apply_step,
+};
 pub(super) const VERSION: u32 = 27;
 pub(super) const SQL: &str =
     include_str!("../../migrations/027_browser_operation_terminal_index.sql");
@@ -27,6 +31,7 @@ pub(super) fn apply(connection: &mut Connection) -> AppResult<()> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::*;
     use super::*;
 
     fn turn_index_schema() -> Connection {

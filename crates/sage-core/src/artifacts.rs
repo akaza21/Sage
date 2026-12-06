@@ -1,0 +1,161 @@
+use crate::error::{AppError, AppResult};
+
+pub const MAX_ARTIFACT_ID_BYTES: usize = 64;
+pub const MAX_SEGMENT_BYTES: usize = 128;
+pub const MAX_TITLE_BYTES: usize = 160;
+pub const MAX_SUMMARY_BYTES: usize = 400;
+pub const MAX_CONTENT_BYTES: usize = 512 * 1024;
+pub const MAX_ARTIFACTS_PER_CHAT: usize = 128;
+pub const MAX_VERSIONS_PER_ARTIFACT: i64 = 200;
+pub const MAX_ANNOTATIONS_PER_ARTIFACT: usize = 64;
+pub const MAX_ANNOTATION_QUOTE_BYTES: usize = 1024;
+pub const MAX_ANNOTATION_ANCHOR_BYTES: usize = 256;
+pub const MAX_ANNOTATION_COMMENT_BYTES: usize = 2048;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArtifactKind {
+    Markdown,
+    Diagram,
+    Html,
+}
+
+impl ArtifactKind {
+    pub fn parse(value: &str) -> AppResult<Self> {
+        match value {
+            "markdown" => Ok(Self::Markdown),
+            "diagram" => Ok(Self::Diagram),
+            "html" => Ok(Self::Html),
+            _ => Err(AppError::InvalidRequest(
+                "artifact kind must be one of markdown, diagram, or html".into(),
+            )),
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Markdown => "markdown",
+            Self::Diagram => "diagram",
+            Self::Html => "html",
+        }
+    }
+
+    pub const fn extension(self) -> &'static str {
+        match self {
+            Self::Markdown => "md",
+            Self::Diagram => "mmd",
+            Self::Html => "html",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreateArtifactInput {
+    pub project_id: String,
+    pub chat_id: String,
+    pub turn_id: Option<String>,
+    pub id: String,
+    pub title: String,
+    pub kind: ArtifactKind,
+    pub content: String,
+    pub summary: String,
+    pub actionable: bool,
+    pub now_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdateArtifactInput {
+    pub project_id: String,
+    pub chat_id: String,
+    pub turn_id: Option<String>,
+    pub id: String,
+    pub content: String,
+    pub summary: Option<String>,
+    pub title: Option<String>,
+    pub now_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArtifactVersionSummary {
+    pub version: i64,
+    pub title: String,
+    pub summary: String,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArtifactSummary {
+    pub id: String,
+    pub project_id: String,
+    pub chat_id: String,
+    pub turn_id: Option<String>,
+    pub title: String,
+    pub kind: ArtifactKind,
+    pub summary: String,
+    pub actionable: bool,
+    pub version: i64,
+    pub unresolved_annotation_count: usize,
+    pub resolved_annotation_count: usize,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub file_path: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArtifactAnnotation {
+    pub id: String,
+    pub project_id: String,
+    pub chat_id: String,
+    pub artifact_id: String,
+    pub version: i64,
+    pub quote: String,
+    pub anchor: String,
+    pub comment: String,
+    pub resolved: bool,
+    pub created_at: i64,
+    pub resolved_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArtifactRecord {
+    pub summary: ArtifactSummary,
+    pub content: String,
+    pub requested_version: i64,
+    pub versions: Vec<ArtifactVersionSummary>,
+    pub unresolved_annotations: Vec<ArtifactAnnotation>,
+    pub annotations: Vec<ArtifactAnnotation>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreateAnnotationInput {
+    pub id: String,
+    pub project_id: String,
+    pub chat_id: String,
+    pub artifact_id: String,
+    pub version: Option<i64>,
+    pub quote: String,
+    pub anchor: String,
+    pub comment: String,
+    pub now_ms: i64,
+}
+
+pub trait ArtifactRepository {
+    fn create_artifact(&self, input: &CreateArtifactInput) -> AppResult<ArtifactRecord>;
+    fn update_artifact(&self, input: &UpdateArtifactInput) -> AppResult<ArtifactRecord>;
+    fn list_artifacts(&self, project_id: &str, chat_id: &str) -> AppResult<Vec<ArtifactSummary>>;
+    fn read_artifact(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+        artifact_id: &str,
+        version: Option<i64>,
+    ) -> AppResult<ArtifactRecord>;
+    fn set_annotation_resolved(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+        artifact_id: &str,
+        annotation_id: &str,
+        resolved: bool,
+        now_ms: i64,
+    ) -> AppResult<bool>;
+}

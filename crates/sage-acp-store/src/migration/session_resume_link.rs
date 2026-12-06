@@ -1,7 +1,11 @@
-use super::*;
+use rusqlite::Connection;
+use sage_core::error::AppResult;
 
-/// The schema version that adds the session resume link. The migration's
-/// file name carries the same number; nothing else names it.
+use super::{
+    fingerprint::{self, SchemaClass},
+    invalid,
+    step::apply_step,
+};
 pub(super) const VERSION: u32 = 24;
 pub(super) const SQL: &str = include_str!("../../migrations/024_session_resume_link.sql");
 
@@ -20,6 +24,7 @@ pub(super) fn apply(connection: &mut Connection) -> AppResult<()> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::*;
     use super::*;
 
     fn upgraded() -> Connection {

@@ -6,6 +6,10 @@ import process from "node:process";
 import { acpTransportParityErrors } from "./acp-transport-parity.mjs";
 import { browserTestPolicyErrors } from "./browser-test-policy.mjs";
 import { cargoFeaturePolicyErrors } from "./cargo-feature-policy.mjs";
+import {
+  crateManifestHygieneErrors,
+  workspaceLayeringErrors,
+} from "./cargo-layering-policy.mjs";
 import { testSupportGraphErrors } from "./cargo-test-support-policy.mjs";
 import { cssHygienePolicyErrors } from "./css-hygiene-policy.mjs";
 import { cssInlineControlPolicyErrors } from "./css-inline-control-policy.mjs";
@@ -383,6 +387,7 @@ for (const [file, manifest] of [
   ...crateManifestPaths.map((file, index) => [file, crateManifests[index]]),
 ]) {
   for (const error of memberDependencyErrors(file, manifest)) fail(error);
+  for (const error of crateManifestHygieneErrors(file, manifest)) fail(error);
 }
 const cargoMetadata = JSON.parse(
   execFileSync(
@@ -396,6 +401,7 @@ const cargoMetadata = JSON.parse(
   ),
 );
 for (const error of testSupportGraphErrors(cargoMetadata)) fail(error);
+for (const error of workspaceLayeringErrors(cargoMetadata)) fail(error);
 const nativeLibrary = await readFile(
   path.join(root, "src-tauri/src/lib.rs"),
   "utf8",

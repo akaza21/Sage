@@ -1,33 +1,15 @@
-use super::*;
+use std::{sync::Arc, time::Instant};
 
-pub(in crate::service) struct LiveHostRecovery {
-    pub(in crate::service) owner: RuntimeOwner,
-    pub(in crate::service) host: Arc<RuntimeHost>,
-    pub(in crate::service) phase: LiveHostRecoveryPhase,
-}
+use crate::{
+    runtime::RuntimeHost,
+    service::{CodexSessionError, live_lanes::Lane},
+};
+use sage_acp_protocol::scheduler::RuntimeOwner;
 
-pub(in crate::service) enum LiveHostRecoveryPhase {
-    SendEffect,
-    CancelEffect,
-    ConfigEffect,
-    ReplacementPark,
-    NativeEnd,
-    NativeEndInFlight,
-    CloseEffect {
-        intent: crate::runtime::HostCloseIntent,
-    },
-    Closed {
-        intent: crate::runtime::HostCloseIntent,
-        outcome: crate::runtime::HostOutcome,
-        authority: ClosedShutdownAuthority,
-    },
-}
-
-pub(in crate::service) enum ClosedShutdownAuthority {
-    Host,
-    Token(crate::process::ZeroProcessToken),
-    Release(Option<ZeroProcessProof>),
-}
+use super::{
+    helpers::map_host_error,
+    types::{LiveHostRecovery, LiveHostRecoveryPhase, PendingCodexRecovery},
+};
 
 impl Lane<'_> {
     pub(in crate::service) fn has_replacement_park_recovery(&self) -> bool {

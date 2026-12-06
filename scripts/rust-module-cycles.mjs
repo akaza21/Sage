@@ -6,23 +6,34 @@ import { fileURLToPath } from "node:url";
 
 const BASELINE_FILE = "scripts/rust-module-cycles-baseline.json";
 
-const CARGO_MODULES_ARGS = [
-  "modules",
-  "dependencies",
-  "-p",
-  "sage",
-  "--lib",
-  "--no-externs",
-  "--no-fns",
-  "--no-sysroot",
-  "--no-traits",
-  "--no-types",
-  // cfg(windows) and cfg(unix) modules differ, so analyze one fixed target
-  // everywhere: the baseline then matches on every host, including the Linux
-  // CI lane that enforces it. No target std install is needed.
-  "--target",
-  "x86_64-unknown-linux-gnu",
-];
+const LIB_TARGET_KINDS = new Set([
+  "lib",
+  "rlib",
+  "dylib",
+  "cdylib",
+  "staticlib",
+  "proc-macro",
+]);
+
+function cargoModulesArgsForCrate(crateName) {
+  return [
+    "modules",
+    "dependencies",
+    "-p",
+    crateName,
+    "--lib",
+    "--no-externs",
+    "--no-fns",
+    "--no-sysroot",
+    "--no-traits",
+    "--no-types",
+    // cfg(windows) and cfg(unix) modules differ, so analyze one fixed target
+    // everywhere: the baseline then matches on every host, including the Linux
+    // CI lane that enforces it. No target std install is needed.
+    "--target",
+    "x86_64-unknown-linux-gnu",
+  ];
+}
 
 const NODE_DECLARATION = /^\s*"([^"]+)"\s*\[label="([^"|]*)\|/u;
 const EDGE_DECLARATION = /^\s*"([^"]+)"\s*->\s*"([^"]+)"/u;
@@ -91,6 +102,101 @@ export function compareCycleBaseline(currentPairs, baselinePairs) {
   return { added, resolved };
 }
 
+export function discoverWorkspaceLibCrates(metadata) {
+  const memberIds = new Set(metadata.workspace_members ?? []);
+  return (metadata.packages ?? [])
+    .filter(
+      (pkg) =>
+        memberIds.has(pkg.id) &&
+        (pkg.targets ?? []).some((target) =>
+          (target.kind ?? []).some((kind) => LIB_TARGET_KINDS.has(kind)),
+        ),
+    )
+    .map((pkg) => pkg.name)
+    .sort();
+}
+
+export function buildWorkspaceBaseline(currentByCrate) {
+  const crates = {};
+  let total = 0;
+  for (const crateName of Object.keys(currentByCrate).sort()) {
+    const pairs = [...new Set(currentByCrate[crateName])].sort();
+    crates[crateName] = { count: pairs.length, pairs };
+    total += pairs.length;
+  }
+  return { total, crates };
+}
+
+export function compareWorkspaceCycles(currentByCrate, baseline) {
+  if (
+    !baseline ||
+    typeof baseline.crates !== "object" ||
+    baseline.crates === null
+  ) {
+    throw new Error(`${BASELINE_FILE} is missing a "crates" object`);
+  }
+  const crateNames = [
+    ...new Set([
+      ...Object.keys(currentByCrate),
+      ...Object.keys(baseline.crates),
+    ]),
+  ].sort();
+
+  const crateResults = {};
+  let totalCurrent = 0;
+  let sumBaselineCounts = 0;
+  let totalAdded = 0;
+  let totalResolved = 0;
+  let failed = false;
+
+  for (const crateName of crateNames) {
+    const currentPairs = currentByCrate[crateName] ?? [];
+    const baselineEntry = baseline.crates[crateName];
+    const baselinePairs = baselineEntry?.pairs ?? [];
+    if (!Array.isArray(baselinePairs)) {
+      throw new Error(
+        `${BASELINE_FILE} entry for "${crateName}" is missing a "pairs" array`,
+      );
+    }
+    const baselineCount =
+      typeof baselineEntry?.count === "number"
+        ? baselineEntry.count
+        : baselinePairs.length;
+    const { added, resolved } = compareCycleBaseline(
+      currentPairs,
+      baselinePairs,
+    );
+    const exceeded = currentPairs.length > baselineCount;
+    if (added.length > 0 || exceeded) failed = true;
+    totalCurrent += currentPairs.length;
+    sumBaselineCounts += baselineCount;
+    totalAdded += added.length;
+    totalResolved += resolved.length;
+    crateResults[crateName] = {
+      currentCount: currentPairs.length,
+      baselineCount,
+      added,
+      resolved,
+      exceeded,
+    };
+  }
+
+  const totalBaseline =
+    typeof baseline.total === "number" ? baseline.total : sumBaselineCounts;
+  const totalExceeded = totalCurrent > totalBaseline;
+  if (totalExceeded) failed = true;
+
+  return {
+    failed,
+    totalCurrent,
+    totalBaseline,
+    totalExceeded,
+    totalAdded,
+    totalResolved,
+    crateResults,
+  };
+}
+
 function cargoModulesInstalled(rootDir) {
   try {
     execFileSync("cargo", ["modules", "--version"], {
@@ -103,8 +209,22 @@ function cargoModulesInstalled(rootDir) {
   }
 }
 
-function runCargoModules(rootDir) {
-  return execFileSync("cargo", CARGO_MODULES_ARGS, {
+function readWorkspaceMetadata(rootDir) {
+  const stdout = execFileSync(
+    "cargo",
+    ["metadata", "--no-deps", "--format-version", "1"],
+    {
+      cwd: rootDir,
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "inherit"],
+    },
+  );
+  return JSON.parse(stdout);
+}
+
+function runCargoModules(rootDir, crateName) {
+  return execFileSync("cargo", cargoModulesArgsForCrate(crateName), {
     cwd: rootDir,
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
@@ -115,8 +235,13 @@ function runCargoModules(rootDir) {
 async function readBaseline(rootDir) {
   const raw = await readFile(path.join(rootDir, BASELINE_FILE), "utf8");
   const baseline = JSON.parse(raw);
-  if (!Array.isArray(baseline.pairs)) {
-    throw new Error(`${BASELINE_FILE} is missing a "pairs" array`);
+  if (
+    !baseline ||
+    typeof baseline.crates !== "object" ||
+    baseline.crates === null ||
+    Array.isArray(baseline.crates)
+  ) {
+    throw new Error(`${BASELINE_FILE} is missing a "crates" object`);
   }
   return baseline;
 }
@@ -155,53 +280,68 @@ async function main(argv) {
     return 0;
   }
 
-  const pairs = findTwoWayModuleCycles(runCargoModules(rootDir));
+  const libCrates = discoverWorkspaceLibCrates(readWorkspaceMetadata(rootDir));
+  const currentByCrate = {};
+  for (const crateName of libCrates) {
+    currentByCrate[crateName] = findTwoWayModuleCycles(
+      runCargoModules(rootDir, crateName),
+    );
+  }
 
   if (args.has("--update")) {
-    const baseline = { count: pairs.length, pairs };
+    const baseline = buildWorkspaceBaseline(currentByCrate);
     await writeFile(
       path.join(rootDir, BASELINE_FILE),
       `${JSON.stringify(baseline, null, 2)}\n`,
       "utf8",
     );
     console.log(
-      `rust-module-cycles: updated ${BASELINE_FILE} (${pairs.length} two-way pairs)`,
+      `rust-module-cycles: updated ${BASELINE_FILE} (${baseline.total} two-way pairs across ${libCrates.length} crates)`,
     );
     return 0;
   }
 
   const baseline = await readBaseline(rootDir);
-  const baselineCount =
-    typeof baseline.count === "number" ? baseline.count : baseline.pairs.length;
-  const { added, resolved } = compareCycleBaseline(pairs, baseline.pairs);
-  let failed = false;
-  if (added.length > 0) {
-    failed = true;
-    console.error(
-      `rust-module-cycles: ${added.length} new two-way module dependency cycle(s):`,
-    );
-    for (const pair of added) console.error(`  + ${pair}`);
-  }
-  if (pairs.length > baselineCount) {
-    failed = true;
-    console.error(
-      `rust-module-cycles: cycle count ${pairs.length} exceeds baseline ${baselineCount}.`,
-    );
-  }
-  if (failed) {
+  const report = compareWorkspaceCycles(currentByCrate, baseline);
+  if (report.failed) {
+    for (const [crateName, result] of Object.entries(report.crateResults)) {
+      if (result.added.length > 0) {
+        console.error(
+          `rust-module-cycles: ${crateName} added ${result.added.length} new two-way module dependency cycle(s):`,
+        );
+        for (const pair of result.added) {
+          console.error(`  + [${crateName}] ${pair}`);
+        }
+      }
+      if (result.exceeded) {
+        console.error(
+          `rust-module-cycles: ${crateName} cycle count ${result.currentCount} exceeds baseline ${result.baselineCount}.`,
+        );
+      }
+    }
+    if (report.totalExceeded) {
+      console.error(
+        `rust-module-cycles: total cycle count ${report.totalCurrent} exceeds baseline ${report.totalBaseline}.`,
+      );
+    }
     console.error(
       "rust-module-cycles: break the cycle (move shared items to a lower module) instead of updating the baseline.",
     );
     return 1;
   }
-  if (resolved.length > 0) {
+
+  if (report.totalResolved > 0) {
     console.log(
-      `rust-module-cycles: ${resolved.length} baseline cycle(s) resolved; tighten with: node scripts/rust-module-cycles.mjs --update`,
+      `rust-module-cycles: ${report.totalResolved} baseline cycle(s) resolved; tighten with: node scripts/rust-module-cycles.mjs --update`,
     );
-    for (const pair of resolved) console.log(`  - ${pair}`);
+    for (const [crateName, result] of Object.entries(report.crateResults)) {
+      for (const pair of result.resolved) {
+        console.log(`  - [${crateName}] ${pair}`);
+      }
+    }
   }
   console.log(
-    `rust-module-cycles: passed (${pairs.length} two-way pairs, baseline ${baselineCount})`,
+    `rust-module-cycles: passed (${report.totalCurrent} two-way pairs across ${libCrates.length} crates, baseline ${report.totalBaseline})`,
   );
   return 0;
 }

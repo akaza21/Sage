@@ -73,10 +73,8 @@ impl RuntimeFactory for TestRuntimeFactory {
         self: Box<Self>,
         runtime_epoch: sage_acp_protocol::contract::RuntimeEpoch,
         session_id: sage_acp_protocol::contract::SageAgentSessionId,
-    ) -> Result<
-        crate::bindings::runtime::NativeRuntime,
-        crate::bindings::adapter::AdapterRuntimeError,
-    > {
+    ) -> Result<sage_acp_core::runtime::NativeRuntime, crate::bindings::adapter::AdapterRuntimeError>
+    {
         TEST_FACTORY_CONSTRUCTED.store(true, Ordering::Release);
         Box::new(self.0).construct(runtime_epoch, session_id)
     }

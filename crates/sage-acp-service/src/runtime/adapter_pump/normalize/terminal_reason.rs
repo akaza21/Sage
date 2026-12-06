@@ -1,5 +1,9 @@
-use super::{DurableAdapterEvent, NormalizedFact, TurnScope, TurnTerminalReason};
-use sage_acp_protocol::contract::SafeText;
+use sage_acp_protocol::{contract::SafeText, lifecycle::TurnTerminalReason};
+
+use super::super::{
+    coalescer::NormalizedFact,
+    events::{DurableAdapterEvent, TurnScope},
+};
 
 pub(super) fn normalize(
     scope: TurnScope,

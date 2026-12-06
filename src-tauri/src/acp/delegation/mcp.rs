@@ -156,15 +156,7 @@ pub(crate) fn agents_mcp_tools() -> Vec<Value> {
     ]
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Envelope {
-    jsonrpc: String,
-    id: Value,
-    method: String,
-    #[serde(default)]
-    params: Value,
-}
+use sage_acp_core::mcp::JsonRpcEnvelope;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -197,7 +189,7 @@ impl<P: AgentsOrchestrationPort> AgentsMcpServer<P> {
         {
             return None;
         }
-        let envelope: Envelope = match serde_json::from_value(value) {
+        let envelope: JsonRpcEnvelope = match serde_json::from_value(value) {
             Ok(e) => e,
             Err(_) => return Some(rpc_error(&Value::Null, -32600, "Invalid request")),
         };

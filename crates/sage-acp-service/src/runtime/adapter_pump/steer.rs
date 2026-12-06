@@ -1,7 +1,20 @@
 use sha2::{Digest, Sha256};
 
-use super::{coalescer::NormalizedFact, payload::payload_measure, *};
-use sage_acp_protocol::contract::{ContractError, SafeText};
+use crate::bindings::adapter::{HarnessAdapter, ResourceMapper};
+use sage_acp_protocol::{
+    contract::{ContractError, RequiredText, SafeText},
+    intent::{ExternalId, NormalizedPayload},
+    lifecycle::{ItemLifecycle, TurnState},
+};
+
+use super::{
+    AdapterPump,
+    batch_journal::AdapterBatchJournal,
+    coalescer::NormalizedFact,
+    error::AdapterPumpError,
+    events::DurableAdapterEvent,
+    payload::{hex, payload_measure},
+};
 
 pub(crate) fn steered_prompt_item(
     prompt: &crate::transcript_quote::Prompt,

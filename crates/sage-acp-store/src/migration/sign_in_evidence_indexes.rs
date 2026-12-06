@@ -1,4 +1,11 @@
-use super::*;
+use rusqlite::Connection;
+use sage_core::error::AppResult;
+
+use super::{
+    fingerprint::{self, SchemaClass},
+    invalid,
+    step::apply_step,
+};
 
 pub(super) const VERSION: u32 = 33;
 pub(super) const SQL: &str = include_str!("../../migrations/033_sign_in_evidence_indexes.sql");
@@ -20,6 +27,7 @@ pub(super) fn apply(connection: &mut Connection) -> AppResult<()> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::*;
     use super::*;
     use crate::store::commands::sign_in_evidence::{RefusalCommand, command_terminal_at};
     use rusqlite::{params, types::Value};

@@ -9,7 +9,7 @@ use std::{
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::pool::SharedHostKey;
+use super::types::SharedHostKey;
 use super::*;
 use crate::{
     bindings::codex::{CodexBindingRegistration, CodexProjectRootAuthority, CodexRuntime},

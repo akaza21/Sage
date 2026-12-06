@@ -6,7 +6,7 @@ const cargoConfiguration = [
   "--features",
   testFeatures().join(","),
 ];
-const cargoTest = ["cargo", "test", ...cargoConfiguration];
+const cargoNextest = ["cargo", "nextest", "run", ...cargoConfiguration];
 // Playwright specs share the tests/ui tree with Vitest files but run under
 // Playwright only.
 const vitestExclude = ["--exclude", "tests/ui/**/*.spec.ts"];
@@ -53,20 +53,25 @@ export const steps = {
     "acp-adversarial-fixture",
   ],
   "rust-parallel": [
-    ...cargoTest,
-    "--",
-    "--skip",
-    "commands::git::mutation::tests::",
-    "--skip",
-    "app_preview",
+    ...cargoNextest,
+    "--no-fail-fast",
+    "-E",
+    "not (test(~commands::git::mutation::tests::) | test(~app_preview))",
   ],
   "rust-git-proc": [
-    ...cargoTest,
-    "commands::git::mutation::tests::",
-    "--",
+    ...cargoNextest,
+    "--no-fail-fast",
     "--test-threads=1",
+    "-E",
+    "test(~commands::git::mutation::tests::)",
   ],
-  "rust-preview": [...cargoTest, "app_preview", "--", "--test-threads=1"],
+  "rust-preview": [
+    ...cargoNextest,
+    "--no-fail-fast",
+    "--test-threads=1",
+    "-E",
+    "test(~app_preview)",
+  ],
   "clippy-browser-bridge": [
     "cargo",
     "clippy",

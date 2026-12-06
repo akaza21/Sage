@@ -1,5 +1,12 @@
-use super::super::*;
-use super::{CompletedPumpParts, PumpHandoff};
+use crate::{
+    bindings::adapter::{AdapterCommand, EgressResolution, HarnessAdapter, ResourceMapper},
+    core::host::ActiveTurnIntent,
+};
+
+use super::super::{
+    AdapterPump, CompletedPumpParts, PumpHandoff, batch_journal::AdapterBatchJournal,
+    error::AdapterPumpError,
+};
 
 impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPumpParts<A, J, R> {
     pub(crate) fn write_close_session(

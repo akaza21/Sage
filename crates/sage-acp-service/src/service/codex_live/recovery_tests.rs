@@ -6,13 +6,18 @@ use std::{
     time::Duration,
 };
 
-use super::live_recovery::{LiveHostRecovery, LiveHostRecoveryPhase};
+use std::sync::Arc;
+
+use super::super::types::{
+    ActivationAbortIntent, LiveHostRecovery, LiveHostRecoveryPhase, PendingCodexRecovery,
+};
 use super::*;
+use crate::service::{AcpService, CodexSessionError};
 use crate::test_support::ProjectCreateStore;
 use crate::test_support::WorkbenchStore;
 use crate::test_support::runtime::*;
 use crate::{
-    runtime::{DriverMailbox, LiveRunnerHandle},
+    runtime::{CoordinatorActivationJournal, DriverMailbox, LiveRunnerHandle, RuntimeHost},
     store::{ActivateSessionCommand, StartSessionCommand},
 };
 use sage_acp_protocol::{

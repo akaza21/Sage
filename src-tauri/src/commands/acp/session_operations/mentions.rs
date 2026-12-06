@@ -1,16 +1,19 @@
-//! Steer carries no mentions: every binding that accepts it sends its text
-//! alone, so a resolved file would never reach the harness.
-use super::*;
 use crate::project_registry::ProjectRegistryStore;
-use sage_acp_protocol::{contract::SageAgentSessionId, intent::BindingId};
+use crate::state::AppState;
+use sage_acp_protocol::{
+    contract::{SageAgentSessionId, SageChatId, SageProjectId},
+    intent::BindingId,
+};
 use sage_acp_service::{
+    ipc::SendAcpTurnFailure,
     prompt_mentions::{MentionRoot, Mentions, mention_tokens, resolve},
     transcript_quote::Prompt,
 };
 use sage_workspace::Workspace;
 
-/// The `@` tokens of `typed`, the person's own text: never attached context,
-/// which may quote untrusted pages.
+use super::super::errors::{internal_error, store_error};
+use super::prompt_not_dispatched;
+
 pub(super) fn tokens(typed: &Prompt) -> Vec<String> {
     mention_tokens(typed.as_str())
         .into_iter()

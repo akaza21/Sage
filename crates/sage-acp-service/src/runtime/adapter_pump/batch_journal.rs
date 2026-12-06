@@ -1,11 +1,11 @@
-use std::{future::Future, pin::Pin};
+use std::future::Future;
 
-use crate::store::AdapterTurnCursor;
+use crate::{core::host::PumpIntent, store::AdapterTurnCursor};
 use sage_acp_protocol::{
     contract::ProjectionRevision, lifecycle::ServerRequestState, permissions::PermissionIntent,
 };
 
-use super::{DurableAdapterEvent, PumpIntent};
+use super::events::DurableAdapterEvent;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct JournalReceipt {
@@ -56,20 +56,19 @@ pub enum PumpJournalError {
 }
 
 pub(crate) trait AdapterBatchJournal: Send {
-    fn commit<'a>(
-        &'a mut self,
+    fn commit(
+        &mut self,
         events: Vec<DurableAdapterEvent>,
         actual_bytes: usize,
-    ) -> Pin<Box<dyn Future<Output = Result<JournalReceipt, PumpJournalError>> + Send + 'a>>;
+    ) -> impl Future<Output = Result<JournalReceipt, PumpJournalError>> + Send;
 
-    fn transition_permission<'a>(
-        &'a mut self,
-        _intent: &'a PermissionIntent,
+    fn transition_permission(
+        &mut self,
+        _intent: &PermissionIntent,
         _state: ServerRequestState,
         _now_millis: i64,
-    ) -> Pin<Box<dyn Future<Output = Result<ProjectionRevision, PumpJournalError>> + Send + 'a>>
-    {
-        Box::pin(async { Err(PumpJournalError::Rejected) })
+    ) -> impl Future<Output = Result<ProjectionRevision, PumpJournalError>> + Send {
+        async { Err(PumpJournalError::Rejected) }
     }
 
     #[cfg(feature = "fixture")]

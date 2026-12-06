@@ -100,15 +100,16 @@ Layer 3 (Store & Bindings): sage-acp-store,
                             sage-binding-acp, sage-binding-codex
 Layer 4 (Service & Domain): sage-acp-service, sage-browser, sage-dev-bridge (feature-gated)
 Layer 5 (Tauri Shell):      sage (src-tauri: Tauri commands, AppState, windows, wiring)
-Dev-Only Fixtures:          sage-test-support, sage-test-fixtures ([dev-dependencies] only)
+Dev / Feature-Gated:        sage-test-support ([dev-dependencies] / optional test-support),
+                            sage-test-fixtures ([dev-dependencies] / optional fixture feature)
 ```
 
 ### Rust Layering Invariants
 
-1. **Only the shell imports Tauri:** `deny.toml` `[bans]` restricts `tauri` to the app shell (`sage`) and Tauri plugins. Crates below the shell depend on narrow traits (event sink, settings reader, project root authority) instead of `&AppState` or `tauri::*`.
-2. **One-way crate graph, no new module cycles:** Bindings depend down on `sage-acp-core` and `sage-acp-protocol`, never upward into `store`, `runtime`, or `service`. Module-level two-way cycles are ratcheted and must never increase.
-3. **Test fixtures stay out of production:** `sage-test-support`, `sage-test-fixtures`, and `test-support` features are reachable only from `[dev-dependencies]` (enforced by `scripts/cargo-test-support-policy.mjs`).
-4. **Curated crate APIs and error ownership:** Every newly extracted crate keeps internals `pub(crate)`, enables `unreachable_pub`, owns its own `thiserror` error enum, and sets `doctest = false`.
+1. **Only the shell imports Tauri, `wry`, or `tao`:** `deny.toml` `[bans]` restricts `tauri`, `tauri-plugin-dialog`, `tauri-plugin-fs`, `tauri-runtime`, `tauri-runtime-wry`, `wry`, and `tao` to the app shell (`sage`) and Tauri's own internal wrappers, and `scripts/cargo-layering-policy.mjs` rejects any direct or transitive normal dependency on `tauri*`, `wry`, or `tao` from any workspace member other than `sage`. Crates below the shell depend on narrow traits (event sink, settings reader, project root authority) instead of `&AppState` or `tauri::*`.
+2. **One-way crate graph, no new module cycles:** No crate below `sage` depends on `sage`, no binding crate (`sage-binding-*`) depends on another binding crate, and bindings never depend upward into `sage-acp-store`, `sage-acp-service`, `sage-browser`, or `sage-dev-bridge` (with one temporary allowlisted seam edge in `scripts/cargo-layering-policy.mjs` for `sage-browser -> sage-acp-service` until S3 removes it). Module-level two-way cycles are ratcheted per crate across every workspace library target (`scripts/rust-module-cycles.mjs`) and must never increase.
+3. **Test fixtures stay out of production:** `sage-test-support` and `test-support` features are reachable only from `[dev-dependencies]` (plus the reviewed optional `test-support` feature on `sage-git`, enforced by `scripts/cargo-test-support-policy.mjs`). `sage-test-fixtures` is never a non-optional normal dependency anywhere in the workspace (enforced by `scripts/cargo-layering-policy.mjs` and `scripts/cargo-feature-policy.mjs`); `sage` enables it only behind the opt-in `acp-fixture` feature.
+4. **Workspace lints and `doctest = false` hygiene:** Every workspace member manifest (`src-tauri/Cargo.toml` and `crates/*/Cargo.toml`) inherits `[lints] workspace = true` and sets `[lib] doctest = false` so `cargo nextest` covers every test target (enforced by `scripts/cargo-layering-policy.mjs`). Newly extracted crates keep internals `pub(crate)` and own their own error types.
 5. **Diagnostics target parity:** Log filtering accepts every `sage_*` workspace crate, not only `sage_lib`.
 
 ## 8. Frontend Layering Rules
