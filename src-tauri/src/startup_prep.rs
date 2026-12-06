@@ -1,11 +1,9 @@
-use std::{fs, time::Instant};
+use std::{fs, path::PathBuf, time::Instant};
 
 use sage_core::error::{AppError, AppResult};
 use sage_db::database::Database;
 
-use crate::{
-    acp, browser, launch_profile::LaunchProfile, launch_trace, settings_store::SettingsStore,
-};
+use crate::{browser, launch_profile::LaunchProfile, launch_trace, settings_store::SettingsStore};
 
 pub(crate) struct ParallelStores {
     pub database: AppResult<Database>,
@@ -13,16 +11,16 @@ pub(crate) struct ParallelStores {
     pub passwords: browser::passwords::PasswordsState,
 }
 
-/// Opens independent durable stores (`sage.db` vs `settings.db`, `pi-bridge`,
-/// password vault metadata, and optional WebView2 user-data directory) in
-/// parallel once `ProfileLock` guarantees exclusive profile ownership.
 pub(crate) fn open_parallel_stores(profile: &LaunchProfile) -> ParallelStores {
     let durable_dir = profile.durable_dir().to_path_buf();
     let webview_dir = profile.webview_dir().map(ToOwned::to_owned);
     let (settings, passwords, parallel_prep_ms, database) = std::thread::scope(|scope| {
         let prep_handle = scope.spawn(move || {
             let started = Instant::now();
-            acp::bindings::pi::bridge::install::use_profile_copy(durable_dir.join("pi-bridge"));
+            sage_binding_pi::bridge::install::use_profile_copy(
+                pi_bridge_resources(),
+                durable_dir.join("pi-bridge"),
+            );
             if let Some(dir) = webview_dir.as_deref() {
                 let _ = fs::create_dir_all(dir);
             }
@@ -54,4 +52,20 @@ pub(crate) fn open_parallel_stores(profile: &LaunchProfile) -> ParallelStores {
         settings,
         passwords,
     }
+}
+
+fn pi_bridge_resources() -> Option<PathBuf> {
+    if cfg!(test) || tauri::is_dev() {
+        return sage_binding_pi::bridge::install::checkout_root();
+    }
+    let package = tauri::utils::PackageInfo {
+        name: "Sage".into(),
+        version: env!("CARGO_PKG_VERSION").parse().ok()?,
+        authors: "",
+        description: "",
+        crate_name: "sage",
+    };
+    tauri::utils::platform::resource_dir(&package, &tauri::Env::default())
+        .ok()
+        .map(|dir| dir.join("_up_"))
 }

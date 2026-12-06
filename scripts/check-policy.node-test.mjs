@@ -97,16 +97,17 @@ test("package resources admit only the pinned Pi bridge bytes", async () => {
 
   const changed = mkdtempSync(path.join(tmpdir(), "sage-resource-policy-"));
   try {
-    const target = path.join(changed, bridge.path);
+    const changedRoot = path.join(changed, "src-tauri");
+    const target = path.join(changedRoot, bridge.path);
     mkdirSync(path.dirname(target), { recursive: true });
     const bytes = readFileSync(path.join(tauriRoot, bridge.path));
     bytes[bytes.length - 1] ^= 1;
     writeFileSync(target, bytes);
-    assert.deepEqual(await check({ tauriRoot: changed }), [
+    assert.deepEqual(await check({ tauriRoot: changedRoot }), [
       `Curated package resource drifted: ${bridge.path}`,
     ]);
     rmSync(target);
-    assert.deepEqual(await check({ tauriRoot: changed }), [
+    assert.deepEqual(await check({ tauriRoot: changedRoot }), [
       `Curated package resource is missing: ${bridge.path}`,
     ]);
   } finally {

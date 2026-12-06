@@ -121,8 +121,7 @@ fn curated_metadata_rejects_malformed_or_over_cap_tables() {
         include_bytes!("../../../../sage-binding-claude/src/known_commands.json").as_slice(),
         include_bytes!("../../../../../src-tauri/src/acp/bindings/codex/known_commands.json")
             .as_slice(),
-        include_bytes!("../../../../../src-tauri/src/acp/bindings/pi/known_commands.json")
-            .as_slice(),
+        include_bytes!("../../../../sage-binding-pi/src/known_commands.json").as_slice(),
     ] {
         let table = KnownCommandTable::parse(bytes).unwrap();
         assert!(!table.0.is_empty());

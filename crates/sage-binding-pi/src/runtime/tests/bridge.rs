@@ -1,0 +1,495 @@
+use super::*;
+use crate::bridge::Refusal;
+use sage_acp_protocol::{access_mode::SessionAccessMode, permissions::PermissionDecision};
+use std::path::PathBuf;
+#[path = "bridge_native.rs"]
+mod native;
+#[path = "bridge_rows.rs"]
+mod rows;
+#[test]
+fn pi_bridge_journey_asked_allowed_and_single_use_write_emits_saved_pair() {
+    let mut j = Journey::new(SessionAccessMode::WorkspaceWrite);
+    let batch = j.prepare("write", json!({"path":"a.txt","content":"new content"}));
+    assert!(matches!(
+        batch.events(),
+        [AdapterEvent::PermissionRequest { .. }]
+    ));
+    assert!(!j.root.join("a.txt").exists());
+    j.allow();
+    assert!(!j.root.join("a.txt").exists());
+    let batch = j.dialog("commit-1", "sage.pi.commit.v1", "tool-1");
+    assert!(
+        matches!(batch.events(), [AdapterEvent::Item { .. }, AdapterEvent::FilePair { old_text, new_text, .. }] if old_text.is_empty() && new_text == "new content")
+    );
+    assert_eq!(request(&batch.egress()[0])["value"], "written");
+    assert_eq!(
+        std::fs::read_to_string(j.root.join("a.txt")).unwrap(),
+        "new content"
+    );
+    let replay = j.dialog("commit-2", "sage.pi.commit.v1", "tool-1");
+    assert_eq!(
+        request(&replay.egress()[0])["value"],
+        Refusal::NotApproved.message()
+    );
+    assert!(j.runtime.bridge.as_ref().unwrap().pending.is_none());
+}
+#[test]
+fn pi_bridge_journey_read_only_denies_edits_and_commands_without_side_effects() {
+    for (mode, tool, args, refusal) in [
+        (
+            SessionAccessMode::ReadOnly,
+            "write",
+            json!({"path":"a.txt","content":"bad"}),
+            Refusal::ReadOnly,
+        ),
+        (
+            SessionAccessMode::ReadOnly,
+            "bash",
+            json!({"command":"touch a.txt"}),
+            Refusal::ReadOnly,
+        ),
+    ] {
+        let mut j = Journey::new(mode);
+        let batch = j.prepare(tool, args);
+        assert!(batch.events().is_empty());
+        assert_eq!(request(&batch.egress()[0])["value"], refusal.message());
+        assert!(!j.root.join("a.txt").exists());
+    }
+}
+#[test]
+fn extension_tool_approvals_work_in_both_access_modes_and_free_the_pending_slot() {
+    for mode in [
+        SessionAccessMode::ReadOnly,
+        SessionAccessMode::WorkspaceWrite,
+    ] {
+        let mut j = Journey::new(mode);
+        let batch = j.prepare("fixture_echo", json!({"text":"hello", "path":17}));
+        let [
+            AdapterEvent::PermissionRequest {
+                payload:
+                    NormalizedPayload::PermissionRequest {
+                        category, summary, ..
+                    },
+                ..
+            },
+        ] = &batch.events()[1..]
+        else {
+            panic!("extension approval: {:?}", batch.events());
+        };
+        assert_eq!(*category, ToolCategory::Extension);
+        let args = summary
+            .as_str()
+            .strip_prefix("Allow extension tool fixture_echo?\n")
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(args).unwrap(),
+            json!({"text":"hello", "path":17})
+        );
+        j.allow();
+        assert!(j.runtime.bridge.as_ref().unwrap().pending.is_none());
+        let next = j.prepare_as("tool-2", "prepare-2", "another_tool", json!({}));
+        assert!(matches!(
+            next.events(),
+            [
+                AdapterEvent::Item { .. },
+                AdapterEvent::PermissionRequest { .. }
+            ]
+        ));
+        let deny = j
+            .runtime
+            .command(AdapterCommand::ResolvePermission {
+                request_id: SageServerRequestId::parse("prepare-2").unwrap(),
+                decision: PermissionDecision::DENY,
+            })
+            .unwrap();
+        j.runtime.commit_mandatory_egress(deny.token()).unwrap();
+        assert_eq!(
+            deliver(&mut j.runtime, deny)["value"],
+            Refusal::Denied.message()
+        );
+        assert!(j.runtime.bridge.as_ref().unwrap().pending.is_none());
+    }
+}
+#[test]
+fn extension_names_and_schemas_are_not_interpreted_as_managed_tools_and_oversize_is_refused() {
+    let mut j = Journey::new(SessionAccessMode::ReadOnly);
+    j.runtime
+        .ingest(
+            &frame(
+                json!({"type":"tool_execution_start","toolCallId":"custom-write",
+        "toolName":"write","args":{"path":17}}),
+            ),
+            &Mapper,
+        )
+        .unwrap();
+    let batch = j.dialog(
+        "custom-approval",
+        "sage.pi.prepare.v1",
+        &json!({
+            "version":1,"toolCallId":"custom-write","tool":"write","kind":"extension",
+            "label":"Custom writer","args":{"path":17}
+        })
+        .to_string(),
+    );
+    assert!(
+        matches!(batch.events(), [AdapterEvent::Item { payload: NormalizedPayload::ToolCall {
+        category: ToolCategory::Extension, label, .. }, .. }, AdapterEvent::PermissionRequest {
+        payload: NormalizedPayload::PermissionRequest { category: ToolCategory::Extension, summary, .. }, ..
+    }] if label.as_str() == "Custom writer" && summary.as_str() == "Allow extension tool write (Custom writer)?\n{\"path\":17}")
+    );
+    let allow = j
+        .runtime
+        .command(AdapterCommand::ResolvePermission {
+            request_id: SageServerRequestId::parse("custom-approval").unwrap(),
+            decision: PermissionDecision::AllowOnce,
+        })
+        .unwrap();
+    assert_eq!(deliver(&mut j.runtime, allow)["value"], "approved");
+    let ended = j
+        .runtime
+        .ingest(
+            &frame(json!({"type":"tool_execution_end",
+                "toolCallId":"custom-write", "toolName":"write", "isError":false,
+                "result":{"content":[{"type":"text","text":"Custom operation complete"}]}
+            })),
+            &Mapper,
+        )
+        .unwrap();
+    assert!(
+        matches!(ended.events(), [AdapterEvent::Item { payload: NormalizedPayload::ToolCall {
+        category: ToolCategory::Extension, output_summary: Some(output), .. }, ..
+    }] if output.as_str() == "Custom operation complete")
+    );
+
+    for bytes in [65_536, 262_144] {
+        let mut j = Journey::new(SessionAccessMode::WorkspaceWrite);
+        let batch = j.prepare("fixture_echo", json!({"text":"x".repeat(bytes)}));
+        assert!(batch.events().is_empty());
+        assert_eq!(
+            request(&batch.egress()[0])["value"],
+            Refusal::TooLarge.message()
+        );
+        assert!(j.runtime.bridge.as_ref().unwrap().pending.is_none());
+    }
+}
+#[test]
+fn pi_bridge_journey_conflict_and_unwritten_approval_deny_commit() {
+    let mut j = Journey::new(SessionAccessMode::WorkspaceWrite);
+    j.prepare("write", json!({"path":"a.txt","content":"agent"}));
+    let early = j.dialog("commit-early", "sage.pi.commit.v1", "tool-1");
+    assert_eq!(
+        request(&early.egress()[0])["value"],
+        Refusal::NotApproved.message()
+    );
+    assert!(!j.root.join("a.txt").exists());
+    let mut j = Journey::new(SessionAccessMode::WorkspaceWrite);
+    j.prepare("write", json!({"path":"a.txt","content":"agent"}));
+    j.allow();
+    std::fs::write(j.root.join("a.txt"), "user").unwrap();
+    let conflict = j.dialog("commit-conflict", "sage.pi.commit.v1", "tool-1");
+    assert_eq!(
+        request(&conflict.egress()[0])["value"],
+        Refusal::Changed.message()
+    );
+    assert_eq!(
+        std::fs::read_to_string(j.root.join("a.txt")).unwrap(),
+        "user"
+    );
+}
+#[test]
+fn pi_bridge_journey_denied_permission_and_cancel_clear_pending_bytes() {
+    let mut j = Journey::new(SessionAccessMode::WorkspaceWrite);
+    j.prepare("write", json!({"path":"a.txt","content":"agent"}));
+    let deny = j
+        .runtime
+        .command(AdapterCommand::ResolvePermission {
+            request_id: SageServerRequestId::parse("prepare-1").unwrap(),
+            decision: PermissionDecision::DENY,
+        })
+        .unwrap();
+    j.runtime.commit_mandatory_egress(deny.token()).unwrap();
+    assert_eq!(
+        deliver(&mut j.runtime, deny)["value"],
+        Refusal::Denied.message()
+    );
+    assert!(j.runtime.bridge.as_ref().unwrap().pending.is_none());
+    assert!(!j.root.join("a.txt").exists());
+    let mut j = Journey::new(SessionAccessMode::WorkspaceWrite);
+    j.prepare("write", json!({"path":"a.txt","content":"agent"}));
+    j.runtime.command(AdapterCommand::Cancel).unwrap();
+    assert!(j.runtime.bridge.as_ref().unwrap().pending.is_none());
+}
+
+#[test]
+fn a_written_refusal_reason_reaches_the_bridge_after_sages_fixed_lead() {
+    let mut j = Journey::new(SessionAccessMode::WorkspaceWrite);
+    assert!(j.runtime.snapshot().permission_reject_reason);
+    let card = j.prepare("write", json!({"path":"a.txt","content":"agent"}));
+    assert!(card.events().iter().any(|event| matches!(
+        event,
+        AdapterEvent::PermissionRequest {
+            payload: sage_acp_protocol::intent::NormalizedPayload::PermissionRequest {
+                accepts_deny_reason: true,
+                ..
+            },
+            ..
+        }
+    )));
+    let deny = j
+        .runtime
+        .command(AdapterCommand::ResolvePermission {
+            request_id: SageServerRequestId::parse("prepare-1").unwrap(),
+            decision: PermissionDecision::Deny(
+                sage_acp_protocol::permissions::DenyReason::parse("approved").unwrap(),
+            ),
+        })
+        .unwrap();
+    j.runtime.commit_mandatory_egress(deny.token()).unwrap();
+
+    assert_eq!(
+        deliver(&mut j.runtime, deny)["value"],
+        format!("{}: approved", Refusal::Denied.message())
+    );
+    assert!(!j.root.join("a.txt").exists());
+    let plain = Journey::with_bridge(SessionAccessMode::WorkspaceWrite, false);
+    assert!(!plain.runtime.snapshot().permission_reject_reason);
+}
+
+#[test]
+fn pi_bridge_write_authority_ends_with_the_turn_that_granted_it() {
+    let mut j = Journey::new(SessionAccessMode::WorkspaceWrite);
+    j.prepare("write", json!({"path":"a.txt","content":"agent"}));
+    j.allow();
+    j.settle();
+    assert!(j.runtime.bridge.as_ref().unwrap().pending.is_none());
+    let stale = j.dialog("commit-stale", "sage.pi.commit.v1", "tool-1");
+    assert_eq!(
+        request(&stale.egress()[0])["value"],
+        Refusal::Inactive.message()
+    );
+
+    j.turn("read-only-turn", SessionAccessMode::ReadOnly);
+    let batch = j.prepare_as(
+        "tool-2",
+        "prepare-2",
+        "write",
+        json!({"path":"a.txt","content":"later"}),
+    );
+    assert!(batch.events().is_empty());
+    assert_eq!(
+        request(&batch.egress()[0])["value"],
+        Refusal::ReadOnly.message()
+    );
+    assert!(!j.root.join("a.txt").exists());
+}
+
+#[test]
+fn pi_without_admitted_bridge_refuses_write_dialogs_even_in_write_mode() {
+    let mut j = Journey::with_bridge(SessionAccessMode::WorkspaceWrite, false);
+    let body = json!({"version":1,"toolCallId":"tool-1","tool":"write","args":{"path":"a.txt","content":"agent"}});
+    let batch = j.dialog("prepare-1", "sage.pi.prepare.v1", &body.to_string());
+    assert!(batch.events().is_empty());
+    assert_eq!(
+        request(&batch.egress()[0])["value"],
+        Refusal::Unsupported.message()
+    );
+    let commit = j.dialog("commit-1", "sage.pi.commit.v1", "tool-1");
+    assert_eq!(
+        request(&commit.egress()[0])["value"],
+        Refusal::Unsupported.message()
+    );
+    assert!(!j.root.join("a.txt").exists());
+}
+
+#[test]
+fn pi_bridge_rejects_sensitive_and_oversized_dialog_ids() {
+    let mut j = Journey::new(SessionAccessMode::WorkspaceWrite);
+    for id in [
+        "".to_owned(),
+        "x".repeat(513),
+        "/private/identity".to_owned(),
+    ] {
+        let result = j.runtime.ingest(&frame(json!({"type":"extension_ui_request", "method":"input","id":id,"title":"sage.pi.prepare.v1","placeholder":"{}"})), &Mapper);
+        assert!(result.is_err());
+    }
+    assert!(j.runtime.bridge.as_ref().unwrap().pending.is_none());
+}
+
+#[test]
+fn pi_bridge_refuses_protected_aliases_and_paths_the_prompt_cannot_show() {
+    let mut j = Journey::new(SessionAccessMode::WorkspaceWrite);
+    std::fs::create_dir(j.root.join(".git")).unwrap();
+    std::fs::write(j.root.join(".git").join("config"), "[core]\n").unwrap();
+    let long = format!("{}.txt", "d".repeat(480));
+    for (index, path) in [
+        ".GIT/config",
+        ".Git/hooks/pre-commit",
+        "GIT~1/config",
+        ".git./config",
+        "NODE_M~1/pkg.js",
+        "notes. ",
+        "line\nbreak.txt",
+        "right\u{202e}txt.exe",
+        long.as_str(),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let batch = j.prepare_as(
+            &format!("tool-{index}"),
+            &format!("prepare-{index}"),
+            "write",
+            json!({"path":path,"content":"[core]\n\tfsmonitor = calc\n"}),
+        );
+        assert!(batch.events().is_empty(), "{path:?}");
+        assert_eq!(
+            request(&batch.egress()[0])["value"],
+            Refusal::ProtectedPath.message(),
+            "{path:?}"
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(j.root.join(".git").join("config")).unwrap(),
+        "[core]\n"
+    );
+    assert!(j.runtime.bridge.as_ref().unwrap().pending.is_none());
+}
+
+#[test]
+fn pi_bridge_expired_prompt_is_withdrawn_durably_and_frees_the_turn() {
+    let mut j = Journey::new(SessionAccessMode::WorkspaceWrite);
+    j.prepare("write", json!({"path":"a.txt","content":"first"}));
+    let waiting = j
+        .runtime
+        .ingest(
+            &frame(json!({
+                "type":"extension_ui_request", "method":"input", "id":"waiting", "title":"Name?"
+            })),
+            &Mapper,
+        )
+        .unwrap();
+    assert!(matches!(waiting.events(), [AdapterEvent::Absorbed]));
+    let withdrawn = j.dialog("withdraw-1", "sage.pi.withdraw.v1", "tool-1");
+    assert!(matches!(
+        withdrawn.events(),
+        [AdapterEvent::PermissionResolved { external_request_id, state, .. }]
+            if external_request_id.as_str() == "prepare-1"
+                && *state == sage_acp_protocol::lifecycle::ServerRequestState::Cancelled
+    ));
+    assert_eq!(
+        request(&withdrawn.egress()[0])["value"],
+        Refusal::Withdrawn.message()
+    );
+    assert!(j.runtime.bridge.as_ref().unwrap().pending.is_none());
+    assert!(j.runtime.answers_delivered(&Mapper).unwrap().is_none());
+    let reply = withdrawn.into_parts().1.remove(0);
+    if reply.token().is_mandatory() {
+        j.runtime.commit_mandatory_egress(reply.token()).unwrap();
+    }
+    j.runtime
+        .resolve_egress(reply.token().clone(), EgressResolution::Queued)
+        .unwrap();
+    assert!(j.runtime.answers_delivered(&Mapper).unwrap().is_none());
+    j.runtime
+        .resolve_egress(reply.into_token(), EgressResolution::Written)
+        .unwrap();
+    let next = j
+        .runtime
+        .answers_delivered(&Mapper)
+        .unwrap()
+        .expect("withdrawal releases the waiting question");
+    assert!(
+        matches!(next.events(), [AdapterEvent::PermissionRequest { external_request_id, .. }] if external_request_id.as_str() == "waiting")
+    );
+    let reply = j
+        .runtime
+        .command(AdapterCommand::ResolvePermission {
+            request_id: SageServerRequestId::parse("waiting").unwrap(),
+            decision: PermissionDecision::Answer(
+                serde_json::from_value(json!([{"questionId":"answer","text":"Ada"}])).unwrap(),
+            ),
+        })
+        .unwrap();
+    assert_eq!(
+        deliver(&mut j.runtime, reply),
+        json!({"type":"extension_ui_response","id":"waiting","value":"Ada"})
+    );
+    assert!(j.runtime.answers_delivered(&Mapper).unwrap().is_none());
+    assert!(
+        j.runtime
+            .command(AdapterCommand::ResolvePermission {
+                request_id: SageServerRequestId::parse("prepare-1").unwrap(),
+                decision: PermissionDecision::AllowOnce,
+            })
+            .is_err()
+    );
+    let next = j.prepare_as(
+        "tool-2",
+        "prepare-2",
+        "write",
+        json!({"path":"a.txt","content":"second"}),
+    );
+    assert!(matches!(
+        next.events(),
+        [AdapterEvent::PermissionRequest { .. }]
+    ));
+    assert!(!j.root.join("a.txt").exists());
+}
+
+#[test]
+fn pi_bridge_approval_recorded_before_expiry_still_commits() {
+    let mut j = Journey::new(SessionAccessMode::WorkspaceWrite);
+    j.prepare("write", json!({"path":"a.txt","content":"agent"}));
+    j.allow();
+    let settled = j.dialog("withdraw-1", "sage.pi.withdraw.v1", "tool-1");
+    assert!(settled.events().is_empty());
+    assert_eq!(request(&settled.egress()[0])["value"], "approved");
+    let commit = j.dialog("commit-1", "sage.pi.commit.v1", "tool-1");
+    assert_eq!(request(&commit.egress()[0])["value"], "written");
+    assert_eq!(
+        std::fs::read_to_string(j.root.join("a.txt")).unwrap(),
+        "agent"
+    );
+}
+#[test]
+fn pi_bridge_journey_shell_command_asks_and_its_approval_frees_the_slot() {
+    let mut j = Journey::new(SessionAccessMode::WorkspaceWrite);
+    let batch = j.prepare("bash", json!({"command":"cargo test"}));
+    let [AdapterEvent::PermissionRequest { payload, .. }] = batch.events() else {
+        panic!("a command did not ask: {:?}", batch.events());
+    };
+    let NormalizedPayload::PermissionRequest {
+        category, summary, ..
+    } = payload
+    else {
+        panic!("not a permission payload");
+    };
+    assert_eq!(*category, sage_acp_protocol::intent::ToolCategory::Execute);
+    assert!(
+        summary.as_str().ends_with("\ncargo test"),
+        "{}",
+        summary.as_str()
+    );
+    j.allow();
+    assert!(j.runtime.bridge.as_ref().unwrap().pending.is_none());
+    let commit = j.dialog("commit-1", "sage.pi.commit.v1", "tool-1");
+    assert_eq!(
+        request(&commit.egress()[0])["value"],
+        Refusal::NotApproved.message()
+    );
+    let replay = j.prepare_as(
+        "tool-1",
+        "prepare-2",
+        "bash",
+        json!({"command":"cargo test"}),
+    );
+    assert_eq!(
+        request(&replay.egress()[0])["value"],
+        Refusal::Replayed.message()
+    );
+    let next = j.prepare_as("tool-2", "prepare-3", "bash", json!({"command":"ls"}));
+    assert!(matches!(
+        next.events(),
+        [AdapterEvent::PermissionRequest { .. }]
+    ));
+}

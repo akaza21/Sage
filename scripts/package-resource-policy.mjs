@@ -10,7 +10,7 @@ import path from "node:path";
 // Changing the script, or adding any other resource, must update this pin.
 export const curatedPackageResources = Object.freeze([
   Object.freeze({
-    path: "src/acp/bindings/pi/bridge/extension.mjs",
+    path: "../crates/sage-binding-pi/src/bridge/extension.mjs",
     bytes: 13145,
     sha256: "6f680922e0765d4ec3e91655c232b242af0c3559b8cc84bc2ba57c3d8c8e5216",
   }),

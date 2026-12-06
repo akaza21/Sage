@@ -3223,6 +3223,7 @@ dependencies = [
  "sage-acp-protocol",
  "sage-acp-store",
  "sage-binding-claude",
+ "sage-binding-pi",
  "sage-core",
  "sage-db",
  "sage-dev-bridge",
@@ -3349,6 +3350,32 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "sage-binding-pi"
+version = "0.0.0"
+dependencies = [
+ "libc",
+ "rusqlite",
+ "sage-acp-core",
+ "sage-acp-protocol",
+ "sage-acp-store",
+ "sage-core",
+ "sage-domain",
+ "sage-images",
+ "sage-project",
+ "sage-test-support",
+ "sage-workspace",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.19",
+ "time",
+ "tokio",
+ "tracing",
+ "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
