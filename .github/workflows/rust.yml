@@ -68,12 +68,12 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/rust-setup
-      - uses: taiki-e/install-action@1919c4a95903d2c33e4a221102edca87309fc14b # v2
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2
         with:
           tool: cargo-machete@0.9.1
       # The module-cycle ratchet analyzes a fixed Linux target, so one runner
       # enforces it for every platform.
-      - uses: taiki-e/install-action@1919c4a95903d2c33e4a221102edca87309fc14b # v2
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2
         if: runner.os == 'Linux'
         with:
           tool: cargo-modules@0.27.0
@@ -143,7 +143,7 @@ jobs:
       - uses: ./.github/actions/rust-setup
       # nextest runs each test in its own process. Every crate sets
       # `doctest = false`, so it covers everything `cargo test` ran.
-      - uses: taiki-e/install-action@1919c4a95903d2c33e4a221102edca87309fc14b # v2
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2
         with:
           tool: cargo-nextest@0.9.152
       # The parallel phase includes the shared-contract suites
