@@ -16,6 +16,11 @@ on:
         type: boolean
         required: false
         default: true
+      save_cache:
+        description: Save the Rust caches on main (only the lanes pull requests restore do)
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -68,6 +73,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/rust-setup
+        with:
+          save-cache: ${{ inputs.save_cache }}
       - uses: taiki-e/install-action@1919c4a95903d2c33e4a221102edca87309fc14b # v2
         with:
           tool: cargo-machete@0.9.1
@@ -102,11 +109,6 @@ jobs:
           start=$SECONDS
           cargo clippy --workspace --lib --features "${{ matrix.lint-features }}" -- -D warnings
           echo "| clippy --lib | $((SECONDS - start)) |" >> "$GITHUB_STEP_SUMMARY"
-      - name: Clippy, browser bridge
-        run: |
-          start=$SECONDS
-          cargo clippy -p sage --all-targets --features browser-bridge -- -D warnings
-          echo "| clippy browser-bridge | $((SECONDS - start)) |" >> "$GITHUB_STEP_SUMMARY"
       # Feature-only dependencies are listed in the root Cargo.toml under
       # [workspace.metadata.cargo-machete].
       - name: Unused dependencies (cargo machete)
@@ -141,6 +143,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/rust-setup
+        with:
+          save-cache: ${{ inputs.save_cache }}
       # nextest runs each test in its own process. Every crate sets
       # `doctest = false`, so it covers everything `cargo test` ran.
       - uses: taiki-e/install-action@1919c4a95903d2c33e4a221102edca87309fc14b # v2
@@ -183,6 +187,13 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/rust-setup
+        with:
+          save-cache: ${{ inputs.save_cache }}
+      # The browser-bridge configuration builds only in this job, so its
+      # Clippy pass and its tests share one runner and one cache instead of
+      # compiling the feature set again in the lint job.
+      - name: Clippy, browser bridge
+        run: cargo clippy -p sage --all-targets --features browser-bridge -- -D warnings
       - run: "cargo test -p sage --features browser-bridge --lib dev_bridge::"
       - run: cargo check -p sage --release --lib
         if: inputs.check_release

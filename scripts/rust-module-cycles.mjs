@@ -167,7 +167,10 @@ export function compareWorkspaceCycles(currentByCrate, baseline) {
       baselinePairs,
     );
     const exceeded = currentPairs.length > baselineCount;
-    if (added.length > 0 || exceeded) failed = true;
+    // A resolved pair (or a count above the current one) is a stale entry
+    // that would let the cycle return unnoticed: it fails until tightened.
+    const stale = resolved.length > 0 || currentPairs.length < baselineCount;
+    if (added.length > 0 || exceeded || stale) failed = true;
     totalCurrent += currentPairs.length;
     sumBaselineCounts += baselineCount;
     totalAdded += added.length;
@@ -178,19 +181,22 @@ export function compareWorkspaceCycles(currentByCrate, baseline) {
       added,
       resolved,
       exceeded,
+      stale,
     };
   }
 
   const totalBaseline =
     typeof baseline.total === "number" ? baseline.total : sumBaselineCounts;
   const totalExceeded = totalCurrent > totalBaseline;
-  if (totalExceeded) failed = true;
+  const totalStale = totalCurrent < totalBaseline;
+  if (totalExceeded || totalStale) failed = true;
 
   return {
     failed,
     totalCurrent,
     totalBaseline,
     totalExceeded,
+    totalStale,
     totalAdded,
     totalResolved,
     crateResults,
@@ -324,22 +330,31 @@ async function main(argv) {
         `rust-module-cycles: total cycle count ${report.totalCurrent} exceeds baseline ${report.totalBaseline}.`,
       );
     }
-    console.error(
-      "rust-module-cycles: break the cycle (move shared items to a lower module) instead of updating the baseline.",
+    const regressed =
+      report.totalAdded > 0 ||
+      report.totalExceeded ||
+      Object.values(report.crateResults).some((result) => result.exceeded);
+    if (regressed) {
+      console.error(
+        "rust-module-cycles: break the cycle (move shared items to a lower module) instead of updating the baseline.",
+      );
+    }
+    const anyCrateStale = Object.values(report.crateResults).some(
+      (result) => result.stale,
     );
+    if (report.totalResolved > 0 || report.totalStale || anyCrateStale) {
+      console.error(
+        `rust-module-cycles: stale baseline (${report.totalResolved} resolved pair(s), total ${report.totalCurrent} below baseline ${report.totalBaseline}); tighten with: node scripts/rust-module-cycles.mjs --update`,
+      );
+      for (const [crateName, result] of Object.entries(report.crateResults)) {
+        for (const pair of result.resolved) {
+          console.error(`  - [${crateName}] ${pair}`);
+        }
+      }
+    }
     return 1;
   }
 
-  if (report.totalResolved > 0) {
-    console.log(
-      `rust-module-cycles: ${report.totalResolved} baseline cycle(s) resolved; tighten with: node scripts/rust-module-cycles.mjs --update`,
-    );
-    for (const [crateName, result] of Object.entries(report.crateResults)) {
-      for (const pair of result.resolved) {
-        console.log(`  - [${crateName}] ${pair}`);
-      }
-    }
-  }
   console.log(
     `rust-module-cycles: passed (${report.totalCurrent} two-way pairs across ${libCrates.length} crates, baseline ${report.totalBaseline})`,
   );

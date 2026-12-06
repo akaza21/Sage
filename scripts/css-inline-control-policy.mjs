@@ -1,12 +1,4 @@
-import { readFile } from "node:fs/promises";
-import path from "node:path";
-
-/** Blanks comments so they cannot hold a rule, keeping newlines. */
-function stripComments(source) {
-  return source.replace(/\/\*[\s\S]*?(?:\*\/|$)/gu, (match) =>
-    match.replace(/[^\n]/gu, " "),
-  );
-}
+import { lineAt, maskCssComments, readSourceFiles } from "./lib/css-source.mjs";
 
 const ABSOLUTE = /(?:^|[;{\s])position\s*:\s*absolute\b/iu;
 // An inline-axis offset of a whole containing block (`100%`, `-100%`,
@@ -27,7 +19,7 @@ const BESIDE_PARENT =
 export function controlsBesideParent(files) {
   const findings = [];
   for (const { relativePath, source } of files) {
-    const css = stripComments(source);
+    const css = maskCssComments(source);
     for (const block of css.matchAll(/\{([^{}]*)\}/gu)) {
       const body = block[1];
       if (!ABSOLUTE.test(body)) continue;
@@ -35,7 +27,7 @@ export function controlsBesideParent(files) {
       if (!offset) continue;
       const at = block.index + 1 + offset.index;
       findings.push({
-        line: css.slice(0, at).split("\n").length + (offset[0][0] === "\n"),
+        line: lineAt(css, at) + (offset[0][0] === "\n"),
         property: offset[1].toLowerCase(),
         relativePath,
       });
@@ -45,12 +37,7 @@ export function controlsBesideParent(files) {
 }
 
 export async function cssInlineControlPolicyErrors(root, cssFiles) {
-  const files = await Promise.all(
-    cssFiles.map(async (relativePath) => ({
-      relativePath: relativePath.split(path.sep).join("/"),
-      source: await readFile(path.join(root, relativePath), "utf8"),
-    })),
-  );
+  const files = await readSourceFiles(root, cssFiles);
   return controlsBesideParent(files).map(
     ({ line, property, relativePath }) =>
       `${relativePath}:${line} positions an absolute box beside its parent (${property}: 100%); make the control a flex item inside its parent instead.`,

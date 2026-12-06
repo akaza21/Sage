@@ -1,5 +1,5 @@
 {
-  "count": 161,
+  "count": 160,
   "entries": [
     "export:src/app/PerfDiagnosticsOverlay.tsx:PerfDiagnosticsPanel",
     "export:src/app/acpProjectionCache.ts:MAX_CACHED_ACP_BYTES",
@@ -28,7 +28,6 @@
     "export:src/features/browser/browserClipboard.ts:copyPngToClipboard",
     "export:src/features/browser/browserSuggestions.ts:suggestedSitesWithTitles",
     "export:src/features/chat/acp/ArtifactCard.tsx:ArtifactCard",
-    "export:src/features/chat/acp/ChatMarkdownFileRefCache.ts:peekChatFileRefCache",
     "export:src/features/chat/acp/streamTail.ts:MAX_STREAM_RUNS",
     "export:src/features/chat/acp/subagentActivity.ts:MAX_SUBAGENT_GROUP_ITEMS",
     "export:src/features/chat/acp/turnOwnerHelpers.ts:validTurnOwner",
