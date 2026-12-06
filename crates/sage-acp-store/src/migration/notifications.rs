@@ -2,26 +2,23 @@ use rusqlite::Connection;
 use sage_core::error::AppResult;
 
 use super::{
-    fingerprint::{self, SchemaClass},
-    invalid,
-    step::apply_step,
+    fingerprint::SchemaClass,
+    step::{InPlaceStep, apply_in_place},
 };
 
 pub(super) const V22: &str = include_str!("../../migrations/022_turn_notifications.sql");
 
 pub(super) fn apply(connection: &mut Connection) -> AppResult<()> {
-    match fingerprint::classify_connection(connection)? {
-        schema if schema.has_reached(SchemaClass::CurrentV22) => {
-            return Ok(());
-        }
-        SchemaClass::CurrentV21 => {}
-        _ => return invalid("turn notifications require exact schema v22"),
-    }
-    apply_step(connection, 22, V22)?;
-    if fingerprint::classify_connection(connection)? != SchemaClass::CurrentV22 {
-        return invalid("database did not reach exact schema v22");
-    }
-    Ok(())
+    apply_in_place(
+        connection,
+        &InPlaceStep {
+            target: SchemaClass::CurrentV22,
+            version: 22,
+            sql: V22,
+            requires: "turn notifications require exact schema v22",
+            reached: "database did not reach exact schema v22",
+        },
+    )
 }
 
 #[cfg(test)]

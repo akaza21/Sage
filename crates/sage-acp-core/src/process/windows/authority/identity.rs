@@ -18,14 +18,15 @@ impl TreeControl {
             return Ok(cached.clone());
         }
         let process = self.0.process.raw();
+        // SAFETY: the supervisor retains the live root process handle for the call.
         let process_id = unsafe { GetProcessId(process) };
         let mut creation = windows_sys::Win32::Foundation::FILETIME::default();
         let mut exit = windows_sys::Win32::Foundation::FILETIME::default();
         let mut kernel = windows_sys::Win32::Foundation::FILETIME::default();
         let mut user = windows_sys::Win32::Foundation::FILETIME::default();
-        // SAFETY: the supervisor retains query access to the live root handle,
-        // and all FILETIME outputs are writable for the duration of the call.
         if process_id == 0
+            // SAFETY: the supervisor retains query access to the live root handle,
+            // and all FILETIME outputs are writable for the duration of the call.
             || unsafe { GetProcessTimes(process, &mut creation, &mut exit, &mut kernel, &mut user) }
                 == 0
         {

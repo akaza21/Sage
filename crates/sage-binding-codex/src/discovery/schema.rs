@@ -1,10 +1,8 @@
 use serde_json::{Map, Value, json};
 
+pub(super) use sage_acp_core::adapter::NoResources;
 use sage_acp_core::transport::{Frame, OutboundFrame};
-use sage_acp_protocol::{
-    contract::RequiredText,
-    intent::{SafeResourceRef, UnavailableResourceReason},
-};
+use sage_acp_protocol::contract::RequiredText;
 use sage_core::limits::LIMITS;
 
 use super::{CodexDiscoveryError, CodexModelSnapshot, DiscoveryRequest};
@@ -146,16 +144,5 @@ fn model_text<'a>(
         Err(CodexDiscoveryError::ModelCatalog)
     } else {
         Ok(value)
-    }
-}
-
-pub(super) struct NoResources;
-
-impl sage_acp_core::adapter::ResourceMapper for NoResources {
-    fn map_existing(
-        &self,
-        _absolute_path: &str,
-    ) -> Result<SafeResourceRef, UnavailableResourceReason> {
-        Err(UnavailableResourceReason::Unsupported)
     }
 }

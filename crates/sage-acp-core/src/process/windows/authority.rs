@@ -75,6 +75,7 @@ impl TreeControl {
 
     fn wait_handle_observation(&self) -> Result<WaitHandleObservation, LaunchError> {
         let process = self.0.process.raw();
+        // SAFETY: the supervisor retains the live root process handle for the call.
         let process_id = unsafe { GetProcessId(process) };
         if process_id == 0 {
             return Err(LaunchError::ContainmentFailure);

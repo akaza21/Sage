@@ -6,6 +6,7 @@ use windows_sys::Win32::System::Threading::{INFINITE, WaitForSingleObject};
 use sage_process::error::LaunchError;
 
 pub(super) fn observe_exit(handle: HANDLE) -> Result<(), LaunchError> {
+    // SAFETY: callers pass a process handle they keep open for the whole wait.
     match unsafe { WaitForSingleObject(handle, INFINITE) } {
         WAIT_OBJECT_0 => Ok(()),
         _ => Err(LaunchError::ContainmentFailure),
@@ -13,6 +14,7 @@ pub(super) fn observe_exit(handle: HANDLE) -> Result<(), LaunchError> {
 }
 
 pub(super) fn try_observe_exit(handle: HANDLE) -> Result<bool, LaunchError> {
+    // SAFETY: callers pass a process handle they keep open for the call.
     match unsafe { WaitForSingleObject(handle, 0) } {
         WAIT_OBJECT_0 => Ok(true),
         WAIT_TIMEOUT => Ok(false),
