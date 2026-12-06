@@ -1,13 +1,9 @@
-//! Curated bridge authority. Retains at most one 512 KiB old/new pair or one
-//! shell command or 64 KiB extension request awaiting approval.
 mod extension;
 pub(crate) mod files;
 pub(crate) mod install;
 pub(crate) mod path;
 mod refusal;
 pub(crate) mod write;
-#[cfg(feature = "acp-fixture")]
-pub(crate) use refusal::MAX_REPLY_BYTES;
 pub(crate) use refusal::Refusal;
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_workspace::Workspace;
@@ -19,10 +15,7 @@ pub(crate) struct Bridge {
     pub pending: Option<Pending>,
     pub writes: u8,
     pub used: std::collections::BTreeSet<String>,
-    /// The last tool whose approval reached Pi. Pi may have expired the
-    /// dialog first and ask again by withdrawing; the approval still stands.
     pub approved_tool: Option<String>,
-    /// Tools whose approval the user declined this turn; at most `used`.
     pub declined: std::collections::BTreeSet<String>,
 }
 pub(crate) struct Pending {

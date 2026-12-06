@@ -3230,6 +3230,7 @@ dependencies = [
  "sage-images",
  "sage-process",
  "sage-project",
+ "sage-test-fixtures",
  "sage-test-support",
  "sage-voice",
  "sage-workspace",
@@ -3422,6 +3423,22 @@ dependencies = [
  "sage-test-support",
  "sage-workspace",
  "thiserror 2.0.19",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "sage-test-fixtures"
+version = "0.0.0"
+dependencies = [
+ "base64 0.22.1",
+ "sage-acp-core",
+ "sage-acp-protocol",
+ "sage-core",
+ "sage-project",
+ "serde",
+ "serde_json",
+ "sha2",
+ "uuid",
  "windows-sys 0.61.2",
 ]
 

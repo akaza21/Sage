@@ -158,7 +158,7 @@ test("Claude approvals follow a populated setup turn and settle the intended sec
 });
 test("fixture resource substitution joins root-relative path components natively", () => {
   const source = readFileSync(
-    new URL("../src-tauri/src/acp/fixture/wire_acp.rs", import.meta.url),
+    new URL("../crates/sage-test-fixtures/src/fixture/wire_acp.rs", import.meta.url),
     "utf8",
   );
   assert.match(source, /strip_prefix\("\$ROOT\/"\)/u);
@@ -216,7 +216,7 @@ test("native Codex cases hydrate Goal with the case's admitted model page", () =
 
 test("curated Codex journeys hydrate Models and Goal before the first turn", () => {
   const source = readFileSync(
-    new URL("../src-tauri/src/acp/fixture/cases.rs", import.meta.url),
+    new URL("../crates/sage-test-fixtures/src/fixture/cases.rs", import.meta.url),
     "utf8",
   );
   const cases = [...source.matchAll(/"([^"]+)",\s+r#"(\[.*?\])"#/gu)]

@@ -1,0 +1,29 @@
+[package]
+name = "sage-test-fixtures"
+description = "Adversarial ACP fixture engine: frozen cases, wire replay and the fixture adapter, compiled only with the fixture feature."
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+base64.workspace = true
+sage-acp-core.workspace = true
+sage-acp-protocol.workspace = true
+sage-core.workspace = true
+sage-project.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+uuid.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[features]
+fixture = ["sage-acp-protocol/fixture"]

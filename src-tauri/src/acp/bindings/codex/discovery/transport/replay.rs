@@ -1,6 +1,3 @@
-//! A replay case is one scripted session, so it cannot also serve a separate
-//! discovery run. Its discovery answers come from the case itself (see
-//! `fixture::native_case_discovery_reply`).
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 
 use serde_json::Value;
@@ -22,8 +19,11 @@ use super::{
     AdmittedDiscovery,
 };
 
+pub(super) type DiscoveryReply = fn(&str, &Value) -> Option<Value>;
+
 struct ReplayTransport<'a> {
     case: &'a str,
+    reply: DiscoveryReply,
     binding: &'a AdmittedCodexBinding,
     replies: VecDeque<Frame>,
     runtime_epoch: u64,
@@ -37,9 +37,7 @@ impl DiscoveryTransport for ReplayTransport<'_> {
         if request.get("id").is_none() {
             return FrameWriteOutcome::Complete;
         }
-        match crate::acp::fixture::native_case_discovery_reply(self.case, &request)
-            .and_then(|reply| frame_of(&reply))
-        {
+        match (self.reply)(self.case, &request).and_then(|reply| frame_of(&reply)) {
             Some(reply) => {
                 self.replies.push_back(reply);
                 FrameWriteOutcome::Complete
@@ -80,6 +78,7 @@ pub(super) fn discover(
     project_root: CodexProjectRootAuthority,
     runtime_epoch: RuntimeEpoch,
     deadline: CodexDiscoveryDeadline,
+    reply: DiscoveryReply,
 ) -> Result<AdmittedDiscovery, CodexDiscoveryRunError> {
     let case = binding
         .desktop_fixture_case()
@@ -87,6 +86,7 @@ pub(super) fn discover(
     let mut protocol = CodexDiscoveryProtocol::from_admitted_binding(&binding, runtime_epoch);
     let mut transport = ReplayTransport {
         case,
+        reply,
         binding: &binding,
         replies: VecDeque::new(),
         runtime_epoch: runtime_epoch.get(),

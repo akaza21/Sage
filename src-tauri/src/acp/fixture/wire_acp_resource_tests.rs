@@ -2,10 +2,48 @@ use std::sync::Arc;
 
 use sha2::{Digest, Sha256};
 
-use super::*;
 use crate::acp::attached_context::files::{Resource, Resources};
+use sage_test_fixtures::{FixtureError, WireState, execute_with_io};
+use serde_json::{Value, json};
+use std::io::Cursor;
 
 const CASE: &str = "custom-acp-embedded-resources";
+const SESSION: &str = "fixture-persisted-session-1";
+
+fn replay_steps(requests: &str, steps: &[Value]) -> Result<Vec<Value>, FixtureError> {
+    let mut state = WireState::new();
+    let mut output = Vec::new();
+    let mut input = Cursor::new(requests.as_bytes().to_vec());
+    for step in steps {
+        execute_with_io(step, &mut state, &mut input, &mut output, &mut Vec::new())?;
+    }
+    Ok(String::from_utf8(output)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect())
+}
+
+fn journey(id: &str) -> Vec<Value> {
+    let case = sage_acp_protocol::native_cases::JOURNEY_CASES
+        .iter()
+        .find(|case| case.id == id)
+        .unwrap_or_else(|| panic!("missing {id}"));
+    serde_json::from_str(case.steps_json).unwrap()
+}
+
+fn replay(id: &str, requests: &[Value]) -> Vec<Value> {
+    let lines: String = requests
+        .iter()
+        .map(|request| {
+            format!(
+                "{request}
+"
+            )
+        })
+        .collect();
+    replay_steps(&lines, &journey(id)).unwrap()
+}
 
 fn sha256(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
@@ -29,9 +67,9 @@ fn session(first: &Value, second: &Value) -> Vec<Value> {
     vec![
         json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}),
         json!({"jsonrpc":"2.0","id":2,"method":"session/new","params":{}}),
-        json!({"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":super::acp::SESSION,"prompt":first}}),
-        json!({"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{"sessionId":super::acp::SESSION,"prompt":second}}),
-        json!({"jsonrpc":"2.0","id":5,"method":"session/close","params":{"sessionId":super::acp::SESSION}}),
+        json!({"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":SESSION,"prompt":first}}),
+        json!({"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{"sessionId":SESSION,"prompt":second}}),
+        json!({"jsonrpc":"2.0","id":5,"method":"session/close","params":{"sessionId":SESSION}}),
     ]
 }
 

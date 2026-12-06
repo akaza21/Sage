@@ -1,16 +1,13 @@
 #![cfg(feature = "acp-fixture")]
 
-#[cfg(any(windows, test))]
-mod adapter;
-mod cases;
 #[cfg(all(test, windows))]
 mod characterization_external_tests;
 #[cfg(test)]
 mod child;
 #[cfg(test)]
+mod codex_menu_tests;
+#[cfg(test)]
 mod coverage;
-#[cfg(any(test, all(windows, debug_assertions)))]
-mod discovery;
 #[cfg(all(test, windows))]
 mod external_delivery_tests;
 #[cfg(all(test, windows))]
@@ -21,61 +18,48 @@ mod external_fixture_runtime;
 mod external_fixture_support;
 #[cfg(all(test, windows))]
 mod external_tests;
-mod generated_cases;
+#[cfg(test)]
+mod frozen_tests;
 #[cfg(test)]
 mod host;
-mod interpreter;
 #[cfg(test)]
 mod ledger_limit_tests;
 #[cfg(test)]
 mod oracle;
-mod process_ops;
 #[cfg(all(test, windows))]
 mod resume_external_tests;
 #[cfg(test)]
 mod test_support;
 #[cfg(all(test, windows))]
 mod windows_literal_tests;
-mod wire;
 #[cfg(test)]
-pub(crate) use wire::title_wire;
-mod wire_payload;
+mod wire_acp_resource_tests;
+#[cfg(test)]
+mod wire_native_projection_tests;
+#[cfg(test)]
+mod wire_parity_tests;
+#[cfg(test)]
+mod wire_pi_activation_tests;
 
-use std::ffi::OsString;
-
-use self::cases::FixtureInvocation;
+#[cfg(test)]
+mod adapter {
+    pub(crate) use sage_test_fixtures::FixtureAdapter;
+}
+#[cfg(test)]
+mod generated_cases {
+    pub(crate) use sage_test_fixtures::{FROZEN_CASES, FrozenCase, FrozenOwner, FrozenPhase};
+}
+#[cfg(test)]
+mod wire {
+    pub(crate) use sage_test_fixtures::capture_steps;
+}
 
 #[cfg(windows)]
-pub(crate) use adapter::FixtureAdapter;
+pub(crate) use sage_test_fixtures::FixtureAdapter;
 #[cfg(any(test, all(windows, debug_assertions)))]
-pub(crate) use discovery::native_case_discovery_reply;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FixtureError {
-    DeferredCase,
-    ExpandedLimit,
-    HostOracleRequired,
-    InstructionLimit,
-    InvalidArguments,
-    Io,
-    UnknownStep,
-}
-
-pub fn is_native_replay_case(case: &str) -> bool {
-    sage_acp_protocol::native_cases::JOURNEY_CASES
-        .iter()
-        .any(|entry| entry.id == case)
-}
-
+pub(crate) use sage_test_fixtures::native_case_discovery_reply;
 #[cfg(test)]
-pub(crate) use wire::{
+pub(crate) use sage_test_fixtures::{
     child_opened_wire_for_test, claude_sdk_wire_for_test, codex_user_input_wire_for_test,
-    pi_journey_steps_for_test, replay_native, run_pi_step_for_test,
+    pi_journey_steps_for_test, replay_native, run_pi_step_for_test, title_wire,
 };
-
-pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<i32, FixtureError> {
-    interpreter::execute(FixtureInvocation::parse(arguments)?)
-}
-
-#[cfg(test)]
-mod tests;
