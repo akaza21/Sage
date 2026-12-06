@@ -56,7 +56,8 @@ fn oversized_codex_catalog_reaches_shared_admission_through_wire_ingress() {
     runtime
         .resolve_egress(query.into_token(), EgressResolution::Queued)
         .unwrap();
-    let mut runtime = sage_acp_core::runtime::NativeRuntime::new(runtime);
+    let mut runtime: sage_acp_core::runtime::NativeRuntime =
+        sage_acp_core::runtime::NativeRuntime::new(runtime);
     let skills: Vec<_> = (0..600)
         .map(|i| skill(&format!("cmd{i:03}"), true))
         .collect();
@@ -345,7 +346,7 @@ fn an_oversized_skills_reply_tells_the_menu_the_list_changed() {
         sink_seen.lock().unwrap().push(notice.revision);
     }));
     channel.reserve(owner.clone());
-    let mut runtime = NativeRuntime::new(codex);
+    let mut runtime: NativeRuntime = NativeRuntime::new(codex);
     runtime.attach_commands(owner, Arc::clone(&channel));
     let egress = runtime.discover_commands().unwrap().expect("skills/list");
     let id = request_id(&egress);
@@ -528,7 +529,8 @@ fn explicit_refresh_skips_cache_coalesces_wire_requests_and_keeps_equal_authorit
 
 #[test]
 fn a_new_codex_thread_reads_skills_without_force_reload() {
-    let mut runtime = sage_acp_core::runtime::NativeRuntime::new(fixture_runtime());
+    let mut runtime: sage_acp_core::runtime::NativeRuntime =
+        sage_acp_core::runtime::NativeRuntime::new(fixture_runtime());
     let egress = runtime.command(AdapterCommand::Initialize).unwrap();
     let id = request_id(&egress);
     runtime

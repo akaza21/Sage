@@ -1,3 +1,4 @@
+use crate::session_title::{is_line_break, title_line};
 use unicode_segmentation::UnicodeSegmentation;
 
 const PREFIX_BYTES: usize = 4096;
@@ -26,23 +27,17 @@ fn trailing_punctuation(value: char) -> bool {
     matches!(value, '?' | '!' | '.' | ',' | ':' | ';' | '…')
 }
 
-/// A bounded, deterministic summary of the first nonblank prompt line. Harness
-/// and user titles keep their own sanitization and length rules.
-pub(in crate::chat_title) fn prompt_title(text: &str) -> Option<String> {
+pub fn prompt_title(text: &str) -> Option<String> {
     let mut end = text.len().min(PREFIX_BYTES);
     while !text.is_char_boundary(end) {
         end -= 1;
     }
     let (line, prefix_truncated) =
         text[..end]
-            .split_inclusive(super::is_line_break)
+            .split_inclusive(is_line_break)
             .find_map(|segment| {
-                super::title_line(segment, PREFIX_BYTES).map(|line| {
-                    (
-                        line,
-                        end < text.len() && !segment.ends_with(super::is_line_break),
-                    )
-                })
+                title_line(segment, PREFIX_BYTES)
+                    .map(|line| (line, end < text.len() && !segment.ends_with(is_line_break)))
             })?;
     let normalized = line
         .split_whitespace()
@@ -64,8 +59,6 @@ pub(in crate::chat_title) fn prompt_title(text: &str) -> Option<String> {
         content = rest;
         stripped = true;
     }
-    // Restore sentence casing after removing a conversational prefix, keeping
-    // mixed-case names and identifier tokens intact.
     let first = content.split_whitespace().next()?;
     let content = if stripped && first.chars().all(char::is_lowercase) {
         let mut characters = content.chars();
@@ -87,7 +80,7 @@ pub(in crate::chat_title) fn prompt_title(text: &str) -> Option<String> {
         }
         let separator = usize::from(!title.is_empty());
         if characters + separator + word.chars().count() <= TITLE_CHARS
-            && title.len() + separator + word.len() <= super::super::MAX_CHAT_TITLE_BYTES
+            && title.len() + separator + word.len() <= super::MAX_CHAT_TITLE_BYTES
         {
             if separator != 0 {
                 title.push(' ');
@@ -96,13 +89,11 @@ pub(in crate::chat_title) fn prompt_title(text: &str) -> Option<String> {
             characters += separator + word.chars().count();
         } else {
             truncated = true;
-            // Only an oversized first token is clipped: retain useful long
-            // identifiers without leaving a fragment of a later word.
             if title.is_empty() {
                 for grapheme in word.graphemes(true) {
                     let count = grapheme.chars().count();
                     if characters + count > TITLE_CHARS
-                        || title.len() + grapheme.len() > super::super::MAX_CHAT_TITLE_BYTES
+                        || title.len() + grapheme.len() > super::MAX_CHAT_TITLE_BYTES
                     {
                         break;
                     }
@@ -124,7 +115,7 @@ pub(in crate::chat_title) fn prompt_title(text: &str) -> Option<String> {
             .trim_end()
             .trim_end_matches(trailing_punctuation);
     }
-    super::super::canonical_chat_title(title).ok()
+    super::canonical_chat_title(title).ok()
 }
 
 #[cfg(test)]

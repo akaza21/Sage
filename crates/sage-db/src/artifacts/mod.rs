@@ -197,3 +197,47 @@ impl ArtifactStore {
         Ok(Some(path.to_string_lossy().into_owned()))
     }
 }
+
+impl sage_core::artifacts::ArtifactRepository for ArtifactStore {
+    fn create_artifact(&self, input: &CreateArtifactInput) -> AppResult<ArtifactRecord> {
+        Self::create_artifact(self, input)
+    }
+
+    fn update_artifact(&self, input: &UpdateArtifactInput) -> AppResult<ArtifactRecord> {
+        Self::update_artifact(self, input)
+    }
+
+    fn list_artifacts(&self, project_id: &str, chat_id: &str) -> AppResult<Vec<ArtifactSummary>> {
+        Self::list_artifacts(self, project_id, chat_id)
+    }
+
+    fn read_artifact(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+        artifact_id: &str,
+        version: Option<i64>,
+    ) -> AppResult<ArtifactRecord> {
+        Self::read_artifact(self, project_id, chat_id, artifact_id, version)
+    }
+
+    fn set_annotation_resolved(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+        artifact_id: &str,
+        annotation_id: &str,
+        resolved: bool,
+        now_ms: i64,
+    ) -> AppResult<bool> {
+        Self::set_annotation_resolved(
+            self,
+            project_id,
+            chat_id,
+            artifact_id,
+            annotation_id,
+            resolved,
+            now_ms,
+        )
+    }
+}

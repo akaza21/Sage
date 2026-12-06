@@ -1,4 +1,4 @@
-use sage_db::artifacts::{
+use sage_core::artifacts::{
     ArtifactAnnotation, ArtifactKind, ArtifactRecord, ArtifactSummary, ArtifactVersionSummary,
 };
 use serde::{Deserialize, Serialize};

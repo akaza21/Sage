@@ -165,10 +165,7 @@ fn rewinding_at_a_middle_turn_reverts_before_its_native_id_and_retires_the_last_
     let Some(NativeRpcReply::ControlRefused(Some(reason))) = runtime.take_native_rpc_reply() else {
         panic!("a target without a native id is refused before any write");
     };
-    assert_eq!(
-        reason.as_str(),
-        sage_acp_store::store::rewind::OLDER_MESSAGES
-    );
+    assert_eq!(reason.as_str(), sage_acp_core::rewind::OLDER_MESSAGES);
 
     let cut = rewind(SECOND, Some("turn-2"));
     assert!(!runtime.answered_control(&cut));

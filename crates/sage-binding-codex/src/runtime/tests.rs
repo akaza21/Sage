@@ -826,7 +826,8 @@ fn codex_thinking_change_is_local_and_reaches_the_next_turn_start() {
         .unwrap();
     channel.publish(&intent.owner);
     let owner = intent.owner.clone();
-    let mut runtime = sage_acp_core::runtime::NativeRuntime::new(runtime);
+    let mut runtime: sage_acp_core::runtime::NativeRuntime =
+        sage_acp_core::runtime::NativeRuntime::new(runtime);
     runtime.attach_config(owner.clone(), std::sync::Arc::clone(&channel));
     assert!(runtime.configure(&intent).unwrap().is_none());
     assert_eq!(

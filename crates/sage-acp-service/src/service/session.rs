@@ -227,7 +227,8 @@ impl AcpService {
         let runtime = admitted
             .into_factory(project_root, mcp)
             .construct(owner.runtime_epoch, owner.session_id.clone())
-            .map_err(CodexSessionError::from_launch_preparation)?;
+            .map_err(CodexSessionError::from_launch_preparation)?
+            .into_lanes();
         Ok(PreparedActivation {
             owner,
             runtime,

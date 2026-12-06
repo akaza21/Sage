@@ -32,7 +32,7 @@ fn attach_live_codex(
     channel.set_sink(Arc::new(move |notice| {
         sink_seen.lock().unwrap().push(notice);
     }));
-    let mut runtime = NativeRuntime::new(codex);
+    let mut runtime: NativeRuntime = NativeRuntime::new(codex);
     runtime.attach_mcp(test_owner(), Arc::clone(&channel));
     (runtime, channel, seen)
 }

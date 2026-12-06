@@ -1,9 +1,7 @@
 use std::sync::Arc;
 
-use sage_acp_core::{
-    adapter::{EgressResolution, HarnessAdapter},
-    runtime::NativeRuntime,
-};
+use crate::bindings::runtime::NativeRuntime;
+use sage_acp_core::adapter::{EgressResolution, HarnessAdapter};
 use sage_acp_protocol::intent::CapabilitySnapshotV1;
 use sage_binding_claude::sdk::test_support::{Mapper, frame, ready};
 use serde_json::{Value, json};

@@ -77,14 +77,7 @@ fn malformed() -> AppError {
     invalid("image data is corrupt or truncated; export it again as PNG or JPEG")
 }
 
-/// `bytes` as KiB or MiB for a user-facing message.
-pub fn byte_size(bytes: usize) -> String {
-    if bytes.is_multiple_of(1024 * 1024) {
-        format!("{} MiB", bytes / (1024 * 1024))
-    } else {
-        format!("{} KiB", bytes / 1024)
-    }
-}
+pub use sage_core::limits::byte_size;
 
 /// The form `bounds` admits, or a refusal that names its limit and its fix.
 pub fn normalize(

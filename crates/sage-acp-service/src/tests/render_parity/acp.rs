@@ -197,7 +197,8 @@ fn run_antigravity_runtime(scenario: Scenario) -> Vec<Fact> {
         RuntimeEpoch::new(1).unwrap(),
         SageAgentSessionId::parse("session-agy-parity").unwrap(),
     )
-    .expect("construct");
+    .expect("construct")
+    .into_lanes();
 
     let deliver = |rt: &mut crate::bindings::runtime::NativeRuntime, egress: AdapterEgress| {
         let req: Value = serde_json::from_slice(egress.frame().payload()).expect("wire");

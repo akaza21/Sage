@@ -3289,7 +3289,6 @@ dependencies = [
  "sage-core",
  "sage-db",
  "sage-domain",
- "sage-images",
  "sage-process",
  "sage-project",
  "sage-test-support",
@@ -3377,7 +3376,6 @@ dependencies = [
  "sha2",
  "thiserror 2.0.19",
  "tracing",
- "unicode-segmentation",
  "uuid",
  "windows-sys 0.61.2",
 ]

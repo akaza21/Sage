@@ -1,16 +1,16 @@
-//! Factories provide adapter/launch authority only; they do not own a scheduler, operation
-//! gate, process lease, or supervisor.
-
 use crate::{process::LaunchSpec, transport::Frame};
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId, SageServerRequestId},
     intent::CapabilitySnapshotV1,
+    scheduler::RuntimeOwner,
     session_config::ConfigMutation,
 };
+use std::sync::Arc;
 
 mod commands;
 mod state;
-pub use state::{CatalogLane, TitleLane};
+use state::OwnedChannels;
+pub use state::{CatalogLane, NoCatalogLane, NoTitleLane, TitleLane};
 
 use super::adapter::{
     AdapterBatch, AdapterCommand, AdapterEgress, AdapterRuntimeError, EgressResolution,
@@ -26,151 +26,105 @@ pub trait RuntimeFactory {
 }
 
 pub trait LaunchableRuntime: HarnessAdapter + Send {
-    /// Learns which session the launch opens, before `launch_spec`. A harness
-    /// that names its session on the command line needs it; one that opens
-    /// sessions over its protocol ignores it.
     fn bind_activation(&mut self, _mode: &crate::host::ActivationMode) {}
-    /// Learns the choices stored for a new session before it opens it. A
-    /// harness that reports no value for an option until a prompt carries
-    /// one (Codex's thinking level on a new thread) starts with the stored
-    /// value; any other gets its choices from the restore once it reports.
     fn bind_launch_choices(&mut self, _choices: &[ConfigMutation]) {}
     fn capture_title_environment(&mut self, _spec: &LaunchSpec) {}
     fn launch_spec(&mut self) -> Result<LaunchSpec, AdapterRuntimeError>;
 }
 
-/// No serialization or Debug implementation: the enclosed authority can contain native paths.
-pub struct NativeRuntime(
-    Box<dyn LaunchableRuntime>,
-    Option<(
-        sage_acp_protocol::scheduler::RuntimeOwner,
-        std::sync::Arc<crate::config_channel::ConfigChannel>,
-    )>,
-    Option<(
-        sage_acp_protocol::scheduler::RuntimeOwner,
-        std::sync::Arc<crate::goal::GoalChannel>,
-    )>,
-    Option<(
-        sage_acp_protocol::scheduler::RuntimeOwner,
-        std::sync::Arc<crate::command_list::CommandChannel>,
-    )>,
-    Option<(
-        sage_acp_protocol::scheduler::RuntimeOwner,
-        std::sync::Arc<sage_acp_protocol::usage::UsageChannel>,
-    )>,
-    Option<Box<dyn TitleLane>>,
-    Option<Box<dyn CatalogLane>>,
-    Option<(
-        sage_acp_protocol::scheduler::RuntimeOwner,
-        std::sync::Arc<crate::mcp::McpChannel>,
-    )>,
-);
-
-impl NativeRuntime {
-    pub fn new(runtime: impl LaunchableRuntime + 'static) -> Self {
-        Self(Box::new(runtime), None, None, None, None, None, None, None)
-    }
-
-    pub fn bind_activation(&mut self, mode: &crate::host::ActivationMode) {
-        self.0.bind_activation(mode);
-    }
-
-    pub fn bind_launch_choices(&mut self, choices: &[ConfigMutation]) {
-        self.0.bind_launch_choices(choices);
-    }
-
-    pub fn launch_spec(&mut self) -> Result<LaunchSpec, AdapterRuntimeError> {
-        self.0.launch_spec()
-    }
-
-    pub fn capture_title_environment(&mut self, spec: &LaunchSpec) {
-        self.0.capture_title_environment(spec);
-    }
+pub struct NativeRuntime<T = NoTitleLane, C = NoCatalogLane> {
+    inner: Box<dyn LaunchableRuntime>,
+    config: Option<(RuntimeOwner, Arc<crate::config_channel::ConfigChannel>)>,
+    goal: Option<(RuntimeOwner, Arc<crate::goal::GoalChannel>)>,
+    channels: OwnedChannels,
+    titles: Option<T>,
+    catalog: Option<C>,
+    mcp: Option<(RuntimeOwner, Arc<crate::mcp::McpChannel>)>,
 }
 
-impl HarnessAdapter for NativeRuntime {
+impl<T: TitleLane, C: CatalogLane> HarnessAdapter for NativeRuntime<T, C> {
     fn command_catalog_path(&self, frame: &Frame) -> crate::transport::CommandWirePath {
-        self.0.command_catalog_path(frame)
+        self.inner.command_catalog_path(frame)
     }
 
     fn foreground_turn(&self) -> Option<crate::title_admission::ForegroundLease> {
-        self.5.as_ref().map(|titles| titles.foreground_turn())
+        self.titles.as_ref().map(|titles| titles.foreground_turn())
     }
     fn set_title_model_override(&mut self, model_id: Option<String>) {
-        self.0.set_title_model_override(model_id);
+        self.inner.set_title_model_override(model_id);
     }
     fn start_title(&mut self, input: &str) -> Result<(), AdapterRuntimeError> {
-        self.0.start_title(input)
+        self.inner.start_title(input)
     }
     fn title_requires_teardown(&self) -> bool {
-        self.0.title_requires_teardown()
+        self.inner.title_requires_teardown()
     }
     fn take_title_result(&mut self) -> Option<Option<String>> {
-        self.0.take_title_result()
+        self.inner.take_title_result()
     }
 
     fn title_started(&mut self, intent: &crate::host::PumpIntent) {
-        if let Some(titles) = &mut self.5 {
-            titles.started(intent, &mut *self.0);
+        if let Some(titles) = &mut self.titles {
+            titles.started(intent, &mut *self.inner);
         }
     }
     fn title_completed(&mut self, intent: &crate::host::PumpIntent) {
-        if let Some(titles) = &mut self.5 {
-            titles.completed(intent, &mut *self.0);
+        if let Some(titles) = &mut self.titles {
+            titles.completed(intent, &mut *self.inner);
         }
     }
     fn poll_title(&mut self) -> Option<AdapterEgress> {
-        match &mut self.5 {
-            Some(titles) => titles.poll(&mut *self.0),
-            None => self.0.poll_title(),
+        match &mut self.titles {
+            Some(titles) => titles.poll(&mut *self.inner),
+            None => self.inner.poll_title(),
         }
     }
     fn cancel_title(&mut self) {
-        if let Some(titles) = &mut self.5 {
-            titles.cancel(&mut *self.0);
+        if let Some(titles) = &mut self.titles {
+            titles.cancel(&mut *self.inner);
         } else {
-            self.0.cancel_title();
+            self.inner.cancel_title();
         }
     }
     fn title_pending(&self) -> bool {
-        self.5
+        self.titles
             .as_ref()
-            .map_or_else(|| self.0.title_pending(), |titles| titles.pending())
+            .map_or_else(|| self.inner.title_pending(), |titles| titles.pending())
     }
 
     fn receive_command_update(&mut self, frame: &Frame) -> Result<(), AdapterRuntimeError> {
-        let result = self.0.receive_command_update(frame);
+        let result = self.inner.receive_command_update(frame);
         self.follow_catalog_capabilities(None);
         self.publish_config()?;
         result
     }
-    fn available_commands(&self) -> std::sync::Arc<crate::command_list::CommandState> {
-        self.0.available_commands()
+    fn available_commands(&self) -> Arc<crate::command_list::CommandState> {
+        self.inner.available_commands()
     }
     fn mcp_revision(&self) -> u64 {
-        self.0.mcp_revision()
+        self.inner.mcp_revision()
     }
     fn prompt_refusal(
         &self,
         prompt: &crate::prompt::Prompt,
         access: sage_acp_protocol::access_mode::SessionAccessMode,
     ) -> Option<&'static str> {
-        self.0.prompt_refusal(prompt, access)
+        self.inner.prompt_refusal(prompt, access)
     }
     fn discover_commands(&mut self) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
         self.discover_catalog()
     }
     fn frames_repeat_terminal(&self, frames: &[Frame], resources: &dyn ResourceMapper) -> bool {
-        self.0.frames_repeat_terminal(frames, resources)
+        self.inner.frames_repeat_terminal(frames, resources)
     }
     fn frame_rejection_note(&self) -> Option<&'static str> {
-        self.0.frame_rejection_note()
+        self.inner.frame_rejection_note()
     }
     fn discard_invalid_response(
         &mut self,
         frame: &Frame,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
-        let batch = self.0.discard_invalid_response(frame)?;
+        let batch = self.inner.discard_invalid_response(frame)?;
         self.publish_config()?;
         Ok(batch)
     }
@@ -180,184 +134,179 @@ impl HarnessAdapter for NativeRuntime {
         error: crate::transport::StructuralError,
         resources: &dyn ResourceMapper,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
-        let batch = self.0.recover_structural_frame(frame, error, resources)?;
+        let batch = self
+            .inner
+            .recover_structural_frame(frame, error, resources)?;
         self.publish_config()?;
         Ok(batch)
     }
     fn model_config_hydration(&mut self) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
-        let egress = self.0.model_config_hydration()?;
-        // The session now waits on what it offers; say so before the
-        // restore that follows activation reads it.
+        let egress = self.inner.model_config_hydration()?;
         self.publish_config()?;
         Ok(egress)
     }
     fn finish_model_config_hydration(&mut self) {
-        self.0.finish_model_config_hydration();
+        self.inner.finish_model_config_hydration();
     }
     fn goal_get(&mut self) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
-        let egress = self.0.goal_get();
+        let egress = self.inner.goal_get();
         self.publish_goal();
         egress
     }
     fn goal_state(&self) -> Option<&crate::goal::GoalState> {
-        self.0.goal_state()
+        self.inner.goal_state()
     }
     fn goal_pending(&self) -> bool {
-        self.0.goal_pending()
+        self.inner.goal_pending()
     }
-    // Native RPCs (child reads, forks) must reach the concrete adapter: the
-    // trait defaults would report no pending call and never a typed reply.
     fn native_rpc_pending(&self) -> bool {
-        self.0.native_rpc_pending()
+        self.inner.native_rpc_pending()
     }
     fn child_read_pending(&self) -> bool {
-        self.0.child_read_pending()
+        self.inner.child_read_pending()
     }
     fn native_read(
         &mut self,
         read: &crate::goal::NativeRead,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
-        self.0.native_read(read)
+        self.inner.native_read(read)
     }
     fn fork_session(&mut self) -> Result<AdapterEgress, AdapterRuntimeError> {
-        self.0.fork_session()
+        self.inner.fork_session()
     }
     fn release_fork(
         &mut self,
         fork: &sage_acp_protocol::intent::ExternalId,
         committed: bool,
     ) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
-        self.0.release_fork(fork, committed)
+        self.inner.release_fork(fork, committed)
     }
     fn defer_fork_release(
         &mut self,
         fork: &sage_acp_protocol::intent::ExternalId,
         done: bool,
     ) -> bool {
-        self.0.defer_fork_release(fork, done)
+        self.inner.defer_fork_release(fork, done)
     }
     fn deferred_fork_release(&mut self) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
-        self.0.deferred_fork_release()
+        self.inner.deferred_fork_release()
     }
     fn accept_oversized_response(&mut self, id: u64) -> Result<(), AdapterRuntimeError> {
-        let result = self.0.accept_oversized_response(id);
+        let result = self.inner.accept_oversized_response(id);
         self.publish_commands();
         self.publish_mcp();
         result
     }
     fn skips_oversize_frames(&self) -> bool {
-        self.0.skips_oversize_frames()
+        self.inner.skips_oversize_frames()
     }
     fn oversize_frame_skipped(&mut self) {
-        self.0.oversize_frame_skipped();
+        self.inner.oversize_frame_skipped();
     }
     fn take_native_rpc_reply(&mut self) -> Option<crate::goal::NativeRpcReply> {
-        let reply = self.0.take_native_rpc_reply();
+        let reply = self.inner.take_native_rpc_reply();
         self.refresh_after_fork(reply.as_ref());
         reply
     }
-    fn usage(&self) -> Option<std::sync::Arc<sage_acp_protocol::usage::UsageCell>> {
-        self.0.usage()
+    fn usage(&self) -> Option<Arc<sage_acp_protocol::usage::UsageCell>> {
+        self.inner.usage()
     }
     fn read_usage(&mut self) -> Result<AdapterEgress, AdapterRuntimeError> {
-        self.0.read_usage()
+        self.inner.read_usage()
     }
     fn abandon_passive_read(&mut self) {
-        self.0.abandon_passive_read()
+        self.inner.abandon_passive_read()
     }
     fn background_terminals(
         &mut self,
         action: &crate::background_terminals::TerminalAction,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
-        self.0.background_terminals(action)
+        self.inner.background_terminals(action)
     }
     fn answered_control(
         &mut self,
         control: &sage_acp_protocol::session_control::SessionControl,
     ) -> bool {
-        self.0.answered_control(control)
+        self.inner.answered_control(control)
     }
     fn session_control(
         &mut self,
         control: &sage_acp_protocol::session_control::SessionControl,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
-        self.0.session_control(control)
+        self.inner.session_control(control)
     }
     fn prepare_goal_command(
         &mut self,
         action: &crate::goal::GoalAction,
     ) -> Result<bool, AdapterRuntimeError> {
-        self.0.prepare_goal_command(action)
+        self.inner.prepare_goal_command(action)
     }
     fn mutate_goal(
         &mut self,
         action: crate::goal::GoalAction,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
-        let egress = self.0.mutate_goal(action)?;
+        let egress = self.inner.mutate_goal(action)?;
         self.publish_goal();
         Ok(egress)
     }
     fn session_config(&self) -> Option<sage_acp_protocol::session_config::SessionConfig> {
-        self.0.session_config()
+        self.inner.session_config()
     }
     fn refusal_detail(&self) -> Option<RefusalDetail> {
-        self.0.refusal_detail()
+        self.inner.refusal_detail()
     }
     fn config_pending(&self) -> bool {
-        self.0.config_pending()
+        self.inner.config_pending()
     }
     fn config_hydrating(&self) -> bool {
-        self.0.config_hydrating()
+        self.inner.config_hydrating()
     }
     fn configure(
         &mut self,
         intent: &sage_acp_protocol::session_config::ConfigIntent,
     ) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
-        let (owner, channel) = self.1.as_ref().ok_or(AdapterRuntimeError::Operation)?;
+        let (owner, channel) = self.config.as_ref().ok_or(AdapterRuntimeError::Operation)?;
         if owner != &intent.owner {
             return Err(AdapterRuntimeError::Operation);
         }
         channel
             .validate(intent)
             .map_err(|_| AdapterRuntimeError::Operation)?;
-        let egress = self.0.configure(intent)?;
+        let egress = self.inner.configure(intent)?;
         if egress.is_none() {
             self.publish_config()?;
         }
         Ok(egress)
     }
     fn capabilities(&self) -> Option<CapabilitySnapshotV1> {
-        self.0.capabilities()
+        self.inner.capabilities()
     }
     fn catalog_capabilities(&self) -> Option<CapabilitySnapshotV1> {
-        self.0.catalog_capabilities()
+        self.inner.catalog_capabilities()
     }
     fn defer_cancel(&mut self) -> bool {
-        self.0.defer_cancel()
+        self.inner.defer_cancel()
     }
-
     fn command(&mut self, command: AdapterCommand) -> Result<AdapterEgress, AdapterRuntimeError> {
         self.command_with_refresh(command)
     }
-
     fn cancel_permission(
         &mut self,
         request_id: &SageServerRequestId,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
-        self.0.cancel_permission(request_id)
+        self.inner.cancel_permission(request_id)
     }
-
     fn unfinished_replies(
         &mut self,
     ) -> Result<Vec<super::adapter::AdapterEvent>, AdapterRuntimeError> {
-        self.0.unfinished_replies()
+        self.inner.unfinished_replies()
     }
     fn ingest(
         &mut self,
         frame: &Frame,
         resources: &dyn ResourceMapper,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
-        let result = self.0.ingest(frame, resources);
+        let result = self.inner.ingest(frame, resources);
         if result.is_err() {
             self.publish_commands();
         }
@@ -366,66 +315,58 @@ impl HarnessAdapter for NativeRuntime {
         self.follow_catalog_triggers(&batch);
         self.follow_catalog_capabilities(Some(&batch));
         self.publish_config()?;
-        if let Some((owner, channel)) = &self.2
-            && let Some(goal) = self.0.goal_state()
+        if let Some((owner, channel)) = &self.goal
+            && let Some(goal) = self.inner.goal_state()
         {
             channel.update_observed(owner, goal);
         }
         Ok(batch)
     }
-
     fn adopt_turn(
         &mut self,
         client_message_id: sage_acp_protocol::contract::RequiredText<512>,
         resources: &dyn ResourceMapper,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
-        self.0.adopt_turn(client_message_id, resources)
+        self.inner.adopt_turn(client_message_id, resources)
     }
-
     fn harness_turn_mode(&self) -> Option<&'static str> {
-        self.0.harness_turn_mode()
+        self.inner.harness_turn_mode()
     }
     fn harness_turn_authority(&self) -> Option<super::adapter::HarnessTurnAuthority> {
-        self.0.harness_turn_authority()
+        self.inner.harness_turn_authority()
     }
     fn next_request_deadline(&self) -> Option<std::time::Instant> {
-        self.0.next_request_deadline()
+        self.inner.next_request_deadline()
     }
     fn poll_request_deadlines(
         &mut self,
         resources: &dyn ResourceMapper,
     ) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
-        self.0.poll_request_deadlines(resources)
+        self.inner.poll_request_deadlines(resources)
     }
-
     fn answers_delivered(
         &mut self,
         resources: &dyn ResourceMapper,
     ) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
-        self.0.answers_delivered(resources)
+        self.inner.answers_delivered(resources)
     }
-
     fn decline_turn(&mut self) -> Result<Vec<AdapterEgress>, AdapterRuntimeError> {
-        self.0.decline_turn()
+        self.inner.decline_turn()
     }
-
     fn commit_mandatory_egress(&mut self, token: &EgressToken) -> Result<(), AdapterRuntimeError> {
-        self.0.commit_mandatory_egress(token)
+        self.inner.commit_mandatory_egress(token)
     }
-
     fn resolve_egress(
         &mut self,
         token: EgressToken,
         resolution: EgressResolution,
     ) -> Result<(), AdapterRuntimeError> {
-        let result = self.0.resolve_egress(token, resolution);
+        let result = self.inner.resolve_egress(token, resolution);
         self.publish_goal();
-        // A request refused before it was written (a catalogue page among
-        // them) no longer holds the session's options back.
         let published = self.publish_config();
         result.and(published)
     }
     fn held_batch(&mut self) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
-        self.0.held_batch()
+        self.inner.held_batch()
     }
 }

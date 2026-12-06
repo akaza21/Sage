@@ -15,7 +15,6 @@ workspace = true
 [dependencies]
 sage-acp-core.workspace = true
 sage-acp-protocol.workspace = true
-sage-acp-store.workspace = true
 sage-core.workspace = true
 sage-domain.workspace = true
 sage-images.workspace = true

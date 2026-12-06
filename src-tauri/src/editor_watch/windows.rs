@@ -1,6 +1,4 @@
 use std::{
-    fs::OpenOptions,
-    os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -9,21 +7,18 @@ use std::{
 };
 
 use sage_core::error::{AppError, AppResult};
-use windows_sys::Win32::{
-    Foundation::HANDLE,
-    Storage::FileSystem::{
-        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED, FILE_LIST_DIRECTORY,
-        FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_SHARE_DELETE,
-        FILE_SHARE_READ, FILE_SHARE_WRITE,
-    },
-    System::Threading::WaitForSingleObject,
+use sage_workspace_notify::overlapped::{
+    WatchCompletion, open_notify_directory, overflow_watch_completion, parse_notify_records,
+    watch_directory_changes,
+};
+use windows_sys::Win32::Storage::FileSystem::{
+    FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE,
 };
 
 use super::{EditorExternalWatchKind, ResourceRef, emit_if_active, notice_kind_for_path};
 
-const WAIT_OBJECT_0: u32 = 0;
-const WAIT_TIMEOUT: u32 = 258;
-const ERROR_NOTIFY_ENUM_DIR: i32 = 1022;
+#[repr(C, align(8))]
+struct EditorNotifyBuffer([u8; 8_192]);
 
 pub(super) fn spawn_editor_watch(
     app: tauri::AppHandle,
@@ -95,82 +90,21 @@ fn watch_directory(
     directory: &Path,
     watched_file_name: &str,
     mut deliver: impl FnMut(EditorExternalWatchKind),
-    mut on_armed: impl FnMut(),
+    on_armed: impl FnMut(),
 ) -> std::io::Result<()> {
-    let directory_handle = OpenOptions::new()
-        .access_mode(FILE_LIST_DIRECTORY)
-        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
-        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED)
-        .open(directory)?;
-    let event = EventHandle::new()?;
-    let handle = directory_handle.as_raw_handle() as HANDLE;
-    let mut buffer = [0_u8; 8_192];
-
-    while !cancelled.load(Ordering::Acquire) {
-        let mut overlapped = RawOverlapped::with_event(event.raw());
-        let requested = unsafe {
-            read_directory_changes(
-                handle,
-                buffer.as_mut_ptr().cast(),
-                u32::try_from(buffer.len()).expect("watch buffer fits in u32"),
-                0,
-                FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE,
-                std::ptr::null_mut(),
-                &mut overlapped,
-            )
-        };
-        if requested == 0 && std::io::Error::last_os_error().raw_os_error() != Some(997) {
-            return Err(std::io::Error::last_os_error());
-        }
-        on_armed();
-        loop {
-            let result = unsafe { WaitForSingleObject(event.raw(), 100) };
-            if cancelled.load(Ordering::Acquire) {
-                unsafe { cancel_io(handle, &overlapped) };
-            }
-            if result == WAIT_OBJECT_0 || cancelled.load(Ordering::Acquire) {
-                break;
-            }
-            if result != WAIT_TIMEOUT {
-                return Err(std::io::Error::last_os_error());
-            }
-        }
-        let mut received = 0_u32;
-        let completed = unsafe { get_overlapped_result(handle, &overlapped, &mut received, 1) };
-        let last_error = (completed == 0)
-            .then(|| std::io::Error::last_os_error().raw_os_error())
-            .flatten();
-        if !handle_watch_completion(
-            WatchCompletion {
-                completed,
-                received,
-                last_error,
-                cancelled: cancelled.load(Ordering::Acquire),
-            },
-            &buffer,
-            watched_file_name,
-            &mut deliver,
-        )? {
-            return Ok(());
-        }
-    }
-    Ok(())
+    let directory_handle = open_notify_directory(directory)?;
+    let mut buffer = EditorNotifyBuffer([0_u8; 8_192]);
+    watch_directory_changes(
+        directory_handle,
+        &mut buffer.0,
+        false,
+        FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE,
+        cancelled,
+        on_armed,
+        |completion, buf| handle_watch_completion(completion, buf, watched_file_name, &mut deliver),
+    )
 }
 
-#[derive(Debug, Clone, Copy)]
-struct WatchCompletion {
-    completed: i32,
-    received: u32,
-    last_error: Option<i32>,
-    cancelled: bool,
-}
-
-/// `Ok(true)` keeps watching, `Ok(false)` means the watch was cancelled.
-///
-/// When more changes arrive than the buffer holds, Windows drops them and
-/// completes the read with 0 bytes, or fails it with `ERROR_NOTIFY_ENUM_DIR`.
-/// Either way the watched file may have changed, so this delivers `Changed`
-/// and keeps watching, as the workspace notifier does.
 fn handle_watch_completion(
     completion: WatchCompletion,
     buffer: &[u8],
@@ -204,131 +138,25 @@ fn handle_watch_completion(
     Ok(true)
 }
 
-fn overflow_watch_completion(completed: i32, received: u32, last_error: Option<i32>) -> bool {
-    if completed != 0 {
-        return received == 0;
-    }
-    last_error == Some(ERROR_NOTIFY_ENUM_DIR)
-}
-
 fn directory_notice_kind(
     buffer: &[u8],
     received: usize,
     watched_file_name: &str,
 ) -> Option<EditorExternalWatchKind> {
-    let mut offset = 0_usize;
     let mut result = None;
-    while offset.checked_add(12).is_some_and(|end| end <= received) {
-        let next = u32::from_le_bytes(buffer[offset..offset + 4].try_into().ok()?);
-        let action = u32::from_le_bytes(buffer[offset + 4..offset + 8].try_into().ok()?);
-        let name_len = usize::try_from(u32::from_le_bytes(
-            buffer[offset + 8..offset + 12].try_into().ok()?,
-        ))
-        .ok()?;
-        let name_end = offset.checked_add(12)?.checked_add(name_len)?;
-        if name_len % 2 != 0 || name_end > received {
-            return result;
-        }
-        let name = (offset + 12..name_end)
-            .step_by(2)
-            .map(|index| u16::from_le_bytes([buffer[index], buffer[index + 1]]))
-            .collect::<Vec<_>>();
-        let changed_file_name = String::from_utf16_lossy(&name);
+    for (changed_file_name, action) in parse_notify_records(buffer, received) {
         if let Some(kind) = notice_kind_for_path(watched_file_name, &changed_file_name, action) {
             result = Some(kind);
         }
-        if next == 0 {
-            return result;
-        }
-        let next = usize::try_from(next).ok()?;
-        if next < 12
-            || offset
-                .checked_add(next)
-                .is_none_or(|value| value >= received)
-        {
-            return result;
-        }
-        offset += next;
     }
     result
-}
-
-#[repr(C)]
-struct RawOverlapped {
-    internal: usize,
-    internal_high: usize,
-    offset: [u32; 2],
-    event: HANDLE,
-}
-
-impl RawOverlapped {
-    fn with_event(event: HANDLE) -> Self {
-        Self {
-            internal: 0,
-            internal_high: 0,
-            offset: [0, 0],
-            event,
-        }
-    }
-}
-
-struct EventHandle(HANDLE);
-
-impl EventHandle {
-    fn new() -> std::io::Result<Self> {
-        let handle = unsafe {
-            windows_sys::Win32::System::Threading::CreateEventW(
-                std::ptr::null(),
-                0,
-                0,
-                std::ptr::null(),
-            )
-        };
-        if handle.is_null() {
-            Err(std::io::Error::last_os_error())
-        } else {
-            Ok(Self(handle))
-        }
-    }
-
-    fn raw(&self) -> HANDLE {
-        self.0
-    }
-}
-
-impl Drop for EventHandle {
-    fn drop(&mut self) {
-        unsafe { windows_sys::Win32::Foundation::CloseHandle(self.0) };
-    }
-}
-
-#[link(name = "kernel32")]
-unsafe extern "system" {
-    #[link_name = "ReadDirectoryChangesW"]
-    fn read_directory_changes(
-        directory: HANDLE,
-        buffer: *mut std::ffi::c_void,
-        buffer_len: u32,
-        watch_subtree: i32,
-        notify_filter: u32,
-        bytes_returned: *mut u32,
-        overlapped: *mut RawOverlapped,
-    ) -> i32;
-    #[link_name = "GetOverlappedResult"]
-    fn get_overlapped_result(
-        handle: HANDLE,
-        overlapped: *const RawOverlapped,
-        bytes_transferred: *mut u32,
-        wait: i32,
-    ) -> i32;
-    #[link_name = "CancelIoEx"]
-    fn cancel_io(handle: HANDLE, overlapped: *const RawOverlapped) -> i32;
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::editor_watch::{FILE_ACTION_ADDED, FILE_ACTION_MODIFIED, FILE_ACTION_REMOVED};
+    use sage_workspace_notify::overlapped::ERROR_NOTIFY_ENUM_DIR;
     use std::{
         fs,
         sync::mpsc,

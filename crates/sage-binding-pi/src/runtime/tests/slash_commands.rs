@@ -212,7 +212,8 @@ fn idle_command_discovery_preserves_rpc_capacity_across_turns() {
 fn an_unsent_refresh_is_sent_at_the_next_discovery() {
     let mut pi = fixture_runtime(1);
     ready(&mut pi);
-    let mut runtime = sage_acp_core::runtime::NativeRuntime::new(pi);
+    let mut runtime: sage_acp_core::runtime::NativeRuntime =
+        sage_acp_core::runtime::NativeRuntime::new(pi);
     let catalog = |names: &[&str]| {
         let commands: Vec<_> = names
             .iter()

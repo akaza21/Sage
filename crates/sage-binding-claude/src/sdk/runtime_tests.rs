@@ -1839,7 +1839,7 @@ fn active_goal_replay_publishes_progress_and_clear_to_the_runtime_owner() {
     let channel = Arc::new(GoalChannel::default());
     channel.reserve(owner.clone());
     channel.publish(&owner);
-    let mut runtime = NativeRuntime::new(sdk);
+    let mut runtime: NativeRuntime = NativeRuntime::new(sdk);
     runtime.attach_goal(owner.clone(), channel.clone());
     assert_eq!(runtime.goal_state(), Some(&GoalState::Unavailable));
     assert!(

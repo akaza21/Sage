@@ -15,7 +15,6 @@ workspace = true
 [dependencies]
 sage-acp-core.workspace = true
 sage-acp-protocol.workspace = true
-sage-acp-store.workspace = true
 sage-core.workspace = true
 sage-domain.workspace = true
 sage-images.workspace = true
@@ -40,5 +39,5 @@ sage-project = { workspace = true, features = ["test-support"] }
 sage-test-support.workspace = true
 
 [features]
-test-support = ["sage-acp-core/test-support", "sage-acp-store/test-support", "sage-project/test-support"]
+test-support = ["sage-acp-core/test-support", "sage-project/test-support"]
 e2e = []

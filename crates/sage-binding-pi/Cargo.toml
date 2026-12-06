@@ -14,7 +14,6 @@ workspace = true
 [dependencies]
 sage-acp-core.workspace = true
 sage-acp-protocol.workspace = true
-sage-acp-store.workspace = true
 sage-core.workspace = true
 sage-domain.workspace = true
 sage-images.workspace = true
@@ -35,6 +34,7 @@ libc.workspace = true
 [dev-dependencies]
 rusqlite.workspace = true
 sage-acp-core = { workspace = true, features = ["test-support"] }
+sage-acp-store.workspace = true
 sage-test-support.workspace = true
 
 [target.'cfg(windows)'.dev-dependencies]
