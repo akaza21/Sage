@@ -20,7 +20,6 @@ use url::Url;
 #[cfg(test)]
 use crate::launch_profile::LaunchProfile;
 
-mod admission;
 pub(crate) mod annotate;
 pub(crate) mod bounds;
 pub(crate) mod browsing_history;
@@ -30,7 +29,6 @@ pub(crate) mod device;
 pub(crate) mod devtools;
 pub(crate) mod downloads;
 mod favicon;
-mod history;
 pub(crate) mod ipc_guard;
 pub(crate) mod lifecycle;
 mod memory_target;
@@ -58,11 +56,11 @@ pub(crate) mod virtual_pool;
 mod visibility;
 
 #[cfg(test)]
-use admission::MAX_BROWSER_URL_BYTES;
-pub(crate) use admission::admit_url;
-use history::BrowserHistory;
+use sage_browser::admission::MAX_BROWSER_URL_BYTES;
+pub(crate) use sage_browser::admission::admit_url;
+use sage_browser::history::BrowserHistory;
 #[cfg(test)]
-use history::MAX_BROWSER_HISTORY;
+use sage_browser::history::MAX_BROWSER_HISTORY;
 #[cfg(test)]
 mod clear_conformance_tests;
 #[cfg(test)]
@@ -73,12 +71,7 @@ use popups::popup_target;
 #[cfg(test)]
 use profile::browser_profile_dir;
 
-/// Bounded logical ceiling for open browser tabs (prevents unbounded frontend
-/// and registry growth while removing the old 8-tab hard refusal).
 const MAX_BROWSER_TABS: usize = 64;
-/// Soft cap on simultaneously live native WebView2 instances. Excess hidden,
-/// unheld tabs are LRU-evicted to `Hibernated` (0 MiB) while keeping URL,
-/// history, favicon, title, and shared disk cookies intact.
 pub(crate) const LIVE_WEBVIEW_SOFT_CAP: usize = 4;
 
 pub(crate) struct BrowserState {
@@ -97,7 +90,6 @@ pub(crate) struct BrowserState {
         not(windows),
         expect(dead_code, reason = "only the Windows build uses it")
     )]
-    /// Device toolbar updates apply one at a time across tabs.
     device_updates: Mutex<()>,
 }
 
@@ -150,7 +142,6 @@ struct BrowserTab<T> {
     revision: u64,
     document_revision: u64,
     committed_url: Option<String>,
-    /// The latest visit queued to history; `None` when none was queued.
     visited_url: Option<String>,
     history: BrowserHistory,
     fallback_url: Option<String>,
@@ -362,7 +353,9 @@ impl<T> BrowserTabs<T> {
 
     #[cfg(test)]
     fn history_len(&self, label: &str) -> Option<usize> {
-        self.entries.get(label).map(|tab| tab.history.len())
+        self.entries
+            .get(label)
+            .map(|tab| tab.history.recent().count())
     }
 
     fn traverse(&mut self, label: &str, direction: i8) -> Result<String, String> {

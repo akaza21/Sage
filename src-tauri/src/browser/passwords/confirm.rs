@@ -1,6 +1,3 @@
-//! The OS confirmation Reveal and Copy ask for every time: Windows Hello
-//! (face, fingerprint or PIN) over Sage's window. Sage's UI cannot answer it.
-
 use super::{VaultError, VaultResult};
 
 #[cfg(windows)]

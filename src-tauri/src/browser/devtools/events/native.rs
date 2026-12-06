@@ -1,8 +1,12 @@
-//! Scoped native diagnostic setup and teardown. Every domain enable is issued
-//! in the same UI callback as registration, under its authority and wake epoch.
 use super::*;
+use crate::acp::browser::attachment::DiagnosticScope;
 use crate::acp::browser::{BrowserFailure, permission::BrowserDispatchPermit};
 use crate::browser::devtools::cdp;
+use crate::browser::devtools::diagnostics::DiagnosticRings;
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 use std::{sync::mpsc, time::Duration};
 use tauri::Webview;
 use webview2_com::{
@@ -130,7 +134,6 @@ pub(in crate::browser::devtools) fn attach(
         return Ok(lease.rings);
     }
     let enabled = (0..3).try_for_each(|_| {
-        // Sleep releases diagnostics but preserves the requested operation.
         if lease.rings.lock().is_ok_and(|rings| rings.is_suspended())
             && wait_permit.as_ref().is_some_and(|permit| permit.is_live())
         {
@@ -154,8 +157,6 @@ pub(in crate::browser::devtools) fn attach(
     Ok(lease.rings)
 }
 
-/// Setup waits are interruptible too: revoking authority must not leave a
-/// worker waiting for domain-enable callbacks until their timeout.
 fn receive<T>(
     receiver: &mpsc::Receiver<Result<T, BrowserFailure>>,
     permit: Option<&BrowserDispatchPermit>,
@@ -182,16 +183,7 @@ type Core = webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2;
 fn teardown(label: &str, rings: &Arc<Mutex<DiagnosticRings>>, core: &Core) {
     let detached = NATIVE_SUBSCRIPTIONS.with(|table| {
         let mut table = table.borrow_mut();
-        if table
-            .tabs
-            .get(label)
-            .is_some_and(|tab| Arc::ptr_eq(&tab.rings, rings))
-        {
-            table.detach(label);
-            true
-        } else {
-            false
-        }
+        table.detach_rings(label, rings)
     });
     if detached {
         cdp::release_developer_objects(core);

@@ -19,6 +19,7 @@ sage-binding-acp = { path = "crates/sage-binding-acp" }
 sage-binding-claude = { path = "crates/sage-binding-claude" }
 sage-binding-codex = { path = "crates/sage-binding-codex" }
 sage-binding-pi = { path = "crates/sage-binding-pi" }
+sage-browser = { path = "crates/sage-browser" }
 sage-core = { path = "crates/sage-core" }
 sage-db = { path = "crates/sage-db" }
 sage-dev-bridge = { path = "crates/sage-dev-bridge" }

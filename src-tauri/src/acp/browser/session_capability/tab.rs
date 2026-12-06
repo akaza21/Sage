@@ -1,4 +1,5 @@
 use super::*;
+use crate::browser::devtools;
 
 pub(crate) struct AttachedTabPort<'a> {
     pub(super) lanes: &'a mut AttachmentLanes<NativeDevtools>,
@@ -41,10 +42,10 @@ impl BrowserCapabilityDispatch for AttachedTabPort<'_> {
         } else {
             Some(self.lease.begin_diagnostic_operation()?)
         };
-        let mut native = self
+        let native = self
             .lanes
             .get_or_try_insert(&request.scope, &self.lease, || {
-                NativeDevtools::for_attachment(
+                devtools::for_attachment(
                     self.browser,
                     request.scope.clone(),
                     &self.lease,
@@ -53,12 +54,12 @@ impl BrowserCapabilityDispatch for AttachedTabPort<'_> {
                 )
             })?;
         if !cdp {
-            native.wake_diagnostics(&self.lease, &permit)?;
+            devtools::wake_diagnostics(native, &self.lease, &permit)?;
         }
         let pending = if cdp {
-            native.dispatch_developer(request, permit, self.lease.developer_scope())?
+            devtools::dispatch_developer(native, request, permit, self.lease.developer_scope())?
         } else {
-            native.dispatch(request, permit)?
+            devtools::dispatch(native, request, permit)?
         };
         Ok(Box::new(move || {
             let _operation = operation;

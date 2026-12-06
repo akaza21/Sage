@@ -1,6 +1,3 @@
-//! The invoke guard in `ipc_commands.rs` rejects browser tabs, so no page can
-//! read or change its own history.
-
 use serde::Deserialize;
 use tauri::State;
 

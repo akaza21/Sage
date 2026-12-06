@@ -1,6 +1,3 @@
-//! WebView2's own password manager is turned off on every browser tab, so
-//! Sage's vault is the only place a password is saved or filled from.
-
 use std::{sync::mpsc, time::Duration};
 
 use tauri::Webview;

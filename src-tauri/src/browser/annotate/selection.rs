@@ -1,6 +1,3 @@
-//! The live page is a native child view above Sage's UI, so nothing Sage draws
-//! can sit on it; the chrome draws over a frozen frame of it instead.
-
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
@@ -10,13 +7,7 @@ use super::{
     emit,
 };
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct Frame {
-    pub jpeg_base64: String,
-    pub width: u32,
-    pub height: u32,
-}
+pub(crate) use sage_browser::annotate::Frame;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Selection {
@@ -69,8 +60,6 @@ pub(crate) fn label(role: &str, name: &str) -> String {
     .to_owned()
 }
 
-/// Runs on its own thread, as the page's key handler is on the main thread
-/// that the overlay needs.
 #[cfg_attr(
     not(windows),
     expect(dead_code, reason = "only the Windows build uses it")
@@ -89,9 +78,6 @@ pub(crate) fn escape(app: &AppHandle, label: &str) {
     });
 }
 
-/// Focus-safe Annotate trigger from a native WebView2 accelerator (`Ctrl+Shift+A`).
-/// Runs on its own thread so WebView2's main thread stays free for CDP calls
-/// while focus (and any active ProseMirror/editor selection) remains intact.
 #[cfg_attr(
     not(windows),
     expect(dead_code, reason = "only the Windows build uses it")
@@ -184,7 +170,6 @@ impl AnnotateMode {
         }
         let was_selection = std::mem::replace(&mut self.from_selection, false);
         let released = overlay.release(label, !covered, !was_selection);
-        // Return focus to the page so the next Escape reaches it and leaves Annotate.
         if !covered {
             let _ = overlay.focus(label, true);
         }
@@ -195,8 +180,6 @@ impl AnnotateMode {
         (vec![self.resumed(label, &released)], released)
     }
 
-    /// The element keeps waiting: the chrome cancels the wait once the composer
-    /// took the item, so an item the composer refuses can be sent again.
     pub(super) fn confirm(
         &self,
         label: &str,

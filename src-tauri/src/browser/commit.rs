@@ -1,6 +1,5 @@
-use super::{
-    BrowserTab, BrowserTabs, admit_url, browsing_history::BrowsingHistory, history::HistoryFinish,
-};
+use super::{BrowserTab, BrowserTabs, admit_url, browsing_history::BrowsingHistory};
+use sage_browser::history::HistoryFinish;
 
 impl<T> BrowserTabs<T> {
     pub(super) fn finish_navigation(
@@ -12,8 +11,6 @@ impl<T> BrowserTabs<T> {
         self.commit_navigation(label, navigation_id, url, true)
     }
 
-    /// `visit` is unset for a load that failed yet moved the screen: it commits
-    /// its URL for the tab but is not a page the user visited.
     pub(super) fn commit_navigation(
         &mut self,
         label: &str,
@@ -41,9 +38,6 @@ impl<T> BrowserTabs<T> {
             tab.loading = false;
         } else if tab.fallback_url.is_none() {
             let previous = std::mem::replace(&mut tab.committed_url, url.map(str::to_owned));
-            // A reload, a Back/Forward traversal, a redirect back to the page
-            // already shown, or entering the address already shown is not a new
-            // visit, unless that page's own visit was never recorded.
             if let Some(url) = url
                 && visit
                 && !traversed
@@ -103,7 +97,6 @@ impl<T> BrowserTabs<T> {
     }
 }
 
-/// Call before updating `tab.committed_url`, so folding compares against the page being left.
 pub(super) fn record_same_document<T>(
     history: &BrowsingHistory,
     label: &str,

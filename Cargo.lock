@@ -3197,15 +3197,11 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 name = "sage"
 version = "0.1.0"
 dependencies = [
- "aes",
- "aes-gcm",
  "base64 0.22.1",
  "block2",
- "csv-core",
  "dbus",
  "flate2",
  "gdkwayland-sys",
- "getrandom 0.3.4",
  "gtk",
  "jpeg-decoder",
  "libc",
@@ -3226,6 +3222,7 @@ dependencies = [
  "sage-binding-claude",
  "sage-binding-codex",
  "sage-binding-pi",
+ "sage-browser",
  "sage-core",
  "sage-db",
  "sage-dev-bridge",
@@ -3259,7 +3256,6 @@ dependencies = [
  "windows-core 0.61.2",
  "windows-future 0.2.1",
  "windows-sys 0.61.2",
- "zeroize",
 ]
 
 [[package]]
@@ -3464,6 +3460,34 @@ dependencies = [
  "tracing",
  "uuid",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "sage-browser"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "aes-gcm",
+ "base64 0.22.1",
+ "csv-core",
+ "getrandom 0.3.4",
+ "rusqlite",
+ "sage-acp-protocol",
+ "sage-acp-service",
+ "sage-core",
+ "sage-test-support",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.19",
+ "tokio",
+ "tracing",
+ "url",
+ "uuid",
+ "windows 0.61.3",
+ "windows-core 0.61.2",
+ "windows-sys 0.61.2",
+ "zeroize",
 ]
 
 [[package]]

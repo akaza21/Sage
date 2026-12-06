@@ -9,7 +9,7 @@ use tauri::{Manager, Webview};
 
 use crate::acp::browser::{
     BrowserCapability, BrowserFailure, BrowserRequest, BrowserScope,
-    permission::{BrowserCapabilityDispatch, BrowserDispatchPermit, PendingBrowserResult},
+    permission::{BrowserDispatchPermit, PendingBrowserResult},
 };
 
 use super::{
@@ -73,8 +73,6 @@ pub(crate) fn capture_page_context(
     })
 }
 
-/// Also releases any developer-mode evaluation results still held
-/// (ADR-0009b), since this runs when the Agent's control of the tab ends.
 pub(crate) fn clear_agent_highlight(webview: &Webview) {
     let transport = NativeTransport {
         developer: None,
@@ -140,6 +138,7 @@ pub(crate) fn pick_text_selection(webview: &Webview) -> Result<Option<PickedNode
 
 pub(super) mod capture_scale;
 mod dispatch;
+pub(crate) use dispatch::{dispatch, dispatch_developer};
 
 pub(crate) type NativePort = CdpPort<NativeTransport>;
 pub(crate) type NativeDevtools = DevtoolsCapability<NativePort>;
@@ -202,8 +201,6 @@ impl CdpTransport for NativeTransport {
         )
     }
 
-    // The evaluation and serializer share the group until the whole operation
-    // finishes. Late completions and detach also clean up after timeouts.
     fn release_raw_objects(&self) {
         if let Some(session) = &self.developer {
             session.release_objects();
@@ -327,98 +324,95 @@ impl CdpTransport for NativeTransport {
     }
 }
 
-impl DevtoolsCapability<NativePort> {
-    pub(crate) fn for_attachment(
-        state: &BrowserState,
-        scope: BrowserScope,
-        lease: &crate::acp::browser::attachment::AttachmentLease,
-        generation: u64,
-        permit: &BrowserDispatchPermit,
-    ) -> Result<Self, BrowserFailure> {
-        let capability = Self::for_tab_with_diagnostics(state, scope, false)?;
-        let release = capability.release_buffers();
-        lease
-            .bind_resources(generation, || permit.is_live(), Box::new(release))
-            .map_err(|_| BrowserFailure::Denied)?;
-        Ok(capability)
-    }
+pub(crate) fn for_attachment(
+    state: &BrowserState,
+    scope: BrowserScope,
+    lease: &crate::acp::browser::attachment::AttachmentLease,
+    generation: u64,
+    permit: &BrowserDispatchPermit,
+) -> Result<NativeDevtools, BrowserFailure> {
+    let capability = for_tab_with_diagnostics(state, scope, false)?;
+    let release = capability.release_buffers();
+    lease
+        .bind_resources(generation, || permit.is_live(), Box::new(release))
+        .map_err(|_| BrowserFailure::Denied)?;
+    Ok(capability)
+}
 
-    pub(crate) fn wake_diagnostics(
-        &mut self,
-        lease: &crate::acp::browser::attachment::AttachmentLease,
-        permit: &BrowserDispatchPermit,
-    ) -> Result<(), BrowserFailure> {
-        let previous = self.diagnostic_rings();
-        let initial = {
-            let previous = previous.lock().map_err(|_| BrowserFailure::Unavailable)?;
-            if !previous.is_suspended() {
-                return Ok(());
-            }
-            previous.resumed()
-        };
-        let scope = lease
-            .diagnostic_scope()
-            .ok_or(BrowserFailure::Unavailable)?;
-        let webview = self.port_mut().transport.webview.clone();
-        let rings = events::attach(&webview, Some(scope.clone()), Some(permit.clone()), initial)?;
-        self.set_diagnostic_rings(rings.clone());
-        // Setup registered its scoped cleanup before releasing the wake lock.
-        Ok(())
-    }
-
-    #[cfg(feature = "native-lane")]
-    pub(crate) fn for_tab(
-        state: &BrowserState,
-        scope: BrowserScope,
-    ) -> Result<Self, BrowserFailure> {
-        Self::for_tab_with_diagnostics(state, scope, true)
-    }
-
-    fn for_tab_with_diagnostics(
-        state: &BrowserState,
-        scope: BrowserScope,
-        attach: bool,
-    ) -> Result<Self, BrowserFailure> {
-        let label = format!("browser-{}", scope.tab_id);
-        let webview = state
-            .tabs
-            .lock()
-            .map_err(|_| BrowserFailure::Unavailable)?
-            .handle(&label)
-            .cloned()
-            .ok_or(BrowserFailure::Unavailable)?;
-        Self::from_webview(scope, webview, attach)
-    }
-
-    fn from_webview(
-        scope: BrowserScope,
-        webview: Webview,
-        attach: bool,
-    ) -> Result<Self, BrowserFailure> {
-        if webview.label() != format!("browser-{}", scope.tab_id) {
-            return Err(BrowserFailure::Denied);
+pub(crate) fn wake_diagnostics(
+    capability: &mut NativeDevtools,
+    lease: &crate::acp::browser::attachment::AttachmentLease,
+    permit: &BrowserDispatchPermit,
+) -> Result<(), BrowserFailure> {
+    let previous = capability.diagnostic_rings();
+    let initial = {
+        let previous = previous.lock().map_err(|_| BrowserFailure::Unavailable)?;
+        if !previous.is_suspended() {
+            return Ok(());
         }
-        let diagnostics = if attach {
-            events::attach(
-                &webview,
-                None,
-                None,
-                super::diagnostics::DiagnosticRings::default(),
-            )?
-        } else {
-            let mut rings = super::diagnostics::DiagnosticRings::default();
-            rings.suspend();
-            Arc::new(std::sync::Mutex::new(rings))
-        };
-        Ok(Self::with_diagnostics(
-            scope,
-            NativePort::new(NativeTransport {
-                developer: None,
-                webview,
-                permit: None,
-                issued: Arc::new(AtomicBool::new(false)),
-            }),
-            diagnostics,
-        ))
+        previous.resumed()
+    };
+    let scope = lease
+        .diagnostic_scope()
+        .ok_or(BrowserFailure::Unavailable)?;
+    let webview = capability.port_mut().transport.webview.clone();
+    let rings = events::attach(&webview, Some(scope.clone()), Some(permit.clone()), initial)?;
+    capability.set_diagnostic_rings(rings.clone());
+    Ok(())
+}
+
+#[cfg(feature = "native-lane")]
+pub(crate) fn for_tab(
+    state: &BrowserState,
+    scope: BrowserScope,
+) -> Result<NativeDevtools, BrowserFailure> {
+    for_tab_with_diagnostics(state, scope, true)
+}
+
+fn for_tab_with_diagnostics(
+    state: &BrowserState,
+    scope: BrowserScope,
+    attach: bool,
+) -> Result<NativeDevtools, BrowserFailure> {
+    let label = format!("browser-{}", scope.tab_id);
+    let webview = state
+        .tabs
+        .lock()
+        .map_err(|_| BrowserFailure::Unavailable)?
+        .handle(&label)
+        .cloned()
+        .ok_or(BrowserFailure::Unavailable)?;
+    from_webview(scope, webview, attach)
+}
+
+fn from_webview(
+    scope: BrowserScope,
+    webview: Webview,
+    attach: bool,
+) -> Result<NativeDevtools, BrowserFailure> {
+    if webview.label() != format!("browser-{}", scope.tab_id) {
+        return Err(BrowserFailure::Denied);
     }
+    let diagnostics = if attach {
+        events::attach(
+            &webview,
+            None,
+            None,
+            super::diagnostics::DiagnosticRings::default(),
+        )?
+    } else {
+        let mut rings = super::diagnostics::DiagnosticRings::default();
+        rings.suspend();
+        Arc::new(std::sync::Mutex::new(rings))
+    };
+    Ok(NativeDevtools::with_diagnostics(
+        scope,
+        NativePort::new(NativeTransport {
+            developer: None,
+            webview,
+            permit: None,
+            issued: Arc::new(AtomicBool::new(false)),
+        }),
+        diagnostics,
+    ))
 }
