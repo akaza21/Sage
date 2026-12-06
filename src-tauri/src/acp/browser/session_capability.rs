@@ -1,5 +1,5 @@
+pub(crate) use sage_acp_service::browser::attached::{self, with_session_owner_guards};
 use tauri::{AppHandle, Emitter, Manager};
-pub(crate) mod attached;
 mod developer;
 #[cfg(test)]
 pub(crate) use developer::LeaseDeveloperPolicy;
@@ -40,33 +40,6 @@ struct OpenTabPort {
     owner: BrowserPermissionOwner,
 }
 
-pub(crate) fn with_session_owner_guards<C: attached::BrowserSessionContext, P, D>(
-    gate: BrowserPermissionGate<P, D>,
-    context: C,
-    owner: BrowserPermissionOwner,
-) -> BrowserPermissionGate<P, D> {
-    let precheck_context = context.clone();
-    let precheck_owner = owner.clone();
-    gate.with_owner_guard(move || {
-        session_owner_precheck(precheck_context.service(), &precheck_owner)
-    })
-    .with_owner_witness(move || session_owner_witness(context.service(), &owner))
-}
-
-pub(crate) fn session_owner_precheck(
-    service: &crate::acp::service::AcpService,
-    owner: &BrowserPermissionOwner,
-) -> bool {
-    service.browser_owner_precheck_matches(owner)
-}
-
-pub(crate) fn session_owner_witness(
-    service: &crate::acp::service::AcpService,
-    owner: &BrowserPermissionOwner,
-) -> bool {
-    service.browser_owner_witness_matches(owner)
-}
-
 impl BrowserCapabilityDispatch for OpenTabPort {
     fn dispatch(
         &mut self,
@@ -90,8 +63,6 @@ impl BrowserCapabilityDispatch for OpenTabPort {
                 if !service.browser_owner_witness_matches(&owner) {
                     return Err(BrowserFailure::Denied);
                 }
-                // The user may have taken over a tab of this chat since the
-                // call was admitted.
                 if user_controls() {
                     return Err(BrowserFailure::UserControl);
                 }
@@ -160,9 +131,6 @@ impl BrowserCapabilityDispatch for OpenTabPort {
                                     && current.runtime_epoch == owner.runtime_epoch
                                     && current.binding_digest == owner.binding_digest
                             });
-                    // The tab was opened, so the call was issued: a take
-                    // over now closes it and reports `Denied`, never the
-                    // `UserControl` that would run it again on hand back.
                     if !owner_current || user_controls() {
                         Err(BrowserFailure::Denied)
                     } else {
@@ -232,8 +200,6 @@ impl SessionBrowserCapability {
         }
         let app_state = self.app.state::<AppState>();
         if let crate::acp::browser::BrowserCommand::OpenTab { url } = &request.command {
-            // While the user holds one of this chat's tabs the Agent waits;
-            // a parallel tab would route around the pause.
             if app_state
                 .acp
                 .browser_chat_under_user_control(&self.project_id, &self.chat_id)
@@ -320,7 +286,7 @@ impl BrowserCapability for SessionBrowserCapability {
         );
         if !open_tab {
             return attached::AttachedSessionCapability::new(
-                app,
+                AppSessionContext(app),
                 project,
                 chat,
                 session,
@@ -328,8 +294,50 @@ impl BrowserCapability for SessionBrowserCapability {
             )
             .perform(request);
         }
-        attached::with_pause(&app, &project, &chat, &session, request, || {
-            self.perform_once(request)
-        })
+        attached::with_pause(
+            &AppSessionContext(app),
+            &project,
+            &chat,
+            &session,
+            request,
+            || self.perform_once(request),
+        )
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct AppSessionContext(pub(crate) AppHandle);
+
+impl attached::BrowserSessionContext for AppSessionContext {
+    fn sleep_hidden_lane(&self, lease: &AttachmentLease, generation: u64) {
+        if self
+            .0
+            .state::<BrowserState>()
+            .tab_is_sleeping(&lease.tab_label)
+        {
+            lease.sleep_diagnostics(Some(generation));
+        }
+    }
+
+    fn service(&self) -> &crate::acp::service::AcpService {
+        &self.0.state::<AppState>().inner().acp
+    }
+
+    fn developer_policy(
+        &self,
+        lease: &AttachmentLease,
+    ) -> Option<std::sync::Arc<dyn crate::acp::browser::developer::DeveloperModePolicy>> {
+        Some(developer::LeaseDeveloperPolicy::new(
+            lease.clone(),
+            self.0.state::<AppState>().settings.clone(),
+        ))
+    }
+
+    fn audit_refused(&self, request: &BrowserRequest, failure: BrowserFailure) {
+        developer::audit_refused(&self.0.state::<AppState>().settings, request, failure);
+    }
+
+    fn settled_tab(&self, label: &str) -> Result<(String, u64), String> {
+        self.0.state::<BrowserState>().settled_tab(label)
     }
 }

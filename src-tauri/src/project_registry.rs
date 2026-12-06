@@ -147,16 +147,7 @@ impl ProjectRegistryStore for Database {
     }
 
     fn active_project_id(&self) -> AppResult<Option<String>> {
-        Ok(self
-            .read_connection()
-            .query_row(
-                "SELECT active_project_id FROM app_state WHERE singleton = 1",
-                [],
-                |row| row.get(0),
-            )
-            .optional()
-            .db()?
-            .flatten())
+        sage_acp_service::service::project_roots::active_project_id(&self.read_connection())
     }
 
     fn repair_active_project(&self) -> AppResult<Option<String>> {
@@ -281,8 +272,6 @@ impl ProjectRegistryStore for Database {
                 "project reached its {MAX_ROOTS_PER_PROJECT}-root limit"
             )));
         }
-        // At most eight roots. Compare their normalized identities so rows
-        // with the older verbatim canonical_key remain duplicate-safe too.
         let duplicate = root_records_in(&transaction, project_id)?
             .iter()
             .any(|root| conservative_overlap_key(&root.absolute_path) == canonical_key);
@@ -335,34 +324,20 @@ pub(super) fn project_summary_in(
     })
 }
 
-fn root_records_in(connection: &Connection, project_id: &str) -> AppResult<Vec<RootRecord>> {
-    let mut statement = connection
-        .prepare(
-            "SELECT id, project_id, absolute_path, ordinal
-         FROM project_roots WHERE project_id = ?1
-         ORDER BY ordinal LIMIT ?2",
-        )
-        .db()?;
-    let roots = statement
-        .query_map(params![project_id, MAX_ROOTS_PER_PROJECT + 1], |row| {
-            Ok(RootRecord {
-                id: row.get(0)?,
-                project_id: row.get(1)?,
-                absolute_path: sage_core::win32_path::simplified(Path::new(
-                    &row.get::<_, String>(2)?,
-                )),
-                ordinal: row.get(3)?,
-            })
-        })
-        .db()?
-        .collect::<Result<Vec<_>, _>>()
-        .db()?;
-    if roots.len() > MAX_ROOTS_PER_PROJECT as usize {
-        return Err(AppError::ResourceLimit(format!(
-            "project exceeds its {MAX_ROOTS_PER_PROJECT}-root limit"
-        )));
+use sage_acp_service::service::project_roots::root_records as root_records_in;
+
+impl sage_acp_service::service::project_roots::ProjectRoots for ActiveProjectContext<'_> {
+    fn project_id(&self) -> &sage_acp_protocol::contract::SageProjectId {
+        ActiveProjectContext::project_id(self)
     }
-    Ok(roots)
+
+    fn root_authority(
+        &self,
+        database: &Database,
+        root_id: &SageRootId,
+    ) -> Result<ProjectRootAuthority, ProjectRootAcquisitionError> {
+        database.project_root_authority(self, root_id)
+    }
 }
 
 fn canonical_folder(root: &Path) -> AppResult<PathBuf> {

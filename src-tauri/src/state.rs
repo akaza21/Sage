@@ -26,11 +26,6 @@ pub(crate) enum ActiveProjectError {
     Storage,
 }
 
-/// Reader-writer project transition lock.
-/// Exclusive transitions (project switches, chat creation/rename/move) call
-/// `.lock().await` (write lock), while read-only operations, page loads,
-/// status queries, Stop, and Send acquire `.read().await` via
-/// `lock_active_project` so they never wait behind each other.
 #[derive(Debug)]
 pub struct ProjectTransitionLock(tokio::sync::RwLock<u64>);
 
@@ -54,10 +49,6 @@ impl ProjectTransitionLock {
     }
 }
 
-/// Linear proof that a project ID and generation are still authoritative.
-/// Owning the shared read guard prevents an exclusive project switch until the
-/// native operation has finished, without blocking concurrent page loads,
-/// status reads, Stop, or Send on the same project.
 pub(crate) struct ActiveProjectContext<'a> {
     _transition: tokio::sync::RwLockReadGuard<'a, u64>,
     project_id: SageProjectId,
@@ -109,7 +100,6 @@ impl AppState {
                 match swept {
                     Ok(Some(0)) => {}
                     Ok(Some(parked)) => tracing::info!(parked, "released idle Chats' runtimes"),
-                    // A sweep that panicked leaves the next one to try again.
                     Err(_) => tracing::warn!("an idle-release sweep failed"),
                     Ok(None) => break,
                 }
@@ -205,13 +195,19 @@ impl AppState {
                 "bounded ACP restart recovery failed; durable history was preserved".into(),
             )
         })?;
-        acp.set_title_settings(settings.clone());
+        let title_settings = settings.clone();
+        acp.set_title_settings(std::sync::Arc::new(move || {
+            title_settings.title_preferences().ok()
+        }));
+        acp.set_host(std::sync::Arc::new(crate::acp::host::AppAcpHost(
+            app.clone(),
+        )));
         if !fixture_isolation {
-            acp.set_agents_app(app.clone());
+            acp.enable_agents_mcp();
         }
         #[cfg(windows)]
         if !fixture_isolation {
-            acp.set_browser_app(app.clone());
+            acp.enable_browser();
         }
         let goal_app = app.clone();
         let commands_app = app.clone();
@@ -285,8 +281,9 @@ impl AppState {
                 "bounded ACP restart recovery failed; durable history was preserved".into(),
             )
         })?;
-        acp.set_agents_app(app.clone());
-        acp.set_browser_app(app);
+        acp.set_host(std::sync::Arc::new(crate::acp::host::AppAcpHost(app)));
+        acp.enable_agents_mcp();
+        acp.enable_browser();
         Ok(Self {
             database,
             settings,

@@ -29,10 +29,10 @@ flate2.workspace = true
 getrandom.workspace = true
 jpeg-decoder.workspace = true
 png.workspace = true
-regex.workspace = true
 rusqlite.workspace = true
 sage-acp-core.workspace = true
 sage-acp-protocol.workspace = true
+sage-acp-service.workspace = true
 sage-acp-store.workspace = true
 sage-binding-acp.workspace = true
 sage-binding-claude.workspace = true
@@ -68,6 +68,7 @@ zeroize.workspace = true
 [dev-dependencies]
 sage-acp-core = { workspace = true, features = ["test-support"] }
 sage-acp-protocol = { workspace = true, features = ["test-support"] }
+sage-acp-service = { workspace = true, features = ["test-support"] }
 sage-acp-store = { workspace = true, features = ["test-support"] }
 sage-binding-acp = { workspace = true, features = ["test-support"] }
 sage-binding-claude = { workspace = true, features = ["test-support"] }
@@ -127,12 +128,12 @@ required-features = ["native-lane"]
 [features]
 default = []
 browser-bridge = ["dep:sage-dev-bridge", "tokio/net"]
-acp-fixture = ["sage-acp-core/fixture", "sage-acp-protocol/fixture", "sage-acp-store/fixture", "sage-binding-claude/fixture", "sage-binding-codex/fixture", "sage-binding-pi/fixture", "sage-db/fixture", "sage-test-fixtures/fixture"]
+acp-fixture = ["sage-acp-core/fixture", "sage-acp-protocol/fixture", "sage-acp-service/fixture", "sage-acp-store/fixture", "sage-binding-claude/fixture", "sage-binding-codex/fixture", "sage-binding-pi/fixture", "sage-db/fixture", "sage-test-fixtures/fixture"]
 # Runs browser::devtools tests against a real headless Chromium (unix only).
 cdp-lane = []
 custom-protocol = ["tauri/custom-protocol"]
-diagnostics = ["sage-acp-core/diagnostics"]
+diagnostics = ["sage-acp-core/diagnostics", "sage-acp-service/diagnostics"]
 # Tests that drive installed, signed-in harnesses (`npm run test:e2e`).
-e2e = ["sage-acp-core/e2e", "sage-binding-acp/e2e", "sage-binding-pi/e2e"]
+e2e = ["sage-acp-core/e2e", "sage-acp-service/e2e", "sage-binding-acp/e2e", "sage-binding-pi/e2e"]
 # The WebView2 native test lane: a test-only seam plus its TLS fixture deps.
 native-lane = ["dep:log", "dep:rcgen", "dep:rustls"]

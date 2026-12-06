@@ -1,7 +1,3 @@
-//! Every native step runs off the main thread under the mode lock, and each
-//! change is announced under that lock, so steps never interleave and the
-//! chrome receives the changes in the order they happened.
-
 use std::sync::{
     Mutex,
     atomic::{AtomicBool, AtomicU64, Ordering},
@@ -12,11 +8,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use super::{BrowserSnapshot, BrowserState, BrowserTabs, page_context::valid_page_context_tab_id};
 
-#[cfg_attr(
-    not(any(windows, test)),
-    expect(dead_code, reason = "only the Windows build uses it")
-)]
-pub(crate) mod element;
+pub(crate) use sage_acp_service::browser::element;
 #[cfg(windows)]
 mod native;
 #[cfg(not(windows))]
@@ -68,9 +60,7 @@ pub(crate) enum Exit {
 
 pub(crate) trait InspectOverlay {
     fn start(&self, label: &str) -> Result<(), String>;
-    /// Skips the overlay when `closing`: its webview may already be gone.
     fn stop(&self, label: &str, closing: bool) -> Result<(), String>;
-    /// Calls `freeze` before the hide, so a resize never shows the page.
     fn pick(
         &self,
         label: &str,
@@ -78,8 +68,6 @@ pub(crate) trait InspectOverlay {
         session_id: Option<&str>,
         freeze: &dyn Fn(),
     ) -> Result<Selection, String>;
-    /// Captures the page's currently highlighted text selection when present,
-    /// freezing the page directly without entering element-hover mode.
     fn pick_selection(
         &self,
         _label: &str,
@@ -88,8 +76,6 @@ pub(crate) trait InspectOverlay {
         Ok(None)
     }
     fn release(&self, label: &str, reveal: bool, resume: bool) -> Result<(), String>;
-    /// Focuses the page when `page`, else Sage's webview, whose comment box
-    /// takes the typing.
     fn focus(&self, label: &str, page: bool) -> Result<(), String>;
     fn clear_outline(&self, label: &str) -> Result<(), String>;
 }
@@ -105,9 +91,6 @@ pub(crate) struct AnnotateChange {
     error: Option<String>,
 }
 
-/// The atomics are lock-free copies (tab numbers, 0 for none) for the main
-/// thread, which must never wait on the mode lock while a native step needs
-/// that thread.
 #[derive(Default)]
 pub(crate) struct Annotate {
     mode: Mutex<AnnotateMode>,
@@ -127,9 +110,6 @@ impl Annotate {
         tab_number(label).is_some_and(|number| self.frozen.load(Ordering::Acquire) == number)
     }
 
-    /// Holds the mode lock so a start cannot run its enables between the check
-    /// and `disable`; a busy lock skips `disable`. Returns whether `disable`
-    /// ran. Never call it on the main thread.
     #[cfg_attr(
         not(any(windows, test)),
         expect(dead_code, reason = "only the Windows build uses it")
@@ -202,9 +182,6 @@ struct AnnotateMode {
 }
 
 impl AnnotateMode {
-    /// Starts Annotate on `label`: if the user already highlighted text on the
-    /// page, opens the comment popover directly for that highlight; otherwise
-    /// enters element-hover inspect mode.
     fn start_with_selection(
         &mut self,
         overlay: &impl InspectOverlay,
@@ -238,8 +215,6 @@ impl AnnotateMode {
         self.start(overlay, label)
     }
 
-    /// Starting the tab that is already on restarts its overlay, so a remounted
-    /// chrome or a page whose overlay an Agent highlight took over recovers.
     fn start(
         &mut self,
         overlay: &impl InspectOverlay,
@@ -267,8 +242,6 @@ impl AnnotateMode {
         (changes, started)
     }
 
-    /// The mode ends even if the overlay fails to stop, so the chrome never shows
-    /// Annotate on for a page that may have lost it.
     fn leave(
         &mut self,
         overlay: &impl InspectOverlay,
@@ -379,8 +352,6 @@ pub(crate) async fn set(
     .map_err(|_| "browser annotate unavailable".to_owned())?
 }
 
-/// Runs on its own thread: the report arrives on the main thread, which the
-/// pick's CDP calls need free.
 pub(crate) fn pick(app: &AppHandle, label: &str, backend_node_id: u64, session_id: Option<String>) {
     let app = app.clone();
     let label = label.to_owned();
@@ -397,8 +368,6 @@ pub(crate) fn pick(app: &AppHandle, label: &str, backend_node_id: u64, session_i
     });
 }
 
-/// Runs on its own thread: callers include WebView2 event handlers on the
-/// main thread, which the overlay's CDP calls need free.
 pub(crate) fn leave(app: &AppHandle, label: &str, exit: Exit) {
     let app = app.clone();
     let label = label.to_owned();

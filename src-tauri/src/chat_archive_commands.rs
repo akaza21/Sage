@@ -20,8 +20,6 @@ use sage_domain::{
     project::ProjectTransitionResult,
 };
 
-/// Exit waits for these, within its shutdown budget, before shutting the lanes
-/// down.
 #[derive(Debug, Default)]
 pub struct ArchiveReleases {
     running: Mutex<usize>,
@@ -39,7 +37,6 @@ impl ArchiveReleases {
         self.settled.notify_all();
     }
 
-    /// Whether all settled before `deadline`.
     pub(crate) fn wait_settled(&self, deadline: Instant) -> bool {
         let mut running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
         while *running > 0 {
@@ -75,7 +72,6 @@ pub async fn archive_chat(
     let (project, chat) = (request.project_id.clone(), request.chat_id.clone());
     let result = archive_chat_inner(&state, request, expected_transition_epoch).await;
     if result.committed {
-        // Counted before the task starts, so an exit requested now waits.
         state.archive_releases.begin();
         tauri::async_runtime::spawn(async move {
             let state = app.state::<AppState>();
@@ -104,8 +100,6 @@ pub async fn delete_chat(
     Ok(delete_chat_inner(&state, request, expected_transition_epoch).await)
 }
 
-/// Whether the Chat is still archived; a failed lookup answers no, so the
-/// runtime is kept.
 fn still_archived(state: &AppState, project: &SageProjectId, chat: &SageChatId) -> bool {
     crate::chat_archive::is_archived_chat(
         &state.database.connection(),
@@ -115,9 +109,6 @@ fn still_archived(state: &AppState, project: &SageProjectId, chat: &SageChatId) 
     .is_ok_and(|archived| archived)
 }
 
-/// Parks an archived Chat's live runtime through the lanes' explicit-close
-/// park within `deadline`. The lane is claimed before the Chat is checked
-/// as still archived, so a Chat restored meanwhile keeps its runtime.
 async fn release_until(
     state: &AppState,
     project: &SageProjectId,
@@ -132,7 +123,6 @@ async fn release_until(
         .await
 }
 
-/// Delete releases the runtime again before it deletes the Chat.
 pub(crate) async fn release_archived_runtime(state: &AppState, project: &str, chat: &str) {
     let (Ok(project), Ok(chat)) = (
         SageProjectId::parse(project.to_owned()),
@@ -178,10 +168,6 @@ pub(crate) async fn delete_chat_inner(
     request: ChatDeleteRequest,
     expected_transition_epoch: u64,
 ) -> ProjectTransitionResult {
-    // An archived Chat may still hold an idle runtime from before it was
-    // archived, or one a background release is still parking; release it
-    // instead of refusing. Only an archived Chat's runtime is touched;
-    // anything else is refused below.
     let refusal = match archived_identity(state, &request) {
         Ok(Some((project, chat))) => {
             release_until(state, &project, &chat, explicit_close_deadline())
@@ -209,24 +195,17 @@ pub(crate) async fn delete_chat_inner(
     .await;
     if result.committed {
         if let Err(error) = state.settings.mark_chat_unread(&chat_id) {
-            // Startup drops marks whose Chat no longer exists.
             tracing::warn!(?error, "deleted Chat's read mark remains");
         }
-        // The delete removed the Chat's sessions; their access choices go
-        // with them. A failure is logged there, and startup retries it.
         crate::settings_store::forget_removed_chat_access(&state.database, &state.settings);
     }
     result
 }
 
-/// Drops the read marks of Chats that no longer exist, which a crash between
-/// a delete and its mark removal leaves behind. Marks are view state, so a
-/// failure is only logged.
 pub(crate) fn forget_read_marks_of_deleted_chats(
     database: &sage_db::database::Database,
     settings: &crate::settings_store::SettingsStore,
 ) {
-    // Each store's lock is taken alone: collect, check, then forget.
     let outcome = settings.chat_read_mark_ids().and_then(|marked| {
         let connection = database.connection();
         let mut missing = Vec::new();
@@ -252,8 +231,6 @@ pub(crate) fn forget_read_marks_of_deleted_chats(
     }
 }
 
-/// The caller releases the runtime after the answer (`release_archived_runtime`),
-/// so archive never waits on a harness exiting.
 pub(crate) async fn archive_chat_inner(
     state: &AppState,
     request: ChatLifecycleRequest,
@@ -268,7 +245,6 @@ pub(crate) async fn archive_chat_inner(
         move |database| database.archive_chat(&request),
     )
     .await;
-    // Archiving drops the read mark, so a restored chat starts with none.
     if result.committed
         && let Err(error) = state.settings.mark_chat_unread(&chat_id)
     {
@@ -306,6 +282,9 @@ async fn restore_chat_inner(
     .await
 }
 
+#[cfg(test)]
+#[path = "chat_archive_runtime_tests.rs"]
+mod runtime_tests;
 #[cfg(test)]
 #[path = "chat_archive_commands_tests.rs"]
 mod tests;

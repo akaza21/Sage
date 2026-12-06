@@ -3216,11 +3216,11 @@ dependencies = [
  "objc2-user-notifications",
  "png 0.17.16",
  "rcgen",
- "regex",
  "rusqlite",
  "rustls",
  "sage-acp-core",
  "sage-acp-protocol",
+ "sage-acp-service",
  "sage-acp-store",
  "sage-binding-acp",
  "sage-binding-claude",
@@ -3304,6 +3304,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "sage-acp-service"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "regex",
+ "rusqlite",
+ "sage-acp-core",
+ "sage-acp-protocol",
+ "sage-acp-store",
+ "sage-binding-acp",
+ "sage-binding-claude",
+ "sage-binding-codex",
+ "sage-binding-pi",
+ "sage-core",
+ "sage-db",
+ "sage-domain",
+ "sage-git",
+ "sage-images",
+ "sage-process",
+ "sage-project",
+ "sage-test-fixtures",
+ "sage-test-support",
+ "sage-workspace",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.19",
+ "time",
+ "tokio",
+ "tracing",
+ "url",
+ "uuid",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "sage-acp-store"
 version = "0.0.0"
 dependencies = [
@@ -3331,7 +3367,7 @@ dependencies = [
 
 [[package]]
 name = "sage-binding-acp"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "sage-acp-core",
  "sage-acp-protocol",

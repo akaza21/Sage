@@ -1,0 +1,48 @@
+use super::live_recovery::LiveHostRecoveryPhase;
+use super::*;
+
+impl Lane<'_> {
+    pub(super) fn settle_refused_prompt(&self, owner: RuntimeOwner, host: Arc<RuntimeHost>) {
+        tracing::warn!(
+            recovery_checkpoint = "codex_live.send.refused",
+            runtime_epoch = owner.runtime_epoch.get(),
+            "Harness refused the prompt; settling the turn and releasing the runtime"
+        );
+        self.retain_live_failure_recovery(owner, host, LiveHostRecoveryPhase::SendEffect);
+        let recover = || {
+            let _ = self.shutdown_codex_recovery(close_deadline());
+        };
+        sage_core::blocking::in_place(recover);
+    }
+
+    pub(super) fn host_failed_closed(&self, host: &Arc<RuntimeHost>) -> bool {
+        matches!(host.state(), Ok(crate::runtime::HostState::Recovery))
+    }
+
+    pub(super) fn settle_cancel_on_failed_host(
+        &self,
+        owner: RuntimeOwner,
+        turn_id: sage_acp_protocol::contract::SageTurnId,
+        host: Arc<RuntimeHost>,
+    ) -> Result<crate::runtime::HostOutcome, CodexSessionError> {
+        self.retain_live_failure_recovery(owner.clone(), host, LiveHostRecoveryPhase::CancelEffect);
+        let _ = self.shutdown_codex_recovery(close_deadline());
+        self.settled_cancel_outcome(&owner, &turn_id)
+    }
+
+    pub(super) fn settled_cancel_outcome(
+        &self,
+        owner: &RuntimeOwner,
+        turn_id: &sage_acp_protocol::contract::SageTurnId,
+    ) -> Result<crate::runtime::HostOutcome, CodexSessionError> {
+        if self.turn_is_terminal(owner, turn_id) {
+            Ok(crate::runtime::HostOutcome::CancelQueued)
+        } else {
+            Err(CodexSessionError::Recovery)
+        }
+    }
+}
+
+fn close_deadline() -> Instant {
+    Instant::now() + crate::process::graceful_exit::close_budget()
+}

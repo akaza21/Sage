@@ -35,8 +35,6 @@ impl Drop for AgentActiveGuard {
     }
 }
 
-/// Automatically releases the scoped pinned-app lease when the call finishes,
-/// keeping the pinned webview tab warm while preserving any user-takeover state.
 struct PinnedAppLeaseGuard {
     app: AppHandle,
     tab_number: u64,
@@ -237,7 +235,8 @@ pub(super) fn perform_pinned_app(
         scope,
         command: command.clone(),
     };
-    let native = attached::AttachedTabFactory::port(&mut cap.native, &cap.app, lease.clone());
+    let context = super::AppSessionContext(cap.app.clone());
+    let native = attached::AttachedTabFactory::port(&mut cap.native, &context, lease.clone());
     let decider = ServiceBrowserPermissionDecider {
         service: &app_state.acp,
         owner: owner.clone(),
@@ -253,7 +252,7 @@ pub(super) fn perform_pinned_app(
                 .settled_tab(&label_for_guard)
                 .is_ok_and(|(_, current)| current == revision)
         });
-    let result = super::with_session_owner_guards(gate, cap.app.clone(), owner)
+    let result = super::with_session_owner_guards(gate, context.clone(), owner)
         .perform(&request)
         .map_err(PinnedAppCallError::Failure);
     let _ = browser_state

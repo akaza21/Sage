@@ -3,7 +3,6 @@ use std::collections::BTreeMap;
 use rusqlite::{Connection, OptionalExtension, params};
 use sage_core::error::{AppError, AppResult};
 use sage_db::error::SqliteResultExt;
-use serde::{Deserialize, Serialize};
 
 use super::SettingsStore;
 
@@ -11,38 +10,7 @@ const MAX_MODEL_OVERRIDES: usize = 16;
 const MAX_HARNESS_ID_BYTES: usize = 64;
 const MAX_MODEL_ID_BYTES: usize = 128;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct TitlePreferences {
-    pub enabled: bool,
-    #[serde(default)]
-    pub model_overrides: BTreeMap<String, String>,
-}
-
-impl Default for TitlePreferences {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            model_overrides: BTreeMap::new(),
-        }
-    }
-}
-
-impl TitlePreferences {
-    pub fn model_for_binding(&self, binding_id: &str) -> Option<&str> {
-        let harness = match binding_id {
-            "claude-code-sdk" => "claude-code",
-            "codex-app-server" => "codex",
-            "pi-rpc" => "pi",
-            other => other,
-        };
-        self.model_overrides
-            .get(harness)
-            .or_else(|| self.model_overrides.get(binding_id))
-            .map(String::as_str)
-            .filter(|value| !value.is_empty())
-    }
-}
+pub use sage_acp_service::service::chat_title::TitlePreferences;
 
 fn valid_harness_id(value: &str) -> bool {
     !value.is_empty()

@@ -6,13 +6,17 @@ pub(crate) struct AttachedTabPort<'a> {
     pub(super) lease: AttachmentLease,
 }
 
-impl attached::AttachedTabFactory<AppHandle> for AttachmentLanes<NativeDevtools> {
+impl attached::AttachedTabFactory<AppSessionContext> for AttachmentLanes<NativeDevtools> {
     type Port<'a> = AttachedTabPort<'a>;
 
-    fn port<'a>(&'a mut self, app: &'a AppHandle, lease: AttachmentLease) -> Self::Port<'a> {
+    fn port<'a>(
+        &'a mut self,
+        app: &'a AppSessionContext,
+        lease: AttachmentLease,
+    ) -> Self::Port<'a> {
         AttachedTabPort {
             lanes: self,
-            browser: app.state::<BrowserState>().inner(),
+            browser: app.0.state::<BrowserState>().inner(),
             lease,
         }
     }
@@ -48,8 +52,6 @@ impl BrowserCapabilityDispatch for AttachedTabPort<'_> {
                     &permit,
                 )
             })?;
-        // Raw CDP does not own an event subscription. Ordinary browser tools
-        // keep their independent diagnostic lifetime and origin permission.
         if !cdp {
             native.wake_diagnostics(&self.lease, &permit)?;
         }

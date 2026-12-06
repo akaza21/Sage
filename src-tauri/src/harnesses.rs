@@ -1,7 +1,3 @@
-//! The harness catalog: the curated harness entries, their install state and
-//! models, and the user's custom ACP agents. Each responsibility lives in a
-//! child module; this root owns the catalog type and the simulator policy.
-
 use std::sync::Arc;
 
 mod builtin_commands;
@@ -16,7 +12,11 @@ mod discovery_state;
 mod install_state;
 mod model_options;
 mod persisted_binding;
+#[cfg(all(test, windows, feature = "acp-fixture", debug_assertions))]
+mod pi_fixture_tests;
 mod published_releases;
+#[cfg(test)]
+mod service_tests;
 #[cfg(test)]
 mod test_support;
 mod version_details;
@@ -32,9 +32,6 @@ pub use crate::acp::store::legacy_welcome::SIMULATOR_ID;
 pub const SIMULATOR_DEFAULT_MODEL_ID: &str = "sim-fast";
 pub const SIMULATOR_DEEP_MODEL_ID: &str = "sim-deep";
 
-/// Exposes test harnesses (`sage-simulator`) only in Rust unit tests or when
-/// `SAGE_SHOW_TEST_HARNESSES=1` is explicitly configured; never in normal dev
-/// or release runs.
 pub fn simulator_in_catalog() -> bool {
     cfg!(test)
         || std::env::var_os("SAGE_SHOW_TEST_HARNESSES").as_deref()

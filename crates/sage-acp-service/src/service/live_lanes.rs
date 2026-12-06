@@ -1,0 +1,406 @@
+use std::{
+    ops::Deref,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+    time::Instant,
+};
+
+use crate::runtime::{JournalHandle, ProjectionPublisher, RuntimeHost, SessionCoordinator};
+use sage_acp_protocol::scheduler::{RuntimeOwner, Scheduler};
+use sage_core::limits::LIMITS;
+
+use super::{
+    AcpService, CodexSessionError, RuntimeSlot, codex_live::PendingCodexRecovery,
+    runtime_slot::RuntimeSlotError,
+};
+
+pub const LIVE_RUNTIME_LANES: usize = LIMITS.process.operational_live_trees as usize;
+
+pub fn explicit_close_deadline() -> Instant {
+    Instant::now() + crate::process::graceful_exit::close_budget()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChatRuntimeRelease {
+    TurnRunning,
+    LaneBusy,
+    Unsettled,
+    ControlRunning,
+}
+
+impl ChatRuntimeRelease {
+    pub fn message(self, action: &str) -> String {
+        match self {
+            Self::TurnRunning => format!("Stop this Chat's running turn before {action} it"),
+            Self::LaneBusy | Self::Unsettled => {
+                format!("This Chat's agent is still shutting down; try {action} it again")
+            }
+            Self::ControlRunning => {
+                format!("This Chat's agent is still answering a request; try {action} it again")
+            }
+        }
+    }
+}
+
+pub(super) type RecoveryCell = Arc<Mutex<Option<PendingCodexRecovery>>>;
+
+pub(crate) struct LiveLane {
+    runtime: Arc<RuntimeSlot>,
+    scheduler: Scheduler,
+    sessions: SessionCoordinator,
+    codex_recovery: RecoveryCell,
+    pub(super) activating: AtomicBool,
+    last_activation: AtomicU64,
+}
+
+impl LiveLane {
+    pub(super) fn new(journal: &JournalHandle, publisher: &Arc<dyn ProjectionPublisher>) -> Self {
+        let scheduler = Scheduler::new();
+        Self {
+            runtime: Arc::new(RuntimeSlot::new()),
+            sessions: SessionCoordinator::new(
+                journal.clone(),
+                scheduler.clone(),
+                Arc::clone(publisher),
+            ),
+            scheduler,
+            codex_recovery: Arc::new(Mutex::new(None)),
+            activating: AtomicBool::new(false),
+            last_activation: AtomicU64::new(0),
+        }
+    }
+
+    fn recovery_owner(&self) -> Option<RuntimeOwner> {
+        self.codex_recovery
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .and_then(PendingCodexRecovery::owner)
+    }
+
+    fn has_recovery(&self) -> bool {
+        self.codex_recovery
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some()
+    }
+
+    pub(super) fn holds(&self, owner: &RuntimeOwner) -> bool {
+        self.runtime.owner().as_ref() == Some(owner)
+            || self
+                .scheduler
+                .active()
+                .is_some_and(|active| &active.tree == owner)
+            || self.recovery_owner().as_ref() == Some(owner)
+    }
+
+    fn holds_session(&self, owner: &RuntimeOwner) -> bool {
+        let same = |candidate: &RuntimeOwner| {
+            candidate.project_id == owner.project_id
+                && candidate.chat_id == owner.chat_id
+                && candidate.session_id == owner.session_id
+        };
+        self.runtime.owner().as_ref().is_some_and(same)
+            || self
+                .scheduler
+                .active()
+                .is_some_and(|active| same(&active.tree))
+            || self.recovery_owner().as_ref().is_some_and(same)
+    }
+
+    fn is_free(&self) -> bool {
+        self.runtime.is_empty() && self.scheduler.active().is_none() && !self.has_recovery()
+    }
+
+    fn answering_while_idle(&self) -> bool {
+        !self.has_recovery()
+            && self.scheduler.active().is_some_and(|active| {
+                !active.turn_reserved
+                    && self
+                        .runtime
+                        .for_owner(&active.tree)
+                        .is_ok_and(|host| !host.controls_settled())
+            })
+    }
+}
+
+pub(crate) struct Lane<'a> {
+    service: &'a AcpService,
+    pub(super) runtime: Arc<RuntimeSlot>,
+    pub(super) scheduler: Scheduler,
+    pub(crate) sessions: SessionCoordinator,
+    pub(super) codex_recovery: RecoveryCell,
+    pub(super) eviction: Mutex<Option<crate::runtime::IdleParkClaim>>,
+}
+
+impl Deref for Lane<'_> {
+    type Target = AcpService;
+
+    fn deref(&self) -> &AcpService {
+        self.service
+    }
+}
+
+pub(crate) struct ActivationClaim<'a> {
+    pub(super) lane: &'a LiveLane,
+}
+
+impl Drop for ActivationClaim<'_> {
+    fn drop(&mut self) {
+        self.lane.activating.store(false, Ordering::Release);
+    }
+}
+
+impl Lane<'_> {
+    fn park_or_reclaim(&self, deadline: Instant) {
+        if !matches!(self.park_idle_runtime(deadline), Ok(true))
+            && self.has_replacement_park_recovery()
+        {
+            let _ = self.shutdown_codex_recovery(deadline);
+        }
+    }
+}
+
+impl AcpService {
+    pub(crate) fn lane_at(&self, index: usize) -> Lane<'_> {
+        let lane = &self.lanes[index];
+        Lane {
+            service: self,
+            runtime: Arc::clone(&lane.runtime),
+            scheduler: lane.scheduler.clone(),
+            sessions: lane.sessions.clone(),
+            codex_recovery: Arc::clone(&lane.codex_recovery),
+            eviction: Mutex::new(None),
+        }
+    }
+
+    pub(super) fn lanes(&self) -> impl Iterator<Item = Lane<'_>> {
+        (0..self.lanes.len()).map(|index| self.lane_at(index))
+    }
+
+    pub(super) fn lane_for(&self, owner: &RuntimeOwner) -> Option<Lane<'_>> {
+        self.lanes
+            .iter()
+            .position(|lane| lane.holds(owner))
+            .map(|index| self.lane_at(index))
+    }
+
+    pub(super) fn host_for(
+        &self,
+        owner: &RuntimeOwner,
+    ) -> Result<Arc<RuntimeHost>, RuntimeSlotError> {
+        self.lane_for(owner)
+            .ok_or(RuntimeSlotError::Foreign)?
+            .runtime
+            .for_owner(owner)
+    }
+
+    pub(super) fn live_runtime_count(&self) -> usize {
+        self.lanes
+            .iter()
+            .filter(|lane| lane.runtime.is_active())
+            .count()
+    }
+
+    pub(super) fn claim_activation_lane(
+        &self,
+        owner: &RuntimeOwner,
+        deadline: Instant,
+    ) -> Result<(Lane<'_>, ActivationClaim<'_>), CodexSessionError> {
+        if !self.lanes.iter().any(|lane| lane.holds_session(owner)) {
+            self.reclaim_replacement_parks(deadline);
+        }
+        let candidates = self.activation_candidates(owner);
+        for index in candidates {
+            let lane = &self.lanes[index];
+            if lane
+                .activating
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .is_err()
+            {
+                continue;
+            }
+            let claim = ActivationClaim { lane };
+            let view = self.lane_at(index);
+            let evicted = lane
+                .scheduler
+                .active()
+                .filter(|_| !lane.holds_session(owner) && !lane.has_recovery())
+                .and_then(|active| lane.runtime.for_owner(&active.tree).ok());
+            if let Some(host) = evicted {
+                let Some(park) = host.claim_idle_park() else {
+                    continue;
+                };
+                *view
+                    .eviction
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(park);
+            }
+            lane.last_activation.store(
+                sage_core::time::now_millis().max(0) as u64,
+                Ordering::Release,
+            );
+            return Ok((view, claim));
+        }
+        if self.lanes.iter().any(|lane| lane.answering_while_idle()) {
+            return Err(CodexSessionError::CapacityAnswering);
+        }
+        Err(CodexSessionError::Capacity)
+    }
+
+    pub fn release_chat_runtime(
+        &self,
+        project: &sage_acp_protocol::contract::SageProjectId,
+        chat: &sage_acp_protocol::contract::SageChatId,
+        deadline: Instant,
+        still_wanted: impl Fn() -> bool,
+    ) -> Result<(), ChatRuntimeRelease> {
+        let same = |owner: &RuntimeOwner| &owner.project_id == project && &owner.chat_id == chat;
+        for (index, lane) in self.lanes.iter().enumerate() {
+            let active = lane.scheduler.active().filter(|active| same(&active.tree));
+            let recovering = lane.recovery_owner().as_ref().is_some_and(same);
+            if active.is_none() && !recovering {
+                continue;
+            }
+            if active.is_some_and(|active| active.turn_reserved) {
+                return Err(ChatRuntimeRelease::TurnRunning);
+            }
+            if lane
+                .activating
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .is_err()
+            {
+                #[cfg(any(test, feature = "test-support"))]
+                self.observe_lane_busy_for_test(lane);
+                return Err(ChatRuntimeRelease::LaneBusy);
+            }
+            let _claim = ActivationClaim { lane };
+            if !still_wanted() {
+                return Ok(());
+            }
+            let view = self.lane_at(index);
+            if recovering {
+                let _ = view.shutdown_codex_recovery(deadline);
+            }
+            if lane
+                .scheduler
+                .active()
+                .is_some_and(|active| same(&active.tree))
+            {
+                view.park_or_reclaim(deadline);
+            }
+            let held = lane.scheduler.active().filter(|active| same(&active.tree));
+            if held.as_ref().is_some_and(|active| active.turn_reserved) {
+                return Err(ChatRuntimeRelease::TurnRunning);
+            }
+            if !lane.has_recovery()
+                && held.as_ref().is_some_and(|active| {
+                    view.runtime
+                        .for_owner(&active.tree)
+                        .is_ok_and(|host| host.has_shutdown_recovery())
+                })
+            {
+                #[cfg(any(test, feature = "test-support"))]
+                self.observe_control_running_for_test();
+                return Err(ChatRuntimeRelease::ControlRunning);
+            }
+            if held.is_some() || lane.recovery_owner().as_ref().is_some_and(same) {
+                return Err(ChatRuntimeRelease::Unsettled);
+            }
+        }
+        Ok(())
+    }
+
+    fn reclaim_replacement_parks(&self, deadline: Instant) {
+        let deadline = deadline.min(explicit_close_deadline());
+        for (index, lane) in self.lanes.iter().enumerate() {
+            if Instant::now() >= deadline {
+                break;
+            }
+            if !lane.has_recovery()
+                || lane
+                    .activating
+                    .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                    .is_err()
+            {
+                continue;
+            }
+            let _claim = ActivationClaim { lane };
+            let lane = self.lane_at(index);
+            if lane.has_replacement_park_recovery() {
+                let _ = lane.shutdown_codex_recovery(deadline);
+            }
+        }
+    }
+
+    fn activation_candidates(&self, owner: &RuntimeOwner) -> Vec<usize> {
+        let mut order = Vec::with_capacity(self.lanes.len());
+        let push = |index: usize, order: &mut Vec<usize>| {
+            if !order.contains(&index) {
+                order.push(index);
+            }
+        };
+        if let Some(index) = self.lanes.iter().position(|lane| lane.holds_session(owner)) {
+            push(index, &mut order);
+            return order;
+        }
+        for (index, lane) in self.lanes.iter().enumerate() {
+            if lane.is_free() {
+                push(index, &mut order);
+            }
+        }
+        let mut idle: Vec<(u64, usize)> = self
+            .lanes
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| self.parks_resumably(*index))
+            .map(|(index, lane)| (lane.last_activation.load(Ordering::Acquire), index))
+            .collect();
+        idle.sort_unstable();
+        for (_, index) in idle {
+            push(index, &mut order);
+        }
+        for (index, lane) in self.lanes.iter().enumerate() {
+            if lane.has_recovery() {
+                push(index, &mut order);
+            }
+        }
+        order
+    }
+
+    fn parks_resumably(&self, index: usize) -> bool {
+        let lane = &self.lanes[index];
+        lane.scheduler.active().is_some_and(|active| {
+            !lane.has_recovery()
+                && self.can_resume(&active.tree)
+                && self.lane_at(index).can_park_idle_runtime()
+        })
+    }
+
+    fn can_resume(&self, owner: &RuntimeOwner) -> bool {
+        self.session_capabilities(owner)
+            .is_some_and(|capabilities| capabilities.resume_session)
+    }
+
+    pub(super) fn session_capabilities(
+        &self,
+        owner: &RuntimeOwner,
+    ) -> Option<sage_acp_protocol::intent::CapabilitySnapshotV1> {
+        self.database.connection().query_row(
+            "SELECT capabilities_json FROM agent_sessions WHERE project_id=?1 AND chat_id=?2 AND id=?3 AND external_session_id IS NOT NULL",
+            rusqlite::params![owner.project_id.as_str(), owner.chat_id.as_str(), owner.session_id.as_str()],
+            |row| row.get::<_, String>(0),
+        ).ok().and_then(|json| serde_json::from_str(&json).ok())
+    }
+}
+
+mod idle_release;
+pub(super) use idle_release::IdleRelease;
+mod release_retry;
+mod turn_undo;
+
+#[cfg(test)]
+#[path = "live_lanes_tests.rs"]
+mod tests;

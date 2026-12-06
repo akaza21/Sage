@@ -14,6 +14,7 @@ publish = false
 sage-acp-core = { path = "crates/sage-acp-core" }
 sage-acp-protocol = { path = "crates/sage-acp-protocol" }
 sage-acp-store = { path = "crates/sage-acp-store" }
+sage-acp-service = { path = "crates/sage-acp-service" }
 sage-binding-acp = { path = "crates/sage-binding-acp" }
 sage-binding-claude = { path = "crates/sage-binding-claude" }
 sage-binding-codex = { path = "crates/sage-binding-codex" }
@@ -76,7 +77,7 @@ thiserror = "=2.0.19"
 # the lock through Tauri's cookie support; `parsing` adds only its parser.
 time = { version = "=0.3.54", default-features = false, features = ["parsing"] }
 toml = "=0.8.2"
-tokio = { version = "=1.53.3", features = ["io-util", "macros", "process", "rt-multi-thread", "sync", "time"] }
+tokio = { version = "=1.53.3", features = ["fs", "io-util", "macros", "process", "rt-multi-thread", "sync", "time"] }
 tracing = "=0.1.44"
 tracing-subscriber = { version = "=0.3.23", default-features = false, features = ["fmt"] }
 # Word boundaries (UAX #29) for telling where CJK text meets a Latin word in
