@@ -154,7 +154,6 @@ fn structured_plan_keeps_each_entry_state_and_compaction_is_not_a_tool() {
         )
         .unwrap(),
     };
-    // The stored payload names the state, and reads back the same.
     let stored = serde_json::to_value(&plan).unwrap();
     assert_eq!(stored["payload"]["entries"][2]["state"], "skipped");
     let plan: NormalizedPayload = serde_json::from_value(stored).unwrap();
@@ -311,4 +310,76 @@ fn tool_kinds_project_mcp_server_identity_web_search_and_image_view() {
     let image = tool(ToolCategory::ImageView, ToolExecution::default());
     assert_eq!(image["presentation"]["kind"], "imageView");
     assert_eq!(image["presentation"]["resources"], serde_json::json!([]));
+}
+
+fn text_row(id: &str, text: &str) -> ItemRow {
+    let payload_json = serde_json::json!({"kind":"text","payload":{"text":text}}).to_string();
+    ItemRow {
+        id: id.into(),
+        project_id: "project-a".into(),
+        chat_id: "chat-a".into(),
+        session_id: "session-1".into(),
+        turn_id: "turn-1".into(),
+        runtime_epoch: 1,
+        ordinal: 0,
+        origin: "primary".into(),
+        activity_id: None,
+        kind: "text".into(),
+        lifecycle: "completed".into(),
+        tool_state: None,
+        external_item_id: None,
+        payload_bytes: payload_json.len() as i64,
+        payload_digest: super::super::facts::hex_digest(payload_json.as_bytes()),
+        payload_json,
+        revision: 1,
+        created_at: 1,
+        updated_at: 1,
+        terminal_at: Some(1),
+    }
+}
+
+fn digest_computations() -> usize {
+    payload_integrity::DIGEST_COMPUTATIONS.with(std::cell::Cell::get)
+}
+
+#[test]
+fn repeated_page_reads_hash_each_payload_revision_once_and_still_reject_a_changed_digest() {
+    let id = "item-digest-once";
+    let before = digest_computations();
+    for _ in 0..3 {
+        decode_item(text_row(id, "hello"), None, &[]).unwrap();
+    }
+    assert_eq!(digest_computations() - before, 1);
+
+    let mut tampered = text_row(id, "hello");
+    tampered.payload_digest = "b".repeat(64);
+    assert!(matches!(
+        decode_item(tampered, None, &[]),
+        Err(StoreError::Corrupt("item payload integrity"))
+    ));
+
+    let mut next_revision = text_row(id, "hello");
+    next_revision.revision = 2;
+    decode_item(next_revision, None, &[]).unwrap();
+    assert_eq!(digest_computations() - before, 3);
+
+    let mut short = text_row(id, "hello");
+    short.payload_bytes -= 1;
+    assert!(matches!(
+        decode_item(short, None, &[]),
+        Err(StoreError::Corrupt("item payload integrity"))
+    ));
+}
+
+#[test]
+fn explicit_digest_verification_detects_a_tampered_payload_after_a_cached_read() {
+    let row = text_row("item-explicit-digest", "hello");
+    decode_item(text_row("item-explicit-digest", "hello"), None, &[]).unwrap();
+    let mut tampered = row;
+    tampered.payload_json = tampered.payload_json.replace("hello", "jello");
+
+    assert!(matches!(
+        payload_integrity::verify_payload_digest(&tampered),
+        Err(StoreError::Corrupt("item payload integrity"))
+    ));
 }

@@ -4,16 +4,22 @@ use std::time::Duration;
 use sage_core::error::{AppError, AppResult};
 use tauri::State;
 
-use crate::project_registry::ProjectRegistryStore;
+use super::repository_mutation_common::{
+    GitCommandLabels, admit_root, check_root_identity, process_state,
+    refreshed_effect_unknown_error,
+};
 use crate::state::AppState;
 use sage_domain::file_operations::{
-    GitFileMutationCommandError, GitFileMutationError, GitFileMutationErrorKind,
-    GitFileMutationRequest, GitFileMutationResult,
+    GitFileMutationAction, GitFileMutationCommandError, GitFileMutationRequest,
+    GitFileMutationResult,
 };
 use sage_git::mutation::{mutate_file, mutate_file_with_process_policy};
-use sage_workspace::Workspace;
 
-const MAX_GIT_PROJECT_ID_BYTES: usize = 512;
+const LABELS: GitCommandLabels<'static> = GitCommandLabels {
+    subject: "Git mutation",
+    requested: "Git mutation",
+    outcome: "mutation",
+};
 
 #[tauri::command]
 pub async fn mutate_git_file(
@@ -29,7 +35,7 @@ pub async fn mutate_git_file(
 pub(crate) fn git_mutation_command_error(error: AppError) -> GitFileMutationCommandError {
     match error {
         AppError::GitContainment { state, message } => GitFileMutationCommandError::Containment {
-            process_state: crate::repository_mutation_common::process_state(state),
+            process_state: process_state(state),
             message,
         },
         error => GitFileMutationCommandError::Failed {
@@ -69,75 +75,33 @@ async fn mutate_git_file_inner_with_policy_override(
     expected_transition_epoch: u64,
     process_policy: Option<sage_git::process::GitProcessPolicy>,
 ) -> AppResult<GitFileMutationResult> {
-    if request.project_id.is_empty() || request.project_id.len() > MAX_GIT_PROJECT_ID_BYTES {
-        return Err(AppError::InvalidRequest(
-            "Git mutation Project identity exceeds its bounded contract".into(),
-        ));
-    }
-    if request.action == sage_domain::file_operations::GitFileMutationAction::Discard
-        && !request.discard_confirmed
-    {
+    check_root_identity(&request.project_id, &request.resource.root_id, &LABELS)?;
+    if request.action == GitFileMutationAction::Discard && !request.discard_confirmed {
         return Err(AppError::InvalidRequest(
             "Git discard requires explicit confirmation".into(),
         ));
     }
-    let transition_epoch = state.project_transitions.lock().await;
-    if *transition_epoch != expected_transition_epoch {
-        return Err(AppError::InvalidRequest(
-            "Project changed before the requested Git mutation".into(),
-        ));
-    }
-    let active_project_id = state
-        .database
-        .active_project_id()?
-        .ok_or_else(|| AppError::InvalidRequest("no Project is active".into()))?;
-    if active_project_id != request.project_id {
-        return Err(AppError::InvalidRequest(
-            "Git mutation does not belong to the active Project".into(),
-        ));
-    }
-    let roots = state.database.root_records(&request.project_id)?;
-    let target = roots
-        .iter()
-        .find(|root| root.id == request.resource.root_id)
-        .ok_or_else(|| {
-            AppError::InvalidRequest(
-                "Git resource root does not belong to the active Project".into(),
-            )
-        })?;
-    let workspace =
-        Workspace::open_registered_root(&target.project_id, &target.id, &target.absolute_path)?;
+    let admitted = admit_root(
+        state,
+        &request.project_id,
+        &request.resource.root_id,
+        expected_transition_epoch,
+        &LABELS,
+    )
+    .await?;
+    let workspace = &admitted.workspace;
     let mutation_result = match process_policy {
         Some(policy) => {
-            mutate_file_with_process_policy(&workspace, &request.resource, request.action, policy)
+            mutate_file_with_process_policy(workspace, &request.resource, request.action, policy)
                 .await
         }
-        None => mutate_file(&workspace, &request.resource, request.action).await,
+        None => mutate_file(workspace, &request.resource, request.action).await,
     };
-    let error = match mutation_result {
-        Ok(()) => None,
-        Err(AppError::GitEffectUnknown(message)) => Some(GitFileMutationError {
-            kind: GitFileMutationErrorKind::EffectUnknown,
-            message: format!(
-                "{message}. Source Control was refreshed to show authoritative Git state."
-            ),
-        }),
-        Err(error) => return Err(error),
-    };
-
-    let repository_roots = roots
-        .into_iter()
-        .map(|root| {
-            let workspace =
-                Workspace::open_registered_root(&root.project_id, &root.id, &root.absolute_path)
-                    .map_err(|error| error.to_string());
-            (root.id, workspace)
-        })
-        .collect();
+    let error = refreshed_effect_unknown_error(mutation_result)?;
     Ok(GitFileMutationResult {
         project_id: request.project_id,
-        transition_epoch: *transition_epoch,
-        repositories: sage_git::project_status(repository_roots).await,
+        transition_epoch: *admitted.transition_epoch,
+        repositories: super::batch::project_status(admitted.repository_roots).await,
         error,
     })
 }
@@ -153,18 +117,8 @@ mod tests {
     use crate::state::AppState;
     use crate::workbench::persistence::store::WorkbenchStore;
     use sage_domain::file_operations::{GitFileMutationAction, GitFileMutationRequest};
-
-    fn git(root: &Path, args: &[&str]) {
-        assert!(
-            sage_git::process::fixture_git()
-                .arg("-C")
-                .arg(root)
-                .args(args)
-                .status()
-                .unwrap()
-                .success()
-        );
-    }
+    use sage_git::test_fixture::git;
+    use sage_workspace::Workspace;
 
     fn hold_staging_of_new_file(root: &Path) {
         sage_git::process::trust_repository_config_for_test(root);

@@ -7,9 +7,10 @@ use sage_domain::{
 };
 use sage_workspace::Workspace;
 
+use crate::sequence_continue::{Sequence, continue_sequence};
+
 const MAX_GIT_ADMIN_PATH_BYTES: usize = 32 * 1024;
 const MAX_GIT_MUTATION_OUTPUT_BYTES: usize = 64 * 1024;
-pub(crate) const NOOP_GIT_EDITOR: &str = ":";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ConflictSide {
@@ -86,51 +87,7 @@ pub(crate) async fn continue_rebase_with_policy(
     workspace: &Workspace,
     process_policy: crate::GitProcessPolicy,
 ) -> AppResult<()> {
-    if !matches!(
-        crate::workspace::repository_boundary(workspace).await?,
-        crate::RepositoryBoundary::Exact
-    ) {
-        return Err(AppError::InvalidRequest(
-            "Continue rebase requires a Project root that equals the repository top level".into(),
-        ));
-    }
-    if !rebase_in_progress(workspace).await? {
-        return Err(AppError::InvalidRequest(
-            "Continue rebase requires an in-progress rebase".into(),
-        ));
-    }
-    if merge_in_progress(workspace).await? {
-        return Err(AppError::InvalidRequest(
-            "Continue rebase cannot run during an in-progress merge".into(),
-        ));
-    }
-    let unmerged =
-        crate::workspace::run_git(workspace, &["ls-files", "--unmerged", "-z"], 1).await?;
-    crate::ensure_success(&unmerged)?;
-    if !unmerged.stdout.is_empty() || unmerged.stdout_truncated {
-        return Err(AppError::InvalidRequest(
-            "Continue rebase requires resolved conflicts".into(),
-        ));
-    }
-    let editor = format!("core.editor={NOOP_GIT_EDITOR}");
-    let sequence = format!("sequence.editor={NOOP_GIT_EDITOR}");
-    let output = crate::cli::run_git_with_policy(
-        workspace.root(),
-        &[
-            "-c",
-            editor.as_str(),
-            "-c",
-            sequence.as_str(),
-            "-c",
-            "commit.gpgSign=false",
-            "rebase",
-            "--continue",
-        ],
-        MAX_GIT_MUTATION_OUTPUT_BYTES,
-        process_policy,
-    )
-    .await?;
-    crate::ensure_success(&output)
+    continue_sequence(workspace, Sequence::Rebase, process_policy).await
 }
 
 pub async fn continue_cherry_pick(workspace: &Workspace) -> AppResult<()> {
@@ -145,52 +102,7 @@ pub(crate) async fn continue_cherry_pick_with_policy(
     workspace: &Workspace,
     process_policy: crate::GitProcessPolicy,
 ) -> AppResult<()> {
-    if !matches!(
-        crate::workspace::repository_boundary(workspace).await?,
-        crate::RepositoryBoundary::Exact
-    ) {
-        return Err(AppError::InvalidRequest(
-            "Continue cherry-pick requires a Project root that equals the repository top level"
-                .into(),
-        ));
-    }
-    if !cherry_pick_in_progress(workspace).await? {
-        return Err(AppError::InvalidRequest(
-            "Continue cherry-pick requires an in-progress cherry-pick".into(),
-        ));
-    }
-    if merge_in_progress(workspace).await? || rebase_in_progress(workspace).await? {
-        return Err(AppError::InvalidRequest(
-            "Continue cherry-pick cannot run during an in-progress merge or rebase".into(),
-        ));
-    }
-    let unmerged =
-        crate::workspace::run_git(workspace, &["ls-files", "--unmerged", "-z"], 1).await?;
-    crate::ensure_success(&unmerged)?;
-    if !unmerged.stdout.is_empty() || unmerged.stdout_truncated {
-        return Err(AppError::InvalidRequest(
-            "Continue cherry-pick requires resolved conflicts".into(),
-        ));
-    }
-    let editor = format!("core.editor={NOOP_GIT_EDITOR}");
-    let sequence = format!("sequence.editor={NOOP_GIT_EDITOR}");
-    let output = crate::cli::run_git_with_policy(
-        workspace.root(),
-        &[
-            "-c",
-            editor.as_str(),
-            "-c",
-            sequence.as_str(),
-            "-c",
-            "commit.gpgSign=false",
-            "cherry-pick",
-            "--continue",
-        ],
-        MAX_GIT_MUTATION_OUTPUT_BYTES,
-        process_policy,
-    )
-    .await?;
-    crate::ensure_success(&output)
+    continue_sequence(workspace, Sequence::CherryPick, process_policy).await
 }
 
 async fn exclusive_admin_markers(
@@ -546,9 +458,6 @@ mod tests {
 
     #[test]
     fn continue_rebase_preserves_the_commit_message_without_opening_an_editor() {
-        // Repository editor keys are refused before Git runs, so no editor is
-        // configured here: without Sage's no-op override Git would fall back
-        // to its default editor.
         let (root, workspace, resource) = rebase_conflict_fixture();
         let runtime = tokio::runtime::Runtime::new().unwrap();
         runtime

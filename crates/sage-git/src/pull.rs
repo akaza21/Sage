@@ -73,18 +73,7 @@ mod tests {
 
     use super::*;
 
-    use crate::test_fixture::git;
-
-    fn git_stdout(root: &Path, args: &[&str]) -> String {
-        let output = crate::process::fixture_git()
-            .arg("-C")
-            .arg(root)
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(output.status.success());
-        String::from_utf8(output.stdout).unwrap()
-    }
+    use crate::test_fixture::{git, git_stdout};
 
     fn remote_path(path: &Path) -> String {
         path.to_string_lossy().replace('\\', "/")

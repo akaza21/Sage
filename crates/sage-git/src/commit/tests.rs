@@ -32,18 +32,7 @@ impl Drop for TestRepository {
     }
 }
 
-use crate::test_fixture::git;
-
-fn git_stdout(root: &Path, args: &[&str]) -> String {
-    let output = crate::process::fixture_git()
-        .arg("-C")
-        .arg(root)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    String::from_utf8(output.stdout).unwrap()
-}
+use crate::test_fixture::{git, git_stdout};
 
 fn git_succeeds(root: &Path, args: &[&str]) -> bool {
     crate::process::fixture_git()
@@ -228,7 +217,6 @@ fn repository_config_cannot_launch_hooks_signing_or_fsmonitor() {
         &repository.root.join("sentinel-tool"),
         "#!/bin/sh\ntouch tool-ran\nexit 91\n",
     );
-    // These keys are admitted because Sage overrides them on every Git call.
     for (key, value) in [
         ("core.hooksPath", ".sage-hooks"),
         ("core.fsmonitor", "./sentinel-tool"),
@@ -673,8 +661,6 @@ fn rejects_worktree_git_path_files_and_directories() {
     );
     fs::write(linked.join("tracked.txt"), "staged\n").unwrap();
     git(&linked, &["add", "--", "tracked.txt"]);
-    // Admission refuses linked worktrees; trusting this one keeps testing the
-    // marker checks that sit underneath it.
     crate::process::trust_repository_config_for_test(&linked);
     let workspace = Workspace::open("project-a", "root-a", &linked).unwrap();
     let head = git_stdout(&linked, &["rev-parse", "HEAD"]);

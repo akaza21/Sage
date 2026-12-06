@@ -98,7 +98,7 @@ async fn status_inner(
         }
     }
     let worktree_stat_hash =
-        status_cache::enrich_blob_hashes_and_stat_key(workspace.root(), &mut changes);
+        status_cache::enrich_blob_hashes_and_stat_key(workspace.root(), &mut changes).await;
     status_cache::record_status_baseline(
         workspace.root(),
         stamp,
@@ -421,7 +421,6 @@ mod tests {
         assert_eq!(first.changes[0].deletions, Some(1));
         assert!(first.changes[0].blob_hash.is_some());
 
-        // Guardrail 3: an unchanged refresh spawns <= 1 Git process (only `status`).
         counts.reset();
         let second = status(&workspace).await.unwrap();
         assert_eq!(second.changes.len(), 1);
@@ -437,8 +436,6 @@ mod tests {
             "unchanged status refresh must spawn <= 1 foreground git process"
         );
 
-        // Editing the tracked file re-runs only `status` + path-limited `diff`,
-        // still skipping branches, log, remotes, in-progress, and boundary probes.
         counts.reset();
         std::fs::write(root.join("tracked.txt"), "after\nsecond line\n").unwrap();
         let third = status(&workspace).await.unwrap();

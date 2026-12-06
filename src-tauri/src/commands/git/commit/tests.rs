@@ -7,6 +7,7 @@ use crate::project_registry::ProjectRegistryStore;
 use crate::project_registry::create::ProjectCreateStore;
 use crate::state::AppState;
 use sage_core::error::GitContainmentState;
+use sage_git::test_fixture::git;
 
 struct TwoRootProject {
     base: std::path::PathBuf,
@@ -44,18 +45,6 @@ impl Drop for TwoRootProject {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.base);
     }
-}
-
-fn git(root: &Path, args: &[&str]) {
-    assert!(
-        sage_git::process::fixture_git()
-            .arg("-C")
-            .arg(root)
-            .args(args)
-            .status()
-            .unwrap()
-            .success()
-    );
 }
 
 fn subject(root: &Path) -> String {

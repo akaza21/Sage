@@ -1,9 +1,7 @@
 use sage_core::error::{AppError, AppResult, GitContainmentState};
 use tauri::State;
 
-use crate::repository_mutation_common::{
-    GitCommandLabels, admit_root, check_root_identity, effect_unknown_error, process_state,
-};
+use super::repository_mutation_common::{GitCommandLabels, process_state, run_on_admitted_root};
 use crate::state::AppState;
 use sage_domain::file_operations::{
     GitFileMutationCommandError, GitRepositoryCheckoutRequest, GitRepositoryCheckoutResult,
@@ -66,34 +64,31 @@ async fn checkout_git_local_branch_with(
     expected_transition_epoch: u64,
     before_checkout: impl std::future::Future<Output = ()>,
 ) -> AppResult<GitRepositoryCheckoutResult> {
-    check_root_identity(&request.project_id, &request.root_id, &LABELS)?;
-    let admitted = admit_root(
+    let GitRepositoryCheckoutRequest {
+        project_id,
+        root_id,
+        branch,
+    } = request;
+    run_on_admitted_root(
         state,
-        &request.project_id,
-        &request.root_id,
+        project_id,
+        root_id,
         expected_transition_epoch,
         &LABELS,
-    )
-    .await?;
-    let workspace = &admitted.workspace;
-    let checkout_result = sage_acp_runtime::repository_mutation_guard::with_idle_repository(
-        &state.database,
-        workspace,
-        sage_acp_runtime::repository_mutation_guard::RepositoryOperation::SWITCH_BRANCHES,
-        || async {
-            before_checkout.await;
-            sage_git::checkout::checkout_listed_local_branch(workspace, &request.branch).await
+        |workspace| async move {
+            sage_acp_runtime::repository_mutation_guard::with_idle_repository(
+                &state.database,
+                &workspace,
+                sage_acp_runtime::repository_mutation_guard::RepositoryOperation::SWITCH_BRANCHES,
+                || async {
+                    before_checkout.await;
+                    sage_git::checkout::checkout_listed_local_branch(&workspace, &branch).await
+                },
+            )
+            .await
         },
     )
-    .await;
-    let error = effect_unknown_error(checkout_result, &LABELS)?;
-    Ok(GitRepositoryCheckoutResult {
-        project_id: request.project_id,
-        root_id: request.root_id,
-        transition_epoch: *admitted.transition_epoch,
-        repositories: sage_git::index_status::index_project_status(admitted.repository_roots).await,
-        error,
-    })
+    .await
 }
 
 #[cfg(test)]

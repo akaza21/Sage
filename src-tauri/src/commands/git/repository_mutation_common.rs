@@ -1,12 +1,12 @@
-//! Shared admission and error mapping for root-scoped Git repository commands.
-//!
-//! Every command keeps its own `#[tauri::command]` entry point, request/result
-//! types and user-facing wording; this module owns only the repeated checks
-//! (bounded identities, transition epoch, active Project, registered root) and
-//! the typed error projection.
+use std::future::Future;
+
 use sage_core::error::{AppError, AppResult, GitContainmentState};
-use sage_domain::file_operations::{
-    GitFileMutationCommandError, GitFileMutationError, GitFileMutationErrorKind, GitProcessState,
+use sage_domain::{
+    file_operations::{
+        GitFileMutationCommandError, GitFileMutationError, GitFileMutationErrorKind,
+        GitProcessState, GitRepositoryCheckoutResult, GitRepositoryCommitResult,
+    },
+    repository::ProjectRepositoryStatus,
 };
 use sage_workspace::Workspace;
 use tokio::sync::RwLockWriteGuard;
@@ -14,24 +14,51 @@ use tokio::sync::RwLockWriteGuard;
 use crate::project_registry::ProjectRegistryStore;
 use crate::state::AppState;
 
-const MAX_GIT_PROJECT_ID_BYTES: usize = 512;
+pub(crate) const MAX_GIT_PROJECT_ID_BYTES: usize = 512;
 const MAX_GIT_ROOT_ID_BYTES: usize = 512;
 
-/// The wording one command uses in its admission errors.
 pub(crate) struct GitCommandLabels<'a> {
-    /// Leads identity and ownership errors, e.g. `Git pull` or `Continue rebase`.
     pub subject: &'a str,
-    /// Ends the stale-epoch error, e.g. `Git pull` or `rebase continue`.
     pub requested: &'a str,
-    /// Names the operation in the uncertain-outcome error, e.g. `pull`.
     pub outcome: &'a str,
 }
 
-/// An admitted root: the transition epoch stays held until the result is built.
 pub(crate) struct AdmittedGitRoot<'a> {
     pub transition_epoch: RwLockWriteGuard<'a, u64>,
     pub workspace: Workspace,
     pub repository_roots: Vec<(String, AppResult<Workspace>)>,
+}
+
+pub(crate) struct AdmittedRootOutcome {
+    project_id: String,
+    root_id: String,
+    transition_epoch: u64,
+    repositories: ProjectRepositoryStatus,
+    error: Option<GitFileMutationError>,
+}
+
+impl From<AdmittedRootOutcome> for GitRepositoryCheckoutResult {
+    fn from(outcome: AdmittedRootOutcome) -> Self {
+        Self {
+            project_id: outcome.project_id,
+            root_id: outcome.root_id,
+            transition_epoch: outcome.transition_epoch,
+            repositories: outcome.repositories,
+            error: outcome.error,
+        }
+    }
+}
+
+impl From<AdmittedRootOutcome> for GitRepositoryCommitResult {
+    fn from(outcome: AdmittedRootOutcome) -> Self {
+        Self {
+            project_id: outcome.project_id,
+            root_id: outcome.root_id,
+            transition_epoch: outcome.transition_epoch,
+            repositories: outcome.repositories,
+            error: outcome.error,
+        }
+    }
 }
 
 pub(crate) fn check_root_identity(
@@ -53,14 +80,12 @@ pub(crate) fn check_root_identity(
     Ok(())
 }
 
-pub(crate) async fn admit_root<'a>(
+pub(crate) async fn admit_project<'a>(
     state: &'a AppState,
     project_id: &str,
-    root_id: &str,
     expected_transition_epoch: u64,
     labels: &GitCommandLabels<'_>,
-) -> AppResult<AdmittedGitRoot<'a>> {
-    let subject = labels.subject;
+) -> AppResult<RwLockWriteGuard<'a, u64>> {
     let transition_epoch = state.project_transitions.lock().await;
     if *transition_epoch != expected_transition_epoch {
         return Err(AppError::InvalidRequest(format!(
@@ -74,16 +99,30 @@ pub(crate) async fn admit_root<'a>(
         .ok_or_else(|| AppError::InvalidRequest("no Project is active".into()))?;
     if active_project_id != project_id {
         return Err(AppError::InvalidRequest(format!(
-            "{subject} does not belong to the active Project"
+            "{} does not belong to the active Project",
+            labels.subject
         )));
     }
+    Ok(transition_epoch)
+}
+
+pub(crate) async fn admit_root<'a>(
+    state: &'a AppState,
+    project_id: &str,
+    root_id: &str,
+    expected_transition_epoch: u64,
+    labels: &GitCommandLabels<'_>,
+) -> AppResult<AdmittedGitRoot<'a>> {
+    let transition_epoch =
+        admit_project(state, project_id, expected_transition_epoch, labels).await?;
     let roots = state.database.root_records(project_id)?;
     let target = roots
         .iter()
         .find(|root| root.id == root_id)
         .ok_or_else(|| {
             AppError::InvalidRequest(format!(
-                "{subject} root does not belong to the active Project"
+                "{} root does not belong to the active Project",
+                labels.subject
             ))
         })?;
     let workspace =
@@ -106,8 +145,42 @@ pub(crate) async fn admit_root<'a>(
     })
 }
 
-/// Turns an uncertain Git effect into a typed result error; other failures
-/// stay command errors.
+pub(crate) async fn run_on_admitted_root<R, F, Fut>(
+    state: &AppState,
+    project_id: String,
+    root_id: String,
+    expected_transition_epoch: u64,
+    labels: &GitCommandLabels<'_>,
+    operation: F,
+) -> AppResult<R>
+where
+    R: From<AdmittedRootOutcome>,
+    F: FnOnce(Workspace) -> Fut,
+    Fut: Future<Output = AppResult<()>>,
+{
+    check_root_identity(&project_id, &root_id, labels)?;
+    let AdmittedGitRoot {
+        transition_epoch,
+        workspace,
+        repository_roots,
+    } = admit_root(
+        state,
+        &project_id,
+        &root_id,
+        expected_transition_epoch,
+        labels,
+    )
+    .await?;
+    let error = effect_unknown_error(operation(workspace).await, labels)?;
+    Ok(R::from(AdmittedRootOutcome {
+        project_id,
+        root_id,
+        transition_epoch: *transition_epoch,
+        repositories: sage_git::index_status::index_project_status(repository_roots).await,
+        error,
+    }))
+}
+
 pub(crate) fn effect_unknown_error(
     result: AppResult<()>,
     labels: &GitCommandLabels<'_>,
@@ -125,6 +198,21 @@ pub(crate) fn effect_unknown_error(
     }
 }
 
+pub(crate) fn refreshed_effect_unknown_error(
+    result: AppResult<()>,
+) -> AppResult<Option<GitFileMutationError>> {
+    match result {
+        Ok(()) => Ok(None),
+        Err(AppError::GitEffectUnknown(message)) => Ok(Some(GitFileMutationError {
+            kind: GitFileMutationErrorKind::EffectUnknown,
+            message: format!(
+                "{message}. Source Control was refreshed to show authoritative Git state."
+            ),
+        })),
+        Err(error) => Err(error),
+    }
+}
+
 pub(crate) fn process_state(state: GitContainmentState) -> GitProcessState {
     match state {
         GitContainmentState::TerminatedUnreaped => GitProcessState::TerminatedUnreaped,
@@ -132,7 +220,6 @@ pub(crate) fn process_state(state: GitContainmentState) -> GitProcessState {
     }
 }
 
-/// Projects a command failure through `public` without leaking raw Git output.
 pub(crate) fn command_error(
     error: AppError,
     public: fn(&AppError) -> String,

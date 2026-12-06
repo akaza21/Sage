@@ -1,5 +1,3 @@
-//! Hermetic Git fixture helpers shared by this crate's tests and by
-//! dependents that enable `test-support` from `[dev-dependencies]`.
 use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
@@ -8,9 +6,15 @@ use std::{
 
 use crate::process::fixture_git;
 
-/// Runs `git -C <root> <args>` and fails the test with Git's stderr when it
-/// does not succeed.
 pub fn git(root: &Path, args: &[&str]) {
+    successful_output(root, args);
+}
+
+pub fn git_stdout(root: &Path, args: &[&str]) -> String {
+    String::from_utf8(successful_output(root, args)).expect("fixture git stdout is UTF-8")
+}
+
+fn successful_output(root: &Path, args: &[&str]) -> Vec<u8> {
     let output = fixture_git()
         .arg("-C")
         .arg(root)
@@ -22,10 +26,9 @@ pub fn git(root: &Path, args: &[&str]) {
         "git {args:?} failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+    output.stdout
 }
 
-/// A fresh, uniquely named `<temp>/<prefix>-…` repository with a fixed identity, no line
-/// ending conversion, and `readme.txt` (`first\n`) committed as `message`.
 pub fn committed_repository(prefix: &str, message: &str) -> PathBuf {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let nanos = SystemTime::now()
