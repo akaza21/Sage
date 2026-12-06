@@ -1,16 +1,10 @@
-//! Bounded `session/list` native import read with client-side normalized `cwd`
-//! filtering (`MAX_LISTED_SESSIONS = 200`, never leaking raw native paths).
-
 use std::collections::HashSet;
 
 use serde_json::{Value, json};
 
 use crate::acp::{
-    bindings::{
-        adapter::{AdapterEgress, AdapterRuntimeError, EgressResolution, EgressToken},
-        codex::{NativeSessionSummary, NativeSessionsPage},
-    },
-    goal::{NativeRead, NativeRpcReply},
+    bindings::adapter::{AdapterEgress, AdapterRuntimeError, EgressResolution, EgressToken},
+    goal::{NativeRead, NativeRpcReply, NativeSessionSummary, NativeSessionsPage},
 };
 
 use super::super::sanitize::normalized_label_text;
@@ -167,7 +161,6 @@ pub(super) fn parse_listed_sessions(
         if excluded.contains(thread_id) || !seen.insert(thread_id.to_owned()) {
             continue;
         }
-        // Always enforce client-side workspace filtering; never trust server cwd filtering alone.
         let Some(raw_cwd) = row.get("cwd").and_then(Value::as_str) else {
             continue;
         };

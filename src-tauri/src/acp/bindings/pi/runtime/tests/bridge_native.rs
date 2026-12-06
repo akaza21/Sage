@@ -1,5 +1,3 @@
-//! Opt-in installed-Pi test: real discovery, RPC, blocking hook and Sage adapter.
-
 #![allow(
     clippy::print_stderr,
     reason = "installed-harness tests print evidence into captured test output"
@@ -24,7 +22,7 @@ impl Drop for Pi {
 }
 impl Pi {
     fn start(
-        launch: &crate::harness_discovery::DiscoveredPiLaunch,
+        launch: &sage_acp_core::harness_discovery::DiscoveredPiLaunch,
         root: &std::path::Path,
         profile: &std::path::Path,
         bridge: PathBuf,
@@ -79,15 +77,11 @@ impl Pi {
         input.flush().unwrap();
     }
     fn send_reply(&mut self, runtime: &mut PiRuntime, reply: AdapterEgress) {
-        // Match the pump: acknowledge durable cancellation before queueing
-        // mandatory egress, including a bridge withdrawal's separate reply.
         if reply.token().is_mandatory() {
             runtime.commit_mandatory_egress(reply.token()).unwrap();
         }
         self.send(deliver(runtime, reply));
     }
-    /// Send a batch's egress as the pump's `commit_and_egress` does: a batch
-    /// that opens a new permission holds its mandatory egress.
     fn send_batch(
         &mut self,
         runtime: &mut PiRuntime,
@@ -118,8 +112,8 @@ impl Pi {
 )]
 fn installed_pi_discovers_commands_and_gates_extension_execution_in_both_modes() {
     let _serial = sage_test_support::test_wait::serial_process_guard();
-    let crate::harness_discovery::PiLaunchDiscovery::Present(launch) =
-        crate::harness_discovery::discover_pi_launch()
+    let sage_acp_core::harness_discovery::PiLaunchDiscovery::Present(launch) =
+        sage_acp_core::harness_discovery::discover_pi_launch()
     else {
         panic!("Pi must be installed")
     };
@@ -174,8 +168,6 @@ fn installed_pi_discovers_commands_and_gates_extension_execution_in_both_modes()
                     &launch,
                     &j.root,
                     &profile,
-                    // As a lone release binary does: no bundled resource, so
-                    // Pi loads the profile copy of the compiled bridge bytes.
                     crate::acp::bindings::pi::bridge::install::locate(
                         Some(profile.clone()),
                         Some(&profile.join("sage-bridge")),

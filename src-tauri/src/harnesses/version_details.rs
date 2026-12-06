@@ -1,6 +1,3 @@
-//! The installed, running and latest releases of a harness, and what updating
-//! it unlocks, for Settings › Harnesses.
-
 use sage_domain::harness::{HarnessDefinition, MAX_UPDATE_UNLOCKS};
 
 use super::{catalog_definition::safe_display_version, published_releases::PublishedReleases};
@@ -10,14 +7,12 @@ use crate::{
     harness_discovery::KnownHarnessSpec,
 };
 
-/// Expects `definition.version` to hold the installed release already.
 pub(super) fn annotate(
     definition: &mut HarnessDefinition,
     spec: Option<&KnownHarnessSpec>,
     published: &PublishedReleases,
     _registry: &BindingRegistry,
 ) {
-    // npm output is untrusted: project only a bounded version token.
     definition.latest_version = published
         .latest_for(&definition.id)
         .as_deref()
@@ -27,7 +22,7 @@ pub(super) fn annotate(
         .filter(|update| definition.latest_version.as_ref() == Some(&update.latest_version));
     if let (Some(update), Some(known_commands)) = (
         definition.update.as_mut(),
-        spec.and_then(|spec| spec.known_commands),
+        spec.and_then(|spec| crate::harness_discovery::known_commands(spec.id)),
     ) {
         update.unlocks = unlocks(
             known_commands(),

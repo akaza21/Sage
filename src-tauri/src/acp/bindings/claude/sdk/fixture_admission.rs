@@ -6,7 +6,7 @@ use super::*;
 
 impl ClaudeSdkBindingRegistration {
     pub(crate) fn desktop_fixture(
-        selection: crate::launch_profile::FixtureSelection,
+        selection: sage_acp_core::fixture_selection::FixtureSelection,
     ) -> Result<Self, AdapterRuntimeError> {
         let binding = AdmittedClaudeSdkBinding::admit_fixture(selection)?;
         Ok(Self {
@@ -27,7 +27,7 @@ impl ClaudeSdkBindingRegistration {
 
 impl AdmittedClaudeSdkBinding {
     fn admit_fixture(
-        selection: crate::launch_profile::FixtureSelection,
+        selection: sage_acp_core::fixture_selection::FixtureSelection,
     ) -> Result<Self, AdapterRuntimeError> {
         if !sage_acp_protocol::native_cases::native_case_matches(&selection.case, "claude-sdk") {
             return Err(AdapterRuntimeError::LaunchUnavailable);
@@ -56,7 +56,7 @@ impl AdmittedClaudeSdkBinding {
 
     pub(super) fn fixture_launch(
         &self,
-        selection: &crate::launch_profile::FixtureSelection,
+        selection: &sage_acp_core::fixture_selection::FixtureSelection,
         epoch: u64,
         root: sage_project::ProjectRootAuthority,
         session: Vec<OsString>,
@@ -69,8 +69,6 @@ impl AdmittedClaudeSdkBinding {
         }
         root.revalidate().map_err(unavailable)?;
         selection.revalidate().map_err(unavailable)?;
-        // The case reads the session flags as Claude Code would: it opens,
-        // resumes or forks that session's transcript in the fixture profile.
         let (binding_id, artifact, fixed_args) =
             selection.launch_metadata(self.binding_digest, session)?;
         let environment = BoundedEnvironment::new(

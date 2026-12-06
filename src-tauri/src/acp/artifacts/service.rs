@@ -152,3 +152,13 @@ impl ArtifactCapability for SessionArtifactCapability {
             .map(|record| record.content)
     }
 }
+
+#[cfg(test)]
+#[test]
+fn harness_labels_follow_binding_ids() {
+    assert_eq!(harness_label_for_binding("claude-sdk"), "Claude");
+    assert_eq!(harness_label_for_binding("codex"), "Codex");
+    assert_eq!(harness_label_for_binding("pi-native"), "Pi");
+    assert_eq!(harness_label_for_binding("opencode"), "OpenCode");
+    assert_eq!(harness_label_for_binding("antigravity"), "Antigravity");
+}

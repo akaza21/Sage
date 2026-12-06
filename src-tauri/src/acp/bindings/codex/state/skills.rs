@@ -4,31 +4,23 @@ use serde_json::{Map, Value};
 
 use super::{AdapterError, CodexAdapter, RequestKind};
 use crate::acp::{
-    bindings::{codex::request::OutgoingRequest, standard_acp::surface::panel},
+    bindings::codex::request::OutgoingRequest,
     command_placement::{NativeControl, place_commands},
     slash_commands::{
         AvailableCommand, CommandDispatch, CommandPanel, CommandSource, CommandState,
     },
-    transcript_quote::Prompt,
 };
+use sage_acp_core::{command_list::surface::panel, prompt::Prompt};
 use sage_acp_protocol::intent::CapabilitySnapshotV1;
 
-/// A skill's harness path; a longer one is left out of the list.
 const PATH_BYTES: usize = 1024;
 
-/// Clones share the live list; equal when they share it and want the same.
 #[derive(Clone)]
 pub(super) struct Skills {
     list: Arc<CommandState>,
-    /// The list needs refreshing; an earlier read may still be pending.
     wanted: bool,
-    /// Codex said the skills changed, so reads skip its cache until one
-    /// succeeds.
     reload: bool,
-    /// The pending read skips the cache and was sent after the last change,
-    /// so its success ends `reload`.
     reloading: bool,
-    /// A refused read was already retried once; reset by a good read.
     retried: bool,
     root: Option<String>,
 }
@@ -68,8 +60,6 @@ fn text(value: Option<&Value>) -> Option<&str> {
     value.and_then(Value::as_str)
 }
 
-/// Preserve the skills' wire order.
-/// A skill Sage cannot list is left out, not the whole list.
 fn parse(result: &Map<String, Value>) -> Option<Vec<AvailableCommand>> {
     let entries = result.get("data").and_then(Value::as_array)?;
     let skills = entries
@@ -138,7 +128,6 @@ fn builtins(capabilities: &CapabilitySnapshotV1) -> Vec<AvailableCommand> {
 }
 
 impl CodexAdapter {
-    /// Called on every list read; an unchanged projection allocates nothing.
     pub(crate) fn project_terminal_handoff(&self) {
         self.skills.list.update_terminal_handoff(
             super::super::manifest::terminal_metadata(),
@@ -173,7 +162,6 @@ impl CodexAdapter {
             && !self.skills_read_pending()
     }
 
-    /// The skills come from the thread's root, as Codex scopes them.
     pub(crate) fn skills_root(&mut self, root: &str) {
         if self.skills.root.as_deref() != Some(root) {
             self.skills.root = Some(root.to_owned());
@@ -193,14 +181,9 @@ impl CodexAdapter {
         Ok(request)
     }
 
-    /// A refused or malformed read lists no skills, since a listed path may
-    /// be gone, and is tried once more at the next idle moment; after that
-    /// Codex says when skills change.
     pub(crate) fn skills_result(&mut self, result: Option<&Map<String, Value>>) {
         let skills = result.and_then(parse);
         match &skills {
-            // A read sent after the last change has skipped the cache; a
-            // retry, or a read sent before the change, leaves it to skip.
             Some(_) => {
                 self.skills.retried = false;
                 self.skills.reload &= !self.skills.reloading;
@@ -214,8 +197,6 @@ impl CodexAdapter {
         self.list_commands(skills.unwrap_or_default());
     }
 
-    /// A list equal to the shown one keeps its revision, so a pick made from
-    /// it still runs.
     pub(crate) fn list_commands(&mut self, skills: Vec<AvailableCommand>) {
         let builtins = self
             .negotiated
@@ -249,15 +230,11 @@ impl CodexAdapter {
             .any(|(_, kind)| *kind == RequestKind::SkillsList)
     }
 
-    /// A skills reply past the frame bound is a refused read, not a broken
-    /// session. The decoder reports only response frames here, so the id is
-    /// the read's own.
     pub(crate) fn skills_oversized(&mut self, id: u64) -> bool {
         if self.pending_kind(id) != Some(RequestKind::SkillsList) {
             return false;
         }
         self.take_pending(id);
-        // The same catalogue would be as large again, so it is not retried.
         self.skills.retried = true;
         self.skills_result(None);
         true
@@ -266,7 +243,6 @@ impl CodexAdapter {
     pub(crate) fn skills_changed(&mut self) {
         self.skills.wanted = true;
         self.skills.reload = true;
-        // A read already out may answer with the list from before.
         self.skills.reloading = false;
         self.skills.retried = false;
     }

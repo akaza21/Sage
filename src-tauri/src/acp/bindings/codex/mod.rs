@@ -1,6 +1,3 @@
-//! Codex app-server harness binding: admission, authentication, model
-//! discovery, and JSON-RPC runtime.
-
 mod admission;
 mod auth;
 mod child_transcript;
@@ -27,9 +24,6 @@ pub(crate) fn host_initialized_frame() -> Result<Vec<u8>, ()> {
     request::OutgoingRequest::initialized_notification().map_err(|_| ())
 }
 
-// Codex Responses dynamic function names cannot contain dots. This alias is
-// confined to the Codex adapter; shared consumers use the ACP extension method
-// `_sage/browse`.
 const CODEX_BROWSE_TOOL_NAME: &str = "sage_browse";
 
 #[cfg(test)]
@@ -45,9 +39,7 @@ pub(crate) use auth::{
     NativeBrowser, NativeLoginId, ProductionAuthTransport, run_account_protocol,
     run_api_key_protocol, run_login_protocol, run_logout_protocol,
 };
-pub(crate) use child_transcript::{
-    NativeSessionSummary, NativeSessionsPage, normalize_child_user_message,
-};
+pub(crate) use child_transcript::{NativeSessionsPage, normalize_child_user_message};
 pub(crate) use degrade::is_desktop_fixture_protocol;
 pub(crate) use discovery::{
     AdmittedDiscovery, CodexAccountSnapshot, CodexDiscoveryContent, CodexDiscoveryDeadline,

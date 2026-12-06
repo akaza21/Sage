@@ -228,12 +228,13 @@ fn a_fork_clones_reads_the_copy_and_moves_pi_back_to_the_chat() {
 
 fn shipped_runtime(install: &std::path::Path) -> crate::acp::bindings::runtime::NativeRuntime {
     use crate::acp::bindings::runtime::RuntimeFactory;
-    use crate::harness_discovery::{DiscoveredPiLaunch, PiLaunchDiscovery};
+    use sage_acp_core::harness_discovery::{DiscoveredPiLaunch, PiLaunchDiscovery};
     let entry = install.join("cli.js");
     let node = install.join("node.exe");
     std::fs::write(&entry, b"console.log('pi')\n").unwrap();
     std::fs::write(&node, b"synthetic node").unwrap();
-    let digest = |path: &std::path::Path| crate::harness_discovery::sha256_file(path).unwrap();
+    let digest =
+        |path: &std::path::Path| sage_acp_core::harness_discovery::sha256_file(path).unwrap();
     let discovery = PiLaunchDiscovery::Present(Box::new(DiscoveredPiLaunch {
         entrypoint_sha256: digest(&entry),
         node_sha256: digest(&node),

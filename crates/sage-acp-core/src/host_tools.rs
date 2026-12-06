@@ -40,3 +40,23 @@ pub const AGENTS_TOOL_NAMES: &[&str] = &[
 ];
 
 pub const HELPER_ARGUMENT: &str = "--sage-browser-mcp-stdio";
+
+pub fn is_agents_tool(name: &str) -> bool {
+    AGENTS_TOOL_NAMES.iter().any(|candidate| {
+        name == *candidate
+            || name.ends_with(&format!("__{candidate}"))
+            || name.ends_with(&format!("_{candidate}"))
+            || name.ends_with(&format!("/{candidate}"))
+            || name.ends_with(&format!(":{candidate}"))
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn agents_tool_name_matching_covers_all_harness_prefixes() {
+    assert!(is_agents_tool("sage_spawn_subthread"));
+    assert!(is_agents_tool("mcp__sage-agents__sage_spawn_subthread"));
+    assert!(is_agents_tool("mcp_sage-agents_sage_wait_subthread"));
+    assert!(is_agents_tool("sage-agents/sage_list_harnesses"));
+    assert!(!is_agents_tool("sage_create_artifact"));
+}

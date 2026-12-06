@@ -3,7 +3,7 @@ use sage_test_support::test_diagnostics::capture_diagnostics;
 use crate::acp::bindings::codex::test_identity::{MANAGED_CODEX_HOME, user_agent};
 use serde_json::{Value, json};
 
-use crate::acp::transcript_quote::Prompt;
+use sage_acp_core::prompt::Prompt;
 use sage_acp_protocol::{
     contract::{RequiredText, RuntimeEpoch, SageAgentSessionId},
     intent::{NormalizedPayload, SafeResourceRef, UnavailableResourceReason},
@@ -407,7 +407,6 @@ fn dense_child_and_parent_mcp_notifications_preserve_live_turns_and_fail_closed_
     ready(&mut adapter);
     running_turn(&mut adapter);
 
-    // Spawn and bind a subagent thread, just like Codex does during multi-agent runs.
     let spawn = json!({"method":"item/completed","params":{
         "threadId":"thread-1","turnId":"turn-1","item":{
             "type":"subAgentActivity","id":"sub-1","agentThreadId":"child-thread-1",
@@ -416,8 +415,6 @@ fn dense_child_and_parent_mcp_notifications_preserve_live_turns_and_fail_closed_
     }});
     ingest(&mut adapter, &spawn);
 
-    // Reproduces the live production shape: child thread completes an MCP git tree tool call
-    // whose structuredContent tree exceeds both 512 array entries and 16,384 JSON nodes.
     let tree_entries: Vec<Value> = (0..2_500)
         .map(|i| json!({"path": format!("src/mod_{i}.rs"), "mode": "100644", "type": "blob", "sha": format!("abc{i:06}"), "size": i, "url": format!("https://example.test/blob/{i}")}))
         .collect();
@@ -435,7 +432,6 @@ fn dense_child_and_parent_mcp_notifications_preserve_live_turns_and_fail_closed_
         .expect("dense child mcpToolCall must not fail parent session");
     assert!(matches!(child_disp, IngressDisposition::IgnoredLate));
 
-    // Bound child non-item progress notification after subAgentActivity completion also stays safe.
     let child_completed_activity = json!({"method":"item/completed","params":{
         "threadId":"thread-1","turnId":"turn-1","item":{
             "type":"subAgentActivity","id":"sub-2","agentThreadId":"child-thread-2",
@@ -451,7 +447,6 @@ fn dense_child_and_parent_mcp_notifications_preserve_live_turns_and_fail_closed_
         IngressDisposition::IgnoredLate
     ));
 
-    // Oversized child userMessage (>16 KiB) clips cleanly instead of tearing down parent turn.
     let child_prompt = "a".repeat(20_000);
     let child_user_msg = json!({"method":"item/completed","params":{
         "threadId":"child-thread-1","turnId":"child-turn-1","item":{
@@ -464,7 +459,6 @@ fn dense_child_and_parent_mcp_notifications_preserve_live_turns_and_fail_closed_
         .expect("oversized child userMessage clips safely");
     assert!(matches!(child_user_disp, IngressDisposition::Events(ref ev) if !ev.is_empty()));
 
-    // Parent mcpToolCall with >512 entries & >256 object members projects bounded summary + notice.
     let wide_obj: serde_json::Map<String, Value> =
         (0..300).map(|k| (format!("key_{k}"), json!(k))).collect();
     let parent_mcp = json!({"method":"item/completed","params":{
@@ -492,7 +486,6 @@ fn dense_child_and_parent_mcp_notifications_preserve_live_turns_and_fail_closed_
     let text = output_summary.as_ref().expect("bounded summary").as_str();
     assert!(text.contains("[truncated oversized payload]"), "{text}");
 
-    // Dense rawResponseItem / codex/event / turn/completed with turn.items all stay non-fatal.
     let raw_item = json!({"method":"rawResponseItem/completed","params":{
         "threadId":"thread-1","turnId":"turn-1","item":{"type":"function_call_output","output":vec!["x"; 600]}
     }});
@@ -510,7 +503,6 @@ fn dense_child_and_parent_mcp_notifications_preserve_live_turns_and_fail_closed_
     };
     assert!(matches!(done_events[0], IncomingEvent::Turn { .. }));
 
-    // A server request carrying dense payload MUST STILL fail closed!
     let mut adapter_req = self::adapter();
     ready(&mut adapter_req);
     running_turn(&mut adapter_req);

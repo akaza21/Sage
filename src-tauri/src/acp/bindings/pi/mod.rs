@@ -1,6 +1,3 @@
-//! Only the exact bundled bridge can expose Rust-managed write tools; all writes require a
-//! current permission decision and a contained target.
-
 pub(crate) mod bridge;
 mod chrome;
 mod decode;
@@ -25,7 +22,7 @@ mod translator;
 
 #[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
 pub use manifest::PI_SOURCE_COMMIT;
-pub use manifest::{PI_PACKAGE, PI_VERSION};
+pub use manifest::PI_VERSION;
 pub use protocol::{
     AdapterError, AdapterOutput, ModelSummary, NativeCommand, NativeRequest, Operation, Outbound,
     StateSnapshot, TerminalOutcome, ToolOutcome, session_file_key,

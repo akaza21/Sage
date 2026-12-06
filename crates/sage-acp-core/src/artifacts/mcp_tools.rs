@@ -11,9 +11,7 @@ use super::types::{
     ArtifactRecordDto, ArtifactSummaryDto, CreateArtifactToolArgs, ListArtifactsToolArgs,
     PatchArtifactToolArgs, ReadArtifactToolArgs, UpdateArtifactToolArgs,
 };
-pub use crate::acp::core::host_tools::{
-    ARTIFACT_TOOL_NAMES, ArtifactCapability, ArtifactToolError,
-};
+pub use crate::host_tools::{ARTIFACT_TOOL_NAMES, ArtifactCapability, ArtifactToolError};
 
 pub const ARTIFACT_MCP_FRAME_BYTES: usize = 600 * 1024;
 pub const ARTIFACT_UPDATED_EVENT: &str = "artifact-updated-v1";
@@ -23,7 +21,7 @@ pub fn is_artifact_tool(name: &str) -> bool {
     ARTIFACT_TOOL_NAMES.contains(&name)
 }
 
-pub(crate) fn map_store_error(error: AppError) -> ArtifactToolError {
+pub fn map_store_error(error: AppError) -> ArtifactToolError {
     match error {
         AppError::InvalidRequest(msg) => ArtifactToolError::InvalidParams(msg),
         AppError::ResourceLimit(msg) => ArtifactToolError::Capacity(msg),
@@ -31,7 +29,7 @@ pub(crate) fn map_store_error(error: AppError) -> ArtifactToolError {
     }
 }
 
-pub(crate) fn execute_artifact_tool(
+pub fn execute_artifact_tool(
     store: &ArtifactStore,
     project_id: &str,
     chat_id: &str,
@@ -330,10 +328,10 @@ fn apply_patch_content(
     Ok((content, focus_offset, excerpt))
 }
 
-pub(crate) struct ArtifactMutationEvent {
-    pub(crate) summary: ArtifactSummaryDto,
-    pub(crate) open: bool,
-    pub(crate) is_new: bool,
-    pub(crate) active_block_text: Option<String>,
-    pub(crate) active_section_offset: Option<usize>,
+pub struct ArtifactMutationEvent {
+    pub summary: ArtifactSummaryDto,
+    pub open: bool,
+    pub is_new: bool,
+    pub active_block_text: Option<String>,
+    pub active_section_offset: Option<usize>,
 }

@@ -1,14 +1,12 @@
 use serde_json::Value;
 
 use super::protocol::AdapterError;
-use crate::acp::bindings::standard_acp::sanitize::sanitized_content_output;
 use crate::acp::redaction::text as redaction;
 use crate::acp::transport::CommandWirePath;
+use sage_acp_core::sanitize::sanitized_content_output;
 
 pub(super) const FRAME_BYTES: usize = 1_048_576;
 pub(super) const EXTERNAL_ID_BYTES: usize = 512;
-/// A prompt's text with its attached files inlined: everything one dispatch
-/// admits, plus each file's `<context>` wrapper.
 pub(super) const PROMPT_BYTES: usize = sage_core::limits::prompt_files::DISPATCH_BYTES
     + sage_core::limits::prompt_files::FILE_COUNT * 512;
 pub(super) const ITEM_BYTES: usize = 262_144;
@@ -27,8 +25,6 @@ pub(super) struct Response {
     pub command: String,
     pub success: bool,
     pub data: Value,
-    /// Pi's reason for a refusal as sent, cut to [`RESPONSE_ERROR_BYTES`].
-    /// The translator sanitizes it before anything shows it.
     pub error: Option<String>,
 }
 
@@ -45,9 +41,6 @@ pub(super) fn decode_record(bytes: &[u8]) -> Result<Record, AdapterError> {
     decode_record_with_optional_request(bytes, |_| None)
 }
 
-/// Older Pi versions omit correlation IDs only for unknown commands. The
-/// runtime may supply the sole pending optional-discovery request for that
-/// method; every other response still requires its wire ID.
 pub(super) fn decode_record_with_optional_request<'a>(
     bytes: &[u8],
     optional_request_id: impl FnOnce(&str) -> Option<&'a str>,
@@ -123,8 +116,6 @@ pub(super) fn bounded_string(
     Ok(bounded_text(value, limit)?.map(|text| redact_structured_text(&text)))
 }
 
-/// A string as Pi sent it, unredacted, for text the runtime assembles from
-/// deltas and redacts whole.
 pub(super) fn bounded_text(
     value: Option<&Value>,
     limit: usize,
@@ -162,12 +153,10 @@ pub(super) fn validate_opaque_text(text: &str, limit: usize) -> Result<(), Adapt
     Ok(())
 }
 
-/// Redacts harness prose as every harness's replies are.
 pub(super) fn redact_structured_text(text: &str) -> String {
     redaction::reply_text(text)
 }
 
-/// Tool output, which keeps absolute paths private as every harness's does.
 pub(super) fn redact_tool_output(text: &str) -> String {
     sanitized_content_output(text).unwrap_or_else(|_| "[redacted]".to_owned())
 }

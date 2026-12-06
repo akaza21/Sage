@@ -1,4 +1,3 @@
-//! Pi runtime construction stays separate from command dispatch.
 use super::{PiRuntime, support};
 #[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
 use crate::acp::bindings::adapter::AdapterRuntimeError;
@@ -109,7 +108,7 @@ impl PiRuntime {
 
     pub(crate) fn set_artifact_capability(
         &mut self,
-        capability: std::sync::Arc<dyn crate::acp::artifacts::ArtifactCapability>,
+        capability: std::sync::Arc<dyn sage_acp_core::artifacts::ArtifactCapability>,
     ) {
         self.artifact_capability = Some(capability);
     }

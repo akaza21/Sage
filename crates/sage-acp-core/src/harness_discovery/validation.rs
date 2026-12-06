@@ -6,7 +6,7 @@ use std::{
 
 use super::{HarnessExecutable, PATH_BYTES_MAX};
 
-pub(super) fn expected_basenames(harness: HarnessExecutable) -> &'static [&'static str] {
+pub fn expected_basenames(harness: HarnessExecutable) -> &'static [&'static str] {
     #[cfg(windows)]
     {
         match harness {
@@ -35,7 +35,7 @@ pub(super) fn expected_basenames(harness: HarnessExecutable) -> &'static [&'stat
     }
 }
 
-pub(super) fn authentic_harness_file(path: &Path, expected_basename: &str) -> bool {
+pub fn authentic_harness_file(path: &Path, expected_basename: &str) -> bool {
     if path.file_name() != Some(OsStr::new(expected_basename)) {
         return false;
     }
@@ -49,13 +49,11 @@ pub(super) fn authentic_harness_file(path: &Path, expected_basename: &str) -> bo
     false
 }
 
-pub(super) fn authentic_regular_file(path: &Path) -> bool {
+pub fn authentic_regular_file(path: &Path) -> bool {
     authentic_file_with_parents(path)
 }
 
-/// Strips the Windows verbatim disk prefix (`\\?\C:\...`) for clean display
-/// and storage while preserving ordinary paths unchanged.
-pub(crate) fn clean_display_path(path: &Path) -> String {
+pub fn clean_display_path(path: &Path) -> String {
     let text = path.to_string_lossy();
     #[cfg(windows)]
     if let Some(stripped) = text.strip_prefix(r"\\?\")
@@ -66,10 +64,7 @@ pub(crate) fn clean_display_path(path: &Path) -> String {
     text.into_owned()
 }
 
-/// Validates an explicit user-configured binary path override: must be an
-/// existing local regular executable (never a UNC/network path, directory, or
-/// unsupported script), resolving safe local symlinks/junctions.
-pub(crate) fn validate_override_file(path: &Path) -> Result<PathBuf, &'static str> {
+pub fn validate_override_file(path: &Path) -> Result<PathBuf, &'static str> {
     let raw = path.to_str().ok_or("Executable path is not valid UTF-8.")?;
     if raw.is_empty()
         || raw.len() > 1024
@@ -140,9 +135,7 @@ pub(crate) fn validate_override_file(path: &Path) -> Result<PathBuf, &'static st
     Ok(canonical)
 }
 
-/// Every path segment is inspected so nothing can cross a symlink/reparse-point
-/// boundary after root discovery.
-pub(super) fn authentic_descendant_file(root: &Path, relative: impl AsRef<Path>) -> bool {
+pub fn authentic_descendant_file(root: &Path, relative: impl AsRef<Path>) -> bool {
     let relative = relative.as_ref();
     if !is_local_probe_root(root)
         || relative.as_os_str().is_empty()
@@ -195,7 +188,7 @@ fn authentic_file_with_parents(path: &Path) -> bool {
         && matches!(path.symlink_metadata(), Ok(meta) if meta.is_file() && !is_link(&meta))
 }
 
-pub(crate) fn is_local_probe_root(dir: &Path) -> bool {
+pub fn is_local_probe_root(dir: &Path) -> bool {
     if dir.as_os_str().is_empty()
         || path_native_bytes(dir.as_os_str()) > PATH_BYTES_MAX
         || has_aliased_segment(dir)
@@ -239,10 +232,6 @@ pub(crate) fn is_local_probe_root(dir: &Path) -> bool {
     }
 }
 
-// Path::components normalizes embedded and trailing `.` segments away. Inspect
-// the native spelling first; ASCII separators are preserved by as_encoded_bytes.
-// Windows also aliases trailing dots/spaces. Reject those spellings for ordinary
-// and verbatim paths alike, including segments made entirely of dots/spaces.
 fn has_aliased_segment(path: &Path) -> bool {
     path.as_os_str()
         .as_encoded_bytes()
@@ -382,8 +371,6 @@ mod tests {
         if verbatim {
             canonical
         } else {
-            // canonicalize produces a verbatim disk path; preserve all native
-            // UTF-16 units while removing only its four-unit namespace prefix.
             let units: Vec<_> = canonical.as_os_str().encode_wide().collect();
             PathBuf::from(std::ffi::OsString::from_wide(&units[4..]))
         }

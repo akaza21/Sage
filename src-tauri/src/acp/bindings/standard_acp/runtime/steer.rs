@@ -1,7 +1,3 @@
-//! Mid-turn steering (`AdapterCommand::Steer` -> `session/prompt`) with a
-//! strict non-terminal response guard, plus command-backed `/goal` admission
-//! (`prepare_goal_command`) for Standard ACP runtimes.
-
 use serde_json::{Value, json};
 
 use crate::acp::{
@@ -17,7 +13,7 @@ use super::{PendingRequest, StandardAcpRuntime};
 impl StandardAcpRuntime {
     pub(super) fn steer(
         &mut self,
-        prompt: crate::acp::transcript_quote::Prompt,
+        prompt: sage_acp_core::prompt::Prompt,
         _client_message_id: RequiredText<512>,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
         if !self
@@ -27,7 +23,6 @@ impl StandardAcpRuntime {
         {
             return Err(AdapterRuntimeError::UnsupportedCommand);
         }
-        // Leading `/` commands must always queue rather than steering mid-turn.
         if prompt.as_str().trim_start().starts_with('/')
             || prompt.display_text().trim_start().starts_with('/')
             || prompt.command_revision.is_some()
@@ -49,9 +44,8 @@ impl StandardAcpRuntime {
         if active.turn.is_none() {
             return Err(AdapterRuntimeError::Operation);
         }
-        let blocks =
-            crate::acp::attached_context::files::prompt_blocks(&prompt, self.capabilities.as_ref())
-                .map_err(|_| AdapterRuntimeError::UnsupportedCommand)?;
+        let blocks = sage_acp_core::prompt::prompt_blocks(&prompt, self.capabilities.as_ref())
+            .map_err(|_| AdapterRuntimeError::UnsupportedCommand)?;
         let id = self.next_request_id.saturating_add(1);
         let session_id = active.external_id.clone();
         self.reserve(
@@ -68,9 +62,6 @@ impl StandardAcpRuntime {
         )
     }
 
-    /// Handles a JSON-RPC response correlated with `PendingRequest::Steer`.
-    /// Non-terminal guard: a steer response MUST NEVER emit `TurnTerminal`
-    /// and MUST NEVER close the primary turn or its open items.
     pub(super) fn steer_response(
         &mut self,
         value: Value,
@@ -116,8 +107,6 @@ impl StandardAcpRuntime {
         AdapterBatch::new(events, Vec::new())
     }
 
-    /// Prepares a command-backed `/goal` turn when the live command catalog
-    /// advertises `goal` and the binding ceiling permits it.
     pub(super) fn prepare_goal(
         &mut self,
         action: &GoalAction,

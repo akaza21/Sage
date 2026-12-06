@@ -1,6 +1,3 @@
-//! Cross-harness agent delegation (`sage-agents` MCP server + durable
-//! `delegated_subthreads` store + orchestration host).
-
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use serde::{Deserialize, Serialize};
 
@@ -11,7 +8,7 @@ mod mcp_transport;
 pub(crate) mod store;
 mod store_queries;
 
-pub(crate) use crate::acp::core::host_tools::{AGENTS_MCP_SERVER_NAME, AGENTS_TOOL_NAMES};
+pub(crate) use crate::acp::core::host_tools::AGENTS_MCP_SERVER_NAME;
 pub(crate) const AGENTS_MCP_BRIDGE_ARG: &str = "--agents-mcp-bridge";
 pub(crate) const AGENTS_MCP_ADDR_ENV: &str = "SAGE_AGENTS_MCP_ADDR";
 pub(crate) const AGENTS_MCP_TOKEN_ENV: &str = "SAGE_AGENTS_MCP_TOKEN";
@@ -23,18 +20,6 @@ pub(crate) const MAX_ACTIVE_DELEGATED_GLOBAL: i64 = 4;
 pub(crate) const MAX_SUBTHREADS_PER_PARENT: i64 = 32;
 pub(crate) const MAX_READ_OUTPUT_BYTES: usize = 32_768;
 
-pub(crate) fn is_agents_tool(name: &str) -> bool {
-    AGENTS_TOOL_NAMES.iter().any(|candidate| {
-        name == *candidate
-            || name.ends_with(&format!("__{candidate}"))
-            || name.ends_with(&format!("_{candidate}"))
-            || name.ends_with(&format!("/{candidate}"))
-            || name.ends_with(&format!(":{candidate}"))
-    })
-}
-
-/// Ordered permissiveness rank for the access-mode lattice meet.
-/// A delegated child can never escalate above its parent's effective access mode.
 fn access_rank(mode: SessionAccessMode) -> u8 {
     match mode {
         SessionAccessMode::ReadOnly => 0,
@@ -180,14 +165,5 @@ mod tests {
             clamp_access_mode(SessionAccessMode::Auto, None),
             SessionAccessMode::ReadOnly
         );
-    }
-
-    #[test]
-    fn agents_tool_name_matching_covers_all_harness_prefixes() {
-        assert!(is_agents_tool("sage_spawn_subthread"));
-        assert!(is_agents_tool("mcp__sage-agents__sage_spawn_subthread"));
-        assert!(is_agents_tool("mcp_sage-agents_sage_wait_subthread"));
-        assert!(is_agents_tool("sage-agents/sage_list_harnesses"));
-        assert!(!is_agents_tool("sage_create_artifact"));
     }
 }

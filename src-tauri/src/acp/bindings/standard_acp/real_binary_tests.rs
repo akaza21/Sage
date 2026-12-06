@@ -22,12 +22,12 @@ const SCRATCH_REMOVE_BACKOFF: Duration = Duration::from_millis(100);
 const PROMPT_SETTLE_GRACE: Duration = Duration::from_millis(2500);
 const DRAIN_POLL: Duration = Duration::from_millis(100);
 
-/// The global npm shim and the version it reports.
 fn installed_opencode_shim() -> (PathBuf, String) {
     let app_data = std::env::var_os("APPDATA").expect("APPDATA");
     let shim = PathBuf::from(app_data).join("npm").join("opencode.cmd");
-    let reported_version = crate::harness_discovery::revalidate_harness_version("opencode", &shim)
-        .expect("OpenCode shim version");
+    let reported_version =
+        sage_acp_core::harness_discovery::revalidate_harness_version("opencode", &shim)
+            .expect("OpenCode shim version");
     (shim, reported_version)
 }
 

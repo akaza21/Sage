@@ -1,19 +1,15 @@
-//! Releases move their bin (Pi 1.x ships `dist/bundle/cli.js`) and npm
-//! changes its shim templates, so Sage reads the package's own declaration
-//! instead of parsing a shim or assuming a path.
-
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use super::claude::read_json;
 use super::validation::authentic_descendant_file;
 
-pub(super) const BIN_ENTRY_BYTES_MAX: usize = 256;
+pub const BIN_ENTRY_BYTES_MAX: usize = 256;
 
-#[cfg(test)]
-pub(crate) fn npm_package_bin(npm_root: &Path, package: &str, name: &str) -> Option<PathBuf> {
+#[cfg(any(test, feature = "test-support"))]
+pub fn npm_package_bin(npm_root: &Path, package: &str, name: &str) -> Option<PathBuf> {
     let package_root = Path::new("node_modules").join(package);
     let manifest_relative = package_root.join("package.json");
     if !authentic_descendant_file(npm_root, &manifest_relative) {
@@ -23,12 +19,11 @@ pub(crate) fn npm_package_bin(npm_root: &Path, package: &str, name: &str) -> Opt
     npm_package_bin_from_manifest(npm_root, package, name, &manifest)
 }
 
-/// Launch callers supply verified, pinned manifest contents.
 #[cfg_attr(
     not(any(windows, test)),
     expect(dead_code, reason = "only the Windows build uses it")
 )]
-pub(crate) fn npm_package_bin_from_manifest(
+pub fn npm_package_bin_from_manifest(
     npm_root: &Path,
     package: &str,
     name: &str,
@@ -45,9 +40,7 @@ pub(crate) fn npm_package_bin_from_manifest(
     authentic_descendant_file(npm_root, &entry).then(|| npm_root.join(entry))
 }
 
-/// A single-string `bin` is named after the package without its scope, as npm
-/// does.
-pub(super) fn bin_entry(manifest: &Value, name: &str) -> Option<PathBuf> {
+pub fn bin_entry(manifest: &Value, name: &str) -> Option<PathBuf> {
     let bin = manifest.get("bin")?;
     let target = match bin {
         Value::String(target) => {
@@ -60,8 +53,6 @@ pub(super) fn bin_entry(manifest: &Value, name: &str) -> Option<PathBuf> {
     relative_module(target)
 }
 
-/// Each component is a portable npm file name, so no drive, stream, separator
-/// or parent can reach the path on any host.
 fn relative_module(bin: &str) -> Option<PathBuf> {
     let relative = bin.strip_prefix("./").unwrap_or(bin);
     if relative.is_empty() || relative.len() > BIN_ENTRY_BYTES_MAX {
@@ -131,7 +122,6 @@ mod tests {
     #[test]
     fn a_manifest_under_a_linked_parent_is_refused() {
         let root = npm_tree();
-        // Joined per component: `mklink` reads a `/` in its path as a switch.
         let package = root.join("node_modules").join("@openai").join("codex");
         let target = root.join("real-package");
         std::fs::rename(&package, &target).unwrap();

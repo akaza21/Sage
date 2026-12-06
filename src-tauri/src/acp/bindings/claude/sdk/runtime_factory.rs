@@ -53,7 +53,7 @@ impl RuntimeFactory for ClaudeSdkRuntimeFactory {
             binding: self.binding,
             root: Some(self.root),
             mcp: self.mcp,
-            artifact_stream: crate::acp::artifacts::ArtifactStreamTracker::default(),
+            artifact_stream: sage_acp_core::artifacts::ArtifactStreamTracker::default(),
             cwd: None,
             titles: ClaudeTitleState::default(),
             epoch: runtime_epoch,

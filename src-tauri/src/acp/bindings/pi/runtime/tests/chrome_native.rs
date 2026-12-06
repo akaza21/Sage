@@ -1,5 +1,3 @@
-//! Opt-in installed-Pi test: Pi's shipped rpc-demo extension and a fixture
-//! past every cap, through the real RPC extension UI.
 use super::*;
 use sage_acp_protocol::intent::session_event::{
     ChromePlacement, SessionChrome, SessionNotice, SessionScopedEvent,
@@ -22,7 +20,6 @@ fn pump(runtime: &mut PiRuntime, pi: &mut Pi, sent: &Value, events: &mut Vec<Ses
         }
         events.extend(session_events(batch));
         if done {
-            // A burst of chrome changes is sent once its gap has passed.
             if let Some(due) = runtime.next_request_deadline() {
                 std::thread::sleep(due.saturating_duration_since(std::time::Instant::now()));
                 if let Some(batch) = runtime.poll_request_deadlines(&Mapper).unwrap() {
@@ -68,8 +65,8 @@ fn notices(events: &[SessionScopedEvent]) -> Vec<(Option<String>, String)> {
 )]
 fn installed_pi_150_extension_status_widget_editor_text_and_title_are_bounded_chrome() {
     let _serial = sage_test_support::test_wait::serial_process_guard();
-    let crate::harness_discovery::PiLaunchDiscovery::Present(launch) =
-        crate::harness_discovery::discover_pi_launch()
+    let sage_acp_core::harness_discovery::PiLaunchDiscovery::Present(launch) =
+        sage_acp_core::harness_discovery::discover_pi_launch()
     else {
         panic!("Pi must be installed")
     };
@@ -117,7 +114,6 @@ fn installed_pi_150_extension_status_widget_editor_text_and_title_are_bounded_ch
     let discovery = deliver(runtime, discovery);
     pi.send(discovery.clone());
     pump(runtime, &mut pi, &discovery, &mut events);
-    // rpc-demo's session_start: title, widget and status appear.
     let started = chrome(&events);
     assert_eq!(started.subtitle.as_ref().unwrap().as_str(), "pi RPC Demo");
     let [status] = started.statuses.as_slice() else {
@@ -165,14 +161,9 @@ fn installed_pi_150_extension_status_widget_editor_text_and_title_are_bounded_ch
         chrome(&events).editor_text.unwrap().text.as_str(),
         "This text was set by the rpc-demo extension."
     );
-    assert_eq!(
-        notices(&events),
-        // Pi names no extension source, so the notice keeps no identity.
-        [(None, "Editor prefilled".to_owned())]
-    );
+    assert_eq!(notices(&events), [(None, "Editor prefilled".to_owned())]);
     command(runtime, "/fixture-chrome caps", &mut events);
     let capped = chrome(&events);
-    // A new prompt answered the earlier offer; the oversize one is refused.
     assert_eq!(capped.editor_text, None);
     let statuses = capped.statuses.as_slice();
     assert_eq!(statuses.len(), 8);

@@ -34,7 +34,6 @@ fn node_engine_is_checked_against_the_discovered_runtime() {
 
 #[test]
 fn both_access_modes_launch_the_gate_with_extensions_and_without_builtin_writers() {
-    // Access mode is enforced per turn by Sage; both modes use this launch.
     let bridge = PathBuf::from("bridge").join("extension.mjs");
     let args = pi_launch_args(bridge.clone());
     assert_eq!(
@@ -60,7 +59,7 @@ fn discovered(version: &str) -> (PiLaunchDiscovery, PathBuf) {
     let node = root.join("node.exe");
     std::fs::write(&entry, b"console.log('pi')\n").unwrap();
     std::fs::write(&node, b"synthetic node").unwrap();
-    let digest = |path: &PathBuf| crate::harness_discovery::sha256_file(path).unwrap();
+    let digest = |path: &PathBuf| sage_acp_core::harness_discovery::sha256_file(path).unwrap();
     (
         PiLaunchDiscovery::Present(Box::new(DiscoveredPiLaunch {
             entrypoint_sha256: digest(&entry),

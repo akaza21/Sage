@@ -1,9 +1,9 @@
 use sage_core::error::AppError;
 
-use crate::acp::bindings::codex::runtime::authority::CodexRootAuthorityStore;
 #[cfg(windows)]
 use crate::acp::bindings::codex::test_identity::version_line;
 use crate::acp::bindings::codex::test_identity::{MANAGED_CODEX_HOME, user_agent};
+use crate::acp::service::registry::CodexRootAuthorityStore;
 use crate::project_registry::ProjectRegistryStore;
 use crate::project_registry::create::ProjectCreateStore;
 #[cfg(windows)]
@@ -2963,8 +2963,6 @@ fn command_output_deltas_use_one_safe_scoped_snapshot_and_flush_only_on_terminal
     ));
 }
 
-/// Streams `deltas` and then a line break, which lets the last word show,
-/// and returns every view shown along the way.
 fn streamed_views(runtime: &mut CodexRuntime, item: &str, deltas: &[&str]) -> Vec<String> {
     deltas
         .iter()
@@ -3027,8 +3025,6 @@ fn a_turn_that_ends_before_its_reply_completes_shows_the_reply_whole() {
     }
 }
 
-/// Streams `count` replies that never complete, each `"done now"` with its
-/// last word still held back.
 fn open_replies(count: usize) -> CodexRuntime {
     let mut runtime = fixture_runtime();
     ready(&mut runtime);
@@ -3047,7 +3043,6 @@ fn open_replies(count: usize) -> CodexRuntime {
     runtime
 }
 
-/// Each batch of `first` and what it held back, as the pump drains them.
 fn drained(first: AdapterBatch, held: impl FnMut() -> Option<AdapterBatch>) -> Vec<AdapterBatch> {
     std::iter::once(first)
         .chain(std::iter::from_fn(held))
@@ -3874,7 +3869,6 @@ fn codex_permissions_approval_grants_requested_profile_and_emits_turn_spend_delt
         json!({"permissions": requested})
     );
 
-    // Multi-step tokenUsage updates with `total` emit accurate delta TurnSpend without cache double-counting.
     let step1 = runtime
         .ingest(
             &frame(json!({
@@ -4132,8 +4126,6 @@ fn pump_tolerates_dense_and_oversized_codex_notifications_while_failing_closed_o
         )
         .unwrap();
 
-    // Dense <1 MiB item/completed notification trips validate_ingress(ArrayTooLarge),
-    // yet recover_structural_frame compacts it cleanly with zero session teardown.
     let dense_mcp = frame(json!({"method":"item/completed","params":{
         "threadId":"thread-1","turnId":"turn-1",
         "item":{
@@ -4150,7 +4142,6 @@ fn pump_tolerates_dense_and_oversized_codex_notifications_while_failing_closed_o
         .expect("dense parent MCP notification recovers");
     assert!(matches!(recovered.events(), [AdapterEvent::Item { .. }]));
 
-    // >1 MiB idless notification decodes past IncrementalFrameDecoder safely via skips_oversize_frames.
     let mut decoder = IncrementalFrameDecoder::new();
     decoder.set_oversize_skip(runtime.skips_oversize_frames());
     let big_blob = "x".repeat(sage_core::limits::LIMITS.wire.frame_bytes as usize + 4_096);
@@ -4163,7 +4154,6 @@ fn pump_tolerates_dense_and_oversized_codex_notifications_while_failing_closed_o
     assert!(decoder.take_skipped_oversize());
     runtime.oversize_frame_skipped();
 
-    // >1 MiB server request MUST still fail closed at the framer.
     let mut req_decoder = IncrementalFrameDecoder::new();
     req_decoder.set_oversize_skip(runtime.skips_oversize_frames());
     let big_req = format!(
@@ -4178,7 +4168,6 @@ fn pump_tolerates_dense_and_oversized_codex_notifications_while_failing_closed_o
     }
     assert_eq!(req_err, Some(crate::acp::transport::FrameError::Oversize));
 
-    // Parent turn still finishes cleanly after both dense and >1 MiB notifications.
     let done = runtime
         .ingest(
             &frame(json!({"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"completed"}}})),

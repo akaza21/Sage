@@ -1,10 +1,8 @@
-//! A present file is not launch, discovery, or admission authority.
-
 use std::path::{Path, PathBuf};
 
 #[cfg(test)]
-use crate::harness_discovery::PATH_BYTES_MAX;
-use crate::harness_discovery::{authentic_harness_file, path_candidates_for_basename};
+use sage_acp_core::harness_discovery::PATH_BYTES_MAX;
+use sage_acp_core::harness_discovery::{authentic_harness_file, path_candidates_for_basename};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CodexHostPresence {
@@ -23,8 +21,6 @@ pub(crate) fn expected_codex_basename() -> &'static str {
 }
 
 pub(crate) fn observe_codex_host_presence() -> CodexHostPresence {
-    // This legacy projection intentionally remains PATH-only and
-    // side-effect-free for its existing install-state callers.
     observe_codex_host_presence_among(&path_candidates_for_basename(expected_codex_basename()))
 }
 

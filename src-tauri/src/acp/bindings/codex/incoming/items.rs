@@ -1,6 +1,6 @@
 use serde_json::{Map, Value};
 
-use crate::acp::runtime::host_browse::{CURATED_BROWSE_TOOL_NAME, admit_browse_url};
+use sage_acp_core::host_browse::{CURATED_BROWSE_TOOL_NAME, admit_browse_url};
 use sage_acp_protocol::{
     command_output::retain_command_output,
     contract::{BoundedVec, SafeText},
@@ -76,9 +76,6 @@ pub(super) fn normalize_item<M: ResourceMapper + ?Sized>(
 ) -> Result<Option<ItemNormalization>, IngressError> {
     let kind = text(item, "type", 128)?;
     match kind {
-        // Sage persists the client prompt before dispatching `turn/start`.
-        // Codex subsequently echoes that same user-facing item, so retaining
-        // it again would duplicate the user bubble.
         "userMessage" => Ok(None),
         "agentMessage" => {
             let cleaned = item.get("text").and_then(Value::as_str).map(|t| {
@@ -170,8 +167,6 @@ fn other_item(
     })
 }
 
-/// Codex shows the reasoning summary only; raw reasoning `content` is never
-/// projected into the transcript.
 fn reasoning(item: &Map<String, Value>) -> Result<Option<ItemNormalization>, IngressError> {
     let parts = item
         .get("summary")
@@ -316,8 +311,6 @@ fn image_generation<M: ResourceMapper + ?Sized>(
             _ => rejected_image("imageGeneration", ImageAdmitError::InvalidBase64),
         };
     }
-    // Codex 0.167+ emits `savedPath` (or structured `failure`) on
-    // `ThreadItem::imageGeneration` instead of an inline base64 `result`.
     let has_saved_path = item
         .get("savedPath")
         .and_then(Value::as_str)

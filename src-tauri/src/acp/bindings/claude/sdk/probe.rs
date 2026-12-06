@@ -1,6 +1,3 @@
-//! Claude Code reports its models, with each model's effort levels, in its reply to the SDK
-//! `initialize` request, which needs no prompt and makes no model call.
-
 use std::{
     ffi::OsString,
     path::Path,
@@ -17,13 +14,11 @@ use sage_core::limits::LIMITS;
 use sage_domain::harness::ModelOption;
 
 use crate::acp::{
-    bindings::{
-        native_probe::{LineProbe, exchange_lines, lock},
-        standard_acp::surface::command_list::MAX_COMMANDS,
-    },
+    bindings::native_probe::{LineProbe, exchange_lines, lock},
     command_placement::place_commands,
     slash_commands::AvailableCommand,
 };
+use sage_acp_core::command_list::MAX_COMMANDS;
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
 const REQUEST_ID: &str = "sage-model-probe";
@@ -32,12 +27,8 @@ const USAGE_ID: &str = "sage-usage-probe";
 const USAGE_REFRESH_COOLDOWN: Duration = Duration::from_secs(10);
 const MAX_EFFORT_LEVELS: usize = 16;
 const MAX_EFFORT_BYTES: usize = 64;
-/// A failed probe is most often a CLI still starting (the first launch after an update can
-/// take longer than [`PROBE_TIMEOUT`]), so the person's Retry soon asks again.
 const RETRY_AFTER: Duration = Duration::from_secs(10);
-/// How long the settings reply may trail the `initialize` one.
 const SETTINGS_TIMEOUT: Duration = Duration::from_secs(2);
-/// Only the probe's own request runs: no MCP server starts and no hook runs.
 const PROBE_ARGS: [&str; 3] = [
     "--strict-mcp-config",
     "--settings",
@@ -45,27 +36,18 @@ const PROBE_ARGS: [&str; 3] = [
 ];
 
 enum Probed {
-    /// The models, the permission mode the person's settings start a session in, and the
-    /// commands Claude Code lists outside any project.
     Models(
         Vec<ModelOption>,
         Option<&'static str>,
         Vec<AvailableCommand>,
     ),
-    /// When it failed, and whether a started CLI gave no answer in time (or
-    /// refused): only then is the empty listing a failure the person sees.
-    /// A build that could not be started, or answered with no models,
-    /// offers none as before.
     Failed(Instant, bool),
 }
 
 static PROBED: Mutex<Option<([u8; 32], Probed)>> = Mutex::new(None);
 static PROBED_USAGE: Mutex<Option<([u8; 32], Instant, UsageSnapshot)>> = Mutex::new(None);
-/// Held while a probe runs, so concurrent lookups share its outcome.
 static PROBING: Mutex<()> = Mutex::new(());
 
-/// `None` when the build could not be read; a later lookup tries again once
-/// [`RETRY_AFTER`] has passed.
 pub(crate) fn models(binding: &AdmittedClaudeSdkBinding) -> Option<Vec<ModelOption>> {
     let digest = binding.binding_digest();
     let ready = || match lock(&PROBED).as_ref() {
@@ -123,8 +105,6 @@ pub(crate) fn known_usage(binding: &AdmittedClaudeSdkBinding) -> Option<UsageSna
     }
 }
 
-/// Runs a bounded promptless `initialize` + `get_usage` probe when no fresh
-/// probed snapshot exists (coalesced under `PROBING` with a short cooldown).
 pub(crate) fn probe_usage(binding: &AdmittedClaudeSdkBinding) -> Option<UsageSnapshot> {
     let digest = binding.binding_digest();
     let fresh = || match lock(&PROBED_USAGE).as_ref() {
@@ -165,8 +145,6 @@ pub(crate) fn known_models(binding: &AdmittedClaudeSdkBinding) -> Option<Vec<Mod
     }
 }
 
-/// Whether the latest probe of this build started the CLI and got no answer in time (or a
-/// refusal), so an empty listing is a failure to report rather than a build that offers none.
 pub(crate) fn listing_failed(binding: &AdmittedClaudeSdkBinding) -> bool {
     matches!(
         lock(&PROBED).as_ref(),
@@ -174,8 +152,6 @@ pub(crate) fn listing_failed(binding: &AdmittedClaudeSdkBinding) -> bool {
     )
 }
 
-/// The permission mode `permissions.defaultMode` in the person's settings names, once a probe
-/// has read it; `manual` is Claude Code's other name for `default`.
 pub(crate) fn known_start_mode(binding: &AdmittedClaudeSdkBinding) -> Option<&'static str> {
     match lock(&PROBED).as_ref() {
         Some((key, Probed::Models(_, mode, _))) if *key == binding.binding_digest() => *mode,
@@ -183,7 +159,6 @@ pub(crate) fn known_start_mode(binding: &AdmittedClaudeSdkBinding) -> Option<&'s
     }
 }
 
-/// The commands the latest probe of this build read from its `initialize` reply.
 pub(crate) fn known_commands(binding: &AdmittedClaudeSdkBinding) -> Option<Vec<AvailableCommand>> {
     match lock(&PROBED).as_ref() {
         Some((key, Probed::Models(_, _, commands))) if *key == binding.binding_digest() => {
@@ -193,8 +168,6 @@ pub(crate) fn known_commands(binding: &AdmittedClaudeSdkBinding) -> Option<Vec<A
     }
 }
 
-/// The reply's commands as a session lists them, with retired ones left out. Run from the
-/// profile folder, the probe sees no project's own commands.
 fn catalog(reply: &Value) -> Vec<AvailableCommand> {
     let Ok(commands) = super::bridge::catalog_commands(reply) else {
         return Vec::new();
@@ -219,8 +192,6 @@ fn configured_mode(settings: Option<&Value>) -> Option<&'static str> {
 
 type ProbeReplies = (Value, Option<Value>, Option<Value>);
 
-/// `None` when the CLI could not be started; otherwise the `initialize` reply,
-/// the `get_settings` reply, and the `get_usage` reply when Claude Code gave them.
 fn run(executable: &Path, environment: &[(OsString, OsString)]) -> Option<Option<ProbeReplies>> {
     let mut command = Command::new(executable);
     command.args(SDK_ARGS).args(PROBE_ARGS);
@@ -241,9 +212,6 @@ fn run(executable: &Path, environment: &[(OsString, OsString)]) -> Option<Option
 
 type Answer = (&'static str, Option<Value>);
 
-/// The `initialize`, `get_settings`, and `get_usage` replies, matched by id in
-/// whatever order they come. Optional replies that have not arrived within
-/// [`SETTINGS_TIMEOUT`] after `initialize` stay unknown.
 fn collect(answers: &mpsc::Receiver<Answer>) -> Option<ProbeReplies> {
     let deadline = Instant::now() + PROBE_TIMEOUT;
     let (mut initialized, mut settings, mut usage) = (None, None, None);
@@ -267,7 +235,6 @@ fn collect(answers: &mpsc::Receiver<Answer>) -> Option<ProbeReplies> {
     initialized.map(|initialized| (initialized, settings.flatten(), usage.flatten()))
 }
 
-/// An answer to one of the probe's requests: its id, and its reply when it succeeded.
 fn answer(line: &str) -> Option<(&'static str, Option<Value>)> {
     let value = serde_json::from_str::<Value>(line).ok()?;
     let response = &value["response"];
@@ -281,9 +248,6 @@ fn answer(line: &str) -> Option<(&'static str, Option<Value>)> {
     Some((id, reply))
 }
 
-/// Maps Claude Code's concrete model entries cleanly, stripping synthetic
-/// `"default"` / `"Default (recommended)"` alias rows and marking the first
-/// concrete model as the default.
 pub(crate) fn model_options(reply: &Value) -> Vec<ModelOption> {
     let entries = reply["models"]
         .as_array()
@@ -324,7 +288,6 @@ pub(crate) fn model_options(reply: &Value) -> Vec<ModelOption> {
         .collect()
 }
 
-/// `None` for a model without effort control.
 fn effort_levels(entry: &Value) -> Option<Vec<String>> {
     if entry["supportsEffort"].as_bool() != Some(true) {
         return None;
@@ -340,8 +303,6 @@ fn effort_levels(entry: &Value) -> Option<Vec<String>> {
     (!levels.is_empty()).then_some(levels)
 }
 
-/// The effort option a session started on `model` shows, set to `effort`,
-/// when the model lists levels and `effort` is Default or one of them.
 pub(crate) fn launch_effort_option(
     model: &ModelOption,
     effort: &str,
@@ -357,7 +318,6 @@ pub(crate) fn launch_effort_option(
 mod tests {
     use super::*;
 
-    /// Tests that read or write the process-wide probe outcome run one at a time.
     static PROBE_STATE: Mutex<()> = Mutex::new(());
 
     #[test]
@@ -491,7 +451,6 @@ mod tests {
         let offered = |model, effort| {
             launch_effort_option(model, effort).map(|option| serde_json::to_value(option).unwrap())
         };
-        // The option offers every level the model lists, as the session will.
         let high = offered(default, "high").unwrap();
         assert_eq!(high["id"], "effort");
         assert_eq!(high["currentValue"], "high");
@@ -524,10 +483,7 @@ mod tests {
         ));
         assert!(models(&binding).is_none());
         assert!(known_models(&binding).is_none());
-        // Nothing was started (here the build cannot even be read), so there is no
-        // listing failure to report: the harness offers no models, as before.
         assert!(!listing_failed(&binding));
-        // A started CLI that gave no answer in time is reported, for that build only.
         *lock(&PROBED) = Some((
             binding.binding_digest(),
             Probed::Failed(Instant::now(), true),
@@ -566,8 +522,6 @@ mod tests {
         assert!(settings.is_none(), "unanswered settings stay unknown");
         assert!(usage.is_none(), "unanswered usage stays unknown");
         assert!(started.elapsed() < Duration::from_secs(10));
-        // A CLI that starts but never answers is abandoned at the deadline as unanswered;
-        // one that cannot start is told apart from it.
         let silent = directory.join("silent");
         sage_test_support::test_executable::write(&silent, "#!/bin/sh\nsleep 60\n").unwrap();
         std::fs::set_permissions(&silent, std::fs::Permissions::from_mode(0o755)).unwrap();

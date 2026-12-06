@@ -31,7 +31,8 @@ fn npm_tree() -> PathBuf {
 fn accepts_the_observed_npm_codex_launcher_and_resolves_node_from_path() {
     let directory = npm_tree();
     assert_eq!(
-        crate::harness_discovery::npm_package_bin(&directory, "@openai/codex", "codex").unwrap(),
+        sage_acp_core::harness_discovery::npm_package_bin(&directory, "@openai/codex", "codex")
+            .unwrap(),
         directory
             .join("node_modules")
             .join("@openai")

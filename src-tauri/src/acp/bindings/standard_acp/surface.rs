@@ -1,8 +1,7 @@
 pub(crate) use crate::acp::core::command_list;
+pub(crate) use command_list::surface::update_commands;
 #[cfg(test)]
 use serde_json::Value;
-mod commands;
-pub(crate) use commands::{panel, update_commands};
 
 #[cfg(test)]
 use crate::acp::bindings::adapter::RefusalDetail;
@@ -223,8 +222,6 @@ pub(crate) fn auth_refusal_detail(
 ) -> Option<RefusalDetail> {
     let error = frame.get("error")?;
     let message = bounded_text(error.get("message"));
-    // Only the generic auth-required message defers to the harness's own
-    // words in `data`; any other message is already the harness's own.
     let message = match message.as_deref() {
         Some(AUTH_REQUIRED_MESSAGE) => bounded_text(error.get("data")).or(message),
         _ => message,
@@ -232,15 +229,12 @@ pub(crate) fn auth_refusal_detail(
     RefusalDetail::new(message.as_deref(), Some(profile.remediation))
 }
 
-/// The message a sign-in refusal carries when its detail rides in `data`.
 #[cfg(test)]
 pub(crate) const AUTH_REQUIRED_MESSAGE: &str = "Authentication required";
 
 #[cfg(test)]
 fn bounded_text(value: Option<&Value>) -> Option<String> {
     let text = value?.as_str()?.trim();
-    // Long text is cut on a char boundary within the detail's byte cap
-    // rather than dropped.
     let end = (0..=text.len().min(AUTH_DETAIL_BYTES))
         .rev()
         .find(|&end| text.is_char_boundary(end))?;

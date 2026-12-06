@@ -1,17 +1,14 @@
-//! Only the native installer's versioned-executable layout is allowed.
-//! Admission still pins and revalidates the file.
-
 use std::path::{Path, PathBuf};
 
 use super::validation::{authentic_regular_file, is_local_probe_root};
 
-pub(super) fn launcher(home: &Path) -> Option<PathBuf> {
+pub fn launcher(home: &Path) -> Option<PathBuf> {
     let launcher = home.join(".local/bin/claude");
     target(&launcher)?;
     Some(launcher)
 }
 
-pub(super) fn target(path: &Path) -> Option<PathBuf> {
+pub fn target(path: &Path) -> Option<PathBuf> {
     if path.file_name()? != "claude" {
         return None;
     }

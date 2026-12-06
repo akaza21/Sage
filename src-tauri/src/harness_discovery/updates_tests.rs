@@ -52,7 +52,7 @@ fn a_shim_beside_its_npm_package_updates_through_npm() {
         }]
     );
     assert_eq!(
-        update_command("pi", crate::acp::bindings::pi::PI_PACKAGE, &shim),
+        update_command("pi", crate::harness_discovery::PI_PACKAGE, &shim),
         None
     );
     std::fs::remove_dir_all(root).unwrap();
@@ -118,7 +118,7 @@ fn the_runner_sees_no_npm_call_once_checking_is_off() {
     };
     let sources = [
         source("codex", "@openai/codex"),
-        source("pi", crate::acp::bindings::pi::PI_PACKAGE),
+        source("pi", crate::harness_discovery::PI_PACKAGE),
     ];
     fn npm() -> Option<(PathBuf, PathBuf)> {
         Some((
@@ -148,7 +148,6 @@ fn the_runner_sees_no_npm_call_once_checking_is_off() {
     assert_eq!(calls.borrow()[0], ["view", "@openai/codex", "version"]);
     calls.borrow_mut().clear();
 
-    // Turned off while the first lookup runs: no second npm process starts.
     let run_then_off = |node: &Path, args: &[&OsStr], dir: &Path| {
         switch.set(false);
         run(node, args, dir)
@@ -159,9 +158,6 @@ fn the_runner_sees_no_npm_call_once_checking_is_off() {
     );
     assert_eq!(calls.borrow().len(), 1);
 
-    // Turning the switch off and back on during the first lookup must not
-    // let that check continue with the next package in the old epoch. The
-    // check asks what the production loop asks.
     let catalog = crate::harnesses::HarnessCatalog::default();
     let epoch = catalog.begin_update_check(&["codex", "pi"]).unwrap();
     switch.set(true);
@@ -197,7 +193,7 @@ fn the_runner_sees_no_npm_call_once_checking_is_off() {
                 version: "0.168.0".into(),
                 command: format!(
                     "npm install -g {}@latest",
-                    crate::acp::bindings::pi::PI_PACKAGE
+                    crate::harness_discovery::PI_PACKAGE
                 )
             },
         ]

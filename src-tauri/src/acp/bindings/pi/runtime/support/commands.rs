@@ -1,31 +1,24 @@
 use serde_json::Value;
 
 use crate::acp::{
-    bindings::{
-        adapter::{AdapterEgress, AdapterEvent, AdapterRuntimeError},
-        standard_acp::surface::command_list::{
-            AvailableCommand, CommandDispatch, CommandPanel, CommandSource, CommandSourceInfo,
-            wire_text,
-        },
-    },
+    bindings::adapter::{AdapterEgress, AdapterEvent, AdapterRuntimeError},
     command_placement::{NativeControl, place_commands},
     session_action::SessionAction,
-    transcript_quote::Prompt,
+};
+use sage_acp_core::{
+    command_list::{
+        AvailableCommand, CommandDispatch, CommandPanel, CommandSource, CommandSourceInfo,
+        wire_text,
+    },
+    prompt::Prompt,
 };
 
 use super::super::{PiRuntime, RequestKind};
 use crate::acp::bindings::pi::Operation;
 
-/// Pi's built-in commands take precedence over templates or skills of the same name. RPC does
-/// not list them, so their wording comes from Pi's command table.
 const COMPACT: &str = "compact";
 const SESSION: &str = "session";
 
-/// One entry of Pi's `get_commands`. Its `source` says what the command
-/// is; only extension commands run as command turns. An extension Pi ships
-/// itself (`sourceInfo.source: "builtin"`, such as `builtin:mcp`) is listed as
-/// built in, so curated placement may give it a native control, while it still
-/// runs as Pi's own command turn.
 fn command(value: &Value) -> Result<AvailableCommand, AdapterRuntimeError> {
     let wire = CommandSource::from_wire(value["source"].as_str());
     let dispatch = match wire {
@@ -55,7 +48,6 @@ fn command(value: &Value) -> Result<AvailableCommand, AdapterRuntimeError> {
     })
 }
 
-/// Pi reports package roots and extension paths, rather than a display label.
 fn source_label(value: &Value) -> Option<&str> {
     let info = &value["sourceInfo"];
     fn leaf(path: &str) -> Option<&str> {
@@ -73,7 +65,6 @@ fn source_label(value: &Value) -> Option<&str> {
     Some(file.rsplit_once('.').map_or(file, |(stem, _)| stem))
 }
 
-/// A catalog larger than Sage's list keeps its first commands, leaving room for the built-ins.
 fn with_builtins(value: &Value) -> Result<Vec<AvailableCommand>, AdapterRuntimeError> {
     let builtins = [
         AvailableCommand::new(
@@ -101,7 +92,6 @@ fn with_builtins(value: &Value) -> Result<Vec<AvailableCommand>, AdapterRuntimeE
 }
 
 impl PiRuntime {
-    /// Called on every list read; an unchanged projection allocates nothing.
     pub(in crate::acp::bindings::pi::runtime) fn project_terminal_handoff(&self) {
         self.commands.update_terminal_handoff(
             crate::acp::bindings::pi::manifest::terminal_metadata(),
@@ -169,8 +159,6 @@ impl PiRuntime {
             (None, _) => Operation::Prompt {
                 turn_key,
                 message: prompt.resources.inline(prompt.as_str()),
-                // Pi repeats the images in its own events, so they take the
-                // echoed bound.
                 images: prompt
                     .images
                     .echoed()
@@ -185,8 +173,6 @@ impl PiRuntime {
         let egress = self.begin_one(operation, RequestKind::Prompt)?;
         if command_turn {
             self.translator.mark_command_turn().map_err(super::map_pi)?;
-            // An extension command may change the model without an event;
-            // the next prompt reads the configuration again.
             self.configuration_dirty = true;
         }
         Ok(egress)

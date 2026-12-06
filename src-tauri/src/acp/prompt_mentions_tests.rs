@@ -1,8 +1,5 @@
 use super::*;
-use crate::acp::{
-    attached_context::files::{Resource, Resources, prompt_blocks},
-    transcript_quote::Prompt,
-};
+use crate::acp::core::prompt::{Prompt, Resource, Resources, prompt_blocks};
 use std::{fs, sync::Arc};
 
 struct Root(sage_test_support::temp_dir::TestTempDir);

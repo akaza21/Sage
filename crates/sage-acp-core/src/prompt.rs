@@ -150,3 +150,46 @@ impl Prompt {
         payload
     }
 }
+
+pub fn prompt_blocks(
+    prompt: &Prompt,
+    capabilities: Option<&sage_acp_protocol::intent::CapabilitySnapshotV1>,
+) -> Result<Vec<serde_json::Value>, String> {
+    prompt_blocks_with_text(prompt, prompt.as_str(), capabilities)
+}
+
+pub fn prompt_blocks_with_text(
+    prompt: &Prompt,
+    text: &str,
+    capabilities: Option<&sage_acp_protocol::intent::CapabilitySnapshotV1>,
+) -> Result<Vec<serde_json::Value>, String> {
+    let embedded = capabilities.is_some_and(|value| value.prompt_resources);
+    let mut blocks = prompt
+        .resources
+        .wire(text, embedded)
+        .map_err(str::to_owned)?;
+    let images = prompt
+        .images
+        .wire(capabilities)
+        .map_err(crate::prompt_images::ImageRefusal::message)?;
+    blocks.splice(1..1, images);
+    blocks.extend(prompt.mentions.blocks(embedded));
+    Ok(blocks)
+}
+
+pub fn is_leading_slash_command(prompt: &Prompt) -> bool {
+    let trimmed = prompt.as_str().trim_start();
+    let Some(rest) = trimmed.strip_prefix('/') else {
+        return false;
+    };
+    if prompt.command_revision.is_some() || prompt.action.is_some() {
+        return true;
+    }
+    let token = rest.split_whitespace().next().unwrap_or("");
+    !token.is_empty()
+        && !token.contains('/')
+        && !token.contains('\\')
+        && token
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b':'))
+}

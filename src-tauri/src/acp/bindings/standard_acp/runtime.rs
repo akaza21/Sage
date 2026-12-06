@@ -79,8 +79,8 @@ pub(super) struct StandardAcpRuntime {
     safety_alerted: bool,
     title_read: Option<title_read::TitleRead>,
     usage_cell: Option<Arc<sage_acp_protocol::usage::UsageCell>>,
-    artifact_capability: Option<Arc<dyn crate::acp::artifacts::ArtifactCapability>>,
-    artifact_stream: crate::acp::artifacts::ArtifactStreamTracker,
+    artifact_capability: Option<Arc<dyn sage_acp_core::artifacts::ArtifactCapability>>,
+    artifact_stream: sage_acp_core::artifacts::ArtifactStreamTracker,
 }
 
 struct ActiveSession {
@@ -101,7 +101,7 @@ struct TurnIntent {
 }
 
 struct DeferredPrompt {
-    prompt: crate::acp::transcript_quote::Prompt,
+    prompt: sage_acp_core::prompt::Prompt,
     client_message_id: RequiredText<512>,
     mode_id: String,
     request_id: u64,
@@ -225,7 +225,7 @@ impl StandardAcpRuntime {
             title_read: None,
             usage_cell,
             artifact_capability,
-            artifact_stream: crate::acp::artifacts::ArtifactStreamTracker::default(),
+            artifact_stream: sage_acp_core::artifacts::ArtifactStreamTracker::default(),
         }
     }
 

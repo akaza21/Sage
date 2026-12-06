@@ -1,6 +1,3 @@
-//! Sage admits a CLI from the release line whose SDK protocol this binding covers, pins the
-//! exact file by SHA-256, and revalidates it before every launch.
-
 use std::{
     ffi::OsString,
     path::PathBuf,
@@ -9,17 +6,15 @@ use std::{
 
 use sha2::{Digest, Sha256};
 
-use crate::{
-    acp::{
-        bindings::{
-            adapter::AdapterRuntimeError,
-            native_launch::{contained_launch_spec, digest_identity, hex, present_environment},
-            release_version::ReleaseVersion,
-        },
-        process::{ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec},
+use crate::acp::{
+    bindings::{
+        adapter::AdapterRuntimeError,
+        native_launch::{contained_launch_spec, digest_identity, hex, present_environment},
+        release_version::ReleaseVersion,
     },
-    harness_discovery::InstalledHarness,
+    process::{ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec},
 };
+use sage_acp_core::harness_discovery::InstalledHarness;
 use sage_domain::harness::{HarnessCharacterisation, HarnessUnavailableReason};
 
 use super::launch::SessionLaunch;
@@ -27,14 +22,9 @@ use super::launch::SessionLaunch;
 pub(crate) const CLAUDE_SDK_BINDING_ID: &str = "claude-code-sdk";
 #[cfg(any(test, all(windows, feature = "acp-fixture", debug_assertions)))]
 pub(crate) const CLAUDE_CODE_VERSION: &str = "2.1.319";
-/// The oldest release with every control request Sage sends; an earlier one
-/// is refused because those requests would fail.
 const SUPPORTED_MINIMUM: &str = "2.1.300";
 const BINDING_DIGEST_DOMAIN: &[u8] = b"sage:claude-code-sdk:v1:";
 
-/// The mode is forced to `default` so a settings file cannot start Claude Code in a mode the
-/// picker does not show, while `--allow-dangerously-skip-permissions` lets Sage switch to
-/// `bypassPermissions` only after explicit confirmation on that chat.
 pub(super) const SDK_ARGS: [&str; 13] = [
     "--output-format",
     "stream-json",
@@ -85,7 +75,6 @@ mod fixture;
 
 #[derive(Debug)]
 pub(crate) struct AdmittedClaudeSdkBinding {
-    /// The path discovery found; an update can repoint it at a new file.
     launcher: PathBuf,
     executable: PathBuf,
     version: String,
@@ -95,7 +84,7 @@ pub(crate) struct AdmittedClaudeSdkBinding {
     binding_digest: [u8; 32],
     binding_digest_hex: String,
     #[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
-    fixture: Option<crate::launch_profile::FixtureSelection>,
+    fixture: Option<sage_acp_core::fixture_selection::FixtureSelection>,
 }
 
 fn version_characterisation(version: &str) -> HarnessCharacterisation {
@@ -124,17 +113,16 @@ impl AdmittedClaudeSdkBinding {
         if !version_characterisation(&version).runs_tested_features() {
             return Err(ClaudeSdkAdmissionUnavailable::VersionUnsupported);
         }
-        let executable = crate::harness_discovery::claude_sdk_executable(&installed.executable)
-            .ok_or(ClaudeSdkAdmissionUnavailable::Unreadable)?;
-        // A native launcher can be repointed after the version probe.
-        // Its target names the version, so refuse a mismatched observation.
+        let executable =
+            sage_acp_core::harness_discovery::claude_sdk_executable(&installed.executable)
+                .ok_or(ClaudeSdkAdmissionUnavailable::Unreadable)?;
         #[cfg(unix)]
         if executable.file_name() != installed.executable.file_name()
             && executable.file_name().and_then(std::ffi::OsStr::to_str) != Some(version.as_str())
         {
             return Err(ClaudeSdkAdmissionUnavailable::Drift);
         }
-        let sha256_hex = crate::harness_discovery::cached_sha256_file(&executable)
+        let sha256_hex = sage_acp_core::harness_discovery::cached_sha256_file(&executable)
             .ok_or(ClaudeSdkAdmissionUnavailable::Unreadable)?;
         let mut sha256 = [0_u8; 32];
         for (byte, pair) in sha256.iter_mut().zip(sha256_hex.as_bytes().chunks(2)) {
@@ -217,7 +205,7 @@ impl AdmittedClaudeSdkBinding {
         let current = self.launcher == self.executable
             || std::fs::canonicalize(&self.launcher).is_ok_and(|path| path == self.executable);
         (current
-            && crate::harness_discovery::cached_sha256_file(&self.executable).as_deref()
+            && sage_acp_core::harness_discovery::cached_sha256_file(&self.executable).as_deref()
                 == Some(self.sha256_hex.as_str()))
         .then_some(())
         .ok_or(ClaudeSdkAdmissionUnavailable::Drift)
@@ -281,9 +269,6 @@ impl AdmittedClaudeSdkBinding {
     }
 }
 
-/// What a session's Claude Code runs with: it checkpoints the files each turn
-/// changes, so a turn can be undone, and it forwards a subagent's prose as
-/// well as its tool blocks, so the subagent's transcript reads in full.
 const SESSION_ENVIRONMENT: [(&str, &str); 3] = [
     ("CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING", "true"),
     ("CLAUDE_CODE_FORWARD_SUBAGENT_TEXT", "1"),
@@ -294,8 +279,6 @@ pub(crate) fn launch_environment() -> Vec<(OsString, OsString)> {
     environment_from(|key| std::env::var_os(key))
 }
 
-/// Only values the user set pass through: Claude Code keys its macOS Keychain
-/// login by CLAUDE_CONFIG_DIR whenever it is set, even to the default folder.
 fn environment_from(read: impl Fn(&str) -> Option<OsString>) -> Vec<(OsString, OsString)> {
     present_environment(&crate::acp::bindings::claude::LAUNCH_ENVIRONMENT_KEYS, read)
 }
@@ -332,8 +315,6 @@ impl ClaudeSdkBindingRegistration {
         };
     }
 
-    /// Claude Code updates itself, in place or by repointing its launcher, so a changed file still
-    /// on the supported line is admitted again.
     pub(crate) fn refresh(
         &self,
     ) -> Result<Arc<AdmittedClaudeSdkBinding>, ClaudeSdkAdmissionUnavailable> {
@@ -350,11 +331,10 @@ impl ClaudeSdkBindingRegistration {
         if self.fixture_only {
             return Err(drift);
         }
-        // Probed through the launcher outside the lock. A failed probe is not
-        // kept, so the next launch probes again, and a state discovery or
-        // another refresh replaced meanwhile wins.
-        let version =
-            crate::harness_discovery::revalidate_harness_version("claude-code", &binding.launcher);
+        let version = sage_acp_core::harness_discovery::revalidate_harness_version(
+            "claude-code",
+            &binding.launcher,
+        );
         let readmitted = AdmittedClaudeSdkBinding::admit(&InstalledHarness {
             id: "claude-code",
             executable: binding.launcher.clone(),
@@ -388,8 +368,6 @@ impl ClaudeSdkBindingRegistration {
         }
     }
 
-    /// The oldest release this binding admits, while it refuses the installed
-    /// one as older than that.
     pub(crate) fn refused_below(&self) -> Option<&'static str> {
         (self.unavailable() == Some(ClaudeSdkAdmissionUnavailable::VersionUnsupported))
             .then_some(SUPPORTED_MINIMUM)

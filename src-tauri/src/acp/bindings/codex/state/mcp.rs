@@ -3,8 +3,6 @@ use serde_json::{Map, Value};
 
 use super::{AdapterError, CodexAdapter, RequestKind};
 
-/// Abandoned list reads whose late answers are still dropped; past these, a
-/// new list waits for Codex to answer one of them.
 const MAX_ABANDONED_LISTS: usize = 4;
 use crate::acp::{
     bindings::codex::request::OutgoingRequest,
@@ -22,8 +20,6 @@ impl CodexAdapter {
         if self.negotiated.is_none() {
             return Err(AdapterError::CapabilityUnavailable);
         }
-        // A list Codex is slow to answer holds back only further lists, and
-        // only once several are outstanding.
         let lists_held = matches!(control, SessionControl::ReadMcpServers)
             && self.mcp.read_tombstones.len() >= MAX_ABANDONED_LISTS;
         if self.mcp_pending() || lists_held {
@@ -60,8 +56,6 @@ impl CodexAdapter {
         }
     }
 
-    /// An MCP list answer can exceed the frame and structural bounds
-    /// because Codex includes every tool's schema.
     pub(super) fn mcp_list_awaited(&self) -> bool {
         !self.mcp.read_tombstones.is_empty() || self.awaits(RequestKind::McpList)
     }
@@ -134,8 +128,6 @@ impl CodexAdapter {
         self.mcp.revision
     }
 
-    /// A list answer past the frame bound: `true` when it was the awaited
-    /// list, which is then over. An abandoned one is simply dropped.
     pub(crate) fn mcp_list_oversized(&mut self, id: u64) -> bool {
         self.take_mcp_list_answer(id) == Some(McpListAnswer::Awaited)
     }
@@ -190,7 +182,7 @@ impl CodexAdapter {
                 .map_or(NativeRpcReply::Rejected, |page| {
                     NativeRpcReply::McpServers(McpInventory::from_codex(
                         page,
-                        crate::system_browser::available(),
+                        sage_acp_core::system_browser::available(),
                     ))
                 }),
             RequestKind::McpSignIn => result
@@ -219,8 +211,6 @@ pub(crate) enum McpListAnswer {
     RefreshAbandoned,
 }
 
-/// The awaited list's answer past the structural bounds the rest of the
-/// wire keeps, read again without its tools' schemas.
 pub(crate) fn unbounded_mcp_list(frame: &[u8]) -> NativeRpcReply {
     #[derive(Deserialize)]
     struct Answer {
@@ -239,7 +229,7 @@ pub(crate) fn unbounded_mcp_list(frame: &[u8]) -> NativeRpcReply {
             result: Some(page), ..
         }) => NativeRpcReply::McpServers(McpInventory::from_codex(
             page,
-            crate::system_browser::available(),
+            sage_acp_core::system_browser::available(),
         )),
         _ => NativeRpcReply::TooLarge,
     }

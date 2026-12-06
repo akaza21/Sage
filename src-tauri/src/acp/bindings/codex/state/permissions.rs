@@ -1,4 +1,4 @@
-use crate::acp::bindings::standard_acp::elicitation::{accepted, refused};
+use sage_acp_core::elicitation::{accepted, refused};
 use sage_acp_protocol::{
     intent::user_input::UserInputAnswers, lifecycle::ServerRequestState,
     permissions::PermissionDecision,
@@ -142,11 +142,6 @@ impl CodexAdapter {
         Ok(())
     }
 
-    /// Returns the native app-server cancellation response. MCP elicitations
-    /// cancel; command/file approvals retain their decline response, and
-    /// granular permission requests return an empty permission set. The
-    /// separate turn/interrupt request is still emitted by
-    /// `CodexAdapter::cancel`; ACP wire is never synthesized.
     pub(crate) fn cancelled_permission_response(
         &self,
         request_id: &str,
@@ -162,8 +157,6 @@ impl CodexAdapter {
         ) {
             return Err(AdapterError::PermissionTeardownRequired);
         }
-        // The retained elicitation reply is the user's `decline`; a cancel
-        // or teardown answers MCP `cancel` instead.
         if entry.form.is_some() {
             let mut value: serde_json::Value = serde_json::from_slice(&entry.response)
                 .map_err(|_| AdapterError::PermissionTeardownRequired)?;
@@ -242,12 +235,9 @@ impl CodexAdapter {
                     .insert("result".into(), result);
                 let bytes = serde_json::to_vec(&value)
                     .map_err(|_| AdapterError::PermissionTeardownRequired)?;
-                // An empty retained response marks the shared queued state as
-                // the allow path, so a duplicate cannot replay decline bytes.
                 entry.response.clear();
                 Ok(Some((entry.id.clone(), bytes, entry.method.clone())))
             }
-            // Codex's decline decisions carry no text, so a reason stays here.
             PermissionDecision::Deny(_) => {
                 entry.state = ServerRequestState::DeclinePending;
                 Ok(Some((
@@ -260,8 +250,6 @@ impl CodexAdapter {
     }
 }
 
-/// Codex `ToolRequestUserInputResponse`, shaped as Codex's own client sends
-/// it: the chosen option label, then any free text as a `user_note:` entry.
 fn user_input_result(answers: &UserInputAnswers) -> serde_json::Value {
     let answers = answers
         .as_slice()

@@ -1,6 +1,3 @@
-//! Direct subagent child-thread translation without per-child ACP JSON
-//! serialization or `ClaudeTranslator` instances.
-
 use std::collections::BTreeMap;
 
 use sage_acp_protocol::{
@@ -19,11 +16,11 @@ use super::{SdkTranslator, TurnIds, map_locations};
 use crate::acp::bindings::{
     adapter::{AdapterEvent, AdapterRuntimeError, ResourceMapper},
     command_summary::sanitize_command_summary,
-    standard_acp::sanitize::{
-        normalized_label_text, sanitized_command_output, sanitized_content_output,
-    },
 };
 use crate::acp::redaction::text::ReplyStream;
+use sage_acp_core::sanitize::{
+    normalized_label_text, sanitized_command_output, sanitized_content_output,
+};
 
 #[derive(Debug)]
 struct ChildTool {

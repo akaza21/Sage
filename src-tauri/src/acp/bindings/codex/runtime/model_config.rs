@@ -11,20 +11,15 @@ use sage_core::limits::LIMITS;
 
 use super::super::incoming::ModelDescriptor;
 
-/// Codex applies a `turn/start` model to that Turn and the ones after it, so
-/// the thread's model is a session choice like its effort.
 #[derive(Debug, Default)]
 pub(super) struct ModelCatalog {
     models: Vec<ModelDescriptor>,
     pub(super) choice: Option<ModelId>,
 }
 
-/// The thinking level stored for the session before it started, which a
-/// new thread starts with (see `bind_launch_effort`).
 #[derive(Debug, Default)]
 pub(super) struct LaunchEffort {
     bound: Option<sage_acp_protocol::contract::RequiredText<512>>,
-    /// `bound` while `thread/start` has not been answered.
     starting: Option<sage_acp_protocol::contract::RequiredText<512>>,
 }
 
@@ -51,8 +46,6 @@ impl CodexRuntime {
         id: u64,
     ) -> Result<crate::acp::bindings::adapter::AdapterBatch, AdapterRuntimeError> {
         if self.inner.fork_pending() == Some(id) {
-            // A fork answer beyond the structural bound is also beyond what
-            // `thread/resume` could later load, so no Chat is made for it.
             self.inner.complete_fork(id).map_err(super::map_adapter)?;
             self.native_rpc_reply = Some(crate::acp::goal::NativeRpcReply::TooLarge);
             return super::support::one(AdapterEvent::IgnoredLate);
@@ -82,11 +75,6 @@ impl CodexRuntime {
         self.model_pages_seen = 0;
     }
 
-    /// Keeps the stored thinking level a new thread starts with. Codex reports
-    /// no level for a new thread whose config sets none, and offers none to
-    /// choose until it reports one, so a level stored before the session
-    /// existed would wait for a report the first prompt goes out without.
-    /// The level was checked against the thread's model when it was stored.
     pub(super) fn bind_launch_effort(&mut self, choices: &[ConfigMutation]) {
         self.launch_effort.bound = choices.iter().find_map(|choice| match choice {
             ConfigMutation::Option {
@@ -99,16 +87,10 @@ impl CodexRuntime {
         });
     }
 
-    /// A new thread starts with the bound level; a resumed or loaded thread
-    /// keeps its own.
     pub(super) fn begin_new_thread(&mut self) {
         self.launch_effort.starting = self.launch_effort.bound.clone();
     }
 
-    /// Adopts what `thread/start` or `thread/resume` answered. A reported
-    /// level is the thread's own; without one a new thread takes the bound
-    /// level once the catalogue lists it for the thread's model (see
-    /// `settle_launch_effort`), and its first `turn/start` then carries it.
     pub(super) fn adopt_ready_settings(
         &mut self,
         model: Option<ModelId>,
@@ -118,10 +100,6 @@ impl CodexRuntime {
         self.settle_launch_effort();
     }
 
-    /// Gives a new thread its bound level once the catalogue lists the
-    /// thread's model, and only when that model still offers it: a level the
-    /// catalogue dropped since it was stored is never sent, and the thread
-    /// keeps Codex's own level, which the restore then waits to be reported.
     fn settle_launch_effort(&mut self) {
         let Some(model) = self
             .selected_model
@@ -148,16 +126,11 @@ impl CodexRuntime {
             .awaits(super::super::request::RequestKind::Models)
     }
 
-    /// The reported model is the thread's from now on, so a pick not yet sent
-    /// is not sent over it. A different model keeps only an effort reported
-    /// with it; an absent effort keeps the selected one only for the same
-    /// model while the model runs it.
     pub(super) fn adopt_reported_settings(
         &mut self,
         model: Option<ModelId>,
         effort: Option<sage_acp_protocol::contract::RequiredText<512>>,
     ) {
-        // A level Codex reports is the thread's own, over any bound one.
         if effort.is_some() {
             self.launch_effort.starting = None;
         }
@@ -188,8 +161,6 @@ impl CodexRuntime {
             .as_ref()
             .filter(|model| self.reported_model_id.as_ref() == Some(&model.id));
         let effort = self.selected_effort.as_ref();
-        // The model is a choice once the catalogue has been read, even when
-        // it lists no model the thread runs.
         let catalogue_read =
             self.model_pages_seen > 0 || (self.model_list_requested && !self.catalogue_pending());
         let options = model
@@ -217,9 +188,6 @@ impl CodexRuntime {
             },
             options,
         );
-        // The thread's model is not a choice until the catalogue is read.
-        // Its effort is not one while no page lists the model, or while
-        // Codex has not reported the current level of a model that has them.
         let unlisted = self.reported_model_id.is_some() && model.is_none();
         let unreported = [
             ("model", self.reported_model_id.is_some() && !catalogue_read),
@@ -290,8 +258,6 @@ impl CodexRuntime {
         Ok(())
     }
 
-    /// Codex retains the thread's effort when `turn/start` omits it, so a
-    /// switch to a model offering efforts must choose one that model supports.
     fn apply_model(&mut self, id: &str) -> Result<(), AdapterRuntimeError> {
         let Some(model) = self.model_catalog.find(id).cloned() else {
             return if self.reported_model_id.as_ref().map(|model| model.as_str()) == Some(id) {
@@ -323,7 +289,7 @@ impl CodexRuntime {
 
     pub(super) fn prompt_request(
         &mut self,
-        prompt: &crate::acp::transcript_quote::Prompt,
+        prompt: &sage_acp_core::prompt::Prompt,
         client_message_id: &sage_acp_protocol::contract::RequiredText<512>,
         access_mode: sage_acp_protocol::access_mode::SessionAccessMode,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
@@ -419,8 +385,6 @@ impl CodexRuntime {
 
 pub(super) const EFFORT_CONFIG_ID: &str = "effort";
 
-/// Only a level discovery listed for the thread's starting `model`, offered
-/// among the levels it listed, as the thread offers them once it runs.
 pub(crate) fn launch_effort_option(
     model: &sage_domain::harness::ModelOption,
     effort: &str,

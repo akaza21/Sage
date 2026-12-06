@@ -2,7 +2,7 @@ use super::version_probe::StreamOutput;
 use super::{HarnessExecutable, HarnessVersion};
 
 #[cfg(test)]
-pub(super) fn parse_harness_version(
+pub fn parse_harness_version(
     harness: HarnessExecutable,
     output: &StreamOutput,
 ) -> Option<HarnessVersion> {
@@ -14,7 +14,7 @@ pub(super) fn parse_harness_version(
     }
 }
 
-pub(super) fn parse_harness_display_version(
+pub fn parse_harness_display_version(
     harness: HarnessExecutable,
     output: &StreamOutput,
 ) -> Option<String> {

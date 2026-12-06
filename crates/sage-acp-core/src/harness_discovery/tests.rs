@@ -146,8 +146,6 @@ fn presence_projection_does_not_execute_a_version_command() {
 fn a_failed_version_probe_is_tried_again_on_the_next_discovery() {
     let directory = scratch_dir();
     let ready = directory.join("ready");
-    // Fails until the marker exists, like a just-updated CLI that misses the
-    // deadline on its first, cold run. The script itself never changes.
     let command = if cfg!(windows) {
         format!(
             "@if not exist \"{}\" exit /b 1\r\n@echo codex-cli 0.168.0",

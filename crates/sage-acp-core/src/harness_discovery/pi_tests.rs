@@ -36,16 +36,16 @@ fn a_missing_package_is_absent() {
 fn a_foreign_package_or_bin_is_never_admitted() {
     for (name, bin) in [
         ("@other/pi-coding-agent", "dist/cli.js"),
-        (crate::acp::bindings::pi::PI_PACKAGE, "dist/other.js"),
+        (crate::harness_discovery::PI_PACKAGE, "dist/other.js"),
         (
-            crate::acp::bindings::pi::PI_PACKAGE,
+            crate::harness_discovery::PI_PACKAGE,
             "../pi-coding-agent/dist/cli.js",
         ),
-        (crate::acp::bindings::pi::PI_PACKAGE, "/dist/cli.js"),
-        (crate::acp::bindings::pi::PI_PACKAGE, "dist/cli.ts"),
-        (crate::acp::bindings::pi::PI_PACKAGE, "dist\\cli.js"),
-        (crate::acp::bindings::pi::PI_PACKAGE, "C:/dist/cli.js"),
-        (crate::acp::bindings::pi::PI_PACKAGE, ""),
+        (crate::harness_discovery::PI_PACKAGE, "/dist/cli.js"),
+        (crate::harness_discovery::PI_PACKAGE, "dist/cli.ts"),
+        (crate::harness_discovery::PI_PACKAGE, "dist\\cli.js"),
+        (crate::harness_discovery::PI_PACKAGE, "C:/dist/cli.js"),
+        (crate::harness_discovery::PI_PACKAGE, ""),
     ] {
         let root = npm_root(name, bin);
         assert_eq!(
@@ -58,7 +58,7 @@ fn a_foreign_package_or_bin_is_never_admitted() {
 
 #[test]
 fn the_curated_package_without_node_reports_node_absent() {
-    let root = npm_root(crate::acp::bindings::pi::PI_PACKAGE, "dist/cli.js");
+    let root = npm_root(crate::harness_discovery::PI_PACKAGE, "dist/cli.js");
     assert_eq!(
         discover_pi_launch_from(vec![root.clone()], Vec::new(), ProbeLimits::PRODUCTION),
         PiLaunchDiscovery::NodeAbsent
@@ -66,9 +66,6 @@ fn the_curated_package_without_node_reports_node_absent() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
-/// A Node the version probe can run. Unix runs a script, so the test needs no
-/// host install; Windows launches only a real `node.exe`, so it takes the
-/// first host Node that discovery itself would admit.
 #[cfg(not(windows))]
 fn admissible_node(root: &Path) -> Option<PathBuf> {
     let bin = root.join("bin");
@@ -89,7 +86,7 @@ fn admissible_node(_root: &Path) -> Option<PathBuf> {
 
 #[test]
 fn the_curated_package_with_node_is_present_with_digests() {
-    let root = npm_root(crate::acp::bindings::pi::PI_PACKAGE, "./dist/cli.js");
+    let root = npm_root(crate::harness_discovery::PI_PACKAGE, "./dist/cli.js");
     let Some(node) = admissible_node(&root) else {
         std::fs::remove_dir_all(root).unwrap();
         return;
@@ -111,7 +108,7 @@ fn the_curated_package_with_node_is_present_with_digests() {
 #[test]
 fn the_entrypoint_is_the_bin_the_installed_release_declares() {
     let root = npm_root_with_entry(
-        crate::acp::bindings::pi::PI_PACKAGE,
+        crate::harness_discovery::PI_PACKAGE,
         "dist/bundle/cli.js",
         "dist/bundle/cli.js",
     );
@@ -132,7 +129,7 @@ fn the_entrypoint_is_the_bin_the_installed_release_declares() {
 #[test]
 fn a_declared_bin_that_is_a_symlink_is_never_admitted() {
     let root = npm_root_with_entry(
-        crate::acp::bindings::pi::PI_PACKAGE,
+        crate::harness_discovery::PI_PACKAGE,
         "dist/bundle/cli.js",
         "dist/cli.js",
     );

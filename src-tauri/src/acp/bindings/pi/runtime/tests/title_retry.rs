@@ -217,7 +217,6 @@ fn pi_fast_following_turn_retries_after_preemption_cleanup_and_reuses_the_first_
     titles.cancel(&mut runtime);
     let next = next_completed(&db, &intent);
     drop(foreground);
-    // The scheduler still owns the cancelling operation when this turn ends.
     titles.completed(&next, &mut runtime);
     finish(&mut titles, &mut runtime);
     assert_eq!(shown(&db), "Chat: Check Sage chat titles");
@@ -272,11 +271,9 @@ fn pi_turn_one_start_runs_immediately_while_turn_is_open_and_completion_is_idemp
     ready(&mut runtime);
     runtime.available_models = models;
     runtime.current_model = model;
-    // Open Turn 1 on the Pi runtime so active_turn is Some while title generation runs.
     let prompt_egress = runtime
         .command(AdapterCommand::Prompt {
-            prompt: crate::acp::transcript_quote::Prompt::new("prompt", "Can we check titles")
-                .unwrap(),
+            prompt: sage_acp_core::prompt::Prompt::new("prompt", "Can we check titles").unwrap(),
             client_message_id: RequiredText::new("client", "turn-1").unwrap(),
             access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
         })
@@ -301,7 +298,6 @@ fn pi_turn_one_start_runs_immediately_while_turn_is_open_and_completion_is_idemp
     assert_eq!(prompts.len(), 1);
     assert_eq!(prompts[0]["message"], "User:\nprompt");
 
-    // Completing Turn 1 afterward must not launch a second title process.
     drop(_foreground);
     db.connection()
         .execute("UPDATE turns SET state='completed',terminal_at=10", [])

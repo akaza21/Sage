@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex};
 
-use crate::acp::artifacts::{ArtifactCapability, ArtifactStreamEventV1, ArtifactToolError};
+use sage_acp_core::artifacts::{ArtifactCapability, ArtifactStreamEventV1, ArtifactToolError};
 
 use super::*;
 
@@ -86,7 +86,6 @@ fn codex_mcp_create_and_patch_artifact_emit_live_stream_and_clear_on_turn_end() 
     );
     assert!(created[0].streaming);
 
-    // Completing with the same arguments finishes cleanly without double-emitting.
     runtime
         .ingest(
             &frame(json!({
@@ -117,7 +116,6 @@ fn codex_mcp_create_and_patch_artifact_emit_live_stream_and_clear_on_turn_end() 
         .expect("create item completed");
     assert!(capability.take_events().is_empty());
 
-    // Patching emits a live patched preview with active block excerpt.
     runtime
         .ingest(
             &frame(json!({
@@ -159,7 +157,6 @@ fn codex_mcp_create_and_patch_artifact_emit_live_stream_and_clear_on_turn_end() 
         Some("Codex streams artifact previews live.")
     );
 
-    // Leave 4 unfinished artifact streams open and finish the turn to verify clear().
     for index in 0..4 {
         runtime
             .ingest(
@@ -202,7 +199,6 @@ fn codex_mcp_create_and_patch_artifact_emit_live_stream_and_clear_on_turn_end() 
         )
         .expect("turn completed");
 
-    // Start a second turn and verify cleared slots accept a new live artifact stream.
     let egress = runtime
         .command(AdapterCommand::Prompt {
             prompt: Prompt::new("prompt", "Second turn").expect("prompt"),
@@ -309,7 +305,6 @@ fn codex_ignores_non_artifact_or_foreign_server_mcp_calls_for_artifact_stream() 
             .expect("mcp item started");
     }
 
-    // Foreign thread frame is rejected and must not emit stream events.
     assert!(
         runtime
             .ingest(

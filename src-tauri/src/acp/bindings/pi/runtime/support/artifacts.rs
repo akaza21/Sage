@@ -3,12 +3,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::acp::artifacts::{
+use crate::acp::bindings::adapter::{AdapterBatch, AdapterRuntimeError, EgressToken};
+use crate::acp::bindings::pi::bridge::Refusal;
+use sage_acp_core::artifacts::{
     ARTIFACT_MCP_FRAME_BYTES, ArtifactCapability, ArtifactStreamTracker, ArtifactToolError,
     is_artifact_tool,
 };
-use crate::acp::bindings::adapter::{AdapterBatch, AdapterRuntimeError, EgressToken};
-use crate::acp::bindings::pi::bridge::Refusal;
 
 use super::super::PiRuntime;
 use super::bridge::reply;

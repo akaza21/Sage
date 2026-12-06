@@ -1,7 +1,3 @@
-//! The agent's own `custom-acp-<n>` id, which is never reused, is the harness and binding id
-//! sessions see. The executable is launched directly, never through a shell, and its digest is
-//! re-proved before every launch.
-
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
@@ -80,7 +76,6 @@ enum State {
     },
 }
 
-/// The registry record stays fixed and answers to whichever agent id the registration holds.
 #[derive(Debug)]
 pub(crate) struct CustomAcpRegistration {
     profile: &'static StandardAcpProfile,
@@ -103,8 +98,6 @@ impl CustomAcpRegistration {
         self.profile
     }
 
-    /// The same agent applied again keeps an admission it holds, and its sign-in notice; one that
-    /// was refused is admitted afresh.
     pub(crate) fn apply(&self, agent: Option<&CustomAcpAgent>) {
         let mut state = self.lock();
         if let (
@@ -177,8 +170,6 @@ impl CustomAcpRegistration {
         }
     }
 
-    /// The user chose a path, not a build: an executable rebuilt in place is admitted again by
-    /// digest.
     pub(crate) fn refresh(&self) -> Result<Arc<AdmittedStandardAcpBinding>, CustomAcpUnavailable> {
         let mut state = self.lock();
         let State::Configured { agent, binding } = &mut *state else {
@@ -265,7 +256,7 @@ fn admit_agent(
         check_custom_executable(&path).map_err(|_| CustomAcpUnavailable::ExecutableInvalid)?;
     let candidate = StandardAcpCandidate {
         runtime: StandardAcpArtifact {
-            sha256: crate::harness_discovery::cached_sha256_file(&path)
+            sha256: sage_acp_core::harness_discovery::cached_sha256_file(&path)
                 .ok_or(CustomAcpUnavailable::ExecutableInvalid)?,
             byte_len: metadata.len(),
             path,

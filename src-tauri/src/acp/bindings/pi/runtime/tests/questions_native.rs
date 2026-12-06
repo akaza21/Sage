@@ -7,8 +7,8 @@ use super::*;
 )]
 fn installed_pi_150_answers_four_dialog_kinds_in_command_turns_and_at_idle() {
     let _serial = sage_test_support::test_wait::serial_process_guard();
-    let crate::harness_discovery::PiLaunchDiscovery::Present(launch) =
-        crate::harness_discovery::discover_pi_launch()
+    let sage_acp_core::harness_discovery::PiLaunchDiscovery::Present(launch) =
+        sage_acp_core::harness_discovery::discover_pi_launch()
     else {
         panic!("Pi must be installed")
     };

@@ -1,21 +1,14 @@
-//! Claude Code's task list as a plan. Since 2.1.268 it keeps its plan with
-//! `TaskCreate`, `TaskUpdate` and `TaskList` (`TodoWrite` only when tasks are
-//! turned off). Each call changes one task, so Sage keeps the list and shows
-//! the whole of it as the plan after every change Claude Code confirms.
-
 use std::collections::BTreeMap;
 
 use serde_json::Value;
 
 use sage_acp_protocol::intent::{NormalizedPlanEntry, NormalizedPlanState};
 
-use crate::acp::bindings::standard_acp::sanitize::normalized_label_text;
+use sage_acp_core::sanitize::normalized_label_text;
 
 use super::{BridgeEvent, Inbound, SdkBridge, notices::clip};
 
-/// Tasks one plan shows; a task past it is not listed.
 const MAX_TASKS: usize = 128;
-/// Task calls awaiting their result; past it a call changes nothing.
 const MAX_PENDING: usize = 32;
 const LABEL_BYTES: usize = 512;
 const ID_BYTES: usize = 64;
@@ -70,7 +63,6 @@ fn text(value: &Value, key: &str, max: usize) -> Option<String> {
 }
 
 impl TaskPlan {
-    /// Whether `name` is a task tool; its call is remembered until its result.
     fn begin(&mut self, id: &str, name: &str, input: &Value) -> bool {
         let call = match name {
             "TaskCreate" => Call::Create {
@@ -91,7 +83,6 @@ impl TaskPlan {
                 }
             }
             "TaskList" => Call::List,
-            // Reading one task changes nothing.
             "TaskGet" => return true,
             _ => return false,
         };
@@ -101,7 +92,6 @@ impl TaskPlan {
         true
     }
 
-    /// Applies a task call's confirmed result; true when the list changed.
     fn settle(&mut self, id: &str, failed: bool, output: Option<&Value>) -> bool {
         let Some(call) = self.pending.remove(id) else {
             return false;
@@ -212,12 +202,10 @@ impl TaskPlan {
 }
 
 impl SdkBridge {
-    /// A task tool's call: no row of its own, the plan shows it.
     pub(super) fn task_call(&mut self, id: &str, name: &str, input: &Value) -> bool {
         self.task_plan.begin(id, name, input)
     }
 
-    /// A task tool's result; the plan is shown again when the list changed.
     pub(super) fn task_result(
         &mut self,
         id: &str,

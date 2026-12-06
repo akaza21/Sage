@@ -19,12 +19,8 @@ pub(crate) struct StandardAcpArtifact {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum StandardAcpArtifactProvenance {
-    /// A file the user named directly (a user-defined agent).
     Direct,
-    NpmGlobal {
-        root: PathBuf,
-        relative: PathBuf,
-    },
+    NpmGlobal { root: PathBuf, relative: PathBuf },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,8 +30,6 @@ pub(crate) struct StandardAcpCandidate {
     pub(crate) reported_version: String,
 }
 
-/// Launch inputs a user-defined agent adds to its profile: its own
-/// arguments and the names (never values) of variables passed through.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct StandardAcpLaunchExtension {
     pub(crate) args: Vec<String>,
@@ -45,8 +39,6 @@ pub(crate) struct StandardAcpLaunchExtension {
 #[derive(Debug)]
 pub(crate) struct AdmittedStandardAcpBinding {
     profile: &'static StandardAcpProfile,
-    /// The id sessions bind to: the profile's for a curated agent, the
-    /// agent's own `custom-acp-<n>` for a user-defined one.
     binding_id: String,
     candidate: StandardAcpCandidate,
     extension: StandardAcpLaunchExtension,
@@ -112,7 +104,6 @@ pub(crate) fn admit(
     )
 }
 
-/// The profile's own id and an empty extension yield exactly the digest [`admit`] gives.
 pub(crate) fn admit_extended(
     profile: &'static StandardAcpProfile,
     binding_id: &str,
@@ -172,8 +163,6 @@ fn validate_candidate(
     validate_package_runtime_link(profile, candidate)
 }
 
-/// On Windows a `.cmd` or `.bat` would run through `cmd.exe`, which interprets the arguments.
-/// Curated executables found under their package are outside this rule.
 fn validate_direct_launch(runtime: &StandardAcpArtifact) -> Result<(), StandardAcpAdmissionError> {
     let user_named = runtime.provenance == StandardAcpArtifactProvenance::Direct;
     if user_named && !super::custom_executable::native_executable_name(&runtime.path, cfg!(windows))
@@ -237,7 +226,7 @@ fn validate_artifact(artifact: &StandardAcpArtifact) -> Result<(), StandardAcpAd
         .ok()
         .is_none_or(|metadata| metadata.len() != artifact.byte_len)
         || !valid_sha256(&artifact.sha256)
-        || crate::harness_discovery::cached_sha256_file(&artifact.path)
+        || sage_acp_core::harness_discovery::cached_sha256_file(&artifact.path)
             .is_none_or(|digest| digest != artifact.sha256)
     {
         return Err(StandardAcpAdmissionError::Drift);
@@ -255,11 +244,11 @@ fn validate_artifact_location(
     }
     match &artifact.provenance {
         StandardAcpArtifactProvenance::Direct => {
-            crate::harness_discovery::authentic_regular_file(path)
+            sage_acp_core::harness_discovery::authentic_regular_file(path)
         }
         StandardAcpArtifactProvenance::NpmGlobal { root, relative } => {
             path == &root.join(relative)
-                && crate::harness_discovery::authentic_npm_global_descendant(root, relative)
+                && sage_acp_core::harness_discovery::authentic_npm_global_descendant(root, relative)
         }
     }
     .then_some(())

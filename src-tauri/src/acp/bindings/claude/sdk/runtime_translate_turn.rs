@@ -1,6 +1,3 @@
-//! Direct translation for Claude Code turn lifecycle events (`ToolStart`,
-//! `ToolFinish`, `Usage`, `TurnEnd`, and auth refusals) into `AdapterEvent`.
-
 use sage_acp_protocol::{
     contract::{BoundedVec, SafeText},
     intent::{
@@ -18,12 +15,12 @@ use crate::acp::bindings::{
     adapter::{AdapterEvent, AdapterRuntimeError, RefusalDetail, ResourceMapper},
     claude::SIGN_IN_REMEDIATION,
     command_summary::sanitize_command_summary,
-    standard_acp::sanitize::{
-        normalized_label_text, sanitized_command_output, sanitized_content_output,
-        sanitized_read_output,
-    },
 };
 use crate::acp::redaction::text::redact_reply;
+use sage_acp_core::sanitize::{
+    normalized_label_text, sanitized_command_output, sanitized_content_output,
+    sanitized_read_output,
+};
 
 pub(in crate::acp::bindings::claude::sdk) struct ToolFinishData {
     pub(in crate::acp::bindings::claude::sdk) id: String,

@@ -9,24 +9,21 @@ use std::{
 
 use super::{ProbeLimits, VERSION_POLL_INTERVAL};
 
-pub(super) struct StreamOutput {
-    pub(super) bytes: Vec<u8>,
-    pub(super) truncated: bool,
+pub struct StreamOutput {
+    pub bytes: Vec<u8>,
+    pub truncated: bool,
 }
 
-pub(super) struct VersionCommandOutput {
-    pub(super) stdout: StreamOutput,
-    pub(super) stderr: StreamOutput,
+pub struct VersionCommandOutput {
+    pub stdout: StreamOutput,
+    pub stderr: StreamOutput,
 }
 
-pub(super) fn run_version_command(
-    path: &Path,
-    limits: ProbeLimits,
-) -> Option<VersionCommandOutput> {
+pub fn run_version_command(path: &Path, limits: ProbeLimits) -> Option<VersionCommandOutput> {
     run_bounded_command(path, &[std::ffi::OsStr::new("--version")], None, limits)
 }
 
-pub(super) fn run_bounded_command(
+pub fn run_bounded_command(
     path: &Path,
     args: &[&std::ffi::OsStr],
     current_dir: Option<&Path>,
@@ -63,9 +60,6 @@ pub(super) fn run_bounded_command(
     let Some(status) = status else {
         let _ = child.kill();
         let reaped = reap_before(&mut child, Instant::now() + limits.reap_deadline);
-        // Keep the Child and both pipe-reader handles alive until the process
-        // has exited. A version probe that defies the reap bound must not be
-        // detached as a child process at app startup.
         if !reaped {
             handoff_version_reaper(child, stdout_rx, stderr_rx);
         }

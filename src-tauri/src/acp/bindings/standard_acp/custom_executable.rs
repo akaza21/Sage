@@ -1,7 +1,3 @@
-//! On Windows, process creation silently runs `.cmd` and `.bat` files through
-//! `cmd.exe /c`, which would interpret `&`, `%VAR%` and `^` in the
-//! arguments, so only a native `.exe` is accepted there.
-
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,7 +35,6 @@ impl ExecutableRefusal {
     }
 }
 
-/// `windows` is a parameter so the rule is testable on every platform.
 pub(crate) fn native_executable_name(path: &Path, windows: bool) -> bool {
     !windows
         || path
@@ -70,7 +65,7 @@ pub(crate) fn check_custom_executable(path: &Path) -> Result<std::fs::Metadata, 
             return Err(ExecutableRefusal::NotExecutable);
         }
     }
-    if !crate::harness_discovery::authentic_regular_file(path) {
+    if !sage_acp_core::harness_discovery::authentic_regular_file(path) {
         return Err(ExecutableRefusal::Unusable);
     }
     Ok(metadata)

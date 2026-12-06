@@ -1,6 +1,3 @@
-//! Tracks streamed and settled file-change diffs and `FilePair` payloads for
-//! Claude Code file tools (`Write`, `Edit`, `MultiEdit`, `NotebookEdit`).
-
 use std::collections::BTreeMap;
 
 use sage_acp_protocol::{
@@ -18,7 +15,7 @@ use super::super::tools::ToolDiff;
 use crate::acp::bindings::adapter::{
     AdapterEvent, AdapterIdentity, AdapterRuntimeError, ResourceMapper,
 };
-use crate::acp::bindings::standard_acp::sanitize::normalized_label_text;
+use sage_acp_core::sanitize::normalized_label_text;
 
 const DIFFS_PER_TURN: usize = LIMITS.wire.items_per_turn as usize;
 
@@ -53,7 +50,6 @@ impl DiffStore {
         self.diffs.iter().any(|entry| entry.tool_id == tool_id)
     }
 
-    /// Computes the tool label from the first file diff when present.
     pub(super) fn tool_label(
         diffs: &[ToolDiff],
         resources: &dyn ResourceMapper,

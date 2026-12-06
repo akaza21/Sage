@@ -1,13 +1,9 @@
-use crate::acp::{
-    bindings::adapter::{AdapterEgress, AdapterEvent, AdapterRuntimeError},
-    transcript_quote::Prompt,
-};
+use crate::acp::bindings::adapter::{AdapterEgress, AdapterEvent, AdapterRuntimeError};
+use sage_acp_core::prompt::Prompt;
 
 use super::super::{PiRuntime, RequestKind};
 use crate::acp::bindings::pi::Operation;
 
-/// Steering within one Turn: the in-flight steer (Pi's command id and Sage's
-/// egress request id) and whether any steer reached Pi.
 #[derive(Default)]
 pub(in crate::acp::bindings::pi::runtime) struct Steering {
     pending: Option<(String, u64)>,
@@ -15,8 +11,6 @@ pub(in crate::acp::bindings::pi::runtime) struct Steering {
 }
 
 impl PiRuntime {
-    /// Sends one steer into the running model loop; a second waits for the
-    /// first answer.
     pub(in crate::acp::bindings::pi::runtime) fn begin_steer(
         &mut self,
         prompt: &Prompt,
@@ -66,8 +60,6 @@ impl PiRuntime {
         }
     }
 
-    /// Pi keeps an undelivered steer across an abort or failure and would run it ahead of the next
-    /// prompt, so a Turn that steered clears Pi's queue.
     pub(super) fn finish_steering(&mut self) -> Option<AdapterEgress> {
         std::mem::take(&mut self.steering)
             .sent

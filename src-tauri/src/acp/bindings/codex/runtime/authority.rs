@@ -1,36 +1,16 @@
 use std::sync::Arc;
 
-use sage_core::error::{AppError, AppResult};
+use sage_core::error::AppResult;
 
-use crate::project_registry::ProjectRegistryStore;
-use crate::{
-    acp::bindings::{adapter::AdapterRuntimeError, codex::admission::AdmittedCodexBinding},
-    state::ActiveProjectContext,
-};
+use crate::acp::bindings::{adapter::AdapterRuntimeError, codex::admission::AdmittedCodexBinding};
 use sage_acp_protocol::contract::{SageProjectId, SageRootId};
-use sage_db::database::Database;
-use sage_project::{ProjectRootAcquisitionError, ProjectRootAuthority};
+use sage_project::ProjectRootAuthority;
 
-/// Codex beta is frozen to exactly one registered Project root. This wrapper
-/// cannot be created by the generic characterization selected-root path.
 pub(crate) struct CodexProjectRootAuthority(ProjectRootAuthority);
 
 impl CodexProjectRootAuthority {
-    pub(crate) fn acquire(
-        database: &Database,
-        context: &ActiveProjectContext<'_>,
-    ) -> Result<Self, ProjectRootAcquisitionError> {
-        let roots = database.root_records(context.project_id().as_str())?;
-        let [root] = roots.as_slice() else {
-            return Err(AppError::HarnessUnavailable(
-                "Codex beta requires a Project with exactly one root".into(),
-            )
-            .into());
-        };
-        let root_id = SageRootId::parse(root.id.clone()).map_err(|_| {
-            AppError::InvalidRequest("Codex project root identity is invalid".into())
-        })?;
-        database.project_root_authority(context, &root_id).map(Self)
+    pub(crate) fn new(authority: ProjectRootAuthority) -> Self {
+        Self(authority)
     }
 
     pub(crate) fn project_id(&self) -> &SageProjectId {
@@ -90,22 +70,6 @@ impl CodexProjectRootAuthority {
         other_root: &std::path::Path,
     ) -> AppResult<()> {
         self.0.adopt_foreign_root_identity_for_test(other_root)
-    }
-}
-
-pub(crate) trait CodexRootAuthorityStore {
-    fn codex_project_root_authority(
-        &self,
-        context: &ActiveProjectContext<'_>,
-    ) -> AppResult<CodexProjectRootAuthority>;
-}
-
-impl CodexRootAuthorityStore for Database {
-    fn codex_project_root_authority(
-        &self,
-        context: &ActiveProjectContext<'_>,
-    ) -> AppResult<CodexProjectRootAuthority> {
-        CodexProjectRootAuthority::acquire(self, context).map_err(Into::into)
     }
 }
 

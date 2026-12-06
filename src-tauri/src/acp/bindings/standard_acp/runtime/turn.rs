@@ -10,7 +10,7 @@ use super::{
 impl StandardAcpRuntime {
     pub(super) fn prompt(
         &mut self,
-        prompt: crate::acp::transcript_quote::Prompt,
+        prompt: sage_acp_core::prompt::Prompt,
         client_message_id: RequiredText<512>,
         access_mode: sage_acp_protocol::access_mode::SessionAccessMode,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
@@ -38,7 +38,7 @@ impl StandardAcpRuntime {
         } else {
             prompt.as_str()
         };
-        let blocks = crate::acp::attached_context_render::prompt_blocks_with_text(
+        let blocks = sage_acp_core::prompt::prompt_blocks_with_text(
             &prompt,
             wire_text,
             self.capabilities.as_ref(),
@@ -94,11 +94,9 @@ impl StandardAcpRuntime {
         }
     }
 
-    /// Prompts in the profile's mode-governed or pinned session mode, switching
-    /// to it first when the session is in another one.
     pub(super) fn prompt_with_mode(
         &mut self,
-        prompt: crate::acp::transcript_quote::Prompt,
+        prompt: sage_acp_core::prompt::Prompt,
         client_message_id: RequiredText<512>,
         access_mode: sage_acp_protocol::access_mode::SessionAccessMode,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
@@ -238,8 +236,6 @@ impl StandardAcpRuntime {
         Ok(egress)
     }
 
-    /// Defers cancellation when a pre-prompt `SetMode` / `SetConfig` request is
-    /// still in flight or `session/prompt` egress has not finished writing yet.
     pub(super) fn defer_cancel_turn(&mut self) -> bool {
         if let Some(deferred) = self.pending_prompt.as_mut() {
             deferred.cancelled = true;
@@ -254,8 +250,6 @@ impl StandardAcpRuntime {
         false
     }
 
-    /// Emits a held `session/cancel` once the active turn's `session/prompt`
-    /// frame has finished writing to the harness.
     pub(super) fn flush_deferred_cancel(
         &mut self,
     ) -> Result<Option<crate::acp::bindings::adapter::AdapterBatch>, AdapterRuntimeError> {
@@ -280,10 +274,10 @@ impl StandardAcpRuntime {
 }
 
 fn is_leading_slash_for_session(
-    prompt: &crate::acp::transcript_quote::Prompt,
+    prompt: &sage_acp_core::prompt::Prompt,
     commands: Option<&std::sync::Arc<crate::acp::slash_commands::CommandState>>,
 ) -> bool {
-    if crate::acp::attached_context::is_leading_slash_command(prompt) {
+    if sage_acp_core::prompt::is_leading_slash_command(prompt) {
         return true;
     }
     let Some(name) = prompt

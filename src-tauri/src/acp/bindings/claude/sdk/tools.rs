@@ -1,11 +1,8 @@
-//! Direct typed mapping from Claude Code tool calls and results into Sage
-//! presentation categories, titles, diffs, and plan entries.
-
 use serde_json::Value;
 
 use sage_acp_protocol::intent::{NormalizedPlanEntry, NormalizedPlanState, ToolCategory};
 
-use crate::acp::bindings::standard_acp::sanitize::normalized_label_text;
+use sage_acp_core::sanitize::normalized_label_text;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ToolDiff {
@@ -287,9 +284,6 @@ pub(super) fn result_text(content: Option<&Value>) -> Option<String> {
     }
 }
 
-/// Extracts admitted base64 image blocks returned inside a Claude `tool_result`
-/// (for example `Read` on a PNG or browser/MCP screenshot results), capped to
-/// 4 images per tool call.
 pub(super) fn result_images(
     content: Option<&Value>,
 ) -> Vec<sage_acp_protocol::intent::NormalizedPayload> {
@@ -327,8 +321,6 @@ pub(super) fn result_images(
     out
 }
 
-/// A failed command's exit status. Claude Code's Bash output carries no exit
-/// field, so it is read from the result's leading `Exit code N` line alone.
 pub(super) fn command_exit_code(text: &str) -> Option<i32> {
     let rest = text.strip_prefix("Exit code ")?;
     let digits = rest

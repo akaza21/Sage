@@ -1,7 +1,3 @@
-//! Curated Antigravity CLI (`agy acp`) binding admission: pins the discovered
-//! standalone binary by SHA-256 and byte length, enforces the minimum admitted
-//! release (`1.5.1`), and revalidates before every launch.
-
 use std::{
     path::Path,
     sync::{Arc, Mutex},
@@ -10,9 +6,9 @@ use std::{
 use sage_acp_protocol::usage::{UsageCell, UsageSnapshot};
 use sage_domain::harness::{ModelOption, OfferedAuthMethod};
 
-use crate::{
-    acp::bindings::release_version::ReleaseVersion,
-    harness_discovery::{InstalledHarness, authentic_regular_file, cached_sha256_file},
+use crate::acp::bindings::release_version::ReleaseVersion;
+use sage_acp_core::harness_discovery::{
+    InstalledHarness, authentic_regular_file, cached_sha256_file,
 };
 
 use super::{
@@ -297,7 +293,6 @@ mod tests {
         assert!(admitted.profile().client_capabilities.read_text_file);
         assert!(!admitted.profile().client_capabilities.write_text_file);
 
-        // Drift after admission fails refresh cleanly.
         write_test_executable(&binary, b"modified-agy-binary");
         assert_eq!(
             registration.refresh().err(),

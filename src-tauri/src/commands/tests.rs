@@ -19,7 +19,7 @@ use super::{
     *,
 };
 #[cfg(windows)]
-use crate::acp::bindings::codex::runtime::authority::CodexRootAuthorityStore;
+use crate::acp::service::registry::CodexRootAuthorityStore;
 use crate::acp::{
     bindings::codex::CodexDiscoveryDeadline,
     ipc::{
@@ -319,10 +319,6 @@ impl RuntimeShutdownRecovery for CommandShutdownRecovery {
         Ok(crate::acp::process::ZeroProcessToken::for_test(self.0))
     }
 }
-
-// Database's connection mutex is deliberately non-reentrant. Keep every
-// test-engine guard in a lexical block so the command can immediately
-// reload the authoritative projection after the mutation returns.
 
 #[cfg(windows)]
 impl RuntimeEngine for CommandHostEngine {
@@ -745,8 +741,6 @@ fn dark_codex_discovery_is_typed_and_does_not_mutate_sqlite() {
         )
         .await;
 
-        // A discovered executable is not an ACP binding. With no independently
-        // admitted binding, discovery must remain typed and fail closed.
         let expected_reason = AcpUnavailableReason::BindingUnavailable;
         assert!(
             matches!(
@@ -842,7 +836,6 @@ fn codex_discovery_deadline_bounds_the_project_transition_wait() {
             project_generation: ProjectGeneration::ZERO,
             binding_id: BindingId::new("bindingId", "codex-app-server").unwrap(),
         };
-        // The test state deliberately has no independently admitted binding.
         let expected_reason = AcpUnavailableReason::BindingUnavailable;
         let started = std::time::Instant::now();
 
@@ -952,8 +945,6 @@ fn codex_auth_observation_preserves_the_catalog_for_a_real_session_start() {
         .unwrap();
         assert_eq!(discovered.models[0].id, model);
 
-        // Successful observation must preserve model authority. A worker-launch
-        // failure returns before invalidation and would not reproduce the bug.
         let scope = crate::acp::ipc::CodexAuthScope {
             project_id: project.clone(),
             project_generation: ProjectGeneration::ZERO,
@@ -1081,8 +1072,6 @@ fn codex_discovery_refuses_an_uncached_catalog_only_when_live_sessions_fill_ever
             "a cache miss with every lane live must refuse without launching a runtime"
         );
 
-        // One live session (Claude, Pi, or a retained completed one) leaves
-        // spare capacity, so discovery is admitted rather than refused.
         live.truncate(1);
         let spare = get_codex_discovery_inner(&state, request()).await;
         assert!(!is_capacity_refusal(&spare), "{spare:?}");
@@ -2295,7 +2284,6 @@ fn admitted_claude_default_access_sends_without_requiring_a_preference_change() 
             CommandHostMode::Idle,
             false,
         );
-        // Claude reports its permission modes as session modes.
         state.acp.report_session_config_for_test(
             &owner,
             sage_acp_protocol::session_config::SessionConfig::from_wire(
@@ -2311,7 +2299,6 @@ fn admitted_claude_default_access_sends_without_requiring_a_preference_change() 
             )
             .unwrap(),
         );
-        // A direct mode change is refused: only the access path sets it.
         let page = state
             .acp
             .load_chat_page(project_id.clone(), chat_id.clone(), None)
@@ -2342,8 +2329,6 @@ fn admitted_claude_default_access_sends_without_requiring_a_preference_change() 
             matches!(direct, Err(AcpIpcError::InvalidRequest { .. })),
             "{direct:?}"
         );
-        // The chat's own mode is selected before its prompt is prepared; a
-        // select the session refuses stops the prompt.
         state
             .settings
             .set_chat_access(
@@ -2372,8 +2357,6 @@ fn admitted_claude_default_access_sends_without_requiring_a_preference_change() 
             },
         )
         .await;
-        // The fake runtime cannot change modes, so the select itself fails
-        // and the prompt is never prepared.
         assert!(
             matches!(
                 &refused,
@@ -2385,7 +2368,6 @@ fn admitted_claude_default_access_sends_without_requiring_a_preference_change() 
             "{refused:?}"
         );
         assert!(calls.lock().unwrap().is_empty());
-        // The session is already in the chat's mode: nothing to select.
         state
             .settings
             .set_chat_access(

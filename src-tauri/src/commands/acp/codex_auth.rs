@@ -1,6 +1,6 @@
 use tauri::State;
 
-use crate::acp::bindings::codex::runtime::authority::CodexRootAuthorityStore;
+use crate::acp::service::registry::CodexRootAuthorityStore;
 use crate::{
     acp::{
         bindings::codex::{CodexAuthDeadline, CodexDiscoveryRunError, NativeApiKey},
@@ -42,7 +42,6 @@ pub async fn start_codex_auth(
     .await
 }
 
-/// The key goes straight to Codex, which stores it in its own home.
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CodexApiKeyRequest {

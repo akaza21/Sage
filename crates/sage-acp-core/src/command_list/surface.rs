@@ -1,13 +1,11 @@
-use crate::acp::{
-    bindings::adapter::AdapterRuntimeError,
-    slash_commands::{
-        AvailableCommand, CommandDispatch, CommandPanel, CommandSource, CommandState,
-    },
+use super::{
+    AvailableCommand, CommandDispatch, CommandPanel, CommandSource, CommandState, parse_acp,
 };
+use crate::adapter::AdapterRuntimeError;
 use serde_json::Value;
 use std::sync::Arc;
 
-pub(crate) fn update_commands(
+pub fn update_commands(
     value: &Value,
     session: &str,
     commands: &mut Arc<CommandState>,
@@ -15,10 +13,7 @@ pub(crate) fn update_commands(
     update_commands_with(value, session, commands, &[], |command| command)
 }
 
-/// A `first` row that is also one of the harness's own built-ins keeps the harness's
-/// description and aliases; its route and input stay the binding's. A skill or plugin of that
-/// name is not the same command, so the binding's row stays as it is.
-pub(crate) fn update_commands_with(
+fn update_commands_with(
     value: &Value,
     session: &str,
     commands: &CommandState,
@@ -37,7 +32,7 @@ pub(crate) fn update_commands_with(
     {
         return Err(AdapterRuntimeError::Frame);
     }
-    let parsed = super::command_list::parse_acp(&value["params"]["update"]["availableCommands"]);
+    let parsed = parse_acp(&value["params"]["update"]["availableCommands"]);
     commands.replace(parsed.map(|listed| {
         let mut listed = listed;
         if first.is_empty() {
@@ -64,7 +59,7 @@ pub(crate) fn update_commands_with(
     Ok(true)
 }
 
-pub(crate) fn panel(
+pub fn panel(
     name: &str,
     description: &str,
     panel: CommandPanel,

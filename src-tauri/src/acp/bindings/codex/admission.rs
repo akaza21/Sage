@@ -41,7 +41,7 @@ pub(crate) struct AdmittedCodexBinding {
 #[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
 #[derive(Debug)]
 struct DesktopCodexFixture {
-    selection: crate::launch_profile::CodexFixtureSelection,
+    selection: sage_acp_core::fixture_selection::CodexFixtureSelection,
     environment: Vec<(String, String)>,
 }
 

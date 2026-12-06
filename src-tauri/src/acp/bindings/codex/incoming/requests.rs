@@ -2,7 +2,7 @@ use std::hash::{Hash, Hasher};
 
 use serde_json::{Map, Value, json};
 
-use crate::acp::runtime::host_browse::admit_browse_url;
+use sage_acp_core::host_browse::admit_browse_url;
 use sage_acp_protocol::{
     contract::SafeText,
     intent::{NormalizedPayload, ToolCategory, user_input::UserInputRequest},
@@ -63,7 +63,6 @@ pub(super) fn server_request(
                 .expect("fixed permission choices"),
         ),
         always_allow_scopes: super::super::state::always::scopes(method, &always),
-        // Codex's decline decisions carry no text.
         accepts_deny_reason: false,
         reason: approval_reason(params),
         user_input: None,
@@ -84,8 +83,6 @@ pub(super) fn server_request(
     )
 }
 
-/// One harness server request that waits for the user, with the native
-/// reply that declines it (sent on cancel, interrupt or auto-resolution).
 struct PendingServerRequest<'a> {
     object: &'a Map<String, Value>,
     method: &'a str,
@@ -94,10 +91,7 @@ struct PendingServerRequest<'a> {
     item: &'a str,
     bytes: Vec<u8>,
     payload: NormalizedPayload,
-    /// The form an elicitation asked, kept to type the accepted content.
     form: Option<Box<UserInputRequest>>,
-    /// Requested permissions profile from `item/permissions/requestApproval`,
-    /// granted back to Codex when the user approves.
     requested_permissions: Option<Value>,
 }
 
@@ -176,8 +170,6 @@ fn offered_approval_kinds(
                         Some("accept") => AllowOnce,
                         Some("acceptForSession") => AllowAlways,
                         Some("decline") => RejectOnce,
-                        // The exec-policy amendment is Codex's other
-                        // always-allow; its choice list names which.
                         None if decision.as_object().is_some_and(|decision| {
                             decision.contains_key("acceptWithExecpolicyAmendment")
                         }) =>
@@ -205,8 +197,6 @@ fn offered_approval_kinds(
     vec![AllowOnce, RejectOnce]
 }
 
-/// Codex's listed decisions, in its order, with always-allow offered
-/// exactly when one of its always-allow choices is.
 fn with_always(
     mut offered: Vec<sage_acp_protocol::intent::PermissionOptionKind>,
     always: bool,
@@ -230,10 +220,6 @@ fn approval_summary(method: &str, params: &Map<String, Value>) -> SafeText<65536
         "item/fileChange/requestApproval" => "Change files",
         _ => "Request additional permissions",
     };
-    // Command and file approval receipts intentionally never copy untrusted
-    // command/path text into the summary (the tool row owns that). For
-    // granular permission profiles, only static capability category labels
-    // are summarized.
     let enriched: Option<String> = if method == "item/permissions/requestApproval" {
         let mut parts = Vec::new();
         let perms = params.get("permissions");
