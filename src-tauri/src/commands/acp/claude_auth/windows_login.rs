@@ -15,16 +15,16 @@ pub(super) fn launch_login(
     environment: &ClaudeEnvironment,
     cwd: &Path,
 ) -> Result<(), &'static str> {
-    let application = crate::acp::process::windows_wide_z(path.as_os_str())
+    let application = sage_acp_core::process::windows_wide_z(path.as_os_str())
         .map_err(|_| "Claude Code sign-in could not start.")?;
-    let mut command_line = crate::acp::process::windows_command_line(
+    let mut command_line = sage_acp_core::process::windows_command_line(
         path,
         &[OsString::from("auth"), OsString::from("login")],
     )
     .map_err(|_| "Claude Code sign-in could not start.")?;
-    let environment = crate::acp::process::windows_environment_block(environment)
+    let environment = sage_acp_core::process::windows_environment_block(environment)
         .map_err(|_| "Claude Code sign-in could not start.")?;
-    let cwd = crate::acp::process::windows_wide_z(cwd.as_os_str())
+    let cwd = sage_acp_core::process::windows_wide_z(cwd.as_os_str())
         .map_err(|_| "Claude Code sign-in could not start.")?;
     let startup = STARTUPINFOW {
         cb: u32::try_from(size_of::<STARTUPINFOW>())

@@ -3,9 +3,9 @@
 
 use super::native_confirm::{self, ConfirmDialog, ConfirmGate, Refusal, Timing};
 use super::*;
-use crate::acp::service::registry::access::lists_mode;
 use crate::project_registry::ProjectRegistryStore;
 use sage_acp_protocol::contract::ClientIntentId;
+use sage_acp_service::service::registry::access::lists_mode;
 use tauri::Manager;
 
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
@@ -18,7 +18,7 @@ pub(crate) struct ChatAccessChange {
 /// other only has to be in the binding's own table, so a chat can always step
 /// down from Full access, even while its harness is unavailable.
 pub(super) fn carries_mode(
-    registry: &crate::acp::service::registry::BindingRegistry,
+    registry: &sage_acp_service::service::registry::BindingRegistry,
     binding_id: &str,
     mode: SessionAccessMode,
 ) -> bool {
@@ -171,7 +171,7 @@ impl LiveChatHost for LiveChat<'_> {
             .acp
             .dispatch_session_cancel(
                 &binding_id,
-                crate::acp::runtime::HostCancelIntent {
+                sage_acp_service::runtime::HostCancelIntent {
                     owner: owner.clone(),
                     turn_id,
                     client_intent_id: ClientIntentId::new(),
@@ -271,7 +271,7 @@ pub(crate) async fn grant_chat_access(
 
 fn confirmation_missing() -> AcpIpcError {
     AcpIpcError::Conflict {
-        resource: crate::acp::ipc::AcpConflictResource::ConfigRevision,
+        resource: sage_acp_service::ipc::AcpConflictResource::ConfigRevision,
         message: safe_message("This confirmation is missing, used or expired. Confirm again."),
     }
 }

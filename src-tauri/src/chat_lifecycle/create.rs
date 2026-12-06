@@ -1,11 +1,10 @@
 use rusqlite::params;
 use uuid::Uuid;
 
-use super::{
-    ChatTitleSource, SIDE_CHAT_ID_PREFIX, placeholder_chat_title, require_one,
-    validate_chat_identifier,
-};
-use crate::workbench_persistence::{MAX_RESTORED_TABS, persist_layout_in};
+use super::{require_one, validate_chat_identifier};
+use crate::workbench_persistence::persist_layout_in;
+use sage_acp_store::chat_title::{ChatTitleSource, SIDE_CHAT_ID_PREFIX, placeholder_chat_title};
+use sage_acp_store::persisted_limits::MAX_RESTORED_TABS;
 use sage_core::{
     error::{AppError, AppResult},
     limits::LIMITS,

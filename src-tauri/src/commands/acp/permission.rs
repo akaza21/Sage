@@ -2,21 +2,18 @@
 
 use tauri::State;
 
-use crate::{
-    acp::{
-        browser::permission::BrowserPermissionChoice,
-        ipc::{AcpIpcError, AcpUnavailableReason},
-        service::{PermissionDecisionIntent, browser_permission::BrowserPermissionOwner},
-    },
-    state::AppState,
-};
+use crate::state::AppState;
 use sage_acp_protocol::{
-    contract::SafeText,
     contract::{
-        RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageServerRequestId,
+        RuntimeEpoch, SafeText, SageAgentSessionId, SageChatId, SageProjectId, SageServerRequestId,
         SageTurnId,
     },
     permissions::{DenyReason, PermissionDecision},
+};
+use sage_acp_service::{
+    browser::permission::BrowserPermissionChoice,
+    ipc::{AcpIpcError, AcpUnavailableReason},
+    service::{PermissionDecisionIntent, browser_permission::BrowserPermissionOwner},
 };
 
 use super::errors::safe_message;
@@ -112,7 +109,7 @@ pub async fn resolve_permission_decision(
             reason: AcpUnavailableReason::CapabilityUnavailable,
             message: safe_message("The permission request is unavailable."),
         })?;
-    if crate::acp::service::browser_permission::is_browser_request_kind(&kind) {
+    if sage_acp_service::service::browser_permission::is_browser_request_kind(&kind) {
         // Sage's own browser approvals take neither a reason nor a scope.
         if request.reason.is_some() || request.scope.is_some() {
             return Err(unavailable_choice());

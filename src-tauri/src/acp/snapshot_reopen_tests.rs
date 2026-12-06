@@ -1,4 +1,3 @@
-use crate::acp::store::{test_fixtures::*, *};
 use crate::project_registry::create::ProjectCreateStore;
 use crate::workbench_persistence::store::WorkbenchStore;
 use sage_acp_core::prompt::Prompt;
@@ -14,6 +13,7 @@ use sage_acp_protocol::{
     file_diff::{SnapshotReadError, pair_digest},
     intent::{BindingId, SafeResourceLocation, SafeResourceRef},
 };
+use sage_acp_store::store::{test_fixtures::*, *};
 use sage_core::limits::LIMITS;
 use sage_db::database::Database;
 use sage_domain::{

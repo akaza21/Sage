@@ -3,7 +3,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{acp::bindings::release_version::ReleaseVersion, harness_discovery::PublishedRelease};
+use crate::harness_discovery::PublishedRelease;
+use sage_acp_core::release_version::ReleaseVersion;
 use sage_domain::harness::HarnessUpdate;
 
 const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
@@ -182,7 +183,7 @@ mod tests {
     #[test]
     fn a_check_begun_before_checking_turned_off_writes_nothing_back() {
         let releases = PublishedReleases::default();
-        let registry = crate::acp::service::registry::BindingRegistry::default();
+        let registry = sage_acp_service::service::registry::BindingRegistry::default();
         let mut definition = super::super::catalog_definition::definition(
             "codex",
             "Codex",

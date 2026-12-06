@@ -4,8 +4,9 @@ use rusqlite::params;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::project_registry::ProjectRegistryStore;
-use crate::{acp::ipc::ACP_PROJECTION_CHANGED_EVENT, state::AppState};
+use crate::state::AppState;
 use sage_acp_protocol::contract::ProjectGeneration;
+use sage_acp_service::ipc::ACP_PROJECTION_CHANGED_EVENT;
 use sage_db::database::Database;
 
 use self::runtime::{

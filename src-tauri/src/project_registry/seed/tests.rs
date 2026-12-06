@@ -1,16 +1,16 @@
 use std::{fs, path::Path};
 
-use crate::acp::store::load_chat_page;
 use crate::chat_lifecycle::create::ChatCreateStore;
 use crate::project_registry::ProjectRegistryStore;
 use crate::project_registry::create::ProjectCreateStore;
 use crate::session_events::SessionEventStore;
 use crate::workbench_persistence::store::WorkbenchStore;
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
+use sage_acp_store::store::load_chat_page;
 use sage_db::database::Database;
 use sage_domain::chat::ProjectLayoutRequest;
 
-fn page(database: &Database, project: &str, chat: &str) -> crate::acp::projection::AcpChatPage {
+fn page(database: &Database, project: &str, chat: &str) -> sage_acp_store::projection::AcpChatPage {
     load_chat_page(
         &database.connection(),
         SageProjectId::parse(project).unwrap(),

@@ -1,9 +1,9 @@
 use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId};
 use sage_core::error::AppError;
 
-use crate::acp::service::registry::CodexRootAuthorityStore;
 use crate::project_registry::{ProjectRegistryStore, create::ProjectCreateStore};
 use crate::state::AppState;
+use sage_acp_service::service::registry::CodexRootAuthorityStore;
 
 #[test]
 fn codex_authority_accepts_exactly_one_registered_root_without_process_admission() {

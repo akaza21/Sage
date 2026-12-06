@@ -32,7 +32,7 @@ impl HarnessCatalog {
             })
             .collect();
         // Oldest first, as Settings lists them.
-        entries.sort_by_key(|entry| crate::settings_store::custom_acp_number(&entry.id));
+        entries.sort_by_key(|entry| sage_acp_core::custom_agent::custom_acp_number(&entry.id));
         entries
     }
 
@@ -52,11 +52,10 @@ impl HarnessCatalog {
 mod tests {
     use std::sync::Arc;
 
-    use crate::acp::service::registry::BindingRegistry;
-    use crate::{
-        acp::bindings::standard_acp::StandardAcpBindingSource, harnesses::HarnessCatalog,
-        settings_store::CustomAcpAgent,
-    };
+    use crate::harnesses::HarnessCatalog;
+    use sage_acp_core::custom_agent::CustomAcpAgent;
+    use sage_acp_service::service::registry::BindingRegistry;
+    use sage_binding_acp::StandardAcpBindingSource;
     use sage_domain::harness::HarnessTransport;
 
     fn agent(id: &str, executable: &std::path::Path) -> CustomAcpAgent {
@@ -75,10 +74,7 @@ mod tests {
             .join(format!("sage-custom-catalog-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let executable = root.join("agent.exe");
-        crate::acp::bindings::standard_acp::custom_executable::write_test_executable(
-            &executable,
-            b"agent",
-        );
+        sage_binding_acp::custom_executable::write_test_executable(&executable, b"agent");
         let registry = Arc::new(BindingRegistry::default());
         let catalog = HarnessCatalog::with_registry(Arc::clone(&registry)).settled_for_test();
         assert!(
@@ -147,10 +143,7 @@ mod tests {
             .join(format!("sage-custom-reuse-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let executable = root.join("agent.exe");
-        crate::acp::bindings::standard_acp::custom_executable::write_test_executable(
-            &executable,
-            b"agent",
-        );
+        sage_binding_acp::custom_executable::write_test_executable(&executable, b"agent");
         let registry = Arc::new(BindingRegistry::default());
         let catalog = HarnessCatalog::with_registry(Arc::clone(&registry)).settled_for_test();
         let old: Vec<_> = (1..=4)

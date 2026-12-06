@@ -1,5 +1,5 @@
 use super::*;
-use crate::browser::downloads::folder::admit_folder;
+use sage_browser::downloads::folder::admit_folder;
 use std::{sync::Arc, time::Duration};
 
 fn scratch(name: &str) -> std::path::PathBuf {

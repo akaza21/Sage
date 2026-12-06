@@ -13,8 +13,8 @@ pub(super) use builder::register_tab_hooks;
 pub(super) use builder::{TabEnvironment, open_popup_tab};
 
 fn finish_browser_tab_close(
-    downloads: &Mutex<downloads::DownloadRegistry>,
-    permissions: &Mutex<site_permissions::SitePermissions>,
+    downloads: &Mutex<sage_browser::downloads::DownloadRegistry>,
+    permissions: &Mutex<sage_browser::site_permissions::SitePermissions>,
     label: &str,
     revoke: impl FnOnce(&str),
 ) {
@@ -302,9 +302,9 @@ pub(super) async fn open_browser_tab_tracked(
         .set_provenance(
             &label,
             if agent {
-                downloads::NavigationProvenance::Agent
+                sage_browser::downloads::NavigationProvenance::Agent
             } else {
-                downloads::NavigationProvenance::User
+                sage_browser::downloads::NavigationProvenance::User
             },
         );
     let registration = register_tab_hooks(&app, &webview).await;

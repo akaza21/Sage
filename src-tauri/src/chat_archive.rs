@@ -5,10 +5,10 @@ use sage_core::error::{AppError, AppResult};
 use sage_db::error::SqliteResultExt;
 
 use crate::{
-    chat_lifecycle::validate_chat_identifier,
-    workbench_persistence::{MAX_RESTORED_TABS, persist_layout_in},
+    chat_lifecycle::validate_chat_identifier, workbench_persistence::persist_layout_in,
     workbench_restore::validate_tab_projection,
 };
+use sage_acp_store::persisted_limits::MAX_RESTORED_TABS;
 use sage_db::database::Database;
 use sage_domain::chat::{
     ArchivedChatSummary, ChatLifecycleRequest, ProjectLayoutRequest, WorkbenchTab,
@@ -96,7 +96,7 @@ impl ChatArchiveStore for Database {
         // the lock for its workspace capture fails its relock as stale.
         if delete::has_running_turn(&transaction, &request.project_id, &request.chat_id)? {
             return Err(AppError::InvalidRequest(
-                crate::acp::service::ChatRuntimeRelease::TurnRunning.message("archiving"),
+                sage_acp_service::service::ChatRuntimeRelease::TurnRunning.message("archiving"),
             ));
         }
         if delete::has_queued_prompts(&transaction, &request.project_id, &request.chat_id)? {

@@ -1,18 +1,14 @@
 use tauri::{AppHandle, Emitter, State};
 
-use crate::{
-    acp::{
-        ipc::{
-            ACP_PROJECTION_CHANGED_EVENT, AcpIpcError, AcpMutationResponse, ProjectionChangedV1,
-        },
-        store::edit_disposition::{
-            AgentEditDisposition, AgentEditDispositionState, record_agent_edit_disposition_in,
-        },
-    },
-    state::AppState,
-};
+use crate::state::AppState;
 use sage_acp_protocol::contract::{
     EntityRevision, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId,
+};
+use sage_acp_service::ipc::{
+    ACP_PROJECTION_CHANGED_EVENT, AcpIpcError, AcpMutationResponse, ProjectionChangedV1,
+};
+use sage_acp_store::store::edit_disposition::{
+    AgentEditDisposition, AgentEditDispositionState, record_agent_edit_disposition_in,
 };
 
 use super::{
@@ -97,14 +93,6 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
-    use crate::acp::store::commands::PrepareTurnStore;
-    use crate::acp::{
-        store::{
-            ActivateSessionCommand, CompleteActivationCommand, PrepareTurnCommand,
-            StartSessionCommand, activate_session, complete_activation, start_session,
-        },
-        transcript_quote::Prompt,
-    };
     use crate::project_registry::create::ProjectCreateStore;
     use crate::workbench_persistence::store::WorkbenchStore;
     use sage_acp_protocol::{
@@ -112,6 +100,12 @@ mod tests {
             ClientIntentId, ProjectGeneration, RequiredText, RuntimeEpoch, SchemaVersionV1,
         },
         intent::{BindingId, CapabilitySnapshotV1, ExternalId},
+    };
+    use sage_acp_service::transcript_quote::Prompt;
+    use sage_acp_store::store::commands::PrepareTurnStore;
+    use sage_acp_store::store::{
+        ActivateSessionCommand, CompleteActivationCommand, PrepareTurnCommand, StartSessionCommand,
+        activate_session, complete_activation, start_session,
     };
 
     #[test]

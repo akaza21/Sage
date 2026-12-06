@@ -4,7 +4,7 @@ use sage_db::error::SqliteResultExt;
 
 use sage_domain::project::{AgentRailChat, ProjectListItem};
 
-use super::MAX_PROJECTS;
+use sage_project::MAX_PROJECTS;
 
 /// Per project, in each order the rail offers.
 pub(crate) const MAX_AGENT_RAIL_CHATS_PER_PROJECT: i64 = 8;
@@ -21,7 +21,7 @@ const RAIL_CHAT_TABS: &str = "FROM workbench_tabs w
 
 /// Every chat tab of the open project, plus each other project's preview in
 /// both orders.
-pub(crate) const MAX_RAIL_CHATS: usize = crate::workbench_restore::MAX_RESTORED_TABS
+pub(crate) const MAX_RAIL_CHATS: usize = sage_acp_store::persisted_limits::MAX_RESTORED_TABS
     + crate::private_chat::MAX_UNSCOPED_CHATS as usize
     + (MAX_PROJECTS as usize - 1) * 2 * MAX_AGENT_RAIL_CHATS_PER_PROJECT as usize;
 
@@ -121,10 +121,10 @@ macro_rules! chat_latest_turn {
            WHERE t.session_id = (SELECT s.id FROM agent_sessions s
              WHERE s.project_id = c.project_id AND s.chat_id = c.id
                AND EXISTS(SELECT 1 FROM turns present WHERE present.session_id = s.id AND ",
-            crate::acp::store::turn_undo::visible_turn!("present.session_id", "present.id"),
+            sage_acp_store::store::turn_undo::visible_turn!("present.session_id", "present.id"),
             ")
              ORDER BY s.ordinal DESC, s.id DESC LIMIT 1) AND ",
-            crate::acp::store::turn_undo::visible_turn!("t.session_id", "t.id"),
+            sage_acp_store::store::turn_undo::visible_turn!("t.session_id", "t.id"),
             "
            ORDER BY t.ordinal DESC, t.id DESC LIMIT 1)"
         )

@@ -20,9 +20,9 @@ fn app_state_shares_one_codex_registration_with_service_and_catalog() {
 
 #[test]
 fn shared_registry_rejects_unknown_dormant_and_unavailable_launch_authority() {
-    use crate::acp::bindings::codex::CodexAdmissionUnavailable;
-    use crate::acp::service::registry::RegistryUnavailable;
     use sage_acp_protocol::intent::BindingId;
+    use sage_acp_service::service::registry::RegistryUnavailable;
+    use sage_binding_codex::CodexAdmissionUnavailable;
 
     let state =
         AppState::new(crate::database::open_database(std::path::Path::new(":memory:")).unwrap());

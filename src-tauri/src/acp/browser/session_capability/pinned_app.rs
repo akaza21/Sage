@@ -1,21 +1,22 @@
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager};
 
-use super::{SessionBrowserCapability, attached};
+use super::SessionBrowserCapability;
 use crate::{
-    acp::{
-        browser::{
-            BrowserCapability, BrowserCommand, BrowserFailure, BrowserRequest, BrowserResult,
-            BrowserScope, PinnedAppCallError, attachment::AttachmentLease,
-            permission::BrowserPermissionGate,
-        },
-        service::browser_permission::ServiceBrowserPermissionDecider,
-    },
     browser::{
         BrowserState,
         pinned_apps::{PinnedAppAccess, PinnedAppScope, canonical_origin},
     },
     state::AppState,
+};
+use sage_acp_service::browser::attached;
+use sage_acp_service::{
+    browser::{
+        BrowserCapability, BrowserCommand, BrowserFailure, BrowserRequest, BrowserResult,
+        BrowserScope, PinnedAppCallError, attachment::AttachmentLease,
+        permission::BrowserPermissionGate,
+    },
+    service::browser_permission::ServiceBrowserPermissionDecider,
 };
 
 const MAX_LISTED_SURFACES: usize = 32;
@@ -252,9 +253,13 @@ pub(super) fn perform_pinned_app(
                 .settled_tab(&label_for_guard)
                 .is_ok_and(|(_, current)| current == revision)
         });
-    let result = super::with_session_owner_guards(gate, context.clone(), owner)
-        .perform(&request)
-        .map_err(PinnedAppCallError::Failure);
+    let result = sage_acp_service::browser::attached::with_session_owner_guards(
+        gate,
+        context.clone(),
+        owner,
+    )
+    .perform(&request)
+    .map_err(PinnedAppCallError::Failure);
     let _ = browser_state
         .pinned_apps
         .store()

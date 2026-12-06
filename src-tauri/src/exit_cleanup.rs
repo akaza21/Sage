@@ -49,7 +49,7 @@ impl GitExitCleanup {
             RETRY_BUDGET,
             || async {
                 tauri::async_runtime::spawn_blocking(
-                    crate::workspace_notify::cancel_all_workspace_watches,
+                    sage_workspace_notify::cancel_all_workspace_watches,
                 )
                 .await
                 .unwrap_or(false)

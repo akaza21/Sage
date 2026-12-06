@@ -1,17 +1,16 @@
 use super::*;
 use crate::{
-    acp::browser::{
-        BrowserCapability, BrowserCommand, BrowserRequest, BrowserResult, BrowserScope,
-        attachment::{AttachmentLease, BrowserAttachments},
-        permission::{
-            BrowserCapabilityDispatch, BrowserPermissionChoice, BrowserPermissionGate,
-            BrowserPermissionPrompt, PendingBrowserResult,
-        },
-        session_capability::LeaseDeveloperPolicy,
-    },
-    settings_store::SettingsStore,
+    acp::browser::session_capability::LeaseDeveloperPolicy, settings_store::SettingsStore,
 };
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
+use sage_acp_service::browser::{
+    BrowserCapability, BrowserCommand, BrowserRequest, BrowserResult, BrowserScope,
+    attachment::{AttachmentLease, BrowserAttachments},
+    permission::{
+        BrowserCapabilityDispatch, BrowserPermissionChoice, BrowserPermissionGate,
+        BrowserPermissionPrompt, PendingBrowserResult,
+    },
+};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const TAB: &str = "browser-7";

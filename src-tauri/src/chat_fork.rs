@@ -7,18 +7,17 @@ use sage_db::error::SqliteResultExt;
 use tauri::{Manager, State};
 
 use crate::{
-    acp::store::chat_fork::{ForkSource, fork_source, install_fork},
-    chat_lifecycle::{
-        CHAT_TITLE_PREFIX, MAX_CHAT_TITLE_BYTES, chat_display_title, insert_new_chat,
-        validate_chat_identifier,
-    },
+    chat_lifecycle::{insert_new_chat, validate_chat_identifier},
     state::AppState,
-    workbench_persistence::{MAX_RESTORED_TABS, persist_layout_in},
+    workbench_persistence::persist_layout_in,
 };
 use sage_acp_protocol::{
     contract::{SageChatId, SageProjectId, SageTurnId},
     intent::ExternalId,
 };
+use sage_acp_store::chat_title::{CHAT_TITLE_PREFIX, MAX_CHAT_TITLE_BYTES, chat_display_title};
+use sage_acp_store::persisted_limits::MAX_RESTORED_TABS;
+use sage_acp_store::store::chat_fork::{ForkSource, fork_source, install_fork};
 use sage_db::database::Database;
 use sage_domain::{chat::ProjectLayoutRequest, project::ProjectTransitionResult};
 
@@ -138,7 +137,7 @@ fn stage_fork_chat(
                 project,
                 chat_id,
                 title,
-                crate::chat_lifecycle::ChatTitleSource::Fork.as_str()
+                sage_acp_store::chat_title::ChatTitleSource::Fork.as_str()
             ],
         )
         .db()?;
@@ -259,7 +258,9 @@ pub async fn fork_chat(
         stale(*epoch, expected_transition_epoch, "forking the chat")?;
         fork_source(&state.database.connection(), &project, &chat, &turn).map_err(|error| {
             match error {
-                crate::acp::store::StoreError::RewindUnavailable { reason } => reason.to_owned(),
+                sage_acp_store::store::StoreError::RewindUnavailable { reason } => {
+                    reason.to_owned()
+                }
                 _ => "This chat can't be forked from this answer".to_owned(),
             }
         })?

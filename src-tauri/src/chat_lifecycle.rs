@@ -2,13 +2,7 @@ use rusqlite::{OptionalExtension, params};
 use sage_db::error::SqliteResultExt;
 pub(crate) mod create;
 pub(crate) use create::insert_new_chat;
-pub use sage_acp_store::chat_title::MAX_CHAT_TITLE_BYTES;
-pub(crate) use sage_acp_store::chat_title::{
-    CHAT_TITLE_PREFIX, ChatTitleSource, SIDE_CHAT_ID_PREFIX, auto_title_first_prompt_in,
-    canonical_chat_title, chat_display_title, placeholder_chat_title,
-};
-#[cfg(test)]
-pub(crate) use sage_acp_store::chat_title::{apply_harness_title_in, clear_harness_title_in};
+use sage_acp_store::chat_title::{ChatTitleSource, canonical_chat_title};
 use sage_core::{
     error::{AppError, AppResult},
     time::now_millis,

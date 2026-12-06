@@ -25,18 +25,30 @@ The title bar owns a two-mode **Agent / Editor** window toggle (`D0`):
 
 ```text
 src/                      React 19 + Zustand + CodeMirror 6 frontend (disposable UI state)
-src-tauri/                Tauri 2 native host, IPC commands, ACP runtime, browser, PTYs
+src-tauri/                `sage` thin Tauri 2 app shell: IPC commands, AppState, windows, wiring
 crates/
-  sage-core/              Shared foundation types, limits, path/time helpers
-  sage-domain/            Domain models (projects, resources, harnesses, workbench state)
-  sage-db/                SQLite (WAL) durable stores and migrations
-  sage-acp-protocol/      Normalized ACP wire contracts, capabilities, lifecycle DTOs
+  sage-core/              Shared foundation types, errors, limits, path/time helpers
   sage-process/           Out-of-process containment (Windows Job Objects / Unix process groups)
+  sage-domain/            Domain models (projects, resources, harnesses, workbench state)
+  sage-db/                SQLite (WAL) connection, migrations, and durable store helpers
+  sage-acp-protocol/      Normalized ACP wire contracts, capabilities, lifecycle DTOs
   sage-git/               System Git CLI execution boundary and bounded repository queries
-  sage-workspace/         Bounded workspace walks, search helper, file watching
   sage-images/            Bounded prompt/artifact image normalization and admission
+  sage-project/           Project registry roots, root authority, and path identity keys
+  sage-workspace/         Bounded workspace walks and search helper
+  sage-workspace-notify/  Native project file watcher (workspace-notify-v2)
   sage-voice/             Out-of-process offline voice dictation worker
-  sage-test-support/      Test-only fixtures and helpers (excluded from production builds)
+  sage-dev-bridge/        Feature-gated dev browser bridge auth, transport, run records
+  sage-acp-core/          ACP adapter contract, transport, host intents, harness discovery
+  sage-acp-store/         ACP SQLite stores, projections, migrations, session config
+  sage-binding-claude/    Claude Code harness binding
+  sage-binding-codex/     Codex harness binding
+  sage-binding-pi/        Pi harness binding
+  sage-binding-acp/       Standard / custom ACP harness binding
+  sage-acp-service/       ACP runtime, service, IPC DTOs, chat queue, turn workspace
+  sage-browser/           In-app browser state: downloads, history, passwords, permissions, devtools
+  sage-test-support/      Test-only helpers (dev-dependencies only)
+  sage-test-fixtures/     Adversarial ACP fixture engine (fixture feature only)
 scripts/                  Local validation gates, policy checks, bundle/performance budgets
 docs/                     Architecture notes, render contracts, engineering specs, budgets
 ```
@@ -73,7 +85,7 @@ docs/                     Architecture notes, render contracts, engineering spec
 
 ## 7. Target Crate Layers & Dependency Direction
 
-Sage's Rust workspace is migrating from one large `sage_lib` crate toward a one-way layered crate graph so edits rebuild and re-test only what they touch:
+Sage's Rust workspace is a one-way layered graph of 22 library crates under `crates/` plus the thin `sage` app shell (23 members), so edits rebuild and re-test only what they touch. The shell imports crate items directly from their owning crate; it keeps no re-export or alias shims for extracted modules:
 
 ```text
 Layer 0 (Foundations):      sage-core, sage-process

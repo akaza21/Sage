@@ -1,11 +1,11 @@
 use serde::Deserialize;
 use tauri::State;
 
-use super::{
+use crate::browser::BrowserState;
+use sage_browser::browsing_history::{
     BrowsingHistory, Cursor, HistoryHighlights, MAX_HIGHLIGHTS, MAX_PAGE, MAX_REMOVE,
     MAX_SEARCH_CHARS, VisitPage,
 };
-use crate::browser::BrowserState;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

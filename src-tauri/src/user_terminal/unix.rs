@@ -17,7 +17,7 @@ use std::{
 use super::{
     TerminalError, TerminalFactory, TerminalOutputSink, TerminalProcess, TerminalSpawnFailure,
 };
-use crate::project_registry::ProjectRootAuthority;
+use sage_project::ProjectRootAuthority;
 use shell::{LoginShell, environment, login_shell};
 
 const HANGUP_GRACE: Duration = Duration::from_millis(500);

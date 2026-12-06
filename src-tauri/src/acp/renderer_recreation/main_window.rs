@@ -1,11 +1,13 @@
 use std::time::{Duration, Instant};
 
-use crate::acp::service::renderer_recreation_orchestrator::{
+use sage_acp_service::service::renderer_recreation_orchestrator::{
     RendererRecreationFrontendPacket, RendererRecreationPairError,
 };
 #[cfg(test)]
-use crate::acp::service::renderer_recreation_orchestrator::{RendererReload, RendererReloadError};
-use crate::acp::service::renderer_recreation_packet::RendererRecreationPacketAdmitError;
+use sage_acp_service::service::renderer_recreation_orchestrator::{
+    RendererReload, RendererReloadError,
+};
+use sage_acp_service::service::renderer_recreation_packet::RendererRecreationPacketAdmitError;
 use tracing::info;
 
 const MAIN_WINDOW_LABEL: &str = "main";
@@ -150,10 +152,10 @@ mod tests {
     use super::{
         RENDERER_RECREATION_PACKET_EVAL, read_labeled_main_frontend_packet, reload_labeled_main,
     };
-    use crate::acp::service::renderer_recreation_orchestrator::{
+    use sage_acp_service::service::renderer_recreation_orchestrator::{
         RendererRecreationPairError, RendererReloadError,
     };
-    use crate::acp::service::renderer_recreation_packet::{
+    use sage_acp_service::service::renderer_recreation_packet::{
         RendererRecreationPacketAdmitError, admit_renderer_recreation_frontend_packet,
     };
     use std::time::Duration;

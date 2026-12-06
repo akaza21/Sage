@@ -18,8 +18,8 @@ use std::{
 
 use serde_json::{Value, json};
 
-use crate::acp::browser::BrowserFailure;
-use crate::browser::devtools::{
+use sage_acp_service::browser::BrowserFailure;
+use sage_browser::devtools::{
     snapshot::DocumentStamp,
     transport::{CdpTransport, Settled},
 };
@@ -217,8 +217,10 @@ impl Chromium {
             _ => None,
         };
         let link = self.link.lock().map_err(|_| BrowserFailure::Unavailable)?;
-        let release =
-            crate::acp::browser::developer::releases_on_completion(method, &params.to_string());
+        let release = sage_acp_service::browser::developer::releases_on_completion(
+            method,
+            &params.to_string(),
+        );
         let waiting = (release
             && matches!(method, "Runtime.evaluate" | "Runtime.callFunctionOn")
             && params["returnByValue"] == false)

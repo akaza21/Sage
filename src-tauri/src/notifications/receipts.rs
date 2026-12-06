@@ -3,7 +3,7 @@ use sage_core::error::AppResult;
 use sage_db::error::SqliteResultExt;
 use serde::Serialize;
 
-use crate::acp::ipc::ProjectionChangedV1;
+use sage_acp_service::ipc::ProjectionChangedV1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Event {

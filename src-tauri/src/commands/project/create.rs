@@ -9,10 +9,11 @@ use crate::project_registry::create::ProjectCreateStore;
 use crate::{
     browser::BrowserState,
     commands::project::{execute_committed_transition_checked, pick_folder},
-    project_registry::{MAX_ROOTS_PER_PROJECT, project_name},
+    project_registry::project_name,
     state::AppState,
 };
 use sage_domain::project::ProjectTransitionResult;
+use sage_project::MAX_ROOTS_PER_PROJECT;
 
 pub const MAX_PENDING_SOURCE_PICKS: usize = 32;
 

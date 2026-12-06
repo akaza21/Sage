@@ -15,24 +15,22 @@ use std::{
     time::Instant,
 };
 
-use crate::acp::{
-    bindings::codex::test_transcript::child_read as child_read_for_test,
-    goal::{
-        GoalState, NativeRead, NativeRpcIntent, NativeRpcReply, NativeRpcRequest, NativeTurnsPage,
-    },
-    runtime::{
-        HostCancelIntent, HostCloseIntent, HostError, HostPromptIntent, NativeRpcCompletionSink,
-        PromptWrite, RuntimeEngine, RuntimeHost,
-    },
-    store::{
-        ActivateSessionCommand, AdapterTurnCursor, CompleteActivationCommand, StartSessionCommand,
-        activate_session, complete_activation, start_session,
-    },
+use sage_acp_core::goal::{
+    GoalState, NativeRead, NativeRpcIntent, NativeRpcReply, NativeRpcRequest, NativeTurnsPage,
 };
 use sage_acp_protocol::{
     contract::{ClientIntentId, RequiredText, SafeText, SageTurnId, SchemaVersionV1},
     intent::{BindingId, CapabilitySnapshotV1},
 };
+use sage_acp_service::runtime::{
+    HostCancelIntent, HostCloseIntent, HostError, HostPromptIntent, NativeRpcCompletionSink,
+    PromptWrite, RuntimeEngine, RuntimeHost,
+};
+use sage_acp_store::store::{
+    ActivateSessionCommand, AdapterTurnCursor, CompleteActivationCommand, StartSessionCommand,
+    activate_session, complete_activation, start_session,
+};
+use sage_binding_codex::test_transcript::child_read;
 
 struct ChildEngine {
     snapshot: ChildTranscriptSnapshot,
@@ -333,8 +331,8 @@ async fn child_ipc_journey(
     let wire = include_bytes!(
         "../../../../crates/sage-acp-service/src/runtime/adapter_pump/fixtures/cp18d_child_read.json"
     );
-    let mapper = crate::acp::resource_mapper::NativeResourceMapper::new([]).unwrap();
-    let snapshot = child_read_for_test(wire, 17, "child-one", "adapter-session", &mapper).unwrap();
+    let mapper = sage_acp_core::resource_mapper::NativeResourceMapper::new([]).unwrap();
+    let snapshot = child_read(wire, 17, "child-one", "adapter-session", &mapper).unwrap();
     let owner = RuntimeOwner {
         project_id: project_id.clone(),
         chat_id: chat_id.clone(),
@@ -342,13 +340,13 @@ async fn child_ipc_journey(
         runtime_epoch: epoch,
     };
     if protocol == STORED_ONLY {
-        let scope = crate::acp::store::child_transcript::ChildTranscriptScope {
+        let scope = sage_acp_store::store::child_transcript::ChildTranscriptScope {
             owner,
             item_id: "item-one".into(),
             child_thread_id: "child-one".into(),
             parent_thread_id: "adapter-session".into(),
         };
-        crate::acp::store::child_transcript::persist_snapshot(
+        sage_acp_store::store::child_transcript::persist_snapshot(
             &mut state.database.connection(),
             &scope,
             &snapshot,
@@ -396,14 +394,14 @@ async fn child_ipc_journey(
         assert!(matches!(
             get_acp_child_transcript_inner(&state, request.clone()).await,
             Err(AcpIpcError::Conflict {
-                resource: crate::acp::ipc::AcpConflictResource::ProjectGeneration,
+                resource: sage_acp_service::ipc::AcpConflictResource::ProjectGeneration,
                 ..
             })
         ));
         assert_eq!(calls.load(Ordering::SeqCst), 0);
         request.project_generation = native_generation;
     }
-    let scope = crate::acp::store::child_transcript::ChildTranscriptScope {
+    let scope = sage_acp_store::store::child_transcript::ChildTranscriptScope {
         owner: RuntimeOwner {
             project_id: request.project_id.clone(),
             chat_id: request.chat_id.clone(),
@@ -415,7 +413,7 @@ async fn child_ipc_journey(
         parent_thread_id: "adapter-session".into(),
     };
     assert!(
-        crate::acp::store::child_transcript::verify_current_binding(
+        sage_acp_store::store::child_transcript::verify_current_binding(
             &state.database.connection(),
             &scope
         )
@@ -434,7 +432,7 @@ async fn child_ipc_journey(
     assert!(matches!(
         get_acp_child_transcript_inner(&state, foreign_session).await,
         Err(AcpIpcError::Conflict {
-            resource: crate::acp::ipc::AcpConflictResource::Session,
+            resource: sage_acp_service::ipc::AcpConflictResource::Session,
             ..
         })
     ));
@@ -443,7 +441,7 @@ async fn child_ipc_journey(
     assert!(matches!(
         get_acp_child_transcript_inner(&state, foreign_epoch).await,
         Err(AcpIpcError::Conflict {
-            resource: crate::acp::ipc::AcpConflictResource::RuntimeEpoch,
+            resource: sage_acp_service::ipc::AcpConflictResource::RuntimeEpoch,
             ..
         })
     ));
@@ -479,7 +477,7 @@ async fn child_ipc_journey(
         assert!(matches!(
             get_acp_child_transcript_inner(&state, request.clone()).await,
             Err(AcpIpcError::Conflict {
-                resource: crate::acp::ipc::AcpConflictResource::ProjectGeneration,
+                resource: sage_acp_service::ipc::AcpConflictResource::ProjectGeneration,
                 ..
             })
         ));
@@ -494,7 +492,7 @@ async fn child_ipc_journey(
     let mut foreign_owner = scope.clone();
     foreign_owner.owner.session_id = SageAgentSessionId::parse("foreign-session").unwrap();
     assert!(
-        crate::acp::store::child_transcript::load_earlier_snapshot(
+        sage_acp_store::store::child_transcript::load_earlier_snapshot(
             &state.database.connection(),
             &foreign_owner,
         )
@@ -505,17 +503,17 @@ async fn child_ipc_journey(
         let connection = state.database.connection();
         connection.execute("UPDATE session_runtime_epochs SET state='terminating' WHERE session_id=?1 AND runtime_epoch=1", [request.session_id.as_str()]).unwrap();
         assert!(
-            crate::acp::store::child_transcript::verify_current_binding(&connection, &scope)
+            sage_acp_store::store::child_transcript::verify_current_binding(&connection, &scope)
                 .is_err()
         );
         assert!(
-            crate::acp::store::child_transcript::load_earlier_snapshot(&connection, &scope)
+            sage_acp_store::store::child_transcript::load_earlier_snapshot(&connection, &scope)
                 .unwrap()
                 .is_none()
         );
         connection.execute("UPDATE session_runtime_epochs SET state='exited',terminal_at=12,exit_kind='processExit' WHERE session_id=?1 AND runtime_epoch=1", [request.session_id.as_str()]).unwrap();
         assert_eq!(
-            crate::acp::store::child_transcript::load_earlier_snapshot(&connection, &scope)
+            sage_acp_store::store::child_transcript::load_earlier_snapshot(&connection, &scope)
                 .unwrap(),
             Some(snapshot)
         );
@@ -533,13 +531,13 @@ async fn child_ipc_journey(
             )
             .unwrap();
         assert!(
-            crate::acp::store::child_transcript::load_earlier_snapshot(&connection, &scope)
+            sage_acp_store::store::child_transcript::load_earlier_snapshot(&connection, &scope)
                 .unwrap()
                 .is_none()
         );
         connection.execute("UPDATE agent_sessions SET state='failed',residency='cold',terminal_at=13 WHERE id=?1", [request.session_id.as_str()]).unwrap();
         assert!(
-            crate::acp::store::child_transcript::load_earlier_snapshot(&connection, &scope)
+            sage_acp_store::store::child_transcript::load_earlier_snapshot(&connection, &scope)
                 .unwrap()
                 .is_none()
         );

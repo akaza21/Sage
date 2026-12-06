@@ -151,10 +151,11 @@ fn private_chat_owns_a_folder_moves_only_without_sessions_and_cleans_up() {
         .absolute_path
         .clone();
     assert!(
-        std::path::Path::new(&crate::project_registry::conservative_overlap_key(&folder))
-            .starts_with(crate::project_registry::conservative_overlap_key(
+        std::path::Path::new(&sage_project::conservative_overlap_key(&folder)).starts_with(
+            sage_project::conservative_overlap_key(
                 &root.canonicalize().unwrap().join("chat-workspaces"),
-            ))
+            )
+        )
     );
     assert!(folder.is_dir());
     set_project(&database, &layout(&database), &chat, Some(&real.id)).unwrap();
@@ -215,7 +216,8 @@ fn existing_database_migrates_without_changing_projects_chats_or_history() {
     database
         .append_simulator_turn(&chat, "Keep this question", "Keep this answer")
         .unwrap();
-    crate::acp::migration::test_schema::rollback_to_version(&database.connection(), 31).unwrap();
+    sage_acp_store::migration::test_schema::rollback_to_version(&database.connection(), 31)
+        .unwrap();
     drop(database);
     let migrated = crate::database::open_database(&path).unwrap();
     let after = migrated.bootstrap_snapshot().unwrap();

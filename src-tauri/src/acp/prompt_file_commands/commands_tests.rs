@@ -1,7 +1,7 @@
 use super::*;
-use crate::acp::service::prompt_files::{Resource, Resources};
 use crate::project_registry::create::ProjectCreateStore;
 use crate::workbench_persistence::store::WorkbenchStore;
+use sage_acp_service::service::prompt_files::{Resource, Resources};
 
 struct Fixture {
     state: AppState,
@@ -184,7 +184,7 @@ fn a_closed_tab_releases_its_batch_and_a_reopened_tab_never_inherits_it() {
 
 #[test]
 fn pasted_text_joins_the_batch_as_a_text_resource_within_the_batch_caps() {
-    use crate::acp::service::prompt_files::PASTED_TEXT_NAME;
+    use sage_acp_service::service::prompt_files::PASTED_TEXT_NAME;
     use sage_core::limits::prompt_files::{FILE_COUNT, TOTAL_BYTES};
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let fixture = Fixture::new();
@@ -310,7 +310,7 @@ fn turn_with_prompt(
 
 #[test]
 fn retry_reads_the_durable_attachment_count_of_that_turn_only() {
-    use crate::acp::service::prompt_files::{RetryOrigin, Selection, retry_origin};
+    use sage_acp_service::service::prompt_files::{RetryOrigin, Selection, retry_origin};
     let fixture = Fixture::new();
     turn(&fixture, "turn-files", "intent-files", 1, 2, "failed");
     turn(&fixture, "turn-plain", "intent-plain", 2, 0, "failed");
@@ -350,7 +350,7 @@ fn retry_reads_the_durable_attachment_count_of_that_turn_only() {
 
 #[test]
 fn retry_of_a_turn_without_a_readable_prompt_record_is_refused_as_carrying_files() {
-    use crate::acp::service::prompt_files::{Selection, retry_origin};
+    use sage_acp_service::service::prompt_files::{Selection, retry_origin};
     let fixture = Fixture::new();
     turn_with_prompt(&fixture, "turn-missing-item", "intent-a", 1, "failed", None);
     let unreadable = serde_json::json!({"kind": "text", "payload": {"attachments": "two"}});
@@ -411,7 +411,7 @@ fn retry_of_a_turn_without_a_readable_prompt_record_is_refused_as_carrying_files
 }
 
 async fn send_paste(fixture: &Fixture, intent: &str) {
-    use crate::acp::service::prompt_files::Selection;
+    use sage_acp_service::service::prompt_files::Selection;
     let request = serde_json::from_value(serde_json::json!({
         "owner": {"projectId": fixture.project, "chatId": fixture.chat, "projectGeneration": 0},
         "expectedRevision": null, "text": "pasted log",
@@ -434,7 +434,7 @@ async fn send_paste(fixture: &Fixture, intent: &str) {
 
 #[test]
 fn kept_sent_files_outlive_a_completed_turn_and_end_with_their_tab() {
-    use crate::acp::service::prompt_files::{RetryOrigin, Selection};
+    use sage_acp_service::service::prompt_files::{RetryOrigin, Selection};
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let fixture = Fixture::new();
         let state = &fixture.state;

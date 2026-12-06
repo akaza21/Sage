@@ -6,11 +6,11 @@
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::*;
-use crate::acp::background_output::{
+use sage_acp_core::background_output::{
     OutputChunk, OutputReadError, OutputSource, read_file, read_text, source,
 };
-use crate::acp::ipc::AcpUnavailableReason;
 use sage_acp_protocol::{intent::NormalizedPayload, scheduler::RuntimeOwner};
+use sage_acp_service::ipc::AcpUnavailableReason;
 use usage::{AcpUsageRequest, current_owner};
 
 const TASK_ID_BYTES: usize = 512;
@@ -103,7 +103,7 @@ pub(crate) fn read_output(
     }
     // The WebView names a Claude Code task by its activity's view key, as it
     // does to stop one, and a Codex terminal by its listed handle.
-    let activity = crate::acp::store::session_surface::activity_id(
+    let activity = sage_acp_store::store::session_surface::activity_id(
         connection,
         owner.project_id.as_str(),
         owner.chat_id.as_str(),

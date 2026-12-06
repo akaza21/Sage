@@ -43,7 +43,7 @@ pub struct ClaudeAccountRead {
 #[tauri::command]
 pub async fn get_claude_auth_status(
     state: State<'_, AppState>,
-) -> Result<ClaudeAccountRead, crate::acp::ipc::AccountReadFailure> {
+) -> Result<ClaudeAccountRead, sage_acp_service::ipc::AccountReadFailure> {
     let account_read_started_at = sage_core::time::now_millis();
     let result = async {
         let path = state
@@ -62,8 +62,8 @@ pub async fn get_claude_auth_status(
             status,
             account_read_started_at,
         })
-        .map_err(|message| crate::acp::ipc::AccountReadFailure {
-            failure: crate::acp::ipc::AcpIpcError::Internal {
+        .map_err(|message| sage_acp_service::ipc::AccountReadFailure {
+            failure: sage_acp_service::ipc::AcpIpcError::Internal {
                 message: super::errors::safe_message(message),
             },
             account_read_started_at,

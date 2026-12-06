@@ -4,16 +4,14 @@ use uuid::Uuid;
 
 use super::*;
 use crate::editor_persistence::store::EditorBufferStore;
-use crate::{
-    editor_persistence::{MAX_TOTAL_DIRTY_BYTES, MAX_TOTAL_DIRTY_METADATA_BYTES},
-    project_registry::MAX_PROJECTS,
-};
+use sage_acp_store::persisted_limits::{MAX_TOTAL_DIRTY_BYTES, MAX_TOTAL_DIRTY_METADATA_BYTES};
+use sage_project::MAX_PROJECTS;
 
 #[cfg(not(windows))]
 fn complete_legacy_upgrade_for_runtime(path: &Path) {
     let mut connection = Connection::open(path).unwrap();
     crate::project_migration::migrate(&mut connection).unwrap();
-    crate::acp::migration::complete_v4_upgrade_for_test(&mut connection).unwrap();
+    sage_acp_store::migration::complete_v4_upgrade_for_test(&mut connection).unwrap();
     connection.close().unwrap();
 }
 

@@ -7,6 +7,5 @@
 )]
 
 pub(crate) mod service;
-pub(crate) use crate::acp::core::artifacts::*;
 #[cfg(windows)]
 pub(crate) use service::SessionArtifactCapability;

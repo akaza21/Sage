@@ -130,7 +130,7 @@ fn require_unreferenced(
     id: &str,
     folder: &Path,
 ) -> AppResult<()> {
-    use crate::project_registry::conservative_overlap_key;
+    use sage_project::conservative_overlap_key;
     let folder = std::path::PathBuf::from(conservative_overlap_key(folder));
     let mut statement = connection
         .prepare("SELECT absolute_path FROM project_roots WHERE project_id<>?1")
@@ -178,10 +178,8 @@ pub(super) fn admit_base(path: &Path) -> AppResult<()> {
         .ok_or_else(|| AppError::InvalidRequest("missing private Chat profile".into()))?
         .canonicalize()?;
     let canonical = path.canonicalize()?;
-    if canonical
-        .parent()
-        .map(crate::project_registry::authority_path_key)
-        != Some(crate::project_registry::authority_path_key(&parent))
+    if canonical.parent().map(sage_project::authority_path_key)
+        != Some(sage_project::authority_path_key(&parent))
     {
         return Err(AppError::InvalidRequest(
             "private Chat storage escaped its profile".into(),

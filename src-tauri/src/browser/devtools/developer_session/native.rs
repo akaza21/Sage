@@ -139,7 +139,7 @@ impl Session {
                     &core,
                     id,
                     "Runtime.releaseObjectGroup",
-                    &crate::acp::browser::developer::release_params(),
+                    &sage_acp_service::browser::developer::release_params(),
                 );
                 Ok(())
             });

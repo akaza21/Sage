@@ -3,7 +3,8 @@
 
 use std::{sync::atomic::Ordering, time::Duration};
 
-use sage_lib::{acp::browser::BrowserCommand, native_lane::Lane};
+use sage_acp_service::browser::BrowserCommand;
+use sage_lib::native_lane::Lane;
 
 use crate::{
     report::{Report, quiet_period, sage_sources, wait_for},

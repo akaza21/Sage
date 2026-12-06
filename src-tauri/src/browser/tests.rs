@@ -845,8 +845,11 @@ fn user_navigation_keeps_agent_provenance(
     url: &str,
     completion: navigation::outcome::Completion<'_>,
 ) -> (Option<navigation::outcome::Settled>, bool) {
-    let mut downloads = downloads::DownloadRegistry::default();
-    downloads.set_provenance("browser-1", downloads::NavigationProvenance::Agent);
+    let mut downloads = sage_browser::downloads::DownloadRegistry::default();
+    downloads.set_provenance(
+        "browser-1",
+        sage_browser::downloads::NavigationProvenance::Agent,
+    );
     downloads.request_user_navigation("browser-1", url);
     assert!(tabs.start_navigation("browser-1", id, url));
     downloads.start_user_navigation("browser-1", id, url);

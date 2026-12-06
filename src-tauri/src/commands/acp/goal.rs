@@ -1,5 +1,5 @@
 use super::*;
-use crate::acp::goal::GoalAction;
+use sage_acp_core::goal::GoalAction;
 use sage_acp_protocol::contract::{
     ClientIntentId, ProjectionRevision, RuntimeEpoch, SageAgentSessionId,
 };
@@ -47,7 +47,7 @@ pub(crate) async fn set_goal(
     request: SetGoalRequest,
 ) -> Result<AcpMutationResponse, AcpIpcError> {
     if request.objective.as_str().trim().is_empty()
-        || !crate::acp::goal::valid_objective(request.objective.as_str())
+        || !sage_acp_core::goal::valid_objective(request.objective.as_str())
     {
         return Err(AcpIpcError::InvalidRequest {
             message: safe_message("Goal objective must contain 1 to 4,000 characters."),
@@ -131,7 +131,7 @@ async fn mutate(
         )
         .await
         .map_err(|error| match error.prompt_dispatch {
-            crate::acp::ipc::PromptDispatch::NotStarted => error.failure,
+            sage_acp_service::ipc::PromptDispatch::NotStarted => error.failure,
             _ => AcpIpcError::RecoveryRequired {
                 message: safe_message(
                     "Goal command outcome is unknown; reload this chat to verify.",
@@ -142,17 +142,16 @@ async fn mutate(
     mutation_response(state, request.project_id, request.chat_id)
 }
 
-fn goal_error(error: crate::acp::runtime::HostError) -> AcpIpcError {
+fn goal_error(error: sage_acp_service::runtime::HostError) -> AcpIpcError {
     match error {
-        crate::acp::runtime::HostError::GoalMutationRejected => AcpIpcError::Rejected {
+        sage_acp_service::runtime::HostError::GoalMutationRejected => AcpIpcError::Rejected {
             message: safe_message("The harness did not apply the native Goal action."),
         },
-        crate::acp::runtime::HostError::Intent | crate::acp::runtime::HostError::State => {
-            AcpIpcError::Unavailable {
-                reason: crate::acp::ipc::AcpUnavailableReason::CapabilityUnavailable,
-                message: safe_message("This session has no mutable native Goal."),
-            }
-        }
+        sage_acp_service::runtime::HostError::Intent
+        | sage_acp_service::runtime::HostError::State => AcpIpcError::Unavailable {
+            reason: sage_acp_service::ipc::AcpUnavailableReason::CapabilityUnavailable,
+            message: safe_message("This session has no mutable native Goal."),
+        },
         _ => AcpIpcError::RecoveryRequired {
             message: safe_message(
                 "The Goal action outcome is unknown; reload the session before trying again.",
@@ -197,11 +196,11 @@ mod tests {
     #[test]
     fn correlated_goal_refusal_is_not_reported_as_success() {
         assert!(matches!(
-            goal_error(crate::acp::runtime::HostError::GoalMutationRejected),
+            goal_error(sage_acp_service::runtime::HostError::GoalMutationRejected),
             AcpIpcError::Rejected { .. }
         ));
         assert!(matches!(
-            goal_error(crate::acp::runtime::HostError::DeliveryUnknown),
+            goal_error(sage_acp_service::runtime::HostError::DeliveryUnknown),
             AcpIpcError::RecoveryRequired { .. }
         ));
     }

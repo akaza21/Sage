@@ -1,5 +1,5 @@
-use super::*;
 use crate::settings_store::SettingsStore;
+use sage_browser::site_permissions::*;
 use std::collections::BTreeSet;
 
 fn attached(store: &SettingsStore) -> SitePermissions {

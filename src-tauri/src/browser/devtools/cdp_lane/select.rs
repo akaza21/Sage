@@ -9,10 +9,8 @@ use super::{
         assert_main_world_untouched, cdp, mouse, overlay_event, press_button, watch_main_world,
     },
 };
-use crate::browser::annotate::{
-    element::{self, PageElement},
-    selection::Frame,
-};
+use sage_acp_service::browser::element::{self, PageElement};
+use sage_browser::annotate::Frame;
 
 const EMAIL_CANARY: &str = "CANARY-EMAIL-1c90e2";
 const NOTES_CANARY: &str = "CANARY-NOTES-6b2f71";

@@ -1,17 +1,15 @@
 use super::*;
-use crate::acp::{
-    attached_context::{AttachedContexts, DiffLineCommentContext},
-    store::{
-        AdapterInboundBatchCommand, AdapterInboundEvent, AdapterStoreOwner, FilePairCommand,
-        ItemIngressCommand, SessionTerminalCommand, apply_adapter_inbound_batch,
-        apply_session_terminal,
-    },
-};
 use sage_acp_protocol::{
     contract::{SafeText, SageRootId},
     file_diff::pair_digest,
     intent::{ExternalId, NormalizedPayload, SafeResourceLocation, SafeResourceRef},
     lifecycle::{ItemLifecycle, SessionState},
+};
+use sage_acp_service::attached_context::{AttachedContexts, DiffLineCommentContext};
+use sage_acp_store::store::{
+    AdapterInboundBatchCommand, AdapterInboundEvent, AdapterStoreOwner, FilePairCommand,
+    ItemIngressCommand, SessionTerminalCommand, apply_adapter_inbound_batch,
+    apply_session_terminal,
 };
 use sha2::{Digest, Sha256};
 
@@ -344,7 +342,7 @@ impl Fixture {
     }
 
     fn attached_at(&self) -> i64 {
-        crate::acp::attached_context::files::attachment(
+        sage_acp_service::attached_context::files::attachment(
             &self.state.database,
             self.owner.project_id.as_str(),
             self.owner.chat_id.as_str(),
@@ -367,7 +365,7 @@ fn attached_context_rejects_prior_session_for_both_send_targets_before_dispatch(
         }
         let page = fixture.state.acp.load_chat_page(fixture.owner.project_id.clone(), fixture.owner.chat_id.clone(), None).unwrap();
         let binding = fixture.state.acp.codex_registration().refresh().unwrap();
-        fixture.owner.session_id = crate::acp::store::start_session(&mut fixture.state.database.connection(), crate::acp::store::StartSessionCommand {
+        fixture.owner.session_id = sage_acp_store::store::start_session(&mut fixture.state.database.connection(), sage_acp_store::store::StartSessionCommand {
             project_id: fixture.owner.project_id.clone(), chat_id: fixture.owner.chat_id.clone(), expected_projection_revision: page.projection_revision,
             client_intent_id: ClientIntentId::new(), binding_id: BindingId::new("binding", "codex-app-server").unwrap(),
             binding_digest: binding.binding_digest_hex().to_owned(), harness_version: None, model_id: None, now_millis: 15,
@@ -501,7 +499,7 @@ fn attached_context_validates_the_selected_old_and_new_side_at_command_admission
         assert_eq!(failure.prompt_dispatch, PromptDispatch::NotStarted);
         assert_eq!(fixture.counts(), before);
         assert!(calls.lock().unwrap().is_empty());
-        fixture.context.side = crate::acp::attached_context::DiffLineSide::Old;
+        fixture.context.side = sage_acp_service::attached_context::DiffLineSide::Old;
         send_acp_turn_inner(&fixture.state, fixture.request(false))
             .await
             .unwrap();
@@ -586,7 +584,7 @@ fn an_annotation_on_a_durable_native_answer_is_admitted_and_a_stale_range_is_ref
 
 #[test]
 fn staged_files_are_refused_without_dispatch_and_retained_for_retry() {
-    use crate::acp::attached_context::files::{Resource, Resources};
+    use sage_acp_service::attached_context::files::{Resource, Resources};
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         for new_session in [false, true] {
             // A session without embedded-resource prompts; a Windows desktop
@@ -618,7 +616,7 @@ fn staged_files_are_refused_without_dispatch_and_retained_for_retry() {
             // The send names the staged batch; a send that names none carries none.
             let mut request = fixture.request(new_session);
             if let SendAcpTurnRequest::Session { staged, .. } = &mut request {
-                *staged = Some(crate::acp::ipc::StagedSelection::Revision(revision));
+                *staged = Some(sage_acp_service::ipc::StagedSelection::Revision(revision));
             }
             let error = acp::send_acp_turn_inner(&fixture.state, request)
                 .await
@@ -652,7 +650,7 @@ fn staged_files_are_refused_without_dispatch_and_retained_for_retry() {
 /// Names the staged files a session send carries.
 fn with_staged(
     mut request: SendAcpTurnRequest,
-    selection: crate::acp::ipc::StagedSelection,
+    selection: sage_acp_service::ipc::StagedSelection,
 ) -> SendAcpTurnRequest {
     if let SendAcpTurnRequest::Session { staged, .. } = &mut request {
         *staged = Some(selection);
@@ -662,7 +660,7 @@ fn with_staged(
 
 #[test]
 fn a_named_revision_is_consumed_after_admitted_dispatch_and_only_its_count_is_durable() {
-    use crate::acp::attached_context::files::{Resource, Resources};
+    use sage_acp_service::attached_context::files::{Resource, Resources};
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         // Negotiate embedded-resource support when activating this session.
         let fixture =
@@ -700,7 +698,7 @@ fn a_named_revision_is_consumed_after_admitted_dispatch_and_only_its_count_is_du
             .unwrap()
             .revision;
         // A send that names no batch leaves it for the one that does.
-        let selection = crate::acp::ipc::StagedSelection::Revision(revision.clone());
+        let selection = sage_acp_service::ipc::StagedSelection::Revision(revision.clone());
         acp::send_acp_turn_inner(&fixture.state, with_staged(fixture.request(false), selection))
             .await
             .unwrap();
@@ -718,7 +716,7 @@ fn a_named_revision_is_consumed_after_admitted_dispatch_and_only_its_count_is_du
         assert!(payload.contains("\"attachments\":1"), "{payload}");
         assert!(!payload.contains("test.txt"), "{payload}");
         // The same revision is never sent twice.
-        let again = crate::acp::ipc::StagedSelection::Revision(revision);
+        let again = sage_acp_service::ipc::StagedSelection::Revision(revision);
         let refused = acp::send_acp_turn_inner(&fixture.state, with_staged(fixture.request(false), again))
             .await
             .unwrap_err();

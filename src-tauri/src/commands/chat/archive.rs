@@ -10,11 +10,11 @@ use tauri::{Manager, State};
 use crate::chat_archive::ChatArchiveStore;
 use crate::chat_archive::delete::ArchivedChatDeleteStore;
 use crate::{
-    acp::service::{ChatRuntimeRelease, explicit_close_deadline},
     commands::chat::{execute_chat_transition, failed_transition},
     state::AppState,
 };
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
+use sage_acp_service::service::{ChatRuntimeRelease, explicit_close_deadline};
 use sage_domain::{
     chat::{ChatDeleteRequest, ChatLifecycleRequest},
     project::ProjectTransitionResult,

@@ -4,16 +4,14 @@ use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use crate::project_registry::ProjectRegistryStore;
-use crate::{
-    acp::{
-        redaction::text::home::HomePrefix,
-        resource_mapper::{ConfiguredResourceRoot, NativeResourceMapper},
-    },
-    project_registry::RootRecord,
-    state::AppState,
+use crate::state::AppState;
+use sage_acp_core::{
+    redaction::text::home::HomePrefix,
+    resource_mapper::{ConfiguredResourceRoot, NativeResourceMapper},
 };
 use sage_acp_protocol::contract::SageRootId;
 use sage_domain::resource::ResourceRef;
+use sage_project::RootRecord;
 
 const MAX_REFERENCE_BYTES: usize = 4096;
 

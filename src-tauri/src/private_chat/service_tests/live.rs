@@ -1,12 +1,12 @@
 use super::*;
-use crate::acp::{
-    bindings::codex::CodexProjectRootAuthority,
+use sage_acp_protocol::lifecycle::{SessionState, TurnState};
+use sage_acp_service::{
     ipc::ProjectionChangedV1,
     runtime::{HostPromptIntent, NotificationSink, NotificationSinkFuture},
-    store::PrepareTurnCommand,
     transcript_quote::Prompt,
 };
-use sage_acp_protocol::lifecycle::{SessionState, TurnState};
+use sage_acp_store::store::PrepareTurnCommand;
+use sage_binding_codex::CodexProjectRootAuthority;
 use std::sync::Mutex;
 
 #[derive(Default)]
@@ -194,7 +194,7 @@ fn private_chat_fixture_answer_reaches_the_view_after_command_creates_its_worksp
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
         assert!(page().turns.as_slice().iter().any(|turn| turn.items.as_slice().iter().any(|item| {
-            matches!(&item.content, crate::acp::projection::ItemContent::Text { text, .. } if text.as_str() == "ok")
+            matches!(&item.content, sage_acp_store::projection::ItemContent::Text { text, .. } if text.as_str() == "ok")
         })), "fixture did not return its answer");
         let completed_revision = page().projection_revision;
         while !sink.0.lock().unwrap().as_ref().is_some_and(|event| {

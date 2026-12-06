@@ -308,9 +308,7 @@ fn contained_relative(root: &std::path::Path, relative: &str) -> AppResult<std::
         }
     }
     let canonical_root = root.canonicalize()?;
-    if crate::project_registry::authority_path_key(root)
-        != crate::project_registry::authority_path_key(&canonical_root)
-    {
+    if sage_project::authority_path_key(root) != sage_project::authority_path_key(&canonical_root) {
         return Err(AppError::InvalidRequest(
             "repository root is not its stored canonical directory identity".into(),
         ));

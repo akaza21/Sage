@@ -2,10 +2,10 @@ use serde_json::json;
 
 use super::super::{
     Annotate, Exit,
-    element::{PageElement, Rect},
     tests::{Overlay, off, on},
 };
 use super::*;
+use sage_acp_service::browser::element::{PageElement, Rect};
 
 pub(crate) fn selection(label: &str) -> Selection {
     selection_of(
@@ -448,7 +448,7 @@ fn cancelling_a_covered_selection_keeps_the_page_hidden_and_focus_in_the_chrome(
 }
 
 fn hide_during_zoom_release(cover: bool) {
-    use crate::browser::visibility::PageVisibility;
+    use sage_browser::visibility::PageVisibility;
     use std::sync::Arc;
 
     let annotate = Arc::new(Annotate::default());
@@ -507,7 +507,7 @@ fn a_cover_after_zoom_samples_the_cover_cannot_reveal_or_focus_the_page() {
 
 #[test]
 fn a_cover_opening_and_closing_after_the_zoom_sample_defers_the_skipped_show() {
-    use crate::browser::visibility::PageVisibility;
+    use sage_browser::visibility::PageVisibility;
     use std::sync::Arc;
     let annotate = Arc::new(Annotate::default());
     let visibility = Arc::new(PageVisibility::default());

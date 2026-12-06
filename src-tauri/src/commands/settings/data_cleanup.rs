@@ -3,13 +3,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 use tauri::State;
 
 use crate::{
-    acp::service::explicit_close_deadline,
     commands::chat::{execute_chat_transition, failed_transition},
     data_cleanup::{CleanupOutcome, CleanupScope, DataCleanupStore, MAX_RELEASED_CHATS},
     data_cleanup_stale::{StaleChatStore, stale_scope},
     state::AppState,
 };
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
+use sage_acp_service::service::explicit_close_deadline;
 use sage_domain::project::ProjectTransitionResult;
 
 #[tauri::command]

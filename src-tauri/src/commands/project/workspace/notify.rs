@@ -6,11 +6,11 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::project_registry::ProjectRegistryStore;
 use crate::state::AppState;
-use crate::workspace_notify::{
+use sage_db::database::Database;
+use sage_workspace_notify::{
     WORKSPACE_NOTIFY_EVENT, WorkspaceNotifyError, apply_unwatch_workspace_notify, reject,
     watch::authenticate_workspace_notify_root,
 };
-use sage_db::database::Database;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -26,7 +26,7 @@ pub async fn watch_workspace_notify(
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let emit_app = app.clone();
-        let generation = crate::workspace_notify::watch_workspace_notify(
+        let generation = sage_workspace_notify::watch_workspace_notify(
             &value,
             |project_id, root_ids| resolve_bound_root_paths(&state.database, project_id, root_ids),
             Arc::new(move |batch| {

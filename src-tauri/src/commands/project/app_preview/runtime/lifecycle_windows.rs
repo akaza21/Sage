@@ -4,7 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::acp::process::{PreviewLaunchFailure, PreviewWindowsProcess};
+use sage_acp_core::process::{PreviewLaunchFailure, PreviewWindowsProcess};
 
 pub(super) fn reserve_recovery_slot(registry: &mut super::lifecycle::Registry) -> bool {
     if registry.recovery_slot_reserved {
@@ -43,7 +43,7 @@ pub(super) fn release_recovery_slot(registry: &mut super::lifecycle::Registry) {
 
 #[cfg(test)]
 pub(crate) fn retain_recovery_for_test(
-    recovery: crate::acp::process::PreviewLaunchRecovery,
+    recovery: sage_acp_core::process::PreviewLaunchRecovery,
 ) -> Result<(), sage_process::error::LaunchError> {
     let mut incoming = Some(recovery);
     let retained = super::lifecycle_registry::with_registry(|registry| {
@@ -52,7 +52,7 @@ pub(crate) fn retain_recovery_for_test(
         }
         retain_recovery(
             registry,
-            crate::acp::process::PreviewLaunchFailure::Retained(
+            sage_acp_core::process::PreviewLaunchFailure::Retained(
                 incoming.take().expect("test recovery must remain owned"),
             ),
         );

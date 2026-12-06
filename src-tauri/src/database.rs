@@ -12,8 +12,8 @@ use sage_db::{
     physical_storage::StorageLimits,
 };
 
-use crate::acp::migration;
 use crate::side_chat_storage::SideChatStore;
+use sage_acp_store::migration;
 
 #[cfg(any(test, feature = "native-lane"))]
 pub(crate) fn open_database(path: &Path) -> AppResult<Database> {
@@ -58,7 +58,7 @@ fn open_database_inner(
     reconcile_images: bool,
 ) -> AppResult<Database> {
     let (connection, live_path_anchor) = migration::open_or_migrate(path)?.into_parts();
-    crate::turn_workspace::invalidate_active(&connection).map_err(|_| {
+    sage_acp_service::turn_workspace::invalidate_active(&connection).map_err(|_| {
         sage_core::error::AppError::InvalidRequest("workspace summary recovery failed".into())
     })?;
     let database = Database::open(
@@ -107,7 +107,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             migration_count,
-            i64::from(crate::acp::migration::CURRENT_SCHEMA_VERSION)
+            i64::from(sage_acp_store::migration::CURRENT_SCHEMA_VERSION)
         );
         assert_eq!(project_count, 0);
     }

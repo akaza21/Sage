@@ -4,8 +4,8 @@ use std::{path::PathBuf, sync::Mutex};
 
 use tauri::{AppHandle, Manager};
 
-use super::super::{DownloadRegistry, worker};
 use super::{ACTIVE, BrowserState, RESERVED, emit_views};
+use sage_browser::downloads::{DownloadRegistry, worker};
 
 pub(super) fn finish(
     app: &AppHandle,
@@ -118,13 +118,13 @@ fn record(app: &AppHandle, tab_id: &str, id: u64, terminal: &'static str, saved:
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::browser::downloads::{
+    use sage_browser::downloads::{
         NavigationProvenance, folder::unique_destination, reservation::Reservation,
     };
 
     #[test]
     fn cancel_or_tab_close_while_queued_on_destination_writes_no_final_file() {
-        use crate::browser::downloads::io;
+        use sage_browser::downloads::io;
         use std::{
             sync::{Arc, mpsc},
             time::Duration,
@@ -231,7 +231,7 @@ mod tests {
 
     #[test]
     fn cancellation_after_publication_starts_preserves_the_real_outcome() {
-        use crate::browser::downloads::{cancel_after_native, cancel_tab_after_native};
+        use sage_browser::downloads::{cancel_after_native, cancel_tab_after_native};
 
         for close_tab in [false, true] {
             for fail_publish in [false, true] {
@@ -285,7 +285,7 @@ mod tests {
                     let path = published.unwrap().unwrap();
                     assert_eq!(
                         path,
-                        crate::browser::downloads::folder::admit_folder(&folder)
+                        sage_browser::downloads::folder::admit_folder(&folder)
                             .unwrap()
                             .join("report.txt")
                     );
@@ -299,7 +299,7 @@ mod tests {
 
     #[test]
     fn failed_native_close_during_publication_cannot_overwrite_completion() {
-        use crate::browser::downloads::cancel_tab_after_native;
+        use sage_browser::downloads::cancel_tab_after_native;
 
         let folder = std::env::temp_dir().join(format!(
             "sage-publish-close-failed-{}",

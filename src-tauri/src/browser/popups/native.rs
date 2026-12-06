@@ -20,7 +20,7 @@ use webview2_com::{
 };
 use windows_core::{Interface, PWSTR};
 
-use super::super::{BrowserState, downloads, lifecycle};
+use super::super::{BrowserState, lifecycle};
 use super::settle::{NewWindowRequest, Settlement, settle};
 use super::{INITIAL_BLANK, MAX_PENDING_POPUPS, emit_popup_intent, enqueue_intent};
 
@@ -226,7 +226,7 @@ fn prepare(
         .downloads
         .lock()
         .map_err(|error| error.to_string())?
-        .set_provenance(label, downloads::NavigationProvenance::User);
+        .set_provenance(label, sage_browser::downloads::NavigationProvenance::User);
     // Hooks go on before SetNewWindow so that SetNewWindow stays the last
     // step that can still fall back without a duplicate tab. `with_webview`
     // runs inline on the main thread, so `block_on` cannot wait on itself.

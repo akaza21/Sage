@@ -1,8 +1,6 @@
 use super::*;
-#[cfg(test)]
-pub(super) use crate::acp::core::fixture_selection::claim_launch;
 #[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
-use crate::acp::core::fixture_selection::verify_fixture_artifact;
+use sage_acp_core::fixture_selection::verify_fixture_artifact;
 
 pub(super) const CODEX_ENVIRONMENT_KEYS: [&str; 4] = [
     "SAGE_CODEX_FIXTURE_PATH",

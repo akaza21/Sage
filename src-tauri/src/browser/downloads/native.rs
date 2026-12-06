@@ -18,7 +18,8 @@ use webview2_com::{
 };
 use windows_core::{HSTRING, Interface, PWSTR};
 
-use super::{BrowserState, DownloadView, reservation::Reservation};
+use super::BrowserState;
+use sage_browser::downloads::{DownloadView, reservation::Reservation};
 
 mod ask;
 mod choice;

@@ -57,7 +57,7 @@ mod visibility;
 
 #[cfg(test)]
 use sage_browser::admission::MAX_BROWSER_URL_BYTES;
-pub(crate) use sage_browser::admission::admit_url;
+use sage_browser::admission::admit_url;
 use sage_browser::history::BrowserHistory;
 #[cfg(test)]
 use sage_browser::history::MAX_BROWSER_HISTORY;
@@ -78,12 +78,12 @@ pub(crate) struct BrowserState {
     profile_dir: PathBuf,
     tabs: Mutex<BrowserTabs<Webview>>,
     session_anchor: session_anchor::SessionAnchor,
-    downloads: Mutex<downloads::DownloadRegistry>,
-    permissions: Mutex<site_permissions::SitePermissions>,
+    downloads: Mutex<sage_browser::downloads::DownloadRegistry>,
+    permissions: Mutex<sage_browser::site_permissions::SitePermissions>,
     popups: Mutex<PopupRequests>,
     annotate: annotate::Annotate,
     clearing_data: AtomicBool,
-    browsing_history: browsing_history::BrowsingHistory,
+    browsing_history: sage_browser::browsing_history::BrowsingHistory,
     pub(crate) pinned_apps: pinned_apps::PinnedApps,
     residency_monitor: AtomicBool,
     #[cfg_attr(
@@ -132,7 +132,7 @@ struct BrowserTab<T> {
     handle: T,
     #[cfg(windows)]
     developer: devtools::developer_session::Slot,
-    visibility: Arc<visibility::PageVisibility>,
+    visibility: Arc<sage_browser::visibility::PageVisibility>,
     loading: bool,
     title: Option<String>,
     favicon: Option<String>,
@@ -178,7 +178,7 @@ struct BrowserTabs<T> {
     closing: BTreeSet<String>,
     hibernating: BTreeSet<String>,
     teardown: lifecycle::TeardownQuarantine,
-    browsing_history: browsing_history::BrowsingHistory,
+    browsing_history: sage_browser::browsing_history::BrowsingHistory,
 }
 
 impl<T> BrowserTabs<T> {
@@ -191,7 +191,7 @@ impl<T> BrowserTabs<T> {
             closing: BTreeSet::new(),
             hibernating: BTreeSet::new(),
             teardown: lifecycle::TeardownQuarantine::default(),
-            browsing_history: browsing_history::BrowsingHistory::default(),
+            browsing_history: sage_browser::browsing_history::BrowsingHistory::default(),
         }
     }
 

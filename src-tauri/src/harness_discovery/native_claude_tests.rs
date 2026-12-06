@@ -4,7 +4,7 @@ use std::{
     path::PathBuf,
 };
 
-use super::InstalledHarness;
+use sage_acp_core::harness_discovery::InstalledHarness;
 
 struct Profile(sage_test_support::temp_dir::TestTempDir);
 
@@ -55,7 +55,7 @@ fn native_claude_install_is_available_to_sign_in() {
 
 #[test]
 fn native_claude_revalidates_the_link_and_artifact_when_the_cli_updates() {
-    use crate::acp::bindings::claude::sdk::ClaudeSdkBindingRegistration;
+    use sage_binding_claude::sdk::ClaudeSdkBindingRegistration;
 
     let profile = Profile::new();
     symlink(profile.version("2.1.319"), profile.launcher()).unwrap();

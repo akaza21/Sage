@@ -4,7 +4,7 @@ pub fn run_workspace_search_helper_if_requested() {
 
 pub fn run_browser_mcp_helper_if_requested() {
     #[cfg(windows)]
-    crate::acp::browser::mcp::transport::run_stdio_helper_if_requested();
+    sage_acp_service::browser::mcp::transport::run_stdio_helper_if_requested();
 }
 
 pub fn run_agents_mcp_helper_if_requested() {

@@ -7,25 +7,24 @@ use std::{
 };
 use tauri::{Manager, Webview};
 
-use crate::acp::browser::{
+use sage_acp_service::browser::{
     BrowserCapability, BrowserFailure, BrowserRequest, BrowserScope,
     permission::{BrowserDispatchPermit, PendingBrowserResult},
 };
 
-use super::{
+use super::{cdp, events, oopif_native};
+use crate::browser::BrowserState;
+use sage_browser::devtools::{
     capability::DevtoolsCapability,
-    cdp,
     cdp_port::{
         CdpPort, highlight,
         outcome::{dispatch_disconnected_failure, dispatch_timeout_failure},
         page_context::{self, CapturedPageContext},
         select::PickedNode,
     },
-    events, oopif_native,
     snapshot::DocumentStamp,
     transport::{CdpTransport, OopifSession, Settled},
 };
-use crate::browser::BrowserState;
 
 pub(crate) fn capture_user_png(
     state: &BrowserState,
@@ -81,11 +80,11 @@ pub(crate) fn clear_agent_highlight(webview: &Webview) {
         issued: Arc::new(AtomicBool::new(false)),
     };
     highlight::clear(&transport);
-    super::cdp_port::release_developer_objects(&transport);
+    sage_browser::devtools::cdp_port::release_developer_objects(&transport);
 }
 
 pub(crate) fn clear_annotate_outline(webview: &Webview) -> Result<(), BrowserFailure> {
-    let (method, params) = super::cdp_port::inspect::HIDE_OUTLINE;
+    let (method, params) = sage_browser::devtools::cdp_port::inspect::HIDE_OUTLINE;
     cdp::call(webview, method, params, 4096, Duration::from_secs(1))?;
     Ok(())
 }
@@ -327,7 +326,7 @@ impl CdpTransport for NativeTransport {
 pub(crate) fn for_attachment(
     state: &BrowserState,
     scope: BrowserScope,
-    lease: &crate::acp::browser::attachment::AttachmentLease,
+    lease: &sage_acp_service::browser::attachment::AttachmentLease,
     generation: u64,
     permit: &BrowserDispatchPermit,
 ) -> Result<NativeDevtools, BrowserFailure> {
@@ -341,7 +340,7 @@ pub(crate) fn for_attachment(
 
 pub(crate) fn wake_diagnostics(
     capability: &mut NativeDevtools,
-    lease: &crate::acp::browser::attachment::AttachmentLease,
+    lease: &sage_acp_service::browser::attachment::AttachmentLease,
     permit: &BrowserDispatchPermit,
 ) -> Result<(), BrowserFailure> {
     let previous = capability.diagnostic_rings();
@@ -398,10 +397,10 @@ fn from_webview(
             &webview,
             None,
             None,
-            super::diagnostics::DiagnosticRings::default(),
+            sage_browser::devtools::diagnostics::DiagnosticRings::default(),
         )?
     } else {
-        let mut rings = super::diagnostics::DiagnosticRings::default();
+        let mut rings = sage_browser::devtools::diagnostics::DiagnosticRings::default();
         rings.suspend();
         Arc::new(std::sync::Mutex::new(rings))
     };

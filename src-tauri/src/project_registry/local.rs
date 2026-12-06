@@ -9,8 +9,9 @@ use uuid::Uuid;
 use sage_db::database::Database;
 use sage_domain::project::ProjectSummary;
 
+use super::project_summary_in;
 use super::seed::seed_empty_project;
-use super::{MAX_PROJECTS, project_summary_in};
+use sage_project::MAX_PROJECTS;
 
 pub(super) fn ensure_local_project(database: &Database) -> AppResult<ProjectSummary> {
     let mut connection = database.write_connection()?;

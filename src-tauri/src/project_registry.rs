@@ -24,9 +24,9 @@ use sage_domain::{
 use sage_workspace::Workspace;
 
 pub use create::project_name;
-pub use sage_project::{
-    MAX_PROJECTS, MAX_ROOTS_PER_PROJECT, ProjectRootAcquisitionError, ProjectRootAuthority,
-    RootRecord, authority_path_key, conservative_overlap_key, persisted_path_text,
+use sage_project::{
+    MAX_ROOTS_PER_PROJECT, ProjectRootAcquisitionError, ProjectRootAuthority, RootRecord,
+    authority_path_key, conservative_overlap_key, persisted_path_text,
 };
 
 use self::rail::load_project_list;
@@ -205,7 +205,7 @@ impl ProjectRegistryStore for Database {
     }
 
     fn root_records(&self, project_id: &str) -> AppResult<Vec<RootRecord>> {
-        root_records_in(&self.connection(), project_id)
+        project_roots::root_records(&self.connection(), project_id)
     }
 
     fn resolve_active_resource(&self, resource: &ResourceRef) -> AppResult<Workspace> {
@@ -272,7 +272,7 @@ impl ProjectRegistryStore for Database {
                 "project reached its {MAX_ROOTS_PER_PROJECT}-root limit"
             )));
         }
-        let duplicate = root_records_in(&transaction, project_id)?
+        let duplicate = project_roots::root_records(&transaction, project_id)?
             .iter()
             .any(|root| conservative_overlap_key(&root.absolute_path) == canonical_key);
         if duplicate {
@@ -305,7 +305,7 @@ pub(super) fn project_summary_in(
             |row| row.get::<_, String>(0),
         )
         .db()?;
-    let roots = root_records_in(connection, project_id)?
+    let roots = project_roots::root_records(connection, project_id)?
         .into_iter()
         .map(|root| root_summary(&root))
         .collect();
@@ -324,7 +324,7 @@ pub(super) fn project_summary_in(
     })
 }
 
-use sage_acp_service::service::project_roots::root_records as root_records_in;
+use sage_acp_service::service::project_roots;
 
 impl sage_acp_service::service::project_roots::ProjectRoots for ActiveProjectContext<'_> {
     fn project_id(&self) -> &sage_acp_protocol::contract::SageProjectId {

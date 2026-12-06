@@ -5,7 +5,7 @@ use super::{
     annotate::{assert_main_world_untouched, cdp, watch_main_world},
     handle,
 };
-use crate::browser::devtools::cdp_port::highlight::{self, CLEAR};
+use sage_browser::devtools::cdp_port::highlight::{self, CLEAR};
 
 fn capture(lane: &mut Lane) -> String {
     cdp(lane, "Page.captureScreenshot", json!({"format": "png"}))["data"]

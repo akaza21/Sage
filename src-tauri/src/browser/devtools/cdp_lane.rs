@@ -11,16 +11,17 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use super::{
-    capability::DevtoolsCapability, cdp_port::CdpPort, cdp_port::page_context,
-    transport::CdpTransport,
-};
-use crate::acp::browser::{
+use chromium::Chromium;
+use sage_acp_service::browser::{
     BrowserAction, BrowserCommand, BrowserFailure, BrowserRequest, BrowserResult, BrowserScope,
     ElementHandle, FillSecret, SnapshotNode, ViewportRegion, WaitCondition, dispatch,
 };
-use chromium::Chromium;
 use sage_browser::devtools::screenshot::admit_jpeg;
+use sage_browser::devtools::{
+    capability::DevtoolsCapability,
+    cdp_port::{CdpPort, page_context},
+    transport::CdpTransport,
+};
 use sage_core::limits::BROWSER_LIMITS;
 use site::Site;
 

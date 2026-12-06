@@ -6,12 +6,12 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::{
-    browser::downloads::{
-        folder::admit_folder_before,
-        io::{self, Deadline, Executor},
-    },
     settings_store::{DownloadFolderRecord, SettingsStore},
     state::AppState,
+};
+use sage_browser::downloads::{
+    folder::admit_folder_before,
+    io::{self, Deadline, Executor},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

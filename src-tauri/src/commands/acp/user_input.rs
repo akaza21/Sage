@@ -4,13 +4,7 @@
 
 use tauri::State;
 
-use crate::{
-    acp::{
-        ipc::{AcpIpcError, AcpUnavailableReason},
-        service::PermissionDecisionIntent,
-    },
-    state::AppState,
-};
+use crate::state::AppState;
 use sage_acp_protocol::{
     contract::{
         RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageServerRequestId,
@@ -18,6 +12,10 @@ use sage_acp_protocol::{
     },
     intent::user_input::UserInputAnswers,
     permissions::PermissionDecision,
+};
+use sage_acp_service::{
+    ipc::{AcpIpcError, AcpUnavailableReason},
+    service::PermissionDecisionIntent,
 };
 
 use super::errors::safe_message;

@@ -1,9 +1,9 @@
 use super::*;
-use crate::acp::service::usage::ProviderUsageSummaryDto;
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId},
     usage::UsageState,
 };
+use sage_acp_service::service::usage::ProviderUsageSummaryDto;
 use serde::Deserialize;
 
 /// A read needs no projection revision: usage is harness state, not Chat state.

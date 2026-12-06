@@ -10,7 +10,7 @@ use tauri::Webview;
 use super::{BrowserTabs, residency::ResidencyTier};
 
 pub(crate) mod commands;
-pub(crate) use sage_browser::pinned_apps::{store, types};
+use sage_browser::pinned_apps::{store, types};
 
 pub(crate) use store::PinnedAppStore;
 pub(crate) use types::{

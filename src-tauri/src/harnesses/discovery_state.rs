@@ -3,11 +3,9 @@ use std::{
     sync::{Arc, RwLock},
 };
 
-use crate::acp::service::registry::BindingRegistry;
-use crate::{
-    acp::bindings::codex::admit_discovered_codex_with_config_dir,
-    harness_discovery::{DiscoverySource, InstalledHarness},
-};
+use sage_acp_core::harness_discovery::{DiscoverySource, InstalledHarness};
+use sage_acp_service::service::registry::BindingRegistry;
+use sage_binding_codex::admit_discovered_codex_with_config_dir;
 
 #[derive(Debug)]
 pub(super) enum DiscoverySnapshot {
@@ -70,9 +68,11 @@ fn admit(registry: &BindingRegistry, id: &str, discovered: Option<&InstalledHarn
         "pi" => registry
             .pi_admission()
             .apply_discovery(if let Some(candidate) = discovered {
-                crate::harness_discovery::discover_pi_launch_near(Some(&candidate.executable))
+                sage_acp_core::harness_discovery::discover_pi_launch_near(Some(
+                    &candidate.executable,
+                ))
             } else {
-                crate::harness_discovery::PiLaunchDiscovery::Absent
+                sage_acp_core::harness_discovery::PiLaunchDiscovery::Absent
             }),
         _ => {}
     }

@@ -23,7 +23,7 @@ pub(crate) async fn browser_developer_mode(
     Ok(BrowserDeveloperMode {
         available: AVAILABLE,
         enabled: AVAILABLE && enabled,
-        allowed_methods: crate::acp::browser::developer::allowed_methods(),
+        allowed_methods: sage_acp_service::browser::developer::allowed_methods(),
     })
 }
 
@@ -37,7 +37,7 @@ pub(crate) async fn browser_set_developer_mode(
     }
     let enabled = tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        crate::acp::browser::developer::with_switch_change(|| {
+        sage_acp_service::browser::developer::with_switch_change(|| {
             persist_after_revocation(&state.settings, enabled, || {
                 state.acp.end_browser_developer_mode();
             })
@@ -48,7 +48,7 @@ pub(crate) async fn browser_set_developer_mode(
     Ok(BrowserDeveloperMode {
         available: AVAILABLE,
         enabled,
-        allowed_methods: crate::acp::browser::developer::allowed_methods(),
+        allowed_methods: sage_acp_service::browser::developer::allowed_methods(),
     })
 }
 

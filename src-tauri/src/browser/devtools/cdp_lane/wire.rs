@@ -15,7 +15,7 @@ use std::{
 
 use serde_json::{Value, json};
 
-use crate::acp::browser::BrowserFailure;
+use sage_acp_service::browser::BrowserFailure;
 
 #[derive(Default)]
 pub(super) struct Wire {
@@ -93,8 +93,9 @@ impl Wire {
             {
                 return;
             }
-            let params = serde_json::from_str(&crate::acp::browser::developer::release_params())
-                .unwrap_or_default();
+            let params =
+                serde_json::from_str(&sage_acp_service::browser::developer::release_params())
+                    .unwrap_or_default();
             if self
                 .write(
                     release.session.as_deref(),

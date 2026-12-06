@@ -1,12 +1,9 @@
 use serde_json::{Value, json};
 
 use super::HarnessCatalog;
-use crate::{
-    acp::{
-        command_placement::KnownCommandTable,
-        slash_commands::{AvailableCommand, CommandDispatch},
-    },
-    settings_store::SettingsStore,
+use crate::settings_store::SettingsStore;
+use sage_acp_core::command_list::{
+    AvailableCommand, CommandDispatch, placement::KnownCommandTable,
 };
 
 const NO_PROJECT: &str = "";
@@ -81,7 +78,7 @@ fn row(command: &AvailableCommand) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::acp::slash_commands::CommandSource;
+    use sage_acp_core::command_list::CommandSource;
 
     fn command(name: &str, source: CommandSource, dispatch: CommandDispatch) -> AvailableCommand {
         AvailableCommand::new(name, "Does a thing", None, source, dispatch).unwrap()
@@ -121,7 +118,7 @@ mod tests {
             command(
                 "status",
                 CommandSource::Builtin,
-                CommandDispatch::Panel(crate::acp::slash_commands::CommandPanel::Status),
+                CommandDispatch::Panel(sage_acp_core::command_list::CommandPanel::Status),
             ),
             command("review", CommandSource::Builtin, CommandDispatch::Prompt),
         ];

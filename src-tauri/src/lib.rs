@@ -14,7 +14,6 @@ mod chat_lifecycle;
 mod chat_move;
 mod chat_pin;
 mod chat_purge;
-mod chat_queue;
 mod chat_read_state;
 mod chat_search;
 mod commands;
@@ -49,7 +48,6 @@ use sage_acp_store::project_migration;
 mod project_migration_tests;
 mod project_registry;
 mod repository_mutation_common;
-mod repository_mutation_guard;
 mod session_events;
 mod settings_store;
 mod side_chat;
@@ -57,8 +55,6 @@ mod side_chat_storage;
 mod startup_prep;
 mod startup_refusal;
 mod state;
-mod system_browser;
-mod turn_workspace;
 pub mod user_terminal;
 mod voice_input;
 #[cfg(windows)]
@@ -69,7 +65,6 @@ mod window_viewport;
 mod workbench_diff_ref;
 mod workbench_persistence;
 mod workbench_restore;
-pub(crate) use sage_workspace_notify as workspace_notify;
 
 #[cfg(all(feature = "native-lane", not(all(windows, debug_assertions))))]
 compile_error!("the native-lane feature boots WebView2 and is for Windows debug builds only");
@@ -125,7 +120,9 @@ pub fn run() {
     initialize_tracing();
     launch_trace::init();
     share_async_runtime();
-    tauri::async_runtime::spawn_blocking(acp::redaction::text::home::load_folders_beside_home);
+    tauri::async_runtime::spawn_blocking(
+        sage_acp_core::redaction::text::home::load_folders_beside_home,
+    );
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())

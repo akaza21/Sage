@@ -8,8 +8,8 @@
 
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 
-use crate::acp::service::{ChatRuntimeRelease, explicit_close_deadline};
 use crate::state::AppState;
+use sage_acp_service::service::{ChatRuntimeRelease, explicit_close_deadline};
 
 /// Attempts, each bounded by the explicit-close deadline: a tree still being
 /// scanned or torn down usually settles within one or two.

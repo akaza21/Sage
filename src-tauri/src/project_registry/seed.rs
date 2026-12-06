@@ -3,8 +3,8 @@ use std::path::Path;
 use sage_core::error::AppResult;
 use sage_db::error::SqliteResultExt;
 
-use crate::project_registry::{conservative_overlap_key, persisted_path_text};
 use rusqlite::{OptionalExtension, params};
+use sage_project::{conservative_overlap_key, persisted_path_text};
 
 pub(crate) fn insert_root(
     transaction: &rusqlite::Transaction<'_>,

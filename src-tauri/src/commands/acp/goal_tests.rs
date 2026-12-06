@@ -10,27 +10,27 @@ use std::{
     time::Instant,
 };
 
-use crate::acp::{
+use sage_acp_core::{
     background_terminals::{BackgroundTerminal, TerminalAction},
     goal::{GoalSnapshot, GoalState, GoalStatus, NativeRpcIntent, NativeRpcReply},
-    runtime::{
-        HostCancelIntent, HostCloseIntent, HostError, HostPromptIntent, NativeRpcCompletionSink,
-        PromptWrite, RuntimeEngine, RuntimeHost,
-    },
-    store::{
-        ActivateSessionCommand, AdapterTurnCursor, CompleteActivationCommand, StartSessionCommand,
-        activate_session, complete_activation, start_session,
-    },
 };
 use sage_acp_protocol::{
     contract::{RequiredText, SageTurnId, SchemaVersionV1},
     intent::{BindingId, CapabilitySnapshotV1, ExternalId},
 };
+use sage_acp_service::runtime::{
+    HostCancelIntent, HostCloseIntent, HostError, HostPromptIntent, NativeRpcCompletionSink,
+    PromptWrite, RuntimeEngine, RuntimeHost,
+};
+use sage_acp_store::store::{
+    ActivateSessionCommand, AdapterTurnCursor, CompleteActivationCommand, StartSessionCommand,
+    activate_session, complete_activation, start_session,
+};
 
 struct GoalEngine {
     result: Result<(), HostError>,
     calls: Arc<AtomicUsize>,
-    channel: Arc<crate::acp::goal::GoalChannel>,
+    channel: Arc<sage_acp_core::goal::GoalChannel>,
 }
 
 impl RuntimeEngine for GoalEngine {
@@ -43,10 +43,10 @@ impl RuntimeEngine for GoalEngine {
         self.calls.fetch_add(1, Ordering::SeqCst);
         if self.result.is_ok() {
             let next = match &intent.request {
-                crate::acp::goal::NativeRpcRequest::Goal(GoalAction::Set { .. }) => {
+                sage_acp_core::goal::NativeRpcRequest::Goal(GoalAction::Set { .. }) => {
                     return Err(HostError::Intent);
                 }
-                crate::acp::goal::NativeRpcRequest::Goal(GoalAction::PauseExisting) => {
+                sage_acp_core::goal::NativeRpcRequest::Goal(GoalAction::PauseExisting) => {
                     GoalState::Goal {
                         snapshot: GoalSnapshot {
                             objective: "Keep the native goal".into(),
@@ -60,10 +60,10 @@ impl RuntimeEngine for GoalEngine {
                         },
                     }
                 }
-                crate::acp::goal::NativeRpcRequest::Goal(GoalAction::ClearExisting) => {
+                sage_acp_core::goal::NativeRpcRequest::Goal(GoalAction::ClearExisting) => {
                     GoalState::NoGoal
                 }
-                crate::acp::goal::NativeRpcRequest::BackgroundTerminals(action) => {
+                sage_acp_core::goal::NativeRpcRequest::BackgroundTerminals(action) => {
                     completion.complete(Ok(match action {
                         TerminalAction::List => {
                             NativeRpcReply::BackgroundTerminals(vec![BackgroundTerminal {
@@ -78,12 +78,12 @@ impl RuntimeEngine for GoalEngine {
                     }));
                     return Ok(());
                 }
-                crate::acp::goal::NativeRpcRequest::Read(_)
-                | crate::acp::goal::NativeRpcRequest::RefreshCommands
-                | crate::acp::goal::NativeRpcRequest::Control(_)
-                | crate::acp::goal::NativeRpcRequest::ForkSession
-                | crate::acp::goal::NativeRpcRequest::ReleaseFork { .. }
-                | crate::acp::goal::NativeRpcRequest::UsageRead => {
+                sage_acp_core::goal::NativeRpcRequest::Read(_)
+                | sage_acp_core::goal::NativeRpcRequest::RefreshCommands
+                | sage_acp_core::goal::NativeRpcRequest::Control(_)
+                | sage_acp_core::goal::NativeRpcRequest::ForkSession
+                | sage_acp_core::goal::NativeRpcRequest::ReleaseFork { .. }
+                | sage_acp_core::goal::NativeRpcRequest::UsageRead => {
                     return Err(HostError::Intent);
                 }
             };

@@ -3,20 +3,14 @@ use std::collections::HashMap;
 use sage_core::time::now_millis;
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::{
-    acp::{
-        browser::{
-            BrowserAction, BrowserCommand, BrowserFailure, BrowserRequest, BrowserResponse,
-            BrowserResult,
-            mcp::{BrowserMcpError, BrowserOperationObserver},
-            redact_console,
-        },
-        projection::BrowserOperationProjection,
-        store::browser_operations,
-    },
-    state::AppState,
-};
+use crate::state::AppState;
 use sage_acp_protocol::scheduler::RuntimeOwner;
+use sage_acp_service::browser::{
+    BrowserAction, BrowserCommand, BrowserFailure, BrowserRequest, BrowserResponse, BrowserResult,
+    mcp::{BrowserMcpError, BrowserOperationObserver},
+    redact_console,
+};
+use sage_acp_store::{projection::BrowserOperationProjection, store::browser_operations};
 use sage_core::limits::BROWSER_LIMITS;
 
 mod open_tab;
@@ -272,7 +266,7 @@ fn outcome_summary(outcome: &Result<BrowserResponse, BrowserFailure>) -> (&'stat
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::acp::browser::{ElementHandle, FillSecret, SnapshotNode};
+    use sage_acp_service::browser::{ElementHandle, FillSecret, SnapshotNode};
 
     #[test]
     fn a_call_refused_under_user_control_reads_as_paused() {
@@ -359,7 +353,7 @@ mod tests {
     #[test]
     fn unapplied_action_is_a_visible_failure() {
         let response = BrowserResponse {
-            scope: crate::acp::browser::BrowserScope {
+            scope: sage_acp_service::browser::BrowserScope {
                 session_id: "session-one".into(),
                 tab_id: 7,
             },

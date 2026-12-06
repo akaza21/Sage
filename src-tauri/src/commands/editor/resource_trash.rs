@@ -7,8 +7,8 @@ use tauri::State;
 
 use crate::{
     commands::editor::resource::build_lightweight_bootstrap_snapshot,
-    preview_lifecycle::on_committed_project_transition_epoch, project_registry::RootRecord,
-    state::AppState, workbench_persistence::validate_layout,
+    preview_lifecycle::on_committed_project_transition_epoch, state::AppState,
+    workbench_persistence::validate_layout,
 };
 use sage_db::database::Database;
 use sage_domain::{
@@ -17,6 +17,7 @@ use sage_domain::{
     },
     resource::ResourceRef,
 };
+use sage_project::RootRecord;
 use sage_workspace::{
     Workspace,
     resource_trash::{

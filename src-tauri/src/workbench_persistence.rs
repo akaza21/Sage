@@ -14,7 +14,6 @@ use crate::{
     chat_archive::archived_chats_in,
     chat_lifecycle::{attach_chat_tab_in, durable_chat_title_in},
     harnesses::HarnessCatalog,
-    project_registry::MAX_PROJECTS,
     workbench_restore::{
         restore_layout, validate_layout_tab_repository, validate_resource_for_project,
         validate_root_membership, validate_tab_projection,
@@ -26,6 +25,7 @@ use sage_domain::{
     project::{BootstrapSnapshot, ProjectSwitchRequest},
     repository::ProjectRepositoryStatus,
 };
+use sage_project::MAX_PROJECTS;
 
 use self::bootstrap::{
     active_project_in, empty_snapshot, load_chat_id, load_session, restore_harnesses,
@@ -37,7 +37,7 @@ pub(crate) mod store;
 #[cfg(test)]
 use self::store::WorkbenchStore;
 
-pub use crate::workbench_restore::MAX_RESTORED_TABS;
+use sage_acp_store::persisted_limits::MAX_RESTORED_TABS;
 
 pub(crate) fn persist_layout_in(
     transaction: &rusqlite::Transaction<'_>,
@@ -62,7 +62,7 @@ pub(crate) fn persist_layout_in(
         let browser_url = if tab.kind == "browser" {
             tab.browser_url
                 .as_deref()
-                .filter(|url| url.len() <= 2048 && crate::browser::admit_url(url).is_ok())
+                .filter(|url| url.len() <= 2048 && sage_browser::admission::admit_url(url).is_ok())
         } else if tab.browser_url.is_some() {
             return Err(AppError::InvalidRequest(
                 "only Browser tabs may carry a persisted browser URL.".into(),

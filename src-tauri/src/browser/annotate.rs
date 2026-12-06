@@ -6,9 +6,9 @@ use std::sync::{
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
-use super::{BrowserSnapshot, BrowserState, BrowserTabs, page_context::valid_page_context_tab_id};
+use super::{BrowserSnapshot, BrowserState, BrowserTabs};
+use sage_acp_service::browser::valid_page_context_tab_id;
 
-pub(crate) use sage_acp_service::browser::element;
 #[cfg(windows)]
 mod native;
 #[cfg(not(windows))]

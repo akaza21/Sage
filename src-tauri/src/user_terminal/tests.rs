@@ -56,7 +56,7 @@ struct FixtureFactory(Arc<Mutex<FixtureRecord>>);
 impl TerminalFactory for FixtureFactory {
     fn spawn(
         &self,
-        root: &crate::project_registry::ProjectRootAuthority,
+        root: &sage_project::ProjectRootAuthority,
         _columns: u16,
         _rows: u16,
         output: TerminalOutputSink,

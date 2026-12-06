@@ -64,7 +64,7 @@ pub(crate) fn start(app: &tauri::AppHandle, run_directory: Option<&Path>) -> io:
         match pairing_notice(&browser_url, address.port(), print_link) {
             PairingNotice::PrintLink(message) => println!("{message}"),
             PairingNotice::OpenBrowser { failure_notice } => {
-                if crate::system_browser::open_dev_bridge(&browser_url).is_err() {
+                if sage_acp_core::system_browser::open_dev_bridge(&browser_url).is_err() {
                     println!("{failure_notice}");
                 }
             }

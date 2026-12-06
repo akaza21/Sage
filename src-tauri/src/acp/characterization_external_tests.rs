@@ -3,32 +3,32 @@ use std::time::Instant;
 use crate::project_registry::create::ProjectCreateStore;
 use crate::workbench_persistence::store::WorkbenchStore;
 use crate::{
-    acp::{
-        ipc::{
-            ActivateAcpSessionRequest, CancelAcpTurnRequest, CloseAcpSessionRequest,
-            GetAcpChatPageRequest, SendAcpTurnRequest, StartAcpSessionRequest,
-        },
-        process::TreeCapacityPool,
-        projection::{ItemContent, TextRole},
-        runtime::HostState,
-        service::{
-            CHARACTERIZATION_BINDING_ID, CharacterizationArtifact, CharacterizationBinding,
-            CharacterizationCase, CharacterizationError,
-        },
-        transcript_quote::Prompt,
-    },
     commands::acp::{
         activate_acp_session_inner, cancel_acp_turn_inner, close_acp_session_inner,
         get_acp_chat_page_inner, send_acp_turn_inner, start_acp_session_inner,
     },
     state::AppState,
 };
+use sage_acp_core::process::TreeCapacityPool;
 use sage_acp_protocol::{
     contract::{ClientIntentId, ProjectGeneration, RuntimeEpoch, SageChatId, SageProjectId},
     intent::BindingId,
     lifecycle::TurnState,
     scheduler::RuntimeOwner,
 };
+use sage_acp_service::{
+    ipc::{
+        ActivateAcpSessionRequest, CancelAcpTurnRequest, CloseAcpSessionRequest,
+        GetAcpChatPageRequest, SendAcpTurnRequest, StartAcpSessionRequest,
+    },
+    runtime::HostState,
+    service::{
+        CHARACTERIZATION_BINDING_ID, CharacterizationArtifact, CharacterizationBinding,
+        CharacterizationCase, CharacterizationError,
+    },
+    transcript_quote::Prompt,
+};
+use sage_acp_store::projection::{ItemContent, TextRole};
 
 struct FixtureDeadline(Instant);
 

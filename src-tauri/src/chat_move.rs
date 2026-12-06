@@ -94,7 +94,7 @@ pub(crate) fn move_chat_in(
         )
         .db()?;
     let welcome =
-        crate::session_events::legacy_welcome::turn_id(transaction, &request.chat_id).db()?;
+        sage_acp_store::store::legacy_welcome::turn_id(transaction, &request.chat_id).db()?;
     if sessions > 0 && (sessions != 1 || welcome.is_none()) {
         return Err(AppError::InvalidRequest(
             "Chat with an agent session cannot move yet".into(),

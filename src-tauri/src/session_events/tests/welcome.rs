@@ -1,6 +1,6 @@
 use super::*;
-use crate::acp::store::load_chat_page;
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
+use sage_acp_store::store::load_chat_page;
 
 #[test]
 fn hidden_welcome_does_not_skip_real_turns_or_create_a_trailing_page() {
@@ -50,7 +50,7 @@ fn hidden_welcome_does_not_skip_real_turns_or_create_a_trailing_page() {
     }
 }
 
-fn history(database: &Database, chat: &str) -> crate::acp::projection::AcpChatPage {
+fn history(database: &Database, chat: &str) -> sage_acp_store::projection::AcpChatPage {
     let project: String = database
         .connection()
         .query_row("SELECT project_id FROM chats WHERE id=?1", [chat], |row| {

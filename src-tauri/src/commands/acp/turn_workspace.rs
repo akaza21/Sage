@@ -2,10 +2,10 @@ use rusqlite::OptionalExtension;
 
 use super::*;
 use crate::project_registry::ProjectRegistryStore;
-use crate::turn_workspace::{
+use sage_acp_protocol::contract::{ClientIntentId, SageAgentSessionId};
+use sage_acp_service::turn_workspace::{
     self, TurnUntrackedEditScope, TurnWorkspaceChange, turn_untracked_edit_scope,
 };
-use sage_acp_protocol::contract::{ClientIntentId, SageAgentSessionId};
 
 pub(super) fn forget_unprepared(
     state: &AppState,
@@ -139,7 +139,7 @@ pub async fn get_acp_turn_workspace_changes(
         .database
         .selected_project_root_authority(&transition)
         .map_err(|_| AcpIpcError::Unavailable {
-            reason: crate::acp::ipc::AcpUnavailableReason::CapabilityUnavailable,
+            reason: sage_acp_service::ipc::AcpUnavailableReason::CapabilityUnavailable,
             message: safe_message("The selected project root is unavailable."),
         })?;
     let connection = state.database.connection();
@@ -148,7 +148,7 @@ pub async fn get_acp_turn_workspace_changes(
             concat!(
                 "SELECT t.client_intent_id,t.session_id FROM turns t
                  WHERE t.project_id=?1 AND t.chat_id=?2 AND t.id=?3 AND t.terminal_at IS NOT NULL AND ",
-                crate::acp::store::turn_undo::visible_turn!("t.session_id", "t.id")
+                sage_acp_store::store::turn_undo::visible_turn!("t.session_id", "t.id")
             ),
             rusqlite::params![
                 request.project_id.as_str(),
@@ -158,7 +158,7 @@ pub async fn get_acp_turn_workspace_changes(
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()
-        .map_err(|error| store_error(crate::acp::store::StoreError::Database(error)))?;
+        .map_err(|error| store_error(sage_acp_store::store::StoreError::Database(error)))?;
     let changes = match turn {
         Some((key, session)) => match turn_untracked_edit_scope(
             &connection,
@@ -202,7 +202,7 @@ pub(super) fn turn_may_have_untracked_workspace_edits(
     chat_id: &str,
     session_id: &str,
     turn_id: &str,
-) -> Result<bool, crate::acp::store::StoreError> {
+) -> Result<bool, sage_acp_store::store::StoreError> {
     Ok(
         turn_untracked_edit_scope(connection, project_id, chat_id, session_id, turn_id)?
             != TurnUntrackedEditScope::None,

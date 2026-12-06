@@ -1,5 +1,5 @@
 use super::*;
-use crate::harnesses::SIMULATOR_ID;
+use sage_acp_store::store::legacy_welcome::SIMULATOR_ID;
 
 fn defaults(harness: &str, model: Option<&str>, effort: Option<&str>) -> NewChatDefaults {
     NewChatDefaults {

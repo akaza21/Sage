@@ -3,7 +3,8 @@ use std::collections::HashSet;
 use sage_core::error::{AppError, AppResult};
 use sage_domain::chat::WorkbenchTab;
 
-use super::{MAX_RESOURCE_TABS, MAX_RESTORED_TAB_BYTES, MAX_RESTORED_TABS};
+use super::{MAX_RESOURCE_TABS, MAX_RESTORED_TAB_BYTES};
+use sage_acp_store::persisted_limits::MAX_RESTORED_TABS;
 
 const MAX_PERSISTED_BROWSER_URL_BYTES: usize = 2048;
 
@@ -18,7 +19,8 @@ pub(super) fn restored_browser_url(
         .get("browserUrl")
         .and_then(|value| value.as_str())
         .filter(|url| {
-            url.len() <= MAX_PERSISTED_BROWSER_URL_BYTES && crate::browser::admit_url(url).is_ok()
+            url.len() <= MAX_PERSISTED_BROWSER_URL_BYTES
+                && sage_browser::admission::admit_url(url).is_ok()
         })
         .map(str::to_owned)
 }

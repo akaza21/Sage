@@ -28,8 +28,8 @@ use super::{
     OUTPUT_CHUNK_BYTES, TerminalError, TerminalFactory, TerminalOutputSink, TerminalProcess,
     TerminalSpawnFailure,
 };
-use crate::project_registry::ProjectRootAuthority;
 use sage_process::job::JobBoundary;
+use sage_project::ProjectRootAuthority;
 
 use environment::environment_block;
 #[cfg(test)]

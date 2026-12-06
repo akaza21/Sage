@@ -4,11 +4,10 @@ use tauri::{AppHandle, Manager, Webview};
 use tauri_plugin_dialog::DialogExt;
 
 use super::{
-    super::{BrowserState, worker},
-    PENDING, RESERVED,
-    choice::{self, Step},
-    complete_choice, emit_views, planning,
+    super::BrowserState, PENDING, RESERVED, choice, choice::Step, complete_choice, emit_views,
+    planning,
 };
+use sage_browser::downloads::worker;
 
 pub(super) fn plan_off_thread(
     app: &AppHandle,

@@ -7,16 +7,14 @@ use crate::launch_profile::LaunchProfile;
 
 use super::{
     BrowserState, BrowserTabs, PopupRequests, annotate,
-    browsing_history::BrowsingHistory,
-    downloads,
     profile::{browser_profile_dir, validate_project_roots},
-    site_permissions,
 };
+use sage_browser::browsing_history::BrowsingHistory;
 
 impl BrowserState {
     pub(crate) fn mark_agent_download_provenance(&self, tab_id: &str) {
         if let Ok(mut downloads) = self.downloads.lock() {
-            downloads.set_provenance(tab_id, downloads::NavigationProvenance::Agent);
+            downloads.set_provenance(tab_id, sage_browser::downloads::NavigationProvenance::Agent);
         }
     }
 
@@ -33,7 +31,7 @@ impl BrowserState {
         let browsing_history = BrowsingHistory::open(
             profile
                 .durable_dir()
-                .join(super::browsing_history::FILE_NAME),
+                .join(sage_browser::browsing_history::FILE_NAME),
         );
         let pinned_apps = super::pinned_apps::PinnedApps::open(
             &profile.durable_dir().join(super::pinned_apps::FILE_NAME),
@@ -45,8 +43,8 @@ impl BrowserState {
             profile_dir,
             tabs: Mutex::new(tabs),
             session_anchor: super::session_anchor::SessionAnchor::default(),
-            downloads: Mutex::new(downloads::DownloadRegistry::default()),
-            permissions: Mutex::new(site_permissions::SitePermissions::default()),
+            downloads: Mutex::new(sage_browser::downloads::DownloadRegistry::default()),
+            permissions: Mutex::new(sage_browser::site_permissions::SitePermissions::default()),
             popups: Mutex::new(PopupRequests::default()),
             annotate: annotate::Annotate::default(),
             clearing_data: AtomicBool::new(false),

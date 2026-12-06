@@ -7,10 +7,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 use sage_core::error::{AppError, AppResult};
 use sage_db::{database::Database, error::SqliteResultExt};
 
-use crate::{
-    acp::service::ChatRuntimeRelease, chat_lifecycle::validate_chat_identifier,
-    chat_purge::ChatPurgeStore,
-};
+use crate::{chat_lifecycle::validate_chat_identifier, chat_purge::ChatPurgeStore};
+use sage_acp_service::service::ChatRuntimeRelease;
 
 /// Chats read per page; the next page is read after the page is purged.
 const PAGE: i64 = 256;

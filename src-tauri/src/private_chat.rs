@@ -33,7 +33,7 @@ fn storage_root(database: &Database) -> AppResult<std::path::PathBuf> {
 }
 
 pub(crate) fn require_user_root(database: &Database, root: &std::path::Path) -> AppResult<()> {
-    use crate::project_registry::conservative_overlap_key;
+    use sage_project::conservative_overlap_key;
     let profile = match database.profile_directory() {
         Ok(profile) => profile,
         Err(AppError::Unsupported(_)) => return Ok(()),

@@ -33,7 +33,7 @@ async fn start_with(
     project: &SageProjectId,
     chat: &SageChatId,
     effort: &str,
-) -> Result<crate::acp::ipc::AcpMutationResponse, AcpIpcError> {
+) -> Result<sage_acp_service::ipc::AcpMutationResponse, AcpIpcError> {
     let page = state
         .acp
         .load_chat_page(project.clone(), chat.clone(), None)
@@ -46,8 +46,7 @@ async fn start_with(
             chat_id: chat.clone(),
             expected_projection_revision: page.projection_revision,
             client_intent_id: ClientIntentId::new(),
-            binding_id: BindingId::new("bindingId", crate::acp::bindings::codex::CODEX_BINDING_ID)
-                .unwrap(),
+            binding_id: BindingId::new("bindingId", sage_binding_codex::CODEX_BINDING_ID).unwrap(),
             model_id: None,
             effort: Some(RequiredText::new("effort", effort).unwrap()),
             replace_head: false,
@@ -90,7 +89,7 @@ fn a_drafted_level_the_model_does_not_list_starts_no_session() {
         let started = start_with(&state, &project, &chat, "low").await.unwrap();
         let session = started.projection.current_session_id.unwrap();
         assert_eq!(
-            crate::acp::session_config::choices::load(&state.database.connection(), &session)
+            sage_acp_store::session_config::choices::load(&state.database.connection(), &session)
                 .unwrap(),
             [ConfigMutation::Option {
                 config_id: ConfigId::new("configId", "effort").unwrap(),

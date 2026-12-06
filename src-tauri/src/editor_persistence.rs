@@ -20,11 +20,11 @@ use sage_domain::{
     resource::ResourceRef,
 };
 
-#[cfg(test)]
-pub use self::limits::MAX_TOTAL_DIRTY_METADATA_BYTES;
-pub use self::limits::{MAX_DIRTY_BUFFERS, MAX_TOTAL_DIRTY_BYTES};
 pub use self::replace_record::ReplaceRecord;
 use self::{limits::preflight_dirty_recovery, snapshot_revision::settled_by_stored};
+#[cfg(test)]
+use sage_acp_store::persisted_limits::MAX_TOTAL_DIRTY_METADATA_BYTES;
+use sage_acp_store::persisted_limits::{MAX_DIRTY_BUFFERS, MAX_TOTAL_DIRTY_BYTES};
 
 #[derive(Debug, Clone)]
 pub struct PersistedEditorBuffer {

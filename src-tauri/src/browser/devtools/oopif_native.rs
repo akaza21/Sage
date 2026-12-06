@@ -27,9 +27,10 @@ use webview2_com::{
 };
 use windows_core::{Interface, PCWSTR, PWSTR};
 
-use crate::acp::browser::BrowserFailure;
+use sage_acp_service::browser::BrowserFailure;
 
-use super::{cdp, cdp_port::inspect::inspect_params, transport::OopifSession};
+use super::cdp;
+use sage_browser::devtools::{cdp_port::inspect::inspect_params, transport::OopifSession};
 
 pub(super) const MAX_OOPIF_SESSIONS: usize = 16;
 pub(super) const MAX_OOPIF_DEPTH: usize = 4;

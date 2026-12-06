@@ -1,9 +1,11 @@
 use super::{
-    HarnessCatalog, SIMULATOR_ID,
+    HarnessCatalog,
     catalog_definition::{self, CuratedProtocol, definition, safe_display_version},
     simulator_admission, simulator_in_catalog, version_details,
 };
-use crate::{acp::service::registry::ModelProvider, harness_discovery::known_harness_spec};
+use sage_acp_core::harness_discovery::known_harness_spec;
+use sage_acp_service::service::registry::ModelProvider;
+use sage_acp_store::store::legacy_welcome::SIMULATOR_ID;
 use sage_domain::harness::HarnessDefinition;
 
 impl HarnessCatalog {
@@ -115,7 +117,9 @@ impl HarnessCatalog {
                     "Exact fixture binding for disposable acceptance campaigns only.",
                     "available",
                     "development",
-                    CuratedProtocol::acp(Some(crate::acp::service::CHARACTERIZATION_BINDING_ID)),
+                    CuratedProtocol::acp(Some(
+                        sage_acp_service::service::CHARACTERIZATION_BINDING_ID,
+                    )),
                 ),
             );
             return self.annotate_discovery(definitions, simulator_in_catalog);
@@ -151,7 +155,7 @@ impl HarnessCatalog {
             if definition.id == "codex"
                 && matches!(
                     record.auth_provider,
-                    crate::acp::service::registry::AuthProvider::None
+                    sage_acp_service::service::registry::AuthProvider::None
                 )
             {
                 definition.sign_in = None;
@@ -165,7 +169,7 @@ impl HarnessCatalog {
     fn annotate_standard_acp_sign_in(
         &self,
         definition: &mut HarnessDefinition,
-        record: &crate::acp::service::registry::BindingRecord,
+        record: &sage_acp_service::service::registry::BindingRecord,
     ) {
         let (notice, methods) = record.recorded_sign_in();
         if notice.is_none() && methods.is_empty() {
@@ -194,12 +198,10 @@ impl HarnessCatalog {
 #[cfg(test)]
 mod tests {
     use super::super::test_support::by_id;
-    use crate::{
-        acp::bindings::codex::{CodexBindingRegistration, CodexHostPresence},
-        harness_discovery::InstalledHarness,
-        harnesses::{HarnessCatalog, SIMULATOR_ID},
-        project_registry::create::ProjectCreateStore,
-    };
+    use crate::{harnesses::HarnessCatalog, project_registry::create::ProjectCreateStore};
+    use sage_acp_core::harness_discovery::InstalledHarness;
+    use sage_acp_store::store::legacy_welcome::SIMULATOR_ID;
+    use sage_binding_codex::{CodexBindingRegistration, CodexHostPresence};
     use sage_domain::harness::{HarnessInstallState, HarnessTransport};
 
     #[test]

@@ -5,16 +5,12 @@ use sage_db::artifacts::{CreateAnnotationInput, UpdateArtifactInput};
 use serde::Deserialize;
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::{
-    acp::{
-        artifacts::{
-            ARTIFACT_UPDATED_EVENT, ArtifactAnnotationDto, ArtifactRecordDto, ArtifactSummaryDto,
-            ArtifactUpdatedEventV1,
-        },
-        ipc::{AcpCapacityResource, AcpIpcError},
-    },
-    state::AppState,
+use crate::state::AppState;
+use sage_acp_core::artifacts::{
+    ARTIFACT_UPDATED_EVENT, ArtifactAnnotationDto, ArtifactRecordDto, ArtifactSummaryDto,
+    ArtifactUpdatedEventV1,
 };
+use sage_acp_service::ipc::{AcpCapacityResource, AcpIpcError};
 
 use super::{internal_error, safe_message};
 

@@ -1074,7 +1074,7 @@ fn dirty_buffer_count_is_bounded_without_losing_existing_rows() {
 
 #[test]
 fn total_dirty_buffer_bytes_are_bounded() {
-    use crate::editor_persistence::MAX_TOTAL_DIRTY_BYTES;
+    use sage_acp_store::persisted_limits::MAX_TOTAL_DIRTY_BYTES;
 
     let fixture = Fixture::new();
     let chunk_len = (MAX_TOTAL_DIRTY_BYTES as usize) / 4;

@@ -1,5 +1,5 @@
 use super::*;
-use crate::browser::site_permissions::{Decision, PermissionKind, RequestOutcome};
+use sage_browser::site_permissions::{Decision, PermissionKind, RequestOutcome};
 
 #[test]
 fn same_id_redirect_start_revokes_old_origin_permission_before_resolution() {

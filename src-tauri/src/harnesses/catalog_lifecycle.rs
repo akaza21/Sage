@@ -4,16 +4,14 @@
 use std::sync::Arc;
 
 use super::{DiscoveryState, HarnessCatalog, PublishedReleases};
-use crate::acp::service::registry::BindingRegistry;
-use crate::{
-    acp::bindings::codex::{CodexHostPresence, observe_codex_host_presence},
-    harness_discovery::InstalledHarness,
-};
+use sage_acp_core::harness_discovery::InstalledHarness;
+use sage_acp_service::service::registry::BindingRegistry;
+use sage_binding_codex::{CodexHostPresence, observe_codex_host_presence};
 
 #[cfg(test)]
-use crate::acp::bindings::codex::CodexBindingRegistration;
+use sage_binding_codex::CodexBindingRegistration;
 #[cfg(all(test, windows, feature = "acp-fixture"))]
-use crate::acp::bindings::codex::startup_codex_binding_registration;
+use sage_binding_codex::startup_codex_binding_registration;
 
 impl HarnessCatalog {
     pub(crate) fn with_registry(registry: Arc<BindingRegistry>) -> Self {
@@ -58,7 +56,7 @@ impl HarnessCatalog {
 
     pub(crate) fn refresh_codex_registration(
         &self,
-    ) -> Result<(), crate::acp::bindings::codex::CodexAdmissionUnavailable> {
+    ) -> Result<(), sage_binding_codex::CodexAdmissionUnavailable> {
         self.registry.codex_admission().refresh().map(drop)
     }
 
@@ -69,7 +67,10 @@ impl HarnessCatalog {
 
     pub(crate) fn apply_discovery_with_sources(
         &self,
-        discovered: Vec<(InstalledHarness, crate::harness_discovery::DiscoverySource)>,
+        discovered: Vec<(
+            InstalledHarness,
+            sage_acp_core::harness_discovery::DiscoverySource,
+        )>,
     ) {
         self.discovered
             .apply_with_sources(&self.registry, discovered);
@@ -79,7 +80,7 @@ impl HarnessCatalog {
     pub(crate) fn apply_probed_with_source(
         &self,
         probed: &InstalledHarness,
-        source: crate::harness_discovery::DiscoverySource,
+        source: sage_acp_core::harness_discovery::DiscoverySource,
     ) {
         self.discovered
             .apply_probed_with_source(&self.registry, probed, source);
@@ -92,7 +93,10 @@ impl HarnessCatalog {
 
     pub(crate) fn apply_presence_with_sources(
         &self,
-        discovered: Vec<(InstalledHarness, crate::harness_discovery::DiscoverySource)>,
+        discovered: Vec<(
+            InstalledHarness,
+            sage_acp_core::harness_discovery::DiscoverySource,
+        )>,
     ) {
         self.discovered.apply_presence_with_sources(discovered);
     }
@@ -172,7 +176,7 @@ impl HarnessCatalog {
         harness_id: &str,
     ) -> Option<(
         InstalledHarness,
-        Option<crate::harness_discovery::DiscoverySource>,
+        Option<sage_acp_core::harness_discovery::DiscoverySource>,
     )> {
         self.discovered.find_with_source(harness_id)
     }

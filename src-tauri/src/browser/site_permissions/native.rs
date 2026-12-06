@@ -15,11 +15,10 @@ use webview2_com::{
 };
 use windows_core::{Interface, PWSTR};
 
-use super::{
-    Decision, PermissionKind, RequestOutcome,
-    commands::{emit_site_settings, snapshot},
-};
-use crate::browser::{BrowserState, admit_url};
+use super::commands::{emit_site_settings, snapshot};
+use crate::browser::BrowserState;
+use sage_browser::admission::admit_url;
+use sage_browser::site_permissions::{Decision, PermissionKind, RequestOutcome};
 
 struct PendingPermission {
     args: ICoreWebView2PermissionRequestedEventArgs3,

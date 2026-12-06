@@ -155,7 +155,10 @@ pub(crate) async fn persist_project_layout_inner(
     tauri::async_runtime::spawn_blocking(move || database.persist_project_layout(&request))
         .await
         .map_err(|error| sage_core::error::AppError::InvalidRequest(error.to_string()))??;
-    crate::acp::attached_context::files::release_detached(&state.acp.file_stages, &state.database);
+    sage_acp_service::attached_context::files::release_detached(
+        &state.acp.file_stages,
+        &state.database,
+    );
     Ok(())
 }
 

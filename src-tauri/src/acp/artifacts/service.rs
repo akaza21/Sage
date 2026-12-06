@@ -10,7 +10,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::state::AppState;
 
-use super::{
+use sage_acp_core::artifacts::{
     ARTIFACT_STREAM_EVENT, ARTIFACT_UPDATED_EVENT, ArtifactCapability, ArtifactStreamEventV1,
     ArtifactToolError, ArtifactUpdatedEventV1, mcp_tools::execute_artifact_tool,
 };

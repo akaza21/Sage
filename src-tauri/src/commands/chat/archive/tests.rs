@@ -1,7 +1,7 @@
 use crate::chat_lifecycle::create::ChatCreateStore;
-use crate::chat_queue::ChatQueueStore;
 use crate::project_registry::create::ProjectCreateStore;
 use crate::workbench_persistence::store::WorkbenchStore;
+use sage_acp_service::chat_queue::ChatQueueStore;
 use std::fs;
 
 use uuid::Uuid;
@@ -83,7 +83,7 @@ fn native_archive_and_restore_are_epoch_checked_transitions() {
             .stage(
                 &project_id,
                 &first_chat_id,
-                crate::acp::attached_context::files::attachment(
+                sage_acp_service::attached_context::files::attachment(
                     &state.database,
                     &project_id,
                     &first_chat_id,
@@ -91,8 +91,8 @@ fn native_archive_and_restore_are_epoch_checked_transitions() {
                 .unwrap()
                 .unwrap(),
                 None,
-                crate::acp::attached_context::files::Resources(std::sync::Arc::new(vec![
-                    crate::acp::attached_context::files::Resource {
+                sage_acp_service::attached_context::files::Resources(std::sync::Arc::new(vec![
+                    sage_acp_service::attached_context::files::Resource {
                         id: "file-archive".into(),
                         name: "notes.txt".into(),
                         bytes: b"context".to_vec(),
@@ -150,13 +150,13 @@ fn native_archive_and_restore_are_epoch_checked_transitions() {
 fn archive_refuses_a_chat_with_queued_prompts_until_they_are_gone() {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let (state, request, root) = two_chat_state("queued");
-        let queued = crate::chat_queue::DurableQueuedPrompt {
+        let queued = sage_acp_service::chat_queue::DurableQueuedPrompt {
             id: "queue-1".into(),
             text: "later".into(),
             attached_context: Default::default(),
             binding_id: "binding".into(),
             model_id: None,
-            status: crate::chat_queue::QueuedPromptStatus::Queued,
+            status: sage_acp_service::chat_queue::QueuedPromptStatus::Queued,
         };
         state
             .database

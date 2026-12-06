@@ -10,12 +10,10 @@ use sage_db::error::SqliteResultExt;
 use uuid::Uuid;
 
 use super::seed::{active_project_in, insert_root, seed_empty_project};
-use super::{
-    MAX_PROJECTS, MAX_ROOTS_PER_PROJECT, canonical_folder, conservative_overlap_key, folder_name,
-    project_summary_in,
-};
+use super::{canonical_folder, folder_name, project_summary_in};
 use sage_db::database::Database;
 use sage_domain::project::ProjectSummary;
+use sage_project::{MAX_PROJECTS, MAX_ROOTS_PER_PROJECT, conservative_overlap_key};
 
 pub const MAX_PROJECT_NAME_CHARS: usize = 64;
 

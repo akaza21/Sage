@@ -7,8 +7,8 @@ mod tab_projection;
 mod tab_repository;
 use sage_core::error::{AppError, AppResult};
 
-use crate::project_registry::RootRecord;
 use sage_domain::{chat::WorkbenchTab, repository::RepositoryRef, resource::ResourceRef};
+use sage_project::RootRecord;
 use sage_workspace::{Workspace, validate_contract_path};
 
 pub use tab_projection::{tab_projection_bytes, validate_tab_projection};
@@ -16,7 +16,7 @@ pub use tab_repository::{
     validate_layout_tab_repository, validate_root_membership, validate_tab_repository,
 };
 
-pub use sage_acp_store::persisted_limits::MAX_RESTORED_TABS;
+use sage_acp_store::persisted_limits::MAX_RESTORED_TABS;
 pub const MAX_RESOURCE_TABS: usize = 32;
 pub const MAX_RESTORED_TAB_BYTES: i64 = 2 * 1024 * 1024;
 const MAX_LAYOUT_SELECTION_BYTES: i64 = 64 * 1024;

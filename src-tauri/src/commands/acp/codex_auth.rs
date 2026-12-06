@@ -1,14 +1,12 @@
 use tauri::State;
 
-use crate::acp::service::registry::CodexRootAuthorityStore;
-use crate::{
-    acp::{
-        bindings::codex::{CodexAuthDeadline, CodexDiscoveryRunError, NativeApiKey},
-        ipc::{AcpIpcError, AcpUnavailableReason, CodexAuthResponse, CodexAuthScope},
-        service::{CodexAuthAction, PreparedCodexAuth},
-    },
-    state::AppState,
+use crate::state::AppState;
+use sage_acp_service::service::registry::CodexRootAuthorityStore;
+use sage_acp_service::{
+    ipc::{AcpIpcError, AcpUnavailableReason, CodexAuthResponse, CodexAuthScope},
+    service::{CodexAuthAction, PreparedCodexAuth},
 };
+use sage_binding_codex::{CodexAuthDeadline, CodexDiscoveryRunError, NativeApiKey};
 
 use super::{codex_discovery_error, internal_error, lock_acp_context, safe_message};
 
