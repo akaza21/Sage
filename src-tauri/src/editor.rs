@@ -17,14 +17,14 @@ use self::filesystem::{
 use self::projection::{
     buffered_document, clean_document, conflict_result, external_change_conflict,
 };
-use crate::editor_persistence::store::EditorBufferStore;
+use crate::editor_runtime::persistence::store::EditorBufferStore;
 use crate::{
-    editor_content::{
+    editor_runtime::content::{
         SaveFormatOptions, apply_save_formatting, canonicalize_editor_content, fingerprint,
         materialize_content, reject_oversized_materialized, reject_unsupported_content,
         validate_line_ending,
     },
-    editor_persistence::PersistedEditorBuffer,
+    editor_runtime::persistence::PersistedEditorBuffer,
 };
 use sage_db::database::Database;
 use sage_domain::{

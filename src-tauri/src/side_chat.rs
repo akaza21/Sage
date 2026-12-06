@@ -1,4 +1,4 @@
-use crate::chat_lifecycle::create::ChatCreateStore;
+use crate::chat::lifecycle::create::ChatCreateStore;
 use crate::side_chat_storage::SideChatStore;
 use crate::state::AppState;
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
@@ -212,9 +212,9 @@ fn list_side_chats_inner(database: &Database) -> Result<Vec<SideChatSummary>, St
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chat_lifecycle::create::ChatCreateStore;
+    use crate::chat::lifecycle::create::ChatCreateStore;
     use crate::project_registry::create::ProjectCreateStore;
-    use crate::workbench_persistence::store::WorkbenchStore;
+    use crate::workbench::persistence::store::WorkbenchStore;
 
     #[tokio::test]
     async fn side_chat_lookup_reports_parent_and_running_and_refuses_overflow() {
@@ -230,9 +230,13 @@ mod tests {
         let add_side = || {
             let mut connection = database.connection();
             let transaction = connection.transaction().unwrap();
-            let id =
-                crate::chat_lifecycle::insert_new_chat(&transaction, &project, true, Some(&parent))
-                    .unwrap();
+            let id = crate::chat::lifecycle::insert_new_chat(
+                &transaction,
+                &project,
+                true,
+                Some(&parent),
+            )
+            .unwrap();
             transaction.commit().unwrap();
             id
         };
@@ -353,9 +357,13 @@ mod tests {
         let side = {
             let mut connection = database.connection();
             let transaction = connection.transaction().unwrap();
-            let id =
-                crate::chat_lifecycle::insert_new_chat(&transaction, &project, true, Some(&parent))
-                    .unwrap();
+            let id = crate::chat::lifecycle::insert_new_chat(
+                &transaction,
+                &project,
+                true,
+                Some(&parent),
+            )
+            .unwrap();
             transaction.commit().unwrap();
             id
         };

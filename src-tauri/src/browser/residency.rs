@@ -3,10 +3,9 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, Webview};
 
 use super::{
-    BrowserHistory, BrowserState, BrowserTab, BrowserTabs, lifecycle, platform,
-    platform::BrowserPlatformBridge,
+    BrowserState, BrowserTab, BrowserTabs, lifecycle, platform, platform::BrowserPlatformBridge,
 };
-use sage_browser::admission::admit_url;
+use sage_browser::{admission::admit_url, history::BrowserHistory};
 
 pub(crate) const FREEZE_AFTER: Duration = Duration::from_secs(45);
 pub(crate) const HIBERNATE_AFTER: Duration = Duration::from_secs(180);
@@ -147,20 +146,17 @@ impl<T> BrowserTabs<T> {
                 #[cfg(windows)]
                 developer: super::devtools::developer_session::Slot::default(),
                 visibility: std::sync::Arc::default(),
-                loading,
-                title: saved.title,
-                favicon: saved.favicon,
                 zoom_percent: saved.zoom_percent,
                 device: super::device::TabDevice::default(),
-                navigation_id: None,
-                revision: saved.revision.wrapping_add(1),
-                document_revision: saved.document_revision,
-                committed_url: saved.url,
-                visited_url: None,
-                history: saved.history,
-                fallback_url: None,
-                last_error: None,
-                evidence: super::navigation::NavigationEvidence::default(),
+                nav: sage_browser::navigation::TabNavigation::restored(
+                    loading,
+                    saved.title,
+                    saved.favicon,
+                    saved.revision.wrapping_add(1),
+                    saved.document_revision,
+                    saved.url,
+                    saved.history,
+                ),
                 residency: ResidencyTier::Active,
                 last_active_at: Instant::now(),
                 keep_alive: saved.keep_alive,
@@ -183,13 +179,13 @@ impl<T> BrowserTabs<T> {
         self.hibernated.insert(
             label.to_owned(),
             HibernatedTab {
-                url: tab.committed_url,
-                title: tab.title,
-                favicon: tab.favicon,
+                url: tab.nav.committed_url,
+                title: tab.nav.title,
+                favicon: tab.nav.favicon,
                 zoom_percent: tab.zoom_percent,
-                revision: tab.revision,
-                document_revision: tab.document_revision,
-                history: tab.history,
+                revision: tab.nav.revision,
+                document_revision: tab.nav.document_revision,
+                history: tab.nav.history,
                 cover_snapshot: tab.cover_snapshot,
                 agent: tab.agent,
                 keep_alive: tab.keep_alive,
@@ -351,7 +347,7 @@ pub(crate) async fn sweep_once(app: &AppHandle, state: &BrowserState) {
                 pending_permissions: permissions
                     .as_ref()
                     .map_or(0, |perms| perms.pending(&label).len()),
-                loading: tab.loading,
+                loading: tab.nav.loading,
                 covered: tab.covered,
                 keep_alive: tab.keep_alive,
             };

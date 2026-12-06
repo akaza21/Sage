@@ -7,8 +7,8 @@ use sage_core::error::AppResult;
 use sage_db::error::SqliteResultExt;
 use tauri::{Manager, State};
 
-use crate::chat_archive::ChatArchiveStore;
-use crate::chat_archive::delete::ArchivedChatDeleteStore;
+use crate::chat::archive::ChatArchiveStore;
+use crate::chat::archive::delete::ArchivedChatDeleteStore;
 use crate::{
     commands::chat::{execute_chat_transition, failed_transition},
     state::AppState,
@@ -101,7 +101,7 @@ pub async fn delete_chat(
 }
 
 fn still_archived(state: &AppState, project: &SageProjectId, chat: &SageChatId) -> bool {
-    crate::chat_archive::is_archived_chat(
+    crate::chat::archive::is_archived_chat(
         &state.database.connection(),
         project.as_str(),
         chat.as_str(),
@@ -148,7 +148,7 @@ fn archived_identity(
     state: &AppState,
     request: &ChatDeleteRequest,
 ) -> AppResult<Option<(SageProjectId, SageChatId)>> {
-    let archived = crate::chat_archive::is_archived_chat(
+    let archived = crate::chat::archive::is_archived_chat(
         &state.database.connection(),
         &request.project_id,
         &request.chat_id,

@@ -1,6 +1,6 @@
 use super::*;
 use crate::project_registry::create::ProjectCreateStore;
-use crate::workbench_persistence::store::WorkbenchStore;
+use crate::workbench::persistence::store::WorkbenchStore;
 use sage_acp_protocol::codex_protocol::OBSERVED_PROTOCOL_IDENTITY;
 #[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
 use sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION;

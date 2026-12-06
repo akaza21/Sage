@@ -216,7 +216,7 @@ mod tests {
     use super::super::helpers::session_capabilities;
     use super::*;
     use crate::project_registry::create::ProjectCreateStore;
-    use crate::workbench_persistence::store::WorkbenchStore;
+    use crate::workbench::persistence::store::WorkbenchStore;
     use sage_acp_protocol::{
         contract::{ClientIntentId, RequiredText, RuntimeEpoch, SageChatId, SageProjectId},
         intent::{BindingId, CapabilitySnapshotV1, ExternalId},

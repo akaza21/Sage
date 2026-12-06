@@ -18,7 +18,7 @@ pub(crate) mod starred_models;
 pub(crate) mod title_preferences;
 pub(crate) mod voice;
 
-use crate::workbench_persistence::store::WorkbenchStore;
+use crate::workbench::persistence::store::WorkbenchStore;
 use crate::{
     settings_store::{EditorSettings, SessionAccessModes, SettingsStore, UiAppearance},
     state::AppState,

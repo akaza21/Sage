@@ -11,7 +11,7 @@ use crate::{
         host::cancel_child_chat_inner,
         store::{ensure_subthread_tab_open, list_delegated_subthreads},
     },
-    chat_lifecycle::validate_chat_identifier,
+    chat::lifecycle::validate_chat_identifier,
     state::AppState,
 };
 

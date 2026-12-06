@@ -3,7 +3,7 @@ use sage_core::error::AppError;
 use uuid::Uuid;
 
 use super::*;
-use crate::editor_persistence::store::EditorBufferStore;
+use crate::editor_runtime::persistence::store::EditorBufferStore;
 use sage_acp_store::persisted_limits::{MAX_TOTAL_DIRTY_BYTES, MAX_TOTAL_DIRTY_METADATA_BYTES};
 use sage_project::MAX_PROJECTS;
 

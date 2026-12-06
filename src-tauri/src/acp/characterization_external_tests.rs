@@ -1,7 +1,7 @@
 use std::time::Instant;
 
 use crate::project_registry::create::ProjectCreateStore;
-use crate::workbench_persistence::store::WorkbenchStore;
+use crate::workbench::persistence::store::WorkbenchStore;
 use crate::{
     commands::acp::{
         activate_acp_session_inner, cancel_acp_turn_inner, close_acp_session_inner,

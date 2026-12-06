@@ -1,5 +1,5 @@
-use crate::editor_persistence::store::EditorBufferStore;
-use crate::workbench_persistence::store::WorkbenchStore;
+use crate::editor_runtime::persistence::store::EditorBufferStore;
+use crate::workbench::persistence::store::WorkbenchStore;
 use std::{fs, path::Path};
 
 use rusqlite::{Connection, params};

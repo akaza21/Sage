@@ -7,8 +7,8 @@ use uuid::Uuid;
 
 use super::filesystem::{cleanup_failed_save_with, read_editable_bytes, temporary_contract_path};
 use super::*;
-use crate::editor_coordination::{EditorOperationCoordinator, EditorOperationKind};
-use crate::editor_persistence::store::EditorBufferStore;
+use crate::editor_runtime::coordination::{EditorOperationCoordinator, EditorOperationKind};
+use crate::editor_runtime::persistence::store::EditorBufferStore;
 use crate::project_registry::create::ProjectCreateStore;
 use sage_domain::editor::{
     BufferRebaseRequest, BufferSnapshotRequest, DocumentVersion, EditorBufferVersion,
@@ -1817,7 +1817,7 @@ fn save_with_formatting_trims_trailing_whitespace_and_inserts_final_newline() {
         fixture.database(),
         &fixture.workspace,
         &fixture.resource(path),
-        crate::editor_content::SaveFormatOptions {
+        crate::editor_runtime::content::SaveFormatOptions {
             trim_trailing_whitespace: true,
             insert_final_newline: true,
         },
@@ -1840,7 +1840,7 @@ fn save_with_formatting_trims_trailing_whitespace_and_inserts_final_newline() {
         fixture.database(),
         &fixture.workspace,
         &fixture.resource(empty_path),
-        crate::editor_content::SaveFormatOptions {
+        crate::editor_runtime::content::SaveFormatOptions {
             trim_trailing_whitespace: true,
             insert_final_newline: true,
         },

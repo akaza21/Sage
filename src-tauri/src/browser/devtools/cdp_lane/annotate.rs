@@ -1,76 +1,16 @@
-use std::time::{Duration, Instant};
-
 use base64::{Engine, engine::general_purpose::STANDARD};
-use serde_json::{Value, json};
+use serde_json::json;
 
-use super::{CdpTransport, Lane};
+use super::open;
+use sage_browser::devtools::cdp_lane::{
+    Lane,
+    annotate_helpers::{
+        assert_main_world_untouched, capture, cdp, mouse, overlay_event, press_button,
+        watch_main_world,
+    },
+};
 
-const TIMEOUT: Duration = Duration::from_secs(5);
 const BLUE: [u8; 3] = [58, 131, 247];
-
-pub(super) fn cdp(lane: &mut Lane, method: &str, params: Value) -> Value {
-    let result = lane
-        .capability
-        .port_mut()
-        .transport
-        .observe(method, &params.to_string(), 4 * 1_048_576, TIMEOUT)
-        .unwrap_or_else(|error| panic!("{method}: {error:?}"));
-    serde_json::from_str(&result).expect("CDP result")
-}
-
-pub(super) fn watch_main_world(lane: &mut Lane) {
-    lane.evaluate(
-        "window.__mutations = 0; new MutationObserver((records) => { window.__mutations += records.length; }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true }); window.__globalsAtLoad = Object.getOwnPropertyNames(window).length; true",
-    );
-}
-
-pub(super) fn assert_main_world_untouched(lane: &mut Lane) {
-    assert_eq!(lane.evaluate("window.__mutations"), json!(0));
-    assert_eq!(
-        lane.evaluate("Object.getOwnPropertyNames(window).length - window.__globalsAtLoad"),
-        json!(0)
-    );
-    assert_eq!(lane.evaluate("window.__agentSeen"), json!([]));
-}
-
-pub(super) fn press_button(lane: &mut Lane) -> (u64, u64, f64, f64) {
-    let root = cdp(lane, "DOM.getDocument", json!({"depth": 0}));
-    let node = cdp(
-        lane,
-        "DOM.querySelector",
-        json!({"nodeId": root["root"]["nodeId"], "selector": "#press"}),
-    )["nodeId"]
-        .as_u64()
-        .expect("button node");
-    let described = cdp(lane, "DOM.describeNode", json!({"nodeId": node}));
-    let backend = described["node"]["backendNodeId"].as_u64().unwrap();
-    let quad = cdp(lane, "DOM.getBoxModel", json!({"nodeId": node}))["model"]["border"].clone();
-    let corner = |index: usize| quad[index].as_f64().unwrap();
-    (
-        node,
-        backend,
-        (corner(0) + corner(4)) / 2.0,
-        (corner(1) + corner(5)) / 2.0,
-    )
-}
-
-pub(super) fn mouse(lane: &mut Lane, kind: &str, x: f64, y: f64) {
-    let mut params = json!({"type": kind, "x": x, "y": y});
-    if kind != "mouseMoved" {
-        params["button"] = "left".into();
-        params["clickCount"] = 1.into();
-    }
-    cdp(lane, "Input.dispatchMouseEvent", params);
-}
-
-/// A clipped capture renders a fresh frame without the inspect overlay, so
-/// the whole viewport is compared.
-fn capture(lane: &mut Lane) -> String {
-    cdp(lane, "Page.captureScreenshot", json!({"format": "png"}))["data"]
-        .as_str()
-        .unwrap()
-        .to_owned()
-}
 
 struct Pixels {
     width: usize,
@@ -121,7 +61,6 @@ fn capture_scale(lane: &mut Lane, pixels: &Pixels) -> f64 {
     pixels.width as f64 / width
 }
 
-/// `border` is in CSS px: left, top, right, bottom.
 fn assert_outlined(hovered: &Pixels, plain: &Pixels, scale: f64, border: [f64; 4]) {
     let [left, top, right, bottom] = border.map(|edge| edge * scale);
     let (middle_x, middle_y) = ((left + right) / 2.0, (top + bottom) / 2.0);
@@ -159,21 +98,9 @@ fn assert_outlined(hovered: &Pixels, plain: &Pixels, scale: f64, border: [f64; 4
     }
 }
 
-pub(super) fn overlay_event(lane: &mut Lane, method: &str) -> Option<Value> {
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while Instant::now() < deadline {
-        let events = lane.capability.port_mut().transport.take_overlay_events();
-        if let Some(event) = events.into_iter().find(|event| event["method"] == method) {
-            return Some(event["params"].clone());
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    None
-}
-
 #[test]
 fn annotate_highlights_the_hovered_element_natively_and_leaving_clears_it() {
-    let mut lane = Lane::open("/hostile.html");
+    let mut lane = open("/hostile.html");
     watch_main_world(&mut lane);
     lane.capability.port_mut().transport.take_overlay_events();
     let (_, _, x, y) = press_button(&mut lane);
@@ -193,7 +120,6 @@ fn annotate_highlights_the_hovered_element_natively_and_leaving_clears_it() {
     mouse(&mut lane, "mouseMoved", x + 3.0, y);
     assert!(overlay_event(&mut lane, "Overlay.nodeHighlightRequested").is_none());
 
-    // What `devtools/picks.rs` does with the event on WebView2.
     let named = sage_browser::devtools::cdp_port::inspect::hovered_node(&hovered.to_string())
         .expect("the event names the node");
     lane.capability
@@ -250,11 +176,9 @@ fn annotate_highlights_the_hovered_element_natively_and_leaving_clears_it() {
     );
 }
 
-/// The inspect highlight's own container outline takes the renderer down on
-/// an inline element, such as a link in running text.
 #[test]
 fn an_inline_element_gets_the_outline_too() {
-    let mut lane = Lane::open("/hostile.html");
+    let mut lane = open("/hostile.html");
     watch_main_world(&mut lane);
     let plain = Pixels::of(&capture(&mut lane));
     lane.capability.port_mut().start_inspect().unwrap();
@@ -296,14 +220,13 @@ fn an_inline_element_gets_the_outline_too() {
 
 #[test]
 fn annotate_and_the_agent_highlight_share_one_overlay() {
-    let mut lane = Lane::open("/hostile.html");
+    let mut lane = open("/hostile.html");
     let (_, _, x, y) = press_button(&mut lane);
     mouse(&mut lane, "mouseMoved", x, y);
     let plain = capture(&mut lane);
     lane.capability.port_mut().start_inspect().unwrap();
     let (_, backend, x, y) = press_button(&mut lane);
     lane.capability.port_mut().transport.take_overlay_events();
-    // The parameters `cdp_port/highlight.rs` sends for an Agent act.
     let agent = json!({
         "backendNodeId": backend,
         "highlightConfig": {

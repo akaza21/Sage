@@ -1,10 +1,10 @@
 use tauri::{AppHandle, Manager, State};
 
 use crate::project_registry::ProjectRegistryStore;
-use crate::workbench_persistence::store::WorkbenchStore;
+use crate::workbench::persistence::store::WorkbenchStore;
 use crate::{
-    editor, editor_coordination::EditorOperationKind, state::AppState,
-    workbench_restore::validate_tab_projection,
+    editor, editor_runtime::coordination::EditorOperationKind, state::AppState,
+    workbench::restore::validate_tab_projection,
 };
 use sage_domain::{
     editor::{
@@ -273,7 +273,7 @@ pub async fn save_editor_document(
         .settings
         .editor_settings()
         .map_err(|error| error.to_string())?;
-    let format = crate::editor_content::SaveFormatOptions::from_settings(&settings);
+    let format = crate::editor_runtime::content::SaveFormatOptions::from_settings(&settings);
     run_editor_operation(
         state,
         resource,
@@ -336,13 +336,13 @@ async fn run_editor_operation<T: Send + 'static>(
 #[cfg(test)]
 mod tests {
     use crate::project_registry::create::ProjectCreateStore;
-    use crate::workbench_persistence::store::WorkbenchStore;
+    use crate::workbench::persistence::store::WorkbenchStore;
     use std::{fs, path::Path};
 
     use uuid::Uuid;
 
     use super::*;
-    use crate::workbench_restore::MAX_RESOURCE_TABS;
+    use crate::workbench::restore::MAX_RESOURCE_TABS;
     use sage_acp_store::persisted_limits::MAX_RESTORED_TABS;
     use sage_domain::{chat::WorkbenchTab, editor::RecoveredEditorBuffer};
 

@@ -45,7 +45,7 @@ pub(crate) async fn browser_history(
     wait_until_not_opening(&state, &tab_id).await?;
     let tabs = state.tabs.lock().map_err(|error| error.to_string())?;
     let history = if let Some(tab) = tabs.entries.get(&tab_id) {
-        &tab.history
+        &tab.nav.history
     } else if let Some(saved) = tabs.hibernated.get(&tab_id) {
         &saved.history
     } else {
@@ -62,7 +62,7 @@ pub(crate) async fn browser_suggested_sites(
     let mut seen = HashSet::new();
     let mut sites = Vec::new();
     for tab in tabs.entries.values() {
-        for url in tab.history.recent() {
+        for url in tab.nav.history.recent() {
             let Ok(parsed) = url::Url::parse(url) else {
                 continue;
             };
@@ -115,7 +115,7 @@ impl BrowserState {
 impl<T> BrowserTabs<T> {
     pub(super) fn tab_url(&self, label: &str) -> Option<Option<String>> {
         if let Some(tab) = self.entries.get(label) {
-            Some(tab.committed_url.clone())
+            Some(tab.nav.committed_url.clone())
         } else {
             self.hibernated.get(label).map(|saved| saved.url.clone())
         }
@@ -134,6 +134,7 @@ impl<T> BrowserTabs<T> {
             .entries
             .get(label)
             .ok_or("browser tab unavailable")?
+            .nav
             .document_revision;
         Ok((url, revision))
     }

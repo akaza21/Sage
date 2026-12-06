@@ -6,13 +6,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::chat_archive::ChatArchiveStore;
-use crate::chat_archive::delete::ArchivedChatDeleteStore;
-use crate::chat_lifecycle::create::ChatCreateStore;
+use crate::chat::archive::ChatArchiveStore;
+use crate::chat::archive::delete::ArchivedChatDeleteStore;
+use crate::chat::lifecycle::create::ChatCreateStore;
 use crate::project_registry::ProjectRegistryStore;
 use crate::project_registry::create::ProjectCreateStore;
 use crate::side_chat_storage::SideChatStore;
-use crate::workbench_persistence::store::WorkbenchStore;
+use crate::workbench::persistence::store::WorkbenchStore;
 use sage_acp_protocol::{
     contract::{ClientIntentId, RuntimeEpoch, SageChatId, SageProjectId},
     intent::BindingId,

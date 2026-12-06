@@ -1,8 +1,8 @@
 use super::*;
-use crate::chat_lifecycle::create::ChatCreateStore;
-use crate::chat_purge::HISTORY_GUARDS;
+use crate::chat::lifecycle::create::ChatCreateStore;
+use crate::chat::purge::HISTORY_GUARDS;
 use crate::project_registry::create::ProjectCreateStore;
-use crate::workbench_persistence::store::WorkbenchStore;
+use crate::workbench::persistence::store::WorkbenchStore;
 
 struct Fixture {
     root: std::path::PathBuf,
@@ -149,7 +149,7 @@ fn image_rows_leave_in_bounded_batches_and_files_only_after_commit() {
     {
         let mut connection = database.write_connection().unwrap();
         let transaction = connection.transaction().unwrap();
-        let taken = crate::chat_purge::take_chat_images(&transaction, &project, &side, 2).unwrap();
+        let taken = crate::chat::purge::take_chat_images(&transaction, &project, &side, 2).unwrap();
         assert_eq!(taken.len(), 5);
     }
     let rows: i64 = database

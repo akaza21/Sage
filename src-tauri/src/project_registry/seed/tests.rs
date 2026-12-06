@@ -1,10 +1,10 @@
 use std::{fs, path::Path};
 
-use crate::chat_lifecycle::create::ChatCreateStore;
+use crate::chat::lifecycle::create::ChatCreateStore;
 use crate::project_registry::ProjectRegistryStore;
 use crate::project_registry::create::ProjectCreateStore;
 use crate::session_events::SessionEventStore;
-use crate::workbench_persistence::store::WorkbenchStore;
+use crate::workbench::persistence::store::WorkbenchStore;
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 use sage_acp_store::store::load_chat_page;
 use sage_db::database::Database;

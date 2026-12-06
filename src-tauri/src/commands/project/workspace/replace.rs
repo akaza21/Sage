@@ -5,7 +5,7 @@ use tauri::State;
 use crate::project_registry::ProjectRegistryStore;
 use crate::{
     editor::{DiskReplace, read_for_replace, replace_on_disk, replaced_file_text},
-    editor_coordination::EditorOperationKind,
+    editor_runtime::coordination::EditorOperationKind,
     state::AppState,
 };
 use sage_db::database::Database;

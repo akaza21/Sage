@@ -51,10 +51,10 @@ fn request_favicon(app: &AppHandle, webview: &Webview, label: &str, core: &ICore
         .ok()
         .and_then(|tabs| {
             let tab = tabs.entries.get(label)?;
-            if tab.loading || tab.committed_url.as_deref() != Some(&url) {
+            if tab.nav.loading || tab.nav.committed_url.as_deref() != Some(&url) {
                 return None;
             }
-            tab.navigation_id
+            tab.nav.navigation_id
         });
     let Some(navigation_id) = navigation_id else {
         return;

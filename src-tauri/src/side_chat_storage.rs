@@ -1,4 +1,4 @@
-use crate::chat_purge::ChatPurgeStore;
+use crate::chat::purge::ChatPurgeStore;
 use sage_core::error::{AppError, AppResult};
 use sage_db::error::SqliteResultExt;
 
@@ -10,7 +10,7 @@ pub(crate) fn validate_parent(
     project: &str,
     parent: &str,
 ) -> AppResult<()> {
-    crate::chat_lifecycle::validate_chat_identifier("Parent Chat ID", parent)?;
+    crate::chat::lifecycle::validate_chat_identifier("Parent Chat ID", parent)?;
     let count: i64 = transaction.query_row(
         "SELECT COUNT(*) FROM chats WHERE id IN (SELECT id FROM workbench_tabs WHERE json_extract(metadata_json,'$.ephemeral')=1)",
         [],
@@ -146,10 +146,10 @@ mod purge_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chat_lifecycle::create::ChatCreateStore;
+    use crate::chat::lifecycle::create::ChatCreateStore;
     use crate::project_registry::ProjectRegistryStore;
     use crate::project_registry::create::ProjectCreateStore;
-    use crate::workbench_persistence::store::WorkbenchStore;
+    use crate::workbench::persistence::store::WorkbenchStore;
     #[test]
     fn temporary_chats_are_hidden_deleted_and_durable_guards_are_restored() {
         let root = std::env::temp_dir().join(format!("sage-side-chat-{}", uuid::Uuid::new_v4()));

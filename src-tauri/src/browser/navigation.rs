@@ -16,15 +16,15 @@ pub(crate) mod control;
 mod emit;
 #[cfg(windows)]
 mod favicon;
-pub(crate) mod outcome;
-mod settle;
+#[cfg(any(windows, test))]
+pub(crate) use sage_browser::navigation::outcome;
 mod start;
 mod status;
+mod tabs;
 #[cfg(windows)]
 mod title;
 use emit::emit_snapshot;
 pub(super) use emit::navigation_state;
-pub(super) use settle::NavigationEvidence;
 pub(crate) use status::BrowserNavigation;
 #[cfg(windows)]
 use status::emit_or_retry;
@@ -172,7 +172,7 @@ pub(crate) async fn register_native(app: AppHandle, webview: Webview) -> Result<
                                     .and_then(|tabs| {
                                         tabs.entries
                                             .get(&completed_label)
-                                            .and_then(|tab| tab.committed_url.clone())
+                                            .and_then(|tab| tab.nav.committed_url.clone())
                                     });
                                 super::site_permissions::navigation_settled_native(
                                     &completed_app,

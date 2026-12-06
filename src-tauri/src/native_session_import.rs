@@ -2,7 +2,7 @@ use sage_db::error::SqliteResultExt;
 use tauri::{Manager, State};
 
 use crate::{
-    chat_fork::{committed_transition, insert_layout_chat, stale},
+    chat::fork::{committed_transition, insert_layout_chat, stale},
     state::AppState,
 };
 use sage_acp_core::chat_title::{CHAT_TITLE_PREFIX, MAX_CHAT_TITLE_BYTES, canonical_chat_title};

@@ -7,10 +7,10 @@ use std::{
 use sage_core::error::{AppError, AppResult};
 use uuid::Uuid;
 
-use crate::editor_persistence::store::EditorBufferStore;
+use crate::editor_runtime::persistence::store::EditorBufferStore;
 use crate::{
-    editor_content::{detect_line_ending, fingerprint},
-    editor_persistence::PersistedEditorBuffer,
+    editor_runtime::content::{detect_line_ending, fingerprint},
+    editor_runtime::persistence::PersistedEditorBuffer,
 };
 use sage_db::database::Database;
 use sage_domain::{editor::DocumentVersion, resource::ResourceRef};

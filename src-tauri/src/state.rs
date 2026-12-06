@@ -4,7 +4,7 @@ use sage_core::error::AppResult;
 
 use crate::project_registry::ProjectRegistryStore;
 use crate::{
-    editor_coordination::EditorOperationCoordinator, harnesses::HarnessCatalog,
+    editor_runtime::coordination::EditorOperationCoordinator, harnesses::HarnessCatalog,
     settings_store::SettingsStore,
 };
 use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId};

@@ -8,10 +8,10 @@ use uuid::Uuid;
 
 use super::create::MAX_PROJECT_NAME_CHARS;
 use super::*;
-use crate::chat_lifecycle::create::ChatCreateStore;
-use crate::editor_persistence::store::EditorBufferStore;
+use crate::chat::lifecycle::create::ChatCreateStore;
+use crate::editor_runtime::persistence::store::EditorBufferStore;
 use crate::project_registry::create::ProjectCreateStore;
-use crate::workbench_persistence::store::WorkbenchStore;
+use crate::workbench::persistence::store::WorkbenchStore;
 use crate::{editor, state::AppState};
 use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId, SageRootId};
 use sage_db::database::Database;
