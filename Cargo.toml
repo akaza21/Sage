@@ -70,7 +70,7 @@ serde = { version = "=1.0.229", features = ["derive"] }
 # build.
 serde_json = { version = "=1.0.151", features = ["preserve_order"] }
 sha2 = "=0.10.9"
-tauri = { version = "=2.11.5", features = ["unstable"] }
+tauri = { version = "=2.11.6", features = ["unstable"] }
 tauri-build = { version = "=2.6.3", features = [] }
 tauri-plugin-dialog = "=2.7.2"
 thiserror = "=2.0.19"
