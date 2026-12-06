@@ -1,10 +1,7 @@
 use std::path::Path;
 
+use sage_acp_store::project_seed;
 use sage_core::error::AppResult;
-use sage_db::error::SqliteResultExt;
-
-use rusqlite::{OptionalExtension, params};
-use sage_project::{conservative_overlap_key, persisted_path_text};
 
 pub(crate) fn insert_root(
     transaction: &rusqlite::Transaction<'_>,
@@ -13,21 +10,7 @@ pub(crate) fn insert_root(
     canonical: &Path,
     ordinal: i64,
 ) -> AppResult<()> {
-    transaction
-        .execute(
-            "INSERT INTO project_roots
-         (id, project_id, absolute_path, canonical_key, ordinal)
-         VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![
-                root_id,
-                project_id,
-                persisted_path_text(canonical)?,
-                conservative_overlap_key(canonical),
-                ordinal
-            ],
-        )
-        .db()?;
-    Ok(())
+    project_seed::insert_root(transaction, project_id, root_id, canonical, ordinal)
 }
 
 pub(crate) fn seed_project(
@@ -54,24 +37,13 @@ pub(crate) fn seed_empty_project(
     root_id: Option<&str>,
     now: i64,
 ) -> AppResult<()> {
-    transaction.execute("INSERT INTO acp_project_usage(project_id,chat_count,session_count,turn_count,item_count,fact_count,payload_bytes,revision) VALUES (?1,0,0,0,0,0,0,0)", [project_id]).db()?;
-    transaction.execute("INSERT INTO project_layouts(project_id,active_tab_id,selected_root_id,selected_relative_path,updated_at) VALUES (?1,NULL,?2,NULL,?3)", params![project_id,root_id,now]).db()?;
-    transaction.execute("INSERT INTO app_state(singleton,active_project_id,updated_at) VALUES (1,?1,?2) ON CONFLICT(singleton) DO UPDATE SET active_project_id=excluded.active_project_id,updated_at=excluded.updated_at", params![project_id,now]).db()?;
-    Ok(())
+    project_seed::seed_empty_project(transaction, project_id, root_id, now)
 }
 
 pub(super) fn active_project_in(
     transaction: &rusqlite::Transaction<'_>,
 ) -> AppResult<Option<String>> {
-    Ok(transaction
-        .query_row(
-            "SELECT active_project_id FROM app_state WHERE singleton = 1",
-            [],
-            |row| row.get(0),
-        )
-        .optional()
-        .db()?
-        .flatten())
+    project_seed::active_project_in(transaction)
 }
 
 #[cfg(test)]

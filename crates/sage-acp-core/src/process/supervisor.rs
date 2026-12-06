@@ -201,7 +201,56 @@ pub struct LaunchSpec {
     pub limits: TreeLimits,
     pub deadlines: ProcessDeadlines,
     pub absolute_cleanup_deadline: Option<Instant>,
-    pub test_after_artifact_verified: Option<Box<dyn Fn() + Send + Sync>>,
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) test_after_artifact_verified: Option<Box<dyn Fn() + Send + Sync>>,
+}
+
+impl LaunchSpec {
+    pub fn new(
+        binding_id: Uuid,
+        runtime_epoch: u64,
+        artifact: ArtifactExpectation,
+        fixed_args: BoundedOsArgs,
+        environment: BoundedEnvironment,
+        project_root: ProjectRootAuthority,
+        required_guarantee: RequiredContainment,
+    ) -> Self {
+        Self {
+            binding_id,
+            runtime_epoch,
+            artifact,
+            fixed_args,
+            environment,
+            project_root,
+            required_guarantee,
+            limits: TreeLimits::ade_0006a(),
+            deadlines: ProcessDeadlines::ade_0006a(),
+            absolute_cleanup_deadline: None,
+            #[cfg(any(test, feature = "test-support"))]
+            test_after_artifact_verified: None,
+        }
+    }
+
+    pub fn with_absolute_cleanup_deadline(mut self, deadline: Option<Instant>) -> Self {
+        self.absolute_cleanup_deadline = deadline;
+        self
+    }
+
+    pub fn has_test_after_artifact_verified(&self) -> bool {
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            self.test_after_artifact_verified.is_some()
+        }
+        #[cfg(not(any(test, feature = "test-support")))]
+        {
+            false
+        }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_test_after_artifact_verified(&mut self, hook: Box<dyn Fn() + Send + Sync>) {
+        self.test_after_artifact_verified = Some(hook);
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

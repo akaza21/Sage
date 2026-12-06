@@ -3,7 +3,7 @@ use uuid::Uuid;
 
 use super::{require_one, validate_chat_identifier};
 use crate::workbench_persistence::persist_layout_in;
-use sage_acp_store::chat_title::{ChatTitleSource, SIDE_CHAT_ID_PREFIX, placeholder_chat_title};
+use sage_acp_store::chat_title::{SIDE_CHAT_ID_PREFIX, placeholder_chat_title};
 use sage_acp_store::persisted_limits::MAX_RESTORED_TABS;
 use sage_core::{
     error::{AppError, AppResult},
@@ -197,20 +197,6 @@ pub(crate) fn insert_chat_with_identity(
             LIMITS.durable.chats_global
         )));
     }
-    let ordinal: i64 = transaction
-        .query_row(
-            "SELECT COALESCE(MAX(ordinal),-1)+1 FROM chats WHERE project_id=?1",
-            [project_id],
-            |row| row.get(0),
-        )
-        .db()?;
-    let position: i64 = transaction
-        .query_row(
-            "SELECT COALESCE(MAX(position),-1)+1 FROM workbench_tabs WHERE project_id=?1",
-            [project_id],
-            |row| row.get(0),
-        )
-        .db()?;
     let chat_id = if parent.is_some() {
         format!("{SIDE_CHAT_ID_PREFIX}{}", Uuid::new_v4())
     } else {
@@ -220,37 +206,18 @@ pub(crate) fn insert_chat_with_identity(
     };
     let title = placeholder_chat_title(&chat_id);
     let now = now_millis();
-    transaction
-        .execute(
-            "INSERT INTO chats(
-           id,project_id,ordinal,title,projection_revision,created_at,updated_at,title_source
-         ) VALUES (?1,?2,?3,?4,0,?5,?5,?6)",
-            params![
-                chat_id,
-                project_id,
-                ordinal,
-                title,
-                now,
-                ChatTitleSource::Default.as_str()
-            ],
-        )
-        .db()?;
-    transaction
-        .execute(
-            "INSERT INTO workbench_tabs(
-           id,project_id,kind,title,position,pinned,dirty,status,
-           metadata_json,created_at,updated_at
-         ) VALUES (?1,?2,'chat',?3,?4,0,0,'idle','{}',?5,?5)",
-            params![chat_id, project_id, title, position, now],
-        )
-        .db()?;
-    transaction
-        .execute(
-            "INSERT INTO chat_tabs(project_id,chat_id,tab_id,attached_at)
-         VALUES (?1,?2,?2,?3)",
-            params![project_id, chat_id, now],
-        )
-        .db()?;
+    let metadata = parent.map_or_else(
+        || "{}".to_owned(),
+        |parent| serde_json::json!({"ephemeral":true,"parentChatId":parent}).to_string(),
+    );
+    sage_acp_store::project_seed::insert_chat_records(
+        transaction,
+        project_id,
+        &chat_id,
+        title,
+        &metadata,
+        now,
+    )?;
     require_one(
         transaction
             .execute(
@@ -286,16 +253,5 @@ pub(crate) fn insert_chat_with_identity(
             .db()?,
         "global Chat capacity changed during Chat creation",
     )?;
-    if let Some(parent) = parent {
-        transaction
-            .execute(
-                "UPDATE workbench_tabs SET metadata_json=?2 WHERE id=?1",
-                params![
-                    chat_id,
-                    serde_json::json!({"ephemeral":true,"parentChatId":parent}).to_string()
-                ],
-            )
-            .db()?;
-    }
     Ok(chat_id)
 }

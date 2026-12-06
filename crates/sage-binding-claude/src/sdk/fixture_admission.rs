@@ -1,6 +1,6 @@
 use std::ffi::OsString;
 
-use sage_acp_core::process::{ProcessDeadlines, RequiredContainment, TreeLimits};
+use sage_acp_core::process::RequiredContainment;
 
 use super::*;
 
@@ -86,18 +86,14 @@ impl AdmittedClaudeSdkBinding {
         )
         .map_err(unavailable)?;
         selection.consume_one_shot().map_err(unavailable)?;
-        Ok(LaunchSpec {
+        Ok(LaunchSpec::new(
             binding_id,
-            runtime_epoch: epoch,
+            epoch,
             artifact,
             fixed_args,
             environment,
-            project_root: root,
-            required_guarantee: RequiredContainment::EnforcedTree,
-            limits: TreeLimits::ade_0006a(),
-            deadlines: ProcessDeadlines::ade_0006a(),
-            absolute_cleanup_deadline: None,
-            test_after_artifact_verified: None,
-        })
+            root,
+            RequiredContainment::EnforcedTree,
+        ))
     }
 }

@@ -10,12 +10,19 @@ use sage_db::database::Database;
 #[cfg(any(test, feature = "test-support"))]
 use crate::bindings::codex::CodexBindingRegistration;
 
-use super::AcpService;
 #[cfg(all(windows, feature = "fixture"))]
 use super::CharacterizationBinding;
+use super::{AcpHost, AcpService, chat_title};
+
+#[derive(Default)]
+pub struct ServiceHostConfig {
+    pub host: Option<Arc<dyn AcpHost>>,
+    pub title_settings: Option<chat_title::TitleSettings>,
+}
 
 pub(super) struct ServiceConfiguration {
     pub(super) registry: Arc<BindingRegistry>,
+    pub(super) host_config: ServiceHostConfig,
     #[cfg(all(windows, feature = "fixture"))]
     pub(super) characterization: Option<CharacterizationBinding>,
 }
@@ -35,6 +42,7 @@ impl AcpService {
             database,
             sink,
             Arc::new(BindingRegistry::default()),
+            ServiceHostConfig::default(),
         )
     }
 
@@ -42,6 +50,7 @@ impl AcpService {
         database: Database,
         sink: Arc<dyn NotificationSink>,
         registry: Arc<BindingRegistry>,
+        host_config: ServiceHostConfig,
     ) -> Result<Self, StoreError> {
         let notifier = Arc::new(ProjectionNotifier::start_with(sink, sage_core::rt::spawn));
         Self::build(
@@ -50,6 +59,7 @@ impl AcpService {
             Some(notifier),
             ServiceConfiguration {
                 registry,
+                host_config,
                 #[cfg(all(windows, feature = "fixture"))]
                 characterization: None,
             },
@@ -67,6 +77,7 @@ impl AcpService {
             None,
             ServiceConfiguration {
                 registry,
+                host_config: ServiceHostConfig::default(),
                 #[cfg(all(windows, feature = "fixture"))]
                 characterization: None,
             },
@@ -106,6 +117,7 @@ impl AcpService {
             None,
             ServiceConfiguration {
                 registry,
+                host_config: ServiceHostConfig::default(),
                 #[cfg(all(windows, feature = "fixture"))]
                 characterization: None,
             },
@@ -118,6 +130,7 @@ impl AcpService {
         sink: Arc<dyn NotificationSink>,
         binding: CharacterizationBinding,
         registry: Arc<BindingRegistry>,
+        host_config: ServiceHostConfig,
     ) -> Result<Self, StoreError> {
         let notifier = Arc::new(ProjectionNotifier::start_with(sink, sage_core::rt::spawn));
         Self::build(
@@ -126,6 +139,7 @@ impl AcpService {
             Some(notifier),
             ServiceConfiguration {
                 registry,
+                host_config,
                 characterization: Some(binding),
             },
         )
@@ -143,6 +157,7 @@ impl AcpService {
             None,
             ServiceConfiguration {
                 registry,
+                host_config: ServiceHostConfig::default(),
                 characterization: Some(binding),
             },
         )

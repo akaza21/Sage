@@ -153,7 +153,7 @@ fn windows_verified_artifact_replacement_literal_observer() {
     let executed = Arc::clone(&replacement_executed);
     let hook_path = copy.clone();
     let hook_replacement = replacement.clone();
-    spec.test_after_artifact_verified = Some(Box::new(move || {
+    spec.set_test_after_artifact_verified(Box::new(move || {
         attempted.store(true, Ordering::SeqCst);
         let replaced = replace_file(&hook_path, &hook_replacement);
         if !replaced {

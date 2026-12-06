@@ -59,7 +59,7 @@ impl super::AcpService {
     }
 
     pub fn enable_browser(&self) {
-        let Some(host) = self.host.get().cloned() else {
+        let Some(host) = self.host.clone() else {
             return;
         };
         self.browser_attachments

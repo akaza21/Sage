@@ -117,6 +117,7 @@ pub use codex_auth::{CodexAuthAction, CodexAuthManager, PreparedCodexAuth};
 use codex_discovery::CodexDiscoveryManager;
 pub use codex_launch_failure::CodexLaunchSetupError;
 use configuration::ServiceConfiguration;
+pub use configuration::ServiceHostConfig;
 use intent_snapshot::load_intent_snapshot;
 pub use renderer_recreation::RendererRecreationUsage;
 
@@ -144,12 +145,12 @@ pub struct AcpService {
         >,
     >,
     browser_attachments: crate::browser::attachment::BrowserAttachments,
-    host: std::sync::OnceLock<Arc<dyn AcpHost>>,
+    host: Option<Arc<dyn AcpHost>>,
     agents_mcp: AtomicBool,
     browser_enabled: AtomicBool,
     registry: Arc<BindingRegistry>,
     title_admission: Arc<chat_title::TitleAdmission>,
-    title_settings: Mutex<Option<chat_title::TitleSettings>>,
+    title_settings: Option<chat_title::TitleSettings>,
     codex_gate: Arc<codex_operation::CodexOperationGate>,
     codex_discovery: Arc<CodexDiscoveryManager>,
     codex_auth: Arc<CodexAuthManager>,

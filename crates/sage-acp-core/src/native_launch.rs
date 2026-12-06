@@ -5,8 +5,7 @@ use std::ffi::OsString;
 use uuid::Uuid;
 
 use crate::process::{
-    ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec, ProcessDeadlines,
-    RequiredContainment, TreeLimits,
+    ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec, RequiredContainment,
 };
 use sage_project::ProjectRootAuthority;
 
@@ -49,21 +48,17 @@ pub fn contained_launch_spec(
     environment: BoundedEnvironment,
     project_root: ProjectRootAuthority,
 ) -> LaunchSpec {
-    LaunchSpec {
+    LaunchSpec::new(
         binding_id,
         runtime_epoch,
         artifact,
         fixed_args,
         environment,
         project_root,
-        required_guarantee: if cfg!(windows) {
+        if cfg!(windows) {
             RequiredContainment::EnforcedTree
         } else {
             RequiredContainment::TrustedCooperativeTree
         },
-        limits: TreeLimits::ade_0006a(),
-        deadlines: ProcessDeadlines::ade_0006a(),
-        absolute_cleanup_deadline: None,
-        test_after_artifact_verified: None,
-    }
+    )
 }

@@ -65,8 +65,7 @@ pub(crate) struct CodexSharedHostPool(Mutex<PoolState>);
 
 impl CodexSharedHostPool {
     pub(in crate::service) fn can_share(spec: &LaunchSpec) -> bool {
-        #[cfg(all(test, windows))]
-        if spec.test_after_artifact_verified.is_some() {
+        if spec.has_test_after_artifact_verified() {
             return false;
         }
         spec.fixed_args.as_slice() == [std::ffi::OsStr::new("app-server")]

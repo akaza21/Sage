@@ -69,27 +69,23 @@ pub(super) fn retire_preview(host: Option<&Arc<dyn AcpHost>>, owner: &RuntimeOwn
 }
 
 impl AcpService {
-    pub fn set_host(&self, host: Arc<dyn AcpHost>) {
-        let _ = self.host.set(host);
-    }
-
     pub fn enable_agents_mcp(&self) {
         self.agents_mcp.store(true, Ordering::Release);
     }
 
     pub(super) fn app_host(&self) -> Option<&Arc<dyn AcpHost>> {
-        self.host.get()
+        self.host.as_ref()
     }
 
     pub(super) fn agents_host(&self) -> Option<&Arc<dyn AcpHost>> {
         self.host
-            .get()
+            .as_ref()
             .filter(|_| self.agents_mcp.load(Ordering::Acquire))
     }
 
     pub(super) fn browser_host(&self) -> Option<&Arc<dyn AcpHost>> {
         self.host
-            .get()
+            .as_ref()
             .filter(|_| self.browser_enabled.load(Ordering::Acquire))
     }
 }

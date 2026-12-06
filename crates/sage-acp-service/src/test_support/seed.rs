@@ -1,7 +1,7 @@
 use std::path::Path;
 
-use rusqlite::{OptionalExtension, Transaction, params};
-use sage_acp_store::chat_title::{ChatTitleSource, SIDE_CHAT_ID_PREFIX, placeholder_chat_title};
+use rusqlite::{OptionalExtension, params};
+use sage_acp_store::project_seed;
 use sage_core::{error::AppResult, time::now_millis};
 use sage_db::{database::Database, error::SqliteResultExt};
 use sage_domain::{
@@ -9,7 +9,6 @@ use sage_domain::{
     project::{ProjectRootSummary, ProjectSummary, ProjectSwitchRequest},
     resource::ResourceRef,
 };
-use sage_project::{conservative_overlap_key, persisted_path_text};
 use uuid::Uuid;
 
 pub struct BootstrapProject {
@@ -55,42 +54,10 @@ impl ProjectCreateStore for Database {
         let now = now_millis();
         let mut connection = self.write_connection()?;
         let transaction = connection.transaction().db()?;
-        transaction
-            .execute(
-                "INSERT INTO projects(id,name,created_at,updated_at,last_opened_at) VALUES (?1,?2,?3,?3,?3)",
-                params![project_id, name, now],
-            )
-            .db()?;
-        transaction
-            .execute(
-                "INSERT INTO project_roots(id,project_id,absolute_path,canonical_key,ordinal) VALUES (?1,?2,?3,?4,0)",
-                params![
-                    root_id,
-                    project_id,
-                    persisted_path_text(&root)?,
-                    conservative_overlap_key(&root)
-                ],
-            )
-            .db()?;
-        transaction
-            .execute(
-                "INSERT INTO acp_project_usage(project_id,chat_count,session_count,turn_count,item_count,fact_count,payload_bytes,revision) VALUES (?1,0,0,0,0,0,0,0)",
-                [&project_id],
-            )
-            .db()?;
-        transaction
-            .execute(
-                "INSERT INTO project_layouts(project_id,active_tab_id,selected_root_id,selected_relative_path,updated_at) VALUES (?1,NULL,?2,NULL,?3)",
-                params![project_id, root_id, now],
-            )
-            .db()?;
-        transaction
-            .execute(
-                "INSERT INTO app_state(singleton,active_project_id,updated_at) VALUES (1,?1,?2) ON CONFLICT(singleton) DO UPDATE SET active_project_id=excluded.active_project_id,updated_at=excluded.updated_at",
-                params![project_id, now],
-            )
-            .db()?;
-        insert_chat(&transaction, &project_id, None)?;
+        project_seed::insert_project_row(&transaction, &project_id, &name, now)?;
+        project_seed::insert_root(&transaction, &project_id, &root_id, &root, 0)?;
+        project_seed::seed_empty_project(&transaction, &project_id, Some(&root_id), now)?;
+        project_seed::seed_chat_in(&transaction, &project_id, None, now)?;
         transaction.commit().db()?;
         Ok(ProjectSummary {
             is_internal: false,
@@ -176,55 +143,8 @@ impl ChatCreateStore for Database {
     ) -> AppResult<String> {
         let mut connection = self.write_connection()?;
         let transaction = connection.transaction().db()?;
-        let chat_id = insert_chat(&transaction, project_id, parent)?;
+        let chat_id = project_seed::seed_chat_in(&transaction, project_id, parent, now_millis())?;
         transaction.commit().db()?;
         Ok(chat_id)
     }
-}
-
-fn insert_chat(
-    transaction: &Transaction<'_>,
-    project_id: &str,
-    parent: Option<&str>,
-) -> AppResult<String> {
-    let chat_id = match parent {
-        Some(_) => format!("{SIDE_CHAT_ID_PREFIX}{}", Uuid::new_v4()),
-        None => Uuid::new_v4().to_string(),
-    };
-    let title = placeholder_chat_title(&chat_id);
-    let now = now_millis();
-    let metadata = parent.map_or_else(
-        || "{}".to_owned(),
-        |parent| serde_json::json!({"ephemeral": true, "parentChatId": parent}).to_string(),
-    );
-    transaction
-        .execute(
-            "INSERT INTO chats(id,project_id,ordinal,title,projection_revision,created_at,updated_at,title_source)
-             VALUES (?1,?2,(SELECT COALESCE(MAX(ordinal),-1)+1 FROM chats WHERE project_id=?2),?3,0,?4,?4,?5)",
-            params![chat_id, project_id, title, now, ChatTitleSource::Default.as_str()],
-        )
-        .db()?;
-    transaction
-        .execute(
-            "INSERT INTO workbench_tabs(id,project_id,kind,title,position,pinned,dirty,status,metadata_json,created_at,updated_at)
-             VALUES (?1,?2,'chat',?3,(SELECT COALESCE(MAX(position),-1)+1 FROM workbench_tabs WHERE project_id=?2),0,0,'idle',?4,?5,?5)",
-            params![chat_id, project_id, title, metadata, now],
-        )
-        .db()?;
-    transaction
-        .execute(
-            "INSERT INTO chat_tabs(project_id,chat_id,tab_id,attached_at) VALUES (?1,?2,?2,?3)",
-            params![project_id, chat_id, now],
-        )
-        .db()?;
-    for statement in [
-        "UPDATE project_layouts SET active_tab_id=?2,updated_at=?3 WHERE project_id=?1",
-        "UPDATE acp_project_usage SET chat_count=chat_count+1,revision=revision+1 WHERE project_id=?1 AND ?2 IS NOT NULL AND ?3 IS NOT NULL",
-        "UPDATE acp_store_usage SET chat_count=chat_count+1,revision=revision+1 WHERE singleton=1 AND ?1 IS NOT NULL AND ?2 IS NOT NULL AND ?3 IS NOT NULL",
-    ] {
-        transaction
-            .execute(statement, params![project_id, chat_id, now])
-            .db()?;
-    }
-    Ok(chat_id)
 }

@@ -10,8 +10,8 @@ use uuid::Uuid;
 
 use super::*;
 use crate::process::{
-    ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec, ProcessDeadlines,
-    RequiredContainment, TreeCapacityPool, TreeExit, TreeLimits,
+    ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec, RequiredContainment,
+    TreeCapacityPool, TreeExit,
 };
 use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId, SageRootId};
 use sage_process::error::LaunchError;
@@ -30,26 +30,21 @@ fn shell_spec(script: &str) -> LaunchSpec {
         }
         hash.update(&chunk[..read]);
     }
-    LaunchSpec {
-        binding_id: Uuid::nil(),
-        runtime_epoch: 7,
-        artifact: ArtifactExpectation::new(Uuid::nil(), path, hash.finalize().into(), bytes)
-            .unwrap(),
-        fixed_args: BoundedOsArgs::new(vec![OsString::from("-c"), OsString::from(script)]).unwrap(),
-        environment: BoundedEnvironment::new(Vec::new()).unwrap(),
-        project_root: ProjectRootAuthority::for_test(
+    LaunchSpec::new(
+        Uuid::nil(),
+        7,
+        ArtifactExpectation::new(Uuid::nil(), path, hash.finalize().into(), bytes).unwrap(),
+        BoundedOsArgs::new(vec![OsString::from("-c"), OsString::from(script)]).unwrap(),
+        BoundedEnvironment::new(Vec::new()).unwrap(),
+        ProjectRootAuthority::for_test(
             SageProjectId::parse("project-unix-process").unwrap(),
             ProjectGeneration::ZERO,
             SageRootId::parse("root-unix-process").unwrap(),
             &std::env::current_dir().unwrap(),
         )
         .unwrap(),
-        required_guarantee: RequiredContainment::TrustedCooperativeTree,
-        limits: TreeLimits::ade_0006a(),
-        deadlines: ProcessDeadlines::ade_0006a(),
-        absolute_cleanup_deadline: None,
-        test_after_artifact_verified: None,
-    }
+        RequiredContainment::TrustedCooperativeTree,
+    )
 }
 
 #[test]

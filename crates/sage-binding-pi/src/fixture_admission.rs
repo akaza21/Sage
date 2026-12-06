@@ -4,7 +4,7 @@ use sha2::{Digest, Sha256};
 
 use sage_acp_core::{
     adapter::AdapterRuntimeError,
-    process::{BoundedEnvironment, LaunchSpec, ProcessDeadlines, RequiredContainment, TreeLimits},
+    process::{BoundedEnvironment, LaunchSpec, RequiredContainment},
 };
 
 pub const PI_FIXTURE_BINDING_ID: &str = "pi-rpc";
@@ -98,18 +98,14 @@ impl PiFixtureBinding {
         self.selection
             .consume_one_shot()
             .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
-        Ok(LaunchSpec {
+        Ok(LaunchSpec::new(
             binding_id,
-            runtime_epoch: epoch,
+            epoch,
             artifact,
             fixed_args,
             environment,
-            project_root: root,
-            required_guarantee: RequiredContainment::EnforcedTree,
-            limits: TreeLimits::ade_0006a(),
-            deadlines: ProcessDeadlines::ade_0006a(),
-            absolute_cleanup_deadline: None,
-            test_after_artifact_verified: None,
-        })
+            root,
+            RequiredContainment::EnforcedTree,
+        ))
     }
 }
