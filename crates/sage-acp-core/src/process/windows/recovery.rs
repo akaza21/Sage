@@ -242,6 +242,8 @@ impl LaunchRecovery {
             #[cfg(feature = "fixture")]
             characterization_observation: Mutex::new(CharacterizationObservationState::default()),
             runtime_epoch: tracker.runtime_epoch(),
+            #[cfg(any(debug_assertions, feature = "diagnostics", feature = "fixture"))]
+            identity_receipt: std::sync::OnceLock::new(),
             spawn_timing,
         };
         Ok(RunningTree::new(

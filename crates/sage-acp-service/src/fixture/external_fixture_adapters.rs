@@ -12,8 +12,7 @@ use crate::{
     bindings::adapter::ResourceMapper,
     ipc::{IntentSnapshot, ProjectionChangedV1},
     process::{
-        ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec, ProcessDeadlines,
-        RequiredContainment, TreeLimits,
+        ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec, RequiredContainment,
     },
     runtime::{
         ProjectIntentAuthority, ProjectionPublishError, ProjectionPublishStatus,
@@ -127,37 +126,28 @@ pub(super) fn launch_spec(
     digest: [u8; 32],
     fixture_byte_len: usize,
 ) -> LaunchSpec {
-    LaunchSpec {
-        binding_id: Uuid::nil(),
-        runtime_epoch: epoch.get(),
-        artifact: ArtifactExpectation::new(
-            Uuid::nil(),
-            fixture_path,
-            digest,
-            fixture_byte_len as u64,
-        )
-        .unwrap(),
-        fixed_args: BoundedOsArgs::new(vec![
+    LaunchSpec::new(
+        Uuid::nil(),
+        epoch.get(),
+        ArtifactExpectation::new(Uuid::nil(), fixture_path, digest, fixture_byte_len as u64)
+            .unwrap(),
+        BoundedOsArgs::new(vec![
             OsString::from("--case"),
             OsString::from(case_id),
             OsString::from("--seed"),
             OsString::from("0"),
         ])
         .unwrap(),
-        environment: BoundedEnvironment::new(Vec::new()).unwrap(),
-        project_root: ProjectRootAuthority::for_test(
+        BoundedEnvironment::new(Vec::new()).unwrap(),
+        ProjectRootAuthority::for_test(
             SageProjectId::parse("project-external-fixture").unwrap(),
             ProjectGeneration::ZERO,
             SageRootId::parse("root-external-fixture").unwrap(),
             &std::env::current_dir().unwrap(),
         )
         .unwrap(),
-        required_guarantee: RequiredContainment::EnforcedTree,
-        limits: TreeLimits::ade_0006a(),
-        deadlines: ProcessDeadlines::ade_0006a(),
-        absolute_cleanup_deadline: None,
-        test_after_artifact_verified: None,
-    }
+        RequiredContainment::EnforcedTree,
+    )
 }
 
 pub(super) fn send_started(database: &Database, session: &SageAgentSessionId) -> i64 {

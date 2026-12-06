@@ -1,7 +1,6 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use rusqlite::params;
 use sage_core::{
     error::{AppError, AppResult},
     time::now_millis,
@@ -131,13 +130,7 @@ fn create_project_with_intent(
             "project registry reached its {MAX_PROJECTS}-project limit"
         )));
     }
-    transaction
-        .execute(
-            "INSERT INTO projects(id, name, created_at, updated_at, last_opened_at)
-             VALUES (?1, ?2, ?3, ?3, ?3)",
-            params![project_id, name, now],
-        )
-        .db()?;
+    sage_acp_store::project_seed::insert_project_row(&transaction, &project_id, name, now)?;
     let mut first_root_id = None;
     for (ordinal, root) in (0_i64..).zip(&roots) {
         let root_id = Uuid::new_v4().to_string();

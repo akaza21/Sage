@@ -19,10 +19,6 @@ pub fn npm_package_bin(npm_root: &Path, package: &str, name: &str) -> Option<Pat
     npm_package_bin_from_manifest(npm_root, package, name, &manifest)
 }
 
-#[cfg_attr(
-    not(any(windows, test)),
-    expect(dead_code, reason = "only the Windows build uses it")
-)]
 pub fn npm_package_bin_from_manifest(
     npm_root: &Path,
     package: &str,

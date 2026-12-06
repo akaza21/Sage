@@ -31,11 +31,17 @@ pub fn use_profile_copy(resources: Option<PathBuf>, dir: PathBuf) {
     start_profile_copy(RESOURCES.get_or_init(|| resources).clone(), dir);
 }
 
+#[cfg(any(test, debug_assertions))]
 pub fn checkout_root() -> Option<PathBuf> {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
         .nth(2)
         .map(Path::to_path_buf)
+}
+
+#[cfg(not(any(test, debug_assertions)))]
+pub fn checkout_root() -> Option<PathBuf> {
+    None
 }
 
 pub fn start_profile_copy(resources: Option<PathBuf>, dir: PathBuf) {
@@ -111,7 +117,18 @@ fn bundled(root: PathBuf) -> Result<PathBuf, Unavailable> {
 }
 
 fn resource_root() -> Option<PathBuf> {
-    RESOURCES.get().cloned().unwrap_or_else(checkout_root)
+    if let Some(resources) = RESOURCES.get() {
+        return resources.clone();
+    }
+    #[cfg(any(test, debug_assertions))]
+    {
+        checkout_root()
+    }
+    #[cfg(not(any(test, debug_assertions)))]
+    {
+        tracing::error!("Pi bridge queried before use_profile_copy initialized resources");
+        None
+    }
 }
 
 fn write_profile_copy(dir: &Path) -> Result<PathBuf, Unavailable> {

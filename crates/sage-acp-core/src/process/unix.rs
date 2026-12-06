@@ -22,7 +22,7 @@ mod spawn;
 
 pub use containment::TreeControl;
 pub use reap::LaunchRecovery;
-pub(super) use spawn::launch;
+pub(in crate::process) use spawn::launch;
 
 pub struct StdinEndpoint(Option<ChildStdin>);
 
@@ -139,26 +139,21 @@ pub fn launch_shell_for_test(runtime_epoch: u64, script: &str) -> RunningTree {
         &std::env::current_dir().unwrap(),
     )
     .unwrap();
-    let spec = super::LaunchSpec {
-        binding_id: Uuid::nil(),
+    let spec = super::LaunchSpec::new(
+        Uuid::nil(),
         runtime_epoch,
-        artifact: super::ArtifactExpectation::new(
+        super::ArtifactExpectation::new(
             Uuid::nil(),
             executable,
             digest.finalize().into(),
             byte_len,
         )
         .unwrap(),
-        fixed_args: super::BoundedOsArgs::new(vec![OsString::from("-c"), OsString::from(script)])
-            .unwrap(),
-        environment: super::BoundedEnvironment::new(Vec::new()).unwrap(),
+        super::BoundedOsArgs::new(vec![OsString::from("-c"), OsString::from(script)]).unwrap(),
+        super::BoundedEnvironment::new(Vec::new()).unwrap(),
         project_root,
-        required_guarantee: super::RequiredContainment::TrustedCooperativeTree,
-        limits: super::TreeLimits::ade_0006a(),
-        deadlines: super::ProcessDeadlines::ade_0006a(),
-        absolute_cleanup_deadline: None,
-        test_after_artifact_verified: None,
-    };
+        super::RequiredContainment::TrustedCooperativeTree,
+    );
     let pool = super::TreeCapacityPool::isolated_ade_0006a();
     launch(&spec, pool.try_acquire(spec.limits.descendants).unwrap()).unwrap()
 }

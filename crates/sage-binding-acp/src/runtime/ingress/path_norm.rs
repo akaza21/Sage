@@ -44,9 +44,10 @@ pub(in super::super) fn normalize_acp_path_lexical(raw: &str) -> Option<PathBuf>
         let rest: String = chars.map(|ch| if ch == '/' { '\\' } else { ch }).collect();
         text = format!("{drive}{rest}");
         let path = PathBuf::from(&text);
-        if path
-            .components()
-            .any(|part| matches!(part, Component::ParentDir))
+        if text.split('\\').any(|part| part == "..")
+            || path
+                .components()
+                .any(|part| matches!(part, Component::ParentDir))
         {
             return None;
         }
@@ -114,6 +115,13 @@ fn canonical_or_clean(path: PathBuf) -> PathBuf {
     #[cfg(not(windows))]
     {
         if let Some(text) = resolved.to_str() {
+            if starts_with_windows_drive(text) {
+                let mut normalized = text.to_owned();
+                while normalized.len() > 3 && normalized.ends_with('\\') {
+                    normalized.pop();
+                }
+                return PathBuf::from(normalized);
+            }
             let trimmed = text.trim_end_matches('/');
             if !trimmed.is_empty() {
                 return PathBuf::from(trimmed);

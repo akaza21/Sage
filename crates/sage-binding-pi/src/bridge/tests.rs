@@ -297,6 +297,14 @@ fn pi_bridge_without_bundled_resource_loads_an_exact_profile_copy() {
 }
 
 #[test]
+fn pi_bridge_installed_with_uninitialized_resources_and_profile_returns_missing() {
+    assert_eq!(
+        install::installed_with(install::BRIDGE_PI_VERSION, None, None),
+        Err(install::Unavailable::Missing)
+    );
+}
+
+#[test]
 fn pi_bridge_lone_binary_startup_writes_the_copy_launch_finds() {
     let lone_binary = Fixture::new();
     let profile = Fixture::new();

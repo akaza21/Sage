@@ -16,18 +16,8 @@ use sage_db::database::Database;
 use super::{AcpService, CodexAuthManager, CodexDiscoveryManager, ServiceConfiguration};
 
 impl AcpService {
-    pub fn set_title_settings(&self, settings: super::chat_title::TitleSettings) {
-        *self
-            .title_settings
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(settings);
-    }
-
     pub(super) fn title_settings(&self) -> Option<super::chat_title::TitleSettings> {
-        self.title_settings
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
+        self.title_settings.clone()
     }
 
     pub(super) fn build(
@@ -101,7 +91,7 @@ impl AcpService {
             file_stage_reader: Arc::new(tokio::sync::Mutex::new(())),
             browser_permissions: std::sync::Mutex::new(std::collections::HashMap::new()),
             browser_attachments: crate::browser::attachment::BrowserAttachments::default(),
-            host: std::sync::OnceLock::new(),
+            host: configuration.host_config.host,
             agents_mcp: AtomicBool::new(false),
             browser_enabled: AtomicBool::new(false),
             database,
@@ -115,7 +105,7 @@ impl AcpService {
             page_reads: super::PageReadAdmission::default(),
             registry: configuration.registry,
             title_admission: Arc::default(),
-            title_settings: std::sync::Mutex::new(None),
+            title_settings: configuration.host_config.title_settings,
             codex_gate,
             codex_discovery,
             codex_auth,

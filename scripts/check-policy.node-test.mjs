@@ -139,7 +139,7 @@ test("production Cargo defaults cannot admit the characterization fixture", () =
     cargoFeaturePolicyErrors(
       valid.replace(
         "acp-fixture = []",
-        'acp-fixture = ["sage-acp-protocol/fixture"]',
+        'acp-fixture = ["dep:sage-test-fixtures", "sage-acp-protocol/fixture", "sage-test-fixtures/fixture"]',
       ),
     ),
     [],
@@ -147,6 +147,7 @@ test("production Cargo defaults cannot admit the characterization fixture", () =
   for (const broken of [
     valid.replace("default = []", 'default = ["acp-fixture"]'),
     valid.replace("acp-fixture = []", 'acp-fixture = ["serde/std"]'),
+    valid.replace("acp-fixture = []", 'acp-fixture = ["dep:sage-core"]'),
     valid.replace(
       'custom-protocol = ["tauri/custom-protocol"]',
       "custom-protocol = []",

@@ -8,21 +8,12 @@ import {
 import { afterEach, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../../app/store";
 import { desktop } from "../../services/desktop";
+import { registerWorkbenchSlots } from "../../shared/state/workbenchSlots";
+import { registerShellWorkbenchSlots } from "../../workbench/registerShellWorkbenchSlots";
 import { ComposerBranchChip } from "./ComposerBranchChip";
-import type * as LazyPartsModule from "./lazyParts";
-
-const loader = vi.hoisted(() => ({
-  load: async () => import("../../workbench/StatusBarDetails"),
-}));
-vi.mock("./lazyParts", async (original) => {
-  const actual = await original<typeof LazyPartsModule>();
-  return {
-    ...actual,
-    lazyParts: () => actual.lazyParts(() => loader.load()),
-  };
-});
 
 afterEach(() => {
+  registerShellWorkbenchSlots();
   useWorkbenchStore.setState(useWorkbenchStore.getInitialState(), true);
 });
 
@@ -63,12 +54,14 @@ function seedRepository(store = useWorkbenchStore) {
 it("retries a rejected branch menu import from the trigger and opens the recovered menu", async () => {
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   let first = true;
-  vi.spyOn(loader, "load").mockImplementation(async () => {
-    if (first) {
-      first = false;
-      throw new Error("Chunk unavailable");
-    }
-    return import("../../workbench/StatusBarDetails");
+  registerWorkbenchSlots({
+    preloadBranchList: async () => {
+      if (first) {
+        first = false;
+        throw new Error("Chunk unavailable");
+      }
+      return import("../../workbench/StatusBarDetails");
+    },
   });
   seedRepository();
   render(<ComposerBranchChip disabled={false} />);

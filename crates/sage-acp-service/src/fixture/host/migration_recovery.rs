@@ -37,7 +37,7 @@ const WINDOWS_ONLY_MIGRATION_OBLIGATIONS: &[PlatformObligation] = &[
 pub(crate) const EXPLICIT_WINDOWS_ONLY_CASE_IDS: &[&str] = &[];
 
 #[cfg(not(windows))]
-pub const EXPLICIT_WINDOWS_ONLY_CASE_IDS: &[&str] = &[
+pub(crate) const EXPLICIT_WINDOWS_ONLY_CASE_IDS: &[&str] = &[
     "migration-backup-failpoint-rollback",
     "migration-retirement-prefixes",
 ];
@@ -58,7 +58,7 @@ pub(crate) const CASE_IDS: &[&str] = &[
 ];
 
 #[cfg(not(windows))]
-pub const CASE_IDS: &[&str] = &["migration-recovery-insufficient-space"];
+pub(crate) const CASE_IDS: &[&str] = &["migration-recovery-insufficient-space"];
 
 #[cfg(windows)]
 pub(crate) fn execute(case: &FrozenCase) -> Value {
@@ -72,7 +72,7 @@ pub(crate) fn execute(case: &FrozenCase) -> Value {
 }
 
 #[cfg(not(windows))]
-pub fn execute(case: &FrozenCase) -> Value {
+pub(crate) fn execute(case: &FrozenCase) -> Value {
     assert_eq!(case.id, "migration-recovery-insufficient-space");
     let steps: Vec<Value> = serde_json::from_str(case.steps_json).unwrap();
     insufficient_space(&steps)

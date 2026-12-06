@@ -38,15 +38,65 @@ function jobIds(workflow) {
   );
 }
 
+function cargoCommands(block) {
+  const lines = block.split("\n");
+  const commands = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const match = lines[i].match(/^(\s*)(-\s*)?run:\s*(.*)$/u);
+    if (!match) continue;
+    const keyIndent = match[1].length + (match[2] ? match[2].length : 0);
+    const value = match[3].trim();
+    if (/^[|>][+-]?$/u.test(value)) {
+      for (i += 1; i < lines.length; i += 1) {
+        const line = lines[i];
+        if (!line.trim()) continue;
+        const indent = line.match(/^(\s*)/u)[1].length;
+        if (indent <= keyIndent) {
+          i -= 1;
+          break;
+        }
+        const trimmed = line.trim();
+        if (trimmed.startsWith("cargo ")) commands.push(trimmed);
+      }
+      continue;
+    }
+    const unquoted = value.replace(/^(["'])(.*)\1$/u, "$2");
+    if (unquoted.startsWith("cargo ")) commands.push(unquoted);
+  }
+  return commands;
+}
+
+function jobIfExpression(block) {
+  const lines = block.split("\n");
+  for (let i = 0; i < lines.length; i += 1) {
+    const match = lines[i].match(/^ {4}if:\s*(.*)$/u);
+    if (!match) continue;
+    const value = match[1].trim();
+    if (/^[|>][+-]?$/u.test(value)) {
+      const parts = [];
+      for (i += 1; i < lines.length; i += 1) {
+        const line = lines[i];
+        if (!line.trim()) continue;
+        if (!/^ {6}/u.test(line)) break;
+        parts.push(line.trim());
+      }
+      return { folded: true, expression: parts.join(" ") };
+    }
+    return { folded: false, expression: value };
+  }
+  return null;
+}
+
 const formatCommand = "cargo fmt --all -- --check";
 const clippyCommand =
   'cargo clippy --workspace --all-targets --features "${{ matrix.lint-features }}" -- -D warnings';
 const clippyLibCommand =
   'cargo clippy --workspace --lib --features "${{ matrix.lint-features }}" -- -D warnings';
+const macheteCommand = "cargo machete";
 const rustTestPhases = [
-  'cargo test --workspace --features "${{ matrix.test-features }}" -- --skip commands::git::mutation::tests:: --skip app_preview',
-  'cargo test --workspace --features "${{ matrix.test-features }}" commands::git::mutation::tests:: -- --test-threads=1',
-  'cargo test --workspace --features "${{ matrix.test-features }}" app_preview -- --test-threads=1',
+  'cargo nextest run --workspace --features "${{ matrix.test-features }}" --no-fail-fast -E "not (test(~commands::git::mutation::tests::) | test(~app_preview))"',
+  'cargo nextest run --workspace --features "${{ matrix.test-features }}" --no-fail-fast --test-threads=1 -E "test(~commands::git::mutation::tests::)"',
+  'cargo nextest run --workspace --features "${{ matrix.test-features }}" --no-fail-fast --test-threads=1 -E "test(~app_preview)"',
 ];
 const rustJobs = ["rust-lint", "rust", "rust-bridge"];
 const runnerPlatforms = {
@@ -62,28 +112,51 @@ const bridgeTestCommand =
 
 test("Rust CI runs the supported feature phases in strict job order", async () => {
   const workflow = await rustWorkflow();
-  const cargoCommands = (job) =>
-    jobBlock(workflow, job)
-      .split("\n")
-      .map((line) => line.trim().replace(/^-\s*/, ""))
-      .filter((line) => /^run: ["']?cargo /u.test(line))
-      .map((line) =>
-        line.slice("run: ".length).replace(/^(["'])(.*)\1$/u, "$2"),
-      );
+  const lintBlock = jobBlock(workflow, "rust-lint");
+  const testBlock = jobBlock(workflow, "rust");
+  const bridgeBlock = jobBlock(workflow, "rust-bridge");
 
-  // The Rust lane runs as three jobs on separate runners.
   assert.deepEqual(
-    Object.fromEntries(rustJobs.map((job) => [job, cargoCommands(job)])),
+    Object.fromEntries(
+      rustJobs.map((job) => [job, cargoCommands(jobBlock(workflow, job))]),
+    ),
     {
       "rust-lint": [
         formatCommand,
         clippyCommand,
         clippyLibCommand,
         bridgeClippyCommand,
+        macheteCommand,
       ],
       rust: rustTestPhases,
       "rust-bridge": [bridgeTestCommand, releaseCheckCommand],
     },
+  );
+
+  assert.match(lintBlock, /tool: cargo-machete@0\.9\.1/);
+  assert.match(
+    lintBlock,
+    /taiki-e\/install-action@[0-9a-f]{40}[^\n]*\n\s+if: runner\.os == 'Linux'\n\s+with:\n\s+tool: cargo-modules@0\.27\.0/,
+  );
+  assert.match(
+    lintBlock,
+    /if: runner\.os == 'Linux'\n\s+run: \|[\s\S]*?node scripts\/rust-module-cycles\.mjs --require-tool/,
+  );
+
+  assert.match(testBlock, /tool: cargo-nextest@0\.9\.152/);
+  const parallelIndex = testBlock.indexOf(rustTestPhases[0]);
+  const utimesIndex = testBlock.indexOf("fs.utimesSync");
+  const serialIndex = testBlock.indexOf(rustTestPhases[1]);
+  assert.ok(parallelIndex !== -1 && utimesIndex !== -1 && serialIndex !== -1);
+  assert.ok(parallelIndex < utimesIndex && utimesIndex < serialIndex);
+
+  assert.match(
+    workflow,
+    /^ {6}check_release:\n(?: {8}.+\n)+? {8}type: boolean\n {8}required: false\n {8}default: true$/m,
+  );
+  assert.match(
+    bridgeBlock,
+    /- run: cargo check -p sage --release --lib\n {8}if: inputs\.check_release/,
   );
 });
 
@@ -119,13 +192,15 @@ test("pull requests run Rust on Linux and after merge on Windows and macOS", asy
     assert.match(block, /uses: \.\/\.github\/workflows\/rust\.yml/);
     return JSON.parse(block.match(/runners: '(\[[^']*\])'/)[1]);
   };
-  assert.deepEqual(runners(jobBlock(await ciWorkflow(), "rust")), [
-    "ubuntu-latest",
-  ]);
-  assert.deepEqual(runners(jobBlock(await afterMergeWorkflow(), "rust")), [
-    "windows-latest",
-    "macos-latest",
-  ]);
+  const ciRust = jobBlock(await ciWorkflow(), "rust");
+  const mainRust = jobBlock(await afterMergeWorkflow(), "rust");
+  assert.deepEqual(runners(ciRust), ["ubuntu-latest"]);
+  assert.match(
+    ciRust,
+    /check_release: \$\{\{ github\.event_name == 'push' \}\}/,
+  );
+  assert.deepEqual(runners(mainRust), ["windows-latest", "macos-latest"]);
+  assert.match(mainRust, /check_release: true/);
 });
 
 test("Clippy covers every declared Cargo feature on some runner", async () => {
@@ -138,11 +213,13 @@ test("Clippy covers every declared Cargo feature on some runner", async () => {
       lintFeatures(platform),
     ),
   );
-  const workflow = await rustWorkflow();
+  const lintCommands = cargoCommands(
+    jobBlock(await rustWorkflow(), "rust-lint"),
+  );
   for (const feature of isolatedDebugFeatures) {
     assert.ok(
-      workflow.includes(
-        `run: cargo clippy -p sage --all-targets --features ${feature} -- -D warnings`,
+      lintCommands.includes(
+        `cargo clippy -p sage --all-targets --features ${feature} -- -D warnings`,
       ),
     );
     linted.add(feature);
@@ -209,9 +286,25 @@ test("pull request CI stays on Linux with bounded jobs", async () => {
     /^ {2}push:\n {4}branches:\n {6}- main$/m,
     "push runs are limited to main",
   );
-  // The one requested entry point is the after-merge workflow.
   assert.doesNotMatch(workflow, /workflow_dispatch/);
-  assert.doesNotMatch(workflow, /windows-latest|macos-latest/);
+  assert.doesNotMatch(workflow, /macos-latest/);
+  const windowsJobs = jobIds(workflow).filter((id) =>
+    /^ {4}runs-on: windows-latest$/m.test(jobBlock(workflow, id)),
+  );
+  assert.deepEqual(windowsJobs, ["windows-check", "perf-budgets"]);
+  for (const id of jobIds(workflow)) {
+    const block = jobBlock(workflow, id);
+    if (/^ {4}uses: /m.test(block) || windowsJobs.includes(id)) continue;
+    assert.match(block, /^ {4}runs-on: ubuntu-latest$/m, id);
+  }
+  assert.match(
+    jobBlock(workflow, "windows-check"),
+    /uses: \.\/\.github\/actions\/rust-setup[\s\S]*run: cargo check -p sage --all-targets/,
+  );
+  assert.match(
+    jobBlock(workflow, "perf-budgets"),
+    /run: npm run test:budgets:windows/,
+  );
 
   // Every job on a runner has a deadline; a job that calls a workflow takes
   // the called jobs' deadlines.
@@ -234,34 +327,58 @@ test("pull request CI stays on Linux with bounded jobs", async () => {
   }
 });
 
-test("only Linux runs on main save Rust caches", async () => {
+test("Linux and Windows runs on main save Rust caches", async () => {
   const setup = await workflowFile("actions/rust-setup/action.yml");
   assert.match(
     setup,
-    /save-if: \$\{\{ github\.ref == 'refs\/heads\/main' && runner\.os == 'Linux' \}\}/,
+    /save-if: \$\{\{ github\.ref == 'refs\/heads\/main' && \(runner\.os == 'Linux' \|\| runner\.os == 'Windows'\) \}\}/,
   );
-  assert.doesNotMatch(await packagesWorkflow(), /rust-cache/);
+  assert.doesNotMatch(setup, /runner\.os == 'macOS'/);
+  const packages = await packagesWorkflow();
+  assert.doesNotMatch(packages, /rust-cache/);
+  assert.doesNotMatch(packages, /rust-setup/);
 });
 
-test("draft pull requests and schedules start only the security job", async () => {
+test("draft pull requests, schedules, and path filters gate CI jobs", async () => {
   const workflow = await ciWorkflow();
   const notScheduled = "github.event_name != 'schedule'";
   const notDraft =
     "github.event_name != 'pull_request' || !github.event.pull_request.draft";
-  assert.doesNotMatch(jobBlock(workflow, "security"), /^ {4}if:/m);
-  for (const job of ["frontend", "vitest", "playwright-smoke", "rust"]) {
-    assert.ok(
-      jobBlock(workflow, job).includes(`if: ${notScheduled} && (${notDraft})`),
+  assert.equal(jobIfExpression(jobBlock(workflow, "changes")), null);
+  assert.equal(jobIfExpression(jobBlock(workflow, "security")), null);
+  const expectedGates = {
+    frontend: `${notScheduled} && (${notDraft}) && needs.changes.outputs.frontend == 'true'`,
+    vitest: `${notScheduled} && (${notDraft}) && needs.changes.outputs.frontend == 'true'`,
+    "playwright-smoke": `${notScheduled} && (${notDraft}) && needs.changes.outputs.ui == 'true'`,
+    rust: `${notScheduled} && (${notDraft}) && needs.changes.outputs.rust == 'true'`,
+    "windows-check": `${notScheduled} && (${notDraft}) && needs.changes.outputs.rust == 'true'`,
+    "perf-budgets":
+      "github.event_name == 'pull_request' && !github.event.pull_request.draft && contains(github.event.pull_request.labels.*.name, 'perf')",
+    "merge-gate": `always() && ${notScheduled} && (${notDraft})`,
+  };
+  for (const [job, expression] of Object.entries(expectedGates)) {
+    assert.deepEqual(
+      jobIfExpression(jobBlock(workflow, job)),
+      { folded: true, expression },
       job,
     );
   }
-  const mergeGate = jobBlock(workflow, "merge-gate");
-  assert.ok(mergeGate.includes(`always() && ${notScheduled} &&`));
-  assert.ok(mergeGate.includes(`(${notDraft})`));
 });
 
-test("every pull request runs every lane, and the merge gate requires them all", async () => {
+test("path-filtered pull requests fail closed and the merge gate checks every lane", async () => {
   const workflow = await ciWorkflow();
+  const changes = jobBlock(workflow, "changes");
+  assert.ok(changes.includes("all() { rust=true frontend=true ui=true; }"));
+  assert.match(
+    changes,
+    /if \[ "\$EVENT_NAME" != "pull_request" \]; then\n\s+all/,
+  );
+  assert.match(
+    changes,
+    /src-tauri\/\* \| crates\/\*\)\n[\s\S]*?rust=true frontend=true ;;/,
+  );
+  assert.match(changes, /\*\)\n[\s\S]*?all ;;/);
+
   const gate = jobBlock(workflow, "merge-gate");
   const needs = gate
     .match(/^ {4}needs:\n((?: {6}- .+\n)+)/m)[1]
@@ -272,19 +389,25 @@ test("every pull request runs every lane, and the merge gate requires them all",
     needs,
     jobIds(workflow).filter((id) => id !== "merge-gate"),
   );
+  assert.equal(needs.length, 8);
+  assert.ok(gate.includes('[ "$result" = "success" ] || verdict=FAIL'));
+  assert.ok(
+    gate.includes(
+      'case "$result" in success | skipped) ;; *) verdict=FAIL ;; esac',
+    ),
+  );
   for (const line of [
-    'require "Security" "$SECURITY"',
-    'require "Frontend and policy" "$FRONTEND"',
-    'require "Vitest" "$VITEST"',
-    'require "Playwright smoke" "$PLAYWRIGHT_SMOKE"',
-    'require "Rust" "$RUST"',
+    'check "Changed areas" true "$CHANGES"',
+    'check "Security" true "$SECURITY"',
+    'check "Frontend and policy" "$NEED_FRONTEND" "$FRONTEND"',
+    'check "Vitest" "$NEED_FRONTEND" "$VITEST"',
+    'check "Playwright smoke" "$NEED_UI" "$PLAYWRIGHT_SMOKE"',
+    'check "Rust on Linux (lint, tests, bridge)" "$NEED_RUST" "$RUST"',
+    'check "Windows check" "$NEED_RUST" "$WINDOWS_CHECK"',
+    'check "Windows perf budgets (perf label)" "$NEED_PERF" "$PERF_BUDGETS"',
   ]) {
     assert.ok(gate.includes(line), line);
   }
-  // No lane is planned away: a lane runs unless the run is a draft or a
-  // schedule, and the frontend job runs every step of `npm run check` but
-  // Vitest.
-  assert.doesNotMatch(workflow, /needs.plan|outputs.(rust|vitest|bundle)/);
   assert.doesNotMatch(jobBlock(workflow, "frontend"), /^ {6}- if:|^ {8}if:/m);
 });
 

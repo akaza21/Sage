@@ -17,10 +17,11 @@ use sage_acp_core::{
     prompt::Prompt,
     transport::{Frame, IncrementalFrameDecoder},
 };
+#[cfg(windows)]
+use sage_acp_protocol::contract::ProjectGeneration;
 use sage_acp_protocol::{
     contract::{
-        ProjectGeneration, RequiredText, RuntimeEpoch, SafeText, SageAgentSessionId, SageProjectId,
-        SageRootId,
+        RequiredText, RuntimeEpoch, SafeText, SageAgentSessionId, SageProjectId, SageRootId,
     },
     intent::{ExternalId, NormalizedPayload, SafeResourceRef},
     lifecycle::ItemLifecycle,

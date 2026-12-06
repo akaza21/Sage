@@ -185,23 +185,25 @@ impl AppState {
         let transition_epoch = trash_recovery
             .as_ref()
             .map_or(0, |recovery| recovery.transition_epoch);
+        let title_settings = settings.clone();
         let acp = AcpService::new_with_notification_sink_and_registry(
             database.clone(),
             std::sync::Arc::new(DesktopProjectionSink::new(app.clone(), database.clone())),
             registry.clone(),
+            sage_acp_service::service::ServiceHostConfig {
+                host: Some(std::sync::Arc::new(crate::acp::host::AppAcpHost(
+                    app.clone(),
+                ))),
+                title_settings: Some(std::sync::Arc::new(move || {
+                    title_settings.title_preferences().ok()
+                })),
+            },
         )
         .map_err(|_| {
             sage_core::error::AppError::InvalidRequest(
                 "bounded ACP restart recovery failed; durable history was preserved".into(),
             )
         })?;
-        let title_settings = settings.clone();
-        acp.set_title_settings(std::sync::Arc::new(move || {
-            title_settings.title_preferences().ok()
-        }));
-        acp.set_host(std::sync::Arc::new(crate::acp::host::AppAcpHost(
-            app.clone(),
-        )));
         if !fixture_isolation {
             acp.enable_agents_mcp();
         }
@@ -276,13 +278,16 @@ impl AppState {
             std::sync::Arc::new(DesktopProjectionSink::new(app.clone(), database.clone())),
             binding,
             registry.clone(),
+            sage_acp_service::service::ServiceHostConfig {
+                host: Some(std::sync::Arc::new(crate::acp::host::AppAcpHost(app))),
+                title_settings: None,
+            },
         )
         .map_err(|_| {
             sage_core::error::AppError::InvalidRequest(
                 "bounded ACP restart recovery failed; durable history was preserved".into(),
             )
         })?;
-        acp.set_host(std::sync::Arc::new(crate::acp::host::AppAcpHost(app)));
         acp.enable_agents_mcp();
         acp.enable_browser();
         Ok(Self {

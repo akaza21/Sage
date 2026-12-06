@@ -2,6 +2,7 @@ use super::*;
 #[cfg(windows)]
 use std::{ffi::OsStr, fs};
 
+#[cfg(windows)]
 use crate::{bindings::standard_acp::OpenCodeBindingRegistration, process::RequiredContainment};
 #[cfg(windows)]
 use sage_acp_protocol::contract::{

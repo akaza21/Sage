@@ -241,25 +241,16 @@ fn fixture_live_process_spec(
         &std::env::current_dir().unwrap(),
     )
     .unwrap();
-    Some(LaunchSpec {
-        binding_id: Uuid::nil(),
+    Some(LaunchSpec::new(
+        Uuid::nil(),
         runtime_epoch,
-        artifact: ArtifactExpectation::new(
-            Uuid::nil(),
-            executable,
-            digest.finalize().into(),
-            byte_len,
-        )
-        .ok()?,
-        fixed_args: BoundedOsArgs::new(args).ok()?,
-        environment: BoundedEnvironment::new(environment).ok()?,
+        ArtifactExpectation::new(Uuid::nil(), executable, digest.finalize().into(), byte_len)
+            .ok()?,
+        BoundedOsArgs::new(args).ok()?,
+        BoundedEnvironment::new(environment).ok()?,
         project_root,
-        required_guarantee: RequiredContainment::EnforcedTree,
-        limits: TreeLimits::ade_0006a(),
-        deadlines: ProcessDeadlines::ade_0006a(),
-        absolute_cleanup_deadline: None,
-        test_after_artifact_verified: None,
-    })
+        RequiredContainment::EnforcedTree,
+    ))
 }
 
 #[cfg(all(any(test, feature = "test-support"), windows))]

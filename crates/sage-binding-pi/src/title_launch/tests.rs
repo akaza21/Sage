@@ -1,7 +1,6 @@
 use super::*;
 use sage_acp_core::process::{
-    ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, ProcessDeadlines, RequiredContainment,
-    TreeLimits,
+    ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, RequiredContainment,
 };
 use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId, SageRootId};
 use std::{
@@ -48,11 +47,11 @@ fn captured_launch_preserves_account_and_model_and_refuses_changed_authority() {
             agent.clone().into_os_string(),
         ),
     ]);
-    let spec = LaunchSpec {
-        binding_id: uuid::Uuid::nil(),
-        runtime_epoch: 1,
-        artifact: ArtifactExpectation::new(uuid::Uuid::nil(), node, [0; 32], 1).unwrap(),
-        fixed_args: BoundedOsArgs::new(vec![
+    let spec = LaunchSpec::new(
+        uuid::Uuid::nil(),
+        1,
+        ArtifactExpectation::new(uuid::Uuid::nil(), node, [0; 32], 1).unwrap(),
+        BoundedOsArgs::new(vec![
             OsString::from(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/src/title_request/fixture.mjs"
@@ -61,20 +60,16 @@ fn captured_launch_preserves_account_and_model_and_refuses_changed_authority() {
             root.join("main-session.jsonl").into_os_string(),
         ])
         .unwrap(),
-        environment: BoundedEnvironment::new(environment).unwrap(),
-        project_root: sage_project::ProjectRootAuthority::for_test(
+        BoundedEnvironment::new(environment).unwrap(),
+        sage_project::ProjectRootAuthority::for_test(
             SageProjectId::parse("project-title").unwrap(),
             ProjectGeneration::ZERO,
             SageRootId::parse("root-title").unwrap(),
             &root,
         )
         .unwrap(),
-        required_guarantee: RequiredContainment::TrustedCooperativeTree,
-        limits: TreeLimits::ade_0006a(),
-        deadlines: ProcessDeadlines::ade_0006a(),
-        absolute_cleanup_deadline: None,
-        test_after_artifact_verified: None,
-    };
+        RequiredContainment::TrustedCooperativeTree,
+    );
     let model = super::super::ModelSummary {
         provider: "fixture".into(),
         id: "same-model".into(),

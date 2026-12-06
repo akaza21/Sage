@@ -43,7 +43,7 @@ fn a_codex_list_becomes_named_servers_with_states_counts_and_origins() {
         listed.actions,
         McpActions {
             reload: true,
-            sign_in: cfg!(windows),
+            sign_in: cfg!(any(windows, target_os = "macos", target_os = "linux")),
             reconnect: false,
         }
     );

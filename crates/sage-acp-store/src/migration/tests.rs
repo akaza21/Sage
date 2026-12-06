@@ -3,6 +3,8 @@ use std::{fs, path::Path};
 use rusqlite::{Connection, params};
 use sha2::{Digest, Sha256};
 
+#[cfg(unix)]
+use super::fixture_observation::fixture_sqlite_state;
 use super::fixture_observation::{TestDir, fixture_insufficient_space_observation};
 use super::limits::WAL_HARD_BYTES;
 use super::*;

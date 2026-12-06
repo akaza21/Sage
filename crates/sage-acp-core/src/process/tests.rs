@@ -18,19 +18,15 @@ fn codex_batch_script(directory: &Path, manifest: &serde_json::Value) -> Option<
 
 #[cfg(not(windows))]
 fn launch_spec(path: PathBuf) -> LaunchSpec {
-    LaunchSpec {
-        binding_id: Uuid::nil(),
-        runtime_epoch: 1,
-        artifact: ArtifactExpectation::new(Uuid::nil(), path, [7; 32], 10).unwrap(),
-        fixed_args: BoundedOsArgs::new(Vec::new()).unwrap(),
-        environment: BoundedEnvironment::new(Vec::new()).unwrap(),
-        project_root: test_project_root(),
-        required_guarantee: RequiredContainment::EnforcedTree,
-        limits: TreeLimits::ade_0006a(),
-        deadlines: ProcessDeadlines::ade_0006a(),
-        absolute_cleanup_deadline: None,
-        test_after_artifact_verified: None,
-    }
+    LaunchSpec::new(
+        Uuid::nil(),
+        1,
+        ArtifactExpectation::new(Uuid::nil(), path, [7; 32], 10).unwrap(),
+        BoundedOsArgs::new(Vec::new()).unwrap(),
+        BoundedEnvironment::new(Vec::new()).unwrap(),
+        test_project_root(),
+        RequiredContainment::EnforcedTree,
+    )
 }
 
 fn test_project_root() -> ProjectRootAuthority {
@@ -234,26 +230,21 @@ fn verified_fixture_spec_at(case: &str, seed: u32, path: PathBuf) -> LaunchSpec 
         }
         hasher.update(&buffer[..read]);
     }
-    LaunchSpec {
-        binding_id: Uuid::nil(),
-        runtime_epoch: 1,
-        artifact: ArtifactExpectation::new(Uuid::nil(), path, hasher.finalize().into(), bytes)
-            .unwrap(),
-        fixed_args: BoundedOsArgs::new(vec![
+    LaunchSpec::new(
+        Uuid::nil(),
+        1,
+        ArtifactExpectation::new(Uuid::nil(), path, hasher.finalize().into(), bytes).unwrap(),
+        BoundedOsArgs::new(vec![
             OsString::from("--case"),
             OsString::from(case),
             OsString::from("--seed"),
             OsString::from(seed.to_string()),
         ])
         .unwrap(),
-        environment: BoundedEnvironment::new(Vec::new()).unwrap(),
-        project_root: test_project_root(),
-        required_guarantee: RequiredContainment::EnforcedTree,
-        limits: TreeLimits::ade_0006a(),
-        deadlines: ProcessDeadlines::ade_0006a(),
-        absolute_cleanup_deadline: None,
-        test_after_artifact_verified: None,
-    }
+        BoundedEnvironment::new(Vec::new()).unwrap(),
+        test_project_root(),
+        RequiredContainment::EnforcedTree,
+    )
 }
 
 #[cfg(windows)]
@@ -266,10 +257,10 @@ fn windows_batch_launcher_rejects_a_non_npm_script_before_execution() {
     let launcher = directory.join("codex.cmd");
     let contents = b"@echo off\r\necho batch-launcher-should-not-run\r\n";
     std::fs::write(&launcher, contents).unwrap();
-    let spec = LaunchSpec {
-        binding_id: Uuid::nil(),
-        runtime_epoch: 71,
-        artifact: ArtifactExpectation::windows_batch_launcher(
+    let spec = LaunchSpec::new(
+        Uuid::nil(),
+        71,
+        ArtifactExpectation::windows_batch_launcher(
             Uuid::nil(),
             launcher.canonicalize().unwrap(),
             Sha256::digest(contents).into(),
@@ -277,8 +268,8 @@ fn windows_batch_launcher_rejects_a_non_npm_script_before_execution() {
             codex_batch_script,
         )
         .unwrap(),
-        fixed_args: BoundedOsArgs::new(vec![OsString::from("app-server")]).unwrap(),
-        environment: BoundedEnvironment::new(
+        BoundedOsArgs::new(vec![OsString::from("app-server")]).unwrap(),
+        BoundedEnvironment::new(
             [
                 "APPDATA",
                 "HOME",
@@ -295,13 +286,9 @@ fn windows_batch_launcher_rejects_a_non_npm_script_before_execution() {
             .collect(),
         )
         .unwrap(),
-        project_root: test_project_root(),
-        required_guarantee: RequiredContainment::EnforcedTree,
-        limits: TreeLimits::ade_0006a(),
-        deadlines: ProcessDeadlines::ade_0006a(),
-        absolute_cleanup_deadline: None,
-        test_after_artifact_verified: None,
-    };
+        test_project_root(),
+        RequiredContainment::EnforcedTree,
+    );
     let pool = TreeCapacityPool::isolated_ade_0006a();
     let failure =
         PlatformSupervisor::launch(&spec, pool.try_acquire(spec.limits.descendants).unwrap())
@@ -325,10 +312,10 @@ fn windows_batch_launcher_rejects_npm_shim_drift_before_cmd_executes_it() {
     let original = b"@echo off\r\necho original> \"%~dp0executed.txt\"\r\n";
     let replacement = b"@echo off\r\necho replacement> \"%~dp0executed.txt\"\r\n";
     std::fs::write(&launcher, original).unwrap();
-    let mut spec = LaunchSpec {
-        binding_id: Uuid::nil(),
-        runtime_epoch: 72,
-        artifact: ArtifactExpectation::windows_batch_launcher(
+    let mut spec = LaunchSpec::new(
+        Uuid::nil(),
+        72,
+        ArtifactExpectation::windows_batch_launcher(
             Uuid::nil(),
             launcher.canonicalize().unwrap(),
             Sha256::digest(original).into(),
@@ -336,8 +323,8 @@ fn windows_batch_launcher_rejects_npm_shim_drift_before_cmd_executes_it() {
             codex_batch_script,
         )
         .unwrap(),
-        fixed_args: BoundedOsArgs::new(vec![OsString::from("app-server")]).unwrap(),
-        environment: BoundedEnvironment::new(
+        BoundedOsArgs::new(vec![OsString::from("app-server")]).unwrap(),
+        BoundedEnvironment::new(
             [
                 "APPDATA",
                 "HOME",
@@ -354,15 +341,11 @@ fn windows_batch_launcher_rejects_npm_shim_drift_before_cmd_executes_it() {
             .collect(),
         )
         .unwrap(),
-        project_root: test_project_root(),
-        required_guarantee: RequiredContainment::EnforcedTree,
-        limits: TreeLimits::ade_0006a(),
-        deadlines: ProcessDeadlines::ade_0006a(),
-        absolute_cleanup_deadline: None,
-        test_after_artifact_verified: None,
-    };
+        test_project_root(),
+        RequiredContainment::EnforcedTree,
+    );
     let replacement_path = launcher.clone();
-    spec.test_after_artifact_verified = Some(Box::new(move || {
+    spec.set_test_after_artifact_verified(Box::new(move || {
         std::fs::write(&replacement_path, replacement).unwrap();
     }));
     let pool = TreeCapacityPool::isolated_ade_0006a();
@@ -419,10 +402,10 @@ fn windows_npm_codex_launcher_hands_node_ordinary_script_and_working_directory_p
     .as_bytes();
     std::fs::write(&launcher, contents).unwrap();
     let canonical = launcher.canonicalize().unwrap();
-    let spec = LaunchSpec {
-        binding_id: Uuid::nil(),
-        runtime_epoch: 73,
-        artifact: ArtifactExpectation::windows_batch_launcher(
+    let spec = LaunchSpec::new(
+        Uuid::nil(),
+        73,
+        ArtifactExpectation::windows_batch_launcher(
             Uuid::nil(),
             canonical.clone(),
             Sha256::digest(contents).into(),
@@ -441,21 +424,17 @@ fn windows_npm_codex_launcher_hands_node_ordinary_script_and_working_directory_p
             )
             .unwrap(),
         )),
-        fixed_args: BoundedOsArgs::new(vec![OsString::from("app-server")]).unwrap(),
-        environment: BoundedEnvironment::new(
+        BoundedOsArgs::new(vec![OsString::from("app-server")]).unwrap(),
+        BoundedEnvironment::new(
             ["PATH", "SystemRoot", "TEMP", "TMP", "WINDIR"]
                 .into_iter()
                 .filter_map(|key| std::env::var_os(key).map(|value| (OsString::from(key), value)))
                 .collect(),
         )
         .unwrap(),
-        project_root: test_project_root(),
-        required_guarantee: RequiredContainment::EnforcedTree,
-        limits: TreeLimits::ade_0006a(),
-        deadlines: ProcessDeadlines::ade_0006a(),
-        absolute_cleanup_deadline: None,
-        test_after_artifact_verified: None,
-    };
+        test_project_root(),
+        RequiredContainment::EnforcedTree,
+    );
     let pool = TreeCapacityPool::isolated_ade_0006a();
     let tree =
         PlatformSupervisor::launch(&spec, pool.try_acquire(spec.limits.descendants).unwrap())
@@ -622,7 +601,14 @@ fn windows_stderr_stdout_and_cancel_are_independent() {
         let mut byte = [0_u8; 1];
         stdout.read(&mut byte)
     });
-    std::thread::sleep(Duration::from_millis(10));
+    let wait_start = Instant::now();
+    while !control
+        .stderr_summary()
+        .is_ok_and(|summary| summary.observed_bytes > 0)
+        && wait_start.elapsed() < Duration::from_secs(2)
+    {
+        std::thread::sleep(Duration::from_millis(10));
+    }
     let started = Instant::now();
     control.request_termination(TreeExit::Cancelled).unwrap();
     assert!(started.elapsed() <= Duration::from_millis(100));

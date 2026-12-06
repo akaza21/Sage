@@ -26,7 +26,7 @@ use windows_sys::Win32::{
 
 use crate::process::{
     ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec, PlatformSupervisor,
-    ProcessDeadlines, RequiredContainment, TreeCapacityPool, TreeExit, TreeLimits,
+    RequiredContainment, TreeCapacityPool, TreeExit,
 };
 use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId, SageRootId};
 use sage_process::handle::NativeHandle;
@@ -141,36 +141,27 @@ fn non_app_server_token_proves_root_exit_and_job_zero_not_descendant_settlement(
         }
         hasher.update(&buffer[..read]);
     }
-    let spec = LaunchSpec {
-        binding_id: Uuid::nil(),
-        runtime_epoch: 901,
-        artifact: ArtifactExpectation::new(Uuid::nil(), path, hasher.finalize().into(), bytes)
-            .unwrap(),
-        fixed_args: BoundedOsArgs::new(
+    let spec = LaunchSpec::new(
+        Uuid::nil(),
+        901,
+        ArtifactExpectation::new(Uuid::nil(), path, hasher.finalize().into(), bytes).unwrap(),
+        BoundedOsArgs::new(
             ["--exact", HELPER, "--ignored", "--nocapture"]
                 .into_iter()
                 .map(Into::into)
                 .collect(),
         )
         .unwrap(),
-        environment: BoundedEnvironment::new(vec![(
-            "SAGE_SETTLEMENT_MODE".into(),
-            "success".into(),
-        )])
-        .unwrap(),
-        project_root: ProjectRootAuthority::for_test(
+        BoundedEnvironment::new(vec![("SAGE_SETTLEMENT_MODE".into(), "success".into())]).unwrap(),
+        ProjectRootAuthority::for_test(
             SageProjectId::parse("project-settlement").unwrap(),
             ProjectGeneration::ZERO,
             SageRootId::parse("root-settlement").unwrap(),
             &directory,
         )
         .unwrap(),
-        required_guarantee: RequiredContainment::EnforcedTree,
-        limits: TreeLimits::ade_0006a(),
-        deadlines: ProcessDeadlines::ade_0006a(),
-        absolute_cleanup_deadline: None,
-        test_after_artifact_verified: None,
-    };
+        RequiredContainment::EnforcedTree,
+    );
     let pool = TreeCapacityPool::isolated_ade_0006a();
     let tree =
         PlatformSupervisor::launch(&spec, pool.try_acquire(spec.limits.descendants).unwrap())

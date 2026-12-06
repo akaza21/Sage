@@ -1,4 +1,6 @@
-use super::{BrowserMcpError, BrowserMcpServer, BrowserMcpToken, read_bounded_line};
+#[cfg(any(windows, test))]
+use super::BrowserMcpServer;
+use super::{BrowserMcpError, BrowserMcpToken, read_bounded_line};
 #[cfg(test)]
 use crate::browser::BrowserCapability;
 use sage_core::limits::BROWSER_LIMITS;

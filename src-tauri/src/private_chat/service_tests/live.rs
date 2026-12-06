@@ -52,6 +52,7 @@ fn private_chat_fixture_answer_reaches_the_view_after_command_creates_its_worksp
             database.clone(),
             sink.clone(),
             registry,
+            sage_acp_service::service::ServiceHostConfig::default(),
         )
         .unwrap();
         let chat = uuid::Uuid::new_v4().to_string();

@@ -252,7 +252,6 @@ impl AttachmentLease {
 }
 
 impl BrowserAttachments {
-    #[cfg(any(windows, test))]
     pub fn set_agent_control_emitter(&self, emit: AgentControlEmitter) {
         if let Ok(mut slot) = self.developer_registry.emit.lock() {
             *slot = Some(emit);

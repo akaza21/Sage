@@ -276,7 +276,7 @@ function nativeRendererRecreationPacketEvalScript(): string {
   const source = readFileSync(
     path.resolve(
       __dirname,
-      "../../../../src-tauri/src/acp/service/renderer_recreation_orchestrator/main_window.rs",
+      "../../../../src-tauri/src/acp/renderer_recreation/main_window.rs",
     ),
     "utf8",
   );

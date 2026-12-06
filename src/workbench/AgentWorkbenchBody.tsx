@@ -19,10 +19,12 @@ const Presentation = memo(BodyView);
 
 export default function AgentWorkbenchHost({
   visible = true,
+  keepWarm = false,
   onEnterEditor,
   ...props
 }: Omit<ComponentProps<typeof BodyView>, "onOpenArtifactInEditor"> & {
   visible?: boolean;
+  keepWarm?: boolean;
   onEnterEditor: () => void;
 }) {
   const [ids, setIds] = useState<readonly string[]>([]);
@@ -65,7 +67,7 @@ export default function AgentWorkbenchHost({
 
   return (
     <AgentChatRuntimeContext value={setIds}>
-      <AgentChatRuntime ids={ids} visible={visible} />
+      <AgentChatRuntime ids={ids} visible={visible} keepWarm={keepWarm} />
       <Activity mode={visible ? "visible" : "hidden"}>
         <Presentation
           {...props}

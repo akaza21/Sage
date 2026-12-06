@@ -55,7 +55,7 @@ pub(crate) fn open_parallel_stores(profile: &LaunchProfile) -> ParallelStores {
 }
 
 fn pi_bridge_resources() -> Option<PathBuf> {
-    if cfg!(test) || tauri::is_dev() {
+    if cfg!(any(test, debug_assertions)) && (cfg!(test) || tauri::is_dev()) {
         return sage_binding_pi::bridge::install::checkout_root();
     }
     let package = tauri::utils::PackageInfo {

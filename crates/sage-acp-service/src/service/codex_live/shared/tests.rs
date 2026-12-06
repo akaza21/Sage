@@ -225,7 +225,7 @@ fn shared_host_key_isolates_divergent_specs_and_gates_fixture_args() {
     );
 
     let mut hook_spec = server.launch_spec("project-key-a", &server.dir);
-    hook_spec.test_after_artifact_verified = Some(Box::new(|| {}));
+    hook_spec.set_test_after_artifact_verified(Box::new(|| {}));
     assert!(!CodexSharedHostPool::can_share(&hook_spec));
 }
 

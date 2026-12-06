@@ -8,32 +8,27 @@ use uuid::Uuid;
 
 use super::VerifiedArtifact;
 use crate::process::{
-    ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec, ProcessDeadlines,
-    RequiredContainment, TreeLimits,
+    ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec, RequiredContainment,
 };
 use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId, SageRootId};
 use sage_project::ProjectRootAuthority;
 
 fn spec(path: PathBuf, sha256: [u8; 32], bytes: u64) -> LaunchSpec {
-    LaunchSpec {
-        binding_id: Uuid::nil(),
-        runtime_epoch: 1,
-        artifact: ArtifactExpectation::new(Uuid::nil(), path, sha256, bytes).unwrap(),
-        fixed_args: BoundedOsArgs::new(Vec::new()).unwrap(),
-        environment: BoundedEnvironment::new(Vec::new()).unwrap(),
-        project_root: ProjectRootAuthority::for_test(
+    LaunchSpec::new(
+        Uuid::nil(),
+        1,
+        ArtifactExpectation::new(Uuid::nil(), path, sha256, bytes).unwrap(),
+        BoundedOsArgs::new(Vec::new()).unwrap(),
+        BoundedEnvironment::new(Vec::new()).unwrap(),
+        ProjectRootAuthority::for_test(
             SageProjectId::parse("project-artifact-held").unwrap(),
             ProjectGeneration::ZERO,
             SageRootId::parse("root-artifact-held").unwrap(),
             &std::env::temp_dir(),
         )
         .unwrap(),
-        required_guarantee: RequiredContainment::EnforcedTree,
-        limits: TreeLimits::ade_0006a(),
-        deadlines: ProcessDeadlines::ade_0006a(),
-        absolute_cleanup_deadline: None,
-        test_after_artifact_verified: None,
-    }
+        RequiredContainment::EnforcedTree,
+    )
 }
 
 #[test]

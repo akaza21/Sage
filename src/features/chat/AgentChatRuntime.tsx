@@ -26,9 +26,11 @@ function ChatProjectionOwner({
 export default function AgentChatRuntime({
   ids,
   visible,
+  keepWarm = false,
 }: {
   ids: readonly string[];
   visible: boolean;
+  keepWarm?: boolean;
 }) {
   const tabs = useWorkbenchStore((state) => state.tabs);
   const chats = useWorkbenchStore((state) => state.chatUiById);
@@ -49,7 +51,10 @@ export default function AgentChatRuntime({
     return tabs.some((tab) => tab.id === id && tab.kind === "chat") &&
       // Keep the same owner across chat -> Settings, including in-flight reads.
       // Queue and diagnostics demand share its bounded refresh scheduler.
-      (visible || pending || (diagnostics && awake && focus === id)) ? (
+      (visible ||
+        (keepWarm && awake) ||
+        pending ||
+        (diagnostics && awake && focus === id)) ? (
       <ChatProjectionOwner key={id} chatId={id} pending={pending} />
     ) : null;
   });

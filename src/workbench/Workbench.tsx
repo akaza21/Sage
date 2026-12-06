@@ -152,6 +152,8 @@ export function Workbench() {
       window.removeEventListener("sage:toggle-left-sidebar", onToggle);
   }, [toggleAgentNavigation, windowMode]);
   const agentVisible = windowMode === "agent" && !agentSettingsPage;
+  const agentKeepWarm =
+    windowMode === "editor" && !agentSettingsPage && documentVisible;
   const agentCenterVisible = !agentLayout.artifactOverlay && !artifactMaximized;
   const resourceModal = agentVisible && agentLayout.artifactModal;
   const terminal = useTerminalDock(resourceModal);
@@ -307,6 +309,7 @@ export function Workbench() {
               <Host
                 {...agentBodyProps}
                 visible={agentVisible && documentVisible}
+                keepWarm={agentKeepWarm}
               />
             </AgentChatToolbarContext>
           )}

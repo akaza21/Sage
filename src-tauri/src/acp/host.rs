@@ -60,8 +60,14 @@ impl AcpHost for AppAcpHost {
         })
     }
 
+    #[cfg(windows)]
     fn close_browser_tab_for_shutdown(&self, label: &str) -> Result<(), String> {
         self.0.state::<BrowserState>().close_for_shutdown(label)
+    }
+
+    #[cfg(not(windows))]
+    fn close_browser_tab_for_shutdown(&self, _label: &str) -> Result<(), String> {
+        Err("browser tab unavailable".to_owned())
     }
 
     fn quarantine_browser_tab(&self, label: &str) {
@@ -70,6 +76,7 @@ impl AcpHost for AppAcpHost {
             .quarantine_failed_close(label);
     }
 
+    #[cfg(windows)]
     fn clear_browser_highlight(&self, label: &str) {
         if let Some(webview) = self.0.state::<BrowserState>().webview_for_tab(label) {
             std::thread::spawn(move || {
@@ -77,6 +84,9 @@ impl AcpHost for AppAcpHost {
             });
         }
     }
+
+    #[cfg(not(windows))]
+    fn clear_browser_highlight(&self, _label: &str) {}
 
     fn emit_browser_agent_control(&self, tab: &str) {
         let _ = self.0.emit_to(

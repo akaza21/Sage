@@ -61,7 +61,7 @@ fn windows_descendant_exact_literal_observer() {
 fn windows_job_exact_literal_observer() {
     let (pool, tree, deadline) = launch_case("windows-job-processes-33", 2);
     let (_stdin, _stdout, control) = tree.into_parts();
-    wait_for_active_processes(&control, 33, deadline);
+    wait_for_active_processes(&control, 129, deadline);
     let active = control.active_processes().unwrap();
     let descendant_ledger = pool.usage().1;
     let (_, _zero) = control
@@ -153,7 +153,7 @@ fn windows_verified_artifact_replacement_literal_observer() {
     let executed = Arc::clone(&replacement_executed);
     let hook_path = copy.clone();
     let hook_replacement = replacement.clone();
-    spec.test_after_artifact_verified = Some(Box::new(move || {
+    spec.set_test_after_artifact_verified(Box::new(move || {
         attempted.store(true, Ordering::SeqCst);
         let replaced = replace_file(&hook_path, &hook_replacement);
         if !replaced {

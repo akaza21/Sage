@@ -1,4 +1,6 @@
-use rusqlite::{Connection, params};
+use rusqlite::Connection;
+#[cfg(windows)]
+use rusqlite::params;
 use sage_db::database::Database;
 
 #[cfg(windows)]

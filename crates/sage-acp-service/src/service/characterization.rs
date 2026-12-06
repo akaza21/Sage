@@ -299,6 +299,11 @@ impl AcpService {
             let _ = self.lane_at(0).runtime.mark_recovery(&owner);
             return Err(CharacterizationError::Recovery);
         }
+        if let Err(error) = self.lane_at(0).runtime.publish_start(&owner) {
+            let _ = self.lane_at(0).runtime.mark_recovery(&owner);
+            let _ = host.shutdown(RuntimeHost::close_deadline());
+            return Err(map_slot(error));
+        }
         Ok(())
     }
 

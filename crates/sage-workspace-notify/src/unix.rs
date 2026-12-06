@@ -94,7 +94,7 @@ pub fn prepare_editor_watch(path: &std::path::Path) -> std::io::Result<linux::Pr
 #[cfg(target_os = "linux")]
 pub mod linux {
     use super::{AtomicBool, Ordering, unix_events};
-    use sage_workspace::{directory_skip::skip_workspace_directory_name, file_walk::walk_over_cap};
+    use sage_workspace::file_walk::walk_over_cap;
     use std::{
         collections::VecDeque,
         ffi::{CStr, CString, OsStr},

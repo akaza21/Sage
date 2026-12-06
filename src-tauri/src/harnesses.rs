@@ -15,7 +15,7 @@ mod persisted_binding;
 #[cfg(all(test, windows, feature = "acp-fixture", debug_assertions))]
 mod pi_fixture_tests;
 mod published_releases;
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod service_tests;
 #[cfg(test)]
 mod test_support;

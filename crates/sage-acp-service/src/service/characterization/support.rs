@@ -11,8 +11,8 @@ use uuid::Uuid;
 use crate::{
     ipc::IntentSnapshot,
     process::{
-        ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec, ProcessDeadlines,
-        RequiredContainment, TreeControl, TreeExit, TreeLimits,
+        ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec, RequiredContainment,
+        TreeControl, TreeExit,
     },
     resource_mapper::ConfiguredResourceRoot,
     runtime::{HostError, LiveRunnerExit, LiveRunnerHandle, ProjectIntentAuthority},
@@ -105,32 +105,28 @@ pub(super) fn launch_spec(
     project_root: ProjectRootAuthority,
     cleanup_deadline: Instant,
 ) -> Result<LaunchSpec, CharacterizationError> {
-    Ok(LaunchSpec {
-        binding_id: Uuid::nil(),
-        runtime_epoch: owner.runtime_epoch.get(),
-        artifact: ArtifactExpectation::new(
+    Ok(LaunchSpec::new(
+        Uuid::nil(),
+        owner.runtime_epoch.get(),
+        ArtifactExpectation::new(
             Uuid::nil(),
             artifact.path.clone(),
             artifact.sha256,
             artifact.bytes,
         )
         .map_err(|_| CharacterizationError::Artifact)?,
-        fixed_args: BoundedOsArgs::new(vec![
+        BoundedOsArgs::new(vec![
             OsString::from("--case"),
             OsString::from(case.argument()),
             OsString::from("--seed"),
             OsString::from("0"),
         ])
         .map_err(|_| CharacterizationError::Artifact)?,
-        environment: BoundedEnvironment::new(Vec::new())
-            .map_err(|_| CharacterizationError::Artifact)?,
+        BoundedEnvironment::new(Vec::new()).map_err(|_| CharacterizationError::Artifact)?,
         project_root,
-        required_guarantee: RequiredContainment::EnforcedTree,
-        limits: TreeLimits::ade_0006a(),
-        deadlines: ProcessDeadlines::ade_0006a(),
-        absolute_cleanup_deadline: Some(cleanup_deadline),
-        test_after_artifact_verified: None,
-    })
+        RequiredContainment::EnforcedTree,
+    )
+    .with_absolute_cleanup_deadline(Some(cleanup_deadline)))
 }
 
 pub(super) fn observe_runner(
