@@ -119,6 +119,7 @@ describe("D0 workbench window mode seam", () => {
       "Voice",
       "Browser",
       "Passwords",
+      "Resources",
       "Data",
     ]);
   });

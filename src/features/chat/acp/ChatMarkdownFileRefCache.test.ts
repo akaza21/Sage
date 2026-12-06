@@ -8,7 +8,6 @@ import {
 } from "../../files/workspaceNotifyCompose";
 import {
   clearChatFileRefCache,
-  invalidateChatFileRefCacheForNotice,
   NEGATIVE_CHAT_FILE_REF_TTL_MS,
   peekChatFileRefCache,
   resolveChatFileRefCached,
@@ -207,7 +206,7 @@ describe("ChatMarkdownFileRefCache", () => {
 
     await resolveChatFileRefCached("proj-1", "root-1", "src/a.ts");
     await resolveChatFileRefCached("proj-1", "root-1", "missing");
-    invalidateChatFileRefCacheForNotice(
+    publishWorkspaceNotifySearch(
       notice({ projectId: "proj-1", kind: "ignored", relativePath: "dist" }),
     );
     expect(

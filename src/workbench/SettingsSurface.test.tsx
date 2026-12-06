@@ -53,6 +53,7 @@ describe("SettingsSurface", () => {
       "Voice",
       "Browser",
       "Passwords",
+      "Resources",
       "Data",
     ]);
     expect(within(nav).getByRole("tab", { name: "Editor" })).toHaveAttribute(
