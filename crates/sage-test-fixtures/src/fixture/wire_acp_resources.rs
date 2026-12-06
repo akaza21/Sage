@@ -1,0 +1,76 @@
+use std::borrow::Cow;
+
+use base64::Engine;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+
+use super::super::super::FixtureError;
+
+const DESCRIBED: usize = 16;
+
+#[derive(Default)]
+pub(in crate::fixture) struct EmbeddedContext {
+    echo: Option<String>,
+}
+
+impl EmbeddedContext {
+    pub(super) fn receive(&mut self, prompt: &Value) -> Result<(), FixtureError> {
+        let blocks = prompt.as_array().ok_or(FixtureError::InvalidArguments)?;
+        let mut described = Vec::new();
+        let mut count = 0_usize;
+        for block in blocks.iter().filter(|block| block["type"] == "resource") {
+            let summary = describe(&block["resource"])?;
+            count += 1;
+            if described.len() < DESCRIBED {
+                described.push(summary);
+            }
+        }
+        self.echo = Some(match count {
+            0 => "Synthetic replay: the prompt carried no embedded resource.".to_owned(),
+            1 => format!(
+                "Synthetic replay: the prompt carried 1 embedded resource: {}.",
+                described[0]
+            ),
+            _ if count > described.len() => format!(
+                "Synthetic replay: the prompt carried {count} embedded resources: {}; and {} more.",
+                described.join("; "),
+                count - described.len()
+            ),
+            _ => format!(
+                "Synthetic replay: the prompt carried {count} embedded resources: {}.",
+                described.join("; ")
+            ),
+        });
+        Ok(())
+    }
+
+    pub(super) fn take_echo(&mut self) -> Option<String> {
+        self.echo.take()
+    }
+}
+
+fn describe(resource: &Value) -> Result<String, FixtureError> {
+    let uri = resource["uri"]
+        .as_str()
+        .ok_or(FixtureError::InvalidArguments)?;
+    let bytes: Cow<'_, [u8]> = match (resource["text"].as_str(), resource["blob"].as_str()) {
+        (Some(text), None) => Cow::Borrowed(text.as_bytes()),
+        (None, Some(blob)) => Cow::Owned(
+            base64::engine::general_purpose::STANDARD
+                .decode(blob)
+                .map_err(|_| FixtureError::InvalidArguments)?,
+        ),
+        _ => return Err(FixtureError::InvalidArguments),
+    };
+    let mime = resource["mimeType"].as_str().unwrap_or("no type");
+    let name = uri
+        .rsplit('/')
+        .next()
+        .filter(|name| !name.is_empty())
+        .unwrap_or(uri);
+    Ok(format!(
+        "{name} ({mime}, {} bytes, SHA-256 {:x})",
+        bytes.len(),
+        Sha256::digest(&bytes)
+    ))
+}

@@ -1,9 +1,6 @@
-use crate::acp::{
-    bindings::standard_acp::{
-        profile_for,
-        translator::{AdapterEvent, ResourceMapper, StandardAcpTranslator},
-    },
-    fixture::wire::capture::{replay_native, replay_native_before},
+use crate::acp::bindings::standard_acp::{
+    profile_for,
+    translator::{AdapterEvent, ResourceMapper, StandardAcpTranslator},
 };
 use sage_acp_protocol::{
     contract::SageRootId,
@@ -13,6 +10,7 @@ use sage_acp_protocol::{
     },
     lifecycle::{ItemLifecycle, ToolState},
 };
+use sage_test_fixtures::{replay_native, replay_native_before};
 use serde_json::{Value, json};
 
 const COMMAND: &str = r"printf '%s\n' 'Inspect synthetic example 1'";

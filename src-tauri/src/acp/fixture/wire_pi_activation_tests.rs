@@ -1,6 +1,5 @@
 use std::{future::Future, pin::Pin};
 
-use super::*;
 use crate::acp::{
     bindings::{
         adapter::{
@@ -25,6 +24,9 @@ use sage_acp_protocol::{
     intent::{CapabilitySnapshotV1, SafeResourceRef, UnavailableResourceReason},
     lifecycle::TurnState,
 };
+use sage_test_fixtures::{WireState, execute_with_io};
+use serde_json::{Value, json};
+use std::io::Cursor;
 
 #[test]
 fn pi_fixture_wire_activation_and_idless_idle_discovery_preserve_the_next_prompt() {

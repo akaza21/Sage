@@ -34,6 +34,7 @@ rusqlite.workspace = true
 sage-acp-core.workspace = true
 sage-acp-protocol.workspace = true
 sage-acp-store.workspace = true
+sage-test-fixtures.workspace = true
 sage-core.workspace = true
 sage-db.workspace = true
 sage-dev-bridge = { workspace = true, optional = true }
@@ -119,7 +120,7 @@ required-features = ["native-lane"]
 [features]
 default = []
 browser-bridge = ["dep:sage-dev-bridge", "tokio/net"]
-acp-fixture = ["sage-acp-core/fixture", "sage-acp-protocol/fixture", "sage-acp-store/fixture", "sage-db/fixture"]
+acp-fixture = ["sage-acp-core/fixture", "sage-acp-protocol/fixture", "sage-acp-store/fixture", "sage-db/fixture", "sage-test-fixtures/fixture"]
 # Runs browser::devtools tests against a real headless Chromium (unix only).
 cdp-lane = []
 custom-protocol = ["tauri/custom-protocol"]

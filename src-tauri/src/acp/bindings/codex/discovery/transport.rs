@@ -30,8 +30,6 @@ mod reader;
 mod replay;
 use reader::{ReaderEvent, ReaderThread};
 
-// The reader applies deadline-aware backpressure when this bounded buffer is
-// full; burst admission is governed by the protocol, not the buffer capacity.
 const DISCOVERY_READER_SLOTS: usize = 4;
 
 pub(crate) struct ProcessLaunchPolicy {
@@ -94,7 +92,13 @@ pub(crate) fn discover_admitted(
 ) -> Result<AdmittedDiscovery, CodexDiscoveryRunError> {
     #[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
     if binding.is_desktop_fixture() {
-        return replay::discover(binding, project_root, runtime_epoch, deadline);
+        return replay::discover(
+            binding,
+            project_root,
+            runtime_epoch,
+            deadline,
+            crate::acp::fixture::native_case_discovery_reply,
+        );
     }
     let mut protocol = CodexDiscoveryProtocol::from_admitted_binding(&binding, runtime_epoch);
     let spawn_timeout = deadline.operation_remaining(Duration::from_millis(
@@ -288,14 +292,10 @@ impl CodexProcessTransport {
         failed: bool,
         cleanup_end: Instant,
     ) -> Result<DiscoveryZeroProcess, CodexDiscoveryRunError> {
-        // A run that finished cleanly may have refreshed Codex's sign-in, so
-        // Codex is left the grace to save it; a failed one is ended now.
         let ended = if failed {
             self.control
                 .terminate_zero_before(TreeExit::ProtocolFailure, cleanup_end)
         } else {
-            // The run's answer is in; its later output is read and dropped, so
-            // Codex neither blocks on a full stdout pipe nor meets a closed one.
             self.reader.discard_output();
             graceful_exit::end_tree_before(&self.control, TreeExit::ParentShutdown, cleanup_end)
         };

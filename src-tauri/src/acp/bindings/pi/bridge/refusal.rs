@@ -1,6 +1,3 @@
-//! The extension raises the message as the tool's error, so both the model and the user see
-//! the reason Sage decided on rather than a generic failure.
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Refusal {
     Denied,
@@ -48,14 +45,11 @@ impl Refusal {
     }
 }
 
-/// The longest reply the bridge sends; the extension and the fixture child
-/// read at most this many bytes.
-#[cfg(any(test, feature = "acp-fixture"))]
-pub(crate) const MAX_REPLY_BYTES: usize = 64;
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const MAX_REPLY_BYTES: usize = 64;
 
     #[test]
     fn every_refusal_fits_one_bridge_reply() {

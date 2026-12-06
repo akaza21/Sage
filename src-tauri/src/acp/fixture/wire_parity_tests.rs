@@ -1,14 +1,12 @@
-use crate::acp::{
-    bindings::standard_acp::{
-        profile_for,
-        translator::{AdapterEvent, ResourceMapper, StandardAcpTranslator},
-    },
-    fixture::wire::capture::replay_native,
+use crate::acp::bindings::standard_acp::{
+    profile_for,
+    translator::{AdapterEvent, ResourceMapper, StandardAcpTranslator},
 };
 use sage_acp_protocol::{
     intent::{NormalizedPayload, SafeResourceRef, ToolCategory, UnavailableResourceReason},
     lifecycle::{ItemLifecycle, ToolState},
 };
+use sage_test_fixtures::replay_native;
 use serde_json::{Value, json};
 
 const SESSION: &str = "fixture-persisted-session-1";
@@ -270,7 +268,6 @@ fn codex_subagent_list_case_keeps_one_child_done_and_one_running() {
         .map(|frame| frame["params"]["item"]["status"].clone())
         .collect();
     assert_eq!(states, [json!("completed"), json!("inProgress")]);
-    // Each child thread names itself by `agentPath`.
     let names: Vec<_> = frames
         .iter()
         .filter(|frame| frame["params"]["item"]["type"] == "subAgentActivity")
@@ -316,8 +313,6 @@ fn codex_worked_expand_case_interleaves_commentary_and_three_command_rows() {
 
 #[test]
 fn pi_second_turn_cases_answer_a_bare_second_prompt() {
-    // Pi discovers thinking levels once per activation; the second prompt
-    // arrives alone and the replay must not wait for another discovery.
     for case in ["pi-annotation-sent", "pi-turn-navigator-hover"] {
         let frames = replay_native(
             case,
