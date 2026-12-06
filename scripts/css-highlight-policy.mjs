@@ -1,77 +1,11 @@
 import { lstat, readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 
+import { lineAt, maskCssCommentsAndStrings } from "./lib/css-source.mjs";
+
 export const CSS_HIGHLIGHT_MAX_FILES = 128;
 export const CSS_HIGHLIGHT_MAX_FILE_BYTES = 512 * 1024;
 const CSS_HIGHLIGHT_MAX_TOTAL_BYTES = 4 * 1024 * 1024;
-
-function sanitizedCss(source) {
-  let result = "";
-  let index = 0;
-  let state = "code";
-  let quote = "";
-
-  while (index < source.length) {
-    const character = source[index];
-    const next = source[index + 1];
-
-    if (state === "comment") {
-      if (character === "*" && next === "/") {
-        result += "  ";
-        index += 2;
-        state = "code";
-        continue;
-      }
-      result += character === "\n" || character === "\r" ? character : " ";
-      index += 1;
-      continue;
-    }
-
-    if (state === "string") {
-      if (character === "\\" && next !== undefined) {
-        result += " ";
-        result += next === "\n" || next === "\r" ? next : " ";
-        index += 2;
-        continue;
-      }
-      if (character === quote) {
-        result += " ";
-        index += 1;
-        state = "code";
-        continue;
-      }
-      result += character === "\n" || character === "\r" ? character : " ";
-      index += 1;
-      continue;
-    }
-
-    if (character === "/" && next === "*") {
-      result += "  ";
-      index += 2;
-      state = "comment";
-      continue;
-    }
-    if (character === '"' || character === "'") {
-      result += " ";
-      index += 1;
-      state = "string";
-      quote = character;
-      continue;
-    }
-    result += character;
-    index += 1;
-  }
-
-  return result;
-}
-
-function lineAt(source, index) {
-  let line = 1;
-  for (let cursor = 0; cursor < index; cursor += 1) {
-    if (source[cursor] === "\n") line += 1;
-  }
-  return line;
-}
 
 function topLevelParts(value, separator) {
   const parts = [];
@@ -182,7 +116,7 @@ export async function discoverSourceFilesWithCssBound(
 }
 
 export function highlightRingErrors(source, relativePath = "<css>") {
-  const sanitized = sanitizedCss(source);
+  const sanitized = maskCssCommentsAndStrings(source).masked;
   const errors = [];
   const stack = [{ forcedColors: false, statementStart: 0 }];
 

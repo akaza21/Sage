@@ -125,12 +125,23 @@ test("Rust CI runs the supported feature phases in strict job order", async () =
         formatCommand,
         clippyCommand,
         clippyLibCommand,
-        bridgeClippyCommand,
         macheteCommand,
       ],
       rust: rustTestPhases,
-      "rust-bridge": [bridgeTestCommand, releaseCheckCommand],
+      // The browser-bridge Clippy pass runs beside the browser-bridge tests,
+      // so that feature configuration compiles on one runner per pull
+      // request instead of in both the lint and bridge jobs.
+      "rust-bridge": [
+        bridgeClippyCommand,
+        bridgeTestCommand,
+        releaseCheckCommand,
+      ],
     },
+  );
+  assert.doesNotMatch(
+    lintBlock,
+    /--features browser-bridge/,
+    "the lint job never compiles the browser-bridge configuration",
   );
 
   assert.match(lintBlock, /tool: cargo-machete@0\.9\.1/);
@@ -213,8 +224,9 @@ test("Clippy covers every declared Cargo feature on some runner", async () => {
       lintFeatures(platform),
     ),
   );
-  const lintCommands = cargoCommands(
-    jobBlock(await rustWorkflow(), "rust-lint"),
+  const rust = await rustWorkflow();
+  const lintCommands = ["rust-lint", "rust-bridge"].flatMap((job) =>
+    cargoCommands(jobBlock(rust, job)),
   );
   for (const feature of isolatedDebugFeatures) {
     assert.ok(
@@ -328,16 +340,119 @@ test("pull request CI stays on Linux with bounded jobs", async () => {
   }
 });
 
-test("Linux and Windows runs on main save Rust caches", async () => {
+test("only the Rust lanes pull requests restore save caches on main", async () => {
   const setup = await workflowFile("actions/rust-setup/action.yml");
+  // Saving is opt-in per caller and only ever on main.
+  assert.match(setup, /^ {2}save-cache:\n(?: {4}.+\n)+? {4}default: "false"$/m);
   assert.match(
     setup,
-    /save-if: \$\{\{ github\.ref == 'refs\/heads\/main' && \(runner\.os == 'Linux' \|\| runner\.os == 'Windows'\) \}\}/,
+    /save-if: \$\{\{ inputs\.save-cache == 'true' && github\.ref == 'refs\/heads\/main' \}\}/,
   );
-  assert.doesNotMatch(setup, /runner\.os == 'macOS'/);
+  assert.doesNotMatch(setup, /runner\.os == '(?:Linux|Windows|macOS)' \)/);
+
+  // Every rust-setup step names its save decision explicitly.
+  const setupSaves = (text) =>
+    [
+      ...text.matchAll(
+        /uses: \.\/\.github\/actions\/rust-setup\n(?: {8}with:\n {10}save-cache: (.+)\n)?/g,
+      ),
+    ].map((match) => match[1] ?? "missing");
+
+  // rust.yml forwards its caller's choice, defaulting to no save.
+  const rust = await rustWorkflow();
+  assert.match(
+    rust,
+    /^ {6}save_cache:\n(?: {8}.+\n)+? {8}type: boolean\n {8}required: false\n {8}default: false$/m,
+  );
+  for (const job of rustJobs) {
+    assert.deepEqual(
+      setupSaves(jobBlock(rust, job)),
+      ["${{ inputs.save_cache }}"],
+      job,
+    );
+  }
+
+  // ci.yml: the Linux rust-lint, rust and rust-bridge jobs (through
+  // rust.yml) and the Windows check save; pull requests restore exactly
+  // these four.
+  const ci = await ciWorkflow();
+  assert.match(jobBlock(ci, "rust"), /^ {6}save_cache: true$/m);
+  assert.deepEqual(setupSaves(jobBlock(ci, "windows-check")), ['"true"']);
+  assert.deepEqual(setupSaves(ci), ['"true"']);
+
+  // main.yml: the Windows/macOS Rust lanes and the native and CDP lanes
+  // never save, so their caches cannot evict the four pull requests read.
+  const afterMerge = await afterMergeWorkflow();
+  assert.match(jobBlock(afterMerge, "rust"), /^ {6}save_cache: false$/m);
+  for (const job of ["native-lane", "cdp-lane"]) {
+    assert.deepEqual(setupSaves(jobBlock(afterMerge, job)), ['"false"'], job);
+  }
+  assert.deepEqual(setupSaves(afterMerge), ['"false"', '"false"']);
+
   const packages = await packagesWorkflow();
   assert.doesNotMatch(packages, /rust-cache/);
   assert.doesNotMatch(packages, /rust-setup/);
+});
+
+test("pull requests rerun on labels and compare ratchet baselines with their base", async () => {
+  const workflow = await ciWorkflow();
+  const types = workflow
+    .match(/^ {2}pull_request:\n {4}types:\n((?: {6}- .+\n)+)/m)[1]
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => line.trim().slice(2));
+  assert.deepEqual(types, [
+    "opened",
+    "synchronize",
+    "reopened",
+    "ready_for_review",
+    "labeled",
+  ]);
+
+  // The header describes the triggers as they are: the schedule runs only
+  // the security job, and a label takes effect without a push.
+  const header = workflow.slice(0, workflow.indexOf("\non:\n"));
+  assert.doesNotMatch(header, /schedules run every lane/i);
+  assert.match(header, /nightly schedule runs only the security job/);
+  assert.doesNotMatch(header, /push again after adding it/);
+  assert.equal(
+    jobIfExpression(jobBlock(workflow, "security")),
+    null,
+    "the security job is the one lane schedules run",
+  );
+  assert.match(jobBlock(workflow, "security"), /- run: npm ci\n/);
+
+  const frontend = jobBlock(workflow, "frontend");
+  for (const [variable, label] of [
+    ["SAGE_ALLOW_LOC_INCREASE", "loc-increase"],
+    ["SAGE_ALLOW_BASELINE_INCREASE", "baseline-increase"],
+  ]) {
+    assert.ok(
+      frontend.includes(
+        `${variable}: \${{ contains(github.event.pull_request.labels.*.name, '${label}') && '1' || '0' }}`,
+      ),
+      variable,
+    );
+  }
+  const step = frontend.slice(
+    frontend.indexOf(
+      "- name: Ratchet baselines never grow against the pull request base",
+    ),
+  );
+  assert.ok(step.length > 0, "the frontend job runs the baseline comparison");
+  assert.match(
+    step,
+    /BASE_SHA: \$\{\{ github\.event\.pull_request\.base\.sha \}\}/,
+  );
+  assert.match(
+    step,
+    /if \[ "\$EVENT_NAME" != "pull_request" \]; then[\s\S]*?exit 0\n\s+fi\n\s+git fetch --no-tags --depth=1 origin "\$BASE_SHA"\n\s+node scripts\/baseline-diff-check\.mjs --base "\$BASE_SHA"/,
+  );
+  assert.ok(
+    step.indexOf("baseline-diff-check") > 0 &&
+      frontend.indexOf("npm run check:policy") <
+        frontend.indexOf("baseline-diff-check"),
+  );
 });
 
 test("draft pull requests, schedules, and path filters gate CI jobs", async () => {

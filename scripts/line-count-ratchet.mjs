@@ -5,6 +5,13 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
+import {
+  isGeneratedSource,
+  isRustTestPath,
+  rustTestOnlyFiles,
+  splitRustTestItems,
+} from "./lib/rust-source.mjs";
+
 export const MAX_PRODUCTION_GROWTH = 200;
 
 const BASELINE_FILE = "scripts/line-count-baseline.json";
@@ -40,6 +47,7 @@ const GENERATED_FILES = new Set([
   "Cargo.lock",
   "scripts/line-count-baseline.json",
   "scripts/knip-baseline.json",
+  "scripts/knip-prod-baseline.json",
   "scripts/rust-module-cycles-baseline.json",
   ".dependency-cruiser-known-violations.json",
 ]);
@@ -57,7 +65,8 @@ export function classifyFile(relativePath) {
   const ext = path.extname(rel);
   if (!CODE_EXTENSIONS.has(ext)) return null;
 
-  const isTest = TEST_PATH_PATTERN.test(rel);
+  const isTest =
+    TEST_PATH_PATTERN.test(rel) || (ext === ".rs" && isRustTestPath(rel));
   if (rel.startsWith("src-tauri/src/") && ext === ".rs") {
     return { area: "rust-app", kind: isTest ? "test" : "production" };
   }
@@ -90,66 +99,9 @@ export function countNonEmptyLines(source) {
   return count;
 }
 
-function maskRustTokens(source) {
-  let out = "";
-  let i = 0;
-  const flat =
-    /r(#+)?"[\s\S]*?"\1|"(?:\\[\s\S]|[^"\\])*"|'(?:\\.|[^'\\])'|\/\/[^\n]*/uy;
-  while (i < source.length) {
-    if (source.startsWith("/*", i)) {
-      let depth = 1;
-      let j = i + 2;
-      while (j < source.length && depth > 0) {
-        if (source.startsWith("/*", j)) {
-          depth += 1;
-          j += 2;
-        } else if (source.startsWith("*/", j)) {
-          depth -= 1;
-          j += 2;
-        } else {
-          j += 1;
-        }
-      }
-      out += source.slice(i, j).replace(/[^\n]/gu, " ");
-      i = j;
-      continue;
-    }
-    flat.lastIndex = i;
-    const tok = flat.exec(source)?.[0];
-    if (tok) {
-      out += tok.replace(/[^\n]/gu, " ");
-      i += tok.length;
-    } else {
-      out += source[i];
-      i += 1;
-    }
-  }
-  return out;
-}
-
-export function splitRustInlineTests(source) {
-  const masked = maskRustTokens(source);
-  const testMod =
-    /#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{/gu;
-  let production = "";
-  let test = "";
-  let prev = 0;
-  for (const match of masked.matchAll(testMod)) {
-    if (match.index < prev) continue;
-    let end = match.index + match[0].length;
-    let depth = 1;
-    while (end < masked.length && depth > 0) {
-      if (masked[end] === "{") depth += 1;
-      else if (masked[end] === "}") depth -= 1;
-      end += 1;
-    }
-    production += source.slice(prev, match.index);
-    test += `\n${source.slice(match.index, end)}`;
-    prev = end;
-  }
-  production += source.slice(prev);
-  return { production, test };
-}
+// Kept under its historical name for callers and tests: inline cfg(test)
+// modules and individually cfg(test)-gated items both count as test lines.
+export const splitRustInlineTests = splitRustTestItems;
 
 async function walkDirectory(rootDir, relativeDir, results) {
   const fullDir = path.join(rootDir, relativeDir);
@@ -193,6 +145,11 @@ async function discoverCandidateFiles(rootDir) {
   return files;
 }
 
+// Counts non-empty lines per area. Generated files (`// @generated`) are
+// skipped. Rust modules that compile only for tests (test paths, fixture and
+// test-support trees, cfg(test)-declared modules and their children, files
+// with no production items) count as test; elsewhere inline cfg(test) items
+// count as test and the rest as production.
 export async function measureAreas(rootDir) {
   const areas = {
     "rust-app": { production: 0, test: 0 },
@@ -202,8 +159,8 @@ export async function measureAreas(rootDir) {
     playwright: { production: 0, test: 0 },
     scripts: { production: 0, test: 0 },
   };
-  const files = await discoverCandidateFiles(rootDir);
-  for (const rel of files) {
+  const measured = [];
+  for (const rel of await discoverCandidateFiles(rootDir)) {
     const info = classifyFile(rel);
     if (!info) continue;
     let source;
@@ -212,8 +169,19 @@ export async function measureAreas(rootDir) {
     } catch {
       continue;
     }
-    if (rel.endsWith(".rs") && info.kind === "production") {
-      const split = splitRustInlineTests(source);
+    if (isGeneratedSource(source)) continue;
+    measured.push({ rel: normalizePath(rel), info, source });
+  }
+  const rustTestOnly = rustTestOnlyFiles(
+    measured
+      .filter(({ rel }) => rel.endsWith(".rs"))
+      .map(({ rel, source }) => [rel, source]),
+  );
+  for (const { rel, info, source } of measured) {
+    if (rel.endsWith(".rs") && rustTestOnly.has(rel)) {
+      areas[info.area].test += countNonEmptyLines(source);
+    } else if (rel.endsWith(".rs") && info.kind === "production") {
+      const split = splitRustTestItems(source);
       areas[info.area].production += countNonEmptyLines(split.production);
       areas[info.area].test += countNonEmptyLines(split.test);
     } else {
@@ -229,20 +197,51 @@ export async function measureAreas(rootDir) {
   return { areas, totalProduction, totalTest };
 }
 
+// Production lines may grow by at most `maxGrowth` in every area and in
+// total, unless the increase is explicitly allowed. A shrink of more than
+// `maxGrowth` (per area or in total) leaves a stale baseline that would let
+// the area regrow unnoticed, so it must be tightened with --update.
 export function evaluateRatchet(
   current,
   baseline,
   { allowIncrease = false, maxGrowth = MAX_PRODUCTION_GROWTH } = {},
 ) {
   const errors = [];
+  const optIn =
+    "Set SAGE_ALLOW_LOC_INCREASE=1 (or apply the loc-increase label) or trim production lines.";
+  const tighten = `Tighten ${BASELINE_FILE} with: node scripts/line-count-ratchet.mjs --update`;
+  const areaNames = [
+    ...new Set([
+      ...Object.keys(current.areas ?? {}),
+      ...Object.keys(baseline.areas ?? {}),
+    ]),
+  ].sort();
+  for (const area of areaNames) {
+    const now = current.areas?.[area]?.production ?? 0;
+    const base = baseline.areas?.[area]?.production ?? 0;
+    const delta = now - base;
+    if (!allowIncrease && delta > maxGrowth) {
+      errors.push(
+        `${area} production lines grew by +${delta} (baseline ${base}, current ${now}, max +${maxGrowth} per area). ${optIn}`,
+      );
+    } else if (delta < -maxGrowth) {
+      errors.push(
+        `${area} production lines shrank by ${delta} below baseline (${base} -> ${now}). ${tighten}`,
+      );
+    }
+  }
+  // The total catches growth spread thinly across areas; it repeats nothing
+  // an area error already reported in the same direction.
+  const areaGrew = errors.some((error) => error.includes(" grew by "));
+  const areaShrank = errors.some((error) => error.includes(" shrank by "));
   const prodDelta = current.totalProduction - baseline.totalProduction;
-  if (!allowIncrease && prodDelta > maxGrowth) {
+  if (!allowIncrease && !areaGrew && prodDelta > maxGrowth) {
     errors.push(
-      `Total production lines grew by +${prodDelta} (baseline ${baseline.totalProduction}, current ${current.totalProduction}, max +${maxGrowth}). Set SAGE_ALLOW_LOC_INCREASE=1 (or apply the loc-increase label) or trim production lines.`,
+      `Total production lines grew by +${prodDelta} (baseline ${baseline.totalProduction}, current ${current.totalProduction}, max +${maxGrowth}). ${optIn}`,
     );
-  } else if (prodDelta < -maxGrowth) {
+  } else if (!areaShrank && prodDelta < -maxGrowth) {
     errors.push(
-      `Total production lines shrank by ${prodDelta} below baseline (${baseline.totalProduction} -> ${current.totalProduction}). Tighten ${BASELINE_FILE} with: node scripts/line-count-ratchet.mjs --update`,
+      `Total production lines shrank by ${prodDelta} below baseline (${baseline.totalProduction} -> ${current.totalProduction}). ${tighten}`,
     );
   }
   return {
