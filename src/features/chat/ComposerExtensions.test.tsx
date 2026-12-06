@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it } from "vitest";
-import frame from "../../../src-tauri/testdata/pi/extension-commands.json";
+import frame from "../../../crates/sage-binding-pi/testdata/pi/extension-commands.json";
 import { ComposerExtensions } from "./ComposerExtensions";
 import { decodeCommandList } from "../../services/acpCommandsDesktop";
 import { safeItem } from "../../services/acpDesktopResponseItems";

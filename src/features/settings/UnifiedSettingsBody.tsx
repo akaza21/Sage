@@ -51,6 +51,7 @@ const loadBrowserSettings = () =>
     default: AgentBrowserSettings,
   }));
 const loadDataSettings = () => import("./AgentArchivedSettings");
+const loadResourcesSettings = () => import("./SettingsResourcesPage");
 const loadExecution = () => import("./AgentSettingsExecution");
 
 function moveSectionFocus(
@@ -320,6 +321,12 @@ export function UnifiedSettingsBody({
                 render={(SettingsPasswordsPage) => (
                   <SettingsPasswordsPage visible={visible} />
                 )}
+              />
+            ) : shownPageId === "resources" ? (
+              <LazyModuleBoundary
+                label="Resource monitor"
+                load={loadResourcesSettings}
+                render={(SettingsResourcesPage) => <SettingsResourcesPage />}
               />
             ) : (
               <LazyModuleBoundary

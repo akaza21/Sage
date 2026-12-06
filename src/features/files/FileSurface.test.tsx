@@ -13,7 +13,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { useEditorCaretStore } from "../../app/editorCaretStore";
 import { useWorkbenchStore } from "../../app/store";
 import type { EditorDocument, WorkbenchTab } from "../../domain/workbench";
-import { FIND_BAR_BINDINGS } from "../../domain/settingsNavigation";
+import { FIND_BAR_BINDINGS } from "../../domain/editorKeymapBindings";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { settleLazyModules } from "../../test/settleLazyModules";
 import { contentText } from "./editorContent";

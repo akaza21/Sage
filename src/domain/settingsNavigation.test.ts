@@ -21,7 +21,7 @@ describe("settings navigation", () => {
     );
   });
 
-  it("lists all nine unified Settings pages in order", () => {
+  it("lists all ten unified Settings pages in order", () => {
     expect(SETTINGS_PAGES.map((page) => page.id)).toEqual([
       "appearance",
       "editor",
@@ -31,8 +31,22 @@ describe("settings navigation", () => {
       "voice",
       "browser",
       "passwords",
+      "resources",
       "data",
     ]);
+  });
+
+  it("admits Resources in unified Settings and finds its entries", () => {
+    expect(admitSettingsPageId("resources")).toBe("resources");
+    expect(admitSettingsPageId("Resources")).toBe("resources");
+    expect(pagesWithMatches("process tree")).toEqual(new Set(["resources"]));
+    expect(matchingSettingsEntryIds("cpu", "resources")).toEqual(
+      new Set([
+        "resources.footprint",
+        "resources.timeline",
+        "resources.processes",
+      ]),
+    );
   });
 
   it("admits Passwords in unified Settings and filters its rows", () => {

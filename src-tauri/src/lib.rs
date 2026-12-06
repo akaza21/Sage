@@ -147,6 +147,9 @@ pub fn run() {
                 Err(error) => return Err(error.into()),
             };
             app.manage(profile_lock);
+            app.manage(std::sync::Arc::new(
+                sage_resource_monitor::ResourceMonitor::new(),
+            ));
             reject_unavailable_fixture_environment_inputs()?;
             #[cfg(all(windows, feature = "acp-fixture"))]
             let fixture_mode = resolve_desktop_fixture_mode_from_environment(&profile)?;

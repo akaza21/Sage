@@ -38,6 +38,7 @@ crates/
   sage-workspace/         Bounded workspace walks and search helper
   sage-workspace-notify/  Native project file watcher (workspace-notify-v2)
   sage-voice/             Out-of-process offline voice dictation worker
+  sage-resource-monitor/  On-demand process-tree CPU, memory and I/O telemetry (sysinfo, no threads)
   sage-dev-bridge/        Feature-gated dev browser bridge auth, transport, run records
   sage-acp-core/          ACP adapter contract, transport, host intents, harness discovery
   sage-acp-store/         ACP SQLite stores, projections, migrations, session config
@@ -85,13 +86,14 @@ docs/                     Architecture notes, render contracts, engineering spec
 
 ## 7. Target Crate Layers & Dependency Direction
 
-Sage's Rust workspace is a one-way layered graph of 22 library crates under `crates/` plus the thin `sage` app shell (23 members), so edits rebuild and re-test only what they touch. The shell imports crate items directly from their owning crate; it keeps no re-export or alias shims for extracted modules:
+Sage's Rust workspace is a one-way layered graph of 23 library crates under `crates/` plus the thin `sage` app shell (24 members), so edits rebuild and re-test only what they touch. The shell imports crate items directly from their owning crate; it keeps no re-export or alias shims for extracted modules:
 
 ```text
 Layer 0 (Foundations):      sage-core, sage-process
 Layer 1 (Protocol & Infra): sage-acp-protocol, sage-db, sage-domain,
                             sage-workspace, sage-workspace-notify,
-                            sage-git, sage-images, sage-voice, sage-project
+                            sage-git, sage-images, sage-voice, sage-project,
+                            sage-resource-monitor
 Layer 2 (Engine Core):      sage-acp-core (adapter contract, host intents, leaf helpers)
 Layer 3 (Store & Bindings): sage-acp-store,
                             sage-binding-claude, sage-binding-pi,

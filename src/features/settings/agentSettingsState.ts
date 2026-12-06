@@ -7,6 +7,7 @@ export type AgentSettingsPage =
   | "Voice"
   | "Browser"
   | "Passwords"
+  | "Resources"
   | "Archived chats"
   | "Data";
 

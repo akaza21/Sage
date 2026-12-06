@@ -351,7 +351,7 @@ it("labels transient harness/model selection honestly and exposes only real acce
   expect(screen.queryByRole("option", { name: "High" })).toBeNull();
 });
 
-it("lists all nine unified searchable settings sections with no mode-exit link", () => {
+it("lists all ten unified searchable settings sections with no mode-exit link", () => {
   render(<AgentSettingsSurface />);
   const nav = screen.getByRole("navigation", {
     name: "Settings sections",
@@ -367,6 +367,7 @@ it("lists all nine unified searchable settings sections with no mode-exit link",
     "Voice",
     "Browser",
     "Passwords",
+    "Resources",
     "Data",
   ]);
   expect(screen.getByRole("heading", { name: "Chats" })).toBeVisible();

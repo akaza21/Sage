@@ -13,6 +13,7 @@ pub(crate) mod harness_overrides;
 pub(crate) mod harness_update_check;
 pub(crate) mod local_host;
 pub(crate) mod new_chat_defaults;
+pub(crate) mod resources;
 pub(crate) mod starred_models;
 pub(crate) mod title_preferences;
 pub(crate) mod voice;
