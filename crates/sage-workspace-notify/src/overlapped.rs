@@ -42,6 +42,7 @@ pub fn overflow_watch_completion(completed: i32, received: u32, last_error: Opti
 }
 
 pub fn parse_notify_records(buffer: &[u8], received: usize) -> Vec<(String, u32)> {
+    let received = received.min(buffer.len());
     let mut offset = 0_usize;
     let mut records = Vec::new();
     while offset.checked_add(12).is_some_and(|end| end <= received) {
@@ -106,12 +107,19 @@ pub fn watch_directory_changes(
     mut on_armed: impl FnMut(),
     mut on_completion: impl FnMut(WatchCompletion, &[u8]) -> std::io::Result<bool>,
 ) -> std::io::Result<()> {
+    assert!(
+        !buffer.is_empty() && buffer.as_ptr().align_offset(4) == 0,
+        "watch buffer must be non-empty and DWORD-aligned"
+    );
     let event = EventHandle::new()?;
     let handle = directory_handle.as_raw_handle() as HANDLE;
     let subtree = i32::from(watch_subtree);
 
     while !cancelled.load(Ordering::Acquire) {
         let mut overlapped = RawOverlapped::with_event(event.raw());
+        // SAFETY: `handle` is an open directory handle with FILE_FLAG_OVERLAPPED,
+        // `buffer` is non-empty and DWORD-aligned, and `overlapped` plus `buffer`
+        // remain pinned on this frame until `InFlightWatchGuard` completes or drains.
         let requested = unsafe {
             read_directory_changes(
                 handle,
@@ -127,21 +135,32 @@ pub fn watch_directory_changes(
         if requested == 0 && std::io::Error::last_os_error().raw_os_error() != Some(997) {
             return Err(std::io::Error::last_os_error());
         }
+        let mut guard = InFlightWatchGuard::new(handle, &overlapped);
         on_armed();
-        loop {
+        let wait_err = loop {
+            // SAFETY: `event.raw()` is a live Win32 event handle owned by `event`.
             let result = unsafe { WaitForSingleObject(event.raw(), 100) };
-            if cancelled.load(Ordering::Acquire) {
+            let is_cancelled = cancelled.load(Ordering::Acquire);
+            if is_cancelled {
+                // SAFETY: `handle` and `overlapped` belong to the active in-flight request.
                 unsafe { cancel_io(handle, &overlapped) };
             }
-            if result == WAIT_OBJECT_0 || cancelled.load(Ordering::Acquire) {
-                break;
+            if result == WAIT_OBJECT_0 || is_cancelled {
+                break None;
             }
             if result != WAIT_TIMEOUT {
-                return Err(std::io::Error::last_os_error());
+                break Some(std::io::Error::last_os_error());
             }
+        };
+        if let Some(error) = wait_err {
+            drop(guard);
+            return Err(error);
         }
         let mut received = 0_u32;
+        // SAFETY: `handle` and `overlapped` are live and either signalled or cancelled;
+        // `bWait = 1` blocks until the kernel relinquishes both `overlapped` and `buffer`.
         let completed = unsafe { get_overlapped_result(handle, &overlapped, &mut received, 1) };
+        guard.disarm();
         let last_error = (completed == 0)
             .then(|| std::io::Error::last_os_error().raw_os_error())
             .flatten();
@@ -159,6 +178,41 @@ pub fn watch_directory_changes(
         }
     }
     Ok(())
+}
+
+struct InFlightWatchGuard {
+    handle: HANDLE,
+    overlapped: *const RawOverlapped,
+    active: bool,
+}
+
+impl InFlightWatchGuard {
+    fn new(handle: HANDLE, overlapped: &RawOverlapped) -> Self {
+        Self {
+            handle,
+            overlapped,
+            active: true,
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.active = false;
+    }
+}
+
+impl Drop for InFlightWatchGuard {
+    fn drop(&mut self) {
+        if self.active {
+            let mut received = 0_u32;
+            // SAFETY: The in-flight overlapped request has not yet been drained; cancel
+            // and synchronously wait so the kernel releases `overlapped` and `buffer`
+            // before this stack frame unwinds.
+            unsafe {
+                cancel_io(self.handle, self.overlapped);
+                get_overlapped_result(self.handle, self.overlapped, &mut received, 1);
+            }
+        }
+    }
 }
 
 #[repr(C)]
@@ -184,6 +238,7 @@ struct EventHandle(HANDLE);
 
 impl EventHandle {
     fn new() -> std::io::Result<Self> {
+        // SAFETY: Passing null security attributes and name creates a valid auto-reset event.
         let handle = unsafe {
             windows_sys::Win32::System::Threading::CreateEventW(
                 std::ptr::null(),
@@ -206,6 +261,7 @@ impl EventHandle {
 
 impl Drop for EventHandle {
     fn drop(&mut self) {
+        // SAFETY: `self.0` is an exclusively owned valid Win32 event handle closed once on drop.
         unsafe { windows_sys::Win32::Foundation::CloseHandle(self.0) };
     }
 }

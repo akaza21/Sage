@@ -33,10 +33,10 @@ pub trait LaunchableRuntime: HarnessAdapter + Send {
 }
 
 pub struct NativeRuntime<T = NoTitleLane, C = NoCatalogLane> {
+    channels: OwnedChannels,
     inner: Box<dyn LaunchableRuntime>,
     config: Option<(RuntimeOwner, Arc<crate::config_channel::ConfigChannel>)>,
     goal: Option<(RuntimeOwner, Arc<crate::goal::GoalChannel>)>,
-    channels: OwnedChannels,
     titles: Option<T>,
     catalog: Option<C>,
     mcp: Option<(RuntimeOwner, Arc<crate::mcp::McpChannel>)>,
