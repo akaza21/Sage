@@ -135,7 +135,7 @@ impl SessionSettings {
             confirmed_effort: None,
             unreported: Default::default(),
         };
-        config.validate()?;
+        config.validate().map_err(|e| e.to_string())?;
         Ok(config)
     }
 

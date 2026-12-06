@@ -9,7 +9,7 @@ use crate::redaction::text::{
         has_userinfo, inline_auth, is_sensitive_prose_flag, sensitive_assignment, sensitive_flag,
         sensitive_header, sensitive_header_name, sensitive_key,
     },
-    shell::shell_tokens,
+    shell::{ShellTokenError, shell_tokens},
 };
 
 const MAX_COMMAND_BYTES: usize = 65_536;
@@ -21,7 +21,6 @@ pub enum CommandSummaryError {
     Hidden,
 }
 
-/// A display-only command summary. It never carries authority to execute.
 pub fn sanitize_command_summary(
     command: &str,
 ) -> Result<SafeText<MAX_COMMAND_BYTES>, CommandSummaryError> {
@@ -61,7 +60,7 @@ pub fn sanitize_command_summary(
     SafeText::new("permissionCommand", shown).map_err(|_| CommandSummaryError::TooLong)
 }
 
-fn redact_tokens(input: &str) -> Result<String, ()> {
+fn redact_tokens(input: &str) -> Result<String, ShellTokenError> {
     let tokens = shell_tokens(input)?;
     let mut output = String::with_capacity(input.len());
     let mut cursor = 0;
@@ -99,8 +98,6 @@ fn redact_tokens(input: &str) -> Result<String, ()> {
             || (header && lower.ends_with(':'))
             || (assigned && assigned_auth_marker(&lower, Mode::Permission))
             || spaced_assignment;
-        // Authorization: Bearer value is three tokens; the scheme is secret
-        // context and must carry the redaction through to its value.
         if redact && auth_continuation(&lower, Mode::Permission) {
             redact_next = true;
         }
@@ -119,8 +116,6 @@ pub fn is_hidden_format(ch: char) -> bool {
     )
 }
 
-/// Preserve hidden characters visibly in approval text, refusing any expansion
-/// beyond the caller's byte budget instead of dropping or truncating content.
 pub fn escape_hidden_format(
     input: &str,
     maximum: usize,

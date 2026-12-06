@@ -143,10 +143,6 @@ mod tests {
 
     #[test]
     #[ignore = "manual release-mode performance evidence"]
-    #[allow(
-        clippy::print_stdout,
-        reason = "manual benchmark test prints its timing evidence"
-    )]
     fn benchmarks_sha256_for_one_mebibyte() {
         let bytes = vec![0x5a; MAX_EDITABLE_BYTES as usize];
         for _ in 0..20 {

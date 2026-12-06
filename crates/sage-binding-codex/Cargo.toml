@@ -1,9 +1,10 @@
 [package]
 name = "sage-binding-codex"
-version = "0.1.0"
 description = "Codex app-server binding: admits the installed codex CLI, discovers its models and translates its JSON-RPC to Sage's ACP adapter contract."
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [lib]

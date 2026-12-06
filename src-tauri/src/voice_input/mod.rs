@@ -1,7 +1,3 @@
-//! Offline local voice dictation powered by NVIDIA Parakeet TDT 0.6B v3 INT8.
-//! Manages model/ORT download state, out-of-process `--voice-worker` lifecycle,
-//! idle unloading, microphone enumeration/testing, and non-concealed clipboard fallback.
-
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -152,6 +148,7 @@ pub async fn list_voice_input_devices() -> Result<Vec<VoiceInputDevice>, String>
     tauri::async_runtime::spawn_blocking(list_input_devices)
         .await
         .map_err(|_| "Failed to enumerate microphones.".to_owned())?
+        .map_err(|err| err.to_string())
 }
 
 #[tauri::command]
@@ -337,8 +334,6 @@ pub async fn stop_voice_input(app: AppHandle, id: String, cancel: bool) -> Resul
             .map_or(VoicePreferences::default().idle_unload_secs, |p| {
                 p.idle_unload_secs
             });
-        // Zero-loss invariant: even on cancel (Escape/dismiss/blur), flush buffered
-        // speech so the frontend can commit or fall back to the system clipboard.
         let flush = !cancel;
         voice.supervisor.stop_session(&id, flush, idle_unload_secs)
     })

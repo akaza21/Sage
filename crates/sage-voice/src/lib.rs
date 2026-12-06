@@ -1,7 +1,6 @@
-//! Offline local voice dictation powered by NVIDIA Parakeet TDT 0.6B v3 INT8.
-
 pub mod capture;
 pub mod decoder;
+pub mod error;
 pub mod manifest;
 pub mod protocol;
 pub mod resample;
@@ -11,6 +10,7 @@ pub mod worker;
 
 pub use capture::list_input_devices;
 pub use decoder::ParakeetEngine;
+pub use error::VoiceError;
 pub use manifest::{
     ALLOWED_DOWNLOAD_HOSTS, ModelFileSpec, ORT_VERSION, OrtRuntimeSpec,
     PARAKEET_TDT_V3_DISPLAY_NAME, PARAKEET_TDT_V3_MODEL_ID, PARAKEET_V3_FILES, VoicePaths,

@@ -1,6 +1,22 @@
+use thiserror::Error;
+
 mod punctuation;
 mod utf8;
-use utf8::Utf8Validator;
+use utf8::{Utf8Error, Utf8Validator};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub(super) enum ScanError {
+    #[error("invalid utf-8 byte")]
+    InvalidUtf8,
+    #[error("malformed json frame")]
+    MalformedJson,
+}
+
+impl From<Utf8Error> for ScanError {
+    fn from(_: Utf8Error) -> Self {
+        Self::InvalidUtf8
+    }
+}
 
 const ID_WINDOW: usize = 4 * 1024;
 const MAX_DEPTH: usize = 32;
@@ -58,9 +74,7 @@ enum Token {
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Scanned {
     Reply(u64),
-    /// One complete value with no top-level id; nothing waits on it.
     Idless,
-    /// Malformed, or a request that a peer waits on.
     Invalid,
 }
 
@@ -70,8 +84,6 @@ pub(super) struct OversizeIdScanner {
     token: Token,
     key_is_id: bool,
     id: Option<u64>,
-    /// A top-level `method` key: the frame is a request or notification,
-    /// so its id never answers one of Sage's requests.
     has_method: bool,
     bytes_seen: usize,
     utf8: Utf8Validator,
@@ -91,7 +103,7 @@ impl OversizeIdScanner {
         }
     }
 
-    pub(super) fn feed(&mut self, byte: u8) -> Result<(), ()> {
+    pub(super) fn feed(&mut self, byte: u8) -> Result<(), ScanError> {
         self.bytes_seen += 1;
         let mut retry = true;
         while retry {
@@ -114,11 +126,14 @@ impl OversizeIdScanner {
                             unicode_value,
                         };
                     } else if unicode_digits != 0 {
-                        let digit = (byte as char).to_digit(16).ok_or(())? as u16;
+                        let digit = (byte as char)
+                            .to_digit(16)
+                            .ok_or(ScanError::MalformedJson)?
+                            as u16;
                         let value = (unicode_value << 4) | digit;
                         if unicode_digits == 1 {
                             if (0xd800..=0xdfff).contains(&value) {
-                                return Err(());
+                                return Err(ScanError::MalformedJson);
                             }
                             let next = if key {
                                 match_key(match_index, value)
@@ -160,7 +175,7 @@ impl OversizeIdScanner {
                                 };
                                 return Ok(());
                             }
-                            _ => return Err(()),
+                            _ => return Err(ScanError::MalformedJson),
                         };
                         self.token = Token::String {
                             key,
@@ -191,7 +206,7 @@ impl OversizeIdScanner {
                                     unicode_value: 0,
                                 }
                             }
-                            0..=0x1f => return Err(()),
+                            0..=0x1f => return Err(ScanError::MalformedJson),
                             _ => {
                                 self.utf8.feed(byte)?;
                                 let next = if key {
@@ -235,12 +250,12 @@ impl OversizeIdScanner {
                     if let Some(next) = next {
                         let value = if id {
                             if !matches!(next, NumberState::Zero | NumberState::Integer) {
-                                return Err(());
+                                return Err(ScanError::MalformedJson);
                             }
                             value
                                 .checked_mul(10)
                                 .and_then(|n| n.checked_add(u64::from(byte - b'0')))
-                                .ok_or(())?
+                                .ok_or(ScanError::MalformedJson)?
                         } else {
                             value
                         };
@@ -257,14 +272,14 @@ impl OversizeIdScanner {
                                 | NumberState::Fraction
                                 | NumberState::ExponentDigits
                         ) {
-                            return Err(());
+                            return Err(ScanError::MalformedJson);
                         }
                         if id
                             && (self.bytes_seen - 1 > ID_WINDOW
                                 || value > i64::MAX as u64
                                 || self.id.replace(value).is_some())
                         {
-                            return Err(());
+                            return Err(ScanError::MalformedJson);
                         }
                         self.token = Token::None;
                         self.finish_value();
@@ -273,7 +288,7 @@ impl OversizeIdScanner {
                 }
                 Token::Literal { bytes, index } => {
                     if bytes.get(index) != Some(&byte) {
-                        return Err(());
+                        return Err(ScanError::MalformedJson);
                     }
                     if index + 1 == bytes.len() {
                         self.token = Token::None;
@@ -291,8 +306,6 @@ impl OversizeIdScanner {
         Ok(())
     }
 
-    /// A frame naming a `method` is a request or
-    /// a notification, never a reply, whatever its id.
     pub(super) fn finish(&self) -> Scanned {
         if !self.is_complete() {
             return Scanned::Invalid;
@@ -323,8 +336,6 @@ fn unescaped(letter: u8) -> u16 {
     })
 }
 
-/// Key-matching states: a key so far reads `i`, `id`, a prefix of
-/// `method`, or none of them (`NO_KEY`, which never leaves).
 const ID_KEY: u8 = 2;
 const NO_KEY: u8 = 3;
 const METHOD_KEY: u8 = 9;

@@ -60,7 +60,7 @@ pub use manifest::Platform;
 pub use runtime::{
     CodexRuntime, CodexRuntimeFactory, authority::CodexProjectRootAuthority, launch_effort_option,
 };
-pub use state::CodexAdapter;
+pub use state::{CodexAdapter, GoalResultError};
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_identity;

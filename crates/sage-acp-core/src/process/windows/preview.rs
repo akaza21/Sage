@@ -6,8 +6,6 @@ use super::*;
 
 const SYSTEM_CMD_EXE: &str = "cmd.exe";
 
-/// Preview reuses the proven Job accounting/termination primitive without
-/// inheriting ACP artifact, binding, or batch-launch authority.
 pub(crate) struct PreviewJobBoundary(JobBoundary);
 
 impl PreviewJobBoundary {
@@ -56,16 +54,11 @@ impl PreviewJobBoundary {
     }
 }
 
-/// Preview-private Windows launch result. This deliberately accepts only the
-/// curated `npm run {dev,start}` policy and never exposes ACP's artifact or
-/// binding authority.
 pub struct PreviewWindowsProcess {
     process: NativeHandle,
     job: PreviewJobBoundary,
 }
 
-/// Callers only tell a clean failure, which left no process behind, from a
-/// retained one that still owns native cleanup.
 pub enum PreviewLaunchFailure {
     Clean,
     Retained(PreviewLaunchRecovery),
@@ -77,9 +70,6 @@ impl From<LaunchError> for PreviewLaunchFailure {
     }
 }
 
-/// Exact pre-resume authority retained when bounded convergence has not yet
-/// proven zero. Callers must retry or retain this value; dropping it only
-/// invokes the Job's kill-on-close backstop and never reports success.
 pub struct PreviewLaunchRecovery {
     pub(super) process: NativeHandle,
     pub(super) thread: Option<NativeHandle>,
@@ -121,8 +111,6 @@ impl PreviewLaunchRecovery {
     }
 }
 
-// Both owned kernel handles are safe to move, but never copied, across the
-// lifecycle registry's mutex boundary.
 unsafe impl Send for PreviewWindowsProcess {}
 
 impl PreviewWindowsProcess {
@@ -143,7 +131,6 @@ impl PreviewWindowsProcess {
         let expected_manifest = launcher_metadata(&manifest)?;
         let job = PreviewJobBoundary::create()?;
         let application = wide_z(cmd.as_os_str())?;
-        // This buffer is intentionally mutable: CreateProcessW may edit it.
         let mut command_line = cmd_batch_launcher_command_line(
             &cmd,
             &launcher,
@@ -284,7 +271,6 @@ mod tests {
     const CHILD_TEST: &str = "process::windows::preview::tests::app_preview_system_shell_child";
     const EXPECTED_OUTPUT: &str = "sage-preview-system-shell";
 
-    /// Removes the scratch directory even when an assertion panics.
     struct ScratchDir(std::path::PathBuf);
 
     impl Drop for ScratchDir {
@@ -326,10 +312,6 @@ mod tests {
     }
 
     #[test]
-    #[allow(
-        clippy::print_stdout,
-        reason = "test prints the shell output it verified"
-    )]
     fn app_preview_system_shell_child() {
         let cmd = preview_cmd_exe().unwrap();
         let output = Command::new(cmd)

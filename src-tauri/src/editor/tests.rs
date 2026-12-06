@@ -1,8 +1,3 @@
-#![allow(
-    clippy::print_stdout,
-    reason = "tests print timing evidence into captured test output"
-)]
-
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -821,7 +816,6 @@ fn save_keeps_the_buffer_when_the_target_is_replaced_after_the_replace() {
 fn save_keeps_the_buffer_when_identical_bytes_replace_the_installed_file() {
     let path = "same-content.txt";
     let fixture = dirty_fixture(path, b"base\n", "dirty\n");
-    // Create the replacement first so it cannot reuse the saved file's identity.
     let replacement = fixture.root.join("replacement.txt");
     fs::write(&replacement, b"dirty\n").unwrap();
 
@@ -890,9 +884,6 @@ fn save_keeps_the_buffer_when_the_parent_is_renamed_before_verification() {
     assert_failed_save_kept_buffer(&fixture, path, "dirty\n", &fixture.root.join("dir-moved"));
 }
 
-/// Documents the accepted Unix semantics: once the saved bytes are verified
-/// at the requested path, renaming the folder before the recovery buffer is
-/// cleared is the user moving a saved file, so the save stands.
 #[cfg(unix)]
 #[test]
 fn post_verification_parent_rename_on_unix_is_accepted_as_a_user_move() {
@@ -922,9 +913,6 @@ fn post_verification_parent_rename_on_unix_is_accepted_as_a_user_move() {
     assert!(fixture.buffer(path).is_none());
 }
 
-/// Documents the accepted Unix semantics: once the saved bytes are verified
-/// at the requested path, deleting the file before the recovery buffer is
-/// cleared is the user removing a saved file, so the save stands.
 #[cfg(unix)]
 #[test]
 fn post_verification_target_delete_on_unix_is_accepted_as_a_user_move() {
@@ -950,9 +938,6 @@ fn post_verification_target_delete_on_unix_is_accepted_as_a_user_move() {
     assert!(fixture.buffer(path).is_none());
 }
 
-/// On Windows the verified target handle and the parent guards stay open
-/// until the recovery buffer is cleared, so the saved file cannot be
-/// deleted, replaced or moved in that window.
 #[cfg(windows)]
 #[test]
 fn held_handles_block_changes_to_the_saved_file_until_recovery_is_cleared() {
@@ -1842,7 +1827,6 @@ fn save_with_formatting_trims_trailing_whitespace_and_inserts_final_newline() {
     assert_eq!(saved.document.buffer.content, "alpha\nbeta\n");
     assert_eq!(fs::read(fixture.root.join(path)).unwrap(), b"alpha\nbeta\n");
 
-    // Empty files stay empty even when insert_final_newline is enabled.
     let empty_path = "empty.txt";
     fixture.write(empty_path, b"seed\n");
     let empty_doc = open_document(fixture.database(), &fixture.workspace, empty_path).unwrap();

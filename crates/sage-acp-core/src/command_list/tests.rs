@@ -1,8 +1,3 @@
-#![allow(
-    clippy::print_stdout,
-    reason = "tests print evidence into captured test output"
-)]
-
 use super::*;
 use serde_json::json;
 fn owner(epoch: u64) -> RuntimeOwner {
@@ -58,7 +53,6 @@ fn identical_admitted_catalog_preserves_authority_but_malformed_input_revokes_it
     let row = json!({"name":"plan","description":"Plan"});
     state.replace(parse_acp(&json!([row]))).unwrap();
     let revision = state.snapshot().revision;
-    // Duplicate rows are removed by admission before comparing the catalog.
     state.replace(parse_acp(&json!([row, row]))).unwrap();
     state.validate(revision, "/plan work").unwrap();
     assert_eq!(state.snapshot().revision, revision);
@@ -314,7 +308,6 @@ fn admission_keeps_a_priority_prefix_and_counts_only_missing_choices() {
                 })
             })
             .collect();
-        // Repeated rows beyond either admitted prefix are not additional missing choices.
         rows.push(rows[0].clone());
         rows.push(rows[count - 2].clone());
         rows.push(rows[count - 1].clone());

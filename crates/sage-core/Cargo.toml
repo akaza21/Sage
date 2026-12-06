@@ -1,8 +1,10 @@
 [package]
 name = "sage-core"
 description = "Foundation types and helpers shared by every Sage crate."
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [lib]

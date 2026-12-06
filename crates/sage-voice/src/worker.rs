@@ -1,19 +1,17 @@
-//! Out-of-process `--voice-worker` main loop over bounded stdin/stdout frames.
-
 use std::io;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use crate::capture::{AudioCapture, list_input_devices};
 use crate::decoder::ParakeetEngine;
+use crate::error::VoiceError;
 use crate::protocol::{VOICE_WORKER_ARG, WorkerCommand, WorkerEvent, read_frame, write_frame};
 use crate::segmenter::{SegmentAction, SpeechSegmenter};
 
 const TICK_INTERVAL: Duration = Duration::from_millis(20);
-const LEVEL_EMIT_INTERVAL: Duration = Duration::from_millis(66); // ~15 Hz
+const LEVEL_EMIT_INTERVAL: Duration = Duration::from_millis(66);
 const COMMAND_QUEUE_CAP: usize = 16;
 
-/// Runs the voice worker and exits the process when invoked with `--voice-worker`.
 pub fn run_stdio_worker_if_requested() {
     if std::env::args_os().nth(1).as_deref() != Some(std::ffi::OsStr::new(VOICE_WORKER_ARG)) {
         return;
@@ -25,7 +23,7 @@ pub fn run_stdio_worker_if_requested() {
                 &mut io::stdout().lock(),
                 &WorkerEvent::Error {
                     session_id: None,
-                    message: err,
+                    message: err.to_string(),
                 },
             );
             1
@@ -40,7 +38,7 @@ struct ActiveSession {
     segmenter: SpeechSegmenter,
 }
 
-fn run_worker_loop() -> Result<(), String> {
+fn run_worker_loop() -> Result<(), VoiceError> {
     let (cmd_tx, cmd_rx) = mpsc::sync_channel::<Option<WorkerCommand>>(COMMAND_QUEUE_CAP);
     std::thread::Builder::new()
         .name("sage-voice-stdin".into())
@@ -61,7 +59,7 @@ fn run_worker_loop() -> Result<(), String> {
                 }
             }
         })
-        .map_err(|err| format!("failed to start voice stdin thread: {err}"))?;
+        .map_err(VoiceError::StartStdinThread)?;
 
     let mut engine: Option<ParakeetEngine> = None;
     let mut session: Option<ActiveSession> = None;
@@ -93,9 +91,9 @@ fn run_worker_loop() -> Result<(), String> {
                 }
                 WorkerCommand::ListDevices => match list_input_devices() {
                     Ok(devices) => emit(&WorkerEvent::Devices { devices })?,
-                    Err(message) => emit(&WorkerEvent::Error {
+                    Err(err) => emit(&WorkerEvent::Error {
                         session_id: None,
-                        message,
+                        message: err.to_string(),
                     })?,
                 },
                 WorkerCommand::Load {
@@ -109,10 +107,10 @@ fn run_worker_loop() -> Result<(), String> {
                                 engine = Some(loaded);
                                 emit(&WorkerEvent::Loaded { model_id })?;
                             }
-                            Err(message) => {
+                            Err(err) => {
                                 emit(&WorkerEvent::Error {
                                     session_id: None,
-                                    message,
+                                    message: err.to_string(),
                                 })?;
                             }
                         }
@@ -130,9 +128,9 @@ fn run_worker_loop() -> Result<(), String> {
                                 mic_test = Some(capture);
                                 last_level_emit = Instant::now();
                             }
-                            Err(message) => emit(&WorkerEvent::Error {
+                            Err(err) => emit(&WorkerEvent::Error {
                                 session_id: None,
-                                message,
+                                message: err.to_string(),
                             })?,
                         }
                     }
@@ -171,10 +169,10 @@ fn run_worker_loop() -> Result<(), String> {
                             });
                             last_level_emit = Instant::now();
                         }
-                        Err(message) => {
+                        Err(err) => {
                             emit(&WorkerEvent::Error {
                                 session_id: Some(session_id.clone()),
-                                message,
+                                message: err.to_string(),
                             })?;
                             emit(&WorkerEvent::SessionEnded {
                                 session_id,
@@ -215,7 +213,6 @@ fn run_worker_loop() -> Result<(), String> {
                                 reason: if flush { "stopped" } else { "cancelled" }.into(),
                             })?;
                         } else {
-                            // Restore unrelated session if stop targeted a stale id.
                             session = Some(active);
                         }
                     }
@@ -257,7 +254,6 @@ fn run_worker_loop() -> Result<(), String> {
                         rms: active.capture.current_rms(),
                     })?;
                 }
-                // Collapse any queued partials so inference stays single-flight.
                 let mut latest_partial: Option<(u64, Vec<f32>)> = None;
                 for action in actions {
                     match action {
@@ -317,7 +313,7 @@ fn emit_decode(
     utterance_id: u64,
     audio: &[f32],
     is_final: bool,
-) -> Result<(), String> {
+) -> Result<(), VoiceError> {
     match engine.transcribe(audio) {
         Ok(text) if !text.is_empty() => {
             let event = if is_final {
@@ -336,16 +332,15 @@ fn emit_decode(
             emit(&event)
         }
         Ok(_) => Ok(()),
-        Err(message) => emit(&WorkerEvent::Error {
+        Err(err) => emit(&WorkerEvent::Error {
             session_id: Some(session_id.to_owned()),
-            message,
+            message: err.to_string(),
         }),
     }
 }
 
-fn emit(event: &WorkerEvent) -> Result<(), String> {
+fn emit(event: &WorkerEvent) -> Result<(), VoiceError> {
     let stdout = io::stdout();
     let mut locked = stdout.lock();
-    write_frame(&mut locked, event)
-        .map_err(|err| format!("voice worker stdout write failed: {err}"))
+    write_frame(&mut locked, event).map_err(VoiceError::WriteStdoutFrame)
 }

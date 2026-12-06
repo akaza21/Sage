@@ -1,7 +1,3 @@
-#![allow(
-    clippy::print_stdout,
-    reason = "replay tests print probe evidence into captured test output"
-)]
 use std::{
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},

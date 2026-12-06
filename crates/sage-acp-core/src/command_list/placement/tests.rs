@@ -1,8 +1,3 @@
-#![allow(
-    clippy::print_stdout,
-    reason = "tests print evidence into captured test output"
-)]
-
 use super::*;
 use crate::command_list::{CommandDispatch, CommandSource};
 use serde_json::json;

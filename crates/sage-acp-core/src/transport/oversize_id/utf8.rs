@@ -1,3 +1,9 @@
+use thiserror::Error;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[error("invalid utf-8 byte")]
+pub(super) struct Utf8Error;
+
 pub(super) struct Utf8Validator {
     remaining: u8,
     min: u8,
@@ -17,10 +23,10 @@ impl Utf8Validator {
         self.remaining == 0
     }
 
-    pub(super) fn feed(&mut self, byte: u8) -> Result<(), ()> {
+    pub(super) fn feed(&mut self, byte: u8) -> Result<(), Utf8Error> {
         if self.remaining != 0 {
             if byte < self.min || byte > self.max {
-                return Err(());
+                return Err(Utf8Error);
             }
             self.remaining -= 1;
             self.min = 0x80;
@@ -48,7 +54,7 @@ impl Utf8Validator {
                 self.remaining = 3;
                 self.max = 0x8f;
             }
-            _ => return Err(()),
+            _ => return Err(Utf8Error),
         }
         Ok(())
     }

@@ -1,9 +1,3 @@
-#![allow(
-    clippy::print_stdout,
-    clippy::print_stderr,
-    reason = "tests print evidence into captured test output"
-)]
-
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -189,8 +183,6 @@ fn retained_process_root_detects_or_blocks_directory_substitution() {
                 assert!(authority.revalidate().is_err());
             }
             Err(_) => {
-                // Windows retains the directory without FILE_SHARE_DELETE,
-                // so ordinary replacement is blocked while authority lives.
                 assert!(authority.revalidate().is_ok());
             }
         }
@@ -389,8 +381,6 @@ fn non_utf8_selected_root_is_rejected_before_sqlite_persistence() {
 fn non_utf8_selected_root_is_rejected_at_portable_persistence_boundary() {
     use std::{ffi::OsString, os::unix::ffi::OsStringExt};
 
-    // macOS CI must not require the kernel/filesystem to create this fixture.
-    // The production persistence boundary still rejects its raw path bytes.
     let root = PathBuf::from(OsString::from_vec(b"invalid-\xff".to_vec()));
     assert!(matches!(
         persisted_path_text(&root),
@@ -676,7 +666,6 @@ fn project_list_includes_bounded_chats_for_every_project() {
             .any(|chat| chat.id == cross_chat)
     );
     assert!(!cross_item.rail_chats_truncated);
-    // Nine chats fit the eight newest plus the eight first by position.
     assert_eq!(sage_item.rail_chats.len(), 9);
     assert_eq!(sage_item.rail_chats[0].id, latest);
     assert!(!sage_item.rail_chats_truncated);

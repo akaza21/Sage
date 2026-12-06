@@ -1,13 +1,13 @@
 [package]
 name = "sage"
-version = "0.1.0"
 description = "A small, persistent, ACP-native agent development environment."
 authors = ["Sage contributors"]
-license.workspace = true
+default-run = "sage"
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
-default-run = "sage"
 
 [lib]
 name = "sage_lib"

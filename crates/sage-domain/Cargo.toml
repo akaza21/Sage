@@ -1,8 +1,10 @@
 [package]
 name = "sage-domain"
 description = "The IPC types Sage's frontend sees."
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [lib]
