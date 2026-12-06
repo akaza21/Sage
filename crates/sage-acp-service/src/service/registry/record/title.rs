@@ -1,12 +1,5 @@
 use super::{Admission, AdmittedBindingRecord};
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum TitleCapability {
-    Receive,
-    ReadExisting,
-    GenerateIsolated,
-    Unsupported,
-}
+pub use sage_acp_core::chat_title::TitleCapability;
 
 impl AdmittedBindingRecord<'_> {
     pub fn title_capability(&self) -> TitleCapability {

@@ -6,21 +6,19 @@ mod types;
 
 use std::sync::{Arc, atomic::AtomicU64};
 
-use crate::{
-    fixture::FixtureAdapter,
-    runtime::{
-        ActivationIntent, ActivationMode, ActivationProcessDriver, ActivationPump,
-        CoordinatorActivationJournal, DriverClock, DriverMailbox, FirstTurnWorkerContext,
-        HostCancelIntent, HostCloseIntent, HostOutcome, HostPromptIntent, LiveRunnerHandle,
-        LiveRuntimeEngine, ProcessLivePort, RuntimeHost, SendCoordinator, SystemDriverClock,
-    },
-};
+use crate::fixture::FixtureAdapter;
 use sage_acp_core::{
     characterization_observation::CharacterizationObservationEvent,
     process::{PlatformSupervisor, TreeCapacityPool, monotonic_tick},
     resource_mapper::NativeResourceMapper,
 };
 use sage_acp_protocol::{intent::ExternalId, scheduler::RuntimeOwner};
+use sage_acp_runtime::{
+    ActivationIntent, ActivationMode, ActivationProcessDriver, ActivationPump,
+    CoordinatorActivationJournal, DriverClock, DriverMailbox, FirstTurnWorkerContext,
+    HostCancelIntent, HostCloseIntent, HostOutcome, HostPromptIntent, LiveRunnerHandle,
+    LiveRuntimeEngine, ProcessLivePort, RuntimeHost, SendCoordinator, SystemDriverClock,
+};
 use sage_acp_store::store::{
     ActivateSessionCommand, CloseSessionCommand, PrepareTurnCommand, SessionMutation,
     StartSessionCommand,
@@ -352,7 +350,7 @@ impl AcpService {
     pub fn characterization_state(
         &self,
         owner: &RuntimeOwner,
-    ) -> Result<crate::runtime::HostState, CharacterizationError> {
+    ) -> Result<sage_acp_runtime::HostState, CharacterizationError> {
         self.lane_at(0)
             .runtime
             .for_owner(owner)

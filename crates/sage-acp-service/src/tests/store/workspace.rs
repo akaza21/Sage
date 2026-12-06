@@ -1,8 +1,8 @@
-use crate::runtime::{JournalHandle, JournalLane};
 use sage_acp_protocol::{
     contract::{ClientIntentId, ProjectionRevision, RuntimeEpoch, SageTurnId},
     lifecycle::TurnState,
 };
+use sage_acp_runtime::{JournalHandle, JournalLane};
 use sage_acp_store::store::{test_fixtures::*, *};
 use sage_db::database::Database;
 use std::path::PathBuf;
@@ -34,8 +34,9 @@ fn workspace_fixture() -> (Database, AdapterStoreOwner, PathBuf) {
 }
 
 fn register(database: &Database, root: &std::path::Path, key: &str) {
-    let baseline = sage_core::rt::block_on(crate::turn_workspace::capture(root)).unwrap();
-    crate::turn_workspace::remember(
+    let baseline =
+        sage_core::rt::block_on(sage_acp_runtime::turn_workspace::capture(root)).unwrap();
+    sage_acp_runtime::turn_workspace::remember(
         &mut database.connection(),
         "session-one",
         key,
@@ -61,7 +62,7 @@ fn commit(
     database: &Database,
     mutation: StoreMutation,
     deadline: u64,
-) -> Result<StoreCommit, crate::runtime::JournalError> {
+) -> Result<StoreCommit, sage_acp_runtime::JournalError> {
     let (journal, runner) = JournalHandle::new(DatabaseAcpStore::new(database.clone()));
     let journal = journal.with_workspace_tracking(database.clone());
     let ticket = journal
@@ -73,9 +74,13 @@ fn commit(
 }
 
 fn paths(database: &Database, key: &str) -> Vec<String> {
-    let changes =
-        crate::turn_workspace::load(&database.connection(), "session-one", key, "root-one")
-            .unwrap();
+    let changes = sage_acp_runtime::turn_workspace::load(
+        &database.connection(),
+        "session-one",
+        key,
+        "root-one",
+    )
+    .unwrap();
     assert!(changes.tracked);
     changes
         .changes
@@ -86,7 +91,7 @@ fn paths(database: &Database, key: &str) -> Vec<String> {
 
 #[test]
 fn journal_terminal_adapter_commit_freezes_shell_edits_before_any_ui_read() {
-    let _capture_guard = crate::turn_workspace::capture_test_lock();
+    let _capture_guard = sage_acp_runtime::turn_workspace::capture_test_lock();
     let (database, owner, root) = workspace_fixture();
     std::fs::write(root.join("shell.txt"), "From the turn").unwrap();
     commit(&database, terminal(&owner), 0).unwrap();
@@ -97,7 +102,7 @@ fn journal_terminal_adapter_commit_freezes_shell_edits_before_any_ui_read() {
 
 #[test]
 fn rejected_and_expired_terminal_commands_never_consume_the_baseline() {
-    let _capture_guard = crate::turn_workspace::capture_test_lock();
+    let _capture_guard = sage_acp_runtime::turn_workspace::capture_test_lock();
     let (database, owner, root) = workspace_fixture();
     std::fs::write(root.join("first.txt"), "Before rejected event").unwrap();
     let mut rejected = owner.clone();
@@ -114,7 +119,7 @@ fn rejected_and_expired_terminal_commands_never_consume_the_baseline() {
 
 #[test]
 fn replay_of_an_old_turn_or_epoch_cannot_freeze_a_newer_turn() {
-    let _capture_guard = crate::turn_workspace::capture_test_lock();
+    let _capture_guard = sage_acp_runtime::turn_workspace::capture_test_lock();
     let (database, owner, root) = workspace_fixture();
     commit(&database, terminal(&owner), 0).unwrap();
     database.connection().execute("INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,client_intent_id,state,delivery_state,created_at,updated_at) VALUES('turn-two','project-one','chat-one','session-one',1,1,'intent-two','running','correlated',8,8)",[]).unwrap();
@@ -137,7 +142,7 @@ fn replay_of_an_old_turn_or_epoch_cannot_freeze_a_newer_turn() {
 
 #[test]
 fn journal_close_and_native_end_capture_the_terminal_turn() {
-    let _capture_guard = crate::turn_workspace::capture_test_lock();
+    let _capture_guard = sage_acp_runtime::turn_workspace::capture_test_lock();
     for close in [false, true] {
         let (database, owner, root) = workspace_fixture();
         std::fs::write(root.join("shell.txt"), "Before native end").unwrap();

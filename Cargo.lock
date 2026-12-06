@@ -3235,6 +3235,7 @@ dependencies = [
  "rustls",
  "sage-acp-core",
  "sage-acp-protocol",
+ "sage-acp-runtime",
  "sage-acp-service",
  "sage-acp-store",
  "sage-binding-acp",
@@ -3319,6 +3320,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "sage-acp-runtime"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "rusqlite",
+ "sage-acp-core",
+ "sage-acp-protocol",
+ "sage-acp-store",
+ "sage-binding-acp",
+ "sage-binding-codex",
+ "sage-binding-pi",
+ "sage-core",
+ "sage-db",
+ "sage-domain",
+ "sage-git",
+ "sage-process",
+ "sage-project",
+ "sage-test-fixtures",
+ "sage-test-support",
+ "sage-workspace",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.19",
+ "tokio",
+ "tracing",
+ "uuid",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "sage-acp-service"
 version = "0.1.0"
 dependencies = [
@@ -3328,6 +3360,7 @@ dependencies = [
  "rusqlite",
  "sage-acp-core",
  "sage-acp-protocol",
+ "sage-acp-runtime",
  "sage-acp-store",
  "sage-binding-acp",
  "sage-binding-claude",

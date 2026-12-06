@@ -3,14 +3,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{
-    runtime::{HostError, LiveRunnerExit, LiveRunnerHandle},
-    service::{
-        AcpHost, CodexSessionError, RuntimeSlot, codex_operation::ActiveCodexOperation,
-        host::retire_preview, runtime_slot::RuntimeSlotError,
-    },
+use crate::service::{
+    AcpHost, CodexSessionError, RuntimeSlot, codex_operation::ActiveCodexOperation,
+    host::retire_preview, runtime_slot::RuntimeSlotError,
 };
 use sage_acp_protocol::scheduler::RuntimeOwner;
+use sage_acp_runtime::{HostError, LiveRunnerExit, LiveRunnerHandle};
 use sage_core::limits::LIMITS;
 
 use super::types::PendingCodexRecovery;

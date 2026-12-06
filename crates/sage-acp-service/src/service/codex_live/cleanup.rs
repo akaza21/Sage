@@ -2,14 +2,14 @@ use std::{sync::Arc, time::Instant};
 
 use crate::{
     bindings::runtime::NativeRuntime,
-    runtime::{
-        ActivationStartFailure, ActivationZeroProcessHandoff, CoordinatorActivationJournal,
-        CoordinatorShutdownHandoff, LiveRunnerHandle, RunnerControl, RuntimeHost, ZeroProcessProof,
-    },
     service::{CodexSessionError, codex_operation::ActiveCodexOperation, live_lanes::Lane},
 };
 use sage_acp_core::{process::TreeExit, resource_mapper::NativeResourceMapper};
 use sage_acp_protocol::scheduler::RuntimeOwner;
+use sage_acp_runtime::{
+    ActivationStartFailure, ActivationZeroProcessHandoff, CoordinatorActivationJournal,
+    CoordinatorShutdownHandoff, LiveRunnerHandle, RunnerControl, RuntimeHost, ZeroProcessProof,
+};
 use sage_acp_store::store::ActivationAbortCategory;
 
 use super::{
@@ -78,7 +78,7 @@ impl Lane<'_> {
     pub(super) async fn abort_failed_launch(
         &self,
         abort: &ActivationAbortIntent,
-        mut session_lease: crate::runtime::SessionTreeLease,
+        mut session_lease: sage_acp_runtime::SessionTreeLease,
         failure: sage_acp_core::process::LaunchFailure,
         category: ActivationAbortCategory,
     ) -> Result<(), CodexSessionError> {
@@ -98,20 +98,22 @@ impl Lane<'_> {
                 return Err(CodexSessionError::Recovery);
             }
         };
-        let proof =
-            match crate::runtime::ZeroProcessProof::from_supervisor(abort.owner.clone(), &token) {
-                Ok(proof) => proof,
-                Err(_) => {
-                    let _ = self.runtime.mark_recovery(&abort.owner);
-                    self.retain_codex_recovery(PendingCodexRecovery::ZeroToken {
-                        abort: abort.clone(),
-                        category,
-                        lease: session_lease,
-                        token,
-                    });
-                    return Err(CodexSessionError::Recovery);
-                }
-            };
+        let proof = match sage_acp_runtime::ZeroProcessProof::from_supervisor(
+            abort.owner.clone(),
+            &token,
+        ) {
+            Ok(proof) => proof,
+            Err(_) => {
+                let _ = self.runtime.mark_recovery(&abort.owner);
+                self.retain_codex_recovery(PendingCodexRecovery::ZeroToken {
+                    abort: abort.clone(),
+                    category,
+                    lease: session_lease,
+                    token,
+                });
+                return Err(CodexSessionError::Recovery);
+            }
+        };
         let command = abort.command(category);
         match session_lease
             .abort_activation_after_zero_process_retained(command, proof)
@@ -143,7 +145,7 @@ impl Lane<'_> {
     pub(super) async fn abort_pre_runner(
         &self,
         abort: &ActivationAbortIntent,
-        mut session_lease: crate::runtime::SessionTreeLease,
+        mut session_lease: sage_acp_runtime::SessionTreeLease,
         stdin: &mut CodexStdin,
         control: &RunnerControl,
         cleanup_deadline: Instant,
@@ -169,23 +171,25 @@ impl Lane<'_> {
                 return Err(CodexSessionError::Recovery);
             }
         };
-        let proof =
-            match crate::runtime::ZeroProcessProof::from_supervisor(abort.owner.clone(), &token) {
-                Ok(proof) => proof,
-                Err(_) => {
-                    let _ = self.runtime.mark_recovery(&abort.owner);
-                    self.retain_codex_recovery(PendingCodexRecovery::ZeroToken {
-                        abort: abort.clone(),
-                        category,
-                        lease: session_lease,
-                        token,
-                    });
-                    if let Some(active) = active {
-                        active.settle(Err(sage_binding_codex::CodexDiscoveryRunError::Cleanup));
-                    }
-                    return Err(CodexSessionError::Recovery);
+        let proof = match sage_acp_runtime::ZeroProcessProof::from_supervisor(
+            abort.owner.clone(),
+            &token,
+        ) {
+            Ok(proof) => proof,
+            Err(_) => {
+                let _ = self.runtime.mark_recovery(&abort.owner);
+                self.retain_codex_recovery(PendingCodexRecovery::ZeroToken {
+                    abort: abort.clone(),
+                    category,
+                    lease: session_lease,
+                    token,
+                });
+                if let Some(active) = active {
+                    active.settle(Err(sage_binding_codex::CodexDiscoveryRunError::Cleanup));
                 }
-            };
+                return Err(CodexSessionError::Recovery);
+            }
+        };
         let aborted = session_lease
             .abort_activation_after_zero_process_retained(abort.command(category), proof)
             .await;

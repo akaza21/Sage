@@ -3,13 +3,11 @@ use super::bootstrap_support::*;
 use super::*;
 use crate::test_support::BrowserDocumentFixture;
 use crate::test_support::WorkbenchStore;
-use crate::{
-    runtime::BoundedThread,
-    service::{
-        browser_attached::AttachedSessionCapability, browser_permission::BrowserPermissionOwner,
-    },
+use crate::service::{
+    browser_attached::AttachedSessionCapability, browser_permission::BrowserPermissionOwner,
 };
 use sage_acp_protocol::contract::SageAgentSessionId;
+use sage_acp_runtime::BoundedThread;
 use sage_acp_store::store::DatabaseAcpStore;
 use sage_browser::{
     BrowserAction, BrowserCapability, BrowserCommand, BrowserFailure, BrowserRequest,

@@ -9,7 +9,7 @@ mod standard_acp;
 
 pub mod runtime {
     pub type NativeRuntime = sage_acp_core::runtime::NativeRuntime<
-        crate::service::chat_title::TitleScheduler,
+        sage_acp_runtime::chat_title::TitleScheduler,
         crate::service::catalog_capabilities::CatalogCapabilities,
     >;
 }

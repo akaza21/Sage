@@ -4,13 +4,7 @@ use sage_acp_core::{adapter::HarnessAdapter, prompt::Prompt};
 use sage_binding_claude::sdk::test_support::{Mapper, ready};
 use serde_json::json;
 
-use crate::{
-    runtime::{
-        ActiveTurnIntent, AdapterPump, EgressTransport, JournalHandle, ProjectionMailbox,
-        SessionPumpIntent, SqliteAdapterBatchJournal,
-    },
-    service::{AcpService, ChildTranscriptRead},
-};
+use crate::service::{AcpService, ChildTranscriptRead};
 use sage_acp_core::transport::FrameWriteOutcome;
 use sage_acp_protocol::{
     codex_protocol::ChildTextRole,
@@ -19,6 +13,10 @@ use sage_acp_protocol::{
     },
     intent::{ExternalId, NormalizedPayload},
     scheduler::RuntimeOwner,
+};
+use sage_acp_runtime::{
+    ActiveTurnIntent, AdapterPump, EgressTransport, JournalHandle, ProjectionMailbox,
+    SessionPumpIntent, SqliteAdapterBatchJournal,
 };
 use sage_acp_store::store::{DatabaseAcpStore, child_transcript::ChildTranscriptScope};
 

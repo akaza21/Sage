@@ -3,14 +3,14 @@ use std::sync::Arc;
 use crate::{
     bindings::runtime::NativeRuntime,
     ipc::IntentSnapshot,
-    runtime::{
-        ActivationProcessDriver, CoordinatorActivationJournal, LiveRunnerHandle,
-        ProjectIntentAuthority, RunnerControl, RuntimeHost, SessionTreeLease, ZeroProcessProof,
-    },
     service::{HarnessTurnAccess, load_intent_snapshot, session::PreparedActivation},
 };
 use sage_acp_core::resource_mapper::NativeResourceMapper;
 use sage_acp_protocol::scheduler::RuntimeOwner;
+use sage_acp_runtime::{
+    ActivationProcessDriver, CoordinatorActivationJournal, LiveRunnerHandle,
+    ProjectIntentAuthority, RunnerControl, RuntimeHost, SessionTreeLease, ZeroProcessProof,
+};
 use sage_acp_store::store::{AbortActivationCommand, ActivationAbortCategory, PrepareTurnCommand};
 
 use super::shared::transport::CodexStdin;
@@ -98,11 +98,11 @@ pub(in crate::service) enum LiveHostRecoveryPhase {
     NativeEnd,
     NativeEndInFlight,
     CloseEffect {
-        intent: crate::runtime::HostCloseIntent,
+        intent: sage_acp_runtime::HostCloseIntent,
     },
     Closed {
-        intent: crate::runtime::HostCloseIntent,
-        outcome: crate::runtime::HostOutcome,
+        intent: sage_acp_runtime::HostCloseIntent,
+        outcome: sage_acp_runtime::HostOutcome,
         authority: ClosedShutdownAuthority,
     },
 }
@@ -119,7 +119,7 @@ pub(in crate::service) enum ClosedShutdownAuthority {
 )]
 pub(crate) enum PendingCodexRecovery {
     Activation {
-        recovery: crate::runtime::ActivationRecovery,
+        recovery: sage_acp_runtime::ActivationRecovery,
     },
     Launch {
         abort: ActivationAbortIntent,

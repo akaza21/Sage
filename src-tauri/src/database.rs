@@ -58,7 +58,7 @@ fn open_database_inner(
     reconcile_images: bool,
 ) -> AppResult<Database> {
     let (connection, live_path_anchor) = migration::open_or_migrate(path)?.into_parts();
-    sage_acp_service::turn_workspace::invalidate_active(&connection).map_err(|_| {
+    sage_acp_runtime::turn_workspace::invalidate_active(&connection).map_err(|_| {
         sage_core::error::AppError::InvalidRequest("workspace summary recovery failed".into())
     })?;
     let database = Database::open(

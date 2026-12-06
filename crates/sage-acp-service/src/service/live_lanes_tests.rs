@@ -190,8 +190,8 @@ fn durable_activation_admits_at_most_the_live_tree_limit() {
                     .expect_err("the store refuses a live tree beyond the limit");
                 assert!(matches!(
                     failure.error,
-                    crate::runtime::SessionCoordinatorError::Journal(
-                        crate::runtime::JournalError::Store(StoreError::Conflict {
+                    sage_acp_runtime::SessionCoordinatorError::Journal(
+                        sage_acp_runtime::JournalError::Store(StoreError::Conflict {
                             resource: "runtimeEpoch"
                         })
                     )
@@ -253,7 +253,7 @@ fn occupied_lane_with(
     }
     drop(connection);
     let host = Arc::new(
-        crate::runtime::RuntimeHost::start_with_shutdown_recovery(
+        sage_acp_runtime::RuntimeHost::start_with_shutdown_recovery(
             engine,
             Arc::new(engine::Shutdown),
         )
@@ -349,8 +349,8 @@ fn releasing_a_chat_with_a_reserved_turn_is_refused_and_keeps_its_runtime() {
 fn answering_control(
     service: &AcpService,
     index: usize,
-    pending: &Arc<Mutex<Option<crate::runtime::NativeRpcCompletionSink>>>,
-) -> std::thread::JoinHandle<Result<sage_acp_core::goal::NativeRpcReply, crate::runtime::HostError>>
+    pending: &Arc<Mutex<Option<sage_acp_runtime::NativeRpcCompletionSink>>>,
+) -> std::thread::JoinHandle<Result<sage_acp_core::goal::NativeRpcReply, sage_acp_runtime::HostError>>
 {
     let owner = owner(&format!("idle-{index}"), 1);
     let host = service.lanes[index].runtime.for_owner(&owner).unwrap();
@@ -478,12 +478,12 @@ fn never_used_or_unavailable_idle_hosts_do_not_block_parkable_capacity() {
     assert!(Arc::ptr_eq(&lane.runtime, &service.lanes[2].runtime));
 }
 
-impl crate::runtime::ProjectionPublisher for AlwaysPublished {
+impl sage_acp_runtime::ProjectionPublisher for AlwaysPublished {
     fn publish_committed(
         &self,
         _: crate::ipc::ProjectionChangedV1,
-    ) -> Result<crate::runtime::ProjectionPublishStatus, crate::runtime::ProjectionPublishError>
+    ) -> Result<sage_acp_runtime::ProjectionPublishStatus, sage_acp_runtime::ProjectionPublishError>
     {
-        Ok(crate::runtime::ProjectionPublishStatus::Published)
+        Ok(sage_acp_runtime::ProjectionPublishStatus::Published)
     }
 }

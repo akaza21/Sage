@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use super::*;
 
 impl AcpService {
-    pub fn shutdown_blocking(&self) -> Result<(), crate::runtime::HostError> {
+    pub fn shutdown_blocking(&self) -> Result<(), sage_acp_runtime::HostError> {
         self.idle_release.stop();
         self.file_stages
             .lock()
@@ -48,7 +48,7 @@ impl AcpService {
                 #[cfg(all(test, windows))]
                 self.record_shutdown_stage(runtime.last_shutdown_phase());
                 if lane.runtime.shutdown_failed().is_err() {
-                    slot_failure = Some(crate::runtime::HostError::RecoveryRequired);
+                    slot_failure = Some(sage_acp_runtime::HostError::RecoveryRequired);
                 }
                 runtime_failure.get_or_insert(error);
             }
@@ -80,7 +80,7 @@ impl AcpService {
             if failure.is_none() {
                 self.record_shutdown_stage("finish");
             }
-            failure.get_or_insert(crate::runtime::HostError::RecoveryRequired);
+            failure.get_or_insert(sage_acp_runtime::HostError::RecoveryRequired);
         }
         self.codex_shared_hosts
             .shutdown_all(Instant::now() + sage_acp_core::process::graceful_exit::close_budget());
@@ -98,7 +98,7 @@ impl AcpService {
         }
     }
 
-    fn stop_notifier(&self, timeout: Duration) -> Result<(), crate::runtime::HostError> {
+    fn stop_notifier(&self, timeout: Duration) -> Result<(), sage_acp_runtime::HostError> {
         let Some(notifier) = self.notifier.as_ref().map(Arc::clone) else {
             return Ok(());
         };
@@ -108,16 +108,16 @@ impl AcpService {
             let stopped = sage_core::rt::block_on(notifier.shutdown_with_timeout(timeout));
             completed.store(stopped, Ordering::Release);
         })
-        .map_err(|_| crate::runtime::HostError::Unavailable)?;
+        .map_err(|_| sage_acp_runtime::HostError::Unavailable)?;
         thread.wait(timeout).map_err(map_thread_wait)?;
         if clean.load(Ordering::Acquire) {
             Ok(())
         } else {
-            Err(crate::runtime::HostError::Deadline)
+            Err(sage_acp_runtime::HostError::Deadline)
         }
     }
 
-    fn wait_journal(&self, timeout: Duration) -> Result<(), crate::runtime::HostError> {
+    fn wait_journal(&self, timeout: Duration) -> Result<(), sage_acp_runtime::HostError> {
         let mut thread = self
             .journal_thread
             .lock()
@@ -197,21 +197,23 @@ impl Drop for AcpService {
 pub(super) static DROP_RECOVERY_ATTEMPTS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
-fn map_thread_wait(error: ThreadWaitError) -> crate::runtime::HostError {
+fn map_thread_wait(error: ThreadWaitError) -> sage_acp_runtime::HostError {
     match error {
-        ThreadWaitError::Timeout => crate::runtime::HostError::Deadline,
-        ThreadWaitError::Panicked => crate::runtime::HostError::Unavailable,
+        ThreadWaitError::Timeout => sage_acp_runtime::HostError::Deadline,
+        ThreadWaitError::Panicked => sage_acp_runtime::HostError::Unavailable,
     }
 }
 
 pub(super) fn map_discovery_shutdown(
     error: sage_binding_codex::CodexDiscoveryRunError,
-) -> crate::runtime::HostError {
+) -> sage_acp_runtime::HostError {
     match error {
-        sage_binding_codex::CodexDiscoveryRunError::Timeout => crate::runtime::HostError::Deadline,
-        sage_binding_codex::CodexDiscoveryRunError::Cleanup => {
-            crate::runtime::HostError::RecoveryRequired
+        sage_binding_codex::CodexDiscoveryRunError::Timeout => {
+            sage_acp_runtime::HostError::Deadline
         }
-        _ => crate::runtime::HostError::Unavailable,
+        sage_binding_codex::CodexDiscoveryRunError::Cleanup => {
+            sage_acp_runtime::HostError::RecoveryRequired
+        }
+        _ => sage_acp_runtime::HostError::Unavailable,
     }
 }

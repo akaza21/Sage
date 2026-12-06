@@ -5,7 +5,6 @@
 
 use crate::{
     ipc::ProjectionChangedV1,
-    runtime::{JournalLane, TurnNotice},
 };
 use sage_acp_protocol::{
     contract::{
@@ -14,6 +13,7 @@ use sage_acp_protocol::{
     },
     lifecycle::ServerRequestState,
 };
+use sage_acp_runtime::{JournalLane, TurnNotice};
 use sage_acp_store::store::{RequestStateCommand, StoreMutation};
 use sage_browser::permission::{
     BrowserAuthority, BrowserPermissionChoice, BrowserPermissionDecider, BrowserPermissionPrompt,
@@ -137,7 +137,7 @@ impl super::AcpService {
         &self,
         owner: &BrowserPermissionOwner,
         request_id: &SageServerRequestId,
-    ) -> Result<String, crate::runtime::HostError> {
+    ) -> Result<String, sage_acp_runtime::HostError> {
         use rusqlite::OptionalExtension;
         self.database.connection().query_row(
             "SELECT kind FROM server_requests WHERE project_id=?1 AND chat_id=?2 AND session_id=?3
@@ -145,8 +145,8 @@ impl super::AcpService {
             rusqlite::params![owner.project_id.as_str(), owner.chat_id.as_str(), owner.session_id.as_str(),
                 owner.turn_id.as_str(), owner.runtime_epoch.get() as i64, request_id.as_str()],
             |row| row.get::<_, String>(0),
-        ).optional().map_err(|_| crate::runtime::HostError::RecoveryRequired)?
-            .ok_or(crate::runtime::HostError::Intent)
+        ).optional().map_err(|_| sage_acp_runtime::HostError::RecoveryRequired)?
+            .ok_or(sage_acp_runtime::HostError::Intent)
     }
 
     pub fn resolve_browser_permission_decision(
@@ -154,8 +154,8 @@ impl super::AcpService {
         owner: BrowserPermissionOwner,
         request_id: SageServerRequestId,
         choice: BrowserPermissionChoice,
-    ) -> Result<BrowserPermissionDecisionResponse, crate::runtime::HostError> {
-        use crate::runtime::HostError;
+    ) -> Result<BrowserPermissionDecisionResponse, sage_acp_runtime::HostError> {
+        use sage_acp_runtime::HostError;
         if !is_browser_request_kind(&self.permission_request_kind(&owner, &request_id)?) {
             return Err(HostError::Intent);
         }
@@ -336,7 +336,7 @@ impl super::AcpService {
         owner: &BrowserPermissionOwner,
         request_id: &SageServerRequestId,
         choice: BrowserPermissionChoice,
-    ) -> Result<(), crate::runtime::HostError> {
+    ) -> Result<(), sage_acp_runtime::HostError> {
         let states: &[ServerRequestState] = match choice {
             BrowserPermissionChoice::Deny => &[
                 ServerRequestState::DeclinePending,
@@ -374,7 +374,7 @@ impl super::AcpService {
                         .saturating_add(sage_core::limits::LIMITS.deadlines_ms.ordinary_rpc),
                 )
                 .and_then(|ticket| ticket.blocking_committed())
-                .map_err(|_| crate::runtime::HostError::RecoveryRequired)?;
+                .map_err(|_| sage_acp_runtime::HostError::RecoveryRequired)?;
         }
         Ok(())
     }

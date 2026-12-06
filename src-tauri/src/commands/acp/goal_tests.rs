@@ -18,7 +18,7 @@ use sage_acp_protocol::{
     contract::{RequiredText, SageTurnId, SchemaVersionV1},
     intent::{BindingId, CapabilitySnapshotV1, ExternalId},
 };
-use sage_acp_service::runtime::{
+use sage_acp_runtime::{
     HostCancelIntent, HostCloseIntent, HostError, HostPromptIntent, NativeRpcCompletionSink,
     PromptWrite, RuntimeEngine, RuntimeHost,
 };

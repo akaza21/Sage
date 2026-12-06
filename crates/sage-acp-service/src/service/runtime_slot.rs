@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 
-use crate::runtime::RuntimeHost;
 use sage_acp_protocol::scheduler::RuntimeOwner;
+use sage_acp_runtime::RuntimeHost;
 
 mod access;
 mod recovery;

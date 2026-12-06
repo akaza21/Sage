@@ -1,9 +1,7 @@
 use std::sync::Arc;
 
-use crate::{
-    runtime::{CoordinatorActivationJournal, RuntimeHost, ZeroProcessProof},
-    service::{CodexSessionError, codex_operation::ActiveCodexOperation, live_lanes::Lane},
-};
+use crate::service::{CodexSessionError, codex_operation::ActiveCodexOperation, live_lanes::Lane};
+use sage_acp_runtime::{CoordinatorActivationJournal, RuntimeHost, ZeroProcessProof};
 use sage_acp_store::store::ActivationAbortCategory;
 
 use super::types::{ActivationAbortIntent, PendingCodexRecovery};

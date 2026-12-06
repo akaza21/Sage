@@ -3,8 +3,8 @@ use std::sync::Arc;
 use sage_acp_protocol::{intent::CapabilitySnapshotV1, scheduler::RuntimeOwner};
 use sage_db::database::Database;
 
-use crate::runtime::{ProjectionPublisher, intersect_capabilities};
 use sage_acp_core::runtime::CatalogLane;
+use sage_acp_runtime::{ProjectionPublisher, intersect_capabilities};
 use sage_acp_store::store::catalog_capabilities::{CatalogRefresh, refresh_catalog_capabilities};
 
 pub struct CatalogCapabilities {
@@ -117,7 +117,7 @@ mod tests {
         };
         let mut advertised = negotiated.clone();
         advertised.goal.set = !negotiated.goal.set;
-        let notices = Arc::new(crate::runtime::ProjectionMailbox::default());
+        let notices = Arc::new(sage_acp_runtime::ProjectionMailbox::default());
         let mut capabilities = CatalogCapabilities::new(
             owner,
             (advertised.clone(), advertised.clone()),

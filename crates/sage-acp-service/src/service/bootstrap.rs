@@ -3,18 +3,18 @@ use std::{
     time::Duration,
 };
 
-use crate::runtime::{
+use sage_acp_protocol::{contract::SageProjectId, scheduler::Scheduler};
+use sage_acp_runtime::{
     BoundedThread, JournalError, JournalHandle, JournalLane, ProjectionNotifier,
     ProjectionPublisher, SessionCoordinator,
 };
-use sage_acp_protocol::{contract::SageProjectId, scheduler::Scheduler};
 use sage_acp_store::store::{DatabaseAcpStore, StoreError, StoreMutation, StoreMutationResult};
 use sage_db::database::Database;
 
 use super::{AcpService, CodexAuthManager, CodexDiscoveryManager, ServiceConfiguration};
 
 impl AcpService {
-    pub(super) fn title_settings(&self) -> Option<super::chat_title::TitleSettings> {
+    pub(super) fn title_settings(&self) -> Option<sage_acp_runtime::chat_title::TitleSettings> {
         self.title_settings.clone()
     }
 

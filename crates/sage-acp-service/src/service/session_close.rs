@@ -7,7 +7,7 @@ impl AcpService {
         &self,
         binding_id: &BindingId,
         command: sage_acp_store::store::CloseSessionCommand,
-    ) -> Result<crate::runtime::HostOutcome, SessionDispatchError> {
+    ) -> Result<sage_acp_runtime::HostOutcome, SessionDispatchError> {
         let binding = self
             .session_operation_binding(binding_id)
             .map_err(|_| SessionDispatchError::Binding)?;

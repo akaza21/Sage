@@ -144,7 +144,7 @@ fn assert_native_activation(
 ) {
     use sage_acp_core::transport::{FrameWriteOutcome, OutboundFrame};
     use sage_acp_protocol::contract::{ProjectionRevision, SageChatId, SageProjectId};
-    use sage_acp_service::runtime::{
+    use sage_acp_runtime::{
         ActivationFlush, ActivationIntent, ActivationJournal, ActivationJournalError,
         ActivationMode, ActivationPump, ActivationReceipt, ActivationTransport,
     };

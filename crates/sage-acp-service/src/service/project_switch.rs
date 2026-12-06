@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
-use crate::runtime::HostError;
 use sage_acp_protocol::contract::SageProjectId;
+use sage_acp_runtime::HostError;
 
 use super::{AcpService, shutdown::map_discovery_shutdown};
 

@@ -10,12 +10,10 @@ use sage_acp_protocol::{
     contract::{RequiredText, SageAgentSessionId},
     session_config::{ConfigIntent, ModeSelection, SessionConfigOverlay},
 };
-use sage_acp_service::{
-    runtime::HostError,
-    service::{
-        AcpService,
-        registry::access::{session_mode_for_binding, turn_mode_for_binding},
-    },
+use sage_acp_runtime::HostError;
+use sage_acp_service::service::{
+    AcpService,
+    registry::access::{session_mode_for_binding, turn_mode_for_binding},
 };
 use serde::{Deserialize, Serialize};
 

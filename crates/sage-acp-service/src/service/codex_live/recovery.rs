@@ -1,11 +1,9 @@
 use std::time::Instant;
 
-use crate::{
-    runtime::{CoordinatorShutdownHandoff, SessionTreeLease, ZeroProcessProof},
-    service::live_lanes::Lane,
-};
+use crate::service::live_lanes::Lane;
 use sage_acp_core::{process::TreeExit, terminal_detail::runtime_stopped};
 use sage_acp_protocol::scheduler::RuntimeOwner;
+use sage_acp_runtime::{CoordinatorShutdownHandoff, SessionTreeLease, ZeroProcessProof};
 use sage_acp_store::store::ActivationAbortCategory;
 
 use super::types::{ActivationAbortIntent, PendingCodexRecovery};
@@ -24,7 +22,7 @@ impl Lane<'_> {
     pub(super) fn reclaim_zero_process_runner_capacity(
         &self,
         deadline: Instant,
-    ) -> Result<bool, crate::runtime::HostError> {
+    ) -> Result<bool, sage_acp_runtime::HostError> {
         let recovery = {
             let mut retained = self
                 .codex_recovery
@@ -47,7 +45,7 @@ impl Lane<'_> {
                 Ok(()) => Ok(true),
                 Err(recovery) => {
                     self.retain_codex_recovery(recovery);
-                    Err(crate::runtime::HostError::RecoveryRequired)
+                    Err(sage_acp_runtime::HostError::RecoveryRequired)
                 }
             },
             Err(error) => {
@@ -60,7 +58,7 @@ impl Lane<'_> {
     pub(in crate::service) fn reclaim_zero_process_capacity(
         &self,
         deadline: Instant,
-    ) -> Result<bool, crate::runtime::HostError> {
+    ) -> Result<bool, sage_acp_runtime::HostError> {
         if self.reclaim_zero_process_runner_capacity(deadline)? {
             return Ok(true);
         }
@@ -70,12 +68,12 @@ impl Lane<'_> {
     pub(in crate::service) fn shutdown_codex_recovery(
         &self,
         deadline: Instant,
-    ) -> Result<bool, crate::runtime::HostError> {
+    ) -> Result<bool, sage_acp_runtime::HostError> {
         if let Some(owner) = self.native_end_recovery_owner()? {
             return self
                 .end_session_natively(owner)
                 .map(|()| true)
-                .map_err(|_| crate::runtime::HostError::RecoveryRequired);
+                .map_err(|_| sage_acp_runtime::HostError::RecoveryRequired);
         }
         if let Some(reclaimed) = self.shutdown_retained_live_host_recovery(deadline)? {
             return Ok(reclaimed);
@@ -92,7 +90,7 @@ impl Lane<'_> {
                         | PendingCodexRecovery::LiveHostInFlight { .. }
                 )
             ) {
-                return Err(crate::runtime::HostError::RecoveryRequired);
+                return Err(sage_acp_runtime::HostError::RecoveryRequired);
             }
             retained.take()
         };
@@ -335,7 +333,7 @@ impl Lane<'_> {
         };
         if let Some(recovery) = retained {
             self.retain_codex_recovery(recovery);
-            return Err(crate::runtime::HostError::RecoveryRequired);
+            return Err(sage_acp_runtime::HostError::RecoveryRequired);
         }
         Ok(true)
     }

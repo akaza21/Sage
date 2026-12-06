@@ -11,16 +11,16 @@ use exit_cleanup::GIT_EXIT;
 #[derive(Debug, PartialEq, Eq)]
 enum ExitRequestOutcome {
     Allowed,
-    AllowedAfterRetry(sage_acp_service::runtime::HostError),
+    AllowedAfterRetry(sage_acp_runtime::HostError),
     AllowedAfterFailedRetry {
-        first_error: sage_acp_service::runtime::HostError,
-        retry_error: sage_acp_service::runtime::HostError,
+        first_error: sage_acp_runtime::HostError,
+        retry_error: sage_acp_runtime::HostError,
     },
-    Deferred(sage_acp_service::runtime::HostError),
+    Deferred(sage_acp_runtime::HostError),
 }
 
 fn handle_exit_request(
-    mut shutdown: impl FnMut() -> Result<(), sage_acp_service::runtime::HostError>,
+    mut shutdown: impl FnMut() -> Result<(), sage_acp_runtime::HostError>,
     prevent_exit: impl FnOnce(),
     window_gone: bool,
 ) -> ExitRequestOutcome {

@@ -448,6 +448,14 @@ test("workspaceLayeringErrors enforces binding isolation, upward layering, and o
       ],
     },
     {
+      name: "sage-acp-runtime",
+      dependencies: [
+        layerDep("sage-acp-service"),
+        layerDep("sage-browser"),
+        layerDep("sage-binding-codex"),
+      ],
+    },
+    {
       name: "sage-browser",
       dependencies: [layerDep("sage-acp-service"), layerDep("sage")],
     },
@@ -455,6 +463,9 @@ test("workspaceLayeringErrors enforces binding isolation, upward layering, and o
 
   assert.deepEqual(workspaceLayeringErrors(meta, new Set()), [
     "sage may not take a non-optional normal dependency on sage-test-fixtures.",
+    "sage-acp-runtime may not depend upward on sage-acp-service.",
+    "sage-acp-runtime may not depend upward on sage-browser.",
+    "sage-acp-runtime may not depend on binding crate sage-binding-codex.",
     "sage-binding-acp may not depend on sibling binding crate sage-binding-pi.",
     "sage-binding-acp may not depend upward on sage-acp-store.",
     "sage-binding-acp may not depend upward on sage-acp-service.",
@@ -473,6 +484,9 @@ test("workspaceLayeringErrors enforces binding isolation, upward layering, and o
     ),
     [
       "sage may not take a non-optional normal dependency on sage-test-fixtures.",
+      "sage-acp-runtime may not depend upward on sage-acp-service.",
+      "sage-acp-runtime may not depend upward on sage-browser.",
+      "sage-acp-runtime may not depend on binding crate sage-binding-codex.",
       "sage-binding-acp may not depend on sibling binding crate sage-binding-pi.",
       "sage-binding-acp may not depend upward on sage-acp-service.",
       "sage-browser may not depend on the app shell crate sage.",

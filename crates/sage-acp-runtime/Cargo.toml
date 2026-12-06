@@ -1,0 +1,69 @@
+[package]
+name = "sage-acp-runtime"
+description = "ACP session runtime: adapter and activation pumps, journal runner, process driver, runtime host, projection publisher, turn workspace capture, and title scheduling."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+rusqlite.workspace = true
+sage-acp-core.workspace = true
+sage-acp-protocol.workspace = true
+sage-acp-store.workspace = true
+sage-core.workspace = true
+sage-db.workspace = true
+sage-git.workspace = true
+sage-process.workspace = true
+sage-project.workspace = true
+sage-test-fixtures = { workspace = true, optional = true }
+sage-workspace.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[dev-dependencies]
+sage-acp-core = { workspace = true, features = ["test-support"] }
+sage-acp-protocol = { workspace = true, features = ["test-support"] }
+sage-acp-store = { workspace = true, features = ["test-support"] }
+sage-binding-acp = { workspace = true, features = ["test-support"] }
+sage-binding-codex = { workspace = true, features = ["test-support"] }
+sage-binding-pi = { workspace = true, features = ["test-support"] }
+sage-db = { workspace = true, features = ["test-support"] }
+sage-domain.workspace = true
+sage-git = { workspace = true, features = ["test-support"] }
+sage-project = { workspace = true, features = ["test-support"] }
+sage-test-support.workspace = true
+sage-workspace = { workspace = true, features = ["test-support"] }
+
+[features]
+diagnostics = ["sage-acp-core/diagnostics"]
+e2e = ["sage-acp-core/e2e"]
+fixture = [
+    "sage-acp-core/fixture",
+    "sage-acp-protocol/fixture",
+    "sage-acp-store/fixture",
+    "sage-db/fixture",
+    "sage-test-fixtures/fixture",
+]
+test-support = [
+    "sage-acp-core/test-support",
+    "sage-acp-store/test-support",
+]

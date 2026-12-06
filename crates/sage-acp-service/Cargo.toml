@@ -18,6 +18,7 @@ base64.workspace = true
 rusqlite.workspace = true
 sage-acp-core.workspace = true
 sage-acp-protocol.workspace = true
+sage-acp-runtime.workspace = true
 sage-acp-store.workspace = true
 sage-binding-acp.workspace = true
 sage-binding-claude.workspace = true
@@ -53,6 +54,7 @@ windows-sys.workspace = true
 [dev-dependencies]
 sage-acp-core = { workspace = true, features = ["test-support"] }
 sage-acp-protocol = { workspace = true, features = ["test-support"] }
+sage-acp-runtime = { workspace = true, features = ["test-support"] }
 sage-acp-store = { workspace = true, features = ["test-support"] }
 sage-binding-acp = { workspace = true, features = ["test-support"] }
 sage-binding-claude = { workspace = true, features = ["test-support"] }
@@ -67,11 +69,17 @@ sage-test-support.workspace = true
 sage-workspace = { workspace = true, features = ["test-support"] }
 
 [features]
-diagnostics = ["sage-acp-core/diagnostics"]
-e2e = ["sage-acp-core/e2e", "sage-binding-acp/e2e", "sage-binding-pi/e2e"]
+diagnostics = ["sage-acp-core/diagnostics", "sage-acp-runtime/diagnostics"]
+e2e = [
+    "sage-acp-core/e2e",
+    "sage-acp-runtime/e2e",
+    "sage-binding-acp/e2e",
+    "sage-binding-pi/e2e",
+]
 fixture = [
     "sage-acp-core/fixture",
     "sage-acp-protocol/fixture",
+    "sage-acp-runtime/fixture",
     "sage-acp-store/fixture",
     "sage-binding-claude/fixture",
     "sage-binding-codex/fixture",
@@ -81,6 +89,7 @@ fixture = [
 ]
 test-support = [
     "sage-acp-core/test-support",
+    "sage-acp-runtime/test-support",
     "sage-acp-store/test-support",
     "sage-binding-codex/test-support",
 ]

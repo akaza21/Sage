@@ -48,14 +48,15 @@ use sage_acp_protocol::{
     scheduler::RuntimeOwner,
 };
 #[cfg(windows)]
+use sage_acp_runtime::{
+    HostCancelIntent, HostCloseIntent, HostError, HostPromptIntent, PromptWrite, RuntimeEngine,
+    RuntimeHost, RuntimeShutdownRecovery,
+};
+#[cfg(windows)]
 use sage_acp_service::{
     ipc::{
         ActivateAcpSessionRequest, CancelAcpTurnRequest, CloseAcpSessionRequest, PromptDispatch,
         SendAcpTurnFailure, SendAcpTurnRequest,
-    },
-    runtime::{
-        HostCancelIntent, HostCloseIntent, HostError, HostPromptIntent, PromptWrite, RuntimeEngine,
-        RuntimeHost, RuntimeShutdownRecovery,
     },
     transcript_quote::Prompt,
 };

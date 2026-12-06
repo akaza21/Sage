@@ -1,10 +1,8 @@
 use std::{sync::Arc, time::Instant};
 
-use crate::{
-    runtime::RuntimeHost,
-    service::{CodexSessionError, live_lanes::Lane},
-};
+use crate::service::{CodexSessionError, live_lanes::Lane};
 use sage_acp_protocol::scheduler::RuntimeOwner;
+use sage_acp_runtime::RuntimeHost;
 
 use super::{
     helpers::map_slot_error,
@@ -14,7 +12,7 @@ use super::{
 impl Lane<'_> {
     pub(super) fn native_end_recovery_owner(
         &self,
-    ) -> Result<Option<RuntimeOwner>, crate::runtime::HostError> {
+    ) -> Result<Option<RuntimeOwner>, sage_acp_runtime::HostError> {
         let retained = self
             .codex_recovery
             .lock()
@@ -31,7 +29,7 @@ impl Lane<'_> {
                     ..
                 })
                 | PendingCodexRecovery::LiveHostInFlight { .. },
-            ) => Err(crate::runtime::HostError::RecoveryRequired),
+            ) => Err(sage_acp_runtime::HostError::RecoveryRequired),
             None | Some(_) => Ok(None),
         }
     }

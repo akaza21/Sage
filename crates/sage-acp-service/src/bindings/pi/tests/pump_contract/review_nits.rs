@@ -48,7 +48,7 @@ async fn pi_pump_unsupported_dialogs_cancel_and_settle() {
 }
 
 struct FailedWrite(bool);
-impl crate::runtime::EgressTransport for FailedWrite {
+impl sage_acp_runtime::EgressTransport for FailedWrite {
     fn write(
         &mut self,
         _: &sage_acp_core::transport::OutboundFrame,

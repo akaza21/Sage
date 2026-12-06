@@ -1,15 +1,13 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use crate::{
-    runtime::{
-        ActivationTransport, BlockingStdout, EgressTransport, RunnerControl, StdinTransport,
-    },
-    service::codex_operation::CodexOperationCancellation,
-};
+use crate::service::codex_operation::CodexOperationCancellation;
 use sage_acp_core::{
     process::{StdinEndpoint, StdoutEndpoint, TreeExit},
     transport::{FrameWriteOutcome, OutboundFrame},
+};
+use sage_acp_runtime::{
+    ActivationTransport, BlockingStdout, EgressTransport, RunnerControl, StdinTransport,
 };
 use sage_binding_codex::CodexDiscoveryRunError;
 use sage_process::error::LaunchError;

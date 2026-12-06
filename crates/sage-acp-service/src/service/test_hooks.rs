@@ -6,7 +6,7 @@ use super::{
     AcpService,
     live_lanes::{ActivationClaim, LiveLane},
 };
-use crate::runtime::RuntimeHost;
+use sage_acp_runtime::RuntimeHost;
 
 impl AcpService {
     pub fn install_runtime_for_test(&self, owner: RuntimeOwner, runtime: Arc<RuntimeHost>) {
@@ -98,7 +98,7 @@ impl AcpService {
 pub struct PreparedActivationProbe(super::session::PreparedActivation);
 
 impl PreparedActivationProbe {
-    pub fn mode(&self) -> &crate::runtime::ActivationMode {
+    pub fn mode(&self) -> &sage_acp_runtime::ActivationMode {
         &self.0.intent.mode
     }
 }

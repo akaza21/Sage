@@ -6,24 +6,11 @@ use sage_acp_protocol::contract::{
     SageTurnId,
 };
 use sage_core::encoded_len::encoded_len;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
+
+pub use sage_acp_core::projection_events::ProjectionChangedV1;
 
 use crate::projection::ItemProjection;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ProjectionChangedV1 {
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
-    pub projection_revision: ProjectionRevision,
-    #[serde(default, skip_serializing_if = "is_zero_epoch")]
-    pub child_projection_epoch: u64,
-}
-
-fn is_zero_epoch(epoch: &u64) -> bool {
-    *epoch == 0
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

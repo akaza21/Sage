@@ -124,13 +124,13 @@ pub(super) fn session_error(error: sage_acp_service::service::CodexSessionError)
             launch_failed(error.step())
         }
         sage_acp_service::service::CodexSessionError::Session(
-            sage_acp_service::runtime::SessionCoordinatorError::BootstrapRequired,
+            sage_acp_runtime::SessionCoordinatorError::BootstrapRequired,
         ) => AcpIpcError::RecoveryRequired {
             message: safe_message("Native activation requires authoritative projection recovery."),
         },
         sage_acp_service::service::CodexSessionError::Session(
-            sage_acp_service::runtime::SessionCoordinatorError::Journal(
-                sage_acp_service::runtime::JournalError::Store(StoreError::Conflict {
+            sage_acp_runtime::SessionCoordinatorError::Journal(
+                sage_acp_runtime::JournalError::Store(StoreError::Conflict {
                     resource: "chatSessionHead",
                 }),
             ),

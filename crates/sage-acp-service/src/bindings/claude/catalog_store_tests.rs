@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 struct Tracked {
     runtime: NativeRuntime,
     database: sage_db::database::Database,
-    notices: Arc<crate::runtime::ProjectionMailbox>,
+    notices: Arc<sage_acp_runtime::ProjectionMailbox>,
     session: String,
 }
 
@@ -22,7 +22,7 @@ fn tracked() -> Tracked {
     ceiling.goal.set = true;
     ceiling.goal.clear = true;
     let negotiated =
-        crate::runtime::intersect_capabilities(&ceiling, &advertised, &ceiling).unwrap();
+        sage_acp_runtime::intersect_capabilities(&ceiling, &advertised, &ceiling).unwrap();
     database
         .connection()
         .execute(
@@ -33,7 +33,7 @@ fn tracked() -> Tracked {
             ],
         )
         .unwrap();
-    let notices = Arc::new(crate::runtime::ProjectionMailbox::default());
+    let notices = Arc::new(sage_acp_runtime::ProjectionMailbox::default());
     let mut runtime = NativeRuntime::new(claude);
     runtime.attach_catalog_capabilities(
         crate::service::catalog_capabilities::CatalogCapabilities::new(

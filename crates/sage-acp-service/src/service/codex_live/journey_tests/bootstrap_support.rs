@@ -1,12 +1,10 @@
 use super::*;
-use crate::test_support::BrowserDocumentFixture;
-use crate::{
-    runtime::{BoundedThread, JournalHandle, SessionCoordinator},
-    service::browser_attached::{
-        AttachedSessionCapability, AttachedTabFactory, BrowserSessionContext,
-    },
+use crate::service::browser_attached::{
+    AttachedSessionCapability, AttachedTabFactory, BrowserSessionContext,
 };
+use crate::test_support::BrowserDocumentFixture;
 use sage_acp_protocol::contract::SageServerRequestId;
+use sage_acp_runtime::{BoundedThread, JournalHandle, SessionCoordinator};
 use sage_acp_store::store::{
     AcpStore, DatabaseAcpStore, StoreCommit, StoreError, StoreMutation, StoreMutationResult,
 };

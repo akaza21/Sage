@@ -10,7 +10,7 @@ const MAX_MODEL_OVERRIDES: usize = 16;
 const MAX_HARNESS_ID_BYTES: usize = 64;
 const MAX_MODEL_ID_BYTES: usize = 128;
 
-use sage_acp_service::service::chat_title::TitlePreferences;
+use sage_acp_runtime::chat_title::TitlePreferences;
 
 fn valid_harness_id(value: &str) -> bool {
     !value.is_empty()
