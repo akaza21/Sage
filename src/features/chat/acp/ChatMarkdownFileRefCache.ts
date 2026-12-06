@@ -2,6 +2,10 @@ import { useWorkbenchStore } from "../../../app/store";
 import { resourceKey } from "../../../domain/resourceIdentity";
 import type { ResourceRef } from "../../../domain/workbench";
 import { acpDesktop } from "../../../services/acpDesktop";
+import {
+  subscribeWorkspaceNotifySearch,
+  type WorkspaceNotifyNotice,
+} from "../../files/workspaceNotifyCompose";
 
 export interface ResolvedChatFileRef {
   resource: ResourceRef;
@@ -13,14 +17,30 @@ export type ResolvedInlineRef =
   | { kind: "folder"; resource: ResourceRef };
 
 export const MAX_CHAT_FILE_REF_CACHE_ENTRIES = 512;
+export const NEGATIVE_CHAT_FILE_REF_TTL_MS = 5_000;
 
-const cache = new Map<string, ResolvedChatFileRef | null>();
+interface CacheEntry {
+  value: ResolvedChatFileRef | null;
+  cachedAt: number;
+}
+
+const cache = new Map<string, CacheEntry>();
 const inFlight = new Map<string, Promise<ResolvedChatFileRef | null>>();
 let activeResolver = acpDesktop.resolveChatFileReference;
+let invalidationEpoch = 0;
+let unsubscribeNotify: (() => void) | null = null;
+
+function ensureNotifySubscription(): void {
+  if (unsubscribeNotify) return;
+  unsubscribeNotify = subscribeWorkspaceNotifySearch(
+    invalidateChatFileRefCacheForNotice,
+  );
+}
 
 function syncResolver(): void {
   if (acpDesktop.resolveChatFileReference !== activeResolver) {
     activeResolver = acpDesktop.resolveChatFileReference;
+    invalidationEpoch += 1;
     cache.clear();
     inFlight.clear();
   }
@@ -32,10 +52,56 @@ function cacheKey(projectId: string, rootKey: string, dest: string): string {
 
 function writeCache(key: string, value: ResolvedChatFileRef | null): void {
   if (cache.has(key)) cache.delete(key);
-  cache.set(key, value);
+  cache.set(key, { value, cachedAt: Date.now() });
   if (cache.size > MAX_CHAT_FILE_REF_CACHE_ENTRIES) {
     const oldest = cache.keys().next().value;
     if (oldest !== undefined) cache.delete(oldest);
+  }
+}
+
+export function invalidateChatFileRefCacheForNotice(
+  notice: WorkspaceNotifyNotice,
+): void {
+  if (
+    notice.kind !== "created" &&
+    notice.kind !== "deleted" &&
+    notice.kind !== "resync" &&
+    notice.kind !== "ignored"
+  ) {
+    return;
+  }
+  const prefix = `${notice.projectId}\0`;
+  invalidationEpoch += 1;
+  for (const key of inFlight.keys()) {
+    if (key.startsWith(prefix)) inFlight.delete(key);
+  }
+  if (notice.kind === "created") {
+    for (const [key, entry] of cache) {
+      if (key.startsWith(prefix) && entry.value === null) {
+        cache.delete(key);
+      }
+    }
+    return;
+  }
+  if (notice.kind === "deleted") {
+    const descendantPrefix = `${notice.relativePath}/`;
+    for (const [key, entry] of cache) {
+      if (!key.startsWith(prefix) || entry.value === null) continue;
+      const { rootId, relativePath } = entry.value.resource;
+      if (
+        rootId === notice.rootId &&
+        (relativePath === notice.relativePath ||
+          relativePath.startsWith(descendantPrefix))
+      ) {
+        cache.delete(key);
+      }
+    }
+    return;
+  }
+  for (const key of cache.keys()) {
+    if (key.startsWith(prefix)) {
+      cache.delete(key);
+    }
   }
 }
 
@@ -48,9 +114,16 @@ export function peekChatFileRefCache(
   const key = cacheKey(projectId, rootKey, dest);
   if (!cache.has(key)) return undefined;
   const hit = cache.get(key)!;
+  if (
+    hit.value === null &&
+    Date.now() - hit.cachedAt >= NEGATIVE_CHAT_FILE_REF_TTL_MS
+  ) {
+    cache.delete(key);
+    return undefined;
+  }
   cache.delete(key);
   cache.set(key, hit);
-  return hit;
+  return hit.value;
 }
 
 export function resolveChatFileRefCached(
@@ -60,28 +133,35 @@ export function resolveChatFileRefCached(
 ): Promise<ResolvedChatFileRef | null> {
   const cached = peekChatFileRefCache(projectId, rootKey, dest);
   if (cached !== undefined) return Promise.resolve(cached);
+  ensureNotifySubscription();
   const key = cacheKey(projectId, rootKey, dest);
   const pending = inFlight.get(key);
   if (pending) return pending;
+  const epoch = invalidationEpoch;
   const request = acpDesktop
     .resolveChatFileReference(projectId, dest)
     .then(
       (result) => {
-        writeCache(key, result);
+        if (invalidationEpoch === epoch) writeCache(key, result);
         return result;
       },
       () => null,
     )
     .finally(() => {
-      inFlight.delete(key);
+      if (inFlight.get(key) === request) inFlight.delete(key);
     });
   inFlight.set(key, request);
   return request;
 }
 
 export function clearChatFileRefCache(): void {
+  invalidationEpoch += 1;
   cache.clear();
   inFlight.clear();
+  if (unsubscribeNotify) {
+    unsubscribeNotify();
+    unsubscribeNotify = null;
+  }
 }
 
 export async function resolveMarkdownRefs(

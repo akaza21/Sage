@@ -7,6 +7,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
+  acpProjectionStoreFor,
   clearAcpProjectionRegistry,
   occupiedAcpProjectionSlotCount,
 } from "../../app/acpProjectionRegistry";
@@ -24,7 +25,11 @@ import { page as chatPage } from "./acp/acpProjection.fixture";
 import { emptyChatOwnershipEntry } from "../../app/chatOwnershipProjection";
 import { useSessionAccessModeStore } from "../../app/sessionAccessModeStore";
 import { useWorkbenchStore } from "../../app/store";
-import type { AcpChatPage, AcpProjectionChangedEvent } from "../../domain/acp";
+import type {
+  AcpChatPage,
+  AcpProjectionChangedEvent,
+  AcpProjectionDeltaEvent,
+} from "../../domain/acp";
 import { agentSessionFixture } from "../../domain/acpProjection.fixture";
 import type { QueuedChatPrompt } from "../../domain/chatOwnership";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
@@ -319,6 +324,7 @@ it("shares the queued chat reader with Harnesses settings without losing a pendi
 function nativeProjection() {
   const listeners = new Set<(event: AcpProjectionChangedEvent) => void>();
   const configListeners = new Set<unknown>();
+  const deltaListeners = new Set<(event: AcpProjectionDeltaEvent) => void>();
   const page = {
     projectId: "project-a",
     chatId: "chat-a",
@@ -335,6 +341,12 @@ function nativeProjection() {
     turns: [],
     nextCursor: null,
   } as unknown as AcpChatPage;
+  vi.spyOn(acpDesktop, "subscribeProjectionDeltas").mockImplementation(
+    async (listener) => {
+      deltaListeners.add(listener);
+      return () => void deltaListeners.delete(listener);
+    },
+  );
   vi.spyOn(acpDesktop, "subscribeProjectionChanges").mockImplementation(
     async (listener) => {
       listeners.add(listener);
@@ -352,7 +364,7 @@ function nativeProjection() {
     getWorkbenchPorts().project,
     "replaceChatQueuedPrompts",
   ).mockResolvedValue(undefined);
-  return { page, listeners, configListeners };
+  return { page, listeners, configListeners, deltaListeners };
 }
 
 it("sleeps after a hidden submission blocks and wakes on explicit retry", async () => {
@@ -429,3 +441,140 @@ it.each(["blocked", "outcomeUnknown"] as const)(
     ]);
   },
 );
+
+it("keeps projection listeners warm across Editor switch with zero refetches on return", async () => {
+  const { listeners, configListeners, deltaListeners } = nativeProjection();
+  const runningPage: AcpChatPage = {
+    ...chatPage("running"),
+    projectId: "project-a" as AcpChatPage["projectId"],
+    chatId: "chat-a" as AcpChatPage["chatId"],
+    projectionRevision: "1" as AcpChatPage["projectionRevision"],
+    currentSessionId: "session-a" as AcpChatPage["currentSessionId"],
+    sessions: [
+      agentSessionFixture({
+        state: "active",
+        residency: "hot",
+        runtimeEpoch: "1" as never,
+      }),
+    ],
+  };
+  runningPage.turns[0].sessionId = runningPage.currentSessionId!;
+  runningPage.turns[0].items = [
+    {
+      ...runningPage.turns[0].items[0]!,
+      ordinal: 1,
+      revision:
+        "1" as (typeof runningPage.turns)[0]["items"][number]["revision"],
+    },
+  ];
+  vi.mocked(acpDesktop.getChatPage).mockResolvedValue(runningPage);
+  useWorkbenchStore.setState({
+    chatUiById: { "chat-a": { ...queue(), queuedPrompts: [] } },
+  });
+
+  const view = render(
+    <AgentChatRuntime ids={["chat-a"]} visible keepWarm={false} />,
+  );
+  await waitFor(() =>
+    expect(
+      acpProjectionStoreFor("chat-a").getState().page?.projectionRevision,
+    ).toBe("1"),
+  );
+  expect(acpDesktop.getChatPage).toHaveBeenCalledTimes(1);
+  expect(listeners.size).toBe(1);
+  expect(configListeners.size).toBe(1);
+  expect(deltaListeners.size).toBe(1);
+  expect(occupiedAcpProjectionSlotCount()).toBe(1);
+
+  view.rerender(<AgentChatRuntime ids={["chat-a"]} visible={false} keepWarm />);
+  expect(listeners.size).toBe(1);
+  expect(configListeners.size).toBe(1);
+  expect(deltaListeners.size).toBe(1);
+  expect(occupiedAcpProjectionSlotCount()).toBe(1);
+  expect(acpDesktop.getChatPage).toHaveBeenCalledTimes(1);
+
+  const existingItem = runningPage.turns[0].items[0]!;
+  act(() => {
+    deltaListeners.forEach((listener) =>
+      listener({
+        projectId: runningPage.projectId,
+        chatId: runningPage.chatId,
+        sessionId: runningPage.currentSessionId!,
+        projectionRevision: "2" as AcpChatPage["projectionRevision"],
+        turnId: runningPage.turns[0].id,
+        items: [
+          {
+            ...existingItem,
+            revision: "2" as (typeof existingItem)["revision"],
+            payload: {
+              role: "assistant",
+              text: "Updated while in Editor mode",
+            },
+          } as unknown as typeof existingItem,
+        ],
+      }),
+    );
+  });
+  expect(
+    acpProjectionStoreFor("chat-a").getState().page?.projectionRevision,
+  ).toBe("2");
+  expect(
+    acpProjectionStoreFor("chat-a").getState().page?.turns[0]?.items[0],
+  ).toMatchObject({
+    payload: { role: "assistant", text: "Updated while in Editor mode" },
+  });
+
+  view.rerender(<AgentChatRuntime ids={["chat-a"]} visible keepWarm={false} />);
+  await act(async () => vi.dynamicImportSettled());
+  expect(acpDesktop.getChatPage).toHaveBeenCalledTimes(1);
+  expect(listeners.size).toBe(1);
+  expect(configListeners.size).toBe(1);
+  expect(occupiedAcpProjectionSlotCount()).toBe(1);
+});
+
+it("tears down listeners and releases projection slot when window hides while keepWarm is true", async () => {
+  const { listeners, configListeners, deltaListeners } = nativeProjection();
+  useWorkbenchStore.setState({
+    chatUiById: { "chat-a": { ...queue(), queuedPrompts: [] } },
+  });
+
+  render(<AgentChatRuntime ids={["chat-a"]} visible={false} keepWarm />);
+  await waitFor(() => expect(listeners.size).toBe(1));
+  expect(configListeners.size).toBe(1);
+  expect(deltaListeners.size).toBe(1);
+  expect(occupiedAcpProjectionSlotCount()).toBe(1);
+
+  const visibilitySpy = vi
+    .spyOn(document, "visibilityState", "get")
+    .mockReturnValue("hidden");
+  try {
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await waitFor(() => expect(listeners.size).toBe(0));
+    expect(configListeners.size).toBe(0);
+    expect(deltaListeners.size).toBe(0);
+    expect(occupiedAcpProjectionSlotCount()).toBe(0);
+  } finally {
+    visibilitySpy.mockRestore();
+  }
+});
+
+it("immediately releases projection slot when chat tab is removed while keepWarm is true", async () => {
+  const { listeners, configListeners, deltaListeners } = nativeProjection();
+  useWorkbenchStore.setState({
+    chatUiById: { "chat-a": { ...queue(), queuedPrompts: [] } },
+  });
+
+  render(<AgentChatRuntime ids={["chat-a"]} visible={false} keepWarm />);
+  await waitFor(() => expect(listeners.size).toBe(1));
+  expect(occupiedAcpProjectionSlotCount()).toBe(1);
+
+  act(() => {
+    useWorkbenchStore.setState({ tabs: [] });
+  });
+  await waitFor(() => expect(listeners.size).toBe(0));
+  expect(configListeners.size).toBe(0);
+  expect(deltaListeners.size).toBe(0);
+  expect(occupiedAcpProjectionSlotCount()).toBe(0);
+});
