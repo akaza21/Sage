@@ -35,7 +35,7 @@ fn main() {
 }
 
 fn sage_commands() -> &'static [&'static str] {
-    println!("cargo:rerun-if-changed=src/ipc_commands.rs");
+    println!("cargo:rerun-if-changed=src/commands/ipc");
     let manifest_dir = std::env::var_os("CARGO_MANIFEST_DIR")
         .expect("Cargo must set CARGO_MANIFEST_DIR for the Sage build script");
     let commands = build_command_list::commands_from_checkout(std::path::Path::new(&manifest_dir))

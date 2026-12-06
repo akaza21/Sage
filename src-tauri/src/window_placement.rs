@@ -17,7 +17,6 @@ use crate::{
 const MIN_CLAMPED_WIDTH: u32 = 640;
 const MIN_CLAMPED_HEIGHT: u32 = 420;
 const DEBOUNCE_DELAY: Duration = Duration::from_millis(400);
-// Windows places minimized windows at (-32000, -32000); ignore sentinel coordinates.
 const MINIMIZED_SENTINEL_COORD: i32 = -16_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,9 +40,6 @@ fn state() -> &'static Mutex<PlacementState> {
     STATE.get_or_init(|| Mutex::new(PlacementState::default()))
 }
 
-/// Clamps `saved` onto the currently connected monitor with the largest
-/// overlap, falling back to the primary/first monitor if the saved monitor
-/// is disconnected so the window never restores off-screen.
 pub(crate) fn clamp_placement_to_monitors(
     saved: WindowPlacement,
     monitors: &[MonitorRect],
@@ -102,7 +98,7 @@ pub(crate) fn configure_main_window(window: &WebviewWindow, app: &AppHandle) {
     let settings = &app.state::<AppState>().settings;
     restore_main_window(window, settings);
     if let Ok(appearance) = settings.ui_appearance() {
-        crate::settings_commands::apply_window_theme(&window.as_ref().window(), appearance.theme);
+        crate::commands::settings::apply_window_theme(&window.as_ref().window(), appearance.theme);
     }
 }
 
@@ -179,8 +175,6 @@ fn capture_main_window(app: &AppHandle) -> bool {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let next = if maximized {
-        // Preserve the last known non-maximized bounds so un-maximizing or
-        // restoring after restart remembers both the monitor and normal size.
         if let Some(mut previous) = guard.latest {
             previous.maximized = true;
             previous

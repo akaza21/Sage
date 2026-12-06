@@ -21,7 +21,7 @@ impl AcpHost for AppAcpHost {
     }
 
     fn retire_preview_owner(&self, owner: &RuntimeOwner) -> bool {
-        crate::app_preview_commands::retire_preview_runtime_owner(owner).is_ok()
+        crate::commands::project::app_preview::retire_preview_runtime_owner(owner).is_ok()
     }
 
     fn attach_agents_mcp(

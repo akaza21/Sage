@@ -1,5 +1,11 @@
 pub(crate) mod acp;
+pub(crate) mod chat;
 pub(crate) mod draft_commands;
+pub(crate) mod editor;
+pub(crate) mod git;
+pub(crate) mod ipc;
+pub(crate) mod project;
+pub(crate) mod settings;
 
 use std::time::Duration;
 
@@ -34,10 +40,6 @@ pub async fn refresh_harnesses(app: tauri::AppHandle) -> Result<Vec<HarnessDefin
         .map_err(|error| error.to_string())
 }
 
-/// A model probe can also learn the start mode the harness's own settings name, which moves its
-/// default access; the catalog is sent again when that changes what the WebView was told. What
-/// the probe read of the harness's commands is kept for its drafts, and a live listing is kept
-/// so the next start shows it before asking again.
 #[tauri::command]
 pub async fn list_harness_models(
     app: tauri::AppHandle,
@@ -72,9 +74,6 @@ pub async fn list_harness_models(
     models
 }
 
-/// Runs a harness's model probe synchronously off the main thread during
-/// background pre-warming, persisting models, draft commands, and any
-/// discovered default access mode changes.
 pub(crate) fn prewarm_harness_models(app: &tauri::AppHandle, state: &AppState, harness_id: &str) {
     let access = |harnesses: &HarnessCatalog| {
         harnesses
@@ -103,7 +102,6 @@ pub(crate) fn prewarm_harness_models(app: &tauri::AppHandle, state: &AppState, h
 
 trait HarnessModelLookup: Clone + Send + Sync + 'static {
     fn list_models(&self, harness_id: &str) -> Result<Vec<ModelOption>, String>;
-    /// The name the WebView shows for the harness, for an error about it.
     fn harness_name(&self, harness_id: &str) -> String;
 }
 
@@ -120,9 +118,6 @@ impl HarnessModelLookup for HarnessCatalog {
     }
 }
 
-/// Above a probe's own bound plus one probe queued ahead of it. A lookup
-/// that outlasts it still ends in an error the composer offers Retry on,
-/// never in a listing that stays "Loading…".
 const MODEL_LISTING_DEADLINE: Duration = Duration::from_secs(45);
 
 async fn list_harness_models_async(
@@ -156,8 +151,6 @@ fn list_harness_models_inner(
     }
 }
 
-/// A build that should list models and did not answer in time; the first
-/// start after an update can take that long, so a retry usually lists them.
 fn models_unlisted_message(name: &str) -> String {
     format!("{name} did not list its models in time. Retry in a moment.")
 }
@@ -341,11 +334,9 @@ mod model_lookup_tests {
                     models
                 })
         });
-        // Only permit unrelated work after the lookup has entered its blocking wait.
         let entered = entered_rx.recv_timeout(Duration::from_secs(5));
         let _ = start_tx.send(());
         let progress = progress_rx.recv_timeout(Duration::from_secs(5));
-        // Release and join even on failure, so a synchronous regression cannot hang the suite.
         let _ = release_tx.send(());
         let models = runtime_thread.join().unwrap().unwrap();
         assert!(entered.is_ok(), "lookup never reached its blocking wait");

@@ -22,12 +22,8 @@ use sage_acp_protocol::{
 use sage_db::database::Database;
 use sage_domain::{chat::ProjectLayoutRequest, project::ProjectTransitionResult};
 
-/// Fork numbers are searched in a bounded window; a Project holds far fewer
-/// Chats than this, so a free number always exists.
 const MAX_FORK_NUMBER: u32 = 10_000;
 
-/// `<parent> (n)` with the smallest free `n >= 2`, the parent shortened to fit
-/// the title byte limit.
 pub(crate) fn fork_title<'a>(
     parent_title: &str,
     taken: impl Iterator<Item = &'a str> + Clone,
@@ -49,11 +45,7 @@ pub(crate) fn fork_title<'a>(
 
 #[derive(Debug)]
 pub(crate) enum ForkChatError {
-    /// Rolled back before the commit: nothing durable names the native fork, so
-    /// the caller deletes it.
     Refused(AppError),
-    /// `COMMIT` itself failed. SQLite may still have made the Chat durable
-    /// (the store treats this as CommitUnknown), so the fork is kept.
     CommitUnknown(AppError),
 }
 
@@ -189,9 +181,6 @@ pub(crate) fn insert_layout_chat(
     insert_new_chat(transaction, project, true, None)
 }
 
-/// Moves the new tab to the parent's position and shifts the parent and
-/// every later tab down by one, through negative positions so the unique
-/// `(project_id, position)` index never collides.
 fn place_above_parent(
     transaction: &rusqlite::Transaction<'_>,
     project: &str,
@@ -242,7 +231,8 @@ pub(crate) async fn committed_transition(
     *epoch += 1;
     crate::preview_lifecycle::on_committed_project_transition_epoch(*epoch);
     let snapshot =
-        crate::resource_commands::build_lightweight_bootstrap_snapshot(state, *epoch).await;
+        crate::commands::editor::resource::build_lightweight_bootstrap_snapshot(state, *epoch)
+            .await;
     ProjectTransitionResult {
         committed: true,
         transition_epoch: *epoch,
@@ -251,10 +241,6 @@ pub(crate) async fn committed_transition(
     }
 }
 
-/// Forks `chat_id` at the admitted conversation target `turn_id`. The native
-/// fork runs on a blocking thread outside the Project transition lock (it can
-/// wait on the harness); the lock is retaken and the epoch and source
-/// re-validated before the fork Chat is committed.
 #[tauri::command]
 pub async fn fork_chat(
     app: tauri::AppHandle,
@@ -305,7 +291,6 @@ pub async fn fork_chat(
                 Ok(Err(error @ ForkChatError::Refused(_))) => {
                     ForkCommit::Refused(error.to_string())
                 }
-                // A failed COMMIT or a lost join may have landed.
                 Ok(Err(ForkChatError::CommitUnknown(error))) => {
                     tracing::warn!(%error, "fork Chat commit failed; the native fork is kept");
                     ForkCommit::Unknown
@@ -337,14 +322,9 @@ pub async fn fork_chat(
 enum ForkCommit {
     Committed,
     Refused(String),
-    /// A failed `COMMIT` or a lost join: the Chat may be durable.
     Unknown,
 }
 
-/// The native fork release a commit outcome allows: unsubscribe a committed
-/// fork (`Some(true)`), delete a refused one (`Some(false)`), and release
-/// nothing when the commit may have landed, since deleting the thread of a
-/// durable fork Chat would lose its history.
 fn release_after(commit: &ForkCommit) -> Option<bool> {
     match commit {
         ForkCommit::Committed => Some(true),
@@ -353,10 +333,6 @@ fn release_after(commit: &ForkCommit) -> Option<bool> {
     }
 }
 
-/// Lets the source runtime release the native fork once its Chat is
-/// committed (it resumes in its own runtime) or refused (orphaned). It runs
-/// detached: `fork_chat` answers as soon as the Chat commits, and a release
-/// that meets a running Turn is deferred by the runtime to its next idle.
 fn release_fork(app: &tauri::AppHandle, source: ForkSource, fork: ExternalId, committed: bool) {
     let handle = app.clone();
     drop(tauri::async_runtime::spawn_blocking(move || {

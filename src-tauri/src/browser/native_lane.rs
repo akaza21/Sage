@@ -76,7 +76,7 @@ pub fn run(root: &Path, lane: impl FnOnce(&Lane) -> i32 + Send + 'static) -> Res
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| boot(app, &root))
-        .invoke_handler(crate::ipc_commands::handle_main_invoke)
+        .invoke_handler(crate::commands::ipc::handle_main_invoke)
         .build(tauri::generate_context!())
         .map_err(|error| format!("Tauri build: {error}"))?;
     let code = Arc::new(AtomicI32::new(1));

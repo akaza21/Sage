@@ -1,5 +1,5 @@
 use super::on_committed_project_transition_epoch;
-use crate::app_preview_commands::ServingPreview;
+use crate::commands::project::app_preview::ServingPreview;
 
 #[test]
 fn committed_epoch_stops_only_preview_children_from_older_epochs() {

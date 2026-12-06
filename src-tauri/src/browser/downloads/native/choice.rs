@@ -12,13 +12,11 @@ use super::super::{
     reservation::Reservation,
 };
 use crate::{
-    settings_commands::browser_download_folder::{emit_folder_changed, remember_first_choice},
+    commands::settings::browser_download_folder::{emit_folder_changed, remember_first_choice},
     settings_store::DownloadFolderRecord,
     state::AppState,
 };
 
-/// A silent save's placeholder is owned by its [`Reservation`] from the moment
-/// it exists.
 pub(super) enum Step {
     Silent(Reservation),
     Ask {
@@ -33,7 +31,6 @@ pub(super) struct Planned {
     pub(super) revision: i64,
 }
 
-/// The registry lock is held only while copying claimed paths.
 pub(super) struct Request {
     record: Option<DownloadFolderRecord>,
     claimed: folder::Claimed,
@@ -55,8 +52,6 @@ impl Request {
             mime,
         }
     }
-    /// A deadline or saturation is treated like an unavailable folder, without
-    /// giving the picker a path that may itself be unresponsive.
     pub(super) fn fallback(&self) -> Planned {
         let file_name = folder::sanitize_file_name(&self.suggested);
         let dangerous = folder::is_dangerous(&file_name)
@@ -74,7 +69,6 @@ impl Request {
         }
     }
 
-    /// All folder I/O, including private staging, belongs to the isolated probe.
     pub(super) fn destination(&self) -> Option<&Path> {
         self.record.as_ref()?.path.as_deref()
     }
@@ -157,8 +151,6 @@ pub(super) fn prepare_download(
     Request::new(record, claimed, suggested, mime)
 }
 
-/// The folder admission uses the bounded settings probe, away from
-/// publication.
 pub(super) fn remember_choice(app: &AppHandle, revision: i64, chosen: &Path) {
     let app = app.clone();
     let chosen = chosen.to_owned();

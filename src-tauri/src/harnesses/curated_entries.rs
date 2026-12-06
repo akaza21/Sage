@@ -1,6 +1,3 @@
-//! The curated harness entries in catalog order, annotated with what
-//! discovery, the published-release check and each binding report.
-
 use super::{
     HarnessCatalog, SIMULATOR_ID,
     catalog_definition::{self, CuratedProtocol, definition, safe_display_version},
@@ -399,7 +396,7 @@ mod tests {
         state.harnesses = catalog;
         let snapshot = tokio::runtime::Runtime::new()
             .unwrap()
-            .block_on(crate::resource_commands::build_bootstrap_snapshot(
+            .block_on(crate::commands::editor::resource::build_bootstrap_snapshot(
                 &state, 0,
             ))
             .unwrap();

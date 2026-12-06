@@ -14,7 +14,7 @@ pub async fn open_side_chat(
     expected_transition_epoch: u64,
 ) -> Result<ProjectTransitionResult, String> {
     let project = current_layout.project_id.clone();
-    Ok(crate::chat_commands::execute_chat_transition(
+    Ok(crate::commands::chat::execute_chat_transition(
         &state,
         expected_transition_epoch,
         "Project changed before opening side chat",
@@ -55,7 +55,6 @@ fn owned_side_chat(
     Ok(())
 }
 
-/// Deletes the Chat, then (only once that succeeded) records the opt-out.
 fn finish_close(
     database: &sage_db::database::Database,
     settings: &crate::settings_store::SettingsStore,
@@ -75,15 +74,6 @@ fn finish_close(
     Ok(())
 }
 
-/// Ending the runtime can wait on the harness for its explicit-close
-/// deadline, so it runs on a blocking thread and outside the Project
-/// transition lock. That is safe: disposal is idempotent and touches only
-/// this temporary Chat's runtime. The lock is retaken and the epoch and
-/// owner re-validated before anything durable changes. A runtime started in
-/// the gap is caught by the running-epoch check and the close is refused; a
-/// prompt still being prepared without a runtime is deleted with the Chat and
-/// its send then fails as not found. A concurrent close that already removed
-/// the Chat is reported as already closed.
 #[tauri::command]
 pub async fn close_side_chat(
     app: tauri::AppHandle,
@@ -149,7 +139,8 @@ pub async fn close_side_chat(
     *epoch += 1;
     crate::preview_lifecycle::on_committed_project_transition_epoch(*epoch);
     let snapshot =
-        crate::resource_commands::build_lightweight_bootstrap_snapshot(&state, *epoch).await;
+        crate::commands::editor::resource::build_lightweight_bootstrap_snapshot(&state, *epoch)
+            .await;
     Ok(ProjectTransitionResult {
         committed: true,
         transition_epoch: *epoch,
@@ -236,7 +227,6 @@ mod tests {
             .unwrap()
             .active_tab_id
             .unwrap();
-        // Seed registry states directly: normal creation permits only one side chat per Project.
         let add_side = || {
             let mut connection = database.connection();
             let transaction = connection.transaction().unwrap();

@@ -1,6 +1,3 @@
-//! The invoke guard in `ipc_commands.rs` rejects every browser tab, and any
-//! other origin, before a command runs.
-
 use std::{
     collections::BTreeSet,
     time::{Duration, Instant},
@@ -121,15 +118,11 @@ fn tabs_on(
 const RELOAD_CONFIRM_TIMEOUT: Duration = Duration::from_secs(5);
 const RELOAD_CONFIRM_POLL: Duration = Duration::from_millis(50);
 
-/// `WebView::reload` only queues the reload, so only the commit of a
-/// navigation that started after the mark proves the old page is gone. Tabs
-/// that do not get there stay marked.
 async fn reload_and_confirm(state: &BrowserState, tabs: Vec<(String, Webview)>) {
     if tabs.is_empty() {
         return;
     }
     for (_, webview) in &tabs {
-        // A failed request leaves the tab marked; the wait below reports it.
         let _ = webview.reload();
     }
     let deadline = Instant::now() + RELOAD_CONFIRM_TIMEOUT;
@@ -145,9 +138,6 @@ async fn reload_and_confirm(state: &BrowserState, tabs: Vec<(String, Webview)>) 
     }
 }
 
-/// Tabs on sites whose Allow ended are marked stale before they reload, so a
-/// page that keeps its document is reported rather than silently treated as
-/// revoked.
 async fn apply(
     app: &AppHandle,
     state: &BrowserState,
@@ -199,7 +189,6 @@ pub(crate) async fn browser_site_settings(
     site_settings(&state)
 }
 
-/// Ending an Allow requests reload; unconfirmed tabs remain marked stale.
 #[tauri::command]
 pub(crate) async fn browser_site_setting_set(
     app: AppHandle,

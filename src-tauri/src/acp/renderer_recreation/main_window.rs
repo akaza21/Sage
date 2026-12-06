@@ -318,25 +318,21 @@ mod tests {
         );
     }
 
+    include!(concat!(env!("OUT_DIR"), "/bridge_commands.rs"));
+
     #[test]
     fn production_generate_handler_has_no_reload_command() {
-        let source = include_str!("../../ipc_commands.rs");
-        let handler = source
-            .split("generate_handler![")
-            .nth(1)
-            .and_then(|rest| rest.split(']').next())
-            .expect("production generate_handler list");
-        assert!(
-            !handler.contains("reload"),
-            "generate_handler must not register a reload command"
-        );
-        assert!(
-            !handler.contains("observe_renderer_recreation"),
-            "generate_handler must not register observe_renderer_recreation"
-        );
-        assert!(
-            !handler.contains("eval_with_callback"),
-            "generate_handler must not register an eval packet command"
-        );
+        assert!(!COMMANDS.is_empty());
+        for command in COMMANDS {
+            assert_ne!(
+                *command, "reload",
+                "generate_handler must not register reload"
+            );
+            assert!(
+                !command.contains("observe_renderer_recreation")
+                    && !command.contains("eval_with_callback"),
+                "generate_handler must not register {command}"
+            );
+        }
     }
 }

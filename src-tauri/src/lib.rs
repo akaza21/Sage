@@ -2,7 +2,6 @@ use crate::project_registry::ProjectRegistryStore;
 use crate::project_registry::create::ProjectCreateStore;
 use crate::workbench_persistence::bootstrap::BrowserTabNumberStore;
 pub mod acp;
-pub(crate) mod app_preview_commands;
 mod app_run_events;
 #[cfg_attr(
     not(windows),
@@ -10,21 +9,16 @@ mod app_run_events;
 )]
 mod browser;
 mod chat_archive;
-mod chat_archive_commands;
-mod chat_commands;
 mod chat_fork;
 mod chat_lifecycle;
 mod chat_move;
 mod chat_pin;
 mod chat_purge;
 mod chat_queue;
-mod chat_queue_commands;
 mod chat_read_state;
 mod chat_search;
-mod chat_search_commands;
 mod commands;
 mod data_cleanup;
-mod data_cleanup_commands;
 mod data_cleanup_stale;
 mod database;
 #[cfg(all(feature = "browser-bridge", debug_assertions))]
@@ -38,13 +32,9 @@ mod editor_content;
 mod editor_coordination;
 mod editor_persistence;
 mod editor_watch;
-mod file_create_commands;
-mod file_rename_commands;
 mod harness_discovery;
 mod harnesses;
 mod helper_entrypoints;
-mod image_artifacts_commands;
-mod ipc_commands;
 mod launch_profile;
 mod launch_trace;
 mod native_session_import;
@@ -53,35 +43,14 @@ mod preview_lifecycle;
 mod private_chat;
 mod profile_handoff;
 mod profile_lock;
-mod project_commands;
-mod project_create_commands;
 #[cfg(test)]
 use sage_acp_store::project_migration;
 #[cfg(test)]
 mod project_migration_tests;
 mod project_registry;
-mod repository_batch_commands;
-mod repository_branch_create_commands;
-mod repository_branch_delete_commands;
-mod repository_branch_rename_commands;
-mod repository_change_stamp_commands;
-mod repository_checkout_commands;
-mod repository_cherry_pick_commands;
-mod repository_commit_commands;
-mod repository_git_base_commands;
-mod repository_mutation_commands;
 mod repository_mutation_common;
 mod repository_mutation_guard;
-mod repository_pull_commands;
-mod repository_rebase_commands;
-mod repository_ref_commands;
-mod repository_remote_transport_commands;
-mod repository_revert_commands;
-mod repository_sequence_abort_commands;
-mod resource_commands;
-mod resource_trash_commands;
 mod session_events;
-mod settings_commands;
 mod settings_store;
 mod side_chat;
 mod side_chat_storage;
@@ -100,7 +69,6 @@ mod window_viewport;
 mod workbench_diff_ref;
 mod workbench_persistence;
 mod workbench_restore;
-mod workspace_commands;
 pub(crate) use sage_workspace_notify as workspace_notify;
 
 #[cfg(all(feature = "native-lane", not(all(windows, debug_assertions))))]
@@ -236,7 +204,7 @@ pub fn run() {
                 .attach_site_settings(settings.clone())
                 .map_err(std::io::Error::other)?;
             app.manage(browser_state);
-            app.manage(project_create_commands::ProjectSourcePicks::default());
+            app.manage(commands::project::create::ProjectSourcePicks::default());
             app.manage(passwords_state);
             #[cfg(all(windows, feature = "acp-fixture"))]
             let state = match fixture_mode {
@@ -399,7 +367,7 @@ pub fn run() {
             info!("Sage application state initialized");
             Ok(())
         })
-        .invoke_handler(ipc_commands::handle_main_invoke)
+        .invoke_handler(commands::ipc::handle_main_invoke)
         .build(tauri::generate_context!())
         .expect("failed to build Sage")
         .run(app_run_events::handle_run_event);
