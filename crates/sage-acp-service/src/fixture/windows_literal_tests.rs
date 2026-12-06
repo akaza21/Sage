@@ -61,7 +61,7 @@ fn windows_descendant_exact_literal_observer() {
 fn windows_job_exact_literal_observer() {
     let (pool, tree, deadline) = launch_case("windows-job-processes-33", 2);
     let (_stdin, _stdout, control) = tree.into_parts();
-    wait_for_active_processes(&control, 33, deadline);
+    wait_for_active_processes(&control, 129, deadline);
     let active = control.active_processes().unwrap();
     let descendant_ledger = pool.usage().1;
     let (_, _zero) = control

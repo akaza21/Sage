@@ -601,7 +601,14 @@ fn windows_stderr_stdout_and_cancel_are_independent() {
         let mut byte = [0_u8; 1];
         stdout.read(&mut byte)
     });
-    std::thread::sleep(Duration::from_millis(10));
+    let wait_start = Instant::now();
+    while !control
+        .stderr_summary()
+        .is_ok_and(|summary| summary.observed_bytes > 0)
+        && wait_start.elapsed() < Duration::from_secs(2)
+    {
+        std::thread::sleep(Duration::from_millis(10));
+    }
     let started = Instant::now();
     control.request_termination(TreeExit::Cancelled).unwrap();
     assert!(started.elapsed() <= Duration::from_millis(100));

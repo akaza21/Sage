@@ -1,3 +1,5 @@
+#[cfg(any(debug_assertions, feature = "diagnostics", feature = "fixture"))]
+use std::sync::OnceLock;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -309,6 +311,8 @@ pub(super) struct TreeAuthority {
     #[cfg(feature = "fixture")]
     pub(super) characterization_observation: Mutex<CharacterizationObservationState>,
     pub(super) runtime_epoch: u64,
+    #[cfg(any(debug_assertions, feature = "diagnostics", feature = "fixture"))]
+    pub(super) identity_receipt: OnceLock<crate::process::ProcessIdentityReceipt>,
     #[cfg_attr(
         not(any(test, feature = "fixture")),
         expect(

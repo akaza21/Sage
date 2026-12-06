@@ -14,6 +14,9 @@ const MAX_DIAGNOSTIC_IMAGE_BYTES: u64 = 512 * 1024 * 1024;
 
 impl TreeControl {
     pub fn process_identity_receipt(&self) -> Result<ProcessIdentityReceipt, LaunchError> {
+        if let Some(cached) = self.0.identity_receipt.get() {
+            return Ok(cached.clone());
+        }
         let process = self.0.process.raw();
         let process_id = unsafe { GetProcessId(process) };
         let mut creation = windows_sys::Win32::Foundation::FILETIME::default();
@@ -33,20 +36,19 @@ impl TreeControl {
         if creation_time_filetime_100ns == 0 {
             return Err(LaunchError::ContainmentFailure);
         }
-        // The retained root is node.exe for a verified npm .cmd launcher.
-        // Never reuse the launcher digest here: diagnostics must describe the
-        // actual process whose handle is still owned by the supervisor.
         let image = std::fs::canonicalize(process_image_path(process)?)
             .map_err(|_| LaunchError::IdentityMismatch)?;
         let (executable_sha256, executable_bytes) = bounded_image_digest(&image)?;
-        Ok(ProcessIdentityReceipt::new(
+        let receipt = ProcessIdentityReceipt::new(
             self.0.runtime_epoch,
             process_id,
             creation_time_filetime_100ns,
             executable_sha256,
             executable_bytes,
             image,
-        ))
+        );
+        let _ = self.0.identity_receipt.set(receipt.clone());
+        Ok(receipt)
     }
 }
 
