@@ -1,9 +1,7 @@
 use super::*;
+use crate::acp::service::registry::{BindingProjectRoot, BindingRegistry};
 use crate::acp::{
-    bindings::{
-        codex::CodexBindingRegistration,
-        registry::{BindingProjectRoot, BindingRegistry},
-    },
+    bindings::codex::CodexBindingRegistration,
     runtime::ActivationMode,
     store::{ActivateSessionCommand, StartSessionCommand},
 };

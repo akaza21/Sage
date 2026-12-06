@@ -70,7 +70,7 @@ impl SessionTreeLease {
             && let Some(observation) = &self.characterization_observation
         {
             observation.record(
-                crate::acp::characterization_observation::CharacterizationObservationEvent::CloseCommitted,
+                crate::acp::core::characterization_observation::CharacterizationObservationEvent::CloseCommitted,
             );
         }
         if let Err(error) =

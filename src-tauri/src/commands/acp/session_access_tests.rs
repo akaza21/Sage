@@ -292,7 +292,7 @@ fn leaving_a_default_auto_steps_down_and_choosing_it_again_does_not() {
 #[test]
 fn a_chat_can_step_down_while_its_harness_is_unavailable() {
     use SessionAccessMode::{AcceptEdits, Ask, Auto, FullAccess, Plan, ReadOnly, WorkspaceWrite};
-    let registry = crate::acp::bindings::registry::BindingRegistry::default();
+    let registry = crate::acp::service::registry::BindingRegistry::default();
     for binding in ["claude-code-sdk", "claude-agent-acp"] {
         for mode in [Ask, AcceptEdits, Plan, Auto] {
             assert!(chat::carries_mode(&registry, binding, mode));
@@ -306,9 +306,9 @@ fn a_chat_can_step_down_while_its_harness_is_unavailable() {
 
 #[test]
 fn every_mode_a_binding_admits_is_in_its_own_table() {
-    use crate::acp::bindings::access_policy::{admitted_modes, lists_mode};
     use crate::acp::bindings::standard_acp::CUSTOM_ACP_POLICY_ID;
-    let registry = crate::acp::bindings::registry::BindingRegistry::default();
+    use crate::acp::{core::access_policy::admitted_modes, service::registry::access::lists_mode};
+    let registry = crate::acp::service::registry::BindingRegistry::default();
     let custom_dir =
         std::env::temp_dir().join(format!("sage-access-custom-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&custom_dir).unwrap();
@@ -575,7 +575,7 @@ fn claude_chat_in_plan(root: &std::path::Path) -> AppState {
     let plain = chat_going_on_from_plan(&[]);
     let launcher = root.join("claude.exe");
     std::fs::write(&launcher, b"claude").unwrap();
-    let registry = std::sync::Arc::new(crate::acp::bindings::registry::BindingRegistry::new(
+    let registry = std::sync::Arc::new(crate::acp::service::registry::BindingRegistry::new(
         crate::acp::bindings::codex::CodexBindingRegistration::unavailable_for_test(),
     ));
     registry.claude_sdk_admission().apply_discovery(Some(

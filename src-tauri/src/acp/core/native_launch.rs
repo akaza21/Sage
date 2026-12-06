@@ -4,11 +4,13 @@ use std::ffi::OsString;
 
 use uuid::Uuid;
 
-use crate::acp::process::{
+use crate::acp::core::process::{
     ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec, ProcessDeadlines,
     RequiredContainment, TreeLimits,
 };
 use sage_project::ProjectRootAuthority;
+
+pub(crate) const MAX_ADDITIONAL_DIRS: usize = 8;
 
 pub(in crate::acp) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()

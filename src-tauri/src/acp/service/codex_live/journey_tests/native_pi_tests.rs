@@ -1,8 +1,8 @@
 use super::*;
 use crate::acp::{
-    bindings::registry::{BindingProjectRoot, BindingRegistry},
     projection::TextRole,
     runtime::{HostOutcome, HostPromptIntent},
+    service::registry::{BindingProjectRoot, BindingRegistry},
 };
 use sage_acp_protocol::session_config::{ConfigId, ConfigIntent, ConfigMutation, ConfigValue};
 use std::fs;

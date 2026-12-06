@@ -4,11 +4,9 @@ use std::{
     time::Duration,
 };
 
+use crate::acp::service::registry::{BindingProjectRoot, BindingRegistry};
 use crate::acp::{
-    bindings::{
-        codex::CodexBindingRegistration,
-        registry::{BindingProjectRoot, BindingRegistry},
-    },
+    bindings::codex::CodexBindingRegistration,
     ipc::{IntentSnapshot, ProjectionChangedV1},
     runtime::{
         ActivationMode, ActiveTurnIntent, AdapterBatchJournal, DurableAdapterEvent,
@@ -605,7 +603,7 @@ fn codex_activation_intent_uses_new_only_for_an_exact_created_cold_session() {
                     artifact_digest: "forged".into(),
                     now_millis: sage_core::time::now_millis(),
                 },
-                crate::acp::bindings::registry::BindingProjectRoot::Codex(authority),
+                crate::acp::service::registry::BindingProjectRoot::Codex(authority),
             )
             .unwrap();
 
@@ -709,7 +707,7 @@ fn codex_activation_intent_resumes_only_the_exact_durable_external_session() {
                     artifact_digest: "forged".into(),
                     now_millis: sage_core::time::now_millis(),
                 },
-                crate::acp::bindings::registry::BindingProjectRoot::Codex(authority),
+                crate::acp::service::registry::BindingProjectRoot::Codex(authority),
             )
             .unwrap();
 
@@ -874,7 +872,7 @@ fn earlier_codex_session_resumes_its_thread_in_a_linked_session() {
             .prepare_session_activation(
                 resolve(),
                 command.clone(),
-                crate::acp::bindings::registry::BindingProjectRoot::Codex(authority),
+                crate::acp::service::registry::BindingProjectRoot::Codex(authority),
             )
             .unwrap();
         assert_eq!(prepared_command.session_id, command.session_id);

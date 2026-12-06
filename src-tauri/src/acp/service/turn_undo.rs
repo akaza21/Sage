@@ -325,10 +325,10 @@ impl AcpService {
 
     pub(crate) async fn relaunch_without_undone_turn(
         &self,
-        admitted: crate::acp::bindings::registry::AdmittedBindingRecord<'_>,
+        admitted: crate::acp::service::registry::AdmittedBindingRecord<'_>,
         owner: &RuntimeOwner,
         generation: sage_acp_protocol::contract::ProjectGeneration,
-        project_root: crate::acp::bindings::registry::BindingProjectRoot,
+        project_root: crate::acp::service::registry::BindingProjectRoot,
     ) -> Result<RuntimeOwner, UndoneRelaunchError> {
         self.park_undone_runtime(owner)
             .await

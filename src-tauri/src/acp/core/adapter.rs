@@ -1,6 +1,6 @@
-use crate::acp::{
-    projection::ActivityRole,
-    transcript_quote::Prompt,
+use crate::acp::core::prompt::Prompt;
+use crate::acp::core::{
+    host::ActivityRole,
     transport::{Frame, OutboundFrame},
 };
 use sage_acp_protocol::{
@@ -19,7 +19,6 @@ mod egress_resolution;
 mod invalid_response;
 pub(crate) use invalid_response::{catalog_response_id, response_id_for_discard};
 mod model;
-pub(crate) use crate::acp::bindings::standard_acp::surface::command_list as slash_commands;
 pub(crate) use model::{
     AdapterIdentity, AdapterModel, AdapterOptionalEgress, AdapterRuntimeError, HarnessAdapter,
     HarnessTurnAuthority,

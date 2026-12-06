@@ -5,7 +5,7 @@ use crate::acp::browser::BrowserCapability;
 use sage_core::limits::BROWSER_LIMITS;
 use std::io::{BufRead, Write};
 
-pub const HELPER_ARGUMENT: &str = "--sage-browser-mcp-stdio";
+pub use crate::acp::core::host_tools::HELPER_ARGUMENT;
 const NO_REPLY: &[u8] = b"\0";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -3,11 +3,10 @@ mod adapter_pump;
 mod adapter_store_journal;
 mod bounded_thread;
 mod coordinator;
-pub(crate) mod error_format;
 pub(crate) mod host_browse;
 mod journal;
 mod journal_support;
-pub(crate) mod later_permission;
+pub(crate) use crate::acp::core::later_permission;
 #[cfg(all(test, feature = "acp-fixture"))]
 mod live_capacity;
 mod live_engine;

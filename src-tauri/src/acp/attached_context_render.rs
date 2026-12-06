@@ -210,7 +210,11 @@ pub(crate) fn effective_prompt(
                 .filter(|context| !matches!(context, AttachedContext::Image(_)))
                 .cloned()
                 .collect();
-            effective.with_context(prompt, &AttachedContexts::new("attachedContext", chips)?)
+            crate::acp::transcript_quote::with_context(
+                effective,
+                prompt,
+                &AttachedContexts::new("attachedContext", chips)?,
+            )
         } else {
             effective
         },

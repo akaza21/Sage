@@ -352,12 +352,15 @@ fn leading_slash_suppresses_attached_context_headers_while_preserving_files() {
     send_commands(&mut fix, &["swarm"]);
 
     let raw_slash = Prompt::new("prompt", "/swarm ship tests").unwrap();
-    let mut prompt = Prompt::new(
-        "prompt",
-        "/swarm ship tests\n\nBrowser elements the user marked:\nshould be suppressed",
-    )
-    .unwrap()
-    .with_context(&raw_slash, &contexts);
+    let mut prompt = crate::acp::transcript_quote::with_context(
+        Prompt::new(
+            "prompt",
+            "/swarm ship tests\n\nBrowser elements the user marked:\nshould be suppressed",
+        )
+        .unwrap(),
+        &raw_slash,
+        &contexts,
+    );
     assert_eq!(prompt.display_text(), "/swarm ship tests");
     prompt.resources = Resources(Arc::new(vec![Resource {
         id: "res-1".into(),

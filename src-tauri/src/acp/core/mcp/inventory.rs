@@ -83,11 +83,11 @@ pub(crate) struct McpInventory {
 impl McpInventory {
     /// A Codex `mcpServerStatus/list` result. A server without a usable
     /// name is left out.
-    pub(crate) fn from_codex(page: CodexMcpPage) -> Self {
+    pub(crate) fn from_codex(page: CodexMcpPage, sign_in: bool) -> Self {
         let more = page.has_more();
         let actions = McpActions {
             reload: true,
-            sign_in: crate::system_browser::available(),
+            sign_in,
             reconnect: false,
         };
         Self::listed(page.servers, more, actions)

@@ -1,7 +1,6 @@
 use crate::acp::bindings::{adapter::ResourceMapper, codex::normalize_transcript_item};
 use sage_acp_protocol::codex_protocol::{ChildItem, ChildTextRole, ChildTurn, MAX_ITEMS};
 use sage_acp_protocol::{contract::SafeText, intent::NormalizedPayload, lifecycle::ItemLifecycle};
-use serde::Serialize;
 use serde_json::Value;
 
 const MAX_WIRE_BYTES: usize = 1_048_576;
@@ -17,28 +16,9 @@ pub(crate) enum ChildTranscriptError {
     Malformed,
 }
 
-/// One `thread/turns/list` page, in the order it was requested.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct NativeTurnsPage {
-    pub(crate) turns: Vec<ChildTurn>,
-    pub(crate) next_cursor: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct NativeSessionSummary {
-    pub(crate) thread_id: String,
-    pub(crate) title: String,
-    /// Unix seconds of the session's latest activity.
-    pub(crate) updated_at: i64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct NativeSessionsPage {
-    pub(crate) sessions: Vec<NativeSessionSummary>,
-    pub(crate) next_cursor: Option<String>,
-}
+pub(crate) use crate::acp::core::goal::{
+    NativeSessionSummary, NativeSessionsPage, NativeTurnsPage,
+};
 
 /// Turns asked for per `thread/turns/list` page. Small pages keep one long
 /// Turn from making a page too large; 32 pages still hold `MAX_TURNS`.

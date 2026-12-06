@@ -163,7 +163,7 @@ mod permission_request_tests {
             capabilities(sage_acp_protocol::codex_protocol::OBSERVED_PROTOCOL_IDENTITY);
         assert!(!permission_requests_supported(&codex, &observed));
         observed.active_turn_steer = true;
-        let advertised = crate::acp::bindings::access_policy::access_modes(
+        let advertised = crate::acp::service::registry::access::access_modes(
             "codex-app-server",
             sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION,
             true,

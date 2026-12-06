@@ -10,7 +10,7 @@
 
 use serde_json::{Map, Number, Value};
 
-use crate::acp::bindings::standard_acp::sanitize::normalized_label_text;
+use crate::acp::core::sanitize::normalized_label_text;
 use sage_acp_protocol::intent::user_input::{
     USER_INPUT_MAX_OPTIONS, USER_INPUT_MAX_QUESTIONS, UserInputKind, UserInputOption,
     UserInputQuestion, UserInputRequest, UserInputUrl,

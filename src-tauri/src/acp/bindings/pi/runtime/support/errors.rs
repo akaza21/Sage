@@ -18,7 +18,7 @@ impl PiRuntime {
     ) -> Result<AdapterEvent, AdapterRuntimeError> {
         let formatted = message
             .as_deref()
-            .map(crate::acp::runtime::error_format::format_provider_error);
+            .map(crate::acp::core::error_format::format_provider_error);
         let (reason, headline, remediation) = match (message, formatted) {
             (Some(raw), Some(fmt)) => {
                 let structured = fmt.had_raw_json || fmt.http_status.is_some();
@@ -50,7 +50,7 @@ impl PiRuntime {
         let text = if message.trim().is_empty() {
             String::new()
         } else {
-            let formatted = crate::acp::runtime::error_format::format_provider_error(&message);
+            let formatted = crate::acp::core::error_format::format_provider_error(&message);
             if formatted.had_raw_json || formatted.http_status.is_some() {
                 formatted.headline
             } else {
@@ -81,7 +81,7 @@ impl PiRuntime {
         message: Option<String>,
     ) -> Result<AdapterEvent, AdapterRuntimeError> {
         let raw = message.unwrap_or_else(|| "Pi RPC command failed".into());
-        let formatted = crate::acp::runtime::error_format::format_provider_error(&raw);
+        let formatted = crate::acp::core::error_format::format_provider_error(&raw);
         Ok(AdapterEvent::Error(NormalizedPayload::Error {
             kind: None,
             code: SafeText::new("errorCode", code).map_err(|_| AdapterRuntimeError::Frame)?,

@@ -1,7 +1,7 @@
 //! Factories provide adapter/launch authority only; they do not own a scheduler, operation
 //! gate, process lease, or supervisor.
 
-use crate::acp::{process::LaunchSpec, transport::Frame};
+use crate::acp::core::{process::LaunchSpec, transport::Frame};
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId, SageServerRequestId},
     intent::CapabilitySnapshotV1,
@@ -10,6 +10,7 @@ use sage_acp_protocol::{
 
 mod commands;
 mod state;
+pub(crate) use state::{CatalogLane, TitleLane};
 
 use super::adapter::{
     AdapterBatch, AdapterCommand, AdapterEgress, AdapterRuntimeError, EgressResolution,
@@ -28,7 +29,7 @@ pub(crate) trait LaunchableRuntime: HarnessAdapter + Send {
     /// Learns which session the launch opens, before `launch_spec`. A harness
     /// that names its session on the command line needs it; one that opens
     /// sessions over its protocol ignores it.
-    fn bind_activation(&mut self, _mode: &crate::acp::runtime::ActivationMode) {}
+    fn bind_activation(&mut self, _mode: &crate::acp::core::host::ActivationMode) {}
     /// Learns the choices stored for a new session before it opens it. A
     /// harness that reports no value for an option until a prompt carries
     /// one (Codex's thinking level on a new thread) starts with the stored
@@ -43,7 +44,7 @@ pub(crate) struct NativeRuntime(
     Box<dyn LaunchableRuntime>,
     Option<(
         sage_acp_protocol::scheduler::RuntimeOwner,
-        std::sync::Arc<crate::acp::session_config::ConfigChannel>,
+        std::sync::Arc<crate::acp::core::config_channel::ConfigChannel>,
     )>,
     Option<(
         sage_acp_protocol::scheduler::RuntimeOwner,
@@ -51,14 +52,14 @@ pub(crate) struct NativeRuntime(
     )>,
     Option<(
         sage_acp_protocol::scheduler::RuntimeOwner,
-        std::sync::Arc<crate::acp::slash_commands::CommandChannel>,
+        std::sync::Arc<crate::acp::core::command_list::CommandChannel>,
     )>,
     Option<(
         sage_acp_protocol::scheduler::RuntimeOwner,
         std::sync::Arc<sage_acp_protocol::usage::UsageChannel>,
     )>,
-    Option<crate::acp::service::chat_title::TitleScheduler>,
-    Option<crate::acp::service::catalog_capabilities::CatalogCapabilities>,
+    Option<Box<dyn TitleLane>>,
+    Option<Box<dyn CatalogLane>>,
     Option<(
         sage_acp_protocol::scheduler::RuntimeOwner,
         std::sync::Arc<crate::acp::core::mcp::McpChannel>,
@@ -70,7 +71,7 @@ impl NativeRuntime {
         Self(Box::new(runtime), None, None, None, None, None, None, None)
     }
 
-    pub(crate) fn bind_activation(&mut self, mode: &crate::acp::runtime::ActivationMode) {
+    pub(crate) fn bind_activation(&mut self, mode: &crate::acp::core::host::ActivationMode) {
         self.0.bind_activation(mode);
     }
 
@@ -92,7 +93,7 @@ impl HarnessAdapter for NativeRuntime {
         self.0.command_catalog_path(frame)
     }
 
-    fn foreground_turn(&self) -> Option<crate::acp::service::chat_title::ForegroundLease> {
+    fn foreground_turn(&self) -> Option<crate::acp::core::title_admission::ForegroundLease> {
         self.5.as_ref().map(|titles| titles.foreground_turn())
     }
     fn set_title_model_override(&mut self, model_id: Option<String>) {
@@ -108,12 +109,12 @@ impl HarnessAdapter for NativeRuntime {
         self.0.take_title_result()
     }
 
-    fn title_started(&mut self, intent: &crate::acp::runtime::PumpIntent) {
+    fn title_started(&mut self, intent: &crate::acp::core::host::PumpIntent) {
         if let Some(titles) = &mut self.5 {
             titles.started(intent, &mut *self.0);
         }
     }
-    fn title_completed(&mut self, intent: &crate::acp::runtime::PumpIntent) {
+    fn title_completed(&mut self, intent: &crate::acp::core::host::PumpIntent) {
         if let Some(titles) = &mut self.5 {
             titles.completed(intent, &mut *self.0);
         }
@@ -143,7 +144,7 @@ impl HarnessAdapter for NativeRuntime {
         self.publish_config()?;
         result
     }
-    fn available_commands(&self) -> std::sync::Arc<crate::acp::slash_commands::CommandState> {
+    fn available_commands(&self) -> std::sync::Arc<crate::acp::core::command_list::CommandState> {
         self.0.available_commands()
     }
     fn mcp_revision(&self) -> u64 {
@@ -151,7 +152,7 @@ impl HarnessAdapter for NativeRuntime {
     }
     fn prompt_refusal(
         &self,
-        prompt: &crate::acp::transcript_quote::Prompt,
+        prompt: &crate::acp::core::prompt::Prompt,
         access: sage_acp_protocol::access_mode::SessionAccessMode,
     ) -> Option<&'static str> {
         self.0.prompt_refusal(prompt, access)

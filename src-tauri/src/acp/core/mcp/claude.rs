@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use crate::acp::artifacts::ARTIFACT_TOOL_NAMES;
+use crate::acp::core::host_tools::ARTIFACT_TOOL_NAMES;
 
 use super::{McpAdmission, McpDescriptorError, McpServerDescriptor};
 
@@ -122,12 +122,12 @@ impl McpAdmission {
             matches!(
                 server,
                 McpServerDescriptor::Stdio { name, .. }
-                    if name == crate::acp::delegation::AGENTS_MCP_SERVER_NAME
+                    if name == crate::acp::core::host_tools::AGENTS_MCP_SERVER_NAME
             )
         });
         if has_agents {
             allowed.extend(
-                crate::acp::delegation::AGENTS_TOOL_NAMES
+                crate::acp::core::host_tools::AGENTS_TOOL_NAMES
                     .iter()
                     .map(|tool| format!("mcp__sage-agents__{tool}")),
             );

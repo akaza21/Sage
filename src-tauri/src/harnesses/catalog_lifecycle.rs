@@ -4,11 +4,9 @@
 use std::sync::Arc;
 
 use super::{DiscoveryState, HarnessCatalog, PublishedReleases};
+use crate::acp::service::registry::BindingRegistry;
 use crate::{
-    acp::bindings::{
-        codex::{CodexHostPresence, observe_codex_host_presence},
-        registry::BindingRegistry,
-    },
+    acp::bindings::codex::{CodexHostPresence, observe_codex_host_presence},
     harness_discovery::InstalledHarness,
 };
 

@@ -120,7 +120,7 @@ fn older_and_newer_pi_releases_are_admitted_and_an_unreadable_or_too_old_one_is_
 #[test]
 fn installation_admission_does_not_invent_session_model_or_config_counts() {
     let (discovery, root) = discovered("1.5.2");
-    let registry = crate::acp::bindings::registry::BindingRegistry::default();
+    let registry = crate::acp::service::registry::BindingRegistry::default();
     registry.pi_admission().apply_discovery(discovery);
     let record = registry.resolve(PI_BINDING_ID).unwrap();
     let capabilities = record.supported_capabilities().unwrap();

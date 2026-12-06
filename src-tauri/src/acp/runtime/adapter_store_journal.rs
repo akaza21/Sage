@@ -30,7 +30,7 @@ pub(crate) struct SqliteAdapterBatchJournal {
     clock: Arc<dyn DriverClock>,
     #[cfg(feature = "acp-fixture")]
     characterization_observation:
-        Option<crate::acp::characterization_observation::CharacterizationObservation>,
+        Option<crate::acp::core::characterization_observation::CharacterizationObservation>,
     #[cfg(feature = "acp-fixture")]
     first_normalized_item_observed: bool,
 }
@@ -51,7 +51,7 @@ impl SqliteAdapterBatchJournal {
     #[cfg(feature = "acp-fixture")]
     pub(crate) fn with_characterization_observation(
         mut self,
-        observation: crate::acp::characterization_observation::CharacterizationObservation,
+        observation: crate::acp::core::characterization_observation::CharacterizationObservation,
     ) -> Self {
         self.characterization_observation = Some(observation);
         self
@@ -137,7 +137,7 @@ impl AdapterBatchJournal for SqliteAdapterBatchJournal {
                 && let Some(observation) = &self.characterization_observation
             {
                 observation.record(
-                    crate::acp::characterization_observation::CharacterizationObservationEvent::CancelTerminalCommitted,
+                    crate::acp::core::characterization_observation::CharacterizationObservationEvent::CancelTerminalCommitted,
                 );
             }
             Ok(JournalReceipt::committed(projection_revision, cursor)
@@ -154,7 +154,7 @@ impl AdapterBatchJournal for SqliteAdapterBatchJournal {
         self.first_normalized_item_observed = true;
         if let Some(observation) = &self.characterization_observation {
             observation.record(
-                crate::acp::characterization_observation::CharacterizationObservationEvent::FirstNormalizedItemAccepted,
+                crate::acp::core::characterization_observation::CharacterizationObservationEvent::FirstNormalizedItemAccepted,
             );
         }
     }

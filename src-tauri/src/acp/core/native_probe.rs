@@ -12,7 +12,7 @@ use std::{
 
 use serde_json::Value;
 
-use crate::acp::process::graceful_exit;
+use crate::acp::core::process::graceful_exit;
 
 /// Startup output before the replies is small; this bounds a misbehaving CLI.
 const PROBE_BYTES: u64 = 4 * 1024 * 1024;

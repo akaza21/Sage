@@ -113,12 +113,12 @@ pub(crate) trait HarnessAdapter {
         })
     }
 
-    fn foreground_turn(&self) -> Option<crate::acp::service::chat_title::ForegroundLease> {
+    fn foreground_turn(&self) -> Option<crate::acp::core::title_admission::ForegroundLease> {
         None
     }
     fn set_title_model_override(&mut self, _model_id: Option<String>) {}
-    fn title_started(&mut self, _intent: &crate::acp::runtime::PumpIntent) {}
-    fn title_completed(&mut self, _intent: &crate::acp::runtime::PumpIntent) {}
+    fn title_started(&mut self, _intent: &crate::acp::core::host::PumpIntent) {}
+    fn title_completed(&mut self, _intent: &crate::acp::core::host::PumpIntent) {}
     fn start_title(&mut self, _input: &str) -> Result<(), AdapterRuntimeError> {
         Err(AdapterRuntimeError::UnsupportedCommand)
     }
@@ -149,8 +149,8 @@ pub(crate) trait HarnessAdapter {
     fn refresh_commands(&mut self) -> AdapterOptionalEgress {
         Err(AdapterRuntimeError::UnsupportedCommand)
     }
-    fn available_commands(&self) -> std::sync::Arc<crate::acp::slash_commands::CommandState> {
-        crate::acp::slash_commands::CommandState::unsupported()
+    fn available_commands(&self) -> std::sync::Arc<crate::acp::core::command_list::CommandState> {
+        crate::acp::core::command_list::CommandState::unsupported()
     }
 
     /// Monotonic revision bumped whenever a background MCP refresh completes.
@@ -304,7 +304,7 @@ pub(crate) trait HarnessAdapter {
     /// its Turn is prepared, so the chat is told and the session runs on.
     fn prompt_refusal(
         &self,
-        _prompt: &crate::acp::transcript_quote::Prompt,
+        _prompt: &crate::acp::core::prompt::Prompt,
         _access: sage_acp_protocol::access_mode::SessionAccessMode,
     ) -> Option<&'static str> {
         None

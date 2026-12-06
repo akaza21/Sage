@@ -7,7 +7,7 @@ mod types;
 use std::sync::{Arc, atomic::AtomicU64};
 
 use crate::acp::{
-    characterization_observation::CharacterizationObservationEvent,
+    core::characterization_observation::CharacterizationObservationEvent,
     fixture::FixtureAdapter,
     process::{PlatformSupervisor, TreeCapacityPool, monotonic_tick},
     resource_mapper::NativeResourceMapper,

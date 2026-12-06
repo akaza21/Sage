@@ -372,7 +372,7 @@ impl PiRuntime {
             if allowed { "approved" } else { &refusal },
             EgressToken::protocol_notification(),
         )?;
-        crate::acp::runtime::later_permission::resolve_later_permission(
+        crate::acp::core::later_permission::resolve_later_permission(
             request_id,
             decision,
             Some(response),

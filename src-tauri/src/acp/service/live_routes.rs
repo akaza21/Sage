@@ -15,9 +15,9 @@ use crate::acp::prompt_send::PromptSendError;
 impl AcpService {
     pub(crate) async fn activate_session(
         &self,
-        admitted: crate::acp::bindings::registry::AdmittedBindingRecord<'_>,
+        admitted: crate::acp::service::registry::AdmittedBindingRecord<'_>,
         command: ActivateSessionCommand,
-        project_root: crate::acp::bindings::registry::BindingProjectRoot,
+        project_root: crate::acp::service::registry::BindingProjectRoot,
     ) -> Result<RuntimeOwner, CodexSessionError> {
         self.title_admission.foreground();
         self.activate_head_session(admitted, command, project_root)
@@ -26,9 +26,9 @@ impl AcpService {
 
     pub(in crate::acp::service) async fn activate_head_session(
         &self,
-        admitted: crate::acp::bindings::registry::AdmittedBindingRecord<'_>,
+        admitted: crate::acp::service::registry::AdmittedBindingRecord<'_>,
         command: ActivateSessionCommand,
-        project_root: crate::acp::bindings::registry::BindingProjectRoot,
+        project_root: crate::acp::service::registry::BindingProjectRoot,
     ) -> Result<RuntimeOwner, CodexSessionError> {
         // Commits before the checks below; a refused activation leaves the
         // linked head `created`, and a retry naming either session resumes it.
@@ -263,7 +263,7 @@ impl AcpService {
         self.activate_session(
             admitted,
             command,
-            crate::acp::bindings::registry::BindingProjectRoot::Codex(project_root),
+            crate::acp::service::registry::BindingProjectRoot::Codex(project_root),
         )
         .await
         .map(drop)

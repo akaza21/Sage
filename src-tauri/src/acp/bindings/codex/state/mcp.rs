@@ -188,7 +188,10 @@ impl CodexAdapter {
             RequestKind::McpList => result
                 .and_then(|result| CodexMcpPage::deserialize(result).ok())
                 .map_or(NativeRpcReply::Rejected, |page| {
-                    NativeRpcReply::McpServers(McpInventory::from_codex(page))
+                    NativeRpcReply::McpServers(McpInventory::from_codex(
+                        page,
+                        crate::system_browser::available(),
+                    ))
                 }),
             RequestKind::McpSignIn => result
                 .and_then(|result| result.get("authorizationUrl"))
@@ -234,7 +237,10 @@ pub(crate) fn unbounded_mcp_list(frame: &[u8]) -> NativeRpcReply {
         }) => NativeRpcReply::ControlRefused(error.message.as_deref().and_then(reason)),
         Ok(Answer {
             result: Some(page), ..
-        }) => NativeRpcReply::McpServers(McpInventory::from_codex(page)),
+        }) => NativeRpcReply::McpServers(McpInventory::from_codex(
+            page,
+            crate::system_browser::available(),
+        )),
         _ => NativeRpcReply::TooLarge,
     }
 }

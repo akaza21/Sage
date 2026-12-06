@@ -8,14 +8,15 @@
 //! text when the session advertises embedded context and the file fits the
 //! dispatch budget, otherwise a `resource_link` (the ACP baseline every agent
 //! accepts). Nothing is persisted: the durable prompt keeps only its text.
-use super::attached_context::files::{Resources, file_is_excluded};
+use super::attached_context::files::file_is_excluded;
+use crate::acp::core::prompt::Resources;
 use crate::acp::prompt_files::secrets::path_is_secret;
 use sage_core::limits::prompt_files::{DISPATCH_BYTES, FILE_BYTES};
 use sage_workspace::{
     RootIdentity, Workspace, decode_text_bytes, leaf_identity, open_workspace_text_file,
     search::handle_contract_relative, validate_contract_path,
 };
-use std::{fs::File, io::Read, path::Path, sync::Arc};
+use std::{fs::File, io::Read, path::Path};
 
 /// Distinct files one prompt sends; later mentions stay text only.
 pub(crate) const MENTION_COUNT: usize = 16;
@@ -28,33 +29,9 @@ const PROBE_COUNT: usize = 4 * MENTION_COUNT;
 const TOKEN_BYTES: usize = 4096;
 const TRAILING: &[char] = &['.', ',', ';', ':', '!', '?', ')', ']', '}', '\'', '"'];
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Mention {
-    uri: String,
-    name: String,
-    size: u64,
-    /// The file's text, read when embedded context was advertised and it fit.
-    text: Option<String>,
-}
-
-/// The mentioned files of one prompt, in the order the prompt names them.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub(crate) struct Mentions(Option<Arc<[Mention]>>);
-
-impl Mention {
-    fn link_bytes(&self) -> usize {
-        std::mem::size_of::<Self>() + self.uri.len() + self.name.len()
-    }
-}
+pub(crate) use crate::acp::core::prompt::{Mention, Mentions};
 
 impl Mentions {
-    pub(crate) fn retained_bytes(&self) -> usize {
-        self.0.as_ref().map_or(0, |all| {
-            all.iter()
-                .map(|m| m.link_bytes() + m.text.as_ref().map_or(0, String::len))
-                .sum()
-        })
-    }
     pub(crate) fn blocks(&self, embedded: bool) -> impl Iterator<Item = serde_json::Value> + '_ {
         self.0.iter().flat_map(|all| all.iter()).map(move |m| {
             match m.text.as_deref().filter(|_| embedded) {

@@ -1,6 +1,23 @@
-use super::{AdapterRuntimeError, NativeRuntime};
+use super::{AdapterEgress, AdapterRuntimeError, HarnessAdapter, NativeRuntime};
+use crate::acp::core::{host::PumpIntent, title_admission::ForegroundLease};
+use sage_acp_protocol::intent::CapabilitySnapshotV1;
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use std::sync::Arc;
+
+pub(crate) trait TitleLane: Send {
+    fn foreground_turn(&self) -> ForegroundLease;
+    fn started(&mut self, intent: &PumpIntent, adapter: &mut dyn HarnessAdapter);
+    fn completed(&mut self, intent: &PumpIntent, adapter: &mut dyn HarnessAdapter);
+    fn pending(&self) -> bool;
+    fn cancel(&mut self, adapter: &mut dyn HarnessAdapter);
+    fn poll(&mut self, adapter: &mut dyn HarnessAdapter) -> Option<AdapterEgress>;
+}
+
+pub(crate) trait CatalogLane: Send {
+    fn settled(&self, revision: Option<u64>) -> bool;
+    fn session_ready(&mut self);
+    fn observe(&mut self, revision: Option<u64>, advertised: Option<CapabilitySnapshotV1>);
+}
 
 impl NativeRuntime {
     pub(super) fn publish_config(&self) -> Result<(), AdapterRuntimeError> {
@@ -40,11 +57,8 @@ impl Drop for NativeRuntime {
 /// The lane channels and services a runtime publishes to once it is
 /// assembled for one owner.
 impl NativeRuntime {
-    pub(crate) fn attach_titles(
-        &mut self,
-        titles: crate::acp::service::chat_title::TitleScheduler,
-    ) {
-        self.5 = Some(titles);
+    pub(crate) fn attach_titles(&mut self, titles: impl TitleLane + 'static) {
+        self.5 = Some(Box::new(titles));
     }
 
     /// Lends the binding's usage cell to the lane once; a binding without
@@ -74,7 +88,7 @@ impl NativeRuntime {
     pub(crate) fn attach_config(
         &mut self,
         owner: RuntimeOwner,
-        channel: Arc<crate::acp::session_config::ConfigChannel>,
+        channel: Arc<crate::acp::core::config_channel::ConfigChannel>,
     ) {
         self.1 = Some((owner, channel));
     }
@@ -90,7 +104,7 @@ impl NativeRuntime {
     pub(crate) fn attach_commands(
         &mut self,
         owner: RuntimeOwner,
-        channel: Arc<crate::acp::slash_commands::CommandChannel>,
+        channel: Arc<crate::acp::core::command_list::CommandChannel>,
     ) {
         self.3 = Some((owner, channel));
     }
@@ -104,11 +118,8 @@ impl NativeRuntime {
         self.7 = Some((owner, channel));
     }
 
-    pub(crate) fn attach_catalog_capabilities(
-        &mut self,
-        capabilities: crate::acp::service::catalog_capabilities::CatalogCapabilities,
-    ) {
-        self.6 = Some(capabilities);
+    pub(crate) fn attach_catalog_capabilities(&mut self, capabilities: impl CatalogLane + 'static) {
+        self.6 = Some(Box::new(capabilities));
         // A harness already initialized reports its negotiated set now.
         self.follow_catalog_capabilities(None);
     }

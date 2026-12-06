@@ -1,7 +1,6 @@
 pub(crate) mod claude;
 pub(crate) mod codex;
 pub(crate) mod pi;
-pub(crate) mod registry;
 pub(crate) mod standard_acp;
 pub(crate) use crate::acp::core::{
     access_policy, adapter, bounded_read, characterisation, command_summary, native_launch,

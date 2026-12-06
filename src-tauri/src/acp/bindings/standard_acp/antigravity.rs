@@ -23,7 +23,6 @@ use super::{
 
 pub(crate) const ANTIGRAVITY_BINDING_ID: &str = "antigravity-acp";
 pub(crate) const ANTIGRAVITY_MIN_VERSION: &str = "1.5.1";
-pub(crate) const ANTIGRAVITY_TESTED_VERSION: &str = "1.5.19";
 
 const NOTICE_CHARS: usize = 480;
 
@@ -250,6 +249,7 @@ impl super::StandardAcpBindingSource for AntigravityBindingRegistration {
 mod tests {
     use super::*;
     use crate::acp::bindings::standard_acp::custom_executable::write_test_executable;
+    use crate::acp::core::characterisation::ANTIGRAVITY_TESTED_VERSION;
 
     fn temp_dir(label: &str) -> std::path::PathBuf {
         let dir = sage_test_support::test_paths::temp_dir()
@@ -318,7 +318,7 @@ mod tests {
         let binary = dir.join(binary_name);
         write_test_executable(&binary, b"synthetic-agy-characterisation");
 
-        let registry = Arc::new(crate::acp::bindings::registry::BindingRegistry::new(
+        let registry = Arc::new(crate::acp::service::registry::BindingRegistry::new(
             crate::acp::bindings::codex::CodexBindingRegistration::unavailable_for_test(),
         ));
         for (version, expected) in [

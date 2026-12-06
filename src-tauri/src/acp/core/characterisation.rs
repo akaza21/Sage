@@ -3,6 +3,7 @@ pub(crate) use sage_domain::harness::HarnessCharacterisation as Characterisation
 use super::release_version::characterise_against;
 
 const OPENCODE_TESTED_VERSION: &str = "1.18.21";
+pub(crate) const ANTIGRAVITY_TESTED_VERSION: &str = "1.5.19";
 
 pub(crate) fn valid_numeric_version(
     value: &str,
@@ -33,10 +34,7 @@ pub(crate) fn opencode_characterisation(reported_version: &str) -> Characterisat
 }
 
 pub(crate) fn antigravity_characterisation(reported_version: &str) -> Characterisation {
-    characterise_against(
-        reported_version,
-        crate::acp::bindings::standard_acp::ANTIGRAVITY_TESTED_VERSION,
-    )
+    characterise_against(reported_version, ANTIGRAVITY_TESTED_VERSION)
 }
 
 #[cfg(test)]

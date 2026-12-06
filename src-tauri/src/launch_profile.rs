@@ -601,13 +601,13 @@ mod tests {
             };
             assert_eq!(Path::new(value).canonicalize().unwrap(), *expected);
         }
-        let registry = crate::acp::bindings::registry::BindingRegistry::desktop_codex_fixture(
+        let registry = crate::acp::service::registry::BindingRegistry::desktop_codex_fixture(
             selection.clone(),
         )
         .unwrap();
         assert!(matches!(
             registry.codex().auth_provider,
-            crate::acp::bindings::registry::AuthProvider::None
+            crate::acp::service::registry::AuthProvider::None
         ));
         assert!(
             !registry

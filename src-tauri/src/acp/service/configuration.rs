@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use crate::acp::{
-    bindings::registry::BindingRegistry,
     runtime::{NotificationSink, ProjectionNotifier},
+    service::registry::BindingRegistry,
     store::StoreError,
 };
 use sage_db::database::Database;

@@ -5,12 +5,13 @@
 use sha2::{Digest, Sha256};
 
 use super::*;
+use crate::acp::service::registry::BindingRegistry;
 use crate::project_registry::create::ProjectCreateStore;
 use crate::workbench_persistence::store::WorkbenchStore;
 use crate::{
     acp::{
         attached_context::files::{PASTED_TEXT_NAME, attachment},
-        bindings::{codex::CodexBindingRegistration, registry::BindingRegistry},
+        bindings::codex::CodexBindingRegistration,
         ipc::{
             ActivateAcpSessionRequest, CloseAcpSessionRequest, SendAcpTurnRequest, StagedSelection,
         },

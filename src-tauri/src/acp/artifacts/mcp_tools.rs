@@ -8,38 +8,16 @@ use serde_json::{Value, json};
 pub use super::schema::artifact_mcp_tools;
 use super::stream::{compute_diff_focus, extract_active_block_excerpt};
 use super::types::{
-    ArtifactRecordDto, ArtifactStreamEventV1, ArtifactSummaryDto, CreateArtifactToolArgs,
-    ListArtifactsToolArgs, PatchArtifactToolArgs, ReadArtifactToolArgs, UpdateArtifactToolArgs,
+    ArtifactRecordDto, ArtifactSummaryDto, CreateArtifactToolArgs, ListArtifactsToolArgs,
+    PatchArtifactToolArgs, ReadArtifactToolArgs, UpdateArtifactToolArgs,
+};
+pub use crate::acp::core::host_tools::{
+    ARTIFACT_TOOL_NAMES, ArtifactCapability, ArtifactToolError,
 };
 
 pub const ARTIFACT_MCP_FRAME_BYTES: usize = 600 * 1024;
 pub const ARTIFACT_UPDATED_EVENT: &str = "artifact-updated-v1";
 pub const ARTIFACT_STREAM_EVENT: &str = "artifact-stream-v1";
-
-pub const ARTIFACT_TOOL_NAMES: [&str; 5] = [
-    "sage_create_artifact",
-    "sage_update_artifact",
-    "sage_patch_artifact",
-    "sage_read_artifact",
-    "sage_list_artifacts",
-];
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ArtifactToolError {
-    InvalidParams(String),
-    Capacity(String),
-    Unavailable(String),
-}
-
-pub trait ArtifactCapability: Send + Sync {
-    fn call(&self, tool_name: &str, arguments: Value) -> Result<Value, ArtifactToolError>;
-
-    fn emit_stream(&self, _event: ArtifactStreamEventV1) {}
-
-    fn read_latest_content(&self, _artifact_id: &str) -> Option<String> {
-        None
-    }
-}
 
 pub fn is_artifact_tool(name: &str) -> bool {
     ARTIFACT_TOOL_NAMES.contains(&name)

@@ -126,8 +126,8 @@ impl NativeRead {
 pub(crate) enum NativeRpcReply {
     GoalApplied,
     GoalCommand(GoalCommand),
-    TurnsPage(crate::acp::bindings::codex::NativeTurnsPage),
-    SessionsPage(crate::acp::bindings::codex::NativeSessionsPage),
+    TurnsPage(NativeTurnsPage),
+    SessionsPage(NativeSessionsPage),
     TooLarge,
     Rejected,
     Forked(sage_acp_protocol::intent::ExternalId),
@@ -382,4 +382,25 @@ impl GoalChannel {
             });
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NativeTurnsPage {
+    pub(crate) turns: Vec<sage_acp_protocol::codex_protocol::ChildTurn>,
+    pub(crate) next_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct NativeSessionSummary {
+    pub(crate) thread_id: String,
+    pub(crate) title: String,
+    pub(crate) updated_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct NativeSessionsPage {
+    pub(crate) sessions: Vec<NativeSessionSummary>,
+    pub(crate) next_cursor: Option<String>,
 }

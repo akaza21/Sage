@@ -15,7 +15,6 @@ pub(crate) const SIGN_IN_REMEDIATION: &str = "Retry first: Claude Code reads its
 pub(crate) const LEGACY_CLAUDE_BINDING_ID: &str = "claude-agent-acp";
 
 pub(crate) use access_modes::{
-    CLAUDE_SDK_ACCESS_MODES, known_mode, mode_change_admitted, option_admitted, option_target_mode,
-    wider_mode,
+    known_mode, mode_change_admitted, option_admitted, option_target_mode, wider_mode,
 };
 pub(crate) use manifest::LAUNCH_ENVIRONMENT_KEYS;

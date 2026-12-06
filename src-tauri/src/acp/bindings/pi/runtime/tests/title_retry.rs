@@ -1,6 +1,7 @@
 use super::*;
 use crate::acp::{
     bindings::pi::{ModelSummary, PiLaunch, title_launch::TitleLaunch},
+    core::runtime::TitleLane,
     process::LaunchSpec,
     service::chat_title::{
         TitleAdmission, TitleScheduler,

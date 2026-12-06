@@ -64,7 +64,7 @@ fn a_harness_that_cannot_be_launched_says_so_instead_of_stale_identity() {
             .prepare_session_activation_inner(
                 admitted,
                 &mut command,
-                crate::acp::bindings::registry::BindingProjectRoot::Codex(project_root),
+                crate::acp::service::registry::BindingProjectRoot::Codex(project_root),
                 |_| (McpAdmission::default(), None),
             )
             .err()

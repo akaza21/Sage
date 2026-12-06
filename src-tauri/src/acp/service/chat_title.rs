@@ -6,18 +6,15 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::acp::service::registry::TitleCapability;
 use crate::acp::{
-    bindings::{
-        adapter::{AdapterEgress, HarnessAdapter},
-        registry::TitleCapability,
-    },
+    bindings::adapter::{AdapterEgress, HarnessAdapter},
     runtime::{ProjectionPublisher, PumpIntent},
     store::title_attempt::{self, TitleAttempt, TitleClaim},
 };
 
-mod admission;
-use admission::Lease;
-pub(crate) use admission::{ForegroundLease, TitleAdmission};
+pub(crate) use crate::acp::core::title_admission::{ForegroundLease, TitleAdmission};
+use crate::acp::core::{runtime::TitleLane, title_admission::Lease};
 
 struct Active {
     attempt: Box<TitleAttempt>,
@@ -52,9 +49,6 @@ pub(crate) struct TitleScheduler {
 }
 
 impl TitleScheduler {
-    pub(crate) fn foreground_turn(&self) -> ForegroundLease {
-        self.admission.turn()
-    }
     pub(crate) fn new(
         database: Database,
         publisher: Arc<dyn ProjectionPublisher>,
@@ -81,14 +75,6 @@ impl TitleScheduler {
         self.settings = settings;
         self.binding_id = binding_id;
         self
-    }
-
-    pub(crate) fn started(&mut self, intent: &PumpIntent, adapter: &mut dyn HarnessAdapter) {
-        self.trigger(intent, adapter, title_attempt::ClaimTiming::TurnStarted);
-    }
-
-    pub(crate) fn completed(&mut self, intent: &PumpIntent, adapter: &mut dyn HarnessAdapter) {
-        self.trigger(intent, adapter, title_attempt::ClaimTiming::TurnCompleted);
     }
 
     fn trigger(
@@ -205,12 +191,26 @@ impl TitleScheduler {
             retry: false,
         });
     }
+}
 
-    pub(crate) fn pending(&self) -> bool {
+impl TitleLane for TitleScheduler {
+    fn foreground_turn(&self) -> ForegroundLease {
+        self.admission.turn()
+    }
+
+    fn started(&mut self, intent: &PumpIntent, adapter: &mut dyn HarnessAdapter) {
+        self.trigger(intent, adapter, title_attempt::ClaimTiming::TurnStarted);
+    }
+
+    fn completed(&mut self, intent: &PumpIntent, adapter: &mut dyn HarnessAdapter) {
+        self.trigger(intent, adapter, title_attempt::ClaimTiming::TurnCompleted);
+    }
+
+    fn pending(&self) -> bool {
         self.active.is_some()
     }
 
-    pub(crate) fn cancel(&mut self, adapter: &mut dyn HarnessAdapter) {
+    fn cancel(&mut self, adapter: &mut dyn HarnessAdapter) {
         if let Some(active) = &mut self.active {
             if !active.cancelled {
                 tracing::info!("Auxiliary chat title preempted by foreground work");
@@ -226,7 +226,7 @@ impl TitleScheduler {
         }
     }
 
-    pub(crate) fn poll(&mut self, adapter: &mut dyn HarnessAdapter) -> Option<AdapterEgress> {
+    fn poll(&mut self, adapter: &mut dyn HarnessAdapter) -> Option<AdapterEgress> {
         let active = self.active.as_mut()?;
         // Observe a real failure before deciding whether foreground preemption
         // is retryable. Adapters may complete asynchronously between polls.

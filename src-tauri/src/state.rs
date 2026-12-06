@@ -5,10 +5,10 @@ use sage_core::error::AppResult;
 use crate::project_registry::ProjectRegistryStore;
 use crate::{
     acp::{
-        bindings::registry::BindingRegistry,
         ipc::{ACP_PROJECTION_CHANGED_EVENT, ProjectionChangedV1},
         runtime::{NotificationError, NotificationSink, NotificationSinkFuture},
         service::AcpService,
+        service::registry::BindingRegistry,
     },
     editor_coordination::EditorOperationCoordinator,
     harnesses::HarnessCatalog,

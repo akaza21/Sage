@@ -1,5 +1,5 @@
 use super::*;
-use crate::acp::{bindings::adapter::AdapterEvent, command_placement::NativeControl};
+use crate::acp::core::{adapter::AdapterEvent, command_list::placement::NativeControl};
 
 /// The live command catalog: its WebView channel, the revision a picked command
 /// must match, and the events that ask the binding to re-read it.

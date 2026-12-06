@@ -19,8 +19,8 @@ use crate::acp::{
         claude::wire::decode_frame_with_catalog,
         runtime::LaunchableRuntime,
     },
+    core::host::ActivationMode,
     process::LaunchSpec,
-    runtime::ActivationMode,
     slash_commands::CommandState,
     transport::{Frame, OutboundFrame},
 };

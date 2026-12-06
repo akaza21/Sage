@@ -1,4 +1,4 @@
-use crate::acp::artifacts::ArtifactCapability;
+use crate::acp::core::host_tools::ArtifactCapability;
 use serde_json::{Value, json};
 use std::fmt;
 use std::sync::Arc;
@@ -378,7 +378,7 @@ impl McpAdmission {
     ) -> Result<Self, McpDescriptorError> {
         Self::from_trusted_descriptors(vec![McpServerDescriptor::BrowserStdio(BrowserStdio {
             command,
-            args: vec![crate::acp::browser::mcp::transport::HELPER_ARGUMENT.into()],
+            args: vec![crate::acp::core::host_tools::HELPER_ARGUMENT.into()],
             env: environment
                 .into_iter()
                 .map(|(name, value)| McpEnv { name, value })

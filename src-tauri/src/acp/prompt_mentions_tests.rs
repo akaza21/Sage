@@ -3,7 +3,7 @@ use crate::acp::{
     attached_context::files::{Resource, Resources, prompt_blocks},
     transcript_quote::Prompt,
 };
-use std::fs;
+use std::{fs, sync::Arc};
 
 struct Root(sage_test_support::temp_dir::TestTempDir);
 impl Root {

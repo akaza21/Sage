@@ -5,12 +5,12 @@ use std::sync::{
 };
 
 use crate::acp::{
-    bindings::registry::{AdmittedBindingRecord, BindingRegistry, RegistryUnavailable},
     ipc::{AcpChatPage, IntentSnapshot},
     runtime::{
         BoundedThread, JournalHandle, ProjectionNotifier, ProjectionPublisher, SessionCoordinator,
         ThreadWaitError,
     },
+    service::registry::{AdmittedBindingRecord, BindingRegistry, RegistryUnavailable},
     store::{StoreError, load_chat_page},
 };
 use sage_acp_protocol::{
@@ -79,6 +79,7 @@ mod native_read;
 mod project_switch;
 pub(crate) use child_transcript::{ChildTranscriptRead, ChildTranscriptReadError};
 pub(crate) use native_import::{ImportLister, ImportedHistory, ListedSessions};
+pub(crate) mod registry;
 mod renderer_recreation;
 mod renderer_recreation_orchestrator;
 mod renderer_recreation_packet;
@@ -310,7 +311,7 @@ impl AcpService {
     fn session_operation_binding(
         &self,
         requested: &BindingId,
-    ) -> Result<&crate::acp::bindings::registry::BindingRecord, RegistryUnavailable> {
+    ) -> Result<&crate::acp::service::registry::BindingRecord, RegistryUnavailable> {
         let binding = self.registry.route(requested.as_str())?;
         binding
             .session_operations_enabled()

@@ -8,6 +8,7 @@ use sage_acp_protocol::{intent::CapabilitySnapshotV1, scheduler::RuntimeOwner};
 use sage_db::database::Database;
 
 use crate::acp::{
+    core::runtime::CatalogLane,
     runtime::ProjectionPublisher,
     store::catalog_capabilities::{CapabilityBounds, CatalogRefresh, refresh_catalog_capabilities},
 };
@@ -49,37 +50,6 @@ impl CatalogCapabilities {
         }
     }
 
-    /// Nothing to read until the catalog revision moves or a change that
-    /// waited on activation may now be written.
-    pub(crate) fn settled(&self, revision: Option<u64>) -> bool {
-        self.stored.is_some() && self.revision == revision && !self.retry
-    }
-
-    /// The session's activation has committed: a change it held back goes
-    /// out with the next frame.
-    pub(crate) fn session_ready(&mut self) {
-        self.retry = self.awaiting_ready;
-    }
-
-    /// Takes what the harness advertises at catalog `revision`, storing it
-    /// when it differs from what the store holds.
-    pub(crate) fn observe(
-        &mut self,
-        revision: Option<u64>,
-        advertised: Option<CapabilitySnapshotV1>,
-    ) {
-        self.revision = revision;
-        self.retry = false;
-        let Some(advertised) = advertised else {
-            return;
-        };
-        match &self.stored {
-            None => self.stored = Some(advertised),
-            Some(stored) if *stored == advertised => self.awaiting_ready = false,
-            Some(_) => self.store(advertised),
-        }
-    }
-
     /// Only a session still starting keeps the change; any other refusal or
     /// failure drops it until the catalog moves again.
     fn store(&mut self, advertised: CapabilitySnapshotV1) {
@@ -115,6 +85,29 @@ impl CatalogCapabilities {
             Ok(CatalogRefresh::Unchanged) => self.stored = Some(advertised),
             Ok(CatalogRefresh::NotReady) => self.awaiting_ready = true,
             Err(_) => {}
+        }
+    }
+}
+
+impl CatalogLane for CatalogCapabilities {
+    fn settled(&self, revision: Option<u64>) -> bool {
+        self.stored.is_some() && self.revision == revision && !self.retry
+    }
+
+    fn session_ready(&mut self) {
+        self.retry = self.awaiting_ready;
+    }
+
+    fn observe(&mut self, revision: Option<u64>, advertised: Option<CapabilitySnapshotV1>) {
+        self.revision = revision;
+        self.retry = false;
+        let Some(advertised) = advertised else {
+            return;
+        };
+        match &self.stored {
+            None => self.stored = Some(advertised),
+            Some(stored) if *stored == advertised => self.awaiting_ready = false,
+            Some(_) => self.store(advertised),
         }
     }
 }

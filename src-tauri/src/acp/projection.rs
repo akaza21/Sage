@@ -4,6 +4,7 @@ mod browser_operation;
 mod item_roles;
 mod permission_source;
 mod session_activity;
+pub use crate::acp::core::host::ActivityRole;
 pub use browser_operation::BrowserOperationProjection;
 pub use item_roles::{ItemOrigin, TextRole};
 pub use permission_source::PermissionRequestSource;
@@ -290,15 +291,6 @@ pub struct ItemProjection {
     pub tool_state: Option<ToolState>,
     #[serde(flatten)]
     pub content: ItemContent,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum ActivityRole {
-    Root,
-    Fork,
-    Child,
-    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

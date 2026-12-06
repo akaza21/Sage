@@ -36,7 +36,7 @@ pub(crate) fn attach_harness_switch_context(
         return prompt;
     };
     let original = prompt.clone();
-    prompt.with_preamble(&preamble).unwrap_or(original)
+    crate::acp::transcript_quote::with_preamble(prompt, &preamble).unwrap_or(original)
 }
 
 fn needs_carry_context(

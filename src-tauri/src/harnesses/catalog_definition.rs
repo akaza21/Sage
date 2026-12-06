@@ -2,7 +2,7 @@ use sage_domain::harness::{HarnessDefinition, HarnessTransport};
 
 pub(super) fn annotate_binding(
     definition: &mut HarnessDefinition,
-    record: &crate::acp::bindings::registry::BindingRecord,
+    record: &crate::acp::service::registry::BindingRecord,
 ) {
     definition.requires_project_root = record.requires_project_root();
     match record.bound_build() {
@@ -10,7 +10,7 @@ pub(super) fn annotate_binding(
             definition.bound_version = safe_display_version(&bound.reported_version);
             definition.characterisation = Some(bound.characterisation);
             definition.account_model_discovery = bound.account_model_discovery;
-            definition.access_modes = crate::acp::bindings::access_policy::starting_access_modes(
+            definition.access_modes = crate::acp::service::registry::access::starting_access_modes(
                 record.access_policy_binding_id(),
                 &bound.reported_version,
                 bound.characterisation.runs_tested_features(),

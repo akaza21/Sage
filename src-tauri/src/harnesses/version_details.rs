@@ -4,11 +4,9 @@
 use sage_domain::harness::{HarnessDefinition, MAX_UPDATE_UNLOCKS};
 
 use super::{catalog_definition::safe_display_version, published_releases::PublishedReleases};
+use crate::acp::service::registry::BindingRegistry;
 use crate::{
-    acp::{
-        bindings::{registry::BindingRegistry, release_version::ReleaseVersion},
-        command_placement::KnownCommandTable,
-    },
+    acp::{bindings::release_version::ReleaseVersion, command_placement::KnownCommandTable},
     harness_discovery::KnownHarnessSpec,
 };
 

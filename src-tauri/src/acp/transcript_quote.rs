@@ -156,109 +156,42 @@ impl<'de> Deserialize<'de> for TranscriptQuoteContext {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct Prompt {
-    text: RequiredText<100000>,
-    #[serde(skip)]
-    pub(crate) command_revision: Option<u64>,
-    #[serde(skip)]
-    pub(crate) command: Option<super::slash_commands::CommandMark>,
-    #[serde(skip)]
-    pub(crate) action: Option<super::session_action::SessionAction>,
-    #[serde(skip)]
-    context: Option<Box<(String, AttachedContexts)>>,
-    #[serde(skip)]
-    pub(crate) resources: super::attached_context::files::Resources,
-    #[serde(skip)]
-    pub(crate) mentions: super::prompt_mentions::Mentions,
-    #[serde(skip)]
-    pub(crate) images: super::attached_context::files::images::PromptImages,
+pub use crate::acp::core::prompt::Prompt;
+use crate::acp::core::prompt::PromptContext;
+
+fn prompt_context(display: String, attached: &AttachedContexts) -> Box<PromptContext> {
+    Box::new(PromptContext {
+        retained: std::mem::size_of::<(String, AttachedContexts)>()
+            + std::mem::size_of_val(attached.as_slice())
+            + serde_json::to_vec(attached).map_or(0, |value| value.len()),
+        attached: (!attached.as_slice().is_empty())
+            .then(|| serde_json::to_value(attached).ok())
+            .flatten(),
+        display,
+    })
 }
 
-impl Prompt {
-    pub fn new(field: &'static str, text: impl Into<String>) -> Result<Self, ContractError> {
-        Ok(Self {
-            text: RequiredText::new(field, text)?,
-            context: None,
-            command_revision: None,
-            command: None,
-            action: None,
-            resources: Default::default(),
-            mentions: Default::default(),
-            images: Default::default(),
-        })
+pub(crate) fn with_context(
+    prompt: Prompt,
+    original: &Prompt,
+    context: &AttachedContexts,
+) -> Prompt {
+    Prompt {
+        context: Some(prompt_context(original.as_str().to_owned(), context)),
+        ..prompt
     }
-    pub fn as_str(&self) -> &str {
-        self.text.as_str()
-    }
-    pub(crate) fn action_admitted(
-        &self,
-        capabilities: Option<&sage_acp_protocol::intent::CapabilitySnapshotV1>,
-    ) -> bool {
-        self.action.as_ref().is_none_or(|action| {
-            capabilities.is_some_and(|capabilities| action.admitted_by(capabilities))
-        })
-    }
-    pub(crate) fn retained_bytes(&self) -> usize {
-        self.resources.retained_bytes()
-            + self.mentions.retained_bytes()
-            + self.images.retained_bytes()
-            + self.as_str().len()
-            + self.context.as_ref().map_or(0, |context| {
-                std::mem::size_of::<(String, AttachedContexts)>()
-                    + context.0.len()
-                    + std::mem::size_of_val(context.1.as_slice())
-                    + serde_json::to_vec(&context.1).map_or(0, |value| value.len())
-            })
-    }
-    pub(crate) fn with_context(mut self, original: &Prompt, context: &AttachedContexts) -> Self {
-        self.context = Some(Box::new((original.as_str().to_owned(), context.clone())));
-        self
-    }
-    /// Prepends bounded machine-generated context (such as a cross-harness
-    /// handoff summary) to the text dispatched to the adapter while keeping
-    /// the user's own text as `display_text()` for the transcript bubble.
-    pub(crate) fn with_preamble(self, preamble: &str) -> Result<Self, ContractError> {
-        let display = self.display_text().to_owned();
-        let existing_attached = self
-            .context
-            .as_ref()
-            .map(|context| context.1.clone())
-            .unwrap_or_default();
-        let combined = format!("{preamble}\n\n{}", self.as_str());
-        Ok(Self {
-            text: RequiredText::new("prompt", combined)?,
-            context: Some(Box::new((display, existing_attached))),
-            ..self
-        })
-    }
-    /// The text the user wrote, before Sage attached any quoted context.
-    pub(crate) fn display_text(&self) -> &str {
-        self.context
-            .as_ref()
-            .map_or(self.as_str(), |context| context.0.as_str())
-    }
-    pub(crate) fn user_payload(&self) -> serde_json::Value {
-        let mut payload = match &self.context {
-            Some(context) if !context.1.as_slice().is_empty() => {
-                serde_json::json!({ "role": "user", "text": context.0, "attachedContext": context.1 })
-            }
-            Some(context) => serde_json::json!({ "role": "user", "text": context.0 }),
-            None => serde_json::json!({ "role": "user", "text": self.as_str() }),
-        };
-        // Only the count is durable, so a Retry after a restart can tell a
-        // prompt that carried files from one that carried none. It is
-        // always written, none included, so every new prompt states it.
-        payload["attachments"] = self.resources.0.len().into();
-        if let Some(action) = &self.action {
-            payload["sessionAction"] = serde_json::json!(action);
-        }
-        if let Some(command) = &self.command {
-            payload["command"] = serde_json::json!(command);
-        }
-        payload
-    }
+}
+
+pub(crate) fn with_preamble(prompt: Prompt, preamble: &str) -> Result<Prompt, ContractError> {
+    let context = prompt.context.clone().unwrap_or_else(|| {
+        prompt_context(prompt.as_str().to_owned(), &AttachedContexts::default())
+    });
+    let combined = format!("{preamble}\n\n{}", prompt.as_str());
+    Ok(Prompt {
+        text: RequiredText::new("prompt", combined)?,
+        context: Some(context),
+        ..prompt
+    })
 }
 
 #[derive(Debug, Default, PartialEq)]

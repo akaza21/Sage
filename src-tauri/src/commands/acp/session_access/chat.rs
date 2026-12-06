@@ -3,7 +3,7 @@
 
 use super::native_confirm::{self, ConfirmDialog, ConfirmGate, Refusal, Timing};
 use super::*;
-use crate::acp::bindings::access_policy::lists_mode;
+use crate::acp::service::registry::access::lists_mode;
 use crate::project_registry::ProjectRegistryStore;
 use sage_acp_protocol::contract::ClientIntentId;
 use tauri::Manager;
@@ -18,7 +18,7 @@ pub(crate) struct ChatAccessChange {
 /// other only has to be in the binding's own table, so a chat can always step
 /// down from Full access, even while its harness is unavailable.
 pub(super) fn carries_mode(
-    registry: &crate::acp::bindings::registry::BindingRegistry,
+    registry: &crate::acp::service::registry::BindingRegistry,
     binding_id: &str,
     mode: SessionAccessMode,
 ) -> bool {

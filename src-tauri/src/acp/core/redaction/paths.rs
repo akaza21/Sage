@@ -271,7 +271,7 @@ pub(crate) fn is_session_action_command(rest: &[u8], previous: Option<u8>) -> bo
         .map_or(0, |last| last + 1);
     matches!(previous, None | Some(b'(' | b'[' | b'"' | b'\'' | b'`'))
         && rest[..end].strip_prefix(b"/").is_some_and(|name| {
-            crate::acp::session_action::COMMAND_NAMES
+            crate::acp::core::session_action::COMMAND_NAMES
                 .iter()
                 .any(|command| command.as_bytes() == name)
         })

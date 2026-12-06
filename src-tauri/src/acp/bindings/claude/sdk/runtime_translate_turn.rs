@@ -241,7 +241,7 @@ impl SdkTranslator {
                 });
             }
             TurnOutcome::MaxTokens { detail } => {
-                let formatted = crate::acp::runtime::error_format::format_provider_error(&detail);
+                let formatted = crate::acp::core::error_format::format_provider_error(&detail);
                 let msg = clean_terminal_message(&formatted.headline);
                 out.push(AdapterEvent::TerminalReason {
                     id: identity.turn_id()?,
@@ -258,7 +258,7 @@ impl SdkTranslator {
                 });
             }
             TurnOutcome::MaxTurns { detail } => {
-                let formatted = crate::acp::runtime::error_format::format_provider_error(&detail);
+                let formatted = crate::acp::core::error_format::format_provider_error(&detail);
                 let msg = clean_terminal_message(&formatted.headline);
                 out.push(AdapterEvent::TerminalReason {
                     id: identity.turn_id()?,
@@ -275,7 +275,7 @@ impl SdkTranslator {
                 });
             }
             TurnOutcome::Refusal { detail } => {
-                let formatted = crate::acp::runtime::error_format::format_provider_error(&detail);
+                let formatted = crate::acp::core::error_format::format_provider_error(&detail);
                 let msg = clean_terminal_message(&formatted.headline);
                 out.push(AdapterEvent::TerminalReason {
                     id: identity.turn_id()?,
@@ -292,7 +292,7 @@ impl SdkTranslator {
                 });
             }
             TurnOutcome::Failed { detail } => {
-                let formatted = crate::acp::runtime::error_format::format_provider_error(&detail);
+                let formatted = crate::acp::core::error_format::format_provider_error(&detail);
                 let msg = clean_terminal_message(&formatted.headline);
                 if let Some(ref text) = msg {
                     let err_key = ExternalId::new(

@@ -570,7 +570,7 @@ fn pinned_codex_dispatches_saved_ask_as_read_only() {
         2,
         &Prompt::new("prompt", "inspect").unwrap(),
         &RequiredText::new("client", "client-ask").unwrap(),
-        crate::acp::bindings::access_policy::effective_mode(
+        crate::acp::service::registry::access::effective_mode(
             "codex-app-server",
             PINNED_CODEX_VERSION,
             Some(requested),

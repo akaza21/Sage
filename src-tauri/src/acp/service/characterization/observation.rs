@@ -1,5 +1,7 @@
 use crate::acp::{
-    characterization_observation::{CharacterizationObservation, CharacterizationObservationEvent},
+    core::characterization_observation::{
+        CharacterizationObservation, CharacterizationObservationEvent,
+    },
     process::{StdinEndpoint, monotonic_tick},
     runtime::{ActivationTransport, EgressTransport, StdinTransport},
     transport::{FrameWriteOutcome, OutboundFrame},

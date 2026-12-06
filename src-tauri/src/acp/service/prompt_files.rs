@@ -6,7 +6,7 @@ use std::{collections::BTreeMap, sync::Arc};
 mod attachment;
 pub(crate) mod commands;
 mod draft;
-pub(crate) mod images;
+pub(crate) use crate::acp::core::prompt_images as images;
 mod inline;
 pub(crate) mod limits;
 mod picked_images;
@@ -22,32 +22,11 @@ const OWNER_COUNT: usize = 16;
 const STORE_BYTES: usize = 1024 * 1024;
 pub(crate) use attachment::{attachment, release_detached, retry_origin};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Resource {
-    pub id: String,
-    pub name: String,
-    pub bytes: Vec<u8>,
-}
+pub(crate) use crate::acp::core::prompt::{Resource, Resources};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Resources(pub Arc<Vec<Resource>>);
-impl Default for Resources {
-    fn default() -> Self {
-        static EMPTY: std::sync::OnceLock<Arc<Vec<Resource>>> = std::sync::OnceLock::new();
-        Self(Arc::clone(EMPTY.get_or_init(|| Arc::new(Vec::new()))))
-    }
-}
 impl Resources {
     pub(crate) fn same_selection(&self, other: &Self) -> bool {
         (self.0.is_empty() && other.0.is_empty()) || Arc::ptr_eq(&self.0, &other.0)
-    }
-    pub(crate) fn retained_bytes(&self) -> usize {
-        self.0.capacity() * std::mem::size_of::<Resource>()
-            + self
-                .0
-                .iter()
-                .map(|r| r.bytes.capacity() + r.name.capacity() + r.id.capacity())
-                .sum::<usize>()
     }
     pub(crate) fn wire(
         &self,

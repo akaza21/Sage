@@ -13,17 +13,13 @@ use sage_acp_protocol::{
 };
 use sage_domain::harness::{OfferedAuthKind, OfferedAuthMethod};
 
+use crate::acp::service::registry::AuthProvider;
 use crate::{
     acp::{
-        bindings::{
-            registry::AuthProvider,
-            standard_acp::{
-                AdmittedStandardAcpBinding,
-                antigravity_probe::{
-                    binding_environment, invalidate_models_cache, profile_directory,
-                },
-                auth_probe::{StandardAcpAuthError, probe_acp_auth_methods, run_acp_authenticate},
-            },
+        bindings::standard_acp::{
+            AdmittedStandardAcpBinding,
+            antigravity_probe::{binding_environment, invalidate_models_cache, profile_directory},
+            auth_probe::{StandardAcpAuthError, probe_acp_auth_methods, run_acp_authenticate},
         },
         ipc::{AcpIpcError, AcpUnavailableReason},
     },
@@ -81,7 +77,7 @@ pub(crate) async fn authenticate_acp_harness_inner(
 }
 
 fn execute_authenticate(
-    registry: &crate::acp::bindings::registry::BindingRegistry,
+    registry: &crate::acp::service::registry::BindingRegistry,
     binding_id: &str,
     method_id: &str,
 ) -> Result<AuthenticateAcpHarnessResponse, AcpIpcError> {
@@ -288,12 +284,12 @@ mod tests {
     use super::*;
     use crate::acp::bindings::{
         codex::CodexBindingRegistration,
-        registry::BindingRegistry,
         standard_acp::{
             ANTIGRAVITY_BINDING_ID, AntigravityBindingRegistration, StandardAcpBindingSource,
             custom_executable::write_test_executable,
         },
     };
+    use crate::acp::service::registry::BindingRegistry;
 
     #[test]
     fn terminal_args_combine_fixed_args_once_with_method_args() {

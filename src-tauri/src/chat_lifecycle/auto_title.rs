@@ -7,53 +7,7 @@ mod prompt;
 pub(crate) use generated::generated_title;
 pub(super) use prompt::prompt_title;
 
-/// Format characters that change how surrounding text displays without
-/// showing themselves: bidirectional controls and zero-width characters. A
-/// title from a prompt or a harness must not be able to reorder or hide text
-/// in the rail.
-fn is_hidden_format_character(value: char) -> bool {
-    matches!(
-        value,
-        '\u{061c}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}'
-    )
-}
-
-/// Characters that end a line of text: the ones `str::lines` honours plus a
-/// lone carriage return, vertical tab, form feed and the Unicode line and
-/// paragraph separators, so no line break is ever read as part of a title.
-fn is_line_break(value: char) -> bool {
-    matches!(
-        value,
-        '\n' | '\r' | '\u{000b}' | '\u{000c}' | '\u{0085}' | '\u{2028}' | '\u{2029}'
-    )
-}
-
-/// Whitespace controls become one space and other controls and hidden format
-/// characters are dropped; `None` when nothing printable is left.
-pub(crate) fn title_line(text: &str, max_bytes: usize) -> Option<String> {
-    let mut visible = String::new();
-    for value in text.split(is_line_break).next()?.chars() {
-        if value.is_control() && value.is_whitespace() {
-            if !visible.ends_with(' ') {
-                visible.push(' ');
-            }
-        } else if !value.is_control() && !is_hidden_format_character(value) {
-            visible.push(value);
-        }
-    }
-    let mut title = String::new();
-    for character in visible
-        .trim_matches(super::is_chat_title_trim_character)
-        .chars()
-    {
-        if title.len() + character.len_utf8() > max_bytes {
-            break;
-        }
-        title.push(character);
-    }
-    let title = title.trim_end_matches(super::is_chat_title_trim_character);
-    (!title.is_empty()).then(|| title.to_owned())
-}
+use crate::acp::core::session_title::{is_line_break, title_line};
 
 pub(super) fn first_line_title(text: &str) -> Option<String> {
     super::canonical_chat_title(&title_line(text, super::MAX_CHAT_TITLE_BYTES)?).ok()

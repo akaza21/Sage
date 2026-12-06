@@ -27,7 +27,6 @@ pub(crate) use capabilities::intersect as intersect_capabilities;
 mod coordinator_journal;
 mod ingress;
 mod intent;
-mod mode;
 mod models;
 mod parts;
 mod phase;
@@ -36,11 +35,11 @@ mod startup_step;
 use intent::{digest, validate_intent};
 use phase::Phase;
 
+pub(crate) use crate::acp::core::host::ActivationMode;
 pub(crate) use available_commands::is_available_commands_update;
 pub(crate) use coordinator_journal::{
     CoordinatorActivationHandoff, CoordinatorActivationJournal, CoordinatorShutdownHandoff,
 };
-pub(crate) use mode::ActivationMode;
 pub(crate) use parts::{IdleActivationParts, RecoveryActivationParts, TeardownActivationParts};
 pub(crate) use startup_step::ActivationStartupStep;
 

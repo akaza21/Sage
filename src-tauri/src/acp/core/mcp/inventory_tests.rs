@@ -5,7 +5,7 @@ use serde_json::json;
 fn inventory(result: Value) -> Option<McpInventory> {
     CodexMcpPage::deserialize(&result)
         .ok()
-        .map(McpInventory::from_codex)
+        .map(|page| McpInventory::from_codex(page, crate::system_browser::available()))
 }
 
 #[test]

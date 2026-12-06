@@ -1,5 +1,6 @@
 use super::*;
-use crate::acp::bindings::{adapter::HarnessAdapter, registry::BindingRegistry};
+use crate::acp::bindings::adapter::HarnessAdapter;
+use crate::acp::service::registry::BindingRegistry;
 use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId};
 use std::fs;
 
@@ -100,7 +101,7 @@ fn fixture_registry_isolated_and_native_activation_revalidates_without_consuming
     );
     let mut native = admitted
         .into_factory(
-            crate::acp::bindings::registry::BindingProjectRoot::Pi(root(&project)),
+            crate::acp::service::registry::BindingProjectRoot::Pi(root(&project)),
             crate::acp::mcp::McpAdmission::default(),
         )
         .construct(

@@ -1,7 +1,17 @@
-use crate::acp::bindings::pi::bridge::install::Unavailable;
 use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode};
 
 pub(crate) const CODEX_ASK_NATIVE_APPROVAL_PROVEN: bool = false;
+pub(crate) const BRIDGE_PI_VERSION: &str = "1.5.0";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum Unavailable {
+    #[error("the Sage bridge needs Pi {BRIDGE_PI_VERSION} or later")]
+    UnsupportedVersion,
+    #[error("this Sage build is missing its Pi bridge resource")]
+    Missing,
+    #[error("this Sage build's Pi bridge resource does not match the pinned bytes")]
+    Modified,
+}
 
 const PI_READ_ONLY: &[(SessionAccessMode, &str, &str)] = &[(
     SessionAccessMode::ReadOnly,
@@ -46,10 +56,44 @@ pub(crate) const ANTIGRAVITY_ACCESS_MODES: &[NativeAccessMode] = &[
     },
 ];
 
+const ASK: NativeAccessMode = NativeAccessMode {
+    id: SessionAccessMode::Ask,
+    label: "Ask each time",
+    description: "Review each permission request; no filesystem sandbox.",
+    session_mode: "default",
+};
+const ACCEPT_EDITS: NativeAccessMode = NativeAccessMode {
+    id: SessionAccessMode::AcceptEdits,
+    label: "Accept edits",
+    description: "File edits run without asking; other tools still ask. No filesystem sandbox.",
+    session_mode: "acceptEdits",
+};
+const PLAN: NativeAccessMode = NativeAccessMode {
+    id: SessionAccessMode::Plan,
+    label: "Plan",
+    description: "Claude plans without changing files and asks before it starts.",
+    session_mode: "plan",
+};
+const AUTO: NativeAccessMode = NativeAccessMode {
+    id: SessionAccessMode::Auto,
+    label: "Auto",
+    description: "Claude runs the actions it judges safe and asks about the rest. No filesystem sandbox.",
+    session_mode: "auto",
+};
+const FULL_ACCESS: NativeAccessMode = NativeAccessMode {
+    id: SessionAccessMode::FullAccess,
+    label: "Bypass permissions",
+    description: "Runs all tools and commands without asking. No filesystem sandbox.",
+    session_mode: "bypassPermissions",
+};
+
+pub(crate) const CLAUDE_SDK_ACCESS_MODES: &[NativeAccessMode] =
+    &[ASK, ACCEPT_EDITS, PLAN, AUTO, FULL_ACCESS];
+
 /// The curated binding's native access modes.
-fn native_access_modes(binding: &str) -> &'static [NativeAccessMode] {
+pub(crate) fn native_access_modes(binding: &str) -> &'static [NativeAccessMode] {
     match binding {
-        "claude-code-sdk" => crate::acp::bindings::claude::CLAUDE_SDK_ACCESS_MODES,
+        "claude-code-sdk" => CLAUDE_SDK_ACCESS_MODES,
         "antigravity-acp" => ANTIGRAVITY_ACCESS_MODES,
         _ => &[],
     }
@@ -60,53 +104,6 @@ pub(crate) fn session_mode(binding: &str, mode: SessionAccessMode) -> Option<&'s
         .iter()
         .find(|native| native.id == mode)
         .map(|native| native.session_mode)
-}
-
-#[cfg(test)]
-pub(crate) fn access_modes(
-    binding: &str,
-    version: &str,
-    characterised: bool,
-) -> Vec<AccessModeCapability> {
-    starting_access_modes(binding, version, characterised, None)
-}
-
-/// `start_mode` is the harness session mode the person's own harness settings start a session
-/// in. It is the default when the binding lists it as a mode that may be a default.
-pub(crate) fn starting_access_modes(
-    binding: &str,
-    version: &str,
-    characterised: bool,
-    start_mode: Option<&str>,
-) -> Vec<AccessModeCapability> {
-    let mut modes = binding_access_modes(binding, version, characterised);
-    let configured = |mode: &AccessModeCapability| {
-        start_mode.is_some()
-            && mode.session_mode_id.as_deref() == start_mode
-            && mode.id.is_default_eligible()
-    };
-    if let Some(start) = modes.iter().position(configured) {
-        for (index, mode) in modes.iter_mut().enumerate() {
-            mode.fallback = index == start;
-        }
-    }
-    modes
-}
-
-fn binding_access_modes(
-    binding: &str,
-    version: &str,
-    characterised: bool,
-) -> Vec<AccessModeCapability> {
-    let pi_bridge = match binding {
-        "pi-rpc" => crate::acp::bindings::pi::bridge::install::installed(version).map(drop),
-        _ => Err(Unavailable::UnsupportedVersion),
-    };
-    let characterised = characterised
-        && (binding != "codex-app-server"
-            || sage_acp_protocol::codex_compatibility::observed_capabilities(version)
-                .access_policy);
-    admitted_modes(binding, characterised, pi_bridge)
 }
 
 pub(crate) fn admitted_modes(
@@ -232,17 +229,7 @@ pub(crate) fn admitted_modes(
         .collect()
 }
 
-#[cfg(test)]
-pub(crate) fn effective_mode(
-    binding: &str,
-    version: &str,
-    requested: Option<SessionAccessMode>,
-    characterised: bool,
-) -> Option<SessionAccessMode> {
-    effective_among(&access_modes(binding, version, characterised), requested)
-}
-
-fn effective_among(
+pub(crate) fn effective_among(
     admitted: &[AccessModeCapability],
     requested: Option<SessionAccessMode>,
 ) -> Option<SessionAccessMode> {
@@ -257,23 +244,7 @@ fn effective_among(
         .map(|mode| mode.id)
 }
 
-/// A choice the binding cannot carry never lowers or raises the default.
-#[cfg(test)]
-pub(crate) fn turn_mode(
-    binding: &str,
-    version: &str,
-    characterised: bool,
-    chat: Option<SessionAccessMode>,
-    default: Option<SessionAccessMode>,
-) -> Option<SessionAccessMode> {
-    turn_among(
-        &access_modes(binding, version, characterised),
-        chat,
-        default,
-    )
-}
-
-fn turn_among(
+pub(crate) fn turn_among(
     admitted: &[AccessModeCapability],
     chat: Option<SessionAccessMode>,
     default: Option<SessionAccessMode>,
@@ -286,73 +257,13 @@ fn turn_among(
     effective_among(admitted, default)
 }
 
-pub(crate) fn turn_mode_for_binding(
-    registry: &crate::acp::bindings::registry::BindingRegistry,
-    binding: &str,
-    chat: Option<SessionAccessMode>,
-    default: Option<SessionAccessMode>,
-) -> Option<SessionAccessMode> {
-    let record = registry.route(binding).ok()?;
-    let bound = record.bound_build()?;
-    let admitted = starting_access_modes(
-        record.access_policy_binding_id(),
-        &bound.reported_version,
-        bound.characterisation.runs_tested_features(),
-        bound.start_mode,
-    );
-    turn_among(&admitted, chat, default)
-}
-
-pub(crate) fn offers_mode(
-    registry: &crate::acp::bindings::registry::BindingRegistry,
-    binding: &str,
-    mode: SessionAccessMode,
-) -> bool {
-    turn_mode_for_binding(registry, binding, Some(mode), None) == Some(mode)
-}
-
-/// A chat may step down only to a mode in the routed binding's own table, even while its harness
-/// is unavailable.
-pub(crate) fn lists_mode(
-    registry: &crate::acp::bindings::registry::BindingRegistry,
-    binding: &str,
-    mode: SessionAccessMode,
-) -> bool {
-    let Ok(record) = registry.route(binding) else {
-        return false;
-    };
-    admitted_modes(record.access_policy_binding_id(), true, Ok(()))
-        .iter()
-        .any(|entry| entry.id == mode)
-}
-
-/// When access is enforced through harness session modes, only the access path may change the
-/// session mode. None when the binding cannot be routed, so the caller decides how to fail
-/// closed.
-pub(crate) fn governs_session_modes(
-    registry: &crate::acp::bindings::registry::BindingRegistry,
-    binding: &str,
-) -> Option<bool> {
-    registry
-        .route(binding)
-        .ok()
-        .map(|record| !native_access_modes(record.access_policy_binding_id()).is_empty())
-}
-
-pub(crate) fn session_mode_for_binding(
-    registry: &crate::acp::bindings::registry::BindingRegistry,
-    binding: &str,
-    mode: SessionAccessMode,
-) -> Option<&'static str> {
-    session_mode(
-        registry.route(binding).ok()?.access_policy_binding_id(),
-        mode,
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::acp::service::registry::access::{
+        access_modes, effective_mode, governs_session_modes, lists_mode, starting_access_modes,
+        turn_mode,
+    };
     use sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION;
     use serde_json::json;
 
@@ -585,7 +496,7 @@ mod tests {
     #[test]
     fn the_claude_sdk_binding_governs_its_modes_through_the_access_path() {
         use SessionAccessMode::{AcceptEdits, Ask, Auto, FullAccess, Plan, ReadOnly};
-        let registry = crate::acp::bindings::registry::BindingRegistry::default();
+        let registry = crate::acp::service::registry::BindingRegistry::default();
         for binding in [
             "claude-code-sdk",
             crate::acp::bindings::claude::LEGACY_CLAUDE_BINDING_ID,
@@ -744,7 +655,7 @@ mod tests {
         use SessionAccessMode::{
             AcceptEdits, Ask, Auto, FullAccess, Plan, ReadOnly, WorkspaceWrite,
         };
-        let registry = crate::acp::bindings::registry::BindingRegistry::default();
+        let registry = crate::acp::service::registry::BindingRegistry::default();
         assert_eq!(
             governs_session_modes(&registry, "antigravity-acp"),
             Some(true)

@@ -1,5 +1,5 @@
 use super::*;
-use crate::acp::bindings::access_policy::governs_session_modes;
+use crate::acp::service::registry::access::governs_session_modes;
 use sage_acp_protocol::{
     contract::*,
     session_config::{ConfigId, ConfigIntent, ConfigMutation, ConfigRevision, ConfigValue},

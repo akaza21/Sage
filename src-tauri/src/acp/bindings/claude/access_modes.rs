@@ -1,46 +1,6 @@
 //! Claude reports its permission modes as session modes (the ACP adapter's `session/new`
 //! modes and its `mode` config option).
 
-use crate::acp::bindings::access_policy::NativeAccessMode;
-use sage_acp_protocol::access_mode::SessionAccessMode;
-
-const ASK: NativeAccessMode = NativeAccessMode {
-    id: SessionAccessMode::Ask,
-    label: "Ask each time",
-    description: "Review each permission request; no filesystem sandbox.",
-    session_mode: "default",
-};
-const ACCEPT_EDITS: NativeAccessMode = NativeAccessMode {
-    id: SessionAccessMode::AcceptEdits,
-    label: "Accept edits",
-    description: "File edits run without asking; other tools still ask. No filesystem sandbox.",
-    session_mode: "acceptEdits",
-};
-const PLAN: NativeAccessMode = NativeAccessMode {
-    id: SessionAccessMode::Plan,
-    label: "Plan",
-    description: "Claude plans without changing files and asks before it starts.",
-    session_mode: "plan",
-};
-const AUTO: NativeAccessMode = NativeAccessMode {
-    id: SessionAccessMode::Auto,
-    label: "Auto",
-    description: "Claude runs the actions it judges safe and asks about the rest. No filesystem sandbox.",
-    session_mode: "auto",
-};
-const FULL_ACCESS: NativeAccessMode = NativeAccessMode {
-    id: SessionAccessMode::FullAccess,
-    label: "Bypass permissions",
-    description: "Runs all tools and commands without asking. No filesystem sandbox.",
-    session_mode: "bypassPermissions",
-};
-
-/// Claude Code SDK launches with `--allow-dangerously-skip-permissions` while forcing
-/// `--permission-mode default`, so `bypassPermissions` is only entered after explicit
-/// user confirmation on a chat.
-pub(crate) const CLAUDE_SDK_ACCESS_MODES: &[NativeAccessMode] =
-    &[ASK, ACCEPT_EDITS, PLAN, AUTO, FULL_ACCESS];
-
 /// Claude's permission modes from least to most permissive.
 const PERMISSIVENESS: [&str; 5] = [
     "plan",

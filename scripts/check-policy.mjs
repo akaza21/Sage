@@ -22,7 +22,7 @@ import { lineCountRatchetErrors } from "./line-count-ratchet.mjs";
 const reviewedSpawnModules = new Map([
   ["crates/sage-git/src/process.rs", "Git CLI execution boundary"],
   [
-    "src-tauri/src/acp/process/unix/spawn.rs",
+    "src-tauri/src/acp/core/process/unix/spawn.rs",
     "Contained ACP harness launch on Unix",
   ],
   ["src-tauri/src/user_terminal/unix.rs", "User terminal shell launch on Unix"],
