@@ -3219,6 +3219,7 @@ dependencies = [
  "regex",
  "rusqlite",
  "rustls",
+ "sage-acp-core",
  "sage-acp-protocol",
  "sage-core",
  "sage-db",
@@ -3255,6 +3256,34 @@ dependencies = [
  "windows-future 0.2.1",
  "windows-sys 0.61.2",
  "zeroize",
+]
+
+[[package]]
+name = "sage-acp-core"
+version = "0.0.0"
+dependencies = [
+ "base64 0.22.1",
+ "libc",
+ "regex",
+ "sage-acp-protocol",
+ "sage-core",
+ "sage-db",
+ "sage-domain",
+ "sage-images",
+ "sage-process",
+ "sage-project",
+ "sage-test-support",
+ "sage-workspace",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.19",
+ "tokio",
+ "tracing",
+ "unicode-segmentation",
+ "url",
+ "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3377,6 +3406,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "uuid",
  "windows-sys 0.61.2",
 ]
 

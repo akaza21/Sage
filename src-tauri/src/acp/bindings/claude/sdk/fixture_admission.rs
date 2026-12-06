@@ -99,7 +99,6 @@ impl AdmittedClaudeSdkBinding {
             limits: TreeLimits::ade_0006a(),
             deadlines: ProcessDeadlines::ade_0006a(),
             absolute_cleanup_deadline: None,
-            #[cfg(test)]
             test_after_artifact_verified: None,
         })
     }

@@ -1,5 +1,5 @@
 {
-  "count": 729,
+  "count": 721,
   "pairs": [
     "sage_lib::acp::attached_context <-> sage_lib::acp::attached_context_artifact",
     "sage_lib::acp::attached_context <-> sage_lib::acp::attached_context_render",
@@ -31,14 +31,6 @@
     "sage_lib::acp::browser::bounds <-> sage_lib::acp::browser::contract",
     "sage_lib::acp::browser::contract <-> sage_lib::acp::browser::pinned_error",
     "sage_lib::acp::browser::contract <-> sage_lib::acp::browser::redact",
-    "sage_lib::acp::core::adapter::batch_builder <-> sage_lib::acp::core::adapter::held",
-    "sage_lib::acp::core::adapter::batch_builder <-> sage_lib::acp::core::adapter::model",
-    "sage_lib::acp::core::adapter::held <-> sage_lib::acp::core::adapter::model",
-    "sage_lib::acp::core::command_list::entry <-> sage_lib::acp::core::command_list::placement",
-    "sage_lib::acp::core::process::platform <-> sage_lib::acp::core::process::unix::reap",
-    "sage_lib::acp::core::process::unix::containment <-> sage_lib::acp::core::process::unix::spawn",
-    "sage_lib::acp::core::redaction::text::prose <-> sage_lib::acp::core::redaction::text::secrets",
-    "sage_lib::acp::core::resource_mapper::content_digest <-> sage_lib::acp::core::resource_mapper::diff_context",
     "sage_lib::acp::delegation::mcp <-> sage_lib::acp::delegation::mcp_transport",
     "sage_lib::acp::ipc <-> sage_lib::acp::runtime::notice_routes",
     "sage_lib::acp::migration::agent_file_writes <-> sage_lib::acp::migration::catalog_capabilities",

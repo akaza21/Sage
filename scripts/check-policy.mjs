@@ -22,7 +22,7 @@ import { lineCountRatchetErrors } from "./line-count-ratchet.mjs";
 const reviewedSpawnModules = new Map([
   ["crates/sage-git/src/process.rs", "Git CLI execution boundary"],
   [
-    "src-tauri/src/acp/core/process/unix/spawn.rs",
+    "crates/sage-acp-core/src/process/unix/spawn.rs",
     "Contained ACP harness launch on Unix",
   ],
   ["src-tauri/src/user_terminal/unix.rs", "User terminal shell launch on Unix"],
@@ -61,7 +61,7 @@ const reviewedSpawnModules = new Map([
   ],
   ["src-tauri/src/acp/bindings/pi/probe.rs", "Bounded Pi model probe"],
   [
-    "src-tauri/src/acp/core/native_probe.rs",
+    "crates/sage-acp-core/src/native_probe.rs",
     "Bounded passive model probe stdio exchange for Pi and Claude Code",
   ],
   [
@@ -73,7 +73,7 @@ const reviewedSpawnModules = new Map([
     "Admitted Pi title launch with the main session's configuration",
   ],
   [
-    "src-tauri/src/acp/core/title_process.rs",
+    "crates/sage-acp-core/src/title_process.rs",
     "Bounded no-session Pi and Claude Code title process with tree cleanup",
   ],
   [
@@ -97,7 +97,7 @@ const reviewedSpawnModules = new Map([
     "Test-only executable fixture writer",
   ],
   [
-    "src-tauri/src/console_window_fixture.rs",
+    "crates/sage-test-support/src/console_window_fixture.rs",
     "Test-only console window fixture",
   ],
 ]);
@@ -618,7 +618,7 @@ function productionLineCount(source) {
 for (const file of productionFiles) {
   const source = await readFile(path.join(root, file), "utf8");
   if (
-    file.startsWith("src-tauri/src/acp/core/transport/") &&
+    file.startsWith("crates/sage-acp-core/src/transport/") &&
     source.includes("#![allow(dead_code")
   ) {
     fail(`${file} must not use module-wide dead-code suppression.`);

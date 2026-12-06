@@ -7,4 +7,4 @@ pub(crate) use crate::acp::core::{
     native_probe, node_engine, release_version, runtime, session_title, title_process,
 };
 #[cfg(test)]
-pub(crate) use crate::acp::core::{wire_contract, wire_replay};
+pub(crate) use crate::acp::{wire_contract, wire_replay};

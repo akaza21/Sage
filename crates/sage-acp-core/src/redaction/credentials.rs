@@ -1,0 +1,429 @@
+use super::Mode;
+pub use super::tokens::contains_token;
+
+const SECRET_PARTS: &[&str] = &[
+    "password",
+    "passwd",
+    "passphrase",
+    "credential",
+    "privatekey",
+    "apikey",
+    "accesskey",
+    "secretkey",
+    "cookie",
+    "sessionid",
+];
+
+/// A key is judged both as written and with JSON escapes decoded: an escaped
+/// `\u0074oken` names a token, while the `\t` in a path such as
+/// `C:\keys\token` is only a separator.
+pub fn sensitive_key(key: &str) -> bool {
+    let key = key.trim_matches(['-', '\'', '"', '\x60', '{', '}', ':', '\\']);
+    let key = key.strip_prefix("$env:").unwrap_or(key);
+    let decoded = decode_key(key, false);
+    sensitive_key_text(&decoded) || (decoded != key && sensitive_key_text(key))
+}
+
+fn sensitive_key_text(decoded: &str) -> bool {
+    let lower = decoded.to_ascii_lowercase();
+    let normalized: String = lower
+        .chars()
+        .filter(|character| !matches!(character, '-' | '_' | '.' | '[' | ']'))
+        .collect();
+    let normalized = normalized.trim_end_matches(|character: char| character.is_ascii_digit());
+    if normalized == "sessionupdate" {
+        return false;
+    }
+    if matches!(
+        normalized,
+        "secrets"
+            | "passwords"
+            | "credentials"
+            | "awsaccesskeyid"
+            | "authorization"
+            | "proxyauthorization"
+            | "sig"
+            | "xamzsignature"
+            | "xgoogsignature"
+    ) || SECRET_PARTS.iter().any(|part| normalized.contains(part))
+        || normalized
+            .match_indices("secret")
+            .any(|(index, _)| !normalized[index + 6..].starts_with("ary"))
+        || sensitive_token_key(&lower)
+        || sensitive_token_key(normalized)
+    {
+        return true;
+    }
+    let bytes = decoded.as_bytes();
+    let mut start = 0;
+    for index in 0..=bytes.len() {
+        let separator = bytes
+            .get(index)
+            .is_some_and(|byte| matches!(byte, b'_' | b'-' | b'.' | b'\\' | b'"' | b'[' | b']'));
+        let camel = index > start
+            && bytes.get(index).is_some_and(u8::is_ascii_uppercase)
+            && (bytes[index - 1].is_ascii_lowercase()
+                || bytes.get(index + 1).is_some_and(u8::is_ascii_lowercase));
+        if index == bytes.len() || separator || camel {
+            if [
+                "p",
+                "pass",
+                "pw",
+                "key",
+                "pwd",
+                "auth",
+                "authorization",
+                "session",
+            ]
+            .iter()
+            .chain(SECRET_PARTS.iter())
+            .any(|part| decoded[start..index].eq_ignore_ascii_case(part))
+            {
+                return true;
+            }
+            start = index + usize::from(separator);
+        }
+    }
+    false
+}
+
+pub fn public_token_key(key: &str) -> bool {
+    matches!(
+        decode_key(key, false).to_ascii_lowercase().as_str(),
+        "token_count"
+            | "token-count"
+            | "token_counts"
+            | "token_count_total"
+            | "tokenization"
+            | "detokenize"
+    )
+}
+
+fn sensitive_token_key(key: &str) -> bool {
+    key.match_indices("token").any(|(index, _)| {
+        let suffix = &key[index + 5..];
+        !suffix.starts_with('s')
+            && !suffix.starts_with("iz")
+            && !matches!(
+                suffix,
+                "count"
+                    | "_count"
+                    | "-count"
+                    | "counts"
+                    | "_counts"
+                    | "counttotal"
+                    | "_count_total"
+            )
+    })
+}
+
+pub fn sensitive_assignment(key: &str, separator: char, value: &str) -> bool {
+    let bare = key.trim_matches(['-', '\'', '"', '\x60', '{', '}', '\\']);
+    if separator == ':' {
+        if super::locations::file_reference(bare, value) {
+            return false;
+        }
+        if ["passwords", "credentials", "sig"]
+            .iter()
+            .any(|part| bare.eq_ignore_ascii_case(part))
+        {
+            return false;
+        }
+        if ["key", "session"]
+            .iter()
+            .any(|part| bare.eq_ignore_ascii_case(part))
+            && (value.is_empty()
+                || (bare.eq_ignore_ascii_case("session") && value.parse::<f64>().is_ok()))
+        {
+            return false;
+        }
+    }
+    if bare == "p" && value.parse::<f64>().is_ok() {
+        return false;
+    }
+    if is_non_secret_prose_session_id(bare, value) {
+        return false;
+    }
+    sensitive_key(key)
+}
+
+/// Short example ACP/JSON-RPC `sessionId` placeholders such as `"sess_1"` in
+/// assistant prose examples (distinct from opaque credentials or lowercase
+/// cookie keys like `sessionid`).
+pub fn is_non_secret_prose_session_id(key: &str, value: &str) -> bool {
+    let bare = key.trim_matches(['-', '\'', '"', '\x60', '{', '}', ',', ';', '\\']);
+    if bare != "sessionId" {
+        return false;
+    }
+    let trimmed = value.trim();
+    let Some((inner, after)) = trimmed
+        .strip_prefix('"')
+        .and_then(|s| s.split_once('"'))
+        .or_else(|| trimmed.strip_prefix('\'').and_then(|s| s.split_once('\'')))
+    else {
+        return false;
+    };
+    if !after.is_empty()
+        && !after.starts_with([',', ';', '}', ']', ')'])
+        && !after.starts_with(char::is_whitespace)
+    {
+        return false;
+    }
+    !inner.is_empty()
+        && inner.len() <= 24
+        && (inner.starts_with("sess_")
+            || inner.starts_with("sess-")
+            || inner.starts_with("session_")
+            || inner.starts_with("session-"))
+        && inner
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        && !contains_token(inner)
+}
+
+pub fn sensitive_flag(flag: &str) -> bool {
+    [
+        "-u",
+        "--user",
+        "--proxy-user",
+        "--userpwd",
+        "--username",
+        "--proxy-username",
+    ]
+    .iter()
+    .any(|candidate| flag.eq_ignore_ascii_case(candidate))
+}
+
+pub fn is_sensitive_prose_flag(input: &str) -> bool {
+    let flag = input.trim_matches(['"', '\'', '\x60', ',', ';']);
+    flag.starts_with('-')
+        && !attached_short_value(flag)
+        && !flag.contains(['=', ':'])
+        && (sensitive_flag(flag) || sensitive_key(flag))
+}
+
+pub fn is_sensitive_prose_token(input: &str) -> bool {
+    let token = input.trim_matches(['"', '\'', '\x60', '(', ')', '[', ']', '{', '}', ',', ';']);
+    let assigned = token.split(['?', '&']).any(|part| {
+        assigned_parts(part).any(|(key, separator, value)| {
+            !value.is_empty() && sensitive_assignment(key, separator, value)
+        })
+    });
+    assigned
+        || inline_auth(token)
+        || attached_short_value(token)
+        || has_userinfo(token)
+        || contains_token(token)
+}
+
+/// Every `key=value` or `key:value` reading of a token. A key starts after the
+/// previous separator, `/`, or JSON pair boundary (`,`, `;`, `{`), so
+/// `C:\keys\token=…`, `/srv/x\token=…`, and `{"a":1,"sessionId":"sess_1"}`
+/// are each judged by their own key name.
+fn assigned_parts(part: &str) -> impl Iterator<Item = (&str, char, &str)> {
+    let mut key_start = 0;
+    part.char_indices().filter_map(move |(index, character)| {
+        if !matches!(character, '=' | ':' | '/' | ',' | ';' | '{') {
+            return None;
+        }
+        let key = &part[key_start..index];
+        key_start = index + 1;
+        matches!(character, '=' | ':').then(|| (key, character, &part[index + 1..]))
+    })
+}
+
+/// The byte span of a URL's userinfo, as in `https://u:pw@host/`.
+pub fn url_userinfo(token: &str) -> Option<(usize, usize)> {
+    let start = ["://", r":\/\/"]
+        .iter()
+        .find_map(|delimiter| token.find(delimiter).map(|index| index + delimiter.len()))?;
+    let authority = token[start..].split(['/', '?', '#']).next()?;
+    Some((start, start + authority.rfind('@')?))
+}
+
+/// Whether a token carries `user:password@` credentials anywhere: in a URL's
+/// userinfo or in any segment of a path such as `/srv/u:pw@db/x`.
+pub fn has_userinfo(token: &str) -> bool {
+    url_userinfo(token).is_some() || super::tokens::segment_userinfo(token).is_some()
+}
+
+pub fn decode_key(key: &str, escaped: bool) -> String {
+    let decoded = if escaped {
+        key.replace("\\\\", "\\")
+    } else {
+        key.to_owned()
+    };
+    let mut characters = decoded.chars();
+    let mut output = String::with_capacity(decoded.len());
+    while let Some(character) = characters.next() {
+        if character == '\\' && characters.as_str().starts_with('u') {
+            let digits = characters.as_str().as_bytes();
+            if digits.len() >= 5 && digits[1..5].iter().all(u8::is_ascii_hexdigit) {
+                let code = u32::from_str_radix(&characters.as_str()[1..5], 16).unwrap();
+                if let Some(decoded) = char::from_u32(code) {
+                    output.push(decoded);
+                    for _ in 0..5 {
+                        characters.next();
+                    }
+                    continue;
+                }
+            }
+        }
+        if character == '\\'
+            && let Some(escaped) = characters.clone().next()
+        {
+            let decoded = match escaped {
+                '"' | '\\' | '/' => Some(escaped),
+                'n' => Some('\n'),
+                'r' => Some('\r'),
+                't' => Some('\t'),
+                'b' => Some('\u{0008}'),
+                'f' => Some('\u{000c}'),
+                _ => None,
+            };
+            if let Some(decoded) = decoded {
+                output.push(decoded);
+                characters.next();
+                continue;
+            }
+        }
+        output.push(character);
+    }
+    output
+}
+
+pub fn auth_scheme(value: &str) -> bool {
+    classify_scheme(value).is_some()
+}
+
+#[derive(Clone, Copy)]
+enum AuthScheme {
+    Bearer,
+    Basic,
+    Token,
+    Digest,
+    Negotiate,
+}
+
+fn classify_scheme(value: &str) -> Option<AuthScheme> {
+    [
+        ("bearer", AuthScheme::Bearer),
+        ("basic", AuthScheme::Basic),
+        ("token", AuthScheme::Token),
+        ("digest", AuthScheme::Digest),
+        ("negotiate", AuthScheme::Negotiate),
+    ]
+    .into_iter()
+    .find_map(|(name, scheme)| value.eq_ignore_ascii_case(name).then_some(scheme))
+}
+
+pub fn auth_marker(value: &str, mode: Mode) -> bool {
+    if mode == Mode::Permission {
+        let scheme = classify_scheme(value.trim_end_matches(':'));
+        return matches!(scheme, Some(AuthScheme::Bearer | AuthScheme::Basic));
+    }
+    if mode == Mode::CommandOutput {
+        let trimmed =
+            value.trim_matches(['"', '\'', '\x60', '(', ')', '[', ']', '{', '}', ',', ';']);
+        return classify_scheme(trimmed.trim_end_matches(':')).is_some();
+    }
+    let full_trimmed =
+        value.trim_matches(['"', '\'', '\x60', '(', ')', '[', ']', '{', '}', ',', ';']);
+    if matches!(
+        classify_scheme(full_trimmed.trim_end_matches(':')),
+        Some(AuthScheme::Bearer)
+    ) {
+        return true;
+    }
+    let trimmed = value
+        .trim_start_matches(['"', '\'', '\x60', '(', '[', '{', ',', ';'])
+        .trim_end_matches(['"', '\'', '\x60']);
+    if trimmed.ends_with([',', ';', '.', '!', '?', ')', ']', '}']) {
+        return false;
+    }
+    let has_colon = trimmed.ends_with(':');
+    let bare = trimmed.trim_end_matches(':');
+    let scheme = classify_scheme(bare);
+    (matches!(scheme, Some(AuthScheme::Basic))
+        && bare.as_bytes().first().is_some_and(u8::is_ascii_uppercase))
+        || (has_colon && scheme.is_some())
+}
+
+pub fn auth_continuation(value: &str, mode: Mode) -> bool {
+    let scheme = classify_scheme(value);
+    if mode == Mode::Permission {
+        matches!(
+            scheme,
+            Some(AuthScheme::Bearer | AuthScheme::Basic | AuthScheme::Token)
+        )
+    } else {
+        scheme.is_some()
+    }
+}
+
+pub fn assigned_auth_marker(value: &str, mode: Mode) -> bool {
+    let assignment = if mode == Mode::Permission {
+        value.rsplit_once('=')
+    } else {
+        value.split_once('=')
+    };
+    assignment.is_some_and(|(_, scheme)| {
+        if mode == Mode::Permission {
+            matches!(classify_scheme(scheme), Some(AuthScheme::Bearer))
+        } else {
+            auth_marker(scheme, mode)
+        }
+    })
+}
+
+pub fn inline_auth(value: &str) -> bool {
+    value.split_once(':').is_some_and(|(kind, credential)| {
+        auth_marker(kind, Mode::Permission) && !credential.is_empty()
+    })
+}
+
+pub fn sensitive_header(body: &str, mode: Mode) -> bool {
+    let body = body
+        .strip_prefix("-H")
+        .or_else(|| body.strip_prefix("-h"))
+        .unwrap_or(body);
+    let body = body.trim_start_matches(|character| {
+        matches!(character, '\'' | '"' | '\x60') || (mode == Mode::Permission && character == '{')
+    });
+    body.split_once(':').is_some_and(|(name, _)| {
+        let name = if mode == Mode::Permission {
+            name.trim_end_matches(['\'', '"', '\x60'])
+        } else {
+            name
+        };
+        sensitive_header_name(name, mode)
+    })
+}
+
+pub fn sensitive_header_name(name: &str, mode: Mode) -> bool {
+    ["authorization", "proxy-authorization"]
+        .iter()
+        .any(|header| name.eq_ignore_ascii_case(header))
+        || (mode == Mode::Permission
+            && ["cookie", "x-api-key", "x-auth-token"]
+                .iter()
+                .any(|header| name.eq_ignore_ascii_case(header)))
+}
+
+pub fn quoted_assignment_syntax(body: &str) -> bool {
+    body.len() > 2
+        && body.starts_with(['\'', '"'])
+        && body.ends_with(['\'', '"'])
+        && body[..body.len() - 1].ends_with('=')
+}
+
+pub fn attached_short_value(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() > 2
+        && bytes[0] == b'-'
+        && matches!(bytes[1], b'p' | b'P' | b'u' | b'U')
+        && !value.contains('=')
+        && !["-password", "-pass", "-pw", "-passwd", "-pwd"]
+            .iter()
+            .any(|flag| value.eq_ignore_ascii_case(flag))
+}
