@@ -6,13 +6,12 @@ use std::{
 
 use sha2::{Digest, Sha256};
 
-use sage_acp_core::harness_discovery::{DiscoveredPiLaunch, PiLaunchDiscovery};
 use sage_acp_core::{
-    adapter::AdapterRuntimeError,
-    native_launch::{contained_launch_spec, digest_identity, hex, present_environment},
-    process::{ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec},
-    release_version::{ReleaseVersion, characterise_against},
+    AdapterRuntimeError, ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec,
+    ReleaseVersion, characterise_against, contained_launch_spec, digest_identity, hex,
+    present_environment,
 };
+use sage_acp_core::{DiscoveredPiLaunch, PiLaunchDiscovery};
 use sage_domain::harness::HarnessCharacterisation;
 
 pub const PI_BINDING_ID: &str = "pi-rpc";
@@ -56,8 +55,8 @@ pub struct AdmittedPiBinding {
 }
 
 fn engine_satisfied(engine: &str, node_version: &str) -> Option<bool> {
-    let node = sage_acp_core::node_engine::parse_node_version(node_version)?;
-    sage_acp_core::node_engine::satisfies(engine, node)
+    let node = sage_acp_core::parse_node_version(node_version)?;
+    sage_acp_core::satisfies(engine, node)
 }
 
 pub(crate) fn version_admitted(version: &str) -> bool {
@@ -117,7 +116,7 @@ impl AdmittedPiBinding {
 
     pub fn revalidate(&self) -> Result<(), PiAdmissionUnavailable> {
         let same = |path: &PathBuf, expected: &str| {
-            sage_acp_core::harness_discovery::cached_sha256_file(path).as_deref() == Some(expected)
+            sage_acp_core::cached_sha256_file(path).as_deref() == Some(expected)
         };
         if same(&self.launch.entrypoint_path, &self.launch.entrypoint_sha256)
             && same(&self.launch.node_path, &self.launch.node_sha256)

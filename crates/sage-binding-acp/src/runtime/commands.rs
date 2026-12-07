@@ -1,9 +1,7 @@
 use sage_acp_core::{
-    adapter::{
-        AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, AdapterRuntimeError,
-        EgressResolution, EgressToken, HarnessAdapter, ResourceMapper as SharedResourceMapper,
-    },
-    transport::{Frame, request_payload_digest},
+    AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, AdapterRuntimeError,
+    EgressResolution, EgressToken, Frame, HarnessAdapter, ResourceMapper as SharedResourceMapper,
+    request_payload_digest,
 };
 use sage_acp_protocol::{
     intent::CapabilitySnapshotV1,
@@ -11,7 +9,7 @@ use sage_acp_protocol::{
 };
 
 use super::StandardAcpRuntime;
-use sage_acp_core::wire::decode_frame;
+use sage_acp_core::decode_frame;
 
 impl HarnessAdapter for StandardAcpRuntime {
     fn child_read_pending(&self) -> bool {
@@ -22,11 +20,11 @@ impl HarnessAdapter for StandardAcpRuntime {
     }
     fn native_read(
         &mut self,
-        read: &sage_acp_core::goal::NativeRead,
+        read: &sage_acp_core::NativeRead,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
         self.native_read_command(read)
     }
-    fn take_native_rpc_reply(&mut self) -> Option<sage_acp_core::goal::NativeRpcReply> {
+    fn take_native_rpc_reply(&mut self) -> Option<sage_acp_core::NativeRpcReply> {
         self.native_rpc_reply.take()
     }
     fn abandon_passive_read(&mut self) {
@@ -36,8 +34,7 @@ impl HarnessAdapter for StandardAcpRuntime {
         &mut self,
         frame: &Frame,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
-        let id = sage_acp_core::adapter::response_id_for_discard(frame)
-            .ok_or(AdapterRuntimeError::Frame)?;
+        let id = sage_acp_core::response_id_for_discard(frame).ok_or(AdapterRuntimeError::Frame)?;
         self.accept_oversized_response(id)?;
         AdapterBatch::new(vec![AdapterEvent::Absorbed], Vec::new())
     }
@@ -51,7 +48,7 @@ impl HarnessAdapter for StandardAcpRuntime {
             .is_some_and(|pending| pending.request_id == id)
         {
             self.pending_native_read = None;
-            self.native_rpc_reply = Some(sage_acp_core::goal::NativeRpcReply::TooLarge);
+            self.native_rpc_reply = Some(sage_acp_core::NativeRpcReply::TooLarge);
             return Ok(());
         }
         Err(AdapterRuntimeError::Frame)
@@ -67,7 +64,7 @@ impl HarnessAdapter for StandardAcpRuntime {
     fn recover_structural_frame(
         &mut self,
         frame: &Frame,
-        error: sage_acp_core::transport::StructuralError,
+        error: sage_acp_core::StructuralError,
         resources: &dyn SharedResourceMapper,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
         if let Ok(batch) = self.discard_invalid_response(frame) {
@@ -108,14 +105,10 @@ impl HarnessAdapter for StandardAcpRuntime {
         let value =
             serde_json::from_slice(frame.as_bytes()).map_err(|_| AdapterRuntimeError::Frame)?;
         let active = self.active.as_mut().ok_or(AdapterRuntimeError::Frame)?;
-        sage_acp_core::command_list::surface::update_commands(
-            &value,
-            active.external_id.as_str(),
-            &mut active.commands,
-        )
-        .map(|_| ())
+        sage_acp_core::update_commands(&value, active.external_id.as_str(), &mut active.commands)
+            .map(|_| ())
     }
-    fn available_commands(&self) -> std::sync::Arc<sage_acp_core::command_list::CommandState> {
+    fn available_commands(&self) -> std::sync::Arc<sage_acp_core::CommandState> {
         self.active
             .as_ref()
             .map_or_else(std::sync::Arc::default, |a| {
@@ -137,7 +130,7 @@ impl HarnessAdapter for StandardAcpRuntime {
     }
     fn prepare_goal_command(
         &mut self,
-        action: &sage_acp_core::goal::GoalAction,
+        action: &sage_acp_core::GoalAction,
     ) -> Result<bool, AdapterRuntimeError> {
         self.prepare_goal(action)
     }
@@ -194,7 +187,7 @@ impl HarnessAdapter for StandardAcpRuntime {
     fn usage(&self) -> Option<std::sync::Arc<sage_acp_protocol::usage::UsageCell>> {
         self.usage_cell.clone()
     }
-    fn refusal_detail(&self) -> Option<sage_acp_core::adapter::RefusalDetail> {
+    fn refusal_detail(&self) -> Option<sage_acp_core::RefusalDetail> {
         self.refusal_detail.clone()
     }
 

@@ -96,9 +96,7 @@ impl AppState {
             .unwrap_or(false)
     }
 
-    fn discover_harnesses(
-        app: &tauri::AppHandle,
-    ) -> Vec<sage_acp_core::harness_discovery::InstalledHarness> {
+    fn discover_harnesses(app: &tauri::AppHandle) -> Vec<sage_acp_core::InstalledHarness> {
         use tauri::Emitter;
         let state = app.state::<AppState>();
         crate::commands::settings::custom_acp_agents::apply_saved(&state);
@@ -106,9 +104,7 @@ impl AppState {
         let binary_overrides =
             crate::commands::settings::harness_overrides::binary_overrides(&state.settings);
         let presence =
-            sage_acp_core::harness_discovery::discover_installed_harness_presence_with_overrides(
-                &binary_overrides,
-            );
+            sage_acp_core::discover_installed_harness_presence_with_overrides(&binary_overrides);
         state
             .harnesses
             .apply_presence_with_sources(presence.clone());
@@ -117,7 +113,7 @@ impl AppState {
             state.harnesses.onboarding_definitions(),
         );
         let discovered = std::thread::scope(|_scope| {
-            sage_acp_core::harness_discovery::enrich_installed_harness_versions_each_with_sources(
+            sage_acp_core::enrich_installed_harness_versions_each_with_sources(
                 &presence,
                 &state.harness_version_cache,
                 |(probed, source)| {

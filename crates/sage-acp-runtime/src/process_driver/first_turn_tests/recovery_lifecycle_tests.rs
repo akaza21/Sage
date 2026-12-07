@@ -1,11 +1,9 @@
 use super::*;
-use crate::{
-    EgressTransport, JournalHandle, JournalLane, ProjectionMailbox, ProjectionPublisher,
-    SendCoordinator,
-};
-use sage_acp_core::terminal_detail;
+use crate::{JournalHandle, JournalLane, ProjectionMailbox, ProjectionPublisher, SendCoordinator};
+use sage_acp_core::EgressTransport;
+use sage_acp_core::runtime_lost;
 use sage_acp_protocol::scheduler::{Scheduler, SchedulerError};
-use sage_acp_store::store::{
+use sage_acp_store::{
     AcpStore, RecoverRuntimeCommand, StoreCommit, StoreError, StoreMutation, StoreMutationResult,
 };
 
@@ -113,7 +111,7 @@ impl Harness {
                     next_model_cursor: None,
                 },
             ),
-            idle_decoder: sage_acp_core::transport::IncrementalFrameDecoder::new(),
+            idle_decoder: sage_acp_core::IncrementalFrameDecoder::new(),
             transport,
             control: NoChildProcessControl {
                 zero_checks: Arc::new(AtomicUsize::new(0)),
@@ -229,7 +227,7 @@ impl Harness {
             .submit_worker(WorkerCommand::ObserveSend {
                 owner: self.owner.clone(),
                 turn_id,
-                observation: sage_acp_store::store::SendObservation::CompleteBytes,
+                observation: sage_acp_store::SendObservation::CompleteBytes,
             })
             .unwrap();
         state = self.step(state).await;
@@ -467,7 +465,7 @@ fn completed_reusable_zero_park_retains_proof_on_coordinator_rejection() {
                     chat_id: harness.chat_id.clone(),
                     session_id: harness.session_id.clone(),
                     runtime_epoch: harness.epoch,
-                    terminal_reason: terminal_detail::runtime_lost(TreeExit::Cancelled, None, None),
+                    terminal_reason: runtime_lost(TreeExit::Cancelled, None, None),
                     now_millis: harness.now_millis + 50,
                 }),
                 u64::try_from(sage_core::time::now_millis()).unwrap() + 5_000,

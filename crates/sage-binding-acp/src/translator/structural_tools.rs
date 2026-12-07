@@ -17,7 +17,7 @@ use super::diff_records::DiffObservation;
 use super::{
     AdapterEvent, MAX_TRACKED_TOOLS, ResourceMapper, StandardAcpTranslator, TranslationError,
 };
-use sage_acp_core::sanitize::normalized_label_text;
+use sage_acp_core::normalized_label_text;
 
 #[derive(Debug, Default)]
 pub(super) struct StructuralToolState {

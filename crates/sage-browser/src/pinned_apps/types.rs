@@ -5,9 +5,9 @@ use crate::{admission::admit_url, error::PinnedAppError};
 
 pub const FILE_NAME: &str = "browser-pinned-apps.sqlite";
 pub const MAX_PINNED_APPS: usize = 64;
-pub const MAX_KEEP_ALIVE: usize = 2;
-pub const MAX_TITLE_CHARS: usize = 128;
-pub const MAX_URL_BYTES: usize = 2048;
+pub(crate) const MAX_KEEP_ALIVE: usize = 2;
+pub(crate) const MAX_TITLE_CHARS: usize = 128;
+pub(crate) const MAX_URL_BYTES: usize = 2048;
 pub(crate) const MAX_ICON_BYTES: usize = 24 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

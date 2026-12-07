@@ -1,8 +1,4 @@
-use sage_acp_core::{
-    adapter::{HarnessAdapter, ResourceMapper},
-    redaction::sanitize_diagnostic_text,
-    transport::Frame,
-};
+use sage_acp_core::{Frame, HarnessAdapter, ResourceMapper, sanitize_diagnostic_text};
 
 use super::super::{
     AdapterPump, STDOUT_PREAMBLE_MAX_BYTES, STDOUT_PREAMBLE_MAX_LINES,

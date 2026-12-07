@@ -6,7 +6,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::state::AppState;
-use sage_acp_core::command_list::CommandsChangedV1;
+use sage_acp_core::CommandsChangedV1;
 
 const CHANGED_EVENT: &str = "draft-commands-changed-v1";
 
@@ -78,10 +78,8 @@ fn changed(app: &AppHandle, harness_id: &str) {
 }
 
 fn session_harness(state: &AppState, owner: &RuntimeOwner) -> Option<String> {
-    let binding = sage_acp_store::store::queries::session_binding_id(
-        &state.database.connection(),
-        owner.session_id.as_str(),
-    )
-    .ok()??;
+    let binding =
+        sage_acp_store::session_binding_id(&state.database.connection(), owner.session_id.as_str())
+            .ok()??;
     state.harnesses.harness_id_for_binding(&binding)
 }

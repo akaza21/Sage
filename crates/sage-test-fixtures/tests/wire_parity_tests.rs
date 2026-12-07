@@ -4,17 +4,14 @@ use sage_acp_protocol::{
     intent::{NormalizedPayload, ToolCategory},
     lifecycle::{ItemLifecycle, ToolState},
 };
-use sage_binding_acp::{
-    profile_for,
-    translator::{AdapterEvent, StandardAcpTranslator},
-};
+use sage_binding_acp::{StandardAcpEvent as AdapterEvent, StandardAcpTranslator, profile_for};
 use sage_test_fixtures::replay_native;
 use serde_json::{Value, json};
 
 const SESSION: &str = "fixture-persisted-session-1";
 const FORK: &str = "fixture-fork-session-1";
 
-use sage_acp_core::adapter::NoResources as NoFiles;
+use sage_acp_core::NoResources as NoFiles;
 
 fn lines(requests: &[Value]) -> String {
     requests

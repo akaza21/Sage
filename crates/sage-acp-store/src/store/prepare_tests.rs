@@ -22,7 +22,7 @@ fn prepare_commits_turn_user_item_and_send_intent_atomically() {
 #[test]
 fn prepare_records_sent_images_as_user_items_right_after_the_prompt() {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
-    use sage_acp_core::prompt_images::{ImagePreview, PromptImage, PromptImages};
+    use sage_acp_core::{ImagePreview, PromptImage, PromptImages};
     use sage_acp_protocol::intent::{ImageMediaType, ImageSource, NormalizedPayload};
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\nsent-image";
     const THUMB: &[u8] = b"\x89PNG\r\n\x1a\nthumbnail";

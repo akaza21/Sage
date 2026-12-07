@@ -5,12 +5,12 @@ use crate::service::browser_attached::{
 use crate::test_support::BrowserDocumentFixture;
 use sage_acp_protocol::contract::SageServerRequestId;
 use sage_acp_runtime::{BoundedThread, JournalHandle, SessionCoordinator};
-use sage_acp_store::store::{
+use sage_acp_store::{
     AcpStore, DatabaseAcpStore, StoreCommit, StoreError, StoreMutation, StoreMutationResult,
 };
 use sage_browser::{
-    BrowserCapability, BrowserFailure, BrowserRequest, BrowserResult, FakeBrowserCapability,
-    permission::{BrowserCapabilityDispatch, BrowserDispatchPermit, PendingBrowserResult},
+    BrowserCapability, BrowserCapabilityDispatch, BrowserDispatchPermit, BrowserFailure,
+    BrowserRequest, BrowserResult, FakeBrowserCapability, PendingBrowserResult,
 };
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
@@ -84,7 +84,7 @@ impl AcpStore for CausalStore {
                 .unwrap();
         }
         if matches!(batch, [StoreMutation::AdapterInboundBatch(_)]) {
-            let page = sage_acp_store::store::load_chat_page(
+            let page = sage_acp_store::load_chat_page(
                 &self.database.connection(),
                 self.project.clone(),
                 self.chat.clone(),
@@ -153,7 +153,7 @@ impl BrowserSessionContext for Context {
     fn settled_tab(&self, label: &str) -> Result<(String, u64), BrowserTabQueryError> {
         self.document
             .settled_tab(label)
-            .map_err(BrowserTabQueryError)
+            .map_err(|_| BrowserTabQueryError::TabUnavailable)
     }
 }
 
@@ -172,11 +172,7 @@ pub(super) struct Port {
 
 impl AttachedTabFactory<Context> for Factory {
     type Port<'a> = Port;
-    fn port<'a>(
-        &'a mut self,
-        context: &'a Context,
-        _: sage_browser::attachment::AttachmentLease,
-    ) -> Port {
+    fn port<'a>(&'a mut self, context: &'a Context, _: sage_browser::AttachmentLease) -> Port {
         Port {
             trace: self.0.clone(),
             context: context.clone(),

@@ -12,7 +12,7 @@ use sage_db::database::Database;
 
 use super::AcpService;
 pub use crate::error::AcpHostError;
-use sage_acp_core::mcp::McpAdmission;
+use sage_acp_core::McpAdmission;
 
 pub type HostFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 

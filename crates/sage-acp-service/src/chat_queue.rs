@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::attached_context::{AttachedContext, AttachedContexts};
 use sage_db::database::Database;
 use sage_images::verify_image_reference;
-use sage_workbench_store::chat_queue::{
+use sage_workbench_store::{
     load_project_queued_prompts_store, replace_chat_queued_prompts_store,
     verify_queued_image_identity,
 };

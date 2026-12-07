@@ -47,7 +47,7 @@ fn committed_cancellation_is_an_intentional_shutdown_before_terminal_acknowledge
                     next_model_cursor: None,
                 },
             ),
-            idle_decoder: sage_acp_core::transport::IncrementalFrameDecoder::new(),
+            idle_decoder: sage_acp_core::IncrementalFrameDecoder::new(),
             transport: Transport(Mutex::new(VecDeque::new())),
             control: NoChildProcessControl {
                 zero_checks: Arc::new(AtomicUsize::new(0)),
@@ -118,7 +118,7 @@ fn committed_cancellation_is_an_intentional_shutdown_before_terminal_acknowledge
         step!(WorkerCommand::ObserveSend {
             owner: owner.clone(),
             turn_id: turn_id.clone(),
-            observation: sage_acp_store::store::SendObservation::CompleteBytes,
+            observation: sage_acp_store::SendObservation::CompleteBytes,
         });
         step!(WorkerCommand::BeginCancel(HostCancelIntent {
             owner,

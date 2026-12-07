@@ -1,10 +1,7 @@
 use std::sync::Arc;
 
 use crate::request::{OutgoingRequest, RequestError};
-use sage_acp_core::{
-    prompt::Prompt,
-    prompt_images::{ImagePreview, PromptImage, PromptImages},
-};
+use sage_acp_core::{ImagePreview, Prompt, PromptImage, PromptImages};
 use sage_acp_protocol::{contract::RequiredText, intent::ImageMediaType};
 use sage_core::limits::ECHOED_PROMPT_IMAGE_TOTAL_BYTES;
 
@@ -47,7 +44,7 @@ fn images_at_the_echoed_bound_fit_and_beyond_it_are_refused() {
     let half = ECHOED_PROMPT_IMAGE_TOTAL_BYTES / 2;
     let request = turn_start(&prompt(&[half, half])).expect("at the bound");
     assert!(request.bytes.len() > sage_core::limits::LIMITS.wire.frame_bytes as usize / 2);
-    assert!(sage_acp_core::transport::OutboundFrame::new_prompt(request.bytes).is_ok());
+    assert!(sage_acp_core::OutboundFrame::new_prompt(request.bytes).is_ok());
     assert!(matches!(
         turn_start(&prompt(&[half, half + 1])),
         Err(RequestError::FrameBytes)

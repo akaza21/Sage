@@ -1,5 +1,5 @@
 use crate::{HostError, SqliteAdapterBatchJournal};
-use sage_acp_core::adapter::{HarnessAdapter, ResourceMapper};
+use sage_acp_core::{HarnessAdapter, ResourceMapper};
 
 use super::super::{
     CoordinatorZeroToken, DriverError, PreparedProcessWrite, PreparedWriteError,
@@ -13,7 +13,7 @@ const HANDOFF_STDOUT_READS: usize = 4;
 pub(super) async fn accept_terminal_once<A, R, T, C, Auth>(
     active: PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>,
     owner: sage_acp_protocol::scheduler::RuntimeOwner,
-    cursor: sage_acp_store::store::AdapterTurnCursor,
+    cursor: sage_acp_store::AdapterTurnCursor,
     context: &FirstTurnWorkerContext<Auth>,
     envelope: WorkerEnvelope,
 ) -> FirstTurnWorkerState<A, R, T, C>
@@ -91,7 +91,7 @@ type PreparedTurnWriteFailure<A, R, T, C> = Box<
 fn terminal_recovery<A, R, T, C>(
     failure: PreparedTurnWriteFailure<A, R, T, C>,
     owner: sage_acp_protocol::scheduler::RuntimeOwner,
-    cursor: sage_acp_store::store::AdapterTurnCursor,
+    cursor: sage_acp_store::AdapterTurnCursor,
     envelope: WorkerEnvelope,
 ) -> FirstTurnWorkerState<A, R, T, C>
 where

@@ -2,10 +2,8 @@ use crate::chat::lifecycle::ChatRenameStore;
 use crate::chat::lifecycle::insert_new_chat;
 use crate::project_registry::create::ProjectCreateStore;
 use crate::workbench::persistence::store::WorkbenchStore;
-use sage_acp_core::chat_title::SIDE_CHAT_ID_PREFIX;
-use sage_acp_store::chat_title::{
-    apply_harness_title_in, auto_title_first_prompt_in, clear_harness_title_in,
-};
+use sage_acp_core::SIDE_CHAT_ID_PREFIX;
+use sage_acp_store::{apply_harness_title_in, auto_title_first_prompt_in, clear_harness_title_in};
 use sage_db::database::Database;
 
 struct Fixture {
@@ -192,7 +190,7 @@ fn harness_titles_are_sanitized_and_bounded() {
     let (title, _, _) = fixture.shown();
     assert_eq!(
         title.strip_prefix("Chat: ").unwrap().len(),
-        sage_acp_core::chat_title::MAX_CHAT_TITLE_BYTES
+        sage_acp_core::MAX_CHAT_TITLE_BYTES
     );
 }
 

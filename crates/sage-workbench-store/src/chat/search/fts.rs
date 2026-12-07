@@ -166,7 +166,7 @@ pub(super) fn load_fts_matches(
             cached.as_deref()
         } else {
             let found = map_deadline(
-                sage_acp_store::store::legacy_welcome::turn_id(connection, &hit.chat_id),
+                sage_acp_store::legacy_welcome_turn_id(connection, &hit.chat_id),
                 started,
                 deadline,
             )?;
@@ -187,7 +187,7 @@ pub(super) fn load_fts_matches(
                 .query_row(
                     concat!(
                         "SELECT EXISTS(SELECT 1 FROM turns t WHERE t.session_id=?1 AND t.id=?2 AND ",
-                        sage_acp_store::store::turn_undo::visible_turn!("t.session_id", "t.id"),
+                        sage_acp_store::visible_turn!("t.session_id", "t.id"),
                         ")"
                     ),
                     params![&hit.session_id, &hit.turn_id],

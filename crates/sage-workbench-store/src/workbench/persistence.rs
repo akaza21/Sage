@@ -8,35 +8,23 @@ use sage_core::{
 use sage_db::error::SqliteResultExt;
 use serde_json::json;
 
-use crate::project_registry::ProjectRegistryStore;
-use crate::session_events::SessionEventStore;
 use crate::{
-    chat::archive::archived_chats_in,
-    chat::lifecycle::{attach_chat_tab_in, durable_chat_title_in},
+    chat_rows::{attach_chat_tab_in, durable_chat_title_in},
     workbench::restore::{
-        restore_layout, validate_layout_tab_repository, validate_resource_for_project,
-        validate_root_membership, validate_tab_projection,
+        validate_layout_tab_repository, validate_resource_for_project, validate_root_membership,
+        validate_tab_projection,
     },
 };
-use sage_db::database::Database;
-use sage_domain::{
-    chat::ProjectLayoutRequest,
-    project::{BootstrapSnapshot, ProjectSwitchRequest},
-    repository::ProjectRepositoryStatus,
-};
-use sage_project::MAX_PROJECTS;
+use sage_domain::chat::ProjectLayoutRequest;
 
-use self::bootstrap::{
-    active_project_in, empty_snapshot, load_chat_id, load_session, restore_harnesses,
-};
-
-pub mod bootstrap;
-pub mod store;
+pub(crate) mod bootstrap;
+pub(crate) mod harness_catalog;
+pub(crate) mod store;
 
 #[cfg(test)]
 use self::store::WorkbenchStore;
 
-use sage_acp_store::persisted_limits::MAX_RESTORED_TABS;
+use sage_acp_store::MAX_RESTORED_TABS;
 
 pub(crate) fn persist_layout_in(
     transaction: &rusqlite::Transaction<'_>,
@@ -71,8 +59,7 @@ pub(crate) fn persist_layout_in(
         };
         let owner_chat_id = if tab.kind == "browser" {
             tab.owner_chat_id.as_deref().filter(|id| {
-                crate::chat::lifecycle::validate_chat_identifier("Browser owner Chat ID", id)
-                    .is_ok()
+                crate::chat_rows::validate_chat_identifier("Browser owner Chat ID", id).is_ok()
             })
         } else if tab.owner_chat_id.is_some() {
             return Err(AppError::InvalidRequest(

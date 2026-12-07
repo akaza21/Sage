@@ -46,12 +46,12 @@ use helpers::{lock_acp_context, mutation_response, snapshot_for};
 use tauri::State;
 
 use crate::state::AppState;
-use sage_acp_service::ipc::{
+use sage_acp_service::{
     AcpIpcError, AcpMutationResponse, ActivateAcpSessionRequest, CancelAcpTurnRequest,
     CloseAcpSessionRequest, GetAcpChatPageRequest, SendAcpTurnFailure, SendAcpTurnRequest,
     StartAcpSessionRequest, SteerAcpTurnRequest,
 };
-use sage_acp_store::projection::AcpChatPage;
+use sage_acp_store::AcpChatPage;
 
 #[tauri::command]
 pub(crate) async fn get_acp_chat_page(
@@ -73,7 +73,7 @@ pub(crate) async fn get_acp_chat_page_inner(
         lock_acp_context(state, &request.project_id, request.project_generation).await?;
     let authoritative_bootstrap = request.cursor.is_none();
     if let Some(child) = request.fork_history_for {
-        return sage_acp_store::store::load_fork_history(
+        return sage_acp_store::load_fork_history(
             &state.database.read_connection(),
             request.project_id,
             request.chat_id,

@@ -1,20 +1,18 @@
 pub(crate) mod cipher;
-pub mod clipboard;
+pub(crate) mod clipboard;
 pub(crate) mod csv_import;
 #[cfg(test)]
 mod csv_tests;
-pub mod file_identity;
+pub(crate) mod file_identity;
 pub(crate) mod imported_file;
 pub(crate) mod key_store;
-pub mod origin;
-pub mod secret;
-pub mod state;
-pub mod store;
+pub(crate) mod origin;
+pub(crate) mod secret;
+pub(crate) mod state;
+pub(crate) mod store;
 #[cfg(test)]
 mod tests;
 pub(crate) mod vault_lock;
-
-pub use state::PasswordsState;
 
 const MAX_USERNAME_BYTES: usize = 4 * 1024;
 const MAX_PASSWORD_BYTES: usize = 1024;
@@ -57,7 +55,7 @@ pub enum VaultError {
 
 pub type VaultResult<T> = Result<T, VaultError>;
 
-pub trait Cancellation {
+pub(crate) trait Cancellation {
     fn cancelled(&self) -> bool;
 
     fn commit(&self, write: impl FnOnce() -> VaultResult<()>) -> VaultResult<()>

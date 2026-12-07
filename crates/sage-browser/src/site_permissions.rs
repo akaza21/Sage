@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::admission::admit_url;
-pub use crate::error::{SitePermissionError, SitePermissionStoreError};
+pub(crate) use crate::error::{SitePermissionError, SitePermissionStoreError};
 
 pub const MAX_SITE_PERMISSIONS: usize = 256;
 pub const MAX_SITE_ORIGIN_BYTES: usize = 512;

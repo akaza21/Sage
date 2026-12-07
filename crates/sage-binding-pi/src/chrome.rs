@@ -10,7 +10,7 @@ use serde_json::Value;
 use std::time::{Duration, Instant};
 
 use super::decode::redact_structured_text;
-use sage_acp_core::redaction::text::{clip_display, neutralized};
+use sage_acp_core::{clip_display, neutralized};
 
 type Key = RequiredText<CHROME_KEY_BYTES>;
 

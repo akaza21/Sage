@@ -1,6 +1,6 @@
 use sha2::{Digest, Sha256};
 
-pub fn legacy_binding_digest(binding_id: &str, harness_version: &Option<String>) -> String {
+pub(crate) fn legacy_binding_digest(binding_id: &str, harness_version: &Option<String>) -> String {
     let mut hash = Sha256::new();
     hash.update(b"sage-legacy-binding-v1\0");
     hash.update([1]);

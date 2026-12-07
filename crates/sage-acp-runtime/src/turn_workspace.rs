@@ -26,9 +26,7 @@ pub use background::{
     cancel_background_capture, is_background_capture_active, publish_captured_baseline,
     spawn_background_capture,
 };
-pub use sage_acp_store::store::workspace_settle::{
-    TurnWorkspaceChange, TurnWorkspaceChanges, TurnWorkspaceOperation,
-};
+use sage_acp_store::{TurnWorkspaceChange, TurnWorkspaceChanges, TurnWorkspaceOperation};
 pub const FAILED_BASELINE_JSON: &str = r#"{"captureFailed":true}"#;
 pub const PENDING_BASELINE_JSON: &str = r#"{"capturePending":true}"#;
 #[cfg(any(test, feature = "test-support"))]
@@ -40,9 +38,8 @@ pub use capture::{
 };
 pub(crate) use ledger::publish_baseline;
 pub use ledger::{forget_unprepared, load, publish_baseline_failure, remember, remember_pending};
-pub use sage_acp_store::store::workspace_settle::invalidate_active;
 #[cfg(test)]
-pub(crate) use sage_acp_store::store::workspace_settle::settle_terminal;
+pub(crate) use sage_acp_store::settle_terminal;
 #[cfg(test)]
 pub(crate) use terminal_capture::freeze_session_for_test;
 pub use terminal_capture::prepare_terminal;

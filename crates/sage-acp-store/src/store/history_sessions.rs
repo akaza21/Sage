@@ -115,7 +115,7 @@ pub fn permission_requests_supported(
             sage_acp_protocol::codex_protocol::speaks_pinned_protocol(
                 capabilities.protocol_version.as_str(),
             ) && capabilities.active_turn_steer
-                && sage_acp_core::access_policy::CODEX_ASK_NATIVE_APPROVAL_PROVEN
+                && sage_acp_core::CODEX_ASK_NATIVE_APPROVAL_PROVEN
         }
         "claude-agent-acp" | "claude-code-sdk" | "cursor-agent-acp" | "opencode-acp"
         | "gemini-cli-acp" => true,

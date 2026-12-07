@@ -1,6 +1,4 @@
-use sage_acp_core::adapter::{
-    AdapterBatchBuilder, AdapterEvent as SharedEvent, AdapterRuntimeError,
-};
+use sage_acp_core::{AdapterBatchBuilder, AdapterEvent as SharedEvent, AdapterRuntimeError};
 
 use super::super::super::translator::AdapterEvent as StandardEvent;
 use super::StandardAcpRuntime;

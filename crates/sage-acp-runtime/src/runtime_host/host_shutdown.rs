@@ -7,7 +7,7 @@ use super::types::{HostCommand, HostError, HostOutcome};
 
 impl RuntimeHost {
     pub fn close_deadline() -> Instant {
-        Instant::now() + sage_acp_core::process::graceful_exit::close_budget()
+        Instant::now() + sage_acp_core::close_budget()
     }
 
     pub fn shutdown(&self, deadline: Instant) -> Result<(), HostError> {

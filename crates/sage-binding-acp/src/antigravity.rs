@@ -6,10 +6,8 @@ use std::{
 use sage_acp_protocol::usage::{UsageCell, UsageSnapshot};
 use sage_domain::harness::{ModelOption, OfferedAuthMethod};
 
-use sage_acp_core::harness_discovery::{
-    InstalledHarness, authentic_regular_file, cached_sha256_file,
-};
-use sage_acp_core::release_version::ReleaseVersion;
+use sage_acp_core::ReleaseVersion;
+use sage_acp_core::{InstalledHarness, authentic_regular_file, cached_sha256_file};
 
 use super::{
     AdmittedStandardAcpBinding, StandardAcpArtifact, StandardAcpArtifactProvenance,

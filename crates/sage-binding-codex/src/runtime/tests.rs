@@ -10,13 +10,9 @@ use super::*;
 use crate::CodexProjectRootAuthority;
 use crate::Platform;
 use sage_acp_core::{
-    adapter::{
-        AdapterCommand, AdapterEvent, AdapterIdentity, AdapterRuntimeError, EgressResolution,
-        HarnessAdapter, ResourceMapper,
-    },
-    prompt::Prompt,
-    test_support::{FixedMapper, json_frame, prompt_command},
-    transport::{Frame, IncrementalFrameDecoder},
+    AdapterCommand, AdapterEvent, AdapterIdentity, AdapterRuntimeError, EgressResolution, Frame,
+    HarnessAdapter, IncrementalFrameDecoder, Prompt, ResourceMapper, test_support::FixedMapper,
+    test_support::json_frame, test_support::prompt_command,
 };
 use sage_acp_protocol::access_mode::SessionAccessMode;
 #[cfg(windows)]
@@ -603,7 +599,7 @@ fn catalog_effort_byte_bound_survives_configuration_and_turn_start() {
 
 #[test]
 fn codex_thinking_change_is_local_and_reaches_the_next_turn_start() {
-    use sage_acp_core::{config_channel::ConfigChannel, runtime::NativeRuntime};
+    use sage_acp_core::{ConfigChannel, NativeRuntime};
     use std::sync::Arc;
     let (runtime, ready) = astra_catalog(
         new_session(ASTRA),
@@ -1190,7 +1186,7 @@ fn observed_goal_cleared_notification_is_ignored_during_ready_handoff() {
 #[cfg(windows)]
 #[test]
 fn admitted_observed_codex_hydrates_goal_and_bounds_existing_mutations() {
-    use sage_acp_core::goal::{GoalAction, NativeRpcReply};
+    use sage_acp_core::{GoalAction, NativeRpcReply};
     let goal = |status: &str| {
         json!({
             "objective":"Ship safely","status":status,"tokenBudget":1000,
@@ -1398,7 +1394,7 @@ fn runtime_retains_admission_authority_and_frozen_environment_until_teardown() {
 fn admitted_runtime_builds_the_exact_contained_app_server_launch_contract() {
     use std::ffi::OsStr;
 
-    use sage_acp_core::process::RequiredContainment;
+    use sage_acp_core::RequiredContainment;
 
     let registration = crate::CodexBindingRegistration::admitted_for_test();
     let binding = registration.refresh().unwrap();
@@ -2069,7 +2065,7 @@ fn a_turn_end_drains_every_open_reply_whole_before_its_terminal_event() {
 fn replies_open_when_the_output_ends_drain_whole_in_bounded_batches() {
     for count in [128, 129] {
         let mut runtime = open_replies(count);
-        let mut replies = sage_acp_core::adapter::HeldOutput::of(
+        let mut replies = sage_acp_core::HeldOutput::of(
             runtime.unfinished_replies().expect("unfinished replies"),
         );
         let first = replies.next_batch().expect("batch").expect("a reply");
@@ -2772,7 +2768,7 @@ fn slash_commands_are_empty_when_codex_has_not_advertised_any() {
 
 #[test]
 fn pump_tolerates_dense_and_oversized_codex_notifications_while_failing_closed_on_requests() {
-    use sage_acp_core::transport::StructuralError;
+    use sage_acp_core::StructuralError;
 
     let mut runtime = fixture_runtime();
     ready(&mut runtime);
@@ -2834,10 +2830,7 @@ fn pump_tolerates_dense_and_oversized_codex_notifications_while_failing_closed_o
         .as_bytes()
         .chunks(8_192)
         .find_map(|chunk| req_decoder.push_chunk(chunk).err());
-    assert_eq!(
-        req_err,
-        Some(sage_acp_core::transport::FrameError::Oversize)
-    );
+    assert_eq!(req_err, Some(sage_acp_core::FrameError::Oversize));
 
     let done = runtime.feed_ok(turn_completed("turn-1", "completed"));
     assert!(turn_is(&done, TurnState::Completed));

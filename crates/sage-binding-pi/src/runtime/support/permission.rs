@@ -1,14 +1,14 @@
 use serde_json::json;
 
-use sage_acp_core::adapter::{AdapterEgress, AdapterRuntimeError, EgressToken};
+use sage_acp_core::{AdapterEgress, AdapterRuntimeError, EgressToken};
 use sage_acp_protocol::{contract::SageServerRequestId, permissions::PermissionDecision};
 
 use super::super::{DenyIntent, DenyStage, PiRuntime};
 use super::identity::external;
 use crate::bridge::files::Prepared;
 use crate::translator::ANSWER_ID;
-use sage_acp_core::adapter::AdapterEvent;
-use sage_acp_core::elicitation_form;
+use sage_acp_core::AdapterEvent;
+use sage_acp_core::question_payload;
 use sage_acp_protocol::{
     contract::{BoundedVec, SafeText},
     intent::{NormalizedPayload, ToolCategory},
@@ -36,20 +36,14 @@ impl PiRuntime {
             self.questions.reply_pending = true;
             self.questions.visible = None;
             self.questions.settling = Some(request_id.as_str().to_owned());
-            return sage_acp_core::later_permission::resolve_later_permission(
-                request_id,
-                &decision,
-                Some(reply),
-            )
-            .map_err(|_| AdapterRuntimeError::LaterPermissionMiss)?
-            .ok_or(AdapterRuntimeError::LaterPermissionMiss);
+            return sage_acp_core::resolve_later_permission(request_id, &decision, Some(reply))
+                .map_err(|_| AdapterRuntimeError::LaterPermissionMiss)?
+                .ok_or(AdapterRuntimeError::LaterPermissionMiss);
         }
         let reply = match decision {
             PermissionDecision::Ask => {
-                let _ = sage_acp_core::later_permission::resolve_later_permission(
-                    request_id, &decision, None,
-                )
-                .map_err(|_| AdapterRuntimeError::LaterPermissionMiss)?;
+                let _ = sage_acp_core::resolve_later_permission(request_id, &decision, None)
+                    .map_err(|_| AdapterRuntimeError::LaterPermissionMiss)?;
                 return Err(AdapterRuntimeError::Operation);
             }
             PermissionDecision::AllowOnce => {
@@ -69,7 +63,7 @@ impl PiRuntime {
                     }
                 };
                 let bytes = serde_json::to_vec(&body).map_err(|_| AdapterRuntimeError::Frame)?;
-                let frame = sage_acp_core::transport::OutboundFrame::new(bytes)
+                let frame = sage_acp_core::OutboundFrame::new(bytes)
                     .map_err(|_| AdapterRuntimeError::Frame)?;
                 AdapterEgress::new(frame, EgressToken::protocol_notification())
             }
@@ -86,7 +80,7 @@ impl PiRuntime {
                     .translator
                     .take_pending_ui()
                     .ok_or(AdapterRuntimeError::LaterPermissionMiss)?;
-                let frame = sage_acp_core::transport::OutboundFrame::new(
+                let frame = sage_acp_core::OutboundFrame::new(
                     serde_json::to_vec(
                         &json!({"type":"extension_ui_response","id":pending.id,"cancelled":true}),
                     )
@@ -102,13 +96,9 @@ impl PiRuntime {
         self.questions.reply_pending = true;
         self.questions.visible = None;
         self.questions.settling = Some(request_id.as_str().to_owned());
-        sage_acp_core::later_permission::resolve_later_permission(
-            request_id,
-            &decision,
-            Some(reply),
-        )
-        .map_err(|_| AdapterRuntimeError::LaterPermissionMiss)?
-        .ok_or(AdapterRuntimeError::LaterPermissionMiss)
+        sage_acp_core::resolve_later_permission(request_id, &decision, Some(reply))
+            .map_err(|_| AdapterRuntimeError::LaterPermissionMiss)?
+            .ok_or(AdapterRuntimeError::LaterPermissionMiss)
     }
 }
 
@@ -152,8 +142,8 @@ impl PiRuntime {
             }
         };
         let bytes = serde_json::to_vec(&body).map_err(|_| AdapterRuntimeError::Frame)?;
-        let frame = sage_acp_core::transport::OutboundFrame::new(bytes)
-            .map_err(|_| AdapterRuntimeError::Frame)?;
+        let frame =
+            sage_acp_core::OutboundFrame::new(bytes).map_err(|_| AdapterRuntimeError::Frame)?;
         Ok(Some(AdapterEgress::new(
             frame,
             EgressToken::protocol_notification(),
@@ -185,7 +175,7 @@ impl PiRuntime {
             .map(|form| {
                 let mut form = form.clone();
                 form.auto_resolution_ms = pending.remaining_ms(self.translator.question_now());
-                elicitation_form::question_payload("Answer the Pi extension's question", None, form)
+                question_payload("Answer the Pi extension's question", None, form)
                     .map(|mut payload| {
                         if confirmation
                             && let NormalizedPayload::PermissionRequest {

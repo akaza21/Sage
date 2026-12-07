@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
-pub use crate::error::PageCaptureError;
+pub(crate) use crate::error::PageCaptureError;
 use crate::{BrowserFailure, redact_console, redact_url, safe_page_text};
 
 use super::super::snapshot::project;

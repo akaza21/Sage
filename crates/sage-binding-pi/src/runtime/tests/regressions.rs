@@ -742,7 +742,7 @@ fn pi_read_only_search_builtins_and_mcp_tools_project_shared_categories() {
         root: PathBuf,
         canonical_root: PathBuf,
     }
-    impl sage_acp_core::adapter::ResourceMapper for RootMapper {
+    impl sage_acp_core::ResourceMapper for RootMapper {
         fn map_existing(
             &self,
             path: &str,

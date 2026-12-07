@@ -4,7 +4,7 @@ use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId, SageChatId, 
 use sage_acp_runtime::{
     HostCancelIntent, HostCloseIntent, HostError, HostPromptIntent, PromptWrite, RuntimeEngine,
 };
-use sage_acp_store::store::AdapterTurnCursor;
+use sage_acp_store::AdapterTurnCursor;
 
 use super::*;
 

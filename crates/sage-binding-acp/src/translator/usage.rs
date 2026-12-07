@@ -173,9 +173,8 @@ fn sanitize_limit_message(raw: &str, max_bytes: usize) -> String {
         return "Usage limit reached".to_owned();
     }
     let pre_clipped = sage_core::text::clip_utf8(trimmed, max_bytes);
-    let redacted =
-        sage_acp_core::redaction::text::redact_reply("usageLimitMessage", pre_clipped, max_bytes)
-            .unwrap_or_else(|_| sage_acp_core::redaction::sanitize_diagnostic_text(pre_clipped));
+    let redacted = sage_acp_core::redact_reply("usageLimitMessage", pre_clipped, max_bytes)
+        .unwrap_or_else(|_| sage_acp_core::sanitize_diagnostic_text(pre_clipped));
     let cleaned: String = redacted
         .chars()
         .map(|ch| {

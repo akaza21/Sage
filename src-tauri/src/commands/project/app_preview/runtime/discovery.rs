@@ -15,7 +15,7 @@ use sage_project::RootRecord;
 use super::error::PreviewError;
 #[cfg(test)]
 use super::lifecycle;
-use sage_acp_core::package_manifest::{PackageManifestError, read_bounded_package_manifest};
+use sage_acp_core::{PackageManifestError, read_bounded_package_manifest};
 
 const MAX_DEPTH: usize = PREVIEW_LIMITS.discovery_depth as usize;
 const MAX_PACKAGES_PER_ROOT: usize = PREVIEW_LIMITS.packages_per_root as usize;

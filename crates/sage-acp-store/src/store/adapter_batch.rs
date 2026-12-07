@@ -1,6 +1,6 @@
 use rusqlite::Transaction;
 
-use sage_acp_core::host::ActivityRole;
+use sage_acp_core::ActivityRole;
 use sage_acp_protocol::{
     contract::{
         EntityRevision, ProjectionRevision, RequiredText, RuntimeEpoch, SageAgentSessionId,
@@ -14,16 +14,16 @@ use sage_acp_protocol::{
 use super::snapshots::FilePairCommand;
 use super::{ItemIngressCommand, MutationDisposition, RequestStateCommand, StoreError};
 
-pub mod activity_item;
-pub mod child_threads;
+pub(crate) mod activity_item;
+pub(crate) mod child_threads;
 pub(crate) mod file_pairs;
-pub mod scope;
-pub mod terminal_reason;
-pub mod turns;
-pub mod usage;
+pub(crate) mod scope;
+pub(crate) mod terminal_reason;
+pub(crate) mod turns;
+pub(crate) mod usage;
 
-pub use terminal_reason::TurnTerminalReasonCommand;
-pub use usage::TurnSpendCommand;
+pub(crate) use terminal_reason::TurnTerminalReasonCommand;
+pub(crate) use usage::TurnSpendCommand;
 pub(crate) use usage::collect_provider_turn_spends;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -3,8 +3,8 @@ use std::collections::HashMap;
 use tauri::State;
 
 use crate::state::AppState;
-use sage_acp_service::chat_queue::ChatQueueStore;
-use sage_acp_service::chat_queue::DurableQueuedPrompt;
+use sage_acp_service::ChatQueueStore;
+use sage_acp_service::DurableQueuedPrompt;
 
 #[tauri::command]
 pub(crate) async fn get_project_chat_queued_prompts(

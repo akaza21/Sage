@@ -1,12 +1,13 @@
 #[cfg(windows)]
-use sage_browser::developer::{CdpAuditEntry, CdpAuditOutcome};
-use sage_browser::site_permissions::{
-    Decision, PermissionKind, SitePermissionStore, SitePermissionStoreError,
+use sage_browser::{CdpAuditEntry, CdpAuditOutcome};
+use sage_browser::{
+    PermissionKind, SitePermissionDecision as Decision, SitePermissionStore,
+    SitePermissionStoreError,
 };
 use sage_core::error::AppResult;
 #[cfg(windows)]
-use sage_workbench_store::settings_store::CdpAuditRecord;
-use sage_workbench_store::settings_store::SettingsStore;
+use sage_workbench_store::CdpAuditRecord;
+use sage_workbench_store::SettingsStore;
 
 #[cfg(windows)]
 pub(crate) trait BrowserDeveloperSettings {
@@ -150,16 +151,16 @@ mod browser_adapter_tests {
     #[test]
     fn browser_store_constants_match_sage_browser() {
         assert_eq!(
-            sage_workbench_store::settings_store::ALLOWED_CDP_METHODS,
-            sage_browser::developer::allowed_methods().as_slice()
+            sage_workbench_store::ALLOWED_CDP_METHODS,
+            sage_browser::allowed_methods().as_slice()
         );
         assert_eq!(
-            sage_workbench_store::settings_store::MAX_SITE_PERMISSIONS,
-            sage_browser::site_permissions::MAX_SITE_PERMISSIONS
+            sage_workbench_store::MAX_SITE_PERMISSIONS,
+            sage_browser::MAX_SITE_PERMISSIONS
         );
         assert_eq!(
-            sage_workbench_store::settings_store::MAX_SITE_ORIGIN_BYTES,
-            sage_browser::site_permissions::MAX_SITE_ORIGIN_BYTES
+            sage_workbench_store::MAX_SITE_ORIGIN_BYTES,
+            sage_browser::MAX_SITE_ORIGIN_BYTES
         );
     }
 }

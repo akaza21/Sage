@@ -1,5 +1,5 @@
 use rusqlite::Connection;
-use sage_acp_core::prompt::Prompt;
+use sage_acp_core::Prompt;
 use sage_acp_protocol::{
     contract::{
         ClientIntentId, ProjectGeneration, ProjectionRevision, RequiredText, RuntimeEpoch,

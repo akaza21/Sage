@@ -41,7 +41,7 @@ impl AcpService {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clear_chats();
         self.revoke_browser_other_projects(active_project);
-        let deadline = Instant::now() + sage_acp_core::process::graceful_exit::close_budget();
+        let deadline = Instant::now() + sage_acp_core::close_budget();
         coordinate_project_switch(
             deadline,
             Instant::now,

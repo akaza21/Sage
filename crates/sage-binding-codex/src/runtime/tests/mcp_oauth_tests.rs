@@ -1,8 +1,5 @@
 use super::*;
-use sage_acp_core::{
-    mcp::{McpChangedV1, McpChannel},
-    runtime::NativeRuntime,
-};
+use sage_acp_core::{McpChangedV1, McpChannel, NativeRuntime};
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageChatId},
     scheduler::RuntimeOwner,
@@ -104,7 +101,7 @@ fn oauth_login_completed_triggers_relist_and_publishes_channel_notice_without_bl
         .expect("user read answer");
     assert!(matches!(
         runtime.take_native_rpc_reply(),
-        Some(sage_acp_core::goal::NativeRpcReply::McpServers(_))
+        Some(sage_acp_core::NativeRpcReply::McpServers(_))
     ));
     assert_eq!(seen.lock().unwrap().len(), 1);
 }

@@ -6,7 +6,7 @@ use crate::{
     incoming::{IncomingEvent, IngressDisposition},
     state::CodexAdapter,
 };
-use sage_acp_core::transport::{Frame, OutboundFrame};
+use sage_acp_core::{Frame, OutboundFrame};
 use sage_acp_protocol::contract::{RequiredText, RuntimeEpoch, SageAgentSessionId};
 
 use super::schema::{

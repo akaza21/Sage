@@ -1,3 +1,4 @@
+use sage_acp_core::ProjectionChangedV1;
 use std::{
     fs,
     sync::{Arc, Condvar, Mutex},
@@ -7,10 +8,8 @@ use std::{
 use crate::service::registry::{BindingProjectRoot, BindingRegistry};
 use crate::test_support::ProjectCreateStore;
 use crate::test_support::WorkbenchStore;
-use crate::{
-    ipc::{IntentSnapshot, ProjectionChangedV1},
-    transcript_quote::Prompt,
-};
+use crate::{ipc::IntentSnapshot, transcript_quote::Prompt};
+use sage_acp_core::{ActivationMode, ActiveTurnIntent};
 use sage_acp_protocol::{
     contract::{
         ClientIntentId, ProjectGeneration, ProjectionRevision, RequiredText, RuntimeEpoch,
@@ -21,13 +20,13 @@ use sage_acp_protocol::{
     scheduler::RuntimeOwner,
 };
 use sage_acp_runtime::{
-    ActivationMode, ActiveTurnIntent, AdapterBatchJournal, DurableAdapterEvent, HostCancelIntent,
-    HostCloseIntent, HostError, HostPromptIntent, HostState, JournalLane, NotificationError,
-    NotificationSink, NotificationSinkFuture, PrepareDispatch, ProjectIntentAuthority, PromptWrite,
-    PublishOutcome, RuntimeEngine, RuntimeHost, SendCoordinator, SessionPumpIntent,
-    SqliteAdapterBatchJournal, TurnScope, ZeroProcessProof,
+    AdapterBatchJournal, DurableAdapterEvent, HostCancelIntent, HostCloseIntent, HostError,
+    HostPromptIntent, HostState, JournalLane, NotificationError, NotificationSink,
+    NotificationSinkFuture, PrepareDispatch, ProjectIntentAuthority, PromptWrite, PublishOutcome,
+    RuntimeEngine, RuntimeHost, SendCoordinator, SessionPumpIntent, SqliteAdapterBatchJournal,
+    TurnScope, ZeroProcessProof,
 };
-use sage_acp_store::store::{
+use sage_acp_store::{
     AbortActivationCommand, ActivateSessionCommand, ActivationAbortCategory, AdapterTurnCursor,
     CompleteActivationCommand, ParkSessionCommand, PrepareTurnCommand, StartSessionCommand,
 };
@@ -67,13 +66,13 @@ fn admitted_claude_session_starts_and_prepares_activation_without_codex_admissio
         )
         .unwrap();
         let registry = BindingRegistry::new(CodexBindingRegistration::unavailable_for_test());
-        registry.claude_sdk_admission().apply_discovery(Some(
-            &sage_acp_core::harness_discovery::InstalledHarness {
+        registry
+            .claude_sdk_admission()
+            .apply_discovery(Some(&sage_acp_core::InstalledHarness {
                 id: "claude-code",
                 executable: launcher,
                 version: Some("2.1.300".into()),
-            },
-        ));
+            }));
         let service = AcpService::new_with_registry_for_test(database, Arc::new(registry)).unwrap();
         let revision = service
             .load_chat_page(project_id.clone(), chat_id.clone(), None)
@@ -198,13 +197,13 @@ fn legacy_claude_acp_sqlite_session_rebinds_cleanly_to_claude_sdk() {
                 .unwrap();
         }
         let registry = BindingRegistry::new(CodexBindingRegistration::unavailable_for_test());
-        registry.claude_sdk_admission().apply_discovery(Some(
-            &sage_acp_core::harness_discovery::InstalledHarness {
+        registry
+            .claude_sdk_admission()
+            .apply_discovery(Some(&sage_acp_core::InstalledHarness {
                 id: "claude-code",
                 executable: launcher,
                 version: Some("2.1.300".into()),
-            },
-        ));
+            }));
         let service =
             AcpService::new_with_registry_for_test(database.clone(), Arc::new(registry)).unwrap();
         let revision = service
@@ -505,7 +504,7 @@ fn codex_start_rejects_drift_before_any_durable_write() {
         assert!(matches!(
             result,
             Err(super::CodexSessionError::Binding(
-                sage_binding_codex::CodexAdmissionUnavailable::Drift
+                super::CodexAdmissionRefusal::Drift
             ))
         ));
         let sessions: i64 = database
@@ -796,7 +795,7 @@ fn earlier_codex_session_resumes_its_thread_in_a_linked_session() {
         assert_eq!(old_turn.items.as_slice().len(), 1);
         assert!(matches!(
             &old_turn.items.as_slice()[0].content,
-            sage_acp_store::projection::ItemContent::Text { text, .. } if text.as_str() == old_text
+            sage_acp_store::ItemContent::Text { text, .. } if text.as_str() == old_text
         ));
         let authority = codex_root(&project_id, &project.roots[0].id, &root);
         let resolve = || {
@@ -964,13 +963,12 @@ fn abort_activation_after_zero_restores_created_cold_and_is_idempotent() {
             .unwrap();
         assert_eq!(row, ("created".into(), "cold".into(), "aborted".into()));
         let duplicate =
-            sage_acp_store::store::abort_activation(&mut database.connection(), abort.clone())
-                .unwrap();
+            sage_acp_store::abort_activation(&mut database.connection(), abort.clone()).unwrap();
         assert_eq!(
             duplicate.disposition,
-            sage_acp_store::store::MutationDisposition::Duplicate
+            sage_acp_store::MutationDisposition::Duplicate
         );
-        let second = sage_acp_store::store::activate_session(
+        let second = sage_acp_store::activate_session(
             &mut database.connection(),
             ActivateSessionCommand {
                 project_id: abort.project_id.clone(),
@@ -985,7 +983,7 @@ fn abort_activation_after_zero_restores_created_cold_and_is_idempotent() {
         )
         .unwrap();
         assert!(
-            sage_acp_store::store::abort_activation(&mut database.connection(), abort).is_err(),
+            sage_acp_store::abort_activation(&mut database.connection(), abort).is_err(),
             "an older aborted epoch must not masquerade as an idempotent retry"
         );
         let current: (String, String, String) = database
@@ -1466,7 +1464,7 @@ fn service_keeps_background_turn_live_and_stops_runtime_before_journal_drop() {
     runtime.activate(owner.clone()).unwrap();
     runtime
         .send(HostPromptIntent {
-            command: sage_acp_store::store::PrepareTurnCommand {
+            command: sage_acp_store::PrepareTurnCommand {
                 project_id: owner.project_id.clone(),
                 project_generation: ProjectGeneration::new(1).unwrap(),
                 chat_id: owner.chat_id.clone(),
@@ -1655,7 +1653,7 @@ fn running_turn_terminal_after_project_switch_is_durable_but_cannot_touch_active
         let sending = dispatch.begin_send(now + 5).await.unwrap();
         dispatch
             .observe(
-                sage_acp_store::store::SendObservation::CompleteBytes,
+                sage_acp_store::SendObservation::CompleteBytes,
                 None,
                 now + 6,
             )

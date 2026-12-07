@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-use sage_acp_core::scope_policy::ScopePolicy;
+use sage_acp_core::ScopePolicy;
 
 pub struct CodexScope;
 

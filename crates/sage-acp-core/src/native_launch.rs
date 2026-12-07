@@ -11,10 +11,6 @@ use sage_project::ProjectRootAuthority;
 
 pub const MAX_ADDITIONAL_DIRS: usize = 8;
 
-pub fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
 /// The process identity a binding digest pins: its first 16 bytes.
 pub fn digest_identity(digest: [u8; 32]) -> Uuid {
     let mut identity = [0_u8; 16];

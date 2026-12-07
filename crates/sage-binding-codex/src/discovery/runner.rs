@@ -2,10 +2,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use sage_acp_core::{
-    process::ZeroProcessToken,
-    transport::{Frame, FrameWriteOutcome, OutboundFrame},
-};
+use sage_acp_core::{Frame, FrameWriteOutcome, OutboundFrame, ZeroProcessToken};
 
 use super::{CodexDiscoveryContent, CodexDiscoveryError, CodexDiscoveryProtocol, ProtocolProgress};
 

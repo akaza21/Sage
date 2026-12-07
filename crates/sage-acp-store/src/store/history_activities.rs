@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use rusqlite::params_from_iter;
 
-use sage_acp_core::host::ActivityRole;
+use sage_acp_core::ActivityRole;
 
 use crate::projection::ActivityProjection;
 use sage_acp_protocol::{

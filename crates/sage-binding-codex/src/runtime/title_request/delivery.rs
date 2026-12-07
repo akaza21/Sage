@@ -1,5 +1,5 @@
 use super::{CodexRuntime, Instant, Step};
-use sage_acp_core::adapter::EgressResolution;
+use sage_acp_core::EgressResolution;
 
 impl CodexRuntime {
     pub(in super::super) fn may_receive_title_response(&self) -> bool {

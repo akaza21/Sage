@@ -1,4 +1,4 @@
-use sage_acp_core::adapter::{HarnessAdapter, ResourceMapper};
+use sage_acp_core::{HarnessAdapter, ResourceMapper};
 use sage_acp_protocol::lifecycle::TurnState;
 
 use super::super::{AdapterPump, batch_journal::AdapterBatchJournal, error::AdapterPumpError};
@@ -7,7 +7,7 @@ use super::shape::IngestMode;
 impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A, J, R> {
     pub(super) fn accept_turn_started(
         &mut self,
-        id: &sage_acp_core::adapter::AdapterIdentity,
+        id: &sage_acp_core::AdapterIdentity,
         terminal: Option<TurnState>,
     ) -> Result<(), AdapterPumpError> {
         if !self.exact_session(id) {

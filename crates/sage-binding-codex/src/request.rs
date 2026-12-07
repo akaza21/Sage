@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use sage_acp_core::{host_browse::MAX_HARNESS_BROWSE_URL_BYTES, prompt::Prompt};
+use sage_acp_core::{MAX_HARNESS_BROWSE_URL_BYTES, Prompt};
 use sage_acp_protocol::{contract::RequiredText, intent::ModelId};
 use sage_core::limits::LIMITS;
 

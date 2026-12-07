@@ -1,4 +1,8 @@
-use super::*;
+use std::sync::atomic::Ordering;
+
+use sage_acp_protocol::contract::{SageChatId, SageProjectId};
+
+use super::{AttachmentLease, BrowserAttachments, pinned};
 
 impl AttachmentLease {
     pub fn user_controls(&self) -> bool {
@@ -191,6 +195,7 @@ impl BrowserAttachments {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::BrowserScope;
     use crate::{
         BrowserAction, BrowserCapability, BrowserCommand, BrowserFailure, BrowserRequest,
         BrowserResult, ElementHandle,

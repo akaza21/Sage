@@ -7,12 +7,8 @@ pub use crate::runtime::fixtures::{SaturatedRefresh, pending_replies, saturated}
 pub use bridge::*;
 pub use fork::*;
 use sage_acp_core::{
-    adapter::{
-        AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, EgressResolution,
-        HarnessAdapter, ResourceMapper,
-    },
-    prompt::Prompt,
-    transport::{Frame, IncrementalFrameDecoder},
+    AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, EgressResolution, Frame,
+    HarnessAdapter, IncrementalFrameDecoder, Prompt, ResourceMapper,
 };
 use sage_acp_protocol::{
     access_mode::SessionAccessMode,

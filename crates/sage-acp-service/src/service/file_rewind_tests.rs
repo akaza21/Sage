@@ -1,6 +1,6 @@
 use super::{Probed, compare};
-use sage_acp_core::resource_mapper::ContentState::{Missing, Present, Unreadable};
-use sage_acp_store::store::agent_writes::LastWrites;
+use sage_acp_core::{ContentState::Missing, ContentState::Present, ContentState::Unreadable};
+use sage_acp_store::LastWrites;
 
 #[test]
 fn compare_sorts_each_file_by_the_agents_last_write() {

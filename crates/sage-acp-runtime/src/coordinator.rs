@@ -1,14 +1,11 @@
 use std::sync::Arc;
 
-use sage_acp_core::{
-    intent_validation::{IntentSnapshot, validate_base_intent},
-    projection_events::ProjectionChangedV1,
-};
+use sage_acp_core::{IntentSnapshot, ProjectionChangedV1, validate_base_intent};
 use sage_acp_protocol::{
     contract::ProjectionRevision,
     scheduler::{RunningTurnLease, SchedulerError, TreeLease, TurnReservation},
 };
-use sage_acp_store::store::{
+use sage_acp_store::{
     MutationDisposition, PrepareTurnCommand, PreparedTurn, SendObservation, StoreCommit,
     StoreMutation, StoreMutationResult, TurnMutation, TurnMutationCommand,
 };

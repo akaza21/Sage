@@ -1,13 +1,13 @@
 use serde_json::{Value, json};
 
-use sage_acp_core::adapter::NoResources;
+use sage_acp_core::NoResources;
 use sage_acp_protocol::{
     intent::{NormalizedPayload, ToolExecution},
     lifecycle::ItemLifecycle,
 };
 use sage_binding_acp::{
-    profile_for,
-    translator::{AdapterEvent, StandardAcpTranslator, TranslationError},
+    StandardAcpEvent as AdapterEvent, StandardAcpTranslationError as TranslationError,
+    StandardAcpTranslator, profile_for,
 };
 use sage_core::limits::LIMITS;
 

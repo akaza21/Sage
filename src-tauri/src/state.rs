@@ -3,15 +3,13 @@ mod harness_refresh;
 use sage_core::error::AppResult;
 
 use crate::{editor_runtime::coordination::EditorOperationCoordinator, harnesses::HarnessCatalog};
+use sage_acp_core::ProjectionChangedV1;
 use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId};
 use sage_acp_runtime::{NotificationError, NotificationSink, NotificationSinkFuture};
-use sage_acp_service::{
-    ipc::{ACP_PROJECTION_CHANGED_EVENT, ProjectionChangedV1},
-    service::{AcpService, registry::BindingRegistry},
-};
+use sage_acp_service::{ACP_PROJECTION_CHANGED_EVENT, AcpService, BindingRegistry};
 use sage_db::database::Database;
-use sage_workbench_store::project_registry::ProjectRegistryStore;
-use sage_workbench_store::settings_store::SettingsStore;
+use sage_workbench_store::ProjectRegistryStore;
+use sage_workbench_store::SettingsStore;
 use tauri::Manager;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,7 +65,7 @@ pub(crate) struct AppState {
     pub settings: SettingsStore,
     pub acp: AcpService,
     pub harnesses: HarnessCatalog,
-    pub harness_version_cache: sage_acp_core::harness_discovery::DisplayVersionCache,
+    pub harness_version_cache: sage_acp_core::DisplayVersionCache,
     pub editor_operations: EditorOperationCoordinator,
     pub project_transitions: ProjectTransitionLock,
     pub startup_recovery_notice: Option<String>,
@@ -78,7 +76,7 @@ pub(crate) struct AppState {
 impl AppState {
     pub(crate) fn release_idle_runtimes_periodically(app: tauri::AppHandle) {
         tauri::async_runtime::spawn(async move {
-            let interval = sage_acp_service::service::AcpService::IDLE_SWEEP_INTERVAL;
+            let interval = sage_acp_service::AcpService::IDLE_SWEEP_INTERVAL;
             let mut sweeps =
                 tokio::time::interval_at(tokio::time::Instant::now() + interval, interval);
             sweeps.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -148,7 +146,7 @@ impl AppState {
             settings,
             acp,
             harnesses: HarnessCatalog::with_registry(registry),
-            harness_version_cache: sage_acp_core::harness_discovery::DisplayVersionCache::default(),
+            harness_version_cache: sage_acp_core::DisplayVersionCache::default(),
             editor_operations: EditorOperationCoordinator::default(),
             project_transitions: ProjectTransitionLock::new(transition_epoch),
             startup_recovery_notice: trash_recovery.map(|recovery| recovery.notice),
@@ -188,7 +186,7 @@ impl AppState {
             database.clone(),
             std::sync::Arc::new(DesktopProjectionSink::new(app.clone(), database.clone())),
             registry.clone(),
-            sage_acp_service::service::ServiceHostConfig {
+            sage_acp_service::ServiceHostConfig {
                 host: Some(std::sync::Arc::new(crate::acp::host::AppAcpHost(
                     app.clone(),
                 ))),
@@ -232,7 +230,7 @@ impl AppState {
             let _ = goal_app.emit("acp-goal-changed-v1", notice);
         }));
         acp.set_mcp_notice_sink(std::sync::Arc::new(
-            move |notice: sage_acp_core::mcp::McpChangedV1| {
+            move |notice: sage_acp_core::McpChangedV1| {
                 use tauri::Emitter;
                 let _ = mcp_app.emit("acp-mcp-changed-v1", notice);
             },
@@ -243,13 +241,13 @@ impl AppState {
         if fixture_isolation {
             harnesses.apply_presence(Vec::new());
         }
-        sage_workbench_store::settings_store::forget_removed_chat_access(&database, &settings);
+        sage_workbench_store::forget_removed_chat_access(&database, &settings);
         Ok(Self {
             database,
             settings,
             acp,
             harnesses,
-            harness_version_cache: sage_acp_core::harness_discovery::DisplayVersionCache::default(),
+            harness_version_cache: sage_acp_core::DisplayVersionCache::default(),
             editor_operations: EditorOperationCoordinator::default(),
             project_transitions: ProjectTransitionLock::new(transition_epoch),
             startup_recovery_notice: trash_recovery.map(|recovery| recovery.notice),
@@ -263,7 +261,7 @@ impl AppState {
         database: Database,
         settings: SettingsStore,
         app: tauri::AppHandle,
-        binding: sage_acp_service::service::CharacterizationBinding,
+        binding: sage_acp_service::CharacterizationBinding,
     ) -> AppResult<Self> {
         let trash_recovery =
             crate::commands::editor::resource_trash::recover_pending_at_startup(&database)?;
@@ -276,7 +274,7 @@ impl AppState {
             std::sync::Arc::new(DesktopProjectionSink::new(app.clone(), database.clone())),
             binding,
             registry.clone(),
-            sage_acp_service::service::ServiceHostConfig {
+            sage_acp_service::ServiceHostConfig {
                 host: Some(std::sync::Arc::new(crate::acp::host::AppAcpHost(app))),
                 title_settings: None,
             },
@@ -293,7 +291,7 @@ impl AppState {
             settings,
             acp,
             harnesses: HarnessCatalog::with_registry_and_characterization(registry),
-            harness_version_cache: sage_acp_core::harness_discovery::DisplayVersionCache::default(),
+            harness_version_cache: sage_acp_core::DisplayVersionCache::default(),
             editor_operations: EditorOperationCoordinator::default(),
             project_transitions: ProjectTransitionLock::new(transition_epoch),
             startup_recovery_notice: trash_recovery.map(|recovery| recovery.notice),
@@ -305,7 +303,7 @@ impl AppState {
     #[cfg(all(test, windows, feature = "acp-fixture"))]
     pub(crate) fn try_new_characterization(
         database: Database,
-        binding: sage_acp_service::service::CharacterizationBinding,
+        binding: sage_acp_service::CharacterizationBinding,
     ) -> AppResult<Self> {
         let settings = SettingsStore::in_memory()?;
         settings.editor_settings()?;
@@ -327,7 +325,7 @@ impl AppState {
             settings,
             acp,
             harnesses: HarnessCatalog::with_registry_and_characterization(registry),
-            harness_version_cache: sage_acp_core::harness_discovery::DisplayVersionCache::default(),
+            harness_version_cache: sage_acp_core::DisplayVersionCache::default(),
             editor_operations: EditorOperationCoordinator::default(),
             project_transitions: ProjectTransitionLock::new(transition_epoch),
             startup_recovery_notice: trash_recovery.map(|recovery| recovery.notice),
@@ -342,12 +340,12 @@ impl AppState {
     }
 }
 
-use sage_acp_store::store::projection_delta::{ProjectionDeltaTracker, ProjectionDeltaV1};
+use sage_acp_store::{ProjectionDeltaTracker, ProjectionDeltaV1};
 
 struct DesktopProjectionSink {
     app: tauri::AppHandle,
     database: Database,
-    routes: std::sync::Mutex<sage_acp_service::ipc::ProjectionNoticeRoutes>,
+    routes: std::sync::Mutex<sage_acp_runtime::ProjectionNoticeRoutes>,
     deltas: std::sync::Arc<std::sync::Mutex<ProjectionDeltaTracker>>,
 }
 
@@ -393,21 +391,20 @@ impl NotificationSink for DesktopProjectionSink {
                     .routes
                     .lock()
                     .unwrap_or_else(|error| error.into_inner());
-                sage_acp_service::ipc::route_projection_notice(&mut routes, event)
+                sage_acp_runtime::route_projection_notice(&mut routes, event)
             };
             match routed {
                 Ok(event) => {
                     if let Some(delta) = self.projection_delta(&event).await {
                         let _ = self
                             .app
-                            .emit(sage_acp_service::ipc::ACP_PROJECTION_DELTA_EVENT, delta);
+                            .emit(sage_acp_service::ACP_PROJECTION_DELTA_EVENT, delta);
                     }
                     self.app.emit(ACP_PROJECTION_CHANGED_EVENT, event)
                 }
-                Err(child) => self.app.emit(
-                    sage_acp_service::ipc::ACP_CHILD_PROJECTION_CHANGED_EVENT,
-                    child,
-                ),
+                Err(child) => self
+                    .app
+                    .emit(sage_acp_service::ACP_CHILD_PROJECTION_CHANGED_EVENT, child),
             }
             .map_err(|_| NotificationError::SinkUnavailable)
         })

@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-pub use crate::error::TeardownError;
+pub(crate) use crate::error::TeardownError;
 
 pub const MAX_BROWSER_TABS: usize = 64;
 

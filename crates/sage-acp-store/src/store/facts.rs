@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 
 use super::{FactPayload, StoreError, TurnMutationCommand};
 
-pub fn append_fact(
+pub(crate) fn append_fact(
     transaction: &Transaction<'_>,
     command: &TurnMutationCommand,
     kind: &'static str,
@@ -102,7 +102,7 @@ pub fn append_fact_payload(
     Ok(())
 }
 
-pub fn next_projection_revision(
+pub(crate) fn next_projection_revision(
     transaction: &Transaction<'_>,
     project_id: &str,
     chat_id: &str,
@@ -120,7 +120,7 @@ pub fn next_projection_revision(
         .map_err(|_| StoreError::CounterExhausted)
 }
 
-pub fn publish_projection(
+pub(crate) fn publish_projection(
     transaction: &Transaction<'_>,
     project_id: &str,
     chat_id: &str,
@@ -139,7 +139,7 @@ pub fn publish_projection(
     )?,"session projection")
 }
 
-pub fn publish_send_neutral_projection(
+pub(crate) fn publish_send_neutral_projection(
     transaction: &Transaction<'_>,
     project_id: &str,
     chat_id: &str,
@@ -244,12 +244,12 @@ pub(crate) fn check_add(
     }
 }
 
-pub fn entity_revision_from_i64(value: i64) -> Result<EntityRevision, StoreError> {
+pub(crate) fn entity_revision_from_i64(value: i64) -> Result<EntityRevision, StoreError> {
     EntityRevision::new(u64::try_from(value).map_err(|_| StoreError::Corrupt("entity revision"))?)
         .map_err(|_| StoreError::Corrupt("entity revision"))
 }
 
-pub fn projection_from_i64(value: i64) -> Result<ProjectionRevision, StoreError> {
+pub(crate) fn projection_from_i64(value: i64) -> Result<ProjectionRevision, StoreError> {
     ProjectionRevision::new(
         u64::try_from(value).map_err(|_| StoreError::Corrupt("projection revision"))?,
     )

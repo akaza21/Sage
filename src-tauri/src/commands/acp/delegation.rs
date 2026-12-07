@@ -5,11 +5,11 @@ use serde::{Deserialize, Serialize};
 use tauri::{Emitter, State};
 
 use crate::{acp::delegation::host::cancel_child_chat_inner, state::AppState};
-use sage_acp_service::delegation::{
-    DELEGATED_SUBTHREADS_CHANGED_EVENT, DelegatedSubthreadSummary, DelegatedSubthreadsChangedV1,
-    store::{ensure_subthread_tab_open, list_delegated_subthreads},
+use sage_acp_service::{DELEGATED_SUBTHREADS_CHANGED_EVENT, DelegatedSubthreadsChangedV1};
+use sage_workbench_store::validate_chat_identifier;
+use sage_workbench_store::{
+    DelegatedSubthreadSummary, ensure_subthread_tab_open, list_delegated_subthreads,
 };
-use sage_workbench_store::chat::lifecycle::validate_chat_identifier;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -87,7 +87,7 @@ pub(crate) async fn cancel_delegated_subthread_command(
 ) -> Result<(), String> {
     validate_chat_identifier("Project ID", &request.project_id).map_err(|e| e.to_string())?;
     validate_chat_identifier("Child Chat ID", &request.child_chat_id).map_err(|e| e.to_string())?;
-    let parent_meta = sage_acp_store::store::queries::delegated_subthread_lineage(
+    let parent_meta = sage_acp_store::delegated_subthread_lineage(
         &state.database.connection(),
         &request.project_id,
         &request.child_chat_id,

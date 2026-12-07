@@ -9,15 +9,12 @@ use super::{
     },
     ClaudeSdkRuntime, Steering,
 };
-use sage_acp_core::{
-    adapter::AdapterRuntimeError,
-    runtime::{NativeRuntime, RuntimeFactory},
-};
+use sage_acp_core::{AdapterRuntimeError, NativeRuntime, RuntimeFactory};
 
 pub struct ClaudeSdkRuntimeFactory {
     pub binding: Arc<AdmittedClaudeSdkBinding>,
     pub root: sage_project::ProjectRootAuthority,
-    pub mcp: sage_acp_core::mcp::McpAdmission,
+    pub mcp: sage_acp_core::McpAdmission,
 }
 
 impl RuntimeFactory for ClaudeSdkRuntimeFactory {
@@ -53,7 +50,7 @@ impl RuntimeFactory for ClaudeSdkRuntimeFactory {
             binding: self.binding,
             root: Some(self.root),
             mcp: self.mcp,
-            artifact_stream: sage_acp_core::artifacts::ArtifactStreamTracker::default(),
+            artifact_stream: sage_acp_core::ArtifactStreamTracker::default(),
             cwd: None,
             titles: ClaudeTitleState::default(),
             epoch: runtime_epoch,

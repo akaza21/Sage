@@ -1,5 +1,5 @@
 use super::*;
-use sage_workbench_store::project_registry::create::ProjectCreateStore;
+use sage_workbench_store::ProjectCreateStore;
 
 #[test]
 fn output_page_streams_only_new_bounded_bytes() {

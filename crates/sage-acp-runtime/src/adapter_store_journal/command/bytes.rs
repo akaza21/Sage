@@ -1,4 +1,5 @@
-use crate::adapter_pump::{PumpIntent, TurnScope};
+use crate::adapter_pump::TurnScope;
+use sage_acp_core::PumpIntent;
 
 pub(super) fn owner_bytes(intent: &PumpIntent) -> usize {
     intent.project_id.as_str().len()

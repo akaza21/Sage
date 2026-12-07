@@ -7,10 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sage_acp_core::{
-    intent_validation::IntentSnapshot, process::TreeExit, prompt::Prompt,
-    transport::IncrementalFrameDecoder,
-};
+use sage_acp_core::{IncrementalFrameDecoder, IntentSnapshot, Prompt, TreeExit};
 use sage_acp_protocol::{
     access_mode::SessionAccessMode,
     contract::{
@@ -20,7 +17,7 @@ use sage_acp_protocol::{
     intent::{CapabilitySnapshotV1, ExternalId},
     scheduler::{RuntimeOwner, Scheduler},
 };
-use sage_acp_store::store::{
+use sage_acp_store::{
     ActivateSessionCommand, CompleteActivationCommand, DatabaseAcpStore, PrepareTurnCommand,
     SendObservation, StartSessionCommand, load_chat_page,
 };

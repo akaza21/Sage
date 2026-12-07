@@ -167,14 +167,14 @@ pub(super) fn parse_turn_spend(
 }
 
 pub(crate) fn validate_shape(value: &Value) -> Result<(), IngressError> {
-    validate_shape_with_catalog(value, sage_acp_core::transport::CommandWirePath::Other)
+    validate_shape_with_catalog(value, sage_acp_core::CommandWirePath::Other)
 }
 
 pub(super) fn validate_shape_with_catalog(
     value: &Value,
-    path: sage_acp_core::transport::CommandWirePath,
+    path: sage_acp_core::CommandWirePath,
 ) -> Result<(), IngressError> {
-    use sage_acp_core::transport::CommandWirePath;
+    use sage_acp_core::CommandWirePath;
     let mut nodes = 0_u64;
     fn visit(value: &Value, depth: u64, nodes: &mut u64, path: CommandWirePath) -> bool {
         *nodes = nodes.saturating_add(1);
@@ -268,7 +268,7 @@ pub(super) fn error_payload(
 pub(crate) fn is_browse_alias(label: &str) -> bool {
     matches!(
         label,
-        sage_acp_core::host_browse::CURATED_BROWSE_TOOL_NAME | "sage.browse"
+        sage_acp_core::CURATED_BROWSE_TOOL_NAME | "sage.browse"
     )
 }
 

@@ -2,14 +2,15 @@ use tauri::{AppHandle, State};
 
 use super::BrowserState;
 #[cfg(windows)]
-use sage_browser::device::Left;
+use sage_browser::Left;
 #[cfg(not(windows))]
-use sage_browser::device::UNAVAILABLE_REASON;
-pub(crate) use sage_browser::device::{
-    DeviceEmulation, DeviceFailure, DeviceHeld, DeviceRequest, TabDevice, admit, unavailable_reason,
+use sage_browser::UNAVAILABLE_REASON;
+pub(crate) use sage_browser::{
+    DeviceEmulation, DeviceFailure, DeviceHeld, DeviceRequest, TabDevice, admit_device as admit,
+    device_unavailable_reason as unavailable_reason,
 };
 #[cfg(windows)]
-pub(crate) use sage_browser::device::{apply_with, held_after};
+pub(crate) use sage_browser::{apply_with, device_held_after as held_after};
 
 #[cfg(windows)]
 mod native;

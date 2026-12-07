@@ -4,8 +4,8 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 
-pub use sage_acp_core::access_policy::{BRIDGE_PI_VERSION, Unavailable};
-use sage_acp_core::release_version::characterise_against;
+use sage_acp_core::characterise_against;
+pub use sage_acp_core::{BRIDGE_PI_VERSION, Unavailable};
 pub const SOURCE: &[u8] = include_bytes!("extension.mjs");
 pub fn digest() -> String {
     use sha2::{Digest, Sha256};

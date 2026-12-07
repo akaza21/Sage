@@ -1,3 +1,4 @@
+use sage_acp_core::ProjectionChangedV1;
 use std::{
     ffi::OsString,
     fs,
@@ -8,8 +9,8 @@ use std::{
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::ipc::{IntentSnapshot, ProjectionChangedV1};
-use sage_acp_core::process::{
+use crate::ipc::IntentSnapshot;
+use sage_acp_core::{
     ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec, RequiredContainment,
 };
 use sage_acp_protocol::contract::{
@@ -18,7 +19,7 @@ use sage_acp_protocol::contract::{
 use sage_acp_runtime::{
     ProjectIntentAuthority, ProjectionPublishError, ProjectionPublishStatus, ProjectionPublisher,
 };
-use sage_acp_store::store::PrepareTurnCommand;
+use sage_acp_store::PrepareTurnCommand;
 use sage_db::database::Database;
 use sage_project::ProjectRootAuthority;
 

@@ -3,10 +3,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use sage_acp_core::{
-    adapter::{AdapterBatch, AdapterIdentity, EgressToken},
-    transport::Frame,
-};
+use sage_acp_core::{AdapterBatch, AdapterIdentity, EgressToken, Frame};
 use sage_acp_protocol::{
     contract::{RequiredText, SafeText, SchemaVersionV1},
     intent::{ModelId, NormalizedPayload, SafeResourceRef},
@@ -49,10 +46,7 @@ fn make_adapter(
             let id = *next_request;
             *next_request += 1;
             Ok(AdapterEgress::new(
-                sage_acp_core::transport::OutboundFrame::new(
-                    format!("{{\"id\":{id}}}").into_bytes(),
-                )
-                .unwrap(),
+                sage_acp_core::OutboundFrame::new(format!("{{\"id\":{id}}}").into_bytes()).unwrap(),
                 EgressToken::request(id),
             ))
         })
@@ -91,7 +85,7 @@ impl ActivationJournal for JournalState {
 struct Transport(VecDeque<FrameWriteOutcome>);
 
 impl ActivationTransport for Transport {
-    fn write(&mut self, _frame: &sage_acp_core::transport::OutboundFrame) -> FrameWriteOutcome {
+    fn write(&mut self, _frame: &sage_acp_core::OutboundFrame) -> FrameWriteOutcome {
         self.0.pop_front().unwrap_or(FrameWriteOutcome::Complete)
     }
 }
@@ -101,8 +95,7 @@ fn initialize_new_session_commits_exact_effective_identity_before_ready() {
     runtime().block_on(async {
         let advertised = capabilities(true, true);
         let notification = AdapterEgress::new(
-            sage_acp_core::transport::OutboundFrame::new(b"{\"method\":\"initialized\"}".to_vec())
-                .unwrap(),
+            sage_acp_core::OutboundFrame::new(b"{\"method\":\"initialized\"}".to_vec()).unwrap(),
             EgressToken::protocol_notification(),
         );
         let model = AdapterModel {
@@ -199,8 +192,7 @@ fn prompt_capability_stays_enabled_without_a_model_catalog() {
         let mut advertised = capabilities(true, true);
         advertised.model_count = 0;
         let notification = AdapterEgress::new(
-            sage_acp_core::transport::OutboundFrame::new(b"{\"method\":\"initialized\"}".to_vec())
-                .unwrap(),
+            sage_acp_core::OutboundFrame::new(b"{\"method\":\"initialized\"}".to_vec()).unwrap(),
             EgressToken::protocol_notification(),
         );
         let batches = vec![
@@ -263,7 +255,7 @@ fn prompt_capability_stays_enabled_without_a_model_catalog() {
 
 #[test]
 fn available_commands_update_requires_the_activated_session_identity() {
-    let mut decoder = sage_acp_core::transport::IncrementalFrameDecoder::new();
+    let mut decoder = sage_acp_core::IncrementalFrameDecoder::new();
     let frame = decoder
         .push_chunk(
             b"{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"external-1\",\"update\":{\"sessionUpdate\":\"available_commands_update\",\"availableCommands\":[]}}}\n",
@@ -300,8 +292,7 @@ fn an_absorbed_harness_state_notification_between_initialize_and_session_does_no
     runtime().block_on(async {
         let advertised = capabilities(true, true);
         let notification = AdapterEgress::new(
-            sage_acp_core::transport::OutboundFrame::new(b"{\"method\":\"initialized\"}".to_vec())
-                .unwrap(),
+            sage_acp_core::OutboundFrame::new(b"{\"method\":\"initialized\"}".to_vec()).unwrap(),
             EgressToken::protocol_notification(),
         );
         let batches = vec![

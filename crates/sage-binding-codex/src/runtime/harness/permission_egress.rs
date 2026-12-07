@@ -1,7 +1,6 @@
 use sage_acp_core::{
-    adapter::{AdapterEgress, AdapterRuntimeError, EgressResolution, EgressToken},
-    later_permission::resolve_later_permission,
-    transport::OutboundFrame,
+    AdapterEgress, AdapterRuntimeError, EgressResolution, EgressToken, OutboundFrame,
+    resolve_later_permission,
 };
 use sage_acp_protocol::{
     contract::SageServerRequestId, lifecycle::ServerRequestState, permissions::PermissionDecision,

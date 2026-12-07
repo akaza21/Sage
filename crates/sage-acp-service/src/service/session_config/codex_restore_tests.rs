@@ -6,9 +6,7 @@ use super::restore_tests::{option, owner, seed};
 use super::*;
 use crate::bindings::runtime::NativeRuntime;
 use sage_acp_core::{
-    adapter::{AdapterCommand, EgressResolution, HarnessAdapter},
-    config_channel::ConfigChannel,
-    transport::{Frame, IncrementalFrameDecoder},
+    AdapterCommand, ConfigChannel, EgressResolution, Frame, HarnessAdapter, IncrementalFrameDecoder,
 };
 use sage_acp_protocol::{
     contract::{RequiredText, SageTurnId},
@@ -19,13 +17,15 @@ use sage_acp_runtime::{
     ConfigCompletionSink, HostCancelIntent, HostCloseIntent, HostError, HostPromptIntent,
     PromptWrite, RuntimeEngine, RuntimeHost,
 };
-use sage_acp_store::{session_config::choices, store::AdapterTurnCursor};
+use sage_acp_store::{
+    AdapterTurnCursor, load_session_config_choices, record_session_config_choice,
+};
 use sage_binding_codex::{
     CodexRuntime, Platform,
     test_identity::{MANAGED_CODEX_HOME, user_agent},
 };
 
-use sage_acp_core::adapter::NoResources as Mapper;
+use sage_acp_core::NoResources as Mapper;
 
 fn frame(value: &Value) -> Frame {
     let mut bytes = serde_json::to_vec(value).unwrap();
@@ -216,7 +216,10 @@ fn complete(runtime: &Mutex<NativeRuntime>, turn_start: &Value, turn: &str) {
 fn store(service: &AcpService, owner: &RuntimeOwner, choices: &[ConfigMutation]) {
     let connection = service.database.connection();
     for (at, choice) in choices.iter().enumerate() {
-        assert!(choices::record(&connection, &owner.session_id, choice, at as i64).unwrap());
+        assert!(
+            record_session_config_choice(&connection, &owner.session_id, choice, at as i64)
+                .unwrap()
+        );
     }
 }
 
@@ -289,7 +292,8 @@ fn the_first_prompt_after_a_restart_carries_the_restored_model_and_effort() {
     assert_eq!(turn_start["method"], "turn/start");
     assert_eq!(turn_start["params"]["model"], "fixture-model-deep");
     assert_eq!(turn_start["params"]["effort"], "high");
-    let stored = choices::load(&service.database.connection(), &owner.session_id).unwrap();
+    let stored =
+        load_session_config_choices(&service.database.connection(), &owner.session_id).unwrap();
     assert!(stored.contains(&option("model", "fixture-model-deep")));
     assert!(stored.contains(&option("effort", "high")));
     service.shutdown_blocking().unwrap();
@@ -316,7 +320,7 @@ fn a_stored_effort_waits_for_codex_to_report_the_thread_effort() {
     let first = prompt(&service, &owner, &runtime, "unreported");
     assert!(first["params"].get("effort").is_none());
     let stored = |service: &AcpService| {
-        choices::load(&service.database.connection(), &owner.session_id).unwrap()
+        load_session_config_choices(&service.database.connection(), &owner.session_id).unwrap()
     };
     assert_eq!(stored(&service), [option("effort", "high")]);
     complete(&runtime, &first, "turn-1");
@@ -396,7 +400,7 @@ fn a_new_threads_first_prompt_carries_the_level_chosen_before_the_session_existe
         .unwrap();
     assert_eq!(effort["currentValue"], "high");
     assert_eq!(
-        choices::load(&service.database.connection(), &owner.session_id).unwrap(),
+        load_session_config_choices(&service.database.connection(), &owner.session_id).unwrap(),
         [option("effort", "high")]
     );
     service.shutdown_blocking().unwrap();
@@ -488,7 +492,7 @@ fn a_rejected_model_list_write_ends_hydration() {
     let turn_start = prompt(&service, &owner, &runtime, "after-rejection");
     assert_eq!(turn_start["method"], "turn/start");
     assert_eq!(
-        choices::load(&service.database.connection(), &owner.session_id).unwrap(),
+        load_session_config_choices(&service.database.connection(), &owner.session_id).unwrap(),
         [option("effort", "high")]
     );
     service.shutdown_blocking().unwrap();

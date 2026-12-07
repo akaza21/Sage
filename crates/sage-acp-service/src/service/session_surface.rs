@@ -13,7 +13,7 @@ impl AcpService {
         };
         let latest_only = session.capabilities.rewind.targets
             == sage_acp_protocol::intent::RewindTargets::LatestTurn;
-        let mut view = sage_acp_store::store::session_surface::chat_view(
+        let mut view = sage_acp_store::session_chat_view(
             &self.database.connection(),
             page.project_id.as_str(),
             page.chat_id.as_str(),

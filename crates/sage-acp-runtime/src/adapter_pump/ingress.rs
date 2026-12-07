@@ -1,9 +1,6 @@
 use sage_acp_core::{
-    adapter::{
-        AdapterBatch, AdapterEgress, AdapterEvent, AdapterRuntimeError, HarnessAdapter,
-        ResourceMapper,
-    },
-    transport::Frame,
+    AdapterBatch, AdapterEgress, AdapterEvent, AdapterRuntimeError, Frame, HarnessAdapter,
+    ResourceMapper,
 };
 use sage_core::limits::LIMITS;
 
@@ -124,7 +121,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                     return Ok(true);
                 }
                 Err(_) => {
-                    let failure = sage_acp_core::transport::FrameFailure::from_structure(
+                    let failure = sage_acp_core::FrameFailure::from_structure(
                         structural_error,
                         &frame,
                         self.adapter.frame_rejection_note(),
@@ -146,7 +143,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                     .await;
             }
             Err(AdapterRuntimeError::Frame) => {
-                let failure = sage_acp_core::transport::FrameFailure::from_adapter(
+                let failure = sage_acp_core::FrameFailure::from_adapter(
                     &frame,
                     self.adapter.frame_rejection_note(),
                 );
@@ -232,7 +229,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                 self.accept_batch(batch, now_millis, mode).await?;
                 return Ok(true);
             }
-            let failure = sage_acp_core::transport::FrameFailure::from_structure(
+            let failure = sage_acp_core::FrameFailure::from_structure(
                 structural_error,
                 &frame,
                 self.adapter.frame_rejection_note(),
@@ -249,7 +246,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                 return self.fail_deferred_mandatory_deny(mode).await;
             }
             Err(AdapterRuntimeError::Frame) => {
-                let failure = sage_acp_core::transport::FrameFailure::from_adapter(
+                let failure = sage_acp_core::FrameFailure::from_adapter(
                     &frame,
                     self.adapter.frame_rejection_note(),
                 );

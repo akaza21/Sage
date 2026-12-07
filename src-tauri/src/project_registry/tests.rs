@@ -7,8 +7,8 @@ use super::*;
 use crate::{editor, state::AppState, workbench::persistence::store::WorkbenchStore};
 use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId, SageRootId};
 use sage_domain::{chat::ProjectLayoutRequest, project::ProjectSwitchRequest};
-use sage_workbench_store::editor_persistence::store::EditorBufferStore;
-use sage_workbench_store::project_registry::{ProjectRegistryStore, create::ProjectCreateStore};
+use sage_workbench_store::EditorBufferStore;
+use sage_workbench_store::{ProjectCreateStore, ProjectRegistryStore};
 use sage_workspace::Workspace;
 
 fn runtime() -> tokio::runtime::Runtime {

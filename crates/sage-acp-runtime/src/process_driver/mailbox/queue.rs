@@ -1,4 +1,4 @@
-use sage_acp_core::transport::{QueueError, ReservedQueue};
+use sage_acp_core::{QueueError, ReservedQueue};
 
 use super::{ControlMessage, MailboxError};
 

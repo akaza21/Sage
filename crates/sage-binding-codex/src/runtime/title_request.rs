@@ -1,5 +1,5 @@
 use super::CodexRuntime;
-use sage_acp_core::adapter::{AdapterEgress, AdapterRuntimeError, EgressToken};
+use sage_acp_core::{AdapterEgress, AdapterRuntimeError, EgressToken};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
@@ -197,7 +197,7 @@ impl CodexRuntime {
         let request = self.title.as_mut()?;
         request.pending.push((id, step));
         request.ids.push(id);
-        let frame = sage_acp_core::transport::OutboundFrame::new(
+        let frame = sage_acp_core::OutboundFrame::new(
             serde_json::to_vec(&json!({"id":id,"method":method,"params":params})).ok()?,
         )
         .ok()?;

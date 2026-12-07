@@ -34,9 +34,7 @@ pub fn run() {
     initialize_tracing();
     crate::launch_trace::init();
     share_async_runtime();
-    tauri::async_runtime::spawn_blocking(
-        sage_acp_core::redaction::text::home::load_folders_beside_home,
-    );
+    tauri::async_runtime::spawn_blocking(sage_acp_core::load_folders_beside_home);
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())

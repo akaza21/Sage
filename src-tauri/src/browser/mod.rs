@@ -52,12 +52,12 @@ pub(crate) mod virtual_pool;
 mod visibility;
 
 #[cfg(test)]
-use sage_browser::admission::MAX_BROWSER_URL_BYTES;
-use sage_browser::admission::admit_url;
+use sage_browser::MAX_BROWSER_HISTORY;
 #[cfg(test)]
-use sage_browser::history::MAX_BROWSER_HISTORY;
-use sage_browser::navigation::TabNavigation;
-use sage_browser::teardown::{MAX_BROWSER_TABS, TeardownQuarantine};
+use sage_browser::MAX_BROWSER_URL_BYTES;
+use sage_browser::TabNavigation;
+use sage_browser::admit_url;
+use sage_browser::{MAX_BROWSER_TABS, TeardownQuarantine};
 #[cfg(test)]
 mod clear_conformance_tests;
 #[cfg(test)]
@@ -74,12 +74,12 @@ pub(crate) struct BrowserState {
     profile_dir: PathBuf,
     tabs: Mutex<BrowserTabs<Webview>>,
     session_anchor: session_anchor::SessionAnchor,
-    downloads: Mutex<sage_browser::downloads::DownloadRegistry>,
-    permissions: Mutex<sage_browser::site_permissions::SitePermissions>,
+    downloads: Mutex<sage_browser::DownloadRegistry>,
+    permissions: Mutex<sage_browser::SitePermissions>,
     popups: Mutex<PopupRequests>,
     annotate: annotate::Annotate,
     clearing_data: AtomicBool,
-    browsing_history: sage_browser::browsing_history::BrowsingHistory,
+    browsing_history: sage_browser::BrowsingHistory,
     pub(crate) pinned_apps: pinned_apps::PinnedApps,
     residency_monitor: AtomicBool,
     #[cfg_attr(
@@ -128,7 +128,7 @@ struct BrowserTab<T> {
     handle: T,
     #[cfg(windows)]
     developer: devtools::developer_session::Slot,
-    visibility: Arc<sage_browser::visibility::PageVisibility>,
+    visibility: Arc<sage_browser::PageVisibility>,
     zoom_percent: u16,
     device: device::TabDevice,
     nav: TabNavigation,
@@ -163,7 +163,7 @@ struct BrowserTabs<T> {
     closing: BTreeSet<String>,
     hibernating: BTreeSet<String>,
     teardown: TeardownQuarantine,
-    browsing_history: sage_browser::browsing_history::BrowsingHistory,
+    browsing_history: sage_browser::BrowsingHistory,
 }
 
 impl<T> BrowserTabs<T> {
@@ -176,7 +176,7 @@ impl<T> BrowserTabs<T> {
             closing: BTreeSet::new(),
             hibernating: BTreeSet::new(),
             teardown: TeardownQuarantine::default(),
-            browsing_history: sage_browser::browsing_history::BrowsingHistory::default(),
+            browsing_history: sage_browser::BrowsingHistory::default(),
         }
     }
 

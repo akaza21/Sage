@@ -7,9 +7,8 @@ use super::stored_tests::seed_chat;
 use super::*;
 use sage_acp_protocol::session_config::{ConfigId, ConfigMutation};
 use sage_acp_runtime::HostError;
-use sage_acp_store::session_config::{
-    choices,
-    notices::{self, NoticeReason, SessionConfigNotice},
+use sage_acp_store::{
+    NoticeReason, SessionConfigNotice, record_session_config_choice, set_session_config_notice,
 };
 
 fn service() -> AcpService {
@@ -19,7 +18,7 @@ fn service() -> AcpService {
 
 fn store(service: &AcpService, choice: &ConfigMutation, at: i64) {
     assert!(
-        choices::record(
+        record_session_config_choice(
             &service.database.connection(),
             &owner(1).session_id,
             choice,
@@ -125,7 +124,7 @@ fn a_pick_confirmed_while_the_restore_waits_for_the_harness_is_kept() {
     let session = resumed.session_id.clone();
     agent.lock().unwrap().on_send = Some(Box::new(move || {
         assert!(
-            choices::record(
+            record_session_config_choice(
                 &database.connection(),
                 &session,
                 &option("effort", "low"),
@@ -252,7 +251,7 @@ fn a_queued_pick_settles_the_notice_about_its_option() {
     let first = owner(1);
     start(&service, &first, models("a"));
     service.shutdown_blocking().unwrap();
-    notices::set(
+    set_session_config_notice(
         &service.database.connection(),
         &first.session_id,
         &notice("retired", "a", NoticeReason::NotOffered),
@@ -323,7 +322,7 @@ fn a_restored_config_that_does_not_fit_the_page_shows_only_the_stored_choices() 
     start(&service, &first, models("a"));
     choose(&service, &first, option("model", "b")).unwrap();
     service.shutdown_blocking().unwrap();
-    notices::set(
+    set_session_config_notice(
         &service.database.connection(),
         &first.session_id,
         &notice("retired", "b", NoticeReason::NotOffered),

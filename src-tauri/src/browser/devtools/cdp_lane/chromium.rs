@@ -3,7 +3,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-use sage_browser::devtools::cdp_lane::Chromium;
+use sage_browser::cdp_lane::Chromium;
 use sage_test_support::temp_dir::TestTempDir;
 
 const DEFAULT_CHROMIUM: &str = "/opt/pw-browsers/chromium";

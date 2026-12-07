@@ -1,5 +1,5 @@
 use super::*;
-use sage_acp_core::goal::NativeRpcReply;
+use sage_acp_core::NativeRpcReply;
 use sage_acp_protocol::{contract::SageTurnId, session_control::SessionControl};
 
 const TURN: &str = "turn-6f9619ff-8b86-d011-b42d-00cf4fc964ff";
@@ -165,7 +165,7 @@ fn rewinding_at_a_middle_turn_reverts_before_its_native_id_and_retires_the_last_
     let Some(NativeRpcReply::ControlRefused(Some(reason))) = runtime.take_native_rpc_reply() else {
         panic!("a target without a native id is refused before any write");
     };
-    assert_eq!(reason.as_str(), sage_acp_core::rewind::OLDER_MESSAGES);
+    assert_eq!(reason.as_str(), sage_acp_core::OLDER_MESSAGES);
 
     let cut = rewind(SECOND, Some("turn-2"));
     assert!(!runtime.answered_control(&cut));

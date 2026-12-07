@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use sage_acp_core::adapter::{AdapterBatch, AdapterEvent as SharedEvent, AdapterRuntimeError};
+use sage_acp_core::{AdapterBatch, AdapterEvent as SharedEvent, AdapterRuntimeError};
 use sage_acp_protocol::intent::{ExternalId, NormalizedPayload};
 
 use super::super::super::translator::AdapterEvent as StandardEvent;
@@ -256,10 +256,8 @@ const BUILTIN_SAGE_BROWSER_TOOLS: [&str; 10] = [
 
 fn is_builtin_sage_mcp_tool(server: &str, tool: &str) -> bool {
     (server == BUILTIN_SAGE_MCP_SERVER
-        && (sage_acp_core::artifacts::is_artifact_tool(tool)
-            || BUILTIN_SAGE_BROWSER_TOOLS.contains(&tool)))
-        || (server == sage_acp_core::host_tools::AGENTS_MCP_SERVER_NAME
-            && sage_acp_core::host_tools::is_agents_tool(tool))
+        && (sage_acp_core::is_artifact_tool(tool) || BUILTIN_SAGE_BROWSER_TOOLS.contains(&tool)))
+        || (server == sage_acp_core::AGENTS_MCP_SERVER_NAME && sage_acp_core::is_agents_tool(tool))
 }
 
 pub(super) fn is_tracked_builtin_sage_mcp(
@@ -376,19 +374,19 @@ pub(in super::super) fn permission_egress(
     reply: PermissionReply,
     replay: bool,
     selected_option_id: Option<&str>,
-) -> Result<sage_acp_core::adapter::AdapterEgress, AdapterRuntimeError> {
+) -> Result<sage_acp_core::AdapterEgress, AdapterRuntimeError> {
     let (outcome, token) = match reply {
         PermissionReply::Deny => (
             json!({"outcome":"cancelled"}),
-            sage_acp_core::adapter::EgressToken::mandatory_deny(request_id.clone(), replay),
+            sage_acp_core::EgressToken::mandatory_deny(request_id.clone(), replay),
         ),
         PermissionReply::AllowOnce | PermissionReply::AllowAlways => (
             json!({"outcome":"selected","optionId":selected_option_id.ok_or(AdapterRuntimeError::MandatoryDenyTeardown)?}),
-            sage_acp_core::adapter::EgressToken::permission_allow(request_id.clone()),
+            sage_acp_core::EgressToken::permission_allow(request_id.clone()),
         ),
         PermissionReply::AwaitUser => return Err(AdapterRuntimeError::EgressIntent),
     };
-    Ok(sage_acp_core::adapter::AdapterEgress::new(
+    Ok(sage_acp_core::AdapterEgress::new(
         outbound(json!({"jsonrpc":"2.0","id":wire_id,"result":{"outcome":outcome}}))?,
         token,
     ))

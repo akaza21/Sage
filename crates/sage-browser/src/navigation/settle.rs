@@ -16,7 +16,7 @@ struct PageRestore {
 }
 
 #[derive(Default)]
-pub struct NavigationEvidence {
+pub(crate) struct NavigationEvidence {
     restore: Option<PageRestore>,
     commit: Option<Commit>,
     page_changed: Option<Commit>,

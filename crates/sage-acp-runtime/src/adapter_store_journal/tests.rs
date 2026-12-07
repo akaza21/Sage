@@ -3,7 +3,7 @@ use std::sync::{
     atomic::{AtomicI64, Ordering},
 };
 
-use sage_acp_core::host::ActivityRole;
+use sage_acp_core::ActivityRole;
 use sage_acp_protocol::{
     contract::{
         RequiredText, RuntimeEpoch, SafeText, SageAgentSessionId, SageChatId, SageProjectId,
@@ -12,13 +12,14 @@ use sage_acp_protocol::{
     intent::{ActivityProvenanceV1, ActivitySourceKind, ExternalId, NormalizedPayload},
     lifecycle::{ActivityLifecycle, ItemLifecycle, ServerRequestState, TurnState},
 };
-use sage_acp_store::store::{
+use sage_acp_store::{
     AcpStore, AdapterActivityItemCommand, AdapterBatchMutation, AdapterTurnCursor, EntityMutation,
     MutationDisposition, RequestStateCommand, StoreCommit, StoreError, StoreMutation,
 };
 
 use super::*;
-use crate::adapter_pump::{ActiveTurnIntent, DurableActivityItem, SessionPumpIntent};
+use crate::{adapter_pump::DurableActivityItem, adapter_pump::SessionPumpIntent};
+use sage_acp_core::ActiveTurnIntent;
 use sage_acp_protocol::permissions::PermissionIntent;
 
 struct RecordingStore(Arc<Mutex<usize>>);

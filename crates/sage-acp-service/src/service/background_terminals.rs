@@ -1,7 +1,6 @@
 use super::*;
 use sage_acp_core::{
-    background_terminals::{BackgroundTerminal, TerminalAction},
-    goal::{NativeRpcIntent, NativeRpcReply, NativeRpcRequest},
+    BackgroundTerminal, NativeRpcIntent, NativeRpcReply, NativeRpcRequest, TerminalAction,
 };
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_runtime::HostError;

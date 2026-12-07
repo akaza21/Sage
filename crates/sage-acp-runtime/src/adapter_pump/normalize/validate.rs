@@ -1,4 +1,4 @@
-use sage_acp_core::adapter::{AdapterEgress, AdapterEvent};
+use sage_acp_core::{AdapterEgress, AdapterEvent};
 use sage_core::limits::LIMITS;
 
 use super::super::error::AdapterPumpError;

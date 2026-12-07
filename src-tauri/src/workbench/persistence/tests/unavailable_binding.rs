@@ -3,10 +3,10 @@ use sage_acp_protocol::{
     contract::{ClientIntentId, ProjectionRevision, SageChatId, SageProjectId},
     intent::BindingId,
 };
-use sage_acp_store::store::{StartSessionCommand, load_chat_page, start_session};
-use sage_workbench_store::chat::lifecycle::create::ChatCreateStore;
-use sage_workbench_store::project_registry::create::ProjectCreateStore;
-use sage_workbench_store::session_events::SessionEventStore;
+use sage_acp_store::{StartSessionCommand, load_chat_page, start_session};
+use sage_workbench_store::ChatCreateStore;
+use sage_workbench_store::ProjectCreateStore;
+use sage_workbench_store::SessionEventStore;
 
 #[test]
 fn unknown_persisted_binding_restores_as_unavailable_without_losing_the_chat() {
@@ -89,7 +89,7 @@ fn unknown_persisted_binding_restores_as_unavailable_without_losing_the_chat() {
     assert_eq!(
         fresh.selected_harness_id,
         if crate::harnesses::simulator_in_catalog() {
-            Some(sage_acp_store::store::legacy_welcome::SIMULATOR_ID.into())
+            Some(sage_acp_store::SIMULATOR_ID.into())
         } else {
             HarnessCatalog::preferred_available_harness_id(&catalog.definitions())
         }

@@ -1,13 +1,12 @@
 use tauri::{AppHandle, Emitter, State};
 
 use crate::state::AppState;
+use sage_acp_core::ProjectionChangedV1;
 use sage_acp_protocol::contract::{
     EntityRevision, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId,
 };
-use sage_acp_service::ipc::{
-    ACP_PROJECTION_CHANGED_EVENT, AcpIpcError, AcpMutationResponse, ProjectionChangedV1,
-};
-use sage_acp_store::store::edit_disposition::{
+use sage_acp_service::{ACP_PROJECTION_CHANGED_EVENT, AcpIpcError, AcpMutationResponse};
+use sage_acp_store::{
     AgentEditDisposition, AgentEditDispositionState, record_agent_edit_disposition_in,
 };
 
@@ -94,19 +93,19 @@ mod tests {
 
     use super::*;
     use crate::workbench::persistence::store::WorkbenchStore;
+    use sage_acp_core::Prompt;
     use sage_acp_protocol::{
         contract::{
             ClientIntentId, ProjectGeneration, RequiredText, RuntimeEpoch, SchemaVersionV1,
         },
         intent::{BindingId, CapabilitySnapshotV1, ExternalId},
     };
-    use sage_acp_service::transcript_quote::Prompt;
-    use sage_acp_store::store::commands::PrepareTurnStore;
-    use sage_acp_store::store::{
+    use sage_acp_store::PrepareTurnStore;
+    use sage_acp_store::{
         ActivateSessionCommand, CompleteActivationCommand, PrepareTurnCommand, StartSessionCommand,
         activate_session, complete_activation, start_session,
     };
-    use sage_workbench_store::project_registry::create::ProjectCreateStore;
+    use sage_workbench_store::ProjectCreateStore;
 
     #[test]
     fn disposition_refresh_releases_the_database_lock_and_advances_the_projection() {

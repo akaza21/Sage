@@ -1,4 +1,4 @@
-use sage_acp_core::adapter::{
+use sage_acp_core::{
     AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, AdapterRuntimeError,
     EgressResolution,
 };

@@ -38,7 +38,7 @@ impl CatalogTransport {
     }
 }
 
-impl crate::EgressTransport for CatalogTransport {
+impl sage_acp_core::EgressTransport for CatalogTransport {
     fn write(&mut self, frame: &OutboundFrame) -> FrameWriteOutcome {
         let request: Value = serde_json::from_slice(frame.payload()).unwrap();
         let title_read = request["method"] == "config/read";
@@ -68,7 +68,7 @@ impl StdinTransport for CatalogTransport {
 fn frame(value: Value) -> Frame {
     let mut bytes = serde_json::to_vec(&value).unwrap();
     bytes.push(b'\n');
-    sage_acp_core::transport::IncrementalFrameDecoder::new()
+    sage_acp_core::IncrementalFrameDecoder::new()
         .push_chunk(&bytes)
         .unwrap()
         .unwrap()
@@ -151,7 +151,7 @@ fn idle_worker_hydrates_model_catalog_and_bounds_pagination() {
                         next_model_cursor: None,
                     },
                 ),
-                idle_decoder: sage_acp_core::transport::IncrementalFrameDecoder::new(),
+                idle_decoder: sage_acp_core::IncrementalFrameDecoder::new(),
                 transport: CatalogTransport {
                     skills_reads: Arc::clone(&skills_reads),
                     ..CatalogTransport::new(&writes, Arc::clone(&mailbox), Some(4))
@@ -307,7 +307,7 @@ fn idle_catalog_keeps_exact_aggregate_limits_and_ignores_one_more_model_without_
                     next_model_cursor: None,
                 },
             ),
-            idle_decoder: sage_acp_core::transport::IncrementalFrameDecoder::new(),
+            idle_decoder: sage_acp_core::IncrementalFrameDecoder::new(),
             transport: CatalogTransport::new(
                 &writes,
                 Arc::new(DriverMailbox::new().unwrap()),

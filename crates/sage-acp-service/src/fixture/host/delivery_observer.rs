@@ -1,3 +1,4 @@
+use sage_acp_core::ProjectionChangedV1;
 use std::{
     io::{self, Write},
     sync::Arc,
@@ -13,13 +14,10 @@ use crate::{
         generated_cases::FrozenCase,
         test_support::{FixtureDeadline, JournalCleanup},
     },
-    ipc::{IntentSnapshot, ProjectionChangedV1},
+    ipc::IntentSnapshot,
     transcript_quote::Prompt,
 };
-use sage_acp_core::{
-    adapter::{EgressResolution, HarnessAdapter},
-    transport::FrameWriteOutcome,
-};
+use sage_acp_core::{EgressResolution, FrameWriteOutcome, HarnessAdapter};
 use sage_acp_protocol::{
     contract::{
         ClientIntentId, ProjectGeneration, RequiredText, RuntimeEpoch, SageChatId, SageProjectId,
@@ -34,11 +32,8 @@ use sage_acp_runtime::{
     ProjectionPublishStatus, ProjectionPublisher, SendCoordinator, SessionCoordinator,
 };
 use sage_acp_store::{
-    recovery::recover_after_restart,
-    store::{
-        ActivateSessionCommand, CompleteActivationCommand, DatabaseAcpStore, PrepareTurnCommand,
-        SendObservation, StartSessionCommand, load_chat_page,
-    },
+    ActivateSessionCommand, CompleteActivationCommand, DatabaseAcpStore, PrepareTurnCommand,
+    SendObservation, StartSessionCommand, load_chat_page, recover_after_restart,
 };
 use sage_db::database::Database;
 
@@ -257,7 +252,7 @@ fn observe_partial_write(case: &FrozenCase) -> Value {
 
 fn write_fixture_frame(
     output: &mut InjectedFailureWriter,
-    frame: &sage_acp_core::transport::OutboundFrame,
+    frame: &sage_acp_core::OutboundFrame,
 ) -> FrameWriteOutcome {
     let mut written = 0usize;
     for bytes in [frame.payload(), b"\n".as_slice()] {

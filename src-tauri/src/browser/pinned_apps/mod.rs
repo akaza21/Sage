@@ -10,14 +10,9 @@ use tauri::Webview;
 use super::{BrowserTabs, residency::ResidencyTier};
 
 pub(crate) mod commands;
-use sage_browser::pinned_apps::{store, types};
-
-pub(crate) use sage_core::time::now_millis;
-pub(crate) use store::PinnedAppStore;
-pub(crate) use types::{
-    FILE_NAME, MAX_PINNED_APPS, PinnedAppAccess, PinnedAppIconKind, PinnedAppPatch,
-    PinnedAppRecord, PinnedAppScope, canonical_origin, default_access_for_url, sanitize_title,
-    validate_icon,
+use sage_browser::PinnedAppStore;
+use sage_browser::{
+    MAX_PINNED_APPS, PinnedAppAccess, PinnedAppIconKind, PinnedAppRecord, PinnedAppScope,
 };
 
 #[derive(Debug, Default)]

@@ -6,19 +6,19 @@ use unicode_segmentation::UnicodeSegmentation;
 use sage_acp_protocol::contract::ContractError;
 
 #[path = "command.rs"]
-pub mod command;
+pub(crate) mod command;
 #[path = "credentials.rs"]
-pub mod credentials;
+pub(crate) mod credentials;
 #[path = "embedded.rs"]
 mod embedded;
 #[path = "home.rs"]
-pub mod home;
+pub(crate) mod home;
 #[path = "locations.rs"]
 mod locations;
 #[path = "paths.rs"]
-pub mod paths;
+pub(crate) mod paths;
 #[path = "pem.rs"]
-pub mod pem;
+pub(crate) mod pem;
 #[path = "prose.rs"]
 mod prose;
 #[path = "reply_stream.rs"]
@@ -26,15 +26,15 @@ mod reply_stream;
 #[path = "scalars.rs"]
 mod scalars;
 #[path = "secrets.rs"]
-pub mod secrets;
+pub(crate) mod secrets;
 #[path = "shell.rs"]
-pub mod shell;
+pub(crate) mod shell;
 #[path = "spans.rs"]
-pub mod spans;
+pub(crate) mod spans;
 #[path = "tokens.rs"]
 mod tokens;
 #[path = "values.rs"]
-pub mod values;
+pub(crate) mod values;
 
 pub use paths::PathMode as Mode;
 use prose::ProsePaths;
@@ -198,7 +198,7 @@ const KEY_SCAN_BYTES: usize = 256;
 /// the key of an assignment or a sensitive key (see [`Key::cut_at`]). A `value` the redactor waits for, such as the
 /// one after `--password` or `Bearer`, ends only at whitespace: its characters
 /// never split it.
-pub fn next_token(text: &str, value: bool) -> (&str, &str) {
+pub(crate) fn next_token(text: &str, value: bool) -> (&str, &str) {
     let mut joined = value;
     let mut previous = None;
     let mut key = None;

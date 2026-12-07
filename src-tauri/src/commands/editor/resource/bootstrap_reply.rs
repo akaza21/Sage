@@ -4,10 +4,9 @@ use sage_domain::{
     project::BootstrapSnapshot,
 };
 
-use sage_acp_store::persisted_limits::MAX_RESTORED_TABS;
+use sage_acp_store::MAX_RESTORED_TABS;
 use sage_workbench_store::{
-    settings_store::{SettingsStore, WorkbenchLayout},
-    workbench::restore::{MAX_RESOURCE_TABS, MAX_RESTORED_TAB_BYTES, tab_projection_bytes},
+    MAX_RESOURCE_TABS, MAX_RESTORED_TAB_BYTES, SettingsStore, WorkbenchLayout, tab_projection_bytes,
 };
 
 #[derive(serde::Serialize)]

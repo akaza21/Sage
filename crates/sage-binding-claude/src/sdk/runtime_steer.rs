@@ -1,5 +1,5 @@
 use super::{SdkBridge, Sent, sdk_frame};
-use sage_acp_core::adapter::{
+use sage_acp_core::{
     AdapterEgress, AdapterEvent, AdapterRuntimeError, EgressResolution, EgressToken,
 };
 
@@ -25,7 +25,7 @@ impl Steering {
     pub(super) fn egress(
         &mut self,
         bridge: &mut SdkBridge,
-        prompt: &sage_acp_core::prompt::Prompt,
+        prompt: &sage_acp_core::Prompt,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
         let text = prompt.resources.inline(prompt.as_str());
         let (sdk, uuid) = bridge

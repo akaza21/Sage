@@ -2,7 +2,7 @@ use super::*;
 use crate::service::LIVE_RUNTIME_LANES;
 
 fn live_trees() -> u32 {
-    sage_acp_core::process::TreeCapacityPool::global()
+    sage_acp_core::TreeCapacityPool::global()
         .observation_usage()
         .0
 }

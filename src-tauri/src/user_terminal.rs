@@ -163,11 +163,7 @@ async fn chat_tab_exists(
     let project = project.clone();
     let chat = chat.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        sage_workbench_store::chat_queries::chat_tab_exists(
-            &database,
-            project.as_str(),
-            chat.as_str(),
-        )
+        sage_workbench_store::chat_tab_exists(&database, project.as_str(), chat.as_str())
     })
     .await
     .map_err(|_| TerminalError::Backend)?

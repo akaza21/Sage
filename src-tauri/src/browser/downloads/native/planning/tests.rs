@@ -2,8 +2,10 @@ use std::{path::Path, sync::mpsc, time::Duration};
 
 use super::super::choice::Step;
 use super::*;
-use sage_browser::downloads::{folder, worker};
-use sage_workbench_store::settings_store::DownloadFolderRecord;
+use sage_browser::{
+    ClaimedDownloadFolder, DownloadExecutor, acquire_download_io, flush_downloads, submit_download,
+};
+use sage_workbench_store::DownloadFolderRecord;
 
 fn request(folder: &Path, name: &str) -> Request {
     Request::new(
@@ -11,7 +13,7 @@ fn request(folder: &Path, name: &str) -> Request {
             path: Some(folder.to_owned()),
             revision: 3,
         }),
-        folder::Claimed::default(),
+        ClaimedDownloadFolder::default(),
         name.into(),
         None,
     )
@@ -29,7 +31,7 @@ fn stalled_probe_falls_back_without_blocking_local_download_or_publication() {
     let (release, wait) = mpsc::sync_channel::<()>(0);
     let (started, start) = mpsc::sync_channel(1);
     let (done, completion) = mpsc::sync_channel(1);
-    assert!(io::acquire(&remote).unwrap().run(
+    assert!(acquire_download_io(&remote).unwrap().run(
         move |destination, deadline| {
             started.send(()).unwrap();
             let _ = wait.recv();
@@ -72,13 +74,13 @@ fn stalled_probe_falls_back_without_blocking_local_download_or_publication() {
         .unwrap();
     assert_eq!(std::fs::read(path).unwrap(), b"downloaded bytes");
     drop(release);
-    worker::flush();
+    flush_downloads();
     std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
 fn saturated_probes_refuse_more_work_and_late_plans_release_their_files() {
-    let executor = io::Executor::new(Duration::from_secs(2));
+    let executor = DownloadExecutor::new(Duration::from_secs(2));
     let folder = std::env::temp_dir().join(format!("sage-probe-late-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir(&folder).unwrap();
     let (release, wait) = mpsc::sync_channel::<()>(0);
@@ -101,7 +103,7 @@ fn saturated_probes_refuse_more_work_and_late_plans_release_their_files() {
     ));
     start.recv_timeout(Duration::from_secs(1)).unwrap();
     completions.push(completion);
-    for index in 1..sage_browser::downloads::MAX_ACTIVE_DOWNLOADS {
+    for index in 1..sage_browser::MAX_ACTIVE_DOWNLOADS {
         let request = request(&folder, &format!("report-{index}.txt"));
         let (done, completion) = mpsc::sync_channel(1);
         assert!(executor.acquire(&folder).unwrap().run(
@@ -154,7 +156,7 @@ fn publication_stalled_after_planning_does_not_block_local_work() {
     let recovery = remote_reservation.writer_path().to_owned();
     let (release, wait) = mpsc::sync_channel::<()>(0);
     let (started, start) = mpsc::sync_channel(1);
-    assert!(io::acquire(&remote).unwrap().run(
+    assert!(acquire_download_io(&remote).unwrap().run(
         move |_, deadline| {
             started.send(()).unwrap();
             let _ = wait.recv();
@@ -169,14 +171,14 @@ fn publication_stalled_after_planning_does_not_block_local_work() {
         failed.send(result).ok();
     }));
     let (published, publication) = mpsc::sync_channel(1);
-    assert!(worker::submit(move || {
+    assert!(submit_download(move || {
         assert!(pending_local.publish_off_thread(move |result| {
             published.send(result).ok();
         }));
     }));
     let next = request(&local, "later.txt");
     let (planned, plan) = mpsc::sync_channel(1);
-    assert!(worker::submit(move || {
+    assert!(submit_download(move || {
         assert!(submit(next, move |result| {
             planned.send(result).ok();
         }));
@@ -211,7 +213,7 @@ fn publication_stalled_after_planning_does_not_block_local_work() {
     assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
     assert_eq!(error.to_string(), "download destination I/O timed out");
     drop(release);
-    worker::flush();
+    flush_downloads();
     assert_eq!(std::fs::read(recovery).unwrap(), b"recoverable bytes");
     assert!(!remote.join("remote.txt").exists());
     std::fs::remove_dir_all(root).unwrap();
@@ -222,7 +224,7 @@ fn a_late_plan_releases_its_claim_and_private_directory_on_its_destination() {
     let folder = std::env::temp_dir().join(format!("sage-late-plan-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir(&folder).unwrap();
     let request = request(&folder, "report.txt");
-    let destination = io::acquire(&folder).unwrap();
+    let destination = acquire_download_io(&folder).unwrap();
     let (release, wait) = mpsc::sync_channel::<()>(0);
     let (started, start) = mpsc::sync_channel(1);
     let (done, completion) = mpsc::sync_channel(1);
@@ -242,7 +244,7 @@ fn a_late_plan_releases_its_claim_and_private_directory_on_its_destination() {
     start.recv_timeout(Duration::from_secs(1)).unwrap();
     assert!(completion.recv_timeout(Duration::from_secs(3)).unwrap());
     drop(release);
-    worker::flush();
+    flush_downloads();
     assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
     std::fs::remove_dir(folder).unwrap();
 }

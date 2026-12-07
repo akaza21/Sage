@@ -7,7 +7,7 @@ use sage_acp_protocol::{
     scheduler::RuntimeOwner,
     usage::UsageState,
 };
-use sage_acp_service::{ipc::AcpIpcError, service::usage::ProviderUsageSummaryDto};
+use sage_acp_service::{AcpIpcError, ProviderUsageSummaryDto};
 
 use super::errors::internal_error;
 use super::helpers::snapshot_for;

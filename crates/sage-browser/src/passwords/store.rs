@@ -10,7 +10,7 @@ use super::{
     secret::Secret,
 };
 
-pub const MAX_LISTED: u32 = 200;
+pub(crate) const MAX_LISTED: u32 = 200;
 pub(crate) const MAX_STORED: u32 = 50_000;
 const SCHEMA_VERSION: i64 = 1;
 const NOW_MS: &str = "CAST(unixepoch('subsec') * 1000 AS INTEGER)";
@@ -32,7 +32,7 @@ pub struct CredentialPage {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub enum Source {
+pub(crate) enum Source {
     Csv,
 }
 
@@ -44,7 +44,7 @@ impl Source {
     }
 }
 
-pub struct NewCredential {
+pub(crate) struct NewCredential {
     pub origin: String,
     pub username: String,
     pub password: Secret,
@@ -58,15 +58,15 @@ pub struct MergeCounts {
     pub unchanged: u32,
 }
 
-pub struct Store(Connection);
+pub(crate) struct Store(Connection);
 
 impl Store {
-    pub fn open(path: &Path) -> VaultResult<Self> {
+    pub(crate) fn open(path: &Path) -> VaultResult<Self> {
         Self::migrate(Connection::open(path)?)
     }
 
     #[cfg(test)]
-    pub fn in_memory() -> VaultResult<Self> {
+    pub(crate) fn in_memory() -> VaultResult<Self> {
         Self::migrate(Connection::open_in_memory()?)
     }
 
@@ -95,7 +95,7 @@ impl Store {
         Ok(Self(connection))
     }
 
-    pub fn is_empty(&self) -> VaultResult<bool> {
+    pub(crate) fn is_empty(&self) -> VaultResult<bool> {
         Ok(!self
             .0
             .query_row("SELECT EXISTS (SELECT 1 FROM credentials)", [], |row| {
@@ -103,7 +103,7 @@ impl Store {
             })?)
     }
 
-    pub fn page(&self, query: &str) -> VaultResult<CredentialPage> {
+    pub(crate) fn page(&self, query: &str) -> VaultResult<CredentialPage> {
         let needle = query.trim().to_ascii_lowercase();
         let filter = "instr(lower(origin), ?1) > 0 OR instr(lower(username), ?1) > 0";
         let total = self
@@ -134,7 +134,7 @@ impl Store {
         })
     }
 
-    pub fn contains(&self, id: &str) -> VaultResult<bool> {
+    pub(crate) fn contains(&self, id: &str) -> VaultResult<bool> {
         Ok(self.0.query_row(
             "SELECT EXISTS (SELECT 1 FROM credentials WHERE id = ?1)",
             [id],
@@ -142,7 +142,7 @@ impl Store {
         )?)
     }
 
-    pub fn password(&self, key: &VaultKey, id: &str) -> VaultResult<Secret> {
+    pub(crate) fn password(&self, key: &VaultKey, id: &str) -> VaultResult<Secret> {
         let (origin, username, sealed) = self
             .0
             .query_row(
@@ -168,7 +168,7 @@ impl Store {
         )
     }
 
-    pub fn merge(
+    pub(crate) fn merge(
         &mut self,
         key: &VaultKey,
         source: Source,
@@ -236,7 +236,7 @@ impl Store {
         Ok(counts)
     }
 
-    pub fn update(
+    pub(crate) fn update(
         &mut self,
         key: &VaultKey,
         id: &str,
@@ -280,7 +280,7 @@ impl Store {
         Ok(())
     }
 
-    pub fn delete(&self, id: &str) -> VaultResult<()> {
+    pub(crate) fn delete(&self, id: &str) -> VaultResult<()> {
         match self
             .0
             .execute("DELETE FROM credentials WHERE id = ?1", [id])?
@@ -290,7 +290,7 @@ impl Store {
         }
     }
 
-    pub fn delete_all(&self) -> VaultResult<()> {
+    pub(crate) fn delete_all(&self) -> VaultResult<()> {
         self.0.execute("DELETE FROM credentials", [])?;
         Ok(())
     }

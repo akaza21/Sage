@@ -5,9 +5,9 @@ use crate::{
     ProjectIntentAuthority, RuntimeHost, SessionTreeLease, SqliteAdapterBatchJournal,
     StartNotification,
 };
-use sage_acp_core::adapter::{HarnessAdapter, ResourceMapper};
+use sage_acp_core::{HarnessAdapter, ResourceMapper};
 use sage_acp_protocol::scheduler::SchedulerError;
-use sage_acp_store::store::StoreError;
+use sage_acp_store::StoreError;
 
 use super::{
     FirstTurnWorkerContext, FirstTurnWorkerRecovery, FirstTurnWorkerState, RunnerExit,

@@ -1,6 +1,6 @@
 use super::*;
 use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId};
-use sage_workbench_store::project_registry::create::ProjectCreateStore;
+use sage_workbench_store::ProjectCreateStore;
 
 #[test]
 fn app_state_shares_one_codex_registration_with_service_and_catalog() {
@@ -21,8 +21,8 @@ fn app_state_shares_one_codex_registration_with_service_and_catalog() {
 #[test]
 fn shared_registry_rejects_unknown_dormant_and_unavailable_launch_authority() {
     use sage_acp_protocol::intent::BindingId;
-    use sage_acp_service::service::registry::RegistryUnavailable;
-    use sage_binding_codex::CodexAdmissionUnavailable;
+    use sage_acp_service::CodexAdmissionRefusal;
+    use sage_acp_service::RegistryUnavailable;
 
     let state =
         AppState::new(crate::database::open_database(std::path::Path::new(":memory:")).unwrap());
@@ -57,9 +57,7 @@ fn shared_registry_rejects_unknown_dormant_and_unavailable_launch_authority() {
     registry.codex_admission().invalidate_drift();
     assert!(matches!(
         registry.resolve("codex-app-server"),
-        Err(RegistryUnavailable::Admission(
-            CodexAdmissionUnavailable::Drift
-        ))
+        Err(RegistryUnavailable::Admission(CodexAdmissionRefusal::Drift))
     ));
     assert!(
         !state

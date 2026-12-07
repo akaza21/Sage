@@ -97,11 +97,7 @@ pub fn relay_stdio<R: BufRead, W: Write>(
         return Err(BrowserMcpError::Unauthorized);
     }
     let mut frame = Vec::new();
-    while read_bounded_line(
-        reader,
-        &mut frame,
-        sage_acp_core::artifacts::ARTIFACT_MCP_FRAME_BYTES,
-    )? {
+    while read_bounded_line(reader, &mut frame, sage_acp_core::ARTIFACT_MCP_FRAME_BYTES)? {
         pipe.write(&frame)?;
         let reply = read_required(pipe, BROWSER_LIMITS.result_bytes)?;
         if reply != NO_REPLY {
@@ -125,11 +121,9 @@ fn read_required(pipe: &mut impl MessagePipe, maximum: usize) -> Result<Vec<u8>,
 }
 
 #[cfg(windows)]
-mod windows;
-#[cfg(all(windows, any(test, feature = "test-support"), debug_assertions))]
-pub use windows::connect_for_test;
-#[cfg(windows)]
-pub use windows::{BrowserMcpPipeHost, run_stdio_helper_if_requested};
+pub(crate) mod windows;
+#[cfg(all(windows, test))]
+pub(crate) use windows::BrowserMcpPipeHost;
 
 #[cfg(test)]
 mod tests;

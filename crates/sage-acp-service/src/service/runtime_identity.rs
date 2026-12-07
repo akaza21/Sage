@@ -3,7 +3,7 @@ use std::sync::Mutex;
 use serde::Serialize;
 
 pub(crate) use crate::error::RuntimeIdentityError;
-use sage_acp_core::process::{EntryPointKind, ProcessIdentityReceipt, TreeControl};
+use sage_acp_core::{EntryPointKind, ProcessIdentityReceipt, TreeControl};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 
 const MAX_PATH_BYTES: usize = 4096;
@@ -212,7 +212,7 @@ fn hex(bytes: [u8; 32]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sage_acp_core::process::ProcessIdentityReceipt;
+    use sage_acp_core::ProcessIdentityReceipt;
     use sage_acp_protocol::contract::{
         RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId,
     };

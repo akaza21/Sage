@@ -1,9 +1,9 @@
 use super::*;
 use crate::chat_title::TitleScheduler;
-use sage_acp_core::chat_title::TitleCapability;
-use sage_acp_core::transport::IncrementalFrameDecoder;
+use sage_acp_core::IncrementalFrameDecoder;
+use sage_acp_core::TitleCapability;
 
-type NativeRuntime = sage_acp_core::runtime::NativeRuntime<TitleScheduler>;
+type NativeRuntime = sage_acp_core::NativeRuntime<TitleScheduler>;
 
 #[test]
 fn title_generation_completes_while_first_turn_is_still_running() {
@@ -27,7 +27,7 @@ fn title_generation_completes_while_first_turn_is_still_running() {
             [0x11; 32],
             fixture.started.session_id.clone(),
         ));
-        let admission = Arc::new(sage_acp_core::title_admission::TitleAdmission::default());
+        let admission = Arc::new(sage_acp_core::TitleAdmission::default());
         adapter.attach_titles(TitleScheduler::new(
             fixture.database.clone(),
             fixture.publisher.clone(),
@@ -129,7 +129,7 @@ fn title_generation_completes_while_first_turn_is_still_running() {
             WorkerCommand::ObserveSend {
                 owner: fixture.owner.clone(),
                 turn_id,
-                observation: sage_acp_store::store::SendObservation::CompleteBytes,
+                observation: sage_acp_store::SendObservation::CompleteBytes,
             },
         ] {
             let reply = mailbox.submit_worker(command).unwrap();

@@ -4,9 +4,7 @@ use serde_json::json;
 use serde_json::{Map, Value};
 
 pub(crate) const CURATED_APPLY_FILE_TOOL_NAME: &str = "sage.apply_file";
-use sage_acp_core::host_browse::{
-    CURATED_BROWSE_TOOL_NAME, admit_browse_url, admitted_browse_href_from_tool,
-};
+use sage_acp_core::{CURATED_BROWSE_TOOL_NAME, admit_browse_url, admitted_browse_href_from_tool};
 pub(crate) const MAX_HARNESS_BROWSE_SESSIONS: usize = 2;
 
 const MAX_ID_BYTES: usize = 512;

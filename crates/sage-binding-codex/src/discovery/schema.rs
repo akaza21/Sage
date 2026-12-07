@@ -1,7 +1,7 @@
 use serde_json::{Map, Value, json};
 
-pub(super) use sage_acp_core::adapter::NoResources;
-use sage_acp_core::transport::{Frame, OutboundFrame};
+pub(super) use sage_acp_core::NoResources;
+use sage_acp_core::{Frame, OutboundFrame};
 use sage_acp_protocol::contract::RequiredText;
 use sage_core::limits::LIMITS;
 

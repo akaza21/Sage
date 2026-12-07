@@ -3,7 +3,7 @@
 
 use std::{sync::atomic::Ordering, time::Duration};
 
-use sage_acp_service::browser::BrowserCommand;
+use sage_browser::BrowserCommand;
 use sage_lib::native_lane::Lane;
 
 use crate::{

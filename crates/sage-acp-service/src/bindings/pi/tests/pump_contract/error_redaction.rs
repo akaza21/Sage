@@ -1,7 +1,7 @@
 use super::turn_failures::Reopened;
 use super::*;
 use sage_acp_protocol::{intent::ErrorKind, lifecycle::TurnState};
-use sage_acp_store::{projection::ItemContent, store::load_chat_page};
+use sage_acp_store::{ItemContent, load_chat_page};
 
 #[tokio::test]
 async fn pi_credentials_never_reopen_in_terminal_reasons_or_retry_items() {

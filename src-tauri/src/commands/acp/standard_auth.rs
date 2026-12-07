@@ -13,10 +13,8 @@ use sage_acp_protocol::{
 };
 
 use crate::state::AppState;
-use sage_acp_service::ipc::{AcpIpcError, AcpUnavailableReason};
-use sage_acp_service::service::standard_auth::{
-    StandardAcpAuthFailure, StandardAcpAuthOutcome, execute_authenticate as execute_standard_auth,
-};
+use sage_acp_service::{AcpIpcError, AcpUnavailableReason};
+use sage_acp_service::{StandardAcpAuthFailure, StandardAcpAuthOutcome, execute_standard_auth};
 
 use super::errors::{binding_unavailable, safe_message};
 
@@ -66,7 +64,7 @@ pub(crate) async fn authenticate_acp_harness_inner(
 }
 
 fn execute_authenticate(
-    registry: &sage_acp_service::service::registry::BindingRegistry,
+    registry: &sage_acp_service::BindingRegistry,
     binding_id: &str,
     method_id: &str,
 ) -> Result<AuthenticateAcpHarnessResponse, AcpIpcError> {
@@ -100,13 +98,12 @@ fn launch_terminal_console(
         },
     };
     let application =
-        sage_acp_core::process::windows_wide_z(path.as_os_str()).map_err(|_| terminal_failed())?;
+        sage_acp_core::windows_wide_z(path.as_os_str()).map_err(|_| terminal_failed())?;
     let mut command_line =
-        sage_acp_core::process::windows_command_line(path, args).map_err(|_| terminal_failed())?;
-    let env_block = sage_acp_core::process::windows_environment_block(environment)
-        .map_err(|_| terminal_failed())?;
-    let cwd_wide =
-        sage_acp_core::process::windows_wide_z(cwd.as_os_str()).map_err(|_| terminal_failed())?;
+        sage_acp_core::windows_command_line(path, args).map_err(|_| terminal_failed())?;
+    let env_block =
+        sage_acp_core::windows_environment_block(environment).map_err(|_| terminal_failed())?;
+    let cwd_wide = sage_acp_core::windows_wide_z(cwd.as_os_str()).map_err(|_| terminal_failed())?;
     let startup = STARTUPINFOW {
         cb: u32::try_from(size_of::<STARTUPINFOW>()).map_err(|_| terminal_failed())?,
         ..STARTUPINFOW::default()
@@ -221,11 +218,11 @@ fn map_auth_failure(error: StandardAcpAuthFailure) -> AcpIpcError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sage_acp_service::service::registry::BindingRegistry;
-    use sage_acp_service::service::standard_auth::terminal_args_for_test as terminal_args;
+    use sage_acp_service::BindingRegistry;
+    use sage_acp_service::standard_auth_terminal_args_for_test as terminal_args;
     use sage_binding_acp::{
         ANTIGRAVITY_BINDING_ID, AntigravityBindingRegistration, StandardAcpBindingSource,
-        custom_executable::write_test_executable,
+        write_test_executable,
     };
     use sage_binding_codex::CodexBindingRegistration;
     use sage_domain::harness::{OfferedAuthKind, OfferedAuthMethod};

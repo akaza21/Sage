@@ -213,8 +213,7 @@ fn existing_database_migrates_without_changing_projects_chats_or_history() {
     database
         .append_simulator_turn(&chat, "Keep this question", "Keep this answer")
         .unwrap();
-    sage_acp_store::migration::test_schema::rollback_to_version(&database.connection(), 31)
-        .unwrap();
+    sage_acp_store::rollback_to_version(&database.connection(), 31).unwrap();
     drop(database);
     let migrated = crate::test_db::open_database(&path).unwrap();
     let after = migrated.bootstrap_snapshot().unwrap();

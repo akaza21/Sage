@@ -1,8 +1,8 @@
 use std::sync::Weak;
 
 use crate::{HostError, RuntimeHost, TerminalNotification};
-use sage_acp_core::adapter::{HarnessAdapter, ResourceMapper};
-use sage_acp_store::store::AdapterTurnCursor;
+use sage_acp_core::{HarnessAdapter, ResourceMapper};
+use sage_acp_store::AdapterTurnCursor;
 
 use super::WorkerState;
 use crate::process_driver::{FirstTurnWorkerState, StdinTransport, WorkerCommand, WorkerEnvelope};

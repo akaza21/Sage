@@ -3,15 +3,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use sage_acp_core::{
-    command_list::placement::KnownCommandTable, harness_discovery::InstalledHarness,
-};
+use sage_acp_core::{InstalledHarness, KnownCommandTable};
 use sage_core::limits::{ECHOED_PROMPT_IMAGE_TOTAL_BYTES, PROMPT_IMAGE_TOTAL_BYTES};
 
 use super::BindingRegistry;
 
-pub use sage_binding_acp::custom_executable::ExecutableRefusal;
-pub use sage_binding_codex::CodexAdmissionUnavailable;
+use crate::service::codex_boundary::{CodexAdmissionRefusal, CustomExecutableRefusal};
 
 pub fn canonical_access_binding_key(binding_id: &str) -> &str {
     if binding_id == sage_binding_claude::LEGACY_CLAUDE_BINDING_ID {
@@ -39,8 +36,10 @@ pub fn requires_prompt_image_echo_fit(binding_id: &str) -> bool {
     binding_id == sage_binding_codex::CODEX_BINDING_ID
 }
 
-pub fn check_custom_acp_executable(path: &Path) -> Result<(), ExecutableRefusal> {
-    sage_binding_acp::custom_executable::check_custom_executable(path).map(drop)
+pub fn check_custom_acp_executable(path: &Path) -> Result<(), CustomExecutableRefusal> {
+    sage_binding_acp::check_custom_executable(path)
+        .map(drop)
+        .map_err(CustomExecutableRefusal::from)
 }
 
 pub fn known_commands(id: &str) -> Option<fn() -> &'static KnownCommandTable> {
@@ -65,8 +64,11 @@ pub fn observe_codex_host_present() -> bool {
 }
 
 impl BindingRegistry {
-    pub fn refresh_codex(&self) -> Result<(), CodexAdmissionUnavailable> {
-        self.codex_admission().refresh().map(drop)
+    pub fn refresh_codex(&self) -> Result<(), CodexAdmissionRefusal> {
+        self.codex_admission()
+            .refresh()
+            .map(drop)
+            .map_err(CodexAdmissionRefusal::from)
     }
 
     pub fn claude_auth_environment(&self) -> Option<Vec<(OsString, OsString)>> {

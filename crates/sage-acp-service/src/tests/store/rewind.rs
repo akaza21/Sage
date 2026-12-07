@@ -2,15 +2,18 @@ use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId, SageTurnId},
     scheduler::RuntimeOwner,
 };
-use sage_acp_store::store::rewind;
-use sage_acp_store::store::{self, turn_undo};
+use sage_acp_store::{
+    PrepareTurnCommand, StoreError, UndoneThread, append_fact_payload, load_chat_page,
+    pending_thread_rewind, prepare_turn, record_turn_undone,
+};
+use sage_acp_store::{rewind_has_identity, rewind_target};
 
 pub(crate) use crate::test_support::rewind_history as history;
 
 #[test]
 fn repeated_prompts_count_accepted_steers_in_the_target_and_later_turns() {
     let mut history = history::History::new();
-    let prompt = sage_acp_core::prompt::Prompt::new("prompt", "Repeat").unwrap();
+    let prompt = sage_acp_core::Prompt::new("prompt", "Repeat").unwrap();
     history.turn(prompt.clone(), Some("First steer"));
     history.turn(prompt, Some("Second steer"));
     assert_eq!(history.target(0).unwrap().following_messages, 3);
@@ -20,14 +23,14 @@ fn repeated_prompts_count_accepted_steers_in_the_target_and_later_turns() {
 #[test]
 fn legacy_prompts_without_receipts_and_undelivered_prompts_never_become_targets() {
     let mut history = history::History::new();
-    let prompt = sage_acp_core::prompt::Prompt::new("prompt", "Repeat").unwrap();
+    let prompt = sage_acp_core::Prompt::new("prompt", "Repeat").unwrap();
     history.historical_turn(prompt.clone(), None);
     history.historical_turn(prompt.clone(), None);
     history.unwritten(prompt);
     for i in 0..3 {
         assert!(history.target(i).is_err());
     }
-    let page = store::load_chat_page(
+    let page = load_chat_page(
         &history.fixture.database.connection(),
         history.fixture.project.clone(),
         history.fixture.chat.clone(),
@@ -45,14 +48,14 @@ fn legacy_prompts_without_receipts_and_undelivered_prompts_never_become_targets(
 #[test]
 fn undelivered_later_prompts_do_not_shift_a_delivered_repeated_target() {
     let mut history = history::History::new();
-    let prompt = sage_acp_core::prompt::Prompt::new("prompt", "Repeat").unwrap();
+    let prompt = sage_acp_core::Prompt::new("prompt", "Repeat").unwrap();
     history.turn(prompt.clone(), None);
     history.turn(prompt, None);
-    history.unwritten(sage_acp_core::prompt::Prompt::new("prompt", "Unwritten B").unwrap());
+    history.unwritten(sage_acp_core::Prompt::new("prompt", "Unwritten B").unwrap());
     assert_eq!(history.target(0).unwrap().following_messages, 1);
     assert_eq!(history.target(1).unwrap().following_messages, 0);
     assert!(history.target(2).is_err());
-    let page = store::load_chat_page(
+    let page = load_chat_page(
         &history.fixture.database.connection(),
         history.fixture.project.clone(),
         history.fixture.chat.clone(),
@@ -91,7 +94,7 @@ fn file_snapshots_use_the_saved_native_digest_and_legacy_prompts_need_native_ide
     assert_eq!(history.target(0).unwrap().prompt_digest, Some(expected));
     let mut historical = history::History::new();
     historical.historical_turn(prompt, None);
-    let Err(store::StoreError::RewindUnavailable { reason }) = historical.target(0) else {
+    let Err(StoreError::RewindUnavailable { reason }) = historical.target(0) else {
         panic!("an unrecoverable native prompt must not be a rewind target");
     };
     assert_eq!(reason, "Older messages can't be rewound.");
@@ -112,10 +115,10 @@ fn file_snapshots_use_the_saved_native_digest_and_legacy_prompts_need_native_ide
                 [],
             )
             .unwrap();
-        rewind::has_identity(&connection, "session-a", history.turns[0].as_str()).unwrap()
+        rewind_has_identity(&connection, "session-a", history.turns[0].as_str()).unwrap()
     };
     assert!(
-        rewind::has_identity(
+        rewind_has_identity(
             &history.fixture.database.connection(),
             "session-a",
             history.turns[0].as_str()
@@ -123,10 +126,10 @@ fn file_snapshots_use_the_saved_native_digest_and_legacy_prompts_need_native_ide
         .unwrap()
     );
     assert!(!identity(&history), "a digest alone is not a Codex turn");
-    let Err(store::StoreError::RewindUnavailable { reason }) = history.target(0) else {
+    let Err(StoreError::RewindUnavailable { reason }) = history.target(0) else {
         panic!("admission refuses a digest-only Codex turn");
     };
-    assert_eq!(reason, sage_acp_core::rewind::OLDER_MESSAGES);
+    assert_eq!(reason, sage_acp_core::OLDER_MESSAGES);
     assert!(identity(&correlated));
     assert!(correlated.target(0).unwrap().native_turn_id.is_some());
 }
@@ -136,7 +139,7 @@ fn an_earlier_rewind_atomically_hides_the_exact_suffix_and_survives_restart() {
     let mut history = history::History::new();
     for turn in ["turn-1", "turn-2", "turn-3"] {
         history.historical_turn(
-            sage_acp_core::prompt::Prompt::new("prompt", turn).unwrap(),
+            sage_acp_core::Prompt::new("prompt", turn).unwrap(),
             Some(turn),
         );
     }
@@ -174,25 +177,22 @@ fn an_earlier_rewind_atomically_hides_the_exact_suffix_and_survives_restart() {
         "preparation publishes no partial suffix"
     );
     assert!(
-        sage_acp_store::store::turn_undo::intent::ensure_settled(
+        sage_acp_store::ensure_turn_undo_settled(
             &fixture.database.connection(),
             fixture.project.as_str(),
             fixture.chat.as_str()
         )
         .is_err()
     );
-    turn_undo::record_turn_undone(&mut fixture.database.connection(), &command).unwrap();
+    record_turn_undone(&mut fixture.database.connection(), &command).unwrap();
     assert_eq!(fixture.page_turns(), [history.turns[0].as_str()]);
     assert_eq!(
         fixture.pending(),
-        Some((
-            history.turns[1].as_str().into(),
-            turn_undo::UndoneThread::Cut
-        ))
+        Some((history.turns[1].as_str().into(), UndoneThread::Cut))
     );
     let reopened = crate::test_support::open_database(&fixture.root.join("sage.db")).unwrap();
     assert_eq!(
-        turn_undo::pending_thread_rewind(&reopened.connection(), "session-a")
+        pending_thread_rewind(&reopened.connection(), "session-a")
             .unwrap()
             .unwrap()
             .turn_id
@@ -200,7 +200,7 @@ fn an_earlier_rewind_atomically_hides_the_exact_suffix_and_survives_restart() {
         history.turns[1].as_str()
     );
     assert!(
-        turn_undo::record_turn_undone(&mut reopened.connection(), &command)
+        record_turn_undone(&mut reopened.connection(), &command)
             .unwrap()
             .published
             .is_none()
@@ -211,16 +211,16 @@ fn an_earlier_rewind_atomically_hides_the_exact_suffix_and_survives_restart() {
 fn compaction_and_a_busy_turn_refuse_older_targets_before_native_effects() {
     let mut history = history::History::new();
     history.historical_turn(
-        sage_acp_core::prompt::Prompt::new("prompt", "Inspect").unwrap(),
+        sage_acp_core::Prompt::new("prompt", "Inspect").unwrap(),
         Some("native-1"),
     );
     history.historical_turn(
-        sage_acp_core::prompt::Prompt::new("prompt", "Later").unwrap(),
+        sage_acp_core::Prompt::new("prompt", "Later").unwrap(),
         Some("native-2"),
     );
     let fixture = &history.fixture;
     let target = || {
-        rewind::target(
+        rewind_target(
             &fixture.database.connection(),
             fixture.project.as_str(),
             fixture.chat.as_str(),
@@ -234,12 +234,12 @@ fn compaction_and_a_busy_turn_refuse_older_targets_before_native_effects() {
     );
     let mut busy_history = history::History::new();
     busy_history.turn(
-        sage_acp_core::prompt::Prompt::new("prompt", "Inspect").unwrap(),
+        sage_acp_core::Prompt::new("prompt", "Inspect").unwrap(),
         None,
     );
     assert!(busy_history.target(0).is_ok());
     let busy = &busy_history.fixture;
-    let queued = store::PrepareTurnCommand {
+    let queued = PrepareTurnCommand {
         project_id: busy.project.clone(),
         chat_id: busy.chat.clone(),
         session_id: SageAgentSessionId::parse("session-a").unwrap(),
@@ -247,12 +247,12 @@ fn compaction_and_a_busy_turn_refuse_older_targets_before_native_effects() {
         project_generation: sage_acp_protocol::contract::ProjectGeneration::new(1).unwrap(),
         expected_projection_revision: busy.revision(),
         client_intent_id: sage_acp_protocol::contract::ClientIntentId::new(),
-        prompt: sage_acp_core::prompt::Prompt::new("prompt", "Next question").unwrap(),
+        prompt: sage_acp_core::Prompt::new("prompt", "Next question").unwrap(),
         now_millis: 50,
     };
-    store::prepare_turn(&mut busy.database.connection(), queued).unwrap();
+    prepare_turn(&mut busy.database.connection(), queued).unwrap();
     assert!(
-        rewind::target(
+        rewind_target(
             &busy.database.connection(),
             busy.project.as_str(),
             busy.chat.as_str(),
@@ -264,7 +264,7 @@ fn compaction_and_a_busy_turn_refuse_older_targets_before_native_effects() {
     let revision = fixture.revision();
     let mut connection = fixture.database.connection();
     let tx = connection.transaction().unwrap();
-    store::facts::append_fact_payload(
+    append_fact_payload(
         &tx,
         fixture.project.as_str(),
         fixture.chat.as_str(),

@@ -1,5 +1,5 @@
 use super::*;
-use sage_acp_core::goal::NativeRpcReply;
+use sage_acp_core::NativeRpcReply;
 
 #[test]
 fn fork_at_uses_a_native_entry_or_a_saved_digest_and_returns_home() {
@@ -85,15 +85,14 @@ fn a_fork_clones_reads_the_copy_and_moves_pi_back_to_the_chat() {
     running(&mut chat.runtime);
 }
 
-fn shipped_runtime(install: &std::path::Path) -> sage_acp_core::runtime::NativeRuntime {
-    use sage_acp_core::harness_discovery::{DiscoveredPiLaunch, PiLaunchDiscovery};
-    use sage_acp_core::runtime::RuntimeFactory;
+fn shipped_runtime(install: &std::path::Path) -> sage_acp_core::NativeRuntime {
+    use sage_acp_core::RuntimeFactory;
+    use sage_acp_core::{DiscoveredPiLaunch, PiLaunchDiscovery};
     let entry = install.join("cli.js");
     let node = install.join("node.exe");
     std::fs::write(&entry, b"console.log('pi')\n").unwrap();
     std::fs::write(&node, b"synthetic node").unwrap();
-    let digest =
-        |path: &std::path::Path| sage_acp_core::harness_discovery::sha256_file(path).unwrap();
+    let digest = |path: &std::path::Path| sage_acp_core::sha256_file(path).unwrap();
     let discovery = PiLaunchDiscovery::Present(Box::new(DiscoveredPiLaunch {
         entrypoint_sha256: digest(&entry),
         node_sha256: digest(&node),
@@ -117,7 +116,7 @@ fn shipped_runtime(install: &std::path::Path) -> sage_acp_core::runtime::NativeR
     Box::new(crate::native_runtime::PiNativeRuntimeFactory {
         binding,
         root,
-        mcp: sage_acp_core::mcp::McpAdmission::default(),
+        mcp: sage_acp_core::McpAdmission::default(),
     })
     .construct(
         RuntimeEpoch::new(1).unwrap(),

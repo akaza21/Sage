@@ -1,7 +1,7 @@
 use rusqlite::{Connection, params};
 
 use super::*;
-use sage_acp_core::prompt::Prompt;
+use sage_acp_core::Prompt;
 use sage_acp_protocol::{
     contract::ProjectGeneration,
     lifecycle::{DeliveryState, ServerRequestState, SessionState, TurnState},

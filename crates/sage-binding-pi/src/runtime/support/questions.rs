@@ -1,6 +1,6 @@
 use super::super::{PiRuntime, TurnIntent};
 use crate::{AdapterError, AdapterOutput, decode::Record, translator::PendingUiRequest};
-use sage_acp_core::adapter::{AdapterBatch, AdapterEgress, AdapterEvent, AdapterRuntimeError};
+use sage_acp_core::{AdapterBatch, AdapterEgress, AdapterEvent, AdapterRuntimeError};
 use sage_acp_protocol::{contract::RequiredText, lifecycle::TurnState};
 
 mod state;

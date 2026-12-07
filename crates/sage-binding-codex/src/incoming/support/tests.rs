@@ -1,7 +1,7 @@
 use serde_json::json;
 
 use super::{IngressError, parse_usage, sanitize, sanitize_hiding_paths, sanitized_command_output};
-use sage_acp_core::redaction::text::{Mode, redact};
+use sage_acp_core::{Mode, redact};
 use sage_acp_protocol::intent::NormalizedPayload;
 
 #[test]

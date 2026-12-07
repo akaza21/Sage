@@ -5,7 +5,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use sage_acp_core::characterisation::Characterisation;
+use sage_domain::harness::HarnessCharacterisation;
 
 pub const BINDING_ID: &str = "codex-app-server";
 #[cfg(any(test, feature = "test-support"))]
@@ -29,7 +29,7 @@ pub struct AdmittedCodexBinding {
     binding_digest_hex: String,
     artifact_digest: String,
     harness_version: String,
-    characterisation: Characterisation,
+    characterisation: HarnessCharacterisation,
     #[cfg(all(any(test, feature = "test-support"), windows))]
     journey_test_entrypoint: Option<EntrypointIdentity>,
     #[cfg(all(any(test, feature = "test-support"), windows))]
@@ -41,7 +41,7 @@ pub struct AdmittedCodexBinding {
 #[cfg(all(windows, feature = "fixture", debug_assertions))]
 #[derive(Debug)]
 struct DesktopCodexFixture {
-    selection: sage_acp_core::fixture_selection::CodexFixtureSelection,
+    selection: sage_acp_core::CodexFixtureSelection,
     environment: Vec<(String, String)>,
 }
 
@@ -50,7 +50,7 @@ struct ObservedEntrypoint {
     inputs: Arc<dyn ObservedLaunchInputs>,
     environment: Vec<(String, String)>,
     #[cfg(windows)]
-    manifest: Option<sage_acp_core::process::ManifestExpectation>,
+    manifest: Option<sage_acp_core::ManifestExpectation>,
 }
 
 mod environment;

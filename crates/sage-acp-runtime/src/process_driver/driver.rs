@@ -11,7 +11,7 @@ use crate::{
     AdapterBatchJournal, AdapterPump, AdapterPumpError, FlushDisposition, HostError,
     QueueDisposition,
 };
-use sage_acp_core::adapter::{HarnessAdapter, ResourceMapper};
+use sage_acp_core::{HarnessAdapter, ResourceMapper};
 use sage_acp_protocol::{contract::RuntimeEpoch, scheduler::RuntimeOwner};
 
 use super::worker_command::{WorkerCommand, WorkerReply, WorkerResponder};
@@ -158,7 +158,7 @@ where
         }
     }
 
-    pub fn latest_durable_turn_cursor(&self) -> Option<&sage_acp_store::store::AdapterTurnCursor> {
+    pub fn latest_durable_turn_cursor(&self) -> Option<&sage_acp_store::AdapterTurnCursor> {
         self.pump.latest_durable_turn_cursor()
     }
 
@@ -180,7 +180,7 @@ where
 
     pub fn dispatch_prompt(
         &mut self,
-        prompt: sage_acp_core::prompt::Prompt,
+        prompt: sage_acp_core::Prompt,
         client_message_id: sage_acp_protocol::contract::RequiredText<512>,
     ) -> Result<DriverProgress, DriverError> {
         self.dispatch_prompt_with_access_mode(
@@ -192,7 +192,7 @@ where
 
     pub(crate) fn dispatch_prompt_with_access_mode(
         &mut self,
-        prompt: sage_acp_core::prompt::Prompt,
+        prompt: sage_acp_core::Prompt,
         client_message_id: sage_acp_protocol::contract::RequiredText<512>,
         access_mode: sage_acp_protocol::access_mode::SessionAccessMode,
     ) -> Result<DriverProgress, DriverError> {
@@ -229,7 +229,7 @@ where
 
     pub(crate) fn dispatch_steer(
         &mut self,
-        prompt: sage_acp_core::prompt::Prompt,
+        prompt: sage_acp_core::Prompt,
         client_message_id: sage_acp_protocol::contract::RequiredText<512>,
     ) -> Result<(DriverProgress, u64), DriverError> {
         self.ensure_running()?;
@@ -263,7 +263,7 @@ where
         }
         match self
             .pump
-            .queue_command(sage_acp_core::adapter::AdapterCommand::CloseSession)
+            .queue_command(sage_acp_core::AdapterCommand::CloseSession)
         {
             Ok(_) => {}
             Err(AdapterPumpError::NoActiveTurn | AdapterPumpError::Intent) => {

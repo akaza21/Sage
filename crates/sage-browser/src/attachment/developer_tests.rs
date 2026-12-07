@@ -1,5 +1,6 @@
 use super::*;
 use crate::BrowserScope;
+use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 
 const SESSION: &str = "session-1";
 const ORIGIN: &str = "https://example.com";

@@ -145,10 +145,7 @@ fn deferred_native_control_case_cannot_be_claimed_by_the_foundation_fixture() {
 #[test]
 fn fixture_adapter_requires_written_prompt_and_emits_one_bounded_text_lifecycle() {
     use crate::fixture::adapter::FixtureAdapter;
-    use sage_acp_core::{
-        adapter::{AdapterEvent, EgressResolution, HarnessAdapter},
-        transport::IncrementalFrameDecoder,
-    };
+    use sage_acp_core::{AdapterEvent, EgressResolution, HarnessAdapter, IncrementalFrameDecoder};
     use sage_acp_protocol::{
         contract::{RuntimeEpoch, SageAgentSessionId},
         intent::ExternalId,
@@ -157,7 +154,7 @@ fn fixture_adapter_requires_written_prompt_and_emits_one_bounded_text_lifecycle(
 
     use sage_acp_core::test_support::UnsupportedResources as Mapper;
 
-    fn frame(shape: &str) -> sage_acp_core::transport::Frame {
+    fn frame(shape: &str) -> sage_acp_core::Frame {
         let bytes =
             format!("{{\"jsonrpc\":\"2.0\",\"method\":\"fixture/{shape}\",\"params\":{{}}}}\n");
         IncrementalFrameDecoder::new()
@@ -182,7 +179,7 @@ fn fixture_adapter_requires_written_prompt_and_emits_one_bounded_text_lifecycle(
         .unwrap();
     assert!(matches!(
         adapter.ingest(&frame("textStart"), &Mapper),
-        Err(sage_acp_core::adapter::AdapterRuntimeError::Operation)
+        Err(sage_acp_core::AdapterRuntimeError::Operation)
     ));
     adapter
         .resolve_egress(egress.token().clone(), EgressResolution::Queued)

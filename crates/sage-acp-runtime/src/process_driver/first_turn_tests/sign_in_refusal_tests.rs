@@ -1,8 +1,8 @@
 use super::*;
 use crate::JournalLane;
-use sage_acp_core::{adapter::RefusalDetail, terminal_detail};
+use sage_acp_core::{RefusalDetail, runtime_lost};
 use sage_acp_protocol::lifecycle::TurnTerminalReason;
-use sage_acp_store::{projection::TurnTerminalReasonProjection, store::RecoverRuntimeCommand};
+use sage_acp_store::{RecoverRuntimeCommand, TurnTerminalReasonProjection};
 
 const NOTICE: &str = "Claude Code is signed out";
 const REMEDIATION: &str = "Run claude auth login, then send again";
@@ -28,7 +28,7 @@ fn terminal_reason(
     chat_id: &SageChatId,
     turn_id: &sage_acp_protocol::contract::SageTurnId,
 ) -> (TurnState, Option<TurnTerminalReasonProjection>) {
-    let page = sage_acp_store::store::load_chat_page(
+    let page = sage_acp_store::load_chat_page(
         &database.connection(),
         project_id.clone(),
         chat_id.clone(),
@@ -83,7 +83,7 @@ fn a_prompt_refused_for_sign_in_before_its_write_fails_as_auth_required_through_
                     next_model_cursor: None,
                 },
             ),
-            idle_decoder: sage_acp_core::transport::IncrementalFrameDecoder::new(),
+            idle_decoder: sage_acp_core::IncrementalFrameDecoder::new(),
             transport: Transport(Mutex::new(VecDeque::new())),
             control: NoChildProcessControl {
                 zero_checks: Arc::new(AtomicUsize::new(0)),
@@ -175,7 +175,7 @@ fn a_prompt_refused_for_sign_in_before_its_write_fails_as_auth_required_through_
         };
         let teardown = state.teardown_outcome();
         let exit = super::super::live_runner::requested_shutdown(state, envelope);
-        let release = terminal_detail::runtime_lost(exit.reason, teardown, None);
+        let release = runtime_lost(exit.reason, teardown, None);
         journal
             .enqueue_one(
                 JournalLane::Control,

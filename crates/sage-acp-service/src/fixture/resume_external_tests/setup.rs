@@ -4,7 +4,8 @@ use std::{
 };
 
 use crate::{fixture::adapter::FixtureAdapter, transcript_quote::Prompt};
-use sage_acp_core::process::{TreeCapacityPool, TreeExit};
+use sage_acp_core::ActivationMode;
+use sage_acp_core::{TreeCapacityPool, TreeExit};
 use sage_acp_protocol::{
     contract::{
         ClientIntentId, ProjectGeneration, ProjectionRevision, RuntimeEpoch, SageAgentSessionId,
@@ -15,11 +16,10 @@ use sage_acp_protocol::{
     scheduler::RuntimeOwner,
 };
 use sage_acp_runtime::{
-    ActivationFlush, ActivationIntent, ActivationMode, ActivationPump,
-    CoordinatorActivationHandoff, CoordinatorActivationJournal, SessionCoordinator,
-    SessionTreeLease, ZeroProcessProof,
+    ActivationFlush, ActivationIntent, ActivationPump, CoordinatorActivationHandoff,
+    CoordinatorActivationJournal, SessionCoordinator, SessionTreeLease, ZeroProcessProof,
 };
-use sage_acp_store::store::{
+use sage_acp_store::{
     ActivateSessionCommand, PrepareTurnCommand, SendObservation, TurnMutationCommand, begin_send,
     load_chat_page, prepare_turn, record_send_observation,
 };

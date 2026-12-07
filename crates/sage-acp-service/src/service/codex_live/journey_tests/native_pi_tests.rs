@@ -2,7 +2,7 @@ use super::*;
 use crate::service::registry::{BindingProjectRoot, BindingRegistry};
 use sage_acp_protocol::session_config::{ConfigId, ConfigIntent, ConfigMutation, ConfigValue};
 use sage_acp_runtime::{HostOutcome, HostPromptIntent};
-use sage_acp_store::projection::TextRole;
+use sage_acp_store::TextRole;
 use std::fs;
 use std::sync::Arc;
 
@@ -43,13 +43,13 @@ fn native_pi_subprocess_real_binding_pump_sqlite_settlement_and_idle_configurati
                 .parent()
                 .unwrap()
                 .join("acp-adversarial-fixture.exe");
-            let hash = sage_acp_core::harness_discovery::sha256_file(&artifact)
+            let hash = sage_acp_core::sha256_file(&artifact)
                 .expect("coordinator must rebuild the acp-fixture executable");
             let mut sha256 = [0; 32];
             for (index, byte) in sha256.iter_mut().enumerate() {
                 *byte = u8::from_str_radix(&hash[index * 2..index * 2 + 2], 16).unwrap();
             }
-            let selection = sage_acp_core::fixture_selection::FixtureSelection {
+            let selection = sage_acp_core::FixtureSelection {
                 proof_root: directory.canonicalize().unwrap(),
                 profile_root: profile.canonicalize().unwrap(),
                 durable_dir: profile.join("durable").canonicalize().unwrap(),

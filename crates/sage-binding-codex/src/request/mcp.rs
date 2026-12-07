@@ -4,7 +4,7 @@ use sage_acp_protocol::contract::RequiredText;
 
 use super::{OutgoingRequest, RequestError, RequestKind};
 
-const MCP_PAGE: u32 = sage_acp_core::mcp::inventory::MAX_LISTED_SERVERS as u32;
+const MCP_PAGE: u32 = sage_acp_core::MAX_LISTED_SERVERS as u32;
 
 impl OutgoingRequest {
     pub(crate) fn mcp_list(id: u64, thread_id: &RequiredText<512>) -> Result<Self, RequestError> {

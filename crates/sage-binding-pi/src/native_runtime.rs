@@ -1,10 +1,6 @@
 use std::sync::Arc;
 
-use sage_acp_core::{
-    adapter::AdapterRuntimeError,
-    process::LaunchSpec,
-    runtime::{NativeRuntime, RuntimeFactory},
-};
+use sage_acp_core::{AdapterRuntimeError, LaunchSpec, NativeRuntime, RuntimeFactory};
 use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId};
 
 use super::{PiLaunch, PiRuntime, native_admission::AdmittedPiBinding};
@@ -12,7 +8,7 @@ use super::{PiLaunch, PiRuntime, native_admission::AdmittedPiBinding};
 pub struct PiNativeRuntimeFactory {
     pub binding: Arc<AdmittedPiBinding>,
     pub root: sage_project::ProjectRootAuthority,
-    pub mcp: sage_acp_core::mcp::McpAdmission,
+    pub mcp: sage_acp_core::McpAdmission,
 }
 
 impl RuntimeFactory for PiNativeRuntimeFactory {

@@ -1,7 +1,7 @@
-use sage_acp_store::store::test_fixtures::{self, Fixture};
+use sage_acp_store::{test_fixtures, test_fixtures::Fixture};
 use sage_db::database::Database;
 
-use crate::{ActiveTurnIntent, PumpIntent};
+use sage_acp_core::{ActiveTurnIntent, PumpIntent};
 
 fn database_from(connection: &rusqlite::Connection) -> Database {
     let database =

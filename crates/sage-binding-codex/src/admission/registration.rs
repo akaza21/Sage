@@ -29,7 +29,7 @@ pub struct CodexBindingRegistration {
 impl CodexBindingRegistration {
     #[cfg(all(windows, feature = "fixture", debug_assertions))]
     pub fn desktop_fixture(
-        selection: sage_acp_core::fixture_selection::CodexFixtureSelection,
+        selection: sage_acp_core::CodexFixtureSelection,
     ) -> Result<Self, CodexAdmissionUnavailable> {
         let binding = Arc::new(AdmittedCodexBinding::admit_desktop_fixture(selection)?);
         Ok(Self {

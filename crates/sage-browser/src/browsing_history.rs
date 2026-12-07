@@ -10,13 +10,13 @@ use std::{
 
 use rusqlite::Connection;
 
-pub use crate::error::BrowsingHistoryError;
-pub mod store;
-pub mod writer;
+pub(crate) use crate::error::BrowsingHistoryError;
+pub(crate) mod store;
+pub(crate) mod writer;
 
-pub use store::{
-    Cursor, HistoryHighlights, MAX_HIGHLIGHTS, MAX_PAGE, MAX_REMOVE, MAX_SEARCH_CHARS, VisitPage,
-};
+#[cfg(test)]
+pub(crate) use store::MAX_PAGE;
+pub(crate) use store::{Cursor, HistoryHighlights, VisitPage};
 use writer::{Write, Writer};
 
 pub const FILE_NAME: &str = "browsing-history.db";

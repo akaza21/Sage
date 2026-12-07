@@ -1,5 +1,5 @@
 use crate::workbench::persistence::store::WorkbenchStore;
-use sage_workbench_store::editor_persistence::store::EditorBufferStore;
+use sage_workbench_store::EditorBufferStore;
 use std::{fs, path::Path};
 
 use rusqlite::{Connection, params};
@@ -8,8 +8,8 @@ use uuid::Uuid;
 #[cfg(not(windows))]
 fn complete_legacy_upgrade_for_runtime(path: &Path) {
     let mut connection = Connection::open(path).unwrap();
-    crate::project_migration::migrate(&mut connection).unwrap();
-    sage_acp_store::migration::complete_v4_upgrade_for_test(&mut connection).unwrap();
+    sage_acp_store::migrate_projects(&mut connection).unwrap();
+    sage_acp_store::complete_v4_upgrade_for_test(&mut connection).unwrap();
     connection.close().unwrap();
 }
 
@@ -25,16 +25,10 @@ fn stored_legacy_root_refuses_noncanonical_existing_spelling() {
     fs::create_dir(&root).unwrap();
     let canonical = root.canonicalize().unwrap();
     assert_eq!(
-        crate::project_migration::roots::canonical_or_recorded_root(canonical.to_str().unwrap())
-            .unwrap(),
+        sage_acp_store::recorded_root_identity(canonical.to_str().unwrap()).unwrap(),
         canonical
     );
-    assert!(
-        crate::project_migration::roots::canonical_or_recorded_root(
-            root.join(".").to_str().unwrap()
-        )
-        .is_err()
-    );
+    assert!(sage_acp_store::recorded_root_identity(root.join(".").to_str().unwrap()).is_err());
     fs::remove_dir(&root).unwrap();
 }
 
@@ -132,7 +126,7 @@ fn migrates_legacy_root_tabs_session_and_dirty_buffer() {
         .unwrap();
     assert_eq!(
         versions,
-        (1..=i64::from(sage_acp_store::migration::CURRENT_SCHEMA_VERSION)).collect::<Vec<i64>>()
+        (1..=i64::from(sage_acp_store::CURRENT_SCHEMA_VERSION)).collect::<Vec<i64>>()
     );
     let abort_trigger: String = connection
         .query_row(

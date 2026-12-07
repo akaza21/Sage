@@ -3,7 +3,7 @@ use std::sync::Arc;
 use crate::{
     CoordinatorActivationJournal, HostError, ProjectIntentAuthority, SqliteAdapterBatchJournal,
 };
-use sage_acp_core::adapter::{HarnessAdapter, ResourceMapper};
+use sage_acp_core::{HarnessAdapter, ResourceMapper};
 
 use super::super::{
     ActiveCloseBeginState, CompletedActivationDriverParts, CompletedDriverParts,
@@ -144,7 +144,7 @@ where
 
 pub(super) async fn handle_prepared<A, R, T, C, Auth>(
     turn: Box<PreparedActivationTurn<A, R, T, C>>,
-    prompt: sage_acp_core::prompt::Prompt,
+    prompt: sage_acp_core::Prompt,
     access_mode: sage_acp_protocol::access_mode::SessionAccessMode,
     context: &FirstTurnWorkerContext<Auth>,
     envelope: WorkerEnvelope,

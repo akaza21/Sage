@@ -1,7 +1,7 @@
 use tauri::{AppHandle, Emitter, State};
 
 use super::BrowserState;
-use sage_browser::downloads::{DownloadView, NavigationProvenance, cancel_after_native};
+use sage_browser::{DownloadView, NavigationProvenance, cancel_after_native};
 
 #[cfg(windows)]
 mod native;

@@ -10,13 +10,13 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::fixture::generated_cases::FrozenCase;
-use sage_acp_core::redaction::{DiagnosticCode, SafeDiagnostic, SensitiveBytes, StderrRing};
+use sage_acp_core::{DiagnosticCode, SafeDiagnostic, SensitiveBytes, StderrRing};
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SafeText, SageChatId, SageProjectId},
     intent::{ExternalId, NormalizedPayload},
     lifecycle::ItemLifecycle,
 };
-use sage_acp_store::store::{ItemIngressCommand, apply_item_ingress, load_chat_page};
+use sage_acp_store::{ItemIngressCommand, apply_item_ingress, load_chat_page};
 use sage_core::limits::LIMITS;
 
 use super::store_bounds::{digest, item_fixture};

@@ -2,7 +2,7 @@ use serde_json::json;
 
 use super::{DeviceEmulation, DeviceHeld, DeviceRequest, admit};
 use crate::browser::BrowserTabs;
-use sage_browser::device::RESPONSIVE;
+use sage_browser::RESPONSIVE;
 
 fn admitted(preset: &str, width: u32, height: u32, scale_percent: u16) -> DeviceEmulation {
     admit(&DeviceRequest {

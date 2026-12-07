@@ -21,7 +21,7 @@ use super::{
 };
 
 pub(crate) mod abort;
-pub use abort::{AbortActivationCommand, ActivationAbortCategory, abort_activation};
+pub(crate) use abort::{AbortActivationCommand, abort_activation};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompleteActivationCommand {

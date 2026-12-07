@@ -1,4 +1,4 @@
-use crate::attachment::{MAX_AGENT_TABS_PER_SESSION, MAX_POPUP_TABS_PER_SESSION};
+use crate::attachment::types::{MAX_AGENT_TABS_PER_SESSION, MAX_POPUP_TABS_PER_SESSION};
 use crate::{BrowserFailure, BrowserScope, attachment::AttachmentLease};
 
 const MAX_LANES: usize = 2 + MAX_AGENT_TABS_PER_SESSION + MAX_POPUP_TABS_PER_SESSION;

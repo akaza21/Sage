@@ -1,4 +1,4 @@
-use sage_acp_core::adapter::{AdapterBatch, AdapterRuntimeError, HarnessTurnAuthority};
+use sage_acp_core::{AdapterBatch, AdapterRuntimeError, HarnessTurnAuthority};
 use sage_acp_protocol::{contract::RequiredText, lifecycle::TurnState};
 
 use super::super::{CodexRuntime, IncomingEvent, IngressDisposition, support::map_adapter};

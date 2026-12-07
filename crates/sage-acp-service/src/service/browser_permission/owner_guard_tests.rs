@@ -1,9 +1,9 @@
 use super::*;
-use sage_browser::permission::{
-    BrowserCapabilityDispatch, BrowserDispatchPermit, BrowserPermissionGate, PendingBrowserResult,
-};
 use sage_browser::{
     BrowserCapability, BrowserCommand, BrowserFailure, BrowserRequest, BrowserResult,
+};
+use sage_browser::{
+    BrowserCapabilityDispatch, BrowserDispatchPermit, BrowserPermissionGate, PendingBrowserResult,
 };
 
 #[test]

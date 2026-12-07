@@ -4,7 +4,7 @@ use std::{
 };
 
 use crate::transcript_quote::Prompt;
-use sage_acp_core::process::{StdinEndpoint, TreeCapacityPool, TreeControl, TreeExit};
+use sage_acp_core::{StdinEndpoint, TreeCapacityPool, TreeControl, TreeExit};
 use sage_acp_protocol::{
     contract::{ClientIntentId, RequiredText},
     lifecycle::{ItemLifecycle, TurnState},
@@ -15,10 +15,7 @@ use sage_acp_runtime::{
     DriverMailbox, JournalHandle, LiveWrite, ProcessAdapterDriver, ProjectionMailbox,
     SqliteAdapterBatchJournal, TeardownCause, TreeLeaseOwner,
 };
-use sage_acp_store::{
-    projection::ItemContent,
-    store::{CloseSessionCommand, SendObservation, load_chat_page},
-};
+use sage_acp_store::{CloseSessionCommand, ItemContent, SendObservation, load_chat_page};
 
 use super::child::runtime_fixture::{FixtureClock, FixtureMapper, owner, pump_intent};
 use super::child::{ActivityFixtureAdapter, BINDING_DIGEST, PermissionStoreFixture};

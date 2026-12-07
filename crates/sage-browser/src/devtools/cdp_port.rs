@@ -14,20 +14,20 @@ use super::{
     transport::CdpTransport,
 };
 
-pub mod act;
+pub(crate) mod act;
 pub(crate) mod embedded_frames;
 #[cfg(test)]
 mod embedded_frames_tests;
-pub mod evaluate;
-pub mod highlight;
-pub mod inspect;
-pub mod oopif;
-pub mod outcome;
-pub mod page_context;
-pub mod screenshot;
-pub mod select;
+pub(crate) mod evaluate;
+pub(crate) mod highlight;
+pub(crate) mod inspect;
+pub(crate) mod oopif;
+pub(crate) mod outcome;
+pub(crate) mod page_context;
+pub(crate) mod screenshot;
+pub(crate) mod select;
 pub(crate) mod text_selection;
-pub mod world;
+pub(crate) mod world;
 use outcome::{navigation_failure, navigation_matches};
 
 const PROBE_FLOOR: Duration = Duration::from_secs(1);

@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use sage_acp_core::adapter::ResourceMapper;
+use sage_acp_core::ResourceMapper;
 use sage_acp_protocol::{
     contract::SageRootId,
     intent::{FileChangeOperation, SafeResourceRef, UnavailableResourceReason},

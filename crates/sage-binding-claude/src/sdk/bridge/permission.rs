@@ -10,7 +10,7 @@ use super::{
     PermissionAsk, PermissionChoice, SdkBridge,
 };
 use crate::option_admitted;
-use sage_acp_core::elicitation::refused;
+use sage_acp_core::refused;
 use sage_acp_protocol::{intent::PermissionOptionKind, permissions::PermissionDecision};
 
 const REASON_MAX_BYTES: usize = 2048;

@@ -7,7 +7,7 @@ use sage_db::database::Database;
 use sage_images::{attachment::ImageAttachedContext, remove_pending_image};
 use serde::Serialize;
 
-pub use crate::error::PickedImageError;
+pub(crate) use crate::error::PickedImageError;
 use sage_core::error::{AppError, AppResult};
 use sage_images::{ingest_image, normalize_upload};
 

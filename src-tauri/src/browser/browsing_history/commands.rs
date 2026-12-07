@@ -2,7 +2,7 @@ use serde::Deserialize;
 use tauri::State;
 
 use crate::browser::BrowserState;
-use sage_browser::browsing_history::{
+use sage_browser::{
     BrowsingHistory, Cursor, HistoryHighlights, MAX_HIGHLIGHTS, MAX_PAGE, MAX_REMOVE,
     MAX_SEARCH_CHARS, VisitPage,
 };

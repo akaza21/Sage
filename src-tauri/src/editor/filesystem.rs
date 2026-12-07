@@ -10,8 +10,8 @@ use uuid::Uuid;
 use crate::editor_runtime::content::{detect_line_ending, fingerprint};
 use sage_db::database::Database;
 use sage_domain::{editor::DocumentVersion, resource::ResourceRef};
-use sage_workbench_store::editor_persistence::PersistedEditorBuffer;
-use sage_workbench_store::editor_persistence::store::EditorBufferStore;
+use sage_workbench_store::EditorBufferStore;
+use sage_workbench_store::PersistedEditorBuffer;
 use sage_workspace::{
     MAX_EDITABLE_BYTES, RootIdentity, Workspace, leaf_identity, open_workspace_text_file,
 };

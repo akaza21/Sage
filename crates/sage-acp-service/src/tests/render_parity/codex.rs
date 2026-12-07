@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 
 use super::{FILE, Fact, Mapper, ROOT, Scenario, frame};
 use crate::transcript_quote::Prompt;
-use sage_acp_core::adapter::{
+use sage_acp_core::{
     AdapterCommand, AdapterEgress, AdapterEvent, EgressResolution, HarnessAdapter,
 };
 use sage_acp_protocol::contract::RequiredText;

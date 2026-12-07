@@ -6,7 +6,7 @@ use tauri::{AppHandle, Manager, State, Webview};
 use windows_core::BOOL;
 
 use super::super::BrowserState;
-use sage_browser::admission::admit_url;
+use sage_browser::admit_url;
 
 #[tauri::command]
 pub(crate) async fn browser_control(

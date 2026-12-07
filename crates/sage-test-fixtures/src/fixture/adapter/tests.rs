@@ -1,6 +1,5 @@
 use sage_acp_core::{
-    adapter::{AdapterCommand, AdapterEvent, EgressResolution, HarnessAdapter},
-    transport::IncrementalFrameDecoder,
+    AdapterCommand, AdapterEvent, EgressResolution, HarnessAdapter, IncrementalFrameDecoder,
 };
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId, SchemaVersionV1},
@@ -396,7 +395,7 @@ fn write_command(adapter: &mut FixtureAdapter, command: AdapterCommand) {
         .unwrap();
 }
 
-fn frame(method: &str, params: serde_json::Value) -> sage_acp_core::transport::Frame {
+fn frame(method: &str, params: serde_json::Value) -> sage_acp_core::Frame {
     frame_value(serde_json::json!({
         "jsonrpc": "2.0",
         "method": format!("fixture/{method}"),
@@ -408,7 +407,7 @@ fn frame_with_id(
     method: &str,
     params: serde_json::Value,
     id: serde_json::Value,
-) -> sage_acp_core::transport::Frame {
+) -> sage_acp_core::Frame {
     frame_value(serde_json::json!({
         "jsonrpc": "2.0",
         "id": id,
@@ -417,7 +416,7 @@ fn frame_with_id(
     }))
 }
 
-fn frame_value(value: serde_json::Value) -> sage_acp_core::transport::Frame {
+fn frame_value(value: serde_json::Value) -> sage_acp_core::Frame {
     let bytes = serde_json::to_vec(&value).unwrap();
     IncrementalFrameDecoder::new()
         .push_chunk(&[bytes, b"\n".to_vec()].concat())

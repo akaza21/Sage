@@ -4,9 +4,9 @@ use uuid::Uuid;
 
 use super::search_project_chats_inner;
 use crate::state::AppState;
-use sage_workbench_store::chat::search::ProjectChatSearchRequest;
-use sage_workbench_store::project_registry::ProjectRegistryStore;
-use sage_workbench_store::project_registry::create::ProjectCreateStore;
+use sage_workbench_store::ProjectChatSearchRequest;
+use sage_workbench_store::ProjectCreateStore;
+use sage_workbench_store::ProjectRegistryStore;
 
 fn root(label: &str) -> std::path::PathBuf {
     let path = std::env::temp_dir().join(format!("sage-chat-search-{label}-{}", Uuid::new_v4()));

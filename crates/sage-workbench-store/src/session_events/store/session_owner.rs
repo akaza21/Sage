@@ -3,7 +3,7 @@ use sage_core::error::{AppError, AppResult};
 use sage_db::error::SqliteResultExt;
 use uuid::Uuid;
 
-use sage_acp_store::store::legacy_welcome::SIMULATOR_ID;
+use sage_acp_store::SIMULATOR_ID;
 use sage_core::limits::LIMITS;
 
 use super::{SIMULATOR_CAPABILITIES, digest, require_one};

@@ -1,7 +1,7 @@
 use serde_json::{Map, Value};
 
-use sage_acp_core::elicitation::refused;
-use sage_acp_core::elicitation_form;
+use sage_acp_core::refused;
+use sage_acp_core::{form_request, question_payload, url_request};
 
 use super::super::{
     IncomingEvent, IngressDisposition, IngressError, record_unprojected,
@@ -42,12 +42,12 @@ pub(super) fn request(
         Some("form") => params.get("requestedSchema").and_then(|schema| {
             let mut schema = schema.clone();
             strip_nulls(&mut schema);
-            elicitation_form::form_request(&schema)
+            form_request(&schema)
         }),
         Some("url") => params
             .get("url")
             .and_then(Value::as_str)
-            .and_then(elicitation_form::url_request),
+            .and_then(url_request),
         _ => None,
     };
     let message = params
@@ -60,8 +60,7 @@ pub(super) fn request(
         } else {
             "Answer an MCP server's questions"
         };
-        let payload =
-            elicitation_form::question_payload(summary, message.as_deref(), request.clone())?;
+        let payload = question_payload(summary, message.as_deref(), request.clone())?;
         Some((payload, request))
     });
     let Some((payload, request)) = asked else {

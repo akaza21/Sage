@@ -4,9 +4,9 @@ use sage_acp_protocol::{intent::ExternalId, session_control::ConversationTarget}
 
 use super::{AdapterStoreOwner, StoreError, facts};
 
-pub mod prompt;
+pub(crate) mod prompt;
 
-use sage_acp_core::rewind::OLDER_MESSAGES;
+use sage_acp_core::OLDER_MESSAGES;
 
 pub fn record_native_turn(
     tx: &Transaction<'_>,

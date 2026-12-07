@@ -6,8 +6,7 @@ use sage_acp_runtime::{
     HostState, LiveRuntimeEngine, LiveRuntimePort, LiveWrite, RuntimeHost,
 };
 use sage_acp_store::{
-    recovery::recover_after_restart,
-    store::{AdapterTurnCursor, CloseSessionCommand, SendObservation},
+    AdapterTurnCursor, CloseSessionCommand, SendObservation, recover_after_restart,
 };
 
 use super::{

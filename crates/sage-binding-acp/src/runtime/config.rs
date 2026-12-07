@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use sage_acp_core::adapter::{
+use sage_acp_core::{
     AdapterBatch, AdapterEgress, AdapterEvent as SharedEvent, AdapterRuntimeError,
 };
 use sage_acp_protocol::{

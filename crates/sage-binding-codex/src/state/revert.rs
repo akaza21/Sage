@@ -2,7 +2,7 @@ use super::{AdapterError, CodexAdapter, RequestKind};
 use serde_json::Value;
 
 use crate::request::OutgoingRequest;
-use sage_acp_core::goal::NativeRpcReply;
+use sage_acp_core::NativeRpcReply;
 use sage_acp_protocol::contract::SafeText;
 
 mod rewind_at;

@@ -5,69 +5,13 @@ use sage_core::error::{AppError, AppResult};
 use sage_db::error::SqliteResultExt;
 
 use crate::{
-    chat::lifecycle::validate_chat_identifier, workbench::persistence::persist_layout_in,
+    chat_rows::{MAX_ARCHIVED_CHATS, attach_chat_tab_in, validate_chat_identifier},
+    workbench::persistence::persist_layout_in,
     workbench::restore::validate_tab_projection,
 };
-use sage_acp_store::persisted_limits::MAX_RESTORED_TABS;
+use sage_acp_store::MAX_RESTORED_TABS;
 use sage_db::database::Database;
-use sage_domain::chat::{
-    ArchivedChatSummary, ChatLifecycleRequest, ProjectLayoutRequest, WorkbenchTab,
-};
-
-pub const MAX_ARCHIVED_CHATS: usize = 64;
-const MAX_ARCHIVED_CHAT_BYTES: usize = MAX_ARCHIVED_CHATS * (512 + 1024);
-
-pub(crate) fn archived_chats_in(
-    connection: &rusqlite::Connection,
-    project_id: &str,
-) -> AppResult<Vec<ArchivedChatSummary>> {
-    let mut statement = connection.prepare(
-        "SELECT c.id,c.title
-         FROM chats c
-         WHERE c.project_id=?1
-           AND c.id NOT IN (SELECT id FROM workbench_tabs WHERE json_extract(metadata_json,'$.ephemeral')=1)
-           AND NOT EXISTS(
-             SELECT 1 FROM chat_tabs a
-             WHERE a.project_id=c.project_id AND a.chat_id=c.id
-           )
-         ORDER BY c.ordinal,c.id
-         LIMIT ?2",
-    ).db()?;
-    let rows = statement
-        .query_map(params![project_id, MAX_ARCHIVED_CHATS as i64 + 1], |row| {
-            Ok(ArchivedChatSummary {
-                id: row.get(0)?,
-                title: row.get(1)?,
-            })
-        })
-        .db()?
-        .collect::<Result<Vec<_>, _>>()
-        .db()?;
-    if rows.len() > MAX_ARCHIVED_CHATS {
-        return Err(AppError::ResourceLimit(format!(
-            "Project exceeds its {MAX_ARCHIVED_CHATS}-archived-Chat limit"
-        )));
-    }
-    let mut bytes = 0_usize;
-    for chat in &rows {
-        validate_chat_identifier("Archived Chat ID", &chat.id)?;
-        if chat.title.is_empty() || chat.title.len() > 1024 {
-            return Err(AppError::InvalidRequest(
-                "archived Chat title is invalid".into(),
-            ));
-        }
-        bytes = bytes
-            .checked_add(chat.id.len())
-            .and_then(|value| value.checked_add(chat.title.len()))
-            .ok_or_else(|| AppError::ResourceLimit("archived Chat metadata overflow".into()))?;
-    }
-    if bytes > MAX_ARCHIVED_CHAT_BYTES {
-        return Err(AppError::ResourceLimit(format!(
-            "archived Chat metadata exceeds its {MAX_ARCHIVED_CHAT_BYTES}-byte limit"
-        )));
-    }
-    Ok(rows)
-}
+use sage_domain::chat::{ChatLifecycleRequest, ProjectLayoutRequest, WorkbenchTab};
 
 pub trait ChatArchiveStore {
     fn archive_chat(&self, request: &ChatLifecycleRequest) -> AppResult<()>;
@@ -90,7 +34,7 @@ impl ChatArchiveStore for Database {
 
         if delete::has_running_turn(&transaction, &request.project_id, &request.chat_id)? {
             return Err(AppError::InvalidRequest(
-                sage_acp_core::runtime::ChatRuntimeRelease::TurnRunning.message("archiving"),
+                sage_acp_core::ChatRuntimeRelease::TurnRunning.message("archiving"),
             ));
         }
         if delete::has_queued_prompts(&transaction, &request.project_id, &request.chat_id)? {
@@ -274,7 +218,7 @@ fn restore_foreign_chat(
             params![chat_id, project_id, title, position, now],
         )
         .db()?;
-    crate::chat::lifecycle::attach_chat_tab_in(transaction, project_id, chat_id, now)?;
+    attach_chat_tab_in(transaction, project_id, chat_id, now)?;
     transaction
         .execute(
             "UPDATE project_layouts SET active_tab_id=?2, updated_at=?3 WHERE project_id=?1",
@@ -382,8 +326,7 @@ fn require_exact_attached_chats(
     Ok(durable)
 }
 
-pub mod delete;
-pub use delete::is_archived_chat;
+pub(crate) mod delete;
 
 #[cfg(test)]
 mod tests;

@@ -1,5 +1,5 @@
 use super::StandardAcpRuntime;
-use sage_acp_core::adapter::{AdapterEgress, AdapterRuntimeError, EgressToken};
+use sage_acp_core::{AdapterEgress, AdapterRuntimeError, EgressToken};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
@@ -157,7 +157,7 @@ impl StandardAcpRuntime {
     pub(super) fn title_read_write(
         &mut self,
         id: u64,
-        resolution: sage_acp_core::adapter::EgressResolution,
+        resolution: sage_acp_core::EgressResolution,
     ) -> bool {
         let Some(read) = &mut self.title_read else {
             return false;
@@ -165,7 +165,7 @@ impl StandardAcpRuntime {
         if !read.ids.contains(&id) {
             return false;
         }
-        use sage_acp_core::adapter::EgressResolution::*;
+        use sage_acp_core::EgressResolution::*;
         if matches!(resolution, QueueRejected | WriteZeroBytes | DeliveryUnknown) {
             read.finished = true;
         }
@@ -208,8 +208,8 @@ fn select_title(value: &Value, session: &str, bytes: usize) -> Selection {
     if default_title(title) {
         return Selection::Default;
     }
-    sage_acp_core::chat_title::harness_title(title).map_or(Selection::Rejected, |title| {
-        Selection::Title(sage_acp_core::chat_title::chat_display_title(&title).to_owned())
+    sage_acp_core::harness_title(title).map_or(Selection::Rejected, |title| {
+        Selection::Title(sage_acp_core::chat_display_title(&title).to_owned())
     })
 }
 

@@ -66,7 +66,7 @@ impl AdmittedCodexBinding {
             .map_err(|_| CodexAdmissionUnavailable::Drift)
     }
 
-    pub fn characterisation(&self) -> sage_acp_core::characterisation::Characterisation {
+    pub fn characterisation(&self) -> sage_domain::harness::HarnessCharacterisation {
         self.characterisation
     }
 
@@ -84,7 +84,7 @@ impl AdmittedCodexBinding {
     }
 
     #[cfg(windows)]
-    pub fn package_manifest(&self) -> Option<&sage_acp_core::process::ManifestExpectation> {
+    pub fn package_manifest(&self) -> Option<&sage_acp_core::ManifestExpectation> {
         self.observed.as_ref()?.manifest.as_ref()
     }
 

@@ -2,9 +2,9 @@ use sage_acp_protocol::{
     access_mode::SessionAccessMode, contract::RequiredText, intent::ExternalId,
 };
 
-use sage_acp_core::prompt::Prompt;
-use sage_acp_core::session_action::REVIEW_ACCESS_REFUSED;
-use sage_acp_core::session_action::SessionAction;
+use sage_acp_core::Prompt;
+use sage_acp_core::REVIEW_ACCESS_REFUSED;
+use sage_acp_core::SessionAction;
 
 use super::super::{AdapterError, CodexAdapter, ExternalKind, RequestKind, ScopedExternalId};
 

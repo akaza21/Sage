@@ -4,9 +4,10 @@ use sage_core::error::{AppError, AppResult};
 use crate::error::SqliteResultExt;
 
 use super::annotations::{annotation_counts_for_chat, list_annotations};
-use super::types::{
+use super::types::{validate_artifact_id, validate_path_segment};
+use sage_core::artifacts::{
     ArtifactKind, ArtifactRecord, ArtifactSummary, ArtifactVersionSummary, MAX_ARTIFACTS_PER_CHAT,
-    MAX_SEGMENT_BYTES, MAX_VERSIONS_PER_ARTIFACT, validate_artifact_id, validate_path_segment,
+    MAX_SEGMENT_BYTES, MAX_VERSIONS_PER_ARTIFACT,
 };
 
 pub(super) fn list_artifacts(

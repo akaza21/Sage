@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex};
 
-use sage_acp_core::artifacts::{ArtifactCapability, ArtifactStreamEventV1, ArtifactToolError};
+use sage_acp_core::{ArtifactCapability, ArtifactStreamEventV1, ArtifactToolError};
 
 use super::*;
 

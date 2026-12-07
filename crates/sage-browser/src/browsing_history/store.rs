@@ -3,8 +3,8 @@ use serde::{Deserialize, Serialize};
 
 pub(crate) const MAX_VISITS: i64 = 10_000;
 pub(crate) const RETENTION_MS: i64 = 90 * 24 * 60 * 60 * 1000;
-pub const MAX_URL_BYTES: usize = 2048;
-pub const MAX_TITLE_CHARS: usize = 256;
+pub(crate) const MAX_URL_BYTES: usize = 2048;
+pub(crate) const MAX_TITLE_CHARS: usize = 256;
 pub const MAX_PAGE: u32 = 100;
 pub const MAX_HIGHLIGHTS: u32 = 12;
 pub const MAX_SEARCH_CHARS: usize = 256;
@@ -50,7 +50,7 @@ pub struct HistoryHighlights {
     pub recent: Vec<Visit>,
 }
 
-pub fn open(path: &str) -> rusqlite::Result<Connection> {
+pub(crate) fn open(path: &str) -> rusqlite::Result<Connection> {
     let mut connection = Connection::open(path)?;
     connection.pragma_update(None, "journal_mode", "WAL")?;
     connection.pragma_update(None, "synchronous", "NORMAL")?;
@@ -94,7 +94,7 @@ fn migrate(connection: &mut Connection) -> rusqlite::Result<()> {
     transaction.commit()
 }
 
-pub fn admissible(url: &str, visited_at: i64) -> bool {
+pub(crate) fn admissible(url: &str, visited_at: i64) -> bool {
     !url.is_empty() && url.len() <= MAX_URL_BYTES && visited_at >= 0
 }
 
@@ -103,7 +103,7 @@ fn bounded_title(title: &str) -> Option<String> {
     (!title.is_empty()).then_some(title)
 }
 
-pub fn insert(
+pub(crate) fn insert(
     transaction: &Transaction<'_>,
     url: &str,
     title: Option<&str>,
@@ -129,14 +129,18 @@ pub(crate) fn replace_url(
     Ok(changed == 1)
 }
 
-pub fn set_title(transaction: &Transaction<'_>, id: i64, title: &str) -> rusqlite::Result<()> {
+pub(crate) fn set_title(
+    transaction: &Transaction<'_>,
+    id: i64,
+    title: &str,
+) -> rusqlite::Result<()> {
     transaction
         .prepare_cached("UPDATE browser_visits SET title = ?2 WHERE id = ?1")?
         .execute(params![id, bounded_title(title)])?;
     Ok(())
 }
 
-pub fn prune(transaction: &Transaction<'_>, now: i64) -> rusqlite::Result<()> {
+pub(crate) fn prune(transaction: &Transaction<'_>, now: i64) -> rusqlite::Result<()> {
     transaction
         .prepare_cached("DELETE FROM browser_visits WHERE visited_at < ?1")?
         .execute(params![now.saturating_sub(RETENTION_MS)])?;
@@ -160,7 +164,7 @@ pub fn prune(transaction: &Transaction<'_>, now: i64) -> rusqlite::Result<()> {
     Ok(())
 }
 
-pub fn page(
+pub(crate) fn page(
     connection: &Connection,
     search: &str,
     before: Option<Cursor>,
@@ -200,7 +204,7 @@ pub fn page(
     Ok(VisitPage { visits, next })
 }
 
-pub fn highlights(
+pub(crate) fn highlights(
     connection: &Connection,
     frequent_limit: u32,
     recent_limit: u32,
@@ -256,7 +260,7 @@ pub fn highlights(
     Ok(HistoryHighlights { frequent, recent })
 }
 
-pub fn remove(connection: &Connection, ids: &[i64]) -> rusqlite::Result<usize> {
+pub(crate) fn remove(connection: &Connection, ids: &[i64]) -> rusqlite::Result<usize> {
     if ids.is_empty() {
         return Ok(0);
     }

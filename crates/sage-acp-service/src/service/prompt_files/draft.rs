@@ -1,5 +1,5 @@
 use super::{Batch, FileStages, StagedFiles, summary};
-pub use crate::error::PromptDraftError;
+pub(crate) use crate::error::PromptDraftError;
 use serde::Deserialize;
 
 const DRAFT_PROJECT: &str = "";

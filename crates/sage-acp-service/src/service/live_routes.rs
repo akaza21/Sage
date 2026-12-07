@@ -2,10 +2,10 @@ use std::{sync::Arc, time::Instant};
 
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_runtime::{HostCancelIntent, HostError, HostOutcome, HostPromptIntent, RuntimeHost};
-use sage_acp_store::store::{ActivateSessionCommand, CloseSessionCommand};
+use sage_acp_store::{ActivateSessionCommand, CloseSessionCommand};
 
 use super::{AcpService, CodexSessionError};
-use sage_acp_core::prompt_send::PromptSendError;
+use sage_acp_core::PromptSendError;
 
 impl AcpService {
     pub async fn activate_session(
@@ -73,7 +73,7 @@ impl AcpService {
         owner: &RuntimeOwner,
         turn_id: &sage_acp_protocol::contract::SageTurnId,
     ) -> bool {
-        sage_acp_store::store::turn_is_terminal(
+        sage_acp_store::turn_is_terminal(
             &self.database.connection(),
             &owner.project_id,
             &owner.chat_id,
@@ -109,11 +109,8 @@ impl AcpService {
         project: &sage_acp_protocol::contract::SageProjectId,
         chat: &sage_acp_protocol::contract::SageChatId,
     ) -> Result<(), CodexSessionError> {
-        if !sage_acp_store::store::chat_fork::is_temporary(
-            &self.database.connection(),
-            chat.as_str(),
-        )
-        .map_err(|_| CodexSessionError::Recovery)?
+        if !sage_acp_store::is_temporary(&self.database.connection(), chat.as_str())
+            .map_err(|_| CodexSessionError::Recovery)?
         {
             return Err(CodexSessionError::Intent);
         }
@@ -184,7 +181,7 @@ impl AcpService {
     #[cfg(test)]
     pub(crate) fn send_codex_turn(
         &self,
-        command: sage_acp_store::store::PrepareTurnCommand,
+        command: sage_acp_store::PrepareTurnCommand,
     ) -> Result<HostOutcome, CodexSessionError> {
         self.send_session_turn(HostPromptIntent {
             command,
@@ -240,7 +237,7 @@ impl AcpService {
     ) -> Result<(), CodexSessionError> {
         let admitted = self
             .refresh_codex_binding()
-            .map_err(CodexSessionError::Binding)?;
+            .map_err(|error| CodexSessionError::Binding(error.into()))?;
         self.activate_session(
             admitted,
             command,

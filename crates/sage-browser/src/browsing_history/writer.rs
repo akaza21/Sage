@@ -9,7 +9,7 @@ pub(crate) const SAME_DOCUMENT_FOLD_MS: i64 = 5_000;
 pub(crate) const PRUNE_EVERY: usize = 256;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Write {
+pub(crate) enum Write {
     Visit {
         tab: String,
         url: String,
@@ -31,7 +31,7 @@ struct LastVisit {
 }
 
 #[derive(Clone, Default)]
-pub struct Writer {
+pub(crate) struct Writer {
     last: VecDeque<LastVisit>,
     since_prune: Option<usize>,
 }
@@ -45,7 +45,7 @@ impl Writer {
         }
     }
 
-    pub fn apply(
+    pub(crate) fn apply(
         &mut self,
         connection: &mut Connection,
         batch: &[Write],

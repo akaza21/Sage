@@ -1,10 +1,10 @@
 use sage_acp_protocol::scheduler::RuntimeOwner;
-use sage_acp_service::service::{AcpHost, AcpHostError, AcpService, HostFuture, McpListenerGuard};
+use sage_acp_service::{AcpHost, AcpHostError, AcpService, HostFuture, McpListenerGuard};
 use sage_db::database::Database;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::{browser::BrowserState, state::AppState};
-use sage_acp_core::mcp::McpAdmission;
+use sage_acp_core::McpAdmission;
 
 pub(crate) struct AppAcpHost(pub(crate) AppHandle);
 
@@ -113,7 +113,7 @@ mod browser_mcp {
     };
 
     use sage_acp_protocol::scheduler::RuntimeOwner;
-    use sage_acp_service::service::{McpListenerGuard, browser_mcp_session_state};
+    use sage_acp_service::{McpListenerGuard, browser_mcp_session_state};
     use sage_db::database::Database;
     use tauri::{AppHandle, Manager};
 
@@ -124,11 +124,8 @@ mod browser_mcp {
         },
         state::AppState,
     };
-    use sage_acp_core::mcp::McpAdmission;
-    use sage_browser::mcp::{
-        BrowserMcpServer,
-        transport::{BrowserMcpPipeHost, BrowserMcpSessionState},
-    };
+    use sage_acp_core::McpAdmission;
+    use sage_browser::{BrowserMcpPipeHost, BrowserMcpServer, BrowserMcpSessionState};
 
     pub(super) fn prepare(
         app: &AppHandle,
@@ -158,7 +155,7 @@ mod browser_mcp {
             app.clone(),
             owner.clone(),
         )));
-        let artifact_capability: Arc<dyn sage_acp_core::artifacts::ArtifactCapability> = Arc::new(
+        let artifact_capability: Arc<dyn sage_acp_core::ArtifactCapability> = Arc::new(
             crate::acp::artifacts::SessionArtifactCapability::new(app.clone(), owner),
         );
         server.set_artifact_capability(Arc::clone(&artifact_capability));

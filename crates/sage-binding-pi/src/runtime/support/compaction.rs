@@ -1,6 +1,6 @@
 use crate::protocol::CompactionSummary;
-use sage_acp_core::adapter::{AdapterEvent, AdapterRuntimeError};
-use sage_acp_core::redaction::text::{clip_display, neutralized};
+use sage_acp_core::{AdapterEvent, AdapterRuntimeError};
+use sage_acp_core::{clip_display, neutralized};
 use sage_acp_protocol::{
     contract::RequiredText,
     intent::{

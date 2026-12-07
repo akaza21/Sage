@@ -1,6 +1,6 @@
 use crate::workbench::persistence::store::WorkbenchStore;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use sage_workbench_store::project_registry::create::ProjectCreateStore;
+use sage_workbench_store::ProjectCreateStore;
 
 use sage_acp_protocol::intent::ImageMediaType;
 
@@ -391,8 +391,7 @@ fn reconciliation_removes_owned_orphans_and_counts_live_corruption() {
     use sage_images::{full_path, reconcile_image_artifacts, thumb_path};
     use std::fs;
 
-    let opened =
-        sage_acp_store::migration::open_or_migrate(std::path::Path::new(":memory:")).unwrap();
+    let opened = sage_acp_store::open_or_migrate(std::path::Path::new(":memory:")).unwrap();
     let (connection, _) = opened.into_parts();
     connection.execute("INSERT INTO projects(id,name,created_at,updated_at,last_opened_at) VALUES('p','P',1,1,1)", []).unwrap();
     connection.execute("INSERT INTO chats(id,project_id,ordinal,title,created_at,updated_at) VALUES('c','p',0,'C',1,1)", []).unwrap();

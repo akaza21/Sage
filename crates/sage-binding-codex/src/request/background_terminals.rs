@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use sage_acp_core::background_terminals::{MAX_BACKGROUND_TERMINALS, TerminalAction};
+use sage_acp_core::{MAX_BACKGROUND_TERMINALS, TerminalAction};
 use sage_acp_protocol::contract::RequiredText;
 
 use super::{OutgoingRequest, RequestError, RequestKind};

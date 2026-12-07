@@ -1,9 +1,9 @@
-use sage_acp_store::store::legacy_welcome;
-mod store;
+use sage_acp_store::legacy_welcome_turn_id;
+pub(crate) mod store;
 
 use sage_db::error::SqliteResultExt;
-#[cfg(any(test, feature = "test-support"))]
-pub use store::seed_legacy_welcome;
+#[cfg(test)]
+pub(crate) use store::seed_legacy_welcome;
 
 use rusqlite::params;
 use sage_core::{
@@ -19,9 +19,9 @@ use sage_domain::chat::{ChatMessage, SimulatorTurnResult};
 #[cfg(any(test, feature = "test-support"))]
 const SIMULATOR_DEFAULT_MODEL_ID: &str = "sim-fast";
 
-pub const MAX_BOOTSTRAP_MESSAGES: i64 = 500;
-pub const MAX_BOOTSTRAP_MESSAGE_BYTES: i64 = 4 * 1024 * 1024;
-pub const MAX_SESSION_EVENTS: i64 = 5_000;
+pub(crate) const MAX_BOOTSTRAP_MESSAGES: i64 = 500;
+pub(crate) const MAX_BOOTSTRAP_MESSAGE_BYTES: i64 = 4 * 1024 * 1024;
+pub(crate) const MAX_SESSION_EVENTS: i64 = 5_000;
 pub(crate) const MAX_SESSION_EVENT_BYTES: i64 = 64 * 1024 * 1024;
 pub(crate) const MAX_GLOBAL_EVENTS: i64 = 50_000;
 pub(crate) const MAX_GLOBAL_EVENT_BYTES: i64 = 256 * 1024 * 1024;
@@ -191,7 +191,7 @@ fn messages_for_chat_in(
     chat_id: &str,
 ) -> AppResult<Vec<ChatMessage>> {
     verify_chat_item_ledgers(connection, chat_id)?;
-    let welcome = legacy_welcome::turn_id(connection, chat_id)
+    let welcome = legacy_welcome_turn_id(connection, chat_id)
         .db()?
         .unwrap_or_default();
     let mut statement = connection
@@ -216,7 +216,7 @@ fn messages_for_chat_in(
         .query(params![
             chat_id,
             MAX_BOOTSTRAP_MESSAGES,
-            sage_acp_store::store::legacy_welcome::SIMULATOR_ID,
+            sage_acp_store::SIMULATOR_ID,
             welcome
         ])
         .db()?;

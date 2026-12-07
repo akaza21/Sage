@@ -2,7 +2,7 @@ use serde::Deserialize;
 use tauri::State;
 
 use crate::state::AppState;
-use sage_acp_core::{errors::SessionControlError, mcp::inventory::McpInventory};
+use sage_acp_core::{McpInventory, SessionControlError};
 use sage_acp_protocol::{
     contract::{
         ProjectGeneration, RequiredText, RuntimeEpoch, SageAgentSessionId, SageChatId,
@@ -10,7 +10,7 @@ use sage_acp_protocol::{
     },
     scheduler::RuntimeOwner,
 };
-use sage_acp_service::ipc::{AcpIpcError, AcpUnavailableReason};
+use sage_acp_service::{AcpIpcError, AcpUnavailableReason};
 
 use super::{
     errors::{internal_error, safe_message},
@@ -91,12 +91,12 @@ pub(crate) async fn sign_in_acp_mcp_server(
     request: McpServerRequest,
 ) -> Result<(), AcpIpcError> {
     let (runtime, name) = request.split();
-    if !sage_acp_core::system_browser::available() {
+    if !sage_acp_core::available() {
         return Err(no_browser());
     }
     let owner = live_owner(&state, runtime).await?;
     let url = blocking(app, move |state| state.acp.sign_in_mcp_server(owner, name)).await?;
-    sage_acp_core::system_browser::open_https(url.as_str()).map_err(|_| no_browser())
+    sage_acp_core::open_https(url.as_str()).map_err(|_| no_browser())
 }
 
 fn no_browser() -> AcpIpcError {

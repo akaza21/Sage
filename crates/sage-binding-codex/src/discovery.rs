@@ -6,7 +6,7 @@ pub(crate) mod schema;
 mod transport;
 mod usage_probe;
 
-pub use probe::CodexModelCatalog;
+pub(crate) use probe::CodexModelCatalog;
 pub use protocol::CodexDiscoveryProtocol;
 pub(crate) use protocol::DiscoveryRequest;
 pub use runner::{CodexDiscoveryDeadline, CodexDiscoveryRunError, DiscoveryZeroProcess};

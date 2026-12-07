@@ -1,6 +1,10 @@
 use std::path::Path;
 
-use sage_acp_store::store::{StoreError, workspace_settle};
+use sage_acp_store::{
+    StoreError, forget_unprepared as store_forget_unprepared, load_workspace_changes,
+    publish_baseline_failure as store_publish_baseline_failure, publish_baseline_serialized,
+    remember_serialized,
+};
 use sage_db::Connection;
 
 use super::{TurnWorkspaceChanges, WorkspaceMark};
@@ -18,7 +22,7 @@ pub fn remember(
     mark: Option<WorkspaceMark>,
 ) -> Result<bool, StoreError> {
     let baseline = mark.and_then(|mark| serde_json::to_string(&mark).ok());
-    workspace_settle::remember_serialized(connection, session, key, root_id, root, baseline)
+    remember_serialized(connection, session, key, root_id, root, baseline)
 }
 
 pub fn remember_pending(
@@ -28,7 +32,7 @@ pub fn remember_pending(
     root_id: &str,
     root: &Path,
 ) -> Result<bool, StoreError> {
-    workspace_settle::remember_serialized(
+    remember_serialized(
         connection,
         session,
         key,
@@ -45,7 +49,7 @@ pub(crate) fn publish_baseline(
     mark: Option<WorkspaceMark>,
 ) -> Result<(), StoreError> {
     let baseline = mark.and_then(|mark| serde_json::to_string(&mark).ok());
-    workspace_settle::publish_baseline_serialized(
+    publish_baseline_serialized(
         connection,
         session,
         key,
@@ -59,12 +63,7 @@ pub fn publish_baseline_failure(
     session: &str,
     key: &str,
 ) -> Result<(), StoreError> {
-    workspace_settle::publish_baseline_failure(
-        connection,
-        session,
-        key,
-        super::FAILED_BASELINE_JSON,
-    )
+    store_publish_baseline_failure(connection, session, key, super::FAILED_BASELINE_JSON)
 }
 
 pub fn forget_unprepared(
@@ -72,7 +71,7 @@ pub fn forget_unprepared(
     session: &str,
     key: &str,
 ) -> Result<bool, StoreError> {
-    workspace_settle::forget_unprepared(connection, session, key)
+    store_forget_unprepared(connection, session, key)
 }
 
 pub fn load(
@@ -81,5 +80,5 @@ pub fn load(
     key: &str,
     root_id: &str,
 ) -> Result<TurnWorkspaceChanges, StoreError> {
-    workspace_settle::load_workspace_changes(connection, session, key, root_id)
+    load_workspace_changes(connection, session, key, root_id)
 }

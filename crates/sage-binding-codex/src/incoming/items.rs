@@ -1,6 +1,6 @@
 use serde_json::{Map, Value};
 
-use sage_acp_core::host_browse::{CURATED_BROWSE_TOOL_NAME, admit_browse_url};
+use sage_acp_core::{CURATED_BROWSE_TOOL_NAME, admit_browse_url};
 use sage_acp_protocol::{
     command_output::retain_command_output,
     contract::{BoundedVec, SafeText},

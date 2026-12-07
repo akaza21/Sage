@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use sage_acp_service::browser::{
+use sage_browser::{
     BrowserAction, BrowserCommand, BrowserResult, ElementHandle, FillSecret, SnapshotNode,
     WaitCondition,
 };

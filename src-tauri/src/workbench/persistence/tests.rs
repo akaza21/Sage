@@ -4,8 +4,8 @@ use rusqlite::params;
 use sage_core::time::now_millis;
 use sage_db::database::Database;
 use sage_domain::chat::ProjectLayoutRequest;
-use sage_workbench_store::project_registry::create::ProjectCreateStore;
-use sage_workbench_store::session_events::SessionEventStore;
+use sage_workbench_store::ProjectCreateStore;
+use sage_workbench_store::SessionEventStore;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 

@@ -9,7 +9,7 @@ fn shared_refresh_intents_coalesce_until_the_harness_answers() {
     let mut runtime: NativeRuntime = NativeRuntime::new(ready());
     let commands = runtime.available_commands();
     let revision = commands.snapshot().revision;
-    let channel = Arc::new(sage_acp_core::command_list::CommandChannel::default());
+    let channel = Arc::new(sage_acp_core::CommandChannel::default());
     let owner = sage_acp_protocol::scheduler::RuntimeOwner {
         project_id: sage_acp_protocol::contract::SageProjectId::parse("project-refresh").unwrap(),
         chat_id: sage_acp_protocol::contract::SageChatId::parse("chat-refresh").unwrap(),

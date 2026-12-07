@@ -42,7 +42,7 @@ fn queued_steer_overtaken_by_cancel_never_writes() {
                     next_model_cursor: None,
                 },
             ),
-            idle_decoder: sage_acp_core::transport::IncrementalFrameDecoder::new(),
+            idle_decoder: sage_acp_core::IncrementalFrameDecoder::new(),
             transport: CancelTransport {
                 writes: Arc::clone(&writes),
             },
@@ -112,7 +112,7 @@ fn queued_steer_overtaken_by_cancel_never_writes() {
             .submit_worker(WorkerCommand::ObserveSend {
                 owner: owner.clone(),
                 turn_id: turn_id.clone(),
-                observation: sage_acp_store::store::SendObservation::CompleteBytes,
+                observation: sage_acp_store::SendObservation::CompleteBytes,
             })
             .unwrap();
         state = handle_next(state, &context).await;

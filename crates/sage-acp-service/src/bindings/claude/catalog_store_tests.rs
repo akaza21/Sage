@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::bindings::runtime::NativeRuntime;
-use sage_acp_core::adapter::{EgressResolution, HarnessAdapter};
+use sage_acp_core::{EgressResolution, HarnessAdapter};
 use sage_acp_protocol::intent::CapabilitySnapshotV1;
 use sage_binding_claude::sdk::test_support::{Mapper, frame, ready};
 use serde_json::{Value, json};
@@ -140,7 +140,7 @@ fn a_removed_goal_command_withdraws_goal_support_and_a_repeated_catalog_changes_
     assert!(session.notices.take().is_none());
     assert!(!matches!(
         session.runtime.goal_state(),
-        Some(sage_acp_core::goal::GoalState::Unsupported)
+        Some(sage_acp_core::GoalState::Unsupported)
     ));
     let unchanged = json!([{"name":"goal","source":"skill"}]);
     session.catalog(unchanged.clone());

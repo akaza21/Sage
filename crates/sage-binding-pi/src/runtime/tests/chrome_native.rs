@@ -65,8 +65,7 @@ fn notices(events: &[SessionScopedEvent]) -> Vec<(Option<String>, String)> {
 )]
 fn installed_pi_150_extension_status_widget_editor_text_and_title_are_bounded_chrome() {
     let _serial = sage_test_support::test_wait::serial_process_guard();
-    let sage_acp_core::harness_discovery::PiLaunchDiscovery::Present(launch) =
-        sage_acp_core::harness_discovery::discover_pi_launch()
+    let sage_acp_core::PiLaunchDiscovery::Present(launch) = sage_acp_core::discover_pi_launch()
     else {
         panic!("Pi must be installed")
     };

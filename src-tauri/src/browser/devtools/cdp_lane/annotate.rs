@@ -2,12 +2,11 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::json;
 
 use super::open;
-use sage_browser::devtools::cdp_lane::{
-    Lane,
-    annotate_helpers::{
-        assert_main_world_untouched, capture, cdp, mouse, overlay_event, press_button,
-        watch_main_world,
-    },
+use sage_browser::{
+    cdp_lane::Lane, cdp_lane::annotate_helpers::assert_main_world_untouched,
+    cdp_lane::annotate_helpers::capture, cdp_lane::annotate_helpers::cdp,
+    cdp_lane::annotate_helpers::mouse, cdp_lane::annotate_helpers::overlay_event,
+    cdp_lane::annotate_helpers::press_button, cdp_lane::annotate_helpers::watch_main_world,
 };
 
 const BLUE: [u8; 3] = [58, 131, 247];
@@ -120,8 +119,7 @@ fn annotate_highlights_the_hovered_element_natively_and_leaving_clears_it() {
     mouse(&mut lane, "mouseMoved", x + 3.0, y);
     assert!(overlay_event(&mut lane, "Overlay.nodeHighlightRequested").is_none());
 
-    let named = sage_browser::devtools::cdp_port::inspect::hovered_node(&hovered.to_string())
-        .expect("the event names the node");
+    let named = sage_browser::hovered_node(&hovered.to_string()).expect("the event names the node");
     lane.capability
         .port_mut()
         .outline_hovered(named)

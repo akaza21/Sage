@@ -1,1 +1,1 @@
-pub mod receipts;
+pub(crate) mod receipts;

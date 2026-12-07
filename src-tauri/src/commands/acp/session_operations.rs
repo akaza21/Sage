@@ -1,14 +1,12 @@
 use crate::state::AppState;
+use sage_acp_core::PromptDispatch;
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_runtime::HostCancelIntent;
 use sage_acp_service::{
-    attached_context::effective_prompt,
-    ipc::{
-        AcpIpcError, AcpMutationResponse, CancelAcpTurnRequest, PromptDispatch, SendAcpTurnFailure,
-        SendAcpTurnRequest, validate_cancel_intent,
-    },
+    AcpIpcError, AcpMutationResponse, CancelAcpTurnRequest, SendAcpTurnFailure, SendAcpTurnRequest,
+    effective_prompt, validate_cancel_intent,
 };
-use sage_acp_store::store::PrepareTurnCommand;
+use sage_acp_store::PrepareTurnCommand;
 
 #[cfg(all(windows, feature = "acp-fixture"))]
 use super::characterization;
@@ -38,10 +36,7 @@ pub(super) async fn send_acp_turn(
             .map_err(prompt_not_dispatched)?;
     refuse_archived_chat(state, project_id, chat_id).map_err(prompt_not_dispatched)?;
     validate_send(state, &request, &snapshot).map_err(prompt_not_dispatched)?;
-    sage_acp_service::attached_context::files::release_detached(
-        &state.acp.file_stages,
-        &state.database,
-    );
+    sage_acp_service::release_detached(&state.acp.file_stages, &state.database);
     match &request {
         SendAcpTurnRequest::Session {
             attached_context, ..
@@ -166,7 +161,7 @@ pub(super) async fn send_acp_turn(
             message: safe_message("The prompt and attached context exceed the native byte limit."),
         })
         .map_err(prompt_not_dispatched)?;
-    prompt = sage_acp_service::service::handoff_context::attach_harness_switch_context(
+    prompt = sage_acp_service::attach_harness_switch_context(
         &state.database.connection(),
         project_id.as_str(),
         chat_id.as_str(),
@@ -262,9 +257,7 @@ pub(super) async fn send_acp_turn(
     if !files.0.is_empty() && !prompt.fits_dispatch(&files) {
         super::turn_workspace::forget_unprepared(state, &session_id, &client_intent_id);
         return Err(prompt_not_dispatched(AcpIpcError::InvalidRequest {
-            message: safe_message(
-                sage_acp_service::attached_context::files::limits::DISPATCH_OVER.as_str(),
-            ),
+            message: safe_message(sage_acp_service::DISPATCH_OVER.as_str()),
         }));
     }
     let owner = RuntimeOwner {
@@ -279,7 +272,7 @@ pub(super) async fn send_acp_turn(
             prompt_not_dispatched(error)
         })?;
     prompt.resources = files.clone();
-    if sage_acp_service::service::registry::requires_prompt_image_echo_fit(binding_id.as_str())
+    if sage_acp_service::requires_prompt_image_echo_fit(binding_id.as_str())
         && !prompt
             .images
             .echo_fits(&prompt.resources.inline(prompt.as_str()))

@@ -3,7 +3,7 @@ use serde::Serialize;
 
 use crate::{harnesses::HarnessCatalog, state::AppState};
 use sage_domain::harness::HarnessInstallState;
-use sage_workbench_store::settings_store::{NewChatDefaults, SettingsStore};
+use sage_workbench_store::{NewChatDefaults, SettingsStore};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

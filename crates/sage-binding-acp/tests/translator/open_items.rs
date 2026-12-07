@@ -1,11 +1,8 @@
 use serde_json::{Value, json};
 
-use sage_acp_core::adapter::NoResources;
+use sage_acp_core::NoResources;
 use sage_acp_protocol::{intent::NormalizedPayload, lifecycle::ItemLifecycle};
-use sage_binding_acp::{
-    profile_for,
-    translator::{AdapterEvent, StandardAcpTranslator},
-};
+use sage_binding_acp::{StandardAcpEvent as AdapterEvent, StandardAcpTranslator, profile_for};
 
 fn opened() -> StandardAcpTranslator {
     let mut translator =

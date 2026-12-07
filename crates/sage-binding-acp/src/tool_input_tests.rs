@@ -4,7 +4,7 @@ use super::{
     profile::profile_for,
     translator::{AdapterEvent, ResourceMapper, StandardAcpTranslator},
 };
-use sage_acp_core::adapter::NoResources;
+use sage_acp_core::NoResources;
 use sage_acp_protocol::intent::{NormalizedPayload, SafeResourceRef, UnavailableResourceReason};
 
 fn translator(harness: &str) -> StandardAcpTranslator {

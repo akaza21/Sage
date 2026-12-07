@@ -1,5 +1,5 @@
 use super::*;
-use sage_acp_core::goal::NativeRpcReply;
+use sage_acp_core::NativeRpcReply;
 use sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION;
 
 fn pinned_fork_schema() -> Value {

@@ -14,19 +14,10 @@ pub(super) use config_mgmt::{
 };
 pub use factory::ClaudeSdkRuntimeFactory;
 use sage_acp_core::{
-    command_list::CommandState,
-    host::ActivationMode,
-    process::LaunchSpec,
-    transport::{Frame, OutboundFrame},
-    {
-        adapter::{
-            AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, AdapterIdentity,
-            AdapterRuntimeError, EgressResolution, EgressToken, HarnessAdapter, RefusalDetail,
-            ResourceMapper,
-        },
-        runtime::LaunchableRuntime,
-        wire::decode_frame_with_catalog,
-    },
+    ActivationMode, AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, AdapterIdentity,
+    AdapterRuntimeError, CommandState, EgressResolution, EgressToken, Frame, HarnessAdapter,
+    LaunchSpec, LaunchableRuntime, OutboundFrame, RefusalDetail, ResourceMapper,
+    decode_frame_with_catalog,
 };
 use sage_acp_protocol::{
     contract::{RequiredText, RuntimeEpoch, SageAgentSessionId, SageServerRequestId},
@@ -49,7 +40,7 @@ pub(in crate::sdk) struct ClaudeSdkRuntime {
     refusal_detail: Option<RefusalDetail>,
     deferred: Vec<AdapterEvent>,
     delivery_unknown: Option<DeliveryUnknown>,
-    native: Option<sage_acp_core::goal::NativeRpcReply>,
+    native: Option<sage_acp_core::NativeRpcReply>,
     usage: Arc<sage_acp_protocol::usage::UsageCell>,
     sent: Vec<InflightEgress>,
     steering: Steering,
@@ -57,8 +48,8 @@ pub(in crate::sdk) struct ClaudeSdkRuntime {
     launch: Option<SessionLaunch>,
     binding: Arc<AdmittedClaudeSdkBinding>,
     root: Option<sage_project::ProjectRootAuthority>,
-    mcp: sage_acp_core::mcp::McpAdmission,
-    artifact_stream: sage_acp_core::artifacts::ArtifactStreamTracker,
+    mcp: sage_acp_core::McpAdmission,
+    artifact_stream: sage_acp_core::ArtifactStreamTracker,
     cwd: Option<std::path::PathBuf>,
     titles: super::title_request::ClaudeTitleState,
     epoch: RuntimeEpoch,
@@ -200,10 +191,10 @@ impl HarnessAdapter for ClaudeSdkRuntime {
         self.titles.take_result()
     }
 
-    fn command_catalog_path(&self, frame: &Frame) -> sage_acp_core::transport::CommandWirePath {
+    fn command_catalog_path(&self, frame: &Frame) -> sage_acp_core::CommandWirePath {
         self.bridge
             .as_ref()
-            .map_or(sage_acp_core::transport::CommandWirePath::Other, |bridge| {
+            .map_or(sage_acp_core::CommandWirePath::Other, |bridge| {
                 bridge.command_catalog_path(frame.as_bytes())
             })
     }
@@ -280,12 +271,12 @@ impl HarnessAdapter for ClaudeSdkRuntime {
         _fork: &ExternalId,
         _committed: bool,
     ) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
-        self.native = Some(sage_acp_core::goal::NativeRpcReply::Released);
+        self.native = Some(sage_acp_core::NativeRpcReply::Released);
         Ok(None)
     }
 
     fn defer_fork_release(&mut self, _fork: &ExternalId, _done: bool) -> bool {
-        self.native = Some(sage_acp_core::goal::NativeRpcReply::Released);
+        self.native = Some(sage_acp_core::NativeRpcReply::Released);
         true
     }
 
@@ -301,13 +292,13 @@ impl HarnessAdapter for ClaudeSdkRuntime {
         self.abandon_passive_requests();
     }
 
-    fn goal_state(&self) -> Option<&sage_acp_core::goal::GoalState> {
+    fn goal_state(&self) -> Option<&sage_acp_core::GoalState> {
         self.bridge.as_ref().map(SdkBridge::goal_state)
     }
 
     fn prepare_goal_command(
         &mut self,
-        action: &sage_acp_core::goal::GoalAction,
+        action: &sage_acp_core::GoalAction,
     ) -> Result<bool, AdapterRuntimeError> {
         self.prepare_goal(action)
     }
@@ -316,7 +307,7 @@ impl HarnessAdapter for ClaudeSdkRuntime {
         self.native.is_some() || self.bridge.as_ref().is_some_and(SdkBridge::controlling)
     }
 
-    fn take_native_rpc_reply(&mut self) -> Option<sage_acp_core::goal::NativeRpcReply> {
+    fn take_native_rpc_reply(&mut self) -> Option<sage_acp_core::NativeRpcReply> {
         self.native.take()
     }
 
@@ -400,7 +391,7 @@ impl HarnessAdapter for ClaudeSdkRuntime {
     fn recover_structural_frame(
         &mut self,
         frame: &Frame,
-        error: sage_acp_core::transport::StructuralError,
+        error: sage_acp_core::StructuralError,
         resources: &dyn ResourceMapper,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
         self.ingest_oversize_with_resources(frame, error, resources)

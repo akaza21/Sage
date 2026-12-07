@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn check(launch: &sage_acp_core::harness_discovery::DiscoveredPiLaunch) {
+pub(super) fn check(launch: &sage_acp_core::DiscoveredPiLaunch) {
     initial_load_failure(launch);
     startup_failure(launch);
     reload_failure(launch);
@@ -20,7 +20,7 @@ fn profile(j: &Journey) -> PathBuf {
     profile
 }
 
-fn initial_load_failure(launch: &sage_acp_core::harness_discovery::DiscoveredPiLaunch) {
+fn initial_load_failure(launch: &sage_acp_core::DiscoveredPiLaunch) {
     let j = Journey::new(SessionAccessMode::ReadOnly);
     let profile = profile(&j);
     let directory = j.root.join("bridge\u{a0}directory");
@@ -57,7 +57,7 @@ fn initial_load_failure(launch: &sage_acp_core::harness_discovery::DiscoveredPiL
     assert_eq!(error, AdapterRuntimeError::ApprovalBridgeUnavailable);
 }
 
-fn startup_failure(launch: &sage_acp_core::harness_discovery::DiscoveredPiLaunch) {
+fn startup_failure(launch: &sage_acp_core::DiscoveredPiLaunch) {
     let j = Journey::new(SessionAccessMode::ReadOnly);
     let profile = profile(&j);
     let bridge = j.root.join("extension.mjs");
@@ -113,7 +113,7 @@ fn startup_failure(launch: &sage_acp_core::harness_discovery::DiscoveredPiLaunch
     );
 }
 
-fn reload_failure(launch: &sage_acp_core::harness_discovery::DiscoveredPiLaunch) {
+fn reload_failure(launch: &sage_acp_core::DiscoveredPiLaunch) {
     let mut j = Journey::new(SessionAccessMode::ReadOnly);
     j.settle();
     let profile = profile(&j);

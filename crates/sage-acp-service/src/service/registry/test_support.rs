@@ -1,6 +1,6 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use sage_acp_core::runtime::RuntimeFactory;
+use sage_acp_core::RuntimeFactory;
 use sage_binding_codex::CodexRuntimeFactory;
 
 use super::*;
@@ -28,7 +28,7 @@ pub fn take_test_close_dispatch_for_test() -> bool {
 pub(super) fn launch_factory(
     binding: AdmittedBinding,
     root: BindingProjectRoot,
-    _mcp: sage_acp_core::mcp::McpAdmission,
+    _mcp: sage_acp_core::McpAdmission,
 ) -> Box<dyn RuntimeFactory> {
     let (AdmittedBinding::Codex(binding), BindingProjectRoot::Codex(root)) = (binding, root) else {
         unreachable!("test binding uses Codex authority")
@@ -43,10 +43,10 @@ pub(super) fn turn_dispatch(
     _: sage_acp_runtime::HostPromptIntent,
 ) -> Result<
     sage_acp_runtime::HostOutcome,
-    sage_acp_core::prompt_send::PromptSendError<crate::service::CodexSessionError>,
+    sage_acp_core::PromptSendError<crate::service::CodexSessionError>,
 > {
     TEST_TURN_DISPATCHED.store(true, Ordering::Release);
-    Err(sage_acp_core::prompt_send::PromptSendError::unknown(
+    Err(sage_acp_core::PromptSendError::unknown(
         crate::service::CodexSessionError::Intent,
     ))
 }
@@ -61,7 +61,7 @@ pub(super) fn cancel_dispatch(
 
 pub(super) fn close_dispatch(
     _: &crate::service::AcpService,
-    _: sage_acp_store::store::CloseSessionCommand,
+    _: sage_acp_store::CloseSessionCommand,
 ) -> Result<sage_acp_runtime::HostOutcome, crate::service::CodexSessionError> {
     TEST_CLOSE_DISPATCHED.store(true, Ordering::Release);
     Err(crate::service::CodexSessionError::Intent)
@@ -74,8 +74,7 @@ impl RuntimeFactory for TestRuntimeFactory {
         self: Box<Self>,
         runtime_epoch: sage_acp_protocol::contract::RuntimeEpoch,
         session_id: sage_acp_protocol::contract::SageAgentSessionId,
-    ) -> Result<sage_acp_core::runtime::NativeRuntime, sage_acp_core::adapter::AdapterRuntimeError>
-    {
+    ) -> Result<sage_acp_core::NativeRuntime, sage_acp_core::AdapterRuntimeError> {
         TEST_FACTORY_CONSTRUCTED.store(true, Ordering::Release);
         Box::new(self.0).construct(runtime_epoch, session_id)
     }

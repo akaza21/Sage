@@ -16,7 +16,11 @@ pub(crate) const CLEAR: [(&str, &str); 2] = [
 
 pub(crate) const DISABLE: [(&str, &str); 2] = [("Overlay.disable", "{}"), ("DOM.disable", "{}")];
 
-pub fn mark<T: CdpTransport>(port: &CdpPort<T>, stamp: DocumentStamp, backend_id: u64) -> bool {
+pub(crate) fn mark<T: CdpTransport>(
+    port: &CdpPort<T>,
+    stamp: DocumentStamp,
+    backend_id: u64,
+) -> bool {
     if port.transport.stopped() || port.stamp().ok() != Some(stamp) {
         return false;
     }

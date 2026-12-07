@@ -1,7 +1,4 @@
-pub(super) fn log_idle_frame_rejection(
-    frame: &sage_acp_core::transport::Frame,
-    reason: &'static str,
-) {
+pub(super) fn log_idle_frame_rejection(frame: &sage_acp_core::Frame, reason: &'static str) {
     let value = serde_json::from_slice::<serde_json::Value>(frame.as_bytes()).ok();
     let object = value.as_ref().and_then(serde_json::Value::as_object);
     let method = object

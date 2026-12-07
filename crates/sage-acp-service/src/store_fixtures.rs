@@ -1,8 +1,8 @@
 use sage_acp_protocol::{intent::CapabilitySnapshotV1, scheduler::RuntimeOwner};
-use sage_acp_store::store::test_fixtures::{self, Fixture};
+use sage_acp_store::{test_fixtures, test_fixtures::Fixture};
 use sage_db::database::Database;
 
-use sage_acp_runtime::{ActiveTurnIntent, PumpIntent};
+use sage_acp_core::{ActiveTurnIntent, PumpIntent};
 
 fn database_from(connection: &rusqlite::Connection) -> Database {
     let database = crate::test_support::open_database(std::path::Path::new(":memory:")).unwrap();

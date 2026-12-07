@@ -38,7 +38,7 @@ fn reservation_bytes(command: &TurnUndoneCommand) -> i64 {
     (undone + settled + recovery) as i64
 }
 
-pub struct PendingUndo {
+pub(crate) struct PendingUndo {
     pub sequence: i64,
     pub command: TurnUndoneCommand,
 }
@@ -56,7 +56,7 @@ pub fn ensure_settled(
     Ok(())
 }
 
-pub fn pending(
+pub(crate) fn pending(
     connection: &Connection,
     project: &str,
     chat: &str,

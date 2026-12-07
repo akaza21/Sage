@@ -143,7 +143,7 @@ pub struct CodexAdapter {
     codex_home: String,
     runtime_version: String,
     capability_ceiling: CuratedCapabilityCeiling,
-    observed_build_characterisation: Option<sage_acp_core::characterisation::Characterisation>,
+    observed_build_characterisation: Option<sage_domain::harness::HarnessCharacterisation>,
     #[cfg(all(windows, feature = "fixture", debug_assertions))]
     desktop_fixture: bool,
     #[cfg(all(windows, feature = "fixture", debug_assertions))]
@@ -178,11 +178,11 @@ pub struct CodexAdapter {
     bound_child_threads: Vec<SafeText<512>>,
     unknown_child_notification_reported: bool,
     permission_requests: Vec<PermissionRequestEntry>,
-    goal_state: sage_acp_core::goal::GoalState,
+    goal_state: sage_acp_core::GoalState,
     goal_notification_generation: u64,
     goal_get_fence: Option<(u64, u64)>,
     goal_mutation_fence: Option<(u64, u64)>,
-    pending_read: Option<(u64, sage_acp_core::goal::NativeRead)>,
+    pending_read: Option<(u64, sage_acp_core::NativeRead)>,
     child_read_tombstone: Option<u64>,
     abandoned_reads: Vec<u64>,
     native_root: Option<super::request::NativeProjectRoot>,

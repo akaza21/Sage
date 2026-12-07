@@ -5,9 +5,9 @@ use super::{
     attached_context::{AttachedContext, AttachedContexts, DiffLineSide},
     attached_context_artifact::ArtifactAnnotationContext,
 };
-use sage_browser::element::BrowserElement;
+use sage_browser::BrowserElement;
 
-use sage_acp_core::prompt::is_leading_slash_command;
+use sage_acp_core::is_leading_slash_command;
 
 pub(super) fn browser_elements(contexts: &AttachedContexts) -> Vec<&BrowserElement> {
     contexts
@@ -140,7 +140,7 @@ pub fn effective_prompt(
             AttachedContext::BrowserElement(_) if rendered_elements => {}
             AttachedContext::BrowserElement(_) => {
                 rendered_elements = true;
-                sage_browser::element::render_prompt(&mut rendered, &elements);
+                sage_browser::render_element_prompt(&mut rendered, &elements);
             }
             AttachedContext::Image(_) => {}
         }

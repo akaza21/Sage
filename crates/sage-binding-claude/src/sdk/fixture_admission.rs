@@ -1,12 +1,12 @@
 use std::ffi::OsString;
 
-use sage_acp_core::process::RequiredContainment;
+use sage_acp_core::RequiredContainment;
 
 use super::*;
 
 impl ClaudeSdkBindingRegistration {
     pub fn desktop_fixture(
-        selection: sage_acp_core::fixture_selection::FixtureSelection,
+        selection: sage_acp_core::FixtureSelection,
     ) -> Result<Self, AdapterRuntimeError> {
         let binding = AdmittedClaudeSdkBinding::admit_fixture(selection)?;
         Ok(Self {
@@ -27,7 +27,7 @@ impl ClaudeSdkBindingRegistration {
 
 impl AdmittedClaudeSdkBinding {
     fn admit_fixture(
-        selection: sage_acp_core::fixture_selection::FixtureSelection,
+        selection: sage_acp_core::FixtureSelection,
     ) -> Result<Self, AdapterRuntimeError> {
         if !sage_acp_protocol::native_cases::native_case_matches(&selection.case, "claude-sdk") {
             return Err(AdapterRuntimeError::LaunchUnavailable);
@@ -56,7 +56,7 @@ impl AdmittedClaudeSdkBinding {
 
     pub(super) fn fixture_launch(
         &self,
-        selection: &sage_acp_core::fixture_selection::FixtureSelection,
+        selection: &sage_acp_core::FixtureSelection,
         epoch: u64,
         root: sage_project::ProjectRootAuthority,
         session: Vec<OsString>,

@@ -4,7 +4,7 @@ mod read;
 mod schema;
 #[cfg(test)]
 mod tests;
-pub mod types;
+mod types;
 
 use std::{
     path::{Path, PathBuf},
@@ -15,13 +15,9 @@ use rusqlite::Connection;
 use sage_core::error::{AppError, AppResult};
 
 use crate::error::SqliteResultExt;
-
-pub use types::{
-    ArtifactAnnotation, ArtifactKind, ArtifactRecord, ArtifactSummary, ArtifactVersionSummary,
-    CreateAnnotationInput, CreateArtifactInput, MAX_ANNOTATION_ANCHOR_BYTES,
-    MAX_ANNOTATION_COMMENT_BYTES, MAX_ANNOTATION_QUOTE_BYTES, MAX_ANNOTATIONS_PER_ARTIFACT,
-    MAX_ARTIFACT_ID_BYTES, MAX_ARTIFACTS_PER_CHAT, MAX_CONTENT_BYTES, MAX_SUMMARY_BYTES,
-    MAX_TITLE_BYTES, MAX_VERSIONS_PER_ARTIFACT, UpdateArtifactInput,
+use sage_core::artifacts::{
+    ArtifactAnnotation, ArtifactKind, ArtifactRecord, ArtifactSummary, CreateAnnotationInput,
+    CreateArtifactInput, UpdateArtifactInput,
 };
 
 #[derive(Debug, Clone)]

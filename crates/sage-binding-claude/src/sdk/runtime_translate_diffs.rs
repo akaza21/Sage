@@ -12,8 +12,8 @@ use sage_acp_protocol::{
 use sage_core::limits::{DIFF_SIDE_BYTES_MAX, LIMITS};
 
 use super::super::tools::ToolDiff;
-use sage_acp_core::adapter::{AdapterEvent, AdapterIdentity, AdapterRuntimeError, ResourceMapper};
-use sage_acp_core::sanitize::normalized_label_text;
+use sage_acp_core::normalized_label_text;
+use sage_acp_core::{AdapterEvent, AdapterIdentity, AdapterRuntimeError, ResourceMapper};
 
 const DIFFS_PER_TURN: usize = LIMITS.wire.items_per_turn as usize;
 

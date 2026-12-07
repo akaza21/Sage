@@ -1,10 +1,10 @@
 use super::{AcpService, SessionControlError};
-use crate::ipc::ProjectionChangedV1;
+use sage_acp_core::ProjectionChangedV1;
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SafeText, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId},
     intent::{BindingId, CapabilitySnapshotV1, RewindTargets},
 };
-use sage_acp_store::store::{StoreError, TurnUndoneCommand};
+use sage_acp_store::{StoreError, TurnUndoneCommand};
 
 const COLD_REWIND_SUMMARY: &str = "Conversation undone; files unchanged";
 
@@ -39,22 +39,21 @@ impl AcpService {
         resolve_cut: impl FnOnce(&BindingId, &str, &str) -> Result<Option<String>, E>,
     ) -> Result<Option<SafeText<512>>, SessionControlError> {
         let connection = self.database.connection();
-        sage_acp_store::store::turn_undo::intent::ensure_settled(
+        sage_acp_store::ensure_turn_undo_settled(
             &connection,
             project_id.as_str(),
             chat_id.as_str(),
         )
         .map_err(|_| SessionControlError::RecoveryRequired(None))?;
 
-        let (caps_json, binding, external) =
-            sage_acp_store::store::service_queries::session_rewind_meta(
-                &connection,
-                project_id.as_str(),
-                chat_id.as_str(),
-                session_id.as_str(),
-            )
-            .map_err(|_| SessionControlError::Unavailable)?
-            .ok_or(SessionControlError::Unavailable)?;
+        let (caps_json, binding, external) = sage_acp_store::session_rewind_meta(
+            &connection,
+            project_id.as_str(),
+            chat_id.as_str(),
+            session_id.as_str(),
+        )
+        .map_err(|_| SessionControlError::Unavailable)?
+        .ok_or(SessionControlError::Unavailable)?;
 
         let capabilities: CapabilitySnapshotV1 =
             serde_json::from_str(&caps_json).map_err(|_| SessionControlError::Unavailable)?;
@@ -66,7 +65,7 @@ impl AcpService {
             return Err(SessionControlError::Unavailable);
         }
 
-        let rewind_turns = sage_acp_store::store::rewind::suffix(
+        let rewind_turns = sage_acp_store::rewind_suffix(
             &connection,
             project_id.as_str(),
             chat_id.as_str(),
@@ -80,11 +79,9 @@ impl AcpService {
             _ => SessionControlError::Unavailable,
         })?;
 
-        let latest_epoch = sage_acp_store::store::service_queries::session_latest_runtime_epoch(
-            &connection,
-            session_id.as_str(),
-        )
-        .map_err(|_| SessionControlError::RecoveryRequired(None))?;
+        let latest_epoch =
+            sage_acp_store::session_latest_runtime_epoch(&connection, session_id.as_str())
+                .map_err(|_| SessionControlError::RecoveryRequired(None))?;
         drop(connection);
 
         let runtime_epoch = RuntimeEpoch::new(u64::try_from(latest_epoch.max(1)).unwrap_or(1))
@@ -109,9 +106,7 @@ impl AcpService {
             .database
             .write_connection()
             .ok()
-            .and_then(|mut write| {
-                sage_acp_store::store::record_turn_undone(&mut write, &command).ok()
-            })
+            .and_then(|mut write| sage_acp_store::record_turn_undone(&mut write, &command).ok())
             .ok_or(SessionControlError::RecoveryRequired(None))?;
 
         if let Some(projection_revision) = recorded.published {

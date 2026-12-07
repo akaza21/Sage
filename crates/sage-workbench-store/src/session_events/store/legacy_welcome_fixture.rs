@@ -1,5 +1,5 @@
 use super::*;
-use sage_acp_store::store::legacy_welcome::SIMULATOR_ID;
+use sage_acp_store::SIMULATOR_ID;
 use sage_db::error::SqliteResultExt;
 
 pub fn seed_legacy_welcome(

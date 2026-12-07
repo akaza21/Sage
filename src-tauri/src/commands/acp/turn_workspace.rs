@@ -5,10 +5,12 @@ use crate::state::AppState;
 use sage_acp_protocol::contract::{
     ClientIntentId, ProjectGeneration, SageAgentSessionId, SageChatId, SageProjectId,
 };
-use sage_acp_runtime::turn_workspace::{
-    self, TurnUntrackedEditScope, TurnWorkspaceChange, turn_untracked_edit_scope,
+use sage_acp_runtime::{
+    turn_workspace, turn_workspace::TurnUntrackedEditScope,
+    turn_workspace::turn_untracked_edit_scope,
 };
-use sage_acp_service::ipc::AcpIpcError;
+use sage_acp_service::AcpIpcError;
+use sage_acp_store::TurnWorkspaceChange;
 
 use super::errors::{safe_message, store_error};
 use super::helpers::{lock_acp_context, snapshot_for};
@@ -34,7 +36,7 @@ pub(super) fn cancel_for_turn(
     session: &SageAgentSessionId,
     turn_id: &sage_acp_protocol::contract::SageTurnId,
 ) {
-    let intent = sage_acp_store::store::queries::turn_client_intent_id(
+    let intent = sage_acp_store::turn_client_intent_id(
         &state.database.connection(),
         session.as_str(),
         turn_id.as_str(),
@@ -163,11 +165,11 @@ pub(super) async fn get_acp_turn_workspace_changes_inner(
         .database
         .selected_project_root_authority(&transition)
         .map_err(|_| AcpIpcError::Unavailable {
-            reason: sage_acp_service::ipc::AcpUnavailableReason::CapabilityUnavailable,
+            reason: sage_acp_service::AcpUnavailableReason::CapabilityUnavailable,
             message: safe_message("The selected project root is unavailable."),
         })?;
     let connection = state.database.connection();
-    let turn = sage_acp_store::store::queries::terminal_visible_turn_intent(
+    let turn = sage_acp_store::terminal_visible_turn_intent(
         &connection,
         request.project_id.as_str(),
         request.chat_id.as_str(),
@@ -184,7 +186,7 @@ pub(super) async fn get_acp_turn_workspace_changes_inner(
         )
         .map_err(store_error)?
         {
-            TurnUntrackedEditScope::None => turn_workspace::TurnWorkspaceChanges {
+            TurnUntrackedEditScope::None => sage_acp_store::TurnWorkspaceChanges {
                 tracked: true,
                 truncated: false,
                 changes: Vec::new(),
@@ -200,7 +202,7 @@ pub(super) async fn get_acp_turn_workspace_changes_inner(
                     .map_err(store_error)?
             }
         },
-        _ => turn_workspace::TurnWorkspaceChanges::untracked(),
+        _ => sage_acp_store::TurnWorkspaceChanges::untracked(),
     };
     Ok(TurnWorkspaceChangesResponse {
         root_id: root.scope().2.as_str().to_owned(),
@@ -217,7 +219,7 @@ pub(super) fn turn_may_have_untracked_workspace_edits(
     chat_id: &str,
     session_id: &str,
     turn_id: &str,
-) -> Result<bool, sage_acp_store::store::StoreError> {
+) -> Result<bool, sage_acp_store::StoreError> {
     Ok(
         turn_untracked_edit_scope(connection, project_id, chat_id, session_id, turn_id)?
             != TurnUntrackedEditScope::None,

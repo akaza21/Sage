@@ -9,9 +9,9 @@ use tauri::{AppHandle, Emitter, State, Webview};
 #[cfg(windows)]
 use super::resolve_native;
 use crate::browser::BrowserState;
-use sage_browser::site_permissions::{
-    Decision, PermissionDecisionView, PermissionKind, PermissionSnapshot, SitePermissions,
-    site_origin,
+use sage_browser::{
+    PermissionDecisionView, PermissionKind, PermissionSnapshot, SitePermissionDecision as Decision,
+    SitePermissions, site_origin,
 };
 
 const MAX_TAB_ID_BYTES: usize = 64;

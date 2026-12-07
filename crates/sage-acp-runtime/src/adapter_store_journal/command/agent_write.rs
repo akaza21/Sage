@@ -1,5 +1,6 @@
-use crate::adapter_pump::{DurableAdapterEvent, PumpIntent, PumpJournalError};
-use sage_acp_store::store::AdapterInboundEvent;
+use crate::{adapter_pump::DurableAdapterEvent, adapter_pump::PumpJournalError};
+use sage_acp_core::PumpIntent;
+use sage_acp_store::AdapterInboundEvent;
 
 use super::{scope_heap_bytes, verify_scope};
 

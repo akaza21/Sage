@@ -1,4 +1,4 @@
-use sage_acp_core::adapter::{AdapterCommand, HarnessAdapter, ResourceMapper};
+use sage_acp_core::{AdapterCommand, HarnessAdapter, ResourceMapper};
 use sage_acp_protocol::{
     contract::{RequiredText, RuntimeEpoch, SageAgentSessionId, SageServerRequestId, SageTurnId},
     lifecycle::ServerRequestState,
@@ -20,7 +20,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
     ) -> Result<usize, AdapterPumpError> {
         self.validate_cancel_owner(session_id, epoch, turn_id, client_message_id)?;
         let limit = LIMITS.queues.server_requests_per_session as usize;
-        let mut batch = sage_acp_core::adapter::AdapterBatchBuilder::new();
+        let mut batch = sage_acp_core::AdapterBatchBuilder::new();
         let mut intents = Vec::new();
         intents
             .try_reserve_exact(limit)

@@ -1,8 +1,8 @@
 use rusqlite::params;
-use sage_acp_core::chat_title::{CHAT_TITLE_PREFIX, MAX_CHAT_TITLE_BYTES, chat_display_title};
+use sage_acp_core::{CHAT_TITLE_PREFIX, MAX_CHAT_TITLE_BYTES, chat_display_title};
 use sage_acp_protocol::{contract::SageChatId, intent::ExternalId};
-use sage_acp_store::persisted_limits::MAX_RESTORED_TABS;
-use sage_acp_store::store::chat_fork::{ForkSource, install_fork};
+use sage_acp_store::MAX_RESTORED_TABS;
+use sage_acp_store::{ForkSource, install_fork};
 use sage_core::{
     error::{AppError, AppResult},
     time::now_millis,
@@ -11,7 +11,7 @@ use sage_db::{database::Database, error::SqliteResultExt};
 use sage_domain::chat::ProjectLayoutRequest;
 
 use crate::{
-    chat::lifecycle::{insert_new_chat, validate_chat_identifier},
+    chat::lifecycle::insert_new_chat, chat_rows::validate_chat_identifier,
     workbench::persistence::persist_layout_in,
 };
 
@@ -131,7 +131,7 @@ fn stage_fork_chat(
                 project,
                 chat_id,
                 title,
-                sage_acp_core::chat_title::ChatTitleSource::Fork.as_str()
+                sage_acp_core::ChatTitleSource::Fork.as_str()
             ],
         )
         .db()?;

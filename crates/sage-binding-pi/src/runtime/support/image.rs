@@ -1,4 +1,4 @@
-use sage_acp_core::adapter::{AdapterEvent, AdapterRuntimeError};
+use sage_acp_core::{AdapterEvent, AdapterRuntimeError};
 use sage_acp_protocol::{intent::ImageMediaType, lifecycle::ItemLifecycle};
 use sage_images::admit::{ImageAdmitError, admit_image_parts};
 

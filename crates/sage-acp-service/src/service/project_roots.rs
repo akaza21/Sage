@@ -12,10 +12,13 @@ pub trait ProjectRoots {
     ) -> Result<ProjectRootAuthority, ProjectRootAcquisitionError>;
 }
 
-pub fn active_project_id(connection: &Connection) -> AppResult<Option<String>> {
-    sage_workbench_store::project_registry::active_project_id(connection)
+pub(crate) fn active_project_id(connection: &Connection) -> AppResult<Option<String>> {
+    sage_workbench_store::active_project_id(connection)
 }
 
-pub fn root_records(connection: &Connection, project_id: &str) -> AppResult<Vec<RootRecord>> {
-    sage_workbench_store::project_registry::root_records(connection, project_id)
+pub(crate) fn root_records(
+    connection: &Connection,
+    project_id: &str,
+) -> AppResult<Vec<RootRecord>> {
+    sage_workbench_store::root_records(connection, project_id)
 }

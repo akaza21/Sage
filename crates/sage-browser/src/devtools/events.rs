@@ -11,7 +11,7 @@ use serde_json::Value;
 use super::diagnostics::DiagnosticRings;
 use crate::attachment::DiagnosticScope;
 
-pub const EVENTS: [&str; 4] = [
+pub(crate) const EVENTS: [&str; 4] = [
     "Runtime.consoleAPICalled",
     "Log.entryAdded",
     "Network.requestWillBeSent",

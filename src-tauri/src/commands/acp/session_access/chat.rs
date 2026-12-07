@@ -8,10 +8,7 @@ use sage_acp_protocol::{
     session_config::{ConfigIntent, SessionConfigOverlay},
 };
 use sage_acp_runtime::HostError;
-use sage_acp_service::{
-    ipc::AcpIpcError,
-    service::registry::access::{offers_mode, session_mode_for_binding},
-};
+use sage_acp_service::{AcpIpcError, offers_mode, session_mode_for_binding};
 
 use super::super::errors::{dispatch_error, safe_message, store_error};
 use super::super::helpers::durable_binding_id;
@@ -22,8 +19,8 @@ use super::{
     turn_access_mode,
 };
 use sage_acp_protocol::contract::ClientIntentId;
-use sage_acp_service::service::registry::access::lists_mode;
-use sage_workbench_store::project_registry::ProjectRegistryStore;
+use sage_acp_service::lists_mode;
+use sage_workbench_store::ProjectRegistryStore;
 use tauri::Manager;
 
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
@@ -33,7 +30,7 @@ pub(crate) struct ChatAccessChange {
 }
 
 pub(super) fn carries_mode(
-    registry: &sage_acp_service::service::registry::BindingRegistry,
+    registry: &sage_acp_service::BindingRegistry,
     binding_id: &str,
     mode: SessionAccessMode,
 ) -> bool {
@@ -245,7 +242,7 @@ pub(crate) async fn prepare_chat_access(
             .map_err(|_| access_unreadable())?;
         Ok(AccessConfirmation {
             confirm_token,
-            expires_in_ms: sage_workbench_store::settings_store::ACCESS_CONFIRMATION_MILLIS,
+            expires_in_ms: sage_workbench_store::ACCESS_CONFIRMATION_MILLIS,
         })
     })
     .await
@@ -272,7 +269,7 @@ pub(crate) async fn grant_chat_access(
 
 fn confirmation_missing() -> AcpIpcError {
     AcpIpcError::Conflict {
-        resource: sage_acp_service::ipc::AcpConflictResource::ConfigRevision,
+        resource: sage_acp_service::AcpConflictResource::ConfigRevision,
         message: safe_message("This confirmation is missing, used or expired. Confirm again."),
     }
 }

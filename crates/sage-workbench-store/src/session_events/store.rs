@@ -2,9 +2,9 @@ mod capacity;
 mod session_owner;
 
 #[cfg(any(test, feature = "test-support"))]
-mod legacy_welcome_fixture;
-#[cfg(any(test, feature = "test-support"))]
-pub use legacy_welcome_fixture::seed_legacy_welcome;
+pub(crate) mod legacy_welcome_fixture;
+#[cfg(test)]
+pub(crate) use legacy_welcome_fixture::seed_legacy_welcome;
 use sage_db::error::SqliteResultExt;
 
 use rusqlite::{Transaction, params};
@@ -70,7 +70,7 @@ pub(super) fn append_turn(
     };
     let user_payload: serde_json::Value = serde_json::from_str(&payloads[0])
         .map_err(|error| AppError::InvalidRequest(error.to_string()))?;
-    sage_acp_store::chat_title::auto_title_first_prompt_in(
+    sage_acp_store::auto_title_first_prompt_in(
         transaction,
         &owner.project,
         &owner.chat,

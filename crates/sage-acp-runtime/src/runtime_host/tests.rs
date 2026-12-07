@@ -4,7 +4,7 @@ use std::{
 };
 
 use crate::LiveRuntimePort;
-use sage_acp_core::prompt::Prompt;
+use sage_acp_core::Prompt;
 use sage_acp_protocol::{
     contract::{
         ClientIntentId, ProjectGeneration, ProjectionRevision, RuntimeEpoch, SageAgentSessionId,
@@ -13,7 +13,7 @@ use sage_acp_protocol::{
     lifecycle::{DeliveryState, TurnState},
     scheduler::RuntimeOwner,
 };
-use sage_acp_store::store::AdapterTurnCursor;
+use sage_acp_store::AdapterTurnCursor;
 
 use super::types::HostCommand;
 use super::*;
@@ -168,7 +168,7 @@ impl FakeEngine {
 impl RuntimeEngine for FakeEngine {
     fn begin_native_rpc(
         &mut self,
-        _intent: &sage_acp_core::goal::NativeRpcIntent,
+        _intent: &sage_acp_core::NativeRpcIntent,
         _deadline: Instant,
         completion: NativeRpcCompletionSink,
     ) -> Result<(), HostError> {
@@ -394,7 +394,7 @@ fn owner(project: &str) -> RuntimeOwner {
 
 fn prompt(owner: &RuntimeOwner) -> HostPromptIntent {
     HostPromptIntent {
-        command: sage_acp_store::store::PrepareTurnCommand {
+        command: sage_acp_store::PrepareTurnCommand {
             project_id: owner.project_id.clone(),
             project_generation: ProjectGeneration::new(1).unwrap(),
             chat_id: owner.chat_id.clone(),
@@ -448,7 +448,7 @@ fn config(owner: &RuntimeOwner) -> sage_acp_protocol::session_config::ConfigInte
 
 fn close(owner: &RuntimeOwner) -> HostCloseIntent {
     HostCloseIntent {
-        command: sage_acp_store::store::CloseSessionCommand {
+        command: sage_acp_store::CloseSessionCommand {
             project_id: owner.project_id.clone(),
             chat_id: owner.chat_id.clone(),
             expected_projection_revision: ProjectionRevision::ZERO,
@@ -597,10 +597,10 @@ fn native_rpc_returns_a_typed_reply_without_coercing_it_to_an_outcome() {
     let pending = {
         let host = Arc::clone(&host);
         std::thread::spawn(move || {
-            host.native_rpc(sage_acp_core::goal::NativeRpcIntent {
+            host.native_rpc(sage_acp_core::NativeRpcIntent {
                 owner: runtime,
-                request: sage_acp_core::goal::NativeRpcRequest::Goal(
-                    sage_acp_core::goal::GoalAction::PauseExisting,
+                request: sage_acp_core::NativeRpcRequest::Goal(
+                    sage_acp_core::GoalAction::PauseExisting,
                 ),
             })
         })
@@ -615,10 +615,10 @@ fn native_rpc_returns_a_typed_reply_without_coercing_it_to_an_outcome() {
         .unwrap()
         .take()
         .unwrap()
-        .complete(Ok(sage_acp_core::goal::NativeRpcReply::GoalApplied));
+        .complete(Ok(sage_acp_core::NativeRpcReply::GoalApplied));
     assert_eq!(
         pending.join().unwrap(),
-        Ok(sage_acp_core::goal::NativeRpcReply::GoalApplied)
+        Ok(sage_acp_core::NativeRpcReply::GoalApplied)
     );
     host.shutdown(RuntimeHost::close_deadline()).unwrap();
 }
@@ -631,10 +631,10 @@ fn native_rpc_rejects_a_foreign_owner_without_dispatch() {
     let host = RuntimeHost::start(engine).unwrap();
     host.activate(owner("project-a")).unwrap();
     assert_eq!(
-        host.native_rpc(sage_acp_core::goal::NativeRpcIntent {
+        host.native_rpc(sage_acp_core::NativeRpcIntent {
             owner: owner("project-b"),
-            request: sage_acp_core::goal::NativeRpcRequest::Goal(
-                sage_acp_core::goal::GoalAction::PauseExisting,
+            request: sage_acp_core::NativeRpcRequest::Goal(
+                sage_acp_core::GoalAction::PauseExisting,
             ),
         }),
         Err(HostError::Intent)
@@ -652,9 +652,9 @@ fn an_idle_park_waits_out_a_native_rpc_and_refuses_one_while_it_runs() {
     let host = Arc::new(RuntimeHost::start(engine).unwrap());
     let runtime = owner("project-a");
     host.activate(runtime.clone()).unwrap();
-    let intent = sage_acp_core::goal::NativeRpcIntent {
+    let intent = sage_acp_core::NativeRpcIntent {
         owner: runtime,
-        request: sage_acp_core::goal::NativeRpcRequest::ForkSession,
+        request: sage_acp_core::NativeRpcRequest::ForkSession,
     };
     let pending = {
         let host = Arc::clone(&host);
@@ -673,10 +673,10 @@ fn an_idle_park_waits_out_a_native_rpc_and_refuses_one_while_it_runs() {
         .unwrap()
         .take()
         .unwrap()
-        .complete(Ok(sage_acp_core::goal::NativeRpcReply::Rejected));
+        .complete(Ok(sage_acp_core::NativeRpcReply::Rejected));
     assert_eq!(
         pending.join().unwrap(),
-        Ok(sage_acp_core::goal::NativeRpcReply::Rejected)
+        Ok(sage_acp_core::NativeRpcReply::Rejected)
     );
     assert!(host.controls_settled());
 
@@ -711,10 +711,10 @@ fn late_native_rpc_completion_cannot_escape_its_deadline() {
     let pending = {
         let host = Arc::clone(&host);
         std::thread::spawn(move || {
-            host.native_rpc(sage_acp_core::goal::NativeRpcIntent {
+            host.native_rpc(sage_acp_core::NativeRpcIntent {
                 owner: runtime,
-                request: sage_acp_core::goal::NativeRpcRequest::Goal(
-                    sage_acp_core::goal::GoalAction::PauseExisting,
+                request: sage_acp_core::NativeRpcRequest::Goal(
+                    sage_acp_core::GoalAction::PauseExisting,
                 ),
             })
         })
@@ -728,7 +728,7 @@ fn late_native_rpc_completion_cannot_escape_its_deadline() {
         std::thread::yield_now();
     };
     assert_eq!(pending.join().unwrap(), Err(HostError::Deadline));
-    retained.complete(Ok(sage_acp_core::goal::NativeRpcReply::GoalApplied));
+    retained.complete(Ok(sage_acp_core::NativeRpcReply::GoalApplied));
     host.without_timeout_override(|| assert_eq!(host.state(), Ok(HostState::Recovery)));
     host.shutdown(RuntimeHost::close_deadline()).unwrap();
 }
@@ -743,9 +743,9 @@ fn a_passive_read_that_misses_its_deadline_is_abandoned_without_recovery() {
     host.without_timeout_override(|| host.activate(runtime.clone()))
         .unwrap();
     assert_eq!(
-        host.native_rpc(sage_acp_core::goal::NativeRpcIntent {
+        host.native_rpc(sage_acp_core::NativeRpcIntent {
             owner: runtime,
-            request: sage_acp_core::goal::NativeRpcRequest::UsageRead,
+            request: sage_acp_core::NativeRpcRequest::UsageRead,
         }),
         Err(HostError::Deadline)
     );
@@ -759,7 +759,7 @@ fn a_passive_read_that_misses_its_deadline_is_abandoned_without_recovery() {
         .unwrap()
         .take()
         .unwrap()
-        .complete(Ok(sage_acp_core::goal::NativeRpcReply::UsageRead));
+        .complete(Ok(sage_acp_core::NativeRpcReply::UsageRead));
     host.without_timeout_override(|| assert_eq!(host.state(), Ok(HostState::Idle)));
     host.shutdown(RuntimeHost::close_deadline()).unwrap();
 }
@@ -767,12 +767,9 @@ fn a_passive_read_that_misses_its_deadline_is_abandoned_without_recovery() {
 #[test]
 fn a_native_rpc_that_cannot_begin_in_time_recovers_only_when_not_passive() {
     for (request, settled) in [
+        (sage_acp_core::NativeRpcRequest::UsageRead, HostState::Idle),
         (
-            sage_acp_core::goal::NativeRpcRequest::UsageRead,
-            HostState::Idle,
-        ),
-        (
-            sage_acp_core::goal::NativeRpcRequest::Control(
+            sage_acp_core::NativeRpcRequest::Control(
                 sage_acp_protocol::session_control::SessionControl::SetTitle {
                     title: sage_acp_protocol::contract::RequiredText::new(
                         "sessionTitle",
@@ -784,13 +781,13 @@ fn a_native_rpc_that_cannot_begin_in_time_recovers_only_when_not_passive() {
             HostState::Idle,
         ),
         (
-            sage_acp_core::goal::NativeRpcRequest::Control(
+            sage_acp_core::NativeRpcRequest::Control(
                 sage_acp_protocol::session_control::SessionControl::ReadMcpServers,
             ),
             HostState::Idle,
         ),
         (
-            sage_acp_core::goal::NativeRpcRequest::Control(
+            sage_acp_core::NativeRpcRequest::Control(
                 sage_acp_protocol::session_control::SessionControl::ReconnectMcpServer {
                     name: sage_acp_protocol::contract::RequiredText::new("serverName", "linear")
                         .unwrap(),
@@ -799,43 +796,35 @@ fn a_native_rpc_that_cannot_begin_in_time_recovers_only_when_not_passive() {
             HostState::Idle,
         ),
         (
-            sage_acp_core::goal::NativeRpcRequest::Control(
+            sage_acp_core::NativeRpcRequest::Control(
                 sage_acp_protocol::session_control::SessionControl::ReloadMcpServers,
             ),
             HostState::Recovery,
         ),
         (
-            sage_acp_core::goal::NativeRpcRequest::Read(
-                sage_acp_core::goal::NativeRead::ImportableSessions {
-                    cursor: None,
-                    excluded: Vec::new(),
-                },
-            ),
+            sage_acp_core::NativeRpcRequest::Read(sage_acp_core::NativeRead::ImportableSessions {
+                cursor: None,
+                excluded: Vec::new(),
+            }),
             HostState::Idle,
         ),
         (
-            sage_acp_core::goal::NativeRpcRequest::Read(
-                sage_acp_core::goal::NativeRead::ImportTurns {
-                    thread_id: "thread-cli".into(),
-                    cursor: None,
-                },
-            ),
+            sage_acp_core::NativeRpcRequest::Read(sage_acp_core::NativeRead::ImportTurns {
+                thread_id: "thread-cli".into(),
+                cursor: None,
+            }),
             HostState::Idle,
         ),
         (
-            sage_acp_core::goal::NativeRpcRequest::Read(
-                sage_acp_core::goal::NativeRead::ChildTurns {
-                    child_thread_id: "child-1".into(),
-                    parent_thread_id: "parent-1".into(),
-                    cursor: None,
-                },
-            ),
+            sage_acp_core::NativeRpcRequest::Read(sage_acp_core::NativeRead::ChildTurns {
+                child_thread_id: "child-1".into(),
+                parent_thread_id: "parent-1".into(),
+                cursor: None,
+            }),
             HostState::Recovery,
         ),
         (
-            sage_acp_core::goal::NativeRpcRequest::Goal(
-                sage_acp_core::goal::GoalAction::PauseExisting,
-            ),
+            sage_acp_core::NativeRpcRequest::Goal(sage_acp_core::GoalAction::PauseExisting),
             HostState::Recovery,
         ),
     ] {
@@ -844,7 +833,7 @@ fn a_native_rpc_that_cannot_begin_in_time_recovers_only_when_not_passive() {
         let runtime = owner("project-a");
         host.activate(runtime.clone()).unwrap();
         assert_eq!(
-            host.native_rpc(sage_acp_core::goal::NativeRpcIntent {
+            host.native_rpc(sage_acp_core::NativeRpcIntent {
                 owner: runtime,
                 request,
             }),
@@ -866,10 +855,10 @@ fn close_settles_pending_native_rpc_and_ignores_its_late_reply() {
         let host = Arc::clone(&host);
         let runtime = runtime.clone();
         std::thread::spawn(move || {
-            host.native_rpc(sage_acp_core::goal::NativeRpcIntent {
+            host.native_rpc(sage_acp_core::NativeRpcIntent {
                 owner: runtime,
-                request: sage_acp_core::goal::NativeRpcRequest::Goal(
-                    sage_acp_core::goal::GoalAction::PauseExisting,
+                request: sage_acp_core::NativeRpcRequest::Goal(
+                    sage_acp_core::GoalAction::PauseExisting,
                 ),
             })
         })
@@ -884,7 +873,7 @@ fn close_settles_pending_native_rpc_and_ignores_its_late_reply() {
     };
     assert_eq!(host.close(close(&runtime)).unwrap(), HostOutcome::Closed);
     assert_eq!(pending.join().unwrap(), Err(HostError::Closed));
-    retained.complete(Ok(sage_acp_core::goal::NativeRpcReply::GoalApplied));
+    retained.complete(Ok(sage_acp_core::NativeRpcReply::GoalApplied));
     host.shutdown(RuntimeHost::close_deadline()).unwrap();
 }
 
@@ -1180,7 +1169,7 @@ fn possible_bytes_are_terminally_recorded_without_prompt_replay() {
 
     assert_eq!(
         host.send(prompt(&runtime)),
-        Err(sage_acp_core::prompt_send::PromptSendError::unknown(
+        Err(sage_acp_core::PromptSendError::unknown(
             HostError::DeliveryUnknown
         ))
     );
@@ -1233,7 +1222,7 @@ fn failed_zero_byte_retry_enters_recovery_and_cannot_replay() {
 
     assert_eq!(
         host.send(prompt(&runtime)),
-        Err(sage_acp_core::prompt_send::PromptSendError::unknown(
+        Err(sage_acp_core::PromptSendError::unknown(
             HostError::Unavailable
         ))
     );
@@ -1256,7 +1245,7 @@ fn failed_delivery_unknown_record_enters_recovery_without_replay() {
 
     assert_eq!(
         host.send(prompt(&runtime)),
-        Err(sage_acp_core::prompt_send::PromptSendError::unknown(
+        Err(sage_acp_core::PromptSendError::unknown(
             HostError::RecoveryRequired
         ))
     );
@@ -1306,9 +1295,7 @@ fn zero_byte_retry_cannot_substitute_a_different_store_minted_turn() {
 
     assert_eq!(
         host.send(prompt(&runtime)),
-        Err(sage_acp_core::prompt_send::PromptSendError::unknown(
-            HostError::Intent
-        ))
+        Err(sage_acp_core::PromptSendError::unknown(HostError::Intent))
     );
     assert_eq!(host.state().unwrap(), HostState::Recovery);
     host.shutdown(RuntimeHost::close_deadline()).unwrap();
@@ -1327,7 +1314,7 @@ fn zero_bytes_retry_once_and_second_failure_is_durable() {
 
     assert_eq!(
         host.send(prompt(&runtime)),
-        Err(sage_acp_core::prompt_send::PromptSendError::unknown(
+        Err(sage_acp_core::PromptSendError::unknown(
             HostError::RetryExhausted
         ))
     );
@@ -1847,12 +1834,12 @@ fn command_deadlines_use_the_frozen_operation_classes() {
     );
     assert_eq!(
         HostCommand::Shutdown.deadline_millis(),
-        sage_acp_core::process::graceful_exit::close_budget_ms()
+        sage_acp_core::close_budget_ms()
     );
     let control = |control| {
-        HostCommand::NativeRpc(sage_acp_core::goal::NativeRpcIntent {
+        HostCommand::NativeRpc(sage_acp_core::NativeRpcIntent {
             owner: runtime.clone(),
-            request: sage_acp_core::goal::NativeRpcRequest::Control(control),
+            request: sage_acp_core::NativeRpcRequest::Control(control),
         })
         .deadline_millis()
     };
@@ -1868,7 +1855,7 @@ fn command_deadlines_use_the_frozen_operation_classes() {
 
 #[test]
 fn a_prompt_carrying_the_largest_admitted_images_is_prepared() {
-    use sage_acp_core::prompt_images::{ImagePreview, PromptImage, PromptImages};
+    use sage_acp_core::{ImagePreview, PromptImage, PromptImages};
 
     let host = RuntimeHost::start(FakeEngine::new([])).unwrap();
     let runtime = owner("project-a");
@@ -1893,15 +1880,11 @@ fn a_prompt_carrying_the_largest_admitted_images_is_prepared() {
 
 #[test]
 fn a_prompt_refused_before_it_is_prepared_is_known_not_to_have_started() {
-    use sage_acp_core::prompt_send::PromptSendError;
+    use sage_acp_core::PromptSendError;
     for error in [
         HostError::Capacity,
-        HostError::RepositoryBusy(
-            sage_acp_store::store::repository_pause::RepositoryPause::ChangingFiles,
-        ),
-        HostError::RepositoryBusy(
-            sage_acp_store::store::repository_pause::RepositoryPause::UntilRestart,
-        ),
+        HostError::RepositoryBusy(sage_acp_store::RepositoryPause::ChangingFiles),
+        HostError::RepositoryBusy(sage_acp_store::RepositoryPause::UntilRestart),
         HostError::PromptRefused("This prompt was not started; ask again once it can run."),
     ] {
         let engine =

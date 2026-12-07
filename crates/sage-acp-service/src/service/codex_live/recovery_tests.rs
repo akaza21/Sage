@@ -23,7 +23,7 @@ use sage_acp_protocol::{
 use sage_acp_runtime::{
     CoordinatorActivationJournal, DriverMailbox, LiveRunnerHandle, RuntimeHost,
 };
-use sage_acp_store::store::{ActivateSessionCommand, StartSessionCommand};
+use sage_acp_store::{ActivateSessionCommand, StartSessionCommand};
 
 #[test]
 fn shutdown_failure_reinserts_exact_recovery_and_retry_releases_capacity() {
@@ -221,7 +221,7 @@ fn cancel_after_runner_failure_recovers_durable_runtime_then_releases_slot() {
     crate::test_support::block_on(async {
         let (service, owner) = ready_runtime_fixture("observer").await;
 
-        let running = sage_acp_core::process::launch_fixture_for_test(owner.runtime_epoch.get());
+        let running = sage_acp_core::launch_fixture_for_test(owner.runtime_epoch.get());
         let (_, _, control) = running.into_parts();
         let runner = LiveRunnerHandle::new(Arc::new(DriverMailbox::new().unwrap()), control);
         let host = Arc::new(sage_acp_runtime::RuntimeHost::start(TestRuntime::default()).unwrap());
@@ -283,10 +283,10 @@ fn cancel_after_runner_failure_recovers_durable_runtime_then_releases_slot() {
 fn zero_process_runner_failure_is_reclaimed_before_another_live_admission() {
     crate::test_support::block_on(async {
         let (service, owner) = ready_runtime_fixture("zero-process-reclaim").await;
-        let running = sage_acp_core::process::launch_fixture_for_test(owner.runtime_epoch.get());
+        let running = sage_acp_core::launch_fixture_for_test(owner.runtime_epoch.get());
         let (_, _, control) = running.into_parts();
         control
-            .terminate_zero(sage_acp_core::process::TreeExit::ProtocolFailure)
+            .terminate_zero(sage_acp_core::TreeExit::ProtocolFailure)
             .expect("fixture tree reaches zero");
         let runner = LiveRunnerHandle::new(Arc::new(DriverMailbox::new().unwrap()), control);
         let host = Arc::new(sage_acp_runtime::RuntimeHost::start(TestRuntime::default()).unwrap());
@@ -322,7 +322,7 @@ fn zero_process_runner_failure_is_reclaimed_before_another_live_admission() {
 fn live_process_runner_failure_remains_capacity_blocked() {
     crate::test_support::block_on(async {
         let (service, owner) = ready_runtime_fixture("live-process-retain").await;
-        let running = sage_acp_core::process::launch_fixture_for_test(owner.runtime_epoch.get());
+        let running = sage_acp_core::launch_fixture_for_test(owner.runtime_epoch.get());
         let (_, _, control) = running.into_parts();
         let runner = LiveRunnerHandle::new(Arc::new(DriverMailbox::new().unwrap()), control);
         let host = Arc::new(sage_acp_runtime::RuntimeHost::start(TestRuntime::default()).unwrap());
@@ -565,10 +565,10 @@ fn shutdown_retry_keeps_native_end_inflight_when_a_runner_fails() {
             host: Arc::clone(&host),
             phase: LiveHostRecoveryPhase::NativeEnd,
         }));
-    let running = sage_acp_core::process::launch_fixture_for_test(owner.runtime_epoch.get());
+    let running = sage_acp_core::launch_fixture_for_test(owner.runtime_epoch.get());
     let (_, _, control) = running.into_parts();
     control
-        .terminate_zero(sage_acp_core::process::TreeExit::ProtocolFailure)
+        .terminate_zero(sage_acp_core::TreeExit::ProtocolFailure)
         .unwrap();
     let runner = LiveRunnerHandle::new(Arc::new(DriverMailbox::new().unwrap()), control);
 
@@ -617,10 +617,10 @@ fn close_recovery_keeps_live_authority_inflight_when_a_runner_fails() {
         service.close_codex_session(command.clone()),
         Err(CodexSessionError::Recovery)
     ));
-    let running = sage_acp_core::process::launch_fixture_for_test(owner.runtime_epoch.get());
+    let running = sage_acp_core::launch_fixture_for_test(owner.runtime_epoch.get());
     let (_, _, control) = running.into_parts();
     control
-        .terminate_zero(sage_acp_core::process::TreeExit::ProtocolFailure)
+        .terminate_zero(sage_acp_core::TreeExit::ProtocolFailure)
         .unwrap();
     let runner = LiveRunnerHandle::new(Arc::new(DriverMailbox::new().unwrap()), control);
 
@@ -906,7 +906,7 @@ fn projection_journal_conversion_failure_retains_the_exact_handoff() {
             service.lane_at(0).recover_projection_authorities(
                 &abort,
                 journal,
-                sage_acp_core::process::ZeroProcessToken::for_test(1),
+                sage_acp_core::ZeroProcessToken::for_test(1),
                 host,
                 None,
             ),
@@ -929,7 +929,7 @@ fn projection_zero_proof_conversion_failure_retains_lease_token_and_host() {
             service.lane_at(0).recover_projection_authorities(
                 &abort,
                 journal,
-                sage_acp_core::process::ZeroProcessToken::for_test(2),
+                sage_acp_core::ZeroProcessToken::for_test(2),
                 host,
                 None,
             ),
@@ -1114,8 +1114,8 @@ fn service_with_operation_recovery(
     (service, owner, trace)
 }
 
-fn close_session(owner: &RuntimeOwner) -> sage_acp_store::store::CloseSessionCommand {
-    sage_acp_store::store::CloseSessionCommand {
+fn close_session(owner: &RuntimeOwner) -> sage_acp_store::CloseSessionCommand {
+    sage_acp_store::CloseSessionCommand {
         project_id: owner.project_id.clone(),
         chat_id: owner.chat_id.clone(),
         expected_projection_revision: sage_acp_protocol::contract::ProjectionRevision::ZERO,
@@ -1222,7 +1222,7 @@ fn cancel_settles_a_turn_whose_host_failed_closed() {
             command: prepare_turn(&owner),
             access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
         }),
-        Err(sage_acp_core::prompt_send::PromptSendError::unknown(
+        Err(sage_acp_core::PromptSendError::unknown(
             sage_acp_runtime::HostError::SignInRequired
         ))
     );
@@ -1448,9 +1448,9 @@ fn an_idle_chat_whose_harness_is_answering_a_control_keeps_its_runtime() {
     let fork = {
         let owner = owner.clone();
         std::thread::spawn(move || {
-            host.native_rpc(sage_acp_core::goal::NativeRpcIntent {
+            host.native_rpc(sage_acp_core::NativeRpcIntent {
                 owner,
-                request: sage_acp_core::goal::NativeRpcRequest::ForkSession,
+                request: sage_acp_core::NativeRpcRequest::ForkSession,
             })
         })
     };
@@ -1462,10 +1462,10 @@ fn an_idle_chat_whose_harness_is_answering_a_control_keeps_its_runtime() {
     assert_eq!(service.release_idle_runtimes(start + 20 * MINUTE), Some(0));
     assert!(service.lane_for(&owner).is_some());
     let answer = pending.lock().unwrap().take().unwrap();
-    answer.complete(Ok(sage_acp_core::goal::NativeRpcReply::Rejected));
+    answer.complete(Ok(sage_acp_core::NativeRpcReply::Rejected));
     assert_eq!(
         fork.join().unwrap(),
-        Ok(sage_acp_core::goal::NativeRpcReply::Rejected),
+        Ok(sage_acp_core::NativeRpcReply::Rejected),
         "the control was answered, not cut off"
     );
     assert_eq!(service.release_idle_runtimes(start + 20 * MINUTE), Some(1));
@@ -1552,8 +1552,8 @@ fn a_chat_shown_again_while_a_sweep_runs_is_kept() {
 #[test]
 fn a_running_background_terminal_keeps_an_idle_runtime_until_it_ends() {
     let terminals = Arc::new(Mutex::new(Ok(
-        sage_acp_core::goal::NativeRpcReply::BackgroundTerminals(vec![
-            sage_acp_core::background_terminals::BackgroundTerminal {
+        sage_acp_core::NativeRpcReply::BackgroundTerminals(vec![
+            sage_acp_core::BackgroundTerminal {
                 handle: "7".into(),
                 command: "npm run dev".into(),
                 cwd: None,
@@ -1576,7 +1576,7 @@ fn a_running_background_terminal_keeps_an_idle_runtime_until_it_ends() {
         assert!(service.lane_for(&owner).is_some());
         assert!(runtime_epoch_is_live(&service, &owner));
     }
-    *terminals.lock().unwrap() = Ok(sage_acp_core::goal::NativeRpcReply::BackgroundTerminals(
+    *terminals.lock().unwrap() = Ok(sage_acp_core::NativeRpcReply::BackgroundTerminals(
         Vec::new(),
     ));
     assert_eq!(service.release_idle_runtimes(start + 31 * MINUTE), Some(1));
@@ -1636,7 +1636,7 @@ fn a_running_background_task_on_the_surface_keeps_an_idle_runtime_until_it_ends(
 
 #[test]
 fn a_refused_or_gone_terminal_listing_never_keeps_an_idle_runtime_but_an_unknown_one_does() {
-    use sage_acp_core::goal::NativeRpcReply;
+    use sage_acp_core::NativeRpcReply;
     use sage_acp_runtime::HostError;
     for (label, answer, kept) in [
         ("idle-list-refused", Ok(NativeRpcReply::Rejected), false),

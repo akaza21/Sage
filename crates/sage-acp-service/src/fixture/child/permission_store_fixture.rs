@@ -13,10 +13,8 @@ use sage_acp_protocol::{
     },
 };
 use sage_acp_store::{
-    recovery::{RecoveryReport, recover_after_restart},
-    store::{
-        AcpStore, DatabaseAcpStore, DenyOnlyPermissionJournal, RequestStateCommand, StoreMutation,
-    },
+    AcpStore, DatabaseAcpStore, DenyOnlyPermissionJournal, RecoveryReport, RequestStateCommand,
+    StoreMutation, recover_after_restart,
 };
 use sage_db::database::Database;
 
@@ -145,20 +143,16 @@ impl PermissionStoreFixture {
         expected_text: &str,
     ) -> bool {
         let connection = self.database.connection();
-        let page = sage_acp_store::store::load_chat_page(
-            &connection,
-            self.project_id(),
-            self.chat_id(),
-            None,
-        )
-        .unwrap();
+        let page =
+            sage_acp_store::load_chat_page(&connection, self.project_id(), self.chat_id(), None)
+                .unwrap();
         let projected = page.turns.as_slice().iter().any(|turn| {
             turn.items.as_slice().iter().any(|item| {
-                item.origin == sage_acp_store::projection::ItemOrigin::HarnessActivity
+                item.origin == sage_acp_store::ItemOrigin::HarnessActivity
                     && item.activity_id.is_some()
                     && matches!(
                         &item.content,
-                        sage_acp_store::projection::ItemContent::Text { text, .. }
+                        sage_acp_store::ItemContent::Text { text, .. }
                             if text.as_str() == expected_text
                     )
             })

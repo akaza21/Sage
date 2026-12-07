@@ -7,7 +7,7 @@ use super::{
     super::BrowserState, PENDING, RESERVED, choice, choice::Step, complete_choice, emit_views,
     planning,
 };
-use sage_browser::downloads::worker;
+use sage_browser::submit_download;
 
 pub(super) fn plan_off_thread(
     app: &AppHandle,
@@ -20,7 +20,7 @@ pub(super) fn plan_off_thread(
     let worker_app = app.clone();
     let worker_webview = webview.clone();
     let worker_tab = tab_id.to_owned();
-    let queued = worker::submit(move || {
+    let queued = submit_download(move || {
         let request = choice::prepare_download(&worker_app, file_name, mime);
         let fallback = request.fallback();
         let saturated = request.fallback();

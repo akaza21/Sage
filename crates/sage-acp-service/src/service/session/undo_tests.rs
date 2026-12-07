@@ -1,7 +1,7 @@
 use super::{head_continuation::restarts_after_undo, *};
 use crate::test_support::turn_undo_fixture::Fixture;
 use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId};
-use sage_acp_store::store::{RestartSessionCommand, restart_undone_session};
+use sage_acp_store::{RestartSessionCommand, restart_undone_session};
 
 #[test]
 fn a_parked_head_resumes_cut_before_an_undone_turn_or_restarts_without_history() {

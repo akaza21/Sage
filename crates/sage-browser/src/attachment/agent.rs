@@ -1,4 +1,14 @@
-use super::*;
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
+
+use sage_acp_protocol::contract::{SageChatId, SageProjectId};
+
+use super::developer;
+use super::types::{MAX_AGENT_TABS_PER_SESSION, MAX_POPUP_TABS_PER_SESSION};
+use super::{AgentSweepClaim, AttachmentLease, BrowserAttachments};
+use crate::error::AttachmentError;
 
 impl BrowserAttachments {
     pub fn attach_agent(

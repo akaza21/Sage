@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use super::*;
-use sage_acp_core::prompt_images::{ImagePreview, PromptImage, PromptImages};
+use sage_acp_core::{ImagePreview, PromptImage, PromptImages};
 use sage_acp_protocol::intent::ImageMediaType;
 use sage_core::limits::ECHOED_PROMPT_IMAGE_TOTAL_BYTES;
 

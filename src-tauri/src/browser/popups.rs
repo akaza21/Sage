@@ -5,7 +5,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use url::Url;
 
 use super::{BrowserState, BrowserTabs, MAX_BROWSER_TABS};
-use sage_browser::admission::admit_url;
+use sage_browser::admit_url;
 
 const MAX_PENDING_POPUPS: usize = 16;
 

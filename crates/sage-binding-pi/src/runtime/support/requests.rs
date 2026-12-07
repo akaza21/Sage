@@ -1,8 +1,5 @@
 use crate::{Operation, Outbound};
-use sage_acp_core::{
-    adapter::{AdapterEgress, AdapterRuntimeError, EgressToken},
-    transport::OutboundFrame,
-};
+use sage_acp_core::{AdapterEgress, AdapterRuntimeError, EgressToken, OutboundFrame};
 use sage_core::limits::LIMITS;
 
 use super::super::{DeliveryPhase, PiRuntime, RequestKind, RequestReservation};

@@ -1,12 +1,14 @@
 use serde::Deserialize;
 use tauri::{AppHandle, Emitter, State};
 
-use super::{
-    PinnedAppAccess, PinnedAppIconKind, PinnedAppOpenResult, PinnedAppPatch, PinnedAppRecord,
-    PinnedAppScope, PinnedAppView, canonical_origin, default_access_for_url, now_millis,
-    sanitize_title, validate_icon,
-};
+use super::{PinnedAppOpenResult, PinnedAppView};
 use crate::browser::{BrowserState, lifecycle, residency};
+use sage_browser::{
+    PinnedAppAccess, PinnedAppIconKind, PinnedAppPatch, PinnedAppRecord, PinnedAppScope,
+    canonical_app_origin as canonical_origin, default_access_for_url,
+    sanitize_pinned_app_title as sanitize_title, validate_pinned_app_icon as validate_icon,
+};
+use sage_core::time::now_millis;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

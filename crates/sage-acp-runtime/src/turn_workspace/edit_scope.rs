@@ -13,13 +13,12 @@ pub fn turn_untracked_edit_scope(
     chat_id: &str,
     session_id: &str,
     turn_id: &str,
-) -> Result<TurnUntrackedEditScope, sage_acp_store::store::StoreError> {
-    let has_structured_diff = sage_acp_store::store::workspace_queries::turn_has_structured_diff(
+) -> Result<TurnUntrackedEditScope, sage_acp_store::StoreError> {
+    let has_structured_diff = sage_acp_store::turn_has_structured_diff(
         connection, project_id, chat_id, session_id, turn_id,
     )?;
-    let rows = sage_acp_store::store::workspace_queries::turn_tool_edit_rows(
-        connection, project_id, chat_id, session_id, turn_id,
-    )?;
+    let rows =
+        sage_acp_store::turn_tool_edit_rows(connection, project_id, chat_id, session_id, turn_id)?;
     let mut edit_paths = std::collections::HashSet::new();
     let mut has_untracked_edit_without_path = false;
     for (category, summary, label, raw_path) in rows {

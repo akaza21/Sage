@@ -1,7 +1,7 @@
 use sage_test_support::test_diagnostics::capture_diagnostics;
 use serde_json::{Map, Value, json};
 
-use sage_acp_core::prompt::Prompt;
+use sage_acp_core::Prompt;
 #[cfg(windows)]
 use sage_acp_protocol::{contract::SageRootId, intent::SafeResourceRef};
 use sage_acp_protocol::{
@@ -15,7 +15,7 @@ use super::test_identity::{MANAGED_CODEX_HOME, user_agent, version_line};
 use super::*;
 use super::{incoming::IngressError, request::RequestKind, state::AdapterError};
 #[cfg(windows)]
-use sage_acp_core::adapter::ResourceMapper;
+use sage_acp_core::ResourceMapper;
 use sage_acp_core::test_support::FixedMapper;
 use sage_acp_protocol::codex_protocol::{PINNED_CODEX_VERSION, PINNED_PROTOCOL_IDENTITY};
 
@@ -513,12 +513,12 @@ fn pinned_codex_dispatches_saved_ask_as_read_only() {
         2,
         &Prompt::new("prompt", "inspect").unwrap(),
         &RequiredText::new("client", "client-ask").unwrap(),
-        sage_acp_core::access_policy::effective_among(
-            &sage_acp_core::access_policy::admitted_modes(
+        sage_acp_core::effective_among(
+            &sage_acp_core::admitted_modes(
                 "codex-app-server",
                 sage_acp_protocol::codex_compatibility::observed_capabilities(PINNED_CODEX_VERSION)
                     .access_policy,
-                Err(sage_acp_core::access_policy::Unavailable::UnsupportedVersion),
+                Err(sage_acp_core::Unavailable::UnsupportedVersion),
             ),
             Some(requested),
         )
@@ -1556,8 +1556,8 @@ fn all_outgoing_lifecycle_methods_are_exact_and_bounded() {
 #[test]
 fn codex_turns_and_steers_carry_attached_files_in_their_text_input() {
     use super::request::OutgoingRequest;
-    use sage_acp_core::prompt::{Resource, Resources};
-    let mut prompt = sage_acp_core::prompt::Prompt::new("prompt", "Review").unwrap();
+    use sage_acp_core::{Resource, Resources};
+    let mut prompt = sage_acp_core::Prompt::new("prompt", "Review").unwrap();
     prompt.resources = Resources(std::sync::Arc::new(vec![Resource {
         id: "res-1".into(),
         name: "notes.md".into(),
@@ -1581,7 +1581,7 @@ fn codex_turns_and_steers_carry_attached_files_in_their_text_input() {
 
 #[test]
 fn goals_require_schema_proof_or_the_curated_pin() {
-    use sage_acp_core::characterisation::Characterisation::{
+    use sage_domain::harness::HarnessCharacterisation::{
         Characterised, NewerThanTested, Uncharacterised,
     };
     for (version_line, characterisation, supported) in [

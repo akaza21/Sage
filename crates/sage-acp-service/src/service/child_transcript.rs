@@ -1,7 +1,7 @@
-use crate::ipc::ProjectionChangedV1;
-use sage_acp_core::goal::NativeRead;
+use sage_acp_core::NativeRead;
+use sage_acp_core::ProjectionChangedV1;
 use sage_acp_protocol::codex_protocol::ChildTranscriptSnapshot;
-use sage_acp_store::store::child_transcript::{
+use sage_acp_store::{
     ChildTranscriptScope, ChildTranscriptStoreError, load_earlier_snapshot, load_snapshot,
     persist_snapshot, verify_current_binding,
 };
@@ -118,7 +118,7 @@ fn stores_children(
     connection: &sage_db::Connection,
     scope: &ChildTranscriptScope,
 ) -> Result<bool, ChildTranscriptReadError> {
-    let binding = sage_acp_store::store::service_queries::session_binding_id_scoped(
+    let binding = sage_acp_store::session_binding_id_scoped(
         connection,
         scope.owner.session_id.as_str(),
         scope.owner.project_id.as_str(),
@@ -138,7 +138,7 @@ fn observed_protocol(
     connection: &sage_db::Connection,
     scope: &ChildTranscriptScope,
 ) -> Result<bool, ChildTranscriptReadError> {
-    let encoded = sage_acp_store::store::queries::session_capabilities_json(
+    let encoded = sage_acp_store::session_capabilities_json(
         connection,
         scope.owner.session_id.as_str(),
         scope.owner.project_id.as_str(),

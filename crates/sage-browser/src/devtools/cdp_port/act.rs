@@ -6,7 +6,7 @@ use crate::{BrowserAction, BrowserFailure};
 
 use super::{CdpPort, CdpTransport, highlight};
 
-pub fn perform<T: CdpTransport>(
+pub(crate) fn perform<T: CdpTransport>(
     port: &mut CdpPort<T>,
     stamp: DocumentStamp,
     backend_id: u64,

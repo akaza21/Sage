@@ -1,6 +1,9 @@
-use crate::adapter_pump::{DurableAdapterEvent, PumpIntent, PumpJournalError, TurnScope};
+use crate::{
+    adapter_pump::DurableAdapterEvent, adapter_pump::PumpJournalError, adapter_pump::TurnScope,
+};
+use sage_acp_core::PumpIntent;
 use sage_acp_protocol::intent::NormalizedPayload;
-use sage_acp_store::store::{
+use sage_acp_store::{
     AdapterInboundBatchCommand, AdapterInboundEvent, AdapterStoreOwner, ItemIngressCommand,
 };
 use sage_core::limits::LIMITS;
@@ -273,7 +276,7 @@ fn convert(event: DurableAdapterEvent) -> Result<AdapterInboundEvent, PumpJourna
             output_tokens,
             context_window,
             now_millis,
-        } => AdapterInboundEvent::UsageSnapshot(sage_acp_store::store::TurnUsageSnapshotCommand {
+        } => AdapterInboundEvent::UsageSnapshot(sage_acp_store::TurnUsageSnapshotCommand {
             input_tokens,
             output_tokens,
             context_window,
@@ -289,7 +292,7 @@ fn convert(event: DurableAdapterEvent) -> Result<AdapterInboundEvent, PumpJourna
             model_id,
             provider_id,
             now_millis,
-        } => AdapterInboundEvent::TurnSpend(sage_acp_store::store::TurnSpendCommand {
+        } => AdapterInboundEvent::TurnSpend(sage_acp_store::TurnSpendCommand {
             input_tokens,
             output_tokens,
             cache_read_tokens,
@@ -315,7 +318,7 @@ fn convert(event: DurableAdapterEvent) -> Result<AdapterInboundEvent, PumpJourna
             old_text,
             new_text,
             now_millis,
-        } => AdapterInboundEvent::FilePair(sage_acp_store::store::FilePairCommand {
+        } => AdapterInboundEvent::FilePair(sage_acp_store::FilePairCommand {
             project_id: scope.project_id,
             chat_id: scope.chat_id,
             session_id: scope.session_id,

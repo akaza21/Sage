@@ -1,6 +1,6 @@
-use sage_acp_core::chat_title::{CHAT_TITLE_PREFIX, MAX_CHAT_TITLE_BYTES, canonical_chat_title};
+use sage_acp_core::{CHAT_TITLE_PREFIX, MAX_CHAT_TITLE_BYTES, canonical_chat_title};
 use sage_acp_protocol::{contract::SageChatId, intent::ExternalId, scheduler::RuntimeOwner};
-use sage_acp_store::store::{StoreError, native_import::install_import};
+use sage_acp_store::{StoreError, install_import};
 use sage_core::{
     error::{AppError, AppResult},
     time::now_millis,
@@ -70,7 +70,7 @@ impl ImportChatStore for Database {
                     current_layout.project_id,
                     chat_id,
                     title,
-                    sage_acp_core::chat_title::ChatTitleSource::Harness.as_str()
+                    sage_acp_core::ChatTitleSource::Harness.as_str()
                 ],
             )
             .db()?;
@@ -106,7 +106,7 @@ impl ImportChatStore for Database {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sage_acp_core::chat_title::chat_display_title;
+    use sage_acp_core::chat_display_title;
 
     #[test]
     fn import_titles_collapse_whitespace_and_stay_within_the_title_limit() {

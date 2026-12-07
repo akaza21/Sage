@@ -1,6 +1,6 @@
 use std::mem::size_of;
 
-use sage_acp_store::store::StoreMutation;
+use sage_acp_store::StoreMutation;
 use sage_core::limits::LIMITS;
 
 use super::journal::JournalLane;

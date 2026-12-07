@@ -6,13 +6,12 @@ use sage_acp_protocol::contract::{
 use sage_acp_protocol::file_diff::{DiffRef, SnapshotReadError, wire_counter};
 use sage_core::limits::{ATTACHED_CONTEXT_LIMIT, ATTACHED_CONTEXT_NOTE_BYTES};
 
-use sage_browser::element::BrowserElement;
+use sage_browser::BrowserElement;
 use sage_images::attachment::ImageAttachedContext;
 
-pub use super::attached_context_artifact::ArtifactAnnotationContext;
+pub(crate) use super::attached_context_artifact::ArtifactAnnotationContext;
 pub use super::attached_context_render::effective_prompt;
 use super::attached_context_render::{browser_elements, repeated_number};
-pub use super::service::prompt_files as files;
 
 pub type AttachedContexts = BoundedVec<AttachedContext, ATTACHED_CONTEXT_LIMIT>;
 
@@ -265,7 +264,7 @@ pub fn admit_browser_elements(contexts: &AttachedContexts) -> Result<(), Browser
     }
     if elements
         .iter()
-        .any(|element| sage_browser::element::redacted(element).is_err())
+        .any(|element| sage_browser::redacted_element(element).is_err())
     {
         return Err(BrowserElementRefusal::Unredacted);
     }

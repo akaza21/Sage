@@ -10,11 +10,9 @@ use sage_acp_protocol::{
 };
 
 use crate::state::AppState;
-use sage_acp_service::{
-    delegation::store::{active_descendant_chat_ids, mark_subthread_lifecycle},
-    ipc::{ActivateAcpSessionRequest, SendAcpTurnRequest, StartAcpSessionRequest},
-    transcript_quote::Prompt,
-};
+use sage_acp_core::Prompt;
+use sage_acp_service::{ActivateAcpSessionRequest, SendAcpTurnRequest, StartAcpSessionRequest};
+use sage_workbench_store::{active_descendant_chat_ids, mark_subthread_lifecycle};
 
 pub(super) async fn current_generation(state: &AppState) -> ProjectGeneration {
     let epoch = *state.project_transitions.lock().await;
@@ -165,7 +163,7 @@ pub(crate) fn cancel_child_chat_inner(state: &AppState, project_id: &str, child_
         child_chat_id,
         "cancelled",
     );
-    let active = sage_acp_store::store::queries::latest_active_turn_for_chat(
+    let active = sage_acp_store::latest_active_turn_for_chat(
         &state.database.connection(),
         project_id,
         child_chat_id,

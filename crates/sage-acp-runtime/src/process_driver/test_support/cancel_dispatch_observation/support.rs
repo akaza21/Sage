@@ -9,20 +9,21 @@ use std::{
 };
 
 use sage_acp_core::{
-    adapter::{AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, EgressToken},
-    intent_validation::IntentSnapshot,
-    process::TreeExit,
-    transport::{FrameWriteOutcome, OutboundFrame},
+    AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, EgressToken, FrameWriteOutcome,
+    IntentSnapshot, OutboundFrame, TreeExit,
 };
 use sage_acp_protocol::{
     access_mode::SessionAccessMode, contract::SageTurnId, scheduler::RuntimeOwner,
 };
-use sage_acp_store::{project_seed, store::PrepareTurnCommand};
+use sage_acp_store::{
+    PrepareTurnCommand, insert_project_row, insert_root, seed_chat_in, seed_empty_project,
+};
 use sage_db::{database::Database, error::SqliteResultExt};
 use sage_process::error::LaunchError;
 
 use super::super::super::{DriverClock, DriverMailbox, ProcessTreeControl, StdinTransport};
-use crate::{BoundedThread, EgressTransport, JournalHandle, ProjectIntentAuthority};
+use crate::{BoundedThread, JournalHandle, ProjectIntentAuthority};
+use sage_acp_core::EgressTransport;
 
 pub(super) struct Authority(pub(super) IntentSnapshot);
 
@@ -60,7 +61,7 @@ pub(super) fn cancel_adapter(
         .on_ingest(|_, _| AdapterBatch::new(vec![AdapterEvent::IgnoredLate], vec![]))
 }
 
-pub(super) use sage_acp_core::adapter::NoResources as Mapper;
+pub(super) use sage_acp_core::NoResources as Mapper;
 
 pub(super) struct CancelTransport {
     pub(super) writes: Arc<AtomicUsize>,
@@ -225,10 +226,10 @@ pub(super) fn seed_project(database: &Database, root: &Path) -> String {
     let now = sage_core::time::now_millis();
     let mut connection = database.write_connection().unwrap();
     let transaction = connection.transaction().db().unwrap();
-    project_seed::insert_project_row(&transaction, &project_id, "Project", now).unwrap();
-    project_seed::insert_root(&transaction, &project_id, &root_id, &root, 0).unwrap();
-    project_seed::seed_empty_project(&transaction, &project_id, Some(&root_id), now).unwrap();
-    project_seed::seed_chat_in(&transaction, &project_id, None, now).unwrap();
+    insert_project_row(&transaction, &project_id, "Project", now).unwrap();
+    insert_root(&transaction, &project_id, &root_id, &root, 0).unwrap();
+    seed_empty_project(&transaction, &project_id, Some(&root_id), now).unwrap();
+    seed_chat_in(&transaction, &project_id, None, now).unwrap();
     transaction.commit().db().unwrap();
     project_id
 }

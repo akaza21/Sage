@@ -1,7 +1,7 @@
 use tauri::State;
 
 use crate::state::AppState;
-use sage_workbench_store::settings_store::{ChatReadMark, ChatReadMarkWrite, ChatReadMarks};
+use sage_workbench_store::{ChatReadMark, ChatReadMarkWrite, ChatReadMarks};
 
 #[tauri::command]
 pub(crate) async fn chat_read_marks(state: State<'_, AppState>) -> Result<ChatReadMarks, String> {
@@ -19,7 +19,7 @@ pub(crate) async fn chat_mark_read(
     let database = state.database.clone();
     let settings = state.settings.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        sage_workbench_store::chat::read_state::mark_read(&database, &settings, &mark)
+        sage_workbench_store::mark_read(&database, &settings, &mark)
     })
     .await
     .map_err(|error| error.to_string())?

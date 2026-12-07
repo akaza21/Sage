@@ -15,12 +15,12 @@ use sage_domain::{
     chat::{MoveChatRequest, PinChatRequest, ProjectLayoutRequest, RenameChatRequest},
     project::ProjectTransitionResult,
 };
-use sage_workbench_store::chat::lifecycle::ChatRenameStore;
-use sage_workbench_store::chat::lifecycle::create::ChatCreateStore;
-use sage_workbench_store::chat::move_chat::ChatMoveStore;
-use sage_workbench_store::chat::pin::ChatPinStore;
-use sage_workbench_store::project_registry::ProjectRegistryStore;
-use sage_workbench_store::workbench::persistence::store::WorkbenchStore;
+use sage_workbench_store::ChatCreateStore;
+use sage_workbench_store::ChatMoveStore;
+use sage_workbench_store::ChatPinStore;
+use sage_workbench_store::ChatRenameStore;
+use sage_workbench_store::ProjectRegistryStore;
+use sage_workbench_store::WorkbenchStore;
 
 const MAX_TRANSITION_EPOCH: u64 = 9_007_199_254_740_991;
 
@@ -55,7 +55,7 @@ pub(crate) async fn set_chat_project(
         expected_transition_epoch,
         "project changed before choosing the Chat project",
         move |database| {
-            sage_workbench_store::private_chat::set_project(
+            sage_workbench_store::set_private_chat_project(
                 &database,
                 &current_layout,
                 &chat_id,
@@ -137,16 +137,13 @@ pub(crate) async fn create_chat_inner(
         expected_transition_epoch,
         "project changed before the requested Chat creation",
         move |database| match project_id {
-            None => sage_workbench_store::private_chat::create(
+            None => sage_workbench_store::create_private_chat(
                 &database,
                 current_layout.as_ref(),
                 &chat_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
             ),
             Some(target) => {
-                sage_workbench_store::private_chat::require_user_target(
-                    &database.connection(),
-                    &target,
-                )?;
+                sage_workbench_store::require_user_move_target(&database.connection(), &target)?;
                 let layout = current_layout.ok_or_else(|| {
                     AppError::InvalidRequest(
                         "Project Chat creation requires a current layout".into(),
@@ -308,8 +305,8 @@ mod tests {
         chat::{ProjectLayoutRequest, RenameChatRequest, WorkbenchTab},
         resource::ResourceRef,
     };
-    use sage_workbench_store::project_registry::create::ProjectCreateStore;
-    use sage_workbench_store::session_events::SessionEventStore;
+    use sage_workbench_store::ProjectCreateStore;
+    use sage_workbench_store::SessionEventStore;
 
     #[test]
     fn native_chat_creation_returns_the_committed_projection_and_rejects_stale_intents() {

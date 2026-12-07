@@ -8,7 +8,7 @@ use tauri::{AppHandle, State, Webview};
 use windows_core::BOOL;
 
 use super::BrowserState;
-use sage_browser::admission::admit_url;
+use sage_browser::admit_url;
 
 #[cfg(windows)]
 mod commit;
@@ -16,8 +16,10 @@ pub(crate) mod control;
 mod emit;
 #[cfg(windows)]
 mod favicon;
-#[cfg(any(windows, test))]
-pub(crate) use sage_browser::navigation::outcome;
+#[cfg(windows)]
+use sage_browser::{
+    NavigationCompletion, NavigationSettled, WEB_ERROR_OPERATION_CANCELED, WEB_ERROR_UNKNOWN,
+};
 mod start;
 mod status;
 mod tabs;
@@ -49,8 +51,8 @@ pub(crate) async fn register_native(app: AppHandle, webview: Webview) -> Result<
     use windows_core::PWSTR;
 
     const _: () = assert!(
-        COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED.0 == outcome::WEB_ERROR_OPERATION_CANCELED
-            && COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN.0 == outcome::WEB_ERROR_UNKNOWN
+        COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED.0 == WEB_ERROR_OPERATION_CANCELED
+            && COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN.0 == WEB_ERROR_UNKNOWN
     );
 
     use super::popups::{INITIAL_BLANK, navigation_admitted};
@@ -147,7 +149,7 @@ pub(crate) async fn register_native(app: AppHandle, webview: Webview) -> Result<
                                 core.Source(&mut source)?;
                             }
                             let source = webview2_com::CoTaskMemPWSTR::from(source).to_string();
-                            let completion = outcome::Completion {
+                            let completion = NavigationCompletion {
                                 success: success.as_bool(),
                                 web_error: web_error.0,
                                 source: Some(&source),
@@ -165,7 +167,7 @@ pub(crate) async fn register_native(app: AppHandle, webview: Webview) -> Result<
                                 .user_navigation_finished(
                                     &completed_label,
                                     id,
-                                    outcome::Settled::own_commit(settled),
+                                    NavigationSettled::own_commit(settled),
                                 );
                             if settled.is_some() {
                                 let committed_url = completed_app
@@ -183,7 +185,7 @@ pub(crate) async fn register_native(app: AppHandle, webview: Webview) -> Result<
                                     &completed_label,
                                     committed_url.as_deref(),
                                 );
-                                if outcome::Settled::shows_new_document(settled) {
+                                if NavigationSettled::shows_new_document(settled) {
                                     title::capture_completed_title(
                                         &completed_app,
                                         &completed_label,

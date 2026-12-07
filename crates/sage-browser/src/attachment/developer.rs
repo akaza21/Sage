@@ -1,9 +1,15 @@
-use super::*;
+use std::collections::HashMap;
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
+
+use super::types::DeveloperRelease;
+use super::{AttachmentLease, BrowserAttachments};
 use crate::developer;
-mod command;
+
+pub(crate) mod command;
 mod session;
-#[cfg(windows)]
-pub use command::DeveloperCommand;
 
 pub(super) type GrantAudit = Arc<dyn Fn(developer::CdpAuditOutcome) -> bool + Send + Sync>;
 
@@ -18,7 +24,7 @@ pub(super) struct DeveloperRegistry {
 #[derive(Default)]
 struct TabGrants {
     grants: HashMap<usize, DeveloperGrant>,
-    release: Option<resources::DeveloperRelease>,
+    release: Option<DeveloperRelease>,
 }
 
 pub(super) struct DeveloperAccess {

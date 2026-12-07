@@ -4,7 +4,7 @@ use sage_core::error::{AppError, AppResult};
 use sage_domain::chat::WorkbenchTab;
 
 use super::{MAX_RESOURCE_TABS, MAX_RESTORED_TAB_BYTES};
-use sage_acp_store::persisted_limits::MAX_RESTORED_TABS;
+use sage_acp_store::MAX_RESTORED_TABS;
 
 const MAX_PERSISTED_BROWSER_URL_BYTES: usize = 2048;
 
@@ -36,7 +36,7 @@ pub(super) fn restored_owner_chat_id(
         .get("ownerChatId")
         .and_then(|value| value.as_str())
         .filter(|id| {
-            crate::chat::lifecycle::validate_chat_identifier("Browser owner Chat ID", id).is_ok()
+            crate::chat_rows::validate_chat_identifier("Browser owner Chat ID", id).is_ok()
         })
         .map(str::to_owned)
 }

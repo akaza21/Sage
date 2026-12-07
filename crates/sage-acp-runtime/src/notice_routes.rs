@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 
-use sage_acp_core::projection_events::{ChildProjectionChangedV1, ProjectionChangedV1};
+use sage_acp_core::{ChildProjectionChangedV1, ProjectionChangedV1};
 use sage_acp_protocol::contract::{
     ProjectionRevision, SageAgentSessionId, SageChatId, SageProjectId,
 };

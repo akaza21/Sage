@@ -4,7 +4,7 @@
 use super::{
     HarnessCatalog, SIMULATOR_DEEP_MODEL_ID, SIMULATOR_DEFAULT_MODEL_ID, simulator_in_catalog,
 };
-use sage_acp_store::store::legacy_welcome::SIMULATOR_ID;
+use sage_acp_store::SIMULATOR_ID;
 use sage_core::error::{AppError, AppResult};
 use sage_domain::harness::{HarnessDefinition, HarnessTransport, ModelOption};
 
@@ -133,7 +133,7 @@ impl HarnessCatalog {
     pub(crate) fn harness_id_for_binding(&self, binding_id: &str) -> Option<String> {
         #[cfg(all(windows, feature = "acp-fixture"))]
         if self.characterization_available
-            && binding_id == sage_acp_service::service::CHARACTERIZATION_BINDING_ID
+            && binding_id == sage_acp_service::CHARACTERIZATION_BINDING_ID
         {
             return Some("sage-characterization".into());
         }
@@ -157,8 +157,8 @@ mod tests {
 
     use super::super::test_support::by_id;
     use crate::harnesses::{HarnessCatalog, simulator_in_catalog};
-    use sage_acp_service::service::registry::BindingRegistry;
-    use sage_acp_store::store::legacy_welcome::SIMULATOR_ID;
+    use sage_acp_service::BindingRegistry;
+    use sage_acp_store::SIMULATOR_ID;
     use sage_binding_codex::{CodexBindingRegistration, CodexHostPresence};
     use sage_core::error::AppError;
     use sage_domain::harness::{HarnessInstallState, ModelOption};
@@ -267,13 +267,13 @@ mod tests {
                 .all(|definition| definition.id != "sage-characterization")
         );
         assert_eq!(
-            default.harness_id_for_binding(sage_acp_service::service::CHARACTERIZATION_BINDING_ID),
+            default.harness_id_for_binding(sage_acp_service::CHARACTERIZATION_BINDING_ID),
             None
         );
 
         let admitted = HarnessCatalog::with_characterization();
         assert_eq!(
-            admitted.harness_id_for_binding(sage_acp_service::service::CHARACTERIZATION_BINDING_ID),
+            admitted.harness_id_for_binding(sage_acp_service::CHARACTERIZATION_BINDING_ID),
             Some("sage-characterization".into())
         );
         assert!(admitted.models("sage-characterization").unwrap().is_empty());

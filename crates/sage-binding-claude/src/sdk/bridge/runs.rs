@@ -181,10 +181,8 @@ fn turn_outcome(
             _ if failed => {
                 let raw = failure_text(sdk).or_else(|| terminal_reason_detail(sdk));
                 if let Some(text) = raw {
-                    let formatted = sage_acp_core::error_format::format_provider_error(&text);
-                    if formatted.category
-                        == sage_acp_core::error_format::ErrorCategory::AuthRequired
-                    {
+                    let formatted = sage_acp_core::format_provider_error(&text);
+                    if formatted.category == sage_acp_core::ErrorCategory::AuthRequired {
                         TurnOutcome::AuthRequired {
                             detail: formatted.headline,
                         }

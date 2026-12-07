@@ -11,10 +11,9 @@ use sage_acp_protocol::{
     permissions::{DenyReason, PermissionDecision},
 };
 use sage_acp_service::{
-    ipc::{AcpIpcError, AcpUnavailableReason},
-    service::{PermissionDecisionIntent, browser_permission::BrowserPermissionOwner},
+    AcpIpcError, AcpUnavailableReason, BrowserPermissionOwner, PermissionDecisionIntent,
 };
-use sage_browser::permission::BrowserPermissionChoice;
+use sage_browser::BrowserPermissionChoice;
 
 use super::errors::safe_message;
 
@@ -109,7 +108,7 @@ pub(crate) async fn resolve_permission_decision(
             reason: AcpUnavailableReason::CapabilityUnavailable,
             message: safe_message("The permission request is unavailable."),
         })?;
-    if sage_acp_service::service::browser_permission::is_browser_request_kind(&kind) {
+    if sage_acp_service::is_browser_request_kind(&kind) {
         // Sage's own browser approvals take neither a reason nor a scope.
         if request.reason.is_some() || request.scope.is_some() {
             return Err(unavailable_choice());

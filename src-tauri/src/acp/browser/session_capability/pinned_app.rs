@@ -2,19 +2,13 @@ use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::SessionBrowserCapability;
-use crate::{
-    browser::{
-        BrowserState,
-        pinned_apps::{PinnedAppAccess, PinnedAppScope, canonical_origin},
-    },
-    state::AppState,
-};
-use sage_acp_service::service::browser_attached as attached;
-use sage_acp_service::service::browser_permission::ServiceBrowserPermissionDecider;
+use crate::{browser::BrowserState, state::AppState};
+use sage_acp_service::{AttachedTabFactory, ServiceBrowserPermissionDecider};
 use sage_browser::{
-    BrowserCapability, BrowserCommand, BrowserFailure, BrowserRequest, BrowserResult, BrowserScope,
-    PinnedAppCallError, attachment::AttachmentLease, permission::BrowserPermissionGate,
+    AttachmentLease, BrowserCapability, BrowserCommand, BrowserFailure, BrowserPermissionGate,
+    BrowserRequest, BrowserResult, BrowserScope, PinnedAppCallError,
 };
+use sage_browser::{PinnedAppAccess, PinnedAppScope, canonical_app_origin as canonical_origin};
 
 const MAX_LISTED_SURFACES: usize = 32;
 
@@ -234,7 +228,7 @@ pub(super) fn perform_pinned_app(
         command: command.clone(),
     };
     let context = super::AppSessionContext(cap.app.clone());
-    let native = attached::AttachedTabFactory::port(&mut cap.native, &context, lease.clone());
+    let native = AttachedTabFactory::port(&mut cap.native, &context, lease.clone());
     let decider = ServiceBrowserPermissionDecider {
         service: &app_state.acp,
         owner: owner.clone(),
@@ -250,13 +244,9 @@ pub(super) fn perform_pinned_app(
                 .settled_tab(&label_for_guard)
                 .is_ok_and(|(_, current)| current == revision)
         });
-    let result = sage_acp_service::service::browser_attached::with_session_owner_guards(
-        gate,
-        context.clone(),
-        owner,
-    )
-    .perform(&request)
-    .map_err(PinnedAppCallError::Failure);
+    let result = sage_acp_service::with_session_owner_guards(gate, context.clone(), owner)
+        .perform(&request)
+        .map_err(PinnedAppCallError::Failure);
     let _ = browser_state
         .pinned_apps
         .store()

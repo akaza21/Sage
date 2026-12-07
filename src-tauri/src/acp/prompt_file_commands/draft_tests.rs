@@ -1,8 +1,9 @@
 use super::*;
 use crate::workbench::persistence::store::WorkbenchStore;
-use sage_acp_service::service::prompt_files::{Resource, Resources, Selection};
-use sage_workbench_store::chat::lifecycle::create::ChatCreateStore;
-use sage_workbench_store::project_registry::create::ProjectCreateStore;
+use sage_acp_core::{Resource, Resources};
+use sage_acp_service::Selection;
+use sage_workbench_store::ChatCreateStore;
+use sage_workbench_store::ProjectCreateStore;
 use serde_json::json;
 
 const DRAFT: &str = "0b6f3c1e-8a2d-4f5b-9c7e-1d2a3b4c5d6e";

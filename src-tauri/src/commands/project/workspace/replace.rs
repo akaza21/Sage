@@ -9,7 +9,7 @@ use crate::{
 };
 use sage_db::database::Database;
 use sage_domain::resource::ResourceRef;
-use sage_workbench_store::project_registry::ProjectRegistryStore;
+use sage_workbench_store::ProjectRegistryStore;
 use sage_workspace::MAX_EDITABLE_BYTES;
 use sage_workspace::search::{
     replace::{

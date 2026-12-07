@@ -159,20 +159,19 @@ fn a_restart_journey_may_launch_once_more_after_the_app_restarts() {
     ));
     for spans_restart in [false, true] {
         fs::create_dir_all(&durable).unwrap();
-        sage_acp_core::fixture_selection::claim_launch(&durable, spans_restart).unwrap();
+        sage_acp_core::claim_launch(&durable, spans_restart).unwrap();
         assert_eq!(
             fs::read(durable.join("codex-fixture-launch-once-v1")).unwrap(),
             b"sage:cp14:codex-fixture-launch-once:v1\n"
         );
         if spans_restart {
-            sage_acp_core::fixture_selection::claim_launch(&durable, spans_restart).unwrap();
+            sage_acp_core::claim_launch(&durable, spans_restart).unwrap();
             assert_eq!(
                 fs::read(durable.join("fixture-relaunch-once-v1")).unwrap(),
                 b"sage:fixture-relaunch-once:v1\n"
             );
         }
-        let refused =
-            sage_acp_core::fixture_selection::claim_launch(&durable, spans_restart).unwrap_err();
+        let refused = sage_acp_core::claim_launch(&durable, spans_restart).unwrap_err();
         assert_eq!(refused.kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(
             durable.join("fixture-relaunch-once-v1").exists(),

@@ -2,7 +2,7 @@ use serde_json::Value;
 
 use super::{AdapterError, CodexAdapter, RequestKind};
 use crate::request::OutgoingRequest;
-use sage_acp_core::goal::NativeRpcReply;
+use sage_acp_core::NativeRpcReply;
 use sage_acp_protocol::intent::ExternalId;
 
 pub(crate) const MAX_UNRELEASED_FORKS: usize = 8;

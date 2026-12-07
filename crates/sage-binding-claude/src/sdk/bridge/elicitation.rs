@@ -5,8 +5,8 @@ use super::{
     BridgeEvent, Inbound, MAX_TRACKED_TOOLS, OPEN_APPROVALS, Permission, PermissionAsk,
     PermissionChoice, SdkBridge,
 };
-use sage_acp_core::elicitation::{accepted, refused};
-use sage_acp_core::elicitation_form;
+use sage_acp_core::{accepted, refused};
+use sage_acp_core::{form_request, url_request};
 use sage_acp_protocol::intent::{
     PermissionOptionKind,
     user_input::{UserInputAnswers, UserInputRequest},
@@ -27,10 +27,8 @@ impl SdkBridge {
         }
         let text = |key: &str| request.get(key).and_then(Value::as_str);
         let form = match text("mode").unwrap_or("form") {
-            "form" => request
-                .get("requested_schema")
-                .and_then(elicitation_form::form_request),
-            "url" => text("url").and_then(elicitation_form::url_request),
+            "form" => request.get("requested_schema").and_then(form_request),
+            "url" => text("url").and_then(url_request),
             _ => None,
         };
         let Some(form) = form else {

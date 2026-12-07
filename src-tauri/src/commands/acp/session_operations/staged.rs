@@ -1,9 +1,7 @@
 use crate::state::AppState;
+use sage_acp_core::Resources;
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
-use sage_acp_service::{
-    attached_context::files::{Resources, Selection, attachment, retry_origin},
-    ipc::AcpIpcError,
-};
+use sage_acp_service::{AcpIpcError, Selection, attachment, retry_origin};
 
 use super::super::errors::{internal_error, safe_message};
 
@@ -11,10 +9,10 @@ pub(super) fn resolve(
     state: &AppState,
     project: &SageProjectId,
     chat: &SageChatId,
-    staged: Option<sage_acp_service::ipc::StagedSelection>,
-    prompt: &sage_acp_service::transcript_quote::Prompt,
+    staged: Option<sage_acp_service::StagedSelection>,
+    prompt: &sage_acp_core::Prompt,
 ) -> Result<Selection, AcpIpcError> {
-    use sage_acp_service::ipc::StagedSelection;
+    use sage_acp_service::StagedSelection;
     if prompt.action.is_some() {
         return Ok(Selection::None);
     }
@@ -95,7 +93,7 @@ mod tests {
     use super::*;
     use crate::workbench::persistence::store::WorkbenchStore;
     use sage_acp_protocol::contract::ClientIntentId;
-    use sage_workbench_store::project_registry::create::ProjectCreateStore;
+    use sage_workbench_store::ProjectCreateStore;
 
     fn sent_batch() -> (
         AppState,
@@ -156,7 +154,8 @@ mod tests {
 
     #[test]
     fn a_session_action_leaves_the_staged_files_for_the_next_prompt() {
-        use sage_acp_service::{ipc::StagedSelection, transcript_quote::Prompt};
+        use sage_acp_core::Prompt;
+        use sage_acp_service::StagedSelection;
         let (state, project, chat, files, root) = sent_batch();
         let revision = state
             .acp

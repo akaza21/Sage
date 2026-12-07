@@ -7,7 +7,7 @@ use std::{
     },
 };
 
-use sage_acp_store::store::workspace_settle::MAX_ACTIVE_BASELINES;
+use sage_acp_store::MAX_ACTIVE_BASELINES;
 use sage_db::database::Database;
 
 use super::BaselineCapture;

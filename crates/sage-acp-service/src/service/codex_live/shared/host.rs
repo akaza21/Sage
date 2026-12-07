@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use sage_acp_core::{
-    process::{StdinEndpoint, StdoutEndpoint, TreeControl, TreeExit, ZeroProcessToken},
-    transport::{FrameWriteOutcome, OutboundFrame, OutboundFrameClass},
+    FrameWriteOutcome, OutboundFrame, OutboundFrameClass, StdinEndpoint, StdoutEndpoint,
+    TreeControl, TreeExit, ZeroProcessToken,
 };
 use sage_acp_runtime::{
     BoundedThread,

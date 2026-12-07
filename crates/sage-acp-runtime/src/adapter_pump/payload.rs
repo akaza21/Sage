@@ -1,5 +1,5 @@
-use sage_acp_core::payload::PayloadWriter;
-pub(super) use sage_acp_core::payload::{PayloadMeasurement, hex};
+use sage_acp_core::PayloadWriter;
+pub(super) use sage_acp_core::{PayloadMeasurement, hex};
 use sage_acp_protocol::intent::{NormalizedPayload, SafeResourceLocation};
 use sage_core::limits::LIMITS;
 

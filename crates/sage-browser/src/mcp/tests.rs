@@ -11,7 +11,7 @@ fn codex_approved_browser_mcp_call_still_requires_sage_permission() {
     };
     use std::{cell::Cell, rc::Rc};
 
-    let admission = sage_acp_core::mcp::McpAdmission::browser_stdio(
+    let admission = sage_acp_core::McpAdmission::browser_stdio(
         r"C:\Sage\sage.exe".into(),
         [
             ("SAGE_BROWSER_MCP_PIPE".into(), "pipe".into()),
@@ -30,8 +30,8 @@ fn codex_approved_browser_mcp_call_still_requires_sage_permission() {
         "approve"
     );
     assert!(codex.get("default_tools_approval_mode").is_none());
-    let unrelated = sage_acp_core::mcp::McpAdmission::for_test(vec![
-        sage_acp_core::mcp::McpServerDescriptor::stdio_for_test(
+    let unrelated = sage_acp_core::McpAdmission::for_test(vec![
+        sage_acp_core::McpServerDescriptor::stdio_for_test(
             "unrelated",
             r"C:\Sage\other.exe",
             &[],
@@ -682,7 +682,7 @@ fn stdio_ndjson_is_bounded_and_emits_one_response_per_request() {
 
 #[test]
 fn artifact_capability_extends_tools_list_and_accepts_large_payload_while_bounding_browser_calls() {
-    use sage_acp_core::artifacts::{ArtifactCapability, ArtifactToolError};
+    use sage_acp_core::{ArtifactCapability, ArtifactToolError};
     struct FakeArtifacts;
     impl ArtifactCapability for FakeArtifacts {
         fn call(&self, tool_name: &str, arguments: Value) -> Result<Value, ArtifactToolError> {
@@ -913,7 +913,7 @@ fn initialize_returns_instructions_and_pinned_app_tools_work_with_guardrails() {
 
 #[test]
 fn tools_call_defaults_omitted_arguments_to_empty_object() {
-    use sage_acp_core::artifacts::{ArtifactCapability, ArtifactToolError};
+    use sage_acp_core::{ArtifactCapability, ArtifactToolError};
     struct EmptyArgsArtifacts;
     impl ArtifactCapability for EmptyArgsArtifacts {
         fn call(&self, tool_name: &str, arguments: Value) -> Result<Value, ArtifactToolError> {

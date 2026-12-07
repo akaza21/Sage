@@ -1,8 +1,8 @@
 use sage_core::limits::{COMMAND_OUTPUT_REDACTION_BYTES, LIMITS};
 
 use super::IngressError;
-use sage_acp_core::redaction::text::{Mode, paths::absolute_path, reply_text};
-use sage_acp_core::sanitize::sanitized_content_output;
+use sage_acp_core::sanitized_content_output;
+use sage_acp_core::{Mode, absolute_path, reply_text};
 
 pub(crate) fn sanitize(value: &str) -> String {
     reply_text(value)

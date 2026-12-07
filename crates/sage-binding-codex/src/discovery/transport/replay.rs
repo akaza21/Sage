@@ -3,7 +3,7 @@ use std::{collections::VecDeque, sync::Arc, time::Duration};
 use serde_json::Value;
 
 use crate::{AdmittedCodexBinding, CodexProjectRootAuthority};
-use sage_acp_core::transport::{Frame, FrameWriteOutcome, IncrementalFrameDecoder, OutboundFrame};
+use sage_acp_core::{Frame, FrameWriteOutcome, IncrementalFrameDecoder, OutboundFrame};
 use sage_acp_protocol::contract::RuntimeEpoch;
 
 use super::{

@@ -4,7 +4,7 @@ use std::{
     path::PathBuf,
 };
 
-use sage_acp_core::harness_discovery::InstalledHarness;
+use sage_acp_core::InstalledHarness;
 
 struct Profile(sage_test_support::temp_dir::TestTempDir);
 

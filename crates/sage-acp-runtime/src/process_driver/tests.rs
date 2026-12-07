@@ -10,17 +10,14 @@ use std::{
 };
 
 use crate::{
-    ActiveTurnIntent, AdapterBatchJournal, AdapterPump, DurableAdapterEvent, EgressTransport,
-    JournalReceipt, NonfatalRefusal, ProjectionPublishError, ProjectionPublishStatus,
-    ProjectionPublisher, PumpIntent, PumpJournalError, SessionPumpIntent,
+    AdapterBatchJournal, AdapterPump, DurableAdapterEvent, JournalReceipt, NonfatalRefusal,
+    ProjectionPublishError, ProjectionPublishStatus, ProjectionPublisher, PumpJournalError,
+    SessionPumpIntent,
 };
+use sage_acp_core::{ActiveTurnIntent, EgressTransport, PumpIntent};
 use sage_acp_core::{
-    adapter::{
-        AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, AdapterIdentity,
-        AdapterRuntimeError, EgressResolution, EgressToken,
-    },
-    process::TreeExit,
-    transport::{FrameWriteOutcome, OutboundFrame},
+    AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, AdapterIdentity,
+    AdapterRuntimeError, EgressResolution, EgressToken, FrameWriteOutcome, OutboundFrame, TreeExit,
 };
 use sage_acp_protocol::{
     contract::{
@@ -32,7 +29,7 @@ use sage_acp_protocol::{
     permissions::PermissionDecision,
     scheduler::RuntimeOwner,
 };
-use sage_acp_store::store::SendObservation;
+use sage_acp_store::SendObservation;
 use sage_core::limits::LIMITS;
 use sage_process::error::LaunchError;
 
@@ -220,7 +217,7 @@ impl AdapterBatchJournal for FakeJournal {
                     self.turn_revision += 1;
                 }
             }
-            let turn_cursor = sage_acp_store::store::AdapterTurnCursor::test_only(
+            let turn_cursor = sage_acp_store::AdapterTurnCursor::test_only(
                 self.turn_id.clone(),
                 self.turn_state,
                 DeliveryState::Correlated,
@@ -272,7 +269,7 @@ struct FakePublisher;
 impl ProjectionPublisher for FakePublisher {
     fn publish_committed(
         &self,
-        _: sage_acp_core::projection_events::ProjectionChangedV1,
+        _: sage_acp_core::ProjectionChangedV1,
     ) -> Result<ProjectionPublishStatus, ProjectionPublishError> {
         Ok(ProjectionPublishStatus::Published)
     }
@@ -817,7 +814,7 @@ fn driver_data_byte_limit_accepts_exact_and_rejects_plus_one_without_mutation() 
     let before = plus_one.retained_usage();
     assert!(matches!(
         plus_one.submit_prompt(
-            sage_acp_core::prompt::Prompt::new("prompt", "p".repeat(8_192)).unwrap(),
+            sage_acp_core::Prompt::new("prompt", "p".repeat(8_192)).unwrap(),
             RequiredText::new("message", "m").unwrap(),
         ),
         Err(MailboxError::Full)
@@ -879,7 +876,7 @@ fn prompt_dispatch_validates_turn_intent_and_reports_exact_write_outcome() {
         build_driver(Vec::new(), VecDeque::from([FrameWriteOutcome::Complete]));
     let progress = complete
         .dispatch_prompt(
-            sage_acp_core::prompt::Prompt::new("prompt", "hello").expect("prompt"),
+            sage_acp_core::Prompt::new("prompt", "hello").expect("prompt"),
             RequiredText::new("message", "message-one").expect("message"),
         )
         .expect("written prompt");
@@ -889,7 +886,7 @@ fn prompt_dispatch_validates_turn_intent_and_reports_exact_write_outcome() {
     let (mut foreign, shared, _, _) = build_driver(Vec::new(), VecDeque::new());
     assert_eq!(
         foreign.dispatch_prompt(
-            sage_acp_core::prompt::Prompt::new("prompt", "hello").expect("prompt"),
+            sage_acp_core::Prompt::new("prompt", "hello").expect("prompt"),
             RequiredText::new("message", "foreign-message").expect("message"),
         ),
         Err(DriverError::RejectedIntent)
@@ -902,7 +899,7 @@ fn prompt_dispatch_validates_turn_intent_and_reports_exact_write_outcome() {
     );
     assert_eq!(
         unknown.dispatch_prompt(
-            sage_acp_core::prompt::Prompt::new("prompt", "hello").expect("prompt"),
+            sage_acp_core::Prompt::new("prompt", "hello").expect("prompt"),
             RequiredText::new("message", "message-one").expect("message"),
         ),
         Err(DriverError::TeardownRequired(
@@ -925,7 +922,7 @@ fn signed_out_prompt_refusal_does_not_teardown_the_driver() {
 
     assert_eq!(
         driver.dispatch_prompt(
-            sage_acp_core::prompt::Prompt::new("prompt", "hello").expect("prompt"),
+            sage_acp_core::Prompt::new("prompt", "hello").expect("prompt"),
             RequiredText::new("message", "message-one").expect("message"),
         ),
         Err(DriverError::Refused(NonfatalRefusal::SignIn))
@@ -943,7 +940,7 @@ fn prompt_crosses_the_bounded_driver_mailbox_and_returns_exact_write_evidence() 
         let mailbox = DriverMailbox::new().expect("mailbox");
         let response = mailbox
             .submit_prompt(
-                sage_acp_core::prompt::Prompt::new("prompt", "hello").expect("prompt"),
+                sage_acp_core::Prompt::new("prompt", "hello").expect("prompt"),
                 RequiredText::new("message", "message-one").expect("message"),
             )
             .expect("bounded prompt");
@@ -1547,7 +1544,7 @@ fn prepared_write_prompt_is_refused_after_process_exit() {
 
         assert_eq!(
             driver.dispatch_prompt(
-                sage_acp_core::prompt::Prompt::new("prompt", "hello").expect("prompt"),
+                sage_acp_core::Prompt::new("prompt", "hello").expect("prompt"),
                 RequiredText::new("message", "message-one").expect("message"),
             ),
             Err(DriverError::TeardownRequired(TeardownCause::ProcessExit))

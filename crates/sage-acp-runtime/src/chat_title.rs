@@ -4,15 +4,20 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sage_acp_core::adapter::{AdapterEgress, HarnessAdapter};
-use sage_acp_core::runtime::TitleLane;
-use sage_acp_core::title_admission::{ForegroundLease, Lease, TitleAdmission};
-use sage_acp_store::store::title_attempt::{self, TitleAttempt, TitleClaim};
+use sage_acp_core::TitleLane;
+use sage_acp_core::{AdapterEgress, HarnessAdapter};
+use sage_acp_core::{ForegroundLease, Lease, TitleAdmission};
+use sage_acp_store::{
+    ClaimTiming, TitleAttempt, TitleClaim, apply_existing_title, apply_title_attempt,
+    claim_started_title, claim_title_attempt, next_title_completion, preempt_title_attempt,
+    valid_title_attempt,
+};
 
-use crate::{ProjectionPublisher, PumpIntent};
-use sage_acp_core::chat_title::TitleCapability;
+use crate::ProjectionPublisher;
+use sage_acp_core::PumpIntent;
+use sage_acp_core::TitleCapability;
 
-pub use sage_acp_core::chat_title::{TitlePreferences, TitleSettings};
+use sage_acp_core::TitleSettings;
 
 struct Active {
     attempt: Box<TitleAttempt>,
@@ -27,10 +32,8 @@ struct Active {
 fn failed_result(capability: TitleCapability, result: &Option<Option<String>>) -> bool {
     match result {
         Some(Some(raw)) => match capability {
-            TitleCapability::ReadExisting => {
-                sage_acp_core::chat_title::harness_title(raw).is_none()
-            }
-            _ => sage_acp_core::chat_title::generated_title(raw).is_none(),
+            TitleCapability::ReadExisting => sage_acp_core::harness_title(raw).is_none(),
+            _ => sage_acp_core::generated_title(raw).is_none(),
         },
         Some(None) => true,
         None => false,
@@ -77,7 +80,7 @@ impl TitleScheduler {
         &mut self,
         intent: &PumpIntent,
         adapter: &mut dyn HarnessAdapter,
-        timing: title_attempt::ClaimTiming,
+        timing: ClaimTiming,
     ) {
         if self.considered
             || self.active.is_some()
@@ -102,7 +105,7 @@ impl TitleScheduler {
         owner: sage_acp_protocol::scheduler::RuntimeOwner,
         turn_id: sage_acp_protocol::contract::SageTurnId,
         adapter: &mut dyn HarnessAdapter,
-        timing: title_attempt::ClaimTiming,
+        timing: ClaimTiming,
     ) {
         let preferences = self
             .settings
@@ -113,7 +116,7 @@ impl TitleScheduler {
             self.considered = true;
             return;
         }
-        let parallel = timing == title_attempt::ClaimTiming::TurnStarted;
+        let parallel = timing == ClaimTiming::TurnStarted;
         let admission = if adapter.config_pending() || adapter.native_rpc_pending() {
             None
         } else if parallel {
@@ -126,9 +129,9 @@ impl TitleScheduler {
             return;
         };
         let claim = if parallel {
-            title_attempt::claim_started(&mut connection, owner, turn_id, admission.is_some())
+            claim_started_title(&mut connection, owner, turn_id, admission.is_some())
         } else {
-            title_attempt::claim(&mut connection, owner, turn_id, admission.is_some())
+            claim_title_attempt(&mut connection, owner, turn_id, admission.is_some())
         };
         let attempt = match claim {
             Ok(TitleClaim::Started(attempt)) => attempt,
@@ -170,7 +173,7 @@ impl TitleScheduler {
             tracing::info!(?error, "Auxiliary chat title unavailable");
             if !preempt_on_foreground
                 && let Ok(mut connection) = self.database.write_connection()
-                && title_attempt::preempt(&mut connection, &attempt).unwrap_or(false)
+                && preempt_title_attempt(&mut connection, &attempt).unwrap_or(false)
             {
                 self.considered = false;
             }
@@ -195,11 +198,11 @@ impl TitleLane for TitleScheduler {
     }
 
     fn started(&mut self, intent: &PumpIntent, adapter: &mut dyn HarnessAdapter) {
-        self.trigger(intent, adapter, title_attempt::ClaimTiming::TurnStarted);
+        self.trigger(intent, adapter, ClaimTiming::TurnStarted);
     }
 
     fn completed(&mut self, intent: &PumpIntent, adapter: &mut dyn HarnessAdapter) {
-        self.trigger(intent, adapter, title_attempt::ClaimTiming::TurnCompleted);
+        self.trigger(intent, adapter, ClaimTiming::TurnCompleted);
     }
 
     fn pending(&self) -> bool {
@@ -211,7 +214,7 @@ impl TitleLane for TitleScheduler {
             if !active.cancelled {
                 tracing::info!("Auxiliary chat title preempted by foreground work");
                 active.retry = Instant::now() < active.deadline
-                    && title_attempt::valid(&self.database.connection(), &active.attempt)
+                    && valid_title_attempt(&self.database.connection(), &active.attempt)
                         .unwrap_or(false)
                     && !failed_result(self.capability, &adapter.take_title_result());
             }
@@ -225,7 +228,7 @@ impl TitleLane for TitleScheduler {
         let prior_result = adapter.take_title_result();
         if !active.cancelled
             && (Instant::now() >= active.deadline
-                || !title_attempt::valid(&self.database.connection(), &active.attempt)
+                || !valid_title_attempt(&self.database.connection(), &active.attempt)
                     .unwrap_or(false))
         {
             active.cancelled = true;
@@ -251,20 +254,20 @@ impl TitleLane for TitleScheduler {
             && let Ok(mut connection) = self.database.write_connection()
             && let Ok(Some(revision)) = match self.capability {
                 TitleCapability::ReadExisting => {
-                    title_attempt::apply_existing(&mut connection, &active.attempt, &title)
+                    apply_existing_title(&mut connection, &active.attempt, &title)
                 }
-                _ => title_attempt::apply(&mut connection, &active.attempt, &title),
+                _ => apply_title_attempt(&mut connection, &active.attempt, &title),
             }
         {
-            let _ = self.publisher.publish_committed(
-                sage_acp_core::projection_events::ProjectionChangedV1 {
+            let _ = self
+                .publisher
+                .publish_committed(sage_acp_core::ProjectionChangedV1 {
                     project_id: active.attempt.owner.project_id.clone(),
                     chat_id: active.attempt.owner.chat_id.clone(),
                     session_id: active.attempt.owner.session_id.clone(),
                     projection_revision: revision,
                     child_projection_epoch: 0,
-                },
-            );
+                });
         }
         let mut followup = None;
         if !adapter.title_pending() {
@@ -278,10 +281,10 @@ impl TitleLane for TitleScheduler {
             if active.retry
                 && !adapter.title_requires_teardown()
                 && let Ok(mut connection) = self.database.write_connection()
-                && title_attempt::preempt(&mut connection, &active.attempt).unwrap_or(false)
+                && preempt_title_attempt(&mut connection, &active.attempt).unwrap_or(false)
             {
                 self.considered = false;
-                followup = title_attempt::next_completion(&connection, &active.attempt)
+                followup = next_title_completion(&connection, &active.attempt)
                     .ok()
                     .flatten()
                     .map(|turn| (active.attempt.owner.clone(), turn));
@@ -289,12 +292,7 @@ impl TitleLane for TitleScheduler {
             self.active = None;
         }
         if let Some((owner, turn)) = followup {
-            self.start_with_timing(
-                owner,
-                turn,
-                adapter,
-                title_attempt::ClaimTiming::TurnCompleted,
-            );
+            self.start_with_timing(owner, turn, adapter, ClaimTiming::TurnCompleted);
         }
         egress
     }

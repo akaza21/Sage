@@ -1,11 +1,12 @@
 use std::sync::Arc;
 
-use sage_acp_core::{adapter::HarnessAdapter, prompt::Prompt};
+use sage_acp_core::{HarnessAdapter, Prompt};
 use sage_binding_claude::sdk::test_support::{Mapper, ready};
 use serde_json::json;
 
 use crate::service::{AcpService, ChildTranscriptRead};
-use sage_acp_core::transport::FrameWriteOutcome;
+use sage_acp_core::FrameWriteOutcome;
+use sage_acp_core::{ActiveTurnIntent, EgressTransport};
 use sage_acp_protocol::{
     codex_protocol::ChildTextRole,
     contract::{
@@ -15,17 +16,16 @@ use sage_acp_protocol::{
     scheduler::RuntimeOwner,
 };
 use sage_acp_runtime::{
-    ActiveTurnIntent, AdapterPump, EgressTransport, JournalHandle, ProjectionMailbox,
-    SessionPumpIntent, SqliteAdapterBatchJournal,
+    AdapterPump, JournalHandle, ProjectionMailbox, SessionPumpIntent, SqliteAdapterBatchJournal,
 };
-use sage_acp_store::store::{DatabaseAcpStore, child_transcript::ChildTranscriptScope};
+use sage_acp_store::{ChildTranscriptScope, DatabaseAcpStore};
 
 const SAGE_SESSION: &str = "session-claude-sdk";
 
 struct Sink;
 
 impl EgressTransport for Sink {
-    fn write(&mut self, _: &sage_acp_core::transport::OutboundFrame) -> FrameWriteOutcome {
+    fn write(&mut self, _: &sage_acp_core::OutboundFrame) -> FrameWriteOutcome {
         FrameWriteOutcome::Complete
     }
 }

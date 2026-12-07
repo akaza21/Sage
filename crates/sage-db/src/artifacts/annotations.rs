@@ -6,10 +6,12 @@ use sage_core::error::{AppError, AppResult};
 use crate::error::SqliteResultExt;
 
 use super::types::{
+    validate_artifact_id, validate_bounded_text, validate_path_segment, validate_single_line_text,
+};
+use sage_core::artifacts::{
     ArtifactAnnotation, CreateAnnotationInput, MAX_ANNOTATION_ANCHOR_BYTES,
     MAX_ANNOTATION_COMMENT_BYTES, MAX_ANNOTATION_QUOTE_BYTES, MAX_ANNOTATIONS_PER_ARTIFACT,
-    MAX_SEGMENT_BYTES, validate_artifact_id, validate_bounded_text, validate_path_segment,
-    validate_single_line_text,
+    MAX_SEGMENT_BYTES,
 };
 
 pub(super) fn create_annotation(

@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use sage_acp_core::wire::decode_frame;
+use sage_acp_core::decode_frame;
 
 #[test]
 fn command_catalog_raw_ceiling_decodes_only_admitted_arrays() {

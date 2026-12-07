@@ -6,7 +6,7 @@ impl AcpService {
     pub fn dispatch_session_close(
         &self,
         binding_id: &BindingId,
-        command: sage_acp_store::store::CloseSessionCommand,
+        command: sage_acp_store::CloseSessionCommand,
     ) -> Result<sage_acp_runtime::HostOutcome, SessionDispatchError> {
         let binding = self
             .session_operation_binding(binding_id)

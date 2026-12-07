@@ -1,9 +1,9 @@
 use sage_db::Connection;
 
 use crate::transcript_quote::Prompt;
-use sage_acp_core::{prompt::is_leading_slash_command, redaction::text::redact_prose_hiding_paths};
+use sage_acp_core::{is_leading_slash_command, redact_prose_hiding_paths};
 use sage_acp_protocol::intent::NormalizedPayload;
-use sage_acp_store::{projection::TextRole, store::decode_payload};
+use sage_acp_store::{TextRole, decode_payload};
 
 const MAX_CARRIED_MESSAGES: usize = 12;
 const MAX_ENTRY_BYTES: usize = 1_536;
@@ -35,18 +35,15 @@ fn needs_carry_context(
     chat_id: &str,
     session_id: &str,
 ) -> bool {
-    let has_turns = sage_acp_store::store::service_queries::session_has_turns(
-        connection, project_id, chat_id, session_id,
-    )
-    .unwrap_or(true);
+    let has_turns = sage_acp_store::session_has_turns(connection, project_id, chat_id, session_id)
+        .unwrap_or(true);
     if has_turns {
         return false;
     }
-    let carry = sage_acp_store::store::service_queries::session_switch_carry_context(
-        connection, project_id, chat_id, session_id,
-    )
-    .ok()
-    .flatten();
+    let carry =
+        sage_acp_store::session_switch_carry_context(connection, project_id, chat_id, session_id)
+            .ok()
+            .flatten();
     carry == Some(1)
 }
 
@@ -56,7 +53,7 @@ fn build_handoff_preamble(
     chat_id: &str,
     current_session_id: &str,
 ) -> Option<String> {
-    let rows = sage_acp_store::store::service_queries::prior_session_text_items(
+    let rows = sage_acp_store::prior_session_text_items(
         connection,
         project_id,
         chat_id,

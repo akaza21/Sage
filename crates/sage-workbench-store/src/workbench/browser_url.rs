@@ -1,8 +1,8 @@
 use url::Url;
 
-pub const MAX_BROWSER_URL_BYTES: usize = 32_768;
+pub(crate) const MAX_BROWSER_URL_BYTES: usize = 32_768;
 
-pub fn admit_url(input: &str) -> Result<Url, &'static str> {
+pub(crate) fn admit_url(input: &str) -> Result<Url, &'static str> {
     if input.is_empty()
         || input.len() > MAX_BROWSER_URL_BYTES
         || input.bytes().any(|byte| byte.is_ascii_control())

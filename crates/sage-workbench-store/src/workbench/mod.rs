@@ -1,4 +1,4 @@
-pub mod browser_url;
-pub mod diff_ref;
-pub mod persistence;
-pub mod restore;
+pub(crate) mod browser_url;
+pub(crate) mod diff_ref;
+pub(crate) mod persistence;
+pub(crate) mod restore;

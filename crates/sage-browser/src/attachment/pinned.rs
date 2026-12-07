@@ -1,4 +1,9 @@
-use super::*;
+use std::sync::{Arc, Mutex, atomic::AtomicBool};
+
+use sage_acp_protocol::contract::{SageChatId, SageProjectId};
+
+use super::developer;
+use super::{AttachmentLease, BrowserAttachments};
 use crate::BrowserFailure;
 
 pub(super) const MAX_PINNED_LEASES: usize = 64;

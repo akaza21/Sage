@@ -8,10 +8,10 @@ use crate::test_support::BrowserDocumentFixture;
 use crate::test_support::WorkbenchStore;
 use sage_acp_protocol::contract::SageAgentSessionId;
 use sage_acp_runtime::BoundedThread;
-use sage_acp_store::store::DatabaseAcpStore;
+use sage_acp_store::DatabaseAcpStore;
 use sage_browser::{
-    BrowserAction, BrowserCapability, BrowserCommand, BrowserFailure, BrowserRequest,
-    BrowserResult, BrowserScope, FillSecret, permission::BrowserPermissionChoice,
+    BrowserAction, BrowserCapability, BrowserCommand, BrowserFailure, BrowserPermissionChoice,
+    BrowserRequest, BrowserResult, BrowserScope, FillSecret,
 };
 use std::sync::{Arc, Mutex, mpsc};
 
@@ -62,7 +62,7 @@ fn allow(
             matches!(&item.content,
         ItemContent::PermissionRequest { request_id,
             state: sage_acp_protocol::lifecycle::ServerRequestState::Received,
-            source: sage_acp_store::projection::PermissionRequestSource::Browser, .. }
+            source: sage_acp_store::PermissionRequestSource::Browser, .. }
             if request_id == &id)
         })
         .expect("visible received browser approval");

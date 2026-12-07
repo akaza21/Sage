@@ -4,8 +4,8 @@ use super::{
     CodexRuntime, ItemSnapshots, RuntimeLaunchAuthority, authority::CodexProjectRootAuthority,
 };
 use crate::admission::AdmittedCodexBinding;
-use sage_acp_core::adapter::{AdapterRuntimeError, HeldOutput};
-use sage_acp_core::package_manifest::declared_test_commands_for_project;
+use sage_acp_core::declared_test_commands_for_project;
+use sage_acp_core::{AdapterRuntimeError, HeldOutput};
 use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId};
 
 impl CodexRuntime {
@@ -86,7 +86,7 @@ impl CodexRuntime {
         project_root: CodexProjectRootAuthority,
         runtime_epoch: RuntimeEpoch,
         session_id: SageAgentSessionId,
-        mcp: sage_acp_core::mcp::McpAdmission,
+        mcp: sage_acp_core::McpAdmission,
     ) -> Result<Self, AdapterRuntimeError> {
         let declared_test_commands = declared_test_commands_for_project(project_root.as_path());
         let mut runtime = Self {

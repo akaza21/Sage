@@ -1,7 +1,7 @@
 use tauri::State;
 
 use crate::state::AppState;
-use sage_acp_service::ipc::{AcpFileSnapshotResponse, AcpIpcError, GetAcpFileSnapshotRequest};
+use sage_acp_service::{AcpFileSnapshotResponse, AcpIpcError, GetAcpFileSnapshotRequest};
 
 use super::errors::{page_admission_error, safe_message};
 use super::helpers::lock_acp_context;
@@ -89,11 +89,11 @@ fn snapshot_error(error: sage_acp_protocol::file_diff::SnapshotReadError) -> Acp
     use sage_acp_protocol::file_diff::SnapshotReadError;
     match error {
         SnapshotReadError::Unavailable => AcpIpcError::Unavailable {
-            reason: sage_acp_service::ipc::AcpUnavailableReason::SessionUnavailable,
+            reason: sage_acp_service::AcpUnavailableReason::SessionUnavailable,
             message: safe_message(error.message()),
         },
         SnapshotReadError::Stale => AcpIpcError::Conflict {
-            resource: sage_acp_service::ipc::AcpConflictResource::Session,
+            resource: sage_acp_service::AcpConflictResource::Session,
             message: safe_message(error.message()),
         },
         SnapshotReadError::Corrupt => AcpIpcError::RecoveryRequired {

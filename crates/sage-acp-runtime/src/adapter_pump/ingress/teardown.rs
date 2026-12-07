@@ -1,7 +1,6 @@
 use sage_acp_core::{
-    adapter::{AdapterRuntimeError, HarnessAdapter, HeldOutput, ResourceMapper},
-    terminal_detail,
-    transport::Frame,
+    AdapterRuntimeError, Frame, HarnessAdapter, HeldOutput, ResourceMapper, auth_required,
+    remediation,
 };
 use sage_acp_protocol::lifecycle::{TurnState, TurnTerminalReason};
 
@@ -47,8 +46,8 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             return (None, None);
         };
         (
-            terminal_detail::auth_required(detail.message()),
-            terminal_detail::remediation(detail.remediation()),
+            auth_required(detail.message()),
+            remediation(detail.remediation()),
         )
     }
 
@@ -134,7 +133,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
     pub(super) async fn fail_frame_for_mode<T>(
         &mut self,
         mode: IngestMode,
-        failure: sage_acp_core::transport::FrameFailure,
+        failure: sage_acp_core::FrameFailure,
     ) -> Result<T, AdapterPumpError> {
         match mode {
             #[cfg(any(test, feature = "test-support"))]
@@ -145,7 +144,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
 
     pub(super) async fn fail_deferred_frame<T>(
         &mut self,
-        failure: sage_acp_core::transport::FrameFailure,
+        failure: sage_acp_core::FrameFailure,
     ) -> Result<T, AdapterPumpError> {
         if !self.pending.is_empty() && self.flush_deferred().await.is_err() {
             self.pending.clear();

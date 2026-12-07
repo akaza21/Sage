@@ -3,7 +3,7 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use crate::incoming::{IncomingEvent, IngressDisposition};
-use sage_acp_core::artifacts::canonical_artifact_tool_name;
+use sage_acp_core::canonical_artifact_tool_name;
 
 use super::CodexRuntime;
 

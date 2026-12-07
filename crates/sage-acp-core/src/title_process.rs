@@ -15,7 +15,7 @@ use tokio::{
     sync::{Semaphore, oneshot},
 };
 
-pub mod platform;
+pub(crate) mod platform;
 use platform::{OwnedTree, Process, exit_code};
 
 pub const TITLE_DEADLINE: Duration = Duration::from_secs(15);
@@ -44,12 +44,17 @@ pub enum TitleOutcome {
 
 pub struct TitleProcess {
     #[cfg(any(test, feature = "test-support"))]
-    pub tree: Arc<OwnedTree>,
+    pub(crate) tree: Arc<OwnedTree>,
     cancel: Option<oneshot::Sender<()>>,
     result: mpsc::Receiver<TitleOutcome>,
 }
 
 impl TitleProcess {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn tree_is_empty(&self) -> bool {
+        self.tree.is_empty()
+    }
+
     pub fn spawn(
         mut command: Command,
         input: &str,

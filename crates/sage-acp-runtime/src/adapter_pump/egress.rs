@@ -1,10 +1,6 @@
 use sage_acp_core::{
-    adapter::{
-        AdapterCommand, AdapterEgress, AdapterRuntimeError, EgressResolution, HarnessAdapter,
-        ResourceMapper,
-    },
-    host::EgressTransport,
-    transport::{FrameWriteOutcome, ReservedQueue},
+    AdapterCommand, AdapterEgress, AdapterRuntimeError, EgressResolution, EgressTransport,
+    FrameWriteOutcome, HarnessAdapter, ReservedQueue, ResourceMapper,
 };
 use sage_acp_protocol::{
     contract::{RequiredText, SageServerRequestId},
@@ -36,9 +32,7 @@ pub(crate) fn write_idle_egress(
 ) -> Result<(), AdapterPumpError> {
     if egress.iter().any(|value| !value.token().idle_writable()) {
         return Err(AdapterPumpError::Frame(
-            sage_acp_core::transport::FrameFailure::kind_only(
-                sage_acp_core::transport::FrameFailureKind::IdleEgress,
-            ),
+            sage_acp_core::FrameFailure::kind_only(sage_acp_core::FrameFailureKind::IdleEgress),
         ));
     }
     for value in egress {
@@ -100,7 +94,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             return Err(AdapterPumpError::Intent);
         }
         if decision == sage_acp_protocol::permissions::PermissionDecision::Ask {
-            let None = sage_acp_core::later_permission::resolve_later_permission(
+            let None = sage_acp_core::resolve_later_permission(
                 request_id,
                 &sage_acp_protocol::permissions::PermissionDecision::Ask,
                 None,
@@ -181,7 +175,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
 
     pub fn queue_prompt(
         &mut self,
-        prompt: sage_acp_core::prompt::Prompt,
+        prompt: sage_acp_core::Prompt,
         client_message_id: &RequiredText<512>,
         access_mode: sage_acp_protocol::access_mode::SessionAccessMode,
     ) -> Result<QueueDisposition, AdapterPumpError> {
@@ -200,7 +194,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
 
     pub fn queue_steer(
         &mut self,
-        prompt: sage_acp_core::prompt::Prompt,
+        prompt: sage_acp_core::Prompt,
         client_message_id: RequiredText<512>,
     ) -> Result<(QueueDisposition, u64), AdapterPumpError> {
         self.ensure_live()?;
@@ -348,7 +342,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         let mandatory = token.is_mandatory();
         let control = token.is_control();
         let bytes = value.frame().wire_len();
-        let prompt = value.frame().class() == sage_acp_core::transport::OutboundFrameClass::Prompt;
+        let prompt = value.frame().class() == sage_acp_core::OutboundFrameClass::Prompt;
         let result = if control {
             self.egress.try_push_control_with(bytes, 0, || value)
         } else if prompt {

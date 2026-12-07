@@ -8,22 +8,16 @@ use std::{
 use tauri::{Manager, Webview};
 
 use sage_browser::{
-    BrowserCapability, BrowserFailure, BrowserRequest, BrowserScope,
-    permission::{BrowserDispatchPermit, PendingBrowserResult},
+    BrowserCapability, BrowserDispatchPermit, BrowserFailure, BrowserRequest, BrowserScope,
+    PendingBrowserResult,
 };
 
 use super::{cdp, events, oopif_native};
 use crate::browser::BrowserState;
-use sage_browser::devtools::{
-    capability::DevtoolsCapability,
-    cdp_port::{
-        CdpPort, highlight,
-        outcome::{dispatch_disconnected_failure, dispatch_timeout_failure},
-        page_context::{self, CapturedPageContext},
-        select::PickedNode,
-    },
-    snapshot::DocumentStamp,
-    transport::{CdpTransport, OopifSession, Settled},
+use sage_browser::{
+    CapturedPageContext, CdpPort, CdpTransport, DevtoolsCapability, DocumentStamp, OopifSession,
+    PickedNode, TransportSettled as Settled, clear_highlight, dispatch_disconnected_failure,
+    dispatch_timeout_failure,
 };
 
 pub(crate) fn capture_user_png(
@@ -66,7 +60,7 @@ pub(crate) fn capture_page_context(
         permit: None,
         issued: Arc::new(AtomicBool::new(false)),
     });
-    page_context::capture_page_context(&mut port, tab_id, expected_revision, || {
+    sage_browser::capture_page_context(&mut port, tab_id, expected_revision, || {
         let tabs = state.tabs.lock().map_err(|_| "browser unavailable")?;
         tabs.openable_url(tab_id)
             .map_err(|_| "browser page unavailable".to_owned())
@@ -81,12 +75,12 @@ pub(crate) fn clear_agent_highlight(webview: &Webview) {
         permit: None,
         issued: Arc::new(AtomicBool::new(false)),
     };
-    highlight::clear(&transport);
-    sage_browser::devtools::cdp_port::release_developer_objects(&transport);
+    clear_highlight(&transport);
+    sage_browser::release_developer_objects(&transport);
 }
 
 pub(crate) fn clear_annotate_outline(webview: &Webview) -> Result<(), BrowserFailure> {
-    let (method, params) = sage_browser::devtools::cdp_port::inspect::HIDE_OUTLINE;
+    let (method, params) = sage_browser::HIDE_OUTLINE;
     cdp::call(webview, method, params, 4096, Duration::from_secs(1))?;
     Ok(())
 }
@@ -328,7 +322,7 @@ impl CdpTransport for NativeTransport {
 pub(crate) fn for_attachment(
     state: &BrowserState,
     scope: BrowserScope,
-    lease: &sage_browser::attachment::AttachmentLease,
+    lease: &sage_browser::AttachmentLease,
     generation: u64,
     permit: &BrowserDispatchPermit,
 ) -> Result<NativeDevtools, BrowserFailure> {
@@ -342,7 +336,7 @@ pub(crate) fn for_attachment(
 
 pub(crate) fn wake_diagnostics(
     capability: &mut NativeDevtools,
-    lease: &sage_browser::attachment::AttachmentLease,
+    lease: &sage_browser::AttachmentLease,
     permit: &BrowserDispatchPermit,
 ) -> Result<(), BrowserFailure> {
     let previous = capability.diagnostic_rings();
@@ -399,10 +393,10 @@ fn from_webview(
             &webview,
             None,
             None,
-            sage_browser::devtools::diagnostics::DiagnosticRings::default(),
+            sage_browser::DiagnosticRings::default(),
         )?
     } else {
-        let mut rings = sage_browser::devtools::diagnostics::DiagnosticRings::default();
+        let mut rings = sage_browser::DiagnosticRings::default();
         rings.suspend();
         Arc::new(std::sync::Mutex::new(rings))
     };

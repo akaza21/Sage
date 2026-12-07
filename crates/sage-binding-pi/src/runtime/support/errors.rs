@@ -1,6 +1,6 @@
 use super::PiRuntime;
 use crate::AdapterError;
-use sage_acp_core::adapter::{AdapterEvent, AdapterRuntimeError};
+use sage_acp_core::{AdapterEvent, AdapterRuntimeError};
 use sage_acp_protocol::{
     contract::SafeText,
     intent::{ErrorKind, NormalizedPayload},
@@ -14,9 +14,7 @@ impl PiRuntime {
         &self,
         message: Option<String>,
     ) -> Result<AdapterEvent, AdapterRuntimeError> {
-        let formatted = message
-            .as_deref()
-            .map(sage_acp_core::error_format::format_provider_error);
+        let formatted = message.as_deref().map(sage_acp_core::format_provider_error);
         let (reason, headline, remediation) = match (message, formatted) {
             (Some(raw), Some(fmt)) => {
                 let structured = fmt.had_raw_json || fmt.http_status.is_some();
@@ -48,7 +46,7 @@ impl PiRuntime {
         let text = if message.trim().is_empty() {
             String::new()
         } else {
-            let formatted = sage_acp_core::error_format::format_provider_error(&message);
+            let formatted = sage_acp_core::format_provider_error(&message);
             if formatted.had_raw_json || formatted.http_status.is_some() {
                 formatted.headline
             } else {
@@ -79,7 +77,7 @@ impl PiRuntime {
         message: Option<String>,
     ) -> Result<AdapterEvent, AdapterRuntimeError> {
         let raw = message.unwrap_or_else(|| "Pi RPC command failed".into());
-        let formatted = sage_acp_core::error_format::format_provider_error(&raw);
+        let formatted = sage_acp_core::format_provider_error(&raw);
         Ok(AdapterEvent::Error(NormalizedPayload::Error {
             kind: None,
             code: SafeText::new("errorCode", code).map_err(|_| AdapterRuntimeError::Frame)?,

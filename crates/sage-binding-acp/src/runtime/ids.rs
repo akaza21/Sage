@@ -1,4 +1,4 @@
-use sage_acp_core::adapter::AdapterRuntimeError;
+use sage_acp_core::AdapterRuntimeError;
 use sha2::{Digest, Sha256};
 
 pub(super) fn response_id(value: &serde_json::Value) -> Result<u64, AdapterRuntimeError> {

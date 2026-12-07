@@ -5,7 +5,7 @@ mod antigravity_probe;
 mod antigravity_usage;
 mod auth_probe;
 mod custom;
-pub mod custom_executable;
+mod custom_executable;
 mod environment;
 mod handshake;
 mod launch;
@@ -15,7 +15,7 @@ mod profile;
 mod registration;
 mod runtime;
 mod surface;
-pub mod translator;
+mod translator;
 
 #[cfg(test)]
 mod conformance_tests;
@@ -30,9 +30,10 @@ mod tests;
 #[cfg(test)]
 mod tool_input_tests;
 
-pub use admission::{
-    AdmittedStandardAcpBinding, StandardAcpAdmissionError, StandardAcpArtifact,
-    StandardAcpArtifactProvenance, StandardAcpCandidate, admit,
+pub use admission::AdmittedStandardAcpBinding;
+pub(crate) use admission::{
+    StandardAcpAdmissionError, StandardAcpArtifact, StandardAcpArtifactProvenance,
+    StandardAcpCandidate, admit,
 };
 pub use antigravity::{
     ANTIGRAVITY_BINDING_ID, AntigravityAdmissionUnavailable, AntigravityBindingRegistration,
@@ -40,17 +41,26 @@ pub use antigravity::{
 pub use antigravity_probe::{binding_environment, invalidate_models_cache, profile_directory};
 pub use auth_probe::{StandardAcpAuthError, probe_acp_auth_methods, run_acp_authenticate};
 pub use custom::{CUSTOM_ACP_POLICY_ID, CustomAcpRegistration, CustomAcpUnavailable};
-pub use handshake::{StandardAcpHandshake, StandardAcpHandshakeError};
+#[cfg(any(test, feature = "test-support"))]
+pub use custom_executable::write_test_executable;
+pub use custom_executable::{ExecutableRefusal, check_custom_executable};
+pub use handshake::StandardAcpHandshake;
+pub(crate) use handshake::StandardAcpHandshakeError;
 pub(crate) use launch::AcpLaunchAuthority;
 #[cfg(test)]
 pub(crate) use opencode::candidate_from_global_npm_shim;
 pub use opencode::{
     OPENCODE_BINDING_ID, OpenCodeAdmissionUnavailable, OpenCodeBindingRegistration,
 };
+pub(crate) use profile::NpmPackageManifestRequirement;
 #[cfg(any(test, feature = "test-support"))]
 pub use profile::PROFILES;
-pub use profile::{NpmPackageManifestRequirement, StandardAcpProfile, profile_for};
+pub use profile::{StandardAcpProfile, profile_for};
 pub use runtime::{StandardAcpBindingSource, StandardAcpRuntimeFactory};
+pub use translator::{
+    AdapterEvent as StandardAcpEvent, StandardAcpTranslator,
+    TranslationError as StandardAcpTranslationError,
+};
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;

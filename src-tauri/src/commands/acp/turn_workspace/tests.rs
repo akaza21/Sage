@@ -1,9 +1,9 @@
 use super::*;
 use crate::workbench::persistence::store::WorkbenchStore;
 use sage_acp_protocol::{contract::ProjectionRevision, intent::BindingId};
-use sage_acp_store::store::{StartSessionCommand, start_session};
-use sage_workbench_store::chat::lifecycle::create::ChatCreateStore;
-use sage_workbench_store::project_registry::create::ProjectCreateStore;
+use sage_acp_store::{StartSessionCommand, start_session};
+use sage_workbench_store::ChatCreateStore;
+use sage_workbench_store::ProjectCreateStore;
 
 #[tokio::test]
 async fn optional_baseline_releases_transition_before_waiting_and_never_blocks_send_on_capacity() {
@@ -205,7 +205,7 @@ async fn an_archive_during_the_unlocked_capture_fails_the_send_as_stale() {
         matches!(
             relocked,
             Some(AcpIpcError::Conflict {
-                resource: sage_acp_service::ipc::AcpConflictResource::ProjectGeneration,
+                resource: sage_acp_service::AcpConflictResource::ProjectGeneration,
                 ..
             })
         ),
@@ -610,8 +610,8 @@ async fn turn_completing_while_background_baseline_in_flight_settles_incomplete_
             )
             .unwrap();
     }
-    let mutation = sage_acp_store::store::StoreMutation::ObserveSend {
-        command: sage_acp_store::store::TurnMutationCommand {
+    let mutation = sage_acp_store::StoreMutation::ObserveSend {
+        command: sage_acp_store::TurnMutationCommand {
             project_id: project_id.clone(),
             chat_id: chat_id.clone(),
             session_id: session.session_id.clone(),
@@ -620,7 +620,7 @@ async fn turn_completing_while_background_baseline_in_flight_settles_incomplete_
             expected_revision: sage_acp_protocol::contract::EntityRevision::ZERO,
             now_millis: 2,
         },
-        observation: sage_acp_store::store::SendObservation::ProcessLost,
+        observation: sage_acp_store::SendObservation::ProcessLost,
         terminal_reason: None,
     };
     turn_workspace::prepare_terminal(
@@ -645,8 +645,7 @@ async fn turn_completing_while_background_baseline_in_flight_settles_incomplete_
             [turn_id.as_str()],
         )
         .unwrap();
-        sage_acp_store::store::workspace_settle::settle_terminal(&tx, session.session_id.as_str())
-            .unwrap();
+        sage_acp_store::settle_terminal(&tx, session.session_id.as_str()).unwrap();
         tx.commit().unwrap();
     }
     let response = get_acp_turn_workspace_changes_inner(
@@ -802,8 +801,8 @@ async fn tool_activity_before_background_baseline_finishes_refuses_tainted_basel
         Some(turn_workspace::FAILED_BASELINE_JSON),
         "late baseline capture after tool activity must be refused, not stored as clean baseline"
     );
-    let mutation = sage_acp_store::store::StoreMutation::ObserveSend {
-        command: sage_acp_store::store::TurnMutationCommand {
+    let mutation = sage_acp_store::StoreMutation::ObserveSend {
+        command: sage_acp_store::TurnMutationCommand {
             project_id: project_id.clone(),
             chat_id: chat_id.clone(),
             session_id: session.session_id.clone(),
@@ -812,7 +811,7 @@ async fn tool_activity_before_background_baseline_finishes_refuses_tainted_basel
             expected_revision: sage_acp_protocol::contract::EntityRevision::ZERO,
             now_millis: 2,
         },
-        observation: sage_acp_store::store::SendObservation::ProcessLost,
+        observation: sage_acp_store::SendObservation::ProcessLost,
         terminal_reason: None,
     };
     turn_workspace::prepare_terminal(
@@ -829,8 +828,7 @@ async fn tool_activity_before_background_baseline_finishes_refuses_tainted_basel
             [turn_id.as_str()],
         )
         .unwrap();
-        sage_acp_store::store::workspace_settle::settle_terminal(&tx, session.session_id.as_str())
-            .unwrap();
+        sage_acp_store::settle_terminal(&tx, session.session_id.as_str()).unwrap();
         tx.commit().unwrap();
     }
     let response = get_acp_turn_workspace_changes_inner(

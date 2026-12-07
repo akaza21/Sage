@@ -4,10 +4,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 
 use super::*;
-use sage_acp_core::{
-    goal::NativeRpcReply,
-    prompt::{Mention, Mentions, Prompt, Resource, Resources},
-};
+use sage_acp_core::{Mention, Mentions, NativeRpcReply, Prompt, Resource, Resources};
 use sage_acp_protocol::{
     contract::{RequiredText, SafeText},
     intent::{
@@ -832,7 +829,7 @@ fn commands_sharing_a_name_list_the_row_that_runs() {
     let BridgeEvent::CommandsUpdated(parsed) = &commands.events[0] else {
         panic!("expected CommandsUpdated");
     };
-    let mut listed = sage_acp_core::command_list::CommandList::default();
+    let mut listed = sage_acp_core::CommandList::default();
     listed.replace(Ok(parsed.clone())).unwrap();
     assert_eq!(listed.omitted, 0);
     let rows: Vec<_> = listed
@@ -899,7 +896,7 @@ fn a_turn_is_undone_by_rewinding_to_its_message_and_a_task_is_stopped_by_id() {
 
 #[test]
 fn mcp_servers_are_listed_and_reconnected_one_control_at_a_time() {
-    use sage_acp_core::mcp::inventory::McpConnection;
+    use sage_acp_core::McpConnection;
     let mut bridge = initialized();
     let list = bridge
         .session_control(&SessionControl::ReadMcpServers)

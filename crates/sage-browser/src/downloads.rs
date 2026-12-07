@@ -3,17 +3,18 @@ use std::{collections::BTreeMap, path::PathBuf};
 use serde::Serialize;
 
 use crate::admission::admit_url;
-pub use crate::error::DownloadError;
+pub(crate) use crate::error::DownloadError;
 
-mod close;
-pub mod folder;
-pub mod io;
-pub mod placeholder;
-pub mod reservation;
+pub(crate) mod close;
+pub(crate) mod folder;
+pub(crate) mod io;
+pub(crate) mod placeholder;
+pub(crate) mod reservation;
 #[cfg(windows)]
-pub mod staging;
-pub mod worker;
-pub use close::{cancel_after_native, cancel_tab_after_native};
+pub(crate) mod staging;
+pub(crate) mod worker;
+#[cfg(test)]
+pub(crate) use close::cancel_after_native;
 
 const MAX_DOWNLOADS: usize = 16;
 pub const MAX_ACTIVE_DOWNLOADS: usize = 8;

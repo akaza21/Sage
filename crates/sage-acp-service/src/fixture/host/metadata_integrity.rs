@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::fixture::generated_cases::FrozenCase;
-use sage_acp_core::host::ActivityRole;
+use sage_acp_core::ActivityRole;
 use sage_acp_protocol::{
     contract::{
         RequiredText, RuntimeEpoch, SageAgentSessionId, SageChatId, SageItemId, SageProjectId,
@@ -12,11 +12,8 @@ use sage_acp_protocol::{
     lifecycle::ActivityLifecycle,
 };
 use sage_acp_store::{
-    migration::legacy_binding_digest,
-    store::{
-        ActivityIngressCommand, CompleteActivationCommand, StoreError, apply_activity_ingress,
-        complete_activation, load_chat_page,
-    },
+    ActivityIngressCommand, CompleteActivationCommand, StoreError, apply_activity_ingress,
+    complete_activation, legacy_binding_digest, load_chat_page,
 };
 
 use super::schema_seed::SchemaFixture;

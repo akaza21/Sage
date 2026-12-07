@@ -1,10 +1,9 @@
 use sage_acp_core::{
-    adapter::{AdapterEvent, AdapterRuntimeError, HarnessAdapter, ResourceMapper},
-    host::EgressTransport,
-    transport::{Frame, IncrementalFrameDecoder},
+    AdapterEvent, AdapterRuntimeError, EgressTransport, Frame, HarnessAdapter,
+    IncrementalFrameDecoder, ResourceMapper,
 };
 use sage_acp_protocol::{intent::session_event::PendingSessionEvents, lifecycle::TurnState};
-use sage_acp_store::store::AdapterTurnCursor;
+use sage_acp_store::AdapterTurnCursor;
 
 use super::{
     AdapterPump, CompletedPumpParts, PumpHandoff, SessionPumpIntent,
@@ -29,7 +28,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
     }
     pub(crate) fn validate_command_prompt(
         &self,
-        prompt: &sage_acp_core::prompt::Prompt,
+        prompt: &sage_acp_core::Prompt,
         access: sage_acp_protocol::access_mode::SessionAccessMode,
     ) -> Result<(), crate::HostError> {
         if let Some(refusal) = self.adapter.prompt_refusal(prompt, access) {
@@ -64,10 +63,8 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
             let method = self
                 .idle_decoder
                 .take_rejected_method()
-                .or_else(|| sage_acp_core::transport::extract_wire_tag(chunk));
-            AdapterPumpError::Frame(sage_acp_core::transport::FrameFailure::from_transport(
-                error, method,
-            ))
+                .or_else(|| sage_acp_core::extract_wire_tag(chunk));
+            AdapterPumpError::Frame(sage_acp_core::FrameFailure::from_transport(error, method))
         })?;
         self.read_idle_frames(frame, chunk.len(), now_millis, transport)
             .await
@@ -85,8 +82,8 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
         loop {
             if let Some(id) = self.idle_decoder.take_oversize_id() {
                 self.adapter.accept_oversized_response(id).map_err(|_| {
-                    AdapterPumpError::Frame(sage_acp_core::transport::FrameFailure::kind_only(
-                        sage_acp_core::transport::FrameFailureKind::OversizedAnswer,
+                    AdapterPumpError::Frame(sage_acp_core::FrameFailure::kind_only(
+                        sage_acp_core::FrameFailureKind::OversizedAnswer,
                     ))
                 })?;
                 if !self.adapter.child_read_pending() {
@@ -104,7 +101,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
                         Ok(batch) => Ok(batch),
                         Err(_) => {
                             return Err(AdapterPumpError::Frame(
-                                sage_acp_core::transport::FrameFailure::from_structure(
+                                sage_acp_core::FrameFailure::from_structure(
                                     structural_error,
                                     &current,
                                     self.adapter.frame_rejection_note(),
@@ -118,8 +115,8 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
                         let (events, egress) = batch.into_parts();
                         if egress.iter().any(|value| !value.token().idle_writable()) {
                             return Err(AdapterPumpError::Frame(
-                                sage_acp_core::transport::FrameFailure::kind_only(
-                                    sage_acp_core::transport::FrameFailureKind::IdleEgress,
+                                sage_acp_core::FrameFailure::kind_only(
+                                    sage_acp_core::FrameFailureKind::IdleEgress,
                                 ),
                             ));
                         }
@@ -208,7 +205,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
                                 | AdapterEvent::Absorbed => {}
                                 _ => {
                                     return Err(AdapterPumpError::Frame(
-                                        sage_acp_core::transport::FrameFailure::from_adapter(
+                                        sage_acp_core::FrameFailure::from_adapter(
                                             &current,
                                             self.adapter.frame_rejection_note(),
                                         ),
@@ -223,7 +220,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
                     }
                     Err(AdapterRuntimeError::Frame) => {
                         return Err(AdapterPumpError::Frame(
-                            sage_acp_core::transport::FrameFailure::from_adapter(
+                            sage_acp_core::FrameFailure::from_adapter(
                                 &current,
                                 self.adapter.frame_rejection_note(),
                             ),
@@ -237,9 +234,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
             }
             frame = self.idle_decoder.drain_pending().map_err(|error| {
                 let method = self.idle_decoder.take_rejected_method();
-                AdapterPumpError::Frame(sage_acp_core::transport::FrameFailure::from_transport(
-                    error, method,
-                ))
+                AdapterPumpError::Frame(sage_acp_core::FrameFailure::from_transport(error, method))
             })?;
         }
         self.commit_session_events(session_events, chunk_bytes, now_millis)
@@ -273,15 +268,15 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
         if !receipt.applied() {
             return Ok(());
         }
-        let _ = self.publisher.publish_committed(
-            sage_acp_core::projection_events::ProjectionChangedV1 {
+        let _ = self
+            .publisher
+            .publish_committed(sage_acp_core::ProjectionChangedV1 {
                 project_id: self.session_intent.project_id.clone(),
                 chat_id: self.session_intent.chat_id.clone(),
                 session_id: self.session_intent.session_id.clone(),
                 projection_revision: receipt.projection_revision,
                 child_projection_epoch: 0,
-            },
-        );
+            });
         Ok(())
     }
 
@@ -289,15 +284,15 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
         let Some(child_projection_epoch) = receipt.child_projection_epoch else {
             return;
         };
-        let _ = self.publisher.publish_committed(
-            sage_acp_core::projection_events::ProjectionChangedV1 {
+        let _ = self
+            .publisher
+            .publish_committed(sage_acp_core::ProjectionChangedV1 {
                 project_id: self.session_intent.project_id.clone(),
                 chat_id: self.session_intent.chat_id.clone(),
                 session_id: self.session_intent.session_id.clone(),
                 projection_revision: receipt.projection_revision,
                 child_projection_epoch,
-            },
-        );
+            });
     }
 
     pub(crate) fn idle_frame_aligned(&self) -> bool {

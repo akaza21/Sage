@@ -21,7 +21,7 @@ impl AdmittedCodexBinding {
         let artifact_digest = sha256_hex(entrypoint.sha256);
         let binding_digest_hex = sha256_hex(binding_digest);
         let environment = observed_environment(&entrypoint.path, inputs.as_ref())?;
-        let characterisation = sage_acp_core::characterisation::codex_characterisation(&version);
+        let characterisation = sage_acp_core::codex_characterisation(&version);
         Ok(Self {
             entrypoint,
             observed: Some(ObservedEntrypoint {
@@ -48,7 +48,7 @@ impl AdmittedCodexBinding {
 
     #[cfg(all(windows, feature = "fixture", debug_assertions))]
     pub fn admit_desktop_fixture(
-        selection: sage_acp_core::fixture_selection::CodexFixtureSelection,
+        selection: sage_acp_core::CodexFixtureSelection,
     ) -> Result<Self, CodexAdmissionUnavailable> {
         use sha2::{Digest, Sha256};
 
@@ -92,7 +92,7 @@ impl AdmittedCodexBinding {
             binding_digest_hex: sha256_hex(binding_digest),
             artifact_digest,
             harness_version: sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION.into(),
-            characterisation: sage_acp_core::characterisation::Characterisation::Characterised,
+            characterisation: sage_domain::harness::HarnessCharacterisation::Characterised,
             #[cfg(all(any(test, feature = "test-support"), windows))]
             journey_test_entrypoint: None,
             #[cfg(all(any(test, feature = "test-support"), windows))]
@@ -106,8 +106,8 @@ impl AdmittedCodexBinding {
 #[cfg(windows)]
 fn npm_manifest_expectation(
     entrypoint: &std::path::Path,
-) -> Result<Option<sage_acp_core::process::ManifestExpectation>, sage_process::error::LaunchError> {
-    use sage_acp_core::process::ManifestExpectation;
+) -> Result<Option<sage_acp_core::ManifestExpectation>, sage_process::error::LaunchError> {
+    use sage_acp_core::ManifestExpectation;
     use sage_process::error::LaunchError;
 
     let extension = entrypoint.extension().and_then(|value| value.to_str());

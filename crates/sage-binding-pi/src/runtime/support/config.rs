@@ -1,7 +1,7 @@
 use super::super::PiRuntime;
 use super::identity::model_key;
 use crate::Operation;
-use sage_acp_core::adapter::{AdapterEgress, AdapterRuntimeError, HarnessAdapter};
+use sage_acp_core::{AdapterEgress, AdapterRuntimeError, HarnessAdapter};
 use sage_acp_protocol::session_config::{ConfigIntent, ConfigMutation, ConfigValue};
 
 const MODEL: &str = "pi.model";

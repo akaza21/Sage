@@ -8,10 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sage_acp_core::{
-    process::StdoutEndpoint,
-    transport::{Frame, FrameError},
-};
+use sage_acp_core::{Frame, FrameError, StdoutEndpoint};
 use sage_core::limits::LIMITS;
 
 use super::super::runner::CodexDiscoveryRunError;

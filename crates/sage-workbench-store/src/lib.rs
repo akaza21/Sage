@@ -1,19 +1,107 @@
-pub mod chat;
-pub mod chat_queries;
-pub mod chat_queue;
-pub mod data_cleanup;
-pub mod data_cleanup_stale;
-pub mod delegation;
-pub mod editor_persistence;
-pub mod file_operations;
-pub mod native_session_import;
-pub mod notifications;
-pub mod private_chat;
-pub mod project_registry;
-pub mod session_events;
-pub mod settings_store;
-pub mod side_chat_storage;
-pub mod workbench;
+mod chat;
+mod chat_queries;
+mod chat_queue;
+mod chat_rows;
+mod data_cleanup;
+mod data_cleanup_stale;
+mod delegation;
+mod editor_persistence;
+mod file_operations;
+mod native_session_import;
+mod notifications;
+mod private_chat;
+mod project_registry;
+mod session_events;
+mod settings_store;
+mod side_chat_storage;
+mod workbench;
 
 #[cfg(test)]
 pub(crate) mod test_db;
+
+pub use chat::archive::ChatArchiveStore;
+pub use chat::archive::delete::{ArchivedChatDeleteStore, is_archived_chat};
+pub use chat::fork::{ChatForkStore, FORK_UNFINISHED, ForkChatError};
+pub use chat::lifecycle::ChatRenameStore;
+pub use chat::lifecycle::create::{ChatCreateStore, insert_new_chat};
+pub use chat::move_chat::ChatMoveStore;
+pub use chat::pin::ChatPinStore;
+pub use chat::read_state::mark_read;
+pub use chat::search::{
+    ProjectChatSearchRequest, ProjectChatSearchResponse, READER_BUSY_TIMEOUT, search_project_chats,
+    validate_chat_search_request,
+};
+pub use chat_queries::{
+    app_preview_session_admitted, chat_exists, chat_is_live_in_active_project,
+    chat_tab_attached_at, chat_tab_exists, chat_title, missing_chat_ids, project_exists,
+    project_root_ids, session_label_fields,
+};
+pub use chat_queue::{
+    load_project_queued_prompts_store, replace_chat_queued_prompts_store,
+    verify_queued_image_identity,
+};
+pub use chat_rows::validate_chat_identifier;
+pub use data_cleanup::{CleanupOutcome, CleanupScope, DataCleanupStore, MAX_RELEASED_CHATS};
+pub use data_cleanup_stale::{StaleChatStore, stale_scope};
+pub use delegation::store::{
+    CreateSubthreadInput, chat_delegation_depth, create_delegated_subthread,
+    ensure_subthread_tab_open,
+};
+pub use delegation::store_queries::{
+    active_descendant_chat_ids, list_delegated_subthreads, mark_subthread_lifecycle,
+    read_delegated_subthread, verify_parent_owns_child,
+};
+pub use delegation::{
+    DelegatedSubthreadRead, DelegatedSubthreadSummary, MAX_DELEGATION_DEPTH, WorkspaceMode,
+};
+pub use editor_persistence::PersistedEditorBuffer;
+pub use editor_persistence::replace_record::{ReplaceRecord, ReplaceRecordStore};
+pub use editor_persistence::store::EditorBufferStore;
+pub use file_operations::trash::{
+    TrashIntentRecord, admit_trash_request, clear_trash_intent, load_trash_intent, load_trash_root,
+    persist_trash_intent, settle_trash_commit, settle_trash_recovery,
+};
+pub use file_operations::{
+    FileRenameKind, execute_file_rename_blocking, recover_file_rename_effect_unknown,
+};
+pub use native_session_import::ImportChatStore;
+pub use notifications::receipts::{
+    Event as ReceiptEvent, OpenChat as ReceiptOpenChat, claim as claim_notification_receipt,
+    retire_pending as retire_pending_receipts, target as receipt_target,
+};
+pub use private_chat::{
+    cleanup_empty as cleanup_empty_private_chats, create as create_private_chat,
+    require_movable_source as require_movable_private_source,
+    require_user_target as require_user_move_target, set_project as set_private_chat_project,
+};
+pub use project_registry::create::{ProjectCreateStore, project_name};
+pub use project_registry::{ProjectRegistryStore, active_project_id, folder_name, root_records};
+pub use session_events::SessionEventStore;
+#[cfg(any(test, feature = "test-support"))]
+pub use session_events::store::legacy_welcome_fixture::seed_legacy_welcome;
+pub use settings_store::SettingsStore;
+pub use settings_store::access::SessionAccessModes;
+pub use settings_store::agent_chat_split::AgentChatSplit;
+pub use settings_store::agent_rail_view::AgentRailView;
+pub use settings_store::artifact_preferences::ArtifactPreferences;
+pub use settings_store::browser_developer::{ALLOWED_CDP_METHODS, CdpAuditRecord};
+pub use settings_store::browser_download_folder::DownloadFolderRecord;
+pub use settings_store::browser_preferences::BrowserPreferences;
+pub use settings_store::browser_site_permissions::{MAX_SITE_ORIGIN_BYTES, MAX_SITE_PERMISSIONS};
+pub use settings_store::chat_access::{ACCESS_CONFIRMATION_MILLIS, forget_removed_chat_access};
+pub use settings_store::chat_read_marks::{ChatReadMark, ChatReadMarkWrite, ChatReadMarks};
+pub use settings_store::custom_acp_agents::{CustomAcpAgentDraft, validate_custom_acp_agent};
+pub use settings_store::editor_settings::{EditorSettings, EditorValue};
+pub use settings_store::harness_overrides::HarnessOverride;
+pub use settings_store::new_chat_defaults::NewChatDefaults;
+pub use settings_store::notifications::NotificationPreference;
+pub use settings_store::ui_appearance::{UiAppearance, UiTheme};
+pub use settings_store::voice_preferences::VoicePreferences;
+pub use settings_store::window_placement::WindowPlacement;
+pub use settings_store::workbench_layout::WorkbenchLayout;
+pub use side_chat_storage::SideChatStore;
+pub use workbench::persistence::bootstrap::BrowserTabNumberStore;
+pub use workbench::persistence::harness_catalog::HarnessCatalogRestore;
+pub use workbench::persistence::store::WorkbenchStore;
+pub use workbench::restore::tab_projection::{tab_projection_bytes, validate_tab_projection};
+pub use workbench::restore::{MAX_RESOURCE_TABS, MAX_RESTORED_TAB_BYTES};

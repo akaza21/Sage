@@ -16,7 +16,7 @@ impl SessionTreeLease {
             .commit(JournalLane::Control, StoreMutation::CloseSession(command))
             .await?;
         validate_mutation(&self.owner, &mutation)?;
-        if mutation.disposition == sage_acp_store::store::MutationDisposition::Applied {
+        if mutation.disposition == sage_acp_store::MutationDisposition::Applied {
             self.tree
                 .as_ref()
                 .ok_or(SessionCoordinatorError::Converged)?
@@ -66,12 +66,10 @@ impl SessionTreeLease {
             return Err((error, proof));
         }
         #[cfg(feature = "fixture")]
-        if committed.disposition == sage_acp_store::store::MutationDisposition::Applied
+        if committed.disposition == sage_acp_store::MutationDisposition::Applied
             && let Some(observation) = &self.characterization_observation
         {
-            observation.record(
-                sage_acp_core::characterization_observation::CharacterizationObservationEvent::CloseCommitted,
-            );
+            observation.record(sage_acp_core::CharacterizationObservationEvent::CloseCommitted);
         }
         if let Err(error) =
             self.coordinator

@@ -1,5 +1,5 @@
 use super::*;
-use sage_acp_core::command_list::CommandSource;
+use sage_acp_core::CommandSource;
 
 const LONG: &str = "review-release-notes-for-the-synthetic-example-project-checklist";
 

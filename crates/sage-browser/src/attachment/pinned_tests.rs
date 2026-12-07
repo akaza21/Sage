@@ -1,4 +1,5 @@
 use super::*;
+use crate::attachment::types::MAX_AGENT_TABS_PER_SESSION;
 use crate::{
     BrowserCapability, BrowserCommand, BrowserFailure, BrowserRequest, BrowserResult,
     permission::{

@@ -1,5 +1,5 @@
 use rusqlite::{Connection, OptionalExtension, params};
-use sage_acp_core::projection_events::ProjectionChangedV1;
+use sage_acp_core::ProjectionChangedV1;
 use sage_core::error::AppResult;
 use sage_db::error::SqliteResultExt;
 use serde::Serialize;

@@ -9,7 +9,7 @@ pub(super) struct Overlay {
     pub(super) probe: Option<Box<dyn Fn() -> bool>>,
     pub(super) before_release: Option<Box<dyn Fn()>>,
     pub(super) after_release: Option<Box<dyn Fn()>>,
-    pub(super) visibility: Option<std::sync::Arc<sage_browser::visibility::PageVisibility>>,
+    pub(super) visibility: Option<std::sync::Arc<sage_browser::PageVisibility>>,
     refuse_start: bool,
     refuse_stop: bool,
     pub(super) refuse_pick: bool,

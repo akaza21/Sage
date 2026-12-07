@@ -3,15 +3,15 @@ use sage_core::error::AppError;
 use uuid::Uuid;
 
 use super::*;
-use sage_acp_store::persisted_limits::{MAX_TOTAL_DIRTY_BYTES, MAX_TOTAL_DIRTY_METADATA_BYTES};
+use sage_acp_store::{MAX_TOTAL_DIRTY_BYTES, MAX_TOTAL_DIRTY_METADATA_BYTES};
 use sage_project::MAX_PROJECTS;
-use sage_workbench_store::editor_persistence::store::EditorBufferStore;
+use sage_workbench_store::EditorBufferStore;
 
 #[cfg(not(windows))]
 fn complete_legacy_upgrade_for_runtime(path: &Path) {
     let mut connection = Connection::open(path).unwrap();
     crate::project_migration::migrate(&mut connection).unwrap();
-    sage_acp_store::migration::complete_v4_upgrade_for_test(&mut connection).unwrap();
+    sage_acp_store::complete_v4_upgrade_for_test(&mut connection).unwrap();
     connection.close().unwrap();
 }
 

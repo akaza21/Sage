@@ -7,7 +7,7 @@ use std::{
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-use sage_acp_core::harness_discovery::{
+use sage_acp_core::{
     InstalledHarness, authentic_harness_file, authentic_npm_global_descendant, cached_sha256_file,
 };
 

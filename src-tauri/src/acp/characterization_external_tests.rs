@@ -8,7 +8,8 @@ use crate::{
     },
     state::AppState,
 };
-use sage_acp_core::process::TreeCapacityPool;
+use sage_acp_core::Prompt;
+use sage_acp_core::TreeCapacityPool;
 use sage_acp_protocol::{
     contract::{ClientIntentId, ProjectGeneration, RuntimeEpoch, SageChatId, SageProjectId},
     intent::BindingId,
@@ -17,18 +18,12 @@ use sage_acp_protocol::{
 };
 use sage_acp_runtime::HostState;
 use sage_acp_service::{
-    ipc::{
-        ActivateAcpSessionRequest, CancelAcpTurnRequest, CloseAcpSessionRequest,
-        GetAcpChatPageRequest, SendAcpTurnRequest, StartAcpSessionRequest,
-    },
-    service::{
-        CHARACTERIZATION_BINDING_ID, CharacterizationArtifact, CharacterizationBinding,
-        CharacterizationCase, CharacterizationError,
-    },
-    transcript_quote::Prompt,
+    ActivateAcpSessionRequest, CHARACTERIZATION_BINDING_ID, CancelAcpTurnRequest,
+    CharacterizationArtifact, CharacterizationBinding, CharacterizationCase, CharacterizationError,
+    CloseAcpSessionRequest, GetAcpChatPageRequest, SendAcpTurnRequest, StartAcpSessionRequest,
 };
-use sage_acp_store::projection::{ItemContent, TextRole};
-use sage_workbench_store::project_registry::create::ProjectCreateStore;
+use sage_acp_store::{ItemContent, TextRole};
+use sage_workbench_store::ProjectCreateStore;
 
 struct FixtureDeadline(Instant);
 
