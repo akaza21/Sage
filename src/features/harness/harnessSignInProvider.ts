@@ -1,10 +1,10 @@
-import { useWorkbenchStore } from "../../app/store";
+import { useHarnessWorkbench } from "./state/selectors";
 import type { CodexAuthScope } from "../../domain/acp";
 import { safeFailure } from "../../services/acpDesktopCommand";
 import { acpDesktop } from "../../services/acpDesktop";
 import { acpHarnessDesktop } from "../../services/acpHarnessDesktop";
 
-const get = useWorkbenchStore.getState;
+const get = useHarnessWorkbench.getState;
 
 export function signInHarnesses() {
   return get().harnesses.slice(0, 32);
@@ -115,7 +115,7 @@ export function subscribeAccountSignIn(
 ) {
   let previous: readonly unknown[] = [];
   const sync = () => {
-    const state = useWorkbenchStore.getState();
+    const state = useHarnessWorkbench.getState();
     const next = [
       state.harnesses,
       state.selectedHarnessId,
@@ -153,7 +153,7 @@ export function subscribeAccountSignIn(
     }
     changed();
   };
-  const unsubscribe = useWorkbenchStore.subscribe(sync);
+  const unsubscribe = useHarnessWorkbench.subscribe(sync);
   sync();
   return unsubscribe;
 }

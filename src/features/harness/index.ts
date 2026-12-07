@@ -16,3 +16,10 @@ export {
   hydrateHarnessOnboardingDetails,
   refreshHarnessDiscovery,
 } from "./refreshHarnessDiscovery";
+export {
+  useHarnessDiscoveryPhase,
+  useHarnessModels,
+  useHarnesses,
+  useSelectedHarnessId,
+  useSelectedModelId,
+} from "./state/selectors";

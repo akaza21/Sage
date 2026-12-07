@@ -21,7 +21,7 @@ export function useBrowserScreenshot(
     onError(null);
     setStatus("Capturing screenshot…");
     try {
-      const { copyPageScreenshot } = await import("./browserClipboard");
+      const { copyPageScreenshot } = await import("./api/browserApi");
       if (
         await copyPageScreenshot(
           tabId,

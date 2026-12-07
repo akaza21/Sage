@@ -10,7 +10,7 @@ import {
 } from "../../app/chat/agentReturnAnchor";
 import { requestSettingsPage } from "../../app/workbenchSelectors";
 import { useEditorSettingsStore } from "../../app/editor/editorSettingsStore";
-import { useWorkbenchStore } from "../../app/store";
+import { useQuickOpenWorkbench } from "./state/selectors";
 import type { SidebarView } from "../../app/store";
 import { formatKeymapChords, keymapBinding } from "../../domain/keymapRegistry";
 import { errorMessage } from "../../domain/errors";
@@ -36,7 +36,7 @@ const runConflictAction = (
   void loadEditorConflictActions()
     .then(action)
     .catch((error: unknown) =>
-      useWorkbenchStore.setState({ error: errorMessage(error) }),
+      useQuickOpenWorkbench.setState({ error: errorMessage(error) }),
     );
 
 export interface PaletteCommand {
@@ -89,7 +89,7 @@ export function paletteCommands(
   apple: boolean,
   mode: WorkbenchWindowMode = "editor",
 ): PaletteCommand[] {
-  const store = useWorkbenchStore.getState();
+  const store = useQuickOpenWorkbench.getState();
   const activeTab = store.tabs.find((tab) => tab.id === store.activeTabId);
   const commands: PaletteCommand[] = [];
   const add = (

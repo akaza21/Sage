@@ -6,7 +6,7 @@ import {
   useState,
   type RefObject,
 } from "react";
-import { useWorkbenchStore } from "../../app/store";
+import { useChatSearchWorkbench } from "./state/selectors";
 import { Plus, SquarePen } from "../../ui/leanIcons";
 import { isImeComposing } from "../../ui/imeComposition";
 import {
@@ -149,7 +149,7 @@ export function ChatSearchPalette({
     if (id === NEW_PROJECT_ID) onCreateProject();
     else {
       onClose(false);
-      void useWorkbenchStore.getState().openNewChatDraft(null);
+      void useChatSearchWorkbench.getState().openNewChatDraft(null);
     }
   };
   return (

@@ -35,7 +35,7 @@ import {
 } from "./insertSlashCommand";
 import { setPickedCommand } from "./slashCommandTurn";
 import { useDraftCommands } from "../home/draftCommands";
-import { useWorkbenchStore } from "../../../app/store";
+import { useChatWorkbench } from "../state/selectors";
 import type { AvailableAcpCommand } from "../../../services/acpCommandsDesktop";
 
 // Menus and typed sends share one lazy catalog entry and transport.
@@ -288,7 +288,7 @@ function useNewChatDraftCommands(
   coldBinding: string | null = null,
 ) {
   const cold = coldBinding !== null;
-  const harnessId = useWorkbenchStore((s) =>
+  const harnessId = useChatWorkbench((s) =>
     on
       ? s.newChatDraft?.harnessId
       : cold
@@ -297,7 +297,7 @@ function useNewChatDraftCommands(
           : s.selectedHarnessId
         : undefined,
   );
-  const projectId = useWorkbenchStore((s) =>
+  const projectId = useChatWorkbench((s) =>
     on ? s.newChatDraft?.projectId : cold ? s.project?.id : null,
   );
   return useDraftCommands(harnessId ?? undefined, projectId ?? null);

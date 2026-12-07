@@ -1,13 +1,15 @@
-import { useContext, useEffect, useLayoutEffect } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo } from "react";
 import { useStore } from "zustand";
+import { useShallow } from "zustand/react/shallow";
 
 import {
   acpProjectionStoreFor,
   peekCachedAcpPage,
   releaseAcpProjectionStore,
 } from "../../../../app/acp/acpProjectionRegistry";
-import { useWorkbenchStore } from "../../../../app/store";
+import { useChatWorkbench } from "../../state/selectors";
 import type {
+  AcpChatPage,
   ProjectGeneration,
   SageChatId,
   SageProjectId,
@@ -23,6 +25,13 @@ import { AcpProjectionOwnerContext } from "../acpChatPresentationTypes";
 import { applyDeltaToPage } from "./acpProjectionDelta";
 import { coalescedRefresh } from "./coalescedRefresh";
 import { harnessSignInFailures } from "../../../../services/acpHarnessDesktop";
+import {
+  useProjectGeneration,
+  useNativeTransitionEpoch,
+  useProjectTransitioning,
+  useActiveTabId,
+  useOpenProjectId,
+} from "../../../../app/workbenchReads";
 
 // The native side admits four page reads per Chat at once: these two, the live
 // snapshot's read and the history's earlier page.
@@ -43,34 +52,53 @@ export function useAcpChatLoadFailure(boundChatId?: string | null) {
   return { error, retry };
 }
 
+type PageRead<T> = (page: AcpChatPage | null) => T;
+const wholePage: PageRead<AcpChatPage | null> = (page) => page;
+
+/**
+ * Owns one Chat's projection load and delta subscription and returns a read
+ * of its scoped page. `select` narrows the read (PF-16): the result is
+ * compared field by field, so a caller that does not render turns passes a
+ * selector that drops them and a streamed token does not re-render it. Without
+ * `select` the whole page is returned for transcript readers.
+ */
 export function useAcpChatProjection(
+  enabled?: boolean,
+  boundChatId?: string | null,
+  mode?: "read" | "subscribe",
+): AcpChatPage | null;
+export function useAcpChatProjection<T>(
+  enabled: boolean,
+  boundChatId: string | null | undefined,
+  mode: "read" | "subscribe",
+  select: PageRead<T>,
+): T | null;
+export function useAcpChatProjection<T>(
   enabled = true,
   boundChatId?: string | null,
   mode: "read" | "subscribe" = "read",
-) {
+  select: PageRead<T> = wholePage as PageRead<T>,
+): T | null {
   const owners = useContext(AcpProjectionOwnerContext);
   const externallyOwned =
     mode === "subscribe" ||
     (!!boundChatId && owners?.has(boundChatId) === true);
-  const projectId = useWorkbenchStore((state) => state.project?.id ?? null);
-  const projectGeneration = useWorkbenchStore(
-    (state) => state.projectGeneration,
-  );
-  const nativeTransitionEpoch = useWorkbenchStore(
-    (state) => state.nativeTransitionEpoch,
-  );
-  const projectTransitioning = useWorkbenchStore(
-    (state) => state.projectTransitioning,
-  );
-  const activeTabId = useWorkbenchStore((state) => state.activeTabId);
-  const activeTabKind = useWorkbenchStore(
+  const projectId = useOpenProjectId();
+  const projectGeneration = useProjectGeneration();
+  const nativeTransitionEpoch = useNativeTransitionEpoch();
+  const projectTransitioning = useProjectTransitioning();
+  const activeTabId = useActiveTabId();
+  const activeTabKind = useChatWorkbench(
     (state) =>
       state.tabs.find((tab) => tab.id === state.activeTabId)?.kind ?? null,
   );
   const resolvedChatId =
     boundChatId ?? (activeTabKind === "chat" ? activeTabId : null);
   const store = acpProjectionStoreFor(boundChatId);
-  const page = useStore(store, (state) => state.page);
+  const selected = useStore(
+    store,
+    useShallow((state) => select(state.page)),
+  );
   const projectionScope = useStore(store, (state) => state.scope);
   const loadNonce = useStore(store, (state) => state.loadNonce);
   useEffect(() => {
@@ -223,21 +251,22 @@ export function useAcpChatProjection(
     store,
   ]);
 
+  const live =
+    projectionScope?.projectId === projectId &&
+    projectionScope.chatId === resolvedChatId &&
+    (mode === "read" ||
+      projectionScope.projectGeneration === String(projectGeneration));
+  const cachedPage =
+    mode === "read" && !live && projectId && resolvedChatId
+      ? (peekCachedAcpPage(projectId, resolvedChatId)?.page ?? null)
+      : null;
+  // Keyed on the cached page's identity, so a re-render keeps the read stable.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- select is a read
+  const cached = useMemo(() => select(cachedPage), [cachedPage]);
+
   if (!enabled || projectTransitioning || !projectId || !resolvedChatId) {
     return null;
   }
-  if (mode === "subscribe") {
-    return projectionScope?.projectId === projectId &&
-      projectionScope.projectGeneration === String(projectGeneration) &&
-      projectionScope.chatId === resolvedChatId
-      ? page
-      : null;
-  }
-  if (
-    projectionScope?.projectId === projectId &&
-    projectionScope.chatId === resolvedChatId
-  ) {
-    return page;
-  }
-  return peekCachedAcpPage(projectId, resolvedChatId)?.page ?? null;
+  if (live) return selected;
+  return mode === "subscribe" ? null : cached;
 }

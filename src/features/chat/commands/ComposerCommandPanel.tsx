@@ -1,11 +1,13 @@
 import { useId, useState, type RefObject } from "react";
-import { useStore } from "zustand";
 import "../../../styles/composer-command-panel.css";
 import { acpProjectionStoreFor } from "../../../app/acp/acpProjectionRegistry";
+import {
+  useAcpPageHead,
+  useAcpPageSelect,
+} from "../../../app/acp/acpPageSelectors";
 import { useChatAccessStore } from "../state/sessionAccessActions";
 import { useSessionAccessModeStore } from "../../../app/chat/sessionAccessModeStore";
 import { useHarnessSlice } from "../../harness";
-import type { AcpChatPage } from "../../../domain/acp";
 import type { SessionNotice } from "../../../domain/acp/acpProjection";
 import type { AcpCommandPanel } from "../../../domain/acp/acpCommand";
 import type { AcpUsageRequest } from "../../../domain/acp/acpUsage";
@@ -46,13 +48,11 @@ export function ComposerCommandPanel({
   onClose: () => void;
 }) {
   const id = useId();
-  const page = useStore(
-    acpProjectionStoreFor(boundChatId),
-    (state) => state.page,
-  );
   const isMcp = kind === "mcp";
-  // Keep the runtime captured at open; reopening picks a new one.
+  // Keep the runtime captured at open; reopening picks a new one. The page is
+  // read once here, so the open panel never subscribes to streamed deltas.
   const [request] = useState<AcpUsageRequest | null>(() => {
+    const page = acpProjectionStoreFor(boundChatId).getState().page;
     const session = page && currentSession(page);
     const context = currentContext(boundChatId);
     return session?.runtimeEpoch && session.residency === "hot" && context
@@ -86,7 +86,7 @@ export function ComposerCommandPanel({
         </ul>
       ) : null}
       {!isMcp ? (
-        <SessionStatus page={page} request={request} />
+        <SessionStatus chatId={boundChatId} request={request} />
       ) : request || !notices ? (
         <Mcp part="ComposerMcpServers" request={request} />
       ) : (
@@ -99,12 +99,16 @@ export function ComposerCommandPanel({
 }
 
 function SessionStatus({
-  page,
+  chatId,
   request,
 }: {
-  page: AcpChatPage | null;
+  chatId: string | undefined;
   request: AcpUsageRequest | null;
 }) {
+  // Narrow reads: the head ignores streamed turns; usage is the newest
+  // turn's usage object, which a streamed item delta keeps by identity.
+  const page = useAcpPageHead(chatId);
+  const context = useAcpPageSelect(chatId, currentChatUsage);
   const bid = page ? currentSession(page)?.bindingId : undefined;
   const config = page?.sessionConfig;
   const capabilities = useHarnessSlice(
@@ -123,7 +127,6 @@ function SessionStatus({
   const effective = chatAccessEffective(stored, candidates, chat);
   const access = candidates.find(({ id }) => id === effective)?.label;
   const model = confirmedComposerModel(config);
-  const context = currentChatUsage(page);
   const rows = [
     ["Model", model?.model],
     ["Effort", model?.effort],

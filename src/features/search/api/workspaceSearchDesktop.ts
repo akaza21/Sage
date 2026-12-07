@@ -1,11 +1,11 @@
 import type {
   WorkspaceSearchGateway,
   WorkspaceSearchRequest,
-} from "./workspaceSearchDomain";
-import { invokeNative } from "../../ports/nativeInvoke";
+} from "../workspaceSearchDomain";
+import { invokeNative } from "../../../ports/nativeInvoke";
 
 export const loadWorkspaceSearchChecks = () =>
-  import("./workspaceSearchDomain");
+  import("../workspaceSearchDomain");
 
 export type WorkspaceSearchInvoke = (
   command: string,

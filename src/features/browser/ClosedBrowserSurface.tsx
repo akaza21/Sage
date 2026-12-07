@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { useWorkbenchStore } from "../../app/store";
+import { useBrowserWorkbench } from "./state/selectors";
 import type { WorkbenchTab } from "../../domain/chat";
 import { closeBrowser, openBrowser } from "../../ports/nativeBrowserPort";
 import { isTauriRuntime } from "../../ports/nativeInvoke";
+import {
+  useProjectTransitioning,
+  useOpenProjectId,
+} from "../../app/workbenchReads";
 
 function sameProject(generation: number, projectId: string) {
-  const state = useWorkbenchStore.getState();
+  const state = useBrowserWorkbench.getState();
   return (
     state.projectGeneration === generation && state.project?.id === projectId
   );
@@ -16,7 +20,7 @@ async function reopenClosedBrowserTab(
   closedTabId: string,
   url?: string | null,
 ): Promise<string | undefined> {
-  const initial = useWorkbenchStore.getState();
+  const initial = useBrowserWorkbench.getState();
   const projectId = initial.project?.id;
   if (!projectId || initial.projectTransitioning) return undefined;
   if (!isTauriRuntime()) return "Requires the desktop app.";
@@ -28,7 +32,7 @@ async function reopenClosedBrowserTab(
       await closeBrowser(id);
       return undefined;
     }
-    useWorkbenchStore.setState((state) => {
+    useBrowserWorkbench.setState((state) => {
       const existing = state.tabs.find(
         (tab) => tab.id === closedTabId && tab.kind === "browser",
       );
@@ -64,11 +68,9 @@ async function reopenClosedBrowserTab(
 }
 
 export default function ClosedBrowserSurface({ tab }: { tab: WorkbenchTab }) {
-  const closeTab = useWorkbenchStore((state) => state.closeTab);
-  const projectId = useWorkbenchStore((state) => state.project?.id ?? null);
-  const projectTransitioning = useWorkbenchStore(
-    (state) => state.projectTransitioning,
-  );
+  const closeTab = useBrowserWorkbench((state) => state.closeTab);
+  const projectId = useOpenProjectId();
+  const projectTransitioning = useProjectTransitioning();
   const [error, setError] = useState<string | null>(null);
   const [restoring, setRestoring] = useState(true);
   const startedFor = useRef<string | null>(null);

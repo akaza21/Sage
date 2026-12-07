@@ -5,7 +5,14 @@ import {
   UNCONFIRMED_CHAT_ERROR,
 } from "../state/newChatDraftNavigation";
 import { draftOwnedChatId, type DraftImage } from "../state/newChatDraftSlice";
-import { useWorkbenchStore } from "../../../app/store";
+import {
+  useChatWorkbench,
+  usePendingFirstSend,
+  useChatHarnesses,
+  useChatSelectedHarnessId,
+  useChatHarnessModels,
+  useChatHarnessDiscoveryPhase,
+} from "../state/selectors";
 import { WorkbenchNewChatButton } from "../../../shared/state/workbenchSlots";
 import { ChatHome } from "./ChatHome";
 import { useComposerFocusHotkey } from "../composer/composerChrome";
@@ -14,6 +21,10 @@ import { ChatComposerRegion } from "../composer/ChatComposerRegion";
 import { preferredAvailableHarness } from "../../../domain/harness";
 import { harnessBlockReason } from "../harness-controls/harnessBlockReason";
 import { HarnessBlockNotice } from "../harness-controls/HarnessBlockNotice";
+import {
+  useProjectList,
+  useProjectTransitioning,
+} from "../../../app/workbenchReads";
 
 const unchangedSession = () => Promise.resolve();
 // Images taken just before Send join the draft before it is sent: Send waits
@@ -63,43 +74,37 @@ export function NewChatDraftSurface({
 }: {
   navigationCollapsed?: boolean;
 }) {
-  const draft = useWorkbenchStore((state) => state.newChatDraft);
-  const focusRequest = useWorkbenchStore((state) => state.draftFocusRequest);
-  const projects = useWorkbenchStore((state) => state.projects);
-  const harnesses = useWorkbenchStore((state) => state.harnesses);
-  const selectedHarnessId = useWorkbenchStore(
-    (state) => state.selectedHarnessId,
-  );
-  const models = useWorkbenchStore((state) => state.models);
-  const discoveryPhase = useWorkbenchStore(
-    (state) => state.harnessDiscoveryPhase,
-  );
+  const draft = useChatWorkbench((state) => state.newChatDraft);
+  const focusRequest = useChatWorkbench((state) => state.draftFocusRequest);
+  const projects = useProjectList();
+  const harnesses = useChatHarnesses();
+  const selectedHarnessId = useChatSelectedHarnessId();
+  const models = useChatHarnessModels();
+  const discoveryPhase = useChatHarnessDiscoveryPhase();
   // Set only while discovery has failed, which leaves no model to send with.
-  const discoveryError = useWorkbenchStore(
+  const discoveryError = useChatWorkbench(
     (state) => state.harnessDiscoveryError,
   );
-  const failureReason = useWorkbenchStore(
+  const failureReason = useChatWorkbench(
     (state) => state.harnessDiscoveryFailureReason,
   );
-  const projectHasFolder = useWorkbenchStore(
+  const projectHasFolder = useChatWorkbench(
     (state) => !!state.project?.roots.length,
   );
-  const transitioning = useWorkbenchStore(
-    (state) => state.projectTransitioning,
-  );
-  const pendingFirstSend = useWorkbenchStore((state) => state.pendingFirstSend);
+  const transitioning = useProjectTransitioning();
+  const pendingFirstSend = usePendingFirstSend();
   const {
     reloadNewChatDraft: reload,
     discardNewChatDraft: discard,
     updateNewChatDraft: update,
     selectDraftHarness: chooseHarness,
     selectDraftModel: chooseModel,
-  } = useWorkbenchStore.getState();
+  } = useChatWorkbench.getState();
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const surfaceRef = useRef<HTMLElement>(null);
   const imagePreviews = useDraftImagePreviews(draft?.images);
   const submitting = draft?.submission.status === "submitting";
-  const ownsChat = useWorkbenchStore((state) => !!draftOwnedChatId(state));
+  const ownsChat = useChatWorkbench((state) => !!draftOwnedChatId(state));
   const unconfirmed =
     draft?.submission.status === "unconfirmed" ||
     (draft?.submission.status === "submitting" &&
@@ -313,7 +318,7 @@ export function NewChatDraftSurface({
           newChat
           onSubmit={(event) => {
             event.preventDefault();
-            const send = useWorkbenchStore.getState().sendNewChatDraft;
+            const send = useChatWorkbench.getState().sendNewChatDraft;
             void (intake?.finally(send) ?? send());
           }}
           onTextChange={(text) => update({ text })}

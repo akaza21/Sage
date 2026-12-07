@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { listenNative } from "../../../ports/desktopRuntime";
-import { invokeNative, isTauriRuntime } from "../../../ports/nativeInvoke";
+import { isTauriRuntime } from "../../../ports/nativeInvoke";
+import { listDraftCommands } from "../api/chatApi";
 import {
   decodeCommandList,
   type AvailableAcpCommand,
@@ -18,10 +19,7 @@ export async function readDraftCommands(
   projectId: string | null,
 ): Promise<AvailableAcpCommand[] | null> {
   if (!isTauriRuntime()) return null;
-  const rows = await invokeNative<unknown>("list_draft_commands", {
-    harnessId,
-    projectId,
-  }).catch(() => null);
+  const rows = await listDraftCommands(harnessId, projectId).catch(() => null);
   return decodeCommandList({ revision: 1, commands: rows })?.commands ?? null;
 }
 

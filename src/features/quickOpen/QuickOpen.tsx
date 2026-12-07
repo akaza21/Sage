@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { useActiveOption } from "../../ui/listNavigation";
 import { useNativePageLayer } from "../../ui/nativePageLayers";
 
-import { useWorkbenchStore } from "../../app/store";
+import { useQuickOpenWorkbench } from "./state/selectors";
 
 import {
   nextQuickOpenStamp,
@@ -20,7 +20,7 @@ import { usesMetaModifier } from "../../ui/shortcutLabel";
 import { WorkbenchFileKindIcon as FileKindIcon } from "../../shared/state/workbenchSlots";
 import type * as PaletteCommandsModule from "./paletteCommands";
 import type { PaletteCommand } from "./paletteCommands";
-import { queryQuickOpen } from "./quickOpenGateway";
+import { queryQuickOpen } from "./api/quickOpenGateway";
 import { recentFiles } from "./quickOpenState";
 import { captureAgentChatReturnAnchor } from "../../app/chat/agentReturnAnchor";
 import type { WorkbenchWindowMode } from "../../shared/state/workbenchWindowMode";
@@ -59,10 +59,10 @@ export default function QuickOpen({
   windowMode?: WorkbenchWindowMode;
   onClose: () => void;
 }) {
-  const project = useWorkbenchStore((state) => state.project);
-  const epoch = useWorkbenchStore((state) => state.nativeTransitionEpoch);
+  const project = useQuickOpenWorkbench((state) => state.project);
+  const epoch = useQuickOpenWorkbench((state) => state.nativeTransitionEpoch);
   // The command list depends on the active tab.
-  useWorkbenchStore((state) => state.activeTabId);
+  useQuickOpenWorkbench((state) => state.activeTabId);
   const listId = useId();
   const [text, setText] = useState(seed);
   const [answer, setAnswer] = useState<Answer | null>(null);
@@ -106,7 +106,7 @@ export default function QuickOpen({
   };
 
   const open = (match: QuickOpenMatch | undefined) => {
-    const state = useWorkbenchStore.getState();
+    const state = useQuickOpenWorkbench.getState();
     const target = bareLine ? activeFile() : match;
     if (!projectId || !target) return;
     const resource = {

@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { useWorkbenchStore } from "../../app/store";
+import { useArtifactsWorkbench } from "./state/selectors";
 import type { ResourceRef } from "../../domain/resource";
 import { acpDesktop } from "../../services/acpDesktop";
 import { AlertTriangle, Info, ShieldCheck, Sparkles } from "../../ui/leanIcons";
 import { openPaneBrowser } from "../../app/chat/openAgentInEditor";
 import { openAgentPaneView } from "../../shared/state/agentPaneViewOpen";
-import { useChatArtifacts } from "./chatArtifactsStore";
+import { useChatArtifacts } from "../../shared/state/chatArtifactsStore";
 import { admitHttpWebUrl, type MarkdownPreviewDocument } from "../files";
 import type { AlertKind } from "./artifactAnchor";
 
@@ -93,10 +93,10 @@ export function useArtifactMarkdownLinks(
           ? resolvedLinks.links[index]
           : null;
       if (!hit) return;
-      const store = useWorkbenchStore.getState();
+      const store = useArtifactsWorkbench.getState();
       void store.openFile(hit.resource).then(() => {
         if (hit.lineNumber === null) return;
-        const latest = useWorkbenchStore.getState();
+        const latest = useArtifactsWorkbench.getState();
         void latest.openFileLocation({
           projectId,
           transitionEpoch: latest.nativeTransitionEpoch,

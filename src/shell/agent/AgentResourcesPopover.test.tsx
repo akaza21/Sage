@@ -12,7 +12,7 @@ import { useAgentChangesState } from "../../shared/state/agentChangesState";
 import { openAgentArtifact } from "../../app/chat/openAgentArtifact";
 import { useSubagentPaneStore } from "../../app/subagentPaneStore";
 import { useAgentPaneViews } from "../../shared/state/agentPaneViews";
-import { useChatArtifactsStore } from "../../features/artifacts/chatArtifactsStore";
+import { useChatArtifactsStore } from "../../shared/state/chatArtifactsStore";
 import type { AcpChatPage, AcpItem } from "../../domain/acp";
 import { chatTab, harness } from "../../test/factories";
 

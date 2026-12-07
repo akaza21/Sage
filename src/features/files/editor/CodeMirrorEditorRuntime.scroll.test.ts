@@ -3,7 +3,7 @@ import { EditorView } from "@codemirror/view";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { settleLazyModules } from "../../../test/settleLazyModules";
-import { DEFAULT_EDITOR_APPEARANCE } from "./editorAppearance";
+import { DEFAULT_EDITOR_APPEARANCE } from "../../../domain/editorAppearance";
 import { createCodeMirrorEditorRuntime } from "./CodeMirrorEditorRuntime";
 
 const EDITING = {

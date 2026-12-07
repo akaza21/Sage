@@ -1,4 +1,9 @@
-import { useWorkbenchStore } from "../../../app/store";
+import {
+  useFilesWorkbench,
+  useSelectedResource,
+  useDirectoryListings,
+  useExpandedDirectories,
+} from "../state/selectors";
 import { selectOpenProject } from "../../../app/workbenchSelectors";
 import { childResource } from "../../../domain/resourceIdentity";
 import { lucideIcon } from "../../../ui/leanIconCore";
@@ -10,6 +15,11 @@ import {
 } from "./explorerActionDialogController";
 import { NewFileControl, NewFolderControl } from "./NewFileControl";
 import { explorerCreateParent } from "./newFileContract";
+import {
+  useProjectTransitioning,
+  useWorkbenchTabs,
+  useActiveTabId,
+} from "../../../app/workbenchReads";
 
 const CollapseAllIcon = lucideIcon("chevrons-down-up", [
   "m7 20 5-5 5 5",
@@ -17,16 +27,14 @@ const CollapseAllIcon = lucideIcon("chevrons-down-up", [
 ]);
 
 export function ExplorerActions() {
-  const project = useWorkbenchStore(selectOpenProject);
-  const projectTransitioning = useWorkbenchStore(
-    (state) => state.projectTransitioning,
-  );
-  const selectedRootId = useWorkbenchStore((state) => state.selectedRootId);
-  const selectedResource = useWorkbenchStore((state) => state.selectedResource);
-  const tabs = useWorkbenchStore((state) => state.tabs);
-  const activeTabId = useWorkbenchStore((state) => state.activeTabId);
-  const listings = useWorkbenchStore((state) => state.directoryListings);
-  const expanded = useWorkbenchStore((state) => state.expandedDirectories);
+  const project = useFilesWorkbench(selectOpenProject);
+  const projectTransitioning = useProjectTransitioning();
+  const selectedRootId = useFilesWorkbench((state) => state.selectedRootId);
+  const selectedResource = useSelectedResource();
+  const tabs = useWorkbenchTabs();
+  const activeTabId = useActiveTabId();
+  const listings = useDirectoryListings();
+  const expanded = useExpandedDirectories();
   const parent = project
     ? explorerCreateParent(
         project,
@@ -51,7 +59,7 @@ export function ExplorerActions() {
 
   const refreshExplorer = () => {
     if (!project || projectTransitioning) return;
-    const loadDirectory = useWorkbenchStore.getState().loadDirectory;
+    const loadDirectory = useFilesWorkbench.getState().loadDirectory;
     for (const root of project.roots) {
       if (root.availability === "available") {
         void loadDirectory(childResource(root.id), true);
@@ -67,7 +75,7 @@ export function ExplorerActions() {
   };
 
   const collapseAllFolders = () => {
-    useWorkbenchStore.setState({ expandedDirectories: {} });
+    useFilesWorkbench.setState({ expandedDirectories: {} });
   };
 
   return (

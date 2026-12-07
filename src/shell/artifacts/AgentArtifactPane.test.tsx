@@ -25,7 +25,7 @@ vi.mock("../../services/acpChildTranscript", () => ({
   subscribeChildProjectionChanges: async () => () => undefined,
 }));
 
-vi.mock("../../features/preview/previewDesktop", () => ({
+vi.mock("../../features/preview/api/previewDesktop", () => ({
   discoverPreviewTargets: previewBridge.discover,
   getPreviewHealth: previewBridge.health,
   previewDesktopAvailable: previewBridge.available,

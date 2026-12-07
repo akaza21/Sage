@@ -4,7 +4,7 @@ import { EditorState, Text, type Extension } from "@codemirror/state";
 import { EditorView, runScopeHandlers } from "@codemirror/view";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { DEFAULT_EDITOR_APPEARANCE } from "./editorAppearance";
+import { DEFAULT_EDITOR_APPEARANCE } from "../../../domain/editorAppearance";
 import { createCodeMirrorEditorRuntime } from "./CodeMirrorEditorRuntime";
 
 function runtimeForPath(

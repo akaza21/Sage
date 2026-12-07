@@ -5,7 +5,11 @@ import {
   AgentChatOwnerScopeContext,
   usePinnedAgentChatOwner,
 } from "../../app/chat/agentChatOwner";
-import { useWorkbenchStore } from "../../app/store";
+import {
+  useCachedTabDiff,
+  useDiffCommentBusy,
+  useDiffWorkbench,
+} from "./state/selectors";
 import { acpProjectionStoreFor } from "../../app/acp/acpProjectionRegistry";
 import { snapshotProjectionRevision } from "../../app/snapshotProjection";
 import { diffCacheKey } from "../../domain/diffIdentity";
@@ -22,6 +26,12 @@ import { Notice } from "../../ui/Notice";
 import { ResourceStateNotice } from "../../ui/ResourceStateNotice";
 import { DiffHunks } from "./DiffHunks";
 import { DiffLineCommentComposer } from "./DiffLineCommentComposer";
+import {
+  useOpenProject,
+  useProjectGeneration,
+  useProjectTransitioning,
+} from "../../app/workbenchReads";
+import { useGitStatus } from "../git";
 
 export function DiffSurface({
   tab,
@@ -56,13 +66,9 @@ function SnapshotDiffSurface({
   commentEnabled: boolean;
   hostHeader: boolean;
 }) {
-  const project = useWorkbenchStore((state) => state.project);
-  const projectGeneration = useWorkbenchStore(
-    (state) => state.projectGeneration,
-  );
-  const projectTransitioning = useWorkbenchStore(
-    (state) => state.projectTransitioning,
-  );
+  const project = useOpenProject();
+  const projectGeneration = useProjectGeneration();
+  const projectTransitioning = useProjectTransitioning();
   const ref = tab.diffRef!;
   const current = acpProjectionStoreFor(ref.chatId)(
     (projection) =>
@@ -98,19 +104,13 @@ function DiffDocument({
   const inChatScope = useContext(AgentChatOwnerScopeContext);
   const focusedChatId = usePinnedAgentChatOwner();
   const { captureChatOwnership, attachChatContext, loadDiff, openFile } =
-    useWorkbenchStore.getState();
-  const commentBusy = useWorkbenchStore((state) =>
-    focusedChatId ? (state.chatUiById[focusedChatId]?.sending ?? false) : true,
-  );
+    useDiffWorkbench.getState();
+  const commentBusy = useDiffCommentBusy(focusedChatId);
   const { resource: tabResource, repository: tabRepository, diffRef } = tab;
   const snapshot = isSnapshotDiffTab(tab);
   const path = tabResource?.relativePath ?? tab.title;
-  const repositories = useWorkbenchStore((state) => state.repositories);
-  const cached = useWorkbenchStore((state) =>
-    tabResource
-      ? state.diffs[diffCacheKey(tabRepository, tabResource, diffRef)]
-      : undefined,
-  );
+  const repositories = useGitStatus();
+  const cached = useCachedTabDiff(tabRepository, tabResource, diffRef);
   const diff = unavailable
     ? {
         phase: "error" as const,
@@ -165,7 +165,7 @@ function DiffDocument({
     // The mounted, enabled Refresh button owns the availability checks.
     if (!tabResource) return;
     const key = diffCacheKey(tabRepository, tabResource, diffRef);
-    useWorkbenchStore.setState((state) => {
+    useDiffWorkbench.setState((state) => {
       const diffs = { ...state.diffs };
       delete diffs[key];
       return { diffs };

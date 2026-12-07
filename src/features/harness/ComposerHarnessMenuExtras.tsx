@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { useWorkbenchStore } from "../../app/store";
+import { useHarnessWorkbench, useHarnesses } from "./state/selectors";
 import { errorMessage } from "../../domain/errors";
 import type { HarnessDefinition } from "../../domain/harness";
 import { notInstalledHarnesses } from "../../domain/harnessAvailability";
@@ -13,6 +13,7 @@ import {
   subscribeHarnessSignIn,
 } from "./harnessSignIn";
 import { refreshHarnessDiscovery } from "./refreshHarnessDiscovery";
+import { useNativeTransitionEpoch } from "../../app/workbenchReads";
 
 export const MAX_LISTED = 32;
 
@@ -21,9 +22,9 @@ export const openHarnessSettings = () =>
 
 /** Subscribes a harness status view to sign-in checks while visible. */
 export function useHarnessSignIn(recheckOnFocus = false) {
-  const harnesses = useWorkbenchStore((state) => state.harnesses);
-  const projectId = useWorkbenchStore((state) => state.project?.id);
-  const epoch = useWorkbenchStore((state) => state.nativeTransitionEpoch);
+  const harnesses = useHarnesses();
+  const projectId = useHarnessWorkbench((state) => state.project?.id);
+  const epoch = useNativeTransitionEpoch();
   useSyncExternalStore(subscribeHarnessSignIn, harnessSignInRevision);
   useEffect(() => {
     if (!isTauriRuntime()) return;
@@ -108,7 +109,7 @@ export function ComposerHarnessMenuExtras({
 }: {
   disabled?: boolean;
 }) {
-  const harnesses = useWorkbenchStore((state) => state.harnesses);
+  const harnesses = useHarnesses();
   return (
     <div className="composer__harness-extras">
       <NotInstalledHarnesses harnesses={harnesses} />

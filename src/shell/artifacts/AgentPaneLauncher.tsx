@@ -10,6 +10,7 @@ import { useStore } from "zustand";
 import { MessageSquare, Search } from "../../ui/leanIcons";
 import type { AcpChatPage } from "../../domain/acp/acpProjection";
 import { acpProjectionStoreFor } from "../../app/acp/acpProjectionRegistry";
+import { useAcpStructuralPage } from "../../app/acp/acpPageSelectors";
 import { validFocusedSubagentPage } from "../../app/subagentPaneStore";
 import { useWorkbenchStore } from "../../app/store";
 import { useTerminalDockStore } from "../../app/terminalDockStore";
@@ -26,7 +27,7 @@ import {
 import { useAgentChangesState } from "../../shared/state/agentChangesState";
 import { openAgentPaneView } from "../../shared/state/agentPaneViewOpen";
 import { selectAgentPaneView } from "../../shared/state/agentPaneViews";
-import { useChatArtifacts } from "../../features/artifacts/chatArtifactsStore";
+import { useChatArtifacts } from "../../shared/state/chatArtifactsStore";
 import {
   AgentToolsContext,
   AgentToolsPart,
@@ -52,7 +53,8 @@ export function useOverviewPage(chatId: string) {
   const transitioning = useWorkbenchStore(
     (state) => state.projectTransitioning,
   );
-  const page = useStore(acpProjectionStoreFor(chatId), (state) => state.page);
+  // Task resources, subagents and counts derive from turn structure only.
+  const page = useAcpStructuralPage(chatId);
   const scope = useStore(acpProjectionStoreFor(chatId), (state) => state.scope);
   const validPage = validFocusedSubagentPage(
     page,

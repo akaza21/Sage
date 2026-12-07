@@ -1,4 +1,4 @@
-import { useWorkbenchStore } from "../../app/store";
+import { useQuickOpenWorkbench } from "./state/selectors";
 import type { WorkbenchWindowMode } from "../../shared/state/workbenchWindowMode";
 import { highlightRuns, shortcutKeys } from "./quickOpenDomain";
 
@@ -38,7 +38,7 @@ export function focusBack(
 }
 
 export function activeFile() {
-  const state = useWorkbenchStore.getState();
+  const state = useQuickOpenWorkbench.getState();
   const tab = state.tabs.find((item) => item.id === state.activeTabId);
   return tab?.kind === "file" ? tab.resource : undefined;
 }

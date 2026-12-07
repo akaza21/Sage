@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { useStore } from "zustand";
 import { useWorkbenchStore } from "../../app/store";
-import { acpProjectionStoreFor } from "../../app/acp/acpProjectionRegistry";
+import { useAcpPageHead } from "../../app/acp/acpPageSelectors";
 import { readBackgroundTaskOutput } from "../../services/acpBackgroundTaskOutput";
 import { controlAcpSession } from "../../services/acpSessionSurface";
 import { useUsageRequest } from "../../features/chat/agent";
@@ -47,7 +46,7 @@ export function BackgroundTaskOutput({
   chatId: string;
   taskId: string;
 }) {
-  const page = useStore(acpProjectionStoreFor(chatId), (state) => state.page);
+  const page = useAcpPageHead(chatId);
   const paneTitle = useAgentPaneViews(
     (s) =>
       s.views.find((v) => v.chatId === chatId && v.source === taskId)?.title,

@@ -1,4 +1,4 @@
-import { useWorkbenchStore } from "../../../../app/store";
+import { useChatWorkbench } from "../../state/selectors";
 import { resourceKey } from "../../../../domain/resourceIdentity";
 import type { ResourceRef } from "../../../../domain/resource";
 import { acpDesktop } from "../../../../services/acpDesktop";
@@ -322,7 +322,7 @@ export async function resolveMarkdownRefs(
   links: (ResolvedChatFileRef | null)[];
   inlineRefs: ReadonlyMap<string, ResolvedInlineRef>;
 }> {
-  const getWb = useWorkbenchStore.getState;
+  const getWb = useChatWorkbench.getState;
   const wb = getWb();
   const rootKey =
     wb.project?.id === projectId

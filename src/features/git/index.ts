@@ -6,3 +6,4 @@ export {
   useRootGitDecorations,
 } from "./gitDecorationsGate";
 export type { RepositoryMutationError } from "./state/repositoryMutationSlice";
+export { useGitStatus } from "./state/selectors";

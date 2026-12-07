@@ -1,5 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react";
-import { invokeNative, isTauriRuntime } from "../../../ports/nativeInvoke";
+import { isTauriRuntime } from "../../../ports/nativeInvoke";
+import { setModelStarredNative, getStarredModels } from "../api/chatApi";
 
 const EMPTY: readonly string[] = [];
 const snap = () => byBinding;
@@ -21,18 +22,17 @@ export function toggleModelStarred(bindingId: string, modelId: string): void {
   const rest = prev.filter((id) => id !== modelId);
   put(bindingId, starred ? [modelId, ...rest].slice(0, 50) : rest);
   if (!isTauriRuntime()) return;
-  void invokeNative<string[]>("set_model_starred", {
-    bindingId,
-    modelId,
-    starred,
-  }).then((s) => Array.isArray(s) && put(bindingId, s), noop);
+  void setModelStarredNative(bindingId, modelId, starred).then(
+    (s) => Array.isArray(s) && put(bindingId, s),
+    noop,
+  );
 }
 
 export function useAllStarredModels(): Readonly<Record<string, string[]>> {
   useEffect(() => {
     if (loaded || !isTauriRuntime()) return;
     loaded = true;
-    void invokeNative<Record<string, string[]>>("get_starred_models").then(
+    void getStarredModels().then(
       (d) => d && typeof d === "object" && set(d),
       noop,
     );

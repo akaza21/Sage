@@ -1,7 +1,7 @@
 import { ArrowRightLeft } from "../../../ui/leanIcons";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 
-import { useWorkbenchStore } from "../../../app/store";
+import { useChatWorkbench } from "../state/selectors";
 import type { AcpChatPage } from "../../../domain/acp";
 import {
   buildChatHandoffDraft,
@@ -12,6 +12,14 @@ import { chatDisplayTitle } from "../../../domain/chatTitle";
 import { errorMessage } from "../../../domain/errors";
 import type { ChatMessage } from "../../../domain/chat";
 import { HandoffPart } from "../lazyParts";
+import {
+  useOpenProject,
+  useProjectGeneration,
+  useNativeTransitionEpoch,
+  useWorkbenchTabs,
+  useActiveTabId,
+  useProjectTransitioning,
+} from "../../../app/workbenchReads";
 
 interface ChatHandoffControlProps {
   acpPage: AcpChatPage | null;
@@ -50,18 +58,12 @@ export function ChatHandoffControl({
   returnFocusRef,
   onReturnFocus,
 }: ChatHandoffControlProps) {
-  const project = useWorkbenchStore((state) => state.project);
-  const projectGeneration = useWorkbenchStore(
-    (state) => state.projectGeneration,
-  );
-  const transitionEpoch = useWorkbenchStore(
-    (state) => state.nativeTransitionEpoch,
-  );
-  const tabs = useWorkbenchStore((state) => state.tabs);
-  const activeTabId = useWorkbenchStore((state) => state.activeTabId);
-  const projectTransitioning = useWorkbenchStore(
-    (state) => state.projectTransitioning,
-  );
+  const project = useOpenProject();
+  const projectGeneration = useProjectGeneration();
+  const transitionEpoch = useNativeTransitionEpoch();
+  const tabs = useWorkbenchTabs();
+  const activeTabId = useActiveTabId();
+  const projectTransitioning = useProjectTransitioning();
   const [intent, setIntent] = useState<ChatHandoffIntent | null>(null);
   const [handoffError, setHandoffError] = useState<string | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
@@ -90,7 +92,7 @@ export function ChatHandoffControl({
     );
   useEffect(() => {
     if (!intent) return;
-    return useWorkbenchStore.subscribe((state) => {
+    return useChatWorkbench.subscribe((state) => {
       if (
         state.projectTransitioning ||
         state.project?.id !== intent.projectId ||

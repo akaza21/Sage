@@ -10,7 +10,7 @@ import {
   stopPreviewTarget,
   type PreviewDiscoveryRequest,
   type PreviewTargetRef,
-} from "./previewDesktop";
+} from "./api/previewDesktop";
 import { installTauriInternals } from "../../test/tauri";
 
 const request = {

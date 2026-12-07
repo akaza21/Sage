@@ -7,7 +7,7 @@ import {
 } from "react";
 import { FilePlus2, FolderPlus } from "../../../ui/leanIcons";
 
-import { useWorkbenchStore } from "../../../app/store";
+import { useFilesWorkbench } from "../state/selectors";
 import { sameResource } from "../../../domain/resourceIdentity";
 import type { ResourceRef } from "../../../domain/resource";
 import {
@@ -16,6 +16,7 @@ import {
 } from "./explorerActionDialogController";
 import { validateNewFilePath } from "./newFileContract";
 import { previewParentPath, ResourceInlineForm } from "./ResourceInlineForm";
+import { useProjectTransitioning } from "../../../app/workbenchReads";
 
 function NewEntryControl({
   parent,
@@ -26,16 +27,14 @@ function NewEntryControl({
   rootName: string | null;
   kind: "file" | "folder";
 }) {
-  const projectTransitioning = useWorkbenchStore(
-    (state) => state.projectTransitioning,
-  );
-  const inFlight = useWorkbenchStore((state) =>
+  const projectTransitioning = useProjectTransitioning();
+  const inFlight = useFilesWorkbench((state) =>
     kind === "file" ? state.fileCreateInFlight : state.folderCreateInFlight,
   );
-  const nativeError = useWorkbenchStore((state) =>
+  const nativeError = useFilesWorkbench((state) =>
     kind === "file" ? state.fileCreateError : state.folderCreateError,
   );
-  const clearError = useWorkbenchStore((state) =>
+  const clearError = useFilesWorkbench((state) =>
     kind === "file" ? state.clearFileCreateError : state.clearFolderCreateError,
   );
   const [open, setOpen] = useState(false);
@@ -62,7 +61,7 @@ function NewEntryControl({
 
   useEffect(() => {
     if (!open || !scope) return;
-    return useWorkbenchStore.subscribe((state) => {
+    return useFilesWorkbench.subscribe((state) => {
       if (!isExplorerScopeCurrent(state, scope)) {
         close(false, true);
       }
@@ -82,12 +81,12 @@ function NewEntryControl({
       return;
     }
     setLocalError(null);
-    const state = useWorkbenchStore.getState();
+    const state = useFilesWorkbench.getState();
     const before = state.activeEditor;
     const create =
       kind === "file" ? state.createProjectFile : state.createProjectFolder;
     if (!(await create(parent, basename))) return;
-    const opened = useWorkbenchStore.getState().activeEditor;
+    const opened = useFilesWorkbench.getState().activeEditor;
     if (
       kind === "file" &&
       opened?.phase === "ready" &&
@@ -116,7 +115,7 @@ function NewEntryControl({
         title={parent ? `New ${label}` : "Select an available project root"}
         disabled={!parent || projectTransitioning}
         onClick={() => {
-          const state = useWorkbenchStore.getState();
+          const state = useFilesWorkbench.getState();
           if (!state.project) return;
           clearError();
           setScope({

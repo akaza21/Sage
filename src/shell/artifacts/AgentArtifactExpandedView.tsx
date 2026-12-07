@@ -68,7 +68,6 @@ export interface AgentArtifactExpandedViewProps {
   focusedRuntimeEpoch: string | null;
   focusedChatId: string | null;
   focusedPage: AcpChatPage | null;
-  nativeTransitionEpoch: number;
   selectedPosition: number;
   availableTargets: readonly AgentArtifactTarget[];
   stepArtifact: (direction: -1 | 1) => void;
@@ -139,7 +138,6 @@ export function AgentArtifactExpandedView(
     focusedRuntimeEpoch,
     focusedChatId,
     focusedPage,
-    nativeTransitionEpoch,
     selectedPosition,
     availableTargets,
     stepArtifact,
@@ -272,7 +270,10 @@ export function AgentArtifactExpandedView(
               chatId={focusedChatId}
             />
           ) : null}
-          {subagentSelected && focusedPage && subagentTarget ? (
+          {subagentSelected &&
+          focusedChatId &&
+          focusedPage &&
+          subagentTarget ? (
             <Suspense
               fallback={
                 <p role="status" className="load-delay">
@@ -281,9 +282,8 @@ export function AgentArtifactExpandedView(
               }
             >
               <SubagentPart
-                part="SubagentSurface"
-                page={focusedPage}
-                projectGeneration={String(nativeTransitionEpoch)}
+                part="LiveSubagentSurface"
+                chatId={focusedChatId}
                 itemId={subagentTarget.itemId}
                 agentKey={subagentTarget.agentKey}
               />

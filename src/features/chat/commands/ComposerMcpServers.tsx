@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useWorkbenchStore } from "../../../app/store";
+import { useChatWorkbench } from "../state/selectors";
 import {
   mcpReconnectOffered,
   mcpSignInOffered,
@@ -212,7 +212,7 @@ export function ComposerMcpServers({
                           type="button"
                           className="pill-button pill-button--inline"
                           onClick={() => {
-                            const wb = useWorkbenchStore;
+                            const wb = useChatWorkbench;
                             const handoff = {
                               projectId: request.projectId,
                               projectGeneration: String(

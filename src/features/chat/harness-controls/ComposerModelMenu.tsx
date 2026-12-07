@@ -5,7 +5,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { useWorkbenchStore } from "../../../app/store";
+import { useChatWorkbench } from "../state/selectors";
 import type {
   AcpConfigOption,
   AcpConfigValue,
@@ -104,7 +104,7 @@ function UnifiedComposerModelBody(
   const listWrapRef = useRef<HTMLDivElement>(null);
   const allStarred = useAllStarredModels();
 
-  const activePhase = useWorkbenchStore((s) =>
+  const activePhase = useChatWorkbench((s) =>
     u.selectedHarnessId === s.selectedHarnessId
       ? s.harnessDiscoveryPhase
       : (u.discoveryPhase ?? "ready"),
@@ -232,7 +232,7 @@ function UnifiedComposerModelBody(
               type="button"
               className="button button--compact"
               onClick={() => {
-                const state = useWorkbenchStore.getState();
+                const state = useChatWorkbench.getState();
                 void state.openNewChatDraft(
                   state.project?.isInternal ? null : state.project?.id,
                 );

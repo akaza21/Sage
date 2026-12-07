@@ -1,10 +1,10 @@
-import { useWorkbenchStore } from "../../../app/store";
+import { useChatWorkbench } from "../state/selectors";
 import { resourceKey } from "../../../domain/resourceIdentity";
 import { ChevronRight, Files } from "../../../ui/leanIcons";
 
 export function EditSummary() {
-  const changes = useWorkbenchStore((state) => state.turnChanges);
-  const openDiff = useWorkbenchStore((state) => state.openDiff);
+  const changes = useChatWorkbench((state) => state.turnChanges);
+  const openDiff = useChatWorkbench((state) => state.openDiff);
 
   if (changes.length === 0) {
     return null;

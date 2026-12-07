@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { snapshotProjectionRevision } from "../../app/snapshotProjection";
-import { useWorkbenchStore } from "../../app/store";
+import { useDiffCommentBusy, useDiffWorkbench } from "./state/selectors";
 import type { DiffLineCommentContext } from "../../domain/attachedContext";
 import { resourceKey } from "../../domain/resourceIdentity";
 import type { DiffLine, FileDiff } from "../../domain/editor";
@@ -32,7 +32,7 @@ export function ChangesFileDiff({
   showHeader?: boolean;
   refreshRevision?: number;
 }) {
-  const projectId = useWorkbenchStore((state) => state.project?.id ?? "");
+  const projectId = useDiffWorkbench((state) => state.project?.id ?? "");
   const resourceId = resourceKey(entry.resource);
   const cacheKey = entry.diffRef
     ? `snap:${JSON.stringify(entry.diffRef)}`
@@ -59,11 +59,7 @@ export function ChangesFileDiff({
   const error = result?.key === key ? result.error : "";
 
   const effectiveChatId = chatId ?? entry.diffRef?.chatId ?? null;
-  const commentBusy = useWorkbenchStore((state) =>
-    effectiveChatId
-      ? (state.chatUiById[effectiveChatId]?.sending ?? false)
-      : true,
-  );
+  const commentBusy = useDiffCommentBusy(effectiveChatId);
   const canComment = Boolean(
     effectiveChatId &&
     !commentBusy &&
@@ -72,14 +68,14 @@ export function ChangesFileDiff({
 
   const addDiffComment = (context: DiffLineCommentContext) => {
     if (!canComment || !effectiveChatId) return false;
-    const state = useWorkbenchStore.getState();
+    const state = useDiffWorkbench.getState();
     const intent = state.captureChatOwnership(effectiveChatId);
     return intent ? state.attachChatContext(intent, context) : false;
   };
 
   const addWorkingTreeNote = (note: WorkingTreeLineNote) => {
     if (!canComment || !effectiveChatId) return false;
-    const state = useWorkbenchStore.getState();
+    const state = useDiffWorkbench.getState();
     const intent = state.captureChatOwnership(effectiveChatId);
     if (!intent) return false;
     const existing = state.chatUiById[effectiveChatId]?.composerText ?? "";
@@ -96,7 +92,7 @@ export function ChangesFileDiff({
       return;
     }
     let cancelled = false;
-    const { getState } = useWorkbenchStore;
+    const { getState } = useDiffWorkbench;
     const initial = getState();
     const activeProjectId = initial.project?.id;
     const generation = initial.projectGeneration;

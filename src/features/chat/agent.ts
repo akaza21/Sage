@@ -30,7 +30,7 @@ export {
   pinUnreadAckIds,
 } from "./acp/projection/chatUnread";
 export { useAcpChatLiveSnapshot } from "./acp/projection/useAcpChatLiveSnapshot";
-export { useUsageRequest } from "./acp/projection/useUsageRequest";
+export { useUsageRequest } from "./acp/projection/chatUsage";
 export { currentOrLatestTurn } from "./acp/turns/statusSemantics";
 export { itemOwnershipMatches } from "./acp/turns/turnOwnerHelpers";
 export { CommandPanelPart } from "./lazy/commandPanelPart";

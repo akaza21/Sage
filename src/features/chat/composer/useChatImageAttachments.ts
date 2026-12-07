@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useWorkbenchStore } from "../../../app/store";
+import { useChatWorkbench } from "../state/selectors";
 import {
   attachedContextKey,
   type AttachedContext,
@@ -10,7 +10,7 @@ const transfer = () => import("./chatImageTransfer");
 
 // The store and the chat that owns this composer, captured for one action.
 function capture(chatId: string | undefined) {
-  const state = useWorkbenchStore.getState();
+  const state = useChatWorkbench.getState();
   const owner = chatId ?? state.activeTabId ?? undefined;
   return { state, intent: owner ? state.captureChatOwnership(owner) : null };
 }
@@ -152,7 +152,7 @@ export function useChatImageAttachments(
       const { uploadChatImages } = await transfer();
       await uploadChatImages(intent, files);
       const current =
-        useWorkbenchStore.getState().chatUiById[intent.chatId]
+        useChatWorkbench.getState().chatUiById[intent.chatId]
           ?.attachedContext ?? [];
       let attached = false;
       for (const context of current) {
@@ -173,7 +173,7 @@ export function useChatImageAttachments(
       }
       if (attached) publish();
     } catch (error) {
-      useWorkbenchStore.getState().setChatActionState(intent, {
+      useChatWorkbench.getState().setChatActionState(intent, {
         sending: false,
         error:
           error instanceof Error ? error.message : "Could not attach image.",
@@ -219,11 +219,11 @@ export function useChatImageAttachments(
       })
       .catch(() => {
         removing.current.delete(id);
-        if (!useWorkbenchStore.getState().attachChatContext(intent, image)) {
+        if (!useChatWorkbench.getState().attachChatContext(intent, image)) {
           release(id);
           publish();
         }
-        useWorkbenchStore.getState().setChatActionState(intent, {
+        useChatWorkbench.getState().setChatActionState(intent, {
           sending: false,
           error: "Could not retire the removed image.",
         });

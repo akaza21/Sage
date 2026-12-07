@@ -1,22 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { errorMessage } from "../../domain/errors";
-import { invokeNative, isTauriRuntime } from "../../ports/nativeInvoke";
-
-let browserEnabled = true;
-
-function harnessUpdateCheck(): Promise<boolean> {
-  return isTauriRuntime()
-    ? invokeNative("harness_update_check")
-    : Promise.resolve(browserEnabled);
-}
-
-function harnessSetUpdateCheck(enabled: boolean): Promise<boolean> {
-  if (isTauriRuntime())
-    return invokeNative("harness_set_update_check", { enabled });
-  browserEnabled = enabled;
-  return Promise.resolve(enabled);
-}
+import { harnessSetUpdateCheck, harnessUpdateCheck } from "./api/settingsApi";
 
 /** Compact npm update-check toggle in the Harnesses toolbar. */
 export function HarnessUpdateCheckSetting() {

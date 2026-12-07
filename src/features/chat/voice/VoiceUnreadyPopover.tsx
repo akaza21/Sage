@@ -17,10 +17,13 @@ import {
   openVoiceSettings,
   startVoiceModelDownload,
 } from "./voiceDownloadActions";
-import { invokeNative, isTauriRuntime } from "../../../ports/nativeInvoke";
+import { isTauriRuntime } from "../../../ports/nativeInvoke";
+import { voiceNativeInvoke, type VoiceNativeInvoke } from "../api/chatApi";
 import "./voice-unready-popover.css";
 
-export async function refreshVoiceStatus(invoke: typeof invokeNative) {
+export async function refreshVoiceStatus(
+  invoke: VoiceNativeInvoke = voiceNativeInvoke,
+) {
   if (!isTauriRuntime()) {
     useVoiceStatusStore.setState({
       loaded: true,
@@ -47,7 +50,7 @@ export async function refreshVoiceStatus(invoke: typeof invokeNative) {
   }
 }
 
-const refreshAfterDownload = () => refreshVoiceStatus(invokeNative);
+const refreshAfterDownload = () => refreshVoiceStatus();
 
 export default function VoiceUnreadyPopover({
   id,

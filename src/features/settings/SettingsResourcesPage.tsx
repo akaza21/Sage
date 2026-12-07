@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { errorMessage } from "../../domain/errors";
-import { invokeNative, isTauriRuntime } from "../../ports/nativeInvoke";
+import { isTauriRuntime } from "../../ports/nativeInvoke";
+import {
+  getResourceTelemetryHistory,
+  getResourceTelemetrySnapshot,
+  setResourceMonitorActive,
+} from "./api/settingsApi";
 import { Notice } from "../../ui/Notice";
 import { RefreshCw } from "../../ui/leanIcons";
 import {
@@ -96,13 +101,8 @@ export function SettingsResourcesPage() {
     inFlight.current = true;
     if (manual) setRefreshing(true);
     try {
-      const nextSnapshot = await invokeNative<ResourceSnapshot>(
-        "get_resource_telemetry_snapshot",
-      );
-      const nextHistory = await invokeNative<ResourceHistoryResponse>(
-        "get_resource_telemetry_history",
-        { windowMs: windowRef.current },
-      );
+      const nextSnapshot = await getResourceTelemetrySnapshot();
+      const nextHistory = await getResourceTelemetryHistory(windowRef.current);
       setSnapshot(nextSnapshot);
       setHistory(nextHistory);
       setNowMs(Date.now());
@@ -118,7 +118,7 @@ export function SettingsResourcesPage() {
   useEffect(() => {
     if (!native) return;
     let alive = true;
-    void invokeNative("set_resource_monitor_active", { active: true })
+    void setResourceMonitorActive(true)
       .then(() => {
         if (alive) return poll(false);
       })
@@ -133,9 +133,7 @@ export function SettingsResourcesPage() {
       alive = false;
       window.clearInterval(sampleTimer);
       window.clearInterval(clockTimer);
-      void invokeNative("set_resource_monitor_active", { active: false }).catch(
-        () => {},
-      );
+      void setResourceMonitorActive(false).catch(() => {});
     };
   }, [native, poll]);
 
@@ -143,10 +141,7 @@ export function SettingsResourcesPage() {
     windowRef.current = nextWindowMs;
     setWindowMs(nextWindowMs);
     if (!native) return;
-    void invokeNative<ResourceHistoryResponse>(
-      "get_resource_telemetry_history",
-      { windowMs: nextWindowMs },
-    )
+    void getResourceTelemetryHistory(nextWindowMs)
       .then((next) => setHistory(next))
       .catch((cause) => setError(errorMessage(cause)));
   };

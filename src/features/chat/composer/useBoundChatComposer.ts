@@ -1,5 +1,5 @@
 import { useCallback } from "react";
-import { useWorkbenchStore } from "../../../app/store";
+import { useChatWorkbench } from "../state/selectors";
 import type { AcpChatPage } from "../../../domain/acp";
 import { useChatImageAttachments } from "./useChatImageAttachments";
 
@@ -9,7 +9,7 @@ const EMPTY_ATTACHED_CONTEXT = [] as const;
 export { laterTurnOrder } from "../useChatQueueState";
 
 export function useBoundComposerText(chatId?: string): string {
-  return useWorkbenchStore((state) => {
+  return useChatWorkbench((state) => {
     if (!chatId) return state.composerText;
     return (
       state.chatUiById[chatId]?.composerText ??
@@ -23,16 +23,16 @@ export function useBoundChatComposerMeta(
   page: AcpChatPage | null = null,
 ) {
   const queue = useChatQueueState(chatId, page);
-  const attachedContext = useWorkbenchStore((state) => {
+  const attachedContext = useChatWorkbench((state) => {
     const ownerId = chatId ?? state.activeTabId;
     return ownerId
       ? (state.chatUiById[ownerId]?.attachedContext ?? EMPTY_ATTACHED_CONTEXT)
       : EMPTY_ATTACHED_CONTEXT;
   });
-  const sending = useWorkbenchStore((state) =>
+  const sending = useChatWorkbench((state) =>
     chatId ? (state.chatUiById[chatId]?.sending ?? false) : state.sending,
   );
-  const chatError = useWorkbenchStore((state) =>
+  const chatError = useChatWorkbench((state) =>
     chatId ? (state.chatUiById[chatId]?.error ?? null) : state.chatError,
   );
 
@@ -41,7 +41,7 @@ export function useBoundChatComposerMeta(
 
   const setBoundComposerText = useCallback(
     (text: string) => {
-      const state = useWorkbenchStore.getState();
+      const state = useChatWorkbench.getState();
       if (chatId) {
         // A bound chat that lost ownership writes nowhere, never into the
         // active chat's field.
@@ -55,11 +55,11 @@ export function useBoundChatComposerMeta(
   );
 
   const sendBoundPrompt = useCallback(async () => {
-    const state = useWorkbenchStore.getState();
+    const state = useChatWorkbench.getState();
     if (chatId && state.activeTabId !== chatId) {
       await state.activateTab(chatId);
     }
-    await useWorkbenchStore.getState().sendPrompt();
+    await useChatWorkbench.getState().sendPrompt();
   }, [chatId]);
 
   return {

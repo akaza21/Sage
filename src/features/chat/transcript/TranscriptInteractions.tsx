@@ -8,9 +8,8 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
-import { useStore } from "zustand";
-import { acpProjectionStoreFor } from "../../../app/acp/acpProjectionRegistry";
-import { useWorkbenchStore } from "../../../app/store";
+import { useAcpPageSelect } from "../../../app/acp/acpPageSelectors";
+import { useChatWorkbench } from "../state/selectors";
 import {
   attachedContextKey,
   MAX_ATTACHED_CONTEXTS_PER_TURN,
@@ -78,10 +77,10 @@ function Interactions({
   scrollport: HTMLElement;
   initialKeyboard: boolean;
 }) {
-  const contexts = useWorkbenchStore(
+  const contexts = useChatWorkbench(
     (state) => state.chatUiById[chatId]?.attachedContext ?? EMPTY,
   );
-  const busy = useWorkbenchStore(
+  const busy = useChatWorkbench(
     (state) =>
       state.projectTransitioning || Boolean(state.chatUiById[chatId]?.sending),
   );
@@ -100,20 +99,30 @@ function Interactions({
     return () => clearTimeout(timer);
   }, [status]);
   const quotes = useMemo(() => contexts.filter(isTranscriptQuote), [contexts]);
-  const page = useStore(acpProjectionStoreFor(chatId), (state) => state.page);
   // A missing turn is foreign only once history is fully loaded (a side
-  // chat's parent answer never mounts here).
+  // chat's parent answer never mounts here). Selecting the foreign turn ids
+  // as one string keeps a streamed delta from re-rendering the interactions.
+  const foreignTurnIds = useAcpPageSelect(chatId, (page) =>
+    page?.nextCursor === null
+      ? quotes
+          .filter(
+            (quote) =>
+              !page.turns.some((turn) => turn.id === quote.sourceTurnId),
+          )
+          .map((quote) => quote.sourceTurnId)
+          .join("\0")
+      : "",
+  );
   const isForeign = useCallback(
     (quote: TranscriptQuoteContext) =>
-      page?.nextCursor === null &&
-      !page.turns.some((turn) => turn.id === quote.sourceTurnId),
-    [page],
+      foreignTurnIds.split("\0").includes(quote.sourceTurnId),
+    [foreignTurnIds],
   );
   const editing = quotes.find(
     (quote) => attachedContextKey(quote) === editingKey,
   );
   const attach = (context: TranscriptQuoteContext) => {
-    const state = useWorkbenchStore.getState();
+    const state = useChatWorkbench.getState();
     const intent = state.captureChatOwnership(chatId);
     return Boolean(intent && state.attachChatContext(intent, context));
   };

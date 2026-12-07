@@ -23,11 +23,11 @@ import {
   matchesActiveTabIntent,
   matchesProjectIntent,
 } from "../../../app/project/projectIntent";
-import { useWorkbenchStore } from "../../../app/store";
+import { filesTransitionStore } from "./selectors";
 import type { SaveAllFailure } from "../../../app/storeTypes";
 
-const set = useWorkbenchStore.setState;
-const get = useWorkbenchStore.getState;
+const set = filesTransitionStore.setState;
+const get = filesTransitionStore.getState;
 
 export const CHANGED_ON_DISK = "It changed on disk since it was opened.";
 export const DELETED_ON_DISK =

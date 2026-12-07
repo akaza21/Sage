@@ -7,7 +7,7 @@ import {
 } from "./gitGutterExtension";
 import { sharedGutterWorkerPool } from "./gutterWorkerClient";
 import type { EditorView } from "@codemirror/view";
-import { useWorkbenchStore, type WorkbenchState } from "../../../app/store";
+import { useFilesWorkbench, type FilesWorkbenchView } from "../state/selectors";
 import { sameResource } from "../../../domain/resourceIdentity";
 import type { ResourceRef } from "../../../domain/resource";
 
@@ -50,12 +50,12 @@ export function watchGitGutterBase(handle: GitGutter, resource: ResourceRef) {
       });
   };
   load();
-  const rootOf = (state: WorkbenchState) =>
+  const rootOf = (state: FilesWorkbenchView) =>
     state.repositories.roots.find((root) => root.rootId === resource.rootId);
   // Store subscription, not a selector: unchanged refreshes share root identity
   // (including `blobHash` for every tracked change), so inactive editors and
   // files whose `blobHash` did not move skip redundant `getFileGitBase` spawns.
-  const unsubscribe = useWorkbenchStore.subscribe((state, previous) => {
+  const unsubscribe = useFilesWorkbench.subscribe((state, previous) => {
     const nextRoot = rootOf(state);
     if (nextRoot !== rootOf(previous)) {
       load();

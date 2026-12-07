@@ -1,5 +1,5 @@
 import { pinnedAgentChatOwner } from "../../app/chat/agentChatOwner";
-import { useWorkbenchStore } from "../../app/store";
+import { useBrowserWorkbench } from "./state/selectors";
 import { parseBrowserPageContext } from "../../domain/attachedContext";
 import type { ChatOwnershipIntent } from "../../domain/chatOwnership";
 import {
@@ -14,7 +14,7 @@ export async function attachBrowserPageContext(
   focusedChatId: string | null,
   intent: ChatOwnershipIntent,
 ) {
-  const tabChanged = () => useWorkbenchStore.getState().activeTabId !== tabId;
+  const tabChanged = () => useBrowserWorkbench.getState().activeTabId !== tabId;
   const before = await browserStatus(tabId);
   if (tabChanged()) throw new Error(STALE_CONTEXT);
   if (before.loading || before.error || !before.url)
@@ -35,7 +35,7 @@ export async function attachBrowserPageContext(
     pinnedAgentChatOwner() !== focusedChatId
   )
     throw new Error(STALE_CONTEXT);
-  if (!useWorkbenchStore.getState().attachChatContext(intent, captured)) {
+  if (!useBrowserWorkbench.getState().attachChatContext(intent, captured)) {
     throw new Error("Could not attach the page to the focused chat.");
   }
 }

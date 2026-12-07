@@ -9,7 +9,7 @@ import { openScenario } from "./shared/visualBrowserPrimitives";
 async function installNativeStandIn(page: Page, files: string[]) {
   await page.evaluate(async (paths) => {
     const { setQuickOpenInvoke } =
-      await import("/src/features/quickOpen/quickOpenGateway.ts");
+      await import("/src/features/quickOpen/api/quickOpenGateway.ts");
     const { useWorkbenchStore } = await import("/src/app/store.ts");
     const rootId = useWorkbenchStore.getState().project!.roots[0].id;
     // Calls in the 600 ms after the first one wait until then, as on a cold

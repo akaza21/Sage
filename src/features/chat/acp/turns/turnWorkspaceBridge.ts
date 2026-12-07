@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 
-import { useWorkbenchStore } from "../../../../app/store";
 import type { AcpChatPage } from "../../../../domain/acp";
 import { terminalTurnStates } from "./statusSemantics";
 import type { TurnWorkspaceLedger } from "./turnWorkspaceChanges";
+import { useNativeTransitionEpoch } from "../../../../app/workbenchReads";
 
 const NONE: TurnWorkspaceLedger = { changes: [], incompleteTurnIds: new Set() };
 
@@ -42,7 +42,7 @@ export function useTurnWorkspaceChanges(
   enabled: boolean,
   reload = 0,
 ): TurnWorkspaceLedger {
-  const generation = useWorkbenchStore((state) => state.nativeTransitionEpoch);
+  const generation = useNativeTransitionEpoch();
   const terminalKey = page
     ? page.turns
         .filter(

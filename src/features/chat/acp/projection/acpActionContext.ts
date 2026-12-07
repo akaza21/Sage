@@ -1,5 +1,5 @@
 import { acpProjectionStoreFor } from "../../../../app/acp/acpProjectionRegistry";
-import { useWorkbenchStore } from "../../../../app/store";
+import { useChatWorkbench } from "../../state/selectors";
 import type { ProjectGeneration } from "../../../../domain/acp";
 import type { AcpActionContext } from "./acpActionTypes";
 
@@ -7,7 +7,7 @@ export function currentContext(
   boundChatId?: string | null,
 ): AcpActionContext | null {
   const projection = acpProjectionStoreFor(boundChatId).getState();
-  const workbench = useWorkbenchStore.getState();
+  const workbench = useChatWorkbench.getState();
   if (
     !projection.scope ||
     !projection.page ||

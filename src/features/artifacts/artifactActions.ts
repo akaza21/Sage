@@ -1,4 +1,4 @@
-import { useWorkbenchStore } from "../../app/store";
+import { useArtifactsWorkbench } from "./state/selectors";
 import {
   attachedContextKey,
   MAX_ATTACHED_CONTEXTS_PER_TURN,
@@ -43,7 +43,7 @@ export function attachArtifactAnnotationToChat(
   artifact: Pick<ArtifactSummary, "id" | "title" | "version">,
   annotation: ArtifactAnnotation,
 ): boolean {
-  const state = useWorkbenchStore.getState();
+  const state = useArtifactsWorkbench.getState();
   const intent = state.captureChatOwnership(chatId);
   if (!intent) return false;
   return state.attachChatContext(
@@ -57,7 +57,7 @@ export function detachArtifactAnnotationFromChat(
   artifactId: string,
   annotationId: string,
 ): boolean {
-  const state = useWorkbenchStore.getState();
+  const state = useArtifactsWorkbench.getState();
   const intent = state.captureChatOwnership(chatId);
   if (!intent) return false;
   const key = attachedContextKey({
@@ -81,8 +81,8 @@ export async function submitPromptToChat(
     onRestorePane?: () => void;
   },
 ): Promise<boolean> {
-  await useWorkbenchStore.getState().activateTab(chatId);
-  const state = useWorkbenchStore.getState();
+  await useArtifactsWorkbench.getState().activateTab(chatId);
+  const state = useArtifactsWorkbench.getState();
   const intent = state.captureChatOwnership(chatId);
   if (!intent) return false;
 

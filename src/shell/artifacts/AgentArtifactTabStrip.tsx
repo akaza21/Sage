@@ -1,5 +1,5 @@
 import { Eye, GitCompareArrows, Globe2, X } from "../../ui/leanIcons";
-import { useChatArtifacts } from "../../features/artifacts/chatArtifactsStore";
+import { useChatArtifacts } from "../../shared/state/chatArtifactsStore";
 import { AgentPaneViewTabs } from "./AgentPaneViewTabs";
 import { AgentArtifactFollowButton } from "./AgentArtifactFollowButton";
 

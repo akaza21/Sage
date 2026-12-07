@@ -7,7 +7,7 @@ import {
   highlightWhitespace,
   lineNumbers,
 } from "@codemirror/view";
-import type { EditorAppearance } from "./editorAppearance";
+import type { EditorAppearance } from "../../../domain/editorAppearance";
 import type { EditorContent } from "./editorContent";
 import type * as EditingFeatures from "./editorEditing";
 import type { CachedEditorDocumentBase } from "./editorStateCache";

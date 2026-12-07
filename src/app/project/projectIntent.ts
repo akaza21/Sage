@@ -80,7 +80,7 @@ export function idleAtEpoch(
 }
 
 export function matchesProjectIntent(
-  state: ProjectIntentState,
+  state: Pick<ProjectIntentState, "projectGeneration" | "project">,
   generation: number,
   projectId: string,
 ): boolean {

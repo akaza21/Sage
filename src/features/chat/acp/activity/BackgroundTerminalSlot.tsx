@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { useWorkbenchStore } from "../../../../app/store";
 import type { AcpChatPage } from "../../../../domain/acp";
 import type { AcpUsageRequest } from "../../../../domain/acp/acpUsage";
 import {
@@ -10,7 +9,8 @@ import { lazyParts } from "../../../../ui/lazyPartsFactory";
 import { openBackgroundTaskView } from "../../../../shared/state/agentPaneViewOpen";
 import type * as StripChunk from "./BackgroundTerminals";
 import { terminalTurnStates } from "../turns/statusSemantics";
-import { useUsageRequest } from "../projection/useUsageRequest";
+import { useUsageRequest } from "../projection/chatUsage";
+import { useNativeTransitionEpoch } from "../../../../app/workbenchReads";
 
 const Strip = lazyParts<typeof StripChunk>(
   () => import("./BackgroundTerminals"),
@@ -35,7 +35,7 @@ export function BackgroundTerminalSlot({
   )?.capabilities;
   const request = useUsageRequest(
     page,
-    useWorkbenchStore((state) => state.nativeTransitionEpoch),
+    useNativeTransitionEpoch(),
     capabilities?.nativeBackgroundTerminals ?? false,
   );
   const readable = capabilities?.backgroundTaskOutputRead === true;

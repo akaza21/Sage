@@ -8,13 +8,13 @@ import {
   useState,
   type KeyboardEvent,
 } from "react";
-import { useStore } from "zustand";
 import { useWorkbenchStore } from "../../app/store";
-import { acpProjectionStoreFor } from "../../app/acp/acpProjectionRegistry";
 import {
-  countBackgroundActivities,
-  countLivePageAgents,
-} from "./agentOverviewCounts";
+  useAcpPageSelect,
+  useAcpPageShallow,
+} from "../../app/acp/acpPageSelectors";
+import type { AcpChatPage } from "../../domain/acp";
+import { overviewPageStats } from "./agentOverviewCounts";
 import { chatDisplayTitle } from "../../domain/chatTitle";
 import type { WorkbenchTab } from "../../domain/chat";
 import type { ChatLiveSnapshot } from "../../features/chat/agent";
@@ -96,27 +96,29 @@ export function AgentTaskHeader({
     onOutside: dismissPending,
   });
   const overviewChatId = tab?.id ?? "";
-  const overviewPage = useStore(
-    acpProjectionStoreFor(overviewChatId),
-    (s) => s.page,
-  );
-  const validPage =
-    overviewPage &&
-    overviewPage.chatId === overviewChatId &&
-    overviewPage.projectId === project?.id &&
+  const projectId = project?.id;
+  const valid = (page: AcpChatPage | null) =>
+    page &&
+    page.chatId === overviewChatId &&
+    page.projectId === projectId &&
     !projectTransitioning
-      ? overviewPage
+      ? page
       : null;
-  const overviewSession = validPage?.sessions.find(
-    (e) => e.id === validPage.currentSessionId,
+  // Primitive overview stats, field-compared; the whole page is subscribed
+  // only while the plan pill shows it.
+  const pageStats = useAcpPageShallow(overviewChatId, (page) =>
+    overviewPageStats(valid(page)),
+  );
+  const planPage = useAcpPageSelect(overviewChatId, (page) =>
+    pageStats.hasPlan ? valid(page) : null,
   );
   const scope = [
-    project?.id,
+    projectId,
     generation,
     tab?.id,
     projectTransitioning,
-    validPage?.currentSessionId,
-    overviewSession?.runtimeEpoch,
+    pageStats.currentSessionId,
+    pageStats.runtimeEpoch,
   ].join("\0");
   const [[prevScope, restoreFocus], setPrevScope] = useState<[string, boolean]>(
     [scope, false],
@@ -138,31 +140,19 @@ export function AgentTaskHeader({
   }, [prevScope, restoreFocus]);
   const status = useMemo(() => {
     const live =
-      (validPage ? countLivePageAgents(validPage) : 0) +
-      countBackgroundActivities(validPage) +
+      pageStats.livePageAgents +
       tabs.filter(
         (t) =>
           t.kind === "chat" &&
           t.id !== overviewChatId &&
           sessionRailLive(t.status),
       ).length;
-    const seen = new Set<string>();
-    let hasPlan = false;
-    for (const t of validPage?.turns.slice(-24) ?? [])
-      for (const it of t.items)
-        if (it.kind === "fileChangeDiff")
-          for (const c of it.payload.changes)
-            if (c.resource.kind === "resource")
-              seen.add(c.resource.resource.relativePath);
-            else;
-        else if (it.kind === "plan" && it.payload.entries.length)
-          hasPlan = true;
     return {
-      count: seen.size + live,
+      count: pageStats.fileCount + live,
       active: !!(snapshot?.working || live),
-      hasPlan,
+      hasPlan: pageStats.hasPlan,
     };
-  }, [overviewChatId, snapshot?.working, tabs, validPage]);
+  }, [overviewChatId, snapshot?.working, tabs, pageStats]);
   const badged = status.hasPlan || status.count > 0 || status.active;
   const resources = (
     <div className="agent-task-header__resources">
@@ -183,7 +173,7 @@ export function AgentTaskHeader({
           <AgentTaskResourcesPart
             part="AgentHeaderProgressPill"
             chatId={overviewChatId}
-            page={validPage}
+            page={planPage}
             onOpen={() => setResourcesOpen(true)}
           />
         ) : badged ? (

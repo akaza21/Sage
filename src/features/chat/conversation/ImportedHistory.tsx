@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useWorkbenchStore } from "../../../app/store";
+import { useChatWorkbench } from "../state/selectors";
 import {
   readImportedHistory,
   type ImportedHistory as History,
@@ -9,7 +9,7 @@ import { NoticePart } from "../lazy/noticePart";
 export { ImportSessionDialog } from "./ImportSessionDialog";
 
 export function ImportedHistory({ chatId }: { chatId: string }) {
-  const projectId = useWorkbenchStore((state) => state.project?.id);
+  const projectId = useChatWorkbench((state) => state.project?.id);
   const key = `${projectId}/${chatId}`;
   const [read, setRead] = useState<{
     key: string;

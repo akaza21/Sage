@@ -1,8 +1,8 @@
-import { Fragment, useEffect, useState } from "react";
-import { useStore } from "zustand";
+import { Fragment, useEffect, useMemo, useState } from "react";
+import { useAcpPageHead } from "../../../app/acp/acpPageSelectors";
 import { acpProjectionStoreFor } from "../../../app/acp/acpProjectionRegistry";
 import type { ImportedHistory } from "../../../services/nativeSessionImport";
-import { useWorkbenchStore } from "../../../app/store";
+import { useChatWorkbench } from "../state/selectors";
 import type { AcpChatPage, ProjectGeneration } from "../../../domain/acp";
 import { getGoalChatPage } from "../../../services/acpGoalDesktop";
 import { turnViews, type TurnView } from "../home/newProjectChat";
@@ -11,6 +11,7 @@ import { TurnDaySeparator } from "../acp/turns/AcpTurnDates";
 import { useTurnDayTimestamps } from "../acp/turns/useTurnDayTimestamps";
 import { GitBranch } from "../../../ui/leanIcons";
 import "./fork-history.css";
+import { useNativeTransitionEpoch } from "../../../app/workbenchReads";
 export function ForkDivider({
   parentChatId,
   forkTurnId,
@@ -20,10 +21,10 @@ export function ForkDivider({
   forkTurnId?: string;
   forkChatId?: string;
 }) {
-  const open = useWorkbenchStore((state) =>
+  const open = useChatWorkbench((state) =>
     state.tabs.some((tab) => tab.kind === "chat" && tab.id === parentChatId),
   );
-  const activateTab = useWorkbenchStore((state) => state.activateTab);
+  const activateTab = useChatWorkbench((state) => state.activateTab);
   const inherited = useInheritedHistory(parentChatId, forkTurnId, forkChatId);
   return (
     <>
@@ -61,10 +62,24 @@ export function ImportedHistoryView({
   chatId: string;
   history: ImportedHistory;
 }) {
-  const page = useStore(acpProjectionStoreFor(chatId), (state) => state.page);
+  // The imported turns replace the live ones, so only the page head (which a
+  // streamed delta leaves unchanged) is subscribed; turn views never read the
+  // projection revision, which is taken as of the head's last change.
+  const head = useAcpPageHead(chatId);
+  const page = useMemo<AcpChatPage | null>(
+    () =>
+      head && {
+        ...head,
+        projectionRevision:
+          acpProjectionStoreFor(chatId).getState().page?.projectionRevision ??
+          ("" as AcpChatPage["projectionRevision"]),
+        turns: history.turns,
+      },
+    [chatId, head, history.turns],
+  );
   return page ? (
     <InheritedHistory
-      page={{ ...page, turns: history.turns }}
+      page={page}
       earlier={history.retentionLimited}
       label="History from the imported session"
     />
@@ -140,8 +155,8 @@ function useInheritedHistory(
   forkTurnId: string | undefined,
   forkChatId?: string,
 ) {
-  const projectId = useWorkbenchStore((state) => state.project?.id);
-  const generation = useWorkbenchStore((state) => state.nativeTransitionEpoch);
+  const projectId = useChatWorkbench((state) => state.project?.id);
+  const generation = useNativeTransitionEpoch();
   const [inherited, setInherited] = useState<Inherited | null>(null);
   useEffect(() => {
     if (!projectId || !forkTurnId) return;

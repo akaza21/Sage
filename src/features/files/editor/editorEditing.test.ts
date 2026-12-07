@@ -12,7 +12,7 @@ import {
   type KeymapBinding,
 } from "../../../domain/keymapRegistry";
 import { EDITOR_EDITING_BINDINGS } from "../../../domain/editorKeymapBindings";
-import type { EditorEditing } from "./editorAppearance";
+import type { EditorEditing } from "../../../domain/editorAppearance";
 import {
   EDITING_KEYS,
   editingExtensions,

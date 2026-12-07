@@ -1,7 +1,13 @@
 import { useEffect, useSyncExternalStore } from "react";
 
-import { useWorkbenchStore, type WorkbenchState } from "../../../../app/store";
-import { invokeNative, isTauriRuntime } from "../../../../ports/nativeInvoke";
+import { type WorkbenchState } from "../../../../app/store";
+import { useChatWorkbench } from "../../state/selectors";
+import { isTauriRuntime } from "../../../../ports/nativeInvoke";
+import {
+  markChatReadNative,
+  markChatUnreadNative,
+  readChatReadMarksNative,
+} from "../../api/chatApi";
 
 // Rust stores the marks (settings_store/chat_read_marks.rs); this module only
 // renders them.
@@ -177,7 +183,7 @@ export function restoreChatReadMarks(): Promise<void> {
   }
   const started = epoch;
   const sentAtStart = readsSent;
-  const load = invokeNative("chat_read_marks").then(
+  const load = readChatReadMarksNative().then(
     (stored) => {
       if (started !== epoch) return;
       if (readsSent !== sentAtStart) {
@@ -266,7 +272,7 @@ async function drain(chatId: string, lane: Lane, started: number) {
     let evicted: string[] = [];
     try {
       if (current.state === null) {
-        await invokeNative("chat_mark_unread", { chatId });
+        await markChatUnreadNative(chatId);
         if (started !== epoch) return;
         record(chatId, null);
       } else {
@@ -274,9 +280,7 @@ async function drain(chatId: string, lane: Lane, started: number) {
         readsSent += 1;
         let answer: unknown;
         try {
-          answer = await invokeNative("chat_mark_read", {
-            mark: { chatId, readThrough: current.state },
-          });
+          answer = await markChatReadNative(chatId, current.state);
         } finally {
           if (started === epoch) readsInFlight -= 1;
         }
@@ -321,7 +325,9 @@ export function markChatUnread(chatId: string): Promise<boolean> {
   return request(chatId, null);
 }
 
-function archivedChatIds(state: WorkbenchState): Set<string> {
+function archivedChatIds(
+  state: Pick<WorkbenchState, "archivedChats" | "projects" | "unscopedChats">,
+): Set<string> {
   const ids = new Set(state.archivedChats.map((chat) => chat.id));
   for (const project of [...state.projects, ...state.unscopedChats])
     for (const chat of project.railArchived ?? []) ids.add(chat.id);
@@ -329,7 +335,7 @@ function archivedChatIds(state: WorkbenchState): Set<string> {
 }
 
 // Archiving also drops the mark in the store (chat_archive_commands.rs).
-useWorkbenchStore.subscribe((state, previous) => {
+useChatWorkbench.subscribe((state, previous) => {
   if (
     state.archivedChats === previous.archivedChats &&
     state.projects === previous.projects &&

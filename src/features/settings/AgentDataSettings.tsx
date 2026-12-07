@@ -1,11 +1,16 @@
 import { useState } from "react";
-import { useWorkbenchStore } from "../../app/store";
+import {
+  useSettingsWorkbench,
+  settingsTransitionStore,
+} from "./state/selectors";
 import { errorMessage } from "../../domain/errors";
-import { invokeNative, isTauriRuntime } from "../../ports/nativeInvoke";
+import { isTauriRuntime } from "../../ports/nativeInvoke";
+import { countStaleChats } from "./api/settingsApi";
 import { ConfirmDialog } from "../../ui/ConfirmDialog";
 import { Notice } from "../../ui/Notice";
 import { loadChatArchiveActions } from "../chat";
 import { SettingsRow } from "./SettingsRow";
+import { useProjectTransitioning } from "../../app/workbenchReads";
 
 const DAY = 86_400_000;
 const PRESETS = [30, 90, 180];
@@ -15,9 +20,7 @@ const chats = (count: number) => `${count} chat${count === 1 ? "" : "s"}`;
 /** Deletes, in every project, the chats not used since a chosen point. */
 export function AgentDataSettings() {
   const native = isTauriRuntime();
-  const transitioning = useWorkbenchStore(
-    (state) => state.projectTransitioning,
-  );
+  const transitioning = useProjectTransitioning();
   const [days, setDays] = useState(90);
   const [confirm, setConfirm] = useState<{
     cutoff: number;
@@ -42,9 +45,7 @@ export function AgentDataSettings() {
   const review = () =>
     run(async () => {
       const cutoff = Date.now() - days * DAY;
-      const count = await invokeNative<number>("count_stale_chats", {
-        cutoff,
-      });
+      const count = await countStaleChats(cutoff);
       setStatus(count ? {} : { message: `No chats older than ${days} days.` });
       if (count) setConfirm({ cutoff, count });
     });
@@ -53,7 +54,7 @@ export function AgentDataSettings() {
       setConfirm(null);
       const actions = await loadChatArchiveActions();
       const { committed, stopped } = await actions.cleanUpProjectData(
-        useWorkbenchStore,
+        settingsTransitionStore,
         "delete_stale_chats",
         { cutoff },
       );
@@ -64,7 +65,8 @@ export function AgentDataSettings() {
           : committed
             ? { message: "Old chats deleted." }
             : {
-                error: useWorkbenchStore.getState().error ?? "Nothing deleted.",
+                error:
+                  useSettingsWorkbench.getState().error ?? "Nothing deleted.",
               },
       );
     });

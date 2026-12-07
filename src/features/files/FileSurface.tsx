@@ -11,7 +11,7 @@ import {
 
 import { useEditorCaretPublisher } from "../../app/editor/editorCaretStore";
 import { watchEditorHistory } from "../../app/editor/editorHistory";
-import { useWorkbenchStore } from "../../app/store";
+import { useFilesWorkbench } from "./state/selectors";
 import {
   keymapBinding,
   matchesPlatformChord,
@@ -56,7 +56,7 @@ const noop = () => undefined;
 const LIMIT_EXCEEDED_STATUS = `That edit was not applied: it would make this file larger than ${MAX_EDITABLE_CONTENT_MIB} MiB, the editor's limit.`;
 
 function selectBreadcrumbFolder(rootId: string, dir: string) {
-  const s = useWorkbenchStore.getState();
+  const s = useFilesWorkbench.getState();
   s.setSidebarView("explorer");
   if (!dir) return s.selectRoot(rootId);
   s.selectDirectory({ rootId, relativePath: dir });
@@ -101,7 +101,7 @@ function TextFileSurface({
   hostHeader?: boolean;
 }) {
   const editorInputRef = useRef<EditorAdapterHandle>(null);
-  const projectName = useWorkbenchStore((state) => state.project?.name);
+  const projectName = useFilesWorkbench((state) => state.project?.name);
   const findInputRef = useRef<HTMLInputElement>(null);
   const {
     resource,
@@ -287,7 +287,7 @@ function TextFileSurface({
             <button
               type="button"
               className="button button--primary button--compact"
-              onClick={() => useWorkbenchStore.getState().closeTab(tab.id)}
+              onClick={() => useFilesWorkbench.getState().closeTab(tab.id)}
             >
               Close tab
             </button>
@@ -296,7 +296,7 @@ function TextFileSurface({
             type="button"
             className="button button--compact"
             onClick={() =>
-              void useWorkbenchStore.getState().loadEditor(resource)
+              void useFilesWorkbench.getState().loadEditor(resource)
             }
           >
             Retry

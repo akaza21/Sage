@@ -18,7 +18,7 @@ import type {
   WorkspaceSearchResponse,
 } from "./workspaceSearchDomain";
 import { useWorkspaceSearch } from "./useWorkspaceSearch";
-import { loadWorkspaceSearchChecks } from "./workspaceSearchDesktop";
+import { loadWorkspaceSearchChecks } from "./api/workspaceSearchDesktop";
 
 // The panel preloads the Search checks on mount; load them once up front so
 // each Search settles within one act().

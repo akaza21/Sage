@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useWorkbenchStore } from "../../app/store";
+import { useSettingsWorkbench } from "./state/selectors";
 import { browserLiveTabs } from "../../ports/nativeBrowserPort";
 import { browserHistory } from "../../ports/nativeBrowserHistoryPort";
 import { isTauriRuntime } from "../../ports/nativeInvoke";
@@ -15,6 +15,7 @@ import { Notice } from "../../ui/Notice";
 import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";
 import { useAgentSettingsState } from "../../shared/state/agentSettingsState";
 import { SettingsRow } from "./SettingsRow";
+import { useWorkbenchTabs } from "../../app/workbenchReads";
 
 const loadSettingsBrowserPage = () => import("./SettingsBrowserPage");
 
@@ -111,8 +112,8 @@ function LiveTabRows({ tabId }: { tabId: string }) {
 }
 
 export function AgentBrowserSettings() {
-  const tabs = useWorkbenchStore((state) => state.tabs);
-  const clearNotice = useWorkbenchStore((state) => state.browserClearNotice);
+  const tabs = useWorkbenchTabs();
+  const clearNotice = useSettingsWorkbench((state) => state.browserClearNotice);
   const { showSitePermissions, browserTabId: requestedId } =
     useAgentSettingsState();
   const [chosenId, setChosenId] = useState<string | null>(null);

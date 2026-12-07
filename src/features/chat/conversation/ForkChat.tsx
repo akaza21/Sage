@@ -9,15 +9,19 @@ import {
   type RefObject,
 } from "react";
 
-import { useStore } from "zustand";
 import { acpProjectionStoreFor } from "../../../app/acp/acpProjectionRegistry";
+import { useAcpPageSelect } from "../../../app/acp/acpPageSelectors";
 import {
   commitIdentityChatResult,
   createChatTransitionContext,
 } from "../../../app/chat/chatTransitions";
 import { currentProjectLayout } from "../../../app/project/projectProjection";
-import { useWorkbenchStore } from "../../../app/store";
-import type { AcpChatPage, TurnProjection } from "../../../domain/acp";
+import { chatTransitionStore } from "../state/selectors";
+import type {
+  AcpChatPage,
+  SageTurnId,
+  TurnProjection,
+} from "../../../domain/acp";
 import { getWorkbenchPorts } from "../../../ports/workbenchRuntime";
 import { Copy, GitBranch } from "../../../ui/leanIcons";
 import { MenuPopover } from "../../../ui/MenuPopover";
@@ -38,7 +42,7 @@ export async function forkChat({
   chatId,
   turnId,
 }: ForkTarget): Promise<string | null> {
-  const { setState: set, getState: get } = useWorkbenchStore;
+  const { setState: set, getState: get } = chatTransitionStore;
   const layout = currentProjectLayout(get());
   if (!layout || get().projectTransitioning)
     return "Wait for the current project operation.";
@@ -107,24 +111,13 @@ export function AnswerMoreActions({
 }) {
   const keyed = useRef(false);
   const requestFork = useContext(ConversationRequestContext);
-  const page =
-    useStore(acpProjectionStoreFor(passedPage.chatId), (state) => state.page) ??
-    passedPage;
-  const turn = page.turns.at(-1);
-  const session = page.sessions.find(
-    (session) => session.id === turn?.sessionId,
+  const page = passedPage;
+  // Only the forkable latest turn's id is selected: a streamed delta that
+  // leaves it unchanged does not re-render the open menu.
+  const forkTurnId = useAcpPageSelect(page.chatId, (live) =>
+    forkableLatestTurnId(live ?? page),
   );
-  const offer = session?.capabilities?.rewind;
-  const canFork =
-    requestFork &&
-    forkable &&
-    turn?.state === "completed" &&
-    turn.sessionId === page.currentSessionId &&
-    !!offer &&
-    (offer.targets === "latestTurn" || offer.forkLatest) &&
-    !isSideChatId(page.chatId) &&
-    session?.residency === "hot" &&
-    offer.forkAt;
+  const canFork = !!(requestFork && forkable && forkTurnId);
   const [Icon, label] = canFork
     ? [GitBranch, "Branch in new chat"]
     : [Copy, "Copy"];
@@ -158,10 +151,10 @@ export function AnswerMoreActions({
           }}
           onClick={() => {
             onDismiss();
-            if (canFork)
+            if (canFork && forkTurnId)
               requestFork({
                 chatId: page.chatId,
-                turnId: turn.id,
+                turnId: forkTurnId,
                 keyboard: keyed.current,
               });
             else {
@@ -176,6 +169,23 @@ export function AnswerMoreActions({
       )}
     </MenuPopover>
   );
+}
+
+function forkableLatestTurnId(page: AcpChatPage): SageTurnId | null {
+  const turn = page.turns.at(-1);
+  const session = page.sessions.find(
+    (session) => session.id === turn?.sessionId,
+  );
+  const offer = session?.capabilities?.rewind;
+  return turn?.state === "completed" &&
+    turn.sessionId === page.currentSessionId &&
+    !!offer &&
+    (offer.targets === "latestTurn" || offer.forkLatest) &&
+    !isSideChatId(page.chatId) &&
+    session?.residency === "hot" &&
+    offer.forkAt
+    ? turn.id
+    : null;
 }
 
 function restoreForkFocus(focusRoot?: RefObject<HTMLDivElement | null>) {
@@ -297,8 +307,11 @@ function UserMessageActions({
   onDismiss: () => void;
 }) {
   const requestFork = useContext(ConversationRequestContext);
-  const actions = conversationActions(page, turn);
-  if (!actions.fork) return <p role="status">No actions available.</p>;
+  const fork = useAcpPageSelect(
+    page.chatId,
+    (live) => conversationActions(live ?? page, turn).fork,
+  );
+  if (!fork) return <p role="status">No actions available.</p>;
   return (
     <>
       {requestFork ? (

@@ -1,9 +1,8 @@
 import { useEffect, useState } from "react";
-import { useWorkbenchStore } from "../../app/store";
+import { useArtifactsWorkbench } from "./state/selectors";
 import { isArtifactAnnotation } from "../../domain/artifactAnnotationContext";
 import { errorMessage } from "../../domain/errors";
-import { invokeNative } from "../../ports/nativeInvoke";
-import { useArtifactSummary } from "./chatArtifactsStore";
+import { useArtifactSummary } from "../../shared/state/chatArtifactsStore";
 import type { ArtifactViewMode } from "./ArtifactSurfaceHeader";
 import {
   attachArtifactAnnotationToChat,
@@ -12,11 +11,10 @@ import {
   submitPromptToChat,
   toArtifactAnnotationContext,
 } from "./artifactActions";
-import { artifactsDesktop } from "./artifactsDesktop";
+import { artifactsDesktop } from "./api/artifactsDesktop";
 import { upsertChatArtifact } from "./artifactStoreActions";
 import { triggerBlobDownload } from "./diagramExport";
 import {
-  parseArtifactRecord,
   type ArtifactAnnotation,
   type ArtifactKind,
   type ArtifactRecord,
@@ -232,7 +230,7 @@ export function useArtifactSurfaceState({
     },
     handleToggleAttach: (annotation: ArtifactAnnotation) => {
       if (!record) return;
-      const attached = useWorkbenchStore
+      const attached = useArtifactsWorkbench
         .getState()
         .chatUiById[chatId]?.attachedContext.some(
           (ctx) =>
@@ -287,12 +285,10 @@ export function useArtifactSurfaceState({
       setSavingEdit(true);
       setActionError(null);
       try {
-        const updated = parseArtifactRecord(
-          await invokeNative<unknown>("update_chat_artifact", {
-            request: { ...scope, content: nextContent },
-          }),
-        );
-        if (!updated) throw new Error("Artifact payload failed validation.");
+        const updated = await artifactsDesktop.updateChatArtifact({
+          ...scope,
+          content: nextContent,
+        });
         setLoadState({
           fetchKey: makeKey("latest", updated),
           record: updated,

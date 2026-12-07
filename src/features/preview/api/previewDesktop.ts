@@ -1,17 +1,17 @@
 import type {
   PreviewProjectionOwner,
   PreviewTargetRef,
-} from "../../domain/previewProjection";
-import { invokeNative } from "../../ports/nativeInvoke";
-import { isTauriRuntime } from "../../ports/desktopRuntime";
+} from "../../../domain/previewProjection";
+import { invokeNative } from "../../../ports/nativeInvoke";
+import { isTauriRuntime } from "../../../ports/desktopRuntime";
 import {
   boundedIdentifier,
   decimalU64Counter,
   isRecord,
-} from "../../domain/guards";
-import { utf8ByteLength } from "../../domain/text";
+} from "../../../domain/guards";
+import { utf8ByteLength } from "../../../domain/text";
 
-export type { PreviewTargetRef } from "../../domain/previewProjection";
+export type { PreviewTargetRef } from "../../../domain/previewProjection";
 
 export type PreviewDiscoveryRequest = Omit<
   PreviewProjectionOwner,

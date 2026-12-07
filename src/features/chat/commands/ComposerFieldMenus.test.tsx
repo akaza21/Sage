@@ -20,7 +20,7 @@ import type {
   SageProjectId,
 } from "../../../domain/acp";
 import { agentSessionFixture } from "../../../domain/acp/acpProjection.fixture";
-import { setQuickOpenInvoke } from "../../quickOpen/quickOpenGateway";
+import { setQuickOpenInvoke } from "../../quickOpen/api/quickOpenGateway";
 import { ChatComposerRegion } from "../composer/ChatComposerRegion";
 
 vi.mock("../../../services/acpCommandsDesktop", async (original) => ({

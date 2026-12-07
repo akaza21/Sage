@@ -69,7 +69,7 @@ it("verifies binary override path and renders live version or error feedback", a
 });
 
 import { useState } from "react";
-import type { HarnessOverride } from "./harnessOverrides";
+import type { HarnessOverride } from "./api/harnessOverrides";
 import { harness } from "../../test/factories";
 
 function StatefulDrawer({

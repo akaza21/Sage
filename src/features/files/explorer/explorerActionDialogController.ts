@@ -12,7 +12,8 @@ import {
   fileHasUnsavedChanges,
   UNSAVED_FILE_REASON,
 } from "../../../app/tabState";
-import { useWorkbenchStore, type WorkbenchState } from "../../../app/store";
+import { type WorkbenchState } from "../../../app/store";
+import { useFilesWorkbench, type FilesWorkbenchView } from "../state/selectors";
 import {
   parentResource,
   resourceKey,
@@ -80,7 +81,7 @@ export function useResourceHasOpenTab(
   releasesOpenFile: boolean,
   checkActiveEditor = false,
 ) {
-  return useWorkbenchStore((state) =>
+  return useFilesWorkbench((state) =>
     source && !releasesOpenFile
       ? state.tabs.some(
           (tab) =>
@@ -209,7 +210,7 @@ export function isExplorerScopeCurrent(
 }
 
 function targetIsCurrent(
-  state: WorkbenchState,
+  state: FilesWorkbenchView,
   target: CapturedExplorerActionTarget,
   releaseOpenFiles: boolean,
 ) {
@@ -253,7 +254,7 @@ export function useExplorerActionDialog({
 
   const openDialog = useCallback(
     (nextTarget: ExplorerActionTarget) => {
-      const state = useWorkbenchStore.getState();
+      const state = useFilesWorkbench.getState();
       if (!state.project) return false;
       const captured: CapturedExplorerActionTarget = {
         kind: nextTarget.kind,
@@ -274,7 +275,7 @@ export function useExplorerActionDialog({
 
   useEffect(() => {
     if (!target) return;
-    return useWorkbenchStore.subscribe((state) => {
+    return useFilesWorkbench.subscribe((state) => {
       if (
         !ownMutationRef.current &&
         !targetIsCurrent(state, target, releaseOpenFiles)
@@ -290,7 +291,7 @@ export function useExplorerActionDialog({
       if (!captured || inFlight) return null;
       if (
         !targetIsCurrent(
-          useWorkbenchStore.getState(),
+          useFilesWorkbench.getState(),
           captured,
           releaseOpenFiles,
         )
@@ -313,7 +314,7 @@ export function useExplorerActionDialog({
       if (succeeded) closeDialog(true, true);
       else if (
         !targetIsCurrent(
-          useWorkbenchStore.getState(),
+          useFilesWorkbench.getState(),
           captured,
           releaseOpenFiles,
         )

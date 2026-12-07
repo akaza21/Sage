@@ -1,20 +1,14 @@
-import { useWorkbenchStore } from "../../app/store";
-import { invokeNative } from "../../ports/nativeInvoke";
+import { selectOpenBrowserTabs, useBrowserWorkbench } from "./state/selectors";
 import { browserStatus } from "../../ports/nativeBrowserPort";
-import {
-  browserSuggestedSites,
-  type BrowserHistoryHighlights,
-} from "../../ports/nativeBrowserHistoryPort";
+import { browserSuggestedSites } from "../../ports/nativeBrowserHistoryPort";
+import { browserHistoryHighlights } from "./api/browserApi";
 import type { BrowserNavigation } from "../../ports/nativeBrowserPort";
 import { browserFaviconDataUrl } from "../../ui/browserFavicon";
 
 async function openTabStatuses(): Promise<
   PromiseSettledResult<BrowserNavigation>[]
 > {
-  const openTabs = useWorkbenchStore
-    .getState()
-    .tabs.filter((item) => item.kind === "browser" && item.status !== "closed")
-    .slice(0, 8);
+  const openTabs = selectOpenBrowserTabs(useBrowserWorkbench.getState(), 8);
   return Promise.allSettled(openTabs.map((item) => browserStatus(item.id)));
 }
 
@@ -75,11 +69,7 @@ export async function browserNewTabData(): Promise<
   const [sites, highlights, statuses] = await Promise.all([
     browserSuggestedSites().catch(() => [] as string[]),
     Promise.resolve()
-      .then(() =>
-        invokeNative<BrowserHistoryHighlights>("browser_history_highlights", {
-          query: { frequentLimit: 8, recentLimit: 8 },
-        }),
-      )
+      .then(() => browserHistoryHighlights(8, 8))
       .catch(() => null),
     openTabStatuses(),
   ]);

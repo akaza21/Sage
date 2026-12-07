@@ -1,5 +1,6 @@
 import { useEffect } from "react";
-import { invokeNative, isTauriRuntime } from "../../ports/nativeInvoke";
+import { isTauriRuntime } from "../../ports/nativeInvoke";
+import { getLocalHostInfo, getAcpProviderUsage } from "./api/chatApi";
 import { loadNativeListen } from "../../ports/nativeEvents";
 
 export interface RailProviderQuotas {
@@ -45,11 +46,11 @@ export function AgentRailTelemetry({
     let off: (() => void) | undefined;
     if (isTauriRuntime()) {
       const noop = () => undefined;
-      void invokeNative<{ hostName?: string }>("get_local_host_info").then(
+      void getLocalHostInfo().then(
         (r) => alive && r?.hostName && onHost(r.hostName),
         noop,
       );
-      void invokeNative<{ quotas?: unknown }>("get_acp_provider_usage").then(
+      void getAcpProviderUsage().then(
         (r) => alive && onQuotas(readProviderQuotas(r?.quotas)),
         noop,
       );

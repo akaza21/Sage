@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
-import { acpProjectionStoreFor } from "../../../../app/acp/acpProjectionRegistry";
-import { useWorkbenchStore } from "../../../../app/store";
+import { useAcpPageSelect } from "../../../../app/acp/acpPageSelectors";
+import { useChatWorkbench } from "../../state/selectors";
 import type { AgentDiffRef } from "../../../../domain/agentDiff";
 import { SAVED_EDIT_UNAVAILABLE } from "../../../../domain/agentDiffIdentity";
 import { errorMessage } from "../../../../domain/errors";
@@ -14,6 +14,12 @@ import {
 } from "../../../../shared/state/featureAdapters";
 import { DiffHunks, snapshotFileDiff } from "../../../diff";
 import { acpDesktop } from "../../../../services/acpDesktop";
+import {
+  useOpenProject,
+  useProjectGeneration,
+  useNativeTransitionEpoch,
+  useProjectTransitioning,
+} from "../../../../app/workbenchReads";
 
 const MAX_INLINE_LINES = 120;
 const SAVED_DIFF_CHANGED =
@@ -38,12 +44,18 @@ export function InlineSavedDiff({
     phase: "loading",
     revision: null,
   });
-  useWorkbenchStore((state) => state.project);
-  useWorkbenchStore((state) => state.projectGeneration);
-  useWorkbenchStore((state) => state.nativeTransitionEpoch);
-  useWorkbenchStore((state) => state.projectTransitioning);
-  acpProjectionStoreFor(ref.chatId)((state) => state.page);
-  const current = useWorkbenchStore.getState();
+  useOpenProject();
+  useProjectGeneration();
+  useNativeTransitionEpoch();
+  useProjectTransitioning();
+  // Re-render when the admitted snapshot's revision inputs move; the page
+  // itself is read through getState below.
+  useAcpPageSelect(ref.chatId, (page) =>
+    page
+      ? `${page.projectId}\0${page.chatId}\0${page.currentSessionId}\0${page.projectionRevision}`
+      : null,
+  );
+  const current = useChatWorkbench.getState();
   const revision = admission?.snapshotProjectionRevision(current, ref) ?? null;
   const admitted =
     sameResource(file, ref) &&
@@ -64,7 +76,7 @@ export function InlineSavedDiff({
         setLoad({
           phase: "loading",
           revision: module.snapshotProjectionRevision(
-            useWorkbenchStore.getState(),
+            useChatWorkbench.getState(),
             ref,
           ),
         });
@@ -82,7 +94,7 @@ export function InlineSavedDiff({
 
   useEffect(() => {
     if (!admission) return;
-    const owner = useWorkbenchStore.getState();
+    const owner = useChatWorkbench.getState();
     const expectedRevision = admission.snapshotProjectionRevision(owner, ref);
     if (
       !sameResource(file, ref) ||
@@ -102,7 +114,7 @@ export function InlineSavedDiff({
         expectedProjectionRevision: expectedRevision,
       })
       .then((snapshot) => {
-        const latest = useWorkbenchStore.getState();
+        const latest = useChatWorkbench.getState();
         if (cancelled) return;
         if (
           latest.projectGeneration !== generation ||

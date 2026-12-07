@@ -1,4 +1,4 @@
-import { useWorkbenchStore } from "../../../app/store";
+import { useChatWorkbench } from "../state/selectors";
 import { CreateProjectDialog } from "./CreateProjectDialog";
 import type { NewChatDraft } from "../state/newChatDraftSlice";
 import type { ProjectLayoutRequest } from "../../../domain/chat";
@@ -29,7 +29,7 @@ export function ChatProjectCreationSurface({
       onClose={onClose}
       sourceChatId={owned ?? undefined}
       onCreated={async () => {
-        let state = useWorkbenchStore.getState();
+        let state = useChatWorkbench.getState();
         const target = state.project?.id;
         if (!target) return;
         if (owned && creating.layout) {
@@ -45,14 +45,14 @@ export function ChatProjectCreationSurface({
               attachedContext: creating.composer?.attachedContext ?? [],
             },
           );
-          state = useWorkbenchStore.getState();
+          state = useChatWorkbench.getState();
           if (state.activeTabId !== owned || state.project?.id !== target) {
             // An unknown or committed recovery failure must remain blocked.
             if (state.phase === "error") return false;
             const error = state.error;
             await state.switchProject(creating.layout.projectId);
-            await useWorkbenchStore.getState().activateTab(owned);
-            state = useWorkbenchStore.getState();
+            await useChatWorkbench.getState().activateTab(owned);
+            state = useChatWorkbench.getState();
             const owner = state.captureChatOwnership(owned);
             if (owner) {
               state.restoreChatComposer(
@@ -66,7 +66,7 @@ export function ChatProjectCreationSurface({
                   modelId: creating.composer.modelId ?? null,
                 });
             }
-            useWorkbenchStore.setState({
+            useChatWorkbench.setState({
               error,
               ...(creating.draft
                 ? { agentCenter: "draft", newChatDraft: creating.draft }
@@ -76,7 +76,7 @@ export function ChatProjectCreationSurface({
           }
         }
         if (creating.draft) {
-          useWorkbenchStore.setState({
+          useChatWorkbench.setState({
             agentCenter: "draft",
             newChatDraft: {
               ...creating.draft,

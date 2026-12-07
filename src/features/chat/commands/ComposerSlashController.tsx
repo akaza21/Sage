@@ -3,7 +3,8 @@ import { lazyParts } from "../../../ui/lazyPartsFactory";
 import type * as Runtime from "./ComposerCommandRuntime";
 import type { FirstCommandHold } from "./slashCommandTurn";
 import { draftShownFor } from "../state/newChatDraftSlice";
-import { useWorkbenchStore, type WorkbenchState } from "../../../app/store";
+import { type WorkbenchState } from "../../../app/store";
+import { useChatWorkbench, usePendingFirstSend } from "../state/selectors";
 import type {
   AcpChatPage,
   CuratedBindingId,
@@ -13,6 +14,7 @@ import type {
 import type { AttachedContext } from "../../../domain/attachedContext";
 import { AcpDesktopError } from "../../../services/acpDesktop";
 import { currentContext } from "../acp/projection/acpActionContext";
+import { useProjectTransitioning } from "../../../app/workbenchReads";
 const loadRuntime = () => import("./ComposerCommandRuntime");
 const RuntimePart =
   lazyParts<Pick<typeof Runtime, "ComposerSlashController">>(loadRuntime);
@@ -72,7 +74,7 @@ export async function slashCommandTurn(
   const held = () => {
     if (!live())
       throw notSent(
-        useWorkbenchStore.getState().activeTabId === request.chatId
+        useChatWorkbench.getState().activeTabId === request.chatId
           ? `Stopped before /${name} ran.`
           : `The chat was left before /${name} ran.`,
       );
@@ -128,7 +130,7 @@ async function sendFirstCommand(
   pending: Extract<WorkbenchState["pendingFirstSend"], { text: string }>,
   submit: (hold?: FirstCommandHold) => Promise<unknown>,
 ) {
-  const store = useWorkbenchStore;
+  const store = useChatWorkbench;
   if (!pending.text.trimStart().startsWith("/")) return submit();
   const held = { ...pending, held: true as const };
   const live = () => store.getState().pendingFirstSend === held;
@@ -186,14 +188,12 @@ export function FirstChatSend({
     ) => Promise<unknown>;
   };
 }) {
-  const pending = useWorkbenchStore((state) => state.pendingFirstSend);
-  const transitioning = useWorkbenchStore(
-    (state) => state.projectTransitioning,
-  );
+  const pending = usePendingFirstSend();
+  const transitioning = useProjectTransitioning();
   useEffect(() => {
     // A held first send (see sendFirstCommand) is already on its way.
     if (pending?.chatId !== chatId || transitioning || pending.held) return;
-    const state = useWorkbenchStore.getState();
+    const state = useChatWorkbench.getState();
     if (state.pendingFirstSend !== pending) return;
     const entry = state.chatUiById[chatId];
     const harness = state.harnesses.find(
@@ -204,7 +204,7 @@ export function FirstChatSend({
       (!page || currentContext(chatId)?.page !== page)
     )
       return;
-    useWorkbenchStore.setState({ pendingFirstSend: null });
+    useChatWorkbench.setState({ pendingFirstSend: null });
     if (
       draftShownFor(state, chatId) ||
       state.activeTabId !== chatId ||

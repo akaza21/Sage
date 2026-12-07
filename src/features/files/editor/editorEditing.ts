@@ -66,7 +66,7 @@ import {
 
 import { useEditorSettingsStore } from "../../../app/editor/editorSettingsStore";
 import { usesMetaModifier } from "../../../ui/shortcutLabel";
-import type { EditorEditing } from "./editorAppearance";
+import type { EditorEditing } from "../../../domain/editorAppearance";
 
 /** Inserts indentation at collapsed carets and indents lines when text is selected. */
 function indentOrInsertTab(view: EditorView): boolean {

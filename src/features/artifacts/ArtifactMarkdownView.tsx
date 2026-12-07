@@ -6,7 +6,7 @@ import {
   useState,
   type CSSProperties,
 } from "react";
-import { useWorkbenchStore } from "../../app/store";
+import { useArtifactsWorkbench } from "./state/selectors";
 import { isArtifactAnnotation } from "../../domain/artifactAnnotationContext";
 import { truncateUtf8 } from "../../domain/text";
 import type { MarkdownPreviewBlock, MarkdownPreviewDocument } from "../files";
@@ -81,7 +81,7 @@ export function ArtifactMarkdownView({
     null,
   );
 
-  const attachedContext = useWorkbenchStore(
+  const attachedContext = useArtifactsWorkbench(
     (state) => state.chatUiById[artifact.chatId]?.attachedContext,
   );
   const attachedIds = useMemo(() => {

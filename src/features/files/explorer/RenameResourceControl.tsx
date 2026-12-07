@@ -1,5 +1,5 @@
 import { useContext, useState, type FormEvent, type RefObject } from "react";
-import { useWorkbenchStore } from "../../../app/store";
+import { useFilesWorkbench } from "../state/selectors";
 import { errorMessage } from "../../../domain/errors";
 import { parentResource } from "../../../domain/resourceIdentity";
 import type { ResourceRef } from "../../../domain/resource";
@@ -14,6 +14,7 @@ import {
   renameTargetResource,
 } from "../../../domain/filePathContract";
 import { previewParentPath, ResourceInlineForm } from "./ResourceInlineForm";
+import { useProjectTransitioning } from "../../../app/workbenchReads";
 
 export function RenameResourceControl({
   kind,
@@ -30,12 +31,10 @@ export function RenameResourceControl({
 }) {
   const folder = kind === "Folder";
   const id = folder ? "rename-folder" : "rename-file";
-  const projectTransitioning = useWorkbenchStore(
-    (state) => state.projectTransitioning,
-  );
-  const inFlight = useWorkbenchStore((state) => state.fileRenameInFlight);
-  const nativeError = useWorkbenchStore((state) => state.fileRenameError);
-  const clearError = useWorkbenchStore.getState().clearFileRenameError;
+  const projectTransitioning = useProjectTransitioning();
+  const inFlight = useFilesWorkbench((state) => state.fileRenameInFlight);
+  const nativeError = useFilesWorkbench((state) => state.fileRenameError);
+  const clearError = useFilesWorkbench.getState().clearFileRenameError;
   const releasesOpenFile = useContext(ExplorerReleasesOpenFiles) && !folder;
   const sourceOpen = useResourceHasOpenTab(source, folder, releasesOpenFile);
   const [basename, setBasename] = useState("");
@@ -60,7 +59,7 @@ export function RenameResourceControl({
     }
     setLocalError(null);
     await dialog.runWithTarget((target) => {
-      const store = useWorkbenchStore.getState();
+      const store = useFilesWorkbench.getState();
       return folder
         ? store.renameProjectFolder(target.source, basename)
         : releasesOpenFile

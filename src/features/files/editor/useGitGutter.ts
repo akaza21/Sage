@@ -3,7 +3,7 @@ import type { EditorView } from "@codemirror/view";
 import { useEffect, useState } from "react";
 
 import { useEditorSettingsStore } from "../../../app/editor/editorSettingsStore";
-import { useWorkbenchStore } from "../../../app/store";
+import { useFilesWorkbench } from "../state/selectors";
 import type { ResourceRef } from "../../../domain/resource";
 import type * as GitGutterModule from "../gitGutter";
 
@@ -26,7 +26,7 @@ export function useGitGutter(
     (state) => state.settings["editor.gitGutter"],
   );
   const rootId = resource?.rootId;
-  const repository = useWorkbenchStore(
+  const repository = useFilesWorkbench(
     (state) =>
       state.repositories.roots.find((root) => root.rootId === rootId)?.state,
   );

@@ -3,7 +3,7 @@ import { projectNameOption } from "../../../domain/projectNameOption";
 import { currentProjectLayout } from "../../../app/project/projectProjection";
 import { usePinnedAgentChatOwner } from "../../../app/chat/agentChatOwner";
 import { hasActiveAcpTurn } from "../../../app/acp/acpProjectionRegistry";
-import { useWorkbenchStore } from "../../../app/store";
+import { useChatWorkbench } from "../state/selectors";
 import { selectProjectSwitchBlocked } from "../../../app/workbenchSelectors";
 import { Folder, Plus, X } from "../../../ui/leanIcons";
 
@@ -27,6 +27,11 @@ import { lazyParts } from "../../../ui/lazyPartsFactory";
 import type * as CreateProjectChunk from "./CreateChatProjectDialog";
 import type { ChatProjectCreation } from "./CreateChatProjectDialog";
 import "./project-scope.css";
+import {
+  useProjectList,
+  useOpenProject,
+  useActiveTabId,
+} from "../../../app/workbenchReads";
 
 const CreateProjectPart = lazyParts<typeof CreateProjectChunk>(
   () => import("./CreateChatProjectDialog"),
@@ -49,21 +54,21 @@ export function ProjectScopeChip({
 }) {
   const menuItem = variant === "menuItem";
   const caption = variant === "caption";
-  const projects = useWorkbenchStore((state) => state.projects);
-  const project = useWorkbenchStore((state) => state.project);
-  const activeTabId = useWorkbenchStore((state) => state.activeTabId);
+  const projects = useProjectList();
+  const project = useOpenProject();
+  const activeTabId = useActiveTabId();
   const pinnedChatId = usePinnedAgentChatOwner();
-  const draft = useWorkbenchStore((state) =>
+  const draft = useChatWorkbench((state) =>
     state.agentCenter === "draft" ? state.newChatDraft : null,
   );
   const chatId =
     draft?.submission.status === "created"
       ? draft.submission.chatId
       : (pinnedChatId ?? activeTabId);
-  const sessionId = useWorkbenchStore((state) => state.sessionId);
-  const setProject = useWorkbenchStore((state) => state.setChatProject);
-  const updateDraft = useWorkbenchStore((state) => state.updateNewChatDraft);
-  const switchBlocked = useWorkbenchStore(selectProjectSwitchBlocked);
+  const sessionId = useChatWorkbench((state) => state.sessionId);
+  const setProject = useChatWorkbench((state) => state.setChatProject);
+  const updateDraft = useChatWorkbench((state) => state.updateNewChatDraft);
+  const switchBlocked = useChatWorkbench(selectProjectSwitchBlocked);
   const [creating, setCreating] = useState<ChatProjectCreation | null>(null);
   const projectId = draft
     ? draft.targetProjectId === undefined
@@ -100,7 +105,7 @@ export function ProjectScopeChip({
   const choose = (id: string | null) => {
     if (readOnly) return;
     if (!draft && id !== projectId && hasActiveAcpTurn(chatId)) {
-      useWorkbenchStore.setState({
+      useChatWorkbench.setState({
         error: "Finish the active turn before switching projects.",
       });
       return;
@@ -109,7 +114,7 @@ export function ProjectScopeChip({
     else if (id !== projectId)
       void setProject(
         id,
-        currentProjectLayout(useWorkbenchStore.getState(), chatId) ?? undefined,
+        currentProjectLayout(useChatWorkbench.getState(), chatId) ?? undefined,
       );
   };
   return (
@@ -156,7 +161,7 @@ export function ProjectScopeChip({
             choose(id === NO_PROJECT_ACTION.id ? null : id);
             return;
           }
-          const state = useWorkbenchStore.getState();
+          const state = useChatWorkbench.getState();
           const composer = state.chatUiById[chatId ?? ""];
           setCreating({
             layout: currentProjectLayout(state, chatId),

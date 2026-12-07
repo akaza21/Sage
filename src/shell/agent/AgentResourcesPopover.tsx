@@ -5,7 +5,7 @@ import { useWorkbenchStore } from "../../app/store";
 import { formatModelDisplayName } from "../../domain/modelDisplayName";
 import { MenuPopover } from "../../ui/MenuPopover";
 import { openPaneBrowser } from "../../app/chat/openAgentInEditor";
-import { useChatArtifacts } from "../../features/artifacts/chatArtifactsStore";
+import { useChatArtifacts } from "../../shared/state/chatArtifactsStore";
 import {
   AgentOverviewEntries,
   useOverviewPage,

@@ -4,7 +4,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { editorAppearanceFrom } from "../app/editor/editorSettingsStore";
-import { DEFAULT_EDITOR_APPEARANCE } from "../features/files/editor/editorAppearance";
+import { DEFAULT_EDITOR_APPEARANCE } from "./editorAppearance";
 import {
   admitEditorSetting,
   admitEditorSettings,

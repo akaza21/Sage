@@ -14,7 +14,7 @@ const previewBridge = vi.hoisted(() => ({
   ),
 }));
 
-vi.mock("../features/preview/previewDesktop", () => ({
+vi.mock("../features/preview/api/previewDesktop", () => ({
   discoverPreviewTargets: previewBridge.discover,
   getPreviewHealth: previewBridge.health,
   previewDesktopAvailable: () => true,

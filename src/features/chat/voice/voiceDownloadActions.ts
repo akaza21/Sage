@@ -1,4 +1,8 @@
-import { invokeNative, isTauriRuntime } from "../../../ports/nativeInvoke";
+import { isTauriRuntime } from "../../../ports/nativeInvoke";
+import {
+  startVoiceModelDownloadNative,
+  cancelVoiceModelDownloadNative,
+} from "../api/chatApi";
 import {
   useVoiceStatusStore,
   type VoiceDownloadProgress,
@@ -37,11 +41,11 @@ export async function startVoiceModelDownload(
   if (!isTauriRuntime()) return;
   await ensureVoiceDownloadListener(refreshStatus);
   useVoiceStatusStore.setState({ downloading: true });
-  await invokeNative<void>("start_voice_model_download");
+  await startVoiceModelDownloadNative();
 }
 
 export async function cancelVoiceModelDownload() {
-  if (isTauriRuntime()) await invokeNative<void>("cancel_voice_model_download");
+  if (isTauriRuntime()) await cancelVoiceModelDownloadNative();
 }
 
 export function openVoiceSettings() {

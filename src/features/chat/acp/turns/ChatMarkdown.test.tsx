@@ -16,7 +16,7 @@ import {
 } from "../../../../app/chat/openAgentArtifact";
 import { useWorkbenchStore } from "../../../../app/store";
 import { useAgentPaneViews } from "../../../../shared/state/agentPaneViews";
-import { useChatArtifactsStore } from "../../../artifacts/chatArtifactsStore";
+import { useChatArtifactsStore } from "../../../../shared/state/chatArtifactsStore";
 import type { AgentArtifactOwner } from "../../../../domain/agentArtifact";
 
 vi.mock("../../../../app/chat/openAgentArtifact", () => ({
