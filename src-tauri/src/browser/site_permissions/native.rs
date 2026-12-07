@@ -82,9 +82,8 @@ pub(crate) async fn register_native(app: AppHandle, webview: Webview) -> Result<
                         .CoreWebView2()?
                         .add_PermissionRequested(&handler, &mut token)
                 }
-                .map_err(|error| error.to_string())
             })();
-            let _ = sender.send(result);
+            let _ = sender.send(result.map_err(|error| error.to_string()));
         })
         .map_err(|error| error.to_string())?;
     receiver

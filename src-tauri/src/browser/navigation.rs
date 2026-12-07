@@ -258,6 +258,9 @@ pub(crate) async fn register_native(app: AppHandle, webview: Webview) -> Result<
                         Ok(())
                     }));
                 let (mut start_token, mut complete_token, mut source_token) = (0, 0, 0);
+                // SAFETY: `core` is a live COM interface on the UI STA thread and `&mut start_token` receives the token.
+                unsafe { core.add_NavigationStarting(&starting, &mut start_token) }
+                    .map_err(|error| error.to_string())?;
                 let rollback =
                     |complete: Option<i64>, source: Option<i64>, content: Option<i64>| {
                         // SAFETY: Only tokens previously registered on `core` on this UI STA thread are removed.
@@ -274,20 +277,17 @@ pub(crate) async fn register_native(app: AppHandle, webview: Webview) -> Result<
                             let _ = core.remove_NavigationStarting(start_token);
                         }
                     };
-                // SAFETY: `core` is a live COM interface on the UI STA thread and out-pointers receive registration tokens.
-                unsafe { core.add_NavigationStarting(&starting, &mut start_token) }
-                    .map_err(|error| error.to_string())?;
-                // SAFETY: `core` is a live COM interface on the UI STA thread and `&mut complete_token` receives the token.
-                if let Err(error) =
-                    unsafe { core.add_NavigationCompleted(&completed, &mut complete_token) }
-                {
+                // SAFETY: `core` is live on the UI STA thread and `&mut complete_token` receives the token.
+                let completed_reg =
+                    unsafe { core.add_NavigationCompleted(&completed, &mut complete_token) };
+                if let Err(error) = completed_reg {
                     rollback(None, None, None);
                     return Err(error.to_string());
                 }
-                // SAFETY: `core` is a live COM interface on the UI STA thread and `&mut source_token` receives the token.
-                if let Err(error) =
-                    unsafe { core.add_SourceChanged(&source_changed, &mut source_token) }
-                {
+                // SAFETY: `core` is live on the UI STA thread and `&mut source_token` receives the token.
+                let source_reg =
+                    unsafe { core.add_SourceChanged(&source_changed, &mut source_token) };
+                if let Err(error) = source_reg {
                     rollback(Some(complete_token), None, None);
                     return Err(error.to_string());
                 }

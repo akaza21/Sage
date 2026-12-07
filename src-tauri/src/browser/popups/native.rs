@@ -69,9 +69,8 @@ pub(crate) async fn register_native(app: AppHandle, webview: Webview) -> Result<
                     core.add_NewWindowRequested(&new_window, &mut token)?;
                     core.add_WindowCloseRequested(&window_close, &mut close_token)
                 }
-                .map_err(|error| error.to_string())
             })();
-            let _ = sender.send(result);
+            let _ = sender.send(result.map_err(|error| error.to_string()));
         })
         .map_err(|error| error.to_string())?;
     receiver
