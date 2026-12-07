@@ -2,13 +2,9 @@ import {
   MAX_PERF_SAMPLES,
   notifyPerfDiagnostics,
   perfDiagnosticsData,
-  recordGitStatusElapsed,
-  type GitStatusSample,
   type LongTaskSample,
   type PerfDiagnosticsSnapshot,
 } from "./perfDiagnosticsStore";
-
-export { recordGitStatusElapsed, type GitStatusSample };
 
 const STORAGE_FLAG = "sage:perf-overlay";
 
@@ -59,7 +55,7 @@ export function ensureLongTaskObserver(): void {
   }
 }
 
-export function getPerfDiagnosticsSnapshot(): PerfDiagnosticsSnapshot {
+function getPerfDiagnosticsSnapshot(): PerfDiagnosticsSnapshot {
   const { gitStatusSamples, gitStatusCount } = perfDiagnosticsData;
   const gitValues = gitStatusSamples.map((sample) => sample.elapsedMs);
   const taskValues = longTaskSamples.map((sample) => sample.durationMs);

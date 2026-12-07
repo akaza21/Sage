@@ -8,7 +8,7 @@ import { TurnNavigator } from "./TurnNavigator";
 import { jumpToChatTurn, type TurnListHost } from "./chatScroll";
 import { useChatViewport } from "./useChatViewport";
 import { useTurnListNavigation } from "./useTurnListNavigation";
-import { ImportPart } from "./lazy/importPart";
+import { ImportPart } from "./lazyParts";
 
 export interface ChatNavigationProps {
   turns: readonly TurnProjection[];

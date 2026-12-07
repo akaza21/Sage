@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { whenIdle } from "../../ui/whenIdle";
 import { preloadWorkbenchChatRowMenu } from "../../shared/state/workbenchSlots";
 import { ComposerOptionsPart } from "./lazy/composerOptionsPart";
-import { preloadChatHandoffControl } from "./lazyParts";
+import { preloadChatHandoffControl } from "./lazy/handoffControlPart";
 import { SlashPart } from "./composerLazyParts";
 
 export const preloadChatAccess = () => import("./ChatAccessSelection");

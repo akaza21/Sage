@@ -1,11 +1,9 @@
 import type { listen as TauriListen, UnlistenFn } from "@tauri-apps/api/event";
 
-/** Tauri's event subscription, loaded on demand. */
 export type NativeListen = typeof TauriListen;
 export type NativeUnlisten = UnlistenFn;
 
-/** Loads the native event listener without subscribing yet, so callers can
- *  bail out between the load and the subscription. */
+/** Loads Tauri's event listener without subscribing yet. */
 export const loadNativeListen = (): Promise<NativeListen> =>
   import("@tauri-apps/api/event").then((module) => module.listen);
 

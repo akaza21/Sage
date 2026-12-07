@@ -13,19 +13,21 @@ import { useVoiceStatusStore } from "./voice/voiceStatusStore";
 export { registerDictationElement } from "./voice/dictationRegistry";
 import {
   createFieldDictationHandle,
+  type DictationController,
+  type DictationInputElement,
+  type DictationOptions,
   type FieldDictationHandle,
   type FieldDictationOpts,
   type FieldDictationUiState,
 } from "./voice/fieldDictationController";
 import { loadNativeListen } from "../../ports/nativeEvents";
-import type {
-  DictationController,
-  DictationInputElement,
-  DictationOptions,
-} from "./voice/fieldDictationController";
 import { refreshVoiceStatus } from "./voice/voiceStatusRefresh";
-export type { FieldDictationHandle, FieldDictationOpts, FieldDictationUiState };
-export type { DictationInputElement };
+export type {
+  DictationInputElement,
+  FieldDictationHandle,
+  FieldDictationOpts,
+  FieldDictationUiState,
+};
 export { refreshVoiceStatus };
 
 export function mountVoice(

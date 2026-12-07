@@ -8,7 +8,6 @@ import type { NoticeSeverity } from "../../ui/Notice";
 import { ComposerNoticeFrame } from "./ComposerNoticeFrame";
 
 export type { ComposerProblem, ComposerStatusNoticeProps };
-export { ComposerNoticeFrame };
 
 export function ComposerStatusNotices(props: ComposerStatusNoticeProps) {
   const refusal =

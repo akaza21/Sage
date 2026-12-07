@@ -4,13 +4,13 @@ import type { ChatUsage } from "./acp/chatUsage";
 import type { ComposerContext } from "./ComposerContext";
 import type {
   ComposerAccessTarget,
+  ComposerMenuActions,
   ControlledDraftPickers,
 } from "./chatComposerRegionProps";
 import type {
   AcpConfigValue,
   AcpSessionConfig,
 } from "../../domain/acpSessionConfig";
-import type { ComposerMenuActions } from "./chatComposerRegionProps";
 export interface ChatHarnessControlsProps {
   discoveryPhase?: HarnessDiscoveryPhase;
   modelsPending?: boolean;

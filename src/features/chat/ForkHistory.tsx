@@ -94,7 +94,9 @@ const MAX_INHERITED_TURNS = 20;
 
 // The fork transcript owns the navigator, find, virtual list and edit summary.
 const loadInheritedRows = () =>
-  turnViews.load!().then(({ Turn }) => ({
+  (
+    turnViews.load ?? (() => Promise.reject(new Error("Turn loader unbound")))
+  )().then(({ Turn }) => ({
     default: ({ page }: { page: AcpChatPage }) => (
       <InheritedRows page={page} TurnView={Turn} />
     ),

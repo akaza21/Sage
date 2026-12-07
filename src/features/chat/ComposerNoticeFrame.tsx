@@ -6,12 +6,7 @@ import type {
 } from "./chatComposerRegionProps";
 import { useVoiceStatusStore } from "./voice/voiceStatusStore";
 
-/**
- * The composer's one notice stack, blocking first: a failed load's Retry,
- * sign-in recovery, then errors and the image status (information), then
- * the composer's information. Errors remain available while the optional
- * notice surface loads.
- */
+/** The composer's blocking-first notice stack; stays mounted while optional surfaces load. */
 export function ComposerNoticeFrame(
   props: ComposerStatusNoticeProps & { children?: ReactNode },
 ) {

@@ -4,10 +4,7 @@ import { useSubagentPaneStore } from "../app/subagentPaneStore";
 import { useAgentChangesState } from "../shared/state/agentChangesState";
 import { launcherId, useAgentPaneViews } from "../shared/state/agentPaneViews";
 
-/**
- * The focused Chat's views and its selected view or launcher. Choosing
- * Changes, Subagents, or a file, diff or browser tab since takes precedence.
- */
+/** Focused Chat views; Changes, Subagents, or another active tab takes precedence. */
 export function useAgentPaneViewsFor(
   chatId: string | null,
   expanded: boolean,

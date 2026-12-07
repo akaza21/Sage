@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { composerAvailability } from "./ComposerAvailabilityNotice";
-import { ComposerNoticeFrame } from "./ComposerStatusNotices";
+import { ComposerNoticeFrame } from "./ComposerNoticeFrame";
 
 function renderAvailability(reason: string | null, compact = false) {
   const [described, notices] = composerAvailability({

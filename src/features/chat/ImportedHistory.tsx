@@ -4,7 +4,7 @@ import {
   readImportedHistory,
   type ImportedHistory as History,
 } from "../../services/nativeSessionImport";
-import { NoticePart } from "./lazyParts";
+import { NoticePart } from "./lazy/noticePart";
 
 export { ImportSessionDialog } from "./ImportSessionDialog";
 

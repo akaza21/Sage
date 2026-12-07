@@ -6,10 +6,7 @@ type DraftOwnerState = Pick<
   "newChatDraft" | "project" | "tabs" | "archivedChats"
 >;
 
-/**
- * The draft's creation, released once the chat it created no longer exists:
- * a deleted chat cannot take the prompt, so the next send creates another.
- */
+/** Release a draft's creation once its chat is deleted so the next send creates another. */
 export function liveDraftCreation(
   creation: DraftCreation,
   state: Pick<WorkbenchState, "tabs" | "archivedChats">,
@@ -21,11 +18,7 @@ export function liveDraftCreation(
     : creation;
 }
 
-/**
- * The chat a draft is creating or has created. Only the draft's handoff or
- * an explicit discard releases it; until then the draft is shown wherever
- * that chat would be, and no other writer owns it.
- */
+/** The chat a draft is creating or owns until handoff or discard releases it. */
 export function draftOwnedChatId(state: DraftOwnerState) {
   const draft = state.newChatDraft;
   if (!draft || draft.projectId !== state.project?.id) return null;

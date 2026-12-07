@@ -27,7 +27,7 @@ import {
 
 type PermissionItem = Extract<AcpItem, { kind: "permissionRequest" }>;
 
-export { clearApprovalDecisions, resolveApproval };
+export { clearApprovalDecisions };
 
 function ApprovalFallback({
   item,

@@ -11,9 +11,8 @@ export function agentArtifactOwnerIsCurrent(
     workbench.projectTransitioning ||
     workbench.projectGeneration !== projectGeneration ||
     workbench.project?.id !== owner.projectId
-  ) {
+  )
     return false;
-  }
   const { scope, page } = acpProjectionStoreFor(owner.chatId).getState();
   return Boolean(
     scope &&

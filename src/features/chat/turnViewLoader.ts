@@ -8,10 +8,5 @@ export type TurnView = ComponentType<{
   inherited?: boolean;
 }>;
 
-/**
- * How the chat presentation chunk loads, bound by the chat projection as it
- * loads, so fork history renders inherited turns without importing that
- * chunk. Its caller's loader boundary reports a call before then as a failed
- * load.
- */
+/** Bound by AcpChatProjection so fork history loads Turn without a cycle. */
 export const turnViews: { load?: () => Promise<{ Turn: TurnView }> } = {};

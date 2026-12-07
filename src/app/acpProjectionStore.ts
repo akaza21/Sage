@@ -30,11 +30,13 @@ import {
   MAX_RETAINED_TURNS,
   trimToByteLimit,
 } from "./acpProjectionBytes";
-import { errorField, loadSlot, rejectedRevision } from "./acpProjectionLoads";
-import type {
-  AcpPageLoadIntent,
-  AcpProjectionScope,
-  ProjectionCommitDisposition,
+import {
+  errorField,
+  loadSlot,
+  rejectedRevision,
+  type AcpPageLoadIntent,
+  type AcpProjectionScope,
+  type ProjectionCommitDisposition,
 } from "./acpProjectionLoads";
 
 export type { AcpProjectionScope, ProjectionCommitDisposition };
