@@ -1,5 +1,6 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useStore } from "zustand";
 
 import type {
   AcpChatPage,
@@ -18,8 +19,10 @@ import {
   agentSessionFixture,
   capabilitySetFixture,
 } from "../../domain/acp/acpProjection.fixture";
+import { useAcpStructuralPage } from "./acpPageSelectors";
 import {
   MAX_CACHED_ACP_PAGES,
+  acpProjectionStoreFor,
   cachedAcpPageCount,
   clearAcpProjectionRegistry,
   peekCachedAcpPage,
@@ -373,5 +376,87 @@ describe("ACP transcript cache (Phase 2.3) & incremental deltas (Phase 4.1)", ()
     expect(projection.result.current?.turns[1]?.state).toBe("completed");
     live.unmount();
     projection.unmount();
+  });
+  it("keeps a selector-free projection owner and a structural reader still while a reply streams (PF-16)", async () => {
+    const initial = makePage("chat-1", "4", [
+      makeTurn("chat-1", "turn-1", 1, "running", [
+        makeItem("chat-1", "turn-1", "item-1", 1, "1", "Hello", "streaming"),
+      ]),
+    ]);
+    ipc.invoke.mockImplementation(async (cmd) =>
+      cmd === "get_acp_chat_page" ? initial : null,
+    );
+    const renders = { owner: 0, structural: 0 };
+    const owner = renderHook(() => {
+      renders.owner += 1;
+      return useAcpChatProjection(true, "chat-1", "read", () => null);
+    });
+    const whole = renderHook(() =>
+      useStore(acpProjectionStoreFor("chat-1"), (state) => state.page),
+    );
+    const structural = renderHook(() => {
+      renders.structural += 1;
+      return useAcpStructuralPage("chat-1");
+    });
+    await waitFor(() =>
+      expect(whole.result.current?.projectionRevision).toBe("4"),
+    );
+    await waitFor(() =>
+      expect(structural.result.current?.projectionRevision).toBe("4"),
+    );
+    expect(owner.result.current).toBeNull();
+    const settled = { ...renders };
+    const textOf = (page: AcpChatPage | null | undefined) => {
+      const item = page?.turns[0]?.items[0];
+      return item?.kind === "text" ? item.payload.text : null;
+    };
+    const stream = (
+      revision: string,
+      text: string,
+      lifecycle: AcpItem["lifecycle"] = "streaming",
+    ) =>
+      act(() => {
+        emitNative("acp-projection-delta-v1", {
+          projectId,
+          chatId: "chat-1",
+          sessionId,
+          projectionRevision: String(Number(revision) + 4),
+          turnId: "turn-1",
+          items: [
+            makeItem(
+              "chat-1",
+              "turn-1",
+              "item-1",
+              1,
+              revision,
+              text,
+              lifecycle,
+            ),
+          ],
+        });
+      });
+
+    // Three streamed tokens: the whole-page reader follows each one...
+    stream("2", "Hello,");
+    stream("3", "Hello, streaming");
+    stream("4", "Hello, streaming world");
+    expect(whole.result.current?.projectionRevision).toBe("8");
+    expect(textOf(whole.result.current)).toBe("Hello, streaming world");
+    // ...while the owner and the structural reader never re-render.
+    expect(renders).toEqual(settled);
+    expect(textOf(structural.result.current)).toBe("Hello");
+
+    // Completing the reply is structural: the reader takes the latest page
+    // once, and the owner still renders nothing.
+    stream("5", "Hello, streaming world!", "completed");
+    expect(renders.structural).toBe(settled.structural + 1);
+    expect(structural.result.current?.projectionRevision).toBe("9");
+    expect(textOf(structural.result.current)).toBe("Hello, streaming world!");
+    expect(renders.owner).toBe(settled.owner);
+    expect(ipc.invoke).toHaveBeenCalledTimes(1);
+
+    structural.unmount();
+    whole.unmount();
+    owner.unmount();
   });
 });

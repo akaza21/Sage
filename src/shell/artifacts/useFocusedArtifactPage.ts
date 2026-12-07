@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useStore } from "zustand";
 import { acpProjectionStoreFor } from "../../app/acp/acpProjectionRegistry";
+import { useAcpStructuralPage } from "../../app/acp/acpPageSelectors";
 import { usePinnedAgentChatOwner } from "../../app/chat/agentChatOwner";
 import { useWorkbenchStore } from "../../app/store";
 import {
@@ -20,7 +21,7 @@ import type { WorkbenchTab } from "../../domain/workbench";
 import { currentOrLatestTurn } from "../../features/chat/acp/turns/statusSemantics";
 import { itemOwnershipMatches } from "../../features/chat/acp/turns/turnOwnerHelpers";
 import { agentArtifactVisible } from "./agentArtifactAdmission";
-import { useChatArtifacts } from "../../features/artifacts/chatArtifactsStore";
+import { useChatArtifacts } from "../../shared/state/chatArtifactsStore";
 import {
   setHarnessBrowseOwner,
   type HarnessBrowseOwner,
@@ -119,7 +120,9 @@ export function useFocusedArtifactPage() {
   );
   const chatArtifacts = useChatArtifacts(focusedChatId);
   const focusedProjectionStore = acpProjectionStoreFor(focusedChatId);
-  const focusedPage = useStore(focusedProjectionStore, (state) => state.page);
+  // Owner, subagent tabs and file stats derive from turn structure only; the
+  // subagent transcript subscribes to the live page itself.
+  const focusedPage = useAcpStructuralPage(focusedChatId);
   const focusedScope = useStore(focusedProjectionStore, (state) => state.scope);
   const validPage = validFocusedSubagentPage(
     focusedPage,

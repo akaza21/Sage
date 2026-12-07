@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState, type RefObject } from "react";
-import { useWorkbenchStore } from "../../../app/store";
 import { truncateUtf8 } from "../../../domain/text";
 import {
   nextQuickOpenStamp,
@@ -18,6 +17,11 @@ import {
   type MentionRoot,
 } from "./composerMention";
 import { ComposerSuggestionMenu } from "./ComposerSuggestionMenu";
+import {
+  useNativeTransitionEpoch,
+  useOpenProjectId,
+  useProjectRoots,
+} from "../../../app/workbenchReads";
 
 const MENTION_RESULT_LIMIT = 20;
 /** The path index takes at most this many query bytes. */
@@ -36,8 +40,8 @@ type Load =
   | { kind: "error"; key: string; message: string };
 
 function useMentionMatches(query: string): Load | null {
-  const projectId = useWorkbenchStore((state) => state.project?.id ?? null);
-  const epoch = useWorkbenchStore((state) => state.nativeTransitionEpoch);
+  const projectId = useOpenProjectId();
+  const epoch = useNativeTransitionEpoch();
   const [session] = useState(() => nextQuickOpenStamp());
   const asked = truncateUtf8(query.trim(), MENTION_QUERY_BYTES);
   const key = projectId ? JSON.stringify([projectId, epoch, asked]) : "";
@@ -100,8 +104,6 @@ function useMentionMatches(query: string): Load | null {
   return load ?? { kind: "loading", key };
 }
 
-const NO_ROOTS: readonly MentionRoot[] = [];
-
 function suggestion(
   match: QuickOpenMatch,
   roots: readonly MentionRoot[],
@@ -157,7 +159,7 @@ export function ComposerMentionMenu({
     () => (load?.kind === "ready" ? load.results : []),
     [load],
   );
-  const roots = useWorkbenchStore((state) => state.project?.roots ?? NO_ROOTS);
+  const roots = useProjectRoots();
   const items = useMemo(
     () =>
       results.flatMap((match) => {

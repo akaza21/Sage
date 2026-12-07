@@ -1,4 +1,4 @@
-import { useWorkbenchStore } from "../../app/store";
+import { useHarnessWorkbench } from "./state/selectors";
 import { PickerLogo } from "../../ui/PickerLogo";
 import { Settings } from "../../ui/leanIcons";
 import { harnessRowStatus } from "../../domain/harnessAvailability";
@@ -21,7 +21,7 @@ const SIGN_IN_LABELS: Partial<Record<HarnessSignInState, string>> = {
 /** Agent rail Harnesses panel: availability, sign-in, durable usage rings, and settings link. */
 export function AgentHarnessPanel() {
   const harnesses = useHarnessSignIn();
-  const current = useWorkbenchStore((s) =>
+  const current = useHarnessWorkbench((s) =>
     s.agentCenter === "draft" && s.newChatDraft
       ? s.newChatDraft.harnessId
       : s.selectedHarnessId,
@@ -47,7 +47,7 @@ export function AgentHarnessPanel() {
               aria-current={h.id === current || undefined}
               aria-label={`${h.name} — ${status}`}
               onClick={() => {
-                const s = useWorkbenchStore.getState();
+                const s = useHarnessWorkbench.getState();
                 if (
                   !row.disabledReason &&
                   s.agentCenter === "draft" &&

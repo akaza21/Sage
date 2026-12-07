@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { useHarnessSlice } from "../harness";
 import { errorMessage } from "../../domain/errors";
-import { invokeNative, isTauriRuntime } from "../../ports/nativeInvoke";
+import { isTauriRuntime } from "../../ports/nativeInvoke";
+import { getTitlePreferences, setTitlePreferences } from "./api/settingsApi";
 import { Notice } from "../../ui/Notice";
 import { SettingsRow } from "./SettingsRow";
 
@@ -52,7 +53,7 @@ export default function AgentTitleSettings() {
   useEffect(() => {
     if (!native) return;
     let active = true;
-    void invokeNative<unknown>("get_title_preferences")
+    void getTitlePreferences()
       .then((raw) => {
         if (active) setPrefs(decodeTitlePreferences(raw));
       })
@@ -75,7 +76,7 @@ export default function AgentTitleSettings() {
   const persist = (next: TitlePreferences) => {
     setSaving(true);
     setError(null);
-    void invokeNative<unknown>("set_title_preferences", { preferences: next })
+    void setTitlePreferences(next)
       .then((raw) => setPrefs(decodeTitlePreferences(raw)))
       .catch((cause) => setError(errorMessage(cause)))
       .finally(() => setSaving(false));

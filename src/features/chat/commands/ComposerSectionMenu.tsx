@@ -8,8 +8,10 @@ import {
   useRef,
   useState,
 } from "react";
-import { useStore } from "zustand";
-import { acpProjectionStoreFor } from "../../../app/acp/acpProjectionRegistry";
+import {
+  useAcpCurrentSession,
+  useAcpPageSelect,
+} from "../../../app/acp/acpPageSelectors";
 import { AgentToolsContext } from "../../../shared/state/chatArtifactsStore";
 import { useActiveHarnessBrand } from "../harness-controls/useActiveHarnessBrand";
 import type {
@@ -195,21 +197,18 @@ export function ComposerSectionRows({
   DraftBuiltinsProp & { load?: SessionCommandsLoad | null }) {
   const pinnedOwner = usePinnedAgentChatOwner();
   const owner = props.boundChatId ?? pinnedOwner;
-  const page = useStore(acpProjectionStoreFor(owner), (state) => state.page);
+  const session = useAcpCurrentSession(owner);
+  const usage = useAcpPageSelect(owner, (page) => !!page?.usage);
   const harnessBrand = useActiveHarnessBrand(owner);
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
   const { launch, chatAvailable } = useContext(AgentToolsContext);
-  const importable = !!page?.sessions.some(
-    (session) =>
-      session.id === page.currentSessionId &&
-      session.capabilities.nativeSessionImport,
-  );
+  const importable = !!session?.capabilities.nativeSessionImport;
   const rows = composerNativeRows({
     ...props,
     importable: chatAvailable && importable,
     onImport: () => launch("sessionImport", owner ?? undefined),
-    onOpenUsage: page?.usage ? props.onOpenUsage : undefined,
+    onOpenUsage: usage ? props.onOpenUsage : undefined,
     onOpenMcp:
       load?.kind === "ready" &&
       // A Sage MCP panel, or the harness's own MCP command placed on the row.

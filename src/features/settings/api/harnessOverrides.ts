@@ -1,4 +1,4 @@
-import { invokeNative, isTauriRuntime } from "../../ports/nativeInvoke";
+import { invokeNative, isTauriRuntime } from "../../../ports/nativeInvoke";
 
 export interface HarnessOverride {
   harnessId: string;

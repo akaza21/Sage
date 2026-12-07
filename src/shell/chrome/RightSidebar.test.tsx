@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { useWorkbenchStore } from "../../app/store";
 import type { RootRepositoryStatus } from "../../domain/workbench";
-import { workspaceSearchDesktop } from "../../features/search/workspaceSearchDesktop";
+import { workspaceSearchDesktop } from "../../features/search/api/workspaceSearchDesktop";
 import { RightSidebar } from "./RightSidebar";
 const initialState = useWorkbenchStore.getState();
 

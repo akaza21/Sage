@@ -1,12 +1,12 @@
-import { isRecord } from "../../domain/guards";
-import type { ResourceRef } from "../../domain/workbench";
-import { invokeNative } from "../../ports/nativeInvoke";
+import { isRecord } from "../../../domain/guards";
+import type { ResourceRef } from "../../../domain/workbench";
+import { invokeNative } from "../../../ports/nativeInvoke";
 import type {
   ReplaceFileProblem,
   ReplaceLinePreview,
   TextReplaceResult,
   WorkspaceReplaceGateway,
-} from "./workspaceReplace";
+} from "../workspaceReplace";
 
 const invalid = () => new Error("invalid workspace Replace response");
 

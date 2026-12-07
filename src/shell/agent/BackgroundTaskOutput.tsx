@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { useStore } from "zustand";
 import { useWorkbenchStore } from "../../app/store";
-import { acpProjectionStoreFor } from "../../app/acp/acpProjectionRegistry";
+import { useAcpPageHead } from "../../app/acp/acpPageSelectors";
 import { readBackgroundTaskOutput } from "../../services/acpBackgroundTaskOutput";
 import { controlAcpSession } from "../../services/acpSessionSurface";
-import { useUsageRequest } from "../../features/chat/acp/projection/useUsageRequest";
+import { useUsageRequest } from "../../features/chat/acp/projection/chatUsage";
 import { useAgentPaneViews } from "../../shared/state/agentPaneViews";
 
 /** Characters the view keeps; older output scrolls out of it. */
@@ -47,7 +46,7 @@ export function BackgroundTaskOutput({
   chatId: string;
   taskId: string;
 }) {
-  const page = useStore(acpProjectionStoreFor(chatId), (state) => state.page);
+  const page = useAcpPageHead(chatId);
   const paneTitle = useAgentPaneViews(
     (s) =>
       s.views.find((v) => v.chatId === chatId && v.source === taskId)?.title,

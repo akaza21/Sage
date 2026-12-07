@@ -1,4 +1,4 @@
-import { useWorkbenchStore } from "../../../../app/store";
+import { useChatWorkbench } from "../../state/selectors";
 import { useEffectEvent, useLayoutEffect, useReducer } from "react";
 import { Notice } from "../../../../ui/Notice";
 import { decodeSessionChrome, type ChromeWidget } from "./sessionChrome";
@@ -178,7 +178,7 @@ export function ComposerChrome({
  * there is at most one per open chat.
  */
 function record(chatId: string, text: string) {
-  const { tabs, chatUiById } = useWorkbenchStore.getState();
+  const { tabs, chatUiById } = useChatWorkbench.getState();
   for (const id of autoFilled.keys())
     if (!tabs.some((tab) => tab.id === id)) autoFilled.delete(id);
   return (

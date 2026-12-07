@@ -1,5 +1,7 @@
-import { useStore } from "zustand";
-import { acpProjectionStoreFor } from "../../../app/acp/acpProjectionRegistry";
+import {
+  currentAcpSession,
+  useAcpPageSelect,
+} from "../../../app/acp/acpPageSelectors";
 import { useHarnessSlice } from "../../harness";
 import type { HarnessBrand } from "../../../domain/harness";
 
@@ -10,15 +12,13 @@ import type { HarnessBrand } from "../../../domain/harness";
 export function useActiveHarnessBrand(
   chatId: string | null | undefined,
 ): HarnessBrand | undefined {
-  const page = useStore(
-    acpProjectionStoreFor(chatId ?? null),
-    (state) => state.page,
+  const activeBindingId = useAcpPageSelect(
+    chatId,
+    (page) => currentAcpSession(page)?.bindingId,
   );
   const harnesses = useHarnessSlice((state) => state.harnesses);
   const selectedHarnessId = useHarnessSlice((state) => state.selectedHarnessId);
-  const activeBindingId = page?.sessions.find(
-    (session) => session.id === page.currentSessionId,
-  )?.bindingId;
+
   return (
     (activeBindingId
       ? harnesses.find((harness) => harness.bindingId === activeBindingId)

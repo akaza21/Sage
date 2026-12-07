@@ -248,7 +248,6 @@ export function AgentArtifactPane({
           }
           focusedChatId={focusedChatId}
           focusedPage={focusedPage}
-          nativeTransitionEpoch={nativeTransitionEpoch}
           selectedPosition={selectedPosition}
           availableTargets={availableTargets}
           stepArtifact={stepArtifact}

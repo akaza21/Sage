@@ -1,11 +1,11 @@
-import { useWorkbenchStore } from "../../../app/store";
+import { useChatWorkbench } from "../state/selectors";
 import type { ChatOwnershipEntry } from "../../../domain/chatOwnership";
 
 export function clearChatSignInError(
   boundChatId?: string | null,
   expected?: ChatOwnershipEntry,
 ) {
-  const workbench = useWorkbenchStore.getState();
+  const workbench = useChatWorkbench.getState();
   if (expected && workbench.chatUiById[boundChatId ?? ""] !== expected) return;
   const ownership = workbench.captureChatOwnership(boundChatId ?? undefined);
   if (!ownership) return;

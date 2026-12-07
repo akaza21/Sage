@@ -14,7 +14,7 @@ import type { AgentArtifactOpenHandler } from "../../../../domain/agentArtifact"
 import { resourceKey } from "../../../../domain/resourceIdentity";
 import { isTauriRuntime } from "../../../../ports/desktopRuntime";
 import { acpDesktop } from "../../../../services/acpDesktop";
-import { useWorkbenchStore } from "../../../../app/store";
+import { useChatWorkbench } from "../../state/selectors";
 import { useAgentChangesState } from "../../../../shared/state/agentChangesState";
 import { editDiffAction, projectChatEditSummary } from "./chatEditSummary";
 import { chatFileChipBasename } from "../activity/FileChip";
@@ -155,7 +155,7 @@ export const TurnEditSummary = memo(function TurnEditSummary({
   ) =>
     useAgentChangesState
       .getState()
-      .show(owner, useWorkbenchStore.getState().projectGeneration, {
+      .show(owner, useChatWorkbench.getState().projectGeneration, {
         scope: reviewScope,
         focusResourceKey,
         turnId: turn?.id ?? null,

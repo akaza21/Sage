@@ -22,9 +22,9 @@ async function installReplaceFixtures(page: Page) {
   await page.evaluate(
     async ({ openFile, diskFile, source }) => {
       const search =
-        await import("/src/features/search/workspaceSearchDesktop.ts");
+        await import("/src/features/search/api/workspaceSearchDesktop.ts");
       const replace =
-        await import("/src/features/search/workspaceReplaceDesktop.ts");
+        await import("/src/features/search/api/workspaceReplaceDesktop.ts");
       const rootId = "visual-root";
       const lines = source.split("\n");
       const matches = [

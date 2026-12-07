@@ -18,7 +18,7 @@ import {
   startPreviewTarget,
   stopPreviewTarget,
   type PreviewTargetRef,
-} from "./previewDesktop";
+} from "./api/previewDesktop";
 import {
   previewDiscoveryRequest,
   previewOrigin,

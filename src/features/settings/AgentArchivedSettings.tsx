@@ -1,20 +1,27 @@
 import { useState } from "react";
-import { useWorkbenchStore } from "../../app/store";
+import {
+  archivedChatsInScope,
+  PRIVATE_ARCHIVE_SCOPE as PRIVATE,
+  useSettingsWorkbench,
+} from "./state/selectors";
 import { errorMessage } from "../../domain/errors";
 import { Notice } from "../../ui/Notice";
 import { AgentDataSettings } from "./AgentDataSettings";
 import { SettingsRow } from "./SettingsRow";
-
-const PRIVATE = "scope:private";
+import {
+  useArchivedChats,
+  useOpenProject,
+  useProjectList,
+  useProjectTransitioning,
+  useUnscopedChats,
+} from "../../app/workbenchReads";
 
 export function AgentArchivedSettings() {
-  const project = useWorkbenchStore((state) => state.project);
-  const projects = useWorkbenchStore((state) => state.projects);
-  const unscopedChats = useWorkbenchStore((state) => state.unscopedChats);
-  const archived = useWorkbenchStore((state) => state.archivedChats);
-  const transitioning = useWorkbenchStore(
-    (state) => state.projectTransitioning,
-  );
+  const project = useOpenProject();
+  const projects = useProjectList();
+  const unscopedChats = useUnscopedChats();
+  const archived = useArchivedChats();
+  const transitioning = useProjectTransitioning();
   const [chosenProject, setChosenProject] = useState<string | null>(null);
   const [offset, setOffset] = useState(0);
   const [status, setStatus] = useState<{
@@ -24,23 +31,12 @@ export function AgentArchivedSettings() {
   }>({});
   const projectId =
     chosenProject ?? (project?.isInternal ? PRIVATE : project?.id);
-  const listFor = (
-    ownerId: string | undefined,
-    list: typeof archived | undefined,
-  ) =>
-    (ownerId === project?.id ? archived : (list ?? [])).map((chat) => ({
-      ...chat,
-      projectId: ownerId,
-    }));
-  const chats =
-    projectId === PRIVATE
-      ? unscopedChats
-          .flatMap((group) => listFor(group.id, group.railArchived))
-          .slice(0, 64)
-      : listFor(
-          projectId,
-          projects.find((item) => item.id === projectId)?.railArchived,
-        );
+  const chats = archivedChatsInScope(projectId, {
+    openProjectId: project?.id,
+    projects,
+    unscopedChats,
+    archived,
+  });
   const start = Math.min(
     offset,
     Math.max(0, Math.floor((chats.length - 1) / 50) * 50),
@@ -49,7 +45,7 @@ export function AgentArchivedSettings() {
     if (!ownerId || status.busy) return;
     setStatus({ busy: true });
     try {
-      const store = useWorkbenchStore.getState();
+      const store = useSettingsWorkbench.getState();
       setStatus(
         (await store.restoreChat(chatId, ownerId))
           ? { message: "Chat unarchived." }

@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 
 import type { SaveAllFailure } from "./state/fileRenameSlice";
-import { useWorkbenchStore } from "../../app/store";
+import { useFilesWorkbench } from "./state/selectors";
 import { resourceKey, sameResource } from "../../domain/resourceIdentity";
 import type {
   ProjectRootSummary,
@@ -9,6 +9,7 @@ import type {
   WorkbenchTab,
 } from "../../domain/workbench";
 import { Notice } from "../../ui/Notice";
+import { useWorkbenchTabs } from "../../app/workbenchReads";
 
 /** Files named in the sentence; Details lists each, bounded by open resource tabs. */
 const NAMED_FAILURES = 5;
@@ -41,20 +42,20 @@ function unsaved(
 }
 
 export function SaveAllNotice() {
-  const report = useWorkbenchStore((state) =>
+  const report = useFilesWorkbench((state) =>
     state.saveAllReport?.projectId === state.project?.id
       ? state.saveAllReport
       : null,
   );
-  const roots = useWorkbenchStore((state) => state.project?.roots) ?? [];
-  const tabs = useWorkbenchStore((state) => state.tabs);
+  const roots = useFilesWorkbench((state) => state.project?.roots) ?? [];
+  const tabs = useWorkbenchTabs();
   const failures = report ? unsaved(report.failures, tabs) : [];
   const stale = !!report && failures.length < report.failures.length;
   // Prune resolved failures from the report so later edits cannot
   // resurrect them.
   useEffect(() => {
     if (!stale) return;
-    useWorkbenchStore.setState(({ saveAllReport, tabs }) => {
+    useFilesWorkbench.setState(({ saveAllReport, tabs }) => {
       if (!saveAllReport) return {};
       const left = unsaved(saveAllReport.failures, tabs);
       return {
@@ -79,7 +80,7 @@ export function SaveAllNotice() {
       message={`Save All could not save ${count} ${count === 1 ? "file" : "files"}: ${named}${more}.`}
       action={{
         label: "Dismiss",
-        onClick: () => useWorkbenchStore.setState({ saveAllReport: null }),
+        onClick: () => useFilesWorkbench.setState({ saveAllReport: null }),
       }}
       details={
         <ul>

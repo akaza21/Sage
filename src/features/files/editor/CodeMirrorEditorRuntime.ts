@@ -13,7 +13,7 @@ import {
   sameValues,
   type EditorAppearance,
   type EditorEditing,
-} from "./editorAppearance";
+} from "../../../domain/editorAppearance";
 import { editorLanguageForPath, loadEditorLanguage } from "./editorLanguage";
 import { styleNonce } from "../../../ports/nativePasswordsPort";
 import {

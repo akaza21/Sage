@@ -8,7 +8,12 @@ import {
   harnessModelIdentity,
   harnessModelCache,
 } from "../../../app/harnessModelCache";
-import { useWorkbenchStore } from "../../../app/store";
+import {
+  useChatWorkbench,
+  useChatHarnesses,
+  useChatSelectedHarnessId,
+  useChatHarnessDiscoveryPhase,
+} from "../state/selectors";
 import type { AcpChatPage } from "../../../domain/acp";
 import type {
   AcpConfigOption,
@@ -78,30 +83,26 @@ export function useChatHarnessSelection(chatId?: string): {
   ) => Promise<void>;
   chooseModel: (modelId: string) => void;
 } {
-  const harnesses = useWorkbenchStore((state) => state.harnesses);
-  const globallySelectedHarnessId = useWorkbenchStore(
-    (state) => state.selectedHarnessId,
-  );
-  const selectedModelId = useWorkbenchStore((state) =>
+  const harnesses = useChatHarnesses();
+  const globallySelectedHarnessId = useChatSelectedHarnessId();
+  const selectedModelId = useChatWorkbench((state) =>
     chatId === undefined
       ? state.selectedModelId
       : (state.chatUiById[chatId]?.modelId ?? null),
   );
   const inherited = useInheritedComposerModel(chatId ?? null);
-  const ownedHarnessId = useWorkbenchStore((state) =>
+  const ownedHarnessId = useChatWorkbench((state) =>
     chatId ? state.chatUiById[chatId]?.harnessId : null,
   );
-  const harnessDiscoveryPhase = useWorkbenchStore(
-    (state) => state.harnessDiscoveryPhase,
-  );
+  const harnessDiscoveryPhase = useChatHarnessDiscoveryPhase();
   const {
     captureChatOwnership,
     setChatHarnessSelection,
     selectHarness,
     selectModel,
-  } = useWorkbenchStore.getState();
+  } = useChatWorkbench.getState();
   const selectedHarnessId = ownedHarnessId ?? globallySelectedHarnessId;
-  const globalModels = useWorkbenchStore((state) =>
+  const globalModels = useChatWorkbench((state) =>
     selectedHarnessId === state.selectedHarnessId ? state.models : null,
   );
   const harnessDefinition =
@@ -194,7 +195,7 @@ export function useChatHarnessSelection(chatId?: string): {
       await (preferredModel != null
         ? selectHarness(harnessId, false, preferredModel)
         : selectHarness(harnessId));
-      const state = useWorkbenchStore.getState();
+      const state = useChatWorkbench.getState();
       if (
         ownership &&
         request === selectionRequest.current &&

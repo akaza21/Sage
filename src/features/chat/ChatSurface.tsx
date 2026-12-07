@@ -4,11 +4,11 @@ import {
   AgentSessionChromeContext,
   usePinnedAgentChatOwner,
 } from "../../app/chat/agentChatOwner";
-import { useWorkbenchStore } from "../../app/store";
+import { useChatWorkbench } from "./state/selectors";
 import { composerProblem } from "./composer/ComposerStatusNotices";
 import { BoundChatComposerRegion } from "./composer/BoundChatComposerRegion";
 import { ChatTranscript } from "./transcript/ChatTranscript";
-import { useUsageRequest } from "./acp/projection/useUsageRequest";
+import { useUsageRequest } from "./acp/projection/chatUsage";
 import {
   latestRetryPrompt,
   sessionActionAvailable,
@@ -44,9 +44,9 @@ const EMPTY_PROJECT_ROOTS = [] as const;
 export function ChatSurface({ chatId }: { chatId?: string } = {}) {
   const focusedChatId = usePinnedAgentChatOwner();
   const setAgentSessionChrome = useContext(AgentSessionChromeContext);
-  const messages = useWorkbenchStore((state) => state.messages);
-  const activeTabId = useWorkbenchStore((state) => state.activeTabId);
-  const harnesses = useWorkbenchStore((state) => state.harnesses);
+  const messages = useChatWorkbench((state) => state.messages);
+  const activeTabId = useChatWorkbench((state) => state.activeTabId);
+  const harnesses = useChatWorkbench((state) => state.harnesses);
   const {
     page: acpPage,
     selectedHarnessId,
@@ -70,10 +70,10 @@ export function ChatSurface({ chatId }: { chatId?: string } = {}) {
     updateQueuedPrompt,
     steerQueuedPrompt,
   } = useBoundChatComposerMeta(chatId, acpPage ?? null);
-  const projectTransitioning = useWorkbenchStore((s) => s.projectTransitioning);
-  const epoch = useWorkbenchStore((state) => state.nativeTransitionEpoch);
-  const project = useWorkbenchStore((state) => state.project);
-  const error = useWorkbenchStore((state) => state.error);
+  const projectTransitioning = useChatWorkbench((s) => s.projectTransitioning);
+  const epoch = useChatWorkbench((state) => state.nativeTransitionEpoch);
+  const project = useChatWorkbench((state) => state.project);
+  const error = useChatWorkbench((state) => state.error);
   const acpRetentionIncomplete = useAcpRetentionIncomplete(chatId);
   const acpLoadFailure = useAcpChatLoadFailure(chatId);
   const acpActions = useAcpChatActions(chatId);
@@ -163,7 +163,7 @@ export function ChatSurface({ chatId }: { chatId?: string } = {}) {
   );
   useRendererRecreationFocus(surfaceRef, focused ? acpPage : null);
   useComposerFocusHotkey(composerRef, composerHotkeyEnabled);
-  const pendingFirstSend = useWorkbenchStore((state) =>
+  const pendingFirstSend = useChatWorkbench((state) =>
     chatId && state.pendingFirstSend?.chatId === chatId
       ? state.pendingFirstSend
       : null,
@@ -330,7 +330,7 @@ export function ChatSurface({ chatId }: { chatId?: string } = {}) {
         activeTurn={Boolean(activeAcpTurn) || firstSendPending}
         onStop={
           firstSendPending
-            ? () => useWorkbenchStore.setState({ pendingFirstSend: null })
+            ? () => useChatWorkbench.setState({ pendingFirstSend: null })
             : undefined
         }
         queueAvailable={queueAvailable}

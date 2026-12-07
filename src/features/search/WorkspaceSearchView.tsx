@@ -14,12 +14,10 @@ import {
   type KeyboardEvent,
 } from "react";
 
-import { useWorkbenchStore } from "../../app/store";
 import {
   keymapBinding,
   matchesPlatformChord,
 } from "../../domain/keymapRegistry";
-import { resourceKey } from "../../domain/resourceIdentity";
 import { usesMetaModifier } from "../../ui/shortcutLabel";
 
 import type {
@@ -29,7 +27,7 @@ import type {
   WorkspaceSearchNavigationRequest,
 } from "./workspaceSearchDomain";
 import { WORKSPACE_SEARCH_LIMITS } from "./workspaceSearchLimits";
-import { workspaceSearchDesktop } from "./workspaceSearchDesktop";
+import { workspaceSearchDesktop } from "./api/workspaceSearchDesktop";
 import {
   useWorkspaceSearch,
   type WorkspaceSearchState,
@@ -185,18 +183,7 @@ export function WorkspaceSearchView({
           setState: setReplaceState,
           search: state,
           gateway: replaceGateway,
-          onReplaced: (diskReplaced) => {
-            if (diskReplaced.length > 0) {
-              useWorkbenchStore.setState((s) => {
-                const diffs = { ...s.diffs };
-                for (const file of diskReplaced)
-                  delete diffs[resourceKey(file)];
-                return { diffs };
-              });
-              void useWorkbenchStore.getState().refreshRepository();
-            }
-            void refresh();
-          },
+          onReplaced: () => void refresh(),
           files: groups.map(([, fileMatches]) => fileMatches[0].resource),
           projectId,
         }

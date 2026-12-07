@@ -103,7 +103,10 @@ export function resolveFocusedBrowseOwner(input: {
   projectTransitioning: boolean;
   projectId: string | null;
   focusedId: string | null;
-  page: AcpChatPage | null;
+  page: Pick<
+    AcpChatPage,
+    "projectId" | "chatId" | "currentSessionId" | "sessions"
+  > | null;
   scope: {
     projectId: string;
     chatId: string;

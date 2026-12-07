@@ -264,14 +264,22 @@ export function SubagentSurface({
   );
 }
 
-/** A subagent's transcript resolved from the pane view's chat and source. */
-export function SubagentPaneView({ view }: { view: AgentPaneView }) {
-  const page = useStore(
-    acpProjectionStoreFor(view.chatId),
-    (state) => state.page,
-  );
+/**
+ * A subagent's transcript over the Chat's live page. It renders streamed
+ * prose, so it subscribes to the whole page; the pane around it reads only
+ * the page's turn structure (PF-16).
+ */
+export function LiveSubagentSurface({
+  chatId,
+  itemId,
+  agentKey,
+}: {
+  chatId: string;
+  itemId: string | undefined;
+  agentKey: string | undefined;
+}) {
+  const page = useStore(acpProjectionStoreFor(chatId), (state) => state.page);
   const generation = useWorkbenchStore((state) => state.nativeTransitionEpoch);
-  const [itemId, agentKey] = view.source?.split("\u0000") ?? [];
   return page && itemId && agentKey ? (
     <SubagentSurface
       page={page}
@@ -281,5 +289,17 @@ export function SubagentPaneView({ view }: { view: AgentPaneView }) {
     />
   ) : (
     <p role="status">This subagent is no longer in the chat.</p>
+  );
+}
+
+/** A subagent's transcript resolved from the pane view's chat and source. */
+export function SubagentPaneView({ view }: { view: AgentPaneView }) {
+  const [itemId, agentKey] = view.source?.split("\u0000") ?? [];
+  return (
+    <LiveSubagentSurface
+      chatId={view.chatId}
+      itemId={itemId}
+      agentKey={agentKey}
+    />
   );
 }

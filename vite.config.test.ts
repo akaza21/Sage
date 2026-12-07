@@ -847,7 +847,7 @@ describe("desktop-native chunk topology", () => {
     );
     expect(
       groupedGraph.moduleFiles.get(
-        "src/features/chatSearch/chatSearchDesktop.ts",
+        "src/features/chatSearch/api/chatSearchDesktop.ts",
       ),
     ).toBe(searchFile);
     expect(searchFile).not.toBe(agentFile);

@@ -165,3 +165,29 @@ export interface ProjectSlice {
   addProjectRoot: () => Promise<void>;
   switchProject: (projectId: string) => Promise<void>;
 }
+
+/**
+ * A feature-scoped view of the one workbench store. Each feature's
+ * `state/selectors.ts` binds the Zustand hook to the keys it declares, so a
+ * feature can only read, write or subscribe to the workbench fields its
+ * selector module lists. Same store, same subscriptions; narrower surface.
+ */
+export type ScopedWorkbenchView<K extends keyof WorkbenchState> = Pick<
+  WorkbenchState,
+  K
+>;
+export interface ScopedWorkbenchStore<K extends keyof WorkbenchState> {
+  <T>(selector: (state: ScopedWorkbenchView<K>) => T): T;
+  getState(): ScopedWorkbenchView<K>;
+  setState(
+    partial:
+      | Partial<ScopedWorkbenchView<K>>
+      | ((state: ScopedWorkbenchView<K>) => Partial<ScopedWorkbenchView<K>>),
+  ): void;
+  subscribe(
+    listener: (
+      state: ScopedWorkbenchView<K>,
+      previous: ScopedWorkbenchView<K>,
+    ) => void,
+  ): () => void;
+}

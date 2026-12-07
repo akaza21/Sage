@@ -11,7 +11,12 @@ import {
 
 import { useEditorSettingsStore } from "../../../app/editor/editorSettingsStore";
 import { openProjectCreation } from "../../../app/workbenchSelectors";
-import { useWorkbenchStore } from "../../../app/store";
+import {
+  useFilesWorkbench,
+  useSelectedResource,
+  useDirectoryListings,
+  useExpandedDirectories,
+} from "../state/selectors";
 import { selectOpenProject } from "../../../app/workbenchSelectors";
 import {
   childResource,
@@ -66,14 +71,14 @@ const RootTree = memo(function RootTree({
   offsetTop: number;
   scrollContainerRef: RefObject<HTMLDivElement | null>;
 }) {
-  const selected = useWorkbenchStore((state) => state.selectedResource);
-  const listings = useWorkbenchStore((state) => state.directoryListings);
-  const expanded = useWorkbenchStore((state) => state.expandedDirectories);
-  const loadDirectory = useWorkbenchStore((state) => state.loadDirectory);
-  const toggleDirectory = useWorkbenchStore((state) => state.toggleDirectory);
-  const selectDirectory = useWorkbenchStore((state) => state.selectDirectory);
-  const openFile = useWorkbenchStore((state) => state.openFile);
-  const selectRoot = useWorkbenchStore((state) => state.selectRoot);
+  const selected = useSelectedResource();
+  const listings = useDirectoryListings();
+  const expanded = useExpandedDirectories();
+  const loadDirectory = useFilesWorkbench((state) => state.loadDirectory);
+  const toggleDirectory = useFilesWorkbench((state) => state.toggleDirectory);
+  const selectDirectory = useFilesWorkbench((state) => state.selectDirectory);
+  const openFile = useFilesWorkbench((state) => state.openFile);
+  const selectRoot = useFilesWorkbench((state) => state.selectRoot);
   const git = useRootGitDecorations(root.id);
   const rootGitDecoration = git?.ui.gitDecorationAt(git.decorations, "", true);
   const selectedRow = useRef<HTMLButtonElement>(null);
@@ -81,7 +86,7 @@ const RootTree = memo(function RootTree({
   const contextMenu = useContext(ExplorerContextMenuContext);
   const openContextMenu = useCallback(
     (resource: ResourceRef, row: HTMLElement, point?: PopoverPoint): void => {
-      const state = useWorkbenchStore.getState();
+      const state = useFilesWorkbench.getState();
       if (!contextMenu || !state.project || state.projectTransitioning) {
         return;
       }
@@ -90,7 +95,7 @@ const RootTree = memo(function RootTree({
       // Selection is refused while a rename or recycle runs: the menu would
       // then show the actions of what was selected before.
       if (
-        !sameResource(useWorkbenchStore.getState().selectedResource, resource)
+        !sameResource(useFilesWorkbench.getState().selectedResource, resource)
       ) {
         return;
       }
@@ -244,10 +249,10 @@ const RootTree = memo(function RootTree({
 });
 
 export function ExplorerSurface() {
-  const project = useWorkbenchStore(selectOpenProject);
-  const addProjectRoot = useWorkbenchStore((state) => state.addProjectRoot);
-  const listings = useWorkbenchStore((state) => state.directoryListings);
-  const expanded = useWorkbenchStore((state) => state.expandedDirectories);
+  const project = useFilesWorkbench(selectOpenProject);
+  const addProjectRoot = useFilesWorkbench((state) => state.addProjectRoot);
+  const listings = useDirectoryListings();
+  const expanded = useExpandedDirectories();
   const hideIgnored = useEditorSettingsStore(
     (store) => store.settings["explorer.showIgnored"] === "hidden",
   );
@@ -314,12 +319,12 @@ export function ExplorerSurface() {
         : { scrollTop: snapped, viewportHeight: height },
     );
   }, []);
-  const fileCreateNotice = useWorkbenchStore((state) => state.fileCreateNotice);
-  const folderCreateNotice = useWorkbenchStore(
+  const fileCreateNotice = useFilesWorkbench((state) => state.fileCreateNotice);
+  const folderCreateNotice = useFilesWorkbench(
     (state) => state.folderCreateNotice,
   );
-  const fileRenameNotice = useWorkbenchStore((state) => state.fileRenameNotice);
-  const resourceTrashNotice = useWorkbenchStore(
+  const fileRenameNotice = useFilesWorkbench((state) => state.fileRenameNotice);
+  const resourceTrashNotice = useFilesWorkbench(
     (state) => state.resourceTrashNotice,
   );
   const [contextMenu] = useState(createExplorerContextMenu);

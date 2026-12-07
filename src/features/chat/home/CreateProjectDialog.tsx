@@ -1,6 +1,6 @@
 import { useId, useRef, useState, type FormEvent } from "react";
 
-import { useWorkbenchStore } from "../../../app/store";
+import { useChatWorkbench } from "../state/selectors";
 import { errorMessage } from "../../../domain/errors";
 import {
   MAX_PROJECT_NAME_CHARS,
@@ -42,7 +42,7 @@ export function CreateProjectDialog({
   const locationMenuId = useId();
   const titleId = useId();
   const errorId = useId();
-  const createProject = useWorkbenchStore((state) => state.createProject);
+  const createProject = useChatWorkbench((state) => state.createProject);
   const projectName =
     name.trim() || folders[0]?.name.slice(0, MAX_PROJECT_NAME_CHARS) || "";
   const busy = picking || saving;
@@ -86,7 +86,7 @@ export function CreateProjectDialog({
     }
     setSaving(false);
     setError(
-      useWorkbenchStore.getState().error ?? "The project could not be created.",
+      useChatWorkbench.getState().error ?? "The project could not be created.",
     );
     nameRef.current?.focus();
   };

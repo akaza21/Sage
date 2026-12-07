@@ -63,7 +63,7 @@ export function recentResourceTurns(page: AcpChatPage): TurnProjection[] {
   return turns.reverse();
 }
 
-export const countLivePageAgents = (page: AcpChatPage) =>
+const countLivePageAgents = (page: AcpChatPage) =>
   scanTurns(recentResourceTurns(page)).filter(Boolean).length;
 
 export const countBackgroundActivities = (
@@ -80,3 +80,48 @@ export const countBackgroundActivities = (
       a.kind === "backgroundTask" ||
       (a.kind === "subagent" && a.state === "running" && a.stoppable),
   ).length ?? 0;
+
+/**
+ * The header's overview badge inputs, all primitives: a header that selects
+ * these field by field re-renders only when a count, the plan flag or the
+ * current runtime moves, not on every streamed projection delta.
+ */
+export interface OverviewPageStats {
+  currentSessionId: string | null;
+  runtimeEpoch: unknown;
+  livePageAgents: number;
+  fileCount: number;
+  hasPlan: boolean;
+}
+
+const NO_STATS: OverviewPageStats = {
+  currentSessionId: null,
+  runtimeEpoch: null,
+  livePageAgents: 0,
+  fileCount: 0,
+  hasPlan: false,
+};
+
+export function overviewPageStats(page: AcpChatPage | null): OverviewPageStats {
+  if (!page) return NO_STATS;
+  const seen = new Set<string>();
+  let hasPlan = false;
+  for (const turn of page.turns.slice(-24)) {
+    for (const item of turn.items) {
+      if (item.kind === "plan" && item.payload.entries.length) hasPlan = true;
+      if (item.kind !== "fileChangeDiff") continue;
+      for (const change of item.payload.changes) {
+        if (change.resource.kind === "resource")
+          seen.add(change.resource.resource.relativePath);
+      }
+    }
+  }
+  const session = page.sessions.find((e) => e.id === page.currentSessionId);
+  return {
+    currentSessionId: page.currentSessionId,
+    runtimeEpoch: session?.runtimeEpoch ?? null,
+    livePageAgents: countLivePageAgents(page) + countBackgroundActivities(page),
+    fileCount: seen.size,
+    hasPlan,
+  };
+}

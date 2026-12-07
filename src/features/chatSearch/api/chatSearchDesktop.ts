@@ -3,8 +3,8 @@ import {
   validateProjectChatSearchRequest,
   type ProjectChatSearchGateway,
   type ProjectChatSearchRequest,
-} from "./chatSearchDomain";
-import { invokeNative } from "../../ports/nativeInvoke";
+} from "../chatSearchDomain";
+import { invokeNative } from "../../../ports/nativeInvoke";
 
 export type ProjectChatSearchInvoke = (
   command: string,

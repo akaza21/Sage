@@ -8,7 +8,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../../app/store";
 import { useAgentPaneViews } from "../../shared/state/agentPaneViews";
-import { useChatArtifactsStore } from "./chatArtifactsStore";
+import { useChatArtifactsStore } from "../../shared/state/chatArtifactsStore";
 import { ArtifactCards } from "../chat/acp/activity/ArtifactCard";
 import { renderMarkdownPreview } from "../files/markdown/markdownPreview";
 import { ArtifactSurface } from "./ArtifactSurface";

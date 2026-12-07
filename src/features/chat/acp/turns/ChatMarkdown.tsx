@@ -23,7 +23,7 @@ import {
   openAgentFolderInEditor,
 } from "../../../../app/chat/openAgentArtifact";
 import { FileText, Folder, Globe2 } from "../../../../ui/leanIcons";
-import { useWorkbenchStore } from "../../../../app/store";
+import { useChatWorkbench } from "../../state/selectors";
 import { openPaneBrowser } from "../../../../app/chat/openAgentInEditor";
 import {
   findMatchingChatArtifact,
@@ -168,7 +168,7 @@ export function ChatMarkdown({
         resource,
       });
       if (!opened || lineNumber === null) return;
-      const workbench = useWorkbenchStore.getState();
+      const workbench = useChatWorkbench.getState();
       if (
         !agentArtifactOwnerIsCurrent(
           fileReferenceOwner,

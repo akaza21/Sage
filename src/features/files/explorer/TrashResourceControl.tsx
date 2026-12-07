@@ -1,7 +1,7 @@
 import { Trash2 } from "../../../ui/leanIcons";
 import { useContext, type FormEvent, type RefObject } from "react";
 
-import { useWorkbenchStore } from "../../../app/store";
+import { useFilesWorkbench } from "../state/selectors";
 import type { ResourceRef, TrashResourceKind } from "../../../domain/workbench";
 import { trashName } from "../state/resourceTrashSlice";
 import {
@@ -10,6 +10,7 @@ import {
 } from "./explorerActionDialogController";
 import { ExplorerReleasesOpenFiles } from "../../../shared/state/workbenchSlots";
 import { ResourceInlineForm } from "./ResourceInlineForm";
+import { useProjectTransitioning } from "../../../app/workbenchReads";
 
 interface TrashResourceControlProps {
   source: ResourceRef | null;
@@ -26,12 +27,10 @@ export function TrashResourceControl({
   returnFocusRef,
   onDialogOpen,
 }: TrashResourceControlProps) {
-  const projectTransitioning = useWorkbenchStore(
-    (state) => state.projectTransitioning,
-  );
-  const inFlight = useWorkbenchStore((state) => state.resourceTrashInFlight);
-  const nativeError = useWorkbenchStore((state) => state.resourceTrashError);
-  const clearError = useWorkbenchStore.getState().clearResourceTrashError;
+  const projectTransitioning = useProjectTransitioning();
+  const inFlight = useFilesWorkbench((state) => state.resourceTrashInFlight);
+  const nativeError = useFilesWorkbench((state) => state.resourceTrashError);
+  const clearError = useFilesWorkbench.getState().clearResourceTrashError;
   const releasesOpenFile =
     useContext(ExplorerReleasesOpenFiles) && kind === "file";
   const sourceOpen = useResourceHasOpenTab(
@@ -50,7 +49,7 @@ export function TrashResourceControl({
     event.preventDefault();
     if (!dialog.target || inFlight) return;
     await dialog.runWithTarget((target) => {
-      const trash = useWorkbenchStore.getState().trashProjectResource;
+      const trash = useFilesWorkbench.getState().trashProjectResource;
       return releasesOpenFile && target.kind === "file"
         ? trash(target.source, target.kind, true)
         : trash(target.source, target.kind);

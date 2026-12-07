@@ -2,7 +2,7 @@ import {
   chatAccessDraftPort,
   type DraftFileHandoff,
 } from "../../../app/chat/chatAccessDraftPort";
-import { useWorkbenchStore } from "../../../app/store";
+import { useChatWorkbench } from "../state/selectors";
 import { isTauriRuntime } from "../../../ports/nativeInvoke";
 import { nativePromptAttachments as port } from "../../../ports/nativePasswordsPort";
 import type { PromptChatOwner } from "../../../ports/promptAttachments";
@@ -12,7 +12,7 @@ import type { PromptChatOwner } from "../../../ports/promptAttachments";
 let handed: { chat: PromptChatOwner; token: string; revision: string } | null =
   null;
 
-const currentToken = () => useWorkbenchStore.getState().newChatDraft?.fileToken;
+const currentToken = () => useChatWorkbench.getState().newChatDraft?.fileToken;
 
 /** The draft's staged revision, as its composer shows it, so the draft counts
  * as holding work and its send hands over exactly that batch. */
@@ -20,13 +20,13 @@ export function noteDraftFiles(
   token: string | undefined,
   revision: string | null,
 ) {
-  const draft = useWorkbenchStore.getState().newChatDraft;
+  const draft = useChatWorkbench.getState().newChatDraft;
   if (
     token &&
     draft?.fileToken === token &&
     (draft.fileRevision ?? null) !== revision
   )
-    useWorkbenchStore.setState({
+    useChatWorkbench.setState({
       newChatDraft: { ...draft, fileRevision: revision },
     });
 }
@@ -55,7 +55,7 @@ export function draftEnded(draftToken: string | undefined) {
  */
 async function handOffDraftFiles(chatId?: string) {
   const { newChatDraft: draft, captureChatOwnership } =
-    useWorkbenchStore.getState();
+    useChatWorkbench.getState();
   const token = draft?.fileToken;
   if (!chatId) {
     const back = handed;
@@ -105,7 +105,7 @@ chatAccessDraftPort.handOffDraftFiles = handOffDraftFiles as DraftFileHandoff;
 
 // A draft's slot ends with the draft, however it ends: discarded, replaced,
 // sent, or dropped by a project switch. A retarget keeps the draft's token.
-useWorkbenchStore.subscribe((state, previous) => {
+useChatWorkbench.subscribe((state, previous) => {
   const token = previous.newChatDraft?.fileToken;
   if (token && state.newChatDraft?.fileToken !== token) releaseDraftSlot(token);
 });

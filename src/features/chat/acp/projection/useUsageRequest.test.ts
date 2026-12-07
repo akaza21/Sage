@@ -10,7 +10,7 @@ import type {
 } from "../../../../domain/acp";
 import { agentSessionFixture } from "../../../../domain/acp/acpProjection.fixture";
 import type { AcpChatPage } from "../../../../domain/acp/acpProjection";
-import { useUsageRequest } from "./useUsageRequest";
+import { useUsageRequest } from "./chatUsage";
 
 function page(usage: boolean): AcpChatPage {
   return {

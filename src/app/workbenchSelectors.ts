@@ -4,12 +4,17 @@ import type { ProjectSummary } from "../domain/workbench";
 import type { WorkbenchState } from "./storeTypes";
 
 export function selectOpenProject(
-  state: WorkbenchState,
+  state: Pick<WorkbenchState, "project">,
 ): ProjectSummary | null {
   return state.project;
 }
 
-export function selectProjectSwitchBlocked(state: WorkbenchState): boolean {
+export function selectProjectSwitchBlocked(
+  state: Pick<
+    WorkbenchState,
+    "projectTransitioning" | "sending" | "chatUiById"
+  >,
+): boolean {
   return (
     state.projectTransitioning ||
     state.sending ||

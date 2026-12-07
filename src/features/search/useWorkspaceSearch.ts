@@ -18,7 +18,7 @@ import type {
   WorkspaceSearchGateway,
   WorkspaceSearchResponse,
 } from "./workspaceSearchDomain";
-import { loadWorkspaceSearchChecks } from "./workspaceSearchDesktop";
+import { loadWorkspaceSearchChecks } from "./api/workspaceSearchDesktop";
 import { WORKSPACE_SEARCH_LIMITS } from "./workspaceSearchLimits";
 
 type WorkspaceSearchPhase = "idle" | "searching" | "results" | "error";

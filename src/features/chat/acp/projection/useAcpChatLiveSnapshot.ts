@@ -7,7 +7,6 @@ import {
   peekCachedAcpPage,
   subscribeAcpProjectionRegistry,
 } from "../../../../app/acp/acpProjectionRegistry";
-import { useWorkbenchStore } from "../../../../app/store";
 import type {
   AcpChatPage,
   AcpProjectionChangedEvent,
@@ -23,6 +22,11 @@ import {
   projectChatLiveSnapshot,
 } from "./chatLiveSnapshot";
 import { coalescedRefresh } from "./coalescedRefresh";
+import {
+  useNativeTransitionEpoch,
+  useProjectTransitioning,
+  useOpenProjectId,
+} from "../../../../app/workbenchReads";
 
 function idleSnapshot(chatId: string): ChatLiveSnapshot {
   return projectChatLiveSnapshot(chatId, null);
@@ -32,13 +36,9 @@ export function useAcpChatLiveSnapshot(
   chatId: string,
   enabled: boolean,
 ): ChatLiveSnapshot {
-  const projectId = useWorkbenchStore((state) => state.project?.id ?? null);
-  const nativeTransitionEpoch = useWorkbenchStore(
-    (state) => state.nativeTransitionEpoch,
-  );
-  const projectTransitioning = useWorkbenchStore(
-    (state) => state.projectTransitioning,
-  );
+  const projectId = useOpenProjectId();
+  const nativeTransitionEpoch = useNativeTransitionEpoch();
+  const projectTransitioning = useProjectTransitioning();
   const [snapshot, setSnapshot] = useState<ChatLiveSnapshot | null>(null);
   const idle = useMemo(() => idleSnapshot(chatId), [chatId]);
   const active = Boolean(

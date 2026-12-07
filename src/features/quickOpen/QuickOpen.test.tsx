@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useWorkbenchStore } from "../../app/store";
 import QuickOpen from "./QuickOpen";
-import { setQuickOpenInvoke } from "./quickOpenGateway";
+import { setQuickOpenInvoke } from "./api/quickOpenGateway";
 import { noteRecentFile } from "./quickOpenState";
 import { tab } from "../../test/factories";
 

@@ -1,4 +1,4 @@
-import { useWorkbenchStore } from "../../app/store";
+import { useArtifactsWorkbench } from "./state/selectors";
 import { isRecord } from "../../domain/guards";
 import { listenNative } from "../../ports/desktopRuntime";
 import { isTauriRuntime } from "../../ports/nativeInvoke";
@@ -7,13 +7,13 @@ import {
   closeAgentPaneView,
   useAgentPaneViews,
 } from "../../shared/state/agentPaneViews";
-import { useChatArtifactsStore } from "./chatArtifactsStore";
+import { useChatArtifactsStore } from "../../shared/state/chatArtifactsStore";
 import {
   setArtifactOpenPreference,
   setChatArtifacts,
   upsertChatArtifact,
 } from "./artifactStoreActions";
-import { artifactsDesktop } from "./artifactsDesktop";
+import { artifactsDesktop } from "./api/artifactsDesktop";
 import {
   parseArtifactSummary,
   type ArtifactKind,
@@ -67,7 +67,7 @@ function dropLive(key: string): void {
 }
 
 function isCurrentProject(projectId: string): boolean {
-  return useWorkbenchStore.getState().project?.id === projectId;
+  return useArtifactsWorkbench.getState().project?.id === projectId;
 }
 
 function maybeOpenArtifact(

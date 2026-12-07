@@ -1,4 +1,9 @@
-import { getGitSlice, useGitSlice, useWorkbenchStore } from "../../app/store";
+import { getGitSlice, useGitSlice } from "../../app/store";
+import {
+  sameProjectFence,
+  selectRepositoryRoot,
+  useGitWorkbench,
+} from "./state/selectors";
 export { useGitSlice };
 import {
   isConflictedChange,
@@ -9,7 +14,7 @@ import type { FileChange, RootRepositoryStatus } from "../../domain/workbench";
 export type SourceGroupAction = "stage" | "unstage" | "discard";
 
 export function refreshSourceControl(): void {
-  void useWorkbenchStore.getState().refreshRepository();
+  void useGitWorkbench.getState().refreshRepository();
   void getGitSlice().loadRepositoryInventory();
 }
 
@@ -48,17 +53,12 @@ export async function mutateSourceGroup(
   repository: RootRepositoryStatus,
   action: SourceGroupAction,
 ): Promise<boolean> {
-  const initial = useWorkbenchStore.getState();
+  const initial = useGitWorkbench.getState();
   const current = () => {
-    const state = useWorkbenchStore.getState();
-    const root = state.repositories.roots.find(
-      (candidate) => candidate.rootId === repository.rootId,
-    );
+    const state = useGitWorkbench.getState();
+    const root = selectRepositoryRoot(state, repository.rootId);
     return (
-      !state.projectTransitioning &&
-      state.project?.id === initial.project?.id &&
-      state.projectGeneration === initial.projectGeneration &&
-      state.nativeTransitionEpoch === initial.nativeTransitionEpoch &&
+      sameProjectFence(state, initial) &&
       root?.state === "repository" &&
       !root.truncated &&
       root.branch === repository.branch

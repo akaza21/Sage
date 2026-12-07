@@ -9,7 +9,10 @@ import type { WorkbenchState } from "../storeTypes";
 import { positionTab } from "../tabState";
 
 export function currentProjectLayout(
-  state: WorkbenchState,
+  state: Pick<
+    WorkbenchState,
+    "project" | "tabs" | "activeTabId" | "selectedRootId" | "selectedResource"
+  >,
   activeTabId = state.activeTabId,
 ): ProjectLayoutRequest | null {
   if (!state.project) return null;

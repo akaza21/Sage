@@ -2,10 +2,13 @@ import { getChatSlice } from "../../../app/store";
 import {
   MAX_IMAGE_UPLOAD_BYTES,
   imageUploadLimitMessage,
-  type ImageAttachedContext,
 } from "../../../domain/attachedContext";
 import type { ChatOwnershipIntent } from "../../../domain/chatOwnership";
-import { invokeNative } from "../../../ports/nativeInvoke";
+import {
+  readChatImageThumbnailNative,
+  removeChatImageNative,
+  uploadChatImageNative,
+} from "../api/chatApi";
 
 function readImageFile(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -32,14 +35,14 @@ export async function removeChatImage(
   intent: ChatOwnershipIntent,
   artifactId: string,
 ) {
-  await invokeNative("remove_chat_image", {
-    request: {
+  await removeChatImageNative(
+    {
       projectId: intent.projectId,
       projectGeneration: intent.transitionEpoch,
       chatId: intent.chatId,
-      artifactId,
     },
-  });
+    artifactId,
+  );
 }
 
 export async function readChatImageThumbnail(
@@ -47,13 +50,10 @@ export async function readChatImageThumbnail(
   artifactId: string,
 ): Promise<Blob | null> {
   try {
-    const bytes = await invokeNative<ArrayBuffer>("read_chat_image_thumbnail", {
-      request: {
-        projectId: intent.projectId,
-        chatId: intent.chatId,
-        artifactId,
-      },
-    });
+    const bytes = await readChatImageThumbnailNative(
+      { projectId: intent.projectId, chatId: intent.chatId },
+      artifactId,
+    );
     return new Blob([bytes], { type: "image/png" });
   } catch {
     return null;
@@ -71,17 +71,16 @@ export async function uploadChatImages(
       file.size > MAX_IMAGE_UPLOAD_BYTES
     )
       throw new Error(imageUploadLimitMessage);
-    const image = await invokeNative<ImageAttachedContext>(
-      "upload_chat_image",
+    const image = await uploadChatImageNative(
       {
-        request: {
-          projectId: intent.projectId,
-          projectGeneration: intent.transitionEpoch,
-          chatId: intent.chatId,
-          mediaType: file.type,
-          dataBase64: await readImageFile(file),
-          label: file.name.slice(0, 80),
-        },
+        projectId: intent.projectId,
+        projectGeneration: intent.transitionEpoch,
+        chatId: intent.chatId,
+      },
+      {
+        mediaType: file.type,
+        dataBase64: await readImageFile(file),
+        label: file.name.slice(0, 80),
       },
     );
     if (!getChatSlice().attachChatContext(intent, image)) {

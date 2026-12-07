@@ -8,7 +8,7 @@ import {
 } from "react";
 
 import { tabsWithEditorUpdate } from "../../../app/editor/editorOperations";
-import { useWorkbenchStore } from "../../../app/store";
+import { useFilesWorkbench, useActiveFileDocument } from "../state/selectors";
 import { resourceKey, sameResource } from "../../../domain/resourceIdentity";
 import type { WorkbenchTab } from "../../../domain/workbench";
 import { MAX_FIND_QUERY_LENGTH, contentText } from "./editorContent";
@@ -25,6 +25,11 @@ import {
   registerSaveFormatting,
   useFileEditorLifecycle,
 } from "./useFileEditorLifecycle";
+import {
+  useProjectTransitioning,
+  useProjectGeneration,
+  useNativeTransitionEpoch,
+} from "../../../app/workbenchReads";
 
 registerSaveFormatting();
 
@@ -37,32 +42,26 @@ export function useFileSurfaceModel(
   const resource = tab.resource;
   const path = resource?.relativePath ?? tab.title;
   const activeResourceKey = resource ? resourceKey(resource) : "";
-  const editor = useWorkbenchStore((state) => state.activeEditor);
-  const projectTransitioning = useWorkbenchStore(
-    (state) => state.projectTransitioning,
-  );
-  const fileNavigationTarget = useWorkbenchStore(
+  const editor = useActiveFileDocument();
+  const projectTransitioning = useProjectTransitioning();
+  const fileNavigationTarget = useFilesWorkbench(
     (state) => state.fileNavigationTarget,
   );
-  const projectGeneration = useWorkbenchStore(
-    (state) => state.projectGeneration,
-  );
-  const nativeTransitionEpoch = useWorkbenchStore(
-    (state) => state.nativeTransitionEpoch,
-  );
+  const projectGeneration = useProjectGeneration();
+  const nativeTransitionEpoch = useNativeTransitionEpoch();
   const {
     loadEditor,
     updateEditorContent,
     flushActiveEditor,
     saveActiveEditor,
     consumeFileNavigationTarget,
-  } = useWorkbenchStore.getState();
+  } = useFilesWorkbench.getState();
   const controller = getFileEditorController();
   const watchBridge = useMemo<EditorStateBridge>(
     () => ({
-      getActiveEditor: () => useWorkbenchStore.getState().activeEditor,
+      getActiveEditor: () => useFilesWorkbench.getState().activeEditor,
       setActiveEditor: (next, update) => {
-        useWorkbenchStore.setState((state) => ({
+        useFilesWorkbench.setState((state) => ({
           activeEditor: next,
           tabs: tabsWithEditorUpdate(state.tabs, next.resource, update),
         }));

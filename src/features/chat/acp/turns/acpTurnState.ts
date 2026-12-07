@@ -50,7 +50,7 @@ export const liveTurnStates: ReadonlySet<TurnProjection["state"]> = new Set<
 ]);
 
 export function currentSession(
-  page: AcpChatPage,
+  page: Pick<AcpChatPage, "sessions" | "currentSessionId">,
 ): AgentSessionProjection | null {
   if (!page.currentSessionId) return null;
   return (

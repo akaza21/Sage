@@ -5,8 +5,8 @@ import {
   tabsWithEditorUpdate,
 } from "../../app/editor/editorOperations";
 import { matchesProjectIntent } from "../../app/project/projectIntent";
-import { useWorkbenchStore } from "../../app/store";
-import { resourceKey, sameResource } from "../../domain/resourceIdentity";
+import { selectReadyEditorFor, useSearchWorkbench } from "./state/selectors";
+import { resourceKey } from "../../domain/resourceIdentity";
 import type { EditorDocument, ResourceRef } from "../../domain/workbench";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { getFileEditorController, type EditorStateBridge } from "../files";
@@ -62,13 +62,12 @@ async function replaceInBuffer(
 
 type AppliedOnDisk = Awaited<ReturnType<WorkspaceReplaceGateway["apply"]>>;
 
-const store = useWorkbenchStore;
+const store = useSearchWorkbench;
 
 function cleanEditorOf(file: ResourceRef) {
-  const editor = store.getState().activeEditor;
+  const editor = selectReadyEditorFor(store.getState(), file);
   if (
-    editor?.phase !== "ready" ||
-    !sameResource(editor.resource, file) ||
+    !editor ||
     editor.persisting ||
     editor.saving ||
     editor.revision !== editor.persistedRevision ||

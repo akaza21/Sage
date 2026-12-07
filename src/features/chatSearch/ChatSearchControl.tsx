@@ -9,13 +9,13 @@ import {
 } from "react";
 
 import { chatPlacement, openChat } from "../../app/chat/openChat";
-import { useWorkbenchStore } from "../../app/store";
+import { useChatSearchWorkbench } from "./state/selectors";
 import {
   openProjectCreation,
   useProjectCreationState,
 } from "../../app/workbenchSelectors";
 import { boundedError } from "../../domain/errors";
-import { projectChatSearchDesktop } from "./chatSearchDesktop";
+import { projectChatSearchDesktop } from "./api/chatSearchDesktop";
 import { validateProjectChatSearchRequest } from "./chatSearchDomain";
 import {
   CHAT_SEARCH_ALL_FOLDERS_ID,
@@ -36,6 +36,12 @@ import {
 
 import { lazyParts } from "../../ui/lazyPartsFactory";
 import type * as PaletteChunk from "./ChatSearchPalette";
+import {
+  useOpenProject,
+  useProjectTransitioning,
+  useProjectList,
+  useUnscopedChats,
+} from "../../app/workbenchReads";
 const PalettePart = lazyParts<typeof PaletteChunk>(
   () => import("./ChatSearchPalette"),
 );
@@ -54,7 +60,7 @@ function searchStatus(
 }
 
 function matchesScope(scope: ChatSearchScope) {
-  return matchesChatSearchScope(useWorkbenchStore.getState(), scope);
+  return matchesChatSearchScope(useChatSearchWorkbench.getState(), scope);
 }
 
 export function ChatSearchTrigger({
@@ -62,10 +68,8 @@ export function ChatSearchTrigger({
 }: {
   triggerRef?: RefObject<HTMLButtonElement | null>;
 }) {
-  const project = useWorkbenchStore((state) => state.project);
-  const transitioning = useWorkbenchStore(
-    (state) => state.projectTransitioning,
-  );
+  const project = useOpenProject();
+  const transitioning = useProjectTransitioning();
   return (
     <button
       ref={triggerRef}
@@ -95,11 +99,9 @@ export function ChatSearchControl({
   showTrigger?: boolean;
   triggerRef?: RefObject<HTMLButtonElement | null>;
 } = {}) {
-  const projectTransitioning = useWorkbenchStore(
-    (state) => state.projectTransitioning,
-  );
-  const projects = useWorkbenchStore((state) => state.projects);
-  const unscopedChats = useWorkbenchStore((state) => state.unscopedChats);
+  const projectTransitioning = useProjectTransitioning();
+  const projects = useProjectList();
+  const unscopedChats = useUnscopedChats();
   const [open, setOpen] = useState(false);
   const [searchEnabled, setSearchEnabled] = useState(true);
   const [scope, setScope] = useState<ChatSearchScope | null>(null);
@@ -138,7 +140,7 @@ export function ChatSearchControl({
 
   useEffect(() => {
     if (!open || !scope) return;
-    return useWorkbenchStore.subscribe((state) => {
+    return useChatSearchWorkbench.subscribe((state) => {
       if (!matchesChatSearchScope(state, scope)) {
         close(!useProjectCreationState.getState().open);
       }
@@ -149,7 +151,7 @@ export function ChatSearchControl({
     searchProjectId?: string,
     focusReturn?: (() => void) | null,
   ) => {
-    const state = useWorkbenchStore.getState();
+    const state = useChatSearchWorkbench.getState();
     if (!state.project || state.projectTransitioning) return;
     requestGeneration.current += 1;
     focusReturnRef.current = focusReturn ?? null;
@@ -212,8 +214,10 @@ export function ChatSearchControl({
       const { runScopedChatSearch } = await import("./chatSearchExecution");
       const result = await runScopedChatSearch({
         searchProjectId: scope.searchProjectId,
-        folders: chatSearchFolderOptions(useWorkbenchStore.getState().projects),
-        privateFolders: useWorkbenchStore.getState().unscopedChats,
+        folders: chatSearchFolderOptions(
+          useChatSearchWorkbench.getState().projects,
+        ),
+        privateFolders: useChatSearchWorkbench.getState().unscopedChats,
         projectGeneration: scope.projectGeneration,
         expectedTransitionEpoch: scope.transitionEpoch,
         query: normalized,
@@ -246,7 +250,7 @@ export function ChatSearchControl({
       close(false);
       return;
     }
-    const state = useWorkbenchStore.getState();
+    const state = useChatSearchWorkbench.getState();
     const { attached, archived } = chatPlacement(
       state,
       result.projectId,

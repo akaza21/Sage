@@ -1,5 +1,10 @@
 import { useState } from "react";
-import { useWorkbenchStore } from "../../../app/store";
+import {
+  useChatWorkbench,
+  useChatHarnesses,
+  useChatSelectedHarnessId,
+  useChatHarnessDiscoveryPhase,
+} from "../state/selectors";
 import type { HarnessDiscoveryPhase } from "../../harness";
 import {
   harnessUnavailableReason,
@@ -13,6 +18,7 @@ import type {
 } from "../conversation/useBoundGoalDetails";
 import { useAgentSettingsState } from "../../../shared/state/agentSettingsState";
 import "./build-notice.css";
+import { useProjectTransitioning } from "../../../app/workbenchReads";
 
 /** Facts are shared; Settings retains its existing presentation until its phase. */
 export { AgentRailTelemetry } from "../AgentRailFooter";
@@ -28,13 +34,13 @@ export function HarnessDiscoveryNotice({
   presentation?: HarnessNoticePresentation;
   dismissal?: HarnessNoticeDismissal;
 } = {}) {
-  const harnesses = useWorkbenchStore((s) => s.harnesses);
-  const selectedId = useWorkbenchStore((s) => s.selectedHarnessId);
-  const globalPhase = useWorkbenchStore((s) => s.harnessDiscoveryPhase);
-  const error = useWorkbenchStore((s) => s.harnessDiscoveryError);
-  const transitioning = useWorkbenchStore((s) => s.projectTransitioning);
+  const harnesses = useChatHarnesses();
+  const selectedId = useChatSelectedHarnessId();
+  const globalPhase = useChatHarnessDiscoveryPhase();
+  const error = useChatWorkbench((s) => s.harnessDiscoveryError);
+  const transitioning = useProjectTransitioning();
   const { retryHarnessDiscovery: retry, cancelHarnessSignIn: cancel } =
-    useWorkbenchStore.getState();
+    useChatWorkbench.getState();
   const localDismissal = useState<HarnessNoticeDismissal[0]>({});
   const [dismissed, setDismissed] = dismissal ?? localDismissal;
   const dismiss = (kind: "build" | "release", identity: string) => () =>

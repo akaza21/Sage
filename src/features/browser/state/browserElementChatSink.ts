@@ -4,12 +4,12 @@ import {
 } from "../../../domain/attachedContext";
 import { pinnedAgentChatOwner } from "../../../app/chat/agentChatOwner";
 import type { BrowserElementSink } from "./browserAnnotations";
-import { useWorkbenchStore } from "../../../app/store";
+import { selectChatAttachedContext, useBrowserWorkbench } from "./selectors";
 
 function draft() {
   const chatId = pinnedAgentChatOwner();
   return chatId
-    ? (useWorkbenchStore.getState().chatUiById[chatId]?.attachedContext ?? [])
+    ? selectChatAttachedContext(useBrowserWorkbench.getState(), chatId)
     : null;
 }
 
@@ -30,7 +30,7 @@ export const browserElementChatSink: BrowserElementSink = {
   // merged, so no comment is lost.
   attach(element) {
     const chatId = pinnedAgentChatOwner();
-    const state = useWorkbenchStore.getState();
+    const state = useBrowserWorkbench.getState();
     const intent = chatId ? state.captureChatOwnership(chatId) : null;
     const taken = draft()
       ?.filter(isBrowserElement)

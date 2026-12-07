@@ -3,7 +3,7 @@ import { useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useWorkbenchStore } from "../../../app/store";
-import { setQuickOpenInvoke } from "../../quickOpen/quickOpenGateway";
+import { setQuickOpenInvoke } from "../../quickOpen/api/quickOpenGateway";
 import { ComposerMentionController } from "./ComposerMentionController";
 
 const initial = useWorkbenchStore.getState();

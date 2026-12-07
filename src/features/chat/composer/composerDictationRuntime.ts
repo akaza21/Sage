@@ -1,5 +1,6 @@
 import { MAX_CHAT_COMPOSER_BYTES } from "../../../domain/chatOwnership";
-import { isTauriRuntime, type invokeNative } from "../../../ports/nativeInvoke";
+import { isTauriRuntime } from "../../../ports/nativeInvoke";
+import type { VoiceNativeInvoke } from "../api/chatApi";
 import {
   applySelectionMove,
   applySpeech,
@@ -57,7 +58,7 @@ function notifyClipboardFallback(message: string) {
 }
 
 async function writeVoiceClipboardFallback(
-  invoke: typeof invokeNative,
+  invoke: VoiceNativeInvoke,
   text: string,
   reasonMessage: string,
 ): Promise<boolean> {

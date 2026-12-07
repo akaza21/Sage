@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import { useWorkbenchStore } from "../../app/store";
+import { useOpenProjectId } from "../../app/workbenchReads";
 import type { PreviewTargetRef } from "../../domain/previewProjection";
 
 /** Native children outlive Activity suspension; only logical ownership releases them. */
 export function usePreviewTargetLifetime() {
-  const projectId = useWorkbenchStore((state) => state.project?.id);
+  const projectId = useOpenProjectId();
   const [target, setTarget] = useState<PreviewTargetRef | null>(null);
   const publish = useCallback((next: PreviewTargetRef | null) => {
     setTarget((current) =>
@@ -14,7 +14,7 @@ export function usePreviewTargetLifetime() {
   useEffect(() => {
     if (!target || target.projectId !== projectId) return;
     return () => {
-      void import("./previewDesktop")
+      void import("./api/previewDesktop")
         .then(({ stopPreviewTarget }) => stopPreviewTarget(target))
         .catch(() => undefined);
     };

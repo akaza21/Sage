@@ -1,6 +1,7 @@
 import { useContext, useEffect, useRef, useState, type RefObject } from "react";
 import { Notice } from "../../../ui/Notice";
-import { useWorkbenchStore, type TerminalHandoff } from "../../../app/store";
+import { type TerminalHandoff } from "../../../app/store";
+import { useChatWorkbench } from "../state/selectors";
 import { useTerminalDockStore } from "../../../app/terminalDockStore";
 import { AgentToolsContext } from "../../../shared/state/chatArtifactsStore";
 
@@ -61,7 +62,7 @@ export function ComposerTerminalCatch({
   // "Send as text anyway") or a new catch.
   useEffect(() => void cancelled.delete(chatId), [caught, chatId]);
   const tools = useContext(AgentToolsContext);
-  const unavailable = !useWorkbenchStore(
+  const unavailable = !useChatWorkbench(
     (state) => !!state.project && !state.projectTransitioning,
   )
     ? "Open a project first."
@@ -111,7 +112,7 @@ export function ComposerTerminalCatch({
       setError(failed);
       return;
     }
-    const store = useWorkbenchStore;
+    const store = useChatWorkbench;
     const {
       project,
       nativeTransitionEpoch,

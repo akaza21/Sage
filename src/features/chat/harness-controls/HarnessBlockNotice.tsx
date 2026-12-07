@@ -1,5 +1,5 @@
 import type { RefObject } from "react";
-import { useWorkbenchStore } from "../../../app/store";
+import { useChatWorkbench } from "../state/selectors";
 import { useAgentSettingsState } from "../../../shared/state/agentSettingsState";
 import type { HarnessBlock, HarnessBlockAction } from "./harnessBlockReason";
 
@@ -18,7 +18,7 @@ const ACTIONS: Record<
   ],
   addFolder: [
     "Add a project folder",
-    () => void useWorkbenchStore.getState().addProjectRoot(),
+    () => void useChatWorkbench.getState().addProjectRoot(),
   ],
   signIn: ["Sign in", () => useAgentSettingsState.getState().open("Harnesses")],
   install: [
@@ -27,7 +27,7 @@ const ACTIONS: Record<
   ],
   retry: [
     "Retry",
-    () => void useWorkbenchStore.getState().retryHarnessDiscovery(),
+    () => void useChatWorkbench.getState().retryHarnessDiscovery(),
   ],
 };
 

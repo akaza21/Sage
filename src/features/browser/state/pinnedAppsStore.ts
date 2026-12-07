@@ -16,7 +16,7 @@ import { browserFaviconDataUrl } from "../../../ui/browserFavicon";
 import { acpProjectionStoreFor } from "../../../app/acp/acpProjectionRegistry";
 import { useAgentArtifactFollowStore } from "../../../app/chat/agentArtifactFollowStore";
 import { agentChatFocus } from "../../../app/chat/agentChatOwner";
-import { useWorkbenchStore } from "../../../app/store";
+import { useBrowserWorkbench } from "./selectors";
 import { ownerFromFocusedPage } from "../../../app/subagentPaneStore";
 import {
   clearPaneOverlays,
@@ -134,7 +134,7 @@ export const usePinnedAppsStore = create<PinnedAppsState>((set, get) => ({
     try {
       const created = await pinBrowserApp(input);
       if (created.boundTabId) {
-        useWorkbenchStore.setState((state) => ({
+        useBrowserWorkbench.setState((state) => ({
           tabs: state.tabs.map((tab) =>
             tab.id === created.boundTabId ? clearThreadOwner(tab) : tab,
           ),
@@ -192,14 +192,14 @@ export const usePinnedAppsStore = create<PinnedAppsState>((set, get) => ({
     if (pending) return pending;
     const task = (async () => {
       try {
-        const wb = useWorkbenchStore.getState();
+        const wb = useBrowserWorkbench.getState();
         await wb.flushActiveEditor();
         const result = await openPinnedApp(appId);
         const favicon =
           result.app.iconKind === "favicon"
             ? (browserFaviconDataUrl(result.app.iconValue) ?? undefined)
             : undefined;
-        useWorkbenchStore.setState((state) => {
+        useBrowserWorkbench.setState((state) => {
           const exists = state.tabs.some(
             (tab) =>
               tab.id === result.tabId &&

@@ -9,7 +9,7 @@ import {
 import { useStore } from "zustand";
 
 import { acpProjectionStoreFor } from "../../app/acp/acpProjectionRegistry";
-import { useWorkbenchStore } from "../../app/store";
+import { useAcpPageHead } from "../../app/acp/acpPageSelectors";
 import type { PreviewProjectionOwner } from "../../domain/previewProjection";
 import { Notice } from "../../ui/Notice";
 import { applyBrowseIntent } from "./harnessBrowse";
@@ -18,7 +18,7 @@ import {
   startPreviewTarget,
   stopPreviewTarget,
   type PreviewTargetRef,
-} from "./previewDesktop";
+} from "./api/previewDesktop";
 import {
   previewDiscoveryRequest,
   previewFailureMessage,
@@ -27,18 +27,19 @@ import {
 } from "./previewPresentation";
 import { usePreviewProjection } from "./previewProjectionStore";
 import { useHarnessBrowseOwner } from "./harnessBrowseStore";
+import {
+  useOpenProject,
+  useNativeTransitionEpoch,
+  useProjectTransitioning,
+} from "../../app/workbenchReads";
 
 export function PreviewSurface() {
-  const project = useWorkbenchStore((state) => state.project);
-  const nativeTransitionEpoch = useWorkbenchStore(
-    (state) => state.nativeTransitionEpoch,
-  );
-  const transitioning = useWorkbenchStore(
-    (state) => state.projectTransitioning,
-  );
+  const project = useOpenProject();
+  const nativeTransitionEpoch = useNativeTransitionEpoch();
+  const transitioning = useProjectTransitioning();
   const browseOwner = useHarnessBrowseOwner();
   const acpStore = acpProjectionStoreFor(browseOwner?.chatId);
-  const page = useStore(acpStore, (state) => state.page);
+  const page = useAcpPageHead(browseOwner?.chatId);
   const scope = useStore(acpStore, (state) => state.scope);
   const owner = useMemo<PreviewProjectionOwner | null>(() => {
     const session = page?.sessions.find(

@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useChatArtifactsStore } from "../artifacts/chatArtifactsStore";
+import { useChatArtifactsStore } from "../../shared/state/chatArtifactsStore";
 import AgentArtifactSettings from "./AgentArtifactSettings";
 import { clearTauriInternals, installTauriInternals } from "../../test/tauri";
 

@@ -1,5 +1,14 @@
 import { useEffect, useState } from "react";
-import { invokeNative, isTauriRuntime } from "../../ports/nativeInvoke";
+import { isTauriRuntime } from "../../ports/nativeInvoke";
+import {
+  listVoiceInputDevices,
+  runVoiceMaintenance,
+  setVoicePreferences,
+  startVoiceMicTest,
+  stopVoiceMicTest,
+  type VoiceInputDevice,
+  type VoiceMaintenanceCommand,
+} from "./api/settingsApi";
 import { usesMetaModifier } from "../../ui/shortcutLabel";
 import { SettingsRow } from "./SettingsRow";
 import {
@@ -13,12 +22,6 @@ import {
 } from "../chat";
 import "./agent-voice-settings.css";
 import { loadNativeListen } from "../../ports/nativeEvents";
-
-interface VoiceInputDevice {
-  id: string;
-  name: string;
-  isDefault: boolean;
-}
 
 const IDLE_PRESETS = [
   { value: "0", label: "Immediately (0 s)", secs: 0 },
@@ -36,7 +39,7 @@ const idleSelectValue = (secs: number | null | undefined) =>
       : "300";
 
 const refreshVoice = () =>
-  loadVoiceRuntime().then((m) => m.refreshVoiceStatus(invokeNative));
+  loadVoiceRuntime().then((m) => m.refreshVoiceStatus());
 
 export default function AgentVoiceSettings() {
   const ready = useVoiceStatusStore((s) => s.ready);
@@ -55,7 +58,7 @@ export default function AgentVoiceSettings() {
     void refreshVoice();
     if (!isTauriRuntime()) return;
     let active = true;
-    void invokeNative<VoiceInputDevice[]>("list_voice_input_devices").then(
+    void listVoiceInputDevices().then(
       (list) => active && setDevices(list),
       () => undefined,
     );
@@ -89,7 +92,7 @@ export default function AgentVoiceSettings() {
       active = false;
       unlisten?.();
       setMicLevel(0);
-      void invokeNative<void>("stop_voice_mic_test").catch(() => undefined);
+      void stopVoiceMicTest().catch(() => undefined);
     };
   }, [testingMic]);
 
@@ -118,16 +121,18 @@ export default function AgentVoiceSettings() {
 
   const updatePrefs = (patch: Partial<VoicePreferences>) =>
     runVoiceAction(async () => {
-      await invokeNative<VoicePreferences>("set_voice_preferences", {
-        preferences: { ...prefs, ...patch },
-      });
+      await setVoicePreferences({ ...prefs, ...patch });
       await refreshVoice();
     }, "Could not save voice preferences.");
 
-  const invokeAndRefresh = (cmd: string, fallback: string, busy: string) =>
+  const invokeAndRefresh = (
+    cmd: VoiceMaintenanceCommand,
+    fallback: string,
+    busy: string,
+  ) =>
     runVoiceAction(
       async () => {
-        await invokeNative<void>(cmd);
+        await runVoiceMaintenance(cmd);
         await refreshVoice();
       },
       fallback,
@@ -139,12 +144,10 @@ export default function AgentVoiceSettings() {
     if (testingMic) {
       setError(null);
       setTestingMic(false);
-      return invokeNative<void>("stop_voice_mic_test").catch(() => undefined);
+      return stopVoiceMicTest().catch(() => undefined);
     }
     return runVoiceAction(async () => {
-      await invokeNative<void>("start_voice_mic_test", {
-        deviceId: prefs.inputDeviceId,
-      });
+      await startVoiceMicTest(prefs.inputDeviceId);
       setTestingMic(true);
     }, "Could not start microphone test.");
   };

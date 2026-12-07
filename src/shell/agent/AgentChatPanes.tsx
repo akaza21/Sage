@@ -17,6 +17,10 @@ import {
   pinAcpProjectionIds,
 } from "../../app/acp/acpProjectionRegistry";
 import {
+  useAcpPageHead,
+  useAcpPageShallow,
+} from "../../app/acp/acpPageSelectors";
+import {
   type AgentSessionChrome,
   AgentSessionChromeContext,
   pinAgentChatOwner,
@@ -213,7 +217,7 @@ export function AgentChatPanes({
     [draftOpened, focusedId, shownChatId],
   );
   const focusedStore = acpProjectionStoreFor(focusedId);
-  const focusedPage = useStore(focusedStore, (s) => s.page);
+  const focusedPage = useAcpPageHead(focusedId);
   const focusedScope = useStore(focusedStore, (s) => s.scope);
   const focusedOwner = useMemo(
     () =>
@@ -248,10 +252,10 @@ export function AgentChatPanes({
   useLayoutEffect(() => {
     runtime?.(displayedIds);
   }, [runtime, displayedIds]);
-  const focusedSnapshot = useMemo(
-    () =>
-      projectChatLiveSnapshot(focusedId ?? "", visible ? focusedPage : null),
-    [focusedId, focusedPage, visible],
+  // Field-compared, so a delta that leaves the status and latest text alone
+  // does not re-render the panes.
+  const focusedSnapshot = useAcpPageShallow(focusedId, (page) =>
+    projectChatLiveSnapshot(focusedId ?? "", visible ? page : null),
   );
 
   if (draftShown)

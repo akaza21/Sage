@@ -1,5 +1,5 @@
 import { useId } from "react";
-import { useWorkbenchStore } from "../../app/store";
+import { useSettingsWorkbench } from "./state/selectors";
 import { useSessionAccessSelection } from "../../app/chat/chatAccessDraftPort";
 import { harnessAvailability } from "../../domain/harnessAvailability";
 import { LazyHarnessNotice } from "../chat";
@@ -7,6 +7,17 @@ import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";
 import AgentArtifactSettings from "./AgentArtifactSettings";
 import { SettingsSelectRow } from "./AgentAppearanceSettings";
 import type { HarnessNoticePresentation } from "../chat";
+import {
+  useHarnesses,
+  useSelectedHarnessId,
+  useHarnessModels,
+  useSelectedModelId,
+  useHarnessDiscoveryPhase,
+} from "../harness";
+import {
+  useOpenProject,
+  useProjectTransitioning,
+} from "../../app/workbenchReads";
 
 // Native-only and below the fold, so it stays out of the Settings chunk.
 const loadTitleSettings = () => import("./AgentTitleSettings");
@@ -20,17 +31,15 @@ export function AgentChatSettings({
   const titlesHeading = useId();
   const notificationsHeading = useId();
   const artifactsHeading = useId();
-  const harnesses = useWorkbenchStore((state) => state.harnesses);
-  const harnessId = useWorkbenchStore((state) => state.selectedHarnessId);
-  const models = useWorkbenchStore((state) => state.models);
-  const modelId = useWorkbenchStore((state) => state.selectedModelId);
-  const phase = useWorkbenchStore((state) => state.harnessDiscoveryPhase);
-  const project = useWorkbenchStore((state) => state.project);
-  const transitioning = useWorkbenchStore(
-    (state) => state.projectTransitioning,
-  );
-  const selectHarness = useWorkbenchStore((state) => state.selectHarness);
-  const selectModel = useWorkbenchStore((state) => state.selectModel);
+  const harnesses = useHarnesses();
+  const harnessId = useSelectedHarnessId();
+  const models = useHarnessModels();
+  const modelId = useSelectedModelId();
+  const phase = useHarnessDiscoveryPhase();
+  const project = useOpenProject();
+  const transitioning = useProjectTransitioning();
+  const selectHarness = useSettingsWorkbench((state) => state.selectHarness);
+  const selectModel = useSettingsWorkbench((state) => state.selectModel);
   const harness = harnesses.find((candidate) => candidate.id === harnessId);
   const access = useSessionAccessSelection(
     harness?.bindingId,

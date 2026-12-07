@@ -2,16 +2,14 @@ import { useEffect, useState } from "react";
 
 import { errorMessage } from "../../domain/errors";
 import type { ResourceRef } from "../../domain/workbench";
-import { invokeNative, isTauriRuntime } from "../../ports/nativeInvoke";
+import { isTauriRuntime } from "../../ports/nativeInvoke";
 import { ResourceStateNotice } from "../../ui/ResourceStateNotice";
 import { FilePathChips } from "./editor/FilePathChips";
 import "./image-file-surface.css";
-
-interface ImagePreviewResponse {
-  dataUrl: string;
-  mimeType: string;
-  byteLen: number;
-}
+import {
+  readWorkspaceImagePreview,
+  type ImagePreviewResponse,
+} from "./api/filesApi";
 
 type ImageState =
   | { phase: "loading" }
@@ -54,9 +52,7 @@ export function ImageFileSurface({
   useEffect(() => {
     if (!isTauriRuntime()) return;
     let cancelled = false;
-    void invokeNative<ImagePreviewResponse>("read_workspace_image_preview", {
-      resource,
-    })
+    void readWorkspaceImagePreview(resource)
       .then((image) => {
         if (!cancelled) setState({ phase: "ready", image });
       })

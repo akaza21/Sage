@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import { useWorkbenchStore } from "../../../app/store";
+import { useChatWorkbench } from "../state/selectors";
 import { useColdOpen } from "../../../ui/coldOpen";
 import { GitBranch } from "../../../ui/leanIcons";
 import {
   preloadWorkbenchBranchList,
   WorkbenchSourceBranchList,
 } from "../../../shared/state/workbenchSlots";
+import { useOpenProject } from "../../../app/workbenchReads";
+import { useGitStatus } from "../../git";
 
 export function ComposerBranchChip({
   disabled: submissionBusy,
@@ -14,9 +16,9 @@ export function ComposerBranchChip({
   disabled: boolean;
   activeTurn?: boolean;
 }) {
-  const project = useWorkbenchStore((state) => state.project);
-  const repositories = useWorkbenchStore((state) => state.repositories);
-  const targetId = useWorkbenchStore((state) => {
+  const project = useOpenProject();
+  const repositories = useGitStatus();
+  const targetId = useChatWorkbench((state) => {
     const draft = state.agentCenter === "draft" ? state.newChatDraft : null;
     return draft
       ? draft.targetProjectId === undefined
@@ -26,7 +28,7 @@ export function ComposerBranchChip({
         ? null
         : state.project?.id;
   });
-  const busy = useWorkbenchStore(
+  const busy = useChatWorkbench(
     (state) =>
       state.projectTransitioning ||
       state.repositoryRefreshing ||

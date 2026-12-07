@@ -25,7 +25,7 @@ import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { resetBrowserDesktopForTests } from "../../../tests/ui/simulator/browserDesktop";
 import type { ProjectTransitionResult } from "../../domain/workbench";
 import type { ProjectChatSearchResponse } from "./chatSearchDomain";
-import { projectChatSearchDesktop } from "./chatSearchDesktop";
+import { projectChatSearchDesktop } from "./api/chatSearchDesktop";
 import { ChatSearchControl } from "./ChatSearchControl";
 import { preloadSearchablePicker } from "../../ui/searchablePickerLoad";
 import {

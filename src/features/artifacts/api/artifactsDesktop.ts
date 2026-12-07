@@ -1,4 +1,4 @@
-import { isTauriRuntime, invokeNative } from "../../ports/nativeInvoke";
+import { isTauriRuntime, invokeNative } from "../../../ports/nativeInvoke";
 import {
   MAX_ARTIFACTS_PER_CHAT,
   parseArtifactAnnotation,
@@ -9,7 +9,7 @@ import {
   type ArtifactPreferences,
   type ArtifactRecord,
   type ArtifactSummary,
-} from "./types";
+} from "../types";
 
 export const artifactsDesktop = {
   async listChatArtifacts(
@@ -83,6 +83,19 @@ export const artifactsDesktop = {
     annotationId: string;
   }): Promise<boolean> {
     return invokeNative<boolean>("delete_artifact_annotation", { request });
+  },
+
+  async updateChatArtifact(request: {
+    projectId: string;
+    chatId: string;
+    artifactId: string;
+    content: string;
+  }): Promise<ArtifactRecord> {
+    const parsed = parseArtifactRecord(
+      await invokeNative<unknown>("update_chat_artifact", { request }),
+    );
+    if (!parsed) throw new Error("Artifact payload failed validation.");
+    return parsed;
   },
 
   async getArtifactPreferences(): Promise<ArtifactPreferences> {

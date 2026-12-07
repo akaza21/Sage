@@ -4,7 +4,7 @@ import {
   createChatTransitionContext,
 } from "../../../app/chat/chatTransitions";
 import { currentProjectLayout } from "../../../app/project/projectProjection";
-import { useWorkbenchStore } from "../../../app/store";
+import { useChatWorkbench, chatTransitionStore } from "../state/selectors";
 import { errorMessage } from "../../../domain/errors";
 import { dayTimeLabel } from "../acp/turns/AcpTurnDates";
 import {
@@ -20,7 +20,7 @@ async function openSession(
   session: NativeSessionSummary,
   lister: ImportLister,
 ) {
-  const { setState: set, getState: get } = useWorkbenchStore;
+  const { setState: set, getState: get } = chatTransitionStore;
   const layout = currentProjectLayout(get());
   if (!layout || get().projectTransitioning)
     return "Wait for the current Project operation.";
@@ -49,7 +49,7 @@ async function openSession(
 
 export function ImportSessionDialog() {
   const [projectId] = useState(
-    () => useWorkbenchStore.getState().project?.id ?? "",
+    () => useChatWorkbench.getState().project?.id ?? "",
   );
   const [closed, setClosed] = useState(false);
   const live = useRef(true);

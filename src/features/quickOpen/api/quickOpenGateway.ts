@@ -1,11 +1,11 @@
-import { invokeNative, isTauriRuntime } from "../../ports/nativeInvoke";
+import { invokeNative, isTauriRuntime } from "../../../ports/nativeInvoke";
 
 import {
   parseQuickOpenResponse,
   type QuickOpenInvoke,
   type QuickOpenRequest,
   type QuickOpenResponse,
-} from "./quickOpenDomain";
+} from "../quickOpenDomain";
 
 function invokeDesktop(command: string, args: Record<string, unknown>) {
   if (!isTauriRuntime()) {
