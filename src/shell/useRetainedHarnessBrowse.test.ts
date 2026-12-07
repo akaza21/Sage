@@ -14,7 +14,7 @@ import {
   type HarnessBrowseOwner,
 } from "../features/preview/harnessBrowse";
 import { AgentChatPanes } from "./agent/AgentChatPanes";
-import { chatTab } from "../test/factories";
+import { chatTab } from "../test/__tests__/factories";
 vi.mock("./surfaceRegistry", () => ({ renderRegisteredCanvas: () => null }));
 vi.mock("../features/chat/ChatSurface", () => ({ ChatSurface: () => null }));
 const initial = useWorkbenchStore.getState();

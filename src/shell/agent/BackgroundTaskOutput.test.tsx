@@ -9,7 +9,10 @@ import {
 } from "../../domain/acp/acpProjection.fixture";
 import { decodeBackgroundOutput } from "../../services/acpBackgroundTaskOutput";
 import { BackgroundTaskOutput, OUTPUT_POLL_MS } from "./BackgroundTaskOutput";
-import { clearTauriInternals, installTauriInternals } from "../../test/tauri";
+import {
+  clearTauriInternals,
+  installTauriInternals,
+} from "../../test/__tests__/tauri";
 
 // The native IPC edge: Rust's bounded read of one task's output.
 const native = vi.hoisted(() => ({

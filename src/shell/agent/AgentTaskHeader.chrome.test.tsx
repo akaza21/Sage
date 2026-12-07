@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../../app/store";
 import { AgentTaskHeader } from "./AgentTaskHeader";
 import { AgentTaskStatus } from "./AgentTaskStatus";
-import { chatTab } from "../../test/factories";
+import { chatTab } from "../../test/__tests__/factories";
 
 const initialState = useWorkbenchStore.getState();
 

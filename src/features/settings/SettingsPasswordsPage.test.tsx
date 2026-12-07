@@ -20,10 +20,20 @@ const native = vi.hoisted(() => ({
   reveal: vi.fn(),
   copy: vi.fn(),
 }));
-const runtime = vi.hoisted(() => ({ desktop: true }));
+const nativeInvokeMock = await vi.hoisted(async () =>
+  (await import("../../test/__tests__/tauri")).createNativeInvokeMock(),
+);
+const runtime = {
+  get desktop() {
+    return nativeInvokeMock.isTauriRuntime();
+  },
+  set desktop(value: boolean) {
+    nativeInvokeMock.setRuntime(value);
+  },
+};
 
 vi.mock("../../ports/nativeInvoke", () => ({
-  isTauriRuntime: () => runtime.desktop,
+  isTauriRuntime: nativeInvokeMock.isTauriRuntime,
 }));
 vi.mock("../../ports/nativePasswordsPort", () => ({
   passwordsOverview: (query: string) => native.overview(query),

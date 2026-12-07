@@ -4,7 +4,7 @@ import { useWorkbenchStore } from "../../app/store";
 import type { HarnessDefinition } from "../../domain/harness";
 import { useAgentSettingsState } from "../../shared/state/agentSettingsState";
 import { AgentHarnessPanel } from "./AgentHarnessPanel";
-import { harness as makeHarness } from "../../test/factories";
+import { harness as makeHarness } from "../../test/__tests__/factories";
 
 const initialState = useWorkbenchStore.getState();
 afterEach(() => {

@@ -119,7 +119,7 @@ import {
   harness as makeHarness,
   chatTab,
   seedChatWorkbench,
-} from "../../test/factories";
+} from "../../test/__tests__/factories";
 
 function ChatSurface(props: { chatId?: string }) {
   const pending = useWorkbenchStore((state) => {

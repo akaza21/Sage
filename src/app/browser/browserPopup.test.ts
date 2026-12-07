@@ -1,6 +1,11 @@
 import { beforeEach, expect, it, vi } from "vitest";
 
-const events = vi.hoisted(() => ({ listen: vi.fn() }));
+const events = await vi.hoisted(async () =>
+  (await import("../../test/__tests__/tauri")).createNativeEventMock(),
+);
+const nativeInvokeMock = await vi.hoisted(async () =>
+  (await import("../../test/__tests__/tauri")).createNativeInvokeMock(),
+);
 const native = vi.hoisted(() => ({
   browserAgentControl: vi.fn(),
   browserPopupPending: vi.fn(),
@@ -9,10 +14,15 @@ const native = vi.hoisted(() => ({
   browserPopupAbandon: vi.fn(),
 }));
 
-vi.mock("@tauri-apps/api/event", () => events);
-vi.mock("../../ports/nativeInvoke", () => ({ isTauriRuntime: () => true }));
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: (...args: Parameters<typeof events.listen>) => events.listen(...args),
+}));
+vi.mock("../../ports/nativeInvoke", () => ({
+  isTauriRuntime: nativeInvokeMock.isTauriRuntime,
+}));
 vi.mock("../../ports/nativeBrowserPort", () => native);
 
+import { chatTab, tab } from "../../test/__tests__/factories";
 import { createBrowserSlice } from "../../features/browser/state/browserSlice";
 import { ackPopup } from "./browserPopupNative";
 import { pinAgentChatOwner, clearAgentChatOwner } from "../chat/agentChatOwner";
@@ -48,8 +58,8 @@ it("replays one native popup after listener registration and places it beside it
     projectGeneration: 1,
     projectTransitioning: false,
     tabs: [
-      { id: "browser-1", kind: "browser", title: "Opener", position: 0 },
-      { id: "settings", kind: "settings", title: "Settings", position: 1 },
+      tab({ id: "browser-1", kind: "browser", title: "Opener" }),
+      tab({ id: "settings", kind: "settings", title: "Settings", position: 1 }),
     ],
     activeTabId: "browser-1",
     flushActiveEditor: vi.fn().mockResolvedValue(undefined),
@@ -100,7 +110,7 @@ it("abandons the exact native popup when its Project changes before placement", 
     projectGeneration: 1,
     projectTransitioning: false,
     tabs: [
-      { id: "browser-1", kind: "browser", title: "Opener", position: 0 },
+      tab({ id: "browser-1", kind: "browser", title: "Opener" }),
     ] as Array<{
       id: string;
       kind: string;
@@ -157,7 +167,7 @@ it("replays a popup received before Project bootstrap once the Project is ready"
     projectGeneration: 1,
     projectTransitioning: true,
     tabs: [
-      { id: "browser-1", kind: "browser", title: "Opener", position: 0 },
+      tab({ id: "browser-1", kind: "browser", title: "Opener" }),
     ] as Array<{
       id: string;
       kind: string;
@@ -226,7 +236,7 @@ it("replays a completion event that races with an in-progress popup response", a
     projectGeneration: 1,
     projectTransitioning: false,
     tabs: [
-      { id: "browser-1", kind: "browser", title: "Opener", position: 0 },
+      tab({ id: "browser-1", kind: "browser", title: "Opener" }),
     ] as Array<{
       id: string;
       kind: string;
@@ -279,7 +289,7 @@ it("abandons a native opener-linked child when no project can adopt it", async (
     projectGeneration: 1,
     projectTransitioning: true,
     tabs: [
-      { id: "browser-1", kind: "browser", title: "Opener", position: 0 },
+      tab({ id: "browser-1", kind: "browser", title: "Opener" }),
     ] as Array<{
       id: string;
       kind: string;
@@ -329,7 +339,7 @@ function mountWithOpener(overrides: object = {}) {
     projectGeneration: 1,
     projectTransitioning: false,
     tabs: [
-      { id: "browser-1", kind: "browser", title: "Opener", position: 0 },
+      tab({ id: "browser-1", kind: "browser", title: "Opener" }),
     ] as Array<{
       id: string;
       kind: string;
@@ -410,8 +420,8 @@ it("does not reactivate the mounted chat after a popup ack fails", async () => {
   pinAgentChatOwner("chat-1");
   const state = mountWithOpener({
     tabs: [
-      { id: "chat-1", kind: "chat", title: "Chat", position: 0 },
-      { id: "browser-4", kind: "browser", title: "Popup", position: 1 },
+      chatTab("chat-1"),
+      tab({ id: "browser-4", kind: "browser", title: "Popup", position: 1 }),
     ],
     activeTabId: "browser-4",
     activateChat,
@@ -466,10 +476,10 @@ it("keeps both mounted projections when failed adoption selects the unfocused ch
   native.browserPopupAbandon.mockResolvedValue(undefined);
   const state = mountWithOpener({
     tabs: [
-      { id: "chat-a", kind: "chat", title: "A", position: 0 },
-      { id: "browser-1", kind: "browser", title: "Opener", position: 1 },
-      { id: "browser-4", kind: "browser", title: "Popup", position: 2 },
-      { id: "chat-b", kind: "chat", title: "B", position: 3 },
+      chatTab("chat-a", { title: "A" }),
+      tab({ id: "browser-1", kind: "browser", title: "Opener", position: 1 }),
+      tab({ id: "browser-4", kind: "browser", title: "Popup", position: 2 }),
+      chatTab("chat-b", { title: "B", position: 3 }),
     ],
     activeTabId: "browser-4",
     activateChat,
@@ -596,13 +606,12 @@ it("inherits ownerChatId from the opener browser tab when adopting a popup", asy
   native.browserPopupAck.mockResolvedValueOnce(undefined);
   const state = mountWithOpener({
     tabs: [
-      {
+      tab({
         id: "browser-1",
         kind: "browser",
         title: "Opener",
-        position: 0,
         ownerChatId: "chat-oauth",
-      },
+      }),
     ],
   });
   const listener = await popupListener();

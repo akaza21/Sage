@@ -8,14 +8,25 @@ import { ProjectChatNavigation } from "./ProjectChatNavigation";
 import { useNotificationNavigation } from "../useTurnNotifications";
 
 // A native notification click: the shell queues the chat, then emits a wake.
+const nativeInvokeMock = await vi.hoisted(async () =>
+  (await import("../../test/__tests__/tauri")).createNativeInvokeMock(
+    undefined,
+    { runtime: false },
+  ),
+);
 const native = vi.hoisted(() => ({
-  tauri: false,
+  get tauri() {
+    return nativeInvokeMock.isTauriRuntime();
+  },
+  set tauri(value: boolean) {
+    nativeInvokeMock.setRuntime(value);
+  },
   clicked: [] as { projectId: string; chatId: string }[],
   wake: () => {},
 }));
 vi.mock("../../ports/nativeInvoke", async (actual) => ({
   ...(await actual<object>()),
-  isTauriRuntime: () => native.tauri,
+  isTauriRuntime: nativeInvokeMock.isTauriRuntime,
 }));
 vi.mock("../../ports/nativeNotificationPort", () => ({
   nativeNotificationPort: {

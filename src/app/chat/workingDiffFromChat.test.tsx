@@ -13,7 +13,7 @@ import { TurnFileActivity } from "../../features/chat/acp/turns/TurnFileActivity
 import { DiffSurface } from "../../features/diff/DiffSurface";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { diffCacheKey } from "../../domain/diffIdentity";
-import { tab as makeTab } from "../../test/factories";
+import { tab as makeTab } from "../../test/__tests__/factories";
 
 const initial = useWorkbenchStore.getState();
 afterEach(() => {

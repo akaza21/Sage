@@ -21,7 +21,7 @@ import { useSideChatState } from "../shared/state/sideChatState";
 import { useAgentChangesState } from "../shared/state/agentChangesState";
 import { useAgentPanelView } from "./artifacts/agentPanelView";
 import { findWarning } from "../test/notice";
-import { chatTab, tab as makeTab } from "../test/factories";
+import { chatTab, tab as makeTab } from "../test/__tests__/factories";
 
 vi.mock("../features/chat/ChatSurface", () => ({
   ChatSurface: () =>

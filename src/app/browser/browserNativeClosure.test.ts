@@ -1,15 +1,20 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type * as NativeInvoke from "../../ports/nativeInvoke";
 
-const events = vi.hoisted(() => ({
-  listen: vi.fn().mockResolvedValue(() => undefined),
-}));
+const events = await vi.hoisted(async () =>
+  (await import("../../test/__tests__/tauri")).createNativeEventMock(),
+);
 
-vi.mock("@tauri-apps/api/event", () => events);
-vi.mock("../../ports/nativeInvoke", async (importOriginal) => ({
-  ...(await importOriginal<typeof NativeInvoke>()),
-  isTauriRuntime: () => true,
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: (...args: Parameters<typeof events.listen>) => events.listen(...args),
 }));
+vi.mock("../../ports/nativeInvoke", async (importOriginal) => {
+  const { createNativeInvokeMock } = await import("../../test/__tests__/tauri");
+  return {
+    ...(await importOriginal<typeof NativeInvoke>()),
+    isTauriRuntime: createNativeInvokeMock().isTauriRuntime,
+  };
+});
 vi.mock("../../ports/nativeBrowserPort", () => ({
   openBrowser: vi.fn(),
   closeBrowser: vi.fn().mockResolvedValue(undefined),
@@ -18,8 +23,8 @@ vi.mock("../../ports/nativeBrowserPort", () => ({
 
 import { closeBrowser } from "../../ports/nativeBrowserPort";
 import { createBrowserSlice } from "../../features/browser/state/browserSlice";
-import { tab } from "../../test/factories";
-import { fileTab as makeFileTab } from "../../test/workbench";
+import { tab } from "../../test/__tests__/factories";
+import { fileTab as makeFileTab } from "../../test/__tests__/workbench";
 import { useWorkbenchStore } from "../store";
 
 const original = useWorkbenchStore.getState();

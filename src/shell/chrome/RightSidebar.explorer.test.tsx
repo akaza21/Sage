@@ -7,7 +7,7 @@ import type { ResourceRef } from "../../domain/resource";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { RightSidebar } from "./RightSidebar";
 import { findWarning } from "../../test/notice";
-import { tab as makeTab } from "../../test/factories";
+import { tab as makeTab } from "../../test/__tests__/factories";
 
 const projectPort = getWorkbenchPorts().project;
 const initialState = useWorkbenchStore.getState();

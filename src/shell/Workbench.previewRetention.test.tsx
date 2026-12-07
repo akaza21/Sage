@@ -73,7 +73,7 @@ import { useAgentSettingsState } from "../shared/state/agentSettingsState";
 import { settleLazyModules } from "../test/settleLazyModules";
 import { Workbench } from "./Workbench";
 import { writeWorkbenchLayout } from "./workbenchLayoutStorage";
-import { chatTab } from "../test/factories";
+import { chatTab } from "../test/__tests__/factories";
 
 const initialState = useWorkbenchStore.getState();
 const browseOwner = {

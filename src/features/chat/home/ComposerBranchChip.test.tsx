@@ -10,7 +10,7 @@ import { useWorkbenchStore } from "../../../app/store";
 import { desktop } from "../../../services/desktop";
 import { registerWorkbenchSlots } from "../../../shared/state/workbenchSlots";
 import { registerShellWorkbenchSlots } from "../../../shell/registerShellWorkbenchSlots";
-import { seedRepository } from "../../../test/workbench";
+import { seedRepository } from "../../../test/__tests__/workbench";
 import { ComposerBranchChip } from "./ComposerBranchChip";
 
 afterEach(() => {

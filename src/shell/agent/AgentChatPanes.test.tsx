@@ -47,7 +47,7 @@ import {
   useAgentChatSplitStore,
 } from "./agentChatSplitStore";
 import { WORKBENCH_LAYOUT_STORAGE_KEY } from "../workbenchLayoutStorage";
-import { chatTab, tab } from "../../test/factories";
+import { chatTab, tab } from "../../test/__tests__/factories";
 
 let resizeCallback: ResizeObserverCallback | null = null;
 const disconnect = vi.fn();

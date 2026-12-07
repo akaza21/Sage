@@ -18,7 +18,7 @@ import {
   mirrorAgentRailStatus,
   railStatusForTurn,
 } from "./useAgentRailProjection";
-import { chatTab } from "../../test/factories";
+import { chatTab } from "../../test/__tests__/factories";
 
 const initial = useWorkbenchStore.getState();
 afterEach(() => {

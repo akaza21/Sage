@@ -9,7 +9,7 @@ import type { SessionAccessModeCapability } from "../../../domain/sessionAccessM
 import { resetWorkbenchPortsForTests } from "../../../ports/workbenchRuntime";
 import { settleLazyModules } from "../../../test/settleLazyModules";
 import { ChatHarnessControls } from "./ChatHarnessControls";
-import { harness } from "../../../test/factories";
+import { harness } from "../../../test/__tests__/factories";
 
 const port = vi.hoisted(() => ({
   get: vi.fn(),

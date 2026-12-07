@@ -1,9 +1,11 @@
 import { beforeEach, expect, it, vi } from "vitest";
 
-const { invokeNative, listenMock } = vi.hoisted(() => ({
-  invokeNative: vi.fn(),
-  listenMock: vi.fn(),
-}));
+const { invokeNative } = await vi.hoisted(async () =>
+  (await import("../test/__tests__/tauri")).createNativeInvokeMock(),
+);
+const { listen: listenMock } = await vi.hoisted(async () =>
+  (await import("../test/__tests__/tauri")).createNativeEventMock(),
+);
 vi.mock("../ports/nativeInvoke", () => ({ invokeNative }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: listenMock }));
 

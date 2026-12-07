@@ -42,7 +42,7 @@ import { ActiveEditorCanvas } from "../ActiveEditorCanvas";
 import { EditorChatPopover } from "./EditorChatPopover";
 import { registerWorkbenchSurfaces } from "../registeredSurfaces";
 import { SourceControlView } from "../sourceControl/SourceControlView";
-import { chatTab as makeChatTab, tab } from "../../test/factories";
+import { chatTab as makeChatTab, tab } from "../../test/__tests__/factories";
 
 registerWorkbenchSurfaces();
 

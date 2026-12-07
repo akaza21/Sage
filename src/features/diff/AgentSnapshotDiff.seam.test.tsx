@@ -22,7 +22,7 @@ import { acpDesktop } from "../../services/acpDesktop";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { TurnEditSummary } from "../chat/acp/turns/TurnEditSummary";
 import { DiffSurface } from "./DiffSurface";
-import { tab as makeTab, chatTab } from "../../test/factories";
+import { tab as makeTab, chatTab } from "../../test/__tests__/factories";
 
 const initial = useWorkbenchStore.getState();
 let projection: ReturnType<typeof seedSnapshotOwner>;

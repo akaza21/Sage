@@ -7,7 +7,10 @@ const invokeMock = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
 
 import { acpDesktop } from "./acpDesktop";
-import { clearTauriInternals, installTauriInternals } from "../test/tauri";
+import {
+  clearTauriInternals,
+  installTauriInternals,
+} from "../test/__tests__/tauri";
 
 const permissionRequest: ResolvePermissionDecisionRequest = {
   projectId: "project-a",

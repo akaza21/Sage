@@ -12,8 +12,12 @@ import {
 import { openAgentArtifact } from "./openAgentArtifact";
 import { useAgentChangesState } from "../../shared/state/agentChangesState";
 import { useSubagentPaneStore } from "../subagentPaneStore";
-import { acpEnvelope, tab as makeTab, chatTab } from "../../test/factories";
-import { fileTab as makeFileTab } from "../../test/workbench";
+import {
+  acpEnvelope,
+  tab as makeTab,
+  chatTab,
+} from "../../test/__tests__/factories";
+import { fileTab as makeFileTab } from "../../test/__tests__/workbench";
 import { useWorkbenchStore } from "../store";
 import type { AcpChatPage, ProjectGeneration } from "../../domain/acp";
 import type { AgentArtifactOwner } from "../../domain/agentArtifact";

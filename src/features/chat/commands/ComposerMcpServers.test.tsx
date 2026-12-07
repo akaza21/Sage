@@ -9,10 +9,13 @@ import type {
 } from "../../../domain/acp";
 import type { AcpUsageRequest } from "../../../domain/acp/acpUsage";
 
+const nativeEvents = await vi.hoisted(async () =>
+  (await import("../../../test/__tests__/tauri")).createNativeEventMock(),
+);
 const ipc = vi.hoisted(() => ({
   inventories: [] as unknown[],
   reads: 0,
-  listeners: new Map<string, Set<(event: { payload: unknown }) => void>>(),
+  listeners: nativeEvents.listeners,
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -28,23 +31,14 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 vi.mock("@tauri-apps/api/event", () => ({
-  listen: vi.fn(
-    async (event: string, handler: (event: { payload: unknown }) => void) => {
-      const set = ipc.listeners.get(event) ?? new Set();
-      set.add(handler);
-      ipc.listeners.set(event, set);
-      return () => {
-        set.delete(handler);
-      };
-    },
-  ),
+  listen: nativeEvents.listen,
 }));
 
 import { ComposerMcpServers } from "./ComposerMcpServers";
 import {
   clearTauriInternals,
   installTauriInternals,
-} from "../../../test/tauri";
+} from "../../../test/__tests__/tauri";
 
 const liveRequest: AcpUsageRequest = {
   projectId: "proj-1" as SageProjectId,

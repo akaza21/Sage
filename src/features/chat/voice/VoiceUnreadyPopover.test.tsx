@@ -9,7 +9,7 @@ import { useVoiceStatusStore } from "./voiceStatusStore";
 import {
   clearTauriInternals,
   installTauriInternals,
-} from "../../../test/tauri";
+} from "../../../test/__tests__/tauri";
 
 const tauriInvoke = vi.fn(async () => undefined);
 

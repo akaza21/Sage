@@ -17,7 +17,7 @@ import {
   restoredSessionConfigView,
   withSessionConfigNotice,
 } from "./restoredSessionConfigView";
-import { harness } from "../../../test/factories";
+import { harness } from "../../../test/__tests__/factories";
 
 const initialWorkbenchState = useWorkbenchStore.getState();
 const noop = () => Promise.resolve();

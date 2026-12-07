@@ -4,9 +4,10 @@ import { isTauriRuntime } from "../../ports/nativeInvoke";
 import { nativeNotificationPort } from "../../ports/nativeNotificationPort";
 import AgentNotificationSettings from "./AgentNotificationSettings";
 
-vi.mock("../../ports/nativeInvoke", () => ({
-  isTauriRuntime: vi.fn(() => true),
-}));
+vi.mock("../../ports/nativeInvoke", async () => {
+  const { createNativeInvokeMock } = await import("../../test/__tests__/tauri");
+  return { isTauriRuntime: createNativeInvokeMock().isTauriRuntime };
+});
 vi.mock("../../ports/nativeNotificationPort", () => ({
   nativeNotificationPort: {
     getPreference: vi.fn(),

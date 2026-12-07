@@ -11,7 +11,7 @@ import { AgentArtifactTabStrip } from "./AgentArtifactTabStrip";
 import type { AgentArtifactTarget } from "../../app/chat/agentArtifactFollowStore";
 import type { AgentArtifactOwner } from "../../domain/agentArtifact";
 import type { SubagentPaneTab } from "../../app/subagentPaneStore";
-import { tab as makeTab } from "../../test/factories";
+import { tab as makeTab } from "../../test/__tests__/factories";
 
 function Tabs({ changesTab }: { changesTab?: ReactNode }) {
   const [selected, select] = useState<AgentArtifactTarget>({

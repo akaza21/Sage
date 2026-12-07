@@ -11,6 +11,7 @@ import {
   groupAgentRailProjects,
   visibleProjectChats,
 } from "./agentChatRail";
+import { railChat } from "../../test/__tests__/factories";
 
 describe("agent chat rail", () => {
   it("stops current-chat admission after bounded invalid input entries", () => {
@@ -23,7 +24,7 @@ describe("agent chat rail", () => {
       currentProjectId: "sage",
       currentChats: [
         ...invalid,
-        { id: "chat:late", title: "Late", pinned: false, position: 65 },
+        railChat("chat:late", { title: "Late", position: 65 }),
       ],
     });
     expect(group?.chats).toEqual([]);
@@ -60,12 +61,9 @@ describe("agent chat rail", () => {
   });
 
   it("keeps the 64th native-admitted chat and reports synthetic overflow", () => {
-    const currentChats = Array.from({ length: 65 }, (_, index) => ({
-      id: `chat:${index}`,
-      title: `Chat ${index}`,
-      pinned: false,
-      position: index,
-    }));
+    const currentChats = Array.from({ length: 65 }, (_, index) =>
+      railChat(`chat:${index}`, { title: `Chat ${index}`, position: index }),
+    );
     const [group] = groupAgentRailProjects({
       projects: [{ id: "sage", name: "Sage", rootCount: 1, lastOpenedAt: 1 }],
       currentProjectId: "sage",
@@ -116,25 +114,21 @@ describe("agent chat rail", () => {
             name: "Cross",
             rootCount: 1,
             lastOpenedAt: 2,
-            railChats: [
-              { id: "chat:x", title: "Research", pinned: false, position: 0 },
-            ],
+            railChats: [railChat("chat:x", { title: "Research" })],
           },
           {
             id: "sage",
             name: "Sage",
             rootCount: 1,
             lastOpenedAt: 1,
-            railChats: [
-              { id: "chat:stale", title: "Stale", pinned: false, position: 0 },
-            ],
+            railChats: [railChat("chat:stale", { title: "Stale" })],
           },
           { id: "", name: "junk", rootCount: 1, lastOpenedAt: 0 },
         ],
         currentProjectId: "sage",
         currentChats: [
-          { id: "chat:s", title: "Continue prior", pinned: true, position: 0 },
-          { id: "chat:s2", title: "Second", pinned: false, position: 1 },
+          railChat("chat:s", { title: "Continue prior", pinned: true }),
+          railChat("chat:s2", { title: "Second", position: 1 }),
         ],
       }),
     ).toEqual([
@@ -142,9 +136,7 @@ describe("agent chat rail", () => {
         id: "cross",
         name: "Cross",
         rootCount: 1,
-        chats: [
-          { id: "chat:x", title: "Research", pinned: false, position: 0 },
-        ],
+        chats: [railChat("chat:x", { title: "Research" })],
         archived: [],
         truncated: false,
       },
@@ -153,8 +145,8 @@ describe("agent chat rail", () => {
         name: "Sage",
         rootCount: 1,
         chats: [
-          { id: "chat:s", title: "Continue prior", pinned: true, position: 0 },
-          { id: "chat:s2", title: "Second", pinned: false, position: 1 },
+          railChat("chat:s", { title: "Continue prior", pinned: true }),
+          railChat("chat:s2", { title: "Second", position: 1 }),
         ],
         archived: [],
         truncated: false,
@@ -182,9 +174,7 @@ describe("agent chat rail", () => {
         },
       ],
       currentProjectId: "sage",
-      currentChats: [
-        { id: "chat:s", title: "Continue prior", pinned: false, position: 0 },
-      ],
+      currentChats: [railChat("chat:s", { title: "Continue prior" })],
     });
     expect(groups[0]?.archived).toEqual([
       { id: "chat:old", title: "Research" },
@@ -199,22 +189,22 @@ describe("agent chat rail", () => {
         name: "Sage",
         rootCount: 1,
         chats: [
-          ...Array.from({ length: MAX_AGENT_RAIL_PIN_IDS + 2 }, (_, index) => ({
-            id: `pin:${index}`,
-            title: `Pinned ${index}`,
-            pinned: true,
-            position: index,
-            updatedAt: 100 + index,
-          })),
+          ...Array.from({ length: MAX_AGENT_RAIL_PIN_IDS + 2 }, (_, index) =>
+            railChat(`pin:${index}`, {
+              title: `Pinned ${index}`,
+              pinned: true,
+              position: index,
+              updatedAt: 100 + index,
+            }),
+          ),
           ...Array.from(
             { length: MAX_AGENT_RAIL_RECENT_CHATS + 2 },
-            (_, index) => ({
-              id: `recent:${index}`,
-              title: `Recent ${index}`,
-              pinned: false,
-              position: index,
-              updatedAt: index,
-            }),
+            (_, index) =>
+              railChat(`recent:${index}`, {
+                title: `Recent ${index}`,
+                position: index,
+                updatedAt: index,
+              }),
           ),
         ],
         archived: [],
@@ -245,14 +235,7 @@ describe("agent chat rail", () => {
       deriveAgentRailSections([
         {
           ...groups[0],
-          chats: [
-            {
-              id: "unknown-time",
-              title: "Unknown time",
-              pinned: false,
-              position: 0,
-            },
-          ],
+          chats: [railChat("unknown-time", { title: "Unknown time" })],
         },
       ]).recent,
     ).toEqual([]);
@@ -287,9 +270,7 @@ describe("agent chat rail", () => {
     const groups = groupAgentRailProjects({
       projects,
       currentProjectId: "project:63",
-      currentChats: [
-        { id: "chat:current", title: "Current", pinned: false, position: 0 },
-      ],
+      currentChats: [railChat("chat:current", { title: "Current" })],
     });
     expect(groups).toHaveLength(64);
     expect(groups.at(-1)).toMatchObject({
@@ -313,9 +294,7 @@ describe("agent chat rail", () => {
     const groups = groupAgentRailProjects({
       projects,
       currentProjectId: "project:64",
-      currentChats: [
-        { id: "chat:current", title: "Current", pinned: false, position: 0 },
-      ],
+      currentChats: [railChat("chat:current", { title: "Current" })],
     });
 
     expect(groups).toHaveLength(64);
@@ -332,16 +311,14 @@ describe("agent chat rail", () => {
       groupAgentRailProjects({
         projects: [],
         currentProjectId: "missing",
-        currentChats: [
-          { id: "chat:o", title: "Orphan", pinned: false, position: 0 },
-        ],
+        currentChats: [railChat("chat:o", { title: "Orphan" })],
       }),
     ).toEqual([
       {
         id: "missing",
         name: "Unknown project",
         rootCount: 0,
-        chats: [{ id: "chat:o", title: "Orphan", pinned: false, position: 0 }],
+        chats: [railChat("chat:o", { title: "Orphan" })],
         archived: [],
         truncated: false,
       },
@@ -351,12 +328,8 @@ describe("agent chat rail", () => {
   it("caps foreign project chats and keeps the current project first", () => {
     const overflow = Array.from(
       { length: MAX_AGENT_RAIL_CHATS_PER_PROJECT + 2 },
-      (_, index) => ({
-        id: `chat:${index}`,
-        title: `Chat ${index}`,
-        pinned: false,
-        position: index,
-      }),
+      (_, index) =>
+        railChat(`chat:${index}`, { title: `Chat ${index}`, position: index }),
     );
     const groups = groupAgentRailProjects({
       projects: [
@@ -376,9 +349,7 @@ describe("agent chat rail", () => {
         },
       ],
       currentProjectId: "local",
-      currentChats: [
-        { id: "chat:local", title: "Local chat", pinned: false, position: 0 },
-      ],
+      currentChats: [railChat("chat:local", { title: "Local chat" })],
     });
     expect(groups[0]?.chats).toHaveLength(MAX_AGENT_RAIL_CHATS_PER_PROJECT);
     expect(groups[0]?.truncated).toBe(true);
@@ -390,13 +361,13 @@ describe("agent chat rail", () => {
     const railChats = [...Array(8).keys()]
       .map((index) => 19 - index)
       .concat([...Array(8).keys()])
-      .map((position) => ({
-        id: `chat:${position}`,
-        title: `Chat ${position}`,
-        pinned: false,
-        position,
-        updatedAt: 1_000 + position,
-      }));
+      .map((position) =>
+        railChat(`chat:${position}`, {
+          title: `Chat ${position}`,
+          position,
+          updatedAt: 1_000 + position,
+        }),
+      );
     const [group] = groupAgentRailProjects({
       projects: [
         {
@@ -427,7 +398,7 @@ describe("agent chat rail", () => {
           name: "Work",
           rootCount: 1,
           lastOpenedAt: 1,
-          railChats: [{ id: "chat:w", title: "W", pinned: false, position: 0 }],
+          railChats: [railChat("chat:w", { title: "W" })],
           railChatsTruncated: true,
         },
         {
@@ -435,7 +406,7 @@ describe("agent chat rail", () => {
           name: "Home",
           rootCount: 1,
           lastOpenedAt: 0,
-          railChats: [{ id: "chat:h", title: "H", pinned: false, position: 0 }],
+          railChats: [railChat("chat:h", { title: "H" })],
         },
       ],
       currentProjectId: null,

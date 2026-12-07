@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { useWorkbenchStore } from "../../../app/store";
 import { HarnessDiscoveryNotice } from "./HarnessDiscoveryNotice";
 import { SettingsHarnessNotices } from "../../settings/SettingsHarnessNotices";
-import { harness } from "../../../test/factories";
+import { harness } from "../../../test/__tests__/factories";
 
 const initialState = useWorkbenchStore.getState();
 

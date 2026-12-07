@@ -15,7 +15,7 @@ import { useWorkbenchStore } from "../../../../app/store";
 import {
   clearTauriInternals,
   installTauriInternals,
-} from "../../../../test/tauri";
+} from "../../../../test/__tests__/tauri";
 
 const store = vi.hoisted(() => ({
   capacity: 64,

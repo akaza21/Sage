@@ -4,7 +4,7 @@ import { afterEach, expect, it } from "vitest";
 import { useWorkbenchStore } from "../app/store";
 import { useWorkbenchKeys } from "./useWorkbenchKeys";
 import type { WorkbenchWindowMode } from "../shared/state/workbenchWindowMode";
-import { tab } from "../test/factories";
+import { tab } from "../test/__tests__/factories";
 
 const initialState = useWorkbenchStore.getState();
 

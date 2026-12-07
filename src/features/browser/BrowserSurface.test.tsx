@@ -22,7 +22,7 @@ import { useAgentSettingsState } from "../../shared/state/agentSettingsState";
 // query.
 import "./BrowserNewTab";
 import { findWarning, queryWarning } from "../../test/notice";
-import { tab as makeTab, chatTab } from "../../test/factories";
+import { tab as makeTab, chatTab } from "../../test/__tests__/factories";
 
 const browserStatus = vi.fn();
 const openBrowser = vi.fn(async (_url?: string) => "browser-new");
@@ -82,7 +82,10 @@ const browserAgentControl = vi.fn(async (_tabId: string, action: string) => {
   return rustAgentControl && { ...rustAgentControl };
 });
 
-vi.mock("../../ports/nativeInvoke", () => ({ isTauriRuntime: () => true }));
+vi.mock("../../ports/nativeInvoke", async () => {
+  const { createNativeInvokeMock } = await import("../../test/__tests__/tauri");
+  return { isTauriRuntime: createNativeInvokeMock().isTauriRuntime };
+});
 vi.mock("../../ports/nativeBrowserPort", () => ({
   openBrowser: (url?: string) => openBrowser(url),
   closeBrowser: vi.fn(async () => undefined),
@@ -396,12 +399,7 @@ it("shows a favicon that arrives after the initial browser status", async () => 
 
 it("attaches a captured page to the focused Chat only after the explicit click", async () => {
   const previous = useWorkbenchStore.getState();
-  const chat = {
-    ...tab,
-    id: "chat-ask",
-    kind: "chat" as const,
-    title: "Research Chat",
-  };
+  const chat = chatTab("chat-ask", { title: "Research Chat" });
   useWorkbenchStore.setState({
     project: { id: "project-ask" } as typeof previous.project,
     tabs: [...previous.tabs, chat],
@@ -763,9 +761,7 @@ it("keeps page attachment, agent presence, and downloads in one toolbar row", as
   const previous = useWorkbenchStore.getState();
   useWorkbenchStore.setState({
     project: { id: "project-1" } as typeof previous.project,
-    tabs: [
-      { ...tab, id: "chat-toolbar", kind: "chat", title: "Research chat" },
-    ],
+    tabs: [chatTab("chat-toolbar", { title: "Research chat" })],
   });
   rustAgentControl = {
     projectId: "project-1",
@@ -1022,7 +1018,7 @@ it("shows a failed attach in the surface's error row and clears it on a successf
   const previous = useWorkbenchStore.getState();
   useWorkbenchStore.setState({
     project: { id: "project-1" } as typeof previous.project,
-    tabs: [{ ...tab, id: "chat-attach", kind: "chat", title: "Research chat" }],
+    tabs: [chatTab("chat-attach", { title: "Research chat" })],
   });
   attachBrowserTab.mockRejectedValueOnce(new Error("native"));
   const view = render(<BrowserSurface tab={tab} />);

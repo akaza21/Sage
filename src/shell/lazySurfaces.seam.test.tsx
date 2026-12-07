@@ -25,7 +25,7 @@ import {
   resetWorkbenchLayoutCache,
   writeWorkbenchLayout,
 } from "./workbenchLayoutStorage";
-import { chatTab } from "../test/factories";
+import { chatTab } from "../test/__tests__/factories";
 
 // Each named surface records when its module is first evaluated. A static
 // import anywhere on the startup path would evaluate it before the Workbench
@@ -65,13 +65,23 @@ vi.mock("./terminal/TerminalDock", () => {
       createElement("output", null, `Shell ${session.sessionId}`),
   };
 });
+const nativeInvokeMock = await vi.hoisted(async () =>
+  (await import("../test/__tests__/tauri")).createNativeInvokeMock(undefined, {
+    runtime: false,
+  }),
+);
 const native = vi.hoisted(() => ({
-  tauri: false,
+  get tauri() {
+    return nativeInvokeMock.isTauriRuntime();
+  },
+  set tauri(value: boolean) {
+    nativeInvokeMock.setRuntime(value);
+  },
   terminalScopes: [] as unknown[],
 }));
 vi.mock("../ports/nativeInvoke", async (importOriginal) => ({
   ...(await importOriginal<typeof NativeInvoke>()),
-  isTauriRuntime: () => native.tauri,
+  isTauriRuntime: nativeInvokeMock.isTauriRuntime,
 }));
 vi.mock("../services/userTerminalDesktop", async (importOriginal) => ({
   ...(await importOriginal<typeof UserTerminalDesktop>()),

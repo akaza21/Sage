@@ -9,7 +9,7 @@ import { settleLazyModules } from "../test/settleLazyModules";
 import { Workbench } from "./Workbench";
 import { writeWorkbenchLayout } from "./workbenchLayoutStorage";
 import { useCompactWorkbenchLayout } from "./useCompactWorkbenchLayout";
-import { tab, chatTab } from "../test/factories";
+import { tab, chatTab } from "../test/__tests__/factories";
 
 vi.mock("../features/chat/ChatSurface", () => ({
   ChatSurface: () => <section>Active chat</section>,

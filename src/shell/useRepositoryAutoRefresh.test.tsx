@@ -8,10 +8,13 @@ import type { ProjectRepositoryStatus } from "../domain/repository";
 import { desktop } from "../services/desktop";
 import { useRepositoryAutoRefresh } from "./useRepositoryAutoRefresh";
 
-vi.mock("../ports/nativeInvoke", async (importOriginal) => ({
-  ...((await importOriginal()) as object),
-  isTauriRuntime: () => true,
-}));
+vi.mock("../ports/nativeInvoke", async (importOriginal) => {
+  const { createNativeInvokeMock } = await import("../test/__tests__/tauri");
+  return {
+    ...((await importOriginal()) as object),
+    isTauriRuntime: createNativeInvokeMock().isTauriRuntime,
+  };
+});
 
 const inventory = (
   branch: string,

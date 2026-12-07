@@ -9,7 +9,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../../app/store";
 import { pinAgentChatOwner } from "../../app/chat/agentChatOwner";
 import { BrowserToolbarPageActions } from "./BrowserAttachmentControls";
-import { chatTab } from "../../test/factories";
+import { chatTab } from "../../test/__tests__/factories";
 
 const native = vi.hoisted(() => ({
   reads: [] as string[],

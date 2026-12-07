@@ -6,7 +6,7 @@ import { noteDraftFiles } from "./draftFileHandoff";
 import {
   clearTauriInternals,
   installTauriInternals,
-} from "../../../test/tauri";
+} from "../../../test/__tests__/tauri";
 
 const native = vi.hoisted(() => ({
   calls: [] as { command: string; args: unknown }[],

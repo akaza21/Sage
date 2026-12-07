@@ -6,7 +6,7 @@ import type {
 } from "../../../domain/project";
 import type { ResourceRef } from "../../../domain/resource";
 import { validateResourceTrashResult } from "./resourceTrashContract";
-import { tab } from "../../../test/factories";
+import { tab } from "../../../test/__tests__/factories";
 
 const source = { rootId: "root-b", relativePath: "src/old" };
 const parent = { rootId: "root-b", relativePath: "src" };

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import type { HarnessDefinition } from "../../domain/harness";
 import { HarnessVersionDetails } from "./HarnessConfigDrawer";
-import { harness } from "../../test/factories";
+import { harness } from "../../test/__tests__/factories";
 
 const claude: HarnessDefinition = harness({
   id: "claude-code",

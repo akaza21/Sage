@@ -31,7 +31,7 @@ import {
   isWorkbenchWindowMode,
   WORKBENCH_WINDOW_MODES,
 } from "../shared/state/workbenchWindowMode";
-import { tab as makeTab, chatTab } from "../test/factories";
+import { tab as makeTab, chatTab } from "../test/__tests__/factories";
 
 vi.mock("../features/chat/ChatSurface", () => ({
   ChatSurface: () =>

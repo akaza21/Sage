@@ -25,7 +25,7 @@ import {
 } from "../../app/acp/acpProjectionRegistry";
 import { page as chatPage } from "../chat/acp/acpProjection.fixture";
 import { findWarning } from "../../test/notice";
-import { harness as makeHarness } from "../../test/factories";
+import { harness as makeHarness } from "../../test/__tests__/factories";
 
 const workbench = useWorkbenchStore.getState();
 const access = useSessionAccessModeStore.getState();

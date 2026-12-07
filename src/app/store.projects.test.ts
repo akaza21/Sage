@@ -3,7 +3,7 @@ import {
   chatTab as makeChatTab,
   harness as makeHarness,
   tab as makeTab,
-} from "../test/factories";
+} from "../test/__tests__/factories";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AcpChatPage } from "../domain/acp";

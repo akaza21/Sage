@@ -2,11 +2,14 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../../app/store";
 
-const invokeEdge = vi.fn();
+const nativeInvokeMock = await vi.hoisted(async () =>
+  (await import("../../test/__tests__/tauri")).createNativeInvokeMock(),
+);
+const invokeEdge = nativeInvokeMock.invokeNative;
 
 vi.mock("../../ports/nativeInvoke", () => ({
-  isTauriRuntime: () => true,
-  invokeNative: (command: string, args?: unknown) => invokeEdge(command, args),
+  isTauriRuntime: nativeInvokeMock.isTauriRuntime,
+  invokeNative: nativeInvokeMock.invokeNative,
 }));
 
 import AgentTitleSettings from "./AgentTitleSettings";

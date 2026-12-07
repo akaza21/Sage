@@ -15,10 +15,10 @@ import { clearAcpProjectionRegistry } from "../app/acp/acpProjectionRegistry";
 import { useWorkbenchStore } from "../app/store";
 import type { AgentArtifactOwner } from "../domain/agentArtifact";
 import { settleLazyModules } from "../test/settleLazyModules";
-import { seedArtifactOwner as seedSharedArtifactOwner } from "../test/workbench";
+import { seedArtifactOwner as seedSharedArtifactOwner } from "../test/__tests__/workbench";
 import { Workbench } from "./Workbench";
 import { writeWorkbenchLayout } from "./workbenchLayoutStorage";
-import { chatTab, tab } from "../test/factories";
+import { chatTab, tab } from "../test/__tests__/factories";
 
 vi.mock("../features/chat/ChatSurface", () => ({
   ChatSurface: () =>

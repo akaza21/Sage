@@ -11,7 +11,7 @@ import { useWorkbenchStore } from "../../../app/store";
 import type { HarnessDefinition } from "../../../domain/harness";
 import { settleLazyModules } from "../../../test/settleLazyModules";
 import { NewChatDraftSurface } from "./NewChatDraftSurface";
-import { harness } from "../../../test/factories";
+import { harness } from "../../../test/__tests__/factories";
 
 const initial = useWorkbenchStore.getState();
 

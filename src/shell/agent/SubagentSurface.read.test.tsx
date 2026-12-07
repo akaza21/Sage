@@ -20,12 +20,25 @@ import { SubagentSurface } from "./SubagentSurface";
 import { subagentTimes } from "./SubagentResourceRows";
 import { resetSubagentLiveness } from "./subagentLiveness";
 
-const readChild = vi.hoisted(() => vi.fn());
-const desktop = vi.hoisted(() => ({ runtime: false }));
+const nativeInvokeMock = await vi.hoisted(async () =>
+  (await import("../../test/__tests__/tauri")).createNativeInvokeMock(
+    undefined,
+    { runtime: false },
+  ),
+);
+const readChild = nativeInvokeMock.invokeNative;
+const desktop = {
+  get runtime() {
+    return nativeInvokeMock.isTauriRuntime();
+  },
+  set runtime(value: boolean) {
+    nativeInvokeMock.setRuntime(value);
+  },
+};
 vi.mock("../../ports/nativeInvoke", async (importOriginal) => ({
   ...((await importOriginal()) as object),
-  invokeNative: readChild,
-  isTauriRuntime: () => desktop.runtime,
+  invokeNative: nativeInvokeMock.invokeNative,
+  isTauriRuntime: nativeInvokeMock.isTauriRuntime,
 }));
 const childNotices = vi.hoisted(
   () => new Map<string, (epoch: number) => void>(),

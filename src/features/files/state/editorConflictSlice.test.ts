@@ -35,7 +35,7 @@ import {
 } from "./editorConflictActions";
 import { storeEditorBridge } from "../../../app/editor/editorOperations";
 import { useWorkbenchStore } from "../../../app/store";
-import { tab as makeTab } from "../../../test/factories";
+import { tab as makeTab } from "../../../test/__tests__/factories";
 
 // These run against the browser runtime's in-memory files, which keep the
 // native rules: a buffer remembers its disk version and a save refuses once

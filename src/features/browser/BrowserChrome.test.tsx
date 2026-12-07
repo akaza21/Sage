@@ -15,7 +15,7 @@ import { useWorkbenchStore } from "../../app/store";
 import { pinAgentChatOwner } from "../../app/chat/agentChatOwner";
 import { useBrowserPreferencesStore } from "./browserPreferencesStore";
 import { findWarning } from "../../test/notice";
-import { tab as makeTab } from "../../test/factories";
+import { tab as makeTab } from "../../test/__tests__/factories";
 const browserStatus = vi.fn();
 const openBrowser = vi.fn(async (_url?: string) => "browser-new");
 const browserPageContext = vi.fn();
@@ -92,7 +92,10 @@ const unpinBrowserApp = vi.fn(async (appId: string) => {
   const index = pinnedAppsList.findIndex((item) => item.id === appId);
   if (index >= 0) pinnedAppsList.splice(index, 1);
 });
-vi.mock("../../ports/nativeInvoke", () => ({ isTauriRuntime: () => true }));
+vi.mock("../../ports/nativeInvoke", async () => {
+  const { createNativeInvokeMock } = await import("../../test/__tests__/tauri");
+  return { isTauriRuntime: createNativeInvokeMock().isTauriRuntime };
+});
 vi.mock("../../ports/nativePinnedAppsPort", () => ({
   listPinnedApps: vi.fn(async () => [...pinnedAppsList]),
   pinBrowserApp: (input: { tabId?: string; url?: string; title?: string }) =>

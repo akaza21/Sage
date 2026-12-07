@@ -1,17 +1,21 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { createBrowserSlice } from "../../features/browser/state/browserSlice";
+import {
+  createNativeEventMock,
+  createNativeInvokeMock,
+} from "../../test/__tests__/tauri";
 const native = vi.hoisted(() => ({
   browserPopupPending: vi.fn(async () => []),
   browserPopupAbandon: vi.fn(async () => undefined),
 }));
-const events = vi.hoisted(() => ({
-  listen: vi.fn(
-    async (_name: string, _callback: (event: unknown) => void) => () =>
-      undefined,
-  ),
+const events = createNativeEventMock();
+const nativeInvokeMock = createNativeInvokeMock();
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: (...args: Parameters<typeof events.listen>) => events.listen(...args),
 }));
-vi.mock("@tauri-apps/api/event", () => events);
-vi.mock("../../ports/nativeInvoke", () => ({ isTauriRuntime: () => true }));
+vi.mock("../../ports/nativeInvoke", () => ({
+  isTauriRuntime: () => nativeInvokeMock.isTauriRuntime(),
+}));
 vi.mock("../../ports/nativeBrowserPort", () => native);
 vi.mock("./browserPopupNative", () => {
   throw new Error("chunk unavailable");

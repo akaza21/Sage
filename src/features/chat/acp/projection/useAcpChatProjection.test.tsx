@@ -23,7 +23,7 @@ import {
   resetHarnessSignInForTest,
   subscribeHarnessSignIn,
 } from "../../../harness/harnessSignIn";
-import { harness } from "../../../../test/factories";
+import { harness } from "../../../../test/__tests__/factories";
 
 const projection = {
   projectId: "project-1",

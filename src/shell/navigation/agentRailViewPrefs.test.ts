@@ -10,7 +10,10 @@ import {
   setAgentRailPref,
   useAgentRailViewPrefs,
 } from "./agentRailViewPrefs";
-import { clearTauriInternals, installTauriInternals } from "../../test/tauri";
+import {
+  clearTauriInternals,
+  installTauriInternals,
+} from "../../test/__tests__/tauri";
 
 type StoredView = {
   organize: string;

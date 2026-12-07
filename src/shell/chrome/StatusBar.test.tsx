@@ -14,7 +14,7 @@ import { useWorkbenchStore } from "../../app/store";
 import { registerFileSurfaceCommands } from "../../features/files/fileSurfaceCommandBus";
 import { childResource } from "../../domain/resourceIdentity";
 import { StatusBar } from "./StatusBar";
-import { tab } from "../../test/factories";
+import { tab } from "../../test/__tests__/factories";
 
 const initialState = useWorkbenchStore.getState();
 const initialSettings = useEditorSettingsStore.getState();

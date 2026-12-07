@@ -11,7 +11,7 @@ import {
   type PreviewDiscoveryRequest,
   type PreviewTargetRef,
 } from "./api/previewDesktop";
-import { installTauriInternals } from "../../test/tauri";
+import { installTauriInternals } from "../../test/__tests__/tauri";
 
 const request = {
   projectId: "project-preview",

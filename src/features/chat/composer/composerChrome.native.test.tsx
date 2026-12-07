@@ -2,17 +2,25 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRef } from "react";
 
-const native = vi.hoisted(() => ({
-  invoke: vi.fn(async (..._args: unknown[]) => undefined),
-  listen: vi.fn(),
+const nativeInvokeMock = await vi.hoisted(async () =>
+  (await import("../../../test/__tests__/tauri")).createNativeInvokeMock(
+    async (..._args: unknown[]) => undefined,
+  ),
+);
+const nativeEvents = await vi.hoisted(async () =>
+  (await import("../../../test/__tests__/tauri")).createNativeEventMock(),
+);
+const native = {
+  invoke: nativeInvokeMock.invokeNative,
+  listen: nativeEvents.listen,
   emit: null as null | ((payload: unknown) => void),
-}));
+};
 vi.mock("../../../ports/nativeInvoke", () => ({
-  isTauriRuntime: () => true,
-  invokeNative: native.invoke,
+  isTauriRuntime: nativeInvokeMock.isTauriRuntime,
+  invokeNative: nativeInvokeMock.invokeNative,
 }));
 vi.mock("@tauri-apps/api/event", () => ({
-  listen: native.listen,
+  listen: nativeEvents.listen,
 }));
 
 import { useComposerDictation } from "./composerChrome";

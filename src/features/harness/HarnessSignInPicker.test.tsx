@@ -4,7 +4,7 @@ import { settleLazyModules } from "../../test/settleLazyModules";
 import { useWorkbenchStore } from "../../app/store";
 import { ChatHarnessControls } from "../chat/harness-controls/ChatHarnessControls";
 import { ChatModelPicker } from "../chat/harness-controls/ComposerModelPickerParts";
-import { harness } from "../../test/factories";
+import { harness } from "../../test/__tests__/factories";
 
 vi.mock("../../ports/desktopRuntime", () => ({ isTauriRuntime: () => true }));
 vi.mock("../../services/acpDesktop", () => ({

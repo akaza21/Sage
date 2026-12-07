@@ -12,6 +12,7 @@ import { ForkChatDialog, forkChat } from "./ForkChat";
 import "../acp/projection/AcpChatProjection";
 import { ForkDivider } from "./ForkHistory";
 import { ForkChatDialogHost } from "../transcript/ChatTranscriptFooter";
+import { chatTab } from "../../../test/__tests__/factories";
 
 const getGoalChatPage = vi.hoisted(() => vi.fn());
 const fakeCommit = vi.hoisted(() => ({
@@ -230,9 +231,7 @@ describe("Fork chat from here", () => {
   it("gives the committed fork the parent's confirmed model and effort", async () => {
     useWorkbenchStore.setState({
       project: { id: "project-1" } as never,
-      tabs: [
-        { id: "chat-1", kind: "chat", title: "Chat: X", position: 0 },
-      ] as never,
+      tabs: [chatTab("chat-1", { title: "Chat: X" })],
       activeTabId: "chat-1",
       projectTransitioning: false,
     });
@@ -277,9 +276,7 @@ describe("Fork chat from here", () => {
   it("asks the browser port for the fork and adopts its snapshot", async () => {
     useWorkbenchStore.setState({
       project: { id: "project-1" } as never,
-      tabs: [
-        { id: "chat-1", kind: "chat", title: "Chat: X", position: 0 },
-      ] as never,
+      tabs: [chatTab("chat-1", { title: "Chat: X" })],
       activeTabId: "chat-1",
       nativeTransitionEpoch: 4,
       projectTransitioning: false,

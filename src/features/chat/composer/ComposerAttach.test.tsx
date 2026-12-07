@@ -15,11 +15,14 @@ import {
 import { settleLazyModules } from "../../../test/settleLazyModules";
 import { ChatComposerRegion } from "./ChatComposerRegion";
 
-const native = vi.hoisted(() => vi.fn());
+const nativeInvokeMock = await vi.hoisted(async () =>
+  (await import("../../../test/__tests__/tauri")).createNativeInvokeMock(),
+);
+const native = nativeInvokeMock.invokeNative;
 vi.mock("../../../ports/nativeInvoke", async (importOriginal) => ({
   ...((await importOriginal()) as object),
-  invokeNative: native,
-  isTauriRuntime: () => true,
+  invokeNative: nativeInvokeMock.invokeNative,
+  isTauriRuntime: nativeInvokeMock.isTauriRuntime,
 }));
 
 const initial = useWorkbenchStore.getState();

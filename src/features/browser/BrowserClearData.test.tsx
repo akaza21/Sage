@@ -12,25 +12,24 @@ import { useWorkbenchStore } from "../../app/store";
 import { WorkbenchNotices } from "../../shell/chrome/StatusBar";
 import { BrowserClearData } from "./BrowserClearData";
 import { resetBrowserClearDataForTests } from "./browserClearProgress";
-import { tab as makeTab, chatTab } from "../../test/factories";
+import { tab as makeTab, chatTab } from "../../test/__tests__/factories";
+import { createNativeEventMock } from "../../test/__tests__/tauri";
 
 const browserClearData = vi.fn();
 const closeBrowser = vi.fn();
-let clearDataEvent:
-  ((payload: { cleared: boolean; error: string | null }) => void) | undefined;
+const nativeEvents = createNativeEventMock();
+const clearDataEvent = (payload: {
+  cleared: boolean;
+  error: string | null;
+}) => {
+  for (const name of nativeEvents.listeners.keys()) {
+    nativeEvents.emit(name, payload);
+  }
+};
 
 vi.mock("@tauri-apps/api/event", () => ({
-  listen: vi.fn(
-    (
-      _name: string,
-      handler: (event: {
-        payload: { cleared: boolean; error: string | null };
-      }) => void,
-    ) => {
-      clearDataEvent = (payload) => handler({ payload });
-      return Promise.resolve(vi.fn());
-    },
-  ),
+  listen: (...args: Parameters<typeof nativeEvents.listen>) =>
+    nativeEvents.listen(...args),
 }));
 
 vi.mock("../../ports/nativeBrowserPort", () => ({
@@ -42,7 +41,7 @@ const original = useWorkbenchStore.getState();
 
 beforeEach(() => {
   resetBrowserClearDataForTests();
-  clearDataEvent = undefined;
+  nativeEvents.reset();
   closeBrowser.mockResolvedValue(undefined);
   useWorkbenchStore.setState({
     tabs: [

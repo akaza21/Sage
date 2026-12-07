@@ -8,7 +8,7 @@ import {
   useDelegatedSubthreadsStore,
   type DelegatedSubthreadSummary,
 } from "./DelegatedSubthreads";
-import { chatTab } from "../../test/factories";
+import { chatTab } from "../../test/__tests__/factories";
 
 const sampleSubthreads: DelegatedSubthreadSummary[] = [
   {

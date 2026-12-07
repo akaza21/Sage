@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ResourceRef } from "../../domain/resource";
 import type { FileLocationNavigationRequest } from "../../features/files/state/types";
-import { fileTab } from "../../test/workbench";
+import { fileTab } from "../../test/__tests__/workbench";
 import { useEditorCaretStore } from "./editorCaretStore";
 import {
   MAX_EDITOR_PLACES,

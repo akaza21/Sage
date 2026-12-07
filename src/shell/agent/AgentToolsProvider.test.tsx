@@ -17,7 +17,7 @@ import { AgentToolsContext, AgentToolsProvider } from "./AgentToolsProvider";
 import { useSideChatState } from "../../shared/state/sideChatState";
 import { BrowserNewTab } from "../../features/browser/BrowserNewTab";
 import { useAgentChangesState } from "../../shared/state/agentChangesState";
-import { chatTab } from "../../test/factories";
+import { chatTab } from "../../test/__tests__/factories";
 
 vi.mock(import("../../ports/nativeInvoke"), async (importOriginal) => ({
   ...(await importOriginal()),

@@ -8,7 +8,7 @@ import {
 } from "../../features/files/explorer/workspaceNotifyCompose";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { useWorkbenchStore } from "../store";
-import { chatTab as makeChatTab } from "../../test/factories";
+import { chatTab as makeChatTab } from "../../test/__tests__/factories";
 
 const initial = useWorkbenchStore.getState();
 

@@ -31,7 +31,7 @@ import { TitleBar } from "./TitleBar";
 import { preloadSearchablePicker } from "../../ui/searchablePickerLoad";
 import { useSideChatState } from "../../shared/state/sideChatState";
 import { resetAgentChatHistory } from "../navigation/agentChatHistory";
-import { chatTab, tab } from "../../test/factories";
+import { chatTab, tab } from "../../test/__tests__/factories";
 
 beforeAll(() => preloadSearchablePicker());
 

@@ -12,7 +12,7 @@ import { TurnFailure } from "./TurnFailure";
 import { AcpAnnouncementRegions } from "../projection/AcpAnnouncementRegions";
 import { TurnHeader } from "./TurnHeader";
 import { useWorkbenchStore } from "../../../../app/store";
-import { harness } from "../../../../test/factories";
+import { harness } from "../../../../test/__tests__/factories";
 
 describe("TurnFailure", () => {
   it("discloses the current failure diagnostics and unmounts them when closed", async () => {

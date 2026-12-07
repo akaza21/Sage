@@ -6,7 +6,7 @@ import type { ResourceRef } from "../../../domain/resource";
 import { getWorkbenchPorts } from "../../../ports/workbenchRuntime";
 import { tabsWithEditorUpdate } from "../../../app/editor/editorOperations";
 import { useWorkbenchStore } from "../../../app/store";
-import { tab } from "../../../test/factories";
+import { tab } from "../../../test/__tests__/factories";
 
 const target: ResourceRef = { rootId: "root-a", relativePath: "typing.ts" };
 const other: ResourceRef = { rootId: "root-a", relativePath: "other.ts" };

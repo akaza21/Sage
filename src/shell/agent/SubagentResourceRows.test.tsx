@@ -12,10 +12,13 @@ import type { AgentArtifactOwner } from "../../domain/agentArtifact";
 import { SubagentResourceRows } from "./SubagentResourceRows";
 import { useChildEpoch } from "./subagentLiveness";
 
-vi.mock("../../ports/nativeInvoke", async (importOriginal) => ({
-  ...((await importOriginal()) as object),
-  isTauriRuntime: () => true,
-}));
+vi.mock("../../ports/nativeInvoke", async (importOriginal) => {
+  const { createNativeInvokeMock } = await import("../../test/__tests__/tauri");
+  return {
+    ...((await importOriginal()) as object),
+    isTauriRuntime: createNativeInvokeMock().isTauriRuntime,
+  };
+});
 const childNotices = vi.hoisted(
   () => new Map<string, (epoch: number) => void>(),
 );

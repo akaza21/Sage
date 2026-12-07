@@ -42,7 +42,7 @@ import {
   type EditorStateBridge,
   getFileEditorController,
 } from "./fileEditorController";
-import { tab } from "../../../test/factories";
+import { tab } from "../../../test/__tests__/factories";
 
 const resource = { rootId: "root-notes", relativePath: "journal/today.md" };
 const version = { fingerprint: "base", byteLen: 5, modifiedAt: null };

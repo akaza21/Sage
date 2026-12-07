@@ -12,7 +12,7 @@ import { useSubagentPaneStore } from "../../app/subagentPaneStore";
 import { useWorkbenchStore } from "../../app/store";
 import { useAgentChangesState } from "../../shared/state/agentChangesState";
 import { AgentToolPanel } from "./AgentToolPanel";
-import { tab as makeTab } from "../../test/factories";
+import { tab as makeTab } from "../../test/__tests__/factories";
 
 const initial = useWorkbenchStore.getState();
 afterEach(() => {

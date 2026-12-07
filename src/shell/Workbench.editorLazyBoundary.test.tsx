@@ -7,7 +7,7 @@ import type { EditorDocument } from "../domain/editor";
 import { Workbench } from "./Workbench";
 import { writeWorkbenchLayout } from "./workbenchLayoutStorage";
 import { settleLazyModules } from "../test/settleLazyModules";
-import { chatTab, tab } from "../test/factories";
+import { chatTab, tab } from "../test/__tests__/factories";
 
 const runtimeProbe = vi.hoisted(() => ({
   moduleLoaded: vi.fn(),

@@ -4,10 +4,11 @@ import { createRef } from "react";
 import { useComposerDictation } from "./composerChrome";
 import { useVoiceStatusStore } from "../voice/voiceStatusStore";
 
-vi.mock("../../../ports/nativeInvoke", () => ({
-  isTauriRuntime: () => false,
-  invokeNative: vi.fn(),
-}));
+vi.mock("../../../ports/nativeInvoke", async () => {
+  const { createNativeInvokeMock } =
+    await import("../../../test/__tests__/tauri");
+  return createNativeInvokeMock(undefined, { runtime: false });
+});
 
 beforeEach(() => {
   useVoiceStatusStore.setState({

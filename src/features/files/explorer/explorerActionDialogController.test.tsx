@@ -7,7 +7,7 @@ import { resourceKey } from "../../../domain/resourceIdentity";
 import type { ResourceRef } from "../../../domain/resource";
 import { ModalDialog } from "../../../ui/ModalDialog";
 import { useExplorerActionDialog } from "./explorerActionDialogController";
-import { tab } from "../../../test/factories";
+import { tab } from "../../../test/__tests__/factories";
 
 const initialState = useWorkbenchStore.getState();
 

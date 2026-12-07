@@ -11,6 +11,7 @@ import {
   pinAgentChatOwner,
 } from "../../../../app/chat/agentChatOwner";
 import * as browserPort from "../../../../ports/nativeBrowserPort";
+import { chatTab, tab } from "../../../../test/__tests__/factories";
 
 afterEach(() => {
   clearAgentChatOwner();
@@ -65,8 +66,8 @@ describe("local browser permission card", () => {
     const activateChat = vi.fn();
     const state = {
       tabs: [
-        { id: "chat-1", kind: "chat", title: "Chat", position: 0 },
-        { id: "browser-4", kind: "browser", title: "Popup", position: 1 },
+        chatTab("chat-1"),
+        tab({ id: "browser-4", kind: "browser", title: "Popup", position: 1 }),
       ],
       activeTabId: "browser-4",
       activateChat,

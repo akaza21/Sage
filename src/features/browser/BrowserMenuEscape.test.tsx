@@ -5,7 +5,10 @@ import { expect, it, vi } from "vitest";
 import { useAgentArtifactPaneFocus } from "../../shell/artifacts/useAgentArtifactPaneFocus";
 import { BrowserNavigationControls } from "./BrowserNavigationControls";
 
-vi.mock("../../ports/nativeInvoke", () => ({ isTauriRuntime: () => false }));
+vi.mock("../../ports/nativeInvoke", async () => {
+  const { createNativeInvokeMock } = await import("../../test/__tests__/tauri");
+  return createNativeInvokeMock(undefined, { runtime: false });
+});
 
 function Pane({
   onExpandedChange,

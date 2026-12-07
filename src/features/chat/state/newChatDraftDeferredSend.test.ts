@@ -1,4 +1,8 @@
-import { deferred, type Deferred, harness } from "../../../test/factories";
+import {
+  deferred,
+  type Deferred,
+  harness,
+} from "../../../test/__tests__/factories";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { getWorkbenchPorts } from "../../../ports/workbenchRuntime";
 import { resetBrowserDesktopForTests } from "../../../../tests/ui/simulator/browserDesktop";

@@ -13,7 +13,7 @@ import { FileSurface } from "./FileSurface";
 import "./editor/CodeMirrorEditorRuntime";
 import "./editor/editorEditing";
 import "./gitGutter";
-import { tab as makeTab } from "../../test/factories";
+import { tab as makeTab } from "../../test/__tests__/factories";
 
 // jsdom has no Worker: the shared pool runs the worker's core in-process.
 vi.mock("./gitGutter/gutterWorkerClient", async () => {

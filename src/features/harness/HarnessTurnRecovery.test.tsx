@@ -9,7 +9,7 @@ import {
   resetHarnessSignInForTest,
 } from "./harnessSignIn";
 import { HarnessTurnFailureDetails } from "./HarnessTurnRecovery";
-import { harness } from "../../test/factories";
+import { harness } from "../../test/__tests__/factories";
 
 const initial = useWorkbenchStore.getState();
 afterEach(() => {

@@ -5,7 +5,7 @@ import {
   rememberSignInEvidence,
 } from "../../../services/acpHarnessDesktop";
 import { draftHarness, newChatDefaultHarness } from "./newChatDraftNavigation";
-import { harness as makeHarness } from "../../../test/factories";
+import { harness as makeHarness } from "../../../test/__tests__/factories";
 
 const harness = (
   id: string,

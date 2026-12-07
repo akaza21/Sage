@@ -23,7 +23,9 @@ import type {
 } from "../domain/acp";
 
 const invokeMock = vi.hoisted(() => vi.fn());
-const listenMock = vi.hoisted(() => vi.fn());
+const { listen: listenMock } = await vi.hoisted(async () =>
+  (await import("../test/__tests__/tauri")).createNativeEventMock(),
+);
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: listenMock }));
@@ -32,7 +34,10 @@ import { AcpDesktopError, acpDesktop, safeFailure } from "./acpDesktop";
 import { authenticateHarness } from "../features/harness/refreshHarnessDiscovery";
 import { safePreviewProjectionChanged } from "./acpDesktopPreview";
 import { safeTurn } from "./acpDesktopResponseTurns";
-import { clearTauriInternals, installTauriInternals } from "../test/tauri";
+import {
+  clearTauriInternals,
+  installTauriInternals,
+} from "../test/__tests__/tauri";
 
 it("decodes persisted quote context only within the eight-entry UTF-8 bounds", () => {
   const quote = {

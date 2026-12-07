@@ -1,4 +1,4 @@
-import { deferred, tab } from "../../test/factories";
+import { deferred, tab } from "../../test/__tests__/factories";
 import {
   act,
   fireEvent,

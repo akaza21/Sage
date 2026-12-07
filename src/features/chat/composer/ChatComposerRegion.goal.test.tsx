@@ -12,7 +12,7 @@ import {
   agentSessionFixture,
   capabilitySetFixture,
 } from "../../../domain/acp/acpProjection.fixture";
-import { chatTab } from "../../../test/factories";
+import { chatTab } from "../../../test/__tests__/factories";
 
 const chunk = vi.hoisted(() => {
   let release = () => undefined as void;

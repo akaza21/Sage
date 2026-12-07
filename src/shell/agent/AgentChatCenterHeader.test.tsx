@@ -7,7 +7,7 @@ import { settleLazyModules } from "../../test/settleLazyModules";
 import type { WorkbenchTab } from "../../domain/chat";
 import type { ChatLiveSnapshot } from "../../features/chat/acp/projection/chatLiveSnapshot";
 import { AgentChatCenterHeader } from "./AgentChatCenterHeader";
-import { chatTab } from "../../test/factories";
+import { chatTab } from "../../test/__tests__/factories";
 
 vi.mock("../../features/chat/transcript/transcriptLazy", () => ({
   TranscriptPart: ({ chatId }: { chatId: string }) => (

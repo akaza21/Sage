@@ -8,7 +8,10 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
 
 import { acpDesktop } from "./acpDesktop";
 import { safeItem } from "./acpDesktopResponseItems";
-import { clearTauriInternals, installTauriInternals } from "../test/tauri";
+import {
+  clearTauriInternals,
+  installTauriInternals,
+} from "../test/__tests__/tauri";
 
 function questionItem(userInput: unknown) {
   return safeItem({

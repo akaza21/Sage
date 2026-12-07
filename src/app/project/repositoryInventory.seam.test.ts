@@ -7,7 +7,7 @@ import type { RepositoryRef } from "../../domain/repository";
 import type { ResourceRef } from "../../domain/resource";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { useWorkbenchStore } from "../store";
-import { chatTab, tab as makeTab } from "../../test/factories";
+import { chatTab, tab as makeTab } from "../../test/__tests__/factories";
 
 const file: ResourceRef = { rootId: "root-a", relativePath: "src/lib.rs" };
 const nested: RepositoryRef = {

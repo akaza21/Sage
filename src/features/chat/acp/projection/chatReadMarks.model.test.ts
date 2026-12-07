@@ -10,7 +10,7 @@ import {
 import {
   clearTauriInternals,
   installTauriInternals,
-} from "../../../../test/tauri";
+} from "../../../../test/__tests__/tauri";
 
 // Models settings_store/chat_read_marks.rs. Every call waits until the test
 // answers it, so the test controls the order of queries, writes and answers.

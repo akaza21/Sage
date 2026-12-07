@@ -15,7 +15,10 @@ const status = vi.fn();
 const resolve = vi.fn();
 const revoke = vi.fn();
 
-vi.mock("../../ports/nativeInvoke", () => ({ isTauriRuntime: () => true }));
+vi.mock("../../ports/nativeInvoke", async () => {
+  const { createNativeInvokeMock } = await import("../../test/__tests__/tauri");
+  return createNativeInvokeMock();
+});
 vi.mock("../../ports/nativeBrowserPort", () => ({
   browserPermissionStatus: (tabId: string) => status(tabId),
   browserPermissionResolve: (tabId: string, id: number, allow: boolean) =>
@@ -23,9 +26,10 @@ vi.mock("../../ports/nativeBrowserPort", () => ({
   browserSiteSettingReset: (origin: string, kind: string) =>
     revoke(origin, kind),
 }));
-vi.mock("@tauri-apps/api/event", () => ({
-  listen: vi.fn(async () => () => undefined),
-}));
+vi.mock("@tauri-apps/api/event", async () => {
+  const { createNativeEventMock } = await import("../../test/__tests__/tauri");
+  return { listen: createNativeEventMock().listen };
+});
 
 beforeEach(() => {
   vi.mocked(listen).mockReset();

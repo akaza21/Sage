@@ -1,4 +1,8 @@
-import { deferred, harness } from "../../../../test/factories";
+import {
+  chatTab,
+  deferred,
+  harness,
+} from "../../../../test/__tests__/factories";
 import { composerProblem } from "../../composer/ComposerStatusNotices";
 import {
   act,
@@ -44,7 +48,7 @@ import {
   resetHarnessSignInForTest,
   subscribeHarnessSignIn,
 } from "../../../harness/harnessSignIn";
-import { clearTauriInternals } from "../../../../test/tauri";
+import { clearTauriInternals } from "../../../../test/__tests__/tauri";
 
 let nativeTime = 100;
 
@@ -101,8 +105,8 @@ beforeEach(() => {
     error: null,
     project: { id: "project-a", name: "A", roots: [] },
     tabs: [
-      { id: "chat-a", kind: "chat", title: "A" },
-      { id: "chat-b", kind: "chat", title: "B" },
+      chatTab("chat-a", { title: "A" }),
+      chatTab("chat-b", { title: "B", position: 1 }),
     ] as never,
     archivedChats: [],
     activeTabId: "chat-a",

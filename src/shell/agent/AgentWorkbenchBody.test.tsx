@@ -15,7 +15,7 @@ import { clearChatSearchFolderRequest } from "../../features/chatSearch/chatSear
 import AgentWorkbenchBody from "./AgentWorkbenchBodyView";
 import { agentWorkbenchLayout } from "./agentWorkbenchLayout";
 import { resetAgentRailViewPrefs } from "../navigation/agentRailViewPrefs";
-import { chatTab } from "../../test/factories";
+import { chatTab } from "../../test/__tests__/factories";
 
 vi.mock("./AgentChatPanes", () => ({ AgentChatPanes: () => null }));
 vi.mock("../artifacts/AgentArtifactPane", () => ({

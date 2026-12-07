@@ -6,7 +6,7 @@ import { childResource, resourceKey } from "../../../domain/resourceIdentity";
 import type { ResourceRef } from "../../../domain/resource";
 import { ExplorerReleasesOpenFiles } from "../../../shared/state/workbenchSlots";
 import { ExplorerSurface } from "./ExplorerSurface";
-import { tab as makeTab } from "../../../test/factories";
+import { tab as makeTab } from "../../../test/__tests__/factories";
 
 const initialState = useWorkbenchStore.getState();
 const root = childResource("root-a");

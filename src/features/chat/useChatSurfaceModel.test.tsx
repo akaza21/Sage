@@ -7,6 +7,21 @@ import { capabilitySetFixture } from "../../domain/acp/acpProjection.fixture";
 import type { DiffLineCommentContext } from "../../domain/attachedContext";
 import type { HarnessDefinition } from "../../domain/harness";
 import type { FormEvent } from "react";
+import { harness } from "../../test/__tests__/factories";
+
+const harnessA = harness({
+  id: "harness-a",
+  name: "Harness A",
+  bindingId: "binding-a",
+});
+const readOnlyAccessModes = [
+  {
+    id: "readOnly" as const,
+    label: "Read-only",
+    description: "Read workspace files.",
+    fallback: true,
+  },
+];
 
 it("refuses image send and queue before mutation without exact capability or during upload", () => {
   const image = {
@@ -22,16 +37,7 @@ it("refuses image send and queue before mutation without exact capability or dur
   const submit = vi.fn(async () => undefined);
   const queuePrompt = vi.fn(async () => true);
   const base = {
-    harnesses: [
-      {
-        id: "harness-a",
-        name: "Harness A",
-        transport: "acp" as const,
-        bindingId: "binding-a",
-        installState: "available" as const,
-        source: "builtIn" as const,
-      },
-    ],
+    harnesses: [harnessA],
     selectedHarnessId: "harness-a",
     selectedModelId: null,
     page,
@@ -139,16 +145,7 @@ const imagePage = {
 
 it("enables image input only when the selected session advertises it", () => {
   const args = {
-    harnesses: [
-      {
-        id: "harness-a",
-        name: "Harness A",
-        transport: "acp" as const,
-        bindingId: "binding-a",
-        installState: "available" as const,
-        source: "builtIn" as const,
-      },
-    ],
+    harnesses: [harnessA],
     selectedHarnessId: "harness-a",
     selectedModelId: null,
     page,
@@ -227,24 +224,7 @@ it("blocks native submission on a failed Chat load and permits it after retry su
   });
   const submit = vi.fn(async () => undefined);
   const args = {
-    harnesses: [
-      {
-        id: "harness-a",
-        name: "Harness A",
-        transport: "acp" as const,
-        bindingId: "binding-a",
-        installState: "available" as const,
-        source: "builtIn" as const,
-        accessModes: [
-          {
-            id: "readOnly" as const,
-            label: "Read-only",
-            description: "Read workspace files.",
-            fallback: true,
-          },
-        ],
-      },
-    ],
+    harnesses: [harness({ ...harnessA, accessModes: readOnlyAccessModes })],
     selectedHarnessId: "harness-a",
     selectedModelId: null,
     page,
@@ -294,24 +274,7 @@ it("keeps a chat whose session failed editable, sendable and taking images", () 
   const { result, rerender } = renderHook(
     (page: AcpChatPage) =>
       useChatSurfaceModel({
-        harnesses: [
-          {
-            id: "harness-a",
-            name: "Harness A",
-            transport: "acp" as const,
-            bindingId: "binding-a",
-            installState: "available" as const,
-            source: "builtIn" as const,
-            accessModes: [
-              {
-                id: "readOnly" as const,
-                label: "Read-only",
-                description: "Read workspace files.",
-                fallback: true,
-              },
-            ],
-          },
-        ],
+        harnesses: [harness({ ...harnessA, accessModes: readOnlyAccessModes })],
         selectedHarnessId: "harness-a",
         selectedModelId: null,
         page,
@@ -361,24 +324,7 @@ it("keeps draft editing enabled while a queued prompt is saving without queueing
   const queuePrompt = vi.fn(async () => true);
   const { result } = renderHook(() =>
     useChatSurfaceModel({
-      harnesses: [
-        {
-          id: "harness-a",
-          name: "Harness A",
-          transport: "acp",
-          bindingId: "binding-a",
-          installState: "available",
-          source: "builtIn",
-          accessModes: [
-            {
-              id: "readOnly",
-              label: "Read-only",
-              description: "Read workspace files.",
-              fallback: true,
-            },
-          ],
-        },
-      ],
+      harnesses: [harness({ ...harnessA, accessModes: readOnlyAccessModes })],
       selectedHarnessId: "harness-a",
       selectedModelId: null,
       page: withLiveTurn(page, "running"),
@@ -420,22 +366,12 @@ it("hides usage from the previous session after harness selection diverges", () 
   ];
   const args = {
     harnesses: [
-      {
-        id: "harness-a",
-        name: "Harness A",
-        transport: "acp",
-        bindingId: "binding-a",
-        installState: "available",
-        source: "builtIn",
-      },
-      {
+      harnessA,
+      harness({
         id: "harness-b",
         name: "Harness B",
-        transport: "acp",
         bindingId: "binding-b",
-        installState: "available",
-        source: "builtIn",
-      },
+      }),
     ] satisfies readonly Pick<
       HarnessDefinition,
       | "id"
@@ -483,16 +419,7 @@ it("keeps native End available while cancellation is negotiated or a turn is act
   });
   const { result } = renderHook(() =>
     useChatSurfaceModel({
-      harnesses: [
-        {
-          id: "harness-a",
-          name: "Harness A",
-          transport: "acp",
-          bindingId: "binding-a",
-          installState: "available",
-          source: "builtIn",
-        },
-      ],
+      harnesses: [harnessA],
       selectedHarnessId: "harness-a",
       selectedModelId: null,
       page: endEligiblePage,
@@ -522,14 +449,11 @@ it("blocks legacy submit truthfully while preserving visible attachments", () =>
   const sendPrompt = vi.fn(async () => undefined);
   const args = {
     harnesses: [
-      {
+      harness({
         id: "legacy",
         name: "Legacy",
         transport: "legacySimulator",
-        installState: "available",
-        source: "builtIn",
-        bindingId: null,
-      },
+      }),
     ] satisfies readonly Pick<
       HarnessDefinition,
       | "id"
@@ -583,24 +507,7 @@ it("queues behind a live turn waiting on a tool instead of telling the user to w
   const queuePrompt = vi.fn(async () => true);
   const { result } = renderHook(() =>
     useChatSurfaceModel({
-      harnesses: [
-        {
-          id: "harness-a",
-          name: "Harness A",
-          transport: "acp",
-          bindingId: "binding-a",
-          installState: "available",
-          source: "builtIn",
-          accessModes: [
-            {
-              id: "readOnly",
-              label: "Read-only",
-              description: "Read workspace files.",
-              fallback: true,
-            },
-          ],
-        },
-      ],
+      harnesses: [harness({ ...harnessA, accessModes: readOnlyAccessModes })],
       selectedHarnessId: "harness-a",
       selectedModelId: null,
       page: withLiveTurn(page, "waitingTool"),

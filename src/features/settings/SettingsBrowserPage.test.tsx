@@ -6,14 +6,25 @@ const setPreferences = vi.fn();
 const getDeveloperMode = vi.fn();
 const setDeveloperMode = vi.fn();
 const siteSettings = vi.fn();
-const runtime = vi.hoisted(() => ({ desktop: true }));
+const nativeInvokeMock = await vi.hoisted(async () =>
+  (await import("../../test/__tests__/tauri")).createNativeInvokeMock(),
+);
+const runtime = {
+  get desktop() {
+    return nativeInvokeMock.isTauriRuntime();
+  },
+  set desktop(value: boolean) {
+    nativeInvokeMock.setRuntime(value);
+  },
+};
 
 vi.mock("../../ports/nativeInvoke", () => ({
-  isTauriRuntime: () => runtime.desktop,
+  isTauriRuntime: nativeInvokeMock.isTauriRuntime,
 }));
-vi.mock("@tauri-apps/api/event", () => ({
-  listen: vi.fn(async () => () => undefined),
-}));
+vi.mock("@tauri-apps/api/event", async () => {
+  const { createNativeEventMock } = await import("../../test/__tests__/tauri");
+  return { listen: createNativeEventMock().listen };
+});
 vi.mock("../../ports/nativeBrowserPreferencesPort", () => ({
   browserPreferences: () => getPreferences(),
   browserSetPreferences: (value: unknown) => setPreferences(value),

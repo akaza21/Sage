@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../../app/store";
 import { resetWorkbenchPortsForTests } from "../../ports/workbenchRuntime";
 import { AgentProjectMenu } from "./AgentProjectMenu";
-import { installTauriInternals } from "../../test/tauri";
+import { installTauriInternals } from "../../test/__tests__/tauri";
 
 const invoke = vi.hoisted(() =>
   vi.fn(async (_command: string, _args?: unknown) => {

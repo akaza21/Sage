@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { useWorkbenchStore } from "../../../app/store";
 import { ExtensionsPopover } from "../composer/ComposerExtensions";
 import { ComposerOptionsMenu } from "./ComposerSectionMenu";
-import { harness } from "../../../test/factories";
+import { harness } from "../../../test/__tests__/factories";
 
 const initialStore = useWorkbenchStore.getState();
 

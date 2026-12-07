@@ -31,7 +31,7 @@ import { useAgentPaneViewsFor } from "../artifacts/useAgentArtifactFollowLifecyc
 import { AgentRailSections } from "./AgentRailSections";
 import { resetAgentRailViewPrefs } from "./agentRailViewPrefs";
 import { setBrowserTabDrag } from "../tabs/spacesDrag";
-import { tab as makeTab } from "../../test/factories";
+import { tab as makeTab } from "../../test/__tests__/factories";
 
 function installFakeNativeIpc(initial: PinnedAppView[]) {
   let apps = [...initial];

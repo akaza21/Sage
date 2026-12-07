@@ -1,4 +1,4 @@
-import { deferred, chatTab } from "../../../test/factories";
+import { deferred, chatTab } from "../../../test/__tests__/factories";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resourceKey } from "../../../domain/resourceIdentity";

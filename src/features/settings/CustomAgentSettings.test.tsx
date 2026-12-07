@@ -7,10 +7,10 @@ import CustomAgentSettings, {
   draftEnvironmentNames,
 } from "./CustomAgentSettings";
 
-vi.mock("../../ports/nativeInvoke", () => ({
-  isTauriRuntime: vi.fn(() => true),
-  invokeNative: vi.fn(),
-}));
+vi.mock("../../ports/nativeInvoke", async () => {
+  const { createNativeInvokeMock } = await import("../../test/__tests__/tauri");
+  return createNativeInvokeMock();
+});
 
 const invoke = vi.mocked(invokeNative);
 

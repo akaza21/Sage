@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../../../app/store";
 import type { ImageAttachedContext } from "../../../domain/attachedContext";
 import { useChatImageAttachments } from "./useChatImageAttachments";
-import { chatTab } from "../../../test/factories";
+import { chatTab } from "../../../test/__tests__/factories";
 
 const transfer = vi.hoisted(() => ({
   upload: vi.fn(),
@@ -15,10 +15,11 @@ vi.mock("./chatImageTransfer", () => ({
   removeChatImage: transfer.remove,
   readChatImageThumbnail: transfer.read,
 }));
-vi.mock("../../../ports/nativeInvoke", () => ({
-  isTauriRuntime: () => true,
-  invokeNative: vi.fn(async () => []),
-}));
+vi.mock("../../../ports/nativeInvoke", async () => {
+  const { createNativeInvokeMock } =
+    await import("../../../test/__tests__/tauri");
+  return createNativeInvokeMock(async () => []);
+});
 
 const initialState = useWorkbenchStore.getState();
 afterEach(() => {

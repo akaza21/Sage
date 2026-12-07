@@ -21,6 +21,7 @@ import { AcpDesktopError, acpDesktop } from "../../../../services/acpDesktop";
 import { useBoundChatComposer } from "../../composer/useBoundChatComposer";
 import { autoFilled, useAcpChatActions } from "../projection/useAcpChatActions";
 import { ComposerChrome } from "./ComposerChrome";
+import { chatTab } from "../../../../test/__tests__/factories";
 
 const initial = useWorkbenchStore.getState();
 const binding = "fixture" as CuratedBindingId;
@@ -57,9 +58,9 @@ beforeEach(() => {
   useWorkbenchStore.setState({
     project: { id: page.projectId, name: "A", roots: [] },
     tabs: [
-      { id: page.chatId, kind: "chat", title: "A" },
-      { id: "chat-b", kind: "chat", title: "B" },
-    ] as never,
+      chatTab(page.chatId, { title: "A" }),
+      chatTab("chat-b", { title: "B", position: 1 }),
+    ],
     activeTabId: page.chatId,
     archivedChats: [],
     chatUiById: {},
