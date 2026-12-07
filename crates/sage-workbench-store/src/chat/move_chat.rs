@@ -39,7 +39,7 @@ impl ChatMoveStore for Database {
     }
 }
 
-pub fn move_chat_in(
+pub(crate) fn move_chat_in(
     transaction: &rusqlite::Transaction<'_>,
     request: &MoveChatRequest,
 ) -> AppResult<()> {

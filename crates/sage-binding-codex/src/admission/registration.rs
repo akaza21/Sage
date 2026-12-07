@@ -54,7 +54,7 @@ impl CodexBindingRegistration {
         }
     }
 
-    pub fn authenticate_observed_with_inputs(
+    pub(crate) fn authenticate_observed_with_inputs(
         &self,
         executable: PathBuf,
         version: String,

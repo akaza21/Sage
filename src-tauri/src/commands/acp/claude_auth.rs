@@ -22,7 +22,7 @@ use windows_login::launch_login;
 
 #[derive(Debug, serde::Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub struct ClaudeAuthStatus {
+pub(crate) struct ClaudeAuthStatus {
     logged_in: bool,
 }
 
@@ -34,14 +34,14 @@ fn parse_status(bytes: &[u8]) -> Option<ClaudeAuthStatus> {
 
 #[derive(Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ClaudeAccountRead {
+pub(crate) struct ClaudeAccountRead {
     #[serde(flatten)]
     status: ClaudeAuthStatus,
     account_read_started_at: i64,
 }
 
 #[tauri::command]
-pub async fn get_claude_auth_status(
+pub(crate) async fn get_claude_auth_status(
     state: State<'_, AppState>,
 ) -> Result<ClaudeAccountRead, sage_acp_service::ipc::AccountReadFailure> {
     let account_read_started_at = sage_core::time::now_millis();
@@ -71,7 +71,7 @@ pub async fn get_claude_auth_status(
 }
 
 #[tauri::command]
-pub async fn start_claude_auth_login(app: tauri::AppHandle) -> Result<(), &'static str> {
+pub(crate) async fn start_claude_auth_login(app: tauri::AppHandle) -> Result<(), &'static str> {
     use tauri::Manager;
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();

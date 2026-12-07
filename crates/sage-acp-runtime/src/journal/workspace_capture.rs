@@ -144,8 +144,6 @@ fn owner(mutation: &StoreMutation) -> Option<(&SageProjectId, &SageChatId)> {
         StoreMutation::ParkSession(c) => Some((&c.project_id, &c.chat_id)),
         StoreMutation::ReceivePermission { intent: c, .. } => Some((&c.project_id, &c.chat_id)),
         StoreMutation::RequestState(c) => Some((&c.project_id, &c.chat_id)),
-        StoreMutation::ItemIngress(c) => Some((&c.project_id, &c.chat_id)),
-        StoreMutation::ActivityIngress(c) => Some((&c.project_id, &c.chat_id)),
         StoreMutation::AdapterInboundBatch(c) => Some((&c.owner().project_id, &c.owner().chat_id)),
         StoreMutation::RecoverRuntimeAfterZero(c) => Some((&c.project_id, &c.chat_id)),
         StoreMutation::SessionNotice(c) => Some((&c.project_id, &c.chat_id)),

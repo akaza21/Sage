@@ -26,7 +26,7 @@ use super::{
 type CommandLocations = BoundedVec<SafeResourceLocation, COMMAND_RESOURCE_LIMIT>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CommandStatus {
+pub(crate) enum CommandStatus {
     InProgress,
     Completed,
     Failed,
@@ -34,11 +34,11 @@ pub enum CommandStatus {
 }
 
 impl CommandStatus {
-    pub fn is_terminal(self) -> bool {
+    pub(crate) fn is_terminal(self) -> bool {
         !matches!(self, Self::InProgress)
     }
 
-    pub fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::InProgress => "inProgress",
             Self::Completed => "completed",
@@ -84,7 +84,7 @@ impl CommandSnapshot {
     }
 }
 
-pub struct MaterializedCommandItem {
+pub(crate) struct MaterializedCommandItem {
     next: CommandSnapshot,
     pub status: CommandStatus,
     pub command: Option<String>,
@@ -250,7 +250,7 @@ impl CommandItemSnapshots {
 }
 
 impl CodexAdapter {
-    pub fn materialize_command_item<M: ResourceMapper + ?Sized>(
+    pub(crate) fn materialize_command_item<M: ResourceMapper + ?Sized>(
         &self,
         turn: &str,
         item_id: &str,
@@ -270,7 +270,7 @@ impl CodexAdapter {
             .materialize(item_id, item, mapper, declarations, terminal)
     }
 
-    pub fn commit_command_item(
+    pub(crate) fn commit_command_item(
         &mut self,
         turn: &str,
         item_id: &str,
@@ -286,7 +286,7 @@ impl CodexAdapter {
         self.command_item_snapshots.commit(item_id, materialized)
     }
 
-    pub fn append_command_output_delta(
+    pub(crate) fn append_command_output_delta(
         &self,
         turn: &str,
         item_id: &str,
@@ -302,11 +302,11 @@ impl CodexAdapter {
         self.command_item_snapshots.append_delta(item_id, delta)
     }
 
-    pub fn remove_command_item(&mut self, item_id: &str) {
+    pub(crate) fn remove_command_item(&mut self, item_id: &str) {
         self.command_item_snapshots.remove(item_id);
     }
 
-    pub fn clear_command_items(&mut self) {
+    pub(crate) fn clear_command_items(&mut self) {
         self.command_item_snapshots.clear();
     }
 }

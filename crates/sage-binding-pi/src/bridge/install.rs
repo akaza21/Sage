@@ -15,7 +15,7 @@ pub fn digest() -> String {
         .collect()
 }
 
-pub const RESOURCE: &str = "crates/sage-binding-pi/src/bridge/extension.mjs";
+pub(crate) const RESOURCE: &str = "crates/sage-binding-pi/src/bridge/extension.mjs";
 
 const PROFILE_COPY: &str = "extension.mjs";
 
@@ -44,7 +44,7 @@ pub fn checkout_root() -> Option<PathBuf> {
     None
 }
 
-pub fn start_profile_copy(resources: Option<PathBuf>, dir: PathBuf) {
+pub(crate) fn start_profile_copy(resources: Option<PathBuf>, dir: PathBuf) {
     let dir = PROFILE_COPY_DIR.get_or_init(|| dir);
     if resources.is_some_and(|root| std::fs::symlink_metadata(root.join(RESOURCE)).is_ok()) {
         return;
@@ -72,11 +72,11 @@ pub fn installed(version: &str) -> Result<PathBuf, Unavailable> {
     installed_with(version, resource_root(), profile_copy_dir())
 }
 
-pub fn profile_copy_dir() -> Option<&'static Path> {
+pub(crate) fn profile_copy_dir() -> Option<&'static Path> {
     PROFILE_COPY_DIR.get().map(PathBuf::as_path)
 }
 
-pub fn installed_with(
+pub(crate) fn installed_with(
     version: &str,
     resources: Option<PathBuf>,
     profile_copy: Option<&Path>,
@@ -87,7 +87,7 @@ pub fn installed_with(
     locate(resources, profile_copy)
 }
 
-pub fn locate(
+pub(crate) fn locate(
     resources: Option<PathBuf>,
     profile_copy: Option<&Path>,
 ) -> Result<PathBuf, Unavailable> {
@@ -152,7 +152,7 @@ fn write_profile_copy(dir: &Path) -> Result<PathBuf, Unavailable> {
     matches_install(dir, &path).map(|()| path)
 }
 
-pub fn matches_install(root: &Path, path: &Path) -> Result<(), Unavailable> {
+pub(crate) fn matches_install(root: &Path, path: &Path) -> Result<(), Unavailable> {
     let meta = match std::fs::symlink_metadata(path) {
         Ok(meta) => meta,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {

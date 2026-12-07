@@ -117,7 +117,7 @@ impl ActivationRecovery {
 
     #[cfg(test)]
     #[allow(clippy::result_large_err, reason = "Err returns owned recovery state")]
-    pub fn into_committed_lease(self) -> Result<SessionTreeLease, Self> {
+    pub(crate) fn into_committed_lease(self) -> Result<SessionTreeLease, Self> {
         if self.committed.is_none() {
             return Err(self);
         }

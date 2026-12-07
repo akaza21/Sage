@@ -38,7 +38,7 @@ impl SessionTreeLease {
             .map_err(|(error, _proof)| error)
     }
 
-    pub async fn finalize_close_after_zero_process_retained(
+    pub(crate) async fn finalize_close_after_zero_process_retained(
         &mut self,
         command: FinalizeCloseCommand,
         proof: ZeroProcessProof,
@@ -101,7 +101,7 @@ impl SessionTreeLease {
             .map_err(|(error, _)| error)
     }
 
-    pub async fn park_after_zero_process_retained(
+    pub(crate) async fn park_after_zero_process_retained(
         &mut self,
         command: ParkSessionCommand,
         proof: ZeroProcessProof,

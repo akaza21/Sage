@@ -230,7 +230,7 @@ impl<T> ReservedQueue<T> {
     /// Selects only the highest-priority control item, leaving queued data in
     /// place. Process drivers use this between decoded frames so cancellation
     /// cannot be delayed by the remainder of an already-read data chunk.
-    pub fn pop_control(&mut self) -> Option<T> {
+    pub(crate) fn pop_control(&mut self) -> Option<T> {
         let index = self
             .control
             .iter()

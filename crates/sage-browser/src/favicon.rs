@@ -2,7 +2,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 
 pub const MAX_FAVICON_BYTES: usize = 32 * 1024;
 
-pub fn admitted_data_url(bytes: &[u8]) -> Option<String> {
+pub(crate) fn admitted_data_url(bytes: &[u8]) -> Option<String> {
     if bytes.len() < 45 || bytes.len() > MAX_FAVICON_BYTES {
         return None;
     }

@@ -27,7 +27,7 @@ const MAX_JAVASCRIPT_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 const MAX_RESOURCE_TRASH_ID_BYTES: usize = 512;
 
 #[tauri::command]
-pub async fn trash_project_resource(
+pub(crate) async fn trash_project_resource(
     state: State<'_, AppState>,
     request: TrashProjectResourceRequest,
 ) -> Result<TrashProjectResourceResult, String> {

@@ -1,4 +1,4 @@
-pub fn handler_bodies(manifest_dir: &std::path::Path) -> Result<String, String> {
+pub(crate) fn handler_bodies(manifest_dir: &std::path::Path) -> Result<String, String> {
     let mut files = std::fs::read_dir(manifest_dir.join("src/commands/ipc"))
         .map_err(|error| format!("read active Sage command registry: {error}"))?
         .map(|entry| entry.map(|entry| entry.path()))
@@ -21,12 +21,14 @@ pub fn handler_bodies(manifest_dir: &std::path::Path) -> Result<String, String> 
     Ok(bodies)
 }
 
-pub fn commands_from_checkout(manifest_dir: &std::path::Path) -> Result<Vec<String>, String> {
+pub(crate) fn commands_from_checkout(
+    manifest_dir: &std::path::Path,
+) -> Result<Vec<String>, String> {
     let bodies = handler_bodies(manifest_dir)?;
     parse_handler_body(&bodies).map(|commands| commands.into_iter().map(str::to_owned).collect())
 }
 
-pub fn parse_handler_body(body: &str) -> Result<Vec<&str>, String> {
+pub(crate) fn parse_handler_body(body: &str) -> Result<Vec<&str>, String> {
     let mut commands = Vec::new();
     for line in body.lines().map(str::trim).filter(|line| !line.is_empty()) {
         if line.starts_with("#[") {

@@ -1,4 +1,4 @@
-pub mod acp;
+mod acp;
 mod app_run_events;
 #[cfg_attr(
     not(windows),
@@ -40,7 +40,7 @@ mod startup;
 mod startup_prep;
 mod startup_refusal;
 mod state;
-pub mod user_terminal;
+pub(crate) mod user_terminal;
 mod voice_input;
 mod window;
 mod workbench;

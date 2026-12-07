@@ -85,13 +85,15 @@ pub(crate) fn reject_oversized_materialized(content: &str) -> AppResult<()> {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct SaveFormatOptions {
+pub(crate) struct SaveFormatOptions {
     pub trim_trailing_whitespace: bool,
     pub insert_final_newline: bool,
 }
 
 impl SaveFormatOptions {
-    pub fn from_settings(settings: &sage_workbench_store::settings_store::EditorSettings) -> Self {
+    pub(crate) fn from_settings(
+        settings: &sage_workbench_store::settings_store::EditorSettings,
+    ) -> Self {
         Self {
             trim_trailing_whitespace: matches!(
                 settings.get("files.trimTrailingWhitespace"),

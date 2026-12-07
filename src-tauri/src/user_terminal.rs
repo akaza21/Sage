@@ -16,21 +16,21 @@ mod unix;
 #[cfg(windows)]
 mod windows;
 
-pub use output::TerminalOutputPage;
+pub(crate) use output::TerminalOutputPage;
 use output::TerminalOutputSink;
 #[cfg(test)]
-pub use output::TerminalOutputSnapshot;
+pub(crate) use output::TerminalOutputSnapshot;
 
-pub const MAX_PER_CHAT: usize = 4;
-pub const MAX_PER_PROJECT: usize = 16;
-pub const MAX_GLOBAL: usize = 16;
-pub const OUTPUT_BYTES: usize = 1_048_576;
-pub const OUTPUT_LINES: usize = 4_096;
-pub const INPUT_BYTES: usize = 4_096;
-pub const OUTPUT_CHUNK_BYTES: usize = 8_192;
-pub const OUTPUT_PAGE_BYTES: usize = 48_000;
-pub const MAX_COLUMNS: u16 = 500;
-pub const MAX_ROWS: u16 = 300;
+pub(crate) const MAX_PER_CHAT: usize = 4;
+pub(crate) const MAX_PER_PROJECT: usize = 16;
+pub(crate) const MAX_GLOBAL: usize = 16;
+pub(crate) const OUTPUT_BYTES: usize = 1_048_576;
+pub(crate) const OUTPUT_LINES: usize = 4_096;
+pub(crate) const INPUT_BYTES: usize = 4_096;
+pub(crate) const OUTPUT_CHUNK_BYTES: usize = 8_192;
+pub(crate) const OUTPUT_PAGE_BYTES: usize = 48_000;
+pub(crate) const MAX_COLUMNS: u16 = 500;
+pub(crate) const MAX_ROWS: u16 = 300;
 
 fn validate_dimensions(columns: u16, rows: u16) -> Result<(), TerminalError> {
     if (1..=MAX_COLUMNS).contains(&columns) && (1..=MAX_ROWS).contains(&rows) {
@@ -41,19 +41,19 @@ fn validate_dimensions(columns: u16, rows: u16) -> Result<(), TerminalError> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct TerminalSessionId(uuid::Uuid);
+pub(crate) struct TerminalSessionId(uuid::Uuid);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TerminalRevision(u64);
+pub(crate) struct TerminalRevision(u64);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TerminalHandle {
+pub(crate) struct TerminalHandle {
     pub id: TerminalSessionId,
     pub revision: TerminalRevision,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TerminalError {
+pub(crate) enum TerminalError {
     Capacity,
     InvalidScope,
     InvalidDimensions,
@@ -65,13 +65,13 @@ pub enum TerminalError {
 }
 
 #[derive(Clone, PartialEq, Eq)]
-pub struct TerminalScope {
+pub(crate) struct TerminalScope {
     pub project: SageProjectId,
     pub generation: ProjectGeneration,
     pub chat: Option<SageChatId>,
 }
 
-pub struct TerminalAuthority<'a>(&'a crate::state::AppState);
+pub(crate) struct TerminalAuthority<'a>(&'a crate::state::AppState);
 
 trait TerminalProcess: Send {
     fn shell_path(&self) -> &str;
@@ -101,7 +101,7 @@ trait TerminalFactory: Send + Sync {
     ) -> Result<Box<dyn TerminalProcess>, TerminalSpawnFailure>;
 }
 
-pub struct TerminalSessionPort {
+pub(crate) struct TerminalSessionPort {
     factory: Box<dyn TerminalFactory>,
     sessions: Mutex<HashMap<TerminalSessionId, Session>>,
     /// Bumped by every `shutdown`, so a create whose shell was still
@@ -229,7 +229,7 @@ impl TerminalSessionPort {
         }
     }
 
-    pub async fn create(
+    pub(crate) async fn create(
         &self,
         authority: &TerminalAuthority<'_>,
         scope: &TerminalScope,
@@ -319,7 +319,7 @@ impl TerminalSessionPort {
         op(session)
     }
 
-    pub async fn write_input(
+    pub(crate) async fn write_input(
         &self,
         authority: &TerminalAuthority<'_>,
         scope: &TerminalScope,
@@ -335,7 +335,7 @@ impl TerminalSessionPort {
         .await
     }
 
-    pub async fn resize(
+    pub(crate) async fn resize(
         &self,
         authority: &TerminalAuthority<'_>,
         scope: &TerminalScope,
@@ -351,7 +351,7 @@ impl TerminalSessionPort {
     }
 
     #[cfg(test)]
-    pub async fn output_snapshot(
+    pub(crate) async fn output_snapshot(
         &self,
         authority: &TerminalAuthority<'_>,
         scope: &TerminalScope,
@@ -361,7 +361,7 @@ impl TerminalSessionPort {
             .await
     }
 
-    pub async fn close(
+    pub(crate) async fn close(
         &self,
         authority: &TerminalAuthority<'_>,
         scope: &TerminalScope,
@@ -385,7 +385,7 @@ impl TerminalSessionPort {
         Ok(())
     }
 
-    pub fn close_chat(
+    pub(crate) fn close_chat(
         &self,
         project: &SageProjectId,
         chat: &SageChatId,
@@ -395,7 +395,7 @@ impl TerminalSessionPort {
         })
     }
 
-    pub fn project_changed(
+    pub(crate) fn project_changed(
         &self,
         project: &SageProjectId,
         generation: ProjectGeneration,
@@ -403,7 +403,7 @@ impl TerminalSessionPort {
         self.terminate_matching(|scope| &scope.project != project || scope.generation != generation)
     }
 
-    pub fn shutdown(&self) -> Result<(), TerminalError> {
+    pub(crate) fn shutdown(&self) -> Result<(), TerminalError> {
         // Before the table is locked: a create that inserts after this sees
         // the new count and ends its own shell.
         self.shutdowns.fetch_add(1, Ordering::SeqCst);

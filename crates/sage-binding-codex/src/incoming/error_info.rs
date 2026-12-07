@@ -24,7 +24,7 @@ pub struct FailureReason {
 }
 
 impl FailureReason {
-    pub fn lost_sign_in(&self) -> bool {
+    pub(crate) fn lost_sign_in(&self) -> bool {
         self.reason == TurnTerminalReason::AuthRequired
     }
 }

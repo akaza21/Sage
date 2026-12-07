@@ -182,7 +182,7 @@ pub(super) fn record_send_observation_in(
     Ok(mutation)
 }
 
-pub fn transition_turn(
+pub(crate) fn transition_turn(
     connection: &mut rusqlite::Connection,
     command: TurnMutationCommand,
     next_state: TurnState,
@@ -363,7 +363,7 @@ pub fn parse_turn_state(value: &str) -> Result<TurnState, StoreError> {
     }
 }
 
-pub fn turn_state_text(value: TurnState) -> &'static str {
+pub(crate) fn turn_state_text(value: TurnState) -> &'static str {
     match value {
         TurnState::Queued => "queued",
         TurnState::Sending => "sending",

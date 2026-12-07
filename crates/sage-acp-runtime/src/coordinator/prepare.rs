@@ -51,7 +51,7 @@ impl PrepareRecovery {
 
     #[cfg(test)]
     #[allow(clippy::result_large_err, reason = "Err returns owned recovery state")]
-    pub fn committed_dispatch(self) -> Result<ActiveDispatch, Self> {
+    pub(crate) fn committed_dispatch(self) -> Result<ActiveDispatch, Self> {
         match self {
             Self::Committed(dispatch) => Ok(*dispatch),
             recovery => Err(recovery),
@@ -74,7 +74,7 @@ impl AmbiguousTurnReservation {
     }
 
     #[cfg(test)]
-    pub fn abort_proven_absent(mut self) -> Result<(), CoordinatorError> {
+    pub(crate) fn abort_proven_absent(mut self) -> Result<(), CoordinatorError> {
         self.reservation
             .take()
             .expect("ambiguous turn reservation retained")

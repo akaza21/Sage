@@ -78,7 +78,7 @@ impl BindingRecord {
         }
     }
 
-    pub fn clear_recorded_sign_in(&self) {
+    pub(crate) fn clear_recorded_sign_in(&self) {
         match &self.admission {
             Admission::Antigravity(registration) => registration.clear_sign_in(),
             Admission::CustomAcp(registration) => registration.session_ready(),

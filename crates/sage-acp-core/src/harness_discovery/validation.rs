@@ -6,7 +6,7 @@ use std::{
 
 use super::{HarnessExecutable, PATH_BYTES_MAX};
 
-pub fn expected_basenames(harness: HarnessExecutable) -> &'static [&'static str] {
+pub(crate) fn expected_basenames(harness: HarnessExecutable) -> &'static [&'static str] {
     #[cfg(windows)]
     {
         match harness {

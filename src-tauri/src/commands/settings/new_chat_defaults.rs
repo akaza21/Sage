@@ -7,7 +7,7 @@ use sage_workbench_store::settings_store::{NewChatDefaults, SettingsStore};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub enum DefaultHarnessStatus {
+pub(crate) enum DefaultHarnessStatus {
     Available,
     Detecting,
     Unavailable,
@@ -28,7 +28,7 @@ impl From<HarnessInstallState> for DefaultHarnessStatus {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub enum DefaultOptionStatus {
+pub(crate) enum DefaultOptionStatus {
     Available,
     Unavailable,
     Unknown,
@@ -36,7 +36,7 @@ pub enum DefaultOptionStatus {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct NewChatDefaultsState {
+pub(crate) struct NewChatDefaultsState {
     pub defaults: NewChatDefaults,
     pub harness_status: Option<DefaultHarnessStatus>,
     pub model_status: Option<DefaultOptionStatus>,

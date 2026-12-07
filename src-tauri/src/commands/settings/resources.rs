@@ -13,14 +13,14 @@ async fn blocking<T: Send + 'static>(
 }
 
 #[tauri::command]
-pub async fn get_resource_telemetry_snapshot(
+pub(crate) async fn get_resource_telemetry_snapshot(
     monitor: State<'_, Arc<ResourceMonitor>>,
 ) -> Result<ResourceSnapshot, String> {
     blocking(&monitor, ResourceMonitor::sample).await
 }
 
 #[tauri::command]
-pub async fn get_resource_telemetry_history(
+pub(crate) async fn get_resource_telemetry_history(
     monitor: State<'_, Arc<ResourceMonitor>>,
     window_ms: u64,
 ) -> Result<ResourceHistoryResponse, String> {
@@ -28,7 +28,7 @@ pub async fn get_resource_telemetry_history(
 }
 
 #[tauri::command]
-pub async fn set_resource_monitor_active(
+pub(crate) async fn set_resource_monitor_active(
     monitor: State<'_, Arc<ResourceMonitor>>,
     active: bool,
 ) -> Result<(), String> {

@@ -12,7 +12,7 @@ pub fn dispatch_disconnected_failure(issued: bool) -> BrowserFailure {
     dispatch_timeout_failure(issued)
 }
 
-pub fn navigation_failure(issued: bool, error: BrowserFailure) -> BrowserFailure {
+pub(crate) fn navigation_failure(issued: bool, error: BrowserFailure) -> BrowserFailure {
     if issued {
         BrowserFailure::OutcomeUnknown
     } else {
@@ -20,7 +20,7 @@ pub fn navigation_failure(issued: bool, error: BrowserFailure) -> BrowserFailure
     }
 }
 
-pub fn navigation_matches(
+pub(crate) fn navigation_matches(
     requested_url: &str,
     issued_loader_id: Option<&str>,
     settled_url: &str,

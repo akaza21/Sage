@@ -11,7 +11,7 @@ use crate::ring_buffer::{
     AudioRingConsumer, AudioRingProducer, MAX_AUDIO_RING_SAMPLES, audio_ring,
 };
 
-pub const MAX_INPUT_DEVICES: usize = 32;
+pub(crate) const MAX_INPUT_DEVICES: usize = 32;
 
 pub fn list_input_devices() -> Result<Vec<VoiceInputDevice>, VoiceError> {
     let host = cpal::default_host();
@@ -69,7 +69,7 @@ fn select_input_device(requested_id: Option<&str>) -> Result<cpal::Device, Voice
     host.default_input_device().ok_or(VoiceError::NoMicrophone)
 }
 
-pub struct AudioCapture {
+pub(crate) struct AudioCapture {
     _stream: Stream,
     consumer: AudioRingConsumer,
     rms_bits: Arc<AtomicU32>,
@@ -77,7 +77,7 @@ pub struct AudioCapture {
 }
 
 impl AudioCapture {
-    pub fn start(device_id: Option<&str>) -> Result<Self, VoiceError> {
+    pub(crate) fn start(device_id: Option<&str>) -> Result<Self, VoiceError> {
         let device = select_input_device(device_id)?;
         let supported = device
             .default_input_config()
@@ -110,20 +110,16 @@ impl AudioCapture {
         })
     }
 
-    pub fn drain(&self, out: &mut [f32]) -> usize {
+    pub(crate) fn drain(&self, out: &mut [f32]) -> usize {
         self.consumer.pop_slice(out)
     }
 
-    pub fn current_rms(&self) -> f32 {
+    pub(crate) fn current_rms(&self) -> f32 {
         f32::from_bits(self.rms_bits.load(Ordering::Relaxed))
     }
 
-    pub fn has_failed(&self) -> bool {
+    pub(crate) fn has_failed(&self) -> bool {
         self.stream_failed.load(Ordering::Relaxed)
-    }
-
-    pub fn dropped_samples(&self) -> u64 {
-        self.consumer.dropped_samples()
     }
 }
 

@@ -2,7 +2,7 @@ use super::HarnessCatalog;
 use sage_acp_core::release_version::ReleaseVersion;
 
 impl HarnessCatalog {
-    pub fn draft_builtin_commands(&self, harness_id: &str) -> Vec<String> {
+    pub(crate) fn draft_builtin_commands(&self, harness_id: &str) -> Vec<String> {
         let Some(table) = crate::harness_discovery::known_commands(harness_id) else {
             return Vec::new();
         };

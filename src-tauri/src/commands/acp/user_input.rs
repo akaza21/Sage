@@ -23,7 +23,7 @@ use super::errors::safe_message;
 /// `Debug` is safe: `UserInputAnswers` never renders answer text.
 #[derive(Debug, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct AnswerUserInputRequest {
+pub(crate) struct AnswerUserInputRequest {
     pub project_id: SageProjectId,
     pub chat_id: SageChatId,
     pub session_id: SageAgentSessionId,
@@ -34,7 +34,7 @@ pub struct AnswerUserInputRequest {
 }
 
 #[tauri::command]
-pub async fn answer_user_input(
+pub(crate) async fn answer_user_input(
     state: State<'_, AppState>,
     request: AnswerUserInputRequest,
 ) -> Result<serde_json::Value, AcpIpcError> {

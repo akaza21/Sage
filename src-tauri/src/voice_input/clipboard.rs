@@ -4,7 +4,7 @@
 
 use tauri::AppHandle;
 
-pub const MAX_CLIPBOARD_FALLBACK_BYTES: usize = 32 * 1024;
+pub(super) const MAX_CLIPBOARD_FALLBACK_BYTES: usize = 32 * 1024;
 
 pub(crate) fn write_plain_text(app: &AppHandle, text: &str) -> Result<(), String> {
     if text.is_empty() {
@@ -135,7 +135,7 @@ fn write_platform(_app: &AppHandle, _text: String) -> Result<(), String> {
     Err("Clipboard fallback is unsupported on this platform.".into())
 }
 
-pub const MAX_CLIPBOARD_READ_BYTES: usize = 64 * 1024;
+pub(super) const MAX_CLIPBOARD_READ_BYTES: usize = 64 * 1024;
 
 pub(crate) fn read_plain_text(app: &AppHandle) -> Result<String, String> {
     let text = read_platform(app)?;

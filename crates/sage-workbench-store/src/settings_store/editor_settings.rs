@@ -18,7 +18,7 @@ pub(super) use specs::EDITOR_SETTINGS;
 const ROW_VERSION: i64 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SettingValue {
+pub(crate) enum SettingValue {
     Bool(bool),
     Int(i64),
     Text(&'static str),

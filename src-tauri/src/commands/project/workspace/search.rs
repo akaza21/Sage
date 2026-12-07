@@ -36,7 +36,7 @@ struct CancellationRegistry {
 }
 
 #[tauri::command]
-pub async fn search_workspace(
+pub(crate) async fn search_workspace(
     state: State<'_, AppState>,
     request: WorkspaceSearchRequest,
 ) -> Result<WorkspaceSearchResponse, String> {
@@ -46,7 +46,7 @@ pub async fn search_workspace(
 }
 
 #[tauri::command]
-pub async fn cancel_workspace_search(request_id: String) -> Result<bool, String> {
+pub(crate) async fn cancel_workspace_search(request_id: String) -> Result<bool, String> {
     if !valid_request_id(&request_id) {
         return Err("invalid request: workspace search request ID is invalid".into());
     }

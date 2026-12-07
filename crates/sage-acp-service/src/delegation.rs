@@ -10,8 +10,8 @@ pub use sage_workbench_store::delegation::{
 };
 
 pub const AGENTS_MCP_BRIDGE_ARG: &str = "--agents-mcp-bridge";
-pub const AGENTS_MCP_ADDR_ENV: &str = "SAGE_AGENTS_MCP_ADDR";
-pub const AGENTS_MCP_TOKEN_ENV: &str = "SAGE_AGENTS_MCP_TOKEN";
+pub(crate) const AGENTS_MCP_ADDR_ENV: &str = "SAGE_AGENTS_MCP_ADDR";
+pub(crate) const AGENTS_MCP_TOKEN_ENV: &str = "SAGE_AGENTS_MCP_TOKEN";
 pub const DELEGATED_SUBTHREADS_CHANGED_EVENT: &str = "delegated-subthreads-changed-v1";
 
 fn access_rank(mode: SessionAccessMode) -> u8 {

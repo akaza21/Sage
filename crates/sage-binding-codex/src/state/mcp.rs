@@ -12,7 +12,7 @@ use sage_acp_core::{
 use sage_acp_protocol::{contract::SafeText, session_control::SessionControl};
 
 impl CodexAdapter {
-    pub fn mcp_request(
+    pub(crate) fn mcp_request(
         &mut self,
         id: u64,
         control: &SessionControl,
@@ -40,11 +40,11 @@ impl CodexAdapter {
         self.reserve(request)
     }
 
-    pub fn mcp_pending(&self) -> bool {
+    pub(crate) fn mcp_pending(&self) -> bool {
         self.pending.iter().any(|(_, kind)| is_mcp(*kind))
     }
 
-    pub fn abandon_mcp_read(&mut self) {
+    pub(crate) fn abandon_mcp_read(&mut self) {
         let read = self
             .pending
             .iter()
@@ -60,7 +60,7 @@ impl CodexAdapter {
         !self.mcp.read_tombstones.is_empty() || self.awaits(RequestKind::McpList)
     }
 
-    pub fn take_mcp_list_answer(&mut self, id: u64) -> Option<McpListAnswer> {
+    pub(crate) fn take_mcp_list_answer(&mut self, id: u64) -> Option<McpListAnswer> {
         if self.take_mcp_tombstone(id) {
             return Some(McpListAnswer::Abandoned);
         }
@@ -80,22 +80,22 @@ impl CodexAdapter {
         }
     }
 
-    pub fn queue_mcp_refresh(&mut self) {
+    pub(crate) fn queue_mcp_refresh(&mut self) {
         self.mcp.refresh_queued = true;
     }
 
-    pub fn has_queued_mcp_refresh(&self) -> bool {
+    pub(crate) fn has_queued_mcp_refresh(&self) -> bool {
         self.mcp.refresh_queued
     }
 
-    pub fn can_start_mcp_refresh(&self) -> bool {
+    pub(crate) fn can_start_mcp_refresh(&self) -> bool {
         self.negotiated.is_some()
             && self.external_thread_id.is_some()
             && !self.awaits(RequestKind::McpListRefresh)
             && self.mcp.refresh_tombstones.len() < MAX_ABANDONED_LISTS
     }
 
-    pub fn start_mcp_refresh(&mut self, id: u64) -> Result<OutgoingRequest, AdapterError> {
+    pub(crate) fn start_mcp_refresh(&mut self, id: u64) -> Result<OutgoingRequest, AdapterError> {
         if !self.can_start_mcp_refresh() {
             return Err(AdapterError::TurnIntentConflict);
         }
@@ -109,13 +109,13 @@ impl CodexAdapter {
         Ok(reserved)
     }
 
-    pub fn complete_mcp_refresh(&mut self, updated: bool) {
+    pub(crate) fn complete_mcp_refresh(&mut self, updated: bool) {
         if updated {
             self.mcp.revision = self.mcp.revision.saturating_add(1);
         }
     }
 
-    pub fn abandon_mcp_refresh(&mut self, id: u64) {
+    pub(crate) fn abandon_mcp_refresh(&mut self, id: u64) {
         if self.pending_kind(id) == Some(RequestKind::McpListRefresh) {
             self.take_pending(id);
             if self.mcp.refresh_tombstones.len() < MAX_ABANDONED_LISTS {
@@ -128,23 +128,23 @@ impl CodexAdapter {
         self.mcp.revision
     }
 
-    pub fn mcp_list_oversized(&mut self, id: u64) -> bool {
+    pub(crate) fn mcp_list_oversized(&mut self, id: u64) -> bool {
         self.take_mcp_list_answer(id) == Some(McpListAnswer::Awaited)
     }
 
-    pub fn take_mcp_tombstone(&mut self, id: u64) -> bool {
+    pub(crate) fn take_mcp_tombstone(&mut self, id: u64) -> bool {
         let before = self.mcp.read_tombstones.len();
         self.mcp.read_tombstones.retain(|dead| *dead != id);
         self.mcp.read_tombstones.len() != before
     }
 
-    pub fn take_mcp_refresh_tombstone(&mut self, id: u64) -> bool {
+    pub(crate) fn take_mcp_refresh_tombstone(&mut self, id: u64) -> bool {
         let before = self.mcp.refresh_tombstones.len();
         self.mcp.refresh_tombstones.retain(|dead| *dead != id);
         self.mcp.refresh_tombstones.len() != before
     }
 
-    pub fn finish_mcp_refresh(
+    pub(crate) fn finish_mcp_refresh(
         &mut self,
         id: u64,
         response: &Map<String, Value>,
@@ -159,7 +159,7 @@ impl CodexAdapter {
         super::super::incoming::IncomingEvent::McpListRefreshed { updated }
     }
 
-    pub fn complete_mcp(
+    pub(crate) fn complete_mcp(
         &mut self,
         id: u64,
         kind: RequestKind,
@@ -204,7 +204,7 @@ pub(crate) struct McpTracking {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum McpListAnswer {
+pub(crate) enum McpListAnswer {
     Awaited,
     RefreshAwaited,
     Abandoned,

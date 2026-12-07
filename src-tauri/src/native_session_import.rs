@@ -18,7 +18,7 @@ const IMPORT_UNFINISHED: &str = "The session did not open; try again";
 const STALE_IMPORT: &str = "opening the session";
 
 #[tauri::command]
-pub async fn list_native_sessions(
+pub(crate) async fn list_native_sessions(
     app: tauri::AppHandle,
     project_id: String,
     cursor: Option<String>,
@@ -42,7 +42,7 @@ pub async fn list_native_sessions(
 }
 
 #[tauri::command]
-pub async fn import_native_session(
+pub(crate) async fn import_native_session(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     current_layout: ProjectLayoutRequest,
@@ -94,7 +94,7 @@ pub(crate) struct ImportedHistoryView {
 }
 
 #[tauri::command]
-pub async fn read_imported_history(
+pub(crate) async fn read_imported_history(
     state: State<'_, AppState>,
     project_id: String,
     chat_id: String,

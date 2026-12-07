@@ -261,7 +261,11 @@ impl SitePermissions {
             .collect())
     }
 
-    pub fn settled_by_saved(&self, origin: &str, kind: PermissionKind) -> Vec<(u64, String)> {
+    pub(crate) fn settled_by_saved(
+        &self,
+        origin: &str,
+        kind: PermissionKind,
+    ) -> Vec<(u64, String)> {
         if !self.saved.contains_key(&(origin.to_owned(), kind)) {
             return Vec::new();
         }

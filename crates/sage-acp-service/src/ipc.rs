@@ -17,7 +17,7 @@ pub use intent_validation::{
     validate_session_intent, validate_steer_intent,
 };
 
-pub use sage_acp_runtime::notice_routes::{ProjectionNoticeRoutes, route_projection_notice};
+pub use sage_acp_runtime::{ProjectionNoticeRoutes, route_projection_notice};
 
 pub const ACP_PROJECTION_CHANGED_EVENT: &str = "acp-projection-changed-v1";
 pub const ACP_PROJECTION_DELTA_EVENT: &str = "acp-projection-delta-v1";

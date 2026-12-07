@@ -27,11 +27,11 @@ impl CodexAdapter {
             .retain(|running| running.id != row.id);
     }
 
-    pub fn clear_running_hooks(&mut self) {
+    pub(crate) fn clear_running_hooks(&mut self) {
         self.running_hooks.rows.clear();
     }
 
-    pub fn cancel_running_hooks(&mut self) -> Vec<SessionActivity> {
+    pub(crate) fn cancel_running_hooks(&mut self) -> Vec<SessionActivity> {
         std::mem::take(&mut self.running_hooks.rows)
             .into_iter()
             .map(|row| SessionActivity {

@@ -45,14 +45,14 @@ pub(super) struct SchemaBuild {
 }
 
 impl Evidence {
-    pub fn recorded() -> Self {
+    pub(super) fn recorded() -> Self {
         serde_json::from_str(include_str!(
             "../../../../src-tauri/testdata/acp/codex/observed-wire-subset.json"
         ))
         .unwrap()
     }
 
-    pub fn failures(&self, build: &SchemaBuild) -> Vec<String> {
+    pub(super) fn failures(&self, build: &SchemaBuild) -> Vec<String> {
         let baseline = self
             .builds
             .iter()

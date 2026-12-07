@@ -94,11 +94,11 @@ impl Chromium {
         chromium
     }
 
-    pub fn begin_dispatch(&self) {
+    pub(crate) fn begin_dispatch(&self) {
         self.issued.store(false, Ordering::Release);
     }
 
-    pub fn completion_releases(&self) -> usize {
+    pub(crate) fn completion_releases(&self) -> usize {
         self.wire.late_releases.load(Ordering::SeqCst)
     }
 
@@ -129,7 +129,7 @@ impl Chromium {
             .collect()
     }
 
-    pub fn hold_stamp(&self, stamp: Option<Result<DocumentStamp, BrowserFailure>>) {
+    pub(crate) fn hold_stamp(&self, stamp: Option<Result<DocumentStamp, BrowserFailure>>) {
         *self.held_stamp.lock().expect("held stamp") = stamp;
     }
 

@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-pub mod file_types;
+pub(crate) mod file_types;
 
 use super::{
     io::Deadline,
@@ -198,7 +198,7 @@ fn split_extension(name: &str) -> (&str, &str) {
     }
 }
 
-pub fn destination_candidates<'a>(
+pub(crate) fn destination_candidates<'a>(
     folder: &'a Path,
     file_name: &'a str,
 ) -> impl Iterator<Item = PathBuf> + 'a {

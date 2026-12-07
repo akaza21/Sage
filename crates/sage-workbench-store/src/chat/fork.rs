@@ -19,7 +19,10 @@ const MAX_FORK_NUMBER: u32 = 10_000;
 
 pub const FORK_UNFINISHED: &str = "The fork did not finish; try again";
 
-pub fn fork_title<'a>(parent_title: &str, taken: impl Iterator<Item = &'a str> + Clone) -> String {
+pub(crate) fn fork_title<'a>(
+    parent_title: &str,
+    taken: impl Iterator<Item = &'a str> + Clone,
+) -> String {
     let parent = chat_display_title(parent_title);
     for number in 2..=MAX_FORK_NUMBER {
         let suffix = format!(" ({number})");
@@ -146,7 +149,7 @@ fn stage_fork_chat(
     Ok(chat_id)
 }
 
-pub fn insert_layout_chat(
+pub(crate) fn insert_layout_chat(
     transaction: &rusqlite::Transaction<'_>,
     current_layout: &ProjectLayoutRequest,
     inactive: &str,

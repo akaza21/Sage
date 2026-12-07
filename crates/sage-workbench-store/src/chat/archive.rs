@@ -17,7 +17,7 @@ use sage_domain::chat::{
 pub const MAX_ARCHIVED_CHATS: usize = 64;
 const MAX_ARCHIVED_CHAT_BYTES: usize = MAX_ARCHIVED_CHATS * (512 + 1024);
 
-pub fn archived_chats_in(
+pub(crate) fn archived_chats_in(
     connection: &rusqlite::Connection,
     project_id: &str,
 ) -> AppResult<Vec<ArchivedChatSummary>> {

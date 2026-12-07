@@ -144,7 +144,7 @@ impl TabNavigation {
     }
 }
 
-pub fn sanitize_document_title(raw: &str) -> Option<String> {
+pub(crate) fn sanitize_document_title(raw: &str) -> Option<String> {
     let title = raw
         .chars()
         .take(256)

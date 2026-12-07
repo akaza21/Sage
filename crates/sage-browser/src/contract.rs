@@ -249,7 +249,8 @@ pub struct BrowserResponse {
 
 pub use super::pinned_error::BrowserCapability;
 
-pub fn dispatch_json<P: BrowserCapability>(
+#[cfg(test)]
+pub(crate) fn dispatch_json<P: BrowserCapability>(
     port: &mut P,
     bytes: &[u8],
 ) -> Result<BrowserResponse, BrowserFailure> {
@@ -279,7 +280,7 @@ pub fn dispatch<P: BrowserCapability>(
     Ok(response)
 }
 
-pub fn validate_request(request: &BrowserRequest) -> Result<(), BrowserFailure> {
+pub(crate) fn validate_request(request: &BrowserRequest) -> Result<(), BrowserFailure> {
     admit_text("sessionId", &request.scope.session_id)?;
     if request.scope.session_id.is_empty()
         || (request.scope.tab_id == 0) != matches!(request.command, BrowserCommand::OpenTab { .. })
@@ -358,7 +359,7 @@ pub fn validate_request(request: &BrowserRequest) -> Result<(), BrowserFailure> 
     Ok(())
 }
 
-pub fn validate_result(result: &BrowserResult) -> Result<(), BrowserFailure> {
+pub(crate) fn validate_result(result: &BrowserResult) -> Result<(), BrowserFailure> {
     match result {
         BrowserResult::OpenTab { tab_id } if *tab_id == 0 => {
             return Err(BrowserFailure::InvalidRequest);

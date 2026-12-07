@@ -22,7 +22,7 @@ impl CodexAdapter {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn observe_build_for_test(
+    pub(crate) fn observe_build_for_test(
         &mut self,
         version_line: &str,
         characterisation: sage_acp_core::characterisation::Characterisation,

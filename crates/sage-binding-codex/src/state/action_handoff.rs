@@ -50,7 +50,7 @@ impl CodexAdapter {
         Ok(failure)
     }
 
-    pub fn has_action_handoff(&self) -> bool {
+    pub(crate) fn has_action_handoff(&self) -> bool {
         self.action_handoff.is_some()
     }
 
@@ -68,7 +68,7 @@ impl CodexAdapter {
         true
     }
 
-    pub fn take_deferred_interrupt(&mut self) -> bool {
+    pub(crate) fn take_deferred_interrupt(&mut self) -> bool {
         if !self.deferred_interrupt || self.active_turn_id.is_none() {
             return false;
         }

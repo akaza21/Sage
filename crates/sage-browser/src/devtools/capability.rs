@@ -317,7 +317,7 @@ impl<P: DevtoolsPort> BrowserCapability for DevtoolsCapability<P> {
     }
 }
 
-pub fn combine_snapshot_text(main: String, embedded: &str, max_bytes: usize) -> String {
+pub(crate) fn combine_snapshot_text(main: String, embedded: &str, max_bytes: usize) -> String {
     if embedded.is_empty() {
         return truncate_utf8(&main, max_bytes).to_owned();
     }

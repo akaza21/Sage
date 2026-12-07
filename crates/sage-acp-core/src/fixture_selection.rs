@@ -244,7 +244,7 @@ pub fn require_plain_directory(path: &Path) -> io::Result<()> {
 }
 
 #[cfg(windows)]
-pub fn is_reparse(metadata: &fs::Metadata) -> bool {
+pub(crate) fn is_reparse(metadata: &fs::Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
 
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
@@ -252,7 +252,7 @@ pub fn is_reparse(metadata: &fs::Metadata) -> bool {
 }
 
 #[cfg(not(windows))]
-pub fn is_reparse(metadata: &fs::Metadata) -> bool {
+pub(crate) fn is_reparse(metadata: &fs::Metadata) -> bool {
     metadata.file_type().is_symlink()
 }
 

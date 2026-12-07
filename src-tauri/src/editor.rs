@@ -5,9 +5,11 @@ mod replace;
 
 use sage_core::error::{AppError, AppResult};
 
-pub use self::replace::{DiskReplace, read_for_replace, replace_on_disk, replaced_file_text};
+pub(crate) use self::replace::{
+    DiskReplace, read_for_replace, replace_on_disk, replaced_file_text,
+};
 
-pub use self::absent::{ABSENT_FINGERPRINT, rebase_buffer};
+pub(crate) use self::absent::{ABSENT_FINGERPRINT, rebase_buffer};
 use self::absent::{create_document, deleted_document, disk_version};
 use self::filesystem::{
     DiskDocument, HeldParent, cleanup_failed_save, cleanup_recorded_temp, ensure_path_names,
@@ -34,7 +36,7 @@ use sage_workbench_store::editor_persistence::PersistedEditorBuffer;
 use sage_workbench_store::editor_persistence::store::EditorBufferStore;
 use sage_workspace::Workspace;
 
-pub fn open_document(
+pub(crate) fn open_document(
     database: &Database,
     workspace: &Workspace,
     resource: &ResourceRef,
@@ -61,7 +63,7 @@ pub fn open_document(
     Ok(buffered_document(resource, Some(disk), buffer))
 }
 
-pub fn snapshot_buffer(
+pub(crate) fn snapshot_buffer(
     database: &Database,
     workspace: &Workspace,
     mut request: BufferSnapshotRequest,
@@ -107,7 +109,7 @@ pub fn snapshot_buffer(
 }
 
 #[cfg(test)]
-pub fn save_document(
+pub(crate) fn save_document(
     database: &Database,
     workspace: &Workspace,
     resource: &ResourceRef,
@@ -121,7 +123,7 @@ pub fn save_document(
     )
 }
 
-pub fn save_document_with_options(
+pub(crate) fn save_document_with_options(
     database: &Database,
     workspace: &Workspace,
     resource: &ResourceRef,
@@ -288,7 +290,7 @@ fn save_document_internal(
     })
 }
 
-pub fn discard_document(
+pub(crate) fn discard_document(
     database: &Database,
     workspace: &Workspace,
     resource: &ResourceRef,
@@ -308,7 +310,7 @@ pub fn discard_document(
 
 /// A File that is gone is not reloaded as empty: the buffer stays and the
 /// document comes back deleted.
-pub fn revert_document(
+pub(crate) fn revert_document(
     database: &Database,
     workspace: &Workspace,
     resource: &ResourceRef,
@@ -326,7 +328,7 @@ pub fn revert_document(
     }
 }
 
-pub fn recover_pending_saves(database: &Database, workspace: &Workspace) -> AppResult<()> {
+pub(crate) fn recover_pending_saves(database: &Database, workspace: &Workspace) -> AppResult<()> {
     for buffer in
         database.dirty_editor_buffers(workspace.project_id(), Some(workspace.root_id()))?
     {
@@ -346,7 +348,7 @@ pub fn recover_pending_saves(database: &Database, workspace: &Workspace) -> AppR
     Ok(())
 }
 
-pub fn recovered_buffers(
+pub(crate) fn recovered_buffers(
     database: &Database,
     project_id: &str,
 ) -> AppResult<Vec<RecoveredEditorBuffer>> {

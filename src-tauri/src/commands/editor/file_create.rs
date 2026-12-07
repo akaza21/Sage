@@ -24,7 +24,7 @@ enum ResourceKind {
 }
 
 #[tauri::command]
-pub async fn create_project_file(
+pub(crate) async fn create_project_file(
     state: State<'_, AppState>,
     request: CreateProjectFileRequest,
 ) -> Result<CreateProjectFileResult, String> {
@@ -34,7 +34,7 @@ pub async fn create_project_file(
 }
 
 #[tauri::command]
-pub async fn create_project_folder(
+pub(crate) async fn create_project_folder(
     state: State<'_, AppState>,
     request: CreateProjectFolderRequest,
 ) -> Result<CreateProjectFolderResult, String> {

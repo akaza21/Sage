@@ -373,6 +373,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         )))
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn latch_frame<T>(
         &mut self,
         failure: sage_acp_core::transport::FrameFailure,

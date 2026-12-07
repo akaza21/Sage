@@ -1,10 +1,10 @@
 //! Streaming mono downmix, 16 kHz resampler, and RMS meter.
 
-pub const TARGET_SAMPLE_RATE: u32 = 16_000;
+pub(crate) const TARGET_SAMPLE_RATE: u32 = 16_000;
 
 /// Stateful linear resampler with simple box anti-aliasing when downsampling.
 /// Allocates no heap memory inside `process_interleaved_f32`.
-pub struct StreamResampler {
+pub(crate) struct StreamResampler {
     source_rate: u32,
     channels: usize,
     step: f64,
@@ -14,7 +14,7 @@ pub struct StreamResampler {
 }
 
 impl StreamResampler {
-    pub fn new(source_rate: u32, channels: u16) -> Self {
+    pub(crate) fn new(source_rate: u32, channels: u16) -> Self {
         let source_rate = source_rate.max(1);
         let channels = (channels as usize).max(1);
         Self {
@@ -29,7 +29,7 @@ impl StreamResampler {
 
     /// Downmixes `interleaved` input frames to mono and resamples into `out`.
     /// Returns the number of 16 kHz mono samples written and the input RMS (`0.0..=1.0`).
-    pub fn process_f32(&mut self, interleaved: &[f32], out: &mut Vec<f32>) -> f32 {
+    pub(crate) fn process_f32(&mut self, interleaved: &[f32], out: &mut Vec<f32>) -> f32 {
         out.clear();
         let ch = self.channels;
         let frames = interleaved.len() / ch;

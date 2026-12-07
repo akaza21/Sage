@@ -13,7 +13,7 @@ const LABELS: GitCommandLabels<'static> = GitCommandLabels {
 };
 
 #[tauri::command]
-pub async fn create_git_local_branch(
+pub(crate) async fn create_git_local_branch(
     state: State<'_, AppState>,
     request: GitRepositoryCheckoutRequest,
     expected_transition_epoch: u64,

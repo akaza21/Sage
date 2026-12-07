@@ -7,6 +7,8 @@ use sage_acp_core::{
 };
 use sage_core::limits::LIMITS;
 
+#[cfg(any(test, feature = "test-support"))]
+use super::payload::finalize_event_payload;
 use super::{
     AdapterPump,
     batch_journal::AdapterBatchJournal,
@@ -14,7 +16,6 @@ use super::{
     error::{AdapterPumpError, NonfatalRefusal},
     events::DurableAdapterEvent,
     normalize::{control_critical, validate_batch},
-    payload::finalize_event_payload,
 };
 
 mod decode;
@@ -345,6 +346,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             facts.append(&mut writes);
         }
 
+        #[cfg(any(test, feature = "test-support"))]
         if matches!(mode, IngestMode::Immediate) {
             let mut durable = Vec::new();
             if durable.try_reserve_exact(facts.len()).is_err() {

@@ -36,7 +36,7 @@ impl Wire {
         self.write_waiting(session, method, params, release_on_answer, None)
     }
 
-    pub fn write_waiting(
+    pub(crate) fn write_waiting(
         &self,
         session: Option<&str>,
         method: &str,

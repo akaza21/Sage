@@ -29,11 +29,11 @@ impl CodexAdapter {
         self.reserve(OutgoingRequest::background_terminals(id, thread, action)?)
     }
 
-    pub fn terminals_pending(&self) -> bool {
+    pub(crate) fn terminals_pending(&self) -> bool {
         self.pending.iter().any(|(_, kind)| kind.is_terminals())
     }
 
-    pub fn abandon_terminals_list(&mut self) {
+    pub(crate) fn abandon_terminals_list(&mut self) {
         if let Some(&(id, _)) = self
             .pending
             .iter()
@@ -44,7 +44,7 @@ impl CodexAdapter {
         }
     }
 
-    pub fn take_terminals_tombstone(&mut self, id: u64) -> bool {
+    pub(crate) fn take_terminals_tombstone(&mut self, id: u64) -> bool {
         let before = self.terminals_tombstones.len();
         self.terminals_tombstones
             .retain(|abandoned| *abandoned != id);

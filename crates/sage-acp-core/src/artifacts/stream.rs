@@ -5,10 +5,11 @@ use sage_core::artifacts::MAX_CONTENT_BYTES;
 use serde_json::Value;
 
 use super::mcp_tools::ArtifactCapability;
-pub use super::partial_json::{
-    canonical_artifact_tool_name, clip_utf8_bytes, compute_diff_focus,
-    extract_active_block_excerpt, extract_partial_json_bool, extract_partial_json_string,
+pub use super::partial_json::canonical_artifact_tool_name;
+use super::partial_json::{
+    clip_utf8_bytes, extract_partial_json_bool, extract_partial_json_string,
 };
+pub(super) use super::partial_json::{compute_diff_focus, extract_active_block_excerpt};
 use super::types::{ArtifactKindDto, ArtifactStreamEventV1};
 
 const MAX_CONCURRENT_STREAMS: usize = 4;

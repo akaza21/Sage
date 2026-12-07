@@ -1,26 +1,19 @@
 use std::sync::{Arc, Mutex};
 
-use sage_acp_core::host::ActivityRole;
 use sage_acp_protocol::{
     contract::{
         ClientIntentId, EntityRevision, ProjectionRevision, RequiredText, RuntimeEpoch, SafeText,
-        SageAgentSessionId, SageChatId, SageItemId, SageProjectId, SageServerRequestId, SageTurnId,
-        SchemaVersionV1,
+        SageAgentSessionId, SageChatId, SageProjectId, SageServerRequestId, SageTurnId,
     },
-    intent::{
-        ActivityProvenanceV1, ActivitySourceKind, BindingId, ExternalId, ModelId, NormalizedPayload,
-    },
-    lifecycle::{
-        ActivityLifecycle, DeliveryState, ItemLifecycle, ServerRequestState, SessionState,
-        TurnState,
-    },
+    intent::{BindingId, ExternalId, ModelId},
+    lifecycle::{DeliveryState, ServerRequestState, SessionState, TurnState},
     permissions::PermissionIntent,
 };
 use sage_acp_store::store::{
-    AcpStore, ActivateSessionCommand, ActivityIngressCommand, CloseSessionCommand,
-    CompleteActivationCommand, FailActivationCommand, FinalizeCloseCommand, ItemIngressCommand,
-    RequestStateCommand, StartSessionCommand, StoreCommit, StoreError, StoreMutation,
-    TurnMutationCommand,
+    AcpStore, ActivateSessionCommand, AdapterInboundBatchCommand, AdapterInboundEvent,
+    AdapterStoreOwner, CloseSessionCommand, CompleteActivationCommand, FailActivationCommand,
+    FinalizeCloseCommand, RequestStateCommand, StartSessionCommand, StoreCommit, StoreError,
+    StoreMutation, TurnMutationCommand,
 };
 
 use super::{JournalHandle, JournalLane};
@@ -67,8 +60,7 @@ fn every_standalone_durable_family_crosses_the_single_journal_actor() {
                 "finalizeClose",
                 "receivePermission",
                 "requestState",
-                "itemIngress",
-                "activityIngress",
+                "adapterInboundBatch",
                 "recoverAfterRestart",
             ]
         );
@@ -91,7 +83,6 @@ fn admitted_mutations() -> Vec<StoreMutation> {
         now_millis: 1,
     };
     let permission = permission(&project, &chat, &session, &turn, epoch);
-    let item = item(&project, &chat, &session, &turn, epoch);
     vec![
         StoreMutation::StartSession(StartSessionCommand {
             project_id: project.clone(),
@@ -158,8 +149,27 @@ fn admitted_mutations() -> Vec<StoreMutation> {
             kept_answers: None,
             now_millis: 1,
         }),
-        StoreMutation::ItemIngress(item.clone()),
-        StoreMutation::ActivityIngress(activity(&project, &chat, &session, &turn, epoch)),
+        StoreMutation::AdapterInboundBatch(
+            AdapterInboundBatchCommand::new(
+                AdapterStoreOwner {
+                    project_id: project.clone(),
+                    chat_id: chat.clone(),
+                    session_id: session.clone(),
+                    runtime_epoch: epoch,
+                    turn_id: turn.clone(),
+                    binding_digest: "a".repeat(64),
+                    external_session_id: ExternalId::new("external", "external-session").unwrap(),
+                },
+                1,
+                1,
+                vec![AdapterInboundEvent::Turn {
+                    state: TurnState::Running,
+                    native_turn_id: None,
+                    now_millis: 1,
+                }],
+            )
+            .unwrap(),
+        ),
         StoreMutation::RecoverAfterRestart { now_millis: 1 },
     ]
 }
@@ -184,64 +194,6 @@ fn permission(
         payload_digest: "c".repeat(64),
         normalized_payload_digest: "d".repeat(64),
         normalized_payload_json: "{}".into(),
-    }
-}
-
-fn item(
-    project: &SageProjectId,
-    chat: &SageChatId,
-    session: &SageAgentSessionId,
-    turn: &SageTurnId,
-    epoch: RuntimeEpoch,
-) -> ItemIngressCommand {
-    ItemIngressCommand {
-        project_id: project.clone(),
-        chat_id: chat.clone(),
-        session_id: session.clone(),
-        turn_id: turn.clone(),
-        runtime_epoch: epoch,
-        external_item_id: ExternalId::new("external", "item-one").unwrap(),
-        activity_id: None,
-        payload: NormalizedPayload::Text {
-            text: SafeText::new("text", "hello").unwrap(),
-        },
-        payload_digest: "d".repeat(64),
-        lifecycle: ItemLifecycle::Completed,
-        tool_state: None,
-        now_millis: 1,
-    }
-}
-
-fn activity(
-    project: &SageProjectId,
-    chat: &SageChatId,
-    session: &SageAgentSessionId,
-    turn: &SageTurnId,
-    epoch: RuntimeEpoch,
-) -> ActivityIngressCommand {
-    ActivityIngressCommand {
-        project_id: project.clone(),
-        chat_id: chat.clone(),
-        session_id: session.clone(),
-        turn_id: turn.clone(),
-        runtime_epoch: epoch,
-        external_activity_id: ExternalId::new("external", "activity-one").unwrap(),
-        activity_kind: RequiredText::new("kind", "subagent").unwrap(),
-        parent_activity_id: None,
-        parent_item_id: SageItemId::parse("item-one").unwrap(),
-        role: ActivityRole::Child,
-        lifecycle: ActivityLifecycle::Observed,
-        depth: 1,
-        observed_sequence: 1,
-        provenance: ActivityProvenanceV1 {
-            schema_version: SchemaVersionV1,
-            source_kind: ActivitySourceKind::Collaboration,
-            external_kind: RequiredText::new("kind", "subagent").unwrap(),
-            extension_schema_id: None,
-            safe_label: None,
-        },
-        provenance_digest: "e".repeat(64),
-        now_millis: 1,
     }
 }
 
@@ -274,8 +226,6 @@ fn kind(mutation: &StoreMutation) -> &'static str {
         StoreMutation::FinalizeClose(_) => "finalizeClose",
         StoreMutation::ReceivePermission { .. } => "receivePermission",
         StoreMutation::RequestState(_) => "requestState",
-        StoreMutation::ItemIngress(_) => "itemIngress",
-        StoreMutation::ActivityIngress(_) => "activityIngress",
         StoreMutation::AdapterInboundBatch(_) => "adapterInboundBatch",
         StoreMutation::RecoverAfterRestart { .. } => "recoverAfterRestart",
         StoreMutation::RecoverRuntimeAfterZero(_) => "recoverRuntimeAfterZero",

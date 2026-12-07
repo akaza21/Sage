@@ -1,12 +1,10 @@
-#![warn(unreachable_pub)]
-
 pub mod attached_context;
-pub mod attached_context_artifact;
-pub mod attached_context_render;
-pub mod bindings;
+pub(crate) mod attached_context_artifact;
+pub(crate) mod attached_context_render;
+pub(crate) mod bindings;
 pub mod chat_queue;
 pub mod delegation;
-pub mod error;
+pub(crate) mod error;
 #[cfg(feature = "fixture")]
 pub(crate) mod fixture;
 pub mod ipc;
@@ -17,7 +15,7 @@ mod store_fixtures;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 pub mod transcript_quote;
-pub mod turn_undo;
+pub(crate) mod turn_undo;
 
 #[cfg(test)]
 mod wire_contract;

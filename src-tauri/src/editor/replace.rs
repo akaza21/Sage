@@ -19,7 +19,7 @@ use sage_workbench_store::editor_persistence::{PersistedEditorBuffer, ReplaceRec
 use sage_workspace::{Workspace, directory_skip::protected_workspace_name};
 
 /// `content` has `\n` line ends; `line_ending` is the File's own, restored on write.
-pub struct ReplaceSource {
+pub(crate) struct ReplaceSource {
     pub resource: ResourceRef,
     pub fingerprint: String,
     pub content: String,
@@ -27,7 +27,7 @@ pub struct ReplaceSource {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub enum DiskReplace {
+pub(crate) enum DiskReplace {
     Written {
         fingerprint: String,
         count: u64,
@@ -41,7 +41,11 @@ pub enum DiskReplace {
 }
 
 /// `\n`-ended `replaced` in the File's `line_ending`; refused if line ends would change.
-pub fn replaced_file_text(original: &str, replaced: &str, line_ending: &str) -> AppResult<String> {
+pub(crate) fn replaced_file_text(
+    original: &str,
+    replaced: &str,
+    line_ending: &str,
+) -> AppResult<String> {
     reject_unsupported_content(replaced)?;
     let materialized = materialize_content(replaced, line_ending);
     let line_ends_kept = detect_line_ending(&materialized).is_ok_and(|kept| kept == line_ending);
@@ -54,7 +58,7 @@ pub fn replaced_file_text(original: &str, replaced: &str, line_ending: &str) -> 
     Ok(materialized)
 }
 
-pub fn read_for_replace(
+pub(crate) fn read_for_replace(
     database: &Database,
     workspace: &Workspace,
     resource: &ResourceRef,
@@ -71,7 +75,7 @@ pub fn read_for_replace(
 
 /// `edit` returns the new `\n`-ended text and its match count; the write
 /// restores the File's line endings.
-pub fn replace_on_disk(
+pub(crate) fn replace_on_disk(
     database: &Database,
     workspace: &Workspace,
     resource: &ResourceRef,

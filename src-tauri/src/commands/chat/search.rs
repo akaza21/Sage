@@ -8,7 +8,7 @@ use sage_workbench_store::chat::search::{
 };
 
 #[tauri::command]
-pub async fn search_project_chats(
+pub(crate) async fn search_project_chats(
     state: State<'_, AppState>,
     request: ProjectChatSearchRequest,
 ) -> Result<ProjectChatSearchResponse, String> {

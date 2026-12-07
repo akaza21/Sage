@@ -6,7 +6,7 @@ impl AdapterBatchBuilder {
     }
 
     /// Whether `event` fits in what is left of this batch.
-    pub fn fits_event(&self, event: &AdapterEvent) -> Result<bool, AdapterRuntimeError> {
+    pub(crate) fn fits_event(&self, event: &AdapterEvent) -> Result<bool, AdapterRuntimeError> {
         let bytes = event_bytes(event).ok_or(AdapterRuntimeError::BatchBytes)?;
         Ok(
             self.events.len() < LIMITS.queues.journal_facts_per_transaction as usize
@@ -17,7 +17,7 @@ impl AdapterBatchBuilder {
     }
 
     /// Whether `egress` fits in what is left of this batch.
-    pub fn fits_egress(&self, egress: &AdapterEgress) -> bool {
+    pub(crate) fn fits_egress(&self, egress: &AdapterEgress) -> bool {
         self.egress.len() < LIMITS.queues.egress_control_frames_inside_total as usize
             && self
                 .egress_bytes

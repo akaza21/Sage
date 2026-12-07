@@ -18,8 +18,9 @@ mod view;
 const PREVIEW_PATHS: usize = 200;
 const NAME_BYTES: usize = 255;
 const CHECK_HASH_BYTES: u64 = 256 * 1024 * 1024;
-pub const RESTORED_NOT_CUT: &str = "Files were restored, but the conversation was not rewound.";
-pub const RESTORED_RECOVERING: &str =
+pub(crate) const RESTORED_NOT_CUT: &str =
+    "Files were restored, but the conversation was not rewound.";
+pub(crate) const RESTORED_RECOVERING: &str =
     "Files were restored; this chat is recovering and the rewind did not finish.";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -75,7 +76,7 @@ impl FileRewindPreview {
     }
 }
 
-pub fn offers_file_rewind(rewind: RewindCapability) -> bool {
+pub(crate) fn offers_file_rewind(rewind: RewindCapability) -> bool {
     rewind.effects.conversation
         && rewind.effects.files
         && rewind.effects.file_preview
@@ -86,7 +87,7 @@ pub type Control<'a> =
     &'a mut (dyn FnMut(SessionControl) -> Result<NativeRpcReply, SessionControlError> + Send);
 
 #[derive(Debug)]
-pub enum FileRewindFailure<S> {
+pub(crate) enum FileRewindFailure<S> {
     Before(SessionControlError),
     Conflicts(FileRewindPreview),
     Staged {
@@ -96,7 +97,7 @@ pub enum FileRewindFailure<S> {
     },
 }
 
-pub fn staged_error(restored: bool, error: SessionControlError) -> SessionControlError {
+pub(crate) fn staged_error(restored: bool, error: SessionControlError) -> SessionControlError {
     match (restored, error) {
         (false, error) => error,
         (true, SessionControlError::Refused(_) | SessionControlError::Unavailable) => {
@@ -122,7 +123,7 @@ pub fn plan(
     }
 }
 
-pub fn restore_then_cut<S>(
+pub(crate) fn restore_then_cut<S>(
     target: &ConversationTarget,
     planned: &[PathBuf],
     preview: FileRewindPreview,
@@ -281,7 +282,7 @@ impl AcpService {
         .map_err(|_| SessionControlError::Unavailable)
     }
 
-    pub async fn check_files(
+    pub(crate) async fn check_files(
         &self,
         owner: &RuntimeOwner,
         files: Vec<PathBuf>,

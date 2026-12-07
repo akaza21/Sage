@@ -42,7 +42,7 @@ struct RemoteObject<'a> {
 }
 
 impl<T: CdpTransport> CdpPort<T> {
-    pub fn bounded_evaluate(
+    pub(crate) fn bounded_evaluate(
         &self,
         params: &str,
         deadline: Instant,

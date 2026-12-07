@@ -14,7 +14,7 @@ use crate::passwords::{VaultError, VaultResult};
 
 const ENTROPY: &[u8] = b"Sage browser password vault";
 
-pub struct Dpapi;
+pub(crate) struct Dpapi;
 
 fn input_blob(bytes: &[u8]) -> io::Result<CRYPT_INTEGER_BLOB> {
     Ok(CRYPT_INTEGER_BLOB {

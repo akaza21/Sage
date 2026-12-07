@@ -15,7 +15,7 @@ const MAX_BATCH_CHAT_STATUS_IDS: usize = 64;
 
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ChatStatusRequest {
+pub(crate) struct ChatStatusRequest {
     project_id: SageProjectId,
     project_generation: ProjectGeneration,
     chat_id: SageChatId,
@@ -23,14 +23,14 @@ pub struct ChatStatusRequest {
 
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ChatStatusesRequest {
+pub(crate) struct ChatStatusesRequest {
     project_id: SageProjectId,
     project_generation: ProjectGeneration,
     chat_ids: Vec<SageChatId>,
 }
 
 #[tauri::command]
-pub async fn get_acp_chat_status(
+pub(crate) async fn get_acp_chat_status(
     state: State<'_, AppState>,
     request: ChatStatusRequest,
 ) -> Result<ChatStatus, AcpIpcError> {
@@ -38,7 +38,7 @@ pub async fn get_acp_chat_status(
 }
 
 #[tauri::command]
-pub async fn get_acp_chat_statuses(
+pub(crate) async fn get_acp_chat_statuses(
     state: State<'_, AppState>,
     request: ChatStatusesRequest,
 ) -> Result<Vec<ChatStatus>, AcpIpcError> {

@@ -5,7 +5,7 @@ use crate::data_cleanup::{CleanupScope, scope_condition};
 
 const DAY_MILLIS: i64 = 24 * 60 * 60 * 1000;
 
-pub const MAX_STALE_PROJECTS: i64 = 1024;
+pub(crate) const MAX_STALE_PROJECTS: i64 = 1024;
 
 pub fn stale_scope(cutoff: i64, now: i64) -> AppResult<CleanupScope> {
     if cutoff <= 0 || cutoff > now.saturating_sub(DAY_MILLIS) {

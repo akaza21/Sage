@@ -5,29 +5,29 @@ use std::collections::VecDeque;
 
 use earshot::{Detector, FRAME_SIZE};
 
-pub const SAMPLE_RATE: usize = 16_000;
+pub(crate) const SAMPLE_RATE: usize = 16_000;
 /// 250 ms pre-roll ring kept before VAD speech onset so initial consonants stay intact.
-pub const PRE_ROLL_SAMPLES: usize = SAMPLE_RATE / 4;
+pub(crate) const PRE_ROLL_SAMPLES: usize = SAMPLE_RATE / 4;
 /// 500 ms trailing silence closes an utterance cleanly (~31 frames of 16 ms).
-pub const HANGOVER_FRAMES: usize = 32;
+pub(crate) const HANGOVER_FRAMES: usize = 32;
 /// Minimum 160 ms of voiced audio before emitting a partial or final decode.
-pub const MIN_SPEECH_SAMPLES: usize = (SAMPLE_RATE * 160) / 1000;
+pub(crate) const MIN_SPEECH_SAMPLES: usize = (SAMPLE_RATE * 160) / 1000;
 /// Emit streaming partial decode every 800 ms while speech continues.
-pub const PARTIAL_CADENCE_SAMPLES: usize = (SAMPLE_RATE * 800) / 1000;
+pub(crate) const PARTIAL_CADENCE_SAMPLES: usize = (SAMPLE_RATE * 800) / 1000;
 /// Forced utterance split at 18 s (hard buffer cap 20 s) so memory & latency stay bounded.
-pub const FORCED_SPLIT_SAMPLES: usize = SAMPLE_RATE * 18;
-pub const MAX_UTTERANCE_SAMPLES: usize = SAMPLE_RATE * 20;
+pub(crate) const FORCED_SPLIT_SAMPLES: usize = SAMPLE_RATE * 18;
+pub(crate) const MAX_UTTERANCE_SAMPLES: usize = SAMPLE_RATE * 20;
 /// Hard single-session cap: 5 minutes (300 s).
-pub const MAX_SESSION_SAMPLES: usize = SAMPLE_RATE * 300;
+pub(crate) const MAX_SESSION_SAMPLES: usize = SAMPLE_RATE * 300;
 
 #[derive(Debug, PartialEq)]
-pub enum SegmentAction {
+pub(crate) enum SegmentAction {
     Partial { utterance_id: u64, audio: Vec<f32> },
     Final { utterance_id: u64, audio: Vec<f32> },
     SessionCapReached,
 }
 
-pub struct SpeechSegmenter {
+pub(crate) struct SpeechSegmenter {
     vad: Detector,
     pending_frame: Vec<f32>,
     pre_roll: VecDeque<f32>,
@@ -47,7 +47,7 @@ impl Default for SpeechSegmenter {
 }
 
 impl SpeechSegmenter {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             vad: Detector::default(),
             pending_frame: Vec::with_capacity(FRAME_SIZE),
@@ -62,12 +62,13 @@ impl SpeechSegmenter {
         }
     }
 
-    pub fn current_utterance_id(&self) -> u64 {
+    #[cfg(test)]
+    pub(crate) fn current_utterance_id(&self) -> u64 {
         self.utterance_id
     }
 
     /// Feeds 16 kHz mono PCM samples and returns bounded segmenter actions.
-    pub fn push_samples(&mut self, samples: &[f32]) -> Vec<SegmentAction> {
+    pub(crate) fn push_samples(&mut self, samples: &[f32]) -> Vec<SegmentAction> {
         let mut actions = Vec::new();
         if self.cap_emitted {
             return actions;
@@ -178,7 +179,7 @@ impl SpeechSegmenter {
     /// Case C Freeze-and-Split: seals the active utterance in place without
     /// re-emitting already edited text, advancing `utterance_id` so subsequent
     /// speech streams cleanly at the user's cursor.
-    pub fn seal_utterance(&mut self) -> u64 {
+    pub(crate) fn seal_utterance(&mut self) -> u64 {
         self.speaking = false;
         self.silence_frames = 0;
         self.samples_since_partial = 0;
@@ -189,7 +190,7 @@ impl SpeechSegmenter {
     }
 
     /// Flushes any buffered speech immediately (on stop / Escape / focus change / cap).
-    pub fn flush(&mut self) -> Option<SegmentAction> {
+    pub(crate) fn flush(&mut self) -> Option<SegmentAction> {
         if !self.pending_frame.is_empty() && self.speaking {
             let room = MAX_UTTERANCE_SAMPLES.saturating_sub(self.active_audio.len());
             let take = room.min(self.pending_frame.len());

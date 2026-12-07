@@ -12,11 +12,11 @@ impl HarnessCatalog {
     /// The models a harness offers before a session, as its binding lists
     /// them; this may start a bounded probe of the installed build, so call
     /// it off the main thread.
-    pub fn models(&self, harness_id: &str) -> AppResult<Vec<ModelOption>> {
+    pub(crate) fn models(&self, harness_id: &str) -> AppResult<Vec<ModelOption>> {
         self.models_for(harness_id, simulator_in_catalog(), true)
     }
 
-    pub fn known_models(&self, harness_id: &str) -> AppResult<Vec<ModelOption>> {
+    pub(crate) fn known_models(&self, harness_id: &str) -> AppResult<Vec<ModelOption>> {
         self.models_for(harness_id, simulator_in_catalog(), false)
     }
 
@@ -58,7 +58,7 @@ impl HarnessCatalog {
 
     /// The harness's name when its build should list models and its latest
     /// probe listed none (it may still have been starting).
-    pub fn models_unlisted(&self, harness_id: &str) -> Option<String> {
+    pub(crate) fn models_unlisted(&self, harness_id: &str) -> Option<String> {
         self.registry
             .for_harness(harness_id)
             .filter(|record| record.launch_models_unlisted())?;
@@ -130,7 +130,7 @@ impl HarnessCatalog {
             .map(|harness| harness.id.clone())
     }
 
-    pub fn harness_id_for_binding(&self, binding_id: &str) -> Option<String> {
+    pub(crate) fn harness_id_for_binding(&self, binding_id: &str) -> Option<String> {
         #[cfg(all(windows, feature = "acp-fixture"))]
         if self.characterization_available
             && binding_id == sage_acp_service::service::CHARACTERIZATION_BINDING_ID

@@ -7,7 +7,7 @@ use super::errors::{page_admission_error, safe_message};
 use super::helpers::lock_acp_context;
 
 #[tauri::command]
-pub async fn get_acp_file_snapshot(
+pub(crate) async fn get_acp_file_snapshot(
     state: State<'_, AppState>,
     request: GetAcpFileSnapshotRequest,
 ) -> Result<AcpFileSnapshotResponse, AcpIpcError> {

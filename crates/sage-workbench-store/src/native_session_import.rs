@@ -10,9 +10,9 @@ use sage_domain::chat::ProjectLayoutRequest;
 
 use crate::chat::fork::insert_layout_chat;
 
-pub const UNTITLED_IMPORT: &str = "Imported session";
+pub(crate) const UNTITLED_IMPORT: &str = "Imported session";
 
-pub fn import_title(title: &str) -> String {
+pub(crate) fn import_title(title: &str) -> String {
     let mut chat = String::new();
     for word in title
         .split(|character: char| character.is_whitespace() || character.is_control())

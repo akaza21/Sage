@@ -13,7 +13,7 @@ pub enum PathKind {
 }
 
 #[derive(Default)]
-pub struct PathContext {
+pub(crate) struct PathContext {
     windows: bool,
     home_words: usize,
 }
@@ -21,7 +21,7 @@ pub struct PathContext {
 const HOME_PREFIXES: &[&str] = &["\\users\\", "\\home\\", "/users/", "/home/"];
 
 impl PathContext {
-    pub fn redact(
+    pub(crate) fn redact(
         &mut self,
         body: &str,
         whitespace: &str,
@@ -72,11 +72,11 @@ impl PathContext {
     }
 
     /// Whether no Windows path or home folder name may go on past the text so far.
-    pub fn settled(&self) -> bool {
+    pub(crate) fn settled(&self) -> bool {
         !self.windows && self.home_words == 0
     }
 
-    pub fn end_span(&mut self, span: &str) {
+    pub(crate) fn end_span(&mut self, span: &str) {
         if span.contains([';', '|', '&', '\n', '\r']) {
             self.windows = false;
             self.home_words = 0;
@@ -259,7 +259,7 @@ fn is_path_boundary(value: &[u8], index: usize) -> bool {
 }
 
 /// Rooted words other than Sage's session-action commands may name real directories and remain paths.
-pub fn is_session_action_command(rest: &[u8], previous: Option<u8>) -> bool {
+pub(crate) fn is_session_action_command(rest: &[u8], previous: Option<u8>) -> bool {
     let end = rest
         .iter()
         .rposition(|byte| {

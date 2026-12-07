@@ -3,7 +3,7 @@ use sage_acp_protocol::lifecycle::ServerRequestState;
 use super::{AdapterError, CodexAdapter, ExternalKind, ScopedExternalId};
 
 impl CodexAdapter {
-    pub fn resolve_external_permission(
+    pub(crate) fn resolve_external_permission(
         &mut self,
         request_id: &str,
     ) -> Result<Option<(ScopedExternalId, ScopedExternalId)>, AdapterError> {

@@ -6,7 +6,7 @@ use sage_domain::resource::ResourceRef;
 use sage_workbench_store::project_registry::ProjectRegistryStore;
 
 #[tauri::command]
-pub async fn get_file_git_base(
+pub(crate) async fn get_file_git_base(
     state: State<'_, AppState>,
     resource: ResourceRef,
     known_oid: Option<String>,

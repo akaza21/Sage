@@ -13,7 +13,7 @@ impl OutgoingRequest {
         )
     }
 
-    pub fn goal_pause(id: u64, thread_id: &RequiredText<512>) -> Result<Self, RequestError> {
+    pub(crate) fn goal_pause(id: u64, thread_id: &RequiredText<512>) -> Result<Self, RequestError> {
         Self::build(
             id,
             RequestKind::GoalPause,
@@ -21,7 +21,7 @@ impl OutgoingRequest {
         )
     }
 
-    pub fn goal_clear(id: u64, thread_id: &RequiredText<512>) -> Result<Self, RequestError> {
+    pub(crate) fn goal_clear(id: u64, thread_id: &RequiredText<512>) -> Result<Self, RequestError> {
         Self::build(
             id,
             RequestKind::GoalClear,

@@ -32,7 +32,7 @@ pub fn close_budget_ms() -> u64 {
 /// The grace a harness can still have when its teardown must end by
 /// `deadline`: at most [`EXIT_GRACE`], leaving the tree-termination budget to
 /// kill whatever is left and reach zero.
-pub fn grace_before(deadline: Instant) -> Duration {
+pub(crate) fn grace_before(deadline: Instant) -> Duration {
     deadline
         .saturating_duration_since(Instant::now())
         .saturating_sub(Duration::from_millis(
@@ -58,7 +58,7 @@ pub fn end_tree_before(
 }
 
 /// A process whose input Sage has already ended.
-pub trait ExitingProcess {
+pub(crate) trait ExitingProcess {
     /// True once it has exited, or when its state can no longer be read.
     fn exited(&mut self) -> bool;
     /// Ends it, with every process it owns where the platform tracks them.
@@ -67,7 +67,7 @@ pub trait ExitingProcess {
 
 /// Waits until `deadline` for `process` to exit on its own and kills it if it
 /// has not. True when it exited on its own.
-pub fn exit_or_kill(process: &mut impl ExitingProcess, deadline: Instant) -> bool {
+pub(crate) fn exit_or_kill(process: &mut impl ExitingProcess, deadline: Instant) -> bool {
     loop {
         if process.exited() {
             return true;

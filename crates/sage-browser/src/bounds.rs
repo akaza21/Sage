@@ -30,7 +30,11 @@ pub(super) fn admit_count(count: usize, cap: usize) -> Result<(), BrowserFailure
     }
 }
 
-pub fn admit_screenshot(width: u32, height: u32, bytes: usize) -> Result<(), BrowserFailure> {
+pub(crate) fn admit_screenshot(
+    width: u32,
+    height: u32,
+    bytes: usize,
+) -> Result<(), BrowserFailure> {
     let limits = BROWSER_LIMITS;
     if width == 0 || height == 0 {
         return Err(BrowserFailure::InvalidRequest);
@@ -44,7 +48,7 @@ pub fn admit_screenshot(width: u32, height: u32, bytes: usize) -> Result<(), Bro
     admit_capture_pixels(f64::from(width), f64::from(height), 1.0).map(|_| ())
 }
 
-pub fn admit_capture_pixels(
+pub(crate) fn admit_capture_pixels(
     width: f64,
     height: f64,
     scale: f64,

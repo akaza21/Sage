@@ -6,7 +6,7 @@ use sage_workbench_store::project_registry::ProjectRegistryStore;
 use sage_workspace::Workspace;
 
 #[tauri::command]
-pub async fn get_repository_status(
+pub(crate) async fn get_repository_status(
     state: State<'_, AppState>,
 ) -> Result<ProjectRepositoryStatus, String> {
     let project_id = state
@@ -30,7 +30,7 @@ pub async fn get_repository_status(
 }
 
 #[tauri::command]
-pub async fn get_file_diff(
+pub(crate) async fn get_file_diff(
     state: State<'_, AppState>,
     resource: ResourceRef,
     scope: Option<sage_git::diff::GitDiffScope>,

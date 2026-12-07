@@ -38,7 +38,7 @@ use self::store::WorkbenchStore;
 
 use sage_acp_store::persisted_limits::MAX_RESTORED_TABS;
 
-pub fn persist_layout_in(
+pub(crate) fn persist_layout_in(
     transaction: &rusqlite::Transaction<'_>,
     request: &ProjectLayoutRequest,
 ) -> AppResult<()> {
@@ -212,7 +212,7 @@ pub fn persist_layout_in(
     Ok(())
 }
 
-pub fn validate_layout(
+pub(crate) fn validate_layout(
     transaction: &rusqlite::Transaction<'_>,
     request: &ProjectLayoutRequest,
 ) -> AppResult<()> {

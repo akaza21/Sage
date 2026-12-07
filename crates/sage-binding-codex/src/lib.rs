@@ -1,5 +1,3 @@
-#![warn(unreachable_pub)]
-
 mod admission;
 mod auth;
 mod child_transcript;
@@ -9,7 +7,7 @@ mod host_presence;
 mod incoming;
 mod manifest;
 mod request;
-pub mod runtime;
+mod runtime;
 mod shared_scope;
 mod state;
 mod turn_policy;
@@ -42,7 +40,8 @@ pub use auth::{
     NativeBrowser, NativeLoginId, ProductionAuthTransport, run_account_protocol,
     run_api_key_protocol, run_login_protocol, run_logout_protocol,
 };
-pub use child_transcript::{NativeSessionsPage, normalize_child_user_message};
+pub use child_transcript::NativeSessionsPage;
+pub(crate) use child_transcript::normalize_child_user_message;
 pub use degrade::is_desktop_fixture_protocol;
 pub use discovery::{
     AdmittedDiscovery, CodexAccountSnapshot, CodexDiscoveryContent, CodexDiscoveryDeadline,
@@ -60,7 +59,7 @@ pub use manifest::Platform;
 pub use runtime::{
     CodexRuntime, CodexRuntimeFactory, authority::CodexProjectRootAuthority, launch_effort_option,
 };
-pub use state::{CodexAdapter, GoalResultError};
+pub use state::CodexAdapter;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_identity;

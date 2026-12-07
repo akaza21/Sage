@@ -40,7 +40,7 @@ pub trait RendererReload {
     fn reload_main(&self) -> Result<(), RendererReloadError>;
 }
 
-pub trait RendererRecreationAfterPage {
+pub(crate) trait RendererRecreationAfterPage {
     fn after_page(
         &self,
         service: &AcpService,
@@ -49,7 +49,7 @@ pub trait RendererRecreationAfterPage {
     ) -> Result<AcpChatPage, StoreError>;
 }
 
-pub struct LoadChatPageAfterEvidence;
+pub(crate) struct LoadChatPageAfterEvidence;
 
 impl RendererRecreationAfterPage for LoadChatPageAfterEvidence {
     fn after_page(
@@ -66,7 +66,7 @@ pub trait RendererRecreationFrontendPacket {
     fn after_frontend_packet(&self) -> Result<String, RendererRecreationPairError>;
 }
 
-pub fn pair_renderer_recreation(
+pub(crate) fn pair_renderer_recreation(
     before: &RendererRecreationNativeSnapshot,
     after: &RendererRecreationNativeSnapshot,
     before_revision: i64,
@@ -97,7 +97,7 @@ pub fn pair_renderer_recreation(
 }
 
 #[cfg(test)]
-pub fn pair_renderer_recreation_after_reload<R, P, F>(
+pub(crate) fn pair_renderer_recreation_after_reload<R, P, F>(
     service: &AcpService,
     project_id: &SageProjectId,
     chat_id: &SageChatId,

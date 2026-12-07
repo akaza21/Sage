@@ -20,7 +20,7 @@ const HASHED_FILE_BYTES_MAX: u64 = 512 * 1024 * 1024;
 const DIGEST_CACHE_BYTES_MAX: u64 = 16 * 1024;
 const DIGEST_CACHE_ENTRIES_MAX: usize = 32;
 
-pub fn npm_global_roots() -> Vec<PathBuf> {
+pub(crate) fn npm_global_roots() -> Vec<PathBuf> {
     #[cfg(windows)]
     {
         super::candidates::known_install_roots(super::InstallLayout::NpmGlobal)
@@ -39,7 +39,10 @@ pub fn npm_global_roots() -> Vec<PathBuf> {
     }
 }
 
-pub fn discover_node_from(paths: Vec<PathBuf>, limits: ProbeLimits) -> Option<(PathBuf, String)> {
+pub(crate) fn discover_node_from(
+    paths: Vec<PathBuf>,
+    limits: ProbeLimits,
+) -> Option<(PathBuf, String)> {
     paths.into_iter().find_map(|path| {
         authentic_harness_file(&path, node_basename())
             .then_some(path)
@@ -91,7 +94,7 @@ fn parse_node_version(output: &super::version_probe::StreamOutput) -> Option<Str
     valid_semver(version).then(|| version.to_owned())
 }
 
-pub fn read_json(path: &Path) -> Option<Value> {
+pub(crate) fn read_json(path: &Path) -> Option<Value> {
     let metadata = path.metadata().ok()?;
     if metadata.len() > PACKAGE_JSON_BYTES_MAX {
         return None;
@@ -102,7 +105,7 @@ pub fn read_json(path: &Path) -> Option<Value> {
     serde_json::from_slice(&bytes).ok()
 }
 
-pub fn required_package_text(value: &Value, key: &str) -> Option<String> {
+pub(crate) fn required_package_text(value: &Value, key: &str) -> Option<String> {
     value
         .get(key)
         .and_then(Value::as_str)

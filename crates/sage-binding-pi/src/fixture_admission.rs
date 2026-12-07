@@ -53,7 +53,7 @@ impl PiFixtureBinding {
             .map_err(|_| AdapterRuntimeError::LaunchUnavailable)
     }
 
-    pub fn bridge_installed(&self) -> bool {
+    pub(crate) fn bridge_installed(&self) -> bool {
         sage_acp_protocol::native_cases::native_case_uses_pi_bridge(&self.selection.case)
     }
 

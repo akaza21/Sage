@@ -4,12 +4,12 @@ use std::{
     path::Path,
 };
 
-pub struct VaultLock(File);
+pub(crate) struct VaultLock(File);
 
-pub struct VaultLockGuard<'a>(&'a File);
+pub(crate) struct VaultLockGuard<'a>(&'a File);
 
 impl VaultLock {
-    pub fn open(path: &Path) -> io::Result<Self> {
+    pub(crate) fn open(path: &Path) -> io::Result<Self> {
         OpenOptions::new()
             .read(true)
             .write(true)
@@ -19,7 +19,7 @@ impl VaultLock {
             .map(Self)
     }
 
-    pub fn acquire(&self) -> io::Result<VaultLockGuard<'_>> {
+    pub(crate) fn acquire(&self) -> io::Result<VaultLockGuard<'_>> {
         self.0.lock()?;
         Ok(VaultLockGuard(&self.0))
     }

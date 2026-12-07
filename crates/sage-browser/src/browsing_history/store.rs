@@ -1,8 +1,8 @@
 use rusqlite::{Connection, OptionalExtension, Transaction, params, params_from_iter};
 use serde::{Deserialize, Serialize};
 
-pub const MAX_VISITS: i64 = 10_000;
-pub const RETENTION_MS: i64 = 90 * 24 * 60 * 60 * 1000;
+pub(crate) const MAX_VISITS: i64 = 10_000;
+pub(crate) const RETENTION_MS: i64 = 90 * 24 * 60 * 60 * 1000;
 pub const MAX_URL_BYTES: usize = 2048;
 pub const MAX_TITLE_CHARS: usize = 256;
 pub const MAX_PAGE: u32 = 100;
@@ -115,7 +115,7 @@ pub fn insert(
     Ok(transaction.last_insert_rowid())
 }
 
-pub fn replace_url(
+pub(crate) fn replace_url(
     transaction: &Transaction<'_>,
     id: i64,
     url: &str,
@@ -267,7 +267,7 @@ pub fn remove(connection: &Connection, ids: &[i64]) -> rusqlite::Result<usize> {
     )
 }
 
-pub fn remove_range(connection: &Connection, from: i64, to: i64) -> rusqlite::Result<usize> {
+pub(crate) fn remove_range(connection: &Connection, from: i64, to: i64) -> rusqlite::Result<usize> {
     connection.execute(
         "DELETE FROM browser_visits WHERE visited_at >= ?1 AND visited_at < ?2",
         params![from, to],

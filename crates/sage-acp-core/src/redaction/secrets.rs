@@ -8,7 +8,7 @@ use sage_acp_protocol::contract::ContractError;
 pub const REDACTED: &str = "[redacted]";
 
 #[derive(Default)]
-pub struct SecretContext {
+pub(crate) struct SecretContext {
     next_value: bool,
     short_p_flag: bool,
     authorization_line: bool,
@@ -17,15 +17,15 @@ pub struct SecretContext {
 }
 
 impl SecretContext {
-    pub fn next_value(&self) -> bool {
+    pub(crate) fn next_value(&self) -> bool {
         self.next_value
     }
 
-    pub fn protects_value(&self) -> bool {
+    pub(crate) fn protects_value(&self) -> bool {
         self.next_value || self.authorization_line
     }
 
-    pub fn quoted_value_start(&self, body: &str) -> Option<usize> {
+    pub(crate) fn quoted_value_start(&self, body: &str) -> Option<usize> {
         if super::credentials::quoted_assignment_syntax(body) {
             return None;
         }
@@ -43,15 +43,15 @@ impl SecretContext {
     }
 
     /// Whether no key, flag or header waits for a value.
-    pub fn settled(&self) -> bool {
+    pub(crate) fn settled(&self) -> bool {
         !(self.next_value || self.authorization_line || self.key_waiting || self.colon_key_waiting)
     }
 
-    pub fn finish_value(&mut self) {
+    pub(crate) fn finish_value(&mut self) {
         *self = Self::default();
     }
 
-    pub fn redact(
+    pub(crate) fn redact(
         &mut self,
         body: &str,
         whitespace: &str,

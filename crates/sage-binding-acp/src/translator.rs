@@ -37,7 +37,7 @@ mod tool_snapshots;
 mod tools;
 pub mod usage;
 
-pub use coalesce::StreamCoalescer;
+pub(crate) use coalesce::StreamCoalescer;
 #[cfg(test)]
 pub(crate) use coalesce::{STREAM_COALESCE_MAX_DELTA_BYTES, STREAM_COALESCE_MS};
 use decode::{
@@ -47,7 +47,7 @@ use decode::{
 mod events;
 pub use error::TranslationError;
 pub use events::AdapterEvent;
-pub use terminal::PromptTerminal;
+pub(crate) use terminal::PromptTerminal;
 
 pub(super) const MAX_EVENTS_PER_FRAME: usize = 16;
 const MAX_TRACKED_TOOLS: usize = 512;
@@ -93,7 +93,7 @@ pub struct StandardAcpTranslator {
 }
 
 impl StandardAcpTranslator {
-    pub fn is_sole_pending_tool(&self, tool_id: &str) -> bool {
+    pub(crate) fn is_sole_pending_tool(&self, tool_id: &str) -> bool {
         self.tools
             .iter()
             .filter(|(_, state)| !state.is_terminal())

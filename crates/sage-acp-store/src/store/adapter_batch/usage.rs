@@ -130,7 +130,7 @@ fn next_revision(revision: i64) -> Result<i64, StoreError> {
     i64::try_from(revision.get()).map_err(|_| StoreError::CounterExhausted)
 }
 
-pub fn collect_provider_turn_spends(
+pub(crate) fn collect_provider_turn_spends(
     connection: &Connection,
     command: &AdapterInboundBatchCommand,
 ) -> Vec<TurnSpendInput> {

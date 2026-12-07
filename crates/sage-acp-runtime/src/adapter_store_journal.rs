@@ -49,7 +49,7 @@ impl SqliteAdapterBatchJournal {
     }
 
     #[cfg(feature = "fixture")]
-    pub fn with_characterization_observation(
+    pub(crate) fn with_characterization_observation(
         mut self,
         observation: sage_acp_core::characterization_observation::CharacterizationObservation,
     ) -> Self {

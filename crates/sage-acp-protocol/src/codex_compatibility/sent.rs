@@ -18,14 +18,14 @@ pub(super) struct SentRequests {
 }
 
 impl SentRequests {
-    pub fn recorded() -> Self {
+    pub(super) fn recorded() -> Self {
         serde_json::from_str(include_str!(
             "../../../../src-tauri/testdata/acp/codex/sent-requests.json"
         ))
         .unwrap()
     }
 
-    pub fn project(
+    pub(super) fn project(
         &self,
         evidence: &Evidence,
         baseline: &SchemaBuild,

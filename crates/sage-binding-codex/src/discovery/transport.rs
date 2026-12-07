@@ -218,7 +218,7 @@ impl CodexProcessTransport {
         })
     }
 
-    pub fn into_authorities(
+    pub(crate) fn into_authorities(
         self,
     ) -> (
         Arc<AdmittedCodexBinding>,

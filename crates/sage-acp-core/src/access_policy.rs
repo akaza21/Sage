@@ -29,7 +29,7 @@ pub struct NativeAccessMode {
     pub session_mode: &'static str,
 }
 
-pub const ANTIGRAVITY_ACCESS_MODES: &[NativeAccessMode] = &[
+pub(crate) const ANTIGRAVITY_ACCESS_MODES: &[NativeAccessMode] = &[
     NativeAccessMode {
         id: SessionAccessMode::Ask,
         label: "Ask each time",

@@ -20,7 +20,7 @@ use super::{
     state::session_state_text,
 };
 
-pub mod abort;
+pub(crate) mod abort;
 pub use abort::{AbortActivationCommand, ActivationAbortCategory, abort_activation};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -190,7 +190,7 @@ pub fn complete_activation(
     })
 }
 
-pub fn fail_activation(
+pub(crate) fn fail_activation(
     connection: &mut rusqlite::Connection,
     command: FailActivationCommand,
 ) -> Result<SessionMutation, StoreError> {

@@ -71,7 +71,7 @@ pub fn validate_structure(frame: &Frame) -> Result<(), StructuralError> {
     validate_structure_with_catalog(frame, || CommandWirePath::for_frame(frame.as_bytes()))
 }
 
-pub fn validate_structure_with_catalog(
+pub(crate) fn validate_structure_with_catalog(
     frame: &Frame,
     catalog: impl FnOnce() -> CommandWirePath,
 ) -> Result<(), StructuralError> {

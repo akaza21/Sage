@@ -1,5 +1,5 @@
 pub(crate) mod artifacts;
-pub mod browser;
+pub(crate) mod browser;
 #[cfg(windows)]
 mod browser_operation;
 pub(crate) mod delegation;

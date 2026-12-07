@@ -18,7 +18,7 @@ const CLOSING_PUNCTUATION: &[u8] = b".,;:!?)]}>\"'`*";
 
 /// Longest file name most filesystems allow, which bounds how far a folder
 /// beside the home folder is read.
-pub const NAME_MAX: usize = 255;
+pub(crate) const NAME_MAX: usize = 255;
 /// Most folders beside the home folder whose names run on past a space.
 const SIBLINGS_MAX: usize = 64;
 /// Most entries read beside the home folder, so a shared folder holding
@@ -94,7 +94,10 @@ impl HomePrefix {
     /// This home with the folders beside it, named as they are on disk,
     /// whose names are the home folder's followed by a space.
     #[cfg(test)]
-    pub fn with_siblings(mut self, names: impl IntoIterator<Item = impl AsRef<str>>) -> Self {
+    pub(crate) fn with_siblings(
+        mut self,
+        names: impl IntoIterator<Item = impl AsRef<str>>,
+    ) -> Self {
         self.siblings = Some(self.sibling_rests(names));
         self
     }
@@ -138,7 +141,7 @@ impl HomePrefix {
     /// Replaces each whole occurrence of the home folder with `~`, keeping the
     /// separator that follows it as written. A `file://` URL that names the
     /// home folder becomes the plain `~` path.
-    pub fn shorten<'a>(&self, text: &'a str) -> Cow<'a, str> {
+    pub(crate) fn shorten<'a>(&self, text: &'a str) -> Cow<'a, str> {
         let bytes = text.as_bytes();
         let first = self.path.as_bytes()[0];
         let mut output = String::new();

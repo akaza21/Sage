@@ -23,7 +23,7 @@ impl BoundedThread {
         Self::spawn_with_stack(name, None, task)
     }
 
-    pub fn spawn_with_stack(
+    pub(crate) fn spawn_with_stack(
         name: impl Into<String>,
         stack_size: Option<usize>,
         task: impl FnOnce() + Send + 'static,

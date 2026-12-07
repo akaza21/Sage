@@ -26,7 +26,7 @@ const DATABASE_FILE: &str = "passwords.db";
 const KEY_FILE: &str = "passwords.key";
 const LOCK_FILE: &str = "passwords.lock";
 const MAX_QUERY_BYTES: usize = 256;
-pub const IDLE_AFTER: Duration = Duration::from_secs(5 * 60);
+pub(crate) const IDLE_AFTER: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase", tag = "status")]
@@ -150,7 +150,7 @@ impl PasswordsState {
     }
 
     #[cfg(test)]
-    pub fn for_test(directory: &Path, protector: Arc<dyn KeyProtector>) -> Self {
+    pub(crate) fn for_test(directory: &Path, protector: Arc<dyn KeyProtector>) -> Self {
         Self::with_protector(directory, Some(protector))
     }
 
@@ -222,12 +222,12 @@ impl PasswordsState {
     }
 
     #[cfg(test)]
-    pub fn close_if_idle_after(&self, elapsed: Duration) -> bool {
+    pub(crate) fn close_if_idle_after(&self, elapsed: Duration) -> bool {
         self.close_if_idle(Instant::now() + elapsed).is_none()
     }
 
     #[cfg(test)]
-    pub fn is_open(&self) -> bool {
+    pub(crate) fn is_open(&self) -> bool {
         lock(&self.0.vault).is_some()
     }
 
@@ -310,7 +310,7 @@ impl PasswordsState {
     }
 
     #[cfg(test)]
-    pub fn cancel_import(&self) -> bool {
+    pub(crate) fn cancel_import(&self) -> bool {
         self.cancel_import_request()()
     }
 

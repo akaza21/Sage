@@ -6,7 +6,7 @@ use std::sync::{
 use sage_core::error::{AppError, AppResult};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EditorOperationKind {
+pub(crate) enum EditorOperationKind {
     Read,
     Snapshot,
     Terminal,
@@ -21,12 +21,12 @@ struct CoordinatorInner {
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct EditorOperationCoordinator {
+pub(crate) struct EditorOperationCoordinator {
     inner: Arc<CoordinatorInner>,
 }
 
 impl EditorOperationCoordinator {
-    pub fn issue_ticket(&self) -> AppResult<u64> {
+    pub(crate) fn issue_ticket(&self) -> AppResult<u64> {
         self.inner
             .next_ticket
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |ticket| {
@@ -36,7 +36,7 @@ impl EditorOperationCoordinator {
             .map_err(|_| AppError::ResourceLimit("editor operation ticket space exhausted".into()))
     }
 
-    pub fn execute<T>(
+    pub(crate) fn execute<T>(
         &self,
         ticket: u64,
         kind: EditorOperationKind,
@@ -74,7 +74,7 @@ impl EditorOperationCoordinator {
         result
     }
 
-    pub fn execute_project_transition<T>(
+    pub(crate) fn execute_project_transition<T>(
         &self,
         ticket: u64,
         operation: impl FnOnce() -> AppResult<T>,

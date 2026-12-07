@@ -38,7 +38,7 @@ where
 }
 
 #[tauri::command]
-pub async fn get_terminal_dock_visible(state: State<'_, AppState>) -> Result<bool, String> {
+pub(crate) async fn get_terminal_dock_visible(state: State<'_, AppState>) -> Result<bool, String> {
     run_settings(state.settings.clone(), |settings| {
         settings.terminal_dock_visible()
     })
@@ -46,7 +46,7 @@ pub async fn get_terminal_dock_visible(state: State<'_, AppState>) -> Result<boo
 }
 
 #[tauri::command]
-pub async fn set_terminal_dock_visible(
+pub(crate) async fn set_terminal_dock_visible(
     state: State<'_, AppState>,
     visible: bool,
 ) -> Result<bool, String> {
@@ -57,7 +57,7 @@ pub async fn set_terminal_dock_visible(
 }
 
 #[tauri::command]
-pub async fn set_workbench_layout(
+pub(crate) async fn set_workbench_layout(
     state: State<'_, AppState>,
     layout: sage_workbench_store::settings_store::WorkbenchLayout,
 ) -> Result<sage_workbench_store::settings_store::WorkbenchLayout, String> {
@@ -90,7 +90,9 @@ pub(crate) fn access_preferences(
 }
 
 #[tauri::command]
-pub async fn get_editor_settings(state: State<'_, AppState>) -> Result<EditorSettings, String> {
+pub(crate) async fn get_editor_settings(
+    state: State<'_, AppState>,
+) -> Result<EditorSettings, String> {
     run_settings(state.settings.clone(), |settings| {
         settings.editor_settings()
     })
@@ -98,7 +100,7 @@ pub async fn get_editor_settings(state: State<'_, AppState>) -> Result<EditorSet
 }
 
 #[tauri::command]
-pub async fn set_editor_settings(
+pub(crate) async fn set_editor_settings(
     state: State<'_, AppState>,
     changes: std::collections::BTreeMap<String, serde_json::Value>,
 ) -> Result<EditorSettings, String> {
@@ -109,7 +111,7 @@ pub async fn set_editor_settings(
 }
 
 #[tauri::command]
-pub async fn get_session_access_modes(app: AppHandle) -> Result<SessionAccessModes, String> {
+pub(crate) async fn get_session_access_modes(app: AppHandle) -> Result<SessionAccessModes, String> {
     tauri::async_runtime::spawn_blocking(move || {
         access_preferences(&app.state::<AppState>()).map_err(|error| error.to_string())
     })
@@ -118,7 +120,7 @@ pub async fn get_session_access_modes(app: AppHandle) -> Result<SessionAccessMod
 }
 
 #[tauri::command]
-pub async fn set_session_access_modes(
+pub(crate) async fn set_session_access_modes(
     state: State<'_, AppState>,
     modes: SessionAccessModes,
 ) -> Result<SessionAccessModes, String> {
@@ -129,7 +131,7 @@ pub async fn set_session_access_modes(
 }
 
 #[tauri::command]
-pub async fn get_ui_appearance(state: State<'_, AppState>) -> Result<UiAppearance, String> {
+pub(crate) async fn get_ui_appearance(state: State<'_, AppState>) -> Result<UiAppearance, String> {
     run_settings(state.settings.clone(), |settings| settings.ui_appearance()).await
 }
 
@@ -146,7 +148,7 @@ pub(crate) fn apply_window_theme(
 }
 
 #[tauri::command]
-pub async fn set_ui_appearance(
+pub(crate) async fn set_ui_appearance(
     window: tauri::Window,
     state: State<'_, AppState>,
     appearance: UiAppearance,

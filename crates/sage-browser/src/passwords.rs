@@ -1,18 +1,18 @@
-pub mod cipher;
+pub(crate) mod cipher;
 pub mod clipboard;
-pub mod csv_import;
+pub(crate) mod csv_import;
 #[cfg(test)]
 mod csv_tests;
 pub mod file_identity;
-pub mod imported_file;
-pub mod key_store;
+pub(crate) mod imported_file;
+pub(crate) mod key_store;
 pub mod origin;
 pub mod secret;
 pub mod state;
 pub mod store;
 #[cfg(test)]
 mod tests;
-pub mod vault_lock;
+pub(crate) mod vault_lock;
 
 pub use state::PasswordsState;
 

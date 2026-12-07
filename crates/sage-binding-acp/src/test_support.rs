@@ -79,7 +79,7 @@ pub fn written(runtime: &mut NativeRuntime, egress: AdapterEgress) -> Value {
     value
 }
 
-pub fn custom_runtime(label: &str) -> Fixture {
+pub(crate) fn custom_runtime(label: &str) -> Fixture {
     let root = temp_dir().join(format!(
         "sage-custom-runtime-{label}-{}",
         uuid::Uuid::new_v4()

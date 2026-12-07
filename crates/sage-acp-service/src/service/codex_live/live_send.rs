@@ -24,7 +24,7 @@ impl Lane<'_> {
             .runtime
             .for_owner(&owner)
             .inspect_err(|error| {
-                sage_acp_runtime::prompt_diagnostics::failed(
+                sage_acp_runtime::log_prompt_failed(
                     "service.runtime_owner",
                     started,
                     error,
@@ -42,7 +42,7 @@ impl Lane<'_> {
                 ))
             }
             Err(failure) => {
-                sage_acp_runtime::prompt_diagnostics::failed(
+                sage_acp_runtime::log_prompt_failed(
                     "service.host_send",
                     started,
                     &failure.error,

@@ -29,7 +29,7 @@ impl DiagnosticRings {
         self.suspended = true;
     }
 
-    pub fn push_console(&mut self, level: &str, text: &str) {
+    pub(crate) fn push_console(&mut self, level: &str, text: &str) {
         if self.suspended {
             return;
         }
@@ -49,7 +49,7 @@ impl DiagnosticRings {
         trim(&mut self.console);
     }
 
-    pub fn push_network(&mut self, method: &str, url: &str, status: u16) {
+    pub(crate) fn push_network(&mut self, method: &str, url: &str, status: u16) {
         if self.suspended {
             return;
         }

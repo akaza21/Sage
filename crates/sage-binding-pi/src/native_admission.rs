@@ -19,7 +19,7 @@ pub const PI_BINDING_ID: &str = "pi-rpc";
 const BINDING_DIGEST_DOMAIN: &[u8] = b"sage:pi-rpc:native:v1:";
 const PI_BRIDGE_ARGS: [&str; 4] = ["--mode", "rpc", "--no-builtin-tools", "--no-themes"];
 
-pub fn pi_launch_args(bridge: PathBuf) -> Vec<OsString> {
+pub(crate) fn pi_launch_args(bridge: PathBuf) -> Vec<OsString> {
     let mut args: Vec<OsString> = PI_BRIDGE_ARGS.map(OsString::from).into();
     args.extend([OsString::from("--extension"), bridge.into_os_string()]);
     args
@@ -60,7 +60,7 @@ fn engine_satisfied(engine: &str, node_version: &str) -> Option<bool> {
     sage_acp_core::node_engine::satisfies(engine, node)
 }
 
-pub fn version_admitted(version: &str) -> bool {
+pub(crate) fn version_admitted(version: &str) -> bool {
     characterise_against(version, super::bridge::install::BRIDGE_PI_VERSION).runs_tested_features()
 }
 
@@ -128,7 +128,7 @@ impl AdmittedPiBinding {
         }
     }
 
-    pub fn launch_spec_for_model(
+    pub(crate) fn launch_spec_for_model(
         &self,
         epoch: u64,
         root: sage_project::ProjectRootAuthority,
@@ -318,8 +318,8 @@ impl PiBindingRegistration {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn from_discovery_for_test(discovery: PiLaunchDiscovery) -> Self {
+    #[cfg(test)]
+    pub(crate) fn from_discovery_for_test(discovery: PiLaunchDiscovery) -> Self {
         let registration = Self::startup();
         registration.apply_discovery(discovery);
         registration

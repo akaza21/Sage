@@ -3,23 +3,23 @@ use std::collections::BTreeMap;
 use serde_json::json;
 use serde_json::{Map, Value};
 
-pub const CURATED_APPLY_FILE_TOOL_NAME: &str = "sage.apply_file";
+pub(crate) const CURATED_APPLY_FILE_TOOL_NAME: &str = "sage.apply_file";
 use sage_acp_core::host_browse::{
     CURATED_BROWSE_TOOL_NAME, admit_browse_url, admitted_browse_href_from_tool,
 };
-pub const MAX_HARNESS_BROWSE_SESSIONS: usize = 2;
+pub(crate) const MAX_HARNESS_BROWSE_SESSIONS: usize = 2;
 
 const MAX_ID_BYTES: usize = 512;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BrowseIntent {
+pub(crate) struct BrowseIntent {
     pub chat_id: String,
     pub session_id: Option<String>,
     pub url: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BrowseSession {
+pub(crate) struct BrowseSession {
     pub chat_id: String,
     pub session_id: Option<String>,
     pub href: String,
@@ -27,26 +27,26 @@ pub struct BrowseSession {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HostBrowseRequest {
+pub(crate) struct HostBrowseRequest {
     pub session_id: Option<String>,
     pub url: String,
 }
 
 #[derive(Debug, Default)]
-pub struct BrowseHost {
+pub(crate) struct BrowseHost {
     sessions: BTreeMap<String, BrowseSession>,
     next_revision: u64,
 }
 
-pub fn advertised_host_tools() -> &'static [&'static str] {
+pub(crate) fn advertised_host_tools() -> &'static [&'static str] {
     &[CURATED_APPLY_FILE_TOOL_NAME, CURATED_BROWSE_TOOL_NAME]
 }
 
-pub fn is_advertised_host_tool(name: &str) -> bool {
+pub(crate) fn is_advertised_host_tool(name: &str) -> bool {
     advertised_host_tools().contains(&name)
 }
 
-pub fn advertised_host_client_capabilities() -> Value {
+pub(crate) fn advertised_host_client_capabilities() -> Value {
     json!({
         "fs": { "readTextFile": true, "writeTextFile": false },
         "terminal": false,
@@ -54,7 +54,7 @@ pub fn advertised_host_client_capabilities() -> Value {
     })
 }
 
-pub fn parse_host_browse_request(
+pub(crate) fn parse_host_browse_request(
     method: &str,
     params: Option<&Map<String, Value>>,
 ) -> Option<HostBrowseRequest> {
@@ -75,7 +75,10 @@ pub fn parse_host_browse_request(
     })
 }
 
-pub fn host_browse_session_matches(request: &HostBrowseRequest, active_session: &str) -> bool {
+pub(crate) fn host_browse_session_matches(
+    request: &HostBrowseRequest,
+    active_session: &str,
+) -> bool {
     request
         .session_id
         .as_deref()
@@ -83,7 +86,7 @@ pub fn host_browse_session_matches(request: &HostBrowseRequest, active_session: 
 }
 
 impl BrowseHost {
-    pub fn dispatch(&mut self, intent: &BrowseIntent) -> Option<BrowseSession> {
+    pub(crate) fn dispatch(&mut self, intent: &BrowseIntent) -> Option<BrowseSession> {
         if !is_safe_id(&intent.chat_id) {
             return None;
         }
@@ -128,7 +131,7 @@ impl BrowseHost {
         Some(session)
     }
 
-    pub fn session_for_chat(&self, chat_id: &str) -> Option<&BrowseSession> {
+    pub(crate) fn session_for_chat(&self, chat_id: &str) -> Option<&BrowseSession> {
         self.sessions.get(chat_id)
     }
 }

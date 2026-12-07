@@ -64,7 +64,7 @@ impl Directory {
                 "/../sage-binding-pi/src/title_request/fixture.mjs"
             ))
             .arg(scenario)
-            .args(sage_binding_pi::title_request::TITLE_ARGS)
+            .args(sage_binding_pi::TITLE_ARGS)
             .env("TITLE_FIXTURE_DIR", &self.0);
         for key in ["PATH", "SystemRoot"] {
             if let Some(value) = std::env::var_os(key) {

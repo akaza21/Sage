@@ -22,9 +22,9 @@ const SIMULATOR_DEFAULT_MODEL_ID: &str = "sim-fast";
 pub const MAX_BOOTSTRAP_MESSAGES: i64 = 500;
 pub const MAX_BOOTSTRAP_MESSAGE_BYTES: i64 = 4 * 1024 * 1024;
 pub const MAX_SESSION_EVENTS: i64 = 5_000;
-pub const MAX_SESSION_EVENT_BYTES: i64 = 64 * 1024 * 1024;
-pub const MAX_GLOBAL_EVENTS: i64 = 50_000;
-pub const MAX_GLOBAL_EVENT_BYTES: i64 = 256 * 1024 * 1024;
+pub(crate) const MAX_SESSION_EVENT_BYTES: i64 = 64 * 1024 * 1024;
+pub(crate) const MAX_GLOBAL_EVENTS: i64 = 50_000;
+pub(crate) const MAX_GLOBAL_EVENT_BYTES: i64 = 256 * 1024 * 1024;
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

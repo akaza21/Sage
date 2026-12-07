@@ -31,7 +31,7 @@ impl AdmittedCodexBinding {
         &self.harness_version
     }
 
-    pub fn is_observed(&self) -> bool {
+    pub(crate) fn is_observed(&self) -> bool {
         self.observed.is_some()
     }
 
@@ -43,21 +43,21 @@ impl AdmittedCodexBinding {
     }
 
     #[cfg(all(windows, feature = "fixture", debug_assertions))]
-    pub fn desktop_fixture_case(&self) -> Option<&str> {
+    pub(crate) fn desktop_fixture_case(&self) -> Option<&str> {
         self.desktop_fixture
             .as_ref()
             .map(|fixture| fixture.selection.case.as_str())
     }
 
     #[cfg(all(windows, feature = "fixture", debug_assertions))]
-    pub fn desktop_fixture_project_root(&self) -> Option<&std::path::Path> {
+    pub(crate) fn desktop_fixture_project_root(&self) -> Option<&std::path::Path> {
         self.desktop_fixture
             .as_ref()
             .map(|fixture| fixture.selection.project_root.as_path())
     }
 
     #[cfg(all(windows, feature = "fixture", debug_assertions))]
-    pub fn consume_desktop_fixture(&self) -> Result<(), CodexAdmissionUnavailable> {
+    pub(crate) fn consume_desktop_fixture(&self) -> Result<(), CodexAdmissionUnavailable> {
         self.desktop_fixture
             .as_ref()
             .ok_or(CodexAdmissionUnavailable::IndependentAdmission)?
@@ -88,7 +88,7 @@ impl AdmittedCodexBinding {
         self.observed.as_ref()?.manifest.as_ref()
     }
 
-    pub fn is_same_installation(&self, other: &Self) -> bool {
+    pub(crate) fn is_same_installation(&self, other: &Self) -> bool {
         #[cfg(windows)]
         let same_manifest = self.package_manifest() == other.package_manifest();
         #[cfg(not(windows))]
@@ -100,12 +100,12 @@ impl AdmittedCodexBinding {
     }
 
     #[cfg(all(any(test, feature = "test-support"), windows))]
-    pub fn journey_test_entrypoint(&self) -> Option<&EntrypointIdentity> {
+    pub(crate) fn journey_test_entrypoint(&self) -> Option<&EntrypointIdentity> {
         self.journey_test_entrypoint.as_ref()
     }
 
     #[cfg(all(any(test, feature = "test-support"), windows))]
-    pub fn next_journey_test_case(&self) -> Option<&'static str> {
+    pub(crate) fn next_journey_test_case(&self) -> Option<&'static str> {
         self.journey_test_cases
             .as_ref()?
             .lock()

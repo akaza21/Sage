@@ -14,7 +14,7 @@ const LABELS: GitCommandLabels<'static> = GitCommandLabels {
 };
 
 #[tauri::command]
-pub async fn abort_git_in_progress(
+pub(crate) async fn abort_git_in_progress(
     state: State<'_, AppState>,
     request: GitRepositorySequenceAbortRequest,
     expected_transition_epoch: u64,

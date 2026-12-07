@@ -60,7 +60,7 @@ fn package_relative(name: impl AsRef<Path>) -> PathBuf {
         .join(name)
 }
 
-pub fn discover_pi_launch_from(
+pub(crate) fn discover_pi_launch_from(
     npm_roots: Vec<PathBuf>,
     node_paths: Vec<PathBuf>,
     limits: ProbeLimits,

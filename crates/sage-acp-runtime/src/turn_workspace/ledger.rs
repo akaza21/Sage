@@ -38,7 +38,7 @@ pub fn remember_pending(
     )
 }
 
-pub fn publish_baseline(
+pub(crate) fn publish_baseline(
     connection: &Connection,
     session: &str,
     key: &str,

@@ -103,7 +103,7 @@ pub fn reply_text(input: &str) -> String {
 }
 
 /// [`reply_text`], and whether nothing at its end waits for text after it.
-pub fn reply_text_settling(input: &str) -> prose::RedactedProse {
+pub(crate) fn reply_text_settling(input: &str) -> prose::RedactedProse {
     const REDACTED: &str = "[redacted]";
     let maximum = input
         .len()
@@ -168,7 +168,7 @@ fn redact_with(
 /// Unicode punctuation outside ASCII, such as `，`, `「` or `—`, which CJK
 /// prose puts no space after. ASCII punctuation stays inside a token, since it
 /// spells keys, flags, paths and secrets.
-pub fn breaks_a_token(character: char) -> bool {
+pub(crate) fn breaks_a_token(character: char) -> bool {
     #[cfg(test)]
     if spaces_only() {
         return character.is_whitespace();
@@ -184,7 +184,7 @@ pub fn breaks_a_token(character: char) -> bool {
 /// Characters that join a token into a secret or a path. A token holding one
 /// ends only at whitespace, since a secret or a file name may hold any
 /// punctuation or script.
-pub const TOKEN_JOINERS: [char; 5] = [':', '=', '@', '/', '\\'];
+pub(crate) const TOKEN_JOINERS: [char; 5] = [':', '=', '@', '/', '\\'];
 
 /// Most bytes read ahead for the key a token may start, as `password—backup`
 /// in `{"password—backup": …}`.
@@ -316,7 +316,7 @@ fn spaces_only() -> bool {
 /// Runs `redact` with tokens split at whitespace alone, as they were before
 /// punctuation and scripts could start one, to compare against.
 #[cfg(test)]
-pub fn with_spaces_only<T>(redact: impl FnOnce() -> T) -> T {
+pub(crate) fn with_spaces_only<T>(redact: impl FnOnce() -> T) -> T {
     SPACES_ONLY.set(true);
     let result = redact();
     SPACES_ONLY.set(false);

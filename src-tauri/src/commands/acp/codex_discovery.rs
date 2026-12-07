@@ -12,7 +12,7 @@ use super::errors::{codex_discovery_error, internal_error, safe_message};
 use super::helpers::lock_acp_context;
 
 #[tauri::command]
-pub async fn get_codex_discovery(
+pub(crate) async fn get_codex_discovery(
     state: State<'_, AppState>,
     request: GetCodexDiscoveryRequest,
 ) -> Result<CodexDiscoveryResponse, sage_acp_service::ipc::AccountReadFailure> {

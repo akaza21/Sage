@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use super::{OutgoingRequest, RequestError, RequestKind};
 
 impl OutgoingRequest {
-    pub fn skills_list(id: u64, root: &str, reload: bool) -> Result<Self, RequestError> {
+    pub(crate) fn skills_list(id: u64, root: &str, reload: bool) -> Result<Self, RequestError> {
         let params = if reload {
             json!({"cwds": [root], "forceReload": true})
         } else {
@@ -12,7 +12,7 @@ impl OutgoingRequest {
         Self::build(id, RequestKind::SkillsList, params)
     }
 
-    pub fn with_skill(self, name: &str, path: &str) -> Result<Self, RequestError> {
+    pub(crate) fn with_skill(self, name: &str, path: &str) -> Result<Self, RequestError> {
         let mut value: Value =
             serde_json::from_slice(&self.bytes).map_err(|_| RequestError::Encoding)?;
         let input = value["params"]["input"]

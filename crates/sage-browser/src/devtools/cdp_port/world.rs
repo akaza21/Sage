@@ -15,7 +15,7 @@ const FRAME_TREE_BYTES: usize = 16 * 1_048_576;
 const MAX_CHILD_FRAMES: usize = 16;
 
 #[derive(Clone, Default)]
-pub struct AgentWorld(Arc<Mutex<WorldCache>>);
+pub(crate) struct AgentWorld(Arc<Mutex<WorldCache>>);
 
 #[derive(Default)]
 struct WorldCache {
@@ -34,7 +34,7 @@ pub fn left(deadline: Instant) -> Result<Duration, BrowserFailure> {
 }
 
 impl<T: CdpTransport> CdpPort<T> {
-    pub fn in_agent_world<R>(
+    pub(crate) fn in_agent_world<R>(
         &self,
         navigation: Option<u64>,
         read_only: bool,
@@ -65,7 +65,7 @@ impl<T: CdpTransport> CdpPort<T> {
         script(context, left(deadline)?)
     }
 
-    pub fn evaluate_in_agent_world(
+    pub(crate) fn evaluate_in_agent_world(
         &self,
         navigation: Option<u64>,
         expression: &str,
@@ -170,7 +170,7 @@ impl<T: CdpTransport> CdpPort<T> {
         parse::<FrameTreeResult>(&tree).map(|tree| tree.frame_tree.frame.id)
     }
 
-    pub fn child_frame_ids(&self, deadline: Instant) -> Result<Vec<String>, BrowserFailure> {
+    pub(crate) fn child_frame_ids(&self, deadline: Instant) -> Result<Vec<String>, BrowserFailure> {
         let tree = self.send(
             true,
             "Page.getFrameTree",
@@ -184,7 +184,7 @@ impl<T: CdpTransport> CdpPort<T> {
         Ok(ids)
     }
 
-    pub fn create_isolated_world_for_frame(
+    pub(crate) fn create_isolated_world_for_frame(
         &self,
         frame_id: &str,
         deadline: Instant,

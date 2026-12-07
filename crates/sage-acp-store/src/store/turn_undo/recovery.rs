@@ -23,7 +23,7 @@ pub const RECOVER_PARKED_SQL: &str = "SELECT f.project_id,f.chat_id FROM session
 /// Reconcile the exact owner's plan inside runtime recovery's transaction.
 /// Returns whether an unsettled intent was rolled back while still mutable;
 /// the same transaction retires it before any send can pass the intent gate.
-pub fn settle_live(
+pub(crate) fn settle_live(
     tx: &Transaction<'_>,
     candidate: &super::super::RecoveryCandidate,
     now: i64,

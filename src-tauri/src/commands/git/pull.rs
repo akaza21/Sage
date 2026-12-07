@@ -13,7 +13,7 @@ const LABELS: GitCommandLabels<'static> = GitCommandLabels {
 };
 
 #[tauri::command]
-pub async fn pull_git_repository(
+pub(crate) async fn pull_git_repository(
     state: State<'_, AppState>,
     request: GitRepositoryPullRequest,
     expected_transition_epoch: u64,

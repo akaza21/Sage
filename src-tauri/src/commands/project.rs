@@ -25,7 +25,7 @@ use tracing::info;
 
 #[derive(serde::Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
-pub enum CloseStage {
+pub(crate) enum CloseStage {
     CloseRequested,
     EditorFlush,
     AppearanceFlush,
@@ -35,21 +35,21 @@ pub enum CloseStage {
 
 #[derive(serde::Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
-pub enum CloseStageStatus {
+pub(crate) enum CloseStageStatus {
     Start,
     End,
     Error,
 }
 
 #[tauri::command]
-pub fn trace_close_stage(stage: CloseStage, status: CloseStageStatus) {
+pub(crate) fn trace_close_stage(stage: CloseStage, status: CloseStageStatus) {
     info!(?stage, ?status, "Sage window close stage");
 }
 
 const MAX_TRANSITION_EPOCH: u64 = 9_007_199_254_740_991;
 
 #[tauri::command]
-pub async fn add_project_root_from_picker(
+pub(crate) async fn add_project_root_from_picker(
     app: AppHandle,
     window: Window,
     state: State<'_, AppState>,
@@ -85,7 +85,7 @@ pub async fn add_project_root_from_picker(
 }
 
 #[tauri::command]
-pub async fn ensure_local_project(
+pub(crate) async fn ensure_local_project(
     state: State<'_, AppState>,
     expected_transition_epoch: u64,
 ) -> Result<ProjectTransitionResult, String> {
@@ -103,7 +103,7 @@ pub async fn ensure_local_project(
 }
 
 #[tauri::command]
-pub async fn persist_project_layout(
+pub(crate) async fn persist_project_layout(
     state: State<'_, AppState>,
     request: ProjectLayoutRequest,
     expected_transition_epoch: u64,
@@ -114,7 +114,7 @@ pub async fn persist_project_layout(
 }
 
 #[tauri::command]
-pub async fn persist_project_layout_and_close(
+pub(crate) async fn persist_project_layout_and_close(
     window: Window,
     state: State<'_, AppState>,
     request: Option<ProjectLayoutRequest>,
@@ -163,7 +163,7 @@ pub(crate) async fn persist_project_layout_inner(
 }
 
 #[tauri::command]
-pub async fn switch_project(
+pub(crate) async fn switch_project(
     state: State<'_, AppState>,
     browser: State<'_, BrowserState>,
     request: ProjectSwitchRequest,

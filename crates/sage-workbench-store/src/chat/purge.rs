@@ -4,7 +4,7 @@ use sage_db::error::SqliteResultExt;
 
 use sage_db::database::Database;
 
-pub const HISTORY_GUARDS: [&str; 9] = [
+pub(crate) const HISTORY_GUARDS: [&str; 9] = [
     "deny_activity_delete",
     "deny_agent_session_delete",
     "deny_chat_delete",
@@ -50,7 +50,7 @@ struct SessionCharge {
     payload_bytes: i64,
 }
 
-pub trait ChatPurgeStore {
+pub(crate) trait ChatPurgeStore {
     fn purge_chat(
         &self,
         project: &str,
@@ -110,7 +110,7 @@ fn remove_image_files(database: &Database, ids: &[String]) {
     }
 }
 
-pub fn take_chat_images(
+pub(crate) fn take_chat_images(
     transaction: &Transaction<'_>,
     project: &str,
     chat: &str,

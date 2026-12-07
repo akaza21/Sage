@@ -32,7 +32,7 @@ impl PrepareTurnStore for Database {
     }
 }
 
-pub fn lookup_prepared_turn(
+pub(crate) fn lookup_prepared_turn(
     connection: &rusqlite::Connection,
     command: &PrepareTurnCommand,
 ) -> Result<Option<PreparedTurn>, StoreError> {
@@ -40,7 +40,7 @@ pub fn lookup_prepared_turn(
     duplicate_turn(connection, command, &hex_digest(payload.as_bytes()))
 }
 
-pub fn lookup_active_turn(
+pub(crate) fn lookup_active_turn(
     connection: &rusqlite::Connection,
     command: &TurnMutationCommand,
 ) -> Result<Option<TurnMutation>, StoreError> {

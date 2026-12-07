@@ -28,10 +28,10 @@ use sage_acp_service::service::registry::BindingRegistry;
 use sage_binding_codex::CodexHostPresence;
 use sage_domain::harness::HarnessInstallState;
 
-pub const SIMULATOR_DEFAULT_MODEL_ID: &str = "sim-fast";
-pub const SIMULATOR_DEEP_MODEL_ID: &str = "sim-deep";
+pub(crate) const SIMULATOR_DEFAULT_MODEL_ID: &str = "sim-fast";
+pub(crate) const SIMULATOR_DEEP_MODEL_ID: &str = "sim-deep";
 
-pub fn simulator_in_catalog() -> bool {
+pub(crate) fn simulator_in_catalog() -> bool {
     cfg!(test)
         || std::env::var_os("SAGE_SHOW_TEST_HARNESSES").as_deref()
             == Some(std::ffi::OsStr::new("1"))
@@ -42,7 +42,7 @@ fn simulator_admission(in_catalog: bool) -> Option<HarnessInstallState> {
 }
 
 #[derive(Debug, Clone)]
-pub struct HarnessCatalog {
+pub(crate) struct HarnessCatalog {
     registry: Arc<BindingRegistry>,
     discovered: DiscoveryState,
     published: PublishedReleases,

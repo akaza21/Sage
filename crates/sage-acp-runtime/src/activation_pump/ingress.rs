@@ -63,7 +63,10 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
         self.accept_optional(frame, now_millis).await
     }
 
-    pub async fn drain_stdout(&mut self, now_millis: i64) -> Result<bool, ActivationPumpError> {
+    pub(crate) async fn drain_stdout(
+        &mut self,
+        now_millis: i64,
+    ) -> Result<bool, ActivationPumpError> {
         self.ensure_live()?;
         let frame = self.decoder.drain_pending().map_err(|error| {
             self.decoder_frame_aligned = false;
@@ -79,7 +82,10 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
         self.accept_optional(frame, now_millis).await
     }
 
-    pub async fn finish_stdout(&mut self, now_millis: i64) -> Result<bool, ActivationPumpError> {
+    pub(crate) async fn finish_stdout(
+        &mut self,
+        now_millis: i64,
+    ) -> Result<bool, ActivationPumpError> {
         self.ensure_live()?;
         let frame = self.decoder.finish().map_err(|error| {
             self.decoder_frame_aligned = false;

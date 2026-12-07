@@ -6,7 +6,7 @@ use super::*;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct ScopeWire {
+pub(crate) struct ScopeWire {
     project_id: String,
     project_generation: String,
     chat_id: Option<String>,
@@ -14,14 +14,14 @@ pub struct ScopeWire {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct HandleWire {
+pub(crate) struct HandleWire {
     session_id: String,
     revision: String,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct CreateRequest {
+pub(crate) struct CreateRequest {
     scope: ScopeWire,
     columns: u16,
     rows: u16,
@@ -29,7 +29,7 @@ pub struct CreateRequest {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct WriteRequest {
+pub(crate) struct WriteRequest {
     scope: ScopeWire,
     handle: HandleWire,
     text: String,
@@ -37,7 +37,7 @@ pub struct WriteRequest {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct ResizeRequest {
+pub(crate) struct ResizeRequest {
     scope: ScopeWire,
     handle: HandleWire,
     columns: u16,
@@ -50,7 +50,7 @@ fn default_wait() -> bool {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct ReadRequest {
+pub(crate) struct ReadRequest {
     scope: ScopeWire,
     handle: HandleWire,
     cursor: String,
@@ -60,14 +60,14 @@ pub struct ReadRequest {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct CloseRequest {
+pub(crate) struct CloseRequest {
     scope: ScopeWire,
     handle: HandleWire,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct HandleResponse {
+pub(crate) struct HandleResponse {
     session_id: String,
     revision: String,
     shell_path: String,
@@ -75,7 +75,7 @@ pub struct HandleResponse {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ReadResponse {
+pub(crate) struct ReadResponse {
     bytes_base64: String,
     next_cursor: String,
     truncations: String,
@@ -83,7 +83,7 @@ pub struct ReadResponse {
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
-pub struct TerminalIpcError {
+pub(crate) struct TerminalIpcError {
     code: &'static str,
 }
 
@@ -167,7 +167,7 @@ impl HandleWire {
 }
 
 #[tauri::command]
-pub async fn terminal_create(
+pub(crate) async fn terminal_create(
     app: tauri::AppHandle,
     state: State<'_, crate::state::AppState>,
     request: CreateRequest,
@@ -195,7 +195,7 @@ pub async fn terminal_create(
 }
 
 #[tauri::command]
-pub async fn terminal_write(
+pub(crate) async fn terminal_write(
     state: State<'_, crate::state::AppState>,
     request: WriteRequest,
 ) -> Result<(), TerminalIpcError> {
@@ -210,7 +210,7 @@ pub async fn terminal_write(
 }
 
 #[tauri::command]
-pub async fn terminal_resize(
+pub(crate) async fn terminal_resize(
     state: State<'_, crate::state::AppState>,
     request: ResizeRequest,
 ) -> Result<(), TerminalIpcError> {
@@ -231,7 +231,7 @@ pub async fn terminal_resize(
 }
 
 #[tauri::command]
-pub async fn terminal_read(
+pub(crate) async fn terminal_read(
     state: State<'_, crate::state::AppState>,
     request: ReadRequest,
 ) -> Result<ReadResponse, TerminalIpcError> {
@@ -258,7 +258,7 @@ pub async fn terminal_read(
 }
 
 #[tauri::command]
-pub async fn terminal_close(
+pub(crate) async fn terminal_close(
     state: State<'_, crate::state::AppState>,
     request: CloseRequest,
 ) -> Result<(), TerminalIpcError> {

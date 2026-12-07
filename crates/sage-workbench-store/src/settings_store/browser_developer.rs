@@ -4,7 +4,7 @@ use sage_db::error::SqliteResultExt;
 
 use super::SettingsStore;
 
-pub const CDP_AUDIT_ROWS: i64 = 5_000;
+pub(crate) const CDP_AUDIT_ROWS: i64 = 5_000;
 const OMITTED: &str = "[omitted]";
 
 pub const ALLOWED_CDP_METHODS: &[&str] = &[

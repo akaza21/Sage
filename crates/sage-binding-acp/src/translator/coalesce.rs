@@ -20,7 +20,7 @@ struct BufferedSnapshot {
 }
 
 #[derive(Default)]
-pub struct StreamCoalescer {
+pub(crate) struct StreamCoalescer {
     emitted_keys: BTreeSet<String>,
     last_emitted_bytes: usize,
     last_emitted_key: Option<String>,
@@ -28,22 +28,22 @@ pub struct StreamCoalescer {
 }
 
 impl StreamCoalescer {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::default()
     }
 
-    pub fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.emitted_keys.clear();
         self.last_emitted_bytes = 0;
         self.last_emitted_key = None;
         self.pending = None;
     }
 
-    pub fn deadline(&self) -> Option<Instant> {
+    pub(crate) fn deadline(&self) -> Option<Instant> {
         self.pending.as_ref().map(|entry| entry.deadline)
     }
 
-    pub fn push(&mut self, events: Vec<AdapterEvent>, now: Instant) -> Vec<AdapterEvent> {
+    pub(crate) fn push(&mut self, events: Vec<AdapterEvent>, now: Instant) -> Vec<AdapterEvent> {
         let mut out = Vec::with_capacity(events.len() + 1);
         for event in events {
             if let Some((key, byte_len)) = streaming_text_key_and_len(&event) {
@@ -103,7 +103,7 @@ impl StreamCoalescer {
         out
     }
 
-    pub fn poll(&mut self, now: Instant) -> Option<Vec<AdapterEvent>> {
+    pub(crate) fn poll(&mut self, now: Instant) -> Option<Vec<AdapterEvent>> {
         let due = self
             .pending
             .as_ref()
@@ -117,7 +117,7 @@ impl StreamCoalescer {
         Some(vec![flushed.event])
     }
 
-    pub fn drain(&mut self) -> Vec<AdapterEvent> {
+    pub(crate) fn drain(&mut self) -> Vec<AdapterEvent> {
         let Some(flushed) = self.pending.take() else {
             return Vec::new();
         };

@@ -5,7 +5,7 @@ use sage_acp_protocol::contract::RequiredText;
 use super::{NativeProjectRoot, OutgoingRequest, RequestError, RequestKind};
 
 impl OutgoingRequest {
-    pub fn turns_list(
+    pub(crate) fn turns_list(
         id: u64,
         thread_id: &RequiredText<512>,
         cursor: Option<&str>,

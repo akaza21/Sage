@@ -66,7 +66,7 @@ impl Placeholder {
         }
     }
 
-    pub fn delete_if_empty(self) -> bool {
+    pub(crate) fn delete_if_empty(self) -> bool {
         if self
             .file
             .metadata()
