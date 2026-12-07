@@ -8,7 +8,7 @@ pub(crate) mod candidates;
 pub(crate) mod claude;
 pub(crate) mod display_versions;
 #[cfg(unix)]
-pub mod native_claude;
+pub(crate) mod native_claude;
 #[cfg(all(test, unix))]
 mod native_claude_tests;
 pub(crate) mod npm_package;
@@ -29,9 +29,9 @@ pub use display_versions::{
     DisplayVersionCache, discover_installed_harness_presence_with_overrides,
     enrich_installed_harness_versions_each_with_sources,
 };
-#[cfg(all(any(test, feature = "test-support"), windows))]
+#[cfg(any(test, feature = "test-support"))]
 pub use npm_package::npm_package_bin;
-#[cfg(windows)]
+#[cfg(any(windows, test, feature = "test-support"))]
 pub use npm_package::npm_package_bin_from_manifest;
 use parsing::parse_harness_display_version;
 #[cfg(test)]

@@ -10,7 +10,7 @@ use sage_workbench_store::EditorBufferStore;
 #[cfg(not(windows))]
 fn complete_legacy_upgrade_for_runtime(path: &Path) {
     let mut connection = Connection::open(path).unwrap();
-    crate::project_migration::migrate(&mut connection).unwrap();
+    sage_acp_store::migrate_projects(&mut connection).unwrap();
     sage_acp_store::complete_v4_upgrade_for_test(&mut connection).unwrap();
     connection.close().unwrap();
 }
@@ -115,7 +115,7 @@ fn limit_plus_one_root_sentinel_rolls_back_before_collection() {
     #[cfg(not(windows))]
     let result = {
         let mut connection = Connection::open(&path).unwrap();
-        let result = crate::project_migration::migrate(&mut connection);
+        let result = sage_acp_store::migrate_projects(&mut connection);
         connection.close().unwrap();
         result
     };
@@ -190,7 +190,7 @@ fn omitted_dirty_metadata_bytes_are_bounded_and_roll_back() {
     #[cfg(not(windows))]
     let result = {
         let mut connection = Connection::open(&path).unwrap();
-        let result = crate::project_migration::migrate(&mut connection);
+        let result = sage_acp_store::migrate_projects(&mut connection);
         connection.close().unwrap();
         result
     };

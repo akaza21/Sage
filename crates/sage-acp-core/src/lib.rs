@@ -129,9 +129,9 @@ pub use goal::{
 pub use harness_discovery::claude::node_candidates;
 #[cfg(unix)]
 pub use harness_discovery::native_claude::target;
-#[cfg(all(any(test, feature = "test-support"), windows))]
+#[cfg(any(test, feature = "test-support"))]
 pub use harness_discovery::npm_package_bin;
-#[cfg(windows)]
+#[cfg(any(windows, test, feature = "test-support"))]
 pub use harness_discovery::npm_package_bin_from_manifest;
 pub use harness_discovery::validation::authentic_descendant_file;
 pub use harness_discovery::version_probe::run_bounded_command;

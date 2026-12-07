@@ -171,7 +171,8 @@ fn non_utf8_selected_root_is_rejected_before_sqlite_persistence() {
 
     let folders = Folders::new();
     let root = folders
-        .base
+        .0
+        .path()
         .join(OsString::from_vec(b"invalid-\xff".to_vec()));
     match fs::create_dir(&root) {
         Ok(()) => {}

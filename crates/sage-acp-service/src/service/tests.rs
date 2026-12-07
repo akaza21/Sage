@@ -31,7 +31,6 @@ use sage_acp_store::{
     CompleteActivationCommand, ParkSessionCommand, PrepareTurnCommand, StartSessionCommand,
 };
 use sage_binding_codex::CodexBindingRegistration;
-#[cfg(windows)]
 use sage_db::database::Database;
 use sage_domain::{chat::ProjectLayoutRequest, project::ProjectSwitchRequest};
 use sage_project::ProjectRootAuthority;

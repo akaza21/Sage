@@ -41,6 +41,7 @@ use super::acp::{
     activate_acp_session_inner, cancel_acp_turn_inner, close_acp_session_inner,
     end_acp_session_inner, send_acp_turn_inner,
 };
+#[cfg(windows)]
 use sage_acp_core::{Prompt, PromptDispatch};
 #[cfg(windows)]
 use sage_acp_protocol::{

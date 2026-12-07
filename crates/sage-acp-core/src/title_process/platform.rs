@@ -58,7 +58,7 @@ pub(crate) fn contain(child: &Child) -> std::io::Result<TitleTree> {
     TitleTree::contain(child)
 }
 #[cfg(unix)]
-pub fn contain(child: &Child) -> std::io::Result<TitleTree> {
+pub(crate) fn contain(child: &Child) -> std::io::Result<TitleTree> {
     TitleTree::led_by(
         child
             .id()
@@ -74,7 +74,7 @@ pub(crate) fn exit_code(child: &Child) -> Option<i32> {
     (read != 0 && code != 259).then_some(code as i32)
 }
 #[cfg(unix)]
-pub fn exit_code(child: &Child) -> Option<i32> {
+pub(crate) fn exit_code(child: &Child) -> Option<i32> {
     // SAFETY: siginfo_t has a valid all-zero representation.
     let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
     // SAFETY: valid output storage; WNOWAIT preserves ownership of our child.
