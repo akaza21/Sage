@@ -13,6 +13,7 @@ const fn capture_budget_millis() -> u64 {
     sage_test_support::test_wait::BUDGET.as_millis() as u64
 }
 pub const MAX_CONCURRENT_CAPTURES: usize = 4;
+mod background;
 mod capture;
 mod edit_scope;
 mod shell_classify;
@@ -21,14 +22,24 @@ mod directory;
 mod history;
 mod ledger;
 mod terminal_capture;
+pub use background::{
+    cancel_background_capture, is_background_capture_active, publish_captured_baseline,
+    spawn_background_capture,
+};
 pub use sage_acp_store::store::workspace_settle::{
     TurnWorkspaceChange, TurnWorkspaceChanges, TurnWorkspaceOperation,
 };
-const FAILED_BASELINE_JSON: &str = r#"{"captureFailed":true}"#;
+pub const FAILED_BASELINE_JSON: &str = r#"{"captureFailed":true}"#;
+pub const PENDING_BASELINE_JSON: &str = r#"{"capturePending":true}"#;
 #[cfg(any(test, feature = "test-support"))]
 pub use capture::capture;
-pub use capture::{BaselineCapture, capture_after, capture_baseline};
-pub use ledger::{forget_unprepared, load, publish_baseline, publish_baseline_failure, remember};
+pub use capture::{
+    BaselineCapture, capture_after, capture_baseline, capture_uncached_baseline,
+    try_capture_cached_baseline,
+};
+pub use ledger::{
+    forget_unprepared, load, publish_baseline, publish_baseline_failure, remember, remember_pending,
+};
 pub use sage_acp_store::store::workspace_settle::invalidate_active;
 #[cfg(test)]
 pub(crate) use sage_acp_store::store::workspace_settle::settle_terminal;

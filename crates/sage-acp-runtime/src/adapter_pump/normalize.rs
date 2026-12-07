@@ -11,7 +11,7 @@ use super::{
     coalescer::NormalizedFact,
     error::AdapterPumpError,
     events::{DurableActivityItem, DurableAdapterEvent},
-    payload::payload_measure,
+    payload::payload_estimate_bytes,
 };
 
 mod agent_write;
@@ -90,7 +90,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                 tool_state,
                 payload,
             } if self.exact_turn(&id) && terminal.is_none() => {
-                let measured = payload_measure(&payload)?;
+                let payload_bytes = payload_estimate_bytes(&payload)?;
                 Ok(Some(NormalizedFact::new(
                     DurableAdapterEvent::Item {
                         scope: self.scope(),
@@ -98,10 +98,10 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                         lifecycle,
                         tool_state,
                         payload,
-                        payload_digest: measured.digest,
+                        payload_digest: String::new(),
                         now_millis,
                     },
-                    measured.bytes,
+                    payload_bytes,
                 )))
             }
             AdapterEvent::ChildThreadItem {
@@ -115,18 +115,18 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                 {
                     return Err(AdapterPumpError::Intent);
                 }
-                let measured = payload_measure(&payload)?;
+                let payload_bytes = payload_estimate_bytes(&payload)?;
                 Ok(Some(NormalizedFact::new(
                     DurableAdapterEvent::ChildThreadItem {
                         scope: self.scope(),
                         external_item_id: id.external_id,
                         lifecycle,
                         payload,
-                        payload_digest: measured.digest,
+                        payload_digest: String::new(),
                         child_thread_id,
                         now_millis,
                     },
-                    measured.bytes,
+                    payload_bytes,
                 )))
             }
             AdapterEvent::ChildLiveItem {
@@ -138,7 +138,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                 tool_state,
                 payload,
             } => {
-                let measured = payload_measure(&payload)?;
+                let payload_bytes = payload_estimate_bytes(&payload)?;
                 Ok(Some(NormalizedFact::new(
                     DurableAdapterEvent::ChildLiveItem {
                         scope: self.scope(),
@@ -149,10 +149,10 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                         lifecycle,
                         tool_state,
                         payload,
-                        payload_digest: measured.digest,
+                        payload_digest: String::new(),
                         now_millis,
                     },
-                    measured.bytes,
+                    payload_bytes,
                 )))
             }
             AdapterEvent::ChildTurnStatus {
@@ -218,7 +218,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                     item_tool_state,
                     payload,
                 } = *activity;
-                let measured = payload_measure(&payload)?;
+                let payload_bytes = payload_estimate_bytes(&payload)?;
                 Ok(Some(NormalizedFact::new(
                     DurableAdapterEvent::ActivityItem(Box::new(DurableActivityItem {
                         scope: self.scope(),
@@ -236,10 +236,10 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                         item_lifecycle,
                         item_tool_state,
                         payload,
-                        payload_digest: measured.digest,
+                        payload_digest: String::new(),
                         now_millis,
                     })),
-                    measured.bytes,
+                    payload_bytes,
                 )))
             }
             AdapterEvent::Usage { turn_id, payload } if self.exact_turn(&turn_id) => {
@@ -251,7 +251,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                 else {
                     return Err(AdapterPumpError::Intent);
                 };
-                let measured = payload_measure(&NormalizedPayload::Usage {
+                let payload_bytes = payload_estimate_bytes(&NormalizedPayload::Usage {
                     input_tokens,
                     output_tokens,
                     context_window,
@@ -264,7 +264,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                         context_window,
                         now_millis,
                     },
-                    measured.bytes,
+                    payload_bytes,
                 )))
             }
             AdapterEvent::TurnSpend {
@@ -357,7 +357,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         now_millis: i64,
         external_item_id: Option<ExternalId>,
     ) -> Result<Option<NormalizedFact>, AdapterPumpError> {
-        let measured = payload_measure(&payload)?;
+        let payload_bytes = payload_estimate_bytes(&payload)?;
         Ok(Some(NormalizedFact::new(
             DurableAdapterEvent::RuntimePayload {
                 scope: self.scope(),
@@ -366,10 +366,10 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                     None => self.synthetic_item_id()?,
                 },
                 payload,
-                payload_digest: measured.digest,
+                payload_digest: String::new(),
                 now_millis,
             },
-            measured.bytes,
+            payload_bytes,
         )))
     }
 

@@ -6,7 +6,11 @@ use sage_acp_protocol::{
 };
 use sage_core::limits::LIMITS;
 
-use super::{error::AdapterPumpError, events::DurableAdapterEvent};
+use super::{
+    error::AdapterPumpError,
+    events::DurableAdapterEvent,
+    payload::{finalize_event_payload, payload_measure},
+};
 
 pub(super) const FLUSH_INTERVAL_MILLIS: i64 = 50;
 pub(super) const FLUSH_PAYLOAD_BYTES: usize = 4 * 1024;
@@ -21,6 +25,7 @@ struct CommittedItemSummary {
 pub(super) struct NormalizedFact {
     pub event: DurableAdapterEvent,
     pub payload_bytes: usize,
+    pub exact_payload_bytes: Option<usize>,
 }
 
 impl NormalizedFact {
@@ -28,6 +33,7 @@ impl NormalizedFact {
         Self {
             event,
             payload_bytes,
+            exact_payload_bytes: None,
         }
     }
 }
@@ -129,10 +135,10 @@ impl PendingIngress {
             return Err(AdapterPumpError::BatchCapacity);
         }
         let mut accepted_any = false;
-        for fact in facts {
+        for mut fact in facts {
             if let Some(index) = self.replaceable_index(&fact.event) {
                 let old = &mut self.facts[index];
-                if same_item_state(&old.fact.event, &fact.event) {
+                if same_item_state(&old.fact, &fact) {
                     continue;
                 }
                 let delta_bytes = fact.payload_bytes.abs_diff(old.fact.payload_bytes);
@@ -145,7 +151,7 @@ impl PendingIngress {
                 accepted_any = true;
                 continue;
             }
-            if self.matches_committed_item(&fact.event) {
+            if self.matches_committed_item(&mut fact)? {
                 continue;
             }
             self.facts
@@ -168,11 +174,28 @@ impl PendingIngress {
 
     pub(super) fn take(&mut self) -> Result<(Vec<DurableAdapterEvent>, usize), AdapterPumpError> {
         let actual_bytes = self.actual_bytes;
-        let facts = std::mem::take(&mut self.facts);
+        let mut facts = std::mem::take(&mut self.facts);
         self.deadline_millis = None;
         self.retained_payload_bytes = 0;
         self.pending_delta_bytes = 0;
         self.actual_bytes = 0;
+        let mut exact_batch_bytes = 0usize;
+        for entry in &mut facts {
+            let exact_bytes = match finalize_event_payload(&mut entry.fact.event)? {
+                Some(bytes) => {
+                    entry.fact.exact_payload_bytes = Some(bytes);
+                    bytes
+                }
+                None => entry
+                    .fact
+                    .exact_payload_bytes
+                    .unwrap_or(entry.fact.payload_bytes),
+            };
+            exact_batch_bytes = exact_batch_bytes.saturating_add(exact_bytes);
+            if exact_batch_bytes > LIMITS.queues.journal_bytes_per_transaction as usize {
+                return Err(AdapterPumpError::BatchCapacity);
+            }
+        }
         let max_tracked = LIMITS.wire.items_per_turn as usize;
         for entry in &facts {
             if let DurableAdapterEvent::Item {
@@ -215,7 +238,7 @@ impl PendingIngress {
         self.committed_items.clear();
     }
 
-    fn matches_committed_item(&self, event: &DurableAdapterEvent) -> bool {
+    fn matches_committed_item(&self, fact: &mut NormalizedFact) -> Result<bool, AdapterPumpError> {
         let DurableAdapterEvent::Item {
             external_item_id,
             lifecycle,
@@ -223,20 +246,29 @@ impl PendingIngress {
             payload,
             payload_digest,
             ..
-        } = event
+        } = &mut fact.event
         else {
-            return false;
+            return Ok(false);
         };
         if is_pair_anchor(payload) || lifecycle.is_terminal() {
-            return false;
+            return Ok(false);
         }
-        self.committed_items
-            .get(external_item_id.as_str())
-            .is_some_and(|prev| {
-                prev.payload_digest == *payload_digest
-                    && prev.lifecycle == *lifecycle
-                    && prev.tool_state == *tool_state
-            })
+        let Some(prev) = self.committed_items.get(external_item_id.as_str()) else {
+            return Ok(false);
+        };
+        if prev.lifecycle != *lifecycle || prev.tool_state != *tool_state {
+            return Ok(false);
+        }
+        if !payload_digest.is_empty() {
+            return Ok(prev.payload_digest == *payload_digest);
+        }
+        if prev.payload_bytes != fact.payload_bytes {
+            return Ok(false);
+        }
+        let measured = payload_measure(payload)?;
+        *payload_digest = measured.digest;
+        fact.exact_payload_bytes = Some(measured.bytes);
+        Ok(prev.payload_digest == *payload_digest)
     }
 
     fn committed_item_delta(&self, fact: &NormalizedFact) -> usize {
@@ -307,25 +339,31 @@ fn is_pair_anchor(payload: &NormalizedPayload) -> bool {
     matches!(payload, NormalizedPayload::FileChangeDiff { .. })
 }
 
-fn same_item_state(left: &DurableAdapterEvent, right: &DurableAdapterEvent) -> bool {
-    match (left, right) {
+fn same_item_state(left: &NormalizedFact, right: &NormalizedFact) -> bool {
+    match (&left.event, &right.event) {
         (
             DurableAdapterEvent::Item {
                 lifecycle: left_lifecycle,
                 tool_state: left_tool,
+                payload: left_payload,
                 payload_digest: left_digest,
                 ..
             },
             DurableAdapterEvent::Item {
                 lifecycle: right_lifecycle,
                 tool_state: right_tool,
+                payload: right_payload,
                 payload_digest: right_digest,
                 ..
             },
         ) => {
-            left_lifecycle == right_lifecycle
-                && left_tool == right_tool
-                && left_digest == right_digest
+            if left_lifecycle != right_lifecycle || left_tool != right_tool {
+                return false;
+            }
+            if !left_digest.is_empty() && !right_digest.is_empty() {
+                return left_digest == right_digest;
+            }
+            left.payload_bytes == right.payload_bytes && left_payload == right_payload
         }
         _ => false,
     }
@@ -409,6 +447,47 @@ mod tests {
         assert!(matches!(
             pending.state(1_051),
             DeferredIngressState::FlushNeeded { .. }
+        ));
+    }
+
+    #[test]
+    fn escape_heavy_update_with_matching_estimate_does_not_undercount_exact_batch_bytes() {
+        let mut pending = PendingIngress::new();
+        let plain = "a".repeat(120_000);
+        let escaped = "\"".repeat(120_000);
+        let item_count = 20;
+        let initial_facts: Vec<_> = (0..item_count)
+            .map(|idx| {
+                let mut fact = text_fact(&format!("esc-{idx}"), &plain, "");
+                fact.payload_bytes =
+                    super::super::payload::payload_estimate_bytes(match &fact.event {
+                        DurableAdapterEvent::Item { payload, .. } => payload,
+                        _ => unreachable!(),
+                    })
+                    .unwrap();
+                fact
+            })
+            .collect();
+        pending.push(initial_facts, 128, 1_000).unwrap();
+        let (committed, _) = pending.take().unwrap();
+        assert_eq!(committed.len(), item_count);
+
+        let updated_facts: Vec<_> = (0..item_count)
+            .map(|idx| {
+                let mut fact = text_fact(&format!("esc-{idx}"), &escaped, "");
+                fact.payload_bytes =
+                    super::super::payload::payload_estimate_bytes(match &fact.event {
+                        DurableAdapterEvent::Item { payload, .. } => payload,
+                        _ => unreachable!(),
+                    })
+                    .unwrap();
+                fact
+            })
+            .collect();
+        pending.push(updated_facts, 128, 1_010).unwrap();
+        assert!(matches!(
+            pending.take(),
+            Err(AdapterPumpError::BatchCapacity)
         ));
     }
 }

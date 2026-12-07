@@ -12,6 +12,7 @@ struct CaptureJob {
     before: Option<WorkspaceMark>,
     ambiguous: bool,
     baseline_failed: bool,
+    baseline_pending: bool,
     skip_capture: bool,
 }
 
@@ -87,6 +88,7 @@ pub fn prepare_terminal(
         };
         let jobs = pending_scoped(&database.connection(), project, chat, session, epoch, turn)?;
         for job in jobs {
+            super::cancel_background_capture(&job.session, &job.key);
             let json = snapshot(
                 &job,
                 deadline.saturating_duration_since(std::time::Instant::now()),
@@ -137,12 +139,17 @@ fn pending(connection: &Connection, session: &str) -> Result<Vec<CaptureJob>, St
     let rows = statement
         .query_map([session], |row| {
             let baseline: Option<String> = row.get(2)?;
+            let baseline_failed = baseline.as_deref() == Some(super::FAILED_BASELINE_JSON);
+            let baseline_pending = baseline.as_deref() == Some(super::PENDING_BASELINE_JSON);
             Ok(CaptureJob {
                 session: session.to_owned(),
                 key: row.get(0)?,
                 root: row.get(1)?,
-                baseline_failed: baseline.as_deref() == Some(super::FAILED_BASELINE_JSON),
-                before: baseline.and_then(|json| serde_json::from_str(&json).ok()),
+                baseline_failed,
+                baseline_pending,
+                before: baseline
+                    .filter(|_| !baseline_failed && !baseline_pending)
+                    .and_then(|json| serde_json::from_str(&json).ok()),
                 ambiguous: row.get(3)?,
                 skip_capture: false,
             })
@@ -161,7 +168,7 @@ fn snapshot(job: &CaptureJob, budget: Duration) -> Result<String, StoreError> {
             truncated: false,
             changes: Vec::new(),
         }
-    } else if job.baseline_failed {
+    } else if job.baseline_failed || job.baseline_pending {
         TurnWorkspaceChanges::incomplete()
     } else if job.ambiguous {
         TurnWorkspaceChanges::untracked()
@@ -256,6 +263,7 @@ pub(crate) fn freeze_session_for_test(
     session: &str,
 ) -> Result<(), StoreError> {
     for job in pending(connection, session)? {
+        super::cancel_background_capture(&job.session, &job.key);
         save(connection, &job, &snapshot(&job, Duration::from_secs(5))?)?;
     }
     Ok(())
@@ -347,6 +355,7 @@ mod tests {
             before: None,
             ambiguous: false,
             baseline_failed: false,
+            baseline_pending: false,
             skip_capture: false,
         };
         save(&connection, &job, "{}").unwrap();

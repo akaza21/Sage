@@ -20,6 +20,35 @@ pub fn remember(
     root: &Path,
     mark: Option<WorkspaceMark>,
 ) -> Result<bool, StoreError> {
+    let baseline = mark.and_then(|mark| serde_json::to_string(&mark).ok());
+    remember_with_baseline_json(connection, session, key, root_id, root, baseline)
+}
+
+pub fn remember_pending(
+    connection: &mut Connection,
+    session: &str,
+    key: &str,
+    root_id: &str,
+    root: &Path,
+) -> Result<bool, StoreError> {
+    remember_with_baseline_json(
+        connection,
+        session,
+        key,
+        root_id,
+        root,
+        Some(super::PENDING_BASELINE_JSON.to_owned()),
+    )
+}
+
+fn remember_with_baseline_json(
+    connection: &mut Connection,
+    session: &str,
+    key: &str,
+    root_id: &str,
+    root: &Path,
+    baseline: Option<String>,
+) -> Result<bool, StoreError> {
     let transaction = connection.transaction()?;
     let exists: bool = transaction.query_row("SELECT EXISTS(SELECT 1 FROM acp_turn_workspace_changes WHERE session_id=?1 AND client_intent_id=?2)", params![session,key], |row| row.get(0))?;
     if exists {
@@ -49,9 +78,8 @@ pub fn remember(
         .ok_or(StoreError::Corrupt("workspace root encoding"))?;
     let overlaps: bool = transaction.query_row("SELECT EXISTS(SELECT 1 FROM acp_turn_workspace_changes WHERE root_path=?1 AND result_json IS NULL)", [root], |row| row.get(0))?;
     transaction.execute("UPDATE acp_turn_workspace_changes SET ambiguous=1 WHERE root_path=?1 AND result_json IS NULL", [root])?;
-    let baseline = mark
-        .and_then(|mark| serde_json::to_string(&mark).ok())
-        .filter(|json| json.len() + root.len() + root_id.len() <= MAX_PAYLOAD_BYTES / 2);
+    let baseline =
+        baseline.filter(|json| json.len() + root.len() + root_id.len() <= MAX_PAYLOAD_BYTES / 2);
     let bytes = MAX_PAYLOAD_BYTES as i64;
     charge(&transaction, session, bytes)?;
     transaction.execute("INSERT INTO acp_turn_workspace_changes(project_id,session_id,client_intent_id,root_id,root_path,baseline_json,ambiguous,payload_bytes) SELECT project_id,?1,?2,?3,?4,?5,?6,?7 FROM agent_sessions WHERE id=?1", params![session,key,root_id,root,baseline,overlaps,bytes])?;
@@ -70,7 +98,32 @@ pub fn publish_baseline(
     let json = mark
         .and_then(|mark| serde_json::to_string(&mark).ok())
         .filter(|json| json.len() <= MAX_PAYLOAD_BYTES / 2);
-    connection.execute("UPDATE acp_turn_workspace_changes SET baseline_json=CASE WHEN length(CAST(?3 AS BLOB))+length(CAST(root_path AS BLOB))+length(CAST(root_id AS BLOB))<=payload_bytes/2 THEN ?3 ELSE NULL END WHERE session_id=?1 AND client_intent_id=?2 AND result_json IS NULL AND terminal_json IS NULL", params![session,key,json])?;
+    connection.execute(
+        "UPDATE acp_turn_workspace_changes
+         SET baseline_json = CASE
+             WHEN ?3 IS NOT NULL AND EXISTS(
+                 SELECT 1 FROM turns t
+                 WHERE t.session_id=?1 AND t.client_intent_id=?2 AND (
+                     t.terminal_at IS NOT NULL
+                     OR EXISTS(
+                         SELECT 1 FROM items i
+                         WHERE i.session_id=t.session_id AND i.turn_id=t.id
+                           AND i.kind IN ('toolCall','toolUpdateResult','fileChangeDiff','permissionRequest','collaboration')
+                     )
+                     OR EXISTS(
+                         SELECT 1 FROM session_facts f
+                         WHERE f.session_id=t.session_id AND f.turn_id=t.id
+                           AND f.kind IN ('activityIngress','sessionActivity','permissionItem','permissionResolved','browserOperation','editDisposition')
+                     )
+                 )
+             ) THEN ?4
+             WHEN length(CAST(?3 AS BLOB))+length(CAST(root_path AS BLOB))+length(CAST(root_id AS BLOB))<=payload_bytes/2 THEN ?3
+             ELSE NULL
+         END
+         WHERE session_id=?1 AND client_intent_id=?2 AND result_json IS NULL AND terminal_json IS NULL
+           AND (baseline_json IS NULL OR baseline_json != ?4)",
+        params![session, key, json, super::FAILED_BASELINE_JSON],
+    )?;
     Ok(())
 }
 
@@ -87,9 +140,9 @@ pub fn forget_unprepared(
     connection: &Connection,
     session: &str,
     key: &str,
-) -> Result<(), StoreError> {
-    connection.execute("DELETE FROM acp_turn_workspace_changes WHERE session_id=?1 AND client_intent_id=?2 AND NOT EXISTS(SELECT 1 FROM turns WHERE session_id=?1 AND client_intent_id=?2)", params![session,key])?;
-    Ok(())
+) -> Result<bool, StoreError> {
+    let deleted = connection.execute("DELETE FROM acp_turn_workspace_changes WHERE session_id=?1 AND client_intent_id=?2 AND NOT EXISTS(SELECT 1 FROM turns WHERE session_id=?1 AND client_intent_id=?2)", params![session,key])?;
+    Ok(deleted > 0)
 }
 
 pub fn load(

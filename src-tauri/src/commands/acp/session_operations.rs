@@ -363,6 +363,8 @@ pub(crate) async fn cancel_acp_turn_inner(
     }
     let project_id = request.project_id.clone();
     let chat_id = request.chat_id.clone();
+    let session_id = request.session_id.clone();
+    let turn_id = request.turn_id.clone();
     state
         .acp
         .dispatch_session_cancel(
@@ -380,6 +382,7 @@ pub(crate) async fn cancel_acp_turn_inner(
             },
         )
         .map_err(dispatch_error)?;
+    super::turn_workspace::cancel_for_turn(state, &session_id, &turn_id);
     crate::acp::delegation::host::cancel_delegated_descendants(
         state,
         project_id.as_str(),

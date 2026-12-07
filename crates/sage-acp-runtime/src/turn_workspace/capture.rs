@@ -95,12 +95,16 @@ fn capture_from_cached_status(root: &Path) -> Option<WorkspaceMark> {
     })
 }
 
-pub async fn capture_baseline(root: &Path) -> BaselineCapture {
+pub fn try_capture_cached_baseline(root: &Path) -> Option<BaselineCapture> {
+    if Directory::root(root).is_none() {
+        return Some(BaselineCapture::Failed);
+    }
+    capture_from_cached_status(root).map(|mark| BaselineCapture::Captured(Box::new(mark)))
+}
+
+pub async fn capture_uncached_baseline(root: &Path) -> BaselineCapture {
     if Directory::root(root).is_none() {
         return BaselineCapture::Failed;
-    }
-    if let Some(mark) = capture_from_cached_status(root) {
-        return BaselineCapture::Captured(Box::new(mark));
     }
     tokio::time::timeout(CAPTURE_DEADLINE, async {
         match repository_boundary(root).await {
@@ -120,6 +124,13 @@ pub async fn capture_baseline(root: &Path) -> BaselineCapture {
     })
     .await
     .unwrap_or(BaselineCapture::Failed)
+}
+
+pub async fn capture_baseline(root: &Path) -> BaselineCapture {
+    if let Some(captured) = try_capture_cached_baseline(root) {
+        return captured;
+    }
+    capture_uncached_baseline(root).await
 }
 
 #[cfg(any(test, feature = "test-support"))]
