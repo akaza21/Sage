@@ -22,58 +22,100 @@ const RUNTIME_BUDGET_ENFORCERS = {
   backgroundHostRssP95Mb: {
     enforcer: "scripts/app-smoke.mjs",
     testFile: "scripts/app-smoke-cli.node-test.mjs",
+    producer: "scripts/collect-app-metrics.mjs",
+    ciWorkflow: ".github/workflows/main.yml",
+    ciJob: "windows-budget",
   },
   idleWorkbenchRssP95Mb: {
     enforcer: "scripts/app-smoke.mjs",
     testFile: "scripts/app-smoke-cli.node-test.mjs",
+    producer: "scripts/collect-app-metrics.mjs",
+    ciWorkflow: ".github/workflows/main.yml",
+    ciJob: "windows-budget",
   },
   activeLargeChatRssP95Mb: {
     enforcer: "scripts/app-smoke.mjs",
     testFile: "scripts/app-smoke-cli.node-test.mjs",
+    producer: "scripts/collect-app-metrics.mjs",
+    ciWorkflow: ".github/workflows/main.yml",
+    ciJob: "windows-budget",
   },
   idleCpuSingleCorePercent: {
     enforcer: "scripts/app-smoke.mjs",
     testFile: "scripts/app-smoke-cli.node-test.mjs",
+    producer: "scripts/collect-app-metrics.mjs",
+    ciWorkflow: ".github/workflows/main.yml",
+    ciJob: "windows-budget",
   },
   warmWindowP50Ms: {
     enforcer: "scripts/app-smoke.mjs",
     testFile: "scripts/app-smoke-cli.node-test.mjs",
+    producer: "scripts/collect-app-metrics.mjs",
+    ciWorkflow: ".github/workflows/main.yml",
+    ciJob: "windows-budget",
   },
   warmWindowP95Ms: {
     enforcer: "scripts/app-smoke.mjs",
     testFile: "scripts/app-smoke-cli.node-test.mjs",
+    producer: "scripts/collect-app-metrics.mjs",
+    ciWorkflow: ".github/workflows/main.yml",
+    ciJob: "windows-budget",
   },
   tabSwitchP95Ms: {
     enforcer: "tests/ui/chat-performance-budgets.spec.ts",
     testFile: "tests/ui/chat-performance-budgets.spec.ts",
+    producer: "tests/ui/chat-performance-budgets.spec.ts",
+    ciWorkflow: ".github/workflows/ci.yml",
+    ciJob: "playwright-smoke",
   },
   inputToPaintP95Ms: {
     enforcer: "tests/ui/chat-performance-budgets.spec.ts",
     testFile: "tests/ui/chat-performance-budgets.spec.ts",
+    producer: "tests/ui/chat-performance-budgets.spec.ts",
+    ciWorkflow: ".github/workflows/ci.yml",
+    ciJob: "playwright-smoke",
   },
   maxCommitsPerScrollFrame: {
     enforcer: "tests/ui/chat-performance-budgets.spec.ts",
     testFile: "tests/ui/chat-performance-budgets.spec.ts",
+    producer: "tests/ui/chat-performance-budgets.spec.ts",
+    ciWorkflow: ".github/workflows/ci.yml",
+    ciJob: "playwright-smoke",
   },
   maxCommitsPerKeystroke: {
     enforcer: "tests/ui/chat-performance-budgets.spec.ts",
     testFile: "tests/ui/chat-performance-budgets.spec.ts",
+    producer: "tests/ui/chat-performance-budgets.spec.ts",
+    ciWorkflow: ".github/workflows/ci.yml",
+    ciJob: "playwright-smoke",
   },
   maxCommitsPerStreamingUpdate: {
     enforcer: "tests/ui/chat-performance-budgets.spec.ts",
     testFile: "tests/ui/chat-performance-budgets.spec.ts",
+    producer: "tests/ui/chat-performance-budgets.spec.ts",
+    ciWorkflow: ".github/workflows/ci.yml",
+    ciJob: "playwright-smoke",
   },
   quickOpenFirstResultP95Ms: {
     enforcer: "crates/sage-workspace/tests/search_budget.rs",
     testFile: "crates/sage-workspace/tests/search_budget.rs",
+    producer: "crates/sage-workspace/tests/search_budget.rs",
+    ciWorkflow: ".github/workflows/rust.yml",
+    ciJob: "rust",
   },
   searchFirstBatchP95Ms: {
     enforcer: "crates/sage-workspace/tests/search_budget.rs",
     testFile: "crates/sage-workspace/tests/search_budget.rs",
+    producer: "crates/sage-workspace/tests/search_budget.rs",
+    ciWorkflow: ".github/workflows/rust.yml",
+    ciJob: "rust",
   },
   gitStatusP95Ms: {
     enforcer: "crates/sage-git/tests/status_budget.rs",
     testFile: "crates/sage-git/tests/status_budget.rs",
+    producer: "crates/sage-git/tests/status_budget.rs",
+    ciWorkflow: ".github/workflows/rust.yml",
+    ciJob: "rust",
   },
 };
 
@@ -294,6 +336,117 @@ function verifyKeyCoupledEnforcement(source, key, filePath, role = "enforcer") {
   );
 }
 
+function verifyRealMeasurementProducer(source, key, filePath) {
+  const stripped = stripComments(source, filePath);
+  const escapedKey = escapeRegExp(key);
+
+  if (filePath.endsWith(".rs")) {
+    const fnPattern = /\bfn\s+[A-Za-z_]\w*\s*\([^)]*\)\s*(?:->[^{]+)?\{/gu;
+    for (const match of stripped.matchAll(fnPattern)) {
+      const braceIndex = match.index + match[0].length - 1;
+      const body = extractBalancedBlock(stripped, braceIndex, "{", "}");
+      if (!body) continue;
+      if (
+        !new RegExp(
+          `read_runtime_budget_ms\\(\\s*"${escapedKey}"\\s*\\)`,
+          "u",
+        ).test(body)
+      ) {
+        continue;
+      }
+      const measuresRealTime =
+        /\bInstant::now\s*\(\s*\)/u.test(body) &&
+        /\bpercentile_95\s*\(/u.test(body) &&
+        /\bfor\b[\s\S]*?\.elapsed\(\)/u.test(body);
+      if (measuresRealTime) return true;
+    }
+    return false;
+  }
+
+  if (filePath.endsWith(".spec.ts")) {
+    return (
+      /\bpage\.goto\s*\(/u.test(stripped) &&
+      /\bpage\.evaluate\s*\(/u.test(stripped) &&
+      /\bwindow\.chatPerf\./u.test(stripped) &&
+      hasCoupledJsAssertion(stripped, key)
+    );
+  }
+
+  if (filePath.endsWith("collect-app-metrics.mjs")) {
+    const launchesRealApp =
+      /Process\]::Start/u.test(stripped) &&
+      /\bWin32_Process\b/u.test(stripped) &&
+      /\bPageFileUsage\b/u.test(stripped) &&
+      /\bKernelModeTime\b/u.test(stripped) &&
+      /\bUserModeTime\b/u.test(stripped);
+    const computesKeyFromSamples = new RegExp(
+      `\\b${escapedKey}\\s*:\\s*roundTo\\(\\s*percentile\\(`,
+      "su",
+    ).test(stripped);
+    return launchesRealApp && computesKeyFromSamples;
+  }
+
+  return false;
+}
+
+function extractWorkflowJobBlock(workflowText, jobId) {
+  const marker = `  ${jobId}:\n`;
+  const start = workflowText.indexOf(marker);
+  if (start === -1) return null;
+  const remainder = workflowText.slice(start + marker.length);
+  const nextJob = remainder.search(/^ {2}[a-z][a-z0-9-]*:\n/m);
+  const end =
+    nextJob === -1 ? workflowText.length : start + marker.length + nextJob;
+  return workflowText.slice(start, end);
+}
+
+function stripYamlComments(yamlText) {
+  return yamlText
+    .split(/\r?\n/u)
+    .filter((line) => !/^\s*#/u.test(line))
+    .join("\n");
+}
+
+function verifyCiProducerWiring(workflowText, jobId, entry) {
+  const rawBlock = extractWorkflowJobBlock(workflowText, jobId);
+  if (!rawBlock) return false;
+  const block = stripYamlComments(rawBlock);
+
+  if (entry.producer.endsWith("collect-app-metrics.mjs")) {
+    const buildsBinary = /cargo\s+build\s+-p\s+sage\b/u.test(block);
+    const collectMatch = block.match(
+      /node\s+scripts\/collect-app-metrics\.mjs\b[^\n]*--out(?:=|\s+)([^\s"']+)/u,
+    );
+    if (!buildsBinary || !collectMatch) return false;
+    const outPath = escapeRegExp(collectMatch[1]);
+    const enforcesSameMetrics = new RegExp(
+      `node\\s+scripts\\/app-smoke\\.mjs\\b[^\\n]*--metrics(?:=|\\s+)${outPath}\\b`,
+      "u",
+    ).test(block);
+    return enforcesSameMetrics;
+  }
+
+  if (entry.producer.endsWith(".spec.ts")) {
+    const escapedProducer = escapeRegExp(entry.producer);
+    return new RegExp(
+      `playwright\\s+test\\b[^\\n]*${escapedProducer}`,
+      "u",
+    ).test(block);
+  }
+
+  if (entry.producer.endsWith(".rs")) {
+    const testBinary = entry.producer.split("/").pop().replace(/\.rs$/u, "");
+    const runsWorkspace = /cargo\s+nextest\s+run\s+--workspace\b/u.test(block);
+    const excludesTest = new RegExp(
+      `not\\s*\\([^\\n]*${escapeRegExp(testBinary)}`,
+      "u",
+    ).test(block);
+    return runsWorkspace && !excludesTest;
+  }
+
+  return false;
+}
+
 test("stripComments removes line and block comments without corrupting strings or Rust lifetimes", () => {
   const jsSample = [
     'const url = "http://127.0.0.1:8080"; // expect(x).toBeLessThanOrEqual(budgets.fakeKey)',
@@ -382,7 +535,74 @@ test("verifyKeyCoupledEnforcement rejects commented-out or disconnected key refe
   );
 });
 
-test("every runtime key in docs/performance/budgets.json is read and enforced by a real key-coupled check", () => {
+test("verifyRealMeasurementProducer and verifyCiProducerWiring reject fake or unwired producers", () => {
+  const fakeCollector = [
+    "export function buildMetricsReport() {",
+    "  return { backgroundHostRssP95Mb: 10 };",
+    "}",
+  ].join("\n");
+  assert.equal(
+    verifyRealMeasurementProducer(
+      fakeCollector,
+      "backgroundHostRssP95Mb",
+      "scripts/collect-app-metrics.mjs",
+    ),
+    false,
+  );
+
+  const constantRustTest = [
+    "fn fake_budget() {",
+    '    let budget_ms = read_runtime_budget_ms("gitStatusP95Ms");',
+    "    assert!(1.0 <= budget_ms);",
+    "}",
+  ].join("\n");
+  assert.equal(
+    verifyRealMeasurementProducer(
+      constantRustTest,
+      "gitStatusP95Ms",
+      "crates/sage-git/tests/status_budget.rs",
+    ),
+    false,
+  );
+
+  const unwiredWorkflow = [
+    "jobs:",
+    "  windows-budget:",
+    "    runs-on: windows-latest",
+    "    steps:",
+    "      - run: npm run test:budgets:windows",
+    "      # - run: node scripts/collect-app-metrics.mjs --out work/perf/app-metrics.json",
+    "      # - run: node scripts/app-smoke.mjs --metrics work/perf/app-metrics.json --metrics-only",
+  ].join("\n");
+  assert.equal(
+    verifyCiProducerWiring(
+      unwiredWorkflow,
+      "windows-budget",
+      RUNTIME_BUDGET_ENFORCERS.backgroundHostRssP95Mb,
+    ),
+    false,
+  );
+
+  const mismatchedWorkflow = [
+    "jobs:",
+    "  windows-budget:",
+    "    runs-on: windows-latest",
+    "    steps:",
+    "      - run: cargo build -p sage --release",
+    "      - run: node scripts/collect-app-metrics.mjs --out work/perf/a.json",
+    "      - run: node scripts/app-smoke.mjs --metrics work/perf/b.json --metrics-only",
+  ].join("\n");
+  assert.equal(
+    verifyCiProducerWiring(
+      mismatchedWorkflow,
+      "windows-budget",
+      RUNTIME_BUDGET_ENFORCERS.backgroundHostRssP95Mb,
+    ),
+    false,
+  );
+});
+
+test("every runtime key in docs/performance/budgets.json has BOTH a key-coupled enforcer AND a CI-wired real measurement producer", () => {
   const parsed = JSON.parse(readFileSync(budgetsPath, "utf8"));
   const runtimeKeys = Object.keys(parsed.runtime ?? {}).sort();
   const mappedKeys = Object.keys(RUNTIME_BUDGET_ENFORCERS).sort();
@@ -391,7 +611,7 @@ test("every runtime key in docs/performance/budgets.json is read and enforced by
   assert.deepEqual(
     mappedKeys,
     runtimeKeys,
-    "every runtime key in docs/performance/budgets.json must map to an enforcing test",
+    "every runtime key in docs/performance/budgets.json must map to an enforcing test and real producer",
   );
 
   const fileCache = new Map();
@@ -401,7 +621,7 @@ test("every runtime key in docs/performance/budgets.json is read and enforced by
       assert.equal(
         existsSync(absolute),
         true,
-        `enforcing file does not exist: ${relativePath}`,
+        `referenced file does not exist: ${relativePath}`,
       );
       fileCache.set(relativePath, readFileSync(absolute, "utf8"));
     }
@@ -409,19 +629,36 @@ test("every runtime key in docs/performance/budgets.json is read and enforced by
   };
 
   for (const key of runtimeKeys) {
-    const { enforcer, testFile } = RUNTIME_BUDGET_ENFORCERS[key];
-    const enforcerSource = readSource(enforcer);
-    const testSource = readSource(testFile);
+    const entry = RUNTIME_BUDGET_ENFORCERS[key];
+    const enforcerSource = readSource(entry.enforcer);
+    const testSource = readSource(entry.testFile);
+    const producerSource = readSource(entry.producer);
+    const workflowSource = readSource(entry.ciWorkflow);
 
     assert.equal(
-      verifyKeyCoupledEnforcement(enforcerSource, key, enforcer, "enforcer"),
+      verifyKeyCoupledEnforcement(
+        enforcerSource,
+        key,
+        entry.enforcer,
+        "enforcer",
+      ),
       true,
-      `${enforcer} must read budgets.json and enforce runtime.${key} with a key-coupled assertion`,
+      `${entry.enforcer} must read budgets.json and enforce runtime.${key} with a key-coupled assertion`,
     );
     assert.equal(
-      verifyKeyCoupledEnforcement(testSource, key, testFile, "test"),
+      verifyKeyCoupledEnforcement(testSource, key, entry.testFile, "test"),
       true,
-      `${testFile} must assert runtime.${key} with a key-coupled check`,
+      `${entry.testFile} must assert runtime.${key} with a key-coupled check`,
+    );
+    assert.equal(
+      verifyRealMeasurementProducer(producerSource, key, entry.producer),
+      true,
+      `${entry.producer} must produce real measurements for runtime.${key}`,
+    );
+    assert.equal(
+      verifyCiProducerWiring(workflowSource, entry.ciJob, entry),
+      true,
+      `${entry.ciWorkflow} job ${entry.ciJob} must wire real producer ${entry.producer} into CI enforcement for runtime.${key}`,
     );
   }
 });

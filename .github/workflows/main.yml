@@ -44,11 +44,12 @@ jobs:
       save_cache: false
 
   # The browser-backed Node budget tests (`npm run test:budgets:windows`),
-  # including the Chat performance envelope in a real Chromium.
+  # including the Chat performance envelope in a real Chromium, plus real
+  # desktop binary runtime metrics collected against the compiled `sage.exe`.
   windows-budget:
     name: Windows budget lane
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -57,11 +58,22 @@ jobs:
         with:
           node-version: "22.13.0"
           cache: npm
+      - uses: ./.github/actions/rust-setup
+        with:
+          save-cache: "false"
       - run: npm ci
       - name: Provision the bundled Chromium the app smoke CLI tests drive
         run: npx playwright install chromium
       - name: Run the Windows budget lane
         run: npm run test:budgets:windows
+      - name: Build desktop frontend assets
+        run: npm run build
+      - name: Build compiled Sage desktop binary
+        run: cargo build -p sage --release --features custom-protocol --locked
+      - name: Collect real desktop runtime metrics
+        run: node scripts/collect-app-metrics.mjs --binary target/release/sage.exe --out work/perf/app-metrics.json
+      - name: Enforce desktop runtime budgets against docs/performance/budgets.json
+        run: node scripts/app-smoke.mjs --metrics work/perf/app-metrics.json --metrics-only
 
   # The real-browser security lanes. Each drives a browser that the Rust test
   # phases cannot: WebView2 (a remote page probing Tauri IPC, popups, TLS,
