@@ -49,53 +49,24 @@ fn read_snapshot(
 }
 
 pub fn verify_current_owner(
-    connection: &rusqlite::Connection,
+    connection: &sage_db::Connection,
     expected_revision: sage_acp_protocol::contract::ProjectionRevision,
     diff_ref: &DiffRef,
 ) -> Result<(), SnapshotReadError> {
-    let current: bool = connection
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM chats c JOIN chat_session_heads h
-             ON h.project_id=c.project_id AND h.chat_id=c.id
-             WHERE c.project_id=?1 AND c.id=?2 AND h.session_id=?3 AND c.projection_revision=?4)",
-            rusqlite::params![
-                diff_ref.project_id,
-                diff_ref.chat_id,
-                diff_ref.session_id,
-                expected_revision.get() as i64
-            ],
-            |row| row.get(0),
-        )
-        .map_err(|_| SnapshotReadError::Corrupt)?;
-    if !current {
-        return Err(SnapshotReadError::Stale);
-    }
-    Ok(())
+    sage_acp_store::store::service_queries::verify_diff_snapshot_owner(
+        connection,
+        expected_revision,
+        diff_ref,
+    )
 }
 
 fn read_owned(
-    connection: &rusqlite::Connection,
+    connection: &sage_db::Connection,
     project_id: &SageProjectId,
     diff_ref: &DiffRef,
 ) -> Result<SnapshotData, SnapshotReadError> {
-    let mut statement = connection
-        .prepare("SELECT id FROM project_roots WHERE project_id=?1 ORDER BY ordinal,id LIMIT 9")
-        .map_err(|_| SnapshotReadError::Corrupt)?;
-    let roots = statement
-        .query_map([project_id.as_str()], |row| row.get::<_, String>(0))
-        .map_err(|_| SnapshotReadError::Corrupt)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|_| SnapshotReadError::Corrupt)?;
-    if roots.is_empty() || roots.len() > 8 {
-        return Err(SnapshotReadError::Corrupt);
-    }
-    let roots = roots
-        .into_iter()
-        .map(|root| {
-            sage_acp_protocol::contract::SageRootId::parse(root)
-                .map_err(|_| SnapshotReadError::Corrupt)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let roots =
+        sage_acp_store::store::service_queries::snapshot_project_roots(connection, project_id)?;
     sage_acp_store::store::read_snapshot(connection, diff_ref, &roots)
 }
 

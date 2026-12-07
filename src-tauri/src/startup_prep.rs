@@ -3,7 +3,8 @@ use std::{fs, path::PathBuf, time::Instant};
 use sage_core::error::{AppError, AppResult};
 use sage_db::database::Database;
 
-use crate::{launch_profile::LaunchProfile, launch_trace, settings_store::SettingsStore};
+use crate::{launch_profile::LaunchProfile, launch_trace};
+use sage_workbench_store::settings_store::SettingsStore;
 
 pub(crate) struct ParallelStores {
     pub database: AppResult<Database>,
@@ -17,7 +18,7 @@ pub(crate) fn open_parallel_stores(profile: &LaunchProfile) -> ParallelStores {
     let (settings, passwords, parallel_prep_ms, database) = std::thread::scope(|scope| {
         let prep_handle = scope.spawn(move || {
             let started = Instant::now();
-            sage_binding_pi::bridge::install::use_profile_copy(
+            sage_acp_service::service::registry::use_pi_bridge_profile_copy(
                 pi_bridge_resources(),
                 durable_dir.join("pi-bridge"),
             );
@@ -56,7 +57,7 @@ pub(crate) fn open_parallel_stores(profile: &LaunchProfile) -> ParallelStores {
 
 fn pi_bridge_resources() -> Option<PathBuf> {
     if cfg!(any(test, debug_assertions)) && (cfg!(test) || tauri::is_dev()) {
-        return sage_binding_pi::bridge::install::checkout_root();
+        return sage_acp_service::service::registry::pi_bridge_checkout_root();
     }
     let package = tauri::utils::PackageInfo {
         name: "Sage".into(),

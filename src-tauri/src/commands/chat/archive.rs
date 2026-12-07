@@ -4,11 +4,8 @@ use std::{
 };
 
 use sage_core::error::AppResult;
-use sage_db::error::SqliteResultExt;
 use tauri::{Manager, State};
 
-use crate::chat::archive::ChatArchiveStore;
-use crate::chat::archive::delete::ArchivedChatDeleteStore;
 use crate::{
     commands::chat::{execute_chat_transition, failed_transition},
     state::AppState,
@@ -19,6 +16,8 @@ use sage_domain::{
     chat::{ChatDeleteRequest, ChatLifecycleRequest},
     project::ProjectTransitionResult,
 };
+use sage_workbench_store::chat::archive::ChatArchiveStore;
+use sage_workbench_store::chat::archive::delete::ArchivedChatDeleteStore;
 
 #[derive(Debug, Default)]
 pub struct ArchiveReleases {
@@ -101,7 +100,7 @@ pub async fn delete_chat(
 }
 
 fn still_archived(state: &AppState, project: &SageProjectId, chat: &SageChatId) -> bool {
-    crate::chat::archive::is_archived_chat(
+    sage_workbench_store::chat::archive::is_archived_chat(
         &state.database.connection(),
         project.as_str(),
         chat.as_str(),
@@ -148,7 +147,7 @@ fn archived_identity(
     state: &AppState,
     request: &ChatDeleteRequest,
 ) -> AppResult<Option<(SageProjectId, SageChatId)>> {
-    let archived = crate::chat::archive::is_archived_chat(
+    let archived = sage_workbench_store::chat::archive::is_archived_chat(
         &state.database.connection(),
         &request.project_id,
         &request.chat_id,
@@ -197,31 +196,20 @@ pub(crate) async fn delete_chat_inner(
         if let Err(error) = state.settings.mark_chat_unread(&chat_id) {
             tracing::warn!(?error, "deleted Chat's read mark remains");
         }
-        crate::settings_store::forget_removed_chat_access(&state.database, &state.settings);
+        sage_workbench_store::settings_store::forget_removed_chat_access(
+            &state.database,
+            &state.settings,
+        );
     }
     result
 }
 
 pub(crate) fn forget_read_marks_of_deleted_chats(
     database: &sage_db::database::Database,
-    settings: &crate::settings_store::SettingsStore,
+    settings: &sage_workbench_store::settings_store::SettingsStore,
 ) {
     let outcome = settings.chat_read_mark_ids().and_then(|marked| {
-        let connection = database.connection();
-        let mut missing = Vec::new();
-        for chat in marked {
-            let exists: bool = connection
-                .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM chats WHERE id=?1)",
-                    [&chat],
-                    |row| row.get(0),
-                )
-                .db()?;
-            if !exists {
-                missing.push(chat);
-            }
-        }
-        drop(connection);
+        let missing = sage_workbench_store::chat_queries::missing_chat_ids(database, marked)?;
         settings.forget_chat_read_marks(&missing)
     });
     match outcome {

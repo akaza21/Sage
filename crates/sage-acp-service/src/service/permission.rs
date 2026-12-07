@@ -12,7 +12,6 @@ use sage_acp_runtime::{HostError, JournalLane};
 use sage_acp_store::store::{RequestStateCommand, StoreMutation};
 
 use super::AcpService;
-use rusqlite::OptionalExtension;
 
 pub struct PermissionDecisionIntent {
     pub project_id: SageProjectId,
@@ -94,11 +93,16 @@ impl AcpService {
         request_id: &SageServerRequestId,
     ) -> Result<Option<NormalizedPayload>, HostError> {
         let epoch = i64::try_from(owner.runtime_epoch.get()).map_err(|_| HostError::Intent)?;
-        let payload_json: Option<String> = self.database.connection().query_row(
-            "SELECT normalized_payload_json FROM server_requests WHERE id=?1 AND project_id=?2 AND chat_id=?3 AND session_id=?4 AND turn_id=?5 AND runtime_epoch=?6 AND kind='permission' AND state IN ('received','asked')",
-            rusqlite::params![request_id.as_str(), owner.project_id.as_str(), owner.chat_id.as_str(), owner.session_id.as_str(), turn_id.as_str(), epoch],
-            |row| row.get(0),
-        ).optional().map_err(|_| HostError::RecoveryRequired)?;
+        let payload_json = sage_acp_store::store::service_queries::pending_permission_payload_json(
+            &self.database.connection(),
+            request_id.as_str(),
+            owner.project_id.as_str(),
+            owner.chat_id.as_str(),
+            owner.session_id.as_str(),
+            turn_id.as_str(),
+            epoch,
+        )
+        .map_err(|_| HostError::RecoveryRequired)?;
         Ok(payload_json
             .as_deref()
             .and_then(|json| serde_json::from_str::<NormalizedPayload>(json).ok()))

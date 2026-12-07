@@ -65,9 +65,12 @@ fn a_disabled_handle_records_nothing_and_reports_reads_unavailable() {
     history.record_title("browser-1", "A");
     assert_eq!(
         history.page(String::new(), None, 1).unwrap_err(),
-        UNAVAILABLE
+        BrowsingHistoryError::Unavailable
     );
-    assert_eq!(history.clear().unwrap_err(), UNAVAILABLE);
+    assert_eq!(
+        history.clear().unwrap_err(),
+        BrowsingHistoryError::Unavailable
+    );
 }
 
 #[test]
@@ -80,9 +83,12 @@ fn a_store_that_cannot_open_drops_writes_and_fails_reads_without_panicking() {
     history.record_visit("browser-1", "https://a.example/", None);
     assert_eq!(
         history.page(String::new(), None, 1).unwrap_err(),
-        UNAVAILABLE
+        BrowsingHistoryError::Unavailable
     );
-    assert_eq!(history.remove(vec![1]).unwrap_err(), UNAVAILABLE);
+    assert_eq!(
+        history.remove(vec![1]).unwrap_err(),
+        BrowsingHistoryError::Unavailable
+    );
 }
 
 #[test]

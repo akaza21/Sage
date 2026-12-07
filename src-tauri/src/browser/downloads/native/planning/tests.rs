@@ -2,8 +2,8 @@ use std::{path::Path, sync::mpsc, time::Duration};
 
 use super::super::choice::Step;
 use super::*;
-use crate::settings_store::DownloadFolderRecord;
 use sage_browser::downloads::{folder, worker};
+use sage_workbench_store::settings_store::DownloadFolderRecord;
 
 fn request(folder: &Path, name: &str) -> Request {
     Request::new(

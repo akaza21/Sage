@@ -1,4 +1,4 @@
-use rusqlite::{Connection, OptionalExtension, params};
+use sage_db::Connection;
 
 use crate::transcript_quote::Prompt;
 use sage_acp_core::{prompt::is_leading_slash_command, redaction::text::redact_prose_hiding_paths};
@@ -35,28 +35,18 @@ fn needs_carry_context(
     chat_id: &str,
     session_id: &str,
 ) -> bool {
-    let has_turns: bool = connection
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM turns WHERE project_id=?1 AND chat_id=?2 AND session_id=?3)",
-            params![project_id, chat_id, session_id],
-            |row| row.get(0),
-        )
-        .unwrap_or(true);
+    let has_turns = sage_acp_store::store::service_queries::session_has_turns(
+        connection, project_id, chat_id, session_id,
+    )
+    .unwrap_or(true);
     if has_turns {
         return false;
     }
-    let carry: Option<i64> = connection
-        .query_row(
-            "SELECT json_extract(payload_json, '$.carryContext')
-             FROM session_facts
-             WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND kind='sessionHarnessSwitch'
-             ORDER BY sequence DESC LIMIT 1",
-            params![project_id, chat_id, session_id],
-            |row| row.get(0),
-        )
-        .optional()
-        .ok()
-        .flatten();
+    let carry = sage_acp_store::store::service_queries::session_switch_carry_context(
+        connection, project_id, chat_id, session_id,
+    )
+    .ok()
+    .flatten();
     carry == Some(1)
 }
 
@@ -66,28 +56,16 @@ fn build_handoff_preamble(
     chat_id: &str,
     current_session_id: &str,
 ) -> Option<String> {
-    let mut statement = connection
-        .prepare(concat!(
-            "SELECT i.kind, i.payload_json
-             FROM items i
-             JOIN agent_sessions s ON s.id = i.session_id
-             JOIN turns t ON t.id = i.turn_id
-             WHERE i.project_id=?1 AND i.chat_id=?2 AND i.session_id<>?3
-               AND i.origin='primary' AND i.kind IN ('text','userPrompt')
-               AND i.payload_bytes <= 262144
-               AND ",
-            sage_acp_store::store::turn_undo::visible_turn!("i.session_id", "i.turn_id"),
-            " ORDER BY s.ordinal DESC, t.ordinal DESC, i.ordinal DESC LIMIT 24"
-        ))
-        .ok()?;
-    let rows = statement
-        .query_map(params![project_id, chat_id, current_session_id], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })
-        .ok()?;
+    let rows = sage_acp_store::store::service_queries::prior_session_text_items(
+        connection,
+        project_id,
+        chat_id,
+        current_session_id,
+    )
+    .ok()?;
 
     let mut entries: Vec<(&'static str, String)> = Vec::new();
-    for row in rows.flatten() {
+    for row in rows {
         let Some((role, raw)) = extract_text_entry(&row.0, &row.1) else {
             continue;
         };

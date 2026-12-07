@@ -1,4 +1,3 @@
-use crate::project_registry::ProjectRegistryStore;
 use crate::state::AppState;
 use sage_acp_protocol::{
     contract::{SageAgentSessionId, SageChatId, SageProjectId},
@@ -9,6 +8,7 @@ use sage_acp_service::{
     prompt_mentions::{MentionRoot, Mentions, mention_tokens, resolve},
     transcript_quote::Prompt,
 };
+use sage_workbench_store::project_registry::ProjectRegistryStore;
 use sage_workspace::Workspace;
 
 use super::super::errors::{internal_error, store_error};
@@ -62,7 +62,7 @@ pub(super) async fn resolve_mentions(
                         &root.absolute_path,
                     )
                     .ok()?,
-                    name: crate::project_registry::folder_name(&root.absolute_path),
+                    name: sage_workbench_store::project_registry::folder_name(&root.absolute_path),
                 })
             })
             .collect();

@@ -66,7 +66,7 @@ pub(crate) async fn close_browser_tab(
                     downloads::cancel_native(&webview, ids)?;
                     #[cfg(not(windows))]
                     let _ = ids;
-                    Ok(())
+                    Ok::<(), String>(())
                 },
             ) {
                 tracing::warn!(

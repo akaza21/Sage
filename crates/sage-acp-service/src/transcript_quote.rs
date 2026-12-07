@@ -30,7 +30,7 @@ impl From<QuoteSourceMismatch> for super::ipc::AcpIpcError {
 }
 
 pub fn validate_quote_sources(
-    connection: &rusqlite::Connection,
+    connection: &sage_db::Connection,
     project_id: &sage_acp_protocol::contract::SageProjectId,
     contexts: &AttachedContexts,
 ) -> Result<(), QuoteSourceMismatch> {
@@ -46,23 +46,17 @@ pub fn validate_quote_sources(
 }
 
 pub fn validate_quote_source(
-    connection: &rusqlite::Connection,
+    connection: &sage_db::Connection,
     project_id: &str,
     quote: &TranscriptQuoteContext,
 ) -> Result<(), QuoteSourceMismatch> {
-    use rusqlite::OptionalExtension;
-    let payload: Option<String> = connection
-        .query_row(
-            concat!(
-                "SELECT i.payload_json FROM items i
-                 WHERE i.project_id=?1 AND i.turn_id=?2 AND i.id=?3 AND i.kind='text' AND ",
-                sage_acp_store::store::turn_undo::visible_turn!("i.session_id", "i.turn_id")
-            ),
-            rusqlite::params![project_id, quote.source_turn_id, quote.source_item_id],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(|_| QuoteSourceMismatch)?;
+    let payload = sage_acp_store::store::service_queries::visible_text_item_payload(
+        connection,
+        project_id,
+        &quote.source_turn_id,
+        &quote.source_item_id,
+    )
+    .map_err(|_| QuoteSourceMismatch)?;
     let text = payload
         .as_deref()
         .and_then(assistant_text)

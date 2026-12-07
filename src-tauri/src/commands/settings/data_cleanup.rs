@@ -4,13 +4,15 @@ use tauri::State;
 
 use crate::{
     commands::chat::{execute_chat_transition, failed_transition},
-    data_cleanup::{CleanupOutcome, CleanupScope, DataCleanupStore, MAX_RELEASED_CHATS},
-    data_cleanup_stale::{StaleChatStore, stale_scope},
     state::AppState,
 };
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 use sage_acp_service::service::explicit_close_deadline;
 use sage_domain::project::ProjectTransitionResult;
+use sage_workbench_store::{
+    data_cleanup::{CleanupOutcome, CleanupScope, DataCleanupStore, MAX_RELEASED_CHATS},
+    data_cleanup_stale::{StaleChatStore, stale_scope},
+};
 
 #[tauri::command]
 pub async fn delete_archived_chats(
@@ -141,7 +143,10 @@ pub(crate) async fn clean_up(
             &state.database,
             &state.settings,
         );
-        crate::settings_store::forget_removed_chat_access(&state.database, &state.settings);
+        sage_workbench_store::settings_store::forget_removed_chat_access(
+            &state.database,
+            &state.settings,
+        );
     }
     result
 }

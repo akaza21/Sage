@@ -11,7 +11,6 @@ use std::time::Duration;
 
 use tauri::State;
 
-use crate::session_events::SessionEventStore;
 use crate::{
     harnesses::{HarnessCatalog, SIMULATOR_DEFAULT_MODEL_ID},
     state::AppState,
@@ -21,6 +20,7 @@ use sage_domain::{
     chat::SimulatorTurnResult,
     harness::{HarnessDefinition, ModelOption},
 };
+use sage_workbench_store::session_events::SessionEventStore;
 
 const MAX_PROMPT_BYTES: usize = 100_000;
 

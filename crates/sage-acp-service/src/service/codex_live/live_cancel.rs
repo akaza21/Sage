@@ -130,17 +130,12 @@ impl Lane<'_> {
     }
 
     fn runtime_has_completed_turn(&self, owner: &RuntimeOwner) -> bool {
-        self.database
-            .connection()
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM turns WHERE session_id=?1 AND runtime_epoch=?2 AND state='completed')",
-                rusqlite::params![
-                    owner.session_id.as_str(),
-                    owner.runtime_epoch.get() as i64
-                ],
-                |row| row.get::<_, i64>(0),
-            )
-            .is_ok_and(|exists| exists != 0)
+        sage_acp_store::store::service_queries::session_runtime_has_completed_turn(
+            &self.database.connection(),
+            owner.session_id.as_str(),
+            owner.runtime_epoch.get() as i64,
+        )
+        .unwrap_or(false)
     }
 
     pub(crate) fn park_after_cancel_zero(

@@ -1,5 +1,3 @@
-use rusqlite::OptionalExtension;
-
 use super::host::McpListenerGuard;
 use sage_acp_core::mcp::McpAdmission;
 use sage_acp_protocol::scheduler::RuntimeOwner;
@@ -9,21 +7,10 @@ pub fn session_state(
     database: &sage_db::database::Database,
     owner: &RuntimeOwner,
 ) -> BrowserMcpSessionState {
-    let row = database
-        .connection()
-        .query_row(
-            "SELECT s.state,e.state FROM agent_sessions s
-         LEFT JOIN session_runtime_epochs e ON e.session_id=s.id AND e.runtime_epoch=?4
-         WHERE s.project_id=?1 AND s.chat_id=?2 AND s.id=?3",
-            rusqlite::params![
-                owner.project_id.as_str(),
-                owner.chat_id.as_str(),
-                owner.session_id.as_str(),
-                owner.runtime_epoch.get() as i64
-            ],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
-        )
-        .optional();
+    let row = sage_acp_store::store::service_queries::browser_mcp_session_state_row(
+        &database.connection(),
+        owner,
+    );
     match row {
         Ok(Some((session, Some(epoch))))
             if matches!(

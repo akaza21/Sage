@@ -29,3 +29,16 @@ pub enum StoreError {
     #[error("{0}")]
     RepositoryBusy(super::repository_pause::RepositoryPause),
 }
+
+impl StoreError {
+    pub fn sqlite_failure_details(&self) -> Option<(String, String, &str)> {
+        match self {
+            Self::Database(rusqlite::Error::SqliteFailure(sqlite, message)) => Some((
+                format!("{:?}", sqlite.code),
+                sqlite.extended_code.to_string(),
+                message.as_deref().unwrap_or("none"),
+            )),
+            _ => None,
+        }
+    }
+}

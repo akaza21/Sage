@@ -11,8 +11,6 @@ use sage_db::error::SqliteResultExt;
 use uuid::Uuid;
 
 use super::*;
-use crate::chat::lifecycle::create::ChatCreateStore;
-use crate::project_registry::create::ProjectCreateStore;
 use crate::workbench::persistence::store::WorkbenchStore;
 use crate::{editor_runtime::coordination::EditorOperationKind, state::AppState};
 use sage_domain::{
@@ -20,6 +18,8 @@ use sage_domain::{
     file_operations::RenameProjectFileRequest,
     resource::ResourceRef,
 };
+use sage_workbench_store::chat::lifecycle::create::ChatCreateStore;
+use sage_workbench_store::project_registry::create::ProjectCreateStore;
 
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 use crate::commands::project::persist_project_layout_inner;

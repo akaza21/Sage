@@ -120,8 +120,12 @@ test("package resources admit only the pinned Pi bridge bytes", async () => {
   }
 });
 
-const { isPureDataModule, sourceSecurityErrors, testDoubleStructErrors } =
-  await import("./check-policy.mjs");
+const {
+  crateUntypedResultErrors,
+  isPureDataModule,
+  sourceSecurityErrors,
+  testDoubleStructErrors,
+} = await import("./check-policy.mjs");
 
 for (const [description, source] of [
   [
@@ -437,7 +441,17 @@ test("workspaceLayeringErrors enforces binding isolation, upward layering, and o
       dependencies: [
         layerDep("sage-binding-pi"),
         layerDep("sage-acp-store"),
+        layerDep("sage-workbench-store"),
         layerDep("sage-acp-service"),
+      ],
+    },
+    {
+      name: "sage-workbench-store",
+      dependencies: [
+        layerDep("sage-acp-runtime"),
+        layerDep("sage-acp-service"),
+        layerDep("sage-browser"),
+        layerDep("sage-binding-acp"),
       ],
     },
     {
@@ -468,9 +482,14 @@ test("workspaceLayeringErrors enforces binding isolation, upward layering, and o
     "sage-acp-runtime may not depend on binding crate sage-binding-codex.",
     "sage-binding-acp may not depend on sibling binding crate sage-binding-pi.",
     "sage-binding-acp may not depend upward on sage-acp-store.",
+    "sage-binding-acp may not depend upward on sage-workbench-store.",
     "sage-binding-acp may not depend upward on sage-acp-service.",
     "sage-browser may not depend on sage-acp-service.",
     "sage-browser may not depend on the app shell crate sage.",
+    "sage-workbench-store may not depend upward on sage-acp-runtime.",
+    "sage-workbench-store may not depend upward on sage-acp-service.",
+    "sage-workbench-store may not depend upward on sage-browser.",
+    "sage-workbench-store may not depend on binding crate sage-binding-acp.",
   ]);
 
   // Temporary allowlist only exempts named edges, never sibling or shell deps.
@@ -488,10 +507,73 @@ test("workspaceLayeringErrors enforces binding isolation, upward layering, and o
       "sage-acp-runtime may not depend upward on sage-browser.",
       "sage-acp-runtime may not depend on binding crate sage-binding-codex.",
       "sage-binding-acp may not depend on sibling binding crate sage-binding-pi.",
+      "sage-binding-acp may not depend upward on sage-workbench-store.",
       "sage-binding-acp may not depend upward on sage-acp-service.",
       "sage-browser may not depend on the app shell crate sage.",
+      "sage-workbench-store may not depend upward on sage-acp-runtime.",
+      "sage-workbench-store may not depend upward on sage-acp-service.",
+      "sage-workbench-store may not depend upward on sage-browser.",
+      "sage-workbench-store may not depend on binding crate sage-binding-acp.",
     ],
   );
+});
+
+test("workspaceLayeringErrors rejects direct normal binding deps in sage while permitting dev-deps", () => {
+  const meta = layerMetadata([
+    {
+      name: "sage",
+      dependencies: [
+        layerDep("sage-acp-service"),
+        layerDep("sage-binding-codex"),
+        layerDep("sage-binding-acp", { kind: "dev" }),
+      ],
+    },
+  ]);
+
+  assert.deepEqual(workspaceLayeringErrors(meta, new Set()), [
+    "sage may not depend directly on binding crate sage-binding-codex (route through sage-acp-service).",
+  ]);
+});
+
+test("workspaceLayeringErrors rejects non-optional rusqlite in sage, sage-acp-runtime, and sage-acp-service", () => {
+  const meta = layerMetadata([
+    {
+      name: "sage",
+      dependencies: [layerDep("rusqlite")],
+    },
+    {
+      name: "sage-acp-runtime",
+      dependencies: [
+        layerDep("rusqlite"),
+        layerDep("rusqlite", { kind: "dev" }),
+      ],
+    },
+    {
+      name: "sage-acp-service",
+      dependencies: [layerDep("rusqlite")],
+    },
+    {
+      name: "sage-workbench-store",
+      dependencies: [layerDep("rusqlite")],
+    },
+  ]);
+
+  assert.deepEqual(workspaceLayeringErrors(meta, new Set()), [
+    "sage may not take a non-optional normal dependency on rusqlite (route SQL through sage-acp-store or sage-workbench-store).",
+    "sage-acp-runtime may not take a non-optional normal dependency on rusqlite (route SQL through sage-acp-store or sage-workbench-store).",
+    "sage-acp-service may not take a non-optional normal dependency on rusqlite (route SQL through sage-acp-store or sage-workbench-store).",
+  ]);
+
+  const optionalMeta = layerMetadata([
+    {
+      name: "sage-acp-service",
+      dependencies: [
+        layerDep("rusqlite", { optional: true }),
+        layerDep("rusqlite", { kind: "dev" }),
+      ],
+    },
+  ]);
+  assert.deepEqual(workspaceLayeringErrors(optionalMeta, new Set()), []);
 });
 
 test("workspaceLayeringErrors accepts the current workspace cargo metadata", () => {
@@ -551,5 +633,97 @@ test("crateManifestHygieneErrors requires workspace lints and doctest = false", 
     crateManifestHygieneErrors("crates/sage-example/Cargo.toml", commentedOut)
       .length,
     2,
+  );
+});
+
+test("crateUntypedResultErrors rejects untyped Result<_, String> and Result<_, ()> on crate public APIs", () => {
+  assert.deepEqual(
+    crateUntypedResultErrors(
+      "crates/sage-demo/src/api.rs",
+      "pub fn open() -> Result<u32, String> { Ok(1) }\npub async fn close() -> Result<Vec<Option<u32>>, ()> { Ok(vec![]) }\npub fn std_err() -> Result<(), std::string::String> { Ok(()) }",
+    ),
+    [
+      "crates/sage-demo/src/api.rs exposes untyped Result<_, String> on pub fn open; return a typed crate error instead.",
+      "crates/sage-demo/src/api.rs exposes untyped Result<_, ()> on pub fn close; return a typed crate error instead.",
+      "crates/sage-demo/src/api.rs exposes untyped Result<_, std::string::String> on pub fn std_err; return a typed crate error instead.",
+    ],
+  );
+  assert.deepEqual(
+    crateUntypedResultErrors(
+      "crates/sage-demo/src/host.rs",
+      "pub trait Host {\n  fn link(&self, url: &str) -> Result<(), String>;\n  fn close(&self) -> HostFuture<Result<(), String>>;\n  fn ping(&self) -> Result<(), ()>;\n}",
+    ),
+    [
+      "crates/sage-demo/src/host.rs exposes untyped Result<_, String> on pub trait fn link; return a typed crate error instead.",
+      "crates/sage-demo/src/host.rs exposes untyped Result<_, String> on pub trait fn close; return a typed crate error instead.",
+      "crates/sage-demo/src/host.rs exposes untyped Result<_, ()> on pub trait fn ping; return a typed crate error instead.",
+    ],
+  );
+  for (const source of [
+    "pub fn open() -> Result<u32, ApiError> { Ok(1) }",
+    "pub trait Host { fn link(&self) -> Result<(), HostError>; }",
+    "pub(crate) fn internal() -> Result<(), String> { Ok(()) }",
+    "fn private_helper() -> Result<(), ()> { Ok(()) }",
+    "trait PrivateTrait { fn run(&self) -> Result<(), String>; }",
+    "pub fn callback<F: FnOnce() -> Result<(), String>>(_f: F) -> Result<(), ApiError> { Ok(()) }",
+    "pub fn tuple_ret() -> Vec<(&'static str, u32)> { vec![] }\nfn priv_err() -> Result<(), String> { Ok(()) }",
+    "#[cfg(test)]\nmod tests { pub fn helper() -> Result<(), String> { Ok(()) } }",
+    "#[cfg(test)]\npub fn helper() -> Result<(), ()> { Ok(()) }",
+    "// pub fn commented() -> Result<(), String>",
+    'const DOC: &str = "pub fn quoted() -> Result<(), ()>";',
+  ]) {
+    assert.deepEqual(
+      crateUntypedResultErrors("crates/sage-demo/src/api.rs", source),
+      [],
+      source,
+    );
+  }
+  for (const file of [
+    "src-tauri/src/commands/ipc.rs",
+    "crates/sage-demo/src/api_tests.rs",
+    "crates/sage-demo/src/tests/api.rs",
+    "crates/sage-demo/src/test_support/api.rs",
+    "crates/sage-test-support/src/api.rs",
+    "crates/sage-demo/tests/api.rs",
+  ]) {
+    assert.deepEqual(
+      crateUntypedResultErrors(
+        file,
+        "pub fn open() -> Result<(), String> { Ok(()) }",
+      ),
+      [],
+      file,
+    );
+  }
+  assert.deepEqual(
+    crateUntypedResultErrors(
+      "crates/sage-demo/src/api.rs",
+      [
+        "pub fn multiline_string() -> Result<",
+        "  u32,",
+        "  String,",
+        "> { Ok(1) }",
+        "pub fn multiline_unit() -> Result<",
+        "  u32,",
+        "  (),",
+        "> { Ok(1) }",
+        "pub fn alloc_err() -> Result<(), ::alloc::string::String> { Ok(()) }",
+        "pub fn fn_ptr_ok() -> Result<fn() -> u32, String> { Err(String::new()) }",
+      ].join("\n"),
+    ),
+    [
+      "crates/sage-demo/src/api.rs exposes untyped Result<_, String> on pub fn multiline_string; return a typed crate error instead.",
+      "crates/sage-demo/src/api.rs exposes untyped Result<_, ()> on pub fn multiline_unit; return a typed crate error instead.",
+      "crates/sage-demo/src/api.rs exposes untyped Result<_, alloc::string::String> on pub fn alloc_err; return a typed crate error instead.",
+      "crates/sage-demo/src/api.rs exposes untyped Result<_, String> on pub fn fn_ptr_ok; return a typed crate error instead.",
+    ],
+  );
+  assert.deepEqual(
+    crateUntypedResultErrors(
+      "crates/sage-demo/src/test_only.rs",
+      "pub fn open() -> Result<(), String> { Ok(()) }",
+      new Set(["crates/sage-demo/src/test_only.rs"]),
+    ),
+    [],
   );
 });

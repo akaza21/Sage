@@ -1,12 +1,12 @@
 use std::fs;
 
 use super::*;
-use crate::project_registry::create::ProjectCreateStore;
 use crate::workbench::persistence::store::WorkbenchStore;
 use sage_domain::file_operations::GitFileMutationErrorKind;
 use sage_domain::resource::ResourceRef;
 use sage_git::process::GitCommandCounts;
 use sage_git::test_fixture::git;
+use sage_workbench_store::project_registry::create::ProjectCreateStore;
 
 #[test]
 fn three_hundred_paths_use_one_preflight_one_mutation_and_one_refresh() {

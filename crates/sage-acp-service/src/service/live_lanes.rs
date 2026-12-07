@@ -22,27 +22,7 @@ pub fn explicit_close_deadline() -> Instant {
     Instant::now() + sage_acp_core::process::graceful_exit::close_budget()
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ChatRuntimeRelease {
-    TurnRunning,
-    LaneBusy,
-    Unsettled,
-    ControlRunning,
-}
-
-impl ChatRuntimeRelease {
-    pub fn message(self, action: &str) -> String {
-        match self {
-            Self::TurnRunning => format!("Stop this Chat's running turn before {action} it"),
-            Self::LaneBusy | Self::Unsettled => {
-                format!("This Chat's agent is still shutting down; try {action} it again")
-            }
-            Self::ControlRunning => {
-                format!("This Chat's agent is still answering a request; try {action} it again")
-            }
-        }
-    }
-}
+pub use sage_acp_core::runtime::ChatRuntimeRelease;
 
 pub(super) type RecoveryCell = Arc<Mutex<Option<PendingCodexRecovery>>>;
 
@@ -388,11 +368,15 @@ impl AcpService {
         &self,
         owner: &RuntimeOwner,
     ) -> Option<sage_acp_protocol::intent::CapabilitySnapshotV1> {
-        self.database.connection().query_row(
-            "SELECT capabilities_json FROM agent_sessions WHERE project_id=?1 AND chat_id=?2 AND id=?3 AND external_session_id IS NOT NULL",
-            rusqlite::params![owner.project_id.as_str(), owner.chat_id.as_str(), owner.session_id.as_str()],
-            |row| row.get::<_, String>(0),
-        ).ok().and_then(|json| serde_json::from_str(&json).ok())
+        sage_acp_store::store::service_queries::external_session_capabilities_json(
+            &self.database.connection(),
+            owner.project_id.as_str(),
+            owner.chat_id.as_str(),
+            owner.session_id.as_str(),
+        )
+        .ok()
+        .flatten()
+        .and_then(|json| serde_json::from_str(&json).ok())
     }
 }
 

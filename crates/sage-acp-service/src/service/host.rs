@@ -11,6 +11,7 @@ use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_db::database::Database;
 
 use super::AcpService;
+pub use crate::error::AcpHostError;
 use sage_acp_core::mcp::McpAdmission;
 
 pub type HostFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
@@ -18,7 +19,7 @@ pub type HostFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 pub trait AcpHost: Send + Sync + 'static {
     fn service(&self) -> &AcpService;
     fn spawn(&self, task: HostFuture<()>);
-    fn open_external_link(&self, url: &str) -> Result<(), String>;
+    fn open_external_link(&self, url: &str) -> Result<(), AcpHostError>;
     fn retire_preview_owner(&self, owner: &RuntimeOwner) -> bool;
     fn attach_agents_mcp(
         &self,
@@ -31,8 +32,8 @@ pub trait AcpHost: Send + Sync + 'static {
         database: &Database,
         owner: &RuntimeOwner,
     ) -> Option<(McpAdmission, McpListenerGuard)>;
-    fn close_browser_tab(&self, label: String) -> HostFuture<Result<(), String>>;
-    fn close_browser_tab_for_shutdown(&self, label: &str) -> Result<(), String>;
+    fn close_browser_tab(&self, label: String) -> HostFuture<Result<(), AcpHostError>>;
+    fn close_browser_tab_for_shutdown(&self, label: &str) -> Result<(), AcpHostError>;
     fn quarantine_browser_tab(&self, label: &str);
     fn clear_browser_highlight(&self, label: &str);
     fn emit_browser_agent_control(&self, tab: &str);

@@ -91,14 +91,11 @@ pub(crate) fn next_runtime_epoch(
     database: &sage_db::database::Database,
     session: &sage_acp_protocol::contract::SageAgentSessionId,
 ) -> Result<sage_acp_protocol::contract::RuntimeEpoch, CodexSessionError> {
-    let latest: i64 = database
-        .connection()
-        .query_row(
-            "SELECT COALESCE(MAX(runtime_epoch),0) FROM session_runtime_epochs WHERE session_id=?1",
-            [session.as_str()],
-            |row| row.get(0),
-        )
-        .map_err(|_| CodexSessionError::Intent)?;
+    let latest = sage_acp_store::store::service_queries::session_max_runtime_epoch(
+        &database.connection(),
+        session.as_str(),
+    )
+    .map_err(|_| CodexSessionError::Intent)?;
     latest
         .checked_add(1)
         .and_then(|next| u64::try_from(next).ok())

@@ -23,13 +23,13 @@ fn interleave_hide(cover: bool) {
         visibility
             .reveal(|| {
                 shown.set(true);
-                Ok(())
+                Ok::<(), std::convert::Infallible>(())
             })
             .unwrap();
         visibility
             .reveal(|| {
                 focused.set(true);
-                Ok(())
+                Ok::<(), std::convert::Infallible>(())
             })
             .unwrap();
     }
@@ -40,7 +40,7 @@ fn interleave_hide(cover: bool) {
     visibility
         .reveal(|| {
             shown.set(true);
-            Ok(())
+            Ok::<(), std::convert::Infallible>(())
         })
         .unwrap();
     assert!(shown.get());
@@ -59,7 +59,9 @@ fn a_cover_between_zoom_sample_and_release_keeps_the_page_hidden() {
 #[test]
 fn an_unplaced_webview_cannot_be_revealed_by_a_release() {
     let visibility = PageVisibility::default();
-    visibility.reveal(|| panic!("unplaced page shown")).unwrap();
+    visibility
+        .reveal(|| -> Result<(), std::convert::Infallible> { panic!("unplaced page shown") })
+        .unwrap();
 }
 
 #[test]

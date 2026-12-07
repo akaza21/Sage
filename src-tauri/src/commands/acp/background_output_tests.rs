@@ -1,4 +1,5 @@
 use super::*;
+use rusqlite::params;
 use sage_acp_core::background_output::{file_identity, remember};
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SafeText, SageAgentSessionId, SageChatId, SageProjectId},

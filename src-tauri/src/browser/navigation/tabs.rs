@@ -115,6 +115,7 @@ impl<T> BrowserTabs<T> {
             .ok_or("browser tab unavailable")?
             .nav
             .traverse(direction)
+            .map_err(|error| error.to_string())
     }
 
     pub(in crate::browser) fn cancel_traversal(&mut self, label: &str) {

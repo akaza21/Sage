@@ -1,5 +1,7 @@
 use super::*;
 use crate::turn_workspace::{capture, freeze_session_for_test, invalidate_active, settle_terminal};
+use rusqlite::params;
+use sage_acp_store::store::workspace_settle::MAX_ACTIVE_BASELINES;
 use sage_core::limits::LIMITS;
 
 fn connection(path: &Path) -> Connection {

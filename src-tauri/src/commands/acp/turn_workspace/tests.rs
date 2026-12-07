@@ -1,9 +1,9 @@
 use super::*;
-use crate::chat::lifecycle::create::ChatCreateStore;
-use crate::project_registry::create::ProjectCreateStore;
 use crate::workbench::persistence::store::WorkbenchStore;
 use sage_acp_protocol::{contract::ProjectionRevision, intent::BindingId};
 use sage_acp_store::store::{StartSessionCommand, start_session};
+use sage_workbench_store::chat::lifecycle::create::ChatCreateStore;
+use sage_workbench_store::project_registry::create::ProjectCreateStore;
 
 #[tokio::test]
 async fn optional_baseline_releases_transition_before_waiting_and_never_blocks_send_on_capacity() {

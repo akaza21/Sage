@@ -1,5 +1,5 @@
 #[cfg(all(windows, feature = "acp-fixture"))]
-use crate::project_registry::ProjectRegistryStore;
+use crate::project_registry::ProjectRootAuthorityStore;
 use crate::state::AppState;
 use sage_acp_service::ipc::{
     AcpIpcError, AcpMutationResponse, ActivateAcpSessionRequest, StartAcpSessionRequest,
@@ -217,7 +217,6 @@ fn root_unavailable() -> AcpIpcError {
 mod tests {
     use super::super::helpers::session_capabilities;
     use super::*;
-    use crate::project_registry::create::ProjectCreateStore;
     use crate::workbench::persistence::store::WorkbenchStore;
     use sage_acp_protocol::{
         contract::{ClientIntentId, RequiredText, RuntimeEpoch, SageChatId, SageProjectId},
@@ -227,6 +226,7 @@ mod tests {
         ActivateSessionCommand, CompleteActivationCommand, StartSessionCommand, activate_session,
         complete_activation, start_session,
     };
+    use sage_workbench_store::project_registry::create::ProjectCreateStore;
 
     #[test]
     fn prompt_resources_come_from_the_session_row_of_that_chat() {

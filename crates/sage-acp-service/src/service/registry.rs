@@ -8,7 +8,7 @@ use sage_binding_acp::{
     OpenCodeBindingRegistration,
 };
 use sage_binding_codex::{
-    CODEX_BINDING_ID, CODEX_SCHEMA_SHA256, CodexAdmissionUnavailable, CodexBindingRegistration,
+    CODEX_BINDING_ID, CODEX_SCHEMA_SHA256, CodexBindingRegistration,
     startup_codex_binding_registration,
 };
 
@@ -24,6 +24,13 @@ mod record;
 mod record_reason;
 mod record_root;
 pub use record_root::CodexRootAuthorityStore;
+mod shell_facade;
+pub use shell_facade::{
+    CodexAdmissionUnavailable, ExecutableRefusal, canonical_access_binding_key,
+    check_custom_acp_executable, known_commands, observe_codex_host_present,
+    pi_bridge_checkout_root, prompt_image_bounds, requires_prompt_image_echo_fit,
+    use_pi_bridge_profile_copy,
+};
 mod standard_acp;
 pub use record::TitleCapability;
 use record::{Admission, AdmittedBinding, RootPolicy};

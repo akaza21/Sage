@@ -1,6 +1,7 @@
 use tauri::State;
 
-use crate::{settings_store::BrowserPreferences, state::AppState};
+use crate::state::AppState;
+use sage_workbench_store::settings_store::BrowserPreferences;
 
 #[tauri::command]
 pub(crate) async fn browser_preferences(

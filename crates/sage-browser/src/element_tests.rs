@@ -54,7 +54,7 @@ fn element() -> BrowserElement {
 fn rejected(change: impl FnOnce(&mut BrowserElement)) -> String {
     let mut element = element();
     change(&mut element);
-    validate(&element).unwrap_err()
+    validate(&element).unwrap_err().to_string()
 }
 
 #[test]
@@ -188,7 +188,7 @@ fn a_tag_with_a_pseudo_class_would_read_as_a_url_scheme_and_is_refused() {
     page.positional = "html > body > form > button:first-child".into();
     assert_eq!(
         pick(&page, "button", "", "browser-1", "https://e.com/"),
-        Err("browser element selector unavailable".into())
+        Err(ElementError::SelectorUnavailable)
     );
 }
 
@@ -248,10 +248,7 @@ fn every_text_field_admits_its_limit_and_rejects_one_byte_more() {
         set(&mut at_limit, "a".repeat(limit));
         assert_eq!(validate(&at_limit), Ok(()), "{field} at its limit");
         set(&mut at_limit, "a".repeat(limit + 1));
-        assert_eq!(
-            validate(&at_limit),
-            Err(format!("browser element {field} rejected"))
-        );
+        assert_eq!(validate(&at_limit), Err(ElementError::FieldRejected(field)));
     }
     let url = |length: usize| {
         let base = "https://example.com/";
@@ -262,10 +259,7 @@ fn every_text_field_admits_its_limit_and_rejects_one_byte_more() {
     assert_eq!(element.url.len(), URL_BYTES);
     assert_eq!(validate(&element), Ok(()));
     element.url = url(URL_BYTES + 2);
-    assert_eq!(
-        validate(&element),
-        Err("browser element url rejected".into())
-    );
+    assert_eq!(validate(&element), Err(ElementError::FieldRejected("url")));
 }
 
 #[test]
@@ -390,7 +384,7 @@ fn a_whole_entry_over_eight_kib_is_rejected() {
     element.url = format!("https://example.com/{}", "f/".repeat(1000));
     assert_eq!(
         validate(&element),
-        Err("browser element entry rejected".into())
+        Err(ElementError::FieldRejected("entry"))
     );
 }
 

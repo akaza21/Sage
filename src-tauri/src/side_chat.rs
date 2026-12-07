@@ -1,9 +1,10 @@
-use crate::chat::lifecycle::create::ChatCreateStore;
-use crate::side_chat_storage::SideChatStore;
 use crate::state::AppState;
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 use sage_db::database::Database;
 use sage_domain::{chat::ProjectLayoutRequest, project::ProjectTransitionResult};
+use sage_workbench_store::chat::lifecycle::create::ChatCreateStore;
+use sage_workbench_store::project_registry::ProjectRegistryStore;
+use sage_workbench_store::side_chat_storage::SideChatStore;
 use tauri::{Manager, State};
 
 #[tauri::command]
@@ -40,14 +41,9 @@ fn owned_side_chat(
     if !chat_id.starts_with(sage_acp_core::chat_title::SIDE_CHAT_ID_PREFIX) {
         return Err("not a temporary Chat".into());
     }
-    let active: Option<String> = state
+    let active = state
         .database
-        .connection()
-        .query_row(
-            "SELECT active_project_id FROM app_state WHERE singleton=1",
-            [],
-            |row| row.get(0),
-        )
+        .active_project_id()
         .map_err(|error| error.to_string())?;
     if active.as_deref() != Some(project_id) {
         return Err("Side chat belongs to a different Project".into());
@@ -57,7 +53,7 @@ fn owned_side_chat(
 
 fn finish_close(
     database: &sage_db::database::Database,
-    settings: &crate::settings_store::SettingsStore,
+    settings: &sage_workbench_store::settings_store::SettingsStore,
     project_id: &str,
     chat_id: &str,
     dont_ask_again: bool,
@@ -65,7 +61,7 @@ fn finish_close(
     database
         .remove_side_chat(project_id, chat_id)
         .map_err(|error| error.to_string())?;
-    crate::settings_store::forget_removed_chat_access(database, settings);
+    sage_workbench_store::settings_store::forget_removed_chat_access(database, settings);
     if dont_ask_again {
         settings
             .set_confirm_close_side_chat(false)
@@ -106,15 +102,9 @@ pub async fn close_side_chat(
     .map_err(|_| "Side chat shutdown is unsettled; try closing again".to_owned())?
     .map_err(|error| format!("Side chat shutdown is unsettled: {error:?}"))?;
     let mut epoch = state.project_transitions.lock().await;
-    let exists: bool = state
-        .database
-        .connection()
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM chats WHERE project_id=?1 AND id=?2)",
-            rusqlite::params![project_id, chat_id],
-            |row| row.get(0),
-        )
-        .map_err(|error| error.to_string())?;
+    let exists =
+        sage_workbench_store::chat_queries::chat_exists(&state.database, &project_id, &chat_id)
+            .map_err(|error| error.to_string())?;
     if !exists {
         return Err("This side chat was already closed".into());
     }
@@ -125,7 +115,10 @@ pub async fn close_side_chat(
         &project_id,
         &chat_id,
     )?;
-    let running: bool = state.database.connection().query_row("SELECT EXISTS(SELECT 1 FROM session_runtime_epochs WHERE project_id=?1 AND chat_id=?2 AND state IN ('starting','running','terminating'))", rusqlite::params![project_id,chat_id], |row| row.get(0)).map_err(|error| error.to_string())?;
+    let running = state
+        .database
+        .chat_has_live_runtime_epoch(&project_id, &chat_id)
+        .map_err(|error| error.to_string())?;
     if running {
         return Err("Side chat shutdown is unsettled; try closing again".into());
     }
@@ -155,7 +148,7 @@ pub async fn get_confirm_close_side_chat(state: State<'_, AppState>) -> Result<b
 }
 
 async fn get_confirm_close_side_chat_async(
-    settings: &crate::settings_store::SettingsStore,
+    settings: &sage_workbench_store::settings_store::SettingsStore,
 ) -> Result<bool, String> {
     let settings = settings.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -189,32 +182,31 @@ async fn list_side_chats_async(database: &Database) -> Result<Vec<SideChatSummar
 }
 
 fn list_side_chats_inner(database: &Database) -> Result<Vec<SideChatSummary>, String> {
-    let connection = database.connection();
-    let mut statement = connection.prepare("SELECT w.id,w.project_id,json_extract(w.metadata_json,'$.parentChatId'),EXISTS(SELECT 1 FROM turns t WHERE t.project_id=w.project_id AND t.chat_id=w.id AND t.state NOT IN ('completed','cancelled','failed','interrupted','deliveryUnknown')) FROM workbench_tabs w WHERE w.kind='chat' AND json_extract(w.metadata_json,'$.ephemeral')=1 ORDER BY w.id LIMIT 9").map_err(|error| error.to_string())?;
-    let rows = statement
-        .query_map([], |row| {
-            Ok(SideChatSummary {
-                id: row.get(0)?,
-                project_id: row.get(1)?,
-                parent_chat_id: row.get(2)?,
-                running: row.get(3)?,
-            })
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<Result<Vec<_>, _>>()
+    let rows = database
+        .list_side_chat_rows()
         .map_err(|error| error.to_string())?;
     if rows.len() > 8 {
         return Err("temporary Chat registry exceeds eight".into());
     }
-    Ok(rows)
+    Ok(rows
+        .into_iter()
+        .map(
+            |(id, project_id, parent_chat_id, running)| SideChatSummary {
+                id,
+                project_id,
+                parent_chat_id: parent_chat_id.unwrap_or_default(),
+                running,
+            },
+        )
+        .collect())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chat::lifecycle::create::ChatCreateStore;
-    use crate::project_registry::create::ProjectCreateStore;
     use crate::workbench::persistence::store::WorkbenchStore;
+    use sage_workbench_store::chat::lifecycle::create::ChatCreateStore;
+    use sage_workbench_store::project_registry::create::ProjectCreateStore;
 
     #[tokio::test]
     async fn side_chat_lookup_reports_parent_and_running_and_refuses_overflow() {
@@ -230,7 +222,7 @@ mod tests {
         let add_side = || {
             let mut connection = database.connection();
             let transaction = connection.transaction().unwrap();
-            let id = crate::chat::lifecycle::insert_new_chat(
+            let id = sage_workbench_store::chat::lifecycle::insert_new_chat(
                 &transaction,
                 &project,
                 true,
@@ -291,7 +283,8 @@ mod tests {
         let root = std::env::temp_dir().join(format!("sage-side-confirm-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let settings =
-            crate::settings_store::SettingsStore::open(&root.join("settings.db")).unwrap();
+            sage_workbench_store::settings_store::SettingsStore::open(&root.join("settings.db"))
+                .unwrap();
         assert!(get_confirm_close_side_chat_async(&settings).await.unwrap());
         settings.set_confirm_close_side_chat(false).unwrap();
         assert!(!get_confirm_close_side_chat_async(&settings).await.unwrap());
@@ -305,7 +298,8 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let database = crate::database::open_database(&root.join("sage.db")).unwrap();
         let settings =
-            crate::settings_store::SettingsStore::open(&root.join("settings.db")).unwrap();
+            sage_workbench_store::settings_store::SettingsStore::open(&root.join("settings.db"))
+                .unwrap();
         database.create_project_with_chat(&root).unwrap();
         let snapshot = database.bootstrap_snapshot().unwrap();
         let project = snapshot.project.as_ref().unwrap().id.clone();
@@ -347,7 +341,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("sage-side-grant-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let database = crate::database::open_database(&root.join("sage.db")).unwrap();
-        let settings = crate::settings_store::SettingsStore::in_memory().unwrap();
+        let settings = sage_workbench_store::settings_store::SettingsStore::in_memory().unwrap();
         let project = database.create_project_with_chat(&root).unwrap().id;
         let parent = database
             .bootstrap_snapshot()
@@ -357,7 +351,7 @@ mod tests {
         let side = {
             let mut connection = database.connection();
             let transaction = connection.transaction().unwrap();
-            let id = crate::chat::lifecycle::insert_new_chat(
+            let id = sage_workbench_store::chat::lifecycle::insert_new_chat(
                 &transaction,
                 &project,
                 true,

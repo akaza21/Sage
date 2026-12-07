@@ -199,14 +199,14 @@ fn a_governed_binding_refuses_mode_changes_outside_the_access_path() {
 #[test]
 fn a_deleted_chat_keeps_no_access_choice() {
     let database = crate::database::open_database(std::path::Path::new(":memory:")).unwrap();
-    let settings = crate::settings_store::SettingsStore::in_memory().unwrap();
+    let settings = sage_workbench_store::settings_store::SettingsStore::in_memory().unwrap();
     let token = settings
         .prepare_chat_access("session-gone", SessionAccessMode::FullAccess, 1)
         .unwrap();
     settings
         .grant_chat_access("session-gone", SessionAccessMode::FullAccess, &token, 2)
         .unwrap();
-    crate::settings_store::forget_removed_chat_access(&database, &settings);
+    sage_workbench_store::settings_store::forget_removed_chat_access(&database, &settings);
     assert_eq!(settings.chat_access("session-gone").unwrap(), None);
 }
 

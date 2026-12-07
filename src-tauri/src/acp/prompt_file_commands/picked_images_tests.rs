@@ -1,8 +1,8 @@
 use super::*;
-use crate::project_registry::create::ProjectCreateStore;
 use crate::workbench::persistence::store::WorkbenchStore;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use sage_acp_service::service::prompt_files::read::read_picked;
+use sage_workbench_store::project_registry::create::ProjectCreateStore;
 
 const PNG_1X1: &str =
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";

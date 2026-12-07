@@ -99,7 +99,7 @@ fn claude_slash_commands_run_through_the_command_route_with_the_live_revision() 
         let registry = Arc::new(BindingRegistry::desktop_claude_fixture(selection).unwrap());
         let state = AppState {
             database: database.clone(),
-            settings: crate::settings_store::SettingsStore::in_memory().unwrap(),
+            settings: sage_workbench_store::settings_store::SettingsStore::in_memory().unwrap(),
             acp: sage_acp_service::service::AcpService::new_with_registry_for_test(
                 database,
                 Arc::clone(&registry),

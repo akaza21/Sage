@@ -1,4 +1,3 @@
-use rusqlite::OptionalExtension;
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 use sage_core::time::now_millis;
 use sage_db::artifacts::{CreateAnnotationInput, UpdateArtifactInput};
@@ -97,17 +96,13 @@ fn ensure_chat_exists(
     project_id: &SageProjectId,
     chat_id: &SageChatId,
 ) -> Result<(), AcpIpcError> {
-    let exists: Option<i64> = state
-        .database
-        .connection()
-        .query_row(
-            "SELECT 1 FROM chats WHERE project_id = ?1 AND id = ?2",
-            rusqlite::params![project_id.as_str(), chat_id.as_str()],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(|_| internal_error())?;
-    if exists.is_none() {
+    let exists = sage_workbench_store::chat_queries::chat_exists(
+        &state.database,
+        project_id.as_str(),
+        chat_id.as_str(),
+    )
+    .map_err(|_| internal_error())?;
+    if !exists {
         return Err(AcpIpcError::InvalidRequest {
             message: safe_message("That chat could not be found in this project."),
         });
@@ -325,9 +320,9 @@ pub(crate) async fn delete_artifact_annotation(
 
 #[cfg(test)]
 mod tests {
-    use crate::project_registry::create::ProjectCreateStore;
     use crate::workbench::persistence::store::WorkbenchStore;
     use sage_db::artifacts::{ArtifactKind, CreateArtifactInput, UpdateArtifactInput};
+    use sage_workbench_store::project_registry::create::ProjectCreateStore;
 
     #[test]
     fn lists_reads_annotates_and_resolves_scoped_to_chat() {

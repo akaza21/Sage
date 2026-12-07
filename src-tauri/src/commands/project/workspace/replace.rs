@@ -2,7 +2,6 @@ use sage_core::error::{AppError, AppResult};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
-use crate::project_registry::ProjectRegistryStore;
 use crate::{
     editor::{DiskReplace, read_for_replace, replace_on_disk, replaced_file_text},
     editor_runtime::coordination::EditorOperationKind,
@@ -10,6 +9,7 @@ use crate::{
 };
 use sage_db::database::Database;
 use sage_domain::resource::ResourceRef;
+use sage_workbench_store::project_registry::ProjectRegistryStore;
 use sage_workspace::MAX_EDITABLE_BYTES;
 use sage_workspace::search::{
     replace::{

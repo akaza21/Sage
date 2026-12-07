@@ -5,15 +5,15 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State, Window};
 use uuid::Uuid;
 
-use crate::project_registry::create::ProjectCreateStore;
 use crate::{
     browser::BrowserState,
     commands::project::{execute_committed_transition_checked, pick_folder},
-    project_registry::project_name,
     state::AppState,
 };
 use sage_domain::project::ProjectTransitionResult;
 use sage_project::MAX_ROOTS_PER_PROJECT;
+use sage_workbench_store::project_registry::create::ProjectCreateStore;
+use sage_workbench_store::project_registry::project_name;
 
 pub const MAX_PENDING_SOURCE_PICKS: usize = 32;
 
@@ -162,7 +162,7 @@ fn create_for_source(
     if let Some(chat) = source_chat_id {
         let source = expected_active_project_id
             .ok_or_else(|| AppError::InvalidRequest("Chat project is unavailable".into()))?;
-        crate::private_chat::require_movable_source(database, source, chat)?;
+        sage_workbench_store::private_chat::require_movable_source(database, source, chat)?;
     }
     database.create_named_project_if_active(name, roots, expected_active_project_id)
 }
@@ -173,8 +173,8 @@ mod tests {
 
     #[test]
     fn new_project_checks_the_source_chat_before_creation_or_switching() {
-        use crate::session_events::SessionEventStore;
         use crate::workbench::persistence::store::WorkbenchStore;
+        use sage_workbench_store::session_events::SessionEventStore;
         let root = std::env::current_dir()
             .unwrap()
             .join("work")
@@ -182,7 +182,7 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let database = crate::database::open_database(&root.join("sage.db")).unwrap();
         let chat = Uuid::new_v4().to_string();
-        crate::private_chat::create(&database, None, &chat).unwrap();
+        sage_workbench_store::private_chat::create(&database, None, &chat).unwrap();
         let before = database.bootstrap_snapshot().unwrap();
         let source = before.project.unwrap().id;
         let folder = root.join("chat-workspaces").join(&source);
@@ -215,7 +215,7 @@ mod tests {
         );
         assert!(database.bootstrap_snapshot().unwrap().projects.is_empty());
         let unsent = Uuid::new_v4().to_string();
-        crate::private_chat::create(&database, None, &unsent).unwrap();
+        sage_workbench_store::private_chat::create(&database, None, &unsent).unwrap();
         let source = database.bootstrap_snapshot().unwrap().project.unwrap().id;
         let created =
             create_for_source(&database, "Destination", &[], Some(&source), Some(&unsent)).unwrap();

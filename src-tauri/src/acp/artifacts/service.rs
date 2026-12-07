@@ -1,6 +1,5 @@
 use std::sync::OnceLock;
 
-use rusqlite::OptionalExtension;
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId},
     scheduler::RuntimeOwner,
@@ -62,17 +61,12 @@ impl SessionArtifactCapability {
     fn resolve_harness_label(&self, state: &AppState) -> String {
         self.harness_label
             .get_or_init(|| {
-                let binding_id: Option<String> = state
-                    .database
-                    .connection()
-                    .query_row(
-                        "SELECT binding_id FROM agent_sessions WHERE id = ?1",
-                        rusqlite::params![self.session_id.as_str()],
-                        |row| row.get(0),
-                    )
-                    .optional()
-                    .ok()
-                    .flatten();
+                let binding_id = sage_acp_store::store::queries::session_binding_id(
+                    &state.database.connection(),
+                    self.session_id.as_str(),
+                )
+                .ok()
+                .flatten();
                 binding_id
                     .as_deref()
                     .map(harness_label_for_binding)

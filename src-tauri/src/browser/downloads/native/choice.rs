@@ -8,7 +8,6 @@ use tauri::{AppHandle, Manager};
 use super::super::BrowserState;
 use crate::{
     commands::settings::browser_download_folder::{emit_folder_changed, remember_first_choice},
-    settings_store::DownloadFolderRecord,
     state::AppState,
 };
 use sage_browser::downloads::{
@@ -17,6 +16,7 @@ use sage_browser::downloads::{
     io::{Deadline, Destination},
     reservation::Reservation,
 };
+use sage_workbench_store::settings_store::DownloadFolderRecord;
 
 pub(super) enum Step {
     Silent(Reservation),

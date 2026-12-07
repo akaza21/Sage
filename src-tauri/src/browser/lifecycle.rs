@@ -174,7 +174,9 @@ pub(super) async fn close_webview_on_main_thread(
         .teardown
         .clone();
     let label = webview.label().to_owned();
-    quarantine.begin(&label)?;
+    quarantine
+        .begin(&label)
+        .map_err(|error| error.to_string())?;
     let (sender, receiver) = tokio::sync::oneshot::channel();
     let completion_app = app.clone();
     let completion_quarantine = quarantine.clone();

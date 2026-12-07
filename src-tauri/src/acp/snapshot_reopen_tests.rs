@@ -1,4 +1,3 @@
-use crate::project_registry::create::ProjectCreateStore;
 use crate::workbench::persistence::store::WorkbenchStore;
 use sage_acp_core::prompt::Prompt;
 use sage_acp_protocol::{
@@ -20,6 +19,7 @@ use sage_domain::{
     chat::{ProjectLayoutRequest, WorkbenchTab},
     resource::ResourceRef,
 };
+use sage_workbench_store::project_registry::create::ProjectCreateStore;
 use std::{fs, path::PathBuf};
 use uuid::Uuid;
 

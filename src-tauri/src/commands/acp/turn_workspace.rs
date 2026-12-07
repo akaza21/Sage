@@ -1,7 +1,6 @@
-use rusqlite::OptionalExtension;
+use crate::project_registry::ProjectRootAuthorityStore;
 use tauri::State;
 
-use crate::project_registry::ProjectRegistryStore;
 use crate::state::AppState;
 use sage_acp_protocol::contract::{
     ClientIntentId, ProjectGeneration, SageAgentSessionId, SageChatId, SageProjectId,
@@ -35,17 +34,13 @@ pub(super) fn cancel_for_turn(
     session: &SageAgentSessionId,
     turn_id: &sage_acp_protocol::contract::SageTurnId,
 ) {
-    let intent: Option<String> = state
-        .database
-        .connection()
-        .query_row(
-            "SELECT client_intent_id FROM turns WHERE session_id=?1 AND id=?2",
-            rusqlite::params![session.as_str(), turn_id.as_str()],
-            |row| row.get(0),
-        )
-        .optional()
-        .ok()
-        .flatten();
+    let intent = sage_acp_store::store::queries::turn_client_intent_id(
+        &state.database.connection(),
+        session.as_str(),
+        turn_id.as_str(),
+    )
+    .ok()
+    .flatten();
     if let Some(intent) = intent {
         turn_workspace::cancel_background_capture(session.as_str(), &intent);
     }
@@ -172,22 +167,13 @@ pub(super) async fn get_acp_turn_workspace_changes_inner(
             message: safe_message("The selected project root is unavailable."),
         })?;
     let connection = state.database.connection();
-    let turn: Option<(String, String)> = connection
-        .query_row(
-            concat!(
-                "SELECT t.client_intent_id,t.session_id FROM turns t
-                 WHERE t.project_id=?1 AND t.chat_id=?2 AND t.id=?3 AND t.terminal_at IS NOT NULL AND ",
-                sage_acp_store::store::turn_undo::visible_turn!("t.session_id", "t.id")
-            ),
-            rusqlite::params![
-                request.project_id.as_str(),
-                request.chat_id.as_str(),
-                request.turn_id.as_str()
-            ],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()
-        .map_err(|error| store_error(sage_acp_store::store::StoreError::Database(error)))?;
+    let turn = sage_acp_store::store::queries::terminal_visible_turn_intent(
+        &connection,
+        request.project_id.as_str(),
+        request.chat_id.as_str(),
+        request.turn_id.as_str(),
+    )
+    .map_err(store_error)?;
     let changes = match turn {
         Some((key, session)) => match turn_untracked_edit_scope(
             &connection,
@@ -226,7 +212,7 @@ pub(super) async fn get_acp_turn_workspace_changes_inner(
 
 #[cfg(test)]
 pub(super) fn turn_may_have_untracked_workspace_edits(
-    connection: &rusqlite::Connection,
+    connection: &sage_db::Connection,
     project_id: &str,
     chat_id: &str,
     session_id: &str,

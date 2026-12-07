@@ -1,5 +1,3 @@
-use rusqlite::OptionalExtension;
-
 use crate::state::{ActiveProjectContext, ActiveProjectError, AppState};
 use sage_acp_protocol::{
     contract::{ProjectGeneration, SageAgentSessionId, SageChatId, SageProjectId},
@@ -154,16 +152,11 @@ fn validate_attached_context(
     }) {
         return Ok(());
     }
+    let roots =
+        sage_workbench_store::chat_queries::project_root_ids(&state.database, project_id.as_str())
+            .map_err(|_| internal_error())?;
     let connection = state.database.connection();
     sage_acp_service::transcript_quote::validate_quote_sources(&connection, project_id, contexts)?;
-    let mut statement = connection
-        .prepare("SELECT id FROM project_roots WHERE project_id=?1 ORDER BY ordinal,id LIMIT 9")
-        .map_err(|_| internal_error())?;
-    let roots = statement
-        .query_map([project_id.as_str()], |row| row.get::<_, String>(0))
-        .map_err(|_| internal_error())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|_| internal_error())?;
     if roots.is_empty() || roots.len() > 8 {
         return Err(internal_error());
     }
@@ -251,15 +244,13 @@ pub(super) fn durable_binding_id(
     state: &AppState,
     session_id: &SageAgentSessionId,
 ) -> Result<BindingId, StoreError> {
-    let binding_id: String = state
-        .database
-        .connection()
-        .query_row(
-            "SELECT binding_id FROM agent_sessions WHERE id=?1",
-            [session_id.as_str()],
-            |row| row.get(0),
-        )
-        .map_err(StoreError::Database)?;
+    let binding_id = sage_acp_store::store::queries::session_binding_id(
+        &state.database.connection(),
+        session_id.as_str(),
+    )?
+    .ok_or(StoreError::Conflict {
+        resource: "session",
+    })?;
     BindingId::new("bindingId", binding_id)
         .map_err(|_| StoreError::Corrupt("session binding identity"))
 }
@@ -269,7 +260,7 @@ pub(super) fn refuse_archived_chat(
     project_id: &SageProjectId,
     chat_id: &SageChatId,
 ) -> Result<(), AcpIpcError> {
-    match crate::chat::archive::is_archived_chat(
+    match sage_workbench_store::chat::archive::is_archived_chat(
         &state.database.connection(),
         project_id.as_str(),
         chat_id.as_str(),
@@ -286,16 +277,12 @@ pub(super) fn session_capabilities(
     chat_id: &SageChatId,
     session_id: &SageAgentSessionId,
 ) -> Result<Option<CapabilitySnapshotV1>, StoreError> {
-    let capabilities: Option<String> = state
-        .database
-        .connection()
-        .query_row(
-            "SELECT capabilities_json FROM agent_sessions WHERE id=?1 AND project_id=?2 AND chat_id=?3",
-            [session_id.as_str(), project_id.as_str(), chat_id.as_str()],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(StoreError::Database)?;
+    let capabilities = sage_acp_store::store::queries::session_capabilities_json(
+        &state.database.connection(),
+        session_id.as_str(),
+        project_id.as_str(),
+        chat_id.as_str(),
+    )?;
     capabilities
         .map(|capabilities| serde_json::from_str(&capabilities))
         .transpose()

@@ -1,10 +1,12 @@
 pub mod generated;
+pub mod preferences;
 pub mod prompt;
 
 use crate::session_title::{is_chat_title_trim_character, title_line};
 use sage_core::error::{AppError, AppResult};
 
 pub use generated::generated_title;
+pub use preferences::{TitlePreferences, TitleSettings};
 pub use prompt::prompt_title;
 
 pub const MAX_CHAT_TITLE_BYTES: usize = 128;

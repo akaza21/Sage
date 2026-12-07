@@ -3,15 +3,21 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::admission::admit_url;
+pub use crate::error::{SitePermissionError, SitePermissionStoreError};
 
 pub const MAX_SITE_PERMISSIONS: usize = 256;
 pub const MAX_SITE_ORIGIN_BYTES: usize = 512;
 
 pub trait SitePermissionStore: Send {
-    fn saved(&self) -> Result<Vec<(String, PermissionKind, Decision)>, String>;
-    fn put(&self, origin: &str, kind: PermissionKind, decision: Decision) -> Result<(), String>;
-    fn delete(&self, origin: &str, kind: PermissionKind) -> Result<(), String>;
-    fn clear(&self) -> Result<(), String>;
+    fn saved(&self) -> Result<Vec<(String, PermissionKind, Decision)>, SitePermissionStoreError>;
+    fn put(
+        &self,
+        origin: &str,
+        kind: PermissionKind,
+        decision: Decision,
+    ) -> Result<(), SitePermissionStoreError>;
+    fn delete(&self, origin: &str, kind: PermissionKind) -> Result<(), SitePermissionStoreError>;
+    fn clear(&self) -> Result<(), SitePermissionStoreError>;
 }
 
 const MAX_PENDING_PERMISSIONS: usize = 8;
@@ -88,7 +94,7 @@ impl SitePermissions {
     pub fn attach_store(
         &mut self,
         store: impl SitePermissionStore + 'static,
-    ) -> Result<(), String> {
+    ) -> Result<(), SitePermissionStoreError> {
         let rows = store.saved()?;
         let mut saved = BTreeMap::new();
         for (origin, kind, decision) in rows {
@@ -202,15 +208,13 @@ impl SitePermissions {
         origin: String,
         kind: PermissionKind,
         decision: Decision,
-    ) -> Result<(), String> {
+    ) -> Result<(), SitePermissionError> {
         if let Some(store) = &self.store {
             store.put(&origin, kind, decision)?;
         } else if self.saved.len() >= MAX_SITE_PERMISSIONS
             && !self.saved.contains_key(&(origin.clone(), kind))
         {
-            return Err(format!(
-                "Sage keeps at most {MAX_SITE_PERMISSIONS} site permissions"
-            ));
+            return Err(SitePermissionError::LimitReached(MAX_SITE_PERMISSIONS));
         }
         self.saved.insert((origin, kind), decision);
         Ok(())
@@ -221,10 +225,10 @@ impl SitePermissions {
         origin: &str,
         kind: PermissionKind,
         decision: Decision,
-    ) -> Result<Decision, String> {
+    ) -> Result<Decision, SitePermissionError> {
         let origin = canonical_origin(origin)?;
         let Some(previous) = self.saved.get(&(origin.clone(), kind)).copied() else {
-            return Err("no saved permission for this site".into());
+            return Err(SitePermissionError::NotFound);
         };
         self.save(origin, kind, decision)?;
         Ok(previous)
@@ -234,7 +238,7 @@ impl SitePermissions {
         &mut self,
         origin: &str,
         kind: PermissionKind,
-    ) -> Result<Option<Decision>, String> {
+    ) -> Result<Option<Decision>, SitePermissionError> {
         let origin = canonical_origin(origin)?;
         let key = (origin, kind);
         if !self.saved.contains_key(&key) {
@@ -246,7 +250,7 @@ impl SitePermissions {
         Ok(self.saved.remove(&key))
     }
 
-    pub fn reset_all(&mut self) -> Result<BTreeSet<String>, String> {
+    pub fn reset_all(&mut self) -> Result<BTreeSet<String>, SitePermissionError> {
         if let Some(store) = &self.store {
             store.clear()?;
         }
@@ -392,10 +396,10 @@ fn view(
     }
 }
 
-fn canonical_origin(origin: &str) -> Result<String, String> {
+fn canonical_origin(origin: &str) -> Result<String, SitePermissionError> {
     match site_origin(origin) {
         Some(admitted) if admitted == origin => Ok(admitted),
-        _ => Err("invalid permission origin".into()),
+        _ => Err(SitePermissionError::InvalidOrigin),
     }
 }
 

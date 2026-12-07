@@ -1,7 +1,7 @@
 use super::*;
-use crate::project_registry::create::ProjectCreateStore;
 use crate::workbench::persistence::store::WorkbenchStore;
 use sage_domain::project::ProjectSwitchRequest;
+use sage_workbench_store::project_registry::create::ProjectCreateStore;
 use std::fs;
 
 fn layout(database: &Database) -> ProjectLayoutRequest {

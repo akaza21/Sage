@@ -113,15 +113,9 @@ impl AcpService {
         chat_id: &str,
     ) -> Option<RequiredText<{ sage_acp_protocol::intent::session_event::SESSION_TITLE_BYTES }>>
     {
-        let stored: String = self
-            .database
-            .connection()
-            .query_row(
-                "SELECT title FROM chats WHERE project_id=?1 AND id=?2",
-                rusqlite::params![project_id, chat_id],
-                |row| row.get(0),
-            )
-            .ok()?;
+        let stored =
+            sage_workbench_store::chat_queries::chat_title(&self.database, project_id, chat_id)
+                .ok()??;
         RequiredText::new(
             "sessionTitle",
             sage_acp_core::chat_title::chat_display_title(&stored),

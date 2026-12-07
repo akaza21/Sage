@@ -1,12 +1,12 @@
 use super::*;
-use crate::chat::lifecycle::create::ChatCreateStore;
-use crate::project_registry::create::ProjectCreateStore;
-use crate::session_events::SessionEventStore;
 use sage_acp_protocol::{
     contract::{ClientIntentId, ProjectionRevision, SageChatId, SageProjectId},
     intent::BindingId,
 };
 use sage_acp_store::store::{StartSessionCommand, load_chat_page, start_session};
+use sage_workbench_store::chat::lifecycle::create::ChatCreateStore;
+use sage_workbench_store::project_registry::create::ProjectCreateStore;
+use sage_workbench_store::session_events::SessionEventStore;
 
 #[test]
 fn unknown_persisted_binding_restores_as_unavailable_without_losing_the_chat() {

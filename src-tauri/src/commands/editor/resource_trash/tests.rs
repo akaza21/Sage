@@ -3,8 +3,6 @@ use std::{fs, path::Path, sync::Arc};
 use uuid::Uuid;
 
 use super::*;
-use crate::project_registry::ProjectRegistryStore;
-use crate::project_registry::create::ProjectCreateStore;
 use crate::state::AppState;
 use crate::workbench::persistence::store::WorkbenchStore;
 use sage_domain::{
@@ -12,6 +10,8 @@ use sage_domain::{
     file_operations::{ResourceTrashOutcome, TrashProjectResourceRequest, TrashResourceKind},
     resource::ResourceRef,
 };
+use sage_workbench_store::project_registry::ProjectRegistryStore;
+use sage_workbench_store::project_registry::create::ProjectCreateStore;
 use sage_workspace::{
     Workspace,
     resource_trash::{ResourceTrashCommit, ResourceTrashIdentity, ResourceTrashMarker},

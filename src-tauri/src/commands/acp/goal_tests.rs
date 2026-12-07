@@ -1,6 +1,6 @@
 use super::*;
-use crate::project_registry::create::ProjectCreateStore;
 use crate::workbench::persistence::store::WorkbenchStore;
+use sage_workbench_store::project_registry::create::ProjectCreateStore;
 use std::{
     path::Path,
     sync::{

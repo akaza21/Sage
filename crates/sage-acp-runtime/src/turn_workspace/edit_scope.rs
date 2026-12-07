@@ -8,70 +8,21 @@ pub enum TurnUntrackedEditScope {
 }
 
 pub fn turn_untracked_edit_scope(
-    connection: &rusqlite::Connection,
+    connection: &sage_db::Connection,
     project_id: &str,
     chat_id: &str,
     session_id: &str,
     turn_id: &str,
 ) -> Result<TurnUntrackedEditScope, sage_acp_store::store::StoreError> {
-    let has_structured_diff: bool = connection.query_row(
-        "SELECT EXISTS(
-            SELECT 1 FROM items d
-            WHERE d.project_id=?1 AND d.chat_id=?2 AND d.session_id=?3 AND d.turn_id=?4
-              AND d.kind = 'fileChangeDiff'
-        )",
-        rusqlite::params![project_id, chat_id, session_id, turn_id],
-        |row| row.get(0),
+    let has_structured_diff = sage_acp_store::store::workspace_queries::turn_has_structured_diff(
+        connection, project_id, chat_id, session_id, turn_id,
     )?;
-    let mut statement = connection.prepare(
-        "SELECT
-            COALESCE(
-                json_extract(i.payload_json, '$.payload.category'),
-                json_extract(i.payload_json, '$.category'),
-                'other'
-            ),
-            COALESCE(
-                json_extract(i.payload_json, '$.payload.inputSummary'),
-                json_extract(i.payload_json, '$.payload.label'),
-                json_extract(i.payload_json, '$.payload.presentation.summary'),
-                json_extract(i.payload_json, '$.payload.title'),
-                json_extract(i.payload_json, '$.inputSummary'),
-                json_extract(i.payload_json, '$.label'),
-                json_extract(i.payload_json, '$.title'),
-                ''
-            ),
-            COALESCE(
-                json_extract(i.payload_json, '$.payload.label'),
-                json_extract(i.payload_json, '$.label'),
-                ''
-            ),
-            COALESCE(
-                json_extract(i.payload_json, '$.payload.path'),
-                json_extract(i.payload_json, '$.payload.filePath'),
-                json_extract(i.payload_json, '$.payload.targetPath'),
-                json_extract(i.payload_json, '$.path'),
-                ''
-            )
-         FROM items i
-         WHERE i.project_id=?1 AND i.chat_id=?2 AND i.session_id=?3 AND i.turn_id=?4
-           AND i.kind IN ('toolCall', 'toolUpdateResult')
-           AND COALESCE(i.tool_state, '') NOT IN ('declined', 'cancelled')",
-    )?;
-    let rows = statement.query_map(
-        rusqlite::params![project_id, chat_id, session_id, turn_id],
-        |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-            ))
-        },
+    let rows = sage_acp_store::store::workspace_queries::turn_tool_edit_rows(
+        connection, project_id, chat_id, session_id, turn_id,
     )?;
     let mut edit_paths = std::collections::HashSet::new();
     let mut has_untracked_edit_without_path = false;
-    for row in rows {
-        let (category, summary, label, raw_path) = row?;
+    for (category, summary, label, raw_path) in rows {
         let label_lower = label.to_ascii_lowercase();
         if label_lower.starts_with("sage-browser:")
             || label_lower.starts_with("mcp__sage-browser__")

@@ -4,7 +4,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use crate::{BrowserScope, permission::BrowserAuthority};
+use crate::{BrowserScope, error::AttachmentError, permission::BrowserAuthority};
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 
 const MAX_ATTACHMENTS: usize = 8;
@@ -168,10 +168,6 @@ pub struct BrowserAttachments {
 }
 
 impl BrowserAttachments {
-    #[expect(
-        clippy::result_unit_err,
-        reason = "callers only need to know the request was refused"
-    )]
     pub fn attach(
         &self,
         project: SageProjectId,
@@ -179,36 +175,41 @@ impl BrowserAttachments {
         tab_label: &str,
         url: &str,
         tab_revision: u64,
-    ) -> Result<(), ()> {
+    ) -> Result<(), AttachmentError> {
+        use AttachmentError as E;
         let number = tab_label
             .strip_prefix("browser-")
             .and_then(|value| value.parse::<u64>().ok())
             .filter(|number| *number > 0)
-            .ok_or(())?;
-        let parsed = url::Url::parse(url).map_err(|_| ())?;
+            .ok_or(E::InvalidTarget)?;
+        let parsed = url::Url::parse(url).map_err(|_| E::InvalidTarget)?;
         if !matches!(parsed.scheme(), "http" | "https")
             || !parsed.username().is_empty()
             || parsed.password().is_some()
         {
-            return Err(());
+            return Err(E::InvalidTarget);
         }
-        if self.agent_entries.lock().map_err(|_| ())?.iter().any(
-            |((owner_project, owner_chat, _, _), lease)| {
+        if self
+            .agent_entries
+            .lock()
+            .map_err(|_| E::Unavailable)?
+            .iter()
+            .any(|((owner_project, owner_chat, _, _), lease)| {
                 lease.tab_label == tab_label && (owner_project != &project || owner_chat != &chat)
-            },
-        ) {
-            return Err(());
+            })
+        {
+            return Err(E::AlreadyAttached);
         }
-        let mut entries = self.entries.lock().map_err(|_| ())?;
+        let mut entries = self.entries.lock().map_err(|_| E::Unavailable)?;
         let key = (project, chat);
         if !entries.contains_key(&key) && entries.len() >= MAX_ATTACHMENTS {
-            return Err(());
+            return Err(E::CapacityReached);
         }
         if entries
             .iter()
             .any(|(other, lease)| other != &key && lease.tab_label == tab_label)
         {
-            return Err(());
+            return Err(E::AlreadyAttached);
         }
         if let Some(previous) = entries.remove(&key) {
             previous.stop_or_hand_off();

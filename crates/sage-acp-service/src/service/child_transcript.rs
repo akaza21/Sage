@@ -1,5 +1,3 @@
-use rusqlite::{OptionalExtension, params};
-
 use crate::ipc::ProjectionChangedV1;
 use sage_acp_core::goal::NativeRead;
 use sage_acp_protocol::codex_protocol::ChildTranscriptSnapshot;
@@ -117,21 +115,16 @@ impl AcpService {
 }
 
 fn stores_children(
-    connection: &rusqlite::Connection,
+    connection: &sage_db::Connection,
     scope: &ChildTranscriptScope,
 ) -> Result<bool, ChildTranscriptReadError> {
-    let binding: Option<String> = connection
-        .query_row(
-            "SELECT binding_id FROM agent_sessions WHERE id=?1 AND project_id=?2 AND chat_id=?3",
-            params![
-                scope.owner.session_id.as_str(),
-                scope.owner.project_id.as_str(),
-                scope.owner.chat_id.as_str()
-            ],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(ChildTranscriptStoreError::Storage)?;
+    let binding = sage_acp_store::store::service_queries::session_binding_id_scoped(
+        connection,
+        scope.owner.session_id.as_str(),
+        scope.owner.project_id.as_str(),
+        scope.owner.chat_id.as_str(),
+    )
+    .map_err(|_| ChildTranscriptReadError::RecoveryRequired)?;
     Ok(matches!(
         binding.as_deref(),
         Some(
@@ -142,14 +135,16 @@ fn stores_children(
 }
 
 fn observed_protocol(
-    connection: &rusqlite::Connection,
+    connection: &sage_db::Connection,
     scope: &ChildTranscriptScope,
 ) -> Result<bool, ChildTranscriptReadError> {
-    let encoded: Option<String> = connection.query_row(
-        "SELECT capabilities_json FROM agent_sessions WHERE id=?1 AND project_id=?2 AND chat_id=?3",
-        params![scope.owner.session_id.as_str(), scope.owner.project_id.as_str(), scope.owner.chat_id.as_str()],
-        |row| row.get(0),
-    ).optional().map_err(ChildTranscriptStoreError::Storage)?;
+    let encoded = sage_acp_store::store::queries::session_capabilities_json(
+        connection,
+        scope.owner.session_id.as_str(),
+        scope.owner.project_id.as_str(),
+        scope.owner.chat_id.as_str(),
+    )
+    .map_err(|_| ChildTranscriptReadError::RecoveryRequired)?;
     let Some(encoded) = encoded else {
         return Ok(false);
     };

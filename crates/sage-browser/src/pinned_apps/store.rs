@@ -1,11 +1,13 @@
 use std::{
     path::Path,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, MutexGuard},
 };
 
 use rusqlite::{Connection, OptionalExtension, params};
 use sage_core::time::now_millis;
 use url::Url;
+
+use crate::error::PinnedAppError;
 
 use super::types::{
     MAX_KEEP_ALIVE, MAX_PINNED_APPS, PinnedAppAccess, PinnedAppIconKind, PinnedAppPatch,
@@ -40,71 +42,65 @@ impl PinnedAppStore {
         }
     }
 
+    fn lock(&self) -> Result<MutexGuard<'_, Connection>, PinnedAppError> {
+        self.connection
+            .lock()
+            .map_err(|e| PinnedAppError::LockPoisoned(e.to_string()))
+    }
+
     pub fn list_for_project(
         &self,
         project_id: Option<&str>,
-    ) -> Result<Vec<PinnedAppRecord>, String> {
-        let conn = self.connection.lock().map_err(|e| e.to_string())?;
-        let mut stmt = conn
-            .prepare(
-                "SELECT id,title,url,allowed_origin,icon_kind,icon_value,scope,project_id,
-                        agent_access,keep_alive,sort_order,last_active_at,created_at
-                 FROM pinned_browser_apps
-                 WHERE scope = 'global' OR (?1 IS NOT NULL AND project_id = ?1)
-                 ORDER BY sort_order ASC, created_at ASC
-                 LIMIT ?2",
-            )
-            .map_err(|e| e.to_string())?;
-        let rows = stmt
-            .query_map(params![project_id, MAX_PINNED_APPS as i64], decode_row)
-            .map_err(|e| e.to_string())?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(|e| e.to_string())
-    }
-
-    pub fn get(&self, app_id: &str) -> Result<Option<PinnedAppRecord>, String> {
-        let conn = self.connection.lock().map_err(|e| e.to_string())?;
-        conn.query_row(
+    ) -> Result<Vec<PinnedAppRecord>, PinnedAppError> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare(
             "SELECT id,title,url,allowed_origin,icon_kind,icon_value,scope,project_id,
                     agent_access,keep_alive,sort_order,last_active_at,created_at
-             FROM pinned_browser_apps WHERE id = ?1",
-            params![app_id],
-            decode_row,
-        )
-        .optional()
-        .map_err(|e| e.to_string())
+             FROM pinned_browser_apps
+             WHERE scope = 'global' OR (?1 IS NOT NULL AND project_id = ?1)
+             ORDER BY sort_order ASC, created_at ASC
+             LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![project_id, MAX_PINNED_APPS as i64], decode_row)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
-    pub fn insert(&self, mut record: PinnedAppRecord) -> Result<PinnedAppRecord, String> {
-        let mut conn = self.connection.lock().map_err(|e| e.to_string())?;
-        let tx = conn.transaction().map_err(|e| e.to_string())?;
-        let count: i64 = tx
-            .query_row("SELECT COUNT(*) FROM pinned_browser_apps", [], |r| r.get(0))
-            .map_err(|e| e.to_string())?;
+    pub fn get(&self, app_id: &str) -> Result<Option<PinnedAppRecord>, PinnedAppError> {
+        let conn = self.lock()?;
+        Ok(conn
+            .query_row(
+                "SELECT id,title,url,allowed_origin,icon_kind,icon_value,scope,project_id,
+                        agent_access,keep_alive,sort_order,last_active_at,created_at
+                 FROM pinned_browser_apps WHERE id = ?1",
+                params![app_id],
+                decode_row,
+            )
+            .optional()?)
+    }
+
+    pub fn insert(&self, mut record: PinnedAppRecord) -> Result<PinnedAppRecord, PinnedAppError> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
+        let count: i64 =
+            tx.query_row("SELECT COUNT(*) FROM pinned_browser_apps", [], |r| r.get(0))?;
         if count >= MAX_PINNED_APPS as i64 {
-            return Err(format!("pinned app limit ({MAX_PINNED_APPS}) reached"));
+            return Err(PinnedAppError::LimitReached(MAX_PINNED_APPS));
         }
         if record.keep_alive {
-            let keep_count: i64 = tx
-                .query_row(
-                    "SELECT COUNT(*) FROM pinned_browser_apps WHERE keep_alive = 1",
-                    [],
-                    |r| r.get(0),
-                )
-                .map_err(|e| e.to_string())?;
-            if keep_count >= MAX_KEEP_ALIVE as i64 {
-                return Err(format!(
-                    "at most {MAX_KEEP_ALIVE} pinned apps can stay keep-alive"
-                ));
-            }
-        }
-        let next_order: i64 = tx
-            .query_row(
-                "SELECT COALESCE(MAX(sort_order) + 1, 0) FROM pinned_browser_apps",
+            let keep_count: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM pinned_browser_apps WHERE keep_alive = 1",
                 [],
                 |r| r.get(0),
-            )
-            .map_err(|e| e.to_string())?;
+            )?;
+            if keep_count >= MAX_KEEP_ALIVE as i64 {
+                return Err(PinnedAppError::KeepAliveLimitReached(MAX_KEEP_ALIVE));
+            }
+        }
+        let next_order: i64 = tx.query_row(
+            "SELECT COALESCE(MAX(sort_order) + 1, 0) FROM pinned_browser_apps",
+            [],
+            |r| r.get(0),
+        )?;
         record.sort_order = next_order;
         tx.execute(
             "INSERT INTO pinned_browser_apps (
@@ -126,15 +122,18 @@ impl PinnedAppStore {
                 record.last_active_at,
                 record.created_at,
             ],
-        )
-        .map_err(|e| e.to_string())?;
-        tx.commit().map_err(|e| e.to_string())?;
+        )?;
+        tx.commit()?;
         Ok(record)
     }
 
-    pub fn update(&self, app_id: &str, patch: PinnedAppPatch) -> Result<PinnedAppRecord, String> {
-        let mut conn = self.connection.lock().map_err(|e| e.to_string())?;
-        let tx = conn.transaction().map_err(|e| e.to_string())?;
+    pub fn update(
+        &self,
+        app_id: &str,
+        patch: PinnedAppPatch,
+    ) -> Result<PinnedAppRecord, PinnedAppError> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
         let mut current = tx
             .query_row(
                 "SELECT id,title,url,allowed_origin,icon_kind,icon_value,scope,project_id,
@@ -143,9 +142,8 @@ impl PinnedAppStore {
                 params![app_id],
                 decode_row,
             )
-            .optional()
-            .map_err(|e| e.to_string())?
-            .ok_or("pinned app not found")?;
+            .optional()?
+            .ok_or(PinnedAppError::Invalid("pinned app not found"))?;
         if let Some(title) = patch.title {
             let fallback = Url::parse(&current.url)
                 .ok()
@@ -173,24 +171,22 @@ impl PinnedAppStore {
             };
         }
         if current.scope == PinnedAppScope::Project && current.project_id.is_none() {
-            return Err("project-scoped pinned app requires a projectId".into());
+            return Err(PinnedAppError::Invalid(
+                "project-scoped pinned app requires a projectId",
+            ));
         }
         if let Some(access) = patch.agent_access {
             current.agent_access = access;
         }
         if let Some(keep_alive) = patch.keep_alive {
             if keep_alive && !current.keep_alive {
-                let keep_count: i64 = tx
-                    .query_row(
-                        "SELECT COUNT(*) FROM pinned_browser_apps WHERE keep_alive = 1 AND id != ?1",
-                        params![app_id],
-                        |r| r.get(0),
-                    )
-                    .map_err(|e| e.to_string())?;
+                let keep_count: i64 = tx.query_row(
+                    "SELECT COUNT(*) FROM pinned_browser_apps WHERE keep_alive = 1 AND id != ?1",
+                    params![app_id],
+                    |r| r.get(0),
+                )?;
                 if keep_count >= MAX_KEEP_ALIVE as i64 {
-                    return Err(format!(
-                        "at most {MAX_KEEP_ALIVE} pinned apps can stay keep-alive"
-                    ));
+                    return Err(PinnedAppError::KeepAliveLimitReached(MAX_KEEP_ALIVE));
                 }
             }
             current.keep_alive = keep_alive;
@@ -210,26 +206,25 @@ impl PinnedAppStore {
                 current.agent_access.as_str(),
                 i64::from(current.keep_alive),
             ],
-        )
-        .map_err(|e| e.to_string())?;
-        tx.commit().map_err(|e| e.to_string())?;
+        )?;
+        tx.commit()?;
         Ok(current)
     }
 
-    pub fn reorder(&self, ordered_ids: &[String]) -> Result<(), String> {
+    pub fn reorder(&self, ordered_ids: &[String]) -> Result<(), PinnedAppError> {
         if ordered_ids.len() > MAX_PINNED_APPS {
-            return Err("too many pinned app IDs".into());
+            return Err(PinnedAppError::Invalid("too many pinned app IDs"));
         }
-        let mut conn = self.connection.lock().map_err(|e| e.to_string())?;
-        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
         for (index, id) in ordered_ids.iter().enumerate() {
             tx.execute(
                 "UPDATE pinned_browser_apps SET sort_order = ?2 WHERE id = ?1",
                 params![id, index as i64],
-            )
-            .map_err(|e| e.to_string())?;
+            )?;
         }
-        tx.commit().map_err(|e| e.to_string())
+        tx.commit()?;
+        Ok(())
     }
 
     pub fn touch_active(
@@ -237,8 +232,8 @@ impl PinnedAppStore {
         app_id: &str,
         url: Option<&str>,
         favicon: Option<&str>,
-    ) -> Result<(), String> {
-        let conn = self.connection.lock().map_err(|e| e.to_string())?;
+    ) -> Result<(), PinnedAppError> {
+        let conn = self.lock()?;
         let now = now_millis();
         let existing: Option<(String, String)> = conn
             .query_row(
@@ -246,8 +241,7 @@ impl PinnedAppStore {
                 params![app_id],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
-            .optional()
-            .map_err(|e| e.to_string())?;
+            .optional()?;
         let Some((allowed_origin, icon_kind)) = existing else {
             return Ok(());
         };
@@ -271,19 +265,16 @@ impl PinnedAppStore {
                  icon_value = COALESCE(?4, icon_value)
              WHERE id = ?1",
             params![app_id, now, next_url, next_favicon],
-        )
-        .map_err(|e| e.to_string())?;
+        )?;
         Ok(())
     }
 
-    pub fn delete(&self, app_id: &str) -> Result<bool, String> {
-        let conn = self.connection.lock().map_err(|e| e.to_string())?;
-        let changed = conn
-            .execute(
-                "DELETE FROM pinned_browser_apps WHERE id = ?1",
-                params![app_id],
-            )
-            .map_err(|e| e.to_string())?;
+    pub fn delete(&self, app_id: &str) -> Result<bool, PinnedAppError> {
+        let conn = self.lock()?;
+        let changed = conn.execute(
+            "DELETE FROM pinned_browser_apps WHERE id = ?1",
+            params![app_id],
+        )?;
         Ok(changed > 0)
     }
 }

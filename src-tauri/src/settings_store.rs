@@ -1,211 +1,169 @@
-use std::{
-    path::Path,
-    sync::{Arc, Mutex},
+#[cfg(windows)]
+use sage_browser::developer::{CdpAuditEntry, CdpAuditOutcome};
+use sage_browser::site_permissions::{
+    Decision, PermissionKind, SitePermissionStore, SitePermissionStoreError,
 };
+use sage_core::error::AppResult;
+#[cfg(windows)]
+use sage_workbench_store::settings_store::CdpAuditRecord;
+use sage_workbench_store::settings_store::SettingsStore;
 
-use rusqlite::Connection;
-use sage_db::error::SqliteResultExt;
+#[cfg(windows)]
+pub(crate) trait BrowserDeveloperSettings {
+    fn record_cdp_audit(&self, entry: &CdpAuditEntry, at_ms: i64) -> AppResult<()>;
+}
 
-mod access;
-mod chat_access;
-mod notifications;
-pub use notifications::NotificationPreference;
-mod agent_chat_split;
-mod agent_rail_view;
-mod artifact_preferences;
-mod browser_developer;
-mod browser_download_folder;
-mod browser_preferences;
-mod browser_site_permissions;
-mod chat_read_marks;
-mod custom_acp_agents;
-mod draft_commands;
-mod editor_settings;
-mod harness_model_listings;
-mod harness_overrides;
-mod harness_update_check;
-mod new_chat_defaults;
-mod side_chat;
-mod starred_models;
-mod terminal_dock;
-mod title_preferences;
-mod ui_appearance;
-mod voice_preferences;
-mod window_placement;
-mod workbench_layout;
-pub use access::SessionAccessModes;
-pub use agent_chat_split::AgentChatSplit;
-pub use agent_rail_view::AgentRailView;
-pub use artifact_preferences::ArtifactPreferences;
-pub use browser_download_folder::DownloadFolderRecord;
-pub use browser_preferences::BrowserPreferences;
-pub use chat_access::{ACCESS_CONFIRMATION_MILLIS, forget_removed_chat_access};
-#[cfg(test)]
-pub(crate) use chat_read_marks::MAX_CHAT_READ_MARKS;
-pub use chat_read_marks::{ChatReadMark, ChatReadMarkWrite, ChatReadMarks};
-pub use custom_acp_agents::{CustomAcpAgentDraft, validate_custom_acp_agent};
-pub use editor_settings::{EditorSettings, EditorValue};
-pub use harness_overrides::HarnessOverride;
-pub use new_chat_defaults::NewChatDefaults;
-use sage_core::error::{AppError, AppResult};
-#[cfg(test)]
-pub use ui_appearance::UiDensity;
-pub use ui_appearance::{UiAppearance, UiTheme};
-pub use voice_preferences::VoicePreferences;
-pub use window_placement::WindowPlacement;
-pub use workbench_layout::WorkbenchLayout;
+#[cfg(windows)]
+impl BrowserDeveloperSettings for SettingsStore {
+    fn record_cdp_audit(&self, entry: &CdpAuditEntry, at_ms: i64) -> AppResult<()> {
+        let record = CdpAuditRecord {
+            session_id: &entry.session_id,
+            tab_id: entry.tab_id,
+            origin: &entry.origin,
+            method: &entry.method,
+            params_bytes: entry.params.len(),
+            result_bytes: entry.result_bytes,
+            outcome: entry.outcome.as_str(),
+            is_grant_event: matches!(
+                entry.outcome,
+                CdpAuditOutcome::Granted | CdpAuditOutcome::Revoked
+            ),
+        };
+        self.record_cdp_audit_record(&record, at_ms)
+    }
+}
+
+fn kind_text(kind: PermissionKind) -> &'static str {
+    match kind {
+        PermissionKind::Camera => "camera",
+        PermissionKind::Microphone => "microphone",
+        PermissionKind::Geolocation => "geolocation",
+        PermissionKind::Notifications => "notifications",
+        PermissionKind::ClipboardRead => "clipboardRead",
+    }
+}
+
+fn kind_from_text(text: &str) -> Option<PermissionKind> {
+    Some(match text {
+        "camera" => PermissionKind::Camera,
+        "microphone" => PermissionKind::Microphone,
+        "geolocation" => PermissionKind::Geolocation,
+        "notifications" => PermissionKind::Notifications,
+        "clipboardRead" => PermissionKind::ClipboardRead,
+        _ => return None,
+    })
+}
+
+fn decision_text(decision: Decision) -> &'static str {
+    match decision {
+        Decision::Allow => "allow",
+        Decision::Deny => "deny",
+    }
+}
+
+fn decision_from_text(text: &str) -> Option<Decision> {
+    match text {
+        "allow" => Some(Decision::Allow),
+        "deny" => Some(Decision::Deny),
+        _ => None,
+    }
+}
 
 #[derive(Debug, Clone)]
-pub struct SettingsStore(Arc<Mutex<Connection>>);
+pub(crate) struct SettingsSitePermissions(pub(crate) SettingsStore);
 
-impl SettingsStore {
-    pub fn open(path: &Path) -> AppResult<Self> {
-        let mut connection = Connection::open(path).db()?;
-        connection.pragma_update(None, "journal_mode", "WAL").db()?;
-        connection.pragma_update(None, "busy_timeout", 5_000).db()?;
-        {
-            let migration = connection.transaction().db()?;
-            migration
-                .execute_batch(
-                    "CREATE TABLE IF NOT EXISTS editor_appearance (
-                   singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-                   font_size INTEGER NOT NULL CHECK (font_size IN (12, 13, 14, 16)),
-                   tab_size INTEGER NOT NULL CHECK (tab_size IN (2, 4, 8)),
-                   word_wrap INTEGER NOT NULL CHECK (word_wrap IN (0, 1)),
-                   line_numbers INTEGER NOT NULL DEFAULT 1 CHECK (line_numbers IN (0, 1)),
-                   show_whitespace INTEGER NOT NULL DEFAULT 0 CHECK (show_whitespace IN (0, 1))
-                 ) STRICT;",
-                )
-                .db()?;
-            migration
-                .execute_batch(
-                    "CREATE TABLE IF NOT EXISTS session_access_mode (
-                   singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-                   mode TEXT NOT NULL CHECK (mode IN ('readOnly', 'ask', 'workspaceWrite'))
-                 ) STRICT;",
-                )
-                .db()?;
-            access::migrate(&migration)?;
-            chat_access::migrate(&migration)?;
-            if !table_has_column(&migration, "editor_appearance", "line_numbers")? {
-                migration
-                    .execute_batch(
-                        "ALTER TABLE editor_appearance
-                     ADD COLUMN line_numbers INTEGER NOT NULL DEFAULT 1
-                     CHECK (line_numbers IN (0, 1));",
-                    )
-                    .db()?;
-            }
-            if !table_has_column(&migration, "editor_appearance", "show_whitespace")? {
-                migration
-                    .execute_batch(
-                        "ALTER TABLE editor_appearance
-                     ADD COLUMN show_whitespace INTEGER NOT NULL DEFAULT 0
-                     CHECK (show_whitespace IN (0, 1));",
-                    )
-                    .db()?;
-            }
-            ui_appearance::migrate(&migration, table_has_column)?;
-            editor_settings::migrate(&migration)?;
-            browser_preferences::migrate(&migration)?;
-            browser_developer::migrate(&migration)?;
-            agent_chat_split::migrate(&migration)?;
-            agent_rail_view::migrate(&migration)?;
-            artifact_preferences::migrate(&migration)?;
-            harness_update_check::migrate(&migration)?;
-            harness_model_listings::migrate(&migration)?;
-            harness_overrides::migrate(&migration)?;
-            chat_read_marks::migrate(&migration)?;
-            browser_download_folder::migrate(&migration)?;
-            browser_site_permissions::migrate(&migration)?;
-            terminal_dock::migrate(&migration)?;
-            title_preferences::migrate(&migration)?;
-            voice_preferences::migrate(&migration)?;
-            workbench_layout::migrate(&migration)?;
-            new_chat_defaults::migrate(&migration)?;
-            custom_acp_agents::migrate(&migration).db()?;
-            draft_commands::migrate(&migration)?;
-            starred_models::migrate(&migration)?;
-            window_placement::migrate(&migration)?;
-            migration.commit().db()?;
-        }
-        Ok(Self(Arc::new(Mutex::new(connection))))
+pub(crate) trait BrowserSitePermissionsStore {
+    fn browser_site_permissions(&self) -> AppResult<Vec<(String, PermissionKind, Decision)>>;
+    fn put_browser_site_permission(
+        &self,
+        origin: &str,
+        kind: PermissionKind,
+        decision: Decision,
+    ) -> AppResult<()>;
+    #[cfg(test)]
+    fn delete_browser_site_permission(&self, origin: &str, kind: PermissionKind)
+    -> AppResult<bool>;
+}
+
+impl BrowserSitePermissionsStore for SettingsStore {
+    fn browser_site_permissions(&self) -> AppResult<Vec<(String, PermissionKind, Decision)>> {
+        Ok(self
+            .browser_site_permissions_raw()?
+            .into_iter()
+            .filter_map(|(origin, kind, decision)| {
+                Some((
+                    origin,
+                    kind_from_text(&kind)?,
+                    decision_from_text(&decision)?,
+                ))
+            })
+            .collect())
+    }
+
+    fn put_browser_site_permission(
+        &self,
+        origin: &str,
+        kind: PermissionKind,
+        decision: Decision,
+    ) -> AppResult<()> {
+        self.put_browser_site_permission_raw(origin, kind_text(kind), decision_text(decision))
     }
 
     #[cfg(test)]
-    pub fn in_memory() -> AppResult<Self> {
-        Self::open(Path::new(":memory:"))
+    fn delete_browser_site_permission(
+        &self,
+        origin: &str,
+        kind: PermissionKind,
+    ) -> AppResult<bool> {
+        self.delete_browser_site_permission_raw(origin, kind_text(kind))
     }
 }
 
-fn table_has_column(connection: &Connection, table: &str, column: &str) -> AppResult<bool> {
-    let pragma = match table {
-        "editor_appearance" => "PRAGMA table_info(editor_appearance)",
-        "ui_appearance" => "PRAGMA table_info(ui_appearance)",
-        _ => {
-            return Err(AppError::InvalidRequest(
-                "unsupported settings table for migration check".into(),
-            ));
-        }
-    };
-    let mut statement = connection.prepare(pragma).db()?;
-    let names = statement
-        .query_map([], |row| row.get::<_, String>(1))
-        .db()?;
-    for name in names {
-        if name.db()? == column {
-            return Ok(true);
-        }
+impl SitePermissionStore for SettingsSitePermissions {
+    fn saved(&self) -> Result<Vec<(String, PermissionKind, Decision)>, SitePermissionStoreError> {
+        Ok(self.0.browser_site_permissions()?)
     }
-    Ok(false)
+
+    fn put(
+        &self,
+        origin: &str,
+        kind: PermissionKind,
+        decision: Decision,
+    ) -> Result<(), SitePermissionStoreError> {
+        Ok(self.0.put_browser_site_permission(origin, kind, decision)?)
+    }
+
+    fn delete(&self, origin: &str, kind: PermissionKind) -> Result<(), SitePermissionStoreError> {
+        self.0
+            .delete_browser_site_permission_raw(origin, kind_text(kind))
+            .map(drop)?;
+        Ok(())
+    }
+
+    fn clear(&self) -> Result<(), SitePermissionStoreError> {
+        Ok(self.0.clear_browser_site_permissions()?)
+    }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
+mod browser_adapter_tests {
     #[test]
-    fn persists_only_the_bounded_ui_appearance_values() {
-        let store = SettingsStore::in_memory().unwrap();
-        assert_eq!(store.ui_appearance().unwrap(), UiAppearance::default());
-        let value = UiAppearance {
-            font_size: 16,
-            density: UiDensity::Compact,
-            theme: UiTheme::Light,
-            ..UiAppearance::default()
-        };
-        assert_eq!(store.set_ui_appearance(value.clone()).unwrap(), value);
-        assert_eq!(store.ui_appearance().unwrap(), value);
-        assert!(
-            store
-                .set_ui_appearance(UiAppearance {
-                    font_size: 11,
-                    ..value
-                })
-                .is_err()
-        );
-    }
-
-    #[test]
-    fn restores_the_ui_appearance_after_reopening_its_sqlite_store() {
-        let directory =
-            std::env::temp_dir().join(format!("sage-settings-ui-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&directory).unwrap();
-        let path = directory.join("settings.db");
-        let value = UiAppearance {
-            font_size: 12,
-            density: UiDensity::Compact,
-            theme: UiTheme::Light,
-            ..UiAppearance::default()
-        };
-        SettingsStore::open(&path)
-            .unwrap()
-            .set_ui_appearance(value.clone())
-            .unwrap();
+    fn browser_store_constants_match_sage_browser() {
         assert_eq!(
-            SettingsStore::open(&path).unwrap().ui_appearance().unwrap(),
-            value
+            sage_workbench_store::settings_store::ALLOWED_CDP_METHODS,
+            sage_browser::developer::allowed_methods().as_slice()
         );
-        std::fs::remove_dir_all(directory).unwrap();
+        assert_eq!(
+            sage_workbench_store::settings_store::MAX_SITE_PERMISSIONS,
+            sage_browser::site_permissions::MAX_SITE_PERMISSIONS
+        );
+        assert_eq!(
+            sage_workbench_store::settings_store::MAX_SITE_ORIGIN_BYTES,
+            sage_browser::site_permissions::MAX_SITE_ORIGIN_BYTES
+        );
     }
 }
+
+#[cfg(test)]
+#[path = "settings_store/browser_site_permissions_tests.rs"]
+mod browser_site_permissions_tests;

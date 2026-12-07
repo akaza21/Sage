@@ -1,5 +1,3 @@
-use rusqlite::{OptionalExtension, params};
-
 use crate::bindings::runtime::NativeRuntime;
 use sage_acp_protocol::{
     contract::SafeText,
@@ -246,31 +244,24 @@ fn load_durable_session(
     chat_id: &sage_acp_protocol::contract::SageChatId,
     session_id: &sage_acp_protocol::contract::SageAgentSessionId,
 ) -> Result<DurableSession, CodexSessionError> {
-    database
-        .connection()
-        .query_row(
-            "SELECT s.binding_id,s.binding_digest,s.harness_version,s.model_id,
-                    s.external_session_id,s.state,s.residency,earlier.external_session_id
-             FROM agent_sessions s
-             LEFT JOIN agent_sessions earlier ON earlier.id=s.resumes_session_id
-             WHERE s.project_id=?1 AND s.chat_id=?2 AND s.id=?3",
-            params![project_id.as_str(), chat_id.as_str(), session_id.as_str()],
-            |row| {
-                Ok(DurableSession {
-                    binding_id: row.get(0)?,
-                    binding_digest: row.get(1)?,
-                    harness_version: row.get(2)?,
-                    model_id: row.get(3)?,
-                    external_session_id: row.get(4)?,
-                    state: row.get(5)?,
-                    residency: row.get(6)?,
-                    resumed_thread: row.get(7)?,
-                })
-            },
-        )
-        .optional()
-        .map_err(|_| CodexSessionError::Intent)?
-        .ok_or(CodexSessionError::Intent)
+    let row = sage_acp_store::store::service_queries::durable_session_row(
+        &database.connection(),
+        project_id.as_str(),
+        chat_id.as_str(),
+        session_id.as_str(),
+    )
+    .map_err(|_| CodexSessionError::Intent)?
+    .ok_or(CodexSessionError::Intent)?;
+    Ok(DurableSession {
+        binding_id: row.binding_id,
+        binding_digest: row.binding_digest,
+        harness_version: row.harness_version,
+        model_id: row.model_id,
+        external_session_id: row.external_session_id,
+        state: row.state,
+        residency: row.residency,
+        resumed_thread: row.resumed_thread,
+    })
 }
 
 fn pending_cut(

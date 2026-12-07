@@ -18,11 +18,11 @@ pub(crate) mod starred_models;
 pub(crate) mod title_preferences;
 pub(crate) mod voice;
 
-use crate::workbench::persistence::store::WorkbenchStore;
-use crate::{
-    settings_store::{EditorSettings, SessionAccessModes, SettingsStore, UiAppearance},
-    state::AppState,
+use crate::state::AppState;
+use sage_workbench_store::settings_store::{
+    EditorSettings, SessionAccessModes, SettingsStore, UiAppearance,
 };
+use sage_workbench_store::workbench::persistence::store::WorkbenchStore;
 
 pub(crate) async fn run_settings<T, E>(
     settings: SettingsStore,
@@ -59,8 +59,8 @@ pub async fn set_terminal_dock_visible(
 #[tauri::command]
 pub async fn set_workbench_layout(
     state: State<'_, AppState>,
-    layout: crate::settings_store::WorkbenchLayout,
-) -> Result<crate::settings_store::WorkbenchLayout, String> {
+    layout: sage_workbench_store::settings_store::WorkbenchLayout,
+) -> Result<sage_workbench_store::settings_store::WorkbenchLayout, String> {
     run_settings(state.settings.clone(), move |settings| {
         settings.set_workbench_layout(layout)
     })
@@ -133,11 +133,14 @@ pub async fn get_ui_appearance(state: State<'_, AppState>) -> Result<UiAppearanc
     run_settings(state.settings.clone(), |settings| settings.ui_appearance()).await
 }
 
-pub(crate) fn apply_window_theme(window: &tauri::Window, theme: crate::settings_store::UiTheme) {
+pub(crate) fn apply_window_theme(
+    window: &tauri::Window,
+    theme: sage_workbench_store::settings_store::UiTheme,
+) {
     let native = match theme {
-        crate::settings_store::UiTheme::Dark => Some(tauri::Theme::Dark),
-        crate::settings_store::UiTheme::Light => Some(tauri::Theme::Light),
-        crate::settings_store::UiTheme::System => None,
+        sage_workbench_store::settings_store::UiTheme::Dark => Some(tauri::Theme::Dark),
+        sage_workbench_store::settings_store::UiTheme::Light => Some(tauri::Theme::Light),
+        sage_workbench_store::settings_store::UiTheme::System => None,
     };
     let _ = window.set_theme(native);
 }

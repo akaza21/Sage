@@ -257,9 +257,10 @@ mod tests {
                     // The publish step controls this interleaving: the worker has
                     // passed its check, but no publication I/O has happened yet.
                     cancellation = Some(if close_tab {
-                        cancel_tab_after_native(&downloads, "browser-one", |_| Ok(()))
+                        cancel_tab_after_native(&downloads, "browser-one", |_| Ok::<(), String>(()))
                     } else {
-                        cancel_after_native(&downloads, "browser-one", id, || Ok(())).map(|_| ())
+                        cancel_after_native(&downloads, "browser-one", id, || Ok::<(), String>(()))
+                            .map(|_| ())
                     });
                     if fail_publish {
                         return Err(std::io::Error::other("publication failed"));
@@ -322,12 +323,15 @@ mod tests {
         let downloads = Mutex::new(registry);
         let mut published = None;
         let close = cancel_tab_after_native(&downloads, "browser-one", |_| {
-            // Native close has taken its cancelable snapshot. The worker now
-            // publishes, but record() has not yet announced its completion.
             published = publish_if_downloading(&downloads, id, || reservation.publish()).unwrap();
-            Err("native dispatch failed".into())
+            Err::<(), _>("native dispatch failed")
         });
-        assert_eq!(close, Err("native dispatch failed".into()));
+        assert_eq!(
+            close,
+            Err(sage_browser::DownloadError::Native(
+                "native dispatch failed".into()
+            ))
+        );
         assert!(downloads.lock().unwrap().settle(id, "completed"));
         assert_eq!(
             downloads.lock().unwrap().views("browser-one")[0].state,

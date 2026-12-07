@@ -5,10 +5,10 @@ use std::{
 };
 
 use super::*;
-use crate::chat::lifecycle::create::ChatCreateStore;
-use crate::project_registry::create::ProjectCreateStore;
 use crate::state::AppState;
 use crate::workbench::persistence::store::WorkbenchStore;
+use sage_workbench_store::chat::lifecycle::create::ChatCreateStore;
+use sage_workbench_store::project_registry::create::ProjectCreateStore;
 
 mod lifecycle;
 

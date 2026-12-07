@@ -2,6 +2,7 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
+pub use crate::error::PageCaptureError;
 use crate::{BrowserFailure, redact_console, redact_url, safe_page_text};
 
 use super::super::snapshot::project;
@@ -24,38 +25,40 @@ impl CapturedPageContext {
     }
 }
 
-pub fn capture_page_context<T: CdpTransport>(
+pub fn capture_page_context<T: CdpTransport, E: std::fmt::Display>(
     port: &mut CdpPort<T>,
     tab_id: &str,
     expected_revision: &str,
-    url: impl FnOnce() -> Result<String, String>,
-) -> Result<CapturedPageContext, String> {
-    let before = port.stamp().map_err(|_| "browser page unavailable")?;
+    url: impl FnOnce() -> Result<String, E>,
+) -> Result<CapturedPageContext, PageCaptureError> {
+    use PageCaptureError as P;
+    let before = port
+        .stamp()
+        .map_err(|_| P::Unavailable("browser page unavailable"))?;
     if before.generation.to_string() != expected_revision {
-        return Err("browser page changed; retry".into());
+        return Err(P::PageChanged);
     }
-    let url = url()?;
+    let url = url().map_err(|error| P::UrlLookup(error.to_string()))?;
     let (ax_text, used_fallback) = match port.snapshot() {
         Ok((snapshot_stamp, nodes)) => {
             if snapshot_stamp != before {
-                return Err("browser page changed; retry".into());
+                return Err(P::PageChanged);
             }
-            let (text, _) = project(nodes).map_err(|_| "browser page snapshot unavailable")?;
+            let (text, _) =
+                project(nodes).map_err(|_| P::Unavailable("browser page snapshot unavailable"))?;
             (text, false)
         }
         Err(BrowserFailure::Capacity) => {
             let text = port
                 .capture_fallback_visible_text(before.navigation_id)
                 .map_err(|error| match error {
-                    BrowserFailure::StaleHandle => "browser page changed; retry",
-                    _ => "browser page snapshot unavailable",
+                    BrowserFailure::StaleHandle => P::PageChanged,
+                    _ => P::Unavailable("browser page snapshot unavailable"),
                 })?;
             (text, true)
         }
-        Err(BrowserFailure::StaleHandle) => {
-            return Err("browser page changed; retry".into());
-        }
-        Err(_) => return Err("browser page snapshot unavailable".into()),
+        Err(BrowserFailure::StaleHandle) => return Err(P::PageChanged),
+        Err(_) => return Err(P::Unavailable("browser page snapshot unavailable")),
     };
     let embedded_text =
         port.capture_oopif_text(4096, Instant::now() + embedded_frames::OOPIF_CAPTURE_BUDGET);
@@ -66,13 +69,13 @@ pub fn capture_page_context<T: CdpTransport>(
             16_384,
             Instant::now() + Duration::from_secs(5),
         )
-        .map_err(|_| "browser page title unavailable")?;
+        .map_err(|_| P::Unavailable("browser page title unavailable"))?;
     let title = value["title"]
         .as_str()
-        .ok_or("browser page title unavailable")?;
+        .ok_or(P::Unavailable("browser page title unavailable"))?;
     let selection = value["selection"].as_str().unwrap_or("");
-    if port.stamp().map_err(|_| "browser page changed; retry")? != before {
-        return Err("browser page changed; retry".into());
+    if port.stamp().map_err(|_| P::PageChanged)? != before {
+        return Err(P::PageChanged);
     }
     let mut text = String::new();
     if !selection.is_empty() {
@@ -94,7 +97,7 @@ pub fn capture_page_context<T: CdpTransport>(
     ));
     let url = redact_url(&url);
     if url == "[redacted]" || url.len() > 2048 {
-        return Err("browser page URL unavailable".into());
+        return Err(P::Unavailable("browser page URL unavailable"));
     }
     Ok(CapturedPageContext {
         kind: "browserPage",
@@ -233,7 +236,7 @@ mod tests {
         );
         let mut port = CdpPort::new(FakeTransport::new(AxMode::AlwaysCapacity, &secret_body));
         let captured = capture_page_context(&mut port, "browser-1", "3", || {
-            Ok("https://github.com/org/repo/pull/42".into())
+            Ok::<_, PageCaptureError>("https://github.com/org/repo/pull/42".into())
         })
         .expect("capacity AX tree should fall back cleanly");
 
@@ -252,7 +255,7 @@ mod tests {
     fn snapshot_retries_shallower_ax_depth_before_fallback() {
         let mut port = CdpPort::new(FakeTransport::new(AxMode::CapacityAboveDepth(8), "unused"));
         let captured = capture_page_context(&mut port, "browser-1", "3", || {
-            Ok("https://github.com/org/repo".into())
+            Ok::<_, PageCaptureError>("https://github.com/org/repo".into())
         })
         .expect("shallower AX depth should succeed");
 
@@ -265,9 +268,14 @@ mod tests {
     fn non_capacity_snapshot_failure_still_fails_closed() {
         let mut port = CdpPort::new(FakeTransport::new(AxMode::Unavailable, "should not use"));
         let err = capture_page_context(&mut port, "browser-1", "3", || {
-            Ok("https://github.com/org/repo".into())
+            Ok::<_, PageCaptureError>("https://github.com/org/repo".into())
         })
         .err();
-        assert_eq!(err.as_deref(), Some("browser page snapshot unavailable"));
+        assert_eq!(
+            err,
+            Some(PageCaptureError::Unavailable(
+                "browser page snapshot unavailable"
+            ))
+        );
     }
 }

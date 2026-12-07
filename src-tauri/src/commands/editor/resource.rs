@@ -1,19 +1,16 @@
 use tauri::{AppHandle, Manager, State};
 
-use crate::project_registry::ProjectRegistryStore;
-use crate::workbench::persistence::store::WorkbenchStore;
-use crate::{
-    editor, editor_runtime::coordination::EditorOperationKind, state::AppState,
-    workbench::restore::validate_tab_projection,
-};
+use crate::{editor, editor_runtime::coordination::EditorOperationKind, state::AppState};
 use sage_domain::{
     editor::{
-        BufferSnapshotAck, BufferSnapshotRequest, EditorDocument, EditorSaveResult, FileDiff,
-        TextFile,
+        BufferSnapshotAck, BufferSnapshotRequest, EditorDocument, EditorSaveResult, TextFile,
     },
     project::{BootstrapSnapshot, DirectoryListing},
-    repository::ProjectRepositoryStatus,
     resource::ResourceRef,
+};
+use sage_workbench_store::{
+    project_registry::ProjectRegistryStore,
+    workbench::{persistence::store::WorkbenchStore, restore::validate_tab_projection},
 };
 use sage_workspace::Workspace;
 
@@ -124,47 +121,6 @@ async fn build_bootstrap_snapshot_with_repository_status(
         state.startup_recovery_notice.as_deref(),
     )?;
     Ok(snapshot)
-}
-
-#[tauri::command]
-pub async fn get_repository_status(
-    state: State<'_, AppState>,
-) -> Result<ProjectRepositoryStatus, String> {
-    let project_id = state
-        .database
-        .active_project_id()
-        .map_err(|error| error.to_string())?
-        .ok_or_else(|| "no project is active".to_owned())?;
-    let roots = state
-        .database
-        .root_records(&project_id)
-        .map_err(|error| error.to_string())?
-        .into_iter()
-        .map(|root| {
-            let workspace =
-                Workspace::open_registered_root(&root.project_id, &root.id, &root.absolute_path)
-                    .map_err(|error| error.to_string());
-            (root.id, workspace)
-        })
-        .collect();
-    Ok(sage_git::project_status(roots).await)
-}
-
-#[tauri::command]
-pub async fn get_file_diff(
-    state: State<'_, AppState>,
-    resource: ResourceRef,
-    scope: Option<sage_git::diff::GitDiffScope>,
-) -> Result<FileDiff, String> {
-    let workspace = state
-        .database
-        .resolve_active_resource(&resource)
-        .map_err(|error| error.to_string())?;
-    match scope {
-        Some(scope) => sage_git::diff::scoped_file_diff(&workspace, &resource, Some(scope)).await,
-        None => sage_git::diff::file_diff(&workspace, &resource).await,
-    }
-    .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -335,14 +291,15 @@ async fn run_editor_operation<T: Send + 'static>(
 
 #[cfg(test)]
 mod tests {
-    use crate::project_registry::create::ProjectCreateStore;
     use crate::workbench::persistence::store::WorkbenchStore;
+    use sage_workbench_store::{
+        project_registry::create::ProjectCreateStore, workbench::restore::MAX_RESOURCE_TABS,
+    };
     use std::{fs, path::Path};
 
     use uuid::Uuid;
 
     use super::*;
-    use crate::workbench::restore::MAX_RESOURCE_TABS;
     use sage_acp_store::persisted_limits::MAX_RESTORED_TABS;
     use sage_domain::{chat::WorkbenchTab, editor::RecoveredEditorBuffer};
 

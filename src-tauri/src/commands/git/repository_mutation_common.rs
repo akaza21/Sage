@@ -11,8 +11,8 @@ use sage_domain::{
 use sage_workspace::Workspace;
 use tokio::sync::RwLockWriteGuard;
 
-use crate::project_registry::ProjectRegistryStore;
 use crate::state::AppState;
+use sage_workbench_store::project_registry::ProjectRegistryStore;
 
 pub(crate) const MAX_GIT_PROJECT_ID_BYTES: usize = 512;
 const MAX_GIT_ROOT_ID_BYTES: usize = 512;

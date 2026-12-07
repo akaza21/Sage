@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+pub use crate::error::DeviceAdmitError;
 #[cfg(any(windows, test, unix))]
 pub mod emulation;
 pub use emulation::{Left, apply_with};
@@ -122,11 +123,11 @@ fn preset_id<S: serde::Serializer>(preset: &&DevicePreset, out: S) -> Result<S::
     out.serialize_str(preset.id)
 }
 
-pub fn admit(request: &DeviceRequest) -> Result<DeviceEmulation, String> {
+pub fn admit(request: &DeviceRequest) -> Result<DeviceEmulation, DeviceAdmitError> {
     let preset = PRESETS
         .iter()
         .find(|preset| preset.id == request.preset)
-        .ok_or("unknown device preset")?;
+        .ok_or(DeviceAdmitError::UnknownPreset)?;
     let (width, height) = (request.width, request.height);
     let fits = if preset.id == RESPONSIVE {
         [width, height]
@@ -137,12 +138,13 @@ pub fn admit(request: &DeviceRequest) -> Result<DeviceEmulation, String> {
             || (width, height) == (preset.height, preset.width)
     };
     if !fits {
-        return Err(format!(
-            "device size must be {MIN_SIDE}–{MAX_SIDE} px, or the preset's size in either orientation"
-        ));
+        return Err(DeviceAdmitError::InvalidSize {
+            min: MIN_SIDE,
+            max: MAX_SIDE,
+        });
     }
     if !(MIN_SCALE_PERCENT..=MAX_SCALE_PERCENT).contains(&request.scale_percent) {
-        return Err("device scale must be 10–100%".into());
+        return Err(DeviceAdmitError::InvalidScale);
     }
     Ok(DeviceEmulation {
         preset,
