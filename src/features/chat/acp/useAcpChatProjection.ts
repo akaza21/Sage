@@ -19,7 +19,7 @@ import {
   subscribeGoalChanges,
 } from "../../../services/acpGoalDesktop";
 
-import { AcpProjectionOwnerContext } from "./AcpProjectionOwnerContext";
+import { AcpProjectionOwnerContext } from "./acpChatPresentationTypes";
 import { applyDeltaToPage } from "./acpProjectionDelta";
 import { coalescedRefresh } from "./coalescedRefresh";
 import { harnessSignInFailures } from "../../../services/acpHarnessDesktop";

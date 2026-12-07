@@ -8,9 +8,6 @@ import { acpProjectionStoreFor } from "./acpProjectionRegistry";
 import { snapshotProjectionRevision } from "./snapshotProjection";
 import type { AgentDiffAdmissionState } from "../shared/state/featureAdapters";
 
-export { snapshotProjectionRevision } from "./snapshotProjection";
-export { snapshotTabIsPresent } from "./snapshotTabPresence";
-
 type EditSummaryProjector = (
   page: AcpChatPage,
   turn: TurnProjection,

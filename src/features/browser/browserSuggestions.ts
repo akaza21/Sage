@@ -36,7 +36,7 @@ function faviconForUrl(
   };
 }
 
-export function suggestedSitesWithTitles(
+function suggestedSitesWithTitles(
   sites: readonly string[],
   statuses: readonly PromiseSettledResult<BrowserNavigation>[],
 ): { url: string; title?: string | null; favicon?: string | null }[] {

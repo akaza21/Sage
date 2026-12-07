@@ -21,14 +21,14 @@ import {
   type FieldDictationUiState,
 } from "./voice/fieldDictationController";
 import { loadNativeListen } from "../../ports/nativeEvents";
-import { refreshVoiceStatus } from "./voice/voiceStatusRefresh";
+import { refreshVoiceStatus } from "./voice/VoiceUnreadyPopover";
+export { refreshVoiceStatus };
 export type {
   DictationInputElement,
   FieldDictationHandle,
   FieldDictationOpts,
   FieldDictationUiState,
 };
-export { refreshVoiceStatus };
 
 export function mountVoice(
   initialOpts: FieldDictationOpts,

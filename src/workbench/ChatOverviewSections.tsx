@@ -8,7 +8,7 @@ import { useSubagentPaneStore } from "../app/subagentPaneStore";
 import { openAgentPaneView } from "../shared/state/agentPaneViewOpen";
 import type { TaskChange } from "./taskResourceProjection";
 
-export const MAX_COLLAPSED = 4;
+const MAX_COLLAPSED = 4;
 
 export const countBadge = (count: number) => (
   <span className="agent-overview__badge">{count}</span>
@@ -21,7 +21,7 @@ export const overviewHeading = (text: string, count?: number) => (
   </strong>
 );
 
-export function diffStatsNode(a: number | null, d: number | null) {
+function diffStatsNode(a: number | null, d: number | null) {
   if (a === null && d === null) return null;
   return (
     <span className="agent-overview__diff-stats">

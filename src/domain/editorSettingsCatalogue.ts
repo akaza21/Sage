@@ -6,7 +6,22 @@
  * words load with the Settings page instead of at startup.
  */
 
-import { validPathGlob } from "./pathGlob";
+import { utf8ByteLength } from "./text";
+
+export const MAX_PATH_GLOB_BYTES = 256;
+
+/**
+ * Relative and bounded: no leading `/` or `~`, backslash, colon, control
+ * character or lone surrogate (Rust would refuse the save), and no empty,
+ * `.` or `..` segment.
+ */
+export function validPathGlob(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    utf8ByteLength(value) <= MAX_PATH_GLOB_BYTES &&
+    !/^[/~]|[\\:\p{Cc}\uD800-\uDFFF]|(?:^|\/)\.{0,2}(?:\/|$)/u.test(value)
+  );
+}
 
 interface EntryShape {
   key: `${"editor" | "explorer" | "files" | "git" | "search" | "terminal"}.${string}`;

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../../app/store";
 import { childResource, resourceKey } from "../../domain/resourceIdentity";
 import type { ResourceRef } from "../../domain/workbench";
-import { ExplorerReleasesOpenFiles } from "./explorerOpenFiles";
+import { ExplorerReleasesOpenFiles } from "../../shared/state/workbenchSlots";
 import { ExplorerSurface } from "./ExplorerSurface";
 
 const initialState = useWorkbenchStore.getState();

@@ -4,29 +4,67 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type RefObject,
 } from "react";
 import { ChevronDown, Sparkles } from "../../ui/leanIcons";
 import { PickerLogo } from "../../ui/PickerLogo";
-import {
-  type AcpConfigOption,
-  type AcpConfigValue,
+import type {
+  AcpConfigOption,
+  AcpConfigValue,
+  AcpSessionConfig,
 } from "../../domain/acpSessionConfig";
 import {
   flattenChoices,
   selectedConfigChoice,
 } from "../../domain/acpSessionConfigControls";
-import { type ComposerModelChoice } from "./ChatModelPicker";
 import { ComposerMenuLoading } from "./ComposerMenuLoading";
-import { ComposerEffortControl } from "./ComposerEffortControl";
-import type { DraftEffort } from "./DraftEffortControl";
+import {
+  ComposerEffortControl,
+  type ComposerModelChoice,
+  type DraftEffort,
+} from "./ComposerEffortControl";
 import type { UnifiedHarnessPickerProps } from "./chatComposerRegionProps";
+import { preloadChatAccess, preloadModelMenu } from "./composerLazyParts";
 
-import { preloadDraftEffortControl, preloadModelMenu } from "./composerPreload";
+// Without a session model-select option but with a catalog, the unchanged
+// choice is the chat's own request (the confirmed model only if it requested
+// none), so a harness substitution stays choosable.
+export function useComposerModelSelection(
+  modelOption: AcpConfigOption | undefined,
+  models: readonly ComposerModelChoice[],
+  sessionConfig: AcpSessionConfig | null,
+  label: string | null,
+  requestedId: string | null,
+) {
+  const sessionModel = sessionConfig?.removed
+    ? undefined
+    : sessionConfig?.confirmedModel;
+  const soleId = models.length === 0 ? sessionModel?.id : undefined;
+  const soleName = label ?? sessionModel?.name;
+  const catalog = useMemo(
+    () => (soleId ? [{ id: soleId, name: soleName ?? soleId }] : models),
+    [models, soleId, soleName],
+  );
+  if (modelOption?.type === "select") {
+    const id = modelOption.currentValue;
+    return { choices: modelOption, currentId: id, unchangedId: id };
+  }
+  return {
+    choices: catalog,
+    currentId: sessionConfig?.confirmedModel?.id ?? requestedId,
+    unchangedId: soleId ?? requestedId ?? sessionModel?.id ?? null,
+  };
+}
+
 const ModelMenu = lazy(preloadModelMenu);
-const DraftEffortControl = lazy(preloadDraftEffortControl);
+const DraftEffortControl = lazy(() =>
+  preloadChatAccess().then((module) => ({
+    default: module.DraftEffortControl,
+  })),
+);
 
 /**
  * One trigger shows the model and its thinking level. Its popover lists the
@@ -96,15 +134,9 @@ export function ComposerModelControls({
     ? (effortOption as Extract<AcpConfigOption, { type: "select" }>)
     : null;
   const draftLevels = !effortOption && draftEffort ? draftEffort : null;
-  // The chip opens while either its models or its level can change, so a
-  // level stays reachable without a catalog or while the prompt is blocked.
-  // A change in flight keeps the popover open; only its controls wait.
-  // Models still loading leave the level reachable; only the list waits.
   const levelReachable = !!(selectEffort || draftLevels) && !effortDisabled;
   const openable =
     listed || levelReachable || (!!unified && !unified.harnessSwitchDisabled);
-  // The level the chip shows, as its label reports it, so the chip's
-  // description names the same level for assistive technology.
   const [shownLevel, setShownLevel] = useState<string | null>(null);
   const effort = (mode: "label" | "panel") =>
     selectEffort ? (
@@ -173,8 +205,6 @@ export function ComposerModelControls({
           aria-haspopup="dialog"
           data-effort-control={selectEffort || draftLevels ? true : undefined}
           aria-expanded={open && openable}
-          // Never disabled while open, so Escape and Tab can return focus here
-          // while a change is in flight.
           disabled={
             !open && (!openable || (pending && !levelReachable && !unified))
           }

@@ -8,7 +8,7 @@ import {
   resourceKey,
   sameResource,
 } from "../../domain/resourceIdentity";
-import type { ResourceState } from "../../domain/resourceState";
+import type { ResourceState } from "../../domain/resourceIdentity";
 import type {
   DirectoryListing,
   ProjectSummary,

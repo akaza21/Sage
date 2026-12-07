@@ -1,3 +1,5 @@
+import type { AcpSessionConfig } from "./acpSessionConfig";
+import type { SessionAccessModeCapability } from "./sessionAccessMode";
 import { isRecord } from "./guards";
 
 /** What a review covers, as Codex's `review/start` names its targets. */
@@ -37,4 +39,32 @@ export function decodeSessionAction(value: unknown): AcpSessionAction | null {
   return shapes.some((shape) => sameShape(value, shape))
     ? (value as AcpSessionAction)
     : null;
+}
+
+export type AcpImageMediaType = "image/png" | "image/jpeg" | "image/webp";
+
+export type AcpImagePayload = {
+  mediaType: AcpImageMediaType;
+  dataUrl: string;
+  source?: "user" | "agent";
+};
+
+/**
+ * The generic mode controls step aside, so a mode is never chosen without the
+ * access menu's rules and confirmations.
+ */
+export function withoutGovernedModes(
+  config: AcpSessionConfig | null,
+  accessModes: readonly SessionAccessModeCapability[] | undefined,
+): AcpSessionConfig | null {
+  if (!config || !accessModes?.some((mode) => mode.sessionModeId)) {
+    return config;
+  }
+  return {
+    ...config,
+    modes: null,
+    configOptions: config.configOptions.filter(
+      (option) => (option.category ?? option.id).toLocaleLowerCase() !== "mode",
+    ),
+  };
 }

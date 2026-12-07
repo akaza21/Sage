@@ -8,7 +8,7 @@ import {
 } from "../../ui/leanIcons";
 import { Folders } from "../../ui/leanIconNodesLazy";
 import { formatKeymapChords, keymapBinding } from "../../domain/keymapRegistry";
-import type { AgentTool } from "../../shared/state/agentToolsContext";
+import type { AgentTool } from "../../shared/state/chatArtifactsStore";
 import { MenuPopover } from "../../ui/MenuPopover";
 import type { BrowserSuggestedSites } from "./browserSuggestions";
 import { BrowserFavicon } from "../../ui/browserFavicon";

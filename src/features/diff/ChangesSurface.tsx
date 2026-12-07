@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { useChangesPage } from "./useChangesPage";
+import { useChangesPage } from "./changesFileDiffCache";
 import { useWorkbenchStore } from "../../app/store";
 import type { AcpChatPage } from "../../domain/acpProjection";
 import { resourceKey } from "../../domain/resourceIdentity";

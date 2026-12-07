@@ -1,7 +1,3 @@
-import {
-  NEW_PROJECT_ACTION,
-  NO_PROJECT_ACTION,
-} from "../../ui/projectPickerActions";
 import { useMemo, useState } from "react";
 import { projectNameOption } from "../../domain/projectNameOption";
 import { currentProjectLayout } from "../../app/projectProjection";
@@ -9,7 +5,22 @@ import { usePinnedAgentChatOwner } from "../../app/agentChatOwner";
 import { hasActiveAcpTurn } from "../../app/acpProjectionRegistry";
 import { useWorkbenchStore } from "../../app/store";
 import { selectProjectSwitchBlocked } from "../../app/workbenchSelectors";
-import { Folder, X } from "../../ui/leanIcons";
+import { Folder, Plus, X } from "../../ui/leanIcons";
+
+const NEW_PROJECT_ACTION = {
+  id: "scope:new",
+  label: "New project",
+  leadingIcon: Plus,
+  separatorBefore: true,
+  alwaysVisible: true,
+};
+
+const NO_PROJECT_ACTION = {
+  id: "scope:none",
+  label: "Don't work in a project",
+  leadingIcon: X,
+  alwaysVisible: true,
+};
 import { SearchablePicker } from "../../ui/SearchablePicker";
 import type { MenuPlacement } from "../../ui/menuPopoverPosition";
 import { lazyParts } from "../../ui/lazyPartsFactory";

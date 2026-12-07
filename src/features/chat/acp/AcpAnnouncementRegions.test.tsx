@@ -7,7 +7,7 @@ import { AcpChatProjection } from "./AcpChatProjection";
 import { TurnHeader } from "./TurnHeader";
 import { StrictMode } from "react";
 import { snapshotPage } from "../../../app/agentDiff.fixture";
-import * as editingFiles from "./editingFiles";
+import * as editingFiles from "./turnOwnerHelpers";
 
 afterEach(() => {
   vi.unstubAllGlobals();

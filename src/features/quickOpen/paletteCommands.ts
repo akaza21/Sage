@@ -7,9 +7,9 @@ import {
 import {
   closeActiveEditor,
   isEditorTabKind,
-} from "../../app/closeActiveEditor";
+} from "../../app/agentReturnAnchor";
 import type * as ConflictActions from "../../app/editorConflictActions";
-import { requestSettingsPage } from "../../app/settingsPageRequest";
+import { requestSettingsPage } from "../../app/workbenchSelectors";
 import { useEditorSettingsStore } from "../../app/editorSettingsStore";
 import { useWorkbenchStore } from "../../app/store";
 import type { SidebarView } from "../../app/store";

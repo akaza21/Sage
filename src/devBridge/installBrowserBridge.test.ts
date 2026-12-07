@@ -6,7 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import { isTauriRuntime } from "../ports/nativeInvoke";
 import { MAX_IMAGE_UPLOAD_BYTES } from "../domain/attachedContext";
 import { installBrowserBridge } from "./installBrowserBridge";
-import { MAX_MESSAGE_BYTES } from "./limits";
+import { MAX_MESSAGE_BYTES } from "./bridgeRun";
 
 class FakeSocket extends EventTarget {
   static readonly OPEN = 1;

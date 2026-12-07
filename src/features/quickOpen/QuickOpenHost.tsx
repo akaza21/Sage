@@ -2,7 +2,7 @@ import { useEffect } from "react";
 
 import { useWorkbenchStore } from "../../app/store";
 import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";
-import { whenIdle } from "../../ui/whenIdle";
+import { whenIdle } from "../../ui/useRetainedElement";
 
 import {
   closeQuickOpen,

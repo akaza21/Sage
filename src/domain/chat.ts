@@ -1,5 +1,5 @@
 import type { RepositoryRef } from "./repository";
-import type { ResourceRef } from "./resource";
+import type { ResourceRef } from "./resourceIdentity";
 import type { AgentDiffRef } from "./agentDiffIdentity";
 
 export type TabKind =

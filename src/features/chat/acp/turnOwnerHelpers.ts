@@ -13,6 +13,8 @@ import type {
   ResourceRef,
 } from "../../../domain/workbench";
 import type { AcpChatPresentationProps } from "./acpChatPresentationTypes";
+import { currentSession } from "./acpTurnState";
+import { terminalItemLifecycles, terminalTurnStates } from "./statusSemantics";
 import type { OpenResourceTarget } from "./ToolItem";
 
 const MAX_CACHED_OWNERS = 32;
@@ -143,5 +145,19 @@ export function itemOwnershipMatches(
     item.turnId === turn.id &&
     item.runtimeEpoch === turn.runtimeEpoch &&
     originMatches
+  );
+}
+
+export function isEditingFiles(page: AcpChatPage, turn: TurnProjection) {
+  return (
+    turn.sessionId === page.currentSessionId &&
+    currentSession(page)?.runtimeEpoch === turn.runtimeEpoch &&
+    !terminalTurnStates.has(turn.state) &&
+    turn.items.some(
+      (item) =>
+        item.kind === "fileChangeDiff" &&
+        !terminalItemLifecycles.has(item.lifecycle) &&
+        itemOwnershipMatches(page, turn, item),
+    )
   );
 }

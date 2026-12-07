@@ -12,7 +12,7 @@ import {
 } from "./artifactEditorialHelpers";
 import { ALERT_ICONS, renderArtifactWebLink } from "./artifactMarkdownHelpers";
 
-export function ArtifactLiveCaret({
+function ArtifactLiveCaret({
   harnessLabel,
   streaming,
 }: {

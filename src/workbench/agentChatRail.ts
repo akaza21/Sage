@@ -1,5 +1,5 @@
 import { projectNameOption } from "../domain/projectNameOption";
-import { MAX_AGENT_RAIL_PROJECTS } from "../domain/agentRailLimits";
+import { MAX_AGENT_RAIL_PROJECTS } from "../domain/projectNameOption";
 import { projectLabel } from "../domain/project";
 import type {
   AgentRailChat,
@@ -11,7 +11,7 @@ import {
   type AgentRailOrdering,
 } from "./agentRailStatusView";
 
-export { MAX_AGENT_RAIL_PROJECTS } from "../domain/agentRailLimits";
+export { MAX_AGENT_RAIL_PROJECTS } from "../domain/projectNameOption";
 
 const MAX_AGENT_CHAT_MOVE_DESTINATIONS = 32;
 // A foreign project arrives with its first eight chats by last update and its
@@ -293,7 +293,7 @@ export function deriveAgentRailSections(
   };
 }
 
-export type AgentChatMoveKind = "folder" | "local";
+type AgentChatMoveKind = "folder" | "local";
 
 export interface AgentChatMoveDestination {
   id: string;

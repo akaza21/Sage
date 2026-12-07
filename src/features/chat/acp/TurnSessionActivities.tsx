@@ -1,6 +1,6 @@
 import type { TurnSessionActivity } from "../../../domain/acp";
 import { Check, Circle, CircleX, LoaderCircle } from "../../../ui/leanIcons";
-import { WorkRow } from "../WorkRow";
+import { WorkRow } from "./WorkedRows";
 
 const stateLabels: Record<TurnSessionActivity["state"], string> = {
   running: "Running",

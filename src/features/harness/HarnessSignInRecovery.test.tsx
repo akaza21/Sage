@@ -5,7 +5,10 @@ import { useWorkbenchStore } from "../../app/store";
 import type { StartAcpSessionRequest } from "../../domain/acp";
 import { agentSessionFixture } from "../../domain/acpProjection.fixture";
 import { acpDesktop } from "../../services/acpDesktop";
-import { acpHarnessDesktop } from "../../services/acpHarnessDesktop";
+import {
+  acpHarnessDesktop,
+  rememberSignInEvidence,
+} from "../../services/acpHarnessDesktop";
 import { desktop } from "../../services/desktop";
 import { AcpDesktopError } from "../../services/acpDesktopCommand";
 import {
@@ -17,7 +20,6 @@ import { composerDisabledReason } from "../chat/composerDisabledReason";
 import {
   refreshHarnessSignIn,
   harnessSignInStatus,
-  reportHarnessSignInRequired,
   resetHarnessSignInForTest,
 } from "./harnessSignIn";
 
@@ -227,12 +229,14 @@ it.each(["refusal", "selection"])(
           }),
       );
     render(authFailure("account"));
-    act(() => reportHarnessSignInRequired("account", ++nativeTime));
+    act(() =>
+      rememberSignInEvidence("account-binding", ++nativeTime, "signedOut"),
+    );
     let pending!: Promise<unknown>;
     await act(async () => {
       pending = refreshHarnessSignIn("account");
       if (superseded === "refusal")
-        reportHarnessSignInRequired("account", ++nativeTime);
+        rememberSignInEvidence("account-binding", ++nativeTime, "signedOut");
       else {
         await useWorkbenchStore.getState().selectHarness("other");
         await useWorkbenchStore.getState().selectHarness("account");

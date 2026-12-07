@@ -7,7 +7,7 @@ import {
   CHAT_SEARCH_ALL_FOLDERS_ID,
   MAX_CHAT_SEARCH_RESULTS,
 } from "./chatSearchScope";
-import { MAX_AGENT_RAIL_PROJECTS } from "../../domain/agentRailLimits";
+import { MAX_AGENT_RAIL_PROJECTS } from "../../domain/projectNameOption";
 import { boundedError } from "../../domain/errors";
 import type {
   ChatSearchFanoutPick,

@@ -24,7 +24,10 @@ import {
   type WorkbenchTab,
 } from "../../domain/workbench";
 import type { EditorPort } from "../../ports/workbenchPorts";
-import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
+import {
+  getWorkbenchPorts,
+  resetWorkbenchPortsForTests,
+} from "../../ports/workbenchRuntime";
 import {
   EDITOR_WATCH_LIMIT_ERROR,
   WATCH_LIMIT_MESSAGE,
@@ -36,8 +39,8 @@ import {
 } from "./editorExternalWatch";
 import { FileSurface } from "./FileSurface";
 import {
-  bindFileEditorController,
   type EditorStateBridge,
+  getFileEditorController,
 } from "./fileEditorController";
 
 const resource = { rootId: "root-notes", relativePath: "journal/today.md" };
@@ -85,7 +88,13 @@ function ExternalWatchHarness({
 
 const initialWorkbench = useWorkbenchStore.getState();
 
+function bindEditorPort(editor: EditorPort) {
+  getWorkbenchPorts().editor = editor;
+  return getFileEditorController();
+}
+
 afterEach(() => {
+  resetWorkbenchPortsForTests();
   useWorkbenchStore.setState(initialWorkbench, true);
 });
 
@@ -197,7 +206,7 @@ describe("IDE-2 editor external watch seam", () => {
     useWorkbenchStore.setState({
       tabs: [fileTab],
       activeTabId: fileTab.id,
-      activeEditor: bindFileEditorController(editor).ready(document),
+      activeEditor: bindEditorPort(editor).ready(document),
     });
     render(createElement(FileSurface, { tab: fileTab }));
     await waitFor(() => expect(watch).toHaveBeenCalledTimes(1));
@@ -253,7 +262,7 @@ describe("IDE-2 editor external watch seam", () => {
     useWorkbenchStore.setState({
       tabs: [fileTab],
       activeTabId: fileTab.id,
-      activeEditor: bindFileEditorController(editor).ready(document),
+      activeEditor: bindEditorPort(editor).ready(document),
     });
     render(createElement(FileSurface, { tab: fileTab }));
     await waitFor(() => expect(watch).toHaveBeenCalledTimes(1));
@@ -322,7 +331,7 @@ describe("IDE-2 editor external watch seam", () => {
     useWorkbenchStore.setState({
       tabs: [fileTab],
       activeTabId: fileTab.id,
-      activeEditor: bindFileEditorController(editor).ready({
+      activeEditor: bindEditorPort(editor).ready({
         ...document,
         disk: absent,
         dirty: true,
@@ -392,7 +401,7 @@ describe("IDE-2 editor external watch seam", () => {
     useWorkbenchStore.setState({
       tabs: [fileTab],
       activeTabId: fileTab.id,
-      activeEditor: bindFileEditorController(editor).ready(document),
+      activeEditor: bindEditorPort(editor).ready(document),
     });
 
     const { unmount } = render(
@@ -545,7 +554,7 @@ describe("IDE-2 editor external watch seam", () => {
     };
     let disk = document;
     vi.spyOn(editor, "openEditorDocument").mockImplementation(async () => disk);
-    const controller = bindFileEditorController(editor);
+    const controller = bindEditorPort(editor);
     let activeEditor = controller.ready(document);
     const updates: { dirty?: boolean; tabStatus?: "failed" | null }[] = [];
     const bridge: EditorStateBridge = {
@@ -581,7 +590,7 @@ describe("IDE-2 editor external watch seam", () => {
 
   it("does not reopen a dirty buffer when a deletion notice arrives", async () => {
     const editor = fakeEditorPort();
-    const controller = bindFileEditorController(editor);
+    const controller = bindEditorPort(editor);
     let activeEditor = controller.ready(document);
     const bridge: EditorStateBridge = {
       getActiveEditor: () => activeEditor,
@@ -615,7 +624,7 @@ describe("IDE-2 editor external watch seam", () => {
     });
     const editor = fakeEditorPort();
     vi.mocked(editor.openEditorDocument).mockReturnValue(pending);
-    const controller = bindFileEditorController(editor);
+    const controller = bindEditorPort(editor);
     let activeEditor = controller.ready(document);
     const bridge: EditorStateBridge = {
       getActiveEditor: () => activeEditor,

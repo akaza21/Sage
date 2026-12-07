@@ -11,8 +11,8 @@ import {
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
 import { createSettingWriter } from "./settingWriteQueue";
 
-export const RESOLVED_THEME_STORAGE_KEY = "sage:resolved-theme";
-export const RESOLVED_BG_STORAGE_KEY = "sage:resolved-bg";
+const RESOLVED_THEME_STORAGE_KEY = "sage:resolved-theme";
+const RESOLVED_BG_STORAGE_KEY = "sage:resolved-bg";
 
 const appearanceError = (verb: string) =>
   `Appearance settings could not be ${verb}.`;
@@ -127,7 +127,7 @@ const setAttr = (d: HTMLElement, key: string, value: string | null) => {
   else delete d.dataset[key];
 };
 
-export function projectUiAppearance(appearance: UiAppearance) {
+function projectUiAppearance(appearance: UiAppearance) {
   const d = document.documentElement;
   const s = d.style;
   s.setProperty("--font-size-md", `${appearance.fontSize}px`);

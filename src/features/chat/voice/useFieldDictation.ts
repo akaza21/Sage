@@ -4,11 +4,8 @@ import type {
   FieldDictationOpts,
   FieldDictationUiState,
 } from "../composerDictationRuntime";
-import { whenIdle } from "../../../ui/whenIdle";
-import { loadVoiceRuntime } from "./voiceRuntimeLoader";
+import { whenIdle } from "../../../ui/useRetainedElement";
 import { useVoiceStatusStore } from "./voiceStatusStore";
-
-export type UseFieldDictationOptions = FieldDictationOpts;
 
 export function useFieldDictation(options: FieldDictationOpts) {
   const supported = useVoiceStatusStore((state) => state.supported);
@@ -64,3 +61,5 @@ export function useFieldDictation(options: FieldDictationOpts) {
     stop: () => handleRef.current?.stop(),
   };
 }
+
+export const loadVoiceRuntime = () => import("../composerDictationRuntime");

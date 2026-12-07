@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { MAX_PATH_GLOB_BYTES, validPathGlob } from "./pathGlob";
+import { MAX_PATH_GLOB_BYTES, validPathGlob } from "./editorSettingsCatalogue";
 import { pathGlobMatcher, pathGlobMatches } from "./pathGlobMatcher";
 
 interface Cases {

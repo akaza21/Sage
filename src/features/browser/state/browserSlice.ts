@@ -1,7 +1,7 @@
 import type { BrowserSlice } from "./types";
 import type { StateCreator } from "zustand";
 
-import { browserTabTitle } from "../../../domain/browserTabTitle";
+import { browserTabTitle } from "../../../domain/browserOperation";
 import { isShortId } from "../../../domain/guards";
 
 import { browserFaviconDataUrl } from "../../../ui/browserFavicon";

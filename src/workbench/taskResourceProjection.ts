@@ -13,7 +13,7 @@ import {
   recentResourceTurns,
 } from "./agentArtifactTabPresentation";
 
-export type TaskOutput = {
+type TaskOutput = {
   label: string;
   owner: AgentArtifactOwner;
   resource: ResourceRef;
@@ -51,12 +51,12 @@ export type TaskProgressSummary = {
   hasFailed: boolean;
 };
 
-export type TaskSessionHarness = {
+type TaskSessionHarness = {
   bindingId: string;
   modelId: string | null;
 };
 
-export type TaskSessionContext = {
+type TaskSessionContext = {
   bindingId: string | null;
   modelId: string | null;
   harnesses: readonly TaskSessionHarness[];

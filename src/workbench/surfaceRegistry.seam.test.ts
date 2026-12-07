@@ -5,11 +5,10 @@ import { describe, expect, it, vi } from "vitest";
 import type { WorkbenchTab } from "../domain/workbench";
 import { settleLazyModules } from "../test/settleLazyModules";
 import {
-  listRegisteredCanvasKinds,
-  listRegisteredToolIds,
   renderFileOrDiffCanvas,
   renderRegisteredCanvas,
   renderRegisteredTool,
+  type CanvasSurfaceKind,
   type ToolSurfaceId,
 } from "./surfaceRegistry";
 import { registerWorkbenchSurfaces } from "./registeredSurfaces";
@@ -73,19 +72,25 @@ const tab = (kind: WorkbenchTab["kind"], id: string): WorkbenchTab => ({
 
 describe("workbench surface registry", () => {
   it("registers every canvas kind and tool the workbench lays out", () => {
-    expect(listRegisteredCanvasKinds().sort()).toEqual([
+    for (const kind of [
       "browser",
       "chat",
       "diff",
       "file",
-    ]);
-    expect(listRegisteredToolIds().sort()).toEqual([
+    ] as const satisfies readonly CanvasSurfaceKind[]) {
+      expect(
+        renderRegisteredCanvas(kind, tab(kind, `${kind}:1`)),
+      ).not.toBeNull();
+    }
+    for (const id of [
       "explorer",
       "outline",
       "preview",
       "search",
       "sourceControl",
-    ]);
+    ] as const satisfies readonly ToolSurfaceId[]) {
+      expect(renderRegisteredTool(id)).not.toBeNull();
+    }
   });
 
   it.each([

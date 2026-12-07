@@ -1,7 +1,6 @@
 import { ComposerCommandRefresh } from "./ComposerCommandRefresh";
-import { lazyParts } from "../../ui/lazyPartsFactory";
+import { ComposerSuggestionMenu } from "./ComposerSuggestionMenu";
 import {
-  useEffect,
   useLayoutEffect,
   useMemo,
   type ComponentProps,
@@ -15,24 +14,15 @@ import type {
   AvailableAcpCommand,
 } from "../../services/acpCommandsDesktop";
 import {
-  suggestionOptionId,
   TEXT_FIELD_SUGGESTIONS_MAX_RENDERED,
-  useSuggestionNavigation,
   type SuggestionKeyEvent,
   type TextFieldSuggestion,
   type TextFieldSuggestionsState,
 } from "../../ui/textFieldSuggestionNavigation";
 import { isImeComposing } from "../../ui/imeComposition";
 import type { pickComposerSlashCommand } from "./insertSlashCommand";
-import type * as SuggestionsChunk from "../../ui/TextFieldSuggestions";
-import { SlashCommandIcon } from "./SlashCommandIcon";
-import type { PickedSlashCommand } from "./composerSlashCommand";
-
-const SuggestionsPart = lazyParts<typeof SuggestionsChunk>(
-  () => import("../../ui/TextFieldSuggestions"),
-);
-SuggestionsPart.preload().catch(() => {});
-
+import { SlashCommandIcon } from "./composerMenuRow";
+import type { PickedSlashCommand } from "./insertSlashCommand";
 import type { SessionCommandsLoad } from "./useSessionCommands";
 /**
  * Rows each section shows before typing, so every source stays in view:
@@ -198,53 +188,10 @@ function ComposerSlashList({
         ...(command.panel ? { panel: command.panel } : {}),
       });
   };
-  const navigation = useSuggestionNavigation(items, pick, onDismiss);
   const more =
     (query ? items.length : commands.length) -
     Math.min(items.length, TEXT_FIELD_SUGGESTIONS_MAX_RENDERED);
   const omitted = load?.kind === "ready" ? (load.list.omitted ?? 0) : 0;
-  const activeId = navigation.active?.id ?? null;
-  const loading = load?.kind === "loading";
-  useLayoutEffect(() => {
-    keyHandlerRef.current = (event) => {
-      const enter =
-        event.key === "Enter" &&
-        !event.shiftKey &&
-        !event.altKey &&
-        !event.ctrlKey &&
-        !event.metaKey &&
-        !isImeComposing(event);
-      // As in the Claude Code CLI, a fully typed name runs on the first Enter.
-      if (enter && navigation.active?.id === query) {
-        if (!commands.find((command) => command.name === query)?.panel)
-          return false;
-        event.preventDefault();
-        pick(navigation.active);
-        return true;
-      }
-      // While suggestions load, Enter must not send a half-typed command.
-      if (enter && loading) {
-        event.preventDefault();
-        return true;
-      }
-      return navigation.onKeyDown(event);
-    };
-  });
-  useLayoutEffect(
-    () => () => {
-      keyHandlerRef.current = null;
-    },
-    [keyHandlerRef],
-  );
-  useLayoutEffect(() => {
-    onActiveOptionChange(
-      activeId ? suggestionOptionId(listboxId, activeId) : null,
-    );
-  }, [activeId, listboxId, onActiveOptionChange]);
-  useLayoutEffect(
-    () => () => onActiveOptionChange(null),
-    [onActiveOptionChange],
-  );
   useLayoutEffect(() => {
     onMountedChange(true);
     return () => onMountedChange(false);
@@ -254,10 +201,8 @@ function ComposerSlashList({
     state.kind === "ready"
       ? `${items.length} ${items.length === 1 ? "command" : "commands"}`
       : state.title;
-  useEffect(() => onStatusChange(status), [onStatusChange, status]);
   return (
-    <SuggestionsPart
-      part="TextFieldSuggestions"
+    <ComposerSuggestionMenu
       anchorRef={anchorRef}
       footer={
         more > 0 || omitted > 0 || load?.kind === "ready" ? (
@@ -277,12 +222,33 @@ function ComposerSlashList({
           : "composer-slash-menu"
       }
       items={items}
-      activeId={activeId}
+      keyHandlerRef={keyHandlerRef}
       listboxId={listboxId}
-      onActivate={navigation.setActiveId}
+      loading={load?.kind === "loading"}
+      onActiveOptionChange={onActiveOptionChange}
       onDismiss={onDismiss}
       onPick={pick}
+      onStatusChange={onStatusChange}
+      beforeKeyDown={(event, active) => {
+        const enter =
+          event.key === "Enter" &&
+          !event.shiftKey &&
+          !event.altKey &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          !isImeComposing(event);
+        // As in the Claude Code CLI, a fully typed name runs on the first Enter.
+        if (enter && active?.id === query) {
+          if (!commands.find((command) => command.name === query)?.panel)
+            return false;
+          event.preventDefault();
+          pick(active);
+          return true;
+        }
+        return undefined;
+      }}
       state={state}
+      status={status}
     />
   );
 }
@@ -296,15 +262,9 @@ type SlashCommandCatalog = ComponentType<{
   ) => ReactNode;
 }>;
 
-// The runtime that loads this menu hands over its catalog, so the menu never
-// imports the runtime back; the part still resolves asynchronously once.
-let runtimeCatalog: SlashCommandCatalog | undefined;
-const CatalogPart = lazyParts<{ ComposerCommandCatalog: SlashCommandCatalog }>(
-  async () => ({ ComposerCommandCatalog: runtimeCatalog! }),
-);
 export function ComposerSlashMenu({
   draftCommands,
-  catalog,
+  catalog: Catalog,
   ...props
 }: Omit<ComponentProps<typeof ComposerSlashList>, "load"> & {
   /** Before a session exists, the new-chat draft's commands, as its + menu
@@ -312,7 +272,6 @@ export function ComposerSlashMenu({
   draftCommands?: AvailableAcpCommand[];
   catalog: SlashCommandCatalog;
 }) {
-  runtimeCatalog ??= catalog;
   if (draftCommands)
     return (
       <ComposerSlashList
@@ -326,12 +285,8 @@ export function ComposerSlashMenu({
     );
   const owner = props.boundChatId;
   return (
-    <CatalogPart
-      part="ComposerCommandCatalog"
-      boundChatId={owner}
-      fallback={<ComposerSlashList {...props} load={{ kind: "loading" }} />}
-    >
+    <Catalog boundChatId={owner}>
       {(load) => <ComposerSlashList {...props} load={load} />}
-    </CatalogPart>
+    </Catalog>
   );
 }

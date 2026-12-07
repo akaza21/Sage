@@ -6,7 +6,7 @@ export interface AcpSessionMode {
   name: string;
   description?: string;
 }
-export interface AcpSessionModes {
+interface AcpSessionModes {
   currentModeId: string;
   availableModes: AcpSessionMode[];
 }
@@ -15,7 +15,7 @@ export interface AcpConfigChoice {
   name: string;
   description?: string;
 }
-export interface AcpConfigGroup {
+interface AcpConfigGroup {
   group: string;
   name: string;
   options: AcpConfigChoice[];

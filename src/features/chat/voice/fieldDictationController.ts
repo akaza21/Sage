@@ -20,7 +20,7 @@ export interface FieldDictationOpts {
   copyOnDismiss?: boolean;
 }
 
-export interface VoiceUnreadyPopoverProps {
+interface VoiceUnreadyPopoverProps {
   id?: string;
   triggerRef: RefObject<HTMLElement | null>;
   onClose: () => void;

@@ -12,7 +12,7 @@ export { AnswerMoreActions } from "./ForkChat";
 import type { ComponentProps } from "react";
 import { ForkChatDialog } from "./ForkChat";
 import { RewindChatDialog } from "./RewindChatDialog";
-import type { ConversationRequest } from "./forkChatRequest";
+import type { ConversationRequest } from "./newProjectChat";
 
 export function ConversationDialog({
   request,

@@ -1,3 +1,6 @@
+import type { ComponentType } from "react";
+import type { TurnProjection } from "../../domain/acp";
+import { createContext } from "react";
 import type { AcpChatPage } from "../../domain/acp";
 
 export function isNewProjectChat({
@@ -34,3 +37,32 @@ export function isNewProjectChat({
     !retentionIncomplete,
   );
 }
+
+interface ForkChatRequest {
+  chatId: string;
+  turnId: string;
+  keyboard: boolean;
+}
+
+export interface RewindChatRequest {
+  chatId: string;
+  turnId: string;
+  text: string;
+  kind: "rewind";
+}
+
+export type ConversationRequest = ForkChatRequest | RewindChatRequest;
+
+export const ConversationRequestContext = createContext<
+  ((request: ConversationRequest) => void) | null
+>(null);
+
+/** A transcript turn as the chat presentation renders it. */
+export type TurnView = ComponentType<{
+  page: AcpChatPage;
+  turn: TurnProjection;
+  inherited?: boolean;
+}>;
+
+/** Bound by AcpChatProjection so fork history loads Turn without a cycle. */
+export const turnViews: { load?: () => Promise<{ Turn: TurnView }> } = {};

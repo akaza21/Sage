@@ -12,7 +12,7 @@ export interface PromptChatOwner {
   projectGeneration: number;
 }
 /** The new-chat draft, before its chat exists, by a UUID it makes for itself. */
-export interface PromptDraftOwner {
+interface PromptDraftOwner {
   draftToken: string;
 }
 /** A batch's owner: a chat, or the draft whose first send hands it over. */

@@ -144,11 +144,10 @@ const CONSOLIDATED_AGENT_MODULES = [
   "src/features/chat/acp/chatLiveSnapshot.ts",
   "src/features/chat/acp/useAcpChatLiveSnapshot.ts",
   "src/features/chat/composerChrome.ts",
-  "src/features/preview/useHarnessBrowseSession.ts",
+  "src/features/preview/harnessBrowseStore.ts",
   "src/workbench/AgentArtifactCollapsedPane.tsx",
   "src/workbench/AgentArtifactPane.tsx",
   "src/workbench/AgentChatPanes.tsx",
-  "src/workbench/agentPreviewControllerOwner.ts",
   "src/workbench/AgentRailOptionsMenu.tsx",
   "src/workbench/AgentRailSections.tsx",
   "src/workbench/agentRailViewPrefs.ts",
@@ -593,7 +592,6 @@ describe("desktop-native chunk topology", () => {
       "src/features/chat/acp/agentEditSummary.ts",
       "src/features/chat/acp/chatEditSummary.ts",
       "src/features/chat/acp/turnWorkspaceBridge.ts",
-      "src/features/chat/acp/editingFiles.ts",
     ];
     for (const facade of [
       "src/workbench/Workbench.tsx",
@@ -629,7 +627,6 @@ describe("desktop-native chunk topology", () => {
     const conversationDetails = [
       "src/features/chat/ForkChat.tsx",
       "src/features/chat/RewindChatDialog.tsx",
-      "src/features/chat/UserMessageActions.tsx",
       "src/features/chat/ForkHistory.tsx",
     ];
     const conversation = closureForModule(
@@ -956,7 +953,6 @@ describe("desktop-native chunk topology", () => {
     expect(commandRuntimeFile).toBeDefined();
     for (const module of [
       "src/features/chat/slashCommandTurn.ts",
-      "src/features/chat/slashCommandPicks.ts",
       "src/services/acpCommandsDesktop.ts",
       "src/domain/acpCommandPlacement.ts",
     ]) {
@@ -1195,9 +1191,7 @@ describe("desktop-native chunk topology", () => {
       closureForModule(
         ordinaryGraph,
         "src/workbench/AgentWorkbenchBody.tsx",
-      )?.some((id) =>
-        id.endsWith("/src/features/settings/agentSettingsState.ts"),
-      ),
+      )?.some((id) => id.endsWith("/src/shared/state/agentSettingsState.ts")),
     ).toBe(true);
     expect(
       groupedGraph.allModules.some((id) => id.endsWith(BROWSER_FIXTURE_MODULE)),

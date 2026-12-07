@@ -2,7 +2,9 @@ import { useWorkbenchStore } from "../app/store";
 import { lazyParts } from "../ui/lazyPartsFactory";
 import { MermaidFigureBoundary } from "../features/chat/acp/MermaidFigureBoundary";
 import type { AgentPaneView } from "../shared/state/agentPaneViews";
-import { loadSubagentSurface } from "./loadSubagentSurface";
+
+/** The one dynamic entry for the lazy SubagentSurface chunk. */
+export const loadSubagentSurface = () => import("./SubagentSurface");
 
 const ArtifactPart = lazyParts(
   () => import("../features/artifacts/ArtifactSurface"),

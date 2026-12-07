@@ -17,8 +17,10 @@ import { ArrowDown } from "../../ui/leanIcons";
 import { Notice } from "../../ui/Notice";
 import { isSideChatId } from "../../shared/state/sideChatState";
 import { ChatHome } from "./ChatHome";
-import { ChatTranscriptFooter } from "./ChatTranscriptFooter";
-import { ForkChatDialogHost } from "./ForkChatDialogHost";
+import {
+  ChatTranscriptFooter,
+  ForkChatDialogHost,
+} from "./ChatTranscriptFooter";
 import {
   AcpChatProjection,
   latestRetryPrompt,
@@ -28,7 +30,7 @@ import {
   AcpAnnouncementRegions,
   type Announcement,
 } from "./acp/AcpAnnouncementRegions";
-import { AnswerCopyFeedback } from "./answerCopyFeedback";
+import { AnswerCopyFeedback } from "./AnswerActions";
 import "./chat-home.css";
 import { composerWorkspaceName } from "./composerChrome";
 import { LegacyTranscriptPart, NoticePart } from "./lazyParts";

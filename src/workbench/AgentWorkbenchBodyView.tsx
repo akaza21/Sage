@@ -8,9 +8,11 @@ import { AgentChatPanes } from "./AgentChatPanes";
 import { AgentToolsProvider } from "./AgentToolsProvider";
 import { LeftSidebar } from "./LeftSidebar";
 import { WorkbenchSidebarSplitter } from "./WorkbenchSidebarSplitter";
-import { useNavigationFocusCarry } from "./useNavigationFocusCarry";
-import { useNavigationOverlayDismiss } from "./useNavigationOverlayDismiss";
-import { AgentNavigationPart } from "./agentNavigationLazy";
+import {
+  useNavigationFocusCarry,
+  useNavigationOverlayDismiss,
+} from "./useNavigationFocusCarry";
+import { AgentNavigationPart } from "./agentTaskHeaderLazy";
 import type { agentWorkbenchLayout } from "./agentWorkbenchLayout";
 
 export default function AgentWorkbenchBodyView({

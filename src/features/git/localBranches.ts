@@ -1,5 +1,3 @@
-import { currentLocalBranchName } from "../../domain/gitBranch";
-
 export { currentLocalBranchName };
 
 export const MAX_LOCAL_BRANCHES = 500;
@@ -81,4 +79,13 @@ export function canRenameLocalBranch(
     from !== admitted &&
     !listed.includes(admitted)
   );
+}
+
+function currentLocalBranchName(
+  branch: string | null | undefined,
+): string | null {
+  if (!branch || branch.endsWith(" (detached)")) {
+    return null;
+  }
+  return branch;
 }

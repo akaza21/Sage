@@ -827,6 +827,31 @@ for (const error of await cssInlineControlPolicyErrors(
   fail(error);
 }
 
+export const SMALL_TS_FILE_LINE_THRESHOLD = 40;
+export const SMALL_TS_FILE_MAX_COUNT = 141;
+const smallTsExcluded = /^src\/test\/|\.(?:test|fixture)\.tsx?$|\.d\.ts$/u;
+export const isSmallTsRatchetFile = (file) => {
+  const rel = canonicalRelative(file);
+  return (
+    rel.startsWith("src/") && /\.tsx?$/u.test(rel) && !smallTsExcluded.test(rel)
+  );
+};
+export function smallTsFileRatchetErrors(
+  fileLineCounts,
+  maxCount = SMALL_TS_FILE_MAX_COUNT,
+  threshold = SMALL_TS_FILE_LINE_THRESHOLD,
+) {
+  let count = 0;
+  for (const [file, lines] of fileLineCounts) {
+    if (isSmallTsRatchetFile(file) && lines < threshold) count += 1;
+  }
+  return count <= maxCount
+    ? []
+    : [
+        `Found ${count} production TypeScript files with fewer than ${threshold} non-comment lines (ratchet limit ${maxCount}); fold tiny glue modules into their caller or sibling module.`,
+      ];
+}
+
 // Reviewed per-file exceptions to the 400-line production cap, as
 // [path, { limit, reason }]. Delete an entry once its module fits the cap.
 const productionLineExceptions = new Map();
@@ -842,6 +867,8 @@ function productionLineCount(source) {
     return trimmed.length > 0 && !trimmed.startsWith("//");
   }).length;
 }
+
+const tsProductionLineCounts = new Map();
 
 for (const file of productionFiles) {
   const source = await readFile(path.join(root, file), "utf8");
@@ -878,6 +905,9 @@ for (const file of productionFiles) {
   }
   const lineCount = productionLineCount(productionSource);
   const normalizedFile = file.split(path.sep).join("/");
+  if (isSmallTsRatchetFile(normalizedFile)) {
+    tsProductionLineCounts.set(normalizedFile, lineCount);
+  }
   const exception = productionLineExceptions.get(normalizedFile);
   const lineLimit = exception?.limit ?? 400;
   if (lineCount > lineLimit && !isPureDataModule(normalizedFile, source)) {
@@ -890,6 +920,9 @@ for (const file of productionFiles) {
   }
 }
 
+for (const error of smallTsFileRatchetErrors(tsProductionLineCounts)) {
+  fail(error);
+}
 for (const error of await workbenchTransportParityErrors(root)) {
   fail(error);
 }

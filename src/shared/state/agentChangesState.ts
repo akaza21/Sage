@@ -30,8 +30,7 @@ export type ChangesOwner = {
   sessionId: string | null;
 };
 
-export type RequestedChangesScope =
-  "thisTurn" | "thisChat" | "unstaged" | "staged";
+type RequestedChangesScope = "thisTurn" | "thisChat" | "unstaged" | "staged";
 
 export type ShowChangesOptions = {
   scope?: RequestedChangesScope;

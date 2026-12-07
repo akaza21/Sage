@@ -1,3 +1,5 @@
+import type { BrowserPageIdentity } from "./browserAddress";
+import { useShowFullUrl } from "./browserPreferencesStore";
 import { ArrowLeft, ArrowRight, Ellipsis, Lock, X } from "../../ui/leanIcons";
 import { RotateCw } from "../../ui/leanIconNodesLazy";
 
@@ -18,7 +20,6 @@ import type {
 } from "../../ports/nativeBrowserPort";
 import type { WorkbenchTab } from "../../domain/workbench";
 import { WorkbenchBrowserMenuPinControl } from "../../shared/state/workbenchSlots";
-import { useAddressText, type BrowserPageIdentity } from "./browserAddressText";
 import { BrowserAnnotateControl } from "./BrowserAnnotateControl";
 import { BrowserZoomMenuRow } from "./BrowserZoomControl";
 import {
@@ -272,4 +273,15 @@ export function BrowserNavigationControls(p: BrowserNavigationProps) {
       </div>
     </>
   );
+}
+
+/** Kept out of browserAddress.ts, which the tab strips load at startup. */
+function useAddressText(
+  editing: boolean,
+  page: BrowserPageIdentity | null,
+  address: string,
+): string {
+  const showFullUrl = useShowFullUrl();
+  if (editing || !page) return address;
+  return showFullUrl ? page.url : new URL(page.url).host;
 }

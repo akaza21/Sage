@@ -16,7 +16,7 @@ import {
   type TurnBlocksCache,
 } from "./turnPresentationBlocks";
 import { buildTurnParts, renderTurnShell } from "./turnViewModel";
-import { PromptPageContext } from "./promptPageContext";
+import { PromptPageContext } from "./acpChatPresentationTypes";
 import { useTurnWorkspaceChanges } from "./turnWorkspaceBridge";
 import type { TurnWorkspaceChange } from "./turnWorkspaceChanges";
 import { useTurnDayTimestamps } from "./useTurnDayTimestamps";

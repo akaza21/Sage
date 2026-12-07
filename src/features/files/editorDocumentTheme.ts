@@ -3,7 +3,7 @@ import { highlightTree } from "@lezer/highlight";
 import { language as languageFacet } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
 import { StyleModule } from "style-mod";
-import { styleNonce } from "../../ports/styleNonce";
+import { styleNonce } from "../../ports/nativePasswordsPort";
 import { loadEditorLanguage, type EditorLanguage } from "./editorLanguage";
 import { MAX_MARKDOWN_PREVIEW_BLOCK_CHARS } from "./markdownLimits";
 import { EditorView } from "@codemirror/view";

@@ -1,11 +1,14 @@
+import type { RefObject } from "react";
+import { MenuPopover } from "../../ui/MenuPopover";
 import { useId, useRef, useState, type ReactNode } from "react";
 import { useHarnessSignIn } from "./ComposerHarnessMenuExtras";
 import { HarnessLoginAction } from "./HarnessSignInAction";
-import { HarnessSignInMenu } from "./HarnessSignInMenu";
 import { harnessesNeedingSignIn } from "./harnessSignIn";
 
-export { HarnessTurnFailureDetails as default } from "./HarnessTurnRecovery";
-export { SignInRequiredMessage } from "./HarnessSignInRequiredMessage";
+export {
+  HarnessTurnFailureDetails as default,
+  SignInRequiredMessage,
+} from "./HarnessTurnRecovery";
 export { ComposerHarnessMenuExtras } from "./ComposerHarnessMenuExtras";
 export { AgentHarnessPanel } from "./AgentHarnessPanel";
 export { HarnessSignInRecovery } from "./HarnessSignInRecovery";
@@ -69,5 +72,32 @@ export function HarnessAccountMenu({
         </HarnessSignInMenu>
       ) : null}
     </>
+  );
+}
+
+function HarnessSignInMenu({
+  menuId,
+  triggerRef,
+  children,
+  onDismiss,
+}: {
+  menuId: string;
+  triggerRef: RefObject<HTMLButtonElement | null>;
+  children: ReactNode;
+  onDismiss: () => void;
+}) {
+  return (
+    <MenuPopover
+      id={menuId}
+      open
+      triggerRef={triggerRef}
+      ariaLabel="Harness sign-in"
+      placement="above-start"
+      initialFocus="first"
+      className="harness-account__menu"
+      onDismiss={onDismiss}
+    >
+      {children}
+    </MenuPopover>
   );
 }

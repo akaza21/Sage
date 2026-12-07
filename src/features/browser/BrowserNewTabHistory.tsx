@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useId, useState } from "react";
-import type { AgentTool } from "../../shared/state/agentToolsContext";
+import type { AgentTool } from "../../shared/state/chatArtifactsStore";
 import { BrowserFavicon } from "../../ui/browserFavicon";
 import {
   browserNewTabData,

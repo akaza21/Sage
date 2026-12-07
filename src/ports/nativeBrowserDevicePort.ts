@@ -4,8 +4,7 @@ import { invokeNative } from "./nativeInvoke";
 /** What the tab's page holds after a failed update: a device, nothing once
  * Rust confirmed the reset, `"unconfirmed"` when a reset step failed, or
  * undefined when the answer could not be read. */
-export type BrowserDeviceHeld =
-  BrowserDevice | null | "unconfirmed" | undefined;
+type BrowserDeviceHeld = BrowserDevice | null | "unconfirmed" | undefined;
 
 export interface BrowserDeviceFailure {
   message: string;

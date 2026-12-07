@@ -1,3 +1,5 @@
+import { LoaderCircle } from "../../../ui/leanIcons";
+import { createContext, type ReactNode } from "react";
 import type { AcpItem } from "../../../domain/acp";
 import { Check } from "../../../ui/leanIcons";
 import { WorkbenchPlanSummaryChip } from "../../../shared/state/workbenchSlots";
@@ -38,5 +40,39 @@ export function PlanChip({ item }: { item: PlanItem }) {
       <Check size={14} aria-hidden="true" />
       {`${done}/${entries.length} steps`}
     </span>
+  );
+}
+
+// The runtime never commits a terminal Turn while a permission is pending (the
+// pump tears the session down instead).
+export const WorkedTurnTerminal = createContext(false);
+
+export function ToolRunningIndicator() {
+  return (
+    <span
+      className="acp-tool-running"
+      role="status"
+      aria-label="Running"
+      aria-live="off"
+    >
+      <LoaderCircle size={12} aria-hidden="true" />
+    </span>
+  );
+}
+
+/** One row of the Worked groups; the groups animate and space these. */
+export function WorkRow({
+  afterMessage = false,
+  children,
+}: {
+  afterMessage?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      className={`chat-transcript-work__row${afterMessage ? " chat-transcript-work__row--after-message" : ""}`}
+    >
+      {children}
+    </div>
   );
 }

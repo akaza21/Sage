@@ -1,10 +1,17 @@
 import { Text } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
 
-import { admitCaretStatus, caretStatusLabel } from "../../domain/editorCaret";
-import { MAX_GOTO_LINE_POSITION } from "../../domain/editorCaret";
+import {
+  caretStatusLabel,
+  MAX_GOTO_LINE_POSITION,
+  useEditorCaretStore,
+} from "../../app/editorCaretStore";
 
 const doc = (text: string) => Text.of(text.split("\n"));
+const admitCaretStatus = (document: Text, offset: number) => {
+  useEditorCaretStore.getState().publish(document, offset);
+  return useEditorCaretStore.getState().caret;
+};
 
 describe("admitCaretStatus", () => {
   it("maps known offsets in a two-line buffer", () => {

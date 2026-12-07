@@ -1,10 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  CHAT_FILE_CHIP_NAME_CAP,
-  chatFileChipBasename,
-  chatFileChipCount,
-} from "./chatFileChip";
+import { CHAT_FILE_CHIP_NAME_CAP, chatFileChipCount } from "./FileChangeTotals";
+import { chatFileChipBasename } from "./FileChip";
 
 describe("chat file chip labels", () => {
   it("uses a bounded basename and rejects empty or control paths", () => {

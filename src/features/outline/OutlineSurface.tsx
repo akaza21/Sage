@@ -1,6 +1,6 @@
 import { useWorkbenchStore } from "../../app/store";
 import { resourceKey } from "../../domain/resourceIdentity";
-import { outlineSummaryTitle } from "./outlineCard";
+import { outlineSummaryTitle } from "./OutlineTree";
 import { OutlineTree } from "./OutlineTree";
 import { useSyntaxOutline } from "./useSyntaxOutline";
 

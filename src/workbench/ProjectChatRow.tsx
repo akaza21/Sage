@@ -32,7 +32,7 @@ const RenamePart = lazyParts<typeof RenameChunk>(
 );
 const loadChatRowErrorNotice = () => import("./ChatRowErrorNotice");
 
-export interface ProjectChatRowActions {
+interface ProjectChatRowActions {
   hoverShow: (chatId: string, row: HTMLElement) => void;
   hoverHide: () => void;
   actionMenu: (chatId: string, open: boolean) => void;

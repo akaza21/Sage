@@ -48,7 +48,7 @@ export function QueuedRows(
   ) : null;
 }
 
-export { HarnessNoticePart, LazyHarnessNotice } from "./LazyHarnessNotice";
+export { HarnessNoticePart, LazyHarnessNotice } from "./ComposerMenuLoading";
 
 export const LegacyTranscriptPart = lazyParts<typeof LegacyTranscriptChunk>(
   () => import("./ChatLegacyTranscript"),

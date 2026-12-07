@@ -4,7 +4,10 @@ import { afterEach, expect, it, vi } from "vitest";
 import { useState } from "react";
 import { useWorkbenchStore } from "../../app/store";
 import { acpDesktop } from "../../services/acpDesktop";
-import { acpHarnessDesktop } from "../../services/acpHarnessDesktop";
+import {
+  acpHarnessDesktop,
+  rememberSignInEvidence,
+} from "../../services/acpHarnessDesktop";
 import { desktop } from "../../services/desktop";
 import type { HarnessDefinition } from "../../domain/harness";
 import type * as AcpHarnessDesktopModule from "../../services/acpHarnessDesktop";
@@ -14,7 +17,6 @@ import {
   refreshHarnessSignIn,
   resetHarnessSignInForTest,
   harnessSignInStatus,
-  reportHarnessSignInRequired,
 } from "./harnessSignIn";
 
 let nativeTime = 100;
@@ -368,7 +370,7 @@ it("keeps a failed Claude turn's recovery visible after selecting signed-in Code
     harnessAccount: null,
   });
   await refreshHarnessSignIn("cli-fixture");
-  reportHarnessSignInRequired("cli-fixture", ++nativeTime);
+  rememberSignInEvidence("cli", ++nativeTime, "signedOut");
   const view = render(
     <ComposerStatusNotices
       workbenchError={null}
@@ -433,7 +435,7 @@ it("requires selecting Codex before checking its retained recovery after externa
   } as Parameters<typeof acpHarnessDesktop.discoverCodex>[0]);
   vi.spyOn(acpHarnessDesktop, "discoverCodex").mockResolvedValue(cached);
   await refreshHarnessSignIn("account-fixture");
-  reportHarnessSignInRequired("account-fixture", ++nativeTime);
+  rememberSignInEvidence("account", ++nativeTime, "signedOut");
   signedIn = false;
   function RecoveryComposer() {
     useWorkbenchStore((state) => state.selectedHarnessId);
@@ -527,7 +529,7 @@ it.each(harnesses)(
     install(harness.id);
     signedIn = true;
     for (const entry of harnesses) await refreshHarnessSignIn(entry.id);
-    reportHarnessSignInRequired(harness.id, ++nativeTime);
+    rememberSignInEvidence(harness.bindingId!, ++nativeTime, "signedOut");
     function RecoveryComposer() {
       const [recovered, setRecovered] = useState(false);
       return (

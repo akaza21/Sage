@@ -1,4 +1,4 @@
-import type { ResourceState } from "../../domain/resourceState";
+import type { ResourceState } from "../../domain/resourceIdentity";
 import type { PathGlobMatcher } from "../../domain/pathGlobMatcher";
 import { resourceKey } from "../../domain/resourceIdentity";
 import type {

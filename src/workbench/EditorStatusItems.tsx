@@ -1,7 +1,7 @@
 import { useEditorCaretStore } from "../app/editorCaretStore";
 import { useEditorSettingsStore } from "../app/editorSettingsStore";
 import { useWorkbenchStore } from "../app/store";
-import { caretStatusLabel } from "../domain/editorCaret";
+import { caretStatusLabel } from "../app/editorCaretStore";
 
 /** Editor-only subscriptions live with their visible status items. */
 export function EditorStatusItems() {

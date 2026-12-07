@@ -62,7 +62,7 @@ export function estimateTurnBlockCount(turn: TurnProjection): number {
   return count + Math.max(0, turn.activities.length - 4);
 }
 
-export interface TurnBlockCacheEntry {
+interface TurnBlockCacheEntry {
   turn: TurnProjection;
   revision: TurnProjection["revision"];
   turnIndex: number;

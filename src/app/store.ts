@@ -6,7 +6,7 @@ import { childResource } from "../domain/resourceIdentity";
 import type { ProjectRepositoryStatus } from "../domain/workbench";
 import { desktop } from "../services/desktop";
 import { createEditorSlice } from "../features/files/state/editorSlice";
-import { createEditorConflictSlice } from "../features/files/state/editorConflictSlice";
+import { createEditorConflictSlice } from "../features/files/state/fileRenameSlice";
 import { createFileCreateSlice } from "../features/files/state/fileCreateSlice";
 import { createFileRenameSlice } from "../features/files/state/fileRenameSlice";
 import { createHarnessSlice } from "../features/harness/state/harnessSlice";
@@ -264,7 +264,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get, store) => {
   };
 });
 import { errorMessage } from "../domain/errors";
-import { agentPaneStores } from "../shared/state/agentPaneHost";
+import { agentPaneStores } from "../shared/state/featureAdapters";
 
 agentPaneStores.workbench = useWorkbenchStore;
 

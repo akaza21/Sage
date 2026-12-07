@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useStore } from "zustand";
 import { acpProjectionStoreFor } from "../app/acpProjectionRegistry";
 import { usePinnedAgentChatOwner } from "../app/agentChatOwner";
@@ -21,7 +21,32 @@ import { currentOrLatestTurn } from "../features/chat/acp/statusSemantics";
 import { itemOwnershipMatches } from "../features/chat/acp/turnOwnerHelpers";
 import { agentArtifactVisible } from "./agentArtifactAdmission";
 import { useChatArtifacts } from "../features/artifacts/chatArtifactsStore";
-import { useArtifactSync } from "../features/artifacts/useArtifactSync";
+import {
+  setHarnessBrowseOwner,
+  type HarnessBrowseOwner,
+} from "../features/preview/harnessBrowseStore";
+
+function useArtifactSync(
+  projectId: string | null | undefined,
+  chatId: string | null | undefined,
+): void {
+  useEffect(() => {
+    if (!projectId || !chatId) return;
+    let disposed = false;
+    let release = () => {};
+    void import("../features/artifacts/artifactSync").then(
+      ({ retainArtifactEventSync, syncArtifactsForChat }) => {
+        if (disposed) return;
+        release = retainArtifactEventSync();
+        void syncArtifactsForChat(projectId, chatId);
+      },
+    );
+    return () => {
+      disposed = true;
+      release();
+    };
+  }, [projectId, chatId]);
+}
 
 function hasFocusedChatStatsForTab(
   tab: WorkbenchTab,
@@ -145,4 +170,33 @@ export function useFocusedArtifactPage() {
       collapsedSubagent?.itemId ??
       null,
   };
+}
+
+const MAX_RETAINED_BROWSE_CHATS = 2;
+
+export function useRetainedHarnessBrowse(
+  owner: HarnessBrowseOwner | null,
+  displayedIds: readonly string[],
+  chatIds: readonly string[],
+  ownerLoading: boolean,
+): void {
+  const recent = useRef<string[]>([]);
+  useLayoutEffect(() => {
+    if (!owner) {
+      if (ownerLoading) return;
+      recent.current = [];
+      setHarnessBrowseOwner(null);
+      return;
+    }
+    recent.current = [
+      owner.chatId,
+      ...recent.current.filter(
+        (id) => id !== owner.chatId && chatIds.includes(id),
+      ),
+    ].slice(0, MAX_RETAINED_BROWSE_CHATS);
+    setHarnessBrowseOwner(
+      owner,
+      displayedIds.length > 1 ? displayedIds : recent.current,
+    );
+  }, [owner, displayedIds, chatIds, ownerLoading]);
 }

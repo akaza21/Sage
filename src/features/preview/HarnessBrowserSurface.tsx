@@ -17,7 +17,7 @@ import {
   browseHistoryForOwner,
   clearBrowseSession,
 } from "./harnessBrowse";
-import { useHarnessBrowseSession } from "./useHarnessBrowseSession";
+import { useHarnessBrowseSession } from "./harnessBrowseStore";
 import type { HarnessBrowseOwner } from "./harnessBrowse";
 import { MenuPopover } from "../../ui/MenuPopover";
 import { Notice } from "../../ui/Notice";

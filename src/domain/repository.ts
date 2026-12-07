@@ -1,5 +1,5 @@
 import type { FileDiff } from "./editor";
-import type { ResourceRef } from "./resource";
+import type { ResourceRef } from "./resourceIdentity";
 
 export interface RepositoryRef {
   rootId: string;
@@ -97,8 +97,7 @@ export interface FileChange {
   blobHash?: string | null;
 }
 
-export type RepositoryRootState =
-  "repository" | "notRepository" | "unavailable";
+type RepositoryRootState = "repository" | "notRepository" | "unavailable";
 
 export interface GitRecentCommit {
   sha: string;
@@ -153,9 +152,9 @@ export interface GitPathsMutationRequest {
   discardConfirmed: boolean;
 }
 
-export type GitFileMutationErrorKind = "effectUnknown";
+type GitFileMutationErrorKind = "effectUnknown";
 
-export interface GitFileMutationError {
+interface GitFileMutationError {
   kind: GitFileMutationErrorKind;
   message: string;
 }
@@ -245,10 +244,32 @@ export type GitRepositoryPullResult = GitRepositoryCheckoutResult;
 
 export type GitProcessState = "terminatedUnreaped" | "potentiallyRunning";
 
-export type GitFileMutationCommandError =
-  | { kind: "failed"; message: string }
-  | {
-      kind: "containment";
-      processState: GitProcessState;
-      message: string;
-    };
+export function repositoryKey(repository: RepositoryRef): string {
+  return `${repository.rootId}\0${repository.relativePath}`;
+}
+
+export function sameInventoryRepository(
+  left: RepositoryRef | null | undefined,
+  right: RepositoryRef | null | undefined,
+): boolean {
+  return (
+    left !== null &&
+    left !== undefined &&
+    right !== null &&
+    right !== undefined &&
+    left.rootId === right.rootId &&
+    left.relativePath === right.relativePath
+  );
+}
+
+export function isRootRepository(repository: RepositoryRef): boolean {
+  return repository.relativePath === "";
+}
+
+export function rootRepositoryStatus(
+  repository: RepositoryRef,
+  statuses: readonly RootRepositoryStatus[],
+): RootRepositoryStatus | null {
+  if (!isRootRepository(repository)) return null;
+  return statuses.find((status) => status.rootId === repository.rootId) ?? null;
+}

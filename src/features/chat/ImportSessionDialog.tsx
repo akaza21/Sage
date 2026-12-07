@@ -6,7 +6,7 @@ import {
 import { currentProjectLayout } from "../../app/projectProjection";
 import { useWorkbenchStore } from "../../app/store";
 import { errorMessage } from "../../domain/errors";
-import { dayTimeLabel } from "./chatTimestamp";
+import { dayTimeLabel } from "./acp/AcpTurnDates";
 import {
   canListMoreSessions,
   importNativeSession,

@@ -1,10 +1,26 @@
-import { lazy, Suspense, useLayoutEffect, useRef, type RefObject } from "react";
+import {
+  lazy,
+  Suspense,
+  useLayoutEffect,
+  useRef,
+  type ComponentProps,
+  type RefObject,
+} from "react";
+import {
+  chatEffortField,
+  DEFAULT_EFFORT_DRAFT,
+  useChatEffortDraft,
+} from "../../app/chatEffortDraft";
 import { useSessionAccessModeStore } from "../../app/sessionAccessModeStore";
 import { ChatAccessView } from "./ChatAccessView";
 import type {
   AccessView,
   ComposerAccessControlProps,
 } from "./chatComposerRegionProps";
+import {
+  ComposerEffortControl,
+  type DraftEffort,
+} from "./ComposerEffortControl";
 import { ComposerMenuLoading } from "./ComposerMenuLoading";
 const AccessMenu = lazy(() => import("./ComposerAccessMenu"));
 
@@ -96,5 +112,47 @@ export default function ChatAccessSelection({
     <ChatAccessView {...props} error={error}>
       {withMenu}
     </ChatAccessView>
+  );
+}
+
+export function DraftEffortControl({
+  draft,
+  ...props
+}: { draft: DraftEffort } & Omit<
+  ComponentProps<typeof ComposerEffortControl>,
+  "option" | "onSetOption"
+>) {
+  useChatEffortDraft((state) => state.draft);
+  const { chatId, bindingId, modelId } = draft;
+  const current =
+    (draft.onChange
+      ? draft.value
+      : chatId && chatEffortField(chatId, bindingId, modelId).effort) ||
+    DEFAULT_EFFORT_DRAFT;
+  const values = [...new Set([DEFAULT_EFFORT_DRAFT, ...draft.levels, current])];
+  return (
+    <ComposerEffortControl
+      {...props}
+      option={{
+        id: "effort",
+        name: "Thinking level",
+        category: "thought_level",
+        type: "select",
+        currentValue: current,
+        options: values.map((value) => ({
+          value,
+          name: value === "xhigh" ? "Extra" : value,
+        })),
+      }}
+      onSetOption={async (_, value) => {
+        if ("value" in value && typeof value.value === "string") {
+          if (draft.onChange) draft.onChange(value.value);
+          else if (chatId)
+            useChatEffortDraft.setState({
+              draft: { chatId, bindingId, modelId, effort: value.value },
+            });
+        }
+      }}
+    />
   );
 }

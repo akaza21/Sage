@@ -9,8 +9,8 @@ import {
   runCardArrival,
   useCardKeyGuard,
 } from "./approvalCard";
-import { leavePlanAccess } from "./leavePlanAccess";
 import { renderMarkdown } from "./lazyMarkdown";
+import { leavePlanAccess } from "../usePlanAccess";
 
 type PermissionProjectionItem = Extract<AcpItem, { kind: "permissionRequest" }>;
 

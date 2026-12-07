@@ -148,7 +148,7 @@ export interface CodexAuthResponse extends CodexAuthScope {
   revision: string;
 }
 
-export interface AcpMutationIntent {
+interface AcpMutationIntent {
   projectId: SageProjectId;
   projectGeneration: ProjectGeneration;
   chatId: SageChatId;

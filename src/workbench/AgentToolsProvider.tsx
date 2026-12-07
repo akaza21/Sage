@@ -9,7 +9,7 @@ import {
   AgentToolsContext,
   type AgentLaunch,
   type AgentTool,
-} from "../shared/state/agentToolsContext";
+} from "../shared/state/chatArtifactsStore";
 import { useWorkbenchStore } from "../app/store";
 import { lazyParts } from "../ui/lazyPartsFactory";
 import type * as NewTabChunk from "../features/browser/BrowserNewTab";

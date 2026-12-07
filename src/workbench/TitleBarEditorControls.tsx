@@ -37,7 +37,7 @@ function PanelBottomIcon() {
 }
 
 /** Centered Command Center quick-open trigger for Editor mode. */
-export function EditorCommandCenter({ apple }: { apple: boolean }) {
+function EditorCommandCenter({ apple }: { apple: boolean }) {
   const project = useWorkbenchStore((state) => state.project);
   const label = !project
     ? "Search files"
@@ -62,7 +62,7 @@ export function EditorCommandCenter({ apple }: { apple: boolean }) {
 }
 
 /** Back and forward history buttons for Editor navigation in the title bar. */
-export function EditorTitleHistory({
+function EditorTitleHistory({
   apple,
   disabled,
 }: {
@@ -134,7 +134,7 @@ export function EditorTitleHistory({
 }
 
 /** Right-side Editor layout toggle for Bottom Panel. */
-export function EditorTitleLayoutControls({
+function EditorTitleLayoutControls({
   apple,
   inert,
   disabled,

@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { useWorkbenchStore } from "../../app/store";
-import { useFilesSlice } from "./state/selectors";
+import { useFilesSlice, useWorkbenchStore } from "../../app/store";
 import { errorMessage } from "../../domain/errors";
 import {
   parentResource,

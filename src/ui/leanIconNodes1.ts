@@ -58,21 +58,6 @@ export const Brain = /* @__PURE__ */ leanIcon("brain", [
   "M6 18a4 4 0 0 1-2-7.464",
   "M6.003 5.125a4 4 0 0 0-2.526 5.77",
 ]);
-export const BrainCircuit = /* @__PURE__ */ leanIcon("brain-circuit", [
-  "M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z",
-  "M9 13a4.5 4.5 0 0 0 3-4",
-  "M6.003 5.125A3 3 0 0 0 6.401 6.5",
-  "M3.477 10.896a4 4 0 0 1 .585-.396",
-  "M6 18a4 4 0 0 1-1.967-.516",
-  "M12 13h4",
-  "M12 18h6a2 2 0 0 1 2 2v1",
-  "M12 8h8",
-  "M16 8V5a2 2 0 0 1 2-2",
-  ["circle", { cx: "16", cy: "13", r: ".5" }],
-  ["circle", { cx: "18", cy: "3", r: ".5" }],
-  ["circle", { cx: "20", cy: "21", r: ".5" }],
-  ["circle", { cx: "20", cy: "8", r: ".5" }],
-]);
 export const CaseSensitive = /* @__PURE__ */ leanIcon("case-sensitive", [
   "m2 16 4.039-9.69a.5.5 0 0 1 .923 0L11 16",
   "M22 9v7",
@@ -92,10 +77,6 @@ export const ChevronUp = /* @__PURE__ */ leanIcon("chevron-up", [
 export const Columns2 = /* @__PURE__ */ leanIcon("columns2 lucide-columns-2", [
   ["rect", { width: "18", height: "18", x: "3", y: "3", rx: "2" }],
   "M12 3v18",
-]);
-export const ChevronsUpDown = /* @__PURE__ */ leanIcon("chevrons-up-down", [
-  "m7 15 5 5 5-5",
-  "m7 9 5-5 5 5",
 ]);
 export const Circle = /* @__PURE__ */ leanIcon("circle", [
   ["circle", { cx: "12", cy: "12", r: "10" }],

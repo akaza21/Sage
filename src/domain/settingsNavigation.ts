@@ -29,7 +29,7 @@ export type SettingsPageId =
   | "resources"
   | "data";
 
-export interface SettingsEntry {
+interface SettingsEntry {
   id: string;
   label: string;
   description: string;

@@ -10,7 +10,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useEditorSettingsStore } from "../app/editorSettingsStore";
-import { useSettingsPageRequest } from "../app/settingsPageRequest";
+import { useSettingsPageRequest } from "../app/workbenchSelectors";
 import { DEFAULT_EDITOR_SETTINGS } from "../domain/editorSettingsCatalogue";
 import { SettingsSurface } from "./SettingsSurface";
 import { getWarning } from "../test/notice";

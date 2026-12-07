@@ -5,7 +5,7 @@ import { useActiveSplitSnapshot } from "./agentChatSplit";
 import {
   browserTabCapacity,
   useBrowserPaneError,
-} from "../app/openPaneBrowser";
+} from "../app/openAgentInEditor";
 
 export { browserTabCapacity, useBrowserPaneError };
 

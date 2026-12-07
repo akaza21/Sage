@@ -2,7 +2,7 @@ import { useContext, useEffect, useRef, useState, type RefObject } from "react";
 import { Notice } from "../../ui/Notice";
 import { useWorkbenchStore, type TerminalHandoff } from "../../app/store";
 import { useTerminalDockStore } from "../../app/terminalDockStore";
-import { AgentToolsContext } from "../../shared/state/agentToolsContext";
+import { AgentToolsContext } from "../../shared/state/chatArtifactsStore";
 
 type Caught = { input: string; name: string; command: string };
 type Catcher = (caught: Caught) => boolean;
@@ -21,6 +21,19 @@ const cancelled = new Map<string, Caught>();
 // eslint-disable-next-line react-refresh/only-export-components -- the send path and the choice it opens share this chunk
 export const catchTerminalCommand = (chatId: string, caught: Caught) =>
   !!catchers.get(chatId)?.(caught);
+
+const picks = new Map<string, string>();
+
+// eslint-disable-next-line react-refresh/only-export-components -- shared slash-pick registry for this chunk
+export function setPickedCommand(chatId: string, name: string | null) {
+  if (name) picks.set(chatId, name);
+  else picks.delete(chatId);
+}
+
+// eslint-disable-next-line react-refresh/only-export-components -- shared slash-pick registry for this chunk
+export function pickedCommandFor(chatId: string): string | undefined {
+  return picks.get(chatId);
+}
 
 /**
  * Owns the one pending choice for a typed terminal-only command. Nothing is

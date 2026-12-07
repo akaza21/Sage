@@ -24,7 +24,7 @@ import {
 } from "../shared/state/agentPaneViews";
 import { loadNativeListen } from "../ports/nativeEvents";
 
-export const MAX_SIDEBAR_PINNED_APPS = 32;
+const MAX_SIDEBAR_PINNED_APPS = 32;
 
 function clearThreadOwner<T extends object>(tab: T): T {
   if (!("ownerChatId" in tab)) return tab;
@@ -41,12 +41,6 @@ function focusedArtifactOwner() {
 }
 
 const inFlightOpens = new Map<string, Promise<string | null>>();
-
-export interface BrowserTabDragPayload {
-  tabId: string;
-  url?: string;
-  title?: string;
-}
 
 interface PinnedAppsState {
   apps: PinnedAppView[];

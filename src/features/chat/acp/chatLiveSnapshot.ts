@@ -8,7 +8,7 @@ import {
 
 export const MAX_LIVE_SNAPSHOT_TEXT = 280;
 
-export type ChatLiveStatusTone = "idle" | "working" | "waiting" | "failed";
+type ChatLiveStatusTone = "idle" | "working" | "waiting" | "failed";
 
 export type ChatLiveSnapshot = {
   chatId: string;

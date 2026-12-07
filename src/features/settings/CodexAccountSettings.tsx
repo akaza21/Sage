@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { getHarnessSlice, useHarnessSlice } from "../harness";
 import type { CodexAccount } from "../../domain/acp";
-import { loginCodexApiKey } from "../../services/codexApiKeyDesktop";
+import { loginCodexApiKey } from "../../services/acpHarnessDesktop";
 import { SettingsRow } from "./SettingsRow";
 
 const ACCOUNT_TEXT: Record<CodexAccount, string> = {

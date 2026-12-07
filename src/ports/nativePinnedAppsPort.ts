@@ -2,8 +2,8 @@ import { invokeNative } from "./nativeInvoke";
 
 export type PinnedAppScope = "global" | "project";
 export type PinnedAppAccess = "off" | "readOnly" | "interactive";
-export type PinnedAppIconKind = "favicon" | "builtin" | "monogram";
-export type PinnedAppLifecycle = "active" | "sleeping" | "cold";
+type PinnedAppIconKind = "favicon" | "builtin" | "monogram";
+type PinnedAppLifecycle = "active" | "sleeping" | "cold";
 
 export interface PinnedAppView {
   id: string;

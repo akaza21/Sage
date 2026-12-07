@@ -25,10 +25,10 @@ import {
 } from "../app/agentChatOwner";
 import { draftShownFor } from "../features/chat/state/newChatDraftSlice";
 import { useWorkbenchStore } from "../app/store";
-import { whenIdle } from "../ui/whenIdle";
+import { whenIdle } from "../ui/useRetainedElement";
 import { ChatSurface } from "../features/chat/ChatSurface";
 import { pinUnreadAckIds } from "../features/chat/acp/chatUnread";
-import { AcpProjectionOwnerContext } from "../features/chat/acp/AcpProjectionOwnerContext";
+import { AcpProjectionOwnerContext } from "../features/chat/acp/acpChatPresentationTypes";
 import { projectChatLiveSnapshot } from "../features/chat/acp/chatLiveSnapshot";
 import { lazyParts } from "../ui/lazyPartsFactory";
 import { TranscriptPart } from "../features/chat/transcriptLazy";
@@ -39,7 +39,7 @@ import {
 } from "./AgentChatRuntimeContext";
 import { AgentChatPane } from "./AgentChatPane";
 import { AgentTaskHeader } from "./AgentTaskHeader";
-import { AgentSplitChatPickerPart } from "./agentTaskHeaderLazy";
+import { AgentSplitChatPickerPart } from "./AgentTaskHeader";
 import type * as SplitterChunk from "./AgentChatSplitter";
 import {
   resolveFocusedBrowseOwner,
@@ -47,7 +47,7 @@ import {
   useSplitNarrowCheck,
 } from "./agentChatSplit";
 import { isSideChatId, useSideChatState } from "../shared/state/sideChatState";
-import { useRetainedHarnessBrowse } from "./useRetainedHarnessBrowse";
+import { useRetainedHarnessBrowse } from "./useFocusedArtifactPage";
 import { useNotificationVisibility } from "./useTurnNotifications";
 import { ViewedChatReadMark } from "./ViewedChatReadMark";
 import {

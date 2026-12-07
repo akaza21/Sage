@@ -1,4 +1,4 @@
-export type KeymapModifier = "forbidden" | "allowed" | "required";
+type KeymapModifier = "forbidden" | "allowed" | "required";
 
 export type KeymapScope = "Global" | "Agent" | "Agent chat" | "Editor";
 

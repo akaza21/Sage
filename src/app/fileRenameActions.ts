@@ -1,7 +1,5 @@
 import { boundedError } from "../domain/errors";
 import {
-  parentResource,
-  resourceKey,
   sameOrDescendantResource,
   sameResource,
 } from "../domain/resourceIdentity";
@@ -13,18 +11,14 @@ import {
   renameFolderTargetResource,
   renameTargetResource,
 } from "../domain/filePathContract";
-import type { ProjectPort } from "../ports/workbenchPorts";
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
 import { featureLoaders } from "../shared/state/featureAdapters";
-import { matchesProjectIntent, nextProjectGeneration } from "./projectIntent";
+import { nextProjectGeneration } from "./projectIntent";
 import {
-  currentProjectLayout,
-  hasBlockingResourceMutation,
-} from "./projectProjection";
-import {
-  remapExpandedResourceHierarchy,
-  withoutResourceHierarchy,
-} from "./resourceStateHelpers";
+  projectResourceMutation,
+  projectResourceMutationState,
+} from "./projectResourceMutation";
+import { remapExpandedResourceHierarchy } from "./resourceStateHelpers";
 import type { WorkbenchState } from "./storeTypes";
 
 type Get = () => WorkbenchState;
@@ -63,83 +57,6 @@ function hasResourceTab(
   );
 }
 
-function intentMatches(
-  state: WorkbenchState,
-  projectGeneration: number,
-  projectId: string,
-  transitionEpoch: number,
-  requestGeneration: number,
-) {
-  return (
-    matchesProjectIntent(state, projectGeneration, projectId) &&
-    state.nativeTransitionEpoch === transitionEpoch &&
-    state.projectTransitioning &&
-    state.fileRenameInFlight &&
-    state.fileRenameRequestGeneration === requestGeneration
-  );
-}
-
-function renameProjection(
-  state: WorkbenchState,
-  result: Awaited<ReturnType<ProjectPort["renameProjectFile"]>>,
-  parent: ResourceRef,
-) {
-  const parentKey = resourceKey(parent);
-  const directoryListings = withoutResourceHierarchy(
-    state.directoryListings,
-    result.source,
-  );
-  if (result.resourceConfirmed && result.parentListing) {
-    delete directoryListings[parentKey];
-    directoryListings[parentKey] = {
-      phase: "ready" as const,
-      value: result.parentListing,
-    };
-  } else {
-    delete directoryListings[parentKey];
-  }
-  const diffs = withoutResourceHierarchy(
-    withoutResourceHierarchy(state.diffs, result.source),
-    result.target,
-  );
-  const snapshot = result.snapshot;
-  const snapshotHasRepositories =
-    snapshot !== null &&
-    (snapshot.repositories.roots.length > 0 ||
-      state.repositories.roots.length === 0);
-  return {
-    nativeTransitionEpoch: result.transitionEpoch,
-    ...(snapshot
-      ? {
-          tabs: snapshot.tabs,
-          archivedChats: snapshot.archivedChats,
-          activeTabId: snapshot.activeTabId,
-          selectedRootId: snapshot.selectedRootId,
-          selectedResource: snapshot.selectedResource,
-          ...(snapshotHasRepositories
-            ? { repositories: snapshot.repositories }
-            : {}),
-          recoveryNotice: snapshot.recoveryNotice,
-        }
-      : result.resourceConfirmed
-        ? {
-            selectedRootId: result.target.rootId,
-            selectedResource: result.target,
-          }
-        : {}),
-    directoryListings,
-    expandedDirectories: {
-      ...remapExpandedResourceHierarchy(
-        state.expandedDirectories,
-        result.source,
-        result.target,
-      ),
-      [parentKey]: true,
-    },
-    diffs,
-  };
-}
-
 /**
  * Reads the store and claims the rename before its first await, so a second
  * rename asked for meanwhile is refused.
@@ -151,12 +68,6 @@ export async function renameProjectResource(
   source: ResourceRef,
   basename: string,
 ): Promise<boolean> {
-  const state = get();
-  const project = state.project;
-  const projectGeneration = state.projectGeneration;
-  const transitionEpoch = state.nativeTransitionEpoch;
-  const toRenameError = (error: unknown) =>
-    boundedError(error, MAX_FILE_RENAME_ERROR_UNITS, "utf16");
   let target: ResourceRef;
   try {
     target =
@@ -164,144 +75,120 @@ export async function renameProjectResource(
         ? renameTargetResource(source, basename)
         : renameFolderTargetResource(source, basename);
   } catch (error) {
-    set({ fileRenameError: toRenameError(error) });
-    return false;
-  }
-  const root = project?.roots.find(
-    (candidate) => candidate.id === source.rootId,
-  );
-  const parent = parentResource(source);
-  const parentListing = state.directoryListings[resourceKey(parent)];
-  const sourceEntry =
-    parentListing?.phase === "ready"
-      ? parentListing.value.entries.find((entry) =>
-          sameResource(entry.resource, source),
-        )
-      : undefined;
-  const sourceListing = state.directoryListings[resourceKey(source)];
-  const validSource =
-    kind === "file"
-      ? sourceEntry?.kind === "file"
-      : source.relativePath !== "" &&
-        sourceEntry?.kind === "directory" &&
-        sourceListing?.phase === "ready" &&
-        !sourceListing.value.truncated &&
-        sourceListing.value.entries.length === 0;
-  if (
-    !project ||
-    !root ||
-    root.availability !== "available" ||
-    hasBlockingResourceMutation(state, false) ||
-    !sameResource(state.selectedResource, source) ||
-    parentListing?.phase !== "ready" ||
-    parentListing.value.truncated ||
-    !validSource
-  ) {
     set({
-      fileRenameError: `Select one visible ${kind === "file" ? "regular file" : "empty folder"} in an available project root to rename.`,
+      fileRenameError: boundedError(
+        error,
+        MAX_FILE_RENAME_ERROR_UNITS,
+        "utf16",
+      ),
     });
-    return false;
-  }
-  if (
-    hasResourceTab(state, source, target, kind) ||
-    matchesRenamePath(state.activeEditor?.resource, source, target, kind)
-  ) {
-    set({ fileRenameError: CLOSE_TABS_BEFORE_RENAME });
     return false;
   }
 
-  const requestGeneration = nextProjectGeneration(
-    state.fileRenameRequestGeneration,
-  );
-  set({
-    fileRenameInFlight: true,
-    projectTransitioning: true,
-    fileRenameError: null,
-    fileRenameNotice: null,
-    fileRenameRequestGeneration: requestGeneration,
-  });
-  const matches = () =>
-    intentMatches(
-      get(),
-      projectGeneration,
-      project.id,
-      transitionEpoch,
-      requestGeneration,
-    );
-  try {
-    await get().flushActiveEditor();
-    const { validateFileRenameResult, validateFolderRenameResult } =
-      await featureLoaders.rename();
-    if (!matches()) {
-      return false;
-    }
-    const currentLayout = currentProjectLayout(get());
-    if (!currentLayout || hasResourceTab(get(), source, target, kind)) {
-      throw new Error(CLOSE_TABS_BEFORE_RENAME);
-    }
-    const projectPort = getWorkbenchPorts().project;
-    await projectPort.persistProjectLayout(currentLayout, transitionEpoch);
-    if (!matches() || hasResourceTab(get(), source, target, kind)) {
-      return false;
-    }
-    const request = {
-      projectId: project.id,
-      projectGeneration,
-      expectedTransitionEpoch: transitionEpoch,
-      source,
-      basename,
-      currentLayout,
-    };
-    const result =
+  let validators: Awaited<ReturnType<typeof featureLoaders.rename>> | null =
+    null;
+
+  return projectResourceMutation(get, set, {
+    source,
+    allowRootSource: kind === "file",
+    blockOnOpenFile: false,
+    isValidSource: (sourceEntry, sourceListing) =>
       kind === "file"
-        ? await projectPort.renameProjectFile(request)
-        : await projectPort.renameProjectFolder(request);
-    if (!matches()) {
-      return false;
-    }
-    const resourceConfirmed = (
-      kind === "file" ? validateFileRenameResult : validateFolderRenameResult
-    )(result, {
-      projectId: project.id,
+        ? sourceEntry?.kind === "file"
+        : source.relativePath !== "" &&
+          sourceEntry?.kind === "directory" &&
+          sourceListing?.phase === "ready" &&
+          !sourceListing.value.truncated &&
+          sourceListing.value.entries.length === 0,
+    invalidSourceError: `Select one visible ${kind === "file" ? "regular file" : "empty folder"} in an available project root to rename.`,
+    hasOpenResource: (state) =>
+      hasResourceTab(state, source, target, kind) ||
+      matchesRenamePath(state.activeEditor?.resource, source, target, kind),
+    openResourceError: CLOSE_TABS_BEFORE_RENAME,
+    throwOnOpenBeforePersist: true,
+    getRequestGeneration: (state) => state.fileRenameRequestGeneration,
+    isInFlight: (state, requestGeneration) =>
+      state.fileRenameInFlight &&
+      state.fileRenameRequestGeneration === requestGeneration,
+    setStart: (requestGeneration) => ({
+      fileRenameInFlight: true,
+      fileRenameError: null,
+      fileRenameNotice: null,
+      fileRenameRequestGeneration: requestGeneration,
+    }),
+    setError: (message) => ({ fileRenameError: message }),
+    setClearInFlight: () => ({ fileRenameInFlight: false }),
+    preload: async () => {
+      validators = await featureLoaders.rename();
+    },
+    execute: ({
+      projectId,
       projectGeneration,
       transitionEpoch,
-      source,
-      target,
-    });
-    set((state) => ({
-      ...renameProjection(state, result as RenameProjectFolderResult, parent),
-      projectGeneration: nextProjectGeneration(projectGeneration),
-      projectTransitioning: false,
-      fileRenameInFlight: false,
-      fileRenameError: null,
-      fileRenameNotice: result.warning,
-      fileRenameRequestGeneration: requestGeneration,
-    }));
-    if (!resourceConfirmed) {
-      await get().loadDirectory(parent);
-    }
-    if (!result.snapshot || result.snapshot.repositories.roots.length === 0) {
-      void get().refreshRepository();
-    }
-    return true;
-  } catch (error) {
-    if (matches()) {
-      set({
-        fileRenameInFlight: false,
-        projectTransitioning: false,
-        fileRenameError: toRenameError(error),
+      currentLayout,
+    }) => {
+      const request = {
+        projectId,
+        projectGeneration,
+        expectedTransitionEpoch: transitionEpoch,
+        source,
+        basename,
+        currentLayout,
+      };
+      const projectPort = getWorkbenchPorts().project;
+      return kind === "file"
+        ? projectPort.renameProjectFile(request)
+        : projectPort.renameProjectFolder(request);
+    },
+    commit: async (
+      result,
+      {
+        projectId,
+        projectGeneration,
+        transitionEpoch,
+        requestGeneration,
+        parent,
+      },
+    ) => {
+      const { validateFileRenameResult, validateFolderRenameResult } =
+        validators!;
+      const resourceConfirmed = (
+        kind === "file" ? validateFileRenameResult : validateFolderRenameResult
+      )(result, {
+        projectId,
+        projectGeneration,
+        transitionEpoch,
+        source,
+        target,
       });
-    }
-    return false;
-  } finally {
-    const latest = get();
-    if (
-      latest.fileRenameRequestGeneration === requestGeneration &&
-      matchesProjectIntent(latest, projectGeneration, project.id)
-    ) {
-      set({ fileRenameInFlight: false, projectTransitioning: false });
-    }
-  }
+      const typed = result as RenameProjectFolderResult;
+      set((state) => ({
+        ...projectResourceMutationState(state, typed, {
+          parent,
+          confirmedSelection: typed.target,
+          extraDiffTarget: typed.target,
+          expandedDirectories: remapExpandedResourceHierarchy(
+            state.expandedDirectories,
+            typed.source,
+            typed.target,
+          ),
+        }),
+        projectGeneration: nextProjectGeneration(projectGeneration),
+        projectTransitioning: false,
+        fileRenameInFlight: false,
+        fileRenameError: null,
+        fileRenameNotice: typed.warning,
+        fileRenameRequestGeneration: requestGeneration,
+      }));
+      if (!resourceConfirmed) {
+        await get().loadDirectory(parent);
+      }
+      if (!typed.snapshot || typed.snapshot.repositories.roots.length === 0) {
+        void get().refreshRepository();
+      }
+      return true;
+    },
+  });
 }
 
 export async function renameReleasingFile(

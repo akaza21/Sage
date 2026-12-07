@@ -1,35 +1,23 @@
-import {
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useState,
-  type RefObject,
-} from "react";
+import { useEffect, useMemo, useState, type RefObject } from "react";
 import { useWorkbenchStore } from "../../app/store";
 import { truncateUtf8 } from "../../domain/text";
-import { nextQuickOpenStamp, type QuickOpenMatch } from "../quickOpen";
-import { queryQuickOpen } from "../quickOpen";
-import { recentFiles } from "../quickOpen";
-import { isImeComposing } from "../../ui/imeComposition";
-import type * as SuggestionsChunk from "../../ui/TextFieldSuggestions";
-import { lazyParts } from "../../ui/lazyPartsFactory";
-
-const SuggestionsPart = lazyParts<typeof SuggestionsChunk>(
-  () => import("../../ui/TextFieldSuggestions"),
-);
-SuggestionsPart.preload().catch(() => {});
 import {
-  suggestionOptionId,
-  useSuggestionNavigation,
-  type SuggestionKeyEvent,
-  type TextFieldSuggestion,
-  type TextFieldSuggestionsState,
+  nextQuickOpenStamp,
+  queryQuickOpen,
+  recentFiles,
+  type QuickOpenMatch,
+} from "../quickOpen";
+import type {
+  SuggestionKeyEvent,
+  TextFieldSuggestion,
+  TextFieldSuggestionsState,
 } from "../../ui/textFieldSuggestionNavigation";
 import {
   mentionRootQualifier,
   mentionToken,
   type MentionRoot,
 } from "./composerMention";
+import { ComposerSuggestionMenu } from "./ComposerSuggestionMenu";
 
 const MENTION_RESULT_LIMIT = 20;
 /** The path index takes at most this many query bytes. */
@@ -179,58 +167,26 @@ export function ComposerMentionMenu({
     [results, roots],
   );
   const pick = (item: TextFieldSuggestion) => onPick(item.id);
-  const navigation = useSuggestionNavigation(items, pick, onDismiss);
-  const activeId = navigation.active?.id ?? null;
-  const loading = load?.kind === "loading";
-  useLayoutEffect(() => {
-    keyHandlerRef.current = (event) => {
-      // While suggestions load, Enter must not send a half-typed path.
-      if (
-        loading &&
-        event.key === "Enter" &&
-        !event.shiftKey &&
-        !isImeComposing(event)
-      ) {
-        event.preventDefault();
-        return true;
-      }
-      return navigation.onKeyDown(event);
-    };
-  });
-  useLayoutEffect(
-    () => () => {
-      keyHandlerRef.current = null;
-    },
-    [keyHandlerRef],
-  );
-  useLayoutEffect(() => {
-    onActiveOptionChange(
-      activeId ? suggestionOptionId(listboxId, activeId) : null,
-    );
-  }, [activeId, listboxId, onActiveOptionChange]);
-  useLayoutEffect(
-    () => () => onActiveOptionChange(null),
-    [onActiveOptionChange],
-  );
   const state = menuState(load, query, items.length);
   const status =
     state.kind === "ready"
       ? `${items.length} ${items.length === 1 ? "file" : "files"}`
       : state.title;
-  useEffect(() => onStatusChange(status), [onStatusChange, status]);
   return (
-    <SuggestionsPart
-      part="TextFieldSuggestions"
+    <ComposerSuggestionMenu
       anchorRef={anchorRef}
       ariaLabel="Mention a file"
       className="composer-mention-menu"
       items={items}
-      activeId={activeId}
+      keyHandlerRef={keyHandlerRef}
       listboxId={listboxId}
-      onActivate={navigation.setActiveId}
+      loading={load?.kind === "loading"}
+      onActiveOptionChange={onActiveOptionChange}
       onDismiss={onDismiss}
       onPick={pick}
+      onStatusChange={onStatusChange}
       state={state}
+      status={status}
       footer={
         load?.kind === "ready" && load.truncated
           ? "The project has more files than the index holds."

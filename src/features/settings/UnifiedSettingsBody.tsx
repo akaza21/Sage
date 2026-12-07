@@ -21,7 +21,6 @@ import {
   hasNavigationModifier,
   listIndexForKey,
 } from "../../ui/listNavigation";
-import { loadSettingsPasswordsPage } from "./settingsPageLoaders";
 import { AgentAppearanceSettings } from "./AgentAppearanceSettings";
 import { AgentChatSettings } from "./AgentChatSettings";
 import type { HarnessNoticePresentation } from "../chat";
@@ -341,3 +340,8 @@ export function UnifiedSettingsBody({
     </div>
   );
 }
+
+const loadSettingsPasswordsPage = () =>
+  import("./SettingsPasswordsPage").then(({ SettingsPasswordsPage }) => ({
+    default: SettingsPasswordsPage,
+  }));

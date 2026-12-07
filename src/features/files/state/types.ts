@@ -1,5 +1,5 @@
 import type { AgentDiffRef } from "../../../domain/agentDiff";
-import type { ResourceState } from "../../../domain/resourceState";
+import type { ResourceState } from "../../../domain/resourceIdentity";
 import type {
   DirectoryListing,
   FileDiff,

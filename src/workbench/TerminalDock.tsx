@@ -17,7 +17,7 @@ import {
   type UserTerminalSession,
 } from "../services/userTerminalDesktop";
 import { utf8ByteLength } from "../domain/text";
-import { withStyleNonce } from "../ports/styleNonce";
+import { withStyleNonce } from "../ports/nativePasswordsPort";
 
 type Dimensions = readonly [columns: number, rows: number];
 

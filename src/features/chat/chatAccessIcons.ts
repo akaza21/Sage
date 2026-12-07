@@ -1,10 +1,12 @@
+import { Eye, Hand } from "../../ui/leanIcons";
 import { CircleAlert, Pencil, ShieldCheck } from "../../ui/leanIcons";
 import { Lightbulb } from "../../ui/leanIconNodesLazy";
 import type { SessionAccessMode } from "../../domain/sessionAccessMode";
-import { ACCESS_ICONS } from "./composerAccessIcons";
 
 export const CHAT_ACCESS_ICONS = {
-  ...ACCESS_ICONS,
+  readOnly: Eye,
+  ask: Hand,
+  workspaceWrite: Pencil,
   acceptEdits: Pencil,
   plan: Lightbulb,
   auto: ShieldCheck,

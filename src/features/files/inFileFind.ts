@@ -14,8 +14,7 @@ export interface FindOptions {
 }
 
 /** Messages never repeat the pattern. */
-export type FindError =
-  "invalid" | "inlineFlag" | "empty" | "timeout" | "unavailable";
+type FindError = "invalid" | "inlineFlag" | "empty" | "timeout" | "unavailable";
 
 export interface FindMatches {
   /** Flat `[from, to, from, to, …]` offsets. */

@@ -27,7 +27,7 @@ import { useAgentRailInteractions } from "./agentRailInteractions";
 import { useRailHoverCard } from "./railChatActions";
 import { agentRailTrailingState } from "./agentRailStatusView";
 import { ProjectChatHoverCard } from "./ProjectChatHoverCard";
-import { agentRailHoverAge } from "./agentRailHoverAge";
+import { agentRailHoverAge } from "./ProjectChatTrailingState";
 import { openChatWhenSettled, useHeldRailChatScope } from "./heldRailChatOpen";
 import { ProjectChatRow } from "./ProjectChatRow";
 import {
@@ -35,7 +35,7 @@ import {
   isSideChatId,
   useParentChatStatus,
 } from "../shared/state/sideChatState";
-import { useRailChatId } from "./useRailChatId";
+import { useRailChatId } from "./agentRailViewPrefs";
 import {
   isChatInSplitPair,
   useAgentChatSplitStore,

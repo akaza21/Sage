@@ -1,7 +1,30 @@
-import { memo } from "react";
+import { memo, type ComponentType, type ReactNode } from "react";
+import type { HarnessBrand } from "../domain/harness";
 import { Check } from "./leanIcons";
 import { PickerLogo } from "./PickerLogo";
-import type { SearchablePickerOption } from "./searchablePickerTypes";
+
+export interface SearchablePickerOption {
+  id: string;
+  label: string;
+  subtitle?: string;
+  /** Optional haystack used for filtering; defaults to `label`. */
+  searchText?: string;
+  /** Keep a terminal action available while filtering the choices. */
+  alwaysVisible?: boolean;
+  leadingIcon?: ComponentType<{ size?: number }>;
+  leadingNode?: ReactNode;
+  trailingAction?: {
+    label: string;
+    icon: ReactNode;
+    onAction: () => void;
+  };
+  separatorBefore?: boolean;
+  accessibleLabel?: string;
+  triggerLabel?: string;
+  disabledReason?: string;
+  icon?: HarnessBrand | "generic";
+  logo?: string;
+}
 
 export const PickerOption = memo(function PickerOption({
   active,
@@ -50,6 +73,10 @@ export const PickerOption = memo(function PickerOption({
     >
       {logo ? (
         <PickerLogo logo={candidate.logo} icon={candidate.icon} />
+      ) : candidate.leadingNode ? (
+        <span className="searchable-picker__option-icon" aria-hidden="true">
+          {candidate.leadingNode}
+        </span>
       ) : LeadingIcon ? (
         <span className="searchable-picker__option-icon" aria-hidden="true">
           <LeadingIcon size={14} />

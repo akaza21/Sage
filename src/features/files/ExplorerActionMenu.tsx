@@ -21,10 +21,9 @@ import {
   explorerSelectionAction,
   isExplorerScopeCurrent,
 } from "./explorerActionDialogController";
-import { ExplorerContextMenuContext } from "./explorerContextMenu";
-import { ExplorerReleasesOpenFiles } from "./explorerOpenFiles";
-import { RenameFileControl } from "./RenameFileControl";
-import { RenameFolderControl } from "./RenameFolderControl";
+import { ExplorerContextMenuContext } from "./explorerActionDialogController";
+import { ExplorerReleasesOpenFiles } from "../../shared/state/workbenchSlots";
+import { RenameResourceControl } from "./RenameResourceControl";
 import { TrashResourceControl } from "./TrashResourceControl";
 
 export function ExplorerActionMenu() {
@@ -206,21 +205,13 @@ export function ExplorerActionMenu() {
         </button>
         {action.kind === "file" || action.kind === "emptyFolder" ? (
           <>
-            {action.kind === "file" ? (
-              <RenameFileControl
-                source={action.source}
-                rootName={rootName}
-                returnFocusRef={anchorRef}
-                onDialogOpen={() => setOpen(false)}
-              />
-            ) : (
-              <RenameFolderControl
-                source={action.source}
-                rootName={rootName}
-                returnFocusRef={anchorRef}
-                onDialogOpen={() => setOpen(false)}
-              />
-            )}
+            <RenameResourceControl
+              kind={action.kind === "file" ? "File" : "Folder"}
+              source={action.source}
+              rootName={rootName}
+              returnFocusRef={anchorRef}
+              onDialogOpen={() => setOpen(false)}
+            />
             <TrashResourceControl
               source={action.source}
               kind={action.kind}

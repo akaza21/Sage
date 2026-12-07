@@ -1,5 +1,5 @@
 import { sameResource } from "./resourceIdentity";
-import type { ResourceRef } from "./resource";
+import type { ResourceRef } from "./resourceIdentity";
 import type { EditorConflict } from "./editor";
 
 export const EDITOR_EXTERNAL_WATCH_EVENT = "editor-external-watch-v1";
@@ -9,7 +9,7 @@ export const EXTERNAL_CHANGE: EditorConflict = {
   message: "This file changed outside Sage.",
 };
 
-export type EditorExternalWatchKind = "changed" | "deleted";
+type EditorExternalWatchKind = "changed" | "deleted";
 
 export interface EditorExternalWatchNotice {
   resource: ResourceRef;

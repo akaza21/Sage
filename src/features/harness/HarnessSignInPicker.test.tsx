@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { settleLazyModules } from "../../test/settleLazyModules";
 import { useWorkbenchStore } from "../../app/store";
 import { ChatHarnessControls } from "../chat/ChatHarnessControls";
-import { ChatModelPicker } from "../chat/ChatModelPicker";
+import { ChatModelPicker } from "../chat/ComposerModelPickerParts";
 
 vi.mock("../../ports/desktopRuntime", () => ({ isTauriRuntime: () => true }));
 vi.mock("../../services/acpDesktop", () => ({

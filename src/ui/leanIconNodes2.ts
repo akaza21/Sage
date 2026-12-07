@@ -42,11 +42,6 @@ export const FileLock = /* @__PURE__ */ leanIcon("file-lock", [
   "M9 17v-2a2 2 0 0 0-4 0v2",
   ["rect", { width: "8", height: "5", x: "3", y: "17", rx: "1" }],
 ]);
-export const FilePen = /* @__PURE__ */ leanIcon("file-pen", [
-  "M12.659 22H18a2 2 0 0 0 2-2V8a2.4 2.4 0 0 0-.706-1.706l-3.588-3.588A2.4 2.4 0 0 0 14 2H6a2 2 0 0 0-2 2v9.34",
-  "M14 2v5a1 1 0 0 0 1 1h5",
-  "M10.378 12.622a1 1 0 0 1 3 3.003L8.36 20.637a2 2 0 0 1-.854.506l-2.867.837a.5.5 0 0 1-.62-.62l.836-2.869a2 2 0 0 1 .506-.853z",
-]);
 export const FilePenLine = /* @__PURE__ */ leanIcon("file-pen-line", [
   "M14.364 13.634a2 2 0 0 0-.506.854l-.837 2.87a.5.5 0 0 0 .62.62l2.87-.837a2 2 0 0 0 .854-.506l4.013-4.009a1 1 0 0 0-3.004-3.004z",
   "M14.487 7.858A1 1 0 0 1 14 7V2",
@@ -72,11 +67,6 @@ export const FileSpreadsheet = /* @__PURE__ */ leanIcon("file-spreadsheet", [
   "M14 13h2",
   "M8 17h2",
   "M14 17h2",
-]);
-export const FileSymlink = /* @__PURE__ */ leanIcon("file-symlink", [
-  "M4 11V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.706.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h7",
-  "M14 2v5a1 1 0 0 0 1 1h5",
-  "m10 18 3-3-3-3",
 ]);
 export const FileText = /* @__PURE__ */ leanIcon("file-text", [
   "M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z",

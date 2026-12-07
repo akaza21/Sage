@@ -15,15 +15,15 @@ import { usePreviewTargetLifetime } from "../features/preview/usePreviewTargetLi
 import { useQuickOpenStore } from "../features/quickOpen/quickOpenState";
 import { useAgentSettingsState } from "../shared/state/agentSettingsState";
 import { isTauriRuntime } from "../ports/nativeInvoke";
-import { useDocumentVisible } from "../ui/useDocumentVisible";
+import { useDocumentVisible } from "../ui/useRetainedElement";
 import { useRetainedElement } from "../ui/useRetainedElement";
-import { whenIdle } from "../ui/whenIdle";
+import { whenIdle } from "../ui/useRetainedElement";
 import { LazyModuleBoundary } from "../ui/LazyModuleBoundary";
 import "./harness-browser-mode.css";
 import { registerWorkbenchSurfaces } from "./registeredSurfaces";
 import { registerShellWorkbenchSlots } from "./registerShellWorkbenchSlots";
 import { AgentChatToolbarContext } from "./AgentChatRuntimeContext";
-import { WorkbenchNotices } from "./WorkbenchNotices";
+import { WorkbenchNotices } from "./StatusBar";
 import { StatusBar } from "./StatusBar";
 import { TitleBar } from "./TitleBar";
 import { useAgentDesktopSidebarWidths } from "./useAgentDesktopSidebarWidths";

@@ -1,6 +1,6 @@
 import type { StoreApi } from "zustand";
 import type { BrowserOperationProjection } from "../domain/browserOperation";
-import { browserTabTitle } from "../domain/browserTabTitle";
+import { browserTabTitle } from "../domain/browserOperation";
 import type {
   BrowserNavigation,
   BrowserPopupIntent,

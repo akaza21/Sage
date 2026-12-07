@@ -1,8 +1,12 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { BrowserVisit } from "../../ports/nativeBrowserHistoryPort";
 import { Globe, Search, X } from "../../ui/leanIcons";
-import { HISTORY_MAX_LOADED, useBrowsingHistory } from "./useBrowsingHistory";
-import { dayKey, historyDayLabel } from "./historyDays";
+import {
+  dayKey,
+  HISTORY_MAX_LOADED,
+  historyDayLabel,
+  useBrowsingHistory,
+} from "./useBrowsingHistory";
 import { BrowserClearData } from "./BrowserClearData";
 import "./BrowserHistoryPage.css";
 

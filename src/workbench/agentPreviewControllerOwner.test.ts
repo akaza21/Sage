@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { agentPreviewControllerOwner } from "./agentPreviewControllerOwner";
+import { agentPreviewControllerOwner } from "./useAgentArtifactFollowLifecycle";
 import type { HarnessBrowseOwner } from "../features/preview/harnessBrowse";
 import type { AgentArtifactOwner } from "../domain/agentArtifact";
 

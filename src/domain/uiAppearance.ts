@@ -16,7 +16,7 @@ export const CONVERSATION_WIDTHS = [
   "fill",
 ] as const;
 
-export type UiFontSize = (typeof UI_FONT_SIZES)[number];
+type UiFontSize = (typeof UI_FONT_SIZES)[number];
 export type UiDensity = (typeof UI_DENSITIES)[number];
 export type UiTheme = (typeof UI_THEMES)[number];
 export type UiContrast = (typeof UI_CONTRASTS)[number];

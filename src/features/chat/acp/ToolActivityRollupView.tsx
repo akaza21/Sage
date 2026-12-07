@@ -3,7 +3,7 @@ import { useUiAppearanceStore } from "../../../app/uiAppearanceStore";
 import { type AgentArtifactOpenHandler } from "../../../domain/agentArtifact";
 import { ChevronRight } from "../../../ui/leanIcons";
 import { ToolItem } from "./ToolItem";
-import { WorkedTurnTerminal } from "./WorkedTurnTerminal";
+import { WorkedTurnTerminal } from "./WorkedRows";
 import { toolStateLabels } from "./statusSemantics";
 import {
   liveToolItem,

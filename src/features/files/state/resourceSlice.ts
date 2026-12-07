@@ -13,7 +13,7 @@ import {
   MAX_CACHED_DIRECTORIES,
   runLoadDirectory,
 } from "../../../app/directoryLoad";
-import { editorNavigationUpdate } from "../../../app/editorNavigation";
+import { editorNavigationUpdate } from "../../../app/workbenchSelectors";
 import { matchesResourceIntent } from "../../../app/projectIntent";
 import {
   hasCreateMoveOrTransition,

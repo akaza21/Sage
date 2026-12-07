@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, textItem } from "./acp/acpProjection.fixture";
 import { AcpChatPresentation } from "./acp/AcpChatPresentation";
 import { settleLazyModules } from "../../test/settleLazyModules";
-import { AnswerCopyFeedback } from "./answerCopyFeedback";
+import { AnswerCopyFeedback } from "./AnswerActions";
 import { AnswerActions } from "./AnswerActions";
 import { ChatTranscriptTurnSummary } from "./ChatTranscriptFooter";
 

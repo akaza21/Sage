@@ -14,7 +14,7 @@ import type { BrowserDownloadsPanelChunk } from "../browser";
 import { featureLoaders } from "../../shared/state/featureAdapters";
 import { Notice } from "../../ui/Notice";
 import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";
-import { useAgentSettingsState } from "./agentSettingsState";
+import { useAgentSettingsState } from "../../shared/state/agentSettingsState";
 import { SettingsRow } from "./SettingsRow";
 
 const loadSettingsBrowserPage = () => import("./SettingsBrowserPage");

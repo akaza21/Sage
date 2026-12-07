@@ -45,10 +45,10 @@ export { MAX_RETAINED_BYTES, MAX_RETAINED_ITEMS, MAX_RETAINED_TURNS };
 
 const MAX_REQUEST_SEQUENCE = Number.MAX_SAFE_INTEGER;
 
-export type ProjectionNoticeDisposition =
+type ProjectionNoticeDisposition =
   "queued" | "coalesced" | "ignoredStale" | "requiresBootstrap";
 
-export type ProjectionDeltaDisposition =
+type ProjectionDeltaDisposition =
   "applied" | "ignoredStale" | "requiresRefresh";
 
 interface AcpProjectionState {

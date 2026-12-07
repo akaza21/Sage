@@ -21,12 +21,17 @@ import type { ChatLiveSnapshot } from "../features/chat/acp/chatLiveSnapshot";
 import type { AgentSessionChrome } from "../app/agentChatOwner";
 import { sessionRailLive } from "../features/chat/acp/sessionRail";
 import { useDismissLayer } from "../ui/dismissLayer";
+import { lazyParts } from "../ui/lazyPartsFactory";
+import type * as SplitPickerChunk from "./AgentSplitChatPicker";
 import { AgentTaskStatus } from "./AgentTaskStatus";
 import {
-  AgentSplitChatPickerPart,
+  AgentNavigationPart,
   AgentTaskResourcesPart,
 } from "./agentTaskHeaderLazy";
-import { AgentNavigationPart } from "./agentNavigationLazy";
+
+export const AgentSplitChatPickerPart = lazyParts<typeof SplitPickerChunk>(
+  () => import("./AgentSplitChatPicker"),
+);
 
 const preloadResources = () => {
   void AgentTaskResourcesPart.preload().catch(() => undefined);

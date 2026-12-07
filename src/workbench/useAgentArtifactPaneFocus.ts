@@ -5,7 +5,7 @@ import {
   type RefObject,
 } from "react";
 
-import { isEditableTextTarget } from "../ui/editableTextTarget";
+import { isEditableTextTarget } from "../ui/useRetainedElement";
 
 export function useAgentArtifactPaneFocus({
   expanded,

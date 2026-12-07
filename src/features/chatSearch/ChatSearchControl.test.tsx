@@ -19,7 +19,7 @@ import {
 
 import { useWorkbenchStore } from "../../app/store";
 import { App } from "../../app/App";
-import { closeProjectCreation } from "../../app/projectCreationState";
+import { closeProjectCreation } from "../../app/workbenchSelectors";
 import { settleLazyModules } from "../../test/settleLazyModules";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { resetBrowserDesktopForTests } from "../../../tests/ui/simulator/browserDesktop";

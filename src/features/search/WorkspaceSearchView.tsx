@@ -35,14 +35,14 @@ import {
   type WorkspaceSearchState,
 } from "./useWorkspaceSearch";
 import { WorkspaceSearchCommandBar } from "./WorkspaceSearchCommandBar";
-import { WorkspaceSearchResults } from "./WorkspaceSearchResults";
-import type { WorkspaceReplaceGateway } from "./workspaceReplace";
 import {
   loadReplace,
   loadedReplaceParts,
   preloadReplace,
   preloadReplaceWhenIdle,
-} from "./workspaceReplaceLoader";
+  WorkspaceSearchResults,
+} from "./WorkspaceSearchResults";
+import type { WorkspaceReplaceGateway } from "./workspaceReplace";
 import type { ReplaceContext, ReplaceState } from "./WorkspaceReplaceParts";
 
 interface WorkspaceSearchViewProps {

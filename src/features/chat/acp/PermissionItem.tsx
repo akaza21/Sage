@@ -4,7 +4,7 @@ import { ShieldCheck } from "../../../ui/leanIcons";
 import type { AcpItem } from "../../../domain/acp";
 import { AnsweredQuestions, asksQuestions } from "./AnsweredQuestions";
 import { awaitingPermission, getPermissionStatus } from "./statusSemantics";
-import { WorkedTurnTerminal } from "./WorkedTurnTerminal";
+import { WorkedTurnTerminal } from "./WorkedRows";
 
 type PermissionProjectionItem = Extract<AcpItem, { kind: "permissionRequest" }>;
 

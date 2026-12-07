@@ -1,3 +1,4 @@
+import { turnAnswerPreview } from "./turnNavigatorModel";
 import {
   useEffect,
   useId,
@@ -13,7 +14,6 @@ import {
   sampleTurnIndices,
   turnPrompt,
 } from "./turnNavigatorModel";
-import { TurnPreviewCard } from "./TurnPreviewCard";
 
 const PREVIEW_DELAY_MS = 120;
 
@@ -173,6 +173,31 @@ export function TurnNavigator({
           top={previewCentre - railTop}
         />
       ) : null}
+    </div>
+  );
+}
+
+function TurnPreviewCard({
+  id,
+  turn,
+  title,
+  top,
+}: {
+  id: string;
+  turn: TurnProjection;
+  title: string;
+  top: number;
+}) {
+  const answer = turnAnswerPreview(turn);
+  return (
+    <div
+      id={id}
+      role="tooltip"
+      className="turn-navigator__preview"
+      style={{ top }}
+    >
+      <strong>{title}</strong>
+      {answer ? <p>{answer}</p> : null}
     </div>
   );
 }

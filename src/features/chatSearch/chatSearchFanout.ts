@@ -1,6 +1,6 @@
 import type { ProjectChatSearchResult } from "./chatSearchDomain";
 import type { ProjectSummary } from "../../domain/workbench";
-import { MAX_AGENT_RAIL_PROJECTS } from "../../domain/agentRailLimits";
+import { MAX_AGENT_RAIL_PROJECTS } from "../../domain/projectNameOption";
 import { projectLabel } from "../../domain/project";
 import {
   CHAT_SEARCH_ALL_FOLDERS_ID,

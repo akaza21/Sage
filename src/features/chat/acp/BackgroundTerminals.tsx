@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { SafeResourceLocation } from "../../../domain/acpProjection";
 import { errorMessage } from "../../../domain/errors";
 import type { BackgroundTerminal } from "../../../services/acpBackgroundTerminals";
-import { rootDisplayName } from "./rootDisplayName";
+import { rootDisplayName } from "./FileChangeTotals";
 import "./background-terminals.css";
 
 function place(

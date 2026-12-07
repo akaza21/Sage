@@ -9,15 +9,15 @@ import {
 import { lucideIcon } from "../../ui/leanIconCore";
 import { Ellipsis } from "../../ui/leanIcons";
 import { isSideChatId } from "../../shared/state/sideChatState";
-import { AnswerActionButton } from "./AnswerActionButton";
+import { AnswerActionButton } from "./acp/AcpTurnDates";
 import { ComposerMenuLoading } from "./ComposerMenuLoading";
 import { lazyParts } from "../../ui/lazyPartsFactory";
 import type { AnswerMoreActions } from "./ForkChat";
 import type * as ConversationChunk from "./ConversationActions";
 import type { AcpChatPage, AcpItem, TurnProjection } from "../../domain/acp";
 import { pageConversationActions } from "./conversationActionAvailability";
-import { ConversationRequestContext } from "./forkChatRequest";
-import { PromptPageContext } from "./acp/promptPageContext";
+import { ConversationRequestContext } from "./newProjectChat";
+import { PromptPageContext } from "./acp/acpChatPresentationTypes";
 
 const Undo2 = lucideIcon("undo-2", [
   "M9 14 4 9l5-5",

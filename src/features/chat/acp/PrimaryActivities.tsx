@@ -1,5 +1,5 @@
 import { memo, useMemo, type ReactNode } from "react";
-import { WorkRow } from "../WorkRow";
+import { WorkRow } from "./WorkedRows";
 import { type AcpItem } from "../../../domain/acp";
 import {
   type AgentArtifactOpenHandler,

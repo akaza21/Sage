@@ -314,20 +314,14 @@ function createFileEditorController(editor: EditorPort): FileEditorController {
   };
 }
 
+let sharedEditorPort: EditorPort | undefined;
 let sharedFileEditorController: FileEditorController | undefined;
 
-export function bindFileEditorController(
-  editor?: EditorPort,
-): FileEditorController {
-  if (editor) {
+export function getFileEditorController(): FileEditorController {
+  const editor = getWorkbenchPorts().editor;
+  if (!sharedFileEditorController || sharedEditorPort !== editor) {
+    sharedEditorPort = editor;
     sharedFileEditorController = createFileEditorController(editor);
   }
-  return getFileEditorController();
-}
-
-export function getFileEditorController(): FileEditorController {
-  sharedFileEditorController ??= createFileEditorController(
-    getWorkbenchPorts().editor,
-  );
   return sharedFileEditorController;
 }

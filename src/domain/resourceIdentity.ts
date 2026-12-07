@@ -1,5 +1,7 @@
 import type { ResourceRef } from "./resource";
 
+export type { ResourceRef };
+
 export function resourceKey(resource: ResourceRef): string {
   return `${resource.rootId.length}:${resource.rootId}${resource.relativePath}`;
 }
@@ -48,3 +50,8 @@ export function parentResource(resource: ResourceRef): ResourceRef {
 export function resourceTitle(resource: ResourceRef): string {
   return resource.relativePath.split("/").at(-1) || resource.relativePath;
 }
+
+export type ResourceState<T> =
+  | { phase: "loading" }
+  | { phase: "ready"; value: T }
+  | { phase: "error"; message: string };

@@ -123,6 +123,9 @@ test("package resources admit only the pinned Pi bridge bytes", async () => {
 const {
   crateUntypedResultErrors,
   isPureDataModule,
+  SMALL_TS_FILE_LINE_THRESHOLD,
+  SMALL_TS_FILE_MAX_COUNT,
+  smallTsFileRatchetErrors,
   sourceSecurityErrors,
   testDoubleStructErrors,
 } = await import("./check-policy.mjs");
@@ -726,4 +729,27 @@ test("crateUntypedResultErrors rejects untyped Result<_, String> and Result<_, (
     ),
     [],
   );
+});
+
+test("smallTsFileRatchetErrors enforces the <40-line production TS cap and ignores tests, fixtures, and declarations", () => {
+  assert.equal(SMALL_TS_FILE_LINE_THRESHOLD, 40);
+  assert.ok(
+    SMALL_TS_FILE_MAX_COUNT < 150,
+    `ratchet limit must stay below 150, got ${SMALL_TS_FILE_MAX_COUNT}`,
+  );
+  const sample = new Map([
+    ["src/app/a.ts", 12],
+    ["src/app/b.tsx", 39],
+    ["src/app/exact.ts", 40],
+    ["src/app/large.ts", 120],
+    ["src/app/a.test.ts", 5],
+    ["src/app/a.fixture.ts", 8],
+    ["src/app/types.d.ts", 4],
+    ["src/test/helper.ts", 10],
+    ["scripts/tool.ts", 6],
+  ]);
+  assert.deepEqual(smallTsFileRatchetErrors(sample, 2), []);
+  assert.deepEqual(smallTsFileRatchetErrors(sample, 1), [
+    "Found 2 production TypeScript files with fewer than 40 non-comment lines (ratchet limit 1); fold tiny glue modules into their caller or sibling module.",
+  ]);
 });

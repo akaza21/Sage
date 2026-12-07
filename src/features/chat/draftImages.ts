@@ -1,5 +1,5 @@
 import { chatAccessDraftPort } from "../../app/chatAccessDraftPort";
-import { getChatSlice } from "./state/selectors";
+import { getChatSlice } from "../../app/store";
 import type { DraftImage } from "./state/newChatDraftSlice";
 import {
   attachedContextKey,

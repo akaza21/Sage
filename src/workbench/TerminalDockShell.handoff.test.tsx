@@ -15,7 +15,7 @@ import {
 } from "../features/chat/ComposerTerminalCatch";
 import TerminalDockForWorkbench from "./TerminalDockShell";
 import { connectTerminalDock } from "./terminalDockCommands";
-import { DISCONNECTED_TERMINAL } from "./terminalDockProjection";
+import { DISCONNECTED_TERMINAL } from "./useRepositoryAutoRefresh";
 import { AgentToolsProvider } from "./AgentToolsProvider";
 
 const backend = vi.hoisted(() => ({

@@ -7,20 +7,22 @@ import {
 } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { pinAgentChatOwner } from "../../app/agentChatOwner";
-import { BrowserAttachmentControls } from "./BrowserAttachmentControls";
+import { BrowserToolbarPageActions } from "./BrowserAttachmentControls";
 
-const { attach, detach, status } = vi.hoisted(() => ({
+const { attach, detach, status, control } = vi.hoisted(() => ({
   attach: vi.fn(async () => ({
     tabId: "browser-7",
     url: "https://example.com",
   })),
   detach: vi.fn(async () => undefined),
   status: vi.fn(async () => null as { tabId: string; url: string } | null),
+  control: vi.fn(async () => null),
 }));
 vi.mock("../../ports/nativeBrowserPort", () => ({
   attachBrowserTab: attach,
   detachBrowserTab: detach,
   browserAttachmentStatus: status,
+  browserAgentControl: control,
 }));
 
 it("does not let a stale initial status erase a successful attachment", async () => {
@@ -32,10 +34,14 @@ it("does not let a stale initial status erase a successful attachment", async ()
       }),
   );
   render(
-    <BrowserAttachmentControls
+    <BrowserToolbarPageActions
       projectId="project-1"
       tabId="browser-7"
       ready
+      pageRevision="1"
+      operation={null}
+      attachmentEpoch={0}
+      onStopped={vi.fn()}
       onError={vi.fn()}
       chats={[{ id: "chat-1", title: "First" }]}
     />,
@@ -50,10 +56,14 @@ it("does not let a stale initial status erase a successful attachment", async ()
 
 it("only attaches a settled tab to the chat the user chose and can detach it", async () => {
   render(
-    <BrowserAttachmentControls
+    <BrowserToolbarPageActions
       projectId="project-1"
       tabId="browser-7"
       ready
+      pageRevision="1"
+      operation={null}
+      attachmentEpoch={0}
+      onStopped={vi.fn()}
       onError={vi.fn()}
       chats={[
         { id: "chat-1", title: "First" },
@@ -81,10 +91,14 @@ it("defaults the chat selector to the currently focused chat instead of the olde
   pinAgentChatOwner("chat-2");
   try {
     render(
-      <BrowserAttachmentControls
+      <BrowserToolbarPageActions
         projectId="project-1"
         tabId="browser-7"
         ready
+        pageRevision="1"
+        operation={null}
+        attachmentEpoch={0}
+        onStopped={vi.fn()}
         onError={vi.fn()}
         chats={[
           { id: "chat-1", title: "New project" },

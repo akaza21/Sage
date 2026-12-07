@@ -1,11 +1,13 @@
 import { useState } from "react";
 import type { OfferedAuthMethod } from "../../domain/harness";
-import { authenticateHarness } from "../../services/acpHarnessAuth";
 import {
   harnessSignInEvidence,
   harnessSignInFailures,
 } from "../../services/acpHarnessDesktop";
-import { hydrateHarnessOnboardingDetails } from "./refreshHarnessDiscovery";
+import {
+  authenticateHarness,
+  hydrateHarnessOnboardingDetails,
+} from "./refreshHarnessDiscovery";
 
 export function AcpAuthMethodPicker({
   bindingId,

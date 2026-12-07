@@ -1,17 +1,4 @@
 import type { SessionStatus } from "../../../domain/workbench";
-import { currentLocalBranchName } from "../../../domain/gitBranch";
-
-const MAX_SESSION_RAIL_GIT_CHARS = 24;
-
-export function sessionRailGitLabel(branch: string | null | undefined): string {
-  const name = currentLocalBranchName(branch);
-  if (!name) {
-    return "";
-  }
-  return name.length <= MAX_SESSION_RAIL_GIT_CHARS
-    ? name
-    : `${name.slice(0, MAX_SESSION_RAIL_GIT_CHARS - 1)}…`;
-}
 
 /** What a chat's latest turn waits on the user for. */
 export type RailAttention = "approval" | "input" | "signIn";

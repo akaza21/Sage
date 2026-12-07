@@ -10,7 +10,7 @@ import type { HarnessBrowseOwner } from "./harnessBrowse";
 import { PreviewLifecycleStatus } from "./PreviewLifecycleStatus";
 import { previewOrigin } from "./previewPresentation";
 import type { PreviewTargetRef } from "./previewDesktop";
-import { useHarnessBrowseSession } from "./useHarnessBrowseSession";
+import { useHarnessBrowseSession } from "./harnessBrowseStore";
 
 export function AgentPreviewPresentation({
   owner,
