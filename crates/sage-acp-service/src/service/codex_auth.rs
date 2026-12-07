@@ -4,20 +4,20 @@ use std::sync::{
 };
 
 use crate::ipc::{CodexAuthPhase, CodexAuthResponse, CodexAuthScope};
-pub use sage_binding_codex::{CodexAuthDeadline, NativeApiKey};
 use sage_binding_codex::{
-    CodexAuthOutcome, CodexAuthProtocol, CodexBindingRegistration, CodexDiscoveryRunError,
-    CodexProjectRootAuthority, NativeBrowser, ProductionAuthTransport, run_account_protocol,
-    run_api_key_protocol, run_login_protocol, run_logout_protocol,
+    CodexAuthDeadline, CodexAuthOutcome, CodexAuthProtocol, CodexBindingRegistration,
+    CodexDiscoveryRunError, CodexProjectRootAuthority, NativeBrowser, ProductionAuthTransport,
+    run_account_protocol, run_api_key_protocol, run_login_protocol, run_logout_protocol,
 };
 
+use super::codex_boundary::{CodexApiKey, CodexAuthWindow, CodexRunError};
 use super::codex_operation::{CodexOperationGate, PreparedCodexOperation};
 
 #[derive(Debug)]
 pub enum CodexAuthAction {
     Observe,
     Login,
-    ApiKey(NativeApiKey),
+    ApiKey(CodexApiKey),
     Logout,
 }
 
@@ -85,22 +85,22 @@ impl CodexAuthManager {
         root: CodexProjectRootAuthority,
         action: CodexAuthAction,
         consent: bool,
-        deadline: CodexAuthDeadline,
-    ) -> Result<PreparedCodexAuth, CodexDiscoveryRunError> {
+        deadline: CodexAuthWindow,
+    ) -> Result<PreparedCodexAuth, CodexRunError> {
         if root.project_id() != &scope.project_id
             || root.project_generation() != scope.project_generation
         {
-            return Err(CodexDiscoveryRunError::InvalidScope);
+            return Err(CodexRunError::InvalidScope);
         }
         if matches!(action, CodexAuthAction::Login) && !consent {
-            return Err(CodexDiscoveryRunError::InvalidScope);
+            return Err(CodexRunError::InvalidScope);
         }
         let operation = self.gate.prepare()?;
         Ok(PreparedCodexAuth {
             scope,
             root,
             action,
-            deadline,
+            deadline: deadline.binding(),
             operation,
         })
     }
@@ -108,7 +108,7 @@ impl CodexAuthManager {
     pub fn run(
         self: &Arc<Self>,
         prepared: PreparedCodexAuth,
-    ) -> Result<CodexAuthResponse, CodexDiscoveryRunError> {
+    ) -> Result<CodexAuthResponse, CodexRunError> {
         let changes_account = prepared.action.changes_account();
         let operation_epoch = CodexOperationGate::prepared_epoch(&prepared.operation);
         let active = self.gate.begin(&prepared.operation)?;
@@ -123,7 +123,7 @@ impl CodexAuthManager {
         if result.is_err() && changes_account && self.gate.is_current(operation_epoch) {
             self.publish(CodexAuthPhase::Recovery);
         }
-        result
+        result.map_err(CodexRunError::from)
     }
 
     fn run_active(
@@ -179,7 +179,7 @@ impl CodexAuthManager {
             CodexAuthAction::ApiKey(key) => run_api_key_protocol(
                 &mut protocol,
                 &mut transport,
-                &key,
+                key.binding(),
                 runtime_epoch.get(),
                 prepared.deadline,
             ),
@@ -205,17 +205,11 @@ impl CodexAuthManager {
         Ok(response(prepared.scope, state))
     }
 
-    pub fn cancel(
-        &self,
-        scope: CodexAuthScope,
-    ) -> Result<CodexAuthResponse, CodexDiscoveryRunError> {
-        let slot = self
-            .cancel
-            .lock()
-            .map_err(|_| CodexDiscoveryRunError::Cleanup)?;
-        let active = slot.as_ref().ok_or(CodexDiscoveryRunError::InvalidScope)?;
+    pub fn cancel(&self, scope: CodexAuthScope) -> Result<CodexAuthResponse, CodexRunError> {
+        let slot = self.cancel.lock().map_err(|_| CodexRunError::Cleanup)?;
+        let active = slot.as_ref().ok_or(CodexRunError::InvalidScope)?;
         if active.scope != scope {
-            return Err(CodexDiscoveryRunError::InvalidScope);
+            return Err(CodexRunError::InvalidScope);
         }
         active.flag.store(true, Ordering::Release);
         drop(slot);
@@ -287,12 +281,13 @@ fn response(scope: CodexAuthScope, state: AuthState) -> CodexAuthResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::service::CodexDiscoveryWindow;
     use crate::{ipc::GetCodexDiscoveryRequest, service::codex_discovery::CodexDiscoveryManager};
     use sage_acp_protocol::{
         contract::{ProjectGeneration, SageProjectId, SageRootId},
         intent::BindingId,
     };
-    use sage_binding_codex::{CodexDiscoveryDeadline, startup_codex_binding_registration};
+    use sage_binding_codex::startup_codex_binding_registration;
     use sage_project::ProjectRootAuthority;
     use std::path::Path;
 
@@ -334,9 +329,9 @@ mod tests {
                 authority,
                 CodexAuthAction::Login,
                 false,
-                CodexAuthDeadline::new().unwrap()
+                CodexAuthWindow::new().unwrap()
             ),
-            Err(CodexDiscoveryRunError::InvalidScope)
+            Err(CodexRunError::InvalidScope)
         ));
 
         let mut foreign = scope.clone();
@@ -347,9 +342,9 @@ mod tests {
                 root(&scope),
                 CodexAuthAction::Observe,
                 false,
-                CodexAuthDeadline::new().unwrap()
+                CodexAuthWindow::new().unwrap()
             ),
-            Err(CodexDiscoveryRunError::InvalidScope)
+            Err(CodexRunError::InvalidScope)
         ));
     }
 
@@ -369,7 +364,7 @@ mod tests {
                     binding_id: scope.binding_id.clone(),
                 },
                 root(&scope),
-                CodexDiscoveryDeadline::new().unwrap(),
+                CodexDiscoveryWindow::new().unwrap(),
             )
             .unwrap();
         assert!(matches!(
@@ -378,9 +373,9 @@ mod tests {
                 root(&scope),
                 CodexAuthAction::Observe,
                 false,
-                CodexAuthDeadline::new().unwrap()
+                CodexAuthWindow::new().unwrap()
             ),
-            Err(CodexDiscoveryRunError::Busy)
+            Err(CodexRunError::Busy)
         ));
         drop(prepared);
         assert!(
@@ -389,7 +384,7 @@ mod tests {
                 root(&scope),
                 CodexAuthAction::Observe,
                 false,
-                CodexAuthDeadline::new().unwrap()
+                CodexAuthWindow::new().unwrap()
             )
             .is_ok()
         );
@@ -409,10 +404,7 @@ mod tests {
 
         let mut foreign = scope();
         foreign.project_generation = ProjectGeneration::new(10).unwrap();
-        assert_eq!(
-            manager.cancel(foreign),
-            Err(CodexDiscoveryRunError::InvalidScope)
-        );
+        assert_eq!(manager.cancel(foreign), Err(CodexRunError::InvalidScope));
 
         manager.invalidate();
         assert_eq!(manager.snapshot(scope()).phase, CodexAuthPhase::SignedOut);

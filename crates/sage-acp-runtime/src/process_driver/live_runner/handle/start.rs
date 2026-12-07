@@ -8,7 +8,7 @@ use crate::{
     ActivationZeroProcessHandoff, BlockingStdout, CoordinatorActivationJournal,
     ProjectIntentAuthority, RunnerControl, RunnerProcessControl, RuntimeHost,
 };
-use sage_acp_core::adapter::{HarnessAdapter, ResourceMapper};
+use sage_acp_core::{HarnessAdapter, ResourceMapper};
 
 use crate::{
     ActivationStartupStep,
@@ -61,7 +61,7 @@ where
             A,
             CoordinatorActivationJournal,
             R,
-            sage_acp_core::process::ZeroProcessToken,
+            sage_acp_core::ZeroProcessToken,
         >,
         substep: RunnerStartSubstep,
     },
@@ -70,7 +70,7 @@ where
             A,
             CoordinatorActivationJournal,
             R,
-            sage_acp_core::process::ZeroProcessToken,
+            sage_acp_core::ZeroProcessToken,
         >,
         substep: RunnerStartSubstep,
     },
@@ -83,14 +83,8 @@ where
     },
 }
 
-pub(crate) struct RunInput<
-    A,
-    R,
-    T,
-    Auth,
-    Out = sage_acp_core::process::StdoutEndpoint,
-    C = RunnerControl,
-> where
+pub(crate) struct RunInput<A, R, T, Auth, Out = sage_acp_core::StdoutEndpoint, C = RunnerControl>
+where
     A: HarnessAdapter,
     R: ResourceMapper,
     T: StdinTransport + ActivationTransport,

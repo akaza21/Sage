@@ -4,10 +4,7 @@ use crate::{
     ActivationProcessDriver, ActivationTransport, BlockingStdout, CoordinatorActivationJournal,
     HostError, ProjectIntentAuthority, RunnerControl, RunnerProcessControl,
 };
-use sage_acp_core::{
-    adapter::{HarnessAdapter, ResourceMapper},
-    process::TreeExit,
-};
+use sage_acp_core::{HarnessAdapter, ResourceMapper, TreeExit};
 
 use super::{
     ActivationDriverError, BlockingStdoutReader, ControlMessage, CoordinatorZeroToken,

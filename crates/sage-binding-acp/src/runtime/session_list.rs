@@ -3,12 +3,12 @@ use std::collections::HashSet;
 use serde_json::{Value, json};
 
 use sage_acp_core::{
-    adapter::{AdapterEgress, AdapterRuntimeError, EgressResolution, EgressToken},
-    goal::{NativeRead, NativeRpcReply, NativeSessionSummary, NativeSessionsPage},
+    AdapterEgress, AdapterRuntimeError, EgressResolution, EgressToken, NativeRead, NativeRpcReply,
+    NativeSessionSummary, NativeSessionsPage,
 };
 
 use super::{StandardAcpRuntime, ingress::path_norm, outbound};
-use sage_acp_core::sanitize::normalized_label_text;
+use sage_acp_core::normalized_label_text;
 
 pub(super) const MAX_LISTED_SESSIONS: usize = 200;
 const MAX_CURSOR_BYTES: usize = 1024;

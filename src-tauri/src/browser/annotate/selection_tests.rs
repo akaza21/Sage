@@ -5,7 +5,7 @@ use super::super::{
     tests::{Overlay, off, on},
 };
 use super::*;
-use sage_browser::element::{PageElement, Rect};
+use sage_browser::{ElementRect as Rect, PageElement};
 
 pub(crate) fn selection(label: &str) -> Selection {
     selection_of(
@@ -40,7 +40,14 @@ fn selection_of(label: &str, rect: Rect) -> Selection {
         viewport,
     };
     Selection {
-        picked: element::pick(&page, "button", "Press me", label, "https://example.com/").unwrap(),
+        picked: sage_browser::pick_element(
+            &page,
+            "button",
+            "Press me",
+            label,
+            "https://example.com/",
+        )
+        .unwrap(),
         viewport,
         frame: Frame {
             jpeg_base64: "/9j/AAAA".into(),
@@ -448,7 +455,7 @@ fn cancelling_a_covered_selection_keeps_the_page_hidden_and_focus_in_the_chrome(
 }
 
 fn hide_during_zoom_release(cover: bool) {
-    use sage_browser::visibility::PageVisibility;
+    use sage_browser::PageVisibility;
     use std::sync::Arc;
 
     let annotate = Arc::new(Annotate::default());
@@ -507,7 +514,7 @@ fn a_cover_after_zoom_samples_the_cover_cannot_reveal_or_focus_the_page() {
 
 #[test]
 fn a_cover_opening_and_closing_after_the_zoom_sample_defers_the_skipped_show() {
-    use sage_browser::visibility::PageVisibility;
+    use sage_browser::PageVisibility;
     use std::sync::Arc;
     let annotate = Arc::new(Annotate::default());
     let visibility = Arc::new(PageVisibility::default());

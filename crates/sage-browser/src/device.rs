@@ -1,9 +1,11 @@
 use serde::{Deserialize, Serialize};
 
-pub use crate::error::DeviceAdmitError;
+pub(crate) use crate::error::DeviceAdmitError;
 #[cfg(any(windows, test, unix))]
-pub mod emulation;
-pub use emulation::{Left, apply_with};
+pub(crate) mod emulation;
+pub(crate) use emulation::Left;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use emulation::apply_with;
 
 pub const RESPONSIVE: &str = "responsive";
 const MIN_SIDE: u32 = 50;
@@ -24,7 +26,7 @@ pub(crate) enum Agent {
 }
 
 #[derive(Debug, PartialEq)]
-pub struct DevicePreset {
+pub(crate) struct DevicePreset {
     pub id: &'static str,
     pub label: &'static str,
     pub width: u32,
@@ -34,7 +36,7 @@ pub struct DevicePreset {
     pub(crate) agent: Agent,
 }
 
-pub const PRESETS: &[DevicePreset] = &[
+pub(crate) const PRESETS: &[DevicePreset] = &[
     DevicePreset {
         id: RESPONSIVE,
         label: "Responsive",

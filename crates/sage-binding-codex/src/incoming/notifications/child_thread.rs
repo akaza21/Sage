@@ -121,7 +121,7 @@ pub(in crate::incoming) fn turn_completed(
 fn clipped_child_user_message(
     item: &Map<String, Value>,
 ) -> Result<sage_acp_protocol::intent::NormalizedPayload, IngressError> {
-    use sage_acp_core::adapter::TRUNCATED_PAYLOAD_SUFFIX;
+    use sage_acp_core::TRUNCATED_PAYLOAD_SUFFIX;
     use sage_acp_protocol::{contract::SafeText, intent::NormalizedPayload};
 
     const MAX_CLIPPED_USER_BYTES: usize = 16_000;

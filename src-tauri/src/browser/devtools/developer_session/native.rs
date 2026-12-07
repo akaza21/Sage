@@ -142,7 +142,7 @@ impl Session {
                     &core,
                     id,
                     "Runtime.releaseObjectGroup",
-                    &sage_browser::developer::release_params(),
+                    &sage_browser::release_params(),
                 );
                 Ok(())
             });

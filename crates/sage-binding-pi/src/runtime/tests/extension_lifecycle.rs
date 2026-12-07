@@ -25,11 +25,11 @@ fn extension(runtime: &mut PiRuntime, client: &str) -> AdapterEgress {
 fn extension_command(runtime: &PiRuntime, client: &str) -> AdapterCommand {
     let mut prompt = Prompt::new("prompt", "/review").unwrap();
     prompt.command_revision = Some(runtime.available_commands().snapshot().revision);
-    AdapterCommand::Prompt {
+    sage_acp_core::test_support::prompt_command_with(
         prompt,
-        client_message_id: RequiredText::new("client", client).unwrap(),
-        access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-    }
+        client,
+        sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+    )
 }
 
 fn event(runtime: &mut PiRuntime, kind: &str) -> AdapterBatch {
@@ -409,10 +409,12 @@ fn pending_session_reset_blocks_prompts_until_response_or_delivery_rollback() {
                 model: None,
             })
             .unwrap();
-        let prompt = || AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "Inspect after reset").unwrap(),
-            client_message_id: RequiredText::new("client", "after-reset").unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        let prompt = || {
+            sage_acp_core::test_support::prompt_command(
+                "Inspect after reset",
+                "after-reset",
+                sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+            )
         };
         assert!(
             runtime.command(prompt()).is_err(),

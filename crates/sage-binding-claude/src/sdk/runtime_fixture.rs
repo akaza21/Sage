@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use super::*;
-use sage_acp_core::transport::FrameReader;
+use sage_acp_core::FrameReader;
 use sage_acp_protocol::intent::{SafeResourceRef, UnavailableResourceReason};
 
 pub struct Mapper;
@@ -155,9 +155,7 @@ pub(in crate::sdk) fn ready() -> ClaudeSdkRuntime {
     );
     assert_eq!(
         mcp.dispatch,
-        sage_acp_core::command_list::CommandDispatch::Panel(
-            sage_acp_core::command_list::CommandPanel::Mcp
-        )
+        sage_acp_core::CommandDispatch::Panel(sage_acp_core::CommandPanel::Mcp)
     );
     assert!(runtime.session_config().is_some());
     runtime

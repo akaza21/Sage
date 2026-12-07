@@ -23,7 +23,7 @@ impl Store {
     }
 
     fn image(&self, chat: &str) -> ImageAttachedContext {
-        sage_images::insert_test_image(
+        sage_workbench_store::insert_test_image(
             &self.database.connection(),
             self.database.image_artifact_root().unwrap(),
             "p",
@@ -83,7 +83,7 @@ fn a_send_target_without_a_session_refuses_images_as_unsupported() {
 fn a_4k_screenshot_is_accepted_and_sent_at_most_1568_px_wide() {
     let store = Store::new();
     let upload = |bytes: Vec<u8>| {
-        sage_images::ingest_test_image(
+        sage_workbench_store::ingest_test_image(
             &store.database.connection(),
             store.database.image_artifact_root().unwrap(),
             "p",
@@ -120,7 +120,7 @@ fn a_4k_screenshot_is_accepted_and_sent_at_most_1568_px_wide() {
 #[test]
 fn an_image_still_too_large_after_resizing_is_refused_with_the_prompt_bounds() {
     let store = Store::new();
-    let noise = sage_images::ingest_test_image(
+    let noise = sage_workbench_store::ingest_test_image(
         &store.database.connection(),
         store.database.image_artifact_root().unwrap(),
         "p",

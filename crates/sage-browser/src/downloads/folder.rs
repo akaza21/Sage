@@ -8,7 +8,7 @@ use super::{
 };
 
 use file_types::RESERVED_STEMS;
-pub use file_types::{is_dangerous, is_dangerous_mime};
+pub(crate) use file_types::{is_dangerous, is_dangerous_mime};
 
 const MAX_NAME_BYTES: usize = 200;
 const MAX_EXTENSION_BYTES: usize = 24;

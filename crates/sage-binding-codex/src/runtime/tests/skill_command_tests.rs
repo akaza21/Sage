@@ -1,5 +1,5 @@
 use super::*;
-use sage_acp_core::command_list::CommandSource;
+use sage_acp_core::CommandSource;
 
 fn skills_reply(id: u64, skills: Value) -> Frame {
     frame(json!({"id":id,"result":{"data":[{"cwd":r"C:\repo","errors":[],"skills":skills}]}}))
@@ -56,8 +56,7 @@ fn oversized_codex_catalog_reaches_shared_admission_through_wire_ingress() {
     runtime
         .resolve_egress(query.into_token(), EgressResolution::Queued)
         .unwrap();
-    let mut runtime: sage_acp_core::runtime::NativeRuntime =
-        sage_acp_core::runtime::NativeRuntime::new(runtime);
+    let mut runtime: sage_acp_core::NativeRuntime = sage_acp_core::NativeRuntime::new(runtime);
     let skills: Vec<_> = (0..600)
         .map(|i| skill(&format!("cmd{i:03}"), true))
         .collect();
@@ -75,7 +74,7 @@ fn oversized_codex_catalog_reaches_shared_admission_through_wire_ingress() {
 
 #[test]
 fn codex_catalog_ceiling_keeps_unrelated_arrays_and_uncorrelated_replies_bounded() {
-    use sage_acp_core::transport::StructuralError;
+    use sage_acp_core::StructuralError;
     for count in [2048, 2049] {
         let mut runtime = fixture_runtime();
         ready(&mut runtime);
@@ -169,11 +168,11 @@ fn a_listed_skill_runs_with_the_skill_attached() {
         let mut prompt = Prompt::new("prompt", text).unwrap();
         prompt.command_revision = revision;
         let egress = runtime
-            .command(AdapterCommand::Prompt {
+            .command(sage_acp_core::test_support::prompt_command_with(
                 prompt,
-                client_message_id: RequiredText::new("client", "client-1").unwrap(),
-                access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-            })
+                "client-1",
+                sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+            ))
             .unwrap();
         let wire: Value = serde_json::from_slice(egress.frame().payload()).unwrap();
         runtime
@@ -196,11 +195,11 @@ fn typed_text_naming_a_skill_is_only_text() {
     ready(&mut runtime);
     read_skills(&mut runtime, json!([skill("pdf", true)]));
     let egress = runtime
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "/pdf summarise it").unwrap(),
-            client_message_id: RequiredText::new("client", "client-1").unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        })
+        .command(sage_acp_core::test_support::prompt_command(
+            "/pdf summarise it",
+            "client-1",
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        ))
         .unwrap();
     let wire: Value = serde_json::from_slice(egress.frame().payload()).unwrap();
     assert_eq!(
@@ -277,17 +276,17 @@ fn an_oversized_skills_reply_is_a_refused_read_not_a_broken_session() {
     assert!(!runtime.child_read_pending());
     assert!(listed(&runtime).is_empty());
     runtime
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "hello").unwrap(),
-            client_message_id: RequiredText::new("client", "client-1").unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        })
+        .command(sage_acp_core::test_support::prompt_command(
+            "hello",
+            "client-1",
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        ))
         .unwrap();
 }
 
 #[test]
 fn a_long_catalogue_lists_the_skills_that_fit_the_byte_bound() {
-    use sage_acp_core::command_list::MAX_COMMAND_BYTES;
+    use sage_acp_core::MAX_COMMAND_BYTES;
     let mut runtime = fixture_runtime();
     ready(&mut runtime);
     let skills: Vec<Value> = (0..400)
@@ -323,10 +322,7 @@ fn a_skills_read_that_never_left_is_wanted_again() {
 
 #[test]
 fn an_oversized_skills_reply_tells_the_menu_the_list_changed() {
-    use sage_acp_core::{
-        command_list::{CommandChannel, CommandsChangedV1},
-        runtime::NativeRuntime,
-    };
+    use sage_acp_core::{CommandChannel, CommandsChangedV1, NativeRuntime};
     use sage_acp_protocol::{contract::SageChatId, scheduler::RuntimeOwner};
     use std::sync::{Arc, Mutex};
     let mut codex = fixture_runtime();
@@ -420,20 +416,17 @@ fn a_listed_review_runs_review_start_with_the_target_it_names() {
     let mut runtime = fixture_runtime();
     ready(&mut runtime);
     let revision = runtime.available_commands().snapshot().revision;
-    let action = sage_acp_core::session_action::SessionAction::from_command(
-        "review",
-        Some("commit 1a2b3c4"),
-    )
-    .unwrap();
+    let action =
+        sage_acp_core::SessionAction::from_command("review", Some("commit 1a2b3c4")).unwrap();
     let mut prompt = Prompt::new("sessionAction", action.prompt_text()).unwrap();
     prompt.action = Some(action);
     prompt.command_revision = Some(revision);
     let egress = runtime
-        .command(AdapterCommand::Prompt {
+        .command(sage_acp_core::test_support::prompt_command_with(
             prompt,
-            client_message_id: RequiredText::new("client", "client-1").unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        })
+            "client-1",
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        ))
         .unwrap();
     let wire: Value = serde_json::from_slice(egress.frame().payload()).unwrap();
     assert_eq!(wire["method"], "review/start");
@@ -529,8 +522,8 @@ fn explicit_refresh_skips_cache_coalesces_wire_requests_and_keeps_equal_authorit
 
 #[test]
 fn a_new_codex_thread_reads_skills_without_force_reload() {
-    let mut runtime: sage_acp_core::runtime::NativeRuntime =
-        sage_acp_core::runtime::NativeRuntime::new(fixture_runtime());
+    let mut runtime: sage_acp_core::NativeRuntime =
+        sage_acp_core::NativeRuntime::new(fixture_runtime());
     let egress = runtime.command(AdapterCommand::Initialize).unwrap();
     let id = request_id(&egress);
     runtime

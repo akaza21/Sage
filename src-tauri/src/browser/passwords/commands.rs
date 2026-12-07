@@ -4,9 +4,10 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use uuid::Uuid;
 
 use super::confirm::confirm_user;
-use sage_browser::passwords::{
-    PasswordsState, VaultError, VaultResult, clipboard, secret::Secret, state::PasswordsOverview,
-    store::MergeCounts,
+use sage_browser::{
+    CLIPBOARD_CLEAR_AFTER, MergeCounts, PasswordSecret as Secret, PasswordsOverview,
+    PasswordsState, PendingClipboardClear, VaultError, VaultResult, clipboard_clear_due,
+    expire_clipboard, report_clipboard_failure,
 };
 
 #[derive(Debug, Serialize)]
@@ -161,17 +162,17 @@ pub(crate) async fn browser_passwords_copy(
     .await?;
     let pending = state.pending_clear();
     let expiry = tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(clipboard::CLEAR_AFTER).await;
+        tokio::time::sleep(CLIPBOARD_CLEAR_AFTER).await;
         let reporter = owner.clone();
         let cleared = tauri::async_runtime::spawn_blocking(move || {
-            clipboard::expire(
-                || clipboard::clear_due(&pending, Some(generation)),
+            expire_clipboard(
+                || clipboard_clear_due(&pending, Some(generation)),
                 |message| clipboard_warning(&owner, message),
             );
         })
         .await;
         if let Err(error) = cleared {
-            clipboard::report_failure(&error.to_string(), |message| {
+            report_clipboard_failure(&error.to_string(), |message| {
                 clipboard_warning(&reporter, message);
             });
         }
@@ -184,7 +185,7 @@ pub(crate) async fn browser_passwords_copy(
 fn copy_concealed(
     owner: &Window,
     password: Secret,
-    pending: std::sync::Arc<clipboard::PendingClear>,
+    pending: std::sync::Arc<PendingClipboardClear>,
 ) -> VaultResult<u64> {
     let unavailable = || VaultError::Invalid("Sage's window is not available.");
     let (sender, receiver) = std::sync::mpsc::sync_channel(1);
@@ -194,7 +195,7 @@ fn copy_concealed(
             let result = window
                 .hwnd()
                 .map_err(|_| unavailable())
-                .and_then(|hwnd| clipboard::copy_concealed(hwnd, password, &pending));
+                .and_then(|hwnd| sage_browser::copy_concealed(hwnd, password, &pending));
             let _ = sender.send(result);
         })
         .map_err(|_| unavailable())?;
@@ -205,7 +206,7 @@ fn copy_concealed(
 fn copy_concealed(
     _owner: &Window,
     _password: Secret,
-    _pending: std::sync::Arc<clipboard::PendingClear>,
+    _pending: std::sync::Arc<PendingClipboardClear>,
 ) -> VaultResult<u64> {
     Err(VaultError::Unsupported)
 }

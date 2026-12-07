@@ -23,7 +23,7 @@ const COLD_START_ITEMS_SQL: &str =
      ORDER BY rowid ASC";
 const EDITED_ITEMS_SQL: &str =
     "SELECT rowid, id, chat_id, session_id, turn_id, created_at, ordinal, payload_json, updated_at
-     FROM items INDEXED BY idx_items_owner
+     FROM items INDEXED BY idx_items_project_updated
      WHERE project_id=?1 AND rowid <= ?2 AND updated_at > ?3
        AND origin='primary' AND kind IN ('text', 'userPrompt')";
 const CREATED_ITEMS_SQL: &str =
@@ -166,7 +166,7 @@ pub(super) fn load_fts_matches(
             cached.as_deref()
         } else {
             let found = map_deadline(
-                sage_acp_store::store::legacy_welcome::turn_id(connection, &hit.chat_id),
+                sage_acp_store::legacy_welcome_turn_id(connection, &hit.chat_id),
                 started,
                 deadline,
             )?;
@@ -187,7 +187,7 @@ pub(super) fn load_fts_matches(
                 .query_row(
                     concat!(
                         "SELECT EXISTS(SELECT 1 FROM turns t WHERE t.session_id=?1 AND t.id=?2 AND ",
-                        sage_acp_store::store::turn_undo::visible_turn!("t.session_id", "t.id"),
+                        sage_acp_store::visible_turn!("t.session_id", "t.id"),
                         ")"
                     ),
                     params![&hit.session_id, &hit.turn_id],
@@ -273,9 +273,12 @@ mod tests {
             "{cold:?}"
         );
         assert!(
-            edited
-                .iter()
-                .any(|step| step.contains("USING INDEX idx_items_owner (project_id=?)")),
+            edited.iter().any(|step| step
+                .contains("USING INDEX idx_items_project_updated (project_id=? AND updated_at>?)")),
+            "{edited:?}"
+        );
+        assert!(
+            !edited.iter().any(|step| step.contains("idx_items_owner")),
             "{edited:?}"
         );
         assert!(

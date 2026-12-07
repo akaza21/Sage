@@ -668,7 +668,7 @@
         }
       ],
       "oracle": {
-        "turn": "interrupted",
+        "turn": "failed",
         "deliveryUnknown": false
       }
     },

@@ -1,5 +1,5 @@
 use super::choice::{Planned, Request};
-use sage_browser::downloads::io;
+use sage_browser::acquire_download_io;
 
 pub(super) fn submit(
     request: Request,
@@ -9,7 +9,7 @@ pub(super) fn submit(
         completed(Some(request.fallback()));
         return true;
     };
-    let Some(destination) = io::acquire(folder) else {
+    let Some(destination) = acquire_download_io(folder) else {
         return false;
     };
     destination.run(

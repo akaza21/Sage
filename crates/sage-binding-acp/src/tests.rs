@@ -8,12 +8,12 @@ use super::{
     opencode::candidate_from_global_npm_shim,
     profile::profile_for,
 };
-use sage_acp_core::process::BoundedEnvironment;
+use sage_acp_core::BoundedEnvironment;
 use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId, SageRootId};
 use sage_project::ProjectRootAuthority;
 
 fn artifact(path: PathBuf) -> StandardAcpArtifact {
-    let sha256 = sage_acp_core::harness_discovery::sha256_file(&path).expect("hash artifact");
+    let sha256 = sage_acp_core::sha256_file(&path).expect("hash artifact");
     let byte_len = fs::metadata(&path).expect("artifact metadata").len();
     StandardAcpArtifact {
         path,
@@ -38,7 +38,7 @@ fn write_opencode_manifest(npm: &std::path::Path, version: &str, binary: &str) {
 fn npm_artifact(npm: &std::path::Path, relative: &str) -> StandardAcpArtifact {
     let path = npm.join(relative);
     StandardAcpArtifact {
-        sha256: sage_acp_core::harness_discovery::sha256_file(&path).expect("hash artifact"),
+        sha256: sage_acp_core::sha256_file(&path).expect("hash artifact"),
         byte_len: fs::metadata(&path).expect("artifact metadata").len(),
         path,
         provenance: StandardAcpArtifactProvenance::NpmGlobal {

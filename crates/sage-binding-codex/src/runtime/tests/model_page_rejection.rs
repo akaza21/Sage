@@ -14,11 +14,11 @@ fn invalid_catalog_discard_requires_exact_pending_read_only_response() {
         })
         .collect::<Vec<_>>();
     let prompt = runtime
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "continue").unwrap(),
-            client_message_id: RequiredText::new("client", "catalog-discard").unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        })
+        .command(sage_acp_core::test_support::prompt_command(
+            "continue",
+            "catalog-discard",
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        ))
         .unwrap();
     let prompt_id = request_id(&prompt);
     for value in [
@@ -115,11 +115,11 @@ pub(super) fn assert_invalid_model_page_is_ignored(
     assert!(runtime.model_config_hydration().unwrap().is_none());
     assert!(
         runtime
-            .command(AdapterCommand::Prompt {
-                prompt: Prompt::new("prompt", "continue after invalid catalog page").unwrap(),
-                client_message_id: RequiredText::new("client", "invalid-catalog-page").unwrap(),
-                access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-            })
+            .command(sage_acp_core::test_support::prompt_command(
+                "continue after invalid catalog page",
+                "invalid-catalog-page",
+                sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly
+            ))
             .is_ok()
     );
 }

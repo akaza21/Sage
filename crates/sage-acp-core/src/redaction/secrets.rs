@@ -5,7 +5,7 @@ use super::credentials::{
 use super::prose::is_non_secret_prose_literal;
 use sage_acp_protocol::contract::ContractError;
 
-pub const REDACTED: &str = "[redacted]";
+pub(crate) const REDACTED: &str = "[redacted]";
 
 #[derive(Default)]
 pub(crate) struct SecretContext {
@@ -135,7 +135,7 @@ impl SecretContext {
     }
 }
 
-pub fn append(
+pub(crate) fn append(
     output: &mut String,
     value: &str,
     maximum: usize,

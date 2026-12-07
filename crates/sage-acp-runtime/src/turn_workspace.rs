@@ -17,7 +17,7 @@ mod background;
 mod capture;
 mod edit_scope;
 mod shell_classify;
-pub use edit_scope::{TurnUntrackedEditScope, turn_untracked_edit_scope};
+pub use edit_scope::{TurnUntrackedEditScope, classify_edit_scope, turn_untracked_edit_scope};
 mod directory;
 mod history;
 mod ledger;
@@ -26,9 +26,7 @@ pub use background::{
     cancel_background_capture, is_background_capture_active, publish_captured_baseline,
     spawn_background_capture,
 };
-pub use sage_acp_store::store::workspace_settle::{
-    TurnWorkspaceChange, TurnWorkspaceChanges, TurnWorkspaceOperation,
-};
+use sage_acp_store::{TurnWorkspaceChange, TurnWorkspaceChanges, TurnWorkspaceOperation};
 pub const FAILED_BASELINE_JSON: &str = r#"{"captureFailed":true}"#;
 pub const PENDING_BASELINE_JSON: &str = r#"{"capturePending":true}"#;
 #[cfg(any(test, feature = "test-support"))]
@@ -39,13 +37,16 @@ pub use capture::{
     BaselineCapture, capture_after, capture_uncached_baseline, try_capture_cached_baseline,
 };
 pub(crate) use ledger::publish_baseline;
-pub use ledger::{forget_unprepared, load, publish_baseline_failure, remember, remember_pending};
-pub use sage_acp_store::store::workspace_settle::invalidate_active;
+pub use ledger::{
+    forget_unprepared, load, publish_baseline_failure, remember, remember_pending,
+    turn_workspace_changes,
+};
+pub use sage_acp_store::invalidate_active;
 #[cfg(test)]
-pub(crate) use sage_acp_store::store::workspace_settle::settle_terminal;
-#[cfg(test)]
-pub(crate) use terminal_capture::freeze_session_for_test;
+pub(crate) use sage_acp_store::settle_terminal;
 pub use terminal_capture::prepare_terminal;
+#[cfg(test)]
+pub(crate) use terminal_capture::test_support::freeze_session_for_test;
 pub(crate) use terminal_capture::{discard_rejected_staging, needs_terminal_capture};
 
 #[cfg(any(test, feature = "test-support"))]

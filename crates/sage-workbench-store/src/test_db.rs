@@ -9,8 +9,7 @@ use sage_db::{
 use crate::side_chat_storage::SideChatStore;
 
 pub(crate) fn open_database(path: &Path) -> AppResult<Database> {
-    let (connection, live_path_anchor) =
-        sage_acp_store::migration::open_or_migrate(path)?.into_parts();
+    let (connection, live_path_anchor) = sage_acp_store::open_or_migrate(path)?.into_parts();
     let database = Database::open(
         path,
         connection,

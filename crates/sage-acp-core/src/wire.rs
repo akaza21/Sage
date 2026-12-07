@@ -9,8 +9,35 @@ use serde_json::{Map, Number, Value};
 use crate::transport::CommandWirePath;
 use sage_core::limits::LIMITS;
 
-const DEPTH_EXCEEDED: &str = "container depth limit exceeded";
-const COLLECTION_EXCEEDED: &str = "collection limit exceeded";
+mod structural;
+
+pub use structural::StructuralError;
+
+const TAG_DEPTH: &str = "depth";
+const TAG_NODES: &str = "nodes";
+const TAG_OBJECT_MEMBERS: &str = "object-members";
+const TAG_ARRAY_ENTRIES: &str = "array-entries";
+const TAG_DECODED_KEY: &str = "decoded-key";
+const TAG_DUPLICATE_KEY: &str = "duplicate-key";
+const TAG_METHOD_BYTES: &str = "method-bytes";
+const TAG_METHOD_TYPE: &str = "method-type";
+
+#[derive(Clone, Copy)]
+pub(crate) struct StrictDecodeConfig {
+    pub root_depth: u64,
+    pub count_root_node: bool,
+    pub check_method: bool,
+    pub defer_scalars: bool,
+    pub check_raw_numeric_tokens: bool,
+}
+
+const WIRE_CONFIG: StrictDecodeConfig = StrictDecodeConfig {
+    root_depth: 1,
+    count_root_node: true,
+    check_method: false,
+    defer_scalars: true,
+    check_raw_numeric_tokens: false,
+};
 
 pub fn decode_frame(raw: &[u8]) -> Result<Value, WireError> {
     decode_frame_with_catalog(raw, || CommandWirePath::for_frame(raw))
@@ -24,18 +51,38 @@ pub fn decode_frame_with_catalog(
         return Err(WireError::ByteLimitOrNul);
     }
     std::str::from_utf8(raw).map_err(|_| WireError::Utf8)?;
-    let (value, deferred) = match decode_value(raw, CommandWirePath::Other) {
-        Err(Failure::Collection) => match decode_value(raw, catalog()) {
-            Err(Failure::Depth) => return Err(WireError::Depth),
-            Err(_) => return Err(WireError::Json),
-            Ok(decoded) => decoded,
-        },
-        Err(Failure::Depth) => return Err(WireError::Depth),
-        Err(Failure::Json) => return Err(WireError::Json),
+    decode_strict_with_catalog(raw, WIRE_CONFIG, catalog).map_err(WireError::from_structural)
+}
+
+pub(crate) fn decode_strict_with_catalog(
+    raw: &[u8],
+    config: StrictDecodeConfig,
+    catalog: impl FnOnce() -> CommandWirePath,
+) -> Result<Value, StructuralError> {
+    if config.check_raw_numeric_tokens {
+        validate_numeric_tokens(raw)?;
+    }
+    let attempt = decode_value(raw, CommandWirePath::Other, config);
+    let (value, deferred) = match attempt {
+        Err(
+            StructuralError::ArrayTooLarge
+            | StructuralError::ObjectTooLarge
+            | StructuralError::DecodedKeyTooLarge,
+        ) if config.defer_scalars => decode_value(raw, catalog(), config)?,
+        Err(StructuralError::ArrayTooLarge | StructuralError::ObjectTooLarge)
+            if !config.defer_scalars =>
+        {
+            decode_value(raw, catalog(), config)?
+        }
+        Err(error) => return Err(error),
         Ok(decoded) => decoded,
     };
     if !value.is_object() {
-        return Err(WireError::TopLevelObject);
+        return Err(if raw.first() == Some(&b'[') {
+            StructuralError::Batch
+        } else {
+            StructuralError::RootType
+        });
     }
     match deferred {
         Some(error) => Err(error),
@@ -43,45 +90,104 @@ pub fn decode_frame_with_catalog(
     }
 }
 
-enum Failure {
-    Collection,
-    Depth,
-    Json,
+fn validate_numeric_tokens(bytes: &[u8]) -> Result<(), StructuralError> {
+    let limit = usize::try_from(LIMITS.wire.numeric_token_bytes).unwrap_or(usize::MAX);
+    let mut index = 0;
+    let mut quoted = false;
+    let mut escaped = false;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if quoted {
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == b'"' {
+                quoted = false;
+            }
+            index += 1;
+            continue;
+        }
+        if byte == b'"' {
+            quoted = true;
+            index += 1;
+            continue;
+        }
+        if byte == b'-' || byte.is_ascii_digit() {
+            let start = index;
+            index += 1;
+            while index < bytes.len()
+                && !matches!(
+                    bytes[index],
+                    b',' | b']' | b'}' | b' ' | b'\t' | b'\r' | b'\n'
+                )
+            {
+                index += 1;
+            }
+            if index - start > limit {
+                return Err(StructuralError::NumericTokenTooLarge);
+            }
+            continue;
+        }
+        index += 1;
+    }
+    Ok(())
 }
 
-fn decode_value(raw: &[u8], path: CommandWirePath) -> Result<(Value, Option<WireError>), Failure> {
+fn decode_value(
+    raw: &[u8],
+    path: CommandWirePath,
+    config: StrictDecodeConfig,
+) -> Result<(Value, Option<StructuralError>), StructuralError> {
     let mut state = DecodeState::default();
     let mut deserializer = serde_json::Deserializer::from_slice(raw);
     let decoded = Decoder {
         state: &mut state,
-        depth: 1,
+        depth: config.root_depth,
+        method: false,
+        count_node: config.count_root_node,
         path,
+        config,
     }
     .deserialize(&mut deserializer)
     .and_then(|value| deserializer.end().map(|()| value));
     match decoded {
         Ok(value) => Ok((value, state.deferred)),
-        Err(error) => {
-            let message = error.to_string();
-            Err(if message.starts_with(DEPTH_EXCEEDED) {
-                Failure::Depth
-            } else if message.starts_with(COLLECTION_EXCEEDED) {
-                Failure::Collection
-            } else {
-                Failure::Json
-            })
-        }
+        Err(error) => Err(map_structural_error(error)),
+    }
+}
+
+fn map_structural_error(error: serde_json::Error) -> StructuralError {
+    let text = error.to_string();
+    if text.starts_with(TAG_DEPTH) {
+        StructuralError::Depth
+    } else if text.starts_with(TAG_NODES) {
+        StructuralError::Nodes
+    } else if text.starts_with(TAG_OBJECT_MEMBERS) {
+        StructuralError::ObjectTooLarge
+    } else if text.starts_with(TAG_ARRAY_ENTRIES) {
+        StructuralError::ArrayTooLarge
+    } else if text.starts_with(TAG_DECODED_KEY) {
+        StructuralError::DecodedKeyTooLarge
+    } else if text.starts_with(TAG_DUPLICATE_KEY) {
+        StructuralError::DuplicateKey
+    } else if text.starts_with(TAG_METHOD_BYTES) {
+        StructuralError::MethodTooLarge
+    } else if text.starts_with(TAG_METHOD_TYPE) {
+        StructuralError::MethodType
+    } else {
+        StructuralError::Syntax
     }
 }
 
 #[derive(Default)]
 struct DecodeState {
     nodes: u64,
-    deferred: Option<WireError>,
+    deferred: Option<StructuralError>,
 }
 
 impl DecodeState {
-    fn defer(&mut self, error: WireError) {
+    fn defer(&mut self, error: StructuralError) {
         self.deferred.get_or_insert(error);
     }
 }
@@ -89,28 +195,49 @@ impl DecodeState {
 struct Decoder<'a> {
     state: &'a mut DecodeState,
     depth: u64,
+    method: bool,
+    count_node: bool,
     path: CommandWirePath,
+    config: StrictDecodeConfig,
 }
 
 impl Decoder<'_> {
-    fn child(&mut self, path: CommandWirePath) -> Decoder<'_> {
+    fn child(&mut self, path: CommandWirePath, method: bool) -> Decoder<'_> {
         Decoder {
             state: self.state,
             depth: self.depth + 1,
+            method,
+            count_node: true,
             path,
+            config: self.config,
         }
     }
 
     fn container<E: de::Error>(&self) -> Result<(), E> {
+        if self.method {
+            return Err(E::custom(TAG_METHOD_TYPE));
+        }
         if self.depth > LIMITS.wire.json_depth {
-            return Err(E::custom(DEPTH_EXCEEDED));
+            return Err(E::custom(TAG_DEPTH));
         }
         Ok(())
     }
 
-    fn number<E>(self, number: Number) -> Result<Value, E> {
-        if number.to_string().len() as u64 > LIMITS.wire.numeric_token_bytes {
-            self.state.defer(WireError::NumericBytes);
+    fn scalar<E: de::Error>(&self, value: Value) -> Result<Value, E> {
+        if self.method {
+            return Err(E::custom(TAG_METHOD_TYPE));
+        }
+        Ok(value)
+    }
+
+    fn number<E: de::Error>(self, number: Number) -> Result<Value, E> {
+        if self.method {
+            return Err(E::custom(TAG_METHOD_TYPE));
+        }
+        if !self.config.check_raw_numeric_tokens
+            && number.to_string().len() as u64 > LIMITS.wire.numeric_token_bytes
+        {
+            self.state.defer(StructuralError::NumericTokenTooLarge);
         }
         Ok(Value::Number(number))
     }
@@ -124,11 +251,21 @@ impl<'de> DeserializeSeed<'de> for Decoder<'_> {
         D: Deserializer<'de>,
     {
         if self.depth > LIMITS.wire.json_depth {
-            self.state.defer(WireError::Depth);
+            if self.config.defer_scalars {
+                self.state.defer(StructuralError::Depth);
+            } else {
+                return Err(de::Error::custom(TAG_DEPTH));
+            }
         }
-        self.state.nodes = self.state.nodes.saturating_add(1);
-        if self.state.nodes > LIMITS.wire.json_nodes {
-            self.state.defer(WireError::Nodes);
+        if self.count_node {
+            self.state.nodes = self.state.nodes.saturating_add(1);
+            if self.state.nodes > LIMITS.wire.json_nodes {
+                if self.config.defer_scalars {
+                    self.state.defer(StructuralError::Nodes);
+                } else {
+                    return Err(de::Error::custom(TAG_NODES));
+                }
+            }
         }
         deserializer.deserialize_any(self)
     }
@@ -141,15 +278,24 @@ impl<'de> de::Visitor<'de> for Decoder<'_> {
         formatter.write_str("a bounded JSON value without duplicate decoded keys")
     }
 
-    fn visit_bool<E>(self, value: bool) -> Result<Self::Value, E> {
-        Ok(Value::Bool(value))
+    fn visit_bool<E>(self, value: bool) -> Result<Self::Value, E>
+    where
+        E: de::Error,
+    {
+        self.scalar(Value::Bool(value))
     }
 
-    fn visit_i64<E>(self, value: i64) -> Result<Self::Value, E> {
+    fn visit_i64<E>(self, value: i64) -> Result<Self::Value, E>
+    where
+        E: de::Error,
+    {
         self.number(Number::from(value))
     }
 
-    fn visit_u64<E>(self, value: u64) -> Result<Self::Value, E> {
+    fn visit_u64<E>(self, value: u64) -> Result<Self::Value, E>
+    where
+        E: de::Error,
+    {
         self.number(Number::from(value))
     }
 
@@ -161,20 +307,38 @@ impl<'de> de::Visitor<'de> for Decoder<'_> {
         self.number(number)
     }
 
-    fn visit_str<E>(self, value: &str) -> Result<Self::Value, E> {
+    fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
+    where
+        E: de::Error,
+    {
+        if self.method && value.len() as u64 > LIMITS.wire.method_bytes {
+            return Err(E::custom(TAG_METHOD_BYTES));
+        }
         Ok(Value::String(value.to_owned()))
     }
 
-    fn visit_string<E>(self, value: String) -> Result<Self::Value, E> {
+    fn visit_string<E>(self, value: String) -> Result<Self::Value, E>
+    where
+        E: de::Error,
+    {
+        if self.method && value.len() as u64 > LIMITS.wire.method_bytes {
+            return Err(E::custom(TAG_METHOD_BYTES));
+        }
         Ok(Value::String(value))
     }
 
-    fn visit_none<E>(self) -> Result<Self::Value, E> {
-        Ok(Value::Null)
+    fn visit_none<E>(self) -> Result<Self::Value, E>
+    where
+        E: de::Error,
+    {
+        self.scalar(Value::Null)
     }
 
-    fn visit_unit<E>(self) -> Result<Self::Value, E> {
-        Ok(Value::Null)
+    fn visit_unit<E>(self) -> Result<Self::Value, E>
+    where
+        E: de::Error,
+    {
+        self.scalar(Value::Null)
     }
 
     fn visit_seq<A>(mut self, mut sequence: A) -> Result<Self::Value, A::Error>
@@ -185,9 +349,9 @@ impl<'de> de::Visitor<'de> for Decoder<'_> {
         let limit = self.path.array_limit();
         let mut values = Vec::with_capacity(sequence.size_hint().unwrap_or(0).min(limit as usize));
         let element = self.path.element();
-        while let Some(value) = sequence.next_element_seed(self.child(element))? {
+        while let Some(value) = sequence.next_element_seed(self.child(element, false))? {
             if values.len() as u64 >= limit {
-                return Err(de::Error::custom(COLLECTION_EXCEEDED));
+                return Err(de::Error::custom(TAG_ARRAY_ENTRIES));
             }
             values.push(value);
         }
@@ -201,16 +365,19 @@ impl<'de> de::Visitor<'de> for Decoder<'_> {
         self.container()?;
         let mut values = Map::new();
         while let Some(key) = map.next_key::<String>()? {
-            if key.len() as u64 > LIMITS.wire.decoded_key_bytes
-                || values.len() as u64 >= self.path.member_limit()
-            {
-                return Err(de::Error::custom(COLLECTION_EXCEEDED));
+            if values.len() as u64 >= self.path.member_limit() {
+                return Err(de::Error::custom(TAG_OBJECT_MEMBERS));
+            }
+            if key.len() as u64 > LIMITS.wire.decoded_key_bytes {
+                return Err(de::Error::custom(TAG_DECODED_KEY));
             }
             if values.contains_key(&key) {
-                return Err(de::Error::custom("duplicate decoded object key"));
+                return Err(de::Error::custom(TAG_DUPLICATE_KEY));
             }
+            let is_method =
+                self.config.check_method && self.depth == self.config.root_depth && key == "method";
             let path = self.path.child(&key);
-            let value = map.next_value_seed(self.child(path))?;
+            let value = map.next_value_seed(self.child(path, is_method))?;
             values.insert(key, value);
         }
         Ok(Value::Object(values))
@@ -239,6 +406,24 @@ pub enum WireError {
     KeyBytes,
     #[error("Claude ACP numeric token exceeded its byte limit")]
     NumericBytes,
+}
+
+impl WireError {
+    fn from_structural(error: StructuralError) -> Self {
+        match error {
+            StructuralError::Depth => Self::Depth,
+            StructuralError::Nodes => Self::Nodes,
+            StructuralError::NumericTokenTooLarge => Self::NumericBytes,
+            StructuralError::Batch | StructuralError::RootType => Self::TopLevelObject,
+            StructuralError::ArrayTooLarge
+            | StructuralError::DecodedKeyTooLarge
+            | StructuralError::DuplicateKey
+            | StructuralError::MethodTooLarge
+            | StructuralError::MethodType
+            | StructuralError::ObjectTooLarge
+            | StructuralError::Syntax => Self::Json,
+        }
+    }
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
-use sage_acp_core::release_version::ReleaseVersion;
+use sage_acp_core::ReleaseVersion;
 use sage_acp_protocol::contract::SafeText;
-use sage_acp_store::store::ActivateSessionCommand;
+use sage_acp_store::ActivateSessionCommand;
 use sage_binding_claude::sdk::CLAUDE_SDK_BINDING_ID;
 
 use super::{super::AcpService, CodexSessionError, DurableSession, load_durable_session};
@@ -19,7 +19,7 @@ impl AcpService {
             &command.session_id,
         )?;
         let continued = if session.state == "closed" {
-            let head = sage_acp_store::store::unstarted_continuation(
+            let head = sage_acp_store::unstarted_continuation(
                 &self.database.connection(),
                 command.project_id.as_str(),
                 command.chat_id.as_str(),
@@ -39,9 +39,9 @@ impl AcpService {
                 .database
                 .write_connection()
                 .map_err(|_| CodexSessionError::Intent)?;
-            sage_acp_store::store::link_resumed_session(
+            sage_acp_store::link_resumed_session(
                 &mut connection,
-                sage_acp_store::store::ResumeEarlierSessionCommand {
+                sage_acp_store::ResumeEarlierSessionCommand {
                     project_id: command.project_id.clone(),
                     chat_id: command.chat_id.clone(),
                     expected_projection_revision: command.expected_projection_revision,
@@ -58,9 +58,9 @@ impl AcpService {
                 .database
                 .write_connection()
                 .map_err(|_| CodexSessionError::Intent)?;
-            sage_acp_store::store::restart_undone_session(
+            sage_acp_store::restart_undone_session(
                 &mut connection,
-                sage_acp_store::store::RestartSessionCommand {
+                sage_acp_store::RestartSessionCommand {
                     project_id: command.project_id.clone(),
                     chat_id: command.chat_id.clone(),
                     expected_projection_revision: command.expected_projection_revision,
@@ -82,7 +82,7 @@ impl AcpService {
     }
 }
 
-pub(crate) fn store_error(error: sage_acp_store::store::StoreError) -> CodexSessionError {
+pub(crate) fn store_error(error: sage_acp_store::StoreError) -> CodexSessionError {
     sage_acp_runtime::SessionCoordinatorError::from(sage_acp_runtime::JournalError::Store(error))
         .into()
 }
@@ -91,11 +91,9 @@ pub(crate) fn next_runtime_epoch(
     database: &sage_db::database::Database,
     session: &sage_acp_protocol::contract::SageAgentSessionId,
 ) -> Result<sage_acp_protocol::contract::RuntimeEpoch, CodexSessionError> {
-    let latest = sage_acp_store::store::service_queries::session_max_runtime_epoch(
-        &database.connection(),
-        session.as_str(),
-    )
-    .map_err(|_| CodexSessionError::Intent)?;
+    let latest =
+        sage_acp_store::session_max_runtime_epoch(&database.connection(), session.as_str())
+            .map_err(|_| CodexSessionError::Intent)?;
     latest
         .checked_add(1)
         .and_then(|next| u64::try_from(next).ok())
@@ -109,7 +107,11 @@ fn resumes_sessions(
     admitted
         .supported_capabilities()
         .map(|capabilities| capabilities.resume_session)
-        .map_err(|error| CodexSessionError::Binding(error.into()))
+        .map_err(|error| {
+            CodexSessionError::Binding(
+                sage_binding_codex::CodexAdmissionUnavailable::from(error).into(),
+            )
+        })
 }
 
 pub(super) fn continues_on_later_release(
@@ -136,10 +138,9 @@ pub(super) fn restarts_after_undo(
     if session.state != "ready" || session.residency != "cold" {
         return Ok(false);
     }
-    let rewind =
-        sage_acp_store::store::pending_thread_rewind(&database.connection(), session_id.as_str())
-            .map_err(store_error)?;
-    Ok(rewind.is_some_and(|rewind| rewind.thread == sage_acp_store::store::UndoneThread::Restart))
+    let rewind = sage_acp_store::pending_thread_rewind(&database.connection(), session_id.as_str())
+        .map_err(store_error)?;
+    Ok(rewind.is_some_and(|rewind| rewind.thread == sage_acp_store::UndoneThread::Restart))
 }
 
 fn precedes(earlier: &str, later: &str) -> bool {

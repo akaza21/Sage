@@ -5,10 +5,7 @@ use super::{AdapterError, CodexAdapter, RequestKind};
 
 const MAX_ABANDONED_LISTS: usize = 4;
 use crate::request::OutgoingRequest;
-use sage_acp_core::{
-    goal::NativeRpcReply,
-    mcp::inventory::{CodexMcpPage, McpAuthUrl, McpInventory},
-};
+use sage_acp_core::{CodexMcpPage, McpAuthUrl, McpInventory, NativeRpcReply};
 use sage_acp_protocol::{contract::SafeText, session_control::SessionControl};
 
 impl CodexAdapter {
@@ -182,7 +179,7 @@ impl CodexAdapter {
                 .map_or(NativeRpcReply::Rejected, |page| {
                     NativeRpcReply::McpServers(McpInventory::from_codex(
                         page,
-                        sage_acp_core::system_browser::available(),
+                        sage_acp_core::available(),
                     ))
                 }),
             RequestKind::McpSignIn => result
@@ -227,10 +224,9 @@ pub(crate) fn unbounded_mcp_list(frame: &[u8]) -> NativeRpcReply {
         }) => NativeRpcReply::ControlRefused(error.message.as_deref().and_then(reason)),
         Ok(Answer {
             result: Some(page), ..
-        }) => NativeRpcReply::McpServers(McpInventory::from_codex(
-            page,
-            sage_acp_core::system_browser::available(),
-        )),
+        }) => {
+            NativeRpcReply::McpServers(McpInventory::from_codex(page, sage_acp_core::available()))
+        }
         _ => NativeRpcReply::TooLarge,
     }
 }

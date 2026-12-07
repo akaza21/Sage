@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 
-use sage_acp_core::harness_discovery::InstalledHarness;
+use sage_acp_core::InstalledHarness;
 
 use super::AdmittedStandardAcpBinding;
 

@@ -13,13 +13,7 @@ use sage_domain::{
 };
 
 fn layout(snapshot: &sage_domain::project::BootstrapSnapshot) -> ProjectLayoutRequest {
-    ProjectLayoutRequest {
-        project_id: snapshot.project.as_ref().unwrap().id.clone(),
-        tabs: snapshot.tabs.clone(),
-        active_tab_id: snapshot.active_tab_id.clone(),
-        selected_root_id: snapshot.selected_root_id.clone(),
-        selected_resource: snapshot.selected_resource.clone(),
-    }
+    crate::test_support::layout_request_from_snapshot(snapshot)
 }
 
 #[test]
@@ -196,7 +190,7 @@ fn moves_only_a_proven_legacy_welcome_and_preserves_rows_accounting_and_guards()
                 .unwrap();
             assert_eq!(owner, second.id);
             assert!(
-                sage_acp_store::store::legacy_welcome::turn_id(&connection, &chat_id)
+                sage_acp_store::legacy_welcome_turn_id(&connection, &chat_id)
                     .unwrap()
                     .is_some()
             );

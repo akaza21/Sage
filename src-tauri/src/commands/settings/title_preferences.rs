@@ -1,7 +1,7 @@
 use tauri::State;
 
 use crate::state::AppState;
-use sage_acp_runtime::chat_title::TitlePreferences;
+use sage_acp_core::TitlePreferences;
 
 #[tauri::command]
 pub(crate) async fn get_title_preferences(

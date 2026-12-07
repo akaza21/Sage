@@ -133,7 +133,7 @@ impl BrowserPlatformBridge for NativePlatformBridge {
     }
 
     fn open_external(&self, url: &str) -> Result<(), String> {
-        sage_acp_core::system_browser::open_https(url)
+        sage_acp_core::open_https(url)
             .map_err(|_| "external browser launch is unavailable for this URL".to_owned())
     }
 }

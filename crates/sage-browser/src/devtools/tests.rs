@@ -438,9 +438,6 @@ impl DevtoolsPort for StoppedWhileWaiting {
     fn snapshot(&mut self) -> Result<(DocumentStamp, Vec<NativeNode>), BrowserFailure> {
         Err(BrowserFailure::Unavailable)
     }
-    fn capture(&mut self, _: Option<ViewportRegion>) -> Result<BrowserResult, BrowserFailure> {
-        Err(BrowserFailure::Unavailable)
-    }
     fn matches(
         &mut self,
         _: &WaitCondition,

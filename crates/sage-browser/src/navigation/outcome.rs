@@ -1,4 +1,4 @@
-use crate::admission::admit_url;
+use sage_core::browser_url::admit_url;
 
 pub const WEB_ERROR_UNKNOWN: i32 = 0;
 pub const WEB_ERROR_OPERATION_CANCELED: i32 = 14;
@@ -11,13 +11,13 @@ pub struct Completion<'a> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Commit {
+pub(crate) enum Commit {
     Document,
     ErrorPage,
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub enum Outcome<'a> {
+pub(crate) enum Outcome<'a> {
     Committed(&'a str),
     Abandoned,
     Failed(&'static str),
@@ -41,7 +41,7 @@ impl Settled {
     }
 }
 
-pub fn classify<'a>(completion: Completion<'a>, commit: Option<Commit>) -> Outcome<'a> {
+pub(crate) fn classify<'a>(completion: Completion<'a>, commit: Option<Commit>) -> Outcome<'a> {
     let source = completion.source.filter(|source| admit_url(source).is_ok());
     let reason = failure_reason(completion.web_error);
     if completion.success || commit == Some(Commit::Document) {
@@ -53,7 +53,7 @@ pub fn classify<'a>(completion: Completion<'a>, commit: Option<Commit>) -> Outco
     }
 }
 
-pub fn failure_reason(web_error: i32) -> &'static str {
+pub(crate) fn failure_reason(web_error: i32) -> &'static str {
     match web_error {
         1..=5 => "The site's security certificate is not trusted",
         6 | 9..=12 => "The site could not be reached",

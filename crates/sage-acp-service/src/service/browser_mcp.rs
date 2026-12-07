@@ -1,16 +1,13 @@
 use super::host::McpListenerGuard;
-use sage_acp_core::mcp::McpAdmission;
+use sage_acp_core::McpAdmission;
 use sage_acp_protocol::scheduler::RuntimeOwner;
-use sage_browser::mcp::transport::BrowserMcpSessionState;
+use sage_browser::BrowserMcpSessionState;
 
 pub fn session_state(
     database: &sage_db::database::Database,
     owner: &RuntimeOwner,
 ) -> BrowserMcpSessionState {
-    let row = sage_acp_store::store::service_queries::browser_mcp_session_state_row(
-        &database.connection(),
-        owner,
-    );
+    let row = sage_acp_store::browser_mcp_session_state_row(&database.connection(), owner);
     match row {
         Ok(Some((session, Some(epoch))))
             if matches!(

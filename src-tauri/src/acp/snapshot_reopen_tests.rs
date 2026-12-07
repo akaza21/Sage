@@ -1,5 +1,5 @@
 use crate::workbench::persistence::store::WorkbenchStore;
-use sage_acp_core::prompt::Prompt;
+use sage_acp_core::Prompt;
 use sage_acp_protocol::{
     contract::SafeText,
     intent::{ExternalId, NormalizedPayload},
@@ -12,14 +12,19 @@ use sage_acp_protocol::{
     file_diff::{SnapshotReadError, pair_digest},
     intent::{BindingId, SafeResourceLocation, SafeResourceRef},
 };
-use sage_acp_store::store::{test_fixtures::*, *};
+use sage_acp_store::{
+    ActivateSessionCommand, AdapterInboundBatchCommand, AdapterInboundEvent, AdapterStoreOwner,
+    CompleteActivationCommand, FilePairCommand, PrepareTurnCommand, StartSessionCommand,
+    TurnMutationCommand, activate_session, apply_adapter_inbound_batch, begin_send,
+    complete_activation, hex_digest, prepare_turn, read_snapshot, start_session, test_fixtures::*,
+};
 use sage_core::limits::LIMITS;
 use sage_db::database::Database;
 use sage_domain::{
     chat::{ProjectLayoutRequest, WorkbenchTab},
     resource::ResourceRef,
 };
-use sage_workbench_store::project_registry::create::ProjectCreateStore;
+use sage_workbench_store::ProjectCreateStore;
 use std::{fs, path::PathBuf};
 use uuid::Uuid;
 
@@ -55,7 +60,7 @@ fn reopen_pair_batch_for_root(
         pair_digest(old.as_bytes(), new.as_bytes()),
     );
     metadata.payload_digest =
-        facts::hex_digest(serde_json::to_string(&metadata.payload).unwrap().as_bytes());
+        hex_digest(serde_json::to_string(&metadata.payload).unwrap().as_bytes());
     let pair = FilePairCommand {
         project_id: owner.project_id.clone(),
         chat_id: owner.chat_id.clone(),

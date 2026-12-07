@@ -22,6 +22,7 @@ fn running_tool_item(
     let payload = tool_payload();
     let json = serde_json::to_string(&payload).unwrap();
     AdapterInboundEvent::Item(ItemIngressCommand {
+        encoded_payload: None,
         project_id: owner.project_id.clone(),
         chat_id: owner.chat_id.clone(),
         session_id: owner.session_id.clone(),

@@ -48,10 +48,10 @@ pub(super) enum State {
 
 pub(super) struct RuntimeSlot {
     state: Mutex<State>,
-    pub config: Arc<sage_acp_core::config_channel::ConfigChannel>,
-    pub commands: Arc<sage_acp_core::command_list::CommandChannel>,
-    pub mcp: Arc<sage_acp_core::mcp::McpChannel>,
-    pub goal: Arc<sage_acp_core::goal::GoalChannel>,
+    pub config: Arc<sage_acp_core::ConfigChannel>,
+    pub commands: Arc<sage_acp_core::CommandChannel>,
+    pub mcp: Arc<sage_acp_core::McpChannel>,
+    pub goal: Arc<sage_acp_core::GoalChannel>,
     pub usage: Arc<sage_acp_protocol::usage::UsageChannel>,
     pub harness_access: super::harness_access::HarnessAccessSlot,
 }
@@ -60,10 +60,10 @@ impl RuntimeSlot {
     pub(super) fn new() -> Self {
         Self {
             state: Mutex::new(State::Empty),
-            config: Arc::new(sage_acp_core::config_channel::ConfigChannel::default()),
+            config: Arc::new(sage_acp_core::ConfigChannel::default()),
             commands: Arc::default(),
             mcp: Arc::default(),
-            goal: Arc::new(sage_acp_core::goal::GoalChannel::default()),
+            goal: Arc::new(sage_acp_core::GoalChannel::default()),
             usage: Arc::default(),
             harness_access: Default::default(),
         }

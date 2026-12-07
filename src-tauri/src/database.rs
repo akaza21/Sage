@@ -12,8 +12,8 @@ use sage_db::{
     physical_storage::StorageLimits,
 };
 
-use sage_acp_store::migration;
-use sage_workbench_store::side_chat_storage::SideChatStore;
+use sage_acp_store::open_or_migrate;
+use sage_workbench_store::SideChatStore;
 
 #[cfg(any(test, feature = "native-lane"))]
 pub(crate) fn open_database(path: &Path) -> AppResult<Database> {
@@ -32,7 +32,7 @@ pub(crate) fn reconcile_image_artifacts_for(database: &Database) {
     // and fail closed, so a missing, unreadable or damaged store only costs
     // those images.
     if let Ok(root) = database.image_artifact_root() {
-        match sage_images::reconcile_image_artifacts(&database.connection(), root) {
+        match sage_workbench_store::reconcile_image_artifacts(&database.connection(), root) {
             Ok(0) => {}
             Ok(damaged) => tracing::warn!(damaged, "image artifacts missing or corrupt"),
             Err(error) => tracing::warn!(?error, "image artifact reconcile skipped"),
@@ -57,8 +57,8 @@ fn open_database_inner(
     storage_limits: StorageLimits,
     reconcile_images: bool,
 ) -> AppResult<Database> {
-    let (connection, live_path_anchor) = migration::open_or_migrate(path)?.into_parts();
-    sage_acp_runtime::turn_workspace::invalidate_active(&connection).map_err(|_| {
+    let (connection, live_path_anchor) = open_or_migrate(path)?.into_parts();
+    sage_acp_store::invalidate_active(&connection).map_err(|_| {
         sage_core::error::AppError::InvalidRequest("workspace summary recovery failed".into())
     })?;
     let database = Database::open(
@@ -66,7 +66,7 @@ fn open_database_inner(
         connection,
         live_path_anchor,
         DatabaseOptions {
-            reader_busy_timeout: sage_workbench_store::chat::search::READER_BUSY_TIMEOUT,
+            reader_busy_timeout: sage_workbench_store::READER_BUSY_TIMEOUT,
             storage_limits,
         },
     )?;
@@ -75,7 +75,7 @@ fn open_database_inner(
     if let Err(error) = database.purge_side_chats() {
         tracing::warn!(?error, "temporary Chat cleanup will retry later");
     }
-    sage_workbench_store::private_chat::cleanup_empty(&database);
+    sage_workbench_store::cleanup_empty_private_chats(&database);
     if reconcile_images {
         reconcile_image_artifacts_for(&database);
     }
@@ -89,7 +89,7 @@ mod image_tests;
 #[cfg(test)]
 mod tests {
     use rusqlite::Connection;
-    use sage_workbench_store::project_registry::create::ProjectCreateStore;
+    use sage_workbench_store::ProjectCreateStore;
 
     use super::*;
 
@@ -107,7 +107,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             migration_count,
-            i64::from(sage_acp_store::migration::CURRENT_SCHEMA_VERSION)
+            i64::from(sage_acp_store::CURRENT_SCHEMA_VERSION)
         );
         assert_eq!(project_count, 0);
     }
@@ -392,9 +392,9 @@ mod tests {
         let shared = database.clone();
         let (send, receive) = std::sync::mpsc::sync_channel(1);
         let worker = std::thread::spawn(move || {
-            let result = sage_workbench_store::chat::search::search_project_chats(
+            let result = sage_workbench_store::search_project_chats(
                 &shared,
-                &sage_workbench_store::chat::search::ProjectChatSearchRequest {
+                &sage_workbench_store::ProjectChatSearchRequest {
                     project_id: project.id,
                     project_generation: 0,
                     expected_transition_epoch: 0,

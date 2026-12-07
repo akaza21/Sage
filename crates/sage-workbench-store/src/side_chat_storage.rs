@@ -10,7 +10,7 @@ pub(crate) fn validate_parent(
     project: &str,
     parent: &str,
 ) -> AppResult<()> {
-    crate::chat::id::validate_chat_identifier("Parent Chat ID", parent)?;
+    crate::chat_rows::validate_chat_identifier("Parent Chat ID", parent)?;
     let count: i64 = transaction.query_row(
         "SELECT COUNT(*) FROM chats WHERE id IN (SELECT id FROM workbench_tabs WHERE json_extract(metadata_json,'$.ephemeral')=1)",
         [],
@@ -32,8 +32,8 @@ pub(crate) fn validate_parent(
     Ok(())
 }
 
-pub fn is_temporary(connection: &rusqlite::Connection, chat_id: &str) -> AppResult<bool> {
-    sage_acp_store::store::chat_fork::is_temporary(connection, chat_id).db()
+pub(crate) fn is_temporary(connection: &rusqlite::Connection, chat_id: &str) -> AppResult<bool> {
+    sage_acp_store::is_temporary(connection, chat_id).db()
 }
 
 pub(crate) fn refuse_persistence(
@@ -213,14 +213,14 @@ mod tests {
         );
         assert!(database.remove_side_chat(&project, &parent).is_err());
         let artifact_root = database.image_artifact_root().unwrap();
-        let parent_image = sage_images::insert_test_image(
+        let parent_image = crate::image_artifacts::insert_test_image(
             &database.connection(),
             artifact_root,
             &project,
             &parent,
             "parent.png",
         );
-        let side_image = sage_images::insert_test_image(
+        let side_image = crate::image_artifacts::insert_test_image(
             &database.connection(),
             artifact_root,
             &project,

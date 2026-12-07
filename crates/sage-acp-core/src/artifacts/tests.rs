@@ -1,6 +1,7 @@
 use std::sync::Mutex;
 
-use sage_db::artifacts::{ArtifactStore, CreateAnnotationInput, MAX_CONTENT_BYTES};
+use sage_core::artifacts::{CreateAnnotationInput, MAX_CONTENT_BYTES};
+use sage_db::artifacts::ArtifactStore;
 use serde_json::{Value, json};
 
 use super::mcp_tools::{artifact_mcp_tools, execute_artifact_tool, is_artifact_tool};
@@ -8,8 +9,8 @@ use super::partial_json::{
     canonical_artifact_tool_name, extract_active_block_excerpt, extract_partial_json_bool,
     extract_partial_json_string,
 };
-use super::{ArtifactCapability, ArtifactStreamEventV1, ArtifactStreamTracker, ArtifactToolError};
-use crate::host_tools::ARTIFACT_TOOL_NAMES;
+use super::{ArtifactStreamEventV1, ArtifactStreamTracker};
+use crate::host_tools::{ARTIFACT_TOOL_NAMES, ArtifactCapability, ArtifactToolError};
 
 #[test]
 fn exposes_all_five_tools_with_anti_ascii_and_patch_instructions() {

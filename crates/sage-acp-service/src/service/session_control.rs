@@ -1,5 +1,5 @@
 use super::*;
-use sage_acp_core::goal::{NativeRpcIntent, NativeRpcReply, NativeRpcRequest};
+use sage_acp_core::{NativeRpcIntent, NativeRpcReply, NativeRpcRequest};
 use sage_acp_protocol::{
     contract::{RequiredText, SafeText},
     scheduler::RuntimeOwner,
@@ -114,12 +114,7 @@ impl AcpService {
     ) -> Option<RequiredText<{ sage_acp_protocol::intent::session_event::SESSION_TITLE_BYTES }>>
     {
         let stored =
-            sage_workbench_store::chat_queries::chat_title(&self.database, project_id, chat_id)
-                .ok()??;
-        RequiredText::new(
-            "sessionTitle",
-            sage_acp_core::chat_title::chat_display_title(&stored),
-        )
-        .ok()
+            sage_workbench_store::chat_title(&self.database, project_id, chat_id).ok()??;
+        RequiredText::new("sessionTitle", sage_acp_core::chat_display_title(&stored)).ok()
     }
 }

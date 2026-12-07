@@ -1,7 +1,7 @@
 use sha2::{Digest, Sha256};
 
 use super::*;
-use sage_acp_core::resource_mapper::{ConfiguredResourceRoot, NativeResourceMapper};
+use sage_acp_core::{ConfiguredResourceRoot, NativeResourceMapper};
 use sage_acp_protocol::contract::SageRootId;
 
 fn written_files() -> (std::path::PathBuf, SafeResourceRef, SafeResourceRef) {

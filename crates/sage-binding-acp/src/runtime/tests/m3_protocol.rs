@@ -16,15 +16,9 @@ use crate::{
     },
 };
 use sage_acp_core::{
-    adapter::{
-        AdapterBatch, AdapterCommand, AdapterEvent, AdapterRuntimeError, EgressResolution,
-        HarnessAdapter,
-    },
-    goal::{GoalAction, NativeRpcReply},
-    mcp::{McpAdmission, McpDescriptorError, McpHeader, McpServerDescriptor},
-    prompt::Prompt,
-    runtime::{NativeRuntime, RuntimeFactory},
-    test_support::prompt_command,
+    AdapterBatch, AdapterCommand, AdapterEvent, AdapterRuntimeError, EgressResolution, GoalAction,
+    HarnessAdapter, McpAdmission, McpDescriptorError, McpHeader, McpServerDescriptor,
+    NativeRpcReply, NativeRuntime, Prompt, RuntimeFactory, test_support::prompt_command,
 };
 use sage_acp_protocol::{
     access_mode::SessionAccessMode,

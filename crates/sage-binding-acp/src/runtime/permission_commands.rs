@@ -1,4 +1,4 @@
-use sage_acp_core::adapter::{AdapterEgress, AdapterRuntimeError, EgressResolution, EgressToken};
+use sage_acp_core::{AdapterEgress, AdapterRuntimeError, EgressResolution, EgressToken};
 use sage_acp_protocol::{
     contract::SageServerRequestId, intent::ExternalId, permissions::PermissionDecision,
 };

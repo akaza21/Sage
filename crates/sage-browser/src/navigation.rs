@@ -1,10 +1,10 @@
-pub mod commit;
-pub mod outcome;
-pub mod settle;
+pub(crate) mod commit;
+pub(crate) mod outcome;
+pub(crate) mod settle;
 
-pub use crate::error::NavigationError;
+pub(crate) use crate::error::NavigationError;
 use crate::history::BrowserHistory;
-pub use settle::NavigationEvidence;
+pub(crate) use settle::NavigationEvidence;
 
 pub struct TabNavigation {
     pub loading: bool,

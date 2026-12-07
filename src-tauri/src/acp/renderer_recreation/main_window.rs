@@ -1,13 +1,9 @@
 use std::time::{Duration, Instant};
 
-use sage_acp_service::service::renderer_recreation_orchestrator::{
-    RendererRecreationFrontendPacket, RendererRecreationPairError,
-};
+use sage_acp_service::RendererRecreationPacketAdmitError;
+use sage_acp_service::{RendererRecreationFrontendPacket, RendererRecreationPairError};
 #[cfg(test)]
-use sage_acp_service::service::renderer_recreation_orchestrator::{
-    RendererReload, RendererReloadError,
-};
-use sage_acp_service::service::renderer_recreation_packet::RendererRecreationPacketAdmitError;
+use sage_acp_service::{RendererReload, RendererReloadError};
 use tracing::info;
 
 const MAIN_WINDOW_LABEL: &str = "main";
@@ -152,12 +148,10 @@ mod tests {
     use super::{
         RENDERER_RECREATION_PACKET_EVAL, read_labeled_main_frontend_packet, reload_labeled_main,
     };
-    use sage_acp_service::service::renderer_recreation_orchestrator::{
-        RendererRecreationPairError, RendererReloadError,
-    };
-    use sage_acp_service::service::renderer_recreation_packet::{
+    use sage_acp_service::{
         RendererRecreationPacketAdmitError, admit_renderer_recreation_frontend_packet,
     };
+    use sage_acp_service::{RendererRecreationPairError, RendererReloadError};
     use std::time::Duration;
 
     const ANNOUNCEMENT_PACKET: &str = "{\"schemaVersion\":1,\"liveRegions\":{\"polite\":1,\"assertive\":1},\"pagehideListeners\":1,\"focusOutcome\":\"exact-sage-id\",\"projectionSlots\":1}";

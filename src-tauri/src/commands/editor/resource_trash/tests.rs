@@ -8,8 +8,8 @@ use sage_domain::{
     file_operations::{ResourceTrashOutcome, TrashProjectResourceRequest, TrashResourceKind},
     resource::ResourceRef,
 };
-use sage_workbench_store::project_registry::ProjectRegistryStore;
-use sage_workbench_store::project_registry::create::ProjectCreateStore;
+use sage_workbench_store::ProjectCreateStore;
+use sage_workbench_store::ProjectRegistryStore;
 use sage_workspace::{
     Workspace,
     resource_trash::{ResourceTrashCommit, ResourceTrashIdentity, ResourceTrashMarker},

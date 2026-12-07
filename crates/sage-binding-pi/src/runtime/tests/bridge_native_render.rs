@@ -31,15 +31,14 @@ fn receive(
 )]
 fn installed_pi_renders_extension_messages_and_follows_extension_models() {
     let _serial = sage_test_support::test_wait::serial_process_guard();
-    let sage_acp_core::harness_discovery::PiLaunchDiscovery::Present(launch) =
-        sage_acp_core::harness_discovery::discover_pi_launch()
+    let sage_acp_core::PiLaunchDiscovery::Present(launch) = sage_acp_core::discover_pi_launch()
     else {
         panic!("Pi must be installed")
     };
     check(&launch);
 }
 
-fn check(launch: &sage_acp_core::harness_discovery::DiscoveredPiLaunch) {
+fn check(launch: &sage_acp_core::DiscoveredPiLaunch) {
     let root = sage_test_support::temp_dir::TestTempDir::new("sage-pi-render");
     std::fs::create_dir_all(root.join("profile/extensions")).unwrap();
     let mut j =
@@ -125,11 +124,11 @@ fn check(launch: &sage_acp_core::harness_discovery::DiscoveredPiLaunch) {
         prompt.command_revision = None;
         let send = j
             .runtime
-            .command(AdapterCommand::Prompt {
+            .command(sage_acp_core::test_support::prompt_command_with(
                 prompt,
-                client_message_id: RequiredText::new("client", format!("render-{index}")).unwrap(),
-                access_mode: SessionAccessMode::ReadOnly,
-            })
+                format!("render-{index}"),
+                SessionAccessMode::ReadOnly,
+            ))
             .unwrap();
         pi.send(deliver(&mut j.runtime, send));
         let events = receive(&mut j.runtime, &mut pi, |runtime, value| {

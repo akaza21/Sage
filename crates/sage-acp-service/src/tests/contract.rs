@@ -2,16 +2,16 @@ use serde_json::{Value, json};
 
 use crate::ipc::{
     AcpIpcError, ActivateAcpSessionRequest, CancelAcpTurnRequest, CloseAcpSessionRequest,
-    GetAcpChatPageRequest, IntentError, IntentSnapshot, ProjectionChangedV1, PromptDispatch,
-    SendAcpTurnFailure, SendAcpTurnRequest, StagedSelection, StartAcpSessionRequest,
-    SteerAcpTurnRequest, validate_base_intent, validate_cancel_intent, validate_session_intent,
-    validate_steer_intent,
+    GetAcpChatPageRequest, IntentSnapshot, PromptDispatch, SendAcpTurnFailure, SendAcpTurnRequest,
+    StagedSelection, StartAcpSessionRequest, SteerAcpTurnRequest, validate_cancel_intent,
+    validate_session_intent, validate_steer_intent,
 };
+use sage_acp_core::{IntentError, ProjectionChangedV1, validate_base_intent};
 use sage_acp_protocol::{
     contract::{
         BoundedVec, ClientIntentId, EntityRevision, ProjectGeneration, ProjectionRevision,
         RequiredText, RuntimeEpoch, SafeText, SageAgentSessionId, SageChatId, SageItemId,
-        SageProjectId, SageRootId, SageTurnId, SchemaVersionV1,
+        SageProjectId, SageRootId, SageTurnId,
     },
     intent::{ActivityProvenanceV1, CapabilitySnapshotV1, NormalizedPayload, SafeResourceRef},
     lifecycle::{
@@ -19,7 +19,7 @@ use sage_acp_protocol::{
         SessionState, TerminalUpdate, ToolState, TurnState, classify_terminal,
     },
 };
-use sage_acp_store::projection::{
+use sage_acp_store::{
     AcpChatPage, ItemContent, ItemOrigin, ItemProjection, SessionProjection, TextRole,
     TurnProjection,
 };
@@ -848,32 +848,9 @@ fn native_chat_page_serializes_the_typescript_wire_shape() {
         next_runtime_epoch: None,
         permission_requests: false,
         capabilities: CapabilitySnapshotV1 {
-            schema_version: SchemaVersionV1,
             protocol_version: RequiredText::new("protocolVersion", "fixture-v1").unwrap(),
-            new_session: true,
-            resume_session: false,
-            load_session: false,
-            close_session: true,
-            prompt: true,
-            cancel: true,
-            rewind: sage_acp_protocol::intent::RewindCapability::latest_fork(false),
-            native_session_compact: false,
-            native_session_import: false,
-            native_review: false,
-            native_background_terminals: false,
-            background_task_output_read: false,
-            goal: Default::default(),
-            active_turn_steer: false,
-            child_conversation_projection: false,
-            child_transcript_read: false,
-            permission_reject_reason: false,
-            model_change_during_turn: false,
-            collaboration_event_projection: false,
-            multi_root_extension_schema_id: None,
             model_count: 1,
-            prompt_resources: false,
-            prompt_images: false,
-            config_count: 0,
+            ..sage_acp_core::test_support::default_capabilities()
         },
         revision: EntityRevision::new(3).unwrap(),
         projection_revision: ProjectionRevision::new(4).unwrap(),
@@ -883,7 +860,7 @@ fn native_chat_page_serializes_the_typescript_wire_shape() {
         session_config: None,
         restored_session_config: None,
         session_config_notice: None,
-        goal: sage_acp_core::goal::GoalState::Unsupported,
+        goal: sage_acp_core::GoalState::Unsupported,
         usage: false,
         session_surface: None,
         project_id,

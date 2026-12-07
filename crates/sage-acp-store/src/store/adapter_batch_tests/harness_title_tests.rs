@@ -1,5 +1,5 @@
 use super::*;
-use sage_acp_core::session_title::harness_title_cleared;
+use sage_acp_core::harness_title_cleared;
 use sage_acp_protocol::intent::session_event::{
     SessionScopedEvent, SessionSurface, fixtures::title,
 };

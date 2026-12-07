@@ -1,4 +1,4 @@
-use sage_acp_core::adapter::{AdapterEvent, AdapterIdentity, AdapterModel, AdapterRuntimeError};
+use sage_acp_core::{AdapterEvent, AdapterIdentity, AdapterModel, AdapterRuntimeError};
 use sage_acp_protocol::{
     contract::{RequiredText, SafeText},
     intent::{ExternalId, NormalizedPayload, ToolCategory, session_event::SessionScopedEvent},
@@ -9,7 +9,7 @@ use sage_core::limits::LIMITS;
 use super::super::PiRuntime;
 use super::stream::{append_snapshot, closed_snapshot};
 use crate::ModelSummary;
-use sage_acp_core::redaction::text::ReplyStream;
+use sage_acp_core::ReplyStream;
 
 impl PiRuntime {
     pub(super) fn identity(

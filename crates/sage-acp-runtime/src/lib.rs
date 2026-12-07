@@ -20,15 +20,14 @@ pub mod repository_mutation_guard;
 mod runtime_host;
 mod session_coordinator;
 pub mod shared_host;
-#[cfg(any(test, feature = "fixture"))]
+#[cfg(any(test, feature = "fixture", feature = "test-support"))]
 mod test_support;
 pub mod turn_workspace;
 
 pub use activation_pump::{
-    ActivatedSession, ActivationFlush, ActivationIntent, ActivationJournal, ActivationMode,
-    ActivationPump, ActivationTransport, CoordinatorActivationHandoff,
-    CoordinatorActivationJournal, CoordinatorShutdownHandoff, IdleActivationParts,
-    intersect_capabilities,
+    ActivatedSession, ActivationFlush, ActivationIntent, ActivationJournal, ActivationPump,
+    ActivationTransport, CoordinatorActivationHandoff, CoordinatorActivationJournal,
+    CoordinatorShutdownHandoff, IdleActivationParts, intersect_capabilities,
 };
 #[cfg(any(test, feature = "test-support", feature = "fixture"))]
 pub use activation_pump::{ActivationJournalError, ActivationReceipt};
@@ -37,13 +36,12 @@ pub(crate) use activation_pump::{
 };
 #[cfg(test)]
 pub(crate) use adapter_pump::JournalReceipt;
-pub use adapter_pump::PumpIntent;
 #[cfg(any(test, feature = "fixture"))]
 pub use adapter_pump::normalized_payload_bytes;
 pub use adapter_pump::steer::steered_prompt_item;
 pub use adapter_pump::{
-    ActiveTurnIntent, AdapterBatchJournal, AdapterPump, AdapterPumpError, DurableAdapterEvent,
-    EgressTransport, SessionPumpIntent, TurnScope,
+    AdapterBatchJournal, AdapterPump, AdapterPumpError, DurableAdapterEvent, SessionPumpIntent,
+    TurnScope,
 };
 pub(crate) use adapter_pump::{
     CompletedPumpParts, FlushDisposition, NonfatalRefusal, PumpJournalError, QueueDisposition,
@@ -102,12 +100,14 @@ pub use test_support::live_capacity::{
 };
 #[cfg(any(test, feature = "fixture"))]
 pub use test_support::normalizer::{NormalizerInput, normalize};
+#[cfg(any(test, feature = "test-support"))]
+pub use test_support::stub_engine::{StubEngine, StubRuntimeEngine};
 
 #[cfg(test)]
 mod journal_admission_tests;
 #[cfg(test)]
 mod notifier_tests;
 #[cfg(all(test, feature = "fixture"))]
-mod store_fixtures;
+pub(crate) use sage_acp_store::store_fixtures;
 #[cfg(test)]
 mod tests;

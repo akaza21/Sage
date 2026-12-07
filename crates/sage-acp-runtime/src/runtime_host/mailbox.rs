@@ -3,7 +3,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sage_acp_core::transport::ReservedQueue;
+use sage_acp_core::ReservedQueue;
 use sage_core::limits::{LIMITS, PROMPT_INTENT_BYTES};
 
 use super::types::{

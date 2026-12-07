@@ -2,8 +2,8 @@ use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId};
 use sage_core::error::AppError;
 
 use crate::state::AppState;
-use sage_acp_service::service::registry::CodexRootAuthorityStore;
-use sage_workbench_store::project_registry::{ProjectRegistryStore, create::ProjectCreateStore};
+use sage_acp_service::CodexRootAuthorityStore;
+use sage_workbench_store::{ProjectCreateStore, ProjectRegistryStore};
 
 #[test]
 fn codex_authority_accepts_exactly_one_registered_root_without_process_admission() {
@@ -20,16 +20,13 @@ fn codex_authority_accepts_exactly_one_registered_root_without_process_admission
             .lock_active_project(&project_id, ProjectGeneration::ZERO)
             .await
             .unwrap();
-        let before = sage_acp_core::process::TreeCapacityPool::global().usage();
+        let before = sage_acp_core::TreeCapacityPool::global().usage();
 
         let authority = database.codex_project_root_authority(&context).unwrap();
 
         assert_eq!(authority.project_id(), &project_id);
         assert_eq!(authority.root_id().as_str(), project.roots[0].id);
-        assert_eq!(
-            sage_acp_core::process::TreeCapacityPool::global().usage(),
-            before
-        );
+        assert_eq!(sage_acp_core::TreeCapacityPool::global().usage(), before);
         drop(authority);
         drop(context);
         let _ = std::fs::remove_dir_all(base);
@@ -54,16 +51,13 @@ fn codex_authority_rejects_two_registered_roots_without_process_admission() {
             .lock_active_project(&project_id, ProjectGeneration::ZERO)
             .await
             .unwrap();
-        let before = sage_acp_core::process::TreeCapacityPool::global().usage();
+        let before = sage_acp_core::TreeCapacityPool::global().usage();
 
         assert!(matches!(
             database.codex_project_root_authority(&context),
             Err(AppError::HarnessUnavailable(_))
         ));
-        assert_eq!(
-            sage_acp_core::process::TreeCapacityPool::global().usage(),
-            before
-        );
+        assert_eq!(sage_acp_core::TreeCapacityPool::global().usage(), before);
         drop(context);
         let _ = std::fs::remove_dir_all(base);
     });

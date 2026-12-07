@@ -69,11 +69,11 @@ fn steered_message_journey_accepts_the_steer_and_drops_the_codex_echo() {
         .unwrap();
     answer(&mut runtime, start, &frames, 2);
     let prompt = runtime
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "Work on the example").unwrap(),
-            client_message_id: RequiredText::new("client", "client-1").unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        })
+        .command(sage_acp_core::test_support::prompt_command(
+            "Work on the example",
+            "client-1",
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        ))
         .unwrap();
     answer(&mut runtime, prompt, &frames, 4);
     let notifications: Vec<_> = frames

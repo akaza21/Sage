@@ -6,7 +6,7 @@ use tokio::sync::{oneshot, watch};
 use super::*;
 
 #[derive(Debug)]
-pub struct Probe {
+pub(crate) struct Probe {
     result: watch::Sender<Outcome>,
     permit: Mutex<Option<Arc<Permit>>>,
     deadline: Deadline,

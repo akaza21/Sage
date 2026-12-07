@@ -1,11 +1,12 @@
-use std::{fs, path::Path};
+use std::fs;
 
 use rusqlite::params;
-use sage_core::time::now_millis;
 use sage_db::database::Database;
 use sage_domain::chat::ProjectLayoutRequest;
-use sage_workbench_store::project_registry::create::ProjectCreateStore;
-use sage_workbench_store::session_events::SessionEventStore;
+use sage_workbench_store::ProjectCreateStore;
+use sage_workbench_store::test_support::{
+    database_with_project_using, seed_closed_simulator_history,
+};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
@@ -16,53 +17,7 @@ mod last_used;
 mod unavailable_binding;
 
 fn database_with_project() -> (Database, String, String) {
-    let database = crate::database::open_database(Path::new(":memory:")).unwrap();
-    let root = std::env::temp_dir().join(format!("sage-bootstrap-chat-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).unwrap();
-    let project = database.create_project_with_chat(&root).unwrap();
-    fs::remove_dir_all(root).unwrap();
-    let chat_id = database
-        .bootstrap_snapshot()
-        .unwrap()
-        .active_tab_id
-        .unwrap();
-    (database, project.id, chat_id)
-}
-
-fn seed_closed_simulator_history(
-    database: &Database,
-    chat_id: &str,
-    user: &str,
-    assistant: &str,
-) -> String {
-    let history = database
-        .append_simulator_turn(chat_id, user, assistant)
-        .unwrap();
-    let mut connection = database.write_connection().unwrap();
-    let transaction = connection.transaction().unwrap();
-    transaction
-        .execute(
-            "DELETE FROM chat_session_heads WHERE session_id=?1",
-            [&history.session_id],
-        )
-        .unwrap();
-    let now = now_millis();
-    transaction
-        .execute(
-            "UPDATE agent_sessions SET state='closing',revision=revision+1,updated_at=?2
-             WHERE id=?1 AND state='ready'",
-            params![history.session_id, now],
-        )
-        .unwrap();
-    transaction
-        .execute(
-            "UPDATE agent_sessions SET state='closed',revision=revision+1,updated_at=?2,terminal_at=?2
-             WHERE id=?1 AND state='closing'",
-            params![history.session_id, now],
-        )
-        .unwrap();
-    transaction.commit().unwrap();
-    history.session_id
+    database_with_project_using(crate::database::open_database)
 }
 
 #[test]

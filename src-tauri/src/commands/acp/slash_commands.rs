@@ -2,18 +2,12 @@ use serde::Deserialize;
 use tauri::State;
 
 use crate::state::AppState;
-use sage_acp_core::{
-    command_list::{AvailableCommand, CommandDispatch, CommandList, CommandMark},
-    session_action::SessionAction,
-};
+use sage_acp_core::{AvailableCommand, CommandDispatch, CommandList, CommandMark, SessionAction};
+use sage_acp_core::{Prompt, validate_base_intent};
 use sage_acp_protocol::{contract::RequiredText, scheduler::RuntimeOwner};
 use sage_acp_service::{
-    attached_context::AttachedContexts,
-    ipc::{
-        AcpIpcError, AcpMutationResponse, ActivateAcpSessionRequest, SendAcpTurnFailure,
-        SendAcpTurnRequest, SteerAcpTurnRequest, validate_base_intent,
-    },
-    transcript_quote::Prompt,
+    AcpIpcError, AcpMutationResponse, ActivateAcpSessionRequest, AttachedContexts,
+    SendAcpTurnFailure, SendAcpTurnRequest, SteerAcpTurnRequest,
 };
 
 use super::errors::{intent_error, internal_error, safe_message};
@@ -41,7 +35,7 @@ fn unavailable() -> AcpIpcError {
 async fn list(
     state: &AppState,
     request: &ActivateAcpSessionRequest,
-) -> Result<std::sync::Arc<sage_acp_core::command_list::CommandState>, AcpIpcError> {
+) -> Result<std::sync::Arc<sage_acp_core::CommandState>, AcpIpcError> {
     let (_transition, snapshot) = snapshot_for(
         state,
         request.project_id.clone(),
@@ -241,7 +235,7 @@ mod tests {
 #[cfg(test)]
 mod prompt_tests {
     use super::*;
-    use sage_acp_core::command_list::{CommandPanel, CommandSource};
+    use sage_acp_core::{CommandPanel, CommandSource};
 
     fn listed(name: &str, dispatch: CommandDispatch) -> AvailableCommand {
         AvailableCommand::new(name, "", None, CommandSource::Builtin, dispatch).unwrap()

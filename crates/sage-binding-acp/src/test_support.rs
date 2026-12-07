@@ -4,13 +4,8 @@ mod opencode;
 pub use agy::*;
 pub use opencode::*;
 use sage_acp_core::{
-    adapter::{
-        AdapterCommand, AdapterEgress, AdapterEvent, EgressResolution, HarnessAdapter,
-        ResourceMapper,
-    },
-    custom_agent::CustomAcpAgent,
-    runtime::{NativeRuntime, RuntimeFactory},
-    transport::{Frame, IncrementalFrameDecoder},
+    AdapterCommand, AdapterEgress, AdapterEvent, CustomAcpAgent, EgressResolution, Frame,
+    HarnessAdapter, IncrementalFrameDecoder, NativeRuntime, ResourceMapper, RuntimeFactory,
 };
 use sage_acp_protocol::contract::{
     ProjectGeneration, RuntimeEpoch, SageAgentSessionId, SageProjectId, SageRootId,

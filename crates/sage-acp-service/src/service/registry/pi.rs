@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use sage_acp_core::{adapter::AdapterRuntimeError, runtime::RuntimeFactory};
+use sage_acp_core::{AdapterRuntimeError, RuntimeFactory};
 use sage_acp_protocol::{
     contract::{RequiredText, SchemaVersionV1},
     intent::CapabilitySnapshotV1,
@@ -37,7 +37,7 @@ pub(super) fn record(binding: Arc<PiFixtureBinding>) -> BindingRecord {
 pub(super) fn launch_factory(
     binding: AdmittedBinding,
     root: BindingProjectRoot,
-    mcp: sage_acp_core::mcp::McpAdmission,
+    mcp: sage_acp_core::McpAdmission,
 ) -> Box<dyn RuntimeFactory> {
     let (AdmittedBinding::Pi(binding), BindingProjectRoot::Pi(root)) = (binding, root) else {
         unreachable!("Pi fixture authority mismatch")

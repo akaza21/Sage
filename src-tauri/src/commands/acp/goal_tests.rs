@@ -1,6 +1,6 @@
 use super::*;
 use crate::workbench::persistence::store::WorkbenchStore;
-use sage_workbench_store::project_registry::create::ProjectCreateStore;
+use sage_workbench_store::ProjectCreateStore;
 use std::{
     path::Path,
     sync::{
@@ -11,29 +11,28 @@ use std::{
 };
 
 use sage_acp_core::{
-    background_terminals::{BackgroundTerminal, TerminalAction},
-    goal::{GoalSnapshot, GoalState, GoalStatus, NativeRpcIntent, NativeRpcReply},
+    BackgroundTerminal, GoalSnapshot, GoalState, GoalStatus, NativeRpcIntent, NativeRpcReply,
+    TerminalAction,
 };
 use sage_acp_protocol::{
-    contract::{RequiredText, SageTurnId, SchemaVersionV1},
+    contract::{RequiredText, SchemaVersionV1},
     intent::{BindingId, CapabilitySnapshotV1, ExternalId},
 };
 use sage_acp_runtime::{
-    HostCancelIntent, HostCloseIntent, HostError, HostPromptIntent, NativeRpcCompletionSink,
-    PromptWrite, RuntimeEngine, RuntimeHost,
+    HostError, NativeRpcCompletionSink, RuntimeHost, StubEngine, StubRuntimeEngine,
 };
-use sage_acp_store::store::{
-    ActivateSessionCommand, AdapterTurnCursor, CompleteActivationCommand, StartSessionCommand,
-    activate_session, complete_activation, start_session,
+use sage_acp_store::{
+    ActivateSessionCommand, CompleteActivationCommand, StartSessionCommand, activate_session,
+    complete_activation, start_session,
 };
 
 struct GoalEngine {
     result: Result<(), HostError>,
     calls: Arc<AtomicUsize>,
-    channel: Arc<sage_acp_core::goal::GoalChannel>,
+    channel: Arc<sage_acp_core::GoalChannel>,
 }
 
-impl RuntimeEngine for GoalEngine {
+impl StubRuntimeEngine for GoalEngine {
     fn begin_native_rpc(
         &mut self,
         intent: &NativeRpcIntent,
@@ -43,10 +42,10 @@ impl RuntimeEngine for GoalEngine {
         self.calls.fetch_add(1, Ordering::SeqCst);
         if self.result.is_ok() {
             let next = match &intent.request {
-                sage_acp_core::goal::NativeRpcRequest::Goal(GoalAction::Set { .. }) => {
+                sage_acp_core::NativeRpcRequest::Goal(GoalAction::Set { .. }) => {
                     return Err(HostError::Intent);
                 }
-                sage_acp_core::goal::NativeRpcRequest::Goal(GoalAction::PauseExisting) => {
+                sage_acp_core::NativeRpcRequest::Goal(GoalAction::PauseExisting) => {
                     GoalState::Goal {
                         snapshot: GoalSnapshot {
                             objective: "Keep the native goal".into(),
@@ -60,10 +59,10 @@ impl RuntimeEngine for GoalEngine {
                         },
                     }
                 }
-                sage_acp_core::goal::NativeRpcRequest::Goal(GoalAction::ClearExisting) => {
+                sage_acp_core::NativeRpcRequest::Goal(GoalAction::ClearExisting) => {
                     GoalState::NoGoal
                 }
-                sage_acp_core::goal::NativeRpcRequest::BackgroundTerminals(action) => {
+                sage_acp_core::NativeRpcRequest::BackgroundTerminals(action) => {
                     completion.complete(Ok(match action {
                         TerminalAction::List => {
                             NativeRpcReply::BackgroundTerminals(vec![BackgroundTerminal {
@@ -78,69 +77,18 @@ impl RuntimeEngine for GoalEngine {
                     }));
                     return Ok(());
                 }
-                sage_acp_core::goal::NativeRpcRequest::Read(_)
-                | sage_acp_core::goal::NativeRpcRequest::RefreshCommands
-                | sage_acp_core::goal::NativeRpcRequest::Control(_)
-                | sage_acp_core::goal::NativeRpcRequest::ForkSession
-                | sage_acp_core::goal::NativeRpcRequest::ReleaseFork { .. }
-                | sage_acp_core::goal::NativeRpcRequest::UsageRead => {
+                sage_acp_core::NativeRpcRequest::Read(_)
+                | sage_acp_core::NativeRpcRequest::RefreshCommands
+                | sage_acp_core::NativeRpcRequest::Control(_)
+                | sage_acp_core::NativeRpcRequest::ForkSession
+                | sage_acp_core::NativeRpcRequest::ReleaseFork { .. }
+                | sage_acp_core::NativeRpcRequest::UsageRead => {
                     return Err(HostError::Intent);
                 }
             };
             self.channel.update(&intent.owner, next);
         }
         completion.complete(self.result.clone().map(|()| NativeRpcReply::GoalApplied));
-        Ok(())
-    }
-    fn activate(&mut self, _: &RuntimeOwner) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn prepare_prompt(&mut self, _: &HostPromptIntent) -> Result<SageTurnId, HostError> {
-        Err(HostError::State)
-    }
-    fn dispatch_prompt(
-        &mut self,
-        _: &RuntimeOwner,
-        _: &SageTurnId,
-    ) -> Result<PromptWrite, HostError> {
-        Err(HostError::State)
-    }
-    fn retry_prompt(&mut self, _: &RuntimeOwner, _: &SageTurnId) -> Result<PromptWrite, HostError> {
-        Err(HostError::State)
-    }
-    fn record_delivery_unknown(
-        &mut self,
-        _: &RuntimeOwner,
-        _: &SageTurnId,
-    ) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn record_retry_exhausted(
-        &mut self,
-        _: &RuntimeOwner,
-        _: &SageTurnId,
-    ) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn begin_cancel(&mut self, _: &HostCancelIntent) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn dispatch_cancel(&mut self, _: &HostCancelIntent) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn accept_terminal(&mut self, _: &AdapterTurnCursor) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn begin_close(&mut self, _: &HostCloseIntent) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn converge_zero(&mut self, _: &HostCloseIntent) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn finalize_close(&mut self, _: &HostCloseIntent) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn shutdown(&mut self, _: Instant) -> Result<(), HostError> {
         Ok(())
     }
 }
@@ -273,11 +221,11 @@ fn fixture_with_observation(
     };
     let calls = Arc::new(AtomicUsize::new(0));
     let host = Arc::new(
-        RuntimeHost::start(GoalEngine {
+        RuntimeHost::start(StubEngine(GoalEngine {
             result,
             calls: Arc::clone(&calls),
             channel: state.acp.goal_channel_for_test(),
-        })
+        }))
         .unwrap(),
     );
     host.activate(owner.clone()).unwrap();

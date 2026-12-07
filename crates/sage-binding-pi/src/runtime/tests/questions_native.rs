@@ -7,8 +7,7 @@ use super::*;
 )]
 fn installed_pi_150_answers_four_dialog_kinds_in_command_turns_and_at_idle() {
     let _serial = sage_test_support::test_wait::serial_process_guard();
-    let sage_acp_core::harness_discovery::PiLaunchDiscovery::Present(launch) =
-        sage_acp_core::harness_discovery::discover_pi_launch()
+    let sage_acp_core::PiLaunchDiscovery::Present(launch) = sage_acp_core::discover_pi_launch()
     else {
         panic!("Pi must be installed")
     };
@@ -67,12 +66,11 @@ fn installed_pi_150_answers_four_dialog_kinds_in_command_turns_and_at_idle() {
         let mut prompt = Prompt::new("prompt", format!("/fixture-questions {mode}")).unwrap();
         prompt.command_revision = Some(catalog.revision);
         let outbound = runtime
-            .command(AdapterCommand::Prompt {
+            .command(sage_acp_core::test_support::prompt_command_with(
                 prompt,
-                client_message_id: RequiredText::new("client", format!("questions-{mode}"))
-                    .unwrap(),
-                access_mode: SessionAccessMode::ReadOnly,
-            })
+                format!("questions-{mode}"),
+                SessionAccessMode::ReadOnly,
+            ))
             .unwrap();
         let sent = deliver(runtime, outbound);
         pi.send(sent.clone());

@@ -284,11 +284,7 @@ fn system_init_surfaces_failed_mcp_servers_needs_auth_and_plugin_errors_as_notic
     let mut runtime = ready();
     send(
         &mut runtime,
-        AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "hi").unwrap(),
-            client_message_id: RequiredText::new("client", "turn-init-diag").unwrap(),
-            access_mode: SessionAccessMode::Ask,
-        },
+        sage_acp_core::test_support::prompt_command("hi", "turn-init-diag", SessionAccessMode::Ask),
     );
     let events = feed(
         &mut runtime,

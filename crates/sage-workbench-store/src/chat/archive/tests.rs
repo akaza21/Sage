@@ -582,7 +582,7 @@ fn untouched_chat_keeps_first_prompt_title_after_archive_restore_and_reopen() {
     {
         let mut connection = database.write_connection().unwrap();
         let transaction = connection.transaction().unwrap();
-        sage_acp_store::chat_title::auto_title_first_prompt_in(
+        sage_acp_store::auto_title_first_prompt_in(
             &transaction,
             &project.id,
             &chat,

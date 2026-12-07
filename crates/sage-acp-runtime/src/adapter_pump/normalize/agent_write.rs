@@ -1,9 +1,6 @@
 use std::collections::HashSet;
 
-use sage_acp_core::{
-    adapter::{AdapterEvent, HarnessAdapter, ResourceMapper},
-    resource_mapper::ContentState,
-};
+use sage_acp_core::{AdapterEvent, ContentState, HarnessAdapter, ResourceMapper};
 use sage_acp_protocol::{
     intent::{NormalizedPayload, SafeResourceLocation, SafeResourceRef},
     lifecycle::{ItemLifecycle, TurnState},

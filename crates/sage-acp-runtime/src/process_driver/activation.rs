@@ -8,7 +8,7 @@ use crate::{
     ActivationFlush, ActivationJournal, ActivationPump, ActivationPumpError, ActivationStartupStep,
 };
 use diagnostic::safe_frame_diagnostic;
-use sage_acp_core::adapter::{HarnessAdapter, ResourceMapper};
+use sage_acp_core::{HarnessAdapter, ResourceMapper};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 
 use super::types::tree_exit;
@@ -357,7 +357,7 @@ where
                 TeardownCause::RefusedVersion { observed }
             }
             ActivationPumpError::Adapter(
-                sage_acp_core::adapter::AdapterRuntimeError::MandatoryDenyTeardown,
+                sage_acp_core::AdapterRuntimeError::MandatoryDenyTeardown,
             ) => TeardownCause::MandatoryDenyFailure,
             _ => TeardownCause::PumpFailure,
         })

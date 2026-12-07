@@ -1,4 +1,4 @@
-use crate::ipc::ProjectionChangedV1;
+use sage_acp_core::ProjectionChangedV1;
 use sage_acp_protocol::{
     contract::{
         RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageServerRequestId,
@@ -7,8 +7,8 @@ use sage_acp_protocol::{
     lifecycle::ServerRequestState,
 };
 use sage_acp_runtime::{JournalLane, TurnNotice};
-use sage_acp_store::store::{RequestStateCommand, StoreMutation};
-use sage_browser::permission::{
+use sage_acp_store::{RequestStateCommand, StoreMutation};
+use sage_browser::{
     BrowserAuthority, BrowserPermissionChoice, BrowserPermissionDecider, BrowserPermissionPrompt,
 };
 use std::time::{Duration, Instant};
@@ -48,7 +48,7 @@ pub struct ServiceBrowserPermissionDecider<'a> {
     pub service: &'a super::AcpService,
     pub owner: BrowserPermissionOwner,
     pub authority: BrowserAuthority,
-    pub attachment: Option<sage_browser::attachment::AttachmentLease>,
+    pub attachment: Option<sage_browser::AttachmentLease>,
 }
 
 impl BrowserPermissionDecider for ServiceBrowserPermissionDecider<'_> {
@@ -102,15 +102,14 @@ impl super::AcpService {
                     && &active.tree.session_id == session_id
             });
         let turn_id = active.as_ref().and_then(|active| active.turn_id.as_ref());
-        let (turn_id, epoch, digest) =
-            sage_acp_store::store::service_queries::current_browser_owner_row(
-                &self.database.connection(),
-                project_id.as_str(),
-                chat_id.as_str(),
-                session_id.as_str(),
-                turn_id.map(|id| id.as_str()),
-            )
-            .ok()??;
+        let (turn_id, epoch, digest) = sage_acp_store::current_browser_owner_row(
+            &self.database.connection(),
+            project_id.as_str(),
+            chat_id.as_str(),
+            session_id.as_str(),
+            turn_id.map(|id| id.as_str()),
+        )
+        .ok()??;
         Some(BrowserPermissionOwner {
             project_id: project_id.clone(),
             chat_id: chat_id.clone(),
@@ -126,7 +125,7 @@ impl super::AcpService {
         owner: &BrowserPermissionOwner,
         request_id: &SageServerRequestId,
     ) -> Result<String, sage_acp_runtime::HostError> {
-        sage_acp_store::store::service_queries::server_request_kind(
+        sage_acp_store::server_request_kind(
             &self.database.connection(),
             owner.project_id.as_str(),
             owner.chat_id.as_str(),
@@ -297,7 +296,7 @@ impl super::AcpService {
     }
 
     fn browser_turn_live(&self, owner: &BrowserPermissionOwner) -> bool {
-        sage_acp_store::store::service_queries::browser_turn_is_live(
+        sage_acp_store::browser_turn_is_live(
             &self.database.connection(),
             owner.project_id.as_str(),
             owner.chat_id.as_str(),

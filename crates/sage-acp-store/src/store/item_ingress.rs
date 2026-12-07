@@ -1,5 +1,6 @@
 use rusqlite::{Transaction, params};
 
+use sage_acp_core::PayloadWriter;
 use sage_acp_protocol::{
     contract::{
         EntityRevision, ProjectionRevision, RuntimeEpoch, SageActivityId, SageAgentSessionId,
@@ -12,7 +13,7 @@ use sage_core::limits::LIMITS;
 
 use super::{
     EntityMutation, MutationDisposition, StoreError,
-    facts::{entity_revision_from_i64, hex_digest, next_projection_revision, publish_projection},
+    facts::{entity_revision_from_i64, next_projection_revision, publish_projection},
     state::{item_lifecycle_text, tool_state_text},
 };
 
@@ -30,6 +31,56 @@ pub struct ItemIngressCommand {
     pub lifecycle: ItemLifecycle,
     pub tool_state: Option<ToolState>,
     pub now_millis: i64,
+    pub encoded_payload: Option<EncodedItemPayload>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EncodedItemPayload {
+    json: String,
+    digest: String,
+}
+
+#[cfg(test)]
+std::thread_local! {
+    static ENCODE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(super) fn encode_count() -> usize {
+    ENCODE_COUNT.with(std::cell::Cell::get)
+}
+
+impl EncodedItemPayload {
+    pub fn encode(payload: &NormalizedPayload) -> Result<Self, StoreError> {
+        #[cfg(test)]
+        ENCODE_COUNT.with(|count| count.set(count.get().saturating_add(1)));
+        let mut writer = PayloadWriter::new(LIMITS.wire.normalized_item_bytes as usize, true);
+        serde_json::to_writer(&mut writer, payload)
+            .map_err(|_| StoreError::Corrupt("normalized item digest"))?;
+        let (json, measurement) = writer
+            .finish()
+            .ok_or(StoreError::Corrupt("normalized item serialization"))?;
+        Ok(Self {
+            json: json.ok_or(StoreError::Corrupt("normalized item serialization"))?,
+            digest: measurement.digest,
+        })
+    }
+
+    pub fn json(&self) -> &str {
+        &self.json
+    }
+
+    pub fn digest(&self) -> &str {
+        &self.digest
+    }
+
+    pub fn len(&self) -> usize {
+        self.json.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.json.is_empty()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,11 +124,18 @@ fn apply_ingress_in(
     file_revision: bool,
 ) -> Result<ItemIngressMutation, StoreError> {
     validate_lifecycle(command)?;
-    let payload = serde_json::to_string(&command.payload)
-        .map_err(|_| StoreError::Corrupt("normalized item serialization"))?;
+    let fallback;
+    let encoded = match &command.encoded_payload {
+        Some(encoded) => encoded,
+        None => {
+            fallback = EncodedItemPayload::encode(&command.payload)?;
+            &fallback
+        }
+    };
+    let payload = encoded.json();
     let bytes = i64::try_from(payload.len()).map_err(|_| StoreError::PayloadTooLarge)?;
     if bytes > LIMITS.wire.normalized_item_bytes as i64
-        || hex_digest(payload.as_bytes()) != command.payload_digest
+        || encoded.digest() != command.payload_digest
     {
         return Err(StoreError::Corrupt("normalized item digest"));
     }
@@ -228,6 +286,8 @@ fn existing_item(
     Ok(matches.pop())
 }
 
+#[cfg(test)]
+mod tests;
 pub(crate) mod update;
 use update::update_existing;
 

@@ -1,5 +1,5 @@
 use super::*;
-use sage_acp_core::adapter::ResourceMapper;
+use sage_acp_core::ResourceMapper;
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId},
     intent::{NormalizedPlanState, SafeResourceRef, UnavailableResourceReason},

@@ -9,11 +9,11 @@ impl<A: ProjectIntentAuthority> SendCoordinator<A> {
     pub async fn open_harness_turn(
         &self,
         tree: &TreeLease,
-        mode: Option<sage_acp_core::adapter::HarnessTurnAuthority>,
+        mode: Option<sage_acp_core::HarnessTurnAuthority>,
         now_millis: i64,
     ) -> Result<ActiveDispatch, Box<PrepareFailure>> {
         let owner = tree.owner();
-        use sage_acp_core::adapter::HarnessTurnAuthority;
+        use sage_acp_core::HarnessTurnAuthority;
         use sage_acp_protocol::access_mode::SessionAccessMode;
         if mode.is_none()
             || matches!(mode, Some(HarnessTurnAuthority::SessionMode(mode)) if self.authority.harness_turn_mode(owner) != Some(mode))
@@ -83,7 +83,7 @@ impl<A: ProjectIntentAuthority> SendCoordinator<A> {
     ) -> Result<(), CoordinatorError> {
         let notice = crate::adapter_pump::refused_turn_notice()
             .map_err(|_| CoordinatorError::JournalProtocol)?;
-        let mutation = StoreMutation::SessionNotice(sage_acp_store::store::SessionNoticeCommand {
+        let mutation = StoreMutation::SessionNotice(sage_acp_store::SessionNoticeCommand {
             project_id: owner.project_id.clone(),
             chat_id: owner.chat_id.clone(),
             session_id: owner.session_id.clone(),

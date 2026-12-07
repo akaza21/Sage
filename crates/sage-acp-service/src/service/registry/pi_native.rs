@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use sage_acp_core::runtime::RuntimeFactory;
+use sage_acp_core::RuntimeFactory;
 use sage_acp_protocol::{
     contract::{RequiredText, SchemaVersionV1},
     intent::CapabilitySnapshotV1,
@@ -37,7 +37,7 @@ pub(super) fn record(registration: Arc<PiBindingRegistration>) -> BindingRecord 
 fn launch_factory(
     binding: AdmittedBinding,
     root: BindingProjectRoot,
-    mcp: sage_acp_core::mcp::McpAdmission,
+    mcp: sage_acp_core::McpAdmission,
 ) -> Box<dyn RuntimeFactory> {
     let (AdmittedBinding::PiNative(binding), BindingProjectRoot::Pi(root)) = (binding, root) else {
         unreachable!("Pi native authority mismatch")

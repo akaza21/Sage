@@ -278,13 +278,11 @@ pub(in crate::translator) fn failure_text(detail: &str) -> Option<String> {
     let mut shown = String::new();
     let mut rest = detail.trim();
     while let Some(index) = pi_command_at(rest) {
-        shown.push_str(&sage_acp_core::redaction::sanitize_diagnostic_text(
-            &rest[..index],
-        ));
+        shown.push_str(&sage_acp_core::sanitize_diagnostic_text(&rest[..index]));
         shown.push_str(PI_SIGN_IN_COMMAND);
         rest = &rest[index + PI_SIGN_IN_COMMAND.len()..];
     }
-    shown.push_str(&sage_acp_core::redaction::sanitize_diagnostic_text(rest));
+    shown.push_str(&sage_acp_core::sanitize_diagnostic_text(rest));
     bound_detail(shown.trim())
 }
 

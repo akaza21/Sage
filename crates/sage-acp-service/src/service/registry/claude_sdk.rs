@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use sage_acp_core::runtime::RuntimeFactory;
+use sage_acp_core::RuntimeFactory;
 use sage_acp_protocol::{
     contract::{RequiredText, SchemaVersionV1},
     intent::CapabilitySnapshotV1,
@@ -35,8 +35,8 @@ pub(super) fn record(registration: Arc<ClaudeSdkBindingRegistration>) -> Binding
 
 #[cfg(all(windows, feature = "fixture", debug_assertions))]
 pub(super) fn fixture_record(
-    selection: sage_acp_core::fixture_selection::FixtureSelection,
-) -> Result<BindingRecord, sage_acp_core::adapter::AdapterRuntimeError> {
+    selection: sage_acp_core::FixtureSelection,
+) -> Result<BindingRecord, sage_acp_core::AdapterRuntimeError> {
     let registration = ClaudeSdkBindingRegistration::desktop_fixture(selection)?;
     let mut record = record(Arc::new(registration));
     record.auth_provider = AuthProvider::None;
@@ -46,7 +46,7 @@ pub(super) fn fixture_record(
 fn launch_factory(
     binding: AdmittedBinding,
     root: BindingProjectRoot,
-    mcp: sage_acp_core::mcp::McpAdmission,
+    mcp: sage_acp_core::McpAdmission,
 ) -> Box<dyn RuntimeFactory> {
     let (AdmittedBinding::ClaudeSdk(binding), BindingProjectRoot::Claude(root)) = (binding, root)
     else {

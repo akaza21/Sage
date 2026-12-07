@@ -9,9 +9,9 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::state::AppState;
 
-use sage_acp_core::artifacts::{
+use sage_acp_core::{
     ARTIFACT_STREAM_EVENT, ARTIFACT_UPDATED_EVENT, ArtifactCapability, ArtifactStreamEventV1,
-    ArtifactToolError, ArtifactUpdatedEventV1, mcp_tools::execute_artifact_tool,
+    ArtifactToolError, ArtifactUpdatedEventV1, execute_artifact_tool,
 };
 
 pub(crate) fn harness_label_for_binding(binding_id: &str) -> String {
@@ -61,7 +61,7 @@ impl SessionArtifactCapability {
     fn resolve_harness_label(&self, state: &AppState) -> String {
         self.harness_label
             .get_or_init(|| {
-                let binding_id = sage_acp_store::store::queries::session_binding_id(
+                let binding_id = sage_acp_store::session_binding_id(
                     &state.database.connection(),
                     self.session_id.as_str(),
                 )

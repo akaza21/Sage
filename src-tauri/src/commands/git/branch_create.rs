@@ -1,16 +1,13 @@
 use tauri::State;
 
-use super::repository_mutation_common::{GitCommandLabels, command_error, run_on_admitted_root};
+use super::repository_mutation_common::{GitCommandLabels, run_git_root_command};
 use crate::state::AppState;
 use sage_domain::file_operations::{
     GitFileMutationCommandError, GitRepositoryCheckoutRequest, GitRepositoryCheckoutResult,
 };
 
-const LABELS: GitCommandLabels<'static> = GitCommandLabels {
-    subject: "Git create branch",
-    requested: "Git create branch",
-    outcome: "create branch",
-};
+const LABELS: GitCommandLabels<'static> =
+    GitCommandLabels::same("Git create branch", "create branch");
 
 #[tauri::command]
 pub(crate) async fn create_git_local_branch(
@@ -18,21 +15,15 @@ pub(crate) async fn create_git_local_branch(
     request: GitRepositoryCheckoutRequest,
     expected_transition_epoch: u64,
 ) -> Result<GitRepositoryCheckoutResult, GitFileMutationCommandError> {
-    let GitRepositoryCheckoutRequest {
-        project_id,
-        root_id,
-        branch,
-    } = request;
-    run_on_admitted_root(
+    run_git_root_command(
         &state,
-        project_id,
-        root_id,
+        request,
         expected_transition_epoch,
         &LABELS,
-        move |workspace| async move {
-            sage_git::branch_create::create_unlisted_local_branch(&workspace, &branch).await
+        sage_git::public_error::create_branch,
+        |ws, branch| async move {
+            sage_git::branch_create::create_unlisted_local_branch(&ws, &branch).await
         },
     )
     .await
-    .map_err(|error| command_error(error, sage_git::public_error::create_branch))
 }

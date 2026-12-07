@@ -1,11 +1,8 @@
-use sage_acp_core::{
-    adapter::AdapterRuntimeError,
-    title_process::{TITLE_DEADLINE, TitleExchange, TitleProcess, TitleReply},
-};
+use sage_acp_core::{AdapterRuntimeError, TITLE_DEADLINE, TitleExchange, TitleProcess, TitleReply};
 use std::{process::Command, time::Instant};
 use tokio::{process::ChildStdout, sync::Semaphore};
 
-pub(super) use sage_acp_core::title_process::{TitleOutcome, TitleProcess as TitleRequest};
+pub(super) use sage_acp_core::{TitleOutcome, TitleProcess as TitleRequest};
 
 static CAPACITY: Semaphore = Semaphore::const_new(1);
 

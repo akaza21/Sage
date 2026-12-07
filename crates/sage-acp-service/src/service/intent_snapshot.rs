@@ -3,7 +3,7 @@ use sage_acp_protocol::contract::{
     EntityRevision, ProjectGeneration, ProjectionRevision, RuntimeEpoch, SageAgentSessionId,
     SageChatId, SageProjectId, SageTurnId,
 };
-use sage_acp_store::store::{StoreError, parse_turn_state, service_queries};
+use sage_acp_store::{StoreError, chat_intent_snapshot_row, parse_turn_state};
 use sage_db::database::Database;
 
 pub(super) fn load_intent_snapshot(
@@ -12,7 +12,7 @@ pub(super) fn load_intent_snapshot(
     project_generation: ProjectGeneration,
     chat_id: SageChatId,
 ) -> Result<IntentSnapshot, StoreError> {
-    let row = service_queries::chat_intent_snapshot_row(
+    let row = chat_intent_snapshot_row(
         &database.read_connection(),
         project_id.as_str(),
         chat_id.as_str(),

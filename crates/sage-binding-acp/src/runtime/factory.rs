@@ -1,12 +1,6 @@
 use std::sync::Arc;
 
-use sage_acp_core::{
-    mcp::McpAdmission,
-    {
-        adapter::AdapterRuntimeError,
-        runtime::{NativeRuntime, RuntimeFactory},
-    },
-};
+use sage_acp_core::{AdapterRuntimeError, McpAdmission, NativeRuntime, RuntimeFactory};
 use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId};
 use sage_project::ProjectRootAuthority;
 

@@ -269,7 +269,10 @@ impl StartedRecovery {
             &self.job,
             process.raw(),
             self.assigned_to_job,
-            u64::from(self.active_process_limit),
+            u64::from(
+                self.active_process_limit
+                    .saturating_add(super::CONSOLE_HOST_PROCESSES),
+            ),
             deadline,
         )?;
         if let Some(stderr) = self.stderr.as_ref() {

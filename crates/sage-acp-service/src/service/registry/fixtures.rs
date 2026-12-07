@@ -7,8 +7,8 @@ use super::{
 
 impl BindingRegistry {
     pub fn desktop_pi_fixture(
-        selection: sage_acp_core::fixture_selection::FixtureSelection,
-    ) -> Result<Self, sage_acp_core::adapter::AdapterRuntimeError> {
+        selection: sage_acp_core::FixtureSelection,
+    ) -> Result<Self, sage_acp_core::AdapterRuntimeError> {
         let binding = sage_binding_pi::fixture_admission::PiFixtureBinding::admit(selection)?;
         let mut registry = Self::new(CodexBindingRegistration::fixture_disabled());
         registry.isolate_fixture_records("pi");
@@ -17,7 +17,7 @@ impl BindingRegistry {
     }
 
     pub fn desktop_codex_fixture(
-        selection: sage_acp_core::fixture_selection::CodexFixtureSelection,
+        selection: sage_acp_core::CodexFixtureSelection,
     ) -> Result<Self, CodexAdmissionUnavailable> {
         let offers_models =
             sage_acp_protocol::native_cases::native_case_offers_models(&selection.case);
@@ -34,8 +34,8 @@ impl BindingRegistry {
     }
 
     pub fn desktop_claude_fixture(
-        selection: sage_acp_core::fixture_selection::FixtureSelection,
-    ) -> Result<Self, sage_acp_core::adapter::AdapterRuntimeError> {
+        selection: sage_acp_core::FixtureSelection,
+    ) -> Result<Self, sage_acp_core::AdapterRuntimeError> {
         let sdk = claude_sdk::fixture_record(selection)?;
         let mut registry = Self::new(CodexBindingRegistration::fixture_disabled());
         registry.isolate_fixture_records(sdk.harness_id);

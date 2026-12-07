@@ -1,7 +1,7 @@
 use std::{future::Future, pin::Pin};
 
 use crate::{JournalError, SessionCoordinatorError, SessionTreeLease};
-use sage_acp_store::store::{CompleteActivationCommand, StoreError};
+use sage_acp_store::{CompleteActivationCommand, StoreError};
 
 use super::{ActivationJournal, ActivationJournalError, ActivationReceipt};
 

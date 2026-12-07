@@ -6,7 +6,7 @@ use std::{
 use sage_acp_protocol::usage::UsageSnapshot;
 use sage_domain::harness::ModelOption;
 
-use sage_acp_core::native_probe::lock;
+use sage_acp_core::lock;
 
 use super::{probe, probe_usage_only};
 use crate::{AdmittedCodexBinding, discovery::runner::CodexDiscoveryDeadline};

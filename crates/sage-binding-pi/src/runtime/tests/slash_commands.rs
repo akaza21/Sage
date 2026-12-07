@@ -10,7 +10,7 @@ fn oversized_pi_catalog_reaches_shared_admission_through_wire_ingress() {
         .map(|i| json!({"name":format!("cmd{i:03}"),"source":"prompt"}))
         .collect();
     let incoming = response(&query, json!({"commands":commands}));
-    sage_acp_core::transport::validate_structure(&incoming).unwrap();
+    sage_acp_core::validate_structure(&incoming).unwrap();
     runtime.ingest(&incoming, &Mapper).unwrap();
     let list = runtime.available_commands().snapshot();
     assert_eq!((list.commands.len(), list.omitted), (512, 90));
@@ -40,11 +40,11 @@ fn extension_delivery_failure_allows_retry(resolution: EgressResolution) {
     let command = || {
         let mut prompt = Prompt::new("prompt", "/review src").unwrap();
         prompt.command_revision = Some(revision);
-        AdapterCommand::Prompt {
+        sage_acp_core::test_support::prompt_command_with(
             prompt,
-            client_message_id: RequiredText::new("client", "retry-review").unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        }
+            "retry-review",
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        )
     };
     let send = runtime.command(command()).unwrap();
     let rejected_id = request(&send)["id"].clone();
@@ -188,11 +188,11 @@ fn idle_command_discovery_preserves_rpc_capacity_across_turns() {
         let mut prompt = Prompt::new("prompt", "/review").unwrap();
         prompt.command_revision = Some(catalog.revision);
         let send = runtime
-            .command(AdapterCommand::Prompt {
+            .command(sage_acp_core::test_support::prompt_command_with(
                 prompt,
-                client_message_id: RequiredText::new("client", format!("review-{turn}")).unwrap(),
-                access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-            })
+                format!("review-{turn}"),
+                sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+            ))
             .expect("discovery must not exhaust prompt capacity");
         let send = deliver(&mut runtime, send);
         let batch = runtime
@@ -212,8 +212,7 @@ fn idle_command_discovery_preserves_rpc_capacity_across_turns() {
 fn an_unsent_refresh_is_sent_at_the_next_discovery() {
     let mut pi = fixture_runtime(1);
     ready(&mut pi);
-    let mut runtime: sage_acp_core::runtime::NativeRuntime =
-        sage_acp_core::runtime::NativeRuntime::new(pi);
+    let mut runtime: sage_acp_core::NativeRuntime = sage_acp_core::NativeRuntime::new(pi);
     let catalog = |names: &[&str]| {
         let commands: Vec<_> = names
             .iter()
@@ -229,11 +228,11 @@ fn an_unsent_refresh_is_sent_at_the_next_discovery() {
     let mut prompt = Prompt::new("prompt", "/review").unwrap();
     prompt.command_revision = Some(runtime.available_commands().snapshot().revision);
     let send = runtime
-        .command(AdapterCommand::Prompt {
+        .command(sage_acp_core::test_support::prompt_command_with(
             prompt,
-            client_message_id: RequiredText::new("client", "refresh-turn").unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        })
+            "refresh-turn",
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        ))
         .unwrap();
     let send = deliver(&mut runtime, send);
     runtime.available_commands().request_refresh();
@@ -296,11 +295,11 @@ fn pi_discovers_only_advertised_commands_and_replaces_the_catalog() {
         commands.revision
     );
     let send = runtime
-        .command(AdapterCommand::Prompt {
+        .command(sage_acp_core::test_support::prompt_command_with(
             prompt,
-            client_message_id: RequiredText::new("client", "command-1").unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        })
+            "command-1",
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        ))
         .unwrap();
     let send = deliver(&mut runtime, send);
     assert_eq!(send["type"], "prompt");
@@ -356,11 +355,11 @@ fn extension_model_events_before_ack_are_owned_and_late_ack_does_not_complete_tw
     let mut prompt = Prompt::new("prompt", "/review").unwrap();
     prompt.command_revision = Some(1);
     let send = runtime
-        .command(AdapterCommand::Prompt {
+        .command(sage_acp_core::test_support::prompt_command_with(
             prompt,
-            client_message_id: RequiredText::new("client", "ext").unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        })
+            "ext",
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        ))
         .unwrap();
     let send = deliver(&mut runtime, send);
     runtime
@@ -396,7 +395,7 @@ fn extension_model_events_before_ack_are_owned_and_late_ack_does_not_complete_tw
     );
 }
 
-fn names(commands: &[sage_acp_core::command_list::AvailableCommand]) -> Vec<&str> {
+fn names(commands: &[sage_acp_core::AvailableCommand]) -> Vec<&str> {
     commands
         .iter()
         .map(|command| command.name.as_str())
@@ -405,7 +404,7 @@ fn names(commands: &[sage_acp_core::command_list::AvailableCommand]) -> Vec<&str
 
 #[test]
 fn pi_commands_keep_their_source_and_only_extensions_run_as_command_turns() {
-    use sage_acp_core::command_list::CommandSource;
+    use sage_acp_core::CommandSource;
     let mut runtime = fixture_runtime(1);
     ready(&mut runtime);
     let query = runtime.discover_commands().unwrap().unwrap();
@@ -449,13 +448,10 @@ fn pi_commands_keep_their_source_and_only_extensions_run_as_command_turns() {
     );
 
     let mcp = &listed.commands[2];
-    assert_eq!(
-        mcp.dispatch,
-        sage_acp_core::command_list::CommandDispatch::CommandTurn
-    );
+    assert_eq!(mcp.dispatch, sage_acp_core::CommandDispatch::CommandTurn);
     assert_eq!(
         mcp.placement.control,
-        Some(sage_acp_core::command_list::placement::NativeControl::McpPanel)
+        Some(sage_acp_core::NativeControl::McpPanel)
     );
 
     assert_eq!(
@@ -476,11 +472,11 @@ fn pi_commands_keep_their_source_and_only_extensions_run_as_command_turns() {
     let mut prompt = Prompt::new("prompt", "/fix the parser").unwrap();
     prompt.command_revision = Some(listed.revision);
     let send = runtime
-        .command(AdapterCommand::Prompt {
+        .command(sage_acp_core::test_support::prompt_command_with(
             prompt,
-            client_message_id: RequiredText::new("client", "template").unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        })
+            "template",
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        ))
         .unwrap();
     let send = deliver(&mut runtime, send);
     assert_eq!(send["type"], "prompt");
@@ -501,7 +497,7 @@ fn a_full_pi_catalog_that_lists_compact_keeps_it_as_the_builtin() {
     ready(&mut runtime);
     let query = runtime.discover_commands().unwrap().unwrap();
     let query = deliver(&mut runtime, query);
-    let mut advertised: Vec<_> = (0..sage_acp_core::command_list::MAX_COMMANDS - 1)
+    let mut advertised: Vec<_> = (0..sage_acp_core::MAX_COMMANDS - 1)
         .map(|i| json!({"name":format!("t{i}"),"source":"prompt"}))
         .collect();
     advertised.insert(3, json!({"name":"compact","source":"prompt"}));
@@ -512,15 +508,12 @@ fn a_full_pi_catalog_that_lists_compact_keeps_it_as_the_builtin() {
         )
         .unwrap();
     let listed = runtime.available_commands().snapshot().commands;
-    assert_eq!(listed.len(), sage_acp_core::command_list::MAX_COMMANDS);
+    assert_eq!(listed.len(), sage_acp_core::MAX_COMMANDS);
     assert_eq!(listed[5].name, "t3");
     let compact = &listed[1];
     assert_eq!(
         (compact.name.as_str(), compact.source),
-        (
-            "compact",
-            sage_acp_core::command_list::CommandSource::Builtin
-        )
+        ("compact", sage_acp_core::CommandSource::Builtin)
     );
 }
 

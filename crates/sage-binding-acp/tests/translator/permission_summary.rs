@@ -1,10 +1,9 @@
 use serde_json::{Value, json};
 
-use sage_acp_core::{adapter::NoResources as ForeignResources, sanitize::normalized_label_text};
+use sage_acp_core::{NoResources as ForeignResources, normalized_label_text};
 use sage_acp_protocol::intent::{NormalizedPayload, ToolCategory};
 use sage_binding_acp::{
-    StandardAcpProfile, profile_for,
-    translator::{AdapterEvent, StandardAcpTranslator},
+    StandardAcpEvent as AdapterEvent, StandardAcpProfile, StandardAcpTranslator, profile_for,
 };
 
 fn curated() -> &'static StandardAcpProfile {

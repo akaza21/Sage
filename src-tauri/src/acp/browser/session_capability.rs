@@ -1,4 +1,6 @@
-use sage_acp_service::service::browser_attached as attached;
+use sage_acp_service::{
+    AttachedSessionCapability, BrowserSessionContext, BrowserTabQueryError, with_browser_pause,
+};
 use tauri::{AppHandle, Emitter, Manager};
 mod developer;
 #[cfg(test)]
@@ -12,17 +14,11 @@ use crate::{
     state::AppState,
 };
 use sage_acp_protocol::contract::{SageAgentSessionId, SageChatId, SageProjectId};
-use sage_acp_service::service::browser_permission::{
-    BrowserPermissionOwner, ServiceBrowserPermissionDecider,
-};
+use sage_acp_service::{BrowserPermissionOwner, ServiceBrowserPermissionDecider};
 use sage_browser::{
-    BrowserCapability, BrowserFailure, BrowserRequest, BrowserResult,
-    attachment::{AttachmentLease, MAX_AGENT_TABS_PER_SESSION},
-    devtools::lanes::AttachmentLanes,
-    permission::{
-        BrowserAuthority, BrowserCapabilityDispatch, BrowserDispatchPermit, BrowserPermissionGate,
-        PendingBrowserResult,
-    },
+    AttachmentLanes, AttachmentLease, BrowserAuthority, BrowserCapability,
+    BrowserCapabilityDispatch, BrowserDispatchPermit, BrowserFailure, BrowserPermissionGate,
+    BrowserRequest, BrowserResult, MAX_AGENT_TABS_PER_SESSION, PendingBrowserResult,
 };
 
 pub(crate) struct SessionBrowserCapability {
@@ -283,7 +279,7 @@ impl BrowserCapability for SessionBrowserCapability {
             sage_browser::BrowserCommand::OpenTab { .. }
         );
         if !open_tab {
-            return attached::AttachedSessionCapability::new(
+            return AttachedSessionCapability::new(
                 AppSessionContext(app),
                 project,
                 chat,
@@ -292,7 +288,7 @@ impl BrowserCapability for SessionBrowserCapability {
             )
             .perform(request);
         }
-        attached::with_pause(
+        with_browser_pause(
             &AppSessionContext(app),
             &project,
             &chat,
@@ -306,7 +302,7 @@ impl BrowserCapability for SessionBrowserCapability {
 #[derive(Clone)]
 pub(crate) struct AppSessionContext(pub(crate) AppHandle);
 
-impl attached::BrowserSessionContext for AppSessionContext {
+impl BrowserSessionContext for AppSessionContext {
     fn sleep_hidden_lane(&self, lease: &AttachmentLease, generation: u64) {
         if self
             .0
@@ -317,14 +313,14 @@ impl attached::BrowserSessionContext for AppSessionContext {
         }
     }
 
-    fn service(&self) -> &sage_acp_service::service::AcpService {
+    fn service(&self) -> &sage_acp_service::AcpService {
         &self.0.state::<AppState>().inner().acp
     }
 
     fn developer_policy(
         &self,
         lease: &AttachmentLease,
-    ) -> Option<std::sync::Arc<dyn sage_browser::developer::DeveloperModePolicy>> {
+    ) -> Option<std::sync::Arc<dyn sage_browser::DeveloperModePolicy>> {
         Some(developer::LeaseDeveloperPolicy::new(
             lease.clone(),
             self.0.state::<AppState>().settings.clone(),
@@ -335,10 +331,10 @@ impl attached::BrowserSessionContext for AppSessionContext {
         developer::audit_refused(&self.0.state::<AppState>().settings, request, failure);
     }
 
-    fn settled_tab(&self, label: &str) -> Result<(String, u64), attached::BrowserTabQueryError> {
+    fn settled_tab(&self, label: &str) -> Result<(String, u64), BrowserTabQueryError> {
         self.0
             .state::<BrowserState>()
             .settled_tab(label)
-            .map_err(attached::BrowserTabQueryError)
+            .map_err(|_| BrowserTabQueryError::TabUnavailable)
     }
 }

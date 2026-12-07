@@ -30,7 +30,7 @@ use windows_core::{Interface, PCWSTR, PWSTR};
 use sage_browser::BrowserFailure;
 
 use super::cdp;
-use sage_browser::devtools::{cdp_port::inspect::inspect_params, transport::OopifSession};
+use sage_browser::{OopifSession, inspect_params};
 
 pub(super) const MAX_OOPIF_SESSIONS: usize = 16;
 pub(super) const MAX_OOPIF_DEPTH: usize = 4;

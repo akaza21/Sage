@@ -2,7 +2,24 @@ use std::io::Write;
 
 use sha2::{Digest, Sha256};
 
+use crate::adapter_pump::PumpJournalError;
+use sage_acp_protocol::intent::NormalizedPayload;
 use sage_core::limits::LIMITS;
+
+#[cfg(test)]
+std::thread_local! {
+    static VERIFY_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn verify_count() -> usize {
+    VERIFY_COUNT.with(std::cell::Cell::get)
+}
+
+#[cfg(test)]
+pub(super) fn record_verify() {
+    VERIFY_COUNT.with(|count| count.set(count.get().saturating_add(1)));
+}
 
 #[derive(Default)]
 pub(super) struct CountingDigest {
@@ -40,4 +57,16 @@ pub(crate) fn digest(bytes: &[u8]) -> String {
 
 pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+pub(crate) fn verify_payload(
+    payload: &NormalizedPayload,
+    expected_digest: &str,
+) -> Result<usize, PumpJournalError> {
+    #[cfg(test)]
+    record_verify();
+    let mut sink = CountingDigest::default();
+    serde_json::to_writer(&mut sink, payload).map_err(|_| PumpJournalError::Rejected)?;
+    sink.matched(expected_digest)
+        .ok_or(PumpJournalError::Rejected)
 }

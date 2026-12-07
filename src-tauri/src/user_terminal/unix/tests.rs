@@ -74,9 +74,9 @@ fn alive(pid: libc::pid_t) -> bool {
 fn start_job(process: &mut UnixPtyProcess, output: &TerminalOutputSink, job: &str) -> libc::pid_t {
     // `$!` ends the line: an interactive bash (macOS `/bin/sh`) would read
     // `!"` as a history event, but never a `!` before a newline.
-    let command = format!("{job} & printf 'job=%s.\\n' $!\n");
+    let command = format!("{job} & printf 'job=%s.started\\n' $!\n");
     process.write(command.as_bytes()).unwrap();
-    let text = wait_for(output, ".\r\n");
+    let text = wait_for(output, ".started\r\n");
     let pid = text
         .rsplit("job=")
         .next()

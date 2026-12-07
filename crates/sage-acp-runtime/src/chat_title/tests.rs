@@ -1,16 +1,13 @@
 use super::*;
 use crate::ProjectionMailbox;
-use sage_acp_core::{
-    adapter::{AdapterCommand, EgressResolution},
-    transport::{Frame, IncrementalFrameDecoder},
-};
+use sage_acp_core::{AdapterCommand, EgressResolution, Frame, IncrementalFrameDecoder};
 use sage_binding_codex::{
     CodexRuntime, Platform,
     test_identity::{MANAGED_CODEX_HOME, user_agent},
 };
 use serde_json::{Value, json};
 
-use sage_acp_core::adapter::NoResources as Mapper;
+use sage_acp_core::NoResources as Mapper;
 fn frame(value: Value) -> Frame {
     let mut bytes = serde_json::to_vec(&value).unwrap();
     bytes.push(b'\n');
@@ -107,7 +104,7 @@ pub fn next_completed(db: &Database, intent: &PumpIntent) -> PumpIntent {
             rusqlite::params![id, intent.active_turn.turn_id.as_str()],
         )
         .unwrap();
-    next.active_turn = crate::ActiveTurnIntent::store_minted(
+    next.active_turn = sage_acp_core::ActiveTurnIntent::store_minted(
         sage_acp_protocol::contract::SageTurnId::parse(id).unwrap(),
     )
     .unwrap();

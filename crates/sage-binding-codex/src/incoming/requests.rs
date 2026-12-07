@@ -2,7 +2,7 @@ use std::hash::{Hash, Hasher};
 
 use serde_json::{Map, Value, json};
 
-use sage_acp_core::host_browse::admit_browse_url;
+use sage_acp_core::admit_browse_url;
 use sage_acp_protocol::{
     contract::SafeText,
     intent::{NormalizedPayload, ToolCategory, user_input::UserInputRequest},

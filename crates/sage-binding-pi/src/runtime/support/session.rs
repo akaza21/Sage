@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use sage_acp_core::adapter::{AdapterEgress, AdapterEvent, AdapterRuntimeError};
+use sage_acp_core::{AdapterEgress, AdapterEvent, AdapterRuntimeError};
 use sage_acp_protocol::intent::ExternalId;
 
 use super::super::{PiRuntime, RequestKind};

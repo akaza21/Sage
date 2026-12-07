@@ -9,20 +9,20 @@ use crate::commands::acp::{
     activate_acp_session_inner, close_acp_session_inner, send_acp_turn_inner,
 };
 use crate::workbench::persistence::store::WorkbenchStore;
-use sage_acp_core::custom_agent::CustomAcpAgent;
+use sage_acp_core::CustomAcpAgent;
+use sage_acp_core::Prompt;
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageTurnId},
     lifecycle::TurnState,
     scheduler::RuntimeOwner,
 };
-use sage_acp_service::service::registry::BindingRegistry;
+use sage_acp_service::BindingRegistry;
 use sage_acp_service::{
-    attached_context::files::{PASTED_TEXT_NAME, attachment},
-    ipc::{ActivateAcpSessionRequest, CloseAcpSessionRequest, SendAcpTurnRequest, StagedSelection},
-    transcript_quote::Prompt,
+    ActivateAcpSessionRequest, CloseAcpSessionRequest, PASTED_TEXT_NAME, SendAcpTurnRequest,
+    StagedSelection, attachment,
 };
 use sage_binding_codex::CodexBindingRegistration;
-use sage_workbench_store::project_registry::create::ProjectCreateStore;
+use sage_workbench_store::ProjectCreateStore;
 
 const CASE: &str = "custom-acp-embedded-resources";
 const AGENT: &str = "custom-acp-1";
@@ -59,7 +59,7 @@ struct Journey {
 }
 
 impl Journey {
-    fn page(&self) -> sage_acp_store::projection::AcpChatPage {
+    fn page(&self) -> sage_acp_store::AcpChatPage {
         self.state
             .acp
             .load_chat_page(
@@ -139,14 +139,14 @@ async fn open_journey() -> Journey {
     registry.apply_custom_acp_agents(&[fixture_agent()]);
     let state = AppState {
         database: database.clone(),
-        settings: sage_workbench_store::settings_store::SettingsStore::in_memory().unwrap(),
-        acp: sage_acp_service::service::AcpService::new_with_registry_for_test(
+        settings: sage_workbench_store::SettingsStore::in_memory().unwrap(),
+        acp: sage_acp_service::AcpService::new_with_registry_for_test(
             database,
             Arc::clone(&registry),
         )
         .unwrap(),
         harnesses: crate::harnesses::HarnessCatalog::with_registry(registry),
-        harness_version_cache: sage_acp_core::harness_discovery::DisplayVersionCache::default(),
+        harness_version_cache: sage_acp_core::DisplayVersionCache::default(),
         editor_operations: crate::editor_runtime::coordination::EditorOperationCoordinator::default(
         ),
         project_transitions: crate::state::ProjectTransitionLock::new(0),
@@ -267,7 +267,7 @@ fn a_staged_paste_reaches_the_agent_as_an_embedded_resource_and_retry_resends_it
         .await
         .unwrap();
         sage_test_support::test_wait::until("the fixture process to exit", || {
-            sage_acp_core::process::TreeCapacityPool::global()
+            sage_acp_core::TreeCapacityPool::global()
                 .observation_usage()
                 .0
                 == 0

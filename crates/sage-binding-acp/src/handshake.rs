@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use super::profile::StandardAcpProfile;
-use sage_acp_core::mcp::McpAdmission;
+use sage_acp_core::McpAdmission;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Stage {
@@ -56,7 +56,7 @@ impl StandardAcpHandshake {
         });
         if self.profile.elicitation {
             capabilities["terminal"] = Value::Bool(false);
-            capabilities["elicitation"] = sage_acp_core::elicitation::client_capability();
+            capabilities["elicitation"] = sage_acp_core::client_capability();
         }
         Ok(json!({
             "jsonrpc": "2.0",

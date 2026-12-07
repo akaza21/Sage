@@ -65,7 +65,7 @@ pub fn check_custom_executable(path: &Path) -> Result<std::fs::Metadata, Executa
             return Err(ExecutableRefusal::NotExecutable);
         }
     }
-    if !sage_acp_core::harness_discovery::authentic_regular_file(path) {
+    if !sage_acp_core::authentic_regular_file(path) {
         return Err(ExecutableRefusal::Unusable);
     }
     Ok(metadata)

@@ -44,12 +44,12 @@ impl ServiceBrowserOperationObserver {
             .database()
             .write_connection()
             .map_err(|_| BrowserMcpError::Unavailable)?;
-        browser_operations::start(&mut connection, self.owner.runtime_epoch, &record)
+        start_browser_operation(&mut connection, self.owner.runtime_epoch, &record)
             .map_err(|_| BrowserMcpError::Unavailable)?;
         let (phase, result) = outcome_summary(outcome);
         record.phase = phase.into();
         record.result_summary = Some(result);
-        browser_operations::finish(&mut connection, &record)
+        finish_browser_operation(&mut connection, &record)
             .map_err(|_| BrowserMcpError::OutcomeUnknown)?;
         drop(connection);
         self.emit(&record);

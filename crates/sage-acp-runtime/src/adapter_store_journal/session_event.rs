@@ -1,6 +1,7 @@
-use crate::adapter_pump::{PumpIntent, PumpJournalError, SessionScope};
+use crate::{adapter_pump::PumpJournalError, adapter_pump::SessionScope};
+use sage_acp_core::PumpIntent;
 use sage_acp_protocol::intent::session_event::SessionScopedEvent;
-use sage_acp_store::store::{AdapterInboundEvent, SessionEventCommand};
+use sage_acp_store::{AdapterInboundEvent, SessionEventCommand};
 
 use super::command::hex;
 

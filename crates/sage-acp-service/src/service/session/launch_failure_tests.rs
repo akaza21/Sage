@@ -1,7 +1,7 @@
 use super::*;
 use crate::test_support::ProjectCreateStore;
 use crate::test_support::WorkbenchStore;
-use sage_acp_core::mcp::McpAdmission;
+use sage_acp_core::McpAdmission;
 use sage_acp_protocol::contract::{ClientIntentId, RuntimeEpoch, SageChatId, SageProjectId};
 use sage_binding_codex::CodexBindingRegistration;
 

@@ -11,10 +11,10 @@ macro_rules! chat_latest_turn {
            WHERE t.session_id = (SELECT s.id FROM agent_sessions s
              WHERE s.project_id = c.project_id AND s.chat_id = c.id
                AND EXISTS(SELECT 1 FROM turns present WHERE present.session_id = s.id AND ",
-            sage_acp_store::store::turn_undo::visible_turn!("present.session_id", "present.id"),
+            sage_acp_store::visible_turn!("present.session_id", "present.id"),
             ")
              ORDER BY s.ordinal DESC, s.id DESC LIMIT 1) AND ",
-            sage_acp_store::store::turn_undo::visible_turn!("t.session_id", "t.id"),
+            sage_acp_store::visible_turn!("t.session_id", "t.id"),
             "
            ORDER BY t.ordinal DESC, t.id DESC LIMIT 1)"
         )

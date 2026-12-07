@@ -13,11 +13,11 @@ fn slash(runtime: &mut PiRuntime, text: &str, revision: u64) -> Value {
     let mut prompt = Prompt::new("prompt", text).unwrap();
     prompt.command_revision = Some(revision);
     let send = runtime
-        .command(AdapterCommand::Prompt {
+        .command(sage_acp_core::test_support::prompt_command_with(
             prompt,
-            client_message_id: RequiredText::new("client", "slash").unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        })
+            "slash",
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        ))
         .unwrap();
     deliver(runtime, send)
 }
@@ -62,9 +62,7 @@ fn compact_is_listed_once_and_takes_the_place_of_a_same_named_template() {
     );
     assert_eq!(
         runtime.available_commands().snapshot().commands[0].dispatch,
-        sage_acp_core::command_list::CommandDispatch::Panel(
-            sage_acp_core::command_list::CommandPanel::Status
-        )
+        sage_acp_core::CommandDispatch::Panel(sage_acp_core::CommandPanel::Status)
     );
 }
 
@@ -195,7 +193,7 @@ fn other_slash_text_still_goes_to_pi_as_a_prompt() {
 fn a_full_catalog_keeps_its_size_and_still_lists_compact() {
     let mut runtime = fixture_runtime(1);
     ready(&mut runtime);
-    let max = sage_acp_core::command_list::MAX_COMMANDS;
+    let max = sage_acp_core::MAX_COMMANDS;
     let templates: Vec<_> = (0..max)
         .map(|n| json!({"name":format!("t{n}"),"source":"prompt","description":"T"}))
         .collect();
@@ -243,15 +241,15 @@ fn the_compact_action_runs_pis_compaction_without_a_listed_command() {
     let mut runtime = fixture_runtime(1);
     ready(&mut runtime);
     assert!(runtime.capabilities().unwrap().native_session_compact);
-    let action = sage_acp_core::session_action::SessionAction::Compact {};
+    let action = sage_acp_core::SessionAction::Compact {};
     let mut prompt = Prompt::new("prompt", action.prompt_text()).unwrap();
     prompt.action = Some(action);
     let send = runtime
-        .command(AdapterCommand::Prompt {
+        .command(sage_acp_core::test_support::prompt_command_with(
             prompt,
-            client_message_id: RequiredText::new("client", "compact-action").unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        })
+            "compact-action",
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        ))
         .unwrap();
     let request = deliver(&mut runtime, send);
     assert_eq!(request, json!({"type":"compact","id":request["id"]}));
@@ -269,17 +267,17 @@ fn a_review_action_is_refused_since_pi_has_no_review() {
     let mut runtime = fixture_runtime(1);
     ready(&mut runtime);
     assert!(!runtime.capabilities().unwrap().native_review);
-    let action = sage_acp_core::session_action::SessionAction::Review {
-        target: sage_acp_core::session_action::ReviewTarget::UncommittedChanges {},
+    let action = sage_acp_core::SessionAction::Review {
+        target: sage_acp_core::ReviewTarget::UncommittedChanges {},
     };
     let mut prompt = Prompt::new("prompt", action.prompt_text()).unwrap();
     prompt.action = Some(action);
     assert!(matches!(
-        runtime.command(AdapterCommand::Prompt {
+        runtime.command(sage_acp_core::test_support::prompt_command_with(
             prompt,
-            client_message_id: RequiredText::new("client", "review-action").unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        }),
+            "review-action",
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly
+        )),
         Err(AdapterRuntimeError::UnsupportedCommand)
     ));
     running(&mut runtime);

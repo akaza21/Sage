@@ -4,11 +4,8 @@ use crate::{
     translator::{BRIDGE_WRITE_METHOD, PendingUiRequest},
 };
 use sage_acp_core::{
-    adapter::{
-        AdapterBatch, AdapterEgress, AdapterEvent, AdapterRuntimeError, EgressResolution,
-        EgressToken,
-    },
-    transport::{Frame, OutboundFrame, request_payload_digest},
+    AdapterBatch, AdapterEgress, AdapterEvent, AdapterRuntimeError, EgressResolution, EgressToken,
+    Frame, OutboundFrame, request_payload_digest,
 };
 use sage_acp_protocol::{
     access_mode::SessionAccessMode,
@@ -159,7 +156,7 @@ impl PiRuntime {
                 request_payload_digest(frame).map_err(|_| AdapterRuntimeError::Frame)?,
             )?;
             if let AdapterEvent::PermissionRequest { payload, .. } = &event
-                && !sage_acp_core::payload::permission_payload_fits(payload)
+                && !sage_acp_core::permission_payload_fits(payload)
             {
                 self.discard_bridge_edit();
                 self.translator.take_pending_ui();
@@ -357,12 +354,8 @@ impl PiRuntime {
             if allowed { "approved" } else { &refusal },
             EgressToken::protocol_notification(),
         )?;
-        sage_acp_core::later_permission::resolve_later_permission(
-            request_id,
-            decision,
-            Some(response),
-        )
-        .map_err(|_| AdapterRuntimeError::LaterPermissionMiss)
+        sage_acp_core::resolve_later_permission(request_id, decision, Some(response))
+            .map_err(|_| AdapterRuntimeError::LaterPermissionMiss)
     }
 
     pub(in crate::runtime) fn resolve_bridge_egress(

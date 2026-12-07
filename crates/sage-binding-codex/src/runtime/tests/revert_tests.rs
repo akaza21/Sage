@@ -1,6 +1,8 @@
 use super::*;
-use sage_acp_core::goal::NativeRpcReply;
-use sage_acp_protocol::{contract::SageTurnId, session_control::SessionControl};
+use sage_acp_core::{NativeRpcReply, test_support::prompt_command};
+use sage_acp_protocol::{
+    access_mode::SessionAccessMode, contract::SageTurnId, session_control::SessionControl,
+};
 
 const TURN: &str = "turn-6f9619ff-8b86-d011-b42d-00cf4fc964ff";
 
@@ -10,20 +12,18 @@ fn undo(turn: &str) -> SessionControl {
     }
 }
 
-fn prompt_command(turn: &str) -> AdapterCommand {
-    AdapterCommand::Prompt {
-        prompt: Prompt::new("prompt", "Inspect only").expect("prompt"),
-        client_message_id: RequiredText::new("client", turn).expect("client"),
-        access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-    }
-}
-
 fn finished_turn(runtime: &mut CodexRuntime) {
     run_turn(runtime, TURN, "turn-1");
 }
 
 fn run_turn(runtime: &mut CodexRuntime, sage: &str, codex: &str) {
-    let egress = runtime.command(prompt_command(sage)).expect("prompt");
+    let egress = runtime
+        .command(prompt_command(
+            "Inspect only",
+            sage,
+            SessionAccessMode::ReadOnly,
+        ))
+        .expect("prompt");
     let id = request_id(&egress);
     runtime
         .resolve_egress(egress.into_token(), EgressResolution::Written)
@@ -165,7 +165,7 @@ fn rewinding_at_a_middle_turn_reverts_before_its_native_id_and_retires_the_last_
     let Some(NativeRpcReply::ControlRefused(Some(reason))) = runtime.take_native_rpc_reply() else {
         panic!("a target without a native id is refused before any write");
     };
-    assert_eq!(reason.as_str(), sage_acp_core::rewind::OLDER_MESSAGES);
+    assert_eq!(reason.as_str(), sage_acp_core::OLDER_MESSAGES);
 
     let cut = rewind(SECOND, Some("turn-2"));
     assert!(!runtime.answered_control(&cut));
@@ -336,7 +336,13 @@ fn stopping_an_activity_is_not_a_codex_control() {
 fn a_turn_codex_refused_to_start_is_not_undone() {
     let mut runtime = fixture_runtime();
     ready(&mut runtime);
-    let egress = runtime.command(prompt_command(TURN)).expect("prompt");
+    let egress = runtime
+        .command(prompt_command(
+            "Inspect only",
+            TURN,
+            SessionAccessMode::ReadOnly,
+        ))
+        .expect("prompt");
     let id = request_id(&egress);
     runtime
         .resolve_egress(egress.into_token(), EgressResolution::Written)

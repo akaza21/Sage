@@ -1,4 +1,4 @@
-use sage_acp_core::adapter::{AdapterEvent, AdapterRuntimeError, ResourceMapper};
+use sage_acp_core::{AdapterEvent, AdapterRuntimeError, ResourceMapper};
 use sage_acp_protocol::{
     contract::{BoundedVec, SafeText},
     intent::{SafeResourceLocation, ToolExecution, UnavailableResourceReason},
@@ -187,9 +187,7 @@ pub(super) fn tool_start_payload(
 
         let input_summary = command
             .filter(|_| category == ToolCategory::Execute)
-            .and_then(|command| {
-                sage_acp_core::command_summary::sanitize_command_summary(command).ok()
-            });
+            .and_then(|command| sage_acp_core::sanitize_command_summary(command).ok());
         (category, label, locations, input_summary)
     };
     Ok(NormalizedPayload::ToolCall {

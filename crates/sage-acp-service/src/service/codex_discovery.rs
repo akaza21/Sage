@@ -3,10 +3,11 @@ use std::time::{Duration, Instant};
 
 use crate::ipc::{CodexDiscoveryResponse, GetCodexDiscoveryRequest};
 use sage_binding_codex::{
-    AdmittedCodexBinding, AdmittedDiscovery, CodexBindingRegistration, CodexProjectRootAuthority,
-    discover_admitted,
+    AdmittedCodexBinding, AdmittedDiscovery, CodexBindingRegistration, CodexDiscoveryDeadline,
+    CodexDiscoveryRunError, CodexProjectRootAuthority, discover_admitted,
 };
-pub use sage_binding_codex::{CodexDiscoveryDeadline, CodexDiscoveryRunError};
+
+use super::codex_boundary::{CodexDiscoveryWindow, CodexRunError};
 
 use super::codex_operation::{ActiveCodexOperation, CodexOperationGate, PreparedCodexOperation};
 
@@ -67,6 +68,16 @@ impl CodexDiscoveryManager {
         &self,
         request: GetCodexDiscoveryRequest,
         project_root: CodexProjectRootAuthority,
+        deadline: CodexDiscoveryWindow,
+    ) -> Result<PreparedCodexDiscovery, CodexRunError> {
+        self.prepare_binding(request, project_root, deadline.binding())
+            .map_err(CodexRunError::from)
+    }
+
+    fn prepare_binding(
+        &self,
+        request: GetCodexDiscoveryRequest,
+        project_root: CodexProjectRootAuthority,
         deadline: CodexDiscoveryDeadline,
     ) -> Result<PreparedCodexDiscovery, CodexDiscoveryRunError> {
         deadline.ensure_operation()?;
@@ -119,12 +130,13 @@ impl CodexDiscoveryManager {
     pub fn discover(
         &self,
         prepared: PreparedCodexDiscovery,
-    ) -> Result<CodexDiscoveryResponse, CodexDiscoveryRunError> {
+    ) -> Result<CodexDiscoveryResponse, CodexRunError> {
         self.discover_with(prepared, |binding, root, epoch, deadline, active| {
             discover_admitted(binding, root, epoch, deadline, |control| {
                 active.register_control(control)
             })
         })
+        .map_err(CodexRunError::from)
     }
 
     fn discover_with(
@@ -415,7 +427,7 @@ mod tests {
     use super::*;
     use crate::ipc::CodexDiscoveryAccount;
     use crate::service::codex_operation::CodexOperationCancellation;
-    use sage_acp_core::transport::{Frame, FrameWriteOutcome, OutboundFrame};
+    use sage_acp_core::{Frame, FrameWriteOutcome, OutboundFrame};
     use sage_acp_protocol::{
         contract::{ProjectGeneration, RequiredText, RuntimeEpoch, SageProjectId, SageRootId},
         intent::{BindingId, ModelId},
@@ -871,14 +883,14 @@ mod tests {
             .unwrap(),
         );
         let prepared = manager
-            .prepare(request, root, CodexDiscoveryDeadline::new().unwrap())
+            .prepare(request, root, CodexDiscoveryWindow::new().unwrap())
             .unwrap();
 
         manager.invalidate();
 
         assert_eq!(
             manager.discover(prepared).unwrap_err(),
-            CodexDiscoveryRunError::Drift
+            CodexRunError::Drift
         );
     }
 
@@ -904,11 +916,11 @@ mod tests {
             .prepare(
                 request.clone(),
                 root.clone_for_test(),
-                CodexDiscoveryDeadline::new().unwrap(),
+                CodexDiscoveryWindow::new().unwrap(),
             )
             .unwrap();
         let second = manager
-            .prepare(request, root, CodexDiscoveryDeadline::new().unwrap())
+            .prepare(request, root, CodexDiscoveryWindow::new().unwrap())
             .unwrap();
         assert!(first.owns_flight);
         assert!(!second.owns_flight);
@@ -917,11 +929,11 @@ mod tests {
         let worker = thread::spawn(move || owner.discover(first));
         assert_eq!(
             manager.discover(second),
-            Err(CodexDiscoveryRunError::BindingUnavailable)
+            Err(CodexRunError::BindingUnavailable)
         );
         assert_eq!(
             worker.join().unwrap(),
-            Err(CodexDiscoveryRunError::BindingUnavailable)
+            Err(CodexRunError::BindingUnavailable)
         );
         assert!(manager.gate.prepare().is_ok());
     }
@@ -929,7 +941,7 @@ mod tests {
     #[cfg(windows)]
     fn admitted_joined_flight(
         label: &str,
-        deadline: CodexDiscoveryDeadline,
+        deadline: CodexDiscoveryWindow,
     ) -> (
         Arc<CodexDiscoveryManager>,
         PreparedCodexDiscovery,
@@ -971,7 +983,7 @@ mod tests {
     #[test]
     fn a_timed_out_joined_waiter_does_not_cancel_the_owners_discovery() {
         let (manager, owner, joined) =
-            admitted_joined_flight("joined-timeout", CodexDiscoveryDeadline::new().unwrap());
+            admitted_joined_flight("joined-timeout", CodexDiscoveryWindow::new().unwrap());
         manager.cancellation(&joined)();
         let response = manager.discover(owner).unwrap();
         assert_eq!(manager.discover(joined).unwrap(), response);
@@ -981,22 +993,19 @@ mod tests {
     #[test]
     fn a_joined_discovery_flight_refuses_a_completed_catalog_after_project_invalidation() {
         let (manager, owner, joined) =
-            admitted_joined_flight("joined-invalidated", CodexDiscoveryDeadline::new().unwrap());
+            admitted_joined_flight("joined-invalidated", CodexDiscoveryWindow::new().unwrap());
         assert!(manager.discover(owner).is_ok());
 
         manager.invalidate();
 
-        assert_eq!(
-            manager.discover(joined).unwrap_err(),
-            CodexDiscoveryRunError::Drift
-        );
+        assert_eq!(manager.discover(joined).unwrap_err(), CodexRunError::Drift);
     }
 
     #[cfg(windows)]
     #[test]
     fn a_joined_discovery_flight_refuses_a_completed_catalog_after_its_own_deadline_expires() {
         let (manager, owner, mut joined) =
-            admitted_joined_flight("joined-expired", CodexDiscoveryDeadline::new().unwrap());
+            admitted_joined_flight("joined-expired", CodexDiscoveryWindow::new().unwrap());
         assert!(manager.discover(owner).is_ok());
         joined.deadline = CodexDiscoveryDeadline::for_test(Duration::ZERO, Duration::ZERO);
         assert_eq!(
@@ -1006,7 +1015,7 @@ mod tests {
 
         assert_eq!(
             manager.discover(joined).unwrap_err(),
-            CodexDiscoveryRunError::Timeout
+            CodexRunError::Timeout
         );
     }
 

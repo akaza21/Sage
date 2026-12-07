@@ -1,6 +1,7 @@
-use sage_acp_core::payload::PayloadWriter;
-pub(super) use sage_acp_core::payload::{PayloadMeasurement, hex};
+use sage_acp_core::PayloadWriter;
+pub(super) use sage_acp_core::{PayloadMeasurement, hex};
 use sage_acp_protocol::intent::{NormalizedPayload, SafeResourceLocation};
+use sage_acp_store::EncodedItemPayload;
 use sage_core::limits::LIMITS;
 
 use super::{error::AdapterPumpError, events::DurableAdapterEvent};
@@ -152,6 +153,14 @@ pub(super) fn payload_measure(
     finish(writer).map(|(_, measurement)| measurement)
 }
 
+pub(super) fn payload_encode(
+    payload: &NormalizedPayload,
+) -> Result<EncodedItemPayload, AdapterPumpError> {
+    #[cfg(test)]
+    PAYLOAD_HASH_COUNT.with(|c| c.set(c.get().saturating_add(1)));
+    EncodedItemPayload::encode(payload).map_err(|_| AdapterPumpError::BatchCapacity)
+}
+
 pub(super) fn finalize_event_payload(
     event: &mut DurableAdapterEvent,
 ) -> Result<Option<usize>, AdapterPumpError> {
@@ -159,9 +168,22 @@ pub(super) fn finalize_event_payload(
         DurableAdapterEvent::Item {
             payload,
             payload_digest,
+            encoded_payload,
             ..
+        } => {
+            if let Some(encoded) = encoded_payload {
+                return Ok(Some(encoded.len()));
+            }
+            if !payload_digest.is_empty() {
+                return Ok(None);
+            }
+            let encoded = payload_encode(payload)?;
+            *payload_digest = encoded.digest().to_owned();
+            let bytes = encoded.len();
+            *encoded_payload = Some(encoded);
+            return Ok(Some(bytes));
         }
-        | DurableAdapterEvent::ChildThreadItem {
+        DurableAdapterEvent::ChildThreadItem {
             payload,
             payload_digest,
             ..

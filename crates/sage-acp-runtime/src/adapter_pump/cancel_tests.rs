@@ -17,7 +17,7 @@ async fn ingest_permissions(
     let batches = (0..count)
         .map(|ordinal| owned(vec![permission_event(ordinal)], Vec::new()))
         .collect();
-    let (mut pump, shared) = build_pump(batches);
+    let (mut pump, shared) = pump_with_queue(batches, super::super::egress::queue().unwrap());
     for _ in 0..count {
         pump.push_stdout_chunk(b"{}\n", 10).await.unwrap();
     }
@@ -37,10 +37,7 @@ impl EgressTransport for Capture {
 #[test]
 fn exact_limit_cancels_each_original_id_after_every_durable_commit() {
     runtime().block_on(async {
-        let limit = LIMITS
-            .queues
-            .server_requests_per_session
-            .min(LIMITS.queues.egress_control_frames_inside_total) as usize;
+        let limit = LIMITS.queues.server_requests_per_session as usize;
         let (mut pump, shared) = ingest_permissions(limit).await;
         shared.0.lock().unwrap().log.clear();
 

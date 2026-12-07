@@ -1,7 +1,7 @@
 #[cfg(all(any(test, feature = "test-support"), windows))]
 use std::sync::Arc;
 
-use sage_acp_core::runtime::RuntimeFactory;
+use sage_acp_core::RuntimeFactory;
 use sage_acp_protocol::intent::CapabilitySnapshotV1;
 use sage_binding_codex::CodexRuntimeFactory;
 
@@ -13,7 +13,7 @@ use sage_binding_codex::AdmittedCodexBinding;
 pub(super) fn launch_factory(
     binding: AdmittedBinding,
     root: BindingProjectRoot,
-    mcp: sage_acp_core::mcp::McpAdmission,
+    mcp: sage_acp_core::McpAdmission,
 ) -> Box<dyn RuntimeFactory> {
     let (AdmittedBinding::Codex(binding), BindingProjectRoot::Codex(root)) = (binding, root) else {
         unreachable!("curated Codex record receives only Codex admission and root authority")
@@ -47,7 +47,7 @@ pub(super) fn binding(binding: &AdmittedBinding) -> Option<&Arc<AdmittedCodexBin
 #[cfg(all(test, windows))]
 mod browser_mcp_tests {
     use super::*;
-    use sage_acp_core::mcp::McpAdmission;
+    use sage_acp_core::McpAdmission;
     use sage_acp_protocol::contract::{
         ProjectGeneration, RuntimeEpoch, SageAgentSessionId, SageProjectId, SageRootId,
     };

@@ -1,4 +1,4 @@
-use sage_acp_core::adapter::{AdapterBatch, AdapterEvent, AdapterRuntimeError};
+use sage_acp_core::{AdapterBatch, AdapterEvent, AdapterRuntimeError};
 use sage_acp_protocol::{
     contract::RequiredText,
     intent::session_event::{SessionNotice, SessionNoticeLevel, SessionScopedEvent},

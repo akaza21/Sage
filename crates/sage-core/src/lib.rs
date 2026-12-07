@@ -9,8 +9,10 @@
 pub mod artifacts;
 pub mod blocking;
 pub mod bounded_read;
+pub mod browser_url;
 pub mod encoded_len;
 pub mod error;
+pub mod files;
 pub mod limits;
 pub mod rt;
 pub mod text;

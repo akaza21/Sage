@@ -7,7 +7,7 @@ pub(crate) struct AttachedTabPort<'a> {
     pub(super) lease: AttachmentLease,
 }
 
-impl attached::AttachedTabFactory<AppSessionContext> for AttachmentLanes<NativeDevtools> {
+impl sage_acp_service::AttachedTabFactory<AppSessionContext> for AttachmentLanes<NativeDevtools> {
     type Port<'a> = AttachedTabPort<'a>;
 
     fn port<'a>(

@@ -9,27 +9,22 @@ use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 
 const MAX_ATTACHMENTS: usize = 8;
 const MAX_RETIRED: usize = 4;
-pub(crate) const MAX_POPUP_TABS_PER_SESSION: usize = 2;
-pub const MAX_AGENT_TABS_PER_SESSION: usize = 8;
 mod agent;
-mod control;
+pub(crate) mod control;
 #[cfg(test)]
 mod control_tests;
 #[cfg(test)]
 mod detach_tests;
-mod developer;
+pub(crate) mod developer;
 mod pinned;
 #[cfg(test)]
 mod pinned_tests;
-mod popup;
-mod resources;
-pub use control::AgentControl;
-#[cfg(windows)]
-pub use developer::DeveloperCommand;
-pub use popup::AgentAction;
-#[cfg(windows)]
-pub use resources::DeveloperScope;
-pub use resources::DiagnosticScope;
+pub(crate) mod popup;
+pub(crate) mod resources;
+pub(crate) mod types;
+#[cfg(test)]
+pub(crate) use control::AgentControl;
+pub(crate) use resources::DiagnosticScope;
 
 #[derive(Clone)]
 pub struct AttachmentLease {

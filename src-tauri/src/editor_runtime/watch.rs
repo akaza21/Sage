@@ -12,7 +12,7 @@ use tauri::{Emitter, Manager};
 
 use crate::state::AppState;
 use sage_domain::resource::ResourceRef;
-use sage_workbench_store::project_registry::ProjectRegistryStore;
+use sage_workbench_store::ProjectRegistryStore;
 
 pub(crate) const EDITOR_EXTERNAL_WATCH_EVENT: &str = "editor-external-watch-v1";
 

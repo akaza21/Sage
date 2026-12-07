@@ -22,7 +22,7 @@ const COMMAND_MARKER: &str = "/s1/js-command-ran";
 const NEXT_BLOB_MARKER: &str = "/s1/js-next-blob-ran";
 const PROBE: &str = include_str!("../../testdata/native-lane/ipc-probe.js");
 
-pub fn run(lane: &Lane, site: &Site, report: &mut Report, opener: &str) {
+pub(crate) fn run(lane: &Lane, site: &Site, report: &mut Report, opener: &str) {
     let tabs = lane.tabs();
     let popups = lane.native_popups();
     let abandoned = lane.abandoned_popups();

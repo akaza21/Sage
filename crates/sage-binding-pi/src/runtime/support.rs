@@ -1,4 +1,4 @@
-use sage_acp_core::adapter::{
+use sage_acp_core::{
     AdapterBatch, AdapterBatchBuilder, AdapterEgress, AdapterEvent, AdapterRuntimeError,
 };
 use sage_acp_protocol::{
@@ -56,7 +56,7 @@ impl PiRuntime {
         outputs: Vec<AdapterOutput>,
         staged: Option<AdapterEgress>,
         request_digest: [u8; 32],
-        resources: &dyn sage_acp_core::adapter::ResourceMapper,
+        resources: &dyn sage_acp_core::ResourceMapper,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
         if outputs.len() > LIMITS.queues.journal_facts_per_transaction as usize {
             return Err(AdapterRuntimeError::BatchCount);
@@ -122,7 +122,7 @@ impl PiRuntime {
         &mut self,
         output: AdapterOutput,
         request_digest: [u8; 32],
-        resources: &dyn sage_acp_core::adapter::ResourceMapper,
+        resources: &dyn sage_acp_core::ResourceMapper,
         extra: &mut Option<AdapterEvent>,
     ) -> Result<(Option<AdapterEvent>, Option<AdapterEgress>), AdapterRuntimeError> {
         let pair = match output {
@@ -348,7 +348,7 @@ impl PiRuntime {
             ),
             AdapterOutput::Title(title) => (
                 Some(
-                    sage_acp_core::session_title::harness_title_event(&title)
+                    sage_acp_core::harness_title_event(&title)
                         .map_or(AdapterEvent::IgnoredLate, |event| self.session_event(event)),
                 ),
                 None,

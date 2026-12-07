@@ -4,9 +4,8 @@ use crate::projection::BrowserOperationProjection;
 
 use super::{StoreError, history::TurnRow};
 
-pub mod validation;
-pub mod write;
-pub use write::{finish, recover_started, start};
+pub(crate) mod validation;
+pub(crate) mod write;
 
 #[cfg(test)]
 mod tests;

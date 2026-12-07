@@ -10,7 +10,7 @@ use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewWindow, W
 use tracing::warn;
 
 use crate::state::AppState;
-use sage_workbench_store::settings_store::{SettingsStore, WindowPlacement};
+use sage_workbench_store::{SettingsStore, WindowPlacement};
 
 const MIN_CLAMPED_WIDTH: u32 = 640;
 const MIN_CLAMPED_HEIGHT: u32 = 420;

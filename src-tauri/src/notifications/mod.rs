@@ -4,10 +4,12 @@ mod visibility;
 
 use crate::state::AppState;
 pub(crate) use commands::*;
-use sage_acp_service::ipc::ProjectionChangedV1;
+use sage_acp_core::ProjectionChangedV1;
 use sage_db::database::Database;
-use sage_workbench_store::notifications::receipts::{self, Event};
-use sage_workbench_store::settings_store::NotificationPreference;
+use sage_workbench_store::NotificationPreference;
+use sage_workbench_store::{
+    ReceiptEvent as Event, claim_notification_receipt, receipt_target, retire_pending_receipts,
+};
 use std::sync::{
     Arc, Mutex, OnceLock,
     atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering},
@@ -72,7 +74,7 @@ pub(crate) fn start(app: &tauri::AppHandle) {
     ) else {
         return;
     };
-    if receipts::retire_pending(&state.database.connection()).is_err() {
+    if retire_pending_receipts(&state.database.connection()).is_err() {
         tracing::warn!("stale turn notification receipts could not be retired");
     }
     let enabled = state.settings.notification_preference().ok()
@@ -89,7 +91,7 @@ impl Notifications {
         if self.enabled.swap(enabled, Ordering::AcqRel) || !enabled {
             return;
         }
-        if receipts::retire_pending(&database.connection()).is_err() {
+        if retire_pending_receipts(&database.connection()).is_err() {
             tracing::warn!("turn notification receipts could not be retired");
         }
         platform::prepare(app);
@@ -146,7 +148,7 @@ fn announce(app: &tauri::AppHandle, notice: &ProjectionChangedV1) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
     };
-    let Ok(claims) = receipts::claim(&state.database.connection(), notice) else {
+    let Ok(claims) = claim_notification_receipt(&state.database.connection(), notice) else {
         tracing::warn!("turn notification receipt failed");
         return;
     };
@@ -169,7 +171,7 @@ fn should_show(app: &tauri::AppHandle, id: i64) -> bool {
     let Some(state) = app.try_state::<AppState>() else {
         return false;
     };
-    let Ok(Some(target)) = receipts::target(&state.database.connection(), id) else {
+    let Ok(Some(target)) = receipt_target(&state.database.connection(), id) else {
         return false;
     };
     let Some(window) = app.get_webview_window("main") else {
@@ -189,7 +191,7 @@ fn clicked(app: &tauri::AppHandle, id: i64, activation: Option<String>) {
         return;
     };
     if !matches!(
-        receipts::target(&state.database.connection(), id),
+        receipt_target(&state.database.connection(), id),
         Ok(Some(_))
     ) {
         return;

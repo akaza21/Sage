@@ -9,7 +9,7 @@ use crate::{
     site::Site,
 };
 
-pub fn run(lane: &Lane, site: &Site, report: &mut Report) {
+pub(crate) fn run(lane: &Lane, site: &Site, report: &mut Report) {
     report.section("Device DPR changes resolution without magnifying the native view");
     let result = check_devices(lane, site, report);
     report.check("device.completed", result.is_ok(), format!("{result:?}"));

@@ -12,9 +12,9 @@ pub(crate) const CLEAR_FAILED: &str = "Sage could not clear the copied password 
 const SALT_LEN: usize = 16;
 
 #[cfg(windows)]
-pub mod windows;
+pub(crate) mod windows;
 #[cfg(windows)]
-pub use windows::{clear_due, copy_concealed};
+pub(crate) use windows::clear_due;
 
 #[derive(Clone)]
 pub struct CopiedText {

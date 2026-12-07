@@ -2,14 +2,14 @@ use std::cell::Cell;
 
 use serde_json::{Value, json};
 
-use sage_acp_core::adapter::NoResources as ForeignResources;
+use sage_acp_core::NoResources as ForeignResources;
+use sage_acp_core::ResourceMapper;
 use sage_acp_protocol::intent::{
     FileChangeOperation, NormalizedPayload, SafeResourceLocation, SafeResourceRef,
     UnavailableResourceReason,
 };
 use sage_binding_acp::{
-    StandardAcpProfile, profile_for,
-    translator::{AdapterEvent, ResourceMapper, StandardAcpTranslator},
+    StandardAcpEvent as AdapterEvent, StandardAcpProfile, StandardAcpTranslator, profile_for,
 };
 
 const PARKED_DIFFS: usize = 16;

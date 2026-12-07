@@ -1,5 +1,5 @@
 use std::fs::File;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
@@ -8,6 +8,7 @@ use std::time::Instant;
 use crate::redaction::{SafeDiagnostic, SafeStderrDiagnostic, StderrRing};
 use crate::transport::{
     Frame, FrameError, FrameWriteOutcome, IncrementalFrameDecoder, OutboundFrame,
+    write_json_line_blocking,
 };
 use sage_core::limits::LIMITS;
 
@@ -26,16 +27,7 @@ impl StdinEndpoint {
         let Some(output) = self.0.as_mut() else {
             return FrameWriteOutcome::ZeroByteFailure;
         };
-        let payload = frame.payload();
-        match output
-            .write_all(payload)
-            .and_then(|()| output.write_all(b"\n"))
-            .and_then(|()| output.flush())
-        {
-            Ok(()) => FrameWriteOutcome::Complete,
-            Err(_) if payload.is_empty() => FrameWriteOutcome::ZeroByteFailure,
-            Err(_) => FrameWriteOutcome::DeliveryUnknown { bytes_written: 0 },
-        }
+        write_json_line_blocking(output, frame)
     }
 
     pub fn close(&mut self) {

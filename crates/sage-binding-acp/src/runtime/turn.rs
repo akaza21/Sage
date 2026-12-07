@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use sage_acp_core::adapter::{AdapterEgress, AdapterRuntimeError};
+use sage_acp_core::{AdapterEgress, AdapterRuntimeError};
 use sage_acp_protocol::contract::RequiredText;
 
 use super::{
@@ -10,7 +10,7 @@ use super::{
 impl StandardAcpRuntime {
     pub(super) fn prompt(
         &mut self,
-        prompt: sage_acp_core::prompt::Prompt,
+        prompt: sage_acp_core::Prompt,
         client_message_id: RequiredText<512>,
         access_mode: sage_acp_protocol::access_mode::SessionAccessMode,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
@@ -38,12 +38,9 @@ impl StandardAcpRuntime {
         } else {
             prompt.as_str()
         };
-        let blocks = sage_acp_core::prompt::prompt_blocks_with_text(
-            &prompt,
-            wire_text,
-            self.capabilities.as_ref(),
-        )
-        .map_err(|_| AdapterRuntimeError::UnsupportedCommand)?;
+        let blocks =
+            sage_acp_core::prompt_blocks_with_text(&prompt, wire_text, self.capabilities.as_ref())
+                .map_err(|_| AdapterRuntimeError::UnsupportedCommand)?;
         if self.close_pending {
             return Err(AdapterRuntimeError::Operation);
         }
@@ -96,15 +93,14 @@ impl StandardAcpRuntime {
 
     pub(super) fn prompt_with_mode(
         &mut self,
-        prompt: sage_acp_core::prompt::Prompt,
+        prompt: sage_acp_core::Prompt,
         client_message_id: RequiredText<512>,
         access_mode: sage_acp_protocol::access_mode::SessionAccessMode,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
         self.config_hydrating = false;
         let target_mode = if self.profile.mode_governed_access {
-            let mode =
-                sage_acp_core::access_policy::session_mode(self.profile.binding_id, access_mode)
-                    .ok_or(AdapterRuntimeError::UnsupportedCommand)?;
+            let mode = sage_acp_core::session_mode(self.profile.binding_id, access_mode)
+                .ok_or(AdapterRuntimeError::UnsupportedCommand)?;
             Some(mode)
         } else {
             if matches!(
@@ -196,7 +192,7 @@ impl StandardAcpRuntime {
         }))?;
         Ok(AdapterEgress::new(
             frame,
-            sage_acp_core::adapter::EgressToken::cancel_notification(),
+            sage_acp_core::EgressToken::cancel_notification(),
         ))
     }
 
@@ -250,7 +246,7 @@ impl StandardAcpRuntime {
 
     pub(super) fn flush_deferred_cancel(
         &mut self,
-    ) -> Result<Option<sage_acp_core::adapter::AdapterBatch>, AdapterRuntimeError> {
+    ) -> Result<Option<sage_acp_core::AdapterBatch>, AdapterRuntimeError> {
         let should_cancel = self
             .active
             .as_mut()
@@ -267,15 +263,15 @@ impl StandardAcpRuntime {
             return Ok(None);
         }
         let egress = self.cancel()?;
-        sage_acp_core::adapter::AdapterBatch::new(Vec::new(), vec![egress]).map(Some)
+        sage_acp_core::AdapterBatch::new(Vec::new(), vec![egress]).map(Some)
     }
 }
 
 fn is_leading_slash_for_session(
-    prompt: &sage_acp_core::prompt::Prompt,
-    commands: Option<&std::sync::Arc<sage_acp_core::command_list::CommandState>>,
+    prompt: &sage_acp_core::Prompt,
+    commands: Option<&std::sync::Arc<sage_acp_core::CommandState>>,
 ) -> bool {
-    if sage_acp_core::prompt::is_leading_slash_command(prompt) {
+    if sage_acp_core::is_leading_slash_command(prompt) {
         return true;
     }
     let Some(name) = prompt

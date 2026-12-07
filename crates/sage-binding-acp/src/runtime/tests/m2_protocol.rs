@@ -3,10 +3,8 @@ use std::{path::PathBuf, sync::Arc};
 use serde_json::{Value, json};
 
 use sage_acp_core::{
-    adapter::{AdapterCommand, AdapterEvent, AdapterRuntimeError, HarnessAdapter},
-    goal::{NativeRead, NativeRpcReply},
-    runtime::NativeRuntime,
-    test_support::{json_frame, prompt_command},
+    AdapterCommand, AdapterEvent, AdapterRuntimeError, HarnessAdapter, NativeRead, NativeRpcReply,
+    NativeRuntime, test_support::json_frame, test_support::prompt_command,
 };
 use sage_acp_protocol::{
     access_mode::SessionAccessMode,
@@ -1197,7 +1195,7 @@ fn idle_config_and_mode_mutations_emit_only_idle_admissible_events_and_morph_eff
 #[test]
 fn command_channel_publish_reannounces_commands_received_during_activation() {
     let mut fix = antigravity_runtime("commands-publish");
-    let commands = Arc::new(sage_acp_core::command_list::CommandChannel::default());
+    let commands = Arc::new(sage_acp_core::CommandChannel::default());
     let notices = Arc::new(std::sync::Mutex::new(Vec::<u64>::new()));
     let notices_sink = Arc::clone(&notices);
     commands.set_sink(Arc::new(move |notice| {

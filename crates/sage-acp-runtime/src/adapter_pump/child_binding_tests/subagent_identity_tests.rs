@@ -1,5 +1,5 @@
 use super::*;
-use sage_acp_store::{projection::ItemContent, store::load_chat_page};
+use sage_acp_store::{ItemContent, load_chat_page};
 
 #[test]
 fn named_and_unnamed_subagent_states_survive_shared_pump_and_sqlite_reopen() {
@@ -12,7 +12,7 @@ fn named_and_unnamed_subagent_states_survive_shared_pump_and_sqlite_reopen() {
             external_turn_id: Some(ExternalId::new("turn", "turn-1").unwrap()),
             client_message_id: message(),
         });
-        let prompt = adapter.command(prompt_cmd("Inspect only", message(), sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly)).unwrap();
+        let prompt = adapter.command(sage_acp_core::test_support::prompt_command("Inspect only", message().as_str(), sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly)).unwrap();
         adapter.ingest(&codex_frame(serde_json::json!({
             "id":codex_request_id(&prompt),"result":{"turn":{"id":"turn-1"}}
         })), &Mapper).unwrap();
@@ -49,7 +49,7 @@ fn named_and_unnamed_subagent_states_survive_shared_pump_and_sqlite_reopen() {
                 .run_to_completion(256, std::time::Duration::ZERO, None).unwrap();
         }
         drop(database);
-        let reopened = sage_acp_store::migration::open_or_migrate(&path).unwrap();
+        let reopened = sage_acp_store::open_or_migrate(&path).unwrap();
         let page = load_chat_page(&reopened, SageProjectId::parse("project-one").unwrap(),
             SageChatId::parse("chat-one").unwrap(), None).unwrap();
         let rows = page.turns.as_slice()[0].items.as_slice().iter()

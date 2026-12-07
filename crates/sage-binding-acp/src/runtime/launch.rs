@@ -1,9 +1,6 @@
 use std::ffi::OsString;
 
-use sage_acp_core::{
-    process::{BoundedEnvironment, LaunchSpec},
-    {adapter::AdapterRuntimeError, runtime::LaunchableRuntime},
-};
+use sage_acp_core::{AdapterRuntimeError, BoundedEnvironment, LaunchSpec, LaunchableRuntime};
 
 use super::{
     super::{
@@ -44,7 +41,7 @@ impl LaunchableRuntime for StandardAcpRuntime {
             for extra in self
                 .additional_project_roots
                 .iter()
-                .take(sage_acp_core::native_launch::MAX_ADDITIONAL_DIRS)
+                .take(sage_acp_core::MAX_ADDITIONAL_DIRS)
             {
                 extra
                     .revalidate()

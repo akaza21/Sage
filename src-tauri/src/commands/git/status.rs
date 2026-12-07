@@ -2,7 +2,7 @@ use tauri::State;
 
 use crate::state::AppState;
 use sage_domain::{editor::FileDiff, repository::ProjectRepositoryStatus, resource::ResourceRef};
-use sage_workbench_store::project_registry::ProjectRegistryStore;
+use sage_workbench_store::ProjectRegistryStore;
 use sage_workspace::Workspace;
 
 #[tauri::command]

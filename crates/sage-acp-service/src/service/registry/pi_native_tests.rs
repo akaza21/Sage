@@ -9,7 +9,7 @@ fn the_registry_routes_pi_to_its_curated_read_only_binding() {
     assert!(!record.admission_available());
     registry
         .pi_admission()
-        .apply_discovery(sage_acp_core::harness_discovery::PiLaunchDiscovery::Absent);
+        .apply_discovery(sage_acp_core::PiLaunchDiscovery::Absent);
     assert_eq!(
         record.unavailable_reason(),
         Some(sage_domain::harness::HarnessUnavailableReason::CandidateInvalid)
@@ -19,7 +19,7 @@ fn the_registry_routes_pi_to_its_curated_read_only_binding() {
 
 #[test]
 fn isolated_titles_require_the_characterised_pi_build() {
-    use sage_acp_core::harness_discovery::{DiscoveredPiLaunch, PiLaunchDiscovery};
+    use sage_acp_core::{DiscoveredPiLaunch, PiLaunchDiscovery};
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../work")
         .join(format!("pi-title-registry-{}", uuid::Uuid::new_v4()));
@@ -38,14 +38,17 @@ fn isolated_titles_require_the_characterised_pi_build() {
                 package_version: version.into(),
                 node_version: "22.19.0".into(),
                 node_engine: ">=22.19.0".into(),
-                node_sha256: sage_acp_core::harness_discovery::sha256_file(&node).unwrap(),
-                entrypoint_sha256: sage_acp_core::harness_discovery::sha256_file(&entry).unwrap(),
+                node_sha256: sage_acp_core::sha256_file(&node).unwrap(),
+                entrypoint_sha256: sage_acp_core::sha256_file(&entry).unwrap(),
             })));
         let record = registry
             .resolve("pi-rpc")
             .unwrap_or_else(|_| panic!("admitted Pi"));
         assert_eq!(
-            matches!(record.title_capability(), TitleCapability::GenerateIsolated),
+            matches!(
+                record.title_capability(),
+                sage_acp_core::TitleCapability::GenerateIsolated
+            ),
             isolated
         );
     }

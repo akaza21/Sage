@@ -1,12 +1,13 @@
 use std::collections::{HashMap, HashSet};
 
+use crate::image_artifacts::verify_image_reference;
 use rusqlite::{OptionalExtension, params};
 use sage_core::{
     error::{AppError, AppResult},
     time::now_millis,
 };
 use sage_db::{database::Database, error::SqliteResultExt};
-use sage_images::{attachment::ImageAttachedContext, verify_image_reference};
+use sage_images::attachment::ImageAttachedContext;
 
 pub fn replace_chat_queued_prompts_store(
     database: &Database,

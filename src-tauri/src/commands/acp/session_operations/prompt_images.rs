@@ -1,18 +1,13 @@
 use std::sync::Arc;
 
 use crate::state::AppState;
-use sage_acp_core::prompt_images::{
-    ImagePreview, ImageRefusal, PromptImage, PromptImages, admit_sizes,
-};
+use sage_acp_core::Prompt;
+use sage_acp_core::{ImagePreview, ImageRefusal, PromptImage, PromptImages, admit_sizes};
 use sage_acp_protocol::{
     contract::{SageAgentSessionId, SageChatId, SageProjectId},
     intent::ImageMediaType,
 };
-use sage_acp_service::{
-    attached_context::{AttachedContext, AttachedContexts},
-    ipc::{AcpIpcError, AcpUnavailableReason},
-    transcript_quote::Prompt,
-};
+use sage_acp_service::{AcpIpcError, AcpUnavailableReason, AttachedContext, AttachedContexts};
 
 use super::super::errors::{internal_error, safe_message, store_error};
 #[cfg(test)]
@@ -39,7 +34,7 @@ fn unsupported() -> AcpIpcError {
 }
 
 pub(super) fn admit_elements(contexts: &AttachedContexts) -> Result<(), AcpIpcError> {
-    sage_acp_service::attached_context::admit_browser_elements(contexts).map_err(|refusal| {
+    sage_acp_service::admit_browser_elements(contexts).map_err(|refusal| {
         AcpIpcError::InvalidRequest {
             message: safe_message(refusal.message()),
         }
@@ -105,7 +100,7 @@ pub(super) async fn attach(
 }
 
 fn prompt_bounds(binding_id: &str) -> (sage_images::Bounds, usize) {
-    sage_acp_service::service::registry::prompt_image_bounds(binding_id)
+    sage_acp_service::prompt_image_bounds(binding_id)
 }
 
 fn text(message: String) -> sage_acp_protocol::contract::SafeText<8192> {
@@ -138,9 +133,15 @@ fn load(
     images
         .iter()
         .map(|image| {
-            sage_images::verify_image_reference(&connection, root, project_id, chat_id, image)
-                .map(|bytes| (image.media_type, bytes))
-                .map_err(|_| gone())
+            sage_workbench_store::verify_image_reference(
+                &connection,
+                root,
+                project_id,
+                chat_id,
+                image,
+            )
+            .map(|bytes| (image.media_type, bytes))
+            .map_err(|_| gone())
         })
         .collect()
 }
@@ -216,7 +217,7 @@ pub(super) fn retire(
         return;
     };
     let ids: Vec<&str> = artifact_ids.iter().map(String::as_str).collect();
-    let _ = sage_images::retire_sent_images(
+    let _ = sage_workbench_store::retire_sent_images(
         &state.database.connection(),
         root,
         project_id.as_str(),

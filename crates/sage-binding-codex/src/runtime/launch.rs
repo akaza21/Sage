@@ -2,9 +2,8 @@ use std::ffi::OsString;
 
 use super::CodexRuntime;
 use sage_acp_core::{
-    adapter::AdapterRuntimeError,
-    native_launch::{contained_launch_spec, digest_identity},
-    process::{ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec},
+    AdapterRuntimeError, ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec,
+    contained_launch_spec, digest_identity,
 };
 
 impl CodexRuntime {
@@ -46,7 +45,7 @@ impl CodexRuntime {
                 entrypoint.sha256,
                 entrypoint.byte_len,
                 |directory, manifest| {
-                    sage_acp_core::harness_discovery::npm_package_bin_from_manifest(
+                    sage_acp_core::npm_package_bin_from_manifest(
                         directory,
                         "@openai/codex",
                         "codex",

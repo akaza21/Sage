@@ -47,7 +47,7 @@ pub(super) fn observe_runner(
     runner: &Arc<LiveRunnerHandle>,
     recovery: &Arc<std::sync::Mutex<Option<PendingCodexRecovery>>>,
     active: Arc<std::sync::Mutex<Option<ActiveCodexOperation>>>,
-    files: Arc<std::sync::Mutex<crate::attached_context::files::FileStages>>,
+    files: Arc<std::sync::Mutex<crate::service::prompt_files::FileStages>>,
     host: Option<Arc<dyn AcpHost>>,
     #[cfg(any(debug_assertions, feature = "diagnostics"))] identity: Arc<
         crate::service::runtime_identity::CodexRuntimeIdentityLedger,

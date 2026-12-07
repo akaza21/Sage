@@ -9,11 +9,8 @@ use serde_json::{Value, json};
 use super::{ROOT, Record, frame, projection};
 use crate::transcript_quote::Prompt;
 use sage_acp_core::{
-    adapter::{
-        AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, AdapterRuntimeError,
-        EgressResolution, HarnessAdapter, ResourceMapper,
-    },
-    prompt_images::{ImagePreview, PromptImage, PromptImages},
+    AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, AdapterRuntimeError,
+    EgressResolution, HarnessAdapter, ImagePreview, PromptImage, PromptImages, ResourceMapper,
 };
 use sage_acp_protocol::{
     access_mode::SessionAccessMode, contract::RequiredText, permissions::PermissionDecision,

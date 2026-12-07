@@ -2,7 +2,7 @@ use tauri::{AppHandle, Manager, RunEvent};
 use tracing::{info, warn};
 
 use crate::{browser::BrowserState, preview_lifecycle, state::AppState};
-use sage_workbench_store::side_chat_storage::SideChatStore;
+use sage_workbench_store::SideChatStore;
 
 #[path = "exit_cleanup.rs"]
 mod exit_cleanup;
@@ -87,7 +87,7 @@ pub(crate) fn handle_run_event(app_handle: &AppHandle, event: RunEvent) {
             .state::<BrowserState>()
             .clear_teardown_after_window_destroy();
         app_handle
-            .state::<sage_browser::passwords::PasswordsState>()
+            .state::<sage_browser::PasswordsState>()
             .clear_clipboard_on_exit();
         if let Some(voice) = app_handle.try_state::<crate::voice_input::VoiceInputState>() {
             voice.shutdown();
@@ -101,7 +101,7 @@ pub(crate) fn handle_run_event(app_handle: &AppHandle, event: RunEvent) {
         // the same budget the lanes' shutdown has.
         if !state
             .archive_releases
-            .wait_settled(sage_acp_service::service::explicit_close_deadline())
+            .wait_settled(sage_acp_service::explicit_close_deadline())
         {
             warn!("an archived Chat's runtime release did not settle before exit");
         }

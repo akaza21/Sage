@@ -4,6 +4,7 @@ use serde_json::Value;
 
 #[cfg(any(test, feature = "test-support"))]
 use super::claude::read_json;
+#[cfg(any(windows, test, feature = "test-support"))]
 use super::validation::authentic_descendant_file;
 
 pub(crate) const BIN_ENTRY_BYTES_MAX: usize = 256;
@@ -19,6 +20,7 @@ pub fn npm_package_bin(npm_root: &Path, package: &str, name: &str) -> Option<Pat
     npm_package_bin_from_manifest(npm_root, package, name, &manifest)
 }
 
+#[cfg(any(windows, test, feature = "test-support"))]
 pub fn npm_package_bin_from_manifest(
     npm_root: &Path,
     package: &str,

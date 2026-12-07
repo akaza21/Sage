@@ -1,7 +1,7 @@
 use super::*;
-use sage_acp_core::goal::NativeRpcReply;
+use sage_acp_core::NativeRpcReply;
 use sage_acp_protocol::scheduler::RuntimeOwner;
-use sage_acp_store::store::child_transcript::{
+use sage_acp_store::{
     ChildTranscriptScope, load_earlier_snapshot, load_snapshot, persist_snapshot,
 };
 
@@ -15,9 +15,7 @@ fn observed_child_wire(request_id: u64) -> Vec<u8> {
 }
 
 fn sqlite_child_owner(path: &std::path::Path) -> rusqlite::Connection {
-    let (connection, _) = sage_acp_store::migration::open_or_migrate(path)
-        .unwrap()
-        .into_parts();
+    let (connection, _) = sage_acp_store::open_or_migrate(path).unwrap().into_parts();
     connection.execute_batch(
         "INSERT INTO projects(id,name,created_at,updated_at,last_opened_at) VALUES('project-one','Project',1,1,1);
          INSERT INTO project_roots(id,project_id,absolute_path,canonical_key,ordinal) VALUES('root-one','project-one','C:/project','c:/project',0);
@@ -85,7 +83,7 @@ fn observed_wire_pump_snapshot_survives_reopen_without_mutating_parent_turn() {
         assert!(persist_snapshot(&mut connection, &foreign, &snapshot, 11).is_err());
         drop(connection);
 
-        let (mut reopened, _) = sage_acp_store::migration::open_or_migrate(&path).unwrap().into_parts();
+        let (mut reopened, _) = sage_acp_store::open_or_migrate(&path).unwrap().into_parts();
         assert_eq!(load_snapshot(&reopened, &scope).unwrap(), Some(snapshot.clone()));
         let parent_after: (String, i64, i64) = reopened.query_row(
             "SELECT state,revision,(SELECT COUNT(*) FROM items WHERE turn_id='turn-one') FROM turns WHERE id='turn-one'",
@@ -98,7 +96,7 @@ fn observed_wire_pump_snapshot_survives_reopen_without_mutating_parent_turn() {
         reopened.execute("UPDATE session_runtime_epochs SET state='exited',terminal_at=12,exit_kind='processExit' WHERE session_id='session-one' AND runtime_epoch=1", []).unwrap();
         assert!(persist_snapshot(&mut reopened, &scope, &snapshot, 13).is_err());
         drop(reopened);
-        let (restarted, _) = sage_acp_store::migration::open_or_migrate(&path).unwrap().into_parts();
+        let (restarted, _) = sage_acp_store::open_or_migrate(&path).unwrap().into_parts();
         assert_eq!(load_earlier_snapshot(&restarted, &scope).unwrap(), Some(snapshot));
         assert!(load_earlier_snapshot(&restarted, &foreign).unwrap().is_none());
         restarted.execute("DELETE FROM chat_session_heads WHERE chat_id='chat-one'", []).unwrap();
@@ -114,7 +112,7 @@ fn synthetic_child_item_flood_marks_retention_limit_without_dropping_admitted_it
         codex_protocol::{ChildItem, ChildTranscriptSnapshot, ChildTurn},
         lifecycle::ItemLifecycle,
     };
-    use sage_acp_store::store::{AdapterStoreOwner, ChildLiveItemCommand};
+    use sage_acp_store::{AdapterStoreOwner, ChildLiveItemCommand};
 
     let directory = std::env::temp_dir().join(format!("sage-cp18e-cap-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&directory).unwrap();
@@ -164,14 +162,7 @@ fn synthetic_child_item_flood_marks_retention_limit_without_dropping_admitted_it
         now_millis: 2,
     };
     let transaction = connection.transaction().unwrap();
-    assert!(
-        sage_acp_store::store::child_transcript::persist_live_item_in(
-            &transaction,
-            &owner,
-            &command
-        )
-        .unwrap()
-    );
+    assert!(sage_acp_store::persist_live_item_in(&transaction, &owner, &command).unwrap());
     transaction.commit().unwrap();
     let limited = load_snapshot(&connection, &scope).unwrap().unwrap();
     assert!(limited.retention_limited);
@@ -185,25 +176,11 @@ fn synthetic_child_item_flood_marks_retention_limit_without_dropping_admitted_it
     let mut foreign = owner.clone();
     foreign.external_session_id = ExternalId::new("parent", "foreign-parent").unwrap();
     let transaction = connection.transaction().unwrap();
-    assert!(
-        sage_acp_store::store::child_transcript::persist_live_item_in(
-            &transaction,
-            &foreign,
-            &command
-        )
-        .is_err()
-    );
+    assert!(sage_acp_store::persist_live_item_in(&transaction, &foreign, &command).is_err());
     transaction.rollback().unwrap();
     connection.execute("UPDATE session_runtime_epochs SET state='exited',terminal_at=3,exit_kind='processExit' WHERE session_id='session-one' AND runtime_epoch=1", []).unwrap();
     let transaction = connection.transaction().unwrap();
-    assert!(
-        sage_acp_store::store::child_transcript::persist_live_item_in(
-            &transaction,
-            &owner,
-            &command
-        )
-        .is_err()
-    );
+    assert!(sage_acp_store::persist_live_item_in(&transaction, &owner, &command).is_err());
     transaction.rollback().unwrap();
     assert_eq!(
         load_earlier_snapshot(&connection, &scope).unwrap(),
@@ -307,7 +284,7 @@ fn live_command_before_read_message_keeps_witnessed_order() {
 #[test]
 fn terminal_parent_turn_does_not_stop_bound_child_retention() {
     use sage_acp_protocol::lifecycle::ItemLifecycle;
-    use sage_acp_store::store::{AdapterStoreOwner, ChildLiveItemCommand};
+    use sage_acp_store::{AdapterStoreOwner, ChildLiveItemCommand};
     let directory = std::env::temp_dir().join(format!(
         "sage-cp18e-terminal-parent-{}",
         uuid::Uuid::new_v4()
@@ -344,14 +321,7 @@ fn terminal_parent_turn_does_not_stop_bound_child_retention() {
         now_millis: 3,
     };
     let transaction = connection.transaction().unwrap();
-    assert!(
-        sage_acp_store::store::child_transcript::persist_live_item_in(
-            &transaction,
-            &owner,
-            &command
-        )
-        .unwrap()
-    );
+    assert!(sage_acp_store::persist_live_item_in(&transaction, &owner, &command).unwrap());
     transaction.commit().unwrap();
     assert_eq!(
         load_snapshot(&connection, &scope).unwrap().unwrap().turns[0].items[0].id,
@@ -367,7 +337,7 @@ fn byte_limit_keeps_admitted_prefix_when_later_item_is_small() {
         codex_protocol::{ChildItem, ChildTranscriptSnapshot, ChildTurn},
         lifecycle::ItemLifecycle,
     };
-    use sage_acp_store::store::{AdapterStoreOwner, ChildLiveItemCommand};
+    use sage_acp_store::{AdapterStoreOwner, ChildLiveItemCommand};
     let directory =
         std::env::temp_dir().join(format!("sage-cp18e-byte-prefix-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&directory).unwrap();
@@ -422,12 +392,7 @@ fn byte_limit_keeps_admitted_prefix_when_later_item_is_small() {
         };
         let transaction = connection.transaction().unwrap();
         assert_eq!(
-            sage_acp_store::store::child_transcript::persist_live_item_in(
-                &transaction,
-                &owner,
-                &command
-            )
-            .unwrap(),
+            sage_acp_store::persist_live_item_in(&transaction, &owner, &command).unwrap(),
             expected
         );
         transaction.commit().unwrap();
@@ -445,7 +410,7 @@ fn child_turn_status_beyond_turn_cap_marks_retention_limited() {
         codex_protocol::{ChildTranscriptSnapshot, ChildTurn},
         lifecycle::TurnState,
     };
-    use sage_acp_store::store::AdapterStoreOwner;
+    use sage_acp_store::AdapterStoreOwner;
     let directory =
         std::env::temp_dir().join(format!("sage-cp18e-turn-cap-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&directory).unwrap();
@@ -476,7 +441,7 @@ fn child_turn_status_beyond_turn_cap_marks_retention_limited() {
     };
     let transaction = connection.transaction().unwrap();
     assert!(
-        sage_acp_store::store::child_transcript::persist_turn_status_in(
+        sage_acp_store::persist_turn_status_in(
             &transaction,
             &owner,
             &ExternalId::new("child", "child-one").unwrap(),
@@ -494,9 +459,9 @@ fn child_turn_status_beyond_turn_cap_marks_retention_limited() {
     std::fs::remove_dir_all(directory).unwrap();
 }
 
-fn live_owner() -> sage_acp_store::store::AdapterStoreOwner {
+fn live_owner() -> sage_acp_store::AdapterStoreOwner {
     let scope = scope();
-    sage_acp_store::store::AdapterStoreOwner {
+    sage_acp_store::AdapterStoreOwner {
         project_id: scope.owner.project_id,
         chat_id: scope.owner.chat_id,
         session_id: scope.owner.session_id,
@@ -517,19 +482,15 @@ fn projection_state(connection: &rusqlite::Connection) -> (i64, i64, i64, u64) {
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .unwrap();
-    let epoch = sage_acp_store::store::child_transcript::child_projection_epoch(
-        connection,
-        "project-one",
-        "chat-one",
-    )
-    .unwrap();
+    let epoch =
+        sage_acp_store::child_projection_epoch(connection, "project-one", "chat-one").unwrap();
     (chat, session, updated, epoch)
 }
 
 #[test]
 fn a_changed_live_child_item_advances_only_the_child_projection_epoch() {
     use sage_acp_protocol::lifecycle::ItemLifecycle;
-    use sage_acp_store::store::ChildLiveItemCommand;
+    use sage_acp_store::ChildLiveItemCommand;
 
     let directory = std::env::temp_dir().join(format!("sage-w8sub-epoch-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&directory).unwrap();
@@ -549,12 +510,7 @@ fn a_changed_live_child_item_advances_only_the_child_projection_epoch() {
     };
     let apply = |connection: &mut rusqlite::Connection, command: &ChildLiveItemCommand| {
         let transaction = connection.transaction().unwrap();
-        let changed = sage_acp_store::store::child_transcript::persist_live_item_in(
-            &transaction,
-            &owner,
-            command,
-        )
-        .unwrap();
+        let changed = sage_acp_store::persist_live_item_in(&transaction, &owner, command).unwrap();
         transaction.commit().unwrap();
         changed
     };
@@ -574,7 +530,7 @@ fn a_changed_live_child_item_advances_only_the_child_projection_epoch() {
     assert_eq!(projection_state(&connection), (0, 0, 1, 3));
     let transaction = connection.transaction().unwrap();
     for _ in 0..2 {
-        sage_acp_store::store::child_transcript::persist_turn_status_in(
+        sage_acp_store::persist_turn_status_in(
             &transaction,
             &owner,
             &ExternalId::new("child", "child-one").unwrap(),
@@ -634,7 +590,7 @@ fn the_latest_spawn_for_a_child_supplies_only_its_wire_model() {
     };
     let owner = scope().owner;
     let read = |child: &str| {
-        sage_acp_store::store::child_transcript::load_spawn_model(&connection, &owner, child)
+        sage_acp_store::load_spawn_model(&connection, &owner, child)
             .unwrap()
             .map(|model| (model.model, model.reasoning_effort))
     };
@@ -664,10 +620,7 @@ fn the_latest_spawn_for_a_child_supplies_only_its_wire_model() {
             [],
         )
         .unwrap();
-    assert!(
-        sage_acp_store::store::child_transcript::load_spawn_model(&connection, &owner, "child-one")
-            .is_err()
-    );
+    assert!(sage_acp_store::load_spawn_model(&connection, &owner, "child-one").is_err());
     drop(connection);
     std::fs::remove_dir_all(directory).unwrap();
 }
@@ -691,11 +644,9 @@ fn an_upgrade_keeps_the_end_each_stored_child_transcript_reached() {
                 [r#"{"childThreadId":"child-one","parentThreadId":"thread-1","turns":[{"id":"first","status":"completed","items":[]},{"id":"second","status":"failed","items":[]}]}"#],
             )
             .unwrap();
-        sage_acp_store::migration::test_schema::rollback_to_version(&connection, 30).unwrap();
+        sage_acp_store::rollback_to_version(&connection, 30).unwrap();
     }
-    let (connection, _) = sage_acp_store::migration::open_or_migrate(&path)
-        .unwrap()
-        .into_parts();
+    let (connection, _) = sage_acp_store::open_or_migrate(&path).unwrap().into_parts();
     let recorded: (String, i64, String, bool, Option<i64>) = connection
         .query_row(
             "SELECT turn_id,turn_ordinal,state,spawn_ended,ended_at FROM acp_child_thread_states

@@ -1,19 +1,12 @@
 use serde_json::{Value, json};
 
 use sage_acp_core::{
-    adapter::{
-        AdapterCommand, AdapterEgress, AdapterEvent, AdapterRuntimeError, EgressResolution,
-        HarnessAdapter,
-    },
-    prompt::Prompt,
-    runtime::NativeRuntime,
+    AdapterCommand, AdapterEgress, AdapterEvent, AdapterRuntimeError, EgressResolution,
+    HarnessAdapter, NativeRuntime,
 };
 use sage_acp_protocol::{
-    access_mode::SessionAccessMode,
-    contract::{RequiredText, SageServerRequestId},
-    intent::NormalizedPayload,
-    lifecycle::TurnState,
-    permissions::PermissionDecision,
+    access_mode::SessionAccessMode, contract::SageServerRequestId, intent::NormalizedPayload,
+    lifecycle::TurnState, permissions::PermissionDecision,
 };
 
 use crate::{StandardAcpBindingSource, test_support::*};
@@ -28,11 +21,11 @@ mod title_read;
 fn start_turn(fixture: &mut Fixture) -> u64 {
     let request = fixture
         .runtime
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "Hello agent").unwrap(),
-            client_message_id: RequiredText::new("client", "message-1").unwrap(),
-            access_mode: SessionAccessMode::Ask,
-        })
+        .command(sage_acp_core::test_support::prompt_command(
+            "Hello agent",
+            "message-1",
+            SessionAccessMode::Ask,
+        ))
         .expect("prompt");
     let value = written(&mut fixture.runtime, request);
     assert_eq!(value["method"], "session/prompt");
@@ -454,7 +447,7 @@ fn multiple_agent_auth_methods_refuse_without_guessing_and_record_offered_method
 
 #[test]
 fn dense_acp_tool_update_recovers_while_dense_permission_request_fails_closed() {
-    use sage_acp_core::transport::StructuralError;
+    use sage_acp_core::StructuralError;
 
     let mut fixture = custom_runtime("dense-tool");
     initialize(&mut fixture, json!({}), json!([]));

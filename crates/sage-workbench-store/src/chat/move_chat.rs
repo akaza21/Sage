@@ -5,7 +5,7 @@ use sage_core::{
 };
 use sage_db::error::SqliteResultExt;
 
-use crate::{chat::lifecycle::validate_chat_identifier, workbench::persistence::persist_layout_in};
+use crate::{chat_rows::validate_chat_identifier, workbench::persistence::persist_layout_in};
 use sage_db::database::Database;
 use sage_domain::chat::MoveChatRequest;
 
@@ -93,8 +93,7 @@ pub(crate) fn move_chat_in(
             |row| row.get(0),
         )
         .db()?;
-    let welcome =
-        sage_acp_store::store::legacy_welcome::turn_id(transaction, &request.chat_id).db()?;
+    let welcome = sage_acp_store::legacy_welcome_turn_id(transaction, &request.chat_id).db()?;
     if sessions > 0 && (sessions != 1 || welcome.is_none()) {
         return Err(AppError::InvalidRequest(
             "Chat with an agent session cannot move yet".into(),

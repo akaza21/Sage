@@ -11,7 +11,7 @@ use std::{
 use sage_acp_protocol::usage::UsageSnapshot;
 use sage_domain::harness::ModelOption;
 
-use sage_acp_core::native_probe::{cache_entry, lock};
+use sage_acp_core::{cache_entry, lock};
 #[cfg(unix)]
 use sage_process::process_group::ProcessGroup;
 #[cfg(windows)]

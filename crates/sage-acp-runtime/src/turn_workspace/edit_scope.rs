@@ -1,3 +1,6 @@
+use sage_acp_store::{StoreError, TurnEditScopeInputs};
+use sage_db::database::Database;
+
 use super::shell_classify::shell_command_may_mutate;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -8,18 +11,27 @@ pub enum TurnUntrackedEditScope {
 }
 
 pub fn turn_untracked_edit_scope(
-    connection: &sage_db::Connection,
+    database: &Database,
     project_id: &str,
     chat_id: &str,
     session_id: &str,
     turn_id: &str,
-) -> Result<TurnUntrackedEditScope, sage_acp_store::store::StoreError> {
-    let has_structured_diff = sage_acp_store::store::workspace_queries::turn_has_structured_diff(
-        connection, project_id, chat_id, session_id, turn_id,
+) -> Result<TurnUntrackedEditScope, StoreError> {
+    let inputs = sage_acp_store::turn_edit_scope_inputs(
+        &database.connection(),
+        project_id,
+        chat_id,
+        session_id,
+        turn_id,
     )?;
-    let rows = sage_acp_store::store::workspace_queries::turn_tool_edit_rows(
-        connection, project_id, chat_id, session_id, turn_id,
-    )?;
+    Ok(classify_edit_scope(inputs))
+}
+
+pub fn classify_edit_scope(inputs: TurnEditScopeInputs) -> TurnUntrackedEditScope {
+    let TurnEditScopeInputs {
+        has_structured_diff,
+        tool_rows: rows,
+    } = inputs;
     let mut edit_paths = std::collections::HashSet::new();
     let mut has_untracked_edit_without_path = false;
     for (category, summary, label, raw_path) in rows {
@@ -47,17 +59,17 @@ pub fn turn_untracked_edit_scope(
             }
             "execute" => {
                 if shell_command_may_mutate(&summary) {
-                    return Ok(TurnUntrackedEditScope::WorkspaceDiff);
+                    return TurnUntrackedEditScope::WorkspaceDiff;
                 }
             }
-            _ => return Ok(TurnUntrackedEditScope::WorkspaceDiff),
+            _ => return TurnUntrackedEditScope::WorkspaceDiff,
         }
     }
     if has_untracked_edit_without_path {
-        Ok(TurnUntrackedEditScope::WorkspaceDiff)
+        TurnUntrackedEditScope::WorkspaceDiff
     } else if !edit_paths.is_empty() {
-        Ok(TurnUntrackedEditScope::EditPaths(edit_paths))
+        TurnUntrackedEditScope::EditPaths(edit_paths)
     } else {
-        Ok(TurnUntrackedEditScope::None)
+        TurnUntrackedEditScope::None
     }
 }

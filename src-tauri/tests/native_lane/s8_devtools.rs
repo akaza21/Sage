@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use sage_acp_service::browser::{
+use sage_browser::{
     BrowserAction, BrowserCommand, BrowserResult, ElementHandle, FillSecret, SnapshotNode,
     WaitCondition,
 };
@@ -16,7 +16,7 @@ const FAKE: &str = "FAKE-PHRASE-9d1";
 const TRUTH: &str = "hostile-truth-41";
 const SECRET: &str = "S8-FILL-6be0";
 
-pub fn run(lane: &Lane, site: &Site, report: &mut Report) {
+pub(crate) fn run(lane: &Lane, site: &Site, report: &mut Report) {
     report.section("S8 Agent devtools on WebView2 (hostile page)");
     let url = site.url("/hostile.html");
     let tab = match lane.open_tab(Some(&url), false) {

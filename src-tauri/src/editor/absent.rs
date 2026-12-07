@@ -26,8 +26,8 @@ use sage_domain::{
     },
     resource::ResourceRef,
 };
-use sage_workbench_store::editor_persistence::PersistedEditorBuffer;
-use sage_workbench_store::editor_persistence::store::EditorBufferStore;
+use sage_workbench_store::EditorBufferStore;
+use sage_workbench_store::PersistedEditorBuffer;
 use sage_workspace::{Workspace, file_create::admit_created_path};
 
 /// Only a File opened here, or one with a durable buffer, may take an absent

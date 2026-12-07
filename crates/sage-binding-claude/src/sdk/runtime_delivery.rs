@@ -9,7 +9,7 @@ use super::{
     ActiveSdkSession, ClaudeSdkRuntime, DeliveryUnknown, InflightOutcome, MAX_OPEN_DELIVERIES,
     Sent, oversize::NoResources,
 };
-use sage_acp_core::adapter::{AdapterRuntimeError, EgressResolution, EgressToken};
+use sage_acp_core::{AdapterRuntimeError, EgressResolution, EgressToken};
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId},
     lifecycle::ToolState,
@@ -124,9 +124,11 @@ impl ClaudeSdkRuntime {
                     &NoResources,
                 )
                 .map_err(|_| AdapterRuntimeError::MandatoryDenyTeardown)?;
-            self.deferred.extend(events.into_iter().filter(|event| {
-                matches!(event, sage_acp_core::adapter::AdapterEvent::Item { .. })
-            }));
+            self.deferred.extend(
+                events
+                    .into_iter()
+                    .filter(|event| matches!(event, sage_acp_core::AdapterEvent::Item { .. })),
+            );
             if let Some(record) = self.denials.get_mut(request_id) {
                 record.reply = PermissionReply::Cancelled;
                 record.state = DenialState::Committed;
@@ -167,9 +169,11 @@ impl ClaudeSdkRuntime {
                     &NoResources,
                 )
                 .map_err(|_| AdapterRuntimeError::MandatoryDenyTeardown)?;
-            self.deferred.extend(events.into_iter().filter(|event| {
-                matches!(event, sage_acp_core::adapter::AdapterEvent::Item { .. })
-            }));
+            self.deferred.extend(
+                events
+                    .into_iter()
+                    .filter(|event| matches!(event, sage_acp_core::AdapterEvent::Item { .. })),
+            );
             if let Some(record) = self.denials.get_mut(request_id) {
                 record.state = DenialState::Committed;
             }

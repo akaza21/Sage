@@ -1,7 +1,7 @@
 use super::*;
 use rusqlite::params;
 use sage_acp_protocol::contract::{SageChatId, SageProjectId, SageTurnId};
-use sage_acp_store::store::{ItemIngressCommand, apply_item_ingress};
+use sage_acp_store::{ItemIngressCommand, apply_item_ingress};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
@@ -15,8 +15,7 @@ fn assistant_message(content: Value, stop_reason: &str) -> Value {
 #[test]
 fn pi_consecutive_turn_items_and_images_ingest_without_identity_conflicts() {
     let mut connection =
-        sage_acp_store::migration::open_or_migrate(std::path::Path::new(":memory:"))
-            .expect("migrated store");
+        sage_acp_store::open_or_migrate(std::path::Path::new(":memory:")).expect("migrated store");
     let mut runtime = fixture_runtime(71);
     ready(&mut runtime);
     connection
@@ -64,11 +63,11 @@ fn pi_consecutive_turn_items_and_images_ingest_without_identity_conflicts() {
             )
             .unwrap();
         let prompt = runtime
-            .command(AdapterCommand::Prompt {
-                prompt: Prompt::new("prompt", "Inspect read-only").unwrap(),
-                client_message_id: RequiredText::new("client", client.as_str()).unwrap(),
-                access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-            })
+            .command(sage_acp_core::test_support::prompt_command(
+                "Inspect read-only",
+                client.as_str(),
+                sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+            ))
             .unwrap();
         let prompt = deliver(&mut runtime, prompt);
         runtime
@@ -149,6 +148,7 @@ fn pi_consecutive_turn_items_and_images_ingest_without_identity_conflicts() {
                     let mutation = apply_item_ingress(
                         &mut connection,
                         ItemIngressCommand {
+                            encoded_payload: None,
                             project_id: SageProjectId::parse("project-pi").unwrap(),
                             chat_id: SageChatId::parse("chat-pi").unwrap(),
                             session_id: id.session_id.clone(),

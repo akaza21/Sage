@@ -9,7 +9,7 @@ use sage_acp_protocol::{
     permissions::PermissionDecision,
     scheduler::RuntimeOwner,
 };
-use sage_acp_store::store::{AdapterTurnCursor, CloseSessionCommand, SendObservation};
+use sage_acp_store::{AdapterTurnCursor, CloseSessionCommand, SendObservation};
 
 use super::{ProcessLivePort, WorkerCommand, WorkerReply};
 
@@ -17,7 +17,7 @@ impl LiveRuntimePort for ProcessLivePort {
     type ZeroProof = super::WorkerZeroProof;
     fn begin_native_rpc(
         &mut self,
-        intent: &sage_acp_core::goal::NativeRpcIntent,
+        intent: &sage_acp_core::NativeRpcIntent,
         deadline: Instant,
         completion: NativeRpcCompletionSink,
     ) -> Result<(), HostError> {

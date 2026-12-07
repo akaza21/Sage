@@ -5,9 +5,11 @@ use crate::error::SqliteResultExt;
 
 use super::read::read_artifact;
 use super::types::{
+    validate_artifact_id, validate_content, validate_path_segment, validate_single_line_text,
+};
+use sage_core::artifacts::{
     ArtifactRecord, CreateArtifactInput, MAX_ARTIFACTS_PER_CHAT, MAX_SEGMENT_BYTES,
     MAX_SUMMARY_BYTES, MAX_TITLE_BYTES, MAX_VERSIONS_PER_ARTIFACT, UpdateArtifactInput,
-    validate_artifact_id, validate_content, validate_path_segment, validate_single_line_text,
 };
 
 pub(super) fn create_artifact(

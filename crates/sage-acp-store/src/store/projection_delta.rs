@@ -8,7 +8,7 @@ use sage_acp_protocol::contract::{
 use sage_core::encoded_len::encoded_len;
 use serde::Serialize;
 
-pub use sage_acp_core::projection_events::ProjectionChangedV1;
+use sage_acp_core::ProjectionChangedV1;
 
 use crate::projection::ItemProjection;
 

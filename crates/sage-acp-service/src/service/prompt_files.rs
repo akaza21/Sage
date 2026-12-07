@@ -2,11 +2,11 @@ use sage_core::limits::prompt_files::{FILE_COUNT, TOTAL_BYTES};
 use serde::Serialize;
 use std::{collections::BTreeMap, sync::Arc};
 
-pub mod attachment;
-pub mod draft;
-pub mod limits;
-pub mod picked_images;
-pub mod read;
+pub(crate) mod attachment;
+pub(crate) mod draft;
+pub(crate) mod limits;
+pub(crate) mod picked_images;
+pub(crate) mod read;
 pub(crate) use read::file_is_excluded;
 #[cfg(test)]
 mod selection_tests;
@@ -18,7 +18,7 @@ const OWNER_COUNT: usize = 16;
 const STORE_BYTES: usize = 1024 * 1024;
 pub use attachment::{attachment, release_detached, retry_origin};
 
-pub use sage_acp_core::prompt::{Resource, Resources};
+pub(crate) use sage_acp_core::{Resource, Resources};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]

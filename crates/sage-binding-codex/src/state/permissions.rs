@@ -1,4 +1,4 @@
-use sage_acp_core::elicitation::{accepted, refused};
+use sage_acp_core::{accepted, refused};
 use sage_acp_protocol::{
     intent::user_input::UserInputAnswers, lifecycle::ServerRequestState,
     permissions::PermissionDecision,

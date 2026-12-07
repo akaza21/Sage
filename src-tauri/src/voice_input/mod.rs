@@ -10,7 +10,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::state::AppState;
-use sage_workbench_store::settings_store::VoicePreferences;
+use sage_workbench_store::VoicePreferences;
 
 mod clipboard;
 mod download;

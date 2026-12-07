@@ -1,9 +1,6 @@
 use super::*;
 use crate::{JournalHandle, ProjectionMailbox, SqliteAdapterBatchJournal};
-use sage_acp_store::{
-    projection::ItemContent,
-    store::{DatabaseAcpStore, load_chat_page},
-};
+use sage_acp_store::{DatabaseAcpStore, ItemContent, load_chat_page};
 use sage_binding_codex::test_identity::{MANAGED_CODEX_HOME, user_agent};
 use sage_db::database::Database;
 
@@ -128,9 +125,9 @@ fn a_turn_ending_with_more_open_replies_than_a_batch_holds_completes_through_the
             let shutdown = JournalShutdown(handle.clone());
             let task = runner.spawn();
             let mut pump = AdapterPump::new(
-                sage_acp_core::runtime::NativeRuntime::<
-                    sage_acp_core::runtime::NoTitleLane,
-                    sage_acp_core::runtime::NoCatalogLane,
+                sage_acp_core::NativeRuntime::<
+                    sage_acp_core::NoTitleLane,
+                    sage_acp_core::NoCatalogLane,
                 >::new(started_codex_turn()),
                 SqliteAdapterBatchJournal::new(handle.clone(), intent.clone()),
                 Mapper,
@@ -168,7 +165,7 @@ fn a_turn_ending_with_more_open_replies_than_a_batch_holds_completes_through_the
     });
 }
 
-fn chat_page(database: &Database) -> sage_acp_store::projection::AcpChatPage {
+fn chat_page(database: &Database) -> sage_acp_store::AcpChatPage {
     load_chat_page(
         &database.connection(),
         SageProjectId::parse("project-one").unwrap(),
@@ -186,7 +183,7 @@ fn last_reply(database: &Database) -> String {
         .flat_map(|turn| turn.items.as_slice())
         .filter_map(|item| match &item.content {
             ItemContent::Text {
-                role: sage_acp_store::projection::TextRole::Assistant,
+                role: sage_acp_store::TextRole::Assistant,
                 text,
             } => Some(text.as_str().to_owned()),
             _ => None,
@@ -226,9 +223,9 @@ pub(super) fn started_codex_turn() -> CodexRuntime {
         .unwrap();
     codex.ingest(&codex_frame(serde_json::json!({"id":codex_request_id(&start),"result":{"thread":{"id":"external-session"}}})), &Mapper).unwrap();
     codex
-        .command(prompt_cmd(
+        .command(sage_acp_core::test_support::prompt_command(
             "Inspect only",
-            message(),
+            message().as_str(),
             sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
         ))
         .unwrap();

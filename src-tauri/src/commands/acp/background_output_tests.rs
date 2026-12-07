@@ -1,6 +1,6 @@
 use super::*;
 use rusqlite::params;
-use sage_acp_core::background_output::{file_identity, remember};
+use sage_acp_core::{file_identity, remember};
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SafeText, SageAgentSessionId, SageChatId, SageProjectId},
     intent::ToolCategory,
@@ -61,21 +61,20 @@ fn a_codex_terminal_reads_its_stored_command_row_from_a_cursor() {
             external_item_id: "call_dev".into(),
         },
     );
-    let connection = database.connection();
-    let first = read_output(&connection, &owner(), "proc-7", 0).unwrap();
+    let first = read_output(&database, &owner(), "proc-7", 0).unwrap();
     assert_eq!(
         (first.text.as_str(), first.next),
         ("ready on port 5173\n", 19)
     );
-    let idle = read_output(&connection, &owner(), "proc-7", first.next).unwrap();
+    let idle = read_output(&database, &owner(), "proc-7", first.next).unwrap();
     assert_eq!(idle.text, "");
     assert_eq!(
-        read_output(&connection, &owner(), "proc-unknown", 0),
+        read_output(&database, &owner(), "proc-unknown", 0),
         Err(OutputReadError::Unknown)
     );
-    sage_acp_core::background_output::forget_session(&thread);
+    sage_acp_core::forget_session(&thread);
     assert_eq!(
-        read_output(&connection, &owner(), "proc-7", 0),
+        read_output(&database, &owner(), "proc-7", 0),
         Err(OutputReadError::Unknown),
         "an ended runtime's tasks are gone"
     );
@@ -93,10 +92,10 @@ fn a_session_that_did_not_negotiate_the_read_reads_nothing() {
         },
     );
     assert_eq!(
-        read_output(&database.connection(), &owner(), "proc-7", 0),
+        read_output(&database, &owner(), "proc-7", 0),
         Err(OutputReadError::Unknown)
     );
-    sage_acp_core::background_output::forget_session(&thread);
+    sage_acp_core::forget_session(&thread);
 }
 
 #[test]
@@ -115,13 +114,13 @@ fn a_claude_task_reads_only_the_file_its_report_named() {
             path: path.clone(),
         },
     );
-    let read = read_output(&database.connection(), &owner(), "task:b1", 0).unwrap();
+    let read = read_output(&database, &owner(), "task:b1", 0).unwrap();
     assert_eq!(read.text, "done\n");
     std::fs::remove_file(&path).unwrap();
     assert_eq!(
-        read_output(&database.connection(), &owner(), "task:b1", 0),
+        read_output(&database, &owner(), "task:b1", 0),
         Err(OutputReadError::Changed)
     );
-    sage_acp_core::background_output::forget_session(&session);
+    sage_acp_core::forget_session(&session);
     std::fs::remove_dir_all(directory).unwrap();
 }

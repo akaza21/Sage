@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 
-use sage_acp_core::transport::{Frame, FrameError, IncrementalFrameDecoder};
+use sage_acp_core::{Frame, FrameError, IncrementalFrameDecoder};
 
 const READY_POLL: Duration = Duration::from_millis(10);
 

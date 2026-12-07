@@ -1,4 +1,4 @@
-use sage_acp_core::adapter::AdapterRuntimeError;
+use sage_acp_core::AdapterRuntimeError;
 use sage_acp_protocol::intent::NormalizedPayload;
 use sage_core::limits::LIMITS;
 

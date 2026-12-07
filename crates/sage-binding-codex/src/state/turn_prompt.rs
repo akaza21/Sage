@@ -2,7 +2,7 @@ use crate::{
     request::OutgoingRequest,
     turn_policy::{TurnPolicySurface, TurnSettings},
 };
-use sage_acp_core::prompt::Prompt;
+use sage_acp_core::Prompt;
 use sage_acp_protocol::{access_mode::SessionAccessMode, contract::RequiredText};
 
 use super::{AdapterError, CodexAdapter};

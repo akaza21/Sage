@@ -1,10 +1,10 @@
 use super::*;
-use sage_acp_core::goal::GoalState;
+use sage_acp_core::GoalState;
+use sage_acp_core::PromptDispatch;
 use sage_acp_protocol::lifecycle::{DeliveryState, TurnState};
-use sage_acp_service::ipc::AcpConflictResource;
-use sage_acp_service::ipc::PromptDispatch;
-use sage_acp_store::store::PrepareTurnCommand;
-use sage_acp_store::store::{
+use sage_acp_service::AcpConflictResource;
+use sage_acp_store::PrepareTurnCommand;
+use sage_acp_store::{
     SendObservation, TurnMutationCommand, apply_turn_terminal, begin_send, prepare_turn,
     record_send_observation,
 };

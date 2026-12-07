@@ -1,4 +1,4 @@
-use sage_acp_core::mcp::{McpAdmission, McpServerDescriptor};
+use sage_acp_core::{McpAdmission, McpServerDescriptor};
 use serde_json::json;
 
 #[test]

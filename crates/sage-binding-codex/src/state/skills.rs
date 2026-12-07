@@ -5,10 +5,10 @@ use serde_json::{Map, Value};
 use super::{AdapterError, CodexAdapter, RequestKind};
 use crate::request::OutgoingRequest;
 use sage_acp_core::{
-    command_list::placement::{NativeControl, place_commands},
-    command_list::{AvailableCommand, CommandDispatch, CommandPanel, CommandSource, CommandState},
+    AvailableCommand, CommandDispatch, CommandPanel, CommandSource, CommandState, NativeControl,
+    place_commands,
 };
-use sage_acp_core::{command_list::surface::panel, prompt::Prompt};
+use sage_acp_core::{Prompt, panel};
 use sage_acp_protocol::intent::CapabilitySnapshotV1;
 
 const PATH_BYTES: usize = 1024;
@@ -133,9 +133,12 @@ impl CodexAdapter {
         );
     }
 
-    pub fn command_catalog_path(&self, bytes: &[u8]) -> sage_acp_core::transport::CommandWirePath {
-        use sage_acp_core::transport::CommandWirePath::{Commands, Elements, Field, Other};
-        let id = sage_acp_core::adapter::catalog_response_id(bytes);
+    pub fn command_catalog_path(&self, bytes: &[u8]) -> sage_acp_core::CommandWirePath {
+        use sage_acp_core::{
+            CommandWirePath::Commands, CommandWirePath::Elements, CommandWirePath::Field,
+            CommandWirePath::Other,
+        };
+        let id = sage_acp_core::catalog_response_id(bytes);
         if id.and_then(|id| self.pending_kind(id)) == Some(RequestKind::SkillsList) {
             Field(
                 "result",
@@ -198,7 +201,7 @@ impl CodexAdapter {
             .as_ref()
             .map(|methods| builtins(&methods.snapshot))
             .unwrap_or_default();
-        let version = sage_acp_core::release_version::ReleaseVersion::parse(&self.runtime_version);
+        let version = sage_acp_core::ReleaseVersion::parse(&self.runtime_version);
         let supports = |control| {
             self.negotiated
                 .as_ref()

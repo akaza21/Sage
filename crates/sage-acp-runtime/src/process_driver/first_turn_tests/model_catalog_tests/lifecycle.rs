@@ -31,11 +31,11 @@ async fn run_catalog_page_crossing_turn(
     confirmed_config: bool,
 ) {
     let fixture = prepare_first_turn_fixture().await;
-    let channel = Arc::new(sage_acp_core::config_channel::ConfigChannel::default());
+    let channel = Arc::new(sage_acp_core::ConfigChannel::default());
     channel.reserve(fixture.owner.clone());
-    let mut adapter = sage_acp_core::runtime::NativeRuntime::<
-        sage_acp_core::runtime::NoTitleLane,
-        sage_acp_core::runtime::NoCatalogLane,
+    let mut adapter = sage_acp_core::NativeRuntime::<
+        sage_acp_core::NoTitleLane,
+        sage_acp_core::NoCatalogLane,
     >::new(CodexRuntime::fixture_with_identity(
         Platform::WindowsX86_64,
         [0x11; 32],
@@ -59,32 +59,11 @@ async fn run_catalog_page_crossing_turn(
     }
     let writes = Arc::new(Mutex::new(Vec::new()));
     let mailbox = Arc::new(DriverMailbox::new().unwrap());
-    let mut completed = CompletedActivationDriverParts {
-        parts: IdleActivationParts::new(
-            adapter,
-            fixture.activation_journal,
-            Mapper,
-            ActivatedSession {
-                binding_digest: [0x11; 32],
-                project_id: fixture.project_id.clone(),
-                chat_id: fixture.chat_id.clone(),
-                session_id: fixture.started.session_id.clone(),
-                external_session_id: fixture.external_session.clone(),
-                runtime_epoch: fixture.epoch,
-                capabilities: fixture.capabilities,
-                models: Vec::new(),
-                next_model_cursor: None,
-            },
-        ),
-        idle_decoder: sage_acp_core::transport::IncrementalFrameDecoder::new(),
-        transport: CatalogTransport::new(&writes, Arc::clone(&mailbox), None),
-        control: NoChildProcessControl {
-            zero_checks: Arc::new(AtomicUsize::new(0)),
-            harness_error: None,
-        },
-        owner: fixture.owner.clone(),
-        clock: Arc::new(SystemDriverClock),
-    };
+    let (fixture, mut completed) = fixture.into_completed(
+        adapter,
+        CatalogTransport::new(&writes, Arc::clone(&mailbox), None),
+        default_no_control(),
+    );
     completed
         .parts
         .hydrate_model_config(&mut completed.transport);
@@ -200,7 +179,7 @@ async fn run_catalog_page_crossing_turn(
         WorkerCommand::ObserveSend {
             owner: fixture.owner.clone(),
             turn_id,
-            observation: sage_acp_store::store::SendObservation::CompleteBytes,
+            observation: sage_acp_store::SendObservation::CompleteBytes,
         },
     ] {
         let reply = mailbox.submit_worker(command).unwrap();

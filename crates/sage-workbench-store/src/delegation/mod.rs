@@ -1,13 +1,13 @@
 use serde::{Deserialize, Serialize};
 
-pub mod store;
+pub(crate) mod store;
 pub(crate) mod store_queries;
 
 pub const MAX_DELEGATION_DEPTH: i64 = 2;
-pub const MAX_ACTIVE_CHILDREN_PER_PARENT: i64 = 3;
-pub const MAX_ACTIVE_DELEGATED_GLOBAL: i64 = 4;
-pub const MAX_SUBTHREADS_PER_PARENT: i64 = 32;
-pub const MAX_READ_OUTPUT_BYTES: usize = 32_768;
+pub(crate) const MAX_ACTIVE_CHILDREN_PER_PARENT: i64 = 3;
+pub(crate) const MAX_ACTIVE_DELEGATED_GLOBAL: i64 = 4;
+pub(crate) const MAX_SUBTHREADS_PER_PARENT: i64 = 32;
+pub(crate) const MAX_READ_OUTPUT_BYTES: usize = 32_768;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

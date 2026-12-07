@@ -1,15 +1,15 @@
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
+use sage_core::artifacts::{CreateAnnotationInput, UpdateArtifactInput};
 use sage_core::time::now_millis;
-use sage_db::artifacts::{CreateAnnotationInput, UpdateArtifactInput};
 use serde::Deserialize;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::state::AppState;
-use sage_acp_core::artifacts::{
+use sage_acp_core::{
     ARTIFACT_UPDATED_EVENT, ArtifactAnnotationDto, ArtifactRecordDto, ArtifactSummaryDto,
     ArtifactUpdatedEventV1,
 };
-use sage_acp_service::ipc::{AcpCapacityResource, AcpIpcError};
+use sage_acp_service::{AcpCapacityResource, AcpIpcError};
 
 use super::{internal_error, safe_message};
 
@@ -84,7 +84,7 @@ fn artifact_error(error: sage_core::error::AppError) -> AcpIpcError {
         }
         sage_core::error::AppError::ResourceLimit(_) => AcpIpcError::Capacity {
             resource: AcpCapacityResource::Storage,
-            limit: sage_db::artifacts::MAX_ARTIFACTS_PER_CHAT as u64,
+            limit: sage_core::artifacts::MAX_ARTIFACTS_PER_CHAT as u64,
             message: text,
         },
         _ => internal_error(),
@@ -96,12 +96,9 @@ fn ensure_chat_exists(
     project_id: &SageProjectId,
     chat_id: &SageChatId,
 ) -> Result<(), AcpIpcError> {
-    let exists = sage_workbench_store::chat_queries::chat_exists(
-        &state.database,
-        project_id.as_str(),
-        chat_id.as_str(),
-    )
-    .map_err(|_| internal_error())?;
+    let exists =
+        sage_workbench_store::chat_exists(&state.database, project_id.as_str(), chat_id.as_str())
+            .map_err(|_| internal_error())?;
     if !exists {
         return Err(AcpIpcError::InvalidRequest {
             message: safe_message("That chat could not be found in this project."),
@@ -321,8 +318,8 @@ pub(crate) async fn delete_artifact_annotation(
 #[cfg(test)]
 mod tests {
     use crate::workbench::persistence::store::WorkbenchStore;
-    use sage_db::artifacts::{ArtifactKind, CreateArtifactInput, UpdateArtifactInput};
-    use sage_workbench_store::project_registry::create::ProjectCreateStore;
+    use sage_core::artifacts::{ArtifactKind, CreateArtifactInput, UpdateArtifactInput};
+    use sage_workbench_store::ProjectCreateStore;
 
     #[test]
     fn lists_reads_annotates_and_resolves_scoped_to_chat() {

@@ -16,7 +16,7 @@ use sage_acp_protocol::{
     intent::BindingId,
     scheduler::RuntimeOwner,
 };
-use sage_acp_store::store::{ActivateSessionCommand, StartSessionCommand};
+use sage_acp_store::{ActivateSessionCommand, StartSessionCommand};
 
 pub async fn seat_ready_session(
     service: &AcpService,
@@ -76,7 +76,7 @@ pub async fn seat_ready_session_with(
         .await
         .unwrap();
     lease
-        .complete_activation(sage_acp_store::store::CompleteActivationCommand {
+        .complete_activation(sage_acp_store::CompleteActivationCommand {
             project_id: owner.project_id.clone(),
             chat_id: owner.chat_id.clone(),
             session_id: owner.session_id.clone(),
@@ -120,8 +120,8 @@ impl sage_acp_runtime::RuntimeShutdownRecovery for SuccessfulShutdownRecovery {
     fn shutdown_recovery_before(
         &self,
         _: Instant,
-    ) -> Result<sage_acp_core::process::ZeroProcessToken, sage_acp_runtime::HostError> {
-        Ok(sage_acp_core::process::ZeroProcessToken::for_test(self.0))
+    ) -> Result<sage_acp_core::ZeroProcessToken, sage_acp_runtime::HostError> {
+        Ok(sage_acp_core::ZeroProcessToken::for_test(self.0))
     }
 }
 
@@ -146,7 +146,7 @@ impl sage_acp_runtime::RuntimeShutdownRecovery for BlockingShutdownRecovery {
     fn shutdown_recovery_before(
         &self,
         _: Instant,
-    ) -> Result<sage_acp_core::process::ZeroProcessToken, sage_acp_runtime::HostError> {
+    ) -> Result<sage_acp_core::ZeroProcessToken, sage_acp_runtime::HostError> {
         self.entered
             .send(())
             .map_err(|_| sage_acp_runtime::HostError::RecoveryRequired)?;
@@ -155,13 +155,11 @@ impl sage_acp_runtime::RuntimeShutdownRecovery for BlockingShutdownRecovery {
             .unwrap()
             .recv_timeout(Duration::from_secs(1))
             .map_err(|_| sage_acp_runtime::HostError::RecoveryRequired)?;
-        Ok(sage_acp_core::process::ZeroProcessToken::for_test(
-            self.epoch,
-        ))
+        Ok(sage_acp_core::ZeroProcessToken::for_test(self.epoch))
     }
 }
 
-pub type TerminalListing = Result<sage_acp_core::goal::NativeRpcReply, sage_acp_runtime::HostError>;
+pub type TerminalListing = Result<sage_acp_core::NativeRpcReply, sage_acp_runtime::HostError>;
 
 #[derive(Default)]
 pub struct TestRuntime {
@@ -238,34 +236,7 @@ impl TestRuntime {
 }
 
 pub fn test_capabilities() -> sage_acp_protocol::intent::CapabilitySnapshotV1 {
-    sage_acp_protocol::intent::CapabilitySnapshotV1 {
-        schema_version: sage_acp_protocol::contract::SchemaVersionV1,
-        protocol_version: sage_acp_protocol::contract::RequiredText::new("protocol", "1").unwrap(),
-        new_session: true,
-        resume_session: false,
-        load_session: false,
-        close_session: true,
-        prompt: true,
-        cancel: true,
-        rewind: sage_acp_protocol::intent::RewindCapability::latest_fork(false),
-        native_session_compact: false,
-        native_session_import: false,
-        native_review: false,
-        native_background_terminals: false,
-        background_task_output_read: false,
-        goal: Default::default(),
-        active_turn_steer: false,
-        child_conversation_projection: false,
-        child_transcript_read: false,
-        permission_reject_reason: false,
-        model_change_during_turn: false,
-        collaboration_event_projection: false,
-        multi_root_extension_schema_id: None,
-        model_count: 0,
-        prompt_resources: false,
-        prompt_images: false,
-        config_count: 0,
-    }
+    sage_acp_core::test_support::default_capabilities()
 }
 
 pub struct RetryingShutdownRecovery {
@@ -277,13 +248,11 @@ impl sage_acp_runtime::RuntimeShutdownRecovery for RetryingShutdownRecovery {
     fn shutdown_recovery_before(
         &self,
         _: Instant,
-    ) -> Result<sage_acp_core::process::ZeroProcessToken, sage_acp_runtime::HostError> {
+    ) -> Result<sage_acp_core::ZeroProcessToken, sage_acp_runtime::HostError> {
         if self.attempts.fetch_add(1, Ordering::AcqRel) == 0 {
             Err(sage_acp_runtime::HostError::RecoveryRequired)
         } else {
-            Ok(sage_acp_core::process::ZeroProcessToken::for_test(
-                self.epoch,
-            ))
+            Ok(sage_acp_core::ZeroProcessToken::for_test(self.epoch))
         }
     }
 }
@@ -345,8 +314,8 @@ pub fn assert_recovered_runtime_is_cold(service: &AcpService, owner: &RuntimeOwn
     );
 }
 
-pub fn prepare_turn(owner: &RuntimeOwner) -> sage_acp_store::store::PrepareTurnCommand {
-    sage_acp_store::store::PrepareTurnCommand {
+pub fn prepare_turn(owner: &RuntimeOwner) -> sage_acp_store::PrepareTurnCommand {
+    sage_acp_store::PrepareTurnCommand {
         project_id: owner.project_id.clone(),
         project_generation: sage_acp_protocol::contract::ProjectGeneration::new(1).unwrap(),
         chat_id: owner.chat_id.clone(),

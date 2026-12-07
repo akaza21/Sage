@@ -6,7 +6,7 @@ use sage_domain::{
     file_operations::{TrashProjectResourceRequest, TrashResourceKind},
     resource::ResourceRef,
 };
-use sage_workbench_store::file_operations::trash::{
+use sage_workbench_store::{
     TrashIntentRecord, clear_trash_intent, load_trash_intent, load_trash_root,
     persist_trash_intent, settle_trash_recovery,
 };

@@ -1,7 +1,7 @@
 use serde_json::{Map, Value};
 
 use crate::incoming::sanitize_hiding_paths;
-use sage_acp_core::redaction::text::reply_text;
+use sage_acp_core::reply_text;
 
 const MAX_ACTIONS: usize = 8;
 const PHRASE_CHARS: usize = 120;

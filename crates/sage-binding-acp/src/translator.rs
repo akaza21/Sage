@@ -10,14 +10,14 @@ use sage_acp_protocol::{
 use sage_core::limits::COMMAND_RESOURCE_LIMIT;
 use sage_core::limits::LIMITS;
 
-use sage_acp_core::redaction::text::ReplyStream;
+use sage_acp_core::ReplyStream;
 
 use super::{
     profile::StandardAcpProfile,
     surface::{SessionUpdateKind, UNKNOWN_NOTIFICATION_REASON, UnmappedUpdate, unmapped_update},
 };
 #[cfg(any(test, feature = "test-support"))]
-use sage_acp_core::wire::decode_frame;
+use sage_acp_core::decode_frame;
 
 mod coalesce;
 mod collaboration;
@@ -35,7 +35,7 @@ mod tool_execution;
 mod tool_input;
 mod tool_snapshots;
 mod tools;
-pub mod usage;
+pub(crate) mod usage;
 
 pub(crate) use coalesce::StreamCoalescer;
 #[cfg(test)]
@@ -53,7 +53,7 @@ pub(super) const MAX_EVENTS_PER_FRAME: usize = 16;
 const MAX_TRACKED_TOOLS: usize = 512;
 pub(super) const TEXT_BYTES: usize = 262_144;
 
-pub use sage_acp_core::adapter::ResourceMapper;
+pub(crate) use sage_acp_core::ResourceMapper;
 
 pub struct StandardAcpTranslator {
     profile: &'static StandardAcpProfile,

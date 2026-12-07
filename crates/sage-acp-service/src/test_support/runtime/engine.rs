@@ -7,14 +7,14 @@ impl sage_acp_runtime::RuntimeEngine for TestRuntime {
 
     fn begin_native_rpc(
         &mut self,
-        intent: &sage_acp_core::goal::NativeRpcIntent,
+        intent: &sage_acp_core::NativeRpcIntent,
         _: Instant,
         completion: sage_acp_runtime::NativeRpcCompletionSink,
     ) -> Result<(), sage_acp_runtime::HostError> {
         if let (
             Some(terminals),
-            sage_acp_core::goal::NativeRpcRequest::BackgroundTerminals(
-                sage_acp_core::background_terminals::TerminalAction::List,
+            sage_acp_core::NativeRpcRequest::BackgroundTerminals(
+                sage_acp_core::TerminalAction::List,
             ),
         ) = (&self.terminals, &intent.request)
         {
@@ -137,7 +137,7 @@ impl sage_acp_runtime::RuntimeEngine for TestRuntime {
 
     fn accept_terminal(
         &mut self,
-        _: &sage_acp_store::store::AdapterTurnCursor,
+        _: &sage_acp_store::AdapterTurnCursor,
     ) -> Result<(), sage_acp_runtime::HostError> {
         Ok(())
     }

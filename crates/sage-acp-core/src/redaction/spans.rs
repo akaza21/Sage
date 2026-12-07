@@ -2,7 +2,7 @@ use super::Mode;
 
 pub(crate) const MAX_VALUE_BYTES: usize = 8192;
 pub(crate) const MAX_VALUE_NEWLINES: usize = 64;
-pub const DIAGNOSTIC_BYTES: usize = 1024;
+pub(crate) const DIAGNOSTIC_BYTES: usize = 1024;
 /// The furthest past its start that any prose rule reads to decide a span: a
 /// quoted or bracketed value, a private key's end line, or the name of a
 /// folder beside the home folder.

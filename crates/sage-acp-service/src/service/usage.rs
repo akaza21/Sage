@@ -3,13 +3,13 @@ use std::sync::Arc;
 use serde::Serialize;
 
 use super::*;
-use sage_acp_core::goal::{NativeRpcIntent, NativeRpcRequest};
+use sage_acp_core::{NativeRpcIntent, NativeRpcRequest};
 use sage_acp_protocol::{
     scheduler::RuntimeOwner,
     usage::{UsageCell, UsageObserver, UsageSnapshot, UsageState},
 };
 use sage_acp_runtime::HostError;
-use sage_acp_store::projection::AcpChatPage;
+use sage_acp_store::AcpChatPage;
 use sage_core::error::AppResult;
 use sage_db::provider_usage::{
     HarnessQuotaRecord, HarnessQuotaSummary, ProviderSpendSummary, ProviderUsageSummary,
@@ -219,12 +219,9 @@ impl AcpService {
     }
 
     pub fn session_binding_id(&self, owner: &RuntimeOwner) -> Option<String> {
-        sage_acp_store::store::queries::session_binding_id(
-            &self.database.connection(),
-            owner.session_id.as_str(),
-        )
-        .ok()
-        .flatten()
+        sage_acp_store::session_binding_id(&self.database.connection(), owner.session_id.as_str())
+            .ok()
+            .flatten()
     }
 
     pub fn update_session_usage(
@@ -311,7 +308,7 @@ impl AcpService {
                 continue;
             }
             if let Ok(Some(binding_id)) =
-                sage_acp_store::store::queries::session_binding_id(&conn, owner.session_id.as_str())
+                sage_acp_store::session_binding_id(&conn, owner.session_id.as_str())
             {
                 refreshed.insert(binding_id);
             }

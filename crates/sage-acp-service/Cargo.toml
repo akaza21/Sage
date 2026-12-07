@@ -64,7 +64,24 @@ sage-git = { workspace = true, features = ["test-support"] }
 sage-images = { workspace = true, features = ["test-support"] }
 sage-project = { workspace = true, features = ["test-support"] }
 sage-test-support.workspace = true
+sage-workbench-store = { workspace = true, features = ["test-support"] }
 sage-workspace = { workspace = true, features = ["test-support"] }
+
+# The adversarial fixture host/child oracle suites (`npm run test:e2e` runs the Windows external ones).
+[[test]]
+name = "fixture"
+path = "tests/fixture/main.rs"
+required-features = ["fixture", "test-support"]
+
+[[test]]
+name = "wire_native_projection_tests"
+path = "tests/wire_native_projection_tests.rs"
+required-features = ["fixture"]
+
+[[test]]
+name = "wire_parity_tests"
+path = "tests/wire_parity_tests.rs"
+required-features = ["fixture"]
 
 [features]
 diagnostics = ["sage-acp-core/diagnostics", "sage-acp-runtime/diagnostics"]

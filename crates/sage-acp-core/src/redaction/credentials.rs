@@ -1,5 +1,8 @@
 use super::Mode;
-pub(crate) use super::tokens::contains_token;
+pub(crate) use super::tokens::{
+    attached_short_value, contains_token, quoted_assignment_syntax, sensitive_header,
+    sensitive_header_name,
+};
 
 const SECRET_PARTS: &[&str] = &[
     "password",
@@ -17,6 +20,26 @@ const SECRET_PARTS: &[&str] = &[
 /// A key is judged both as written and with JSON escapes decoded: an escaped
 /// `\u0074oken` names a token, while the `\t` in a path such as
 /// `C:\keys\token` is only a separator.
+pub fn redact_token(token: &str, redact_next: bool, mode: Mode) -> (&str, bool) {
+    let redacted = redact_next
+        || is_sensitive_prose_token(token)
+        || (sensitive_header(token, Mode::CommandOutput)
+            && !token.eq_ignore_ascii_case("authorization:")
+            && !token.eq_ignore_ascii_case("proxy-authorization:"));
+    let next = !redact_next
+        && (auth_marker(token, mode)
+            || is_sensitive_prose_flag(token)
+            || assigned_auth_marker(token, mode));
+    let replacement = if redacted {
+        super::secrets::REDACTED
+    } else if super::paths::absolute_path(token, mode).is_some() {
+        "[path]"
+    } else {
+        token
+    };
+    (replacement, next)
+}
+
 pub(crate) fn sensitive_key(key: &str) -> bool {
     let key = key.trim_matches(['-', '\'', '"', '\x60', '{', '}', ':', '\\']);
     let key = key.strip_prefix("$env:").unwrap_or(key);
@@ -380,50 +403,4 @@ pub(crate) fn inline_auth(value: &str) -> bool {
     value.split_once(':').is_some_and(|(kind, credential)| {
         auth_marker(kind, Mode::Permission) && !credential.is_empty()
     })
-}
-
-pub(crate) fn sensitive_header(body: &str, mode: Mode) -> bool {
-    let body = body
-        .strip_prefix("-H")
-        .or_else(|| body.strip_prefix("-h"))
-        .unwrap_or(body);
-    let body = body.trim_start_matches(|character| {
-        matches!(character, '\'' | '"' | '\x60') || (mode == Mode::Permission && character == '{')
-    });
-    body.split_once(':').is_some_and(|(name, _)| {
-        let name = if mode == Mode::Permission {
-            name.trim_end_matches(['\'', '"', '\x60'])
-        } else {
-            name
-        };
-        sensitive_header_name(name, mode)
-    })
-}
-
-pub(crate) fn sensitive_header_name(name: &str, mode: Mode) -> bool {
-    ["authorization", "proxy-authorization"]
-        .iter()
-        .any(|header| name.eq_ignore_ascii_case(header))
-        || (mode == Mode::Permission
-            && ["cookie", "x-api-key", "x-auth-token"]
-                .iter()
-                .any(|header| name.eq_ignore_ascii_case(header)))
-}
-
-pub(crate) fn quoted_assignment_syntax(body: &str) -> bool {
-    body.len() > 2
-        && body.starts_with(['\'', '"'])
-        && body.ends_with(['\'', '"'])
-        && body[..body.len() - 1].ends_with('=')
-}
-
-pub(crate) fn attached_short_value(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    bytes.len() > 2
-        && bytes[0] == b'-'
-        && matches!(bytes[1], b'p' | b'P' | b'u' | b'U')
-        && !value.contains('=')
-        && !["-password", "-pass", "-pw", "-passwd", "-pwd"]
-            .iter()
-            .any(|flag| value.eq_ignore_ascii_case(flag))
 }

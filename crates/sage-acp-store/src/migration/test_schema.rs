@@ -9,6 +9,11 @@ pub fn rollback_to_version(connection: &Connection, version: u32) -> AppResult<(
         return invalid("fixture rollback requires the exact current schema");
     }
     let transaction = connection.unchecked_transaction().db()?;
+    if version < 38 {
+        transaction
+            .execute_batch("DROP INDEX idx_items_project_updated;")
+            .db()?;
+    }
     if version < 37 {
         transaction
             .execute_batch("DROP TABLE delegated_subthreads;")

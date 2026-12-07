@@ -5,16 +5,13 @@ use sage_acp_protocol::{
     intent::CapabilitySnapshotV1,
     session_config::{ConfigId, ConfigMutation, ConfigValue, SessionConfig},
 };
-use sage_acp_runtime::{
-    HostCancelIntent, HostCloseIntent, HostError, HostPromptIntent, HostState, PromptWrite,
-    RuntimeEngine, RuntimeHost,
-};
-use sage_acp_store::{projection::SessionProjection, store::AdapterTurnCursor};
+use sage_acp_runtime::{HostError, HostState, RuntimeHost, StubEngine, StubRuntimeEngine};
+use sage_acp_store::SessionProjection;
 use serde_json::json;
 
 struct ConfigErrorEngine(HostError);
 
-impl RuntimeEngine for ConfigErrorEngine {
+impl StubRuntimeEngine for ConfigErrorEngine {
     fn begin_configure_session(
         &mut self,
         _: &ConfigIntent,
@@ -22,64 +19,6 @@ impl RuntimeEngine for ConfigErrorEngine {
         completion: sage_acp_runtime::ConfigCompletionSink,
     ) -> Result<(), HostError> {
         completion.complete(Err(self.0.clone()));
-        Ok(())
-    }
-    fn activate(&mut self, _: &RuntimeOwner) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn prepare_prompt(
-        &mut self,
-        _: &HostPromptIntent,
-    ) -> Result<sage_acp_protocol::contract::SageTurnId, HostError> {
-        Err(HostError::State)
-    }
-    fn dispatch_prompt(
-        &mut self,
-        _: &RuntimeOwner,
-        _: &sage_acp_protocol::contract::SageTurnId,
-    ) -> Result<PromptWrite, HostError> {
-        Err(HostError::State)
-    }
-    fn retry_prompt(
-        &mut self,
-        _: &RuntimeOwner,
-        _: &sage_acp_protocol::contract::SageTurnId,
-    ) -> Result<PromptWrite, HostError> {
-        Err(HostError::State)
-    }
-    fn record_delivery_unknown(
-        &mut self,
-        _: &RuntimeOwner,
-        _: &sage_acp_protocol::contract::SageTurnId,
-    ) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn record_retry_exhausted(
-        &mut self,
-        _: &RuntimeOwner,
-        _: &sage_acp_protocol::contract::SageTurnId,
-    ) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn begin_cancel(&mut self, _: &HostCancelIntent) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn dispatch_cancel(&mut self, _: &HostCancelIntent) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn accept_terminal(&mut self, _: &AdapterTurnCursor) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn begin_close(&mut self, _: &HostCloseIntent) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn converge_zero(&mut self, _: &HostCloseIntent) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn finalize_close(&mut self, _: &HostCloseIntent) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn shutdown(&mut self, _: std::time::Instant) -> Result<(), HostError> {
         Ok(())
     }
 }
@@ -95,7 +34,7 @@ fn fixture(error: HostError) -> (AcpService, ConfigIntent, AcpChatPage) {
         session_id: SageAgentSessionId::parse("session-config").unwrap(),
         runtime_epoch: RuntimeEpoch::new(1).unwrap(),
     };
-    let host = Arc::new(RuntimeHost::start(ConfigErrorEngine(error)).unwrap());
+    let host = Arc::new(RuntimeHost::start(StubEngine(ConfigErrorEngine(error))).unwrap());
     host.activate(owner.clone()).unwrap();
     service
         .lane_at(0)
@@ -154,7 +93,7 @@ fn fixture(error: HostError) -> (AcpService, ConfigIntent, AcpChatPage) {
         session_config: None,
         restored_session_config: None,
         session_config_notice: None,
-        goal: sage_acp_core::goal::GoalState::Unsupported,
+        goal: sage_acp_core::GoalState::Unsupported,
         usage: false,
         session_surface: None,
         project_id: owner.project_id.clone(),

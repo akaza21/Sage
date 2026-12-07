@@ -1,7 +1,7 @@
 use crate::{AdapterBatchJournal, CoordinatorError, HostCancelIntent};
-use sage_acp_core::adapter::{HarnessAdapter, ResourceMapper};
-use sage_acp_core::prompt::Prompt;
-use sage_acp_store::store::{AdapterTurnCursor, SendObservation};
+use sage_acp_core::Prompt;
+use sage_acp_core::{HarnessAdapter, ResourceMapper};
+use sage_acp_store::{AdapterTurnCursor, SendObservation};
 
 use super::{
     CancelIntent, CompletedDriverParts, CoordinatorZeroToken, DriverError, DriverMailbox,
@@ -111,7 +111,7 @@ where
     pub(crate) async fn reconcile_durable_mutation_unknown(
         mut self,
         now_millis: i64,
-    ) -> Result<(Self, sage_acp_store::store::TurnMutation), Box<PreparedWriteFailure<Self>>> {
+    ) -> Result<(Self, sage_acp_store::TurnMutation), Box<PreparedWriteFailure<Self>>> {
         if !self.durable_mutation_unknown {
             return Err(Box::new(PreparedWriteFailure {
                 state: self,
@@ -305,7 +305,7 @@ where
         let _ = self.turn.driver.dispatch_close_session();
     }
 
-    pub(crate) async fn park_after_zero(&mut self, token: sage_acp_core::process::ZeroProcessToken)
+    pub(crate) async fn park_after_zero(&mut self, token: sage_acp_core::ZeroProcessToken)
     where
         C::ZeroProof: CoordinatorZeroToken,
     {
@@ -323,7 +323,7 @@ where
         };
         let _ = lease
             .park_after_zero_process(
-                sage_acp_store::store::ParkSessionCommand {
+                sage_acp_store::ParkSessionCommand {
                     project_id: owner.project_id.clone(),
                     chat_id: owner.chat_id.clone(),
                     session_id: owner.session_id.clone(),

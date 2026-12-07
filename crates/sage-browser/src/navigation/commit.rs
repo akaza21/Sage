@@ -1,8 +1,8 @@
 use super::TabNavigation;
 use crate::{
-    admission::admit_url, browsing_history::BrowsingHistory, favicon::admitted_data_url,
-    history::HistoryFinish,
+    browsing_history::BrowsingHistory, favicon::admitted_data_url, history::HistoryFinish,
 };
+use sage_core::browser_url::admit_url;
 
 impl TabNavigation {
     pub fn finish(

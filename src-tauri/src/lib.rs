@@ -30,8 +30,6 @@ mod private_chat_service_tests;
 mod profile_handoff;
 mod profile_lock;
 #[cfg(test)]
-use sage_acp_store::project_migration;
-#[cfg(test)]
 mod project_migration_tests;
 mod project_registry;
 mod settings_store;

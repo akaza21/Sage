@@ -1,5 +1,5 @@
 use super::*;
-use sage_acp_core::goal::NativeRpcReply;
+use sage_acp_core::NativeRpcReply;
 use sage_acp_protocol::{
     contract::{SageChatId, SageProjectId},
     intent::session_event::{SessionActivity, SessionActivityState, SessionScopedEvent},
@@ -96,7 +96,7 @@ fn a_pi_that_does_not_report_auto_compaction_offers_no_toggle() {
     assert_eq!(auto_compaction(&runtime), None);
 }
 
-fn retry_rows(batch: &sage_acp_core::adapter::AdapterBatch) -> Vec<SessionActivity> {
+fn retry_rows(batch: &sage_acp_core::AdapterBatch) -> Vec<SessionActivity> {
     batch
         .events()
         .iter()

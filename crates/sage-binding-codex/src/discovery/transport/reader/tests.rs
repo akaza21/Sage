@@ -1,5 +1,5 @@
 use super::*;
-use sage_acp_core::transport::IncrementalFrameDecoder;
+use sage_acp_core::IncrementalFrameDecoder;
 
 #[test]
 fn discovery_reader_delivers_a_notification_burst_then_the_response_in_order() {
@@ -127,7 +127,7 @@ fn frame(payload: &[u8]) -> Frame {
 
 #[test]
 fn discarded_output_lets_a_chatty_harness_finish_its_grace() {
-    use sage_acp_core::process::{TreeExit, graceful_exit};
+    use sage_acp_core::{TreeExit, end_tree_before};
 
     let scratch =
         std::env::temp_dir().join(format!("sage-reader-discard-{}", uuid::Uuid::new_v4()));
@@ -135,7 +135,7 @@ fn discarded_output_lets_a_chatty_harness_finish_its_grace() {
     let marker = scratch.join("saved");
     let line = format!("[{}0]", "0,".repeat(48));
     #[cfg(windows)]
-    let tree = sage_acp_core::process::launch_script_for_test(
+    let tree = sage_acp_core::launch_script_for_test(
         81,
         &format!(
             r"%SystemRoot%\System32\findstr.exe x >nul & (for /L %i in (1,1,2000) do @echo {line}) & type nul > {}",
@@ -143,7 +143,7 @@ fn discarded_output_lets_a_chatty_harness_finish_its_grace() {
         ),
     );
     #[cfg(not(windows))]
-    let tree = sage_acp_core::process::launch_shell_for_test(
+    let tree = sage_acp_core::launch_shell_for_test(
         81,
         &format!(
             "cat >/dev/null; i=0; while [ $i -lt 2000 ]; do echo '{line}'; i=$((i+1)); done; : > '{}'",
@@ -155,7 +155,7 @@ fn discarded_output_lets_a_chatty_harness_finish_its_grace() {
     let mut reader = ReaderThread::spawn(stdout, 1, "test", deadline).unwrap();
     reader.discard_output();
     stdin.close();
-    graceful_exit::end_tree_before(&control, TreeExit::ParentShutdown, deadline).unwrap();
+    end_tree_before(&control, TreeExit::ParentShutdown, deadline).unwrap();
     assert!(
         marker.exists(),
         "the harness wrote everything and saved its work"
@@ -167,13 +167,13 @@ fn discarded_output_lets_a_chatty_harness_finish_its_grace() {
 #[cfg(not(windows))]
 #[test]
 fn an_oversized_line_during_discard_keeps_the_pipe_open() {
-    use sage_acp_core::process::{TreeExit, graceful_exit};
+    use sage_acp_core::{TreeExit, end_tree_before};
 
     let scratch =
         std::env::temp_dir().join(format!("sage-reader-oversized-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&scratch).unwrap();
     let marker = scratch.join("saved");
-    let tree = sage_acp_core::process::launch_shell_for_test(
+    let tree = sage_acp_core::launch_shell_for_test(
         82,
         &format!(
             "cat >/dev/null; head -c 1100000 /dev/zero | tr -c a a; echo; echo '[0]'; sleep 1; : > '{}'",
@@ -185,7 +185,7 @@ fn an_oversized_line_during_discard_keeps_the_pipe_open() {
     let mut reader = ReaderThread::spawn(stdout, 1, "test", deadline).unwrap();
     reader.discard_output();
     stdin.close();
-    graceful_exit::end_tree_before(&control, TreeExit::ParentShutdown, deadline).unwrap();
+    end_tree_before(&control, TreeExit::ParentShutdown, deadline).unwrap();
     assert!(
         marker.exists(),
         "the harness wrote past the oversized line and saved"
@@ -197,13 +197,13 @@ fn an_oversized_line_during_discard_keeps_the_pipe_open() {
 #[cfg(not(windows))]
 #[test]
 fn a_framing_failure_right_after_the_answer_keeps_the_pipe_open() {
-    use sage_acp_core::process::{TreeExit, graceful_exit};
+    use sage_acp_core::{TreeExit, end_tree_before};
 
     let scratch =
         std::env::temp_dir().join(format!("sage-reader-framing-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&scratch).unwrap();
     let marker = scratch.join("saved");
-    let tree = sage_acp_core::process::launch_shell_for_test(
+    let tree = sage_acp_core::launch_shell_for_test(
         83,
         &format!(
             "cat >/dev/null; echo '[0]'; head -c 1100000 /dev/zero | tr -c a a; echo; echo '[0]'; sleep 1; : > '{}'",
@@ -223,7 +223,7 @@ fn a_framing_failure_right_after_the_answer_keeps_the_pipe_open() {
         Ok(ReaderEvent::FramingFailed(_))
     ));
     reader.discard_output();
-    graceful_exit::end_tree_before(&control, TreeExit::ParentShutdown, deadline).unwrap();
+    end_tree_before(&control, TreeExit::ParentShutdown, deadline).unwrap();
     assert!(
         marker.exists(),
         "the harness wrote past its malformed line and saved"

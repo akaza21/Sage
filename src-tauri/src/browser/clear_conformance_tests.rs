@@ -1,12 +1,9 @@
 use super::*;
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 use sage_browser::{
-    BrowserCapability, BrowserCommand, BrowserFailure, BrowserRequest, BrowserResult, BrowserScope,
-    attachment::BrowserAttachments,
-    permission::{
-        BrowserCapabilityDispatch, BrowserDispatchPermit, BrowserPermissionChoice,
-        BrowserPermissionGate, BrowserPermissionPrompt, PendingBrowserResult,
-    },
+    BrowserAttachments, BrowserCapability, BrowserCapabilityDispatch, BrowserCommand,
+    BrowserDispatchPermit, BrowserFailure, BrowserPermissionChoice, BrowserPermissionGate,
+    BrowserPermissionPrompt, BrowserRequest, BrowserResult, BrowserScope, PendingBrowserResult,
 };
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 

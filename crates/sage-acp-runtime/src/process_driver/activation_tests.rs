@@ -9,23 +9,23 @@ use std::{
 };
 
 use crate::{
-    ActivationIntent, ActivationJournal, ActivationJournalError, ActivationMode, ActivationPump,
-    ActivationReceipt, ActivationTransport, EgressTransport,
+    ActivationIntent, ActivationJournal, ActivationJournalError, ActivationPump, ActivationReceipt,
+    ActivationTransport,
 };
+use sage_acp_core::{ActivationMode, EgressTransport};
 use sage_acp_core::{
-    adapter::{AdapterBatch, AdapterEgress, AdapterEvent, AdapterIdentity, EgressToken},
-    process::TreeExit,
-    transport::{FrameWriteOutcome, OutboundFrame},
+    AdapterBatch, AdapterEgress, AdapterEvent, AdapterIdentity, EgressToken, FrameWriteOutcome,
+    OutboundFrame, TreeExit,
 };
 use sage_acp_protocol::{
     contract::{
         ProjectionRevision, RequiredText, RuntimeEpoch, SageAgentSessionId, SageChatId,
-        SageProjectId, SchemaVersionV1,
+        SageProjectId,
     },
     intent::{CapabilitySnapshotV1, ExternalId},
     scheduler::RuntimeOwner,
 };
-use sage_acp_store::store::CompleteActivationCommand;
+use sage_acp_store::CompleteActivationCommand;
 use sage_core::limits::LIMITS;
 use sage_process::error::LaunchError;
 
@@ -150,46 +150,76 @@ impl DriverClock for MutableClock {
     }
 }
 
+fn ready_activation_batches(mut extra: Vec<AdapterBatch>) -> Vec<AdapterBatch> {
+    let mut batches = vec![
+        AdapterBatch::new(
+            vec![AdapterEvent::Initialized {
+                capabilities: capabilities(),
+            }],
+            vec![],
+        )
+        .unwrap(),
+        AdapterBatch::new(
+            vec![AdapterEvent::SessionReady {
+                id: identity(),
+                loaded: false,
+            }],
+            vec![],
+        )
+        .unwrap(),
+    ];
+    batches.append(&mut extra);
+    batches
+}
+
+fn test_transport(outcomes: impl Into<VecDeque<FrameWriteOutcome>>) -> Transport {
+    Transport {
+        outcomes: outcomes.into(),
+        writes: 0,
+        closes: 0,
+    }
+}
+
+fn test_driver<J: ActivationJournal>(
+    batches: impl Into<VecDeque<AdapterBatch>>,
+    journal: J,
+    outcomes: impl Into<VecDeque<FrameWriteOutcome>>,
+    control: Arc<Mutex<ControlState>>,
+    clock: Arc<dyn DriverClock>,
+) -> ActivationProcessDriver<
+    sage_acp_core::test_support::ScriptedAdapter,
+    J,
+    Mapper,
+    Transport,
+    Control,
+> {
+    let pump = ActivationPump::new(activation_adapter(batches), journal, Mapper, intent()).unwrap();
+    ActivationProcessDriver::new(
+        pump,
+        test_transport(outcomes),
+        Control(control),
+        owner(),
+        clock,
+    )
+    .unwrap()
+}
+
+fn default_control() -> Arc<Mutex<ControlState>> {
+    Arc::new(Mutex::new(ControlState::default()))
+}
+
 #[test]
 fn activation_driver_hands_off_goal_hydration_only_after_ready_and_quiescent() {
     runtime().block_on(async {
         let commits = Arc::new(Mutex::new(0));
-        let pump = ActivationPump::new(
-            activation_adapter([
-                AdapterBatch::new(
-                    vec![AdapterEvent::Initialized {
-                        capabilities: capabilities(),
-                    }],
-                    vec![],
-                )
-                .unwrap(),
-                AdapterBatch::new(
-                    vec![AdapterEvent::SessionReady {
-                        id: identity(),
-                        loaded: false,
-                    }],
-                    vec![],
-                )
-                .unwrap(),
-            ]),
+        let control = default_control();
+        let mut driver = test_driver(
+            ready_activation_batches(Vec::new()),
             Journal(Arc::clone(&commits)),
-            Mapper,
-            intent(),
-        )
-        .unwrap();
-        let control = Arc::new(Mutex::new(ControlState::default()));
-        let mut driver = ActivationProcessDriver::new(
-            pump,
-            Transport {
-                outcomes: VecDeque::new(),
-                writes: 0,
-                closes: 0,
-            },
-            Control(Arc::clone(&control)),
-            owner(),
+            VecDeque::new(),
+            Arc::clone(&control),
             Arc::new(Clock),
-        )
-        .unwrap();
+        );
         assert_eq!(driver.begin().unwrap().written_frames, 1);
         let mailbox = DriverMailbox::new().unwrap();
         mailbox.try_push_chunk(b"{}\n".to_vec()).unwrap();
@@ -218,42 +248,14 @@ fn activation_driver_hands_off_goal_hydration_only_after_ready_and_quiescent() {
 fn activation_process_exit_preserves_its_observed_code_after_delayed_stdout() {
     runtime().block_on(async {
         let commits = Arc::new(Mutex::new(0));
-        let pump = ActivationPump::new(
-            activation_adapter([
-                AdapterBatch::new(
-                    vec![AdapterEvent::Initialized {
-                        capabilities: capabilities(),
-                    }],
-                    vec![],
-                )
-                .unwrap(),
-                AdapterBatch::new(
-                    vec![AdapterEvent::SessionReady {
-                        id: identity(),
-                        loaded: false,
-                    }],
-                    vec![],
-                )
-                .unwrap(),
-            ]),
+        let control = default_control();
+        let mut driver = test_driver(
+            ready_activation_batches(Vec::new()),
             Journal(Arc::clone(&commits)),
-            Mapper,
-            intent(),
-        )
-        .unwrap();
-        let control = Arc::new(Mutex::new(ControlState::default()));
-        let mut driver = ActivationProcessDriver::new(
-            pump,
-            Transport {
-                outcomes: VecDeque::new(),
-                writes: 0,
-                closes: 0,
-            },
-            Control(Arc::clone(&control)),
-            owner(),
+            VecDeque::new(),
+            Arc::clone(&control),
             Arc::new(Clock),
-        )
-        .unwrap();
+        );
         let mailbox = DriverMailbox::new().unwrap();
 
         driver.begin().unwrap();
@@ -284,26 +286,14 @@ fn activation_process_exit_preserves_its_observed_code_after_delayed_stdout() {
 #[test]
 fn activation_reader_eof_before_late_process_exit_preserves_the_exit_code() {
     runtime().block_on(async {
-        let pump = ActivationPump::new(
-            activation_adapter(Vec::new()),
+        let control = default_control();
+        let mut driver = test_driver(
+            Vec::new(),
             Journal(Arc::new(Mutex::new(0))),
-            Mapper,
-            intent(),
-        )
-        .unwrap();
-        let control = Arc::new(Mutex::new(ControlState::default()));
-        let mut driver = ActivationProcessDriver::new(
-            pump,
-            Transport {
-                outcomes: VecDeque::new(),
-                writes: 0,
-                closes: 0,
-            },
-            Control(Arc::clone(&control)),
-            owner(),
+            VecDeque::new(),
+            Arc::clone(&control),
             Arc::new(Clock),
-        )
-        .unwrap();
+        );
         let mailbox = DriverMailbox::new().unwrap();
 
         mailbox.signal_reader_terminal(ReaderTerminal::Eof).unwrap();
@@ -331,26 +321,14 @@ fn activation_reader_eof_before_late_process_exit_preserves_the_exit_code() {
 #[test]
 fn activation_process_exit_without_eof_latches_at_its_deadline() {
     runtime().block_on(async {
-        let pump = ActivationPump::new(
-            activation_adapter(Vec::new()),
-            Journal(Arc::new(Mutex::new(0))),
-            Mapper,
-            intent(),
-        )
-        .unwrap();
         let clock = Arc::new(MutableClock::new(10));
-        let mut driver = ActivationProcessDriver::new(
-            pump,
-            Transport {
-                outcomes: VecDeque::new(),
-                writes: 0,
-                closes: 0,
-            },
-            Control(Arc::new(Mutex::new(ControlState::default()))),
-            owner(),
+        let mut driver = test_driver(
+            Vec::new(),
+            Journal(Arc::new(Mutex::new(0))),
+            VecDeque::new(),
+            default_control(),
             Arc::clone(&clock) as Arc<dyn DriverClock>,
-        )
-        .unwrap();
+        );
         let mailbox = DriverMailbox::new().unwrap();
         mailbox
             .signal_process_exit(TreeExit::Exited { code: Some(17) })
@@ -376,41 +354,13 @@ fn activation_process_exit_without_eof_latches_at_its_deadline() {
 fn activation_driver_hands_off_when_session_ready_and_available_commands_share_a_chunk() {
     runtime().block_on(async {
         let commits = Arc::new(Mutex::new(0));
-        let pump = ActivationPump::new(
-            activation_adapter([
-                    AdapterBatch::new(
-                        vec![AdapterEvent::Initialized {
-                            capabilities: capabilities(),
-                        }],
-                        vec![],
-                    )
-                    .unwrap(),
-                    AdapterBatch::new(
-                        vec![AdapterEvent::SessionReady {
-                            id: identity(),
-                            loaded: false,
-                        }],
-                        vec![],
-                    )
-                    .unwrap(),
-                ]),
+        let mut driver = test_driver(
+            ready_activation_batches(Vec::new()),
             Journal(Arc::clone(&commits)),
-            Mapper,
-            intent(),
-        )
-        .unwrap();
-        let mut driver = ActivationProcessDriver::new(
-            pump,
-            Transport {
-                outcomes: VecDeque::new(),
-                writes: 0,
-                closes: 0,
-            },
-            Control(Arc::new(Mutex::new(ControlState::default()))),
-            owner(),
+            VecDeque::new(),
+            default_control(),
             Arc::new(Clock),
-        )
-        .unwrap();
+        );
         let mailbox = DriverMailbox::new().unwrap();
         driver.begin().unwrap();
         mailbox.try_push_chunk(b"{}\n".to_vec()).unwrap();
@@ -450,42 +400,14 @@ fn projection_recovery_fail_before_runner_transitions_to_teardown_and_hands_off_
     }
 
     runtime().block_on(async {
-        let pump = ActivationPump::new(
-            activation_adapter([
-                AdapterBatch::new(
-                    vec![AdapterEvent::Initialized {
-                        capabilities: capabilities(),
-                    }],
-                    vec![],
-                )
-                .unwrap(),
-                AdapterBatch::new(
-                    vec![AdapterEvent::SessionReady {
-                        id: identity(),
-                        loaded: false,
-                    }],
-                    vec![],
-                )
-                .unwrap(),
-            ]),
+        let control = default_control();
+        let mut driver = test_driver(
+            ready_activation_batches(Vec::new()),
             UnknownCommitJournal,
-            Mapper,
-            intent(),
-        )
-        .unwrap();
-        let control = Arc::new(Mutex::new(ControlState::default()));
-        let mut driver = ActivationProcessDriver::new(
-            pump,
-            Transport {
-                outcomes: VecDeque::new(),
-                writes: 0,
-                closes: 0,
-            },
-            Control(Arc::clone(&control)),
-            owner(),
+            VecDeque::new(),
+            Arc::clone(&control),
             Arc::new(Clock),
-        )
-        .unwrap();
+        );
         let mailbox = DriverMailbox::new().unwrap();
         driver.begin().unwrap();
         mailbox.try_push_chunk(b"{}\n".to_vec()).unwrap();
@@ -511,42 +433,15 @@ fn projection_recovery_fail_before_runner_transitions_to_teardown_and_hands_off_
 fn activation_driver_preserves_ready_handoff_when_a_late_frame_arrives() {
     runtime().block_on(async {
         let commits = Arc::new(Mutex::new(0));
-        let pump = ActivationPump::new(
-            activation_adapter([
-                AdapterBatch::new(
-                    vec![AdapterEvent::Initialized {
-                        capabilities: capabilities(),
-                    }],
-                    vec![],
-                )
-                .unwrap(),
-                AdapterBatch::new(
-                    vec![AdapterEvent::SessionReady {
-                        id: identity(),
-                        loaded: false,
-                    }],
-                    vec![],
-                )
-                .unwrap(),
+        let mut driver = test_driver(
+            ready_activation_batches(vec![
                 AdapterBatch::new(vec![AdapterEvent::IgnoredLate], vec![]).unwrap(),
             ]),
             Journal(commits),
-            Mapper,
-            intent(),
-        )
-        .unwrap();
-        let mut driver = ActivationProcessDriver::new(
-            pump,
-            Transport {
-                outcomes: VecDeque::new(),
-                writes: 0,
-                closes: 0,
-            },
-            Control(Arc::new(Mutex::new(ControlState::default()))),
-            owner(),
+            VecDeque::new(),
+            default_control(),
             Arc::new(Clock),
-        )
-        .unwrap();
+        );
         let mailbox = DriverMailbox::new().unwrap();
         driver.begin().unwrap();
         mailbox.try_push_chunk(b"{}\n".to_vec()).unwrap();
@@ -570,41 +465,13 @@ fn activation_driver_preserves_ready_handoff_when_a_late_frame_arrives() {
 #[test]
 fn activation_driver_hands_off_a_queued_first_turn_command() {
     runtime().block_on(async {
-        let pump = ActivationPump::new(
-            activation_adapter([
-                AdapterBatch::new(
-                    vec![AdapterEvent::Initialized {
-                        capabilities: capabilities(),
-                    }],
-                    vec![],
-                )
-                .unwrap(),
-                AdapterBatch::new(
-                    vec![AdapterEvent::SessionReady {
-                        id: identity(),
-                        loaded: false,
-                    }],
-                    vec![],
-                )
-                .unwrap(),
-            ]),
+        let mut driver = test_driver(
+            ready_activation_batches(Vec::new()),
             Journal(Arc::new(Mutex::new(0))),
-            Mapper,
-            intent(),
-        )
-        .unwrap();
-        let mut driver = ActivationProcessDriver::new(
-            pump,
-            Transport {
-                outcomes: VecDeque::new(),
-                writes: 0,
-                closes: 0,
-            },
-            Control(Arc::new(Mutex::new(ControlState::default()))),
-            owner(),
+            VecDeque::new(),
+            default_control(),
             Arc::new(Clock),
-        )
-        .unwrap();
+        );
         let mailbox = DriverMailbox::new().unwrap();
         driver.begin().unwrap();
         mailbox.try_push_chunk(b"{}\n".to_vec()).unwrap();
@@ -628,26 +495,14 @@ fn activation_driver_hands_off_a_queued_first_turn_command() {
 
 #[test]
 fn activation_delivery_unknown_never_replays_and_requires_zero_proof() {
-    let pump = ActivationPump::new(
-        activation_adapter(Vec::new()),
+    let control = default_control();
+    let mut driver = test_driver(
+        Vec::new(),
         Journal(Arc::new(Mutex::new(0))),
-        Mapper,
-        intent(),
-    )
-    .unwrap();
-    let control = Arc::new(Mutex::new(ControlState::default()));
-    let mut driver = ActivationProcessDriver::new(
-        pump,
-        Transport {
-            outcomes: VecDeque::from([FrameWriteOutcome::DeliveryUnknown { bytes_written: 1 }]),
-            writes: 0,
-            closes: 0,
-        },
-        Control(Arc::clone(&control)),
-        owner(),
+        [FrameWriteOutcome::DeliveryUnknown { bytes_written: 1 }],
+        Arc::clone(&control),
         Arc::new(Clock),
-    )
-    .unwrap();
+    );
     assert_eq!(
         driver.begin(),
         Err(ActivationDriverError::TeardownRequired(
@@ -737,32 +592,10 @@ fn identity() -> AdapterIdentity {
 
 fn capabilities() -> CapabilitySnapshotV1 {
     CapabilitySnapshotV1 {
-        schema_version: SchemaVersionV1,
         protocol_version: RequiredText::new("protocolVersion", "acp-test-v1").unwrap(),
-        new_session: true,
         resume_session: true,
         load_session: true,
-        close_session: true,
-        prompt: true,
-        cancel: true,
-        rewind: sage_acp_protocol::intent::RewindCapability::latest_fork(false),
-        native_session_compact: false,
-        native_session_import: false,
-        native_review: false,
-        native_background_terminals: false,
-        background_task_output_read: false,
-        goal: Default::default(),
-        active_turn_steer: false,
-        child_conversation_projection: false,
-        child_transcript_read: false,
-        permission_reject_reason: false,
-        model_change_during_turn: false,
-        collaboration_event_projection: false,
-        multi_root_extension_schema_id: None,
-        model_count: 0,
-        prompt_resources: false,
-        prompt_images: false,
-        config_count: 0,
+        ..sage_acp_core::test_support::default_capabilities()
     }
 }
 

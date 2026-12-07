@@ -1,12 +1,12 @@
 use std::collections::BTreeMap;
 
-use sage_acp_core::adapter::{AdapterEvent, AdapterRuntimeError};
+use sage_acp_core::{AdapterEvent, AdapterRuntimeError};
 use sage_acp_protocol::{contract::SafeText, intent::NormalizedPayload, lifecycle::ItemLifecycle};
 use sage_core::limits::LIMITS;
 
 use super::super::{incoming::ItemUpdateMode, state::ScopedExternalId};
 use super::support::identity;
-use sage_acp_core::redaction::text::ReplyStream;
+use sage_acp_core::ReplyStream;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TextKind {

@@ -1,5 +1,5 @@
 use super::HarnessCatalog;
-use sage_acp_core::release_version::ReleaseVersion;
+use sage_acp_core::ReleaseVersion;
 
 impl HarnessCatalog {
     pub(crate) fn draft_builtin_commands(&self, harness_id: &str) -> Vec<String> {
@@ -19,7 +19,7 @@ impl HarnessCatalog {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sage_acp_core::harness_discovery::InstalledHarness;
+    use sage_acp_core::InstalledHarness;
 
     #[test]
     fn a_draft_projects_each_curated_harness_table_and_nothing_otherwise() {

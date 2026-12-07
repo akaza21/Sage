@@ -1,9 +1,6 @@
 use std::io;
 
-use sage_acp_core::{
-    characterization_observation::CharacterizationObservationEvent,
-    process::{SpawnTimingReceipt, monotonic_tick},
-};
+use sage_acp_core::{CharacterizationObservationEvent, SpawnTimingReceipt, monotonic_tick};
 use sage_db::physical_storage::WalConvergenceReceipt;
 
 use super::super::types::CharacterizationCase;

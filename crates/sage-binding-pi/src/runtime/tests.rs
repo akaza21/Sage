@@ -28,10 +28,7 @@ use super::*;
 use crate::{PI_VERSION, test_support::*};
 use harness::*;
 use sage_acp_core::{
-    adapter::{
-        AdapterCommand, AdapterEvent, AdapterRuntimeError, EgressResolution, HarnessAdapter,
-    },
-    prompt::Prompt,
+    AdapterCommand, AdapterEvent, AdapterRuntimeError, EgressResolution, HarnessAdapter, Prompt,
     test_support::prompt_command,
 };
 use sage_acp_protocol::{
@@ -47,7 +44,7 @@ const PNG_PIXEL: &str =
 
 #[test]
 fn advertised_pi_read_only_policy_emits_only_admitted_prompt() {
-    let capabilities = sage_acp_core::access_policy::admitted_modes(
+    let capabilities = sage_acp_core::admitted_modes(
         "pi-rpc",
         true,
         Err(crate::bridge::install::Unavailable::Missing),
@@ -829,7 +826,7 @@ fn split_chunk_secrets_and_paths_are_redacted_after_snapshot_join() {
 
 #[test]
 fn dense_pi_tool_execution_recovers_while_dense_ui_request_fails_closed() {
-    use sage_acp_core::transport::StructuralError;
+    use sage_acp_core::StructuralError;
 
     let mut runtime = active(41);
     feed(&mut runtime, read_start("pi-tool-1", true), "tool start");

@@ -1,16 +1,21 @@
 {
-  "total": 151,
+  "total": 141,
   "crates": {
     "sage": {
-      "count": 17,
+      "count": 22,
       "pairs": [
         "sage_lib::browser::clear_data <-> sage_lib::browser::lifecycle",
         "sage_lib::browser::clear_data <-> sage_lib::browser::lifecycle::close_tab",
+        "sage_lib::browser::devtools::developer_session::completion <-> sage_lib::browser::devtools::developer_session::native",
+        "sage_lib::browser::devtools::developer_session::completion <-> sage_lib::browser::devtools::developer_session::slot",
+        "sage_lib::browser::devtools::developer_session::native <-> sage_lib::browser::devtools::developer_session::slot",
         "sage_lib::browser::lifecycle <-> sage_lib::browser::residency",
         "sage_lib::browser::lifecycle <-> sage_lib::browser::session_anchor",
         "sage_lib::browser::lifecycle <-> sage_lib::browser::virtual_pool",
         "sage_lib::browser::lifecycle::builder <-> sage_lib::browser::lifecycle::close_tab",
         "sage_lib::browser::navigation::emit <-> sage_lib::browser::navigation::status",
+        "sage_lib::browser::popups::native <-> sage_lib::browser::popups::opener",
+        "sage_lib::browser::site_permissions::commands <-> sage_lib::browser::site_permissions::native",
         "sage_lib::commands::chat::archive <-> sage_lib::state",
         "sage_lib::commands::project::app_preview::runtime::lifecycle <-> sage_lib::commands::project::app_preview::runtime::lifecycle_active",
         "sage_lib::commands::project::app_preview::runtime::lifecycle <-> sage_lib::commands::project::app_preview::runtime::lifecycle_cleanup",
@@ -24,13 +29,15 @@
       ]
     },
     "sage-acp-core": {
-      "count": 8,
+      "count": 10,
       "pairs": [
         "sage_acp_core::adapter::batch_builder <-> sage_acp_core::adapter::held",
         "sage_acp_core::adapter::batch_builder <-> sage_acp_core::adapter::model",
         "sage_acp_core::adapter::held <-> sage_acp_core::adapter::model",
         "sage_acp_core::command_list::entry <-> sage_acp_core::command_list::placement",
         "sage_acp_core::process::platform <-> sage_acp_core::process::unix::reap",
+        "sage_acp_core::process::platform <-> sage_acp_core::process::windows",
+        "sage_acp_core::process::platform <-> sage_acp_core::process::windows::recovery",
         "sage_acp_core::process::unix::containment <-> sage_acp_core::process::unix::spawn",
         "sage_acp_core::redaction::text::prose <-> sage_acp_core::redaction::text::secrets",
         "sage_acp_core::resource_mapper::content_digest <-> sage_acp_core::resource_mapper::diff_context"
@@ -175,23 +182,8 @@
       ]
     },
     "sage-browser": {
-      "count": 19,
+      "count": 4,
       "pairs": [
-        "sage_browser::attachment::agent <-> sage_browser::attachment::control",
-        "sage_browser::attachment::agent <-> sage_browser::attachment::developer",
-        "sage_browser::attachment::agent <-> sage_browser::attachment::pinned",
-        "sage_browser::attachment::agent <-> sage_browser::attachment::popup",
-        "sage_browser::attachment::agent <-> sage_browser::attachment::resources",
-        "sage_browser::attachment::control <-> sage_browser::attachment::developer",
-        "sage_browser::attachment::control <-> sage_browser::attachment::pinned",
-        "sage_browser::attachment::control <-> sage_browser::attachment::popup",
-        "sage_browser::attachment::control <-> sage_browser::attachment::resources",
-        "sage_browser::attachment::developer <-> sage_browser::attachment::pinned",
-        "sage_browser::attachment::developer <-> sage_browser::attachment::popup",
-        "sage_browser::attachment::developer::command <-> sage_browser::attachment::developer::session",
-        "sage_browser::attachment::pinned <-> sage_browser::attachment::popup",
-        "sage_browser::attachment::pinned <-> sage_browser::attachment::resources",
-        "sage_browser::attachment::popup <-> sage_browser::attachment::resources",
         "sage_browser::bounds <-> sage_browser::contract",
         "sage_browser::contract <-> sage_browser::pinned_error",
         "sage_browser::contract <-> sage_browser::redact",
@@ -249,12 +241,8 @@
       "pairs": []
     },
     "sage-workbench-store": {
-      "count": 3,
-      "pairs": [
-        "sage_workbench_store::chat::archive <-> sage_workbench_store::workbench::persistence",
-        "sage_workbench_store::chat::lifecycle <-> sage_workbench_store::workbench::persistence",
-        "sage_workbench_store::workbench::persistence::bootstrap <-> sage_workbench_store::workbench::persistence::store"
-      ]
+      "count": 0,
+      "pairs": []
     },
     "sage-workspace": {
       "count": 2,
@@ -264,9 +252,10 @@
       ]
     },
     "sage-workspace-notify": {
-      "count": 1,
+      "count": 2,
       "pairs": [
-        "sage_workspace_notify::batch <-> sage_workspace_notify::git_relevance"
+        "sage_workspace_notify::batch <-> sage_workspace_notify::git_relevance",
+        "sage_workspace_notify::watch <-> sage_workspace_notify::windows"
       ]
     }
   }

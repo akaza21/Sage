@@ -53,6 +53,11 @@ sage-test-fixtures = { workspace = true, features = ["fixture"] }
 sage-test-support.workspace = true
 sage-workspace = { workspace = true, features = ["test-support"] }
 
+[[test]]
+name = "wire_pi_activation_tests"
+path = "tests/wire_pi_activation_tests.rs"
+required-features = ["fixture"]
+
 [features]
 diagnostics = ["sage-acp-core/diagnostics"]
 e2e = ["sage-acp-core/e2e"]

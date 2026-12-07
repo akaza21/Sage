@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use sage_acp_store::project_seed;
+use sage_acp_store::{insert_project_row, insert_root, seed_chat_in, seed_empty_project};
 use sage_core::{error::AppResult, time::now_millis};
 use sage_db::rusqlite::{OptionalExtension, params};
 use sage_db::{database::Database, error::SqliteResultExt};
@@ -54,10 +54,10 @@ impl ProjectCreateStore for Database {
         let now = now_millis();
         let mut connection = self.write_connection()?;
         let transaction = connection.transaction().db()?;
-        project_seed::insert_project_row(&transaction, &project_id, &name, now)?;
-        project_seed::insert_root(&transaction, &project_id, &root_id, &root, 0)?;
-        project_seed::seed_empty_project(&transaction, &project_id, Some(&root_id), now)?;
-        project_seed::seed_chat_in(&transaction, &project_id, None, now)?;
+        insert_project_row(&transaction, &project_id, &name, now)?;
+        insert_root(&transaction, &project_id, &root_id, &root, 0)?;
+        seed_empty_project(&transaction, &project_id, Some(&root_id), now)?;
+        seed_chat_in(&transaction, &project_id, None, now)?;
         transaction.commit().db()?;
         Ok(ProjectSummary {
             is_internal: false,
@@ -143,7 +143,7 @@ impl ChatCreateStore for Database {
     ) -> AppResult<String> {
         let mut connection = self.write_connection()?;
         let transaction = connection.transaction().db()?;
-        let chat_id = project_seed::seed_chat_in(&transaction, project_id, parent, now_millis())?;
+        let chat_id = seed_chat_in(&transaction, project_id, parent, now_millis())?;
         transaction.commit().db()?;
         Ok(chat_id)
     }

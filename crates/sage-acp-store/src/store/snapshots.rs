@@ -1,7 +1,7 @@
 //! Atomic, immutable FileChange snapshots. Pending metadata and its full pair
 //! become one item update in the adapter transaction; no half-pair is published.
 
-use super::{ItemIngressCommand, MutationDisposition, StoreError};
+use super::{EncodedItemPayload, ItemIngressCommand, MutationDisposition, StoreError};
 use rusqlite::Transaction;
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId},
@@ -10,9 +10,8 @@ use sage_acp_protocol::{
 };
 use sage_core::limits::DIFFS_PER_TURN;
 
-pub mod read;
-pub mod rows;
-pub use read::read_snapshot;
+pub(crate) mod read;
+pub(crate) mod rows;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FilePairCommand {
@@ -48,11 +47,11 @@ pub(super) fn apply_pair_in(
     else {
         return Err(StoreError::BatchShape);
     };
-    let pending_json =
-        serde_json::to_string(&item.payload).map_err(|_| StoreError::Corrupt("file metadata"))?;
-    if pending_json.len() as u64 > sage_core::limits::LIMITS.wire.normalized_item_bytes
-        || super::facts::hex_digest(pending_json.as_bytes()) != item.payload_digest
-    {
+    let pending_matches = match &item.encoded_payload {
+        Some(encoded) => encoded.digest() == item.payload_digest,
+        None => EncodedItemPayload::encode(&item.payload)?.digest() == item.payload_digest,
+    };
+    if !pending_matches {
         return Err(StoreError::Corrupt("normalized item digest"));
     }
     if *old_bytes != pair.old_text.len() as u64 || *new_bytes != pair.new_text.len() as u64 {
@@ -110,9 +109,10 @@ pub(super) fn apply_pair_in(
         (old_bytes + new_bytes) as i64
     };
     let old_payload_bytes = existing.as_ref().map_or(0, |item| item.payload_bytes);
-    let metadata_bytes = serde_json::to_string(&command.payload)
-        .map_err(|_| StoreError::Corrupt("file metadata"))?
-        .len() as i64;
+    let metadata_bytes = command
+        .encoded_payload
+        .as_ref()
+        .map_or(0, EncodedItemPayload::len) as i64;
     let delta = metadata_bytes
         .checked_sub(old_payload_bytes)
         .and_then(|delta| delta.checked_add(pair_bytes))
@@ -190,8 +190,9 @@ fn persist_item(
 }
 
 fn set_digest(command: &mut ItemIngressCommand) -> Result<(), StoreError> {
-    let json = serde_json::to_string(&command.payload)
+    let encoded = EncodedItemPayload::encode(&command.payload)
         .map_err(|_| StoreError::Corrupt("file metadata"))?;
-    command.payload_digest = super::facts::hex_digest(json.as_bytes());
+    command.payload_digest = encoded.digest().to_owned();
+    command.encoded_payload = Some(encoded);
     Ok(())
 }

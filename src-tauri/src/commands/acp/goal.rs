@@ -2,7 +2,8 @@ use serde::Deserialize;
 use tauri::State;
 
 use crate::state::AppState;
-use sage_acp_core::goal::GoalAction;
+use sage_acp_core::GoalAction;
+use sage_acp_core::{IntentError, validate_base_intent};
 use sage_acp_protocol::{
     contract::{
         ClientIntentId, ProjectGeneration, ProjectionRevision, RuntimeEpoch, SageAgentSessionId,
@@ -10,9 +11,7 @@ use sage_acp_protocol::{
     },
     scheduler::RuntimeOwner,
 };
-use sage_acp_service::ipc::{
-    AcpIpcError, AcpMutationResponse, ActivateAcpSessionRequest, IntentError, validate_base_intent,
-};
+use sage_acp_service::{AcpIpcError, AcpMutationResponse, ActivateAcpSessionRequest};
 
 use super::errors::{intent_error, safe_message};
 use super::helpers::{mutation_response, snapshot_for};
@@ -59,7 +58,7 @@ pub(crate) async fn set_goal(
     request: SetGoalRequest,
 ) -> Result<AcpMutationResponse, AcpIpcError> {
     if request.objective.as_str().trim().is_empty()
-        || !sage_acp_core::goal::valid_objective(request.objective.as_str())
+        || !sage_acp_core::valid_objective(request.objective.as_str())
     {
         return Err(AcpIpcError::InvalidRequest {
             message: safe_message("Goal objective must contain 1 to 4,000 characters."),
@@ -143,7 +142,7 @@ async fn mutate(
         )
         .await
         .map_err(|error| match error.prompt_dispatch {
-            sage_acp_service::ipc::PromptDispatch::NotStarted => error.failure,
+            sage_acp_core::PromptDispatch::NotStarted => error.failure,
             _ => AcpIpcError::RecoveryRequired {
                 message: safe_message(
                     "Goal command outcome is unknown; reload this chat to verify.",
@@ -161,7 +160,7 @@ fn goal_error(error: sage_acp_runtime::HostError) -> AcpIpcError {
         },
         sage_acp_runtime::HostError::Intent | sage_acp_runtime::HostError::State => {
             AcpIpcError::Unavailable {
-                reason: sage_acp_service::ipc::AcpUnavailableReason::CapabilityUnavailable,
+                reason: sage_acp_service::AcpUnavailableReason::CapabilityUnavailable,
                 message: safe_message("This session has no mutable native Goal."),
             }
         }

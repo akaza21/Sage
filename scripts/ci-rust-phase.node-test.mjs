@@ -380,14 +380,15 @@ test("only the Rust lanes pull requests restore save caches on main", async () =
   assert.deepEqual(setupSaves(jobBlock(ci, "windows-check")), ['"true"']);
   assert.deepEqual(setupSaves(ci), ['"true"']);
 
-  // main.yml: the Windows/macOS Rust lanes and the native and CDP lanes
-  // never save, so their caches cannot evict the four pull requests read.
+  // main.yml: the Windows/macOS Rust lanes, the Windows budget lane, and the
+  // native and CDP lanes never save, so their caches cannot evict the four
+  // pull requests read.
   const afterMerge = await afterMergeWorkflow();
   assert.match(jobBlock(afterMerge, "rust"), /^ {6}save_cache: false$/m);
-  for (const job of ["native-lane", "cdp-lane"]) {
+  for (const job of ["windows-budget", "native-lane", "cdp-lane"]) {
     assert.deepEqual(setupSaves(jobBlock(afterMerge, job)), ['"false"'], job);
   }
-  assert.deepEqual(setupSaves(afterMerge), ['"false"', '"false"']);
+  assert.deepEqual(setupSaves(afterMerge), ['"false"', '"false"', '"false"']);
 
   const packages = await packagesWorkflow();
   assert.doesNotMatch(packages, /rust-cache/);
@@ -551,9 +552,18 @@ test("after merge runs on main and nightly, and no push cancels another", async 
   for (const job of ["rust", "windows-budget"]) {
     assert.doesNotMatch(jobBlock(workflow, job), /^ {4}if:/m, job);
   }
+  const windowsBudget = jobBlock(workflow, "windows-budget");
   assert.match(
-    jobBlock(workflow, "windows-budget"),
+    windowsBudget,
     /runs-on: windows-latest[\s\S]*run: npm run test:budgets:windows/,
+  );
+  assert.match(
+    windowsBudget,
+    /run: node scripts\/collect-app-metrics\.mjs --binary target\/release\/sage\.exe --out work\/perf\/app-metrics\.json/,
+  );
+  assert.match(
+    windowsBudget,
+    /run: node scripts\/app-smoke\.mjs --metrics work\/perf\/app-metrics\.json --metrics-only/,
   );
   // Called workflows take their trigger from After merge alone.
   for (const called of [await packagesWorkflow(), await rustWorkflow()]) {

@@ -4,13 +4,15 @@ use sage_acp_protocol::contract::{
 };
 use sage_acp_protocol::{
     contract::{ClientIntentId, SafeText},
-    intent::{
-        ImageMediaType, ImageSource, NormalizedPayload, SafeResourceRef, UnavailableResourceReason,
-    },
+    intent::{ImageMediaType, ImageSource, NormalizedPayload},
     lifecycle::ItemLifecycle,
 };
-use sage_acp_store::projection::ItemContent;
-use sage_acp_store::store::{test_fixtures::*, *};
+use sage_acp_store::ItemContent;
+use sage_acp_store::{
+    ActivateSessionCommand, CompleteActivationCommand, ItemIngressCommand, MutationDisposition,
+    StoreError, activate_session, apply_item_ingress, complete_activation, load_chat_page,
+    start_session, test_fixtures::*,
+};
 use sage_binding_acp as standard_acp;
 use sage_binding_codex as codex;
 use serde_json::json;
@@ -18,13 +20,7 @@ use serde_json::json;
 const PNG: &str =
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
 
-struct NoResources;
-
-impl sage_acp_core::adapter::ResourceMapper for NoResources {
-    fn map_existing(&self, _: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
-        Err(UnavailableResourceReason::Foreign)
-    }
-}
+use sage_acp_core::test_support::NoResources;
 
 struct TestDir(sage_test_support::temp_dir::TestTempDir);
 
@@ -38,7 +34,7 @@ impl TestDir {
 
 #[test]
 fn claude_acp_image_chunk_survives_sqlite_chat_reload() {
-    let mut translator = standard_acp::translator::StandardAcpTranslator::new(
+    let mut translator = standard_acp::StandardAcpTranslator::new(
         standard_acp::profile_for("antigravity").unwrap(),
         "image-session",
     )
@@ -59,7 +55,7 @@ fn claude_acp_image_chunk_survives_sqlite_chat_reload() {
     let payload = events
         .into_iter()
         .find_map(|event| match event {
-            standard_acp::translator::AdapterEvent::Item { payload, .. } => Some(payload),
+            standard_acp::StandardAcpEvent::Item { payload, .. } => Some(payload),
             _ => None,
         })
         .unwrap();
@@ -89,7 +85,7 @@ fn assert_reloaded_image(payload: NormalizedPayload) {
     let expected_url = format!("data:image/png;base64,{}", data.as_str());
     let directory = TestDir::new();
     let path = directory.0.join("sage.db");
-    let mut database = sage_acp_store::migration::open_or_migrate(&path).unwrap();
+    let mut database = sage_acp_store::open_or_migrate(&path).unwrap();
     let session = setup_image_turn(&mut database);
     let command = image_command(session, payload);
     let stored = apply_item_ingress(&mut database, command.clone()).unwrap();
@@ -101,7 +97,7 @@ fn assert_reloaded_image(payload: NormalizedPayload) {
         MutationDisposition::Duplicate
     );
     drop(database);
-    let reloaded = sage_acp_store::migration::open_or_migrate(&path).unwrap();
+    let reloaded = sage_acp_store::open_or_migrate(&path).unwrap();
     let page = load_chat_page(
         &reloaded,
         SageProjectId::parse("project-one").unwrap(),
@@ -139,8 +135,7 @@ fn bounded_large_image_survives_sqlite_chat_reload() {
 
 #[test]
 fn sqlite_image_ingress_rejects_payload_over_normalized_item_cap() {
-    let mut database =
-        sage_acp_store::migration::open_or_migrate(std::path::Path::new(":memory:")).unwrap();
+    let mut database = sage_acp_store::open_or_migrate(std::path::Path::new(":memory:")).unwrap();
     let session = setup_image_turn(&mut database);
     let payload = NormalizedPayload::Image {
         media_type: ImageMediaType::Png,
@@ -164,6 +159,7 @@ fn sqlite_image_ingress_rejects_payload_over_normalized_item_cap() {
 fn image_command(session_id: SageAgentSessionId, payload: NormalizedPayload) -> ItemIngressCommand {
     let payload_json = serde_json::to_string(&payload).unwrap();
     ItemIngressCommand {
+        encoded_payload: None,
         project_id: SageProjectId::parse("project-one").unwrap(),
         chat_id: SageChatId::parse("chat-one").unwrap(),
         session_id,
@@ -173,7 +169,7 @@ fn image_command(session_id: SageAgentSessionId, payload: NormalizedPayload) -> 
             .unwrap(),
         activity_id: None,
         payload,
-        payload_digest: sage_acp_store::store::facts::hex_digest(payload_json.as_bytes()),
+        payload_digest: sage_acp_store::hex_digest(payload_json.as_bytes()),
         lifecycle: ItemLifecycle::Completed,
         tool_state: None,
         now_millis: 5,

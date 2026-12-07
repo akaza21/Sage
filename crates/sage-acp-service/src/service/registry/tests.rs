@@ -3,7 +3,7 @@ use super::*;
 use std::{ffi::OsStr, fs};
 
 #[cfg(windows)]
-use sage_acp_core::process::RequiredContainment;
+use sage_acp_core::RequiredContainment;
 #[cfg(windows)]
 use sage_acp_protocol::contract::{
     ProjectGeneration, RuntimeEpoch, SageAgentSessionId, SageProjectId, SageRootId,
@@ -82,7 +82,7 @@ fn opencode_registry_resolution_constructs_an_exact_direct_native_launch() {
             BindingProjectRoot::StandardAcp(super::record_root::StandardAcpProjectRoots::single(
                 project_root,
             )),
-            sage_acp_core::mcp::McpAdmission::default(),
+            sage_acp_core::McpAdmission::default(),
         )
         .construct(
             RuntimeEpoch::new(17).expect("epoch"),
@@ -190,7 +190,7 @@ fn opencode_factory_refuses_runtime_drift_immediately_before_launch() {
             BindingProjectRoot::StandardAcp(super::record_root::StandardAcpProjectRoots::single(
                 project_root,
             )),
-            sage_acp_core::mcp::McpAdmission::default(),
+            sage_acp_core::McpAdmission::default(),
         )
         .construct(
             RuntimeEpoch::new(18).expect("epoch"),
@@ -201,7 +201,7 @@ fn opencode_factory_refuses_runtime_drift_immediately_before_launch() {
 
     assert!(matches!(
         runtime.launch_spec(),
-        Err(sage_acp_core::adapter::AdapterRuntimeError::LaunchUnavailable)
+        Err(sage_acp_core::AdapterRuntimeError::LaunchUnavailable)
     ));
     fs::remove_dir_all(root).expect("remove root");
 }
@@ -263,8 +263,7 @@ fn antigravity_registry_resolution_builds_direct_launch_spec_and_maps_thought_le
         ProjectGeneration, RuntimeEpoch, SageAgentSessionId, SageProjectId, SageRootId,
     };
     use sage_binding_acp::{
-        ANTIGRAVITY_BINDING_ID, AntigravityBindingRegistration,
-        custom_executable::write_test_executable,
+        ANTIGRAVITY_BINDING_ID, AntigravityBindingRegistration, write_test_executable,
     };
     use sage_domain::harness::ModelOption;
     use sage_project::ProjectRootAuthority;
@@ -330,7 +329,7 @@ fn antigravity_registry_resolution_builds_direct_launch_spec_and_maps_thought_le
             BindingProjectRoot::StandardAcp(super::record_root::StandardAcpProjectRoots::single(
                 project_root,
             )),
-            sage_acp_core::mcp::McpAdmission::default(),
+            sage_acp_core::McpAdmission::default(),
         )
         .construct(
             RuntimeEpoch::new(1).expect("epoch"),

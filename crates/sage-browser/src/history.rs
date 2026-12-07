@@ -1,4 +1,4 @@
-pub use crate::error::NavigationError;
+pub(crate) use crate::error::NavigationError;
 
 pub const MAX_BROWSER_HISTORY: usize = 64;
 

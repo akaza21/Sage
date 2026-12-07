@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 
 use super::{CodexAccountSnapshot, CodexDiscoveryError, CodexDiscoveryProtocol, ProtocolProgress};
 use crate::Platform;
-use sage_acp_core::transport::{Frame, IncrementalFrameDecoder};
+use sage_acp_core::{Frame, IncrementalFrameDecoder};
 use sage_acp_protocol::contract::{RequiredText, RuntimeEpoch};
 
 mod account_read_tests;

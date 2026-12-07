@@ -4,7 +4,7 @@ use sage_core::error::AppResult;
 use sage_db::database::Database;
 use sage_project::{ProjectRootAcquisitionError, ProjectRootAuthority};
 
-use sage_workbench_store::project_registry::ProjectRegistryStore;
+use sage_workbench_store::ProjectRegistryStore;
 
 pub(crate) trait ProjectRootAuthorityStore {
     fn selected_project_root_authority(
@@ -36,7 +36,7 @@ impl ProjectRootAuthorityStore for Database {
     }
 }
 
-impl sage_acp_service::service::project_roots::ProjectRoots for ActiveProjectContext<'_> {
+impl sage_acp_service::ProjectRoots for ActiveProjectContext<'_> {
     fn project_id(&self) -> &sage_acp_protocol::contract::SageProjectId {
         ActiveProjectContext::project_id(self)
     }

@@ -1,6 +1,6 @@
 use super::super::PiRuntime;
 use crate::bridge::install;
-use sage_acp_core::adapter::{AdapterBatch, AdapterRuntimeError};
+use sage_acp_core::{AdapterBatch, AdapterRuntimeError};
 use serde::Deserialize;
 
 const STATUS_BYTES: usize = 1024;

@@ -5,9 +5,7 @@ use std::{
 };
 
 use sage_acp_core::{
-    adapter::{AdapterCommand, AdapterEvent, HarnessAdapter},
-    mcp::McpAdmission,
-    runtime::{NativeRuntime, RuntimeFactory},
+    AdapterCommand, AdapterEvent, HarnessAdapter, McpAdmission, NativeRuntime, RuntimeFactory,
 };
 use sage_acp_protocol::contract::{
     ProjectGeneration, RuntimeEpoch, SageAgentSessionId, SageProjectId, SageRootId,

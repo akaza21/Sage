@@ -156,7 +156,7 @@ mod tests {
         );
         // Not `UserControl`: the pause would open the tab a second time.
         assert_eq!(result, Err(BrowserFailure::Denied));
-        assert!(!sage_browser::pause::paused(&result, false));
+        assert!(!sage_browser::paused(&result, false));
         assert!(!lease.get());
         assert!(!event.get());
         assert!(!tab.get());

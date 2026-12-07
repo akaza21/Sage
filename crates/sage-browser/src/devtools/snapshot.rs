@@ -16,7 +16,7 @@ pub struct NativeNode {
     pub name: String,
 }
 
-pub fn project(nodes: Vec<NativeNode>) -> Result<(String, Vec<NativeNode>), BrowserFailure> {
+pub(crate) fn project(nodes: Vec<NativeNode>) -> Result<(String, Vec<NativeNode>), BrowserFailure> {
     let mut selected = Vec::new();
     let mut text = String::new();
     for mut node in nodes {

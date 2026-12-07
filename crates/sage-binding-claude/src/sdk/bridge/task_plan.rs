@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use sage_acp_protocol::intent::{MAX_PLAN_ENTRIES, NormalizedPlanEntry, NormalizedPlanState};
 
-use sage_acp_core::sanitize::normalized_label_text;
+use sage_acp_core::normalized_label_text;
 
 use super::{BridgeEvent, Inbound, SdkBridge, notices::clip};
 

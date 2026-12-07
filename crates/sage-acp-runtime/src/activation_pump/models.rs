@@ -23,7 +23,7 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
             .map_err(|_| ActivationPumpError::Capacity)?;
         candidate.extend(self.models.iter().cloned());
         candidate.extend(values);
-        if sage_acp_core::semantic_ingress::validate_models(&candidate).is_err() {
+        if sage_acp_core::validate_models(&candidate).is_err() {
             return self.capacity_error();
         }
         self.models = candidate;

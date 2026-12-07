@@ -1,5 +1,5 @@
 use super::*;
-use sage_acp_core::goal::NativeRpcReply;
+use sage_acp_core::NativeRpcReply;
 
 #[test]
 fn admitted_context_and_steering_fork_the_exact_native_entry() {

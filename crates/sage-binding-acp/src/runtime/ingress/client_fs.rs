@@ -5,9 +5,7 @@ use sage_workspace::atomic_write_windows::atomic_write;
 
 use serde_json::{Value, json};
 
-use sage_acp_core::adapter::{
-    AdapterBatch, AdapterEgress, AdapterEvent, AdapterRuntimeError, EgressToken,
-};
+use sage_acp_core::{AdapterBatch, AdapterEgress, AdapterEvent, AdapterRuntimeError, EgressToken};
 use sage_acp_protocol::{contract::SafeText, intent::NormalizedPayload};
 
 use super::super::{PermissionReply, PermissionState, StandardAcpRuntime, outbound};

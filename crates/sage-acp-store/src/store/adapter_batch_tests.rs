@@ -3,10 +3,10 @@ use super::{
     test_fixtures::{Fixture, batch, chat, fixture, item, migrated_fixture, project},
     *,
 };
-use sage_acp_core::host::ActivityRole;
+use sage_acp_core::ActivityRole;
 
 use crate::projection::ItemContent;
-use sage_acp_core::prompt::Prompt;
+use sage_acp_core::Prompt;
 use sage_acp_protocol::{
     contract::{
         ClientIntentId, EntityRevision, ProjectGeneration, RequiredText, SafeText, SchemaVersionV1,
@@ -343,6 +343,7 @@ fn sized_item(owner: &AdapterStoreOwner, external: &str, bytes: usize) -> ItemIn
     let json = serde_json::to_string(&payload).unwrap();
     assert_eq!(json.len(), bytes);
     ItemIngressCommand {
+        encoded_payload: None,
         project_id: owner.project_id.clone(),
         chat_id: owner.chat_id.clone(),
         session_id: owner.session_id.clone(),
@@ -366,6 +367,7 @@ fn terminal_item(
 ) -> AdapterInboundEvent {
     let json = serde_json::to_string(&payload).unwrap();
     AdapterInboundEvent::Item(ItemIngressCommand {
+        encoded_payload: None,
         project_id: owner.project_id.clone(),
         chat_id: owner.chat_id.clone(),
         session_id: owner.session_id.clone(),

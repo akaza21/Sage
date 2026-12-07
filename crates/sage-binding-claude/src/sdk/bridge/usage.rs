@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 use super::{BridgeEvent, Inbound, SdkBridge};
-use sage_acp_core::goal::NativeRpcReply;
+use sage_acp_core::NativeRpcReply;
 use sage_acp_protocol::usage::{TurnSpendReport, UsageSnapshot};
 
 const FIVE_HOURS: i64 = 5 * 60;

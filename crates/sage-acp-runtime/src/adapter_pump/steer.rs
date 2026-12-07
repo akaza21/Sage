@@ -1,6 +1,6 @@
 use sha2::{Digest, Sha256};
 
-use sage_acp_core::adapter::{HarnessAdapter, ResourceMapper};
+use sage_acp_core::{HarnessAdapter, ResourceMapper};
 use sage_acp_protocol::{
     contract::{ContractError, RequiredText, SafeText},
     intent::{ExternalId, NormalizedPayload},
@@ -17,7 +17,7 @@ use super::{
 };
 
 pub fn steered_prompt_item(
-    prompt: &sage_acp_core::prompt::Prompt,
+    prompt: &sage_acp_core::Prompt,
     client_message_id: &RequiredText<512>,
 ) -> Result<(ExternalId, NormalizedPayload), ContractError> {
     let digest = Sha256::digest(client_message_id.as_str().as_bytes());
@@ -49,6 +49,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                 tool_state: None,
                 payload,
                 payload_digest: String::new(),
+                encoded_payload: None,
                 now_millis,
             },
             payload_bytes,

@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use crate::state::AppState;
+use sage_acp_core::{IntentError, validate_base_intent};
 use sage_acp_protocol::{
     codex_protocol::ChildTranscriptSnapshot,
     contract::{
@@ -11,10 +12,9 @@ use sage_acp_protocol::{
     scheduler::RuntimeOwner,
 };
 use sage_acp_service::{
-    ipc::{AcpIpcError, AcpUnavailableReason, IntentError, validate_base_intent},
-    service::{ChildTranscriptRead, ChildTranscriptReadError},
+    AcpIpcError, AcpUnavailableReason, ChildTranscriptRead, ChildTranscriptReadError,
 };
-use sage_acp_store::store::child_transcript::{ChildTranscriptScope, SpawnModel, load_spawn_model};
+use sage_acp_store::{ChildTranscriptScope, SpawnModel, load_spawn_model};
 
 use super::{intent_error, safe_message, snapshot_for};
 
@@ -84,7 +84,7 @@ pub(crate) async fn get_acp_child_transcript_inner(
     if snapshot.runtime_epoch.is_some() && snapshot.runtime_epoch != Some(request.runtime_epoch) {
         return Err(intent_error(IntentError::StaleRuntimeEpoch));
     }
-    let parent_thread_id = sage_acp_store::store::queries::child_thread_parent_id(
+    let parent_thread_id = sage_acp_store::child_thread_parent_id(
         &state.database.connection(),
         request.item_id.as_str(),
         request.project_id.as_str(),
@@ -151,9 +151,9 @@ fn read_error(error: ChildTranscriptReadError) -> AcpIpcError {
             message: safe_message("The child transcript is unavailable for this session."),
         },
         ChildTranscriptReadError::Stale
-        | ChildTranscriptReadError::Store(
-            sage_acp_store::store::child_transcript::ChildTranscriptStoreError::Stale,
-        ) => intent_error(IntentError::StaleRuntimeEpoch),
+        | ChildTranscriptReadError::Store(sage_acp_store::ChildTranscriptStoreError::Stale) => {
+            intent_error(IntentError::StaleRuntimeEpoch)
+        }
         ChildTranscriptReadError::RecoveryRequired | ChildTranscriptReadError::Store(_) => {
             AcpIpcError::RecoveryRequired {
                 message: safe_message(

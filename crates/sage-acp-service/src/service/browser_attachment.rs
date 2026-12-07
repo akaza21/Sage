@@ -3,7 +3,7 @@ use crate::{
     service::browser_permission::BrowserPermissionOwner,
 };
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
-use sage_browser::{BrowserFailure, attachment::AttachmentLease};
+use sage_browser::{AttachmentLease, BrowserFailure};
 
 #[derive(Debug, PartialEq, Eq)]
 enum SweepResult {
@@ -68,7 +68,7 @@ impl super::AcpService {
     }
 
     fn browser_chat_is_live(&self, project: &SageProjectId, chat: &SageChatId) -> bool {
-        sage_workbench_store::chat_queries::chat_is_live_in_active_project(
+        sage_workbench_store::chat_is_live_in_active_project(
             &self.database,
             project.as_str(),
             chat.as_str(),
@@ -312,10 +312,7 @@ impl super::AcpService {
         self.browser_attachments.joined_popups(opener)
     }
 
-    pub(crate) fn begin_browser_agent_action(
-        &self,
-        label: &str,
-    ) -> sage_browser::attachment::AgentAction<'_> {
+    pub(crate) fn begin_browser_agent_action(&self, label: &str) -> sage_browser::AgentAction<'_> {
         self.browser_attachments.begin_agent_action(label)
     }
 
@@ -352,10 +349,7 @@ impl super::AcpService {
         labels
     }
 
-    pub fn browser_agent_control(
-        &self,
-        label: &str,
-    ) -> Option<sage_browser::attachment::AgentControl> {
+    pub fn browser_agent_control(&self, label: &str) -> Option<sage_browser::AgentControl> {
         self.browser_attachments.agent_control(label)
     }
 
@@ -396,7 +390,7 @@ mod tests {
             contract::{ClientIntentId, ProjectionRevision},
             intent::BindingId,
         };
-        use sage_acp_store::store::CloseSessionCommand;
+        use sage_acp_store::CloseSessionCommand;
         let (service, owner) =
             super::super::permission::tests::support::service_with_pending_requests(
                 std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
@@ -515,7 +509,7 @@ mod tests {
 
     #[tokio::test]
     async fn concurrent_revoke_does_not_drop_lease_during_first_failed_close() {
-        let registry = sage_browser::attachment::BrowserAttachments::default();
+        let registry = sage_browser::BrowserAttachments::default();
         let project = SageProjectId::parse("project-one").unwrap();
         let chat = SageChatId::parse("chat-one").unwrap();
         registry
@@ -577,7 +571,7 @@ mod tests {
 
     #[test]
     fn failed_shutdown_close_retains_retiring_lease_for_retry() {
-        let registry = sage_browser::attachment::BrowserAttachments::default();
+        let registry = sage_browser::BrowserAttachments::default();
         let project = SageProjectId::parse("project-one").unwrap();
         let chat = SageChatId::parse("chat-one").unwrap();
         registry

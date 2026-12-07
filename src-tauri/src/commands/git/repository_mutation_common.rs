@@ -4,7 +4,10 @@ use sage_core::error::{AppError, AppResult, GitContainmentState};
 use sage_domain::{
     file_operations::{
         GitFileMutationCommandError, GitFileMutationError, GitFileMutationErrorKind,
-        GitProcessState, GitRepositoryCheckoutResult, GitRepositoryCommitResult,
+        GitProcessState, GitRepositoryBranchRenameRequest, GitRepositoryCheckoutRequest,
+        GitRepositoryCheckoutResult, GitRepositoryCherryPickContinueRequest,
+        GitRepositoryCommitResult, GitRepositoryPullRequest, GitRepositoryRebaseContinueRequest,
+        GitRepositoryRevertContinueRequest, GitRepositorySequenceAbortRequest,
     },
     repository::ProjectRepositoryStatus,
 };
@@ -12,16 +15,66 @@ use sage_workspace::Workspace;
 use tokio::sync::RwLockWriteGuard;
 
 use crate::state::AppState;
-use sage_workbench_store::project_registry::ProjectRegistryStore;
+use sage_workbench_store::ProjectRegistryStore;
 
 pub(crate) const MAX_GIT_PROJECT_ID_BYTES: usize = 512;
 const MAX_GIT_ROOT_ID_BYTES: usize = 512;
+pub(super) const MAX_GIT_REMOTE_NAME_BYTES: usize = 255;
 
 pub(crate) struct GitCommandLabels<'a> {
     pub subject: &'a str,
     pub requested: &'a str,
     pub outcome: &'a str,
 }
+
+impl<'a> GitCommandLabels<'a> {
+    pub(crate) const fn same(name: &'a str, outcome: &'a str) -> Self {
+        Self {
+            subject: name,
+            requested: name,
+            outcome,
+        }
+    }
+
+    pub(crate) const fn new(subject: &'a str, requested: &'a str, outcome: &'a str) -> Self {
+        Self {
+            subject,
+            requested,
+            outcome,
+        }
+    }
+}
+
+pub(crate) trait AdmittedRootRequest {
+    type Payload;
+
+    fn into_root_parts(self) -> (String, String, Self::Payload);
+}
+
+macro_rules! impl_root_request {
+    ($req:ty => $payload:ty, |$r:ident| $extract:expr) => {
+        impl AdmittedRootRequest for $req {
+            type Payload = $payload;
+            fn into_root_parts(self) -> (String, String, Self::Payload) {
+                let $r = self;
+                ($r.project_id, $r.root_id, $extract)
+            }
+        }
+    };
+    ($($req:ty),+ $(,)?) => {
+        $(impl_root_request!($req => (), |_r| ());)+
+    };
+}
+
+impl_root_request!(GitRepositoryCheckoutRequest => String, |r| r.branch);
+impl_root_request!(GitRepositoryBranchRenameRequest => (String, String), |r| (r.from, r.to));
+impl_root_request!(
+    GitRepositoryCherryPickContinueRequest,
+    GitRepositoryPullRequest,
+    GitRepositoryRebaseContinueRequest,
+    GitRepositoryRevertContinueRequest,
+    GitRepositorySequenceAbortRequest,
+);
 
 pub(crate) struct AdmittedGitRoot<'a> {
     pub transition_epoch: RwLockWriteGuard<'a, u64>,
@@ -220,6 +273,33 @@ pub(crate) fn process_state(state: GitContainmentState) -> GitProcessState {
     }
 }
 
+pub(crate) async fn run_git_root_command<Req, R, F, Fut>(
+    state: &AppState,
+    request: Req,
+    expected_transition_epoch: u64,
+    labels: &GitCommandLabels<'_>,
+    public_error: fn(&AppError) -> String,
+    operation: F,
+) -> Result<R, GitFileMutationCommandError>
+where
+    Req: AdmittedRootRequest,
+    R: From<AdmittedRootOutcome>,
+    F: FnOnce(Workspace, Req::Payload) -> Fut,
+    Fut: Future<Output = AppResult<()>>,
+{
+    let (project_id, root_id, payload) = request.into_root_parts();
+    run_on_admitted_root(
+        state,
+        project_id,
+        root_id,
+        expected_transition_epoch,
+        labels,
+        move |workspace| operation(workspace, payload),
+    )
+    .await
+    .map_err(|error| command_error(error, public_error))
+}
+
 pub(crate) fn command_error(
     error: AppError,
     public: fn(&AppError) -> String,
@@ -236,75 +316,4 @@ pub(crate) fn command_error(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const REBASE: GitCommandLabels<'static> = GitCommandLabels {
-        subject: "Continue rebase",
-        requested: "rebase continue",
-        outcome: "rebase",
-    };
-
-    fn invalid(result: AppResult<()>) -> String {
-        match result {
-            Err(AppError::InvalidRequest(message)) => message,
-            other => panic!("expected InvalidRequest, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn identity_bounds_keep_each_command_wording_and_exact_byte_limits() {
-        let at_limit = "p".repeat(MAX_GIT_PROJECT_ID_BYTES);
-        let over = "p".repeat(MAX_GIT_PROJECT_ID_BYTES + 1);
-        assert!(check_root_identity(&at_limit, &at_limit, &REBASE).is_ok());
-        assert_eq!(
-            invalid(check_root_identity(&over, "root", &REBASE)),
-            "Continue rebase Project identity exceeds its bounded contract"
-        );
-        assert_eq!(
-            invalid(check_root_identity("project", "", &REBASE)),
-            "Continue rebase root identity exceeds its bounded contract"
-        );
-    }
-
-    #[test]
-    fn only_an_uncertain_effect_becomes_a_typed_result_error() {
-        assert!(effect_unknown_error(Ok(()), &REBASE).unwrap().is_none());
-        let uncertain =
-            effect_unknown_error(Err(AppError::GitEffectUnknown("raw".into())), &REBASE)
-                .unwrap()
-                .expect("typed error");
-        assert_eq!(uncertain.kind, GitFileMutationErrorKind::EffectUnknown);
-        assert_eq!(
-            uncertain.message,
-            "The Git rebase outcome is uncertain. Source Control recovery is incomplete; refresh to reconcile authoritative Git state."
-        );
-        assert!(effect_unknown_error(Err(AppError::Git("x".into())), &REBASE).is_err());
-    }
-
-    #[test]
-    fn command_errors_hide_raw_git_output_and_type_containment() {
-        let failed = command_error(
-            AppError::Git(r"fatal: C:\private\repo".into()),
-            sage_git::public_error::rebase,
-        );
-        let GitFileMutationCommandError::Failed { message } = failed else {
-            panic!("expected Failed");
-        };
-        assert!(!message.contains("private"));
-        let contained = command_error(
-            AppError::GitContainment {
-                state: GitContainmentState::PotentiallyRunning,
-                message: "raw".into(),
-            },
-            sage_git::public_error::rebase,
-        );
-        assert!(matches!(
-            contained,
-            GitFileMutationCommandError::Containment {
-                process_state: GitProcessState::PotentiallyRunning,
-                ..
-            }
-        ));
-    }
-}
+mod tests;

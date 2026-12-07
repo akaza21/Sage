@@ -5,7 +5,7 @@ use std::{
 
 use crate::test_support::ProjectCreateStore;
 use crate::test_support::WorkbenchStore;
-use sage_acp_core::adapter::AdapterCommand;
+use sage_acp_core::AdapterCommand;
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId, SageServerRequestId},
     permissions::PermissionDecision,
@@ -15,7 +15,7 @@ use sage_acp_runtime::{
     HostCancelIntent, HostError, HostPromptIntent, LiveRuntimeEngine, LiveRuntimePort, LiveWrite,
     RuntimeHost,
 };
-use sage_acp_store::store::{AdapterTurnCursor, CloseSessionCommand, SendObservation};
+use sage_acp_store::{AdapterTurnCursor, CloseSessionCommand, SendObservation};
 
 use super::super::AcpService;
 

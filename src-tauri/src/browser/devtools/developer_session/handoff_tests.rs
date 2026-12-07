@@ -2,14 +2,11 @@ use super::*;
 use crate::acp::browser::session_capability::LeaseDeveloperPolicy;
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 use sage_browser::{
-    BrowserCapability, BrowserCommand, BrowserRequest, BrowserResult, BrowserScope,
-    attachment::{AttachmentLease, BrowserAttachments},
-    permission::{
-        BrowserCapabilityDispatch, BrowserPermissionChoice, BrowserPermissionGate,
-        BrowserPermissionPrompt, PendingBrowserResult,
-    },
+    AttachmentLease, BrowserAttachments, BrowserCapability, BrowserCapabilityDispatch,
+    BrowserCommand, BrowserPermissionChoice, BrowserPermissionGate, BrowserPermissionPrompt,
+    BrowserRequest, BrowserResult, BrowserScope, PendingBrowserResult,
 };
-use sage_workbench_store::settings_store::SettingsStore;
+use sage_workbench_store::SettingsStore;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const TAB: &str = "browser-7";

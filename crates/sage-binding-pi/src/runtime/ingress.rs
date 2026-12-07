@@ -50,7 +50,7 @@ impl PiRuntime {
         if self.poisoned {
             return Err(AdapterRuntimeError::Operation);
         }
-        let request_digest = sage_acp_core::transport::request_value_digest(&value);
+        let request_digest = sage_acp_core::request_value_digest(&value);
         let record = crate::decode::decode_value_with_optional_request(value, |command| {
             let id = self
                 .translator
@@ -95,9 +95,9 @@ impl PiRuntime {
                     self.available_thinking.clear();
                     return AdapterBatch::new(
                         vec![if stale {
-                            sage_acp_core::adapter::AdapterEvent::IgnoredLate
+                            sage_acp_core::AdapterEvent::IgnoredLate
                         } else if self.active_turn.is_none() {
-                            sage_acp_core::adapter::AdapterEvent::IgnoredDuplicate
+                            sage_acp_core::AdapterEvent::IgnoredDuplicate
                         } else {
                             support::unsupported(
                                 "pi_thinking_levels",
@@ -146,7 +146,7 @@ impl PiRuntime {
             self.available_thinking.clear();
             if self.active_turn.is_none() {
                 return AdapterBatch::new(
-                    vec![sage_acp_core::adapter::AdapterEvent::IgnoredDuplicate],
+                    vec![sage_acp_core::AdapterEvent::IgnoredDuplicate],
                     Vec::new(),
                 );
             }

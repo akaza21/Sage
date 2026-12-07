@@ -1,8 +1,7 @@
 use std::{path::Path, sync::Arc};
 
 use sage_acp_core::{
-    adapter::{AdapterCommand, EgressResolution, HarnessAdapter},
-    runtime::{NativeRuntime, RuntimeFactory},
+    AdapterCommand, EgressResolution, HarnessAdapter, NativeRuntime, RuntimeFactory,
 };
 use sage_acp_protocol::contract::{
     ProjectGeneration, RuntimeEpoch, SageAgentSessionId, SageProjectId, SageRootId,
@@ -14,7 +13,7 @@ use super::{Mapper, frame};
 pub use crate::opencode::OPENCODE_OBSERVED_VERSION;
 use crate::{OpenCodeBindingRegistration, StandardAcpRuntimeFactory, opencode::OPENCODE_SHIM};
 
-pub fn egress_value(egress: &sage_acp_core::adapter::AdapterEgress) -> Value {
+pub fn egress_value(egress: &sage_acp_core::AdapterEgress) -> Value {
     serde_json::from_slice(egress.frame().payload()).expect("egress json")
 }
 
@@ -197,7 +196,7 @@ pub fn workspace_permission_case(
     kind: &str,
     target: Option<&str>,
     access_mode: sage_acp_protocol::access_mode::SessionAccessMode,
-) -> sage_acp_core::adapter::AdapterBatch {
+) -> sage_acp_core::AdapterBatch {
     let mut runtime = ready_runtime(root, 37, label, OPENCODE_OBSERVED_VERSION);
     let prompt = runtime
         .command(sage_acp_core::test_support::prompt_command(

@@ -688,3 +688,38 @@ test("app-smoke CLI fails closed on malformed, empty, partial, missing, or omitt
     ).sort(),
   );
 });
+
+test("app-smoke CLI accepts space-separated --metrics and applies windowsWebView2 overrides", async (t) => {
+  const wvBudgets = loadRuntimeBudgets(undefined, {
+    platform: "windowsWebView2",
+  });
+  const scratch = mkdtempSync(resolve(tmpdir(), "sage-smoke-wv-"));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+
+  const wvPassPath = resolve(scratch, "wv-pass.json");
+  writeFileSync(
+    wvPassPath,
+    JSON.stringify({
+      platform: "windowsWebView2",
+      backgroundHostRssP95Mb: wvBudgets.backgroundHostRssP95Mb - 1,
+      idleWorkbenchRssP95Mb: wvBudgets.idleWorkbenchRssP95Mb - 1,
+      activeLargeChatRssP95Mb: wvBudgets.activeLargeChatRssP95Mb - 1,
+      idleCpuSingleCorePercent: wvBudgets.idleCpuSingleCorePercent / 2,
+      warmWindowP50Ms: wvBudgets.warmWindowP50Ms - 10,
+      warmWindowP95Ms: wvBudgets.warmWindowP95Ms - 10,
+    }),
+  );
+  const wvPassRun = await runSmoke(t, [
+    "--metrics",
+    wvPassPath,
+    "--metrics-only",
+  ]);
+  assert.equal(wvPassRun.code, 0);
+  assert.equal(wvPassRun.summary.fatal, null);
+  assert.deepEqual(wvPassRun.summary.budgetViolations, []);
+
+  assert.throws(
+    () => loadRuntimeBudgets(undefined, { platform: "unsupportedPlatform" }),
+    /unsupported runtime budget platform/u,
+  );
+});

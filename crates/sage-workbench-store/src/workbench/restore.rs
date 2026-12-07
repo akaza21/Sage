@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use rusqlite::{OptionalExtension, params};
 use sage_db::error::SqliteResultExt;
 
-mod tab_projection;
+pub(crate) mod tab_projection;
 mod tab_repository;
 use sage_core::error::{AppError, AppResult};
 
@@ -11,12 +11,14 @@ use sage_domain::{chat::WorkbenchTab, repository::RepositoryRef, resource::Resou
 use sage_project::RootRecord;
 use sage_workspace::{Workspace, validate_contract_path};
 
-pub use tab_projection::{tab_projection_bytes, validate_tab_projection};
+#[cfg(test)]
+pub(crate) use tab_projection::tab_projection_bytes;
+pub(crate) use tab_projection::validate_tab_projection;
 pub(crate) use tab_repository::{
     validate_layout_tab_repository, validate_root_membership, validate_tab_repository,
 };
 
-use sage_acp_store::persisted_limits::MAX_RESTORED_TABS;
+use sage_acp_store::MAX_RESTORED_TABS;
 pub const MAX_RESOURCE_TABS: usize = 32;
 pub const MAX_RESTORED_TAB_BYTES: i64 = 2 * 1024 * 1024;
 const MAX_LAYOUT_SELECTION_BYTES: i64 = 64 * 1024;

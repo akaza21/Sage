@@ -21,7 +21,7 @@ impl HostCommand {
             | Self::AcceptDurableCompleted
             | Self::BeginPark
             | Self::FinishPark
-            | Self::Shutdown => sage_acp_core::process::graceful_exit::close_budget_ms(),
+            | Self::Shutdown => sage_acp_core::close_budget_ms(),
             Self::PreparePrompt(_)
             | Self::DispatchPrompt { .. }
             | Self::Steer(_)

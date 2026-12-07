@@ -3,7 +3,7 @@ use crate::workbench::persistence::store::WorkbenchStore;
 use sage_acp_protocol::codex_protocol::OBSERVED_PROTOCOL_IDENTITY;
 #[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
 use sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION;
-use sage_workbench_store::project_registry::create::ProjectCreateStore;
+use sage_workbench_store::ProjectCreateStore;
 use sha2::Digest;
 use std::{
     collections::VecDeque,
@@ -15,20 +15,19 @@ use std::{
     time::Instant,
 };
 
-use sage_acp_core::goal::{
+use sage_acp_core::{
     GoalState, NativeRead, NativeRpcIntent, NativeRpcReply, NativeRpcRequest, NativeTurnsPage,
 };
 use sage_acp_protocol::{
-    contract::{ClientIntentId, RequiredText, SafeText, SageTurnId, SchemaVersionV1},
+    contract::{ClientIntentId, RequiredText, SafeText},
     intent::{BindingId, CapabilitySnapshotV1},
 };
 use sage_acp_runtime::{
-    HostCancelIntent, HostCloseIntent, HostError, HostPromptIntent, NativeRpcCompletionSink,
-    PromptWrite, RuntimeEngine, RuntimeHost,
+    HostError, NativeRpcCompletionSink, RuntimeHost, StubEngine, StubRuntimeEngine,
 };
-use sage_acp_store::store::{
-    ActivateSessionCommand, AdapterTurnCursor, CompleteActivationCommand, StartSessionCommand,
-    activate_session, complete_activation, start_session,
+use sage_acp_store::{
+    ActivateSessionCommand, CompleteActivationCommand, StartSessionCommand, activate_session,
+    complete_activation, start_session,
 };
 use sage_binding_codex::test_transcript::child_read;
 
@@ -38,7 +37,7 @@ struct ChildEngine {
     calls: Arc<AtomicUsize>,
 }
 
-impl RuntimeEngine for ChildEngine {
+impl StubRuntimeEngine for ChildEngine {
     fn begin_native_rpc(
         &mut self,
         intent: &NativeRpcIntent,
@@ -65,57 +64,6 @@ impl RuntimeEngine for ChildEngine {
                 next_cursor: None,
             })
         })));
-        Ok(())
-    }
-    fn activate(&mut self, _: &RuntimeOwner) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn prepare_prompt(&mut self, _: &HostPromptIntent) -> Result<SageTurnId, HostError> {
-        Err(HostError::State)
-    }
-    fn dispatch_prompt(
-        &mut self,
-        _: &RuntimeOwner,
-        _: &SageTurnId,
-    ) -> Result<PromptWrite, HostError> {
-        Err(HostError::State)
-    }
-    fn retry_prompt(&mut self, _: &RuntimeOwner, _: &SageTurnId) -> Result<PromptWrite, HostError> {
-        Err(HostError::State)
-    }
-    fn record_delivery_unknown(
-        &mut self,
-        _: &RuntimeOwner,
-        _: &SageTurnId,
-    ) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn record_retry_exhausted(
-        &mut self,
-        _: &RuntimeOwner,
-        _: &SageTurnId,
-    ) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn begin_cancel(&mut self, _: &HostCancelIntent) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn dispatch_cancel(&mut self, _: &HostCancelIntent) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn accept_terminal(&mut self, _: &AdapterTurnCursor) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn begin_close(&mut self, _: &HostCloseIntent) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn converge_zero(&mut self, _: &HostCloseIntent) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn finalize_close(&mut self, _: &HostCloseIntent) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn shutdown(&mut self, _: Instant) -> Result<(), HostError> {
         Ok(())
     }
 }
@@ -248,32 +196,10 @@ async fn child_ipc_journey(
         )
         .unwrap();
         let capabilities = CapabilitySnapshotV1 {
-            schema_version: SchemaVersionV1,
             protocol_version: RequiredText::new("protocol", protocol).unwrap(),
-            new_session: true,
-            resume_session: false,
-            load_session: false,
-            close_session: true,
-            prompt: true,
-            cancel: true,
-            rewind: sage_acp_protocol::intent::RewindCapability::latest_fork(false),
-            native_session_compact: false,
-            native_session_import: false,
-            native_review: false,
-            native_background_terminals: false,
-            background_task_output_read: false,
-            goal: Default::default(),
-            active_turn_steer: false,
-            child_conversation_projection: false,
             child_transcript_read: true,
-            permission_reject_reason: false,
-            model_change_during_turn: false,
-            collaboration_event_projection: false,
-            multi_root_extension_schema_id: None,
             model_count: 1,
-            prompt_resources: false,
-            prompt_images: false,
-            config_count: 0,
+            ..sage_acp_core::test_support::default_capabilities()
         };
         complete_activation(
             &mut connection,
@@ -331,7 +257,7 @@ async fn child_ipc_journey(
     let wire = include_bytes!(
         "../../../../crates/sage-acp-runtime/src/adapter_pump/fixtures/cp18d_child_read.json"
     );
-    let mapper = sage_acp_core::resource_mapper::NativeResourceMapper::new([]).unwrap();
+    let mapper = sage_acp_core::NativeResourceMapper::new([]).unwrap();
     let snapshot = child_read(wire, 17, "child-one", "adapter-session", &mapper).unwrap();
     let owner = RuntimeOwner {
         project_id: project_id.clone(),
@@ -340,19 +266,14 @@ async fn child_ipc_journey(
         runtime_epoch: epoch,
     };
     if protocol == STORED_ONLY {
-        let scope = sage_acp_store::store::child_transcript::ChildTranscriptScope {
+        let scope = sage_acp_store::ChildTranscriptScope {
             owner,
             item_id: "item-one".into(),
             child_thread_id: "child-one".into(),
             parent_thread_id: "adapter-session".into(),
         };
-        sage_acp_store::store::child_transcript::persist_snapshot(
-            &mut state.database.connection(),
-            &scope,
-            &snapshot,
-            5,
-        )
-        .unwrap();
+        sage_acp_store::persist_snapshot(&mut state.database.connection(), &scope, &snapshot, 5)
+            .unwrap();
         let request = ChildTranscriptRequest {
             project_id,
             project_generation: projection_generation,
@@ -370,11 +291,11 @@ async fn child_ipc_journey(
     }
     let calls = Arc::new(AtomicUsize::new(0));
     let host = Arc::new(
-        RuntimeHost::start(ChildEngine {
+        RuntimeHost::start(StubEngine(ChildEngine {
             snapshot: snapshot.clone(),
             replies: VecDeque::from([NativeRpcReply::Rejected, NativeRpcReply::TooLarge]),
             calls: Arc::clone(&calls),
-        })
+        }))
         .unwrap(),
     );
     host.activate(owner.clone()).unwrap();
@@ -394,14 +315,14 @@ async fn child_ipc_journey(
         assert!(matches!(
             get_acp_child_transcript_inner(&state, request.clone()).await,
             Err(AcpIpcError::Conflict {
-                resource: sage_acp_service::ipc::AcpConflictResource::ProjectGeneration,
+                resource: sage_acp_service::AcpConflictResource::ProjectGeneration,
                 ..
             })
         ));
         assert_eq!(calls.load(Ordering::SeqCst), 0);
         request.project_generation = native_generation;
     }
-    let scope = sage_acp_store::store::child_transcript::ChildTranscriptScope {
+    let scope = sage_acp_store::ChildTranscriptScope {
         owner: RuntimeOwner {
             project_id: request.project_id.clone(),
             chat_id: request.chat_id.clone(),
@@ -412,13 +333,7 @@ async fn child_ipc_journey(
         child_thread_id: request.agent_key.as_str().to_owned(),
         parent_thread_id: "adapter-session".into(),
     };
-    assert!(
-        sage_acp_store::store::child_transcript::verify_current_binding(
-            &state.database.connection(),
-            &scope
-        )
-        .is_ok()
-    );
+    assert!(sage_acp_store::verify_current_binding(&state.database.connection(), &scope).is_ok());
     let mut foreign = request.clone();
     foreign.agent_key = ExternalId::new("child", "other-child").unwrap();
     assert!(
@@ -432,7 +347,7 @@ async fn child_ipc_journey(
     assert!(matches!(
         get_acp_child_transcript_inner(&state, foreign_session).await,
         Err(AcpIpcError::Conflict {
-            resource: sage_acp_service::ipc::AcpConflictResource::Session,
+            resource: sage_acp_service::AcpConflictResource::Session,
             ..
         })
     ));
@@ -441,7 +356,7 @@ async fn child_ipc_journey(
     assert!(matches!(
         get_acp_child_transcript_inner(&state, foreign_epoch).await,
         Err(AcpIpcError::Conflict {
-            resource: sage_acp_service::ipc::AcpConflictResource::RuntimeEpoch,
+            resource: sage_acp_service::AcpConflictResource::RuntimeEpoch,
             ..
         })
     ));
@@ -477,7 +392,7 @@ async fn child_ipc_journey(
         assert!(matches!(
             get_acp_child_transcript_inner(&state, request.clone()).await,
             Err(AcpIpcError::Conflict {
-                resource: sage_acp_service::ipc::AcpConflictResource::ProjectGeneration,
+                resource: sage_acp_service::AcpConflictResource::ProjectGeneration,
                 ..
             })
         ));
@@ -492,29 +407,22 @@ async fn child_ipc_journey(
     let mut foreign_owner = scope.clone();
     foreign_owner.owner.session_id = SageAgentSessionId::parse("foreign-session").unwrap();
     assert!(
-        sage_acp_store::store::child_transcript::load_earlier_snapshot(
-            &state.database.connection(),
-            &foreign_owner,
-        )
-        .unwrap()
-        .is_none()
+        sage_acp_store::load_earlier_snapshot(&state.database.connection(), &foreign_owner,)
+            .unwrap()
+            .is_none()
     );
     {
         let connection = state.database.connection();
         connection.execute("UPDATE session_runtime_epochs SET state='terminating' WHERE session_id=?1 AND runtime_epoch=1", [request.session_id.as_str()]).unwrap();
+        assert!(sage_acp_store::verify_current_binding(&connection, &scope).is_err());
         assert!(
-            sage_acp_store::store::child_transcript::verify_current_binding(&connection, &scope)
-                .is_err()
-        );
-        assert!(
-            sage_acp_store::store::child_transcript::load_earlier_snapshot(&connection, &scope)
+            sage_acp_store::load_earlier_snapshot(&connection, &scope)
                 .unwrap()
                 .is_none()
         );
         connection.execute("UPDATE session_runtime_epochs SET state='exited',terminal_at=12,exit_kind='processExit' WHERE session_id=?1 AND runtime_epoch=1", [request.session_id.as_str()]).unwrap();
         assert_eq!(
-            sage_acp_store::store::child_transcript::load_earlier_snapshot(&connection, &scope)
-                .unwrap(),
+            sage_acp_store::load_earlier_snapshot(&connection, &scope).unwrap(),
             Some(snapshot)
         );
         if let Some(path) = export_path.as_ref() {
@@ -531,13 +439,13 @@ async fn child_ipc_journey(
             )
             .unwrap();
         assert!(
-            sage_acp_store::store::child_transcript::load_earlier_snapshot(&connection, &scope)
+            sage_acp_store::load_earlier_snapshot(&connection, &scope)
                 .unwrap()
                 .is_none()
         );
         connection.execute("UPDATE agent_sessions SET state='failed',residency='cold',terminal_at=13 WHERE id=?1", [request.session_id.as_str()]).unwrap();
         assert!(
-            sage_acp_store::store::child_transcript::load_earlier_snapshot(&connection, &scope)
+            sage_acp_store::load_earlier_snapshot(&connection, &scope)
                 .unwrap()
                 .is_none()
         );

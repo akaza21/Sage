@@ -7,7 +7,7 @@ use sage_acp_protocol::{
     },
 };
 use sage_acp_runtime::HostError;
-use sage_acp_store::session_config::{choices, notices::NoticeReason};
+use sage_acp_store::{NoticeReason, load_session_config_choices};
 use sage_core::limits::LIMITS;
 
 use super::AcpService;
@@ -99,7 +99,7 @@ impl AcpService {
     pub(crate) fn restore_session_config(&self, owner: &RuntimeOwner) -> Result<(), HostError> {
         let budget = Instant::now() + Duration::from_millis(LIMITS.deadlines_ms.ordinary_rpc);
         if let Some(lane) = self.lane_for(owner)
-            && choices::load(&self.database.connection(), &owner.session_id)
+            && load_session_config_choices(&self.database.connection(), &owner.session_id)
                 .is_ok_and(|stored| !stored.is_empty())
         {
             lane.runtime.config.wait_while_hydrating(owner, budget);
@@ -116,13 +116,14 @@ impl AcpService {
             return Ok(());
         };
         let config = &lane.runtime.config;
-        let mut stored = match choices::load(&self.database.connection(), &owner.session_id) {
-            Ok(stored) => stored,
-            Err(error) => {
-                tracing::warn!(?error, "stored session config choices were not read");
-                return Ok(());
-            }
-        };
+        let mut stored =
+            match load_session_config_choices(&self.database.connection(), &owner.session_id) {
+                Ok(stored) => stored,
+                Err(error) => {
+                    tracing::warn!(?error, "stored session config choices were not read");
+                    return Ok(());
+                }
+            };
         let Some((mut overlay, new_session)) =
             config.take_restore(owner, &stored, |reported| ready(reported, &stored))
         else {
@@ -194,14 +195,11 @@ impl AcpService {
     }
 
     fn access_governs_modes(&self, owner: &RuntimeOwner) -> bool {
-        sage_acp_store::store::queries::session_binding_id(
-            &self.database.connection(),
-            owner.session_id.as_str(),
-        )
-        .ok()
-        .flatten()
-        .and_then(|binding| governs_session_modes(self.binding_registry(), &binding))
-        .unwrap_or(true)
+        sage_acp_store::session_binding_id(&self.database.connection(), owner.session_id.as_str())
+            .ok()
+            .flatten()
+            .and_then(|binding| governs_session_modes(self.binding_registry(), &binding))
+            .unwrap_or(true)
     }
 
     fn apply_stored(
@@ -264,7 +262,7 @@ enum Applied {
 }
 
 struct Unfinished<'a> {
-    config: &'a sage_acp_core::config_channel::ConfigChannel,
+    config: &'a sage_acp_core::ConfigChannel,
     owner: &'a RuntimeOwner,
     finished: bool,
 }

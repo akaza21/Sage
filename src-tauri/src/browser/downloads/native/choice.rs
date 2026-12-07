@@ -10,13 +10,12 @@ use crate::{
     commands::settings::browser_download_folder::{emit_folder_changed, remember_first_choice},
     state::AppState,
 };
-use sage_browser::downloads::{
-    DownloadRegistry,
-    folder::{self, Plan},
-    io::{Deadline, Destination},
-    reservation::Reservation,
+use sage_browser::{
+    ClaimedDownloadFolder, DownloadDeadline as Deadline, DownloadDestination as Destination,
+    DownloadPlan as Plan, DownloadRegistry, Reservation, is_dangerous, is_dangerous_mime,
+    plan_download_before, sanitize_file_name,
 };
-use sage_workbench_store::settings_store::DownloadFolderRecord;
+use sage_workbench_store::DownloadFolderRecord;
 
 pub(super) enum Step {
     Silent(Reservation),
@@ -34,7 +33,7 @@ pub(super) struct Planned {
 
 pub(super) struct Request {
     record: Option<DownloadFolderRecord>,
-    claimed: folder::Claimed,
+    claimed: ClaimedDownloadFolder,
     suggested: String,
     mime: Option<String>,
 }
@@ -42,7 +41,7 @@ pub(super) struct Request {
 impl Request {
     pub(super) fn new(
         record: Option<DownloadFolderRecord>,
-        claimed: folder::Claimed,
+        claimed: ClaimedDownloadFolder,
         suggested: String,
         mime: Option<String>,
     ) -> Self {
@@ -54,9 +53,9 @@ impl Request {
         }
     }
     pub(super) fn fallback(&self) -> Planned {
-        let file_name = folder::sanitize_file_name(&self.suggested);
-        let dangerous = folder::is_dangerous(&file_name)
-            || self.mime.as_deref().is_some_and(folder::is_dangerous_mime);
+        let file_name = sanitize_file_name(&self.suggested);
+        let dangerous =
+            is_dangerous(&file_name) || self.mime.as_deref().is_some_and(is_dangerous_mime);
         Planned {
             step: Step::Ask {
                 file_name,
@@ -78,11 +77,11 @@ impl Request {
     pub(super) fn plan(self) -> Planned {
         let Some(destination) = self
             .destination()
-            .and_then(sage_browser::downloads::io::acquire)
+            .and_then(sage_browser::acquire_download_io)
         else {
             return self.fallback();
         };
-        self.plan_on(destination, sage_browser::downloads::io::test_deadline())
+        self.plan_on(destination, sage_browser::download_test_deadline())
     }
 
     pub(super) fn plan_on(self, destination: Destination, deadline: Deadline) -> Planned {
@@ -92,7 +91,7 @@ impl Request {
         let Some(record) = &self.record else {
             return self.fallback();
         };
-        let step = match folder::plan_before(
+        let step = match plan_download_before(
             record.path.as_deref(),
             &self.suggested,
             self.mime.as_deref(),
@@ -102,7 +101,7 @@ impl Request {
             Plan::Silent(placeholder) => {
                 let mut reservation = Reservation::on_destination(
                     placeholder,
-                    &folder::sanitize_file_name(&self.suggested),
+                    &sanitize_file_name(&self.suggested),
                     destination,
                 );
                 if deadline.check().is_err() || !reservation.handoff() {
@@ -183,7 +182,7 @@ pub(super) fn accept_destination(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sage_browser::downloads::NavigationProvenance;
+    use sage_browser::NavigationProvenance;
     use std::time::Duration;
 
     #[test]

@@ -1,5 +1,6 @@
-use crate::adapter_pump::{DurableActivityItem, PumpIntent, PumpJournalError};
-use sage_acp_store::store::{AdapterActivityItemCommand, AdapterInboundEvent, ItemIngressCommand};
+use crate::{adapter_pump::DurableActivityItem, adapter_pump::PumpJournalError};
+use sage_acp_core::PumpIntent;
+use sage_acp_store::{AdapterActivityItemCommand, AdapterInboundEvent, ItemIngressCommand};
 use sage_core::limits::LIMITS;
 
 pub(super) fn event_bytes(
@@ -59,6 +60,7 @@ pub(super) fn convert(
             provenance: activity.provenance,
             provenance_digest,
             item: ItemIngressCommand {
+                encoded_payload: None,
                 project_id: activity.scope.project_id,
                 chat_id: activity.scope.chat_id,
                 session_id: activity.scope.session_id,

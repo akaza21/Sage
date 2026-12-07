@@ -190,11 +190,11 @@ fn pi_read_only_fixture_preserves_agent_loop_messages_and_followup() {
     let mut runtime = fixture_runtime(75);
     ready(&mut runtime);
     let prompt = runtime
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "Inspect read-only").unwrap(),
-            client_message_id: RequiredText::new("client", "fixture-followup").unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        })
+        .command(sage_acp_core::test_support::prompt_command(
+            "Inspect read-only",
+            "fixture-followup",
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        ))
         .unwrap();
     let prompt = deliver(&mut runtime, prompt);
     runtime

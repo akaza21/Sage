@@ -97,7 +97,7 @@ fn read_non_notification(
     transport: &mut dyn DiscoveryTransport,
     deadline: CodexDiscoveryDeadline,
     phase_cap: Duration,
-) -> Option<sage_acp_core::transport::Frame> {
+) -> Option<sage_acp_core::Frame> {
     for _ in 0..MAX_SKIPPED_FRAMES {
         let timeout = deadline.operation_remaining(phase_cap).ok()?;
         let frame = transport.read_frame(timeout).ok()??;
@@ -113,9 +113,7 @@ fn read_non_notification(
 mod tests {
     use super::*;
     use crate::discovery::{CodexDiscoveryRunError, DiscoveryZeroProcess, RevalidationCheckpoint};
-    use sage_acp_core::transport::{
-        Frame, FrameWriteOutcome, IncrementalFrameDecoder, OutboundFrame,
-    };
+    use sage_acp_core::{Frame, FrameWriteOutcome, IncrementalFrameDecoder, OutboundFrame};
     use sage_acp_protocol::contract::RuntimeEpoch;
     use std::collections::VecDeque;
 

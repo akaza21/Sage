@@ -4,9 +4,9 @@ use sage_db::error::SqliteResultExt;
 use serde::{Deserialize, Serialize};
 
 use super::SettingsStore;
-use crate::chat::lifecycle::validate_chat_identifier;
+use crate::chat_rows::validate_chat_identifier;
 
-pub const MAX_CHAT_READ_MARKS: usize = crate::project_registry::MAX_RAIL_CHATS;
+pub(crate) const MAX_CHAT_READ_MARKS: usize = crate::project_registry::MAX_RAIL_CHATS;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

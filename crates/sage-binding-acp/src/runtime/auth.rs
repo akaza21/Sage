@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use sage_acp_core::adapter::{AdapterBatch, AdapterRuntimeError, RefusalDetail};
+use sage_acp_core::{AdapterBatch, AdapterRuntimeError, RefusalDetail};
 use sage_acp_protocol::intent::{ExternalId, ModelId};
 use sage_domain::harness::{OfferedAuthKind, OfferedAuthMethod};
 

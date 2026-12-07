@@ -1,12 +1,10 @@
 use tauri::State;
 
 use crate::state::AppState;
-use sage_acp_service::service::registry::CodexRootAuthorityStore;
+use sage_acp_service::CodexRootAuthorityStore;
 use sage_acp_service::{
-    ipc::{AcpIpcError, AcpUnavailableReason, CodexAuthResponse, CodexAuthScope},
-    service::{
-        CodexAuthAction, CodexAuthDeadline, CodexDiscoveryRunError, NativeApiKey, PreparedCodexAuth,
-    },
+    AcpIpcError, AcpUnavailableReason, CodexApiKey, CodexAuthAction, CodexAuthResponse,
+    CodexAuthScope, CodexAuthWindow, CodexRunError, PreparedCodexAuth,
 };
 
 use super::{codex_discovery_error, internal_error, lock_acp_context, safe_message};
@@ -46,7 +44,7 @@ pub(crate) async fn start_codex_auth(
 pub(crate) struct CodexApiKeyRequest {
     #[serde(flatten)]
     scope: CodexAuthScope,
-    api_key: NativeApiKey,
+    api_key: CodexApiKey,
 }
 
 #[tauri::command]
@@ -102,17 +100,15 @@ pub(crate) async fn run_codex_auth_with(
     scope: CodexAuthScope,
     action: CodexAuthAction,
     consent: bool,
-    worker: impl FnOnce(PreparedCodexAuth) -> Result<CodexAuthResponse, CodexDiscoveryRunError>
-    + Send
-    + 'static,
+    worker: impl FnOnce(PreparedCodexAuth) -> Result<CodexAuthResponse, CodexRunError> + Send + 'static,
 ) -> Result<CodexAuthResponse, AcpIpcError> {
-    let deadline = CodexAuthDeadline::new().map_err(codex_discovery_error)?;
+    let deadline = CodexAuthWindow::new().map_err(codex_discovery_error)?;
     let transition = tokio::time::timeout_at(
         tokio::time::Instant::from_std(deadline.operation_end()),
         lock_acp_context(state, &scope.project_id, scope.project_generation),
     )
     .await
-    .map_err(|_| codex_discovery_error(CodexDiscoveryRunError::Timeout))??;
+    .map_err(|_| codex_discovery_error(CodexRunError::Timeout))??;
     let root = state
         .database
         .codex_project_root_authority(&transition)

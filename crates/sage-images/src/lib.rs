@@ -12,7 +12,6 @@ pub mod attachment;
 mod files;
 mod gc;
 mod normalize;
-mod sent;
 mod store;
 #[cfg(any(test, feature = "test-support"))]
 mod test_support;
@@ -20,22 +19,18 @@ mod thumbnail;
 mod work;
 
 pub use files::remove_image_file;
-pub use gc::reconcile_image_artifacts;
+pub use gc::{artifact_files_intact, sweep_artifact_directory};
 pub use normalize::{
     Bounds, PREVIEW as PREVIEW_IMAGE_BOUNDS, PROMPT as PROMPT_IMAGE_BOUNDS, byte_size,
     normalize as normalize_image,
 };
-pub use sent::retire_sent_images;
-#[cfg(feature = "test-support")]
-pub use store::{full_path, thumb_path};
 pub use store::{
-    ingest_image, normalize_upload, read_image_thumbnail, remove_pending_image,
-    verify_image_reference,
+    WrittenImage, canonical_artifact_id, expected_mime, full_path, normalize_upload,
+    read_full_file, read_thumbnail_file, remove_artifact_files, thumb_path, validate_root,
+    write_image_files,
 };
 #[cfg(any(test, feature = "test-support"))]
-pub use test_support::{
-    ingest_test_image, insert_test_image, noise_png, png_dimensions, screenshot_png,
-};
+pub use test_support::{TEST_PNG, noise_png, png_dimensions, screenshot_png};
 #[cfg(feature = "test-support")]
 pub use work::image_work_available;
 pub use work::image_work_permit;

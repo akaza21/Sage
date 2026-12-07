@@ -3,7 +3,7 @@ use serde_json::{Map, Value, json};
 use sage_core::limits::LIMITS;
 
 use super::{CodexAdapter, IngressError, record_unprojected};
-use sage_acp_core::adapter::{TRUNCATED_PAYLOAD_SUFFIX, write_bounded_json_preview};
+use sage_acp_core::{TRUNCATED_PAYLOAD_SUFFIX, write_bounded_json_preview};
 
 const BOUNDED_PREVIEW_BYTES: usize = 8_192;
 const BOUNDED_ARRAY_KEEP: usize = 32;

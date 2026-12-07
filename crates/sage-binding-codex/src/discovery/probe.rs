@@ -28,17 +28,14 @@ use super::{
     usage_probe::{run_discovery_protocol_with_usage, run_usage_only},
 };
 use crate::AdmittedCodexBinding;
-use sage_acp_core::{
-    native_probe::profile_directory,
-    transport::{Frame, FrameError, FrameWriteOutcome, OutboundFrame},
-};
+use sage_acp_core::{Frame, FrameError, FrameWriteOutcome, OutboundFrame, profile_directory};
 
 mod catalog;
 mod frames;
 #[cfg(test)]
 mod tests;
 
-pub use catalog::CodexModelCatalog;
+pub(crate) use catalog::CodexModelCatalog;
 
 const EXIT_GRACE: Duration = Duration::from_secs(2);
 const SETTLE_POLL: Duration = Duration::from_millis(5);

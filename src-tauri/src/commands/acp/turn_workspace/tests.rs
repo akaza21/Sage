@@ -1,9 +1,9 @@
 use super::*;
 use crate::workbench::persistence::store::WorkbenchStore;
 use sage_acp_protocol::{contract::ProjectionRevision, intent::BindingId};
-use sage_acp_store::store::{StartSessionCommand, start_session};
-use sage_workbench_store::chat::lifecycle::create::ChatCreateStore;
-use sage_workbench_store::project_registry::create::ProjectCreateStore;
+use sage_acp_store::{StartSessionCommand, start_session};
+use sage_workbench_store::ChatCreateStore;
+use sage_workbench_store::ProjectCreateStore;
 
 #[tokio::test]
 async fn optional_baseline_releases_transition_before_waiting_and_never_blocks_send_on_capacity() {
@@ -205,7 +205,7 @@ async fn an_archive_during_the_unlocked_capture_fails_the_send_as_stale() {
         matches!(
             relocked,
             Some(AcpIpcError::Conflict {
-                resource: sage_acp_service::ipc::AcpConflictResource::ProjectGeneration,
+                resource: sage_acp_service::AcpConflictResource::ProjectGeneration,
                 ..
             })
         ),
@@ -342,43 +342,240 @@ fn read_only_and_plan_turns_never_claim_untracked_workspace_edits() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+struct BackgroundTurnFixture {
+    _root: sage_test_support::TestTempDir,
+    canonical: std::path::PathBuf,
+    project_id: SageProjectId,
+    chat_id: SageChatId,
+    session_id: sage_acp_protocol::contract::SageAgentSessionId,
+    state: AppState,
+}
+
+impl BackgroundTurnFixture {
+    fn new(prefix: &str, init_git: bool, preexisting_dirty_files: usize) -> Self {
+        let root = sage_test_support::TestTempDir::new(prefix);
+        if init_git {
+            let git = |args: &[&str]| {
+                assert!(
+                    sage_git::process::fixture_git()
+                        .args(args)
+                        .current_dir(root.path())
+                        .status()
+                        .unwrap()
+                        .success()
+                );
+            };
+            git(&["init", "-q"]);
+            std::fs::write(root.join("base.txt"), "base").unwrap();
+            git(&["add", "."]);
+            git(&[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.com",
+                "commit",
+                "-q",
+                "-m",
+                "Initial",
+            ]);
+            for index in 0..preexisting_dirty_files {
+                std::fs::write(root.join(format!("preexisting-{index:02}.txt")), "dirty").unwrap();
+            }
+        }
+        let canonical = root.canonicalize().unwrap();
+        let database = crate::database::open_database(std::path::Path::new(":memory:")).unwrap();
+        let project = database.create_project_with_chat(&canonical).unwrap();
+        let snapshot = database.bootstrap_snapshot().unwrap();
+        let project_id = SageProjectId::parse(&project.id).unwrap();
+        let chat_id = SageChatId::parse(snapshot.active_tab_id.unwrap()).unwrap();
+        let session = start_session(
+            &mut database.connection(),
+            StartSessionCommand {
+                project_id: project_id.clone(),
+                chat_id: chat_id.clone(),
+                expected_projection_revision: ProjectionRevision::ZERO,
+                client_intent_id: ClientIntentId::new(),
+                binding_id: BindingId::new("binding", "simulator").unwrap(),
+                binding_digest: "a".repeat(64),
+                harness_version: None,
+                model_id: None,
+                now_millis: 1,
+            },
+        )
+        .unwrap();
+        Self {
+            _root: root,
+            canonical,
+            project_id,
+            chat_id,
+            session_id: session.session_id,
+            state: AppState::new(database),
+        }
+    }
+
+    async fn lock_project(&self) -> crate::state::ActiveProjectContext<'_> {
+        self.state
+            .lock_active_project(&self.project_id, ProjectGeneration::ZERO)
+            .await
+            .unwrap()
+    }
+
+    fn baseline_json(&self, intent: &ClientIntentId) -> Option<String> {
+        self.state
+            .database
+            .connection()
+            .query_row(
+                "SELECT baseline_json FROM acp_turn_workspace_changes WHERE session_id=?1 AND client_intent_id=?2",
+                rusqlite::params![self.session_id.as_str(), intent.as_str()],
+                |row| row.get(0),
+            )
+            .unwrap()
+    }
+
+    async fn wait_baseline(
+        &self,
+        intent: &ClientIntentId,
+        timeout: std::time::Duration,
+        poll_ms: u64,
+        msg: &str,
+        predicate: impl Fn(Option<&str>) -> bool,
+    ) -> Option<String> {
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            let saved = self.baseline_json(intent);
+            if predicate(saved.as_deref()) {
+                return saved;
+            }
+            assert!(std::time::Instant::now() < deadline, "{msg}");
+            tokio::time::sleep(std::time::Duration::from_millis(poll_ms)).await;
+        }
+    }
+
+    fn insert_turn(
+        &self,
+        turn_id: &str,
+        intent: &ClientIntentId,
+        turn_state: &str,
+        terminal_at: Option<i64>,
+        shell_item: Option<(&str, &str)>,
+    ) -> sage_acp_protocol::contract::SageTurnId {
+        let parsed = sage_acp_protocol::contract::SageTurnId::parse(turn_id).unwrap();
+        let connection = self.state.database.connection();
+        connection
+            .execute(
+                "INSERT INTO session_runtime_epochs(project_id,chat_id,session_id,runtime_epoch,state,started_at)
+                 VALUES(?1,?2,?3,1,'running',1)",
+                rusqlite::params![
+                    self.project_id.as_str(),
+                    self.chat_id.as_str(),
+                    self.session_id.as_str()
+                ],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,client_intent_id,state,delivery_state,created_at,updated_at,terminal_at)
+                 VALUES(?1,?2,?3,?4,1,0,?5,?6,'correlated',1,?7,?8)",
+                rusqlite::params![
+                    parsed.as_str(),
+                    self.project_id.as_str(),
+                    self.chat_id.as_str(),
+                    self.session_id.as_str(),
+                    intent.as_str(),
+                    turn_state,
+                    terminal_at.unwrap_or(1),
+                    terminal_at
+                ],
+            )
+            .unwrap();
+        if let Some((item_id, summary)) = shell_item {
+            let payload = format!(
+                r#"{{"kind":"toolCall","payload":{{"category":"execute","title":"Run command","presentation":{{"summary":"{summary}"}}}}}}"#
+            );
+            connection
+                .execute(
+                    "INSERT INTO items(id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,origin,activity_id,kind,lifecycle,tool_state,external_item_id,payload_json,payload_bytes,payload_digest,revision,created_at,updated_at,terminal_at)
+                     VALUES(?1,?2,?3,?4,?5,1,0,'primary',NULL,'toolCall','completed','completed',NULL,?6,?7,?8,1,1,2,2)",
+                    rusqlite::params![
+                        item_id,
+                        self.project_id.as_str(),
+                        self.chat_id.as_str(),
+                        self.session_id.as_str(),
+                        parsed.as_str(),
+                        payload,
+                        payload.len() as i64,
+                        "0".repeat(64)
+                    ],
+                )
+                .unwrap();
+        }
+        parsed
+    }
+
+    fn prepare_terminal_process_lost(&self, turn_id: &sage_acp_protocol::contract::SageTurnId) {
+        let mutation = sage_acp_store::StoreMutation::ObserveSend {
+            command: sage_acp_store::TurnMutationCommand {
+                project_id: self.project_id.clone(),
+                chat_id: self.chat_id.clone(),
+                session_id: self.session_id.clone(),
+                turn_id: turn_id.clone(),
+                runtime_epoch: sage_acp_protocol::contract::RuntimeEpoch::new(1).unwrap(),
+                expected_revision: sage_acp_protocol::contract::EntityRevision::ZERO,
+                now_millis: 2,
+            },
+            observation: sage_acp_store::SendObservation::ProcessLost,
+            terminal_reason: None,
+        };
+        turn_workspace::prepare_terminal(
+            &self.state.database,
+            &[mutation],
+            std::time::Duration::from_secs(2),
+        )
+        .unwrap();
+    }
+
+    fn settle_interrupted(&self, turn_id: &sage_acp_protocol::contract::SageTurnId) {
+        let mut connection = self.state.database.write_connection().unwrap();
+        let tx = connection.transaction().unwrap();
+        tx.execute(
+            "UPDATE turns SET state='interrupted',terminal_at=2 WHERE id=?1",
+            [turn_id.as_str()],
+        )
+        .unwrap();
+        sage_acp_store::settle_terminal(&tx, self.session_id.as_str()).unwrap();
+        tx.commit().unwrap();
+    }
+
+    async fn turn_changes(
+        &self,
+        turn_id: &sage_acp_protocol::contract::SageTurnId,
+    ) -> TurnWorkspaceChangesResponse {
+        get_acp_turn_workspace_changes_inner(
+            &self.state,
+            TurnWorkspaceChangesRequest {
+                project_id: self.project_id.clone(),
+                project_generation: ProjectGeneration::ZERO,
+                chat_id: self.chat_id.clone(),
+                turn_id: turn_id.clone(),
+            },
+        )
+        .await
+        .unwrap()
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn send_never_awaits_uncached_baseline_capture_and_cancels_only_unprepared_on_forget() {
-    let root = std::env::temp_dir().join(format!("sage-send-bg-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&root).unwrap();
-    let database = crate::database::open_database(std::path::Path::new(":memory:")).unwrap();
-    let project = database.create_project_with_chat(&root).unwrap();
-    let snapshot = database.bootstrap_snapshot().unwrap();
-    let project_id = SageProjectId::parse(&project.id).unwrap();
-    let chat_id = SageChatId::parse(snapshot.active_tab_id.unwrap()).unwrap();
-    let session = start_session(
-        &mut database.connection(),
-        StartSessionCommand {
-            project_id: project_id.clone(),
-            chat_id: chat_id.clone(),
-            expected_projection_revision: ProjectionRevision::ZERO,
-            client_intent_id: ClientIntentId::new(),
-            binding_id: BindingId::new("binding", "simulator").unwrap(),
-            binding_digest: "a".repeat(64),
-            harness_version: None,
-            model_id: None,
-            now_millis: 1,
-        },
-    )
-    .unwrap();
-    let state = AppState::new(database);
-    let transition = state
-        .lock_active_project(&project_id, ProjectGeneration::ZERO)
-        .await
-        .unwrap();
+    let fixture = BackgroundTurnFixture::new("sage-send-bg", false, 0);
+    let transition = fixture.lock_project().await;
     let intent = ClientIntentId::new();
     let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
     let started = std::time::Instant::now();
     mark_before_prompt_with(
-        &state,
+        &fixture.state,
         transition,
         &intent,
-        &session.session_id,
+        &fixture.session_id,
         |_| None,
         |_| async move {
             let _ = release_rx.await;
@@ -390,55 +587,32 @@ async fn send_never_awaits_uncached_baseline_capture_and_cancels_only_unprepared
         started.elapsed() < std::time::Duration::from_millis(200),
         "mark_before_prompt must return immediately without awaiting uncached git capture"
     );
-    assert_eq!(workspace_marks(&state), 1);
-    let baseline_before_release: Option<String> = state
-        .database
-        .connection()
-        .query_row(
-            "SELECT baseline_json FROM acp_turn_workspace_changes WHERE session_id=?1 AND client_intent_id=?2",
-            rusqlite::params![session.session_id.as_str(), intent.as_str()],
-            |row| row.get(0),
-        )
-        .unwrap();
+    assert_eq!(workspace_marks(&fixture.state), 1);
     assert_eq!(
-        baseline_before_release.as_deref(),
+        fixture.baseline_json(&intent).as_deref(),
         Some(turn_workspace::PENDING_BASELINE_JSON)
     );
     release_tx.send(()).unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-    loop {
-        let saved: Option<String> = state
-            .database
-            .connection()
-            .query_row(
-                "SELECT baseline_json FROM acp_turn_workspace_changes WHERE session_id=?1 AND client_intent_id=?2",
-                rusqlite::params![session.session_id.as_str(), intent.as_str()],
-                |row| row.get(0),
-            )
-            .unwrap();
-        if saved.as_deref() == Some(turn_workspace::FAILED_BASELINE_JSON) {
-            break;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "background baseline capture should publish asynchronously"
-        );
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
-    forget_unprepared(&state, &session.session_id, &intent);
-    assert_eq!(workspace_marks(&state), 0);
+    fixture
+        .wait_baseline(
+            &intent,
+            std::time::Duration::from_secs(2),
+            10,
+            "background baseline capture should publish asynchronously",
+            |saved| saved == Some(turn_workspace::FAILED_BASELINE_JSON),
+        )
+        .await;
+    forget_unprepared(&fixture.state, &fixture.session_id, &intent);
+    assert_eq!(workspace_marks(&fixture.state), 0);
 
-    let transition = state
-        .lock_active_project(&project_id, ProjectGeneration::ZERO)
-        .await
-        .unwrap();
+    let transition = fixture.lock_project().await;
     let cancelled_intent = ClientIntentId::new();
     let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel::<()>();
     mark_before_prompt_with(
-        &state,
+        &fixture.state,
         transition,
         &cancelled_intent,
-        &session.session_id,
+        &fixture.session_id,
         |_| None,
         |_| async move {
             let _ = cancel_rx.await;
@@ -446,7 +620,7 @@ async fn send_never_awaits_uncached_baseline_capture_and_cancels_only_unprepared
         },
     )
     .await;
-    forget_unprepared(&state, &session.session_id, &cancelled_intent);
+    forget_unprepared(&fixture.state, &fixture.session_id, &cancelled_intent);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
     while !cancel_tx.is_closed() && std::time::Instant::now() < deadline {
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
@@ -455,19 +629,16 @@ async fn send_never_awaits_uncached_baseline_capture_and_cancels_only_unprepared
         cancel_tx.is_closed(),
         "forget_unprepared must cancel and drop in-flight background baseline capture when unprepared"
     );
-    assert_eq!(workspace_marks(&state), 0);
+    assert_eq!(workspace_marks(&fixture.state), 0);
 
-    let transition = state
-        .lock_active_project(&project_id, ProjectGeneration::ZERO)
-        .await
-        .unwrap();
+    let transition = fixture.lock_project().await;
     let prepared_intent = ClientIntentId::new();
     let (keep_tx, keep_rx) = tokio::sync::oneshot::channel::<()>();
     mark_before_prompt_with(
-        &state,
+        &fixture.state,
         transition,
         &prepared_intent,
-        &session.session_id,
+        &fixture.session_id,
         |_| None,
         |_| async move {
             let _ = keep_rx.await;
@@ -475,94 +646,37 @@ async fn send_never_awaits_uncached_baseline_capture_and_cancels_only_unprepared
         },
     )
     .await;
-    {
-        let connection = state.database.connection();
-        connection
-            .execute(
-                "INSERT INTO session_runtime_epochs(project_id,chat_id,session_id,runtime_epoch,state,started_at)
-                 VALUES(?1,?2,?3,1,'running',1)",
-                rusqlite::params![project_id.as_str(), chat_id.as_str(), session.session_id.as_str()],
-            )
-            .unwrap();
-        connection
-            .execute(
-                "INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,client_intent_id,state,delivery_state,created_at,updated_at,terminal_at)
-                 VALUES('turn-prepared',?1,?2,?3,1,0,?4,'running','correlated',1,1,NULL)",
-                rusqlite::params![
-                    project_id.as_str(),
-                    chat_id.as_str(),
-                    session.session_id.as_str(),
-                    prepared_intent.as_str()
-                ],
-            )
-            .unwrap();
-    }
-    forget_unprepared(&state, &session.session_id, &prepared_intent);
+    fixture.insert_turn("turn-prepared", &prepared_intent, "running", None, None);
+    forget_unprepared(&fixture.state, &fixture.session_id, &prepared_intent);
     tokio::time::sleep(std::time::Duration::from_millis(40)).await;
     assert!(
         !keep_tx.is_closed(),
         "forget_unprepared must not cancel background capture when a turns row already exists"
     );
-    assert_eq!(workspace_marks(&state), 1);
+    assert_eq!(workspace_marks(&fixture.state), 1);
     keep_tx.send(()).unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-    loop {
-        let saved: Option<String> = state
-            .database
-            .connection()
-            .query_row(
-                "SELECT baseline_json FROM acp_turn_workspace_changes WHERE session_id=?1 AND client_intent_id=?2",
-                rusqlite::params![session.session_id.as_str(), prepared_intent.as_str()],
-                |row| row.get(0),
-            )
-            .unwrap();
-        if saved.is_none() {
-            break;
-        }
-        assert!(std::time::Instant::now() < deadline);
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
-    drop(state);
-    std::fs::remove_dir_all(root).unwrap();
+    fixture
+        .wait_baseline(
+            &prepared_intent,
+            std::time::Duration::from_secs(2),
+            10,
+            "unsupported baseline capture should clear baseline_json",
+            |saved| saved.is_none(),
+        )
+        .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn turn_completing_while_background_baseline_in_flight_settles_incomplete_and_cancels_task() {
-    let root = std::env::temp_dir().join(format!("sage-inflight-settle-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&root).unwrap();
-    let canonical = root.canonicalize().unwrap();
-    let database = crate::database::open_database(std::path::Path::new(":memory:")).unwrap();
-    let project = database.create_project_with_chat(&canonical).unwrap();
-    let snapshot = database.bootstrap_snapshot().unwrap();
-    let project_id = SageProjectId::parse(&project.id).unwrap();
-    let chat_id = SageChatId::parse(snapshot.active_tab_id.unwrap()).unwrap();
-    let session = start_session(
-        &mut database.connection(),
-        StartSessionCommand {
-            project_id: project_id.clone(),
-            chat_id: chat_id.clone(),
-            expected_projection_revision: ProjectionRevision::ZERO,
-            client_intent_id: ClientIntentId::new(),
-            binding_id: BindingId::new("binding", "simulator").unwrap(),
-            binding_digest: "a".repeat(64),
-            harness_version: None,
-            model_id: None,
-            now_millis: 1,
-        },
-    )
-    .unwrap();
-    let state = AppState::new(database);
-    let transition = state
-        .lock_active_project(&project_id, ProjectGeneration::ZERO)
-        .await
-        .unwrap();
+    let fixture = BackgroundTurnFixture::new("sage-inflight-settle", false, 0);
+    let transition = fixture.lock_project().await;
     let intent = ClientIntentId::new();
     let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
     mark_before_prompt_with(
-        &state,
+        &fixture.state,
         transition,
         &intent,
-        &session.session_id,
+        &fixture.session_id,
         |_| None,
         |_| async move {
             let _ = release_rx.await;
@@ -570,65 +684,14 @@ async fn turn_completing_while_background_baseline_in_flight_settles_incomplete_
         },
     )
     .await;
-    let turn_id = sage_acp_protocol::contract::SageTurnId::parse("turn-inflight").unwrap();
-    {
-        let connection = state.database.connection();
-        connection
-            .execute(
-                "INSERT INTO session_runtime_epochs(project_id,chat_id,session_id,runtime_epoch,state,started_at)
-                 VALUES(?1,?2,?3,1,'running',1)",
-                rusqlite::params![project_id.as_str(), chat_id.as_str(), session.session_id.as_str()],
-            )
-            .unwrap();
-        connection
-            .execute(
-                "INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,client_intent_id,state,delivery_state,created_at,updated_at,terminal_at)
-                 VALUES(?1,?2,?3,?4,1,0,?5,'running','correlated',1,1,NULL)",
-                rusqlite::params![
-                    turn_id.as_str(),
-                    project_id.as_str(),
-                    chat_id.as_str(),
-                    session.session_id.as_str(),
-                    intent.as_str()
-                ],
-            )
-            .unwrap();
-        let shell_payload = r#"{"kind":"toolCall","payload":{"category":"execute","title":"Run command","presentation":{"summary":"echo hi > created.txt"}}}"#;
-        connection
-            .execute(
-                "INSERT INTO items(id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,origin,activity_id,kind,lifecycle,tool_state,external_item_id,payload_json,payload_bytes,payload_digest,revision,created_at,updated_at,terminal_at)
-                 VALUES('item-shell',?1,?2,?3,?4,1,0,'primary',NULL,'toolCall','completed','completed',NULL,?5,?6,?7,1,1,2,2)",
-                rusqlite::params![
-                    project_id.as_str(),
-                    chat_id.as_str(),
-                    session.session_id.as_str(),
-                    turn_id.as_str(),
-                    shell_payload,
-                    shell_payload.len() as i64,
-                    "0".repeat(64)
-                ],
-            )
-            .unwrap();
-    }
-    let mutation = sage_acp_store::store::StoreMutation::ObserveSend {
-        command: sage_acp_store::store::TurnMutationCommand {
-            project_id: project_id.clone(),
-            chat_id: chat_id.clone(),
-            session_id: session.session_id.clone(),
-            turn_id: turn_id.clone(),
-            runtime_epoch: sage_acp_protocol::contract::RuntimeEpoch::new(1).unwrap(),
-            expected_revision: sage_acp_protocol::contract::EntityRevision::ZERO,
-            now_millis: 2,
-        },
-        observation: sage_acp_store::store::SendObservation::ProcessLost,
-        terminal_reason: None,
-    };
-    turn_workspace::prepare_terminal(
-        &state.database,
-        &[mutation],
-        std::time::Duration::from_secs(2),
-    )
-    .unwrap();
+    let turn_id = fixture.insert_turn(
+        "turn-inflight",
+        &intent,
+        "running",
+        None,
+        Some(("item-shell", "echo hi > created.txt")),
+    );
+    fixture.prepare_terminal_process_lost(&turn_id);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
     while !release_tx.is_closed() && std::time::Instant::now() < deadline {
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
@@ -637,100 +700,28 @@ async fn turn_completing_while_background_baseline_in_flight_settles_incomplete_
         release_tx.is_closed(),
         "prepare_terminal must cancel orphaned in-flight background baseline capture"
     );
-    {
-        let mut connection = state.database.write_connection().unwrap();
-        let tx = connection.transaction().unwrap();
-        tx.execute(
-            "UPDATE turns SET state='interrupted',terminal_at=2 WHERE id=?1",
-            [turn_id.as_str()],
-        )
-        .unwrap();
-        sage_acp_store::store::workspace_settle::settle_terminal(&tx, session.session_id.as_str())
-            .unwrap();
-        tx.commit().unwrap();
-    }
-    let response = get_acp_turn_workspace_changes_inner(
-        &state,
-        TurnWorkspaceChangesRequest {
-            project_id,
-            project_generation: ProjectGeneration::ZERO,
-            chat_id,
-            turn_id,
-        },
-    )
-    .await
-    .unwrap();
+    fixture.settle_interrupted(&turn_id);
+    let response = fixture.turn_changes(&turn_id).await;
     assert!(!response.tracked);
     assert!(
         response.truncated,
         "in-flight baseline at turn completion must fail closed as incomplete, never untracked"
     );
     assert!(response.changes.is_empty());
-    drop(state);
-    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn tool_activity_before_background_baseline_finishes_refuses_tainted_baseline() {
-    let root = std::env::temp_dir().join(format!("sage-tainted-bg-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&root).unwrap();
-    let git = |args: &[&str]| {
-        assert!(
-            sage_git::process::fixture_git()
-                .args(args)
-                .current_dir(&root)
-                .status()
-                .unwrap()
-                .success()
-        );
-    };
-    git(&["init", "-q"]);
-    std::fs::write(root.join("base.txt"), "base").unwrap();
-    git(&["add", "."]);
-    git(&[
-        "-c",
-        "user.name=Test",
-        "-c",
-        "user.email=test@example.com",
-        "commit",
-        "-q",
-        "-m",
-        "Initial",
-    ]);
-    let canonical = root.canonicalize().unwrap();
-    let database = crate::database::open_database(std::path::Path::new(":memory:")).unwrap();
-    let project = database.create_project_with_chat(&canonical).unwrap();
-    let snapshot = database.bootstrap_snapshot().unwrap();
-    let project_id = SageProjectId::parse(&project.id).unwrap();
-    let chat_id = SageChatId::parse(snapshot.active_tab_id.unwrap()).unwrap();
-    let session = start_session(
-        &mut database.connection(),
-        StartSessionCommand {
-            project_id: project_id.clone(),
-            chat_id: chat_id.clone(),
-            expected_projection_revision: ProjectionRevision::ZERO,
-            client_intent_id: ClientIntentId::new(),
-            binding_id: BindingId::new("binding", "simulator").unwrap(),
-            binding_digest: "a".repeat(64),
-            harness_version: None,
-            model_id: None,
-            now_millis: 1,
-        },
-    )
-    .unwrap();
-    let state = AppState::new(database);
-    let transition = state
-        .lock_active_project(&project_id, ProjectGeneration::ZERO)
-        .await
-        .unwrap();
+    let fixture = BackgroundTurnFixture::new("sage-tainted-bg", true, 0);
+    let transition = fixture.lock_project().await;
     let intent = ClientIntentId::new();
     let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
-    let repo_for_capture = canonical.clone();
+    let repo_for_capture = fixture.canonical.clone();
     mark_before_prompt_with(
-        &state,
+        &fixture.state,
         transition,
         &intent,
-        &session.session_id,
+        &fixture.session_id,
         |_| None,
         |_| async move {
             let _ = release_rx.await;
@@ -738,204 +729,63 @@ async fn tool_activity_before_background_baseline_finishes_refuses_tainted_basel
         },
     )
     .await;
-    let turn_id = sage_acp_protocol::contract::SageTurnId::parse("turn-tainted").unwrap();
-    {
-        let connection = state.database.connection();
-        connection
-            .execute(
-                "INSERT INTO session_runtime_epochs(project_id,chat_id,session_id,runtime_epoch,state,started_at)
-                 VALUES(?1,?2,?3,1,'running',1)",
-                rusqlite::params![project_id.as_str(), chat_id.as_str(), session.session_id.as_str()],
-            )
-            .unwrap();
-        connection
-            .execute(
-                "INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,client_intent_id,state,delivery_state,created_at,updated_at,terminal_at)
-                 VALUES(?1,?2,?3,?4,1,0,?5,'running','correlated',1,1,NULL)",
-                rusqlite::params![
-                    turn_id.as_str(),
-                    project_id.as_str(),
-                    chat_id.as_str(),
-                    session.session_id.as_str(),
-                    intent.as_str()
-                ],
-            )
-            .unwrap();
-        let shell_payload = r#"{"kind":"toolCall","payload":{"category":"execute","title":"Run command","presentation":{"summary":"echo early > post-edit.txt"}}}"#;
-        connection
-            .execute(
-                "INSERT INTO items(id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,origin,activity_id,kind,lifecycle,tool_state,external_item_id,payload_json,payload_bytes,payload_digest,revision,created_at,updated_at,terminal_at)
-                 VALUES('item-early-edit',?1,?2,?3,?4,1,0,'primary',NULL,'toolCall','completed','completed',NULL,?5,?6,?7,1,1,2,2)",
-                rusqlite::params![
-                    project_id.as_str(),
-                    chat_id.as_str(),
-                    session.session_id.as_str(),
-                    turn_id.as_str(),
-                    shell_payload,
-                    shell_payload.len() as i64,
-                    "0".repeat(64)
-                ],
-            )
-            .unwrap();
-    }
-    std::fs::write(canonical.join("post-edit.txt"), "edited before baseline").unwrap();
+    let turn_id = fixture.insert_turn(
+        "turn-tainted",
+        &intent,
+        "running",
+        None,
+        Some(("item-early-edit", "echo early > post-edit.txt")),
+    );
+    std::fs::write(
+        fixture.canonical.join("post-edit.txt"),
+        "edited before baseline",
+    )
+    .unwrap();
     release_tx.send(()).unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    let saved = loop {
-        let json: Option<String> = state
-            .database
-            .connection()
-            .query_row(
-                "SELECT baseline_json FROM acp_turn_workspace_changes WHERE session_id=?1 AND client_intent_id=?2",
-                rusqlite::params![session.session_id.as_str(), intent.as_str()],
-                |row| row.get(0),
-            )
-            .unwrap();
-        if json.as_deref() != Some(turn_workspace::PENDING_BASELINE_JSON) {
-            break json;
-        }
-        assert!(std::time::Instant::now() < deadline);
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    };
+    let saved = fixture
+        .wait_baseline(
+            &intent,
+            std::time::Duration::from_secs(5),
+            20,
+            "late baseline capture should resolve",
+            |json| json != Some(turn_workspace::PENDING_BASELINE_JSON),
+        )
+        .await;
     assert_eq!(
         saved.as_deref(),
         Some(turn_workspace::FAILED_BASELINE_JSON),
         "late baseline capture after tool activity must be refused, not stored as clean baseline"
     );
-    let mutation = sage_acp_store::store::StoreMutation::ObserveSend {
-        command: sage_acp_store::store::TurnMutationCommand {
-            project_id: project_id.clone(),
-            chat_id: chat_id.clone(),
-            session_id: session.session_id.clone(),
-            turn_id: turn_id.clone(),
-            runtime_epoch: sage_acp_protocol::contract::RuntimeEpoch::new(1).unwrap(),
-            expected_revision: sage_acp_protocol::contract::EntityRevision::ZERO,
-            now_millis: 2,
-        },
-        observation: sage_acp_store::store::SendObservation::ProcessLost,
-        terminal_reason: None,
-    };
-    turn_workspace::prepare_terminal(
-        &state.database,
-        &[mutation],
-        std::time::Duration::from_secs(2),
-    )
-    .unwrap();
-    {
-        let mut connection = state.database.write_connection().unwrap();
-        let tx = connection.transaction().unwrap();
-        tx.execute(
-            "UPDATE turns SET state='interrupted',terminal_at=2 WHERE id=?1",
-            [turn_id.as_str()],
-        )
-        .unwrap();
-        sage_acp_store::store::workspace_settle::settle_terminal(&tx, session.session_id.as_str())
-            .unwrap();
-        tx.commit().unwrap();
-    }
-    let response = get_acp_turn_workspace_changes_inner(
-        &state,
-        TurnWorkspaceChangesRequest {
-            project_id,
-            project_generation: ProjectGeneration::ZERO,
-            chat_id,
-            turn_id,
-        },
-    )
-    .await
-    .unwrap();
+    fixture.prepare_terminal_process_lost(&turn_id);
+    fixture.settle_interrupted(&turn_id);
+    let response = fixture.turn_changes(&turn_id).await;
     assert!(!response.tracked);
     assert!(
         response.truncated,
         "tainted baseline must settle as incomplete, never silent tracked=true with empty changes"
     );
-    drop(state);
-    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn dirty_41_file_repo_returns_identical_this_turn_and_turn_card_file_list() {
-    let root = std::env::temp_dir().join(format!("sage-41-files-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&root).unwrap();
-    let git = |args: &[&str]| {
-        assert!(
-            sage_git::process::fixture_git()
-                .args(args)
-                .current_dir(&root)
-                .status()
-                .unwrap()
-                .success()
-        );
-    };
-    git(&["init", "-q"]);
-    std::fs::write(root.join("base.txt"), "base").unwrap();
-    git(&["add", "."]);
-    git(&[
-        "-c",
-        "user.name=Test",
-        "-c",
-        "user.email=test@example.com",
-        "commit",
-        "-q",
-        "-m",
-        "Initial",
-    ]);
-    for index in 0..40 {
-        std::fs::write(root.join(format!("preexisting-{index:02}.txt")), "dirty").unwrap();
-    }
-    let canonical = root.canonicalize().unwrap();
-    let database = crate::database::open_database(std::path::Path::new(":memory:")).unwrap();
-    let project = database.create_project_with_chat(&canonical).unwrap();
-    let snapshot = database.bootstrap_snapshot().unwrap();
-    let project_id = SageProjectId::parse(&project.id).unwrap();
-    let chat_id = SageChatId::parse(snapshot.active_tab_id.unwrap()).unwrap();
-    let session = start_session(
-        &mut database.connection(),
-        StartSessionCommand {
-            project_id: project_id.clone(),
-            chat_id: chat_id.clone(),
-            expected_projection_revision: ProjectionRevision::ZERO,
-            client_intent_id: ClientIntentId::new(),
-            binding_id: BindingId::new("binding", "simulator").unwrap(),
-            binding_digest: "a".repeat(64),
-            harness_version: None,
-            model_id: None,
-            now_millis: 1,
-        },
-    )
-    .unwrap();
-    let state = AppState::new(database);
-    let transition = state
-        .lock_active_project(&project_id, ProjectGeneration::ZERO)
+    let fixture = BackgroundTurnFixture::new("sage-41-files", true, 40);
+    let transition = fixture.lock_project().await;
+    let intent = ClientIntentId::new();
+    mark_before_prompt(&fixture.state, transition, &intent, &fixture.session_id).await;
+    let json = fixture
+        .wait_baseline(
+            &intent,
+            std::time::Duration::from_secs(5),
+            20,
+            "uncached background git baseline capture did not finish",
+            |json| matches!(json, Some(raw) if raw != turn_workspace::PENDING_BASELINE_JSON),
+        )
         .await
         .unwrap();
-    let intent = ClientIntentId::new();
-    mark_before_prompt(&state, transition, &intent, &session.session_id).await;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    let baseline: turn_workspace::WorkspaceMark = loop {
-        let json: Option<String> = state
-            .database
-            .connection()
-            .query_row(
-                "SELECT baseline_json FROM acp_turn_workspace_changes WHERE session_id=?1 AND client_intent_id=?2",
-                rusqlite::params![session.session_id.as_str(), intent.as_str()],
-                |row| row.get(0),
-            )
-            .unwrap();
-        if let Some(json) = json
-            && json != turn_workspace::PENDING_BASELINE_JSON
-        {
-            assert_ne!(json, turn_workspace::FAILED_BASELINE_JSON);
-            break serde_json::from_str(&json).unwrap();
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "uncached background git baseline capture did not finish"
-        );
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    };
-    std::fs::write(canonical.join("edited-in-turn.txt"), "turn edit").unwrap();
-    let after = turn_workspace::capture_after(&canonical, &baseline)
+    assert_ne!(json, turn_workspace::FAILED_BASELINE_JSON);
+    let baseline: turn_workspace::WorkspaceMark = serde_json::from_str(&json).unwrap();
+    std::fs::write(fixture.canonical.join("edited-in-turn.txt"), "turn edit").unwrap();
+    let after = turn_workspace::capture_after(&fixture.canonical, &baseline)
         .await
         .expect("capture after turn edit");
     let diff = turn_workspace::diff_marks(&baseline, &after);
@@ -943,78 +793,24 @@ async fn dirty_41_file_repo_returns_identical_this_turn_and_turn_card_file_list(
     assert_eq!(diff.changes.len(), 1);
     assert_eq!(diff.changes[0].relative_path, "edited-in-turn.txt");
     let diff_json = serde_json::to_string(&diff).unwrap();
-    let turn_id = sage_acp_protocol::contract::SageTurnId::parse("turn-41").unwrap();
-    {
-        let connection = state.database.connection();
-        connection
-            .execute(
-                "INSERT INTO session_runtime_epochs(project_id,chat_id,session_id,runtime_epoch,state,started_at)
-                 VALUES(?1,?2,?3,1,'running',1)",
-                rusqlite::params![
-                    project_id.as_str(),
-                    chat_id.as_str(),
-                    session.session_id.as_str()
-                ],
-            )
-            .unwrap();
-        connection
-            .execute(
-                "INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,client_intent_id,state,delivery_state,created_at,updated_at,terminal_at)
-                 VALUES(?1,?2,?3,?4,1,0,?5,'completed','correlated',1,2,2)",
-                rusqlite::params![
-                    turn_id.as_str(),
-                    project_id.as_str(),
-                    chat_id.as_str(),
-                    session.session_id.as_str(),
-                    intent.as_str()
-                ],
-            )
-            .unwrap();
-        let shell_payload = r#"{"kind":"toolCall","payload":{"category":"execute","title":"Run command","presentation":{"summary":"echo turn edit > edited-in-turn.txt"}}}"#;
-        connection
-            .execute(
-                "INSERT INTO items(id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,origin,activity_id,kind,lifecycle,tool_state,external_item_id,payload_json,payload_bytes,payload_digest,revision,created_at,updated_at,terminal_at)
-                 VALUES('item-shell',?1,?2,?3,?4,1,0,'primary',NULL,'toolCall','completed','completed',NULL,?5,?6,?7,1,1,2,2)",
-                rusqlite::params![
-                    project_id.as_str(),
-                    chat_id.as_str(),
-                    session.session_id.as_str(),
-                    turn_id.as_str(),
-                    shell_payload,
-                    shell_payload.len() as i64,
-                    "0".repeat(64)
-                ],
-            )
-            .unwrap();
-        connection
-            .execute(
-                "UPDATE acp_turn_workspace_changes SET baseline_json=NULL,result_json=?3 WHERE session_id=?1 AND client_intent_id=?2",
-                rusqlite::params![session.session_id.as_str(), intent.as_str(), diff_json],
-            )
-            .unwrap();
-    }
-    let this_turn_summary = get_acp_turn_workspace_changes_inner(
-        &state,
-        TurnWorkspaceChangesRequest {
-            project_id: project_id.clone(),
-            project_generation: ProjectGeneration::ZERO,
-            chat_id: chat_id.clone(),
-            turn_id: turn_id.clone(),
-        },
-    )
-    .await
-    .unwrap();
-    let turn_edit_card = get_acp_turn_workspace_changes_inner(
-        &state,
-        TurnWorkspaceChangesRequest {
-            project_id,
-            project_generation: ProjectGeneration::ZERO,
-            chat_id,
-            turn_id,
-        },
-    )
-    .await
-    .unwrap();
+    let turn_id = fixture.insert_turn(
+        "turn-41",
+        &intent,
+        "completed",
+        Some(2),
+        Some(("item-shell", "echo turn edit > edited-in-turn.txt")),
+    );
+    fixture
+        .state
+        .database
+        .connection()
+        .execute(
+            "UPDATE acp_turn_workspace_changes SET baseline_json=NULL,result_json=?3 WHERE session_id=?1 AND client_intent_id=?2",
+            rusqlite::params![fixture.session_id.as_str(), intent.as_str(), diff_json],
+        )
+        .unwrap();
+    let this_turn_summary = fixture.turn_changes(&turn_id).await;
+    let turn_edit_card = fixture.turn_changes(&turn_id).await;
     assert_eq!(this_turn_summary, turn_edit_card);
     assert!(this_turn_summary.tracked);
     assert!(!this_turn_summary.truncated);
@@ -1023,6 +819,17 @@ async fn dirty_41_file_repo_returns_identical_this_turn_and_turn_card_file_list(
         this_turn_summary.changes[0].relative_path,
         "edited-in-turn.txt"
     );
-    drop(state);
-    std::fs::remove_dir_all(root).unwrap();
+}
+
+fn turn_may_have_untracked_workspace_edits(
+    connection: &rusqlite::Connection,
+    project_id: &str,
+    chat_id: &str,
+    session_id: &str,
+    turn_id: &str,
+) -> Result<bool, sage_acp_store::StoreError> {
+    let inputs = sage_acp_store::turn_edit_scope_inputs(
+        connection, project_id, chat_id, session_id, turn_id,
+    )?;
+    Ok(turn_workspace::classify_edit_scope(inputs) != turn_workspace::TurnUntrackedEditScope::None)
 }

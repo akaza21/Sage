@@ -1,6 +1,6 @@
 use url::Url;
 
-pub const MAX_ORIGIN_BYTES: usize = 4 * 1024;
+pub(crate) const MAX_ORIGIN_BYTES: usize = 4 * 1024;
 
 pub(crate) fn credential_origin(raw: &str) -> Option<String> {
     let raw = raw.trim();

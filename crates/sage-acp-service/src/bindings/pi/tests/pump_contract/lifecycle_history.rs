@@ -1,6 +1,6 @@
 use super::*;
 use sage_acp_protocol::lifecycle::{ItemLifecycle, TurnState};
-use sage_acp_store::{projection::ItemContent, store::load_chat_page};
+use sage_acp_store::{ItemContent, load_chat_page};
 
 struct TempRoot(sage_test_support::temp_dir::TestTempDir);
 impl TempRoot {

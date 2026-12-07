@@ -12,7 +12,7 @@ mod reusable_close;
 mod reuse;
 mod runner_control;
 mod session_config;
-#[cfg(all(any(test, feature = "test-support"), feature = "fixture"))]
+#[cfg(any(test, feature = "test-support"))]
 mod test_support;
 mod types;
 mod worker_command;
@@ -62,7 +62,7 @@ pub(crate) use write_fence::WriteFenceError;
 pub fn protocol_failure_requests_tree_exit() -> bool {
     matches!(
         types::tree_exit(TeardownCause::ProtocolFailure),
-        sage_acp_core::process::TreeExit::ProtocolFailure
+        sage_acp_core::TreeExit::ProtocolFailure
     )
 }
 

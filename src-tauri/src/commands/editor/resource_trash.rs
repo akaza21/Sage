@@ -14,7 +14,7 @@ use sage_domain::{
     },
     resource::ResourceRef,
 };
-use sage_workbench_store::file_operations::trash::{admit_trash_request, settle_trash_commit};
+use sage_workbench_store::{admit_trash_request, settle_trash_commit};
 use sage_workspace::{
     Workspace,
     resource_trash::{

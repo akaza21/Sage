@@ -4,11 +4,11 @@ use std::fmt;
 use std::sync::Arc;
 
 mod browser_notice;
-pub mod channel;
+pub(crate) mod channel;
 mod claude;
-pub mod envelope;
-pub mod http;
-pub mod inventory;
+pub(crate) mod envelope;
+pub(crate) mod http;
+pub(crate) mod inventory;
 
 pub use channel::{McpChangedV1, McpChannel, McpNoticeSink};
 pub use envelope::JsonRpcEnvelope;

@@ -1,9 +1,8 @@
 use crate::state::AppState;
+use sage_acp_core::{IntentError, validate_base_intent};
 use sage_acp_protocol::scheduler::RuntimeOwner;
-use sage_acp_service::ipc::{
-    AcpIpcError, AcpMutationResponse, CloseAcpSessionRequest, IntentError, validate_base_intent,
-};
-use sage_acp_store::store::CloseSessionCommand;
+use sage_acp_service::{AcpIpcError, AcpMutationResponse, CloseAcpSessionRequest};
+use sage_acp_store::CloseSessionCommand;
 
 #[cfg(all(windows, feature = "acp-fixture"))]
 use super::super::characterization;
@@ -145,9 +144,7 @@ pub(crate) async fn end_acp_session_inner(
             runtime_epoch: request.runtime_epoch,
         })
         .map_err(|error| {
-            dispatch_error(sage_acp_service::service::SessionDispatchError::Operation(
-                error,
-            ))
+            dispatch_error(sage_acp_service::SessionDispatchError::Operation(error))
         })?;
     mutation_response(state, project_id, chat_id)
 }

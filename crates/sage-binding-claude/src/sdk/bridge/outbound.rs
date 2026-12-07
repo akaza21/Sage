@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 
 use super::{BridgeError, Pending, SdkBridge};
 use crate::sdk::config::{EFFORT_ID, MODE_ID, MODEL_ID, SessionSettings};
-use sage_acp_core::{prompt::Prompt, prompt_images::admit_sizes};
+use sage_acp_core::{Prompt, admit_sizes};
 use sage_acp_protocol::{intent::CapabilitySnapshotV1, permissions::PermissionDecision};
 use sage_core::limits::PROMPT_IMAGE_TOTAL_BYTES;
 
@@ -215,7 +215,7 @@ pub(super) fn prompt_content(
                     .filter(|url| url.scheme() == "file")
                     .and_then(|url| url.to_file_path().ok())
                     .ok_or(BridgeError::Unsupported)?;
-                if sage_acp_core::prompt_secrets::path_is_secret(&path, false) {
+                if sage_acp_core::path_is_secret(&path, false) {
                     let context = format!(
                         "<context ref=\"{uri}\">\n(Not attached: Sage does not send credential files.)\n</context>"
                     );

@@ -10,10 +10,10 @@ use crate::{
 };
 
 /// Sage's tab cap (`MAX_BROWSER_TABS`).
-pub const TAB_CAP: usize = 8;
+pub(crate) const TAB_CAP: usize = 8;
 const BLOB_MARKER: &str = "/s1/blob-ran";
 
-pub fn run(lane: &Lane, site: &Site, report: &mut Report) {
+pub(crate) fn run(lane: &Lane, site: &Site, report: &mut Report) {
     report.section("S1 popups keep window.opener as policed Sage tabs");
     let opener_url = site.url("/s1-opener.html");
     let opener = match lane.open_tab(Some(&opener_url), false) {
@@ -76,7 +76,7 @@ pub fn run(lane: &Lane, site: &Site, report: &mut Report) {
     );
 }
 
-pub fn open(lane: &Lane, opener: &str, script: &str) -> Result<Value, String> {
+pub(crate) fn open(lane: &Lane, opener: &str, script: &str) -> Result<Value, String> {
     lane.evaluate(opener, script, true)
 }
 

@@ -5,9 +5,8 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use sage_acp_core::{
-    process::{TreeExit, ZeroProcessToken},
-    redaction::{SafeDiagnostic, SafeStderrDiagnostic},
-    transport::{FrameWriteOutcome, OutboundFrame},
+    FrameWriteOutcome, OutboundFrame, SafeDiagnostic, SafeStderrDiagnostic, TreeExit,
+    ZeroProcessToken,
 };
 use sage_acp_runtime::{ProcessTreeControl, RunnerProcessControl, shared_host::LeaseSlot};
 use sage_process::error::LaunchError;
@@ -151,11 +150,8 @@ impl ProcessTreeControl for SharedCodexControl {
     }
 
     fn request_graceful_termination(&self, reason: TreeExit) -> Result<(), LaunchError> {
-        self.host.begin_lease_teardown(
-            self.slot,
-            reason,
-            Some(sage_acp_core::process::graceful_exit::EXIT_GRACE),
-        )
+        self.host
+            .begin_lease_teardown(self.slot, reason, Some(sage_acp_core::EXIT_GRACE))
     }
 
     fn wait_root_exit(&self) -> Result<TreeExit, LaunchError> {
@@ -178,7 +174,7 @@ impl ProcessTreeControl for SharedCodexControl {
             self.lease_epoch,
             None,
             None,
-            Instant::now() + sage_acp_core::process::graceful_exit::close_budget(),
+            Instant::now() + sage_acp_core::close_budget(),
         )
     }
 
@@ -235,7 +231,7 @@ impl RunnerProcessControl for SharedCodexControl {
     }
 
     #[cfg(any(debug_assertions, feature = "diagnostics"))]
-    fn real_tree_control(&self) -> Option<sage_acp_core::process::TreeControl> {
+    fn real_tree_control(&self) -> Option<sage_acp_core::TreeControl> {
         Some(self.host.os_control().clone())
     }
 }

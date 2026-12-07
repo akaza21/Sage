@@ -1,6 +1,6 @@
 use crate::state::AppState;
 use sage_acp_protocol::scheduler::RuntimeOwner;
-use sage_acp_service::ipc::AcpIpcError;
+use sage_acp_service::AcpIpcError;
 
 use super::errors::safe_message;
 use super::helpers::durable_binding_id;
@@ -11,10 +11,7 @@ use sage_acp_protocol::{
     session_config::{ConfigIntent, ModeSelection, SessionConfigOverlay},
 };
 use sage_acp_runtime::HostError;
-use sage_acp_service::service::{
-    AcpService,
-    registry::access::{session_mode_for_binding, turn_mode_for_binding},
-};
+use sage_acp_service::{AcpService, session_mode_for_binding, turn_mode_for_binding};
 use serde::{Deserialize, Serialize};
 
 pub(crate) mod chat;
@@ -55,7 +52,7 @@ fn access_unreadable() -> AcpIpcError {
 }
 
 fn default_binding_key(binding_id: &str) -> &str {
-    sage_acp_service::service::registry::canonical_access_binding_key(binding_id)
+    sage_acp_service::canonical_access_binding_key(binding_id)
 }
 
 pub(super) fn turn_access_mode(
@@ -114,7 +111,7 @@ pub(super) fn carry_chat_access(
             .map_err(|_| access_unreadable())?;
         let earlier = match held {
             Some(_) => None,
-            None => sage_acp_store::store::preceding_session(&state.database.connection(), last)
+            None => sage_acp_store::preceding_session(&state.database.connection(), last)
                 .map_err(|_| access_unreadable())?,
         };
         let Some(earlier) = earlier else {

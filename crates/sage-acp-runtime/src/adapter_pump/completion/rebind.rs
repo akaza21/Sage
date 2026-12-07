@@ -1,6 +1,5 @@
 use sage_acp_core::{
-    adapter::{AdapterCommand, EgressResolution, HarnessAdapter, ResourceMapper},
-    host::ActiveTurnIntent,
+    ActiveTurnIntent, AdapterCommand, EgressResolution, HarnessAdapter, ResourceMapper,
 };
 
 use super::super::{

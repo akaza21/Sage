@@ -1,7 +1,7 @@
 use sage_acp_protocol::contract::{
     ProjectGeneration, RuntimeEpoch, SageAgentSessionId, SageProjectId, SageRootId,
 };
-use sage_acp_service::service::AcpService;
+use sage_acp_service::AcpService;
 use sage_binding_codex::CodexProjectRootAuthority;
 use sage_project::ProjectRootAuthority;
 
@@ -32,7 +32,7 @@ fn codex_drift_transition_invalidates_the_shared_service_and_catalog_registratio
     registration.induce_drift_for_test();
     assert_eq!(
         catalog.refresh_codex_registration(),
-        Err(sage_binding_codex::CodexAdmissionUnavailable::Drift)
+        Err(sage_acp_service::CodexAdmissionRefusal::Drift)
     );
     assert_eq!(
         catalog.definitions().remove(0).install_state,

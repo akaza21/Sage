@@ -2,7 +2,8 @@ use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use crate::state::AppState;
-use sage_acp_core::errors::SessionControlError;
+use sage_acp_core::SessionControlError;
+use sage_acp_core::{IntentError, validate_base_intent};
 use sage_acp_protocol::{
     contract::{
         ProjectGeneration, RuntimeEpoch, SafeText, SageAgentSessionId, SageChatId, SageProjectId,
@@ -11,7 +12,7 @@ use sage_acp_protocol::{
     scheduler::RuntimeOwner,
     session_control::SessionControl,
 };
-use sage_acp_service::ipc::{AcpIpcError, AcpUnavailableReason, IntentError, validate_base_intent};
+use sage_acp_service::{AcpIpcError, AcpUnavailableReason};
 
 use super::{intent_error, safe_message, snapshot_for};
 
@@ -64,7 +65,7 @@ pub(crate) struct SessionControlResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     summary: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    preview: Option<sage_acp_service::service::file_rewind::FileRewindPreview>,
+    preview: Option<sage_acp_service::FileRewindPreview>,
 }
 
 /// Undoes the latest turn or stops a background task in the chat's running
@@ -169,7 +170,7 @@ pub(crate) async fn control_acp_session(
             });
         }
         ControlIntent::StopActivity { activity_key } => {
-            let activity_id = sage_acp_store::store::session_surface::activity_id(
+            let activity_id = sage_acp_store::session_activity_id(
                 &state.database.connection(),
                 request.project_id.as_str(),
                 request.chat_id.as_str(),

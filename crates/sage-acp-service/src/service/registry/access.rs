@@ -1,11 +1,9 @@
 use crate::service::registry::BindingRegistry;
-use sage_acp_core::access_policy::{
-    Unavailable, admitted_modes, native_access_modes, session_mode, turn_among,
-};
+use sage_acp_core::{Unavailable, admitted_modes, native_access_modes, session_mode, turn_among};
 use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode};
 
 #[cfg(test)]
-pub fn access_modes(
+pub(crate) fn access_modes(
     binding: &str,
     version: &str,
     characterised: bool,
@@ -50,16 +48,13 @@ fn binding_access_modes(
 }
 
 #[cfg(test)]
-pub fn effective_mode(
+pub(crate) fn effective_mode(
     binding: &str,
     version: &str,
     requested: Option<SessionAccessMode>,
     characterised: bool,
 ) -> Option<SessionAccessMode> {
-    sage_acp_core::access_policy::effective_among(
-        &access_modes(binding, version, characterised),
-        requested,
-    )
+    sage_acp_core::effective_among(&access_modes(binding, version, characterised), requested)
 }
 
 #[cfg(test)]

@@ -1,4 +1,4 @@
-use sage_acp_core::adapter::AdapterRuntimeError;
+use sage_acp_core::AdapterRuntimeError;
 
 use super::batch_journal::PumpJournalError;
 
@@ -42,7 +42,7 @@ pub enum AdapterPumpError {
     #[error("projection delivery failed; authoritative recovery is required")]
     RecoveryRequired,
     #[error("{0}")]
-    Frame(#[from] sage_acp_core::transport::FrameFailure),
+    Frame(#[from] sage_acp_core::FrameFailure),
     #[error(transparent)]
     Refused(#[from] NonfatalRefusal),
     #[error(transparent)]

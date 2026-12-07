@@ -20,10 +20,10 @@ aes-gcm.workspace = true
 csv-core.workspace = true
 getrandom.workspace = true
 regex.workspace = true
-rusqlite.workspace = true
 sage-acp-core.workspace = true
 sage-acp-protocol.workspace = true
 sage-core.workspace = true
+sage-workbench-store.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -43,6 +43,7 @@ windows-core.workspace = true
 windows-sys.workspace = true
 
 [dev-dependencies]
+rusqlite.workspace = true
 sage-acp-core = { workspace = true, features = ["test-support"] }
 sage-acp-protocol = { workspace = true, features = ["test-support"] }
 sage-test-support.workspace = true

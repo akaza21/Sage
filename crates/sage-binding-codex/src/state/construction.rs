@@ -13,7 +13,7 @@ impl CodexAdapter {
                 "codex-cli {}",
                 sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION
             ),
-            sage_acp_core::characterisation::Characterisation::Characterised,
+            sage_domain::harness::HarnessCharacterisation::Characterised,
         );
         if let Some(methods) = self.negotiated.as_mut() {
             methods.snapshot.active_turn_steer = true;
@@ -25,7 +25,7 @@ impl CodexAdapter {
     pub(crate) fn observe_build_for_test(
         &mut self,
         version_line: &str,
-        characterisation: sage_acp_core::characterisation::Characterisation,
+        characterisation: sage_domain::harness::HarnessCharacterisation,
     ) {
         self.runtime_version = version_line.to_owned();
         self.codex_home.clear();
@@ -95,7 +95,7 @@ impl CodexAdapter {
             bound_child_threads: Vec::new(),
             unknown_child_notification_reported: false,
             permission_requests: Vec::new(),
-            goal_state: sage_acp_core::goal::GoalState::Unsupported,
+            goal_state: sage_acp_core::GoalState::Unsupported,
             goal_notification_generation: 0,
             goal_get_fence: None,
             goal_mutation_fence: None,

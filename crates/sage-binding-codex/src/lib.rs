@@ -34,19 +34,22 @@ pub use admission::{
     AdmittedCodexBinding, CodexAdmissionUnavailable, CodexBindingRegistration,
     admit_discovered_codex_with_config_dir, startup_codex_binding_registration,
 };
-pub use auth::{
-    AuthBrowser, AuthTransport, CodexAuthDeadline, CodexAuthError, CodexAuthMode,
-    CodexAuthNotification, CodexAuthOutcome, CodexAuthProtocol, NativeApiKey, NativeAuthUrl,
-    NativeBrowser, NativeLoginId, ProductionAuthTransport, run_account_protocol,
-    run_api_key_protocol, run_login_protocol, run_logout_protocol,
+pub(crate) use auth::{
+    AuthBrowser, AuthTransport, CodexAuthError, CodexAuthMode, CodexAuthNotification,
+    NativeAuthUrl, NativeLoginId,
 };
-pub use child_transcript::NativeSessionsPage;
+pub use auth::{
+    CodexAuthDeadline, CodexAuthOutcome, CodexAuthProtocol, NativeApiKey, NativeBrowser,
+    ProductionAuthTransport, run_account_protocol, run_api_key_protocol, run_login_protocol,
+    run_logout_protocol,
+};
 pub(crate) use child_transcript::normalize_child_user_message;
 pub use degrade::is_desktop_fixture_protocol;
+pub(crate) use discovery::CodexModelCatalog;
 pub use discovery::{
     AdmittedDiscovery, CodexAccountSnapshot, CodexDiscoveryContent, CodexDiscoveryDeadline,
-    CodexDiscoveryModel, CodexDiscoveryRunError, CodexModelCatalog, CodexModelSnapshot,
-    CodexProcessTransport, DiscoveryZeroProcess, ProcessLaunchPolicy, discover_admitted,
+    CodexDiscoveryModel, CodexDiscoveryRunError, CodexModelSnapshot, CodexProcessTransport,
+    DiscoveryZeroProcess, ProcessLaunchPolicy, discover_admitted,
 };
 pub use discovery::{
     CodexDiscoveryProtocol, DiscoveryTransport, RevalidationCheckpoint, run_discovery_protocol,

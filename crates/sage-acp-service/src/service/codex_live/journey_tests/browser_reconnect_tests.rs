@@ -1,17 +1,11 @@
 use super::*;
-use sage_acp_store::store::{AcpStore, DatabaseAcpStore, StoreCommit, StoreError, StoreMutation};
+use sage_acp_store::{AcpStore, DatabaseAcpStore, StoreCommit, StoreError, StoreMutation};
 use sage_browser::{
-    BrowserCapability, BrowserCommand, BrowserFailure, BrowserRequest, BrowserScope,
-    FakeBrowserCapability,
-    mcp::{
-        BrowserMcpError, BrowserMcpServer, BrowserMcpToken,
-        transport::{self, BrowserMcpSessionState, MessagePipe},
-    },
-    permission::{
-        BrowserAuthority, BrowserCapabilityDispatch, BrowserDispatchPermit,
-        BrowserPermissionChoice, BrowserPermissionDecider, BrowserPermissionGate,
-        BrowserPermissionPrompt, PendingBrowserResult,
-    },
+    BrowserAuthority, BrowserCapability, BrowserCapabilityDispatch, BrowserCommand,
+    BrowserDispatchPermit, BrowserFailure, BrowserMcpError, BrowserMcpPipeHost, BrowserMcpServer,
+    BrowserMcpSessionState, BrowserMcpToken, BrowserPermissionChoice, BrowserPermissionDecider,
+    BrowserPermissionGate, BrowserPermissionPrompt, BrowserRequest, BrowserScope,
+    FakeBrowserCapability, MessagePipe, PendingBrowserResult, connect_for_test, relay_stdio,
 };
 use std::sync::{
     Arc,
@@ -74,7 +68,7 @@ fn snapshot(authority: BrowserAuthority, scope: &BrowserScope, approvals: Arc<At
 }
 
 fn connects(database: sage_db::database::Database, owner: RuntimeOwner) -> bool {
-    let host = transport::BrowserMcpPipeHost::bind().unwrap();
+    let host = BrowserMcpPipeHost::bind().unwrap();
     let (mut server, token) = BrowserMcpServer::issue_for_session(
         FakeBrowserCapability::default(),
         owner.session_id.as_str().into(),
@@ -93,7 +87,7 @@ fn connects(database: sage_db::database::Database, owner: RuntimeOwner) -> bool 
             }
         })
     });
-    let result = transport::connect_for_test(&environment).and_then(|pipe| {
+    let result = connect_for_test(&environment).and_then(|pipe| {
         let mut pipe = ProbePipe {
             pipe,
             deadline: Instant::now() + Duration::from_secs(2),
@@ -101,7 +95,7 @@ fn connects(database: sage_db::database::Database, owner: RuntimeOwner) -> bool 
         let mut input =
             &b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{}}\n"[..];
         let mut output = Vec::new();
-        transport::relay_stdio(
+        relay_stdio(
             &mut pipe,
             &mut input,
             &mut output,

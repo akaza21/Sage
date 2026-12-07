@@ -1,6 +1,6 @@
 use super::{HarnessCatalog, simulator_admission, simulator_in_catalog};
-use sage_acp_core::harness_discovery::known_harness_spec;
-use sage_acp_store::store::legacy_welcome::SIMULATOR_ID;
+use sage_acp_core::known_harness_spec;
+use sage_acp_store::SIMULATOR_ID;
 use sage_domain::harness::HarnessInstallState;
 
 impl HarnessCatalog {
@@ -51,7 +51,7 @@ impl HarnessCatalog {
                 Some(HarnessInstallState::Available)
             }
             "codex" => Some(self.codex_install_state()),
-            custom if sage_acp_core::custom_agent::custom_acp_number(custom).is_some() => {
+            custom if sage_acp_core::custom_acp_number(custom).is_some() => {
                 self.custom_acp_install_state(custom)
             }
             curated if known_harness_spec(curated).is_some() => Some(self.install_state(curated)),
@@ -68,8 +68,8 @@ mod tests {
 
     use super::super::test_support::by_id;
     use crate::harnesses::HarnessCatalog;
-    use sage_acp_service::service::registry::BindingRegistry;
-    use sage_acp_store::store::legacy_welcome::SIMULATOR_ID;
+    use sage_acp_service::BindingRegistry;
+    use sage_acp_store::SIMULATOR_ID;
     use sage_binding_codex::{CodexBindingRegistration, CodexHostPresence};
     use sage_domain::harness::{HarnessInstallState, HarnessUnavailableReason};
 
@@ -99,7 +99,7 @@ mod tests {
                 );
             }
             // Every harness with a state is listed, so neither side can grow alone.
-            for id in sage_acp_core::harness_discovery::KNOWN_HARNESS_SPECS
+            for id in sage_acp_core::KNOWN_HARNESS_SPECS
                 .iter()
                 .map(|spec| spec.id)
                 .chain([SIMULATOR_ID])
@@ -168,7 +168,7 @@ mod tests {
         )
         .unwrap();
         let registry = Arc::new(
-            sage_acp_service::service::registry::BindingRegistry::new_with_opencode_for_test(
+            sage_acp_service::BindingRegistry::new_with_opencode_for_test(
                 CodexBindingRegistration::unavailable_for_test(),
                 sage_binding_acp::OpenCodeBindingRegistration::admitted_for_test(&shim, version),
             ),
@@ -283,7 +283,7 @@ mod tests {
         let catalog = HarnessCatalog::with_registry(Arc::new(BindingRegistry::new(
             CodexBindingRegistration::unavailable_for_test(),
         )));
-        catalog.apply_discovery(vec![sage_acp_core::harness_discovery::InstalledHarness {
+        catalog.apply_discovery(vec![sage_acp_core::InstalledHarness {
             id: "claude-code",
             executable: launcher,
             version: Some("2.1.250".into()),

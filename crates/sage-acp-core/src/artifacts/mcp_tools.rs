@@ -12,7 +12,7 @@ use super::types::{
     ArtifactRecordDto, ArtifactSummaryDto, CreateArtifactToolArgs, ListArtifactsToolArgs,
     PatchArtifactToolArgs, ReadArtifactToolArgs, UpdateArtifactToolArgs,
 };
-pub use crate::host_tools::{ARTIFACT_TOOL_NAMES, ArtifactCapability, ArtifactToolError};
+pub(crate) use crate::host_tools::{ARTIFACT_TOOL_NAMES, ArtifactCapability, ArtifactToolError};
 
 pub const ARTIFACT_MCP_FRAME_BYTES: usize = 600 * 1024;
 pub const ARTIFACT_UPDATED_EVENT: &str = "artifact-updated-v1";

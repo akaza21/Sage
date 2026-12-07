@@ -4,12 +4,13 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use sage_acp_protocol::intent::ImageMediaType;
 use sage_core::limits::{IMAGE_LABEL_BYTES, IMAGE_UPLOAD_BYTES};
 use sage_db::database::Database;
-use sage_images::{attachment::ImageAttachedContext, remove_pending_image};
+use sage_images::attachment::ImageAttachedContext;
+use sage_workbench_store::{ingest_image, remove_pending_image};
 use serde::Serialize;
 
-pub use crate::error::PickedImageError;
+pub(crate) use crate::error::PickedImageError;
 use sage_core::error::{AppError, AppResult};
-use sage_images::{ingest_image, normalize_upload};
+use sage_images::normalize_upload;
 
 pub struct PickedImage {
     file: File,
@@ -143,7 +144,7 @@ pub fn store_image(
     chat_id: &str,
     image: &PreparedImage,
 ) -> AppResult<ImageAttachedContext> {
-    if crate::service::project_roots::active_project_id(&database.read_connection())?.as_deref()
+    if sage_workbench_store::ProjectRegistryStore::active_project_id(database)?.as_deref()
         != Some(project_id)
     {
         return Err(AppError::InvalidRequest(

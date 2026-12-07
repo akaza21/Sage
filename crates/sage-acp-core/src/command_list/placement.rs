@@ -10,7 +10,8 @@ const MAX_ENTRIES: usize = 128;
 const MAX_TABLE_BYTES: usize = 64 * 1024;
 
 mod terminal;
-pub use terminal::{TerminalHandoff, TerminalMetadata};
+pub(crate) use terminal::TerminalHandoff;
+pub use terminal::TerminalMetadata;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -170,7 +171,7 @@ pub(crate) const MAX_DRAFT_BUILTINS: usize = 32;
 
 /// Minimum versions gate native controls, never the harness's advertised command.
 /// User skills/plugins cannot acquire native command authority.
-pub fn placement(
+pub(crate) fn placement(
     command: &AvailableCommand,
     table: &KnownCommandTable,
     running: Option<&ReleaseVersion>,
@@ -207,7 +208,7 @@ pub fn placement(
 
 /// Shared by catalog admission and dependency changes. Works on the existing bounded
 /// catalog without retaining another copy; unchanged placement preserves its revision.
-pub fn recompute_placement(
+pub(crate) fn recompute_placement(
     commands: &mut [AvailableCommand],
     table: &KnownCommandTable,
     running: Option<&ReleaseVersion>,

@@ -2,7 +2,7 @@ use serde_json::Value;
 
 use sage_acp_protocol::intent::{NormalizedPlanEntry, NormalizedPlanState, ToolCategory};
 
-use sage_acp_core::sanitize::normalized_label_text;
+use sage_acp_core::normalized_label_text;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ToolDiff {

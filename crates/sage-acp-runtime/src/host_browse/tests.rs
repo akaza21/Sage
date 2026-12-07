@@ -3,8 +3,7 @@ use serde_json::{Value, json};
 use super::*;
 use sage_acp_protocol::intent::{NormalizedPayload, ToolCategory};
 use sage_binding_acp::{
-    PROFILES, StandardAcpProfile,
-    translator::{AdapterEvent, StandardAcpTranslator},
+    PROFILES, StandardAcpEvent as AdapterEvent, StandardAcpProfile, StandardAcpTranslator,
 };
 
 #[test]
@@ -22,7 +21,7 @@ fn curated_host_tools_advertise_browse_without_harness_names() {
     assert!(!is_advertised_host_tool("claude.browse"));
 }
 
-use sage_acp_core::adapter::NoResources;
+use sage_acp_core::NoResources;
 
 fn retained_browse_input(profile: &'static StandardAcpProfile, update: Value) -> Option<String> {
     let mut translator = StandardAcpTranslator::new(profile, "session-1").unwrap();

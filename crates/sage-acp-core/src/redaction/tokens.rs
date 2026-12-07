@@ -1,6 +1,8 @@
 //! Credentials recognised by their shape alone, wherever they sit in a word,
 //! such as inside a path.
 
+use super::Mode;
+
 /// The span of a `user:password@host` path segment, as in `/srv/u:pw@db/x`.
 /// Only a segment after a separator counts: a bare `12:00@noon` is prose.
 pub(super) fn segment_userinfo(token: &str) -> Option<(usize, usize)> {
@@ -230,4 +232,50 @@ pub(super) mod work {
     pub(crate) fn take() -> ScanWork {
         WORK.with(std::cell::Cell::take)
     }
+}
+
+pub(crate) fn sensitive_header(body: &str, mode: Mode) -> bool {
+    let body = body
+        .strip_prefix("-H")
+        .or_else(|| body.strip_prefix("-h"))
+        .unwrap_or(body);
+    let body = body.trim_start_matches(|character| {
+        matches!(character, '\'' | '"' | '\x60') || (mode == Mode::Permission && character == '{')
+    });
+    body.split_once(':').is_some_and(|(name, _)| {
+        let name = if mode == Mode::Permission {
+            name.trim_end_matches(['\'', '"', '\x60'])
+        } else {
+            name
+        };
+        sensitive_header_name(name, mode)
+    })
+}
+
+pub(crate) fn sensitive_header_name(name: &str, mode: Mode) -> bool {
+    ["authorization", "proxy-authorization"]
+        .iter()
+        .any(|header| name.eq_ignore_ascii_case(header))
+        || (mode == Mode::Permission
+            && ["cookie", "x-api-key", "x-auth-token"]
+                .iter()
+                .any(|header| name.eq_ignore_ascii_case(header)))
+}
+
+pub(crate) fn quoted_assignment_syntax(body: &str) -> bool {
+    body.len() > 2
+        && body.starts_with(['\'', '"'])
+        && body.ends_with(['\'', '"'])
+        && body[..body.len() - 1].ends_with('=')
+}
+
+pub(crate) fn attached_short_value(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() > 2
+        && bytes[0] == b'-'
+        && matches!(bytes[1], b'p' | b'P' | b'u' | b'U')
+        && !value.contains('=')
+        && !["-password", "-pass", "-pw", "-passwd", "-pwd"]
+            .iter()
+            .any(|flag| value.eq_ignore_ascii_case(flag))
 }

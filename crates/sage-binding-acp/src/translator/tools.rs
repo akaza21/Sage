@@ -1,6 +1,6 @@
 use serde_json::{Map, Value};
 
-use sage_acp_core::host_browse::browse_tool_summary;
+use sage_acp_core::browse_tool_summary;
 use sage_acp_protocol::{
     contract::{BoundedVec, RequiredText, SafeText},
     intent::{ExternalId, NormalizedPayload, SafeResourceLocation, ToolCategory},
@@ -23,7 +23,7 @@ use super::tool_snapshots::{
 use super::{
     AdapterEvent, MAX_TRACKED_TOOLS, ResourceMapper, StandardAcpTranslator, TranslationError,
 };
-use sage_acp_core::sanitize::normalized_label_text;
+use sage_acp_core::normalized_label_text;
 
 pub(super) const POST_TERMINAL_TOOL_MUTATION: &str =
     "ACP harness mutated a settled tool call after it reached a terminal state";

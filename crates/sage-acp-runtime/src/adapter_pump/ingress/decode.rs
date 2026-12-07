@@ -1,7 +1,4 @@
-use sage_acp_core::{
-    adapter::{HarnessAdapter, ResourceMapper},
-    transport::Frame,
-};
+use sage_acp_core::{Frame, HarnessAdapter, ResourceMapper};
 
 use super::super::{AdapterPump, batch_journal::AdapterBatchJournal, error::AdapterPumpError};
 
@@ -18,10 +15,8 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             let method = self
                 .decoder
                 .take_rejected_method()
-                .or_else(|| sage_acp_core::transport::extract_wire_tag(chunk));
-            AdapterPumpError::Frame(sage_acp_core::transport::FrameFailure::from_transport(
-                error, method,
-            ))
+                .or_else(|| sage_acp_core::extract_wire_tag(chunk));
+            AdapterPumpError::Frame(sage_acp_core::FrameFailure::from_transport(error, method))
         })?;
         self.accept_oversize_event()?;
         self.decoder_frame_aligned = match &frame {
@@ -41,9 +36,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         let frame = self.decoder.drain_pending().map_err(|error| {
             self.decoder_frame_aligned = false;
             let method = self.decoder.take_rejected_method();
-            AdapterPumpError::Frame(sage_acp_core::transport::FrameFailure::from_transport(
-                error, method,
-            ))
+            AdapterPumpError::Frame(sage_acp_core::FrameFailure::from_transport(error, method))
         })?;
         self.accept_oversize_event()?;
         if (frame.is_some() || self.oversize_event) && !self.decoder.has_pending_input() {
@@ -60,9 +53,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         let frame = self.decoder.finish().map_err(|error| {
             self.decoder_frame_aligned = false;
             let method = self.decoder.take_rejected_method();
-            AdapterPumpError::Frame(sage_acp_core::transport::FrameFailure::from_transport(
-                error, method,
-            ))
+            AdapterPumpError::Frame(sage_acp_core::FrameFailure::from_transport(error, method))
         })?;
         self.accept_oversize_event()?;
         self.decoder_frame_aligned = !self.decoder.has_pending_input();
@@ -86,8 +77,8 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         }
         if let Some(id) = self.decoder.take_oversize_id() {
             self.adapter.accept_oversized_response(id).map_err(|_| {
-                AdapterPumpError::Frame(sage_acp_core::transport::FrameFailure::kind_only(
-                    sage_acp_core::transport::FrameFailureKind::OversizedAnswer,
+                AdapterPumpError::Frame(sage_acp_core::FrameFailure::kind_only(
+                    sage_acp_core::FrameFailureKind::OversizedAnswer,
                 ))
             })?;
             self.oversize_event = true;

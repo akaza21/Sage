@@ -144,7 +144,7 @@ rl.on("close", () => process.exit(0));
 }
 
 fn live_trees() -> u32 {
-    sage_acp_core::process::TreeCapacityPool::global()
+    sage_acp_core::TreeCapacityPool::global()
         .observation_usage()
         .0
 }

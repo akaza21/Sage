@@ -1,6 +1,6 @@
 use rusqlite::{Connection, OptionalExtension, params};
-use sage_acp_core::chat_title::{ChatTitleSource, canonical_chat_title};
-use sage_acp_store::persisted_limits::MAX_RESTORED_TABS;
+use sage_acp_core::{ChatTitleSource, canonical_chat_title};
+use sage_acp_store::MAX_RESTORED_TABS;
 use sage_core::{
     error::{AppError, AppResult},
     limits::LIMITS,
@@ -9,10 +9,6 @@ use sage_core::{
 use sage_db::error::SqliteResultExt;
 use uuid::Uuid;
 
-pub use super::store_queries::{
-    active_descendant_chat_ids, list_delegated_subthreads, mark_subthread_lifecycle,
-    read_delegated_subthread, verify_parent_owns_child,
-};
 use super::{
     MAX_ACTIVE_CHILDREN_PER_PARENT, MAX_ACTIVE_DELEGATED_GLOBAL, MAX_DELEGATION_DEPTH,
     MAX_SUBTHREADS_PER_PARENT, WorkspaceMode,

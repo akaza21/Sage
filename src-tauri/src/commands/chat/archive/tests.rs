@@ -1,7 +1,7 @@
 use crate::workbench::persistence::store::WorkbenchStore;
-use sage_acp_service::chat_queue::ChatQueueStore;
-use sage_workbench_store::chat::lifecycle::create::ChatCreateStore;
-use sage_workbench_store::project_registry::create::ProjectCreateStore;
+use sage_acp_service::ChatQueueStore;
+use sage_workbench_store::ChatCreateStore;
+use sage_workbench_store::ProjectCreateStore;
 use std::fs;
 
 use uuid::Uuid;
@@ -50,7 +50,7 @@ fn native_archive_and_restore_are_epoch_checked_transitions() {
         state
             .settings
             .mark_chat_read(
-                &sage_workbench_store::settings_store::ChatReadMark {
+                &sage_workbench_store::ChatReadMark {
                     chat_id: first_chat_id.clone(),
                     read_through: 5_000,
                 },
@@ -83,21 +83,15 @@ fn native_archive_and_restore_are_epoch_checked_transitions() {
             .stage(
                 &project_id,
                 &first_chat_id,
-                sage_acp_service::attached_context::files::attachment(
-                    &state.database,
-                    &project_id,
-                    &first_chat_id,
-                )
-                .unwrap()
-                .unwrap(),
+                sage_acp_service::attachment(&state.database, &project_id, &first_chat_id)
+                    .unwrap()
+                    .unwrap(),
                 None,
-                sage_acp_service::attached_context::files::Resources(std::sync::Arc::new(vec![
-                    sage_acp_service::attached_context::files::Resource {
-                        id: "file-archive".into(),
-                        name: "notes.txt".into(),
-                        bytes: b"context".to_vec(),
-                    },
-                ])),
+                sage_acp_core::Resources(std::sync::Arc::new(vec![sage_acp_core::Resource {
+                    id: "file-archive".into(),
+                    name: "notes.txt".into(),
+                    bytes: b"context".to_vec(),
+                }])),
             )
             .unwrap();
         let archived = archive_chat_inner(&state, request.clone(), 0).await;
@@ -150,13 +144,13 @@ fn native_archive_and_restore_are_epoch_checked_transitions() {
 fn archive_refuses_a_chat_with_queued_prompts_until_they_are_gone() {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let (state, request, root) = two_chat_state("queued");
-        let queued = sage_acp_service::chat_queue::DurableQueuedPrompt {
+        let queued = sage_acp_service::DurableQueuedPrompt {
             id: "queue-1".into(),
             text: "later".into(),
             attached_context: Default::default(),
             binding_id: "binding".into(),
             model_id: None,
-            status: sage_acp_service::chat_queue::QueuedPromptStatus::Queued,
+            status: sage_acp_service::QueuedPromptStatus::Queued,
         };
         state
             .database
@@ -212,7 +206,7 @@ fn startup_forgets_read_marks_of_deleted_chats_only() {
         state
             .settings
             .mark_chat_read(
-                &sage_workbench_store::settings_store::ChatReadMark {
+                &sage_workbench_store::ChatReadMark {
                     chat_id: chat_id.into(),
                     read_through: 1,
                 },

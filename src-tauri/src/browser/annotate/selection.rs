@@ -2,9 +2,12 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
 use super::{AnnotateChange, AnnotateMode, BrowserState, Exit, InspectOverlay, change, emit};
-use sage_browser::element::{self, BrowserElement, ElementBox, Picked, Viewport};
+use sage_browser::{
+    BrowserElement, ElementBox, ElementViewport as Viewport, PickedElement as Picked,
+    confirm_element,
+};
 
-use sage_browser::annotate::Frame;
+use sage_browser::AnnotateFrame as Frame;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Selection {
@@ -192,8 +195,7 @@ impl AnnotateMode {
         };
         (
             Vec::new(),
-            element::confirm(&selection.picked, ordinal, comment)
-                .map_err(|error| error.to_string()),
+            confirm_element(&selection.picked, ordinal, comment).map_err(|error| error.to_string()),
         )
     }
 
