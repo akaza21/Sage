@@ -2,8 +2,8 @@ import { useRef, useState } from "react";
 import type { RailProviderQuotas } from "../features/chat/AgentRailFooter";
 import { CommandPanelPart } from "../features/chat/lazy/commandPanelPart";
 import { HarnessNoticePart } from "../features/chat/lazyParts";
-import { SpacesPart } from "./spacesPart";
-import { useAgentSettingsState } from "../features/settings/agentSettingsState";
+import { SpacesPart } from "./registerShellWorkbenchSlots";
+import { useAgentSettingsState } from "../shared/state/agentSettingsState";
 import {
   Archive,
   FolderOpen,

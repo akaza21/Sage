@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useEditorSettingsStore } from "../app/editorSettingsStore";
-import { useSettingsPageRequest } from "../app/settingsPageRequest";
+import { useSettingsPageRequest } from "../app/workbenchSelectors";
 import type { SettingsPageId } from "../domain/settingsNavigation";
 import { LazyModuleBoundary } from "../ui/LazyModuleBoundary";
 
@@ -21,18 +21,21 @@ export function SettingsSurface() {
   );
 
   useEffect(() => {
-    const consume = (s: {
+    const consume = ({
+      page,
+      focusSearch,
+    }: {
       page: SettingsPageId | null;
       focusSearch: boolean;
     }) => {
-      if (s.page) {
-        setActivePageId(s.page);
+      if (!page && !focusSearch) return;
+      if (page) {
+        setActivePageId(page);
         setQuery("");
       }
-      if (s.focusSearch && !document.activeElement?.closest(".tab-strip"))
+      if (focusSearch && !document.activeElement?.closest(".tab-strip"))
         searchInputRef.current?.focus();
-      if (s.page || s.focusSearch)
-        useSettingsPageRequest.setState({ page: null, focusSearch: false });
+      useSettingsPageRequest.setState({ page: null, focusSearch: false });
     };
     consume(useSettingsPageRequest.getState());
     return useSettingsPageRequest.subscribe(consume);

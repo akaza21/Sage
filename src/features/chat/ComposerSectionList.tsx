@@ -2,7 +2,7 @@ import { Fragment } from "react";
 import type { AvailableAcpCommand } from "../../services/acpCommandsDesktop";
 import type { ComposerMenuSection } from "./composerMenuSections";
 import { composerMenuRow } from "./composerMenuRow";
-import { SlashCommandIcon } from "./SlashCommandIcon";
+import { SlashCommandIcon } from "./composerMenuRow";
 
 export function ComposerMenuSections({
   sections,

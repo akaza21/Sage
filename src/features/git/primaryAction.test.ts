@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
+import { canCommitRepository } from "../../domain/gitCommit";
 import type { RootRepositoryStatus } from "../../domain/workbench";
-import { repositoryPrimaryAction } from "./primaryAction";
+import { repositoryTransportAction } from "./primaryAction";
 
 function repository(
   overrides: Partial<RootRepositoryStatus> = {},
@@ -19,7 +20,7 @@ function repository(
   };
 }
 
-describe("repositoryPrimaryAction", () => {
+describe("repositoryTransportAction", () => {
   it.each([
     {
       upstream: "team/fork/main",
@@ -55,7 +56,7 @@ describe("repositoryPrimaryAction", () => {
     "offers Push to $remote for matching branch $branch on $upstream",
     ({ upstream, remotes, branch, remote }) => {
       expect(
-        repositoryPrimaryAction(
+        repositoryTransportAction(
           repository({ upstream, remotes, branch, ahead: 1 }),
         ),
       ).toEqual({ kind: "push", label: "Push", remote, reason: null });
@@ -71,7 +72,7 @@ describe("repositoryPrimaryAction", () => {
     "hides Push for ambiguous remotes $remotes even when branch $branch matches one",
     ({ remotes, branch }) => {
       expect(
-        repositoryPrimaryAction(
+        repositoryTransportAction(
           repository({ upstream: "team/fork/main", remotes, branch, ahead: 1 }),
         ),
       ).toBeNull();
@@ -87,7 +88,7 @@ describe("repositoryPrimaryAction", () => {
     "hides Push when local branch $branch differs from $upstream",
     ({ upstream, remotes, branch }) => {
       expect(
-        repositoryPrimaryAction(
+        repositoryTransportAction(
           repository({ upstream, remotes, branch, ahead: 1 }),
         ),
       ).toBeNull();
@@ -106,34 +107,34 @@ describe("repositoryPrimaryAction", () => {
     "hides Push without a listed remote and non-empty branch: $upstream with $remotes",
     ({ upstream, remotes }) => {
       expect(
-        repositoryPrimaryAction(repository({ upstream, remotes, ahead: 1 })),
+        repositoryTransportAction(repository({ upstream, remotes, ahead: 1 })),
       ).toBeNull();
     },
   );
 
   it("uses only native-proven state and never guesses from a branch name", () => {
-    expect(repositoryPrimaryAction(repository())).toEqual({
+    expect(repositoryTransportAction(repository())).toEqual({
       kind: "publish",
       label: "Publish Branch",
       remote: "origin",
       reason: null,
     });
     expect(
-      repositoryPrimaryAction(
+      repositoryTransportAction(
         repository({ upstream: "origin/main", ahead: 2 }),
       ),
     ).toEqual({ kind: "push", label: "Push", remote: "origin", reason: null });
     expect(
-      repositoryPrimaryAction(
+      repositoryTransportAction(
         repository({ upstream: "origin/main", behind: 1 }),
       ),
     ).toEqual({ kind: "pull", label: "Pull", reason: null });
-    expect(repositoryPrimaryAction(repository({ remotes: [] }))).toBeNull();
+    expect(repositoryTransportAction(repository({ remotes: [] }))).toBeNull();
   });
 
   it("only offers Pull for a clean branch that is behind without divergence", () => {
     expect(
-      repositoryPrimaryAction(
+      repositoryTransportAction(
         repository({ upstream: "origin/main", ahead: 1, behind: 1 }),
       ),
     ).toEqual({
@@ -143,7 +144,7 @@ describe("repositoryPrimaryAction", () => {
         "This branch has diverged from its upstream. Sage cannot yet choose a merge or rebase safely.",
     });
     expect(
-      repositoryPrimaryAction(
+      repositoryTransportAction(
         repository({
           upstream: "origin/main",
           behind: 1,
@@ -160,15 +161,15 @@ describe("repositoryPrimaryAction", () => {
       ),
     ).toMatchObject({ kind: "sync" });
     expect(
-      repositoryPrimaryAction(
+      repositoryTransportAction(
         repository({ upstream: "origin/main", behind: 1, truncated: true }),
       ),
     ).toMatchObject({ kind: "sync" });
   });
 
-  it("prioritizes a real commit over transport and rejects detached or unavailable repositories", () => {
+  it("detects commit readiness and rejects detached or unavailable repositories", () => {
     expect(
-      repositoryPrimaryAction(
+      canCommitRepository(
         repository({
           changes: [
             {
@@ -181,12 +182,12 @@ describe("repositoryPrimaryAction", () => {
           ],
         }),
       ),
-    ).toMatchObject({ kind: "commit" });
+    ).toBe(true);
     expect(
-      repositoryPrimaryAction(repository({ branch: "HEAD (detached)" })),
+      repositoryTransportAction(repository({ branch: "HEAD (detached)" })),
     ).toBeNull();
     expect(
-      repositoryPrimaryAction(repository({ state: "unavailable" })),
+      repositoryTransportAction(repository({ state: "unavailable" })),
     ).toBeNull();
   });
 
@@ -197,10 +198,10 @@ describe("repositoryPrimaryAction", () => {
       "cherryPickInProgress",
       "revertInProgress",
     ] as const) {
-      const unpublished = repositoryPrimaryAction(
+      const unpublished = repositoryTransportAction(
         repository({ [sequence]: true }),
       );
-      const ahead = repositoryPrimaryAction(
+      const ahead = repositoryTransportAction(
         repository({
           [sequence]: true,
           upstream: "origin/main",
@@ -213,7 +214,7 @@ describe("repositoryPrimaryAction", () => {
       expect(["publish", "push", "pull", "sync"]).not.toContain(ahead?.kind);
     }
     expect(
-      repositoryPrimaryAction(
+      repositoryTransportAction(
         repository({
           changes: [
             {

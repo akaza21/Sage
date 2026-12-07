@@ -17,7 +17,7 @@ export type BlockLayout = readonly [
   firstBlockByTurnId: Map<string, number>,
 ];
 
-export function bsearch(high: number, goRight: (mid: number) => boolean) {
+function bsearch(high: number, goRight: (mid: number) => boolean) {
   let low = 0;
   while (low < high) {
     const mid = (low + high) >>> 1;

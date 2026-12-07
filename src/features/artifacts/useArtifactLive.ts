@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type {
   ArtifactLiveQueryDetail,
   ArtifactLiveState,
-} from "./artifactLiveTypes";
+} from "./artifactSync";
 
 const LIVE_EVENT = "sage:artifact-live";
 const LIVE_QUERY_EVENT = "sage:artifact-live-query";

@@ -30,11 +30,6 @@ let inFlight = 0;
 let epoch = 0;
 const waiters: Array<() => void> = [];
 
-export const getNotifyListingAdmissionState = () => ({
-  inFlight,
-  waiting: waiters.length,
-});
-
 export async function acquireNotifyListingSlot(): Promise<boolean> {
   const start = epoch;
   if (inFlight < MAX_IN_FLIGHT_NOTIFY_INVALIDATIONS) {

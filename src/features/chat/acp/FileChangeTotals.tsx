@@ -33,3 +33,30 @@ export function FileChangeTotals({
     </span>
   );
 }
+
+export function rootDisplayName(
+  rootLabels: Readonly<Record<string, string>>,
+  rootId: string,
+): string {
+  const projected = Object.hasOwn(rootLabels, rootId)
+    ? rootLabels[rootId]
+    : null;
+  return typeof projected === "string" && projected.length > 0
+    ? projected
+    : rootId;
+}
+
+export const CHAT_FILE_CHIP_NAME_CAP = 48;
+
+const CHAT_FILE_CHIP_COUNT_CAP = 999;
+
+export function chatFileChipCount(
+  sign: "+" | "-",
+  value: number | null,
+): string | null {
+  if (value === null) return null;
+  if (value > CHAT_FILE_CHIP_COUNT_CAP) {
+    return `${sign}${CHAT_FILE_CHIP_COUNT_CAP}+`;
+  }
+  return `${sign}${value}`;
+}

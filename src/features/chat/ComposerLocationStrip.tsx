@@ -4,7 +4,7 @@ import {
   SearchablePicker,
   type SearchablePickerOption,
 } from "../../ui/SearchablePicker";
-import { ProjectScopeChip } from "./LazyProjectScopeChip";
+import { ProjectScopeChip } from "./ComposerMenuLoading";
 import { ComposerBranchChip } from "./ComposerBranchChip";
 import "./composer-location.css";
 

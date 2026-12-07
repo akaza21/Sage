@@ -26,7 +26,7 @@ import type {
   AgentLaunch,
   AgentToolLaunch,
   AgentToolRequest,
-} from "../../shared/state/agentToolsContext";
+} from "../../shared/state/chatArtifactsStore";
 import { lazyParts } from "../../ui/lazyPartsFactory";
 import type { ImportedHistoryChunk } from "../chat";
 import { featureLoaders } from "../../shared/state/featureAdapters";

@@ -11,7 +11,7 @@ import { AnswerActions } from "./AnswerActions";
 import { ForkChatDialog, forkChat } from "./ForkChat";
 import "./acp/AcpChatProjection";
 import { ForkDivider } from "./ForkHistory";
-import { ForkChatDialogHost } from "./ForkChatDialogHost";
+import { ForkChatDialogHost } from "./ChatTranscriptFooter";
 
 const getGoalChatPage = vi.hoisted(() => vi.fn());
 const fakeCommit = vi.hoisted(() => ({

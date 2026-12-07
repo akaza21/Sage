@@ -1,3 +1,4 @@
+import { snapshotProjectionRevision } from "../app/snapshotProjection";
 import { FileKindIcon } from "../features/files/FileKindIcon";
 import { lazyParts } from "../ui/lazyPartsFactory";
 import { registerFeatureAdapters } from "../shared/state/featureAdapters";
@@ -6,8 +7,12 @@ import {
   type BrowserMenuPinSlotProps,
   type SourceBranchListSlotProps,
 } from "../shared/state/workbenchSlots";
-import { SpacesPart } from "./spacesPart";
 import type * as BranchChunk from "./StatusBarDetails";
+import type * as SpacesChunk from "./pinnedAppsLazy";
+
+export const SpacesPart = lazyParts<typeof SpacesChunk>(
+  () => import("./pinnedAppsLazy"),
+);
 
 const BranchPart = lazyParts<typeof BranchChunk>(
   () => import("./StatusBarDetails"),
@@ -49,7 +54,10 @@ export function registerShellWorkbenchSlots(): void {
         import("../features/chat/acp/chatEditSummary"),
       ]);
       admission.setAgentEditSummaryProjector(summary.projectAgentEditSummary);
-      return admission;
+      return {
+        snapshotProjectionRevision,
+        selectedSnapshotIsCurrent: admission.selectedSnapshotIsCurrent,
+      };
     },
     rename: () => import("../features/files/fileRenameResult"),
     chatRuntime: () => import("../features/chat/AgentChatRuntime"),

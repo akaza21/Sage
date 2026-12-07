@@ -5,7 +5,7 @@ import { liveToolProgress, toolDurationLabel } from "./toolActivityRollup";
 import { toolCommandContent } from "./toolCommandContent";
 import { ToolCommandFrame } from "./ToolCommandFrame";
 import { ToolItemDetails } from "./ToolItemDetails";
-import { ToolRunningIndicator } from "./ToolRunningIndicator";
+import { ToolRunningIndicator } from "./WorkedRows";
 import type { OpenResourceTarget, ToolItemProps } from "./ToolItemDetails";
 
 export type { OpenResourceTarget };

@@ -136,3 +136,9 @@ export const featureLoaders = {} as FeatureAdapters;
 export function registerFeatureAdapters(next: Partial<FeatureAdapters>): void {
   Object.assign(featureLoaders, next);
 }
+
+/** App stores bound on creation so shared state never imports src/app. */
+export const agentPaneStores: {
+  workbench?: { getState(): { activeTabId: string | null } };
+  subagent?: { getState(): { select(selected: boolean): void } };
+} = {};

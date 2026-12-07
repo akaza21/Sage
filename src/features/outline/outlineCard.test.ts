@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { outlineKindLabel, outlineSummaryTitle } from "./outlineCard";
+import { outlineSummaryTitle } from "./OutlineTree";
+import { outlineKindLabel } from "./useSyntaxOutline";
 
 describe("outlineKindLabel", () => {
   it("maps every syntax Outline kind onto a card label", () => {

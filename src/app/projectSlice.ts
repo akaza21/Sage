@@ -1,4 +1,4 @@
-import type { ProjectSlice } from "./storeSliceTypes";
+import type { ProjectSlice } from "./storeTypes";
 import type { StateCreator } from "zustand";
 
 import type {
@@ -10,8 +10,6 @@ import {
   nextProjectGeneration,
   validateTransitionIntent,
 } from "./projectIntent";
-import { localProjectTransitionSpec } from "./ensureLocalProject";
-import { switchProjectTransitionSpec } from "./switchProject";
 import { errorMessage } from "../domain/errors";
 import {
   currentProjectLayout as layout,
@@ -333,3 +331,51 @@ export const createProjectSlice: StateCreator<
     },
   };
 };
+
+function localProjectTransitionSpec(previousProjectId: string | null) {
+  return {
+    invoke: (expectedTransitionEpoch: number) =>
+      getWorkbenchPorts().project.ensureLocalProject(expectedTransitionEpoch),
+    validateCommitted: (snapshot: BootstrapSnapshot) =>
+      snapshot.project !== null &&
+      (previousProjectId === null ||
+        snapshot.project.id !== previousProjectId ||
+        snapshot.project.roots.length === 0),
+    classifyUnknown: (snapshot: BootstrapSnapshot) =>
+      snapshot.project?.roots.length === 0
+        ? ("committed" as const)
+        : snapshot.project?.id === previousProjectId ||
+            previousProjectId === null
+          ? ("unchanged" as const)
+          : null,
+    preserveChatOwnership: false,
+  };
+}
+
+function switchProjectTransitionSpec(
+  projectId: string,
+  previousProjectId: string,
+  get: () => WorkbenchState,
+) {
+  return {
+    preInvalidate: true,
+    prepare: () => get().flushActiveEditor(),
+    invoke: (expectedTransitionEpoch: number) =>
+      getWorkbenchPorts().project.switchProject(
+        {
+          targetProjectId: projectId,
+          currentLayout: layout(get())!,
+        },
+        expectedTransitionEpoch,
+      ),
+    validateCommitted: (snapshot: BootstrapSnapshot) =>
+      snapshot.project?.id === projectId,
+    classifyUnknown: (snapshot: BootstrapSnapshot) =>
+      snapshot.project?.id === projectId
+        ? ("committed" as const)
+        : snapshot.project?.id === previousProjectId
+          ? ("unchanged" as const)
+          : null,
+    preserveChatOwnership: false,
+  };
+}

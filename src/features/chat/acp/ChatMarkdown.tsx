@@ -24,7 +24,7 @@ import {
 } from "../../../app/openAgentArtifact";
 import { FileText, Folder, Globe2 } from "../../../ui/leanIcons";
 import { useWorkbenchStore } from "../../../app/store";
-import { openPaneBrowser } from "../../../app/openPaneBrowser";
+import { openPaneBrowser } from "../../../app/openAgentInEditor";
 import {
   findMatchingChatArtifact,
   inlineCandidatesFor,

@@ -2,12 +2,14 @@ import { Trash2 } from "../../ui/leanIcons";
 import { useContext, type FormEvent, type RefObject } from "react";
 
 import { useWorkbenchStore } from "../../app/store";
-import { sameOrDescendantResource } from "../../domain/resourceIdentity";
 import type { ResourceRef, TrashResourceKind } from "../../domain/workbench";
-import { ModalDialog } from "../../ui/ModalDialog";
-import { trashName } from "../../ui/trashName";
-import { useExplorerActionDialog } from "./explorerActionDialogController";
-import { ExplorerReleasesOpenFiles } from "./explorerOpenFiles";
+import { trashName } from "./state/resourceTrashSlice";
+import {
+  useExplorerActionDialog,
+  useResourceHasOpenTab,
+} from "./explorerActionDialogController";
+import { ExplorerReleasesOpenFiles } from "../../shared/state/workbenchSlots";
+import { ResourceInlineForm } from "./ResourceInlineForm";
 
 interface TrashResourceControlProps {
   source: ResourceRef | null;
@@ -29,22 +31,14 @@ export function TrashResourceControl({
   );
   const inFlight = useWorkbenchStore((state) => state.resourceTrashInFlight);
   const nativeError = useWorkbenchStore((state) => state.resourceTrashError);
-  const trashProjectResource = useWorkbenchStore(
-    (state) => state.trashProjectResource,
-  );
-  const clearError = useWorkbenchStore(
-    (state) => state.clearResourceTrashError,
-  );
+  const clearError = useWorkbenchStore.getState().clearResourceTrashError;
   const releasesOpenFile =
     useContext(ExplorerReleasesOpenFiles) && kind === "file";
-  const sourceOpen = useWorkbenchStore((state) =>
-    source && !releasesOpenFile
-      ? state.tabs.some(
-          (tab) =>
-            (tab.kind === "file" || tab.kind === "diff") &&
-            sameOrDescendantResource(tab.resource, source),
-        ) || sameOrDescendantResource(state.activeEditor?.resource, source)
-      : false,
+  const sourceOpen = useResourceHasOpenTab(
+    source,
+    true,
+    releasesOpenFile,
+    true,
   );
   const dialog = useExplorerActionDialog({
     clearError,
@@ -55,11 +49,12 @@ export function TrashResourceControl({
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!dialog.target || inFlight) return;
-    await dialog.runWithTarget((target) =>
-      releasesOpenFile && target.kind === "file"
-        ? trashProjectResource(target.source, target.kind, true)
-        : trashProjectResource(target.source, target.kind),
-    );
+    await dialog.runWithTarget((target) => {
+      const trash = useWorkbenchStore.getState().trashProjectResource;
+      return releasesOpenFile && target.kind === "file"
+        ? trash(target.source, target.kind, true)
+        : trash(target.source, target.kind);
+    });
   };
 
   const moveLabel = `Move to ${trashName()}`;
@@ -95,41 +90,20 @@ export function TrashResourceControl({
         <span>{moveLabel}</span>
       </button>
       {dialog.target ? (
-        <ModalDialog
-          className="new-file-dialog new-file-dialog--editor"
-          labelledBy="trash-resource-title"
+        <ResourceInlineForm
+          id="trash-resource"
+          title={`${moveLabel}?`}
+          description={`Move this ${resourceLabel} to the ${trashName()}. You can restore it from there.`}
+          preview={path}
+          error={nativeError}
+          alert
+          inFlight={inFlight}
+          submit={inFlight ? "Moving…" : moveLabel}
+          disabled={inFlight}
+          autoFocus
           onDismiss={() => dialog.closeDialog()}
-        >
-          <form className="new-file-dialog__form" onSubmit={submit}>
-            <h2 id="trash-resource-title">{moveLabel}?</h2>
-            <p>
-              Move this {resourceLabel} to the {trashName()}. You can restore it
-              from there.
-            </p>
-            <p className="new-file-dialog__preview">Path: {path}</p>
-            <p className="new-file-dialog__error" role="alert">
-              {nativeError ?? ""}
-            </p>
-            <div className="dirty-dialog__actions">
-              <button
-                className="button"
-                type="button"
-                disabled={inFlight}
-                onClick={() => dialog.closeDialog()}
-              >
-                Cancel
-              </button>
-              <button
-                autoFocus
-                className="button button--primary"
-                type="submit"
-                disabled={inFlight}
-              >
-                {inFlight ? "Moving…" : moveLabel}
-              </button>
-            </div>
-          </form>
-        </ModalDialog>
+          onSubmit={submit}
+        />
       ) : null}
     </>
   );

@@ -20,7 +20,7 @@ import {
   EDITOR_SETTING_GROUPS,
   EDITOR_SETTING_UNITS,
 } from "../features/settings/editorSettingControlCopy";
-import { MAX_PATH_GLOB_BYTES } from "./pathGlob";
+import { MAX_PATH_GLOB_BYTES } from "./editorSettingsCatalogue";
 
 const spec = (key: string): EditorSettingSpec => {
   const found = EDITOR_SETTINGS.find((entry) => entry.key === key);

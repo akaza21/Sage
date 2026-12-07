@@ -1,3 +1,6 @@
+import type { ComponentProps } from "react";
+import { lazyParts } from "../../../ui/lazyPartsFactory";
+import type * as ChromeChunk from "./ComposerChrome";
 import { useState } from "react";
 
 import {
@@ -15,7 +18,6 @@ export {
   PromptActions,
 } from "../MessageActionsTrigger";
 export { ChatHomeSuggestions } from "../ChatHomeSuggestions";
-export { ComposerChromeGate } from "./ComposerChromeGate";
 export {
   McpStatusChip,
   UsageLimitBanner,
@@ -133,4 +135,21 @@ export function SessionNoticeStrip({
       )}
     </section>
   );
+}
+
+const ChromePart = lazyParts<typeof ChromeChunk>(
+  () => import("./ComposerChrome"),
+);
+
+/**
+ * Fetches the composer chrome only while the session reports some; the
+ * native view carries `chrome` only then.
+ */
+export function ComposerChromeGate(
+  props: ComponentProps<typeof ChromeChunk.ComposerChrome>,
+) {
+  const surface = props.chatAuth?.page?.sessionSurface;
+  return surface && typeof surface === "object" && "chrome" in surface ? (
+    <ChromePart part="ComposerChrome" {...props} />
+  ) : null;
 }

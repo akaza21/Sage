@@ -6,7 +6,7 @@ import type {
   ResourceRef,
 } from "../../../domain/workbench";
 import { getWorkbenchPorts } from "../../../ports/workbenchRuntime";
-import { editorNavigationUpdate } from "../../../app/editorNavigation";
+import { editorNavigationUpdate } from "../../../app/workbenchSelectors";
 import {
   matchesProjectIntent,
   nextProjectGeneration,

@@ -1,8 +1,11 @@
+import { useState, type ChangeEvent } from "react";
+import type { StagedSummary } from "./pastedTextTypes";
+import { useComposerPasteSignal } from "./useComposerPasteSignal";
 import type { TurnProjection } from "../../domain/acp";
 import {
   elapsedSecondsBetween,
   formatElapsedSeconds,
-} from "../../domain/duration";
+} from "../../domain/modelDisplayName";
 
 export function turnHasActivities(
   turn: TurnProjection,
@@ -30,4 +33,45 @@ export function formatDuration(
   return seconds === null
     ? null
     : `${verb} for ${formatElapsedSeconds(seconds)}`;
+}
+
+export type ComposerPasteWiring = ReturnType<typeof useComposerPaste>;
+
+export function useComposerPaste(
+  nativeAcp: boolean,
+  activeTurn: boolean,
+  disabledReasonId: string,
+  onTextChange: (text: string) => void,
+) {
+  const signal = useComposerPasteSignal();
+  const [staged, setStaged] = useState<StagedSummary>();
+  // A batch staged before a reload is read back before any send, unfocused too.
+  const armed = nativeAcp || signal.seq > 0;
+  const noticeId = `${disabledReasonId}-paste`;
+  return {
+    nativeAcp,
+    activeTurn,
+    signal,
+    setStaged,
+    armed,
+    noticeId,
+    pickFiles: signal.holdPick,
+    revision: staged?.revision,
+    describedBy: armed && staged ? ` ${noticeId}` : "",
+    // Staged pasted text goes with a sent message, never a queued one.
+    blocksSend: Boolean(
+      staged?.busy ||
+      (activeTurn && staged?.revision) ||
+      (armed && !staged?.settled),
+    ),
+    field: {
+      onPaste: signal.onPaste,
+      onChange(event: ChangeEvent<HTMLTextAreaElement>) {
+        const next = event.target.value;
+        // Held back with a message, never truncated. A draft is never over
+        // the cap, so this never blocks a deletion.
+        if (!signal.holdEdit(next)) onTextChange(next);
+      },
+    },
+  };
 }

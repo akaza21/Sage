@@ -1,4 +1,10 @@
-import { useEffect, useId, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { useUiAppearanceStore } from "../../app/uiAppearanceStore";
 import { ChevronRight } from "../../ui/leanIcons";
 
@@ -6,9 +12,14 @@ import type { AcpItem, TurnProjection } from "../../domain/acp";
 import type { ChatMessage } from "../../domain/chat";
 import { TurnDaySeparator } from "./acp/AcpTurnDates";
 import { terminalTurnStates, turnStateLabels } from "./acp/statusSemantics";
-import { WorkedTurnTerminal } from "./acp/WorkedTurnTerminal";
+import { WorkedTurnTerminal } from "./acp/WorkedRows";
 import { liveThinking } from "./acp/WorkedRows";
 import { AnswerActions } from "./AnswerActions";
+import { NoticePart } from "./lazyParts";
+import {
+  ConversationRequestContext,
+  type ConversationRequest,
+} from "./newProjectChat";
 import "./chat-transcript-work.css";
 import { formatDuration } from "./transcriptSummary";
 
@@ -133,5 +144,31 @@ export function ChatTranscriptFooter({
       />
       <AnswerActions text={assistant.text} />
     </>
+  );
+}
+
+// A separate host: the source answer may disappear during a project switch.
+export function ForkChatDialogHost({
+  children,
+  focusRoot,
+}: {
+  children: ReactNode;
+  focusRoot: RefObject<HTMLDivElement | null>;
+}) {
+  const [request, setRequest] = useState<ConversationRequest | null>(null);
+  return (
+    <ConversationRequestContext.Provider value={setRequest}>
+      {children}
+      {request && (
+        <NoticePart
+          part="ConversationView"
+          view="ConversationDialog"
+          request={request}
+          focusRoot={focusRoot}
+          onClose={() => setRequest(null)}
+          onLoadFailed={() => setRequest(null)}
+        />
+      )}
+    </ConversationRequestContext.Provider>
   );
 }

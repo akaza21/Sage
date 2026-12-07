@@ -1,3 +1,5 @@
+import type { RepositoryMutationError } from "../features/git/state/repositoryMutationSlice";
+import { resourceKey } from "../domain/resourceIdentity";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { RefreshCw } from "../ui/leanIcons";
 
@@ -6,7 +8,7 @@ import {
   isRootRepository,
   repositoryKey,
   rootRepositoryStatus,
-} from "../domain/repositoryInventory";
+} from "../domain/repository";
 import { SourceChangeGroups } from "./SourceChangeGroups";
 import { SourceRepositoryControl } from "./SourceRepositoryControl";
 import { SourceRepositoryList } from "./SourceRepositoryList";
@@ -20,7 +22,6 @@ import {
 } from "../features/git/sourceControlActions";
 import { Notice } from "../ui/Notice";
 import { ResourceStateNotice } from "../ui/ResourceStateNotice";
-import { RepositoryMutationNotice } from "./RepositoryMutationNotice";
 
 import type { ScopedSourceControlState } from "./SourceControlScopeBar";
 
@@ -338,5 +339,32 @@ export function SourceControlView() {
         )}
       </div>
     </>
+  );
+}
+
+/** One explanation of a failed Git file action, above the repository list. */
+function RepositoryMutationNotice({
+  error,
+}: {
+  error: RepositoryMutationError;
+}) {
+  const path = error.resource.relativePath;
+  const { action, kind } = error;
+  const detail =
+    kind === "containment"
+      ? `containment blocked ${action} for ${path}`
+      : kind === "effectUnknown"
+        ? `could not confirm ${action} for ${path}`
+        : `could not ${action} ${path}`;
+  return (
+    <Notice
+      identity={`repository-mutation:${resourceKey(error.resource)}:${action}`}
+      severity="blocking"
+      message={`Source Control ${detail}.`}
+      details={error.message}
+      onDismiss={() =>
+        useWorkbenchStore.getState().clearRepositoryMutationError()
+      }
+    />
   );
 }

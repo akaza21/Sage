@@ -1241,7 +1241,6 @@ textarea:disabled,
   white-space: nowrap;
 }
 
-.tab-overflow-picker__folder,
 .archived-chats-view__project,
 .overview-subthreads__detail {
   overflow: hidden;
@@ -1429,7 +1428,6 @@ textarea:disabled,
 }
 
 .changes-rail__path,
-.tab-overflow-picker__copy,
 .archived-chats-view__meta {
   display: flex;
   min-width: 0;

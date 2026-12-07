@@ -11,7 +11,6 @@ import {
 import { createNotifyRefreshes } from "./workspaceNotifyRefreshes";
 import {
   clearWorkspaceNotifySubscribersForTests,
-  getNotifyListingAdmissionState,
   MAX_IN_FLIGHT_NOTIFY_INVALIDATIONS,
   MAX_NOTIFY_LISTING_WAITERS,
   MAX_NOTIFY_SEARCH_SUBSCRIBERS,
@@ -21,7 +20,6 @@ import {
 } from "../../shared/state/workspaceNotifyBus";
 
 export {
-  getNotifyListingAdmissionState,
   MAX_NOTIFY_LISTING_WAITERS,
   MAX_NOTIFY_SEARCH_SUBSCRIBERS,
   resetNotifyListingAdmission,

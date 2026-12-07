@@ -27,7 +27,10 @@ vi.mock("./AgentWorkbenchBodyView", () => ({
 vi.mock("./ActiveEditorCanvas", () => ({ default: () => null }));
 vi.mock("./DirtyTabDialog", () => ({ default: () => null }));
 vi.mock("./RightSidebar", () => ({ RightSidebar: () => null }));
-vi.mock("./StatusBar", () => ({ StatusBar: () => null }));
+vi.mock("./StatusBar", () => ({
+  StatusBar: () => null,
+  WorkbenchNotices: () => null,
+}));
 vi.mock("./TabStrip", () => ({ default: () => null }));
 vi.mock("./useCompactWorkbenchLayout", () => ({
   useCompactWorkbenchLayout: () => false,

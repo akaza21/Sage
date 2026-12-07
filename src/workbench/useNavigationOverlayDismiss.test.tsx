@@ -1,6 +1,6 @@
 import { fireEvent, render } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
-import { useNavigationOverlayDismiss } from "./useNavigationOverlayDismiss";
+import { useNavigationOverlayDismiss } from "./useNavigationFocusCarry";
 
 function Harness({
   open,

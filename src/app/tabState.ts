@@ -1,3 +1,5 @@
+import { sameResource } from "../domain/resourceIdentity";
+import type { ResourceRef } from "../domain/workbench";
 import type { WorkbenchTab } from "../domain/workbench";
 
 export function positionTab(tab: WorkbenchTab, position: number): WorkbenchTab {
@@ -30,4 +32,25 @@ export function closeTab(
           null)
         : activeTabId,
   };
+}
+
+export const UNSAVED_FILE_REASON =
+  "Save or revert this file before renaming or recycling it.";
+
+export function tabsShowing(
+  tabs: readonly WorkbenchTab[],
+  source: ResourceRef,
+): WorkbenchTab[] {
+  return tabs.filter(
+    (tab) =>
+      (tab.kind === "file" || tab.kind === "diff") &&
+      sameResource(tab.resource, source),
+  );
+}
+
+export function fileHasUnsavedChanges(
+  state: { tabs: readonly WorkbenchTab[] },
+  source: ResourceRef,
+): boolean {
+  return tabsShowing(state.tabs, source).some((tab) => tab.dirty);
 }

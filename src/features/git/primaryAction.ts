@@ -1,7 +1,4 @@
-import {
-  canCommitRepository,
-  exclusiveGitSequence,
-} from "../../domain/gitCommit";
+import { exclusiveGitSequence } from "../../domain/gitCommit";
 import { isConflictedChange } from "../../domain/gitMutation";
 import type { RootRepositoryStatus } from "../../domain/workbench";
 import {
@@ -11,22 +8,11 @@ import {
 } from "./remotes";
 
 export type RepositoryPrimaryAction =
-  | { kind: "commit"; label: "Commit"; reason: null }
   | { kind: "publish"; label: "Publish Branch"; remote: string; reason: null }
   | { kind: "push"; label: "Push"; remote: string; reason: null }
   | { kind: "pull"; label: "Pull"; reason: null }
   | { kind: "sync"; label: "Sync Changes"; reason: string }
   | null;
-
-export function repositoryPrimaryAction(
-  repository: RootRepositoryStatus,
-): RepositoryPrimaryAction {
-  if (repository.state !== "repository") return null;
-  if (canCommitRepository(repository)) {
-    return { kind: "commit", label: "Commit", reason: null };
-  }
-  return repositoryTransportAction(repository);
-}
 
 export function repositoryTransportAction(
   repository: RootRepositoryStatus,

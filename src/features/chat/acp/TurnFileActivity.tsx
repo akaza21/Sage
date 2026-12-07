@@ -5,7 +5,7 @@ import { ChevronDown, FilePenLine } from "../../../ui/leanIcons";
 import { editDiffAction, projectTurnEditSummary } from "./chatEditSummary";
 import "./edited-files-card.css";
 import { FileChangeTotals } from "./FileChangeTotals";
-import { rootDisplayName } from "./rootDisplayName";
+import { rootDisplayName } from "./FileChangeTotals";
 import type { TurnWorkspaceChange } from "./turnWorkspaceChanges";
 import { NavigationPart } from "../lazy/navigationPart";
 

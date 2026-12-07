@@ -32,7 +32,7 @@ export interface SessionSpend {
   costUsd: number | null;
 }
 
-export interface UsageSnapshot {
+interface UsageSnapshot {
   plan: string | null;
   limitReached: boolean;
   windows: UsageWindow[];
@@ -52,7 +52,7 @@ export interface QuotaWindowSummary {
   updatedAtMs: number;
 }
 
-export interface HarnessQuotaSummary {
+interface HarnessQuotaSummary {
   harnessId: string;
   plan: string | null;
   limitReached: boolean;
@@ -61,7 +61,7 @@ export interface HarnessQuotaSummary {
   windows: QuotaWindowSummary[];
 }
 
-export interface SpendWindowTotals {
+interface SpendWindowTotals {
   inputTokens: number;
   outputTokens: number;
   cacheReadTokens: number;
@@ -71,7 +71,7 @@ export interface SpendWindowTotals {
   turnCount: number;
 }
 
-export interface ProviderSpendSummary {
+interface ProviderSpendSummary {
   providerId: string;
   label: string;
   harnesses: string[];

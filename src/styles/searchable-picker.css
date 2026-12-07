@@ -168,6 +168,35 @@
   background: var(--menu-row-hover);
 }
 
+.searchable-picker__row {
+  display: flex;
+  align-items: center;
+  border-radius: var(--radius-sm);
+}
+
+.searchable-picker__row > .searchable-picker__option {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.searchable-picker__row-action {
+  display: inline-grid;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--color-text-muted);
+  background: transparent;
+  cursor: pointer;
+}
+
+.searchable-picker__row-action:hover {
+  color: var(--color-text-primary);
+  background: var(--color-fill-soft);
+}
+
 .searchable-picker__current,
 .searchable-picker__footer,
 .searchable-picker__limit,

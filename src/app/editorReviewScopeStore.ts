@@ -9,8 +9,7 @@ import { pinAgentChatOwner } from "./agentChatOwner";
 import { useWorkbenchStore } from "./store";
 
 export const MAX_EDITOR_REVIEW_FILES = 300;
-export const OPEN_REVIEW_IN_EDITOR_EVENT = "sage:open-review-in-editor";
-export const EDITOR_REVIEW_CHANGE_EVENT = "sage:editor-review-change";
+const EDITOR_REVIEW_CHANGE_EVENT = "sage:editor-review-change";
 
 export type EditorReviewScope = "thisTurn" | "thisChat" | "allGit";
 export type EditorChatPopoverMode = "floating" | "docked" | "pill" | "closed";
@@ -29,7 +28,7 @@ export interface EditorReviewFile {
   committedInTurn?: boolean;
 }
 
-export type EditorReviewOrigin = "changes" | "artifact" | "folder";
+type EditorReviewOrigin = "changes" | "artifact" | "folder";
 
 export interface EditorReviewSession {
   projectId: string;

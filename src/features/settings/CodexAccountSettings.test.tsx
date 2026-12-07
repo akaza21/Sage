@@ -3,11 +3,13 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { useWorkbenchStore } from "../../app/store";
 import type { CodexAuthPhase, CodexAuthScope } from "../../domain/acp";
-import { loginCodexApiKey } from "../../services/codexApiKeyDesktop";
+import type * as AcpHarnessDesktop from "../../services/acpHarnessDesktop";
+import { loginCodexApiKey } from "../../services/acpHarnessDesktop";
 import { CodexAccountSettings } from "./CodexAccountSettings";
 import { harness } from "../../test/factories";
 
-vi.mock("../../services/codexApiKeyDesktop", () => ({
+vi.mock("../../services/acpHarnessDesktop", async (importOriginal) => ({
+  ...(await importOriginal<typeof AcpHarnessDesktop>()),
   loginCodexApiKey: vi.fn(),
 }));
 

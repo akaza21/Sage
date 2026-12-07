@@ -2,8 +2,6 @@ import type { Text } from "@codemirror/state";
 import { useEffect } from "react";
 import { create } from "zustand";
 
-import { admitCaretStatus, type EditorCaret } from "../domain/editorCaret";
-
 interface EditorCaretStore {
   caret: EditorCaret | null;
   editable: boolean;
@@ -44,4 +42,38 @@ export function useEditorCaretPublisher(active: boolean, editable = true) {
     }
     useEditorCaretStore.getState().publish(document, offset, editable);
   };
+}
+
+export const MAX_GOTO_LINE_POSITION = 0xffff_ffff;
+
+interface EditorCaret {
+  line: number;
+  column: number;
+}
+
+function admitCaretStatus(document: Text, offset: number): EditorCaret | null {
+  if (!Number.isSafeInteger(offset) || offset < 0 || offset > document.length) {
+    return null;
+  }
+  const line = document.lineAt(offset);
+  const column = offset - line.from + 1;
+  if (line.number > MAX_GOTO_LINE_POSITION || column > MAX_GOTO_LINE_POSITION) {
+    return null;
+  }
+  return { line: line.number, column };
+}
+
+export function caretStatusLabel(caret: EditorCaret | null): string | null {
+  if (
+    caret === null ||
+    !Number.isSafeInteger(caret.line) ||
+    !Number.isSafeInteger(caret.column) ||
+    caret.line < 1 ||
+    caret.column < 1 ||
+    caret.line > MAX_GOTO_LINE_POSITION ||
+    caret.column > MAX_GOTO_LINE_POSITION
+  ) {
+    return null;
+  }
+  return `Ln ${caret.line}, Col ${caret.column}`;
 }

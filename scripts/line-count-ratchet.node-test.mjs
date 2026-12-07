@@ -10,6 +10,7 @@ import {
   formatDeltaReport,
   measureAreas,
   splitRustInlineTests,
+  tightenBaseline,
 } from "./line-count-ratchet.mjs";
 
 test("classifyFile separates production, test, and excluded files without dropping nested output dirs", () => {
@@ -306,4 +307,51 @@ test("measureAreas skips generated files and counts cfg(test)-declared Rust modu
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("tightenBaseline monotonically lowers shrunken areas without ever raising baselines", () => {
+  const baseline = {
+    areas: {
+      "rust-app": { production: 1000, test: 100 },
+      "rust-crates": { production: 2000, test: 200 },
+      "frontend-src": { production: 3000, test: 300 },
+    },
+    totalProduction: 6000,
+    totalTest: 600,
+  };
+  const current = {
+    areas: {
+      "rust-app": { production: 880, test: 110 },
+      "rust-crates": { production: 1880, test: 210 },
+      "frontend-src": { production: 3050, test: 350 },
+    },
+    totalProduction: 5810,
+    totalTest: 670,
+  };
+  // Combined Rust shrank by -240 (exceeding maxGrowth) even though neither
+  // individual Rust area shrank by > 200.
+  assert.equal(evaluateRatchet(current, baseline).errors.length, 1);
+  const tightened = tightenBaseline(current, baseline);
+  assert.equal(tightened.areas["rust-app"].production, 880);
+  assert.equal(tightened.areas["rust-crates"].production, 1880);
+  assert.equal(tightened.areas["frontend-src"].production, 3000);
+  assert.equal(tightened.totalProduction, 5760);
+  assert.equal(tightened.totalTest, 670);
+  assert.deepEqual(evaluateRatchet(current, tightened).errors, []);
+  // Moving lines between rust-app and rust-crates without net Rust shrink keeps both Rust baselines intact.
+  const rustShift = tightenBaseline(
+    {
+      areas: {
+        "rust-app": { production: 1120, test: 100 },
+        "rust-crates": { production: 1980, test: 200 },
+        "frontend-src": { production: 2500, test: 300 },
+      },
+      totalProduction: 5600,
+      totalTest: 600,
+    },
+    baseline,
+  );
+  assert.equal(rustShift.areas["rust-app"].production, 1000);
+  assert.equal(rustShift.areas["rust-crates"].production, 2000);
+  assert.equal(rustShift.areas["frontend-src"].production, 2500);
 });

@@ -1,7 +1,57 @@
-import { lazy, Suspense, useLayoutEffect, type ComponentProps } from "react";
-import { capitalizeLabel } from "../../domain/text";
+import {
+  lazy,
+  Suspense,
+  useLayoutEffect,
+  useMemo,
+  type ComponentProps,
+} from "react";
+import type { AcpConfigOption } from "../../domain/acpSessionConfig";
 import { selectedConfigChoice } from "../../domain/acpSessionConfigControls";
+import { capitalizeLabel } from "../../domain/text";
 import type ComposerEffortMenu from "./ComposerEffortMenu";
+
+export interface ComposerModelChoice {
+  id: string;
+  name: string;
+  group?: string;
+  isDefault?: boolean;
+}
+
+export interface DraftEffort {
+  chatId?: string;
+  value?: string | null;
+  onChange?: (value: string) => void;
+  bindingId: string;
+  modelId: string;
+  levels: readonly string[];
+}
+
+export function useComposerModelChoices(
+  source:
+    | readonly ComposerModelChoice[]
+    | Extract<AcpConfigOption, { type: "select" }>,
+) {
+  return useMemo(() => {
+    const raw =
+      "type" in source
+        ? source.options.flatMap((entry) =>
+            "group" in entry
+              ? entry.options.map((choice) => ({
+                  id: choice.value,
+                  name: choice.name || choice.value,
+                  group: entry.name,
+                }))
+              : [{ id: entry.value, name: entry.name || entry.value }],
+          )
+        : source;
+    const concrete = raw.filter(
+      (m) =>
+        !/^default(\s+\(recommended\))?$/i.test(m.name.trim()) &&
+        !(m.id.toLowerCase() === "default" && !m.name.trim()),
+    );
+    return concrete.length ? concrete : raw;
+  }, [source]);
+}
 
 const EffortMenu = lazy(() => import("./ComposerEffortMenu"));
 

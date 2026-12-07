@@ -1,3 +1,3 @@
-export type { GitDecorationBadge } from "./GitDecorationBadge";
+export type { GitDecorationBadge } from "./GitDecorationsView";
 export type { GitDecoration } from "./gitDecorations";
-export { useRootGitDecorations } from "./useRootGitDecorations";
+export { useRootGitDecorations } from "./gitDecorationsGate";

@@ -19,7 +19,7 @@ import type { EndedPage } from "./endedSession";
 import type { AcpUsageRequest } from "../../domain/acpUsage";
 import type { AcpChatPage, AcpCommandFailure } from "../../domain/acp";
 import type { HarnessAuthRecovery } from "../harness";
-import type { ACCESS_ICONS } from "./composerAccessIcons";
+import type { Eye } from "../../ui/leanIcons";
 import type { AvailableAcpCommand } from "../../services/acpCommandsDesktop";
 import type { ImageAction } from "./useComposerImageInput";
 
@@ -148,7 +148,7 @@ export interface AccessView {
   error?: string | null;
   sessionId?: string;
   onDraft?: (mode: SessionAccessMode) => void;
-  icon?: (typeof ACCESS_ICONS)["ask"];
+  icon?: typeof Eye;
   tone?: string;
 }
 

@@ -6,7 +6,10 @@ import {
   MAX_GLOBS,
 } from "../../domain/editorSettingsCatalogue";
 import { EDITOR_SETTING_COPY } from "../../domain/editorSettingsCopy";
-import { MAX_PATH_GLOB_BYTES, validPathGlob } from "../../domain/pathGlob";
+import {
+  MAX_PATH_GLOB_BYTES,
+  validPathGlob,
+} from "../../domain/editorSettingsCatalogue";
 import { utf8ByteLength } from "../../domain/text";
 import { X } from "../../ui/leanIcons";
 

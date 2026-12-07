@@ -1,3 +1,4 @@
+import { createContext } from "react";
 import type { AcpChatPage } from "../../../domain/acp";
 import type { AgentArtifactOpenHandler } from "../../../domain/agentArtifact";
 import type { ProjectRootSummary } from "../../../domain/workbench";
@@ -17,3 +18,9 @@ export type AcpChatPresentationProps = {
   /** Omit for inline files; null reserves a dock that is sleeping or mounting. */
   editSummaryContainer?: HTMLElement | null;
 };
+
+export const AcpProjectionOwnerContext =
+  createContext<ReadonlySet<string> | null>(null);
+
+/** The page whose prompts the transcript renders, for their lazy actions. */
+export const PromptPageContext = createContext<AcpChatPage | null>(null);

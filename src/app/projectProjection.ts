@@ -198,5 +198,3 @@ export function snapshotProjection(snapshot: BootstrapReply) {
     sending: false,
   };
 }
-
-export { errorMessage as projectErrorMessage } from "../domain/errors";

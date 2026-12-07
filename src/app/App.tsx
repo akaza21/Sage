@@ -12,7 +12,7 @@ import { errorMessage } from "../domain/errors";
 import {
   closeProjectCreation,
   useProjectCreationState,
-} from "./projectCreationState";
+} from "./workbenchSelectors";
 
 const loadWorkbench = () => import("../workbench/Workbench");
 const loadProjectCreation = () =>

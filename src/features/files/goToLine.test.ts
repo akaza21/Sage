@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { MAX_GOTO_LINE_POSITION } from "../../domain/editorCaret";
+import { MAX_GOTO_LINE_POSITION } from "../../app/editorCaretStore";
 import {
   MAX_GOTO_LINE_INPUT_CHARS,
   goToLineSelection,
   parseGoToLineInput,
-} from "./goToLine";
+} from "./fileNavigation";
 
 describe("parseGoToLineInput", () => {
   it("accepts a line and an optional column", () => {

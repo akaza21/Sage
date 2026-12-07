@@ -278,18 +278,6 @@ export function resetHarnessSignInForTest() {
   listeners.clear();
 }
 
-/** All evidence compares native epoch ms, independent of delivery or replay order. */
-export function reportHarnessSignInRequired(
-  harnessId: string,
-  terminalAt: number,
-) {
-  publish(harnessId, {
-    state: "signedOut",
-    checkedAt: Date.now(),
-    evidenceAt: terminalAt,
-  });
-}
-
 export function ensureHarnessSignInChecked(
   harnessIds: readonly string[],
   onFocus = false,

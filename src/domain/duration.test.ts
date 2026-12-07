@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { elapsedSecondsBetween, formatElapsedSeconds } from "./duration";
+import {
+  elapsedSecondsBetween,
+  formatElapsedSeconds,
+} from "./modelDisplayName";
 
 describe("formatElapsedSeconds", () => {
   it.each([

@@ -1,3 +1,5 @@
+import type { ComponentPropsWithRef } from "react";
+import { Activity, useState, type ReactNode } from "react";
 /** Circular question icon with an accent notification dot. */
 export function QuestionBadgeIcon({
   size = 16,
@@ -31,5 +33,41 @@ export function QuestionBadgeIcon({
       <circle cx="9" cy="12.6" r="0.8" fill="currentColor" />
       <circle cx="14.2" cy="3.8" r="2.2" fill="var(--color-accent)" />
     </svg>
+  );
+}
+
+export function RetainedActivity({
+  visible,
+  children,
+}: {
+  visible: boolean;
+  children: ReactNode;
+}) {
+  const [visited, setVisited] = useState(visible);
+  if (visible && !visited) setVisited(true);
+  if (!visited) return null;
+  return <Activity mode={visible ? "visible" : "hidden"}>{children}</Activity>;
+}
+
+type Props = Omit<ComponentPropsWithRef<"button">, "type" | "aria-label"> & {
+  "aria-label": string;
+};
+
+export function IconButton({
+  "aria-label": label,
+  title,
+  className,
+  ...props
+}: Props) {
+  return (
+    <button
+      {...props}
+      className={className ? `icon-button ${className}` : "icon-button"}
+      type="button"
+      aria-label={label}
+      // A disabled button gets no pointer events in WebKit, so it keeps the
+      // native title there and everywhere.
+      title={title ?? (props.disabled ? label : undefined)}
+    />
   );
 }

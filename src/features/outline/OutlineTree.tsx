@@ -9,14 +9,8 @@ import {
 } from "../../ui/leanIcons";
 import { Target } from "../../ui/leanIconNodesLazy";
 import { useMemo, useState, type CSSProperties } from "react";
-
-import { outlineKindLabel } from "./outlineCard";
-import {
-  outlineRowKeys,
-  visibleOutlineRows,
-  type OutlineRow,
-} from "./outlineRows";
 import type { OutlineSymbol, OutlineSymbolKind } from "./syntaxOutline";
+import { outlineKindLabel } from "./useSyntaxOutline";
 
 const KIND_ICONS: Readonly<Record<OutlineSymbolKind, typeof Box>> = {
   function: SquareFunction,
@@ -108,4 +102,55 @@ export function OutlineTree({ symbols, location, onOpen }: OutlineTreeProps) {
       })}
     </ul>
   );
+}
+
+interface OutlineRow {
+  key: string;
+  symbol: OutlineSymbol;
+  parent: boolean;
+  collapsed: boolean;
+}
+
+/** Unlike an offset, a path of kinds and names survives edits above the symbol. */
+function outlineRowKeys(symbols: readonly OutlineSymbol[]): string[] {
+  const ancestors: string[] = [];
+  const counts = new Map<string, number>();
+  return symbols.map(({ depth, kind, name }) => {
+    ancestors.length = depth;
+    const base = `${ancestors[depth - 1] ?? ""}\n${kind}:${name}`;
+    const ordinal = counts.get(base) ?? 0;
+    counts.set(base, ordinal + 1);
+    const key = `${base}#${ordinal}`;
+    ancestors[depth] = key;
+    return key;
+  });
+}
+
+function visibleOutlineRows(
+  symbols: readonly OutlineSymbol[],
+  keys: readonly string[],
+  collapsed: ReadonlySet<string>,
+): OutlineRow[] {
+  const rows: OutlineRow[] = [];
+  let hiddenBelow = Number.POSITIVE_INFINITY;
+  symbols.forEach((symbol, index) => {
+    if (symbol.depth > hiddenBelow) return;
+    hiddenBelow = Number.POSITIVE_INFINITY;
+    const key = keys[index] ?? "";
+    const parent = (symbols[index + 1]?.depth ?? -1) > symbol.depth;
+    const isCollapsed = parent && collapsed.has(key);
+    if (isCollapsed) hiddenBelow = symbol.depth;
+    rows.push({ key, symbol, parent, collapsed: isCollapsed });
+  });
+  return rows;
+}
+
+export function outlineSummaryTitle(count: number, truncated = false): string {
+  if (count <= 0) {
+    return "No symbols";
+  }
+  if (truncated) {
+    return `First ${count} Symbols`;
+  }
+  return count === 1 ? "1 Symbol" : `${count} Symbols`;
 }

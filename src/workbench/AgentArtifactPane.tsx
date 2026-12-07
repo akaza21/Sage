@@ -8,15 +8,15 @@ import {
   type AgentArtifactTarget,
 } from "../app/agentArtifactFollowStore";
 import { useWorkbenchStore } from "../app/store";
-import { useBrowserSlice } from "../features/browser/state/selectors";
+import { useBrowserSlice } from "../app/store";
 import { useRetainedElement } from "../ui/useRetainedElement";
 import { agentArtifactAdmitted } from "./agentArtifactAdmission";
 import { AgentArtifactCollapsedPane } from "./AgentArtifactCollapsedPane";
-import { useAgentPaneViewsFor } from "./useAgentPaneViewsFor";
 import { lazyParts } from "../ui/lazyPartsFactory";
-import { agentPreviewControllerOwner } from "./agentPreviewControllerOwner";
 import {
+  agentPreviewControllerOwner,
   useAgentArtifactFollowLifecycle,
+  useAgentPaneViewsFor,
   useFocusedBrowse,
 } from "./useAgentArtifactFollowLifecycle";
 import {

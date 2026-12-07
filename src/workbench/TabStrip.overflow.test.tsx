@@ -152,4 +152,60 @@ describe("TabStrip overflow", () => {
     );
     expect(strip).not.toHaveAttribute("data-overflow");
   });
+
+  it("activates the first matching tab on Enter, restores focus on Escape, keeps Tab inside dialog, and renders dirty/Diff indicators", async () => {
+    const activateTab = vi.fn(async () => undefined);
+    const tabs: WorkbenchTab[] = [
+      tab({
+        id: "file:dirty",
+        title: "alpha.ts",
+        dirty: true,
+        position: 0,
+        resource: { rootId: "root-a", relativePath: "src/alpha.ts" },
+      }),
+      tab({
+        id: "diff:beta",
+        kind: "diff",
+        title: "beta.ts",
+        position: 1,
+        resource: { rootId: "root-a", relativePath: "src/beta.ts" },
+      }),
+    ];
+    useWorkbenchStore.setState({
+      tabs,
+      activeTabId: "file:dirty",
+      activateTab,
+    });
+    render(<TabStrip />);
+    const trigger = screen.getByRole("button", { name: "All open tabs (2)" });
+    fireEvent.click(trigger);
+
+    const search = await screen.findByRole("combobox", { name: "Open tabs" });
+    const popover = document.querySelector(".tab-overflow-picker")!;
+    expect(popover.querySelector(".tab__dirty")).not.toBeNull();
+    expect(popover.querySelector(".tab__kind-tag")).toHaveTextContent("Diff");
+
+    // Tab stays inside the dialog popover rather than dismissing it.
+    fireEvent.keyDown(search, { key: "Tab" });
+    expect(
+      screen.getByRole("combobox", { name: "Open tabs" }),
+    ).toBeInTheDocument();
+
+    // Escape closes the popover and restores focus to the trigger.
+    fireEvent.keyDown(search, { key: "Escape" });
+    expect(screen.queryByRole("combobox", { name: "Open tabs" })).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    // Re-open, filter to "beta", and press Enter without needing ArrowDown.
+    fireEvent.click(trigger);
+    const reopenedSearch = await screen.findByRole("combobox", {
+      name: "Open tabs",
+    });
+    fireEvent.change(reopenedSearch, { target: { value: "beta" } });
+    await vi.waitFor(() => {
+      expect(screen.getAllByRole("option")).toHaveLength(1);
+    });
+    fireEvent.keyDown(reopenedSearch, { key: "Enter" });
+    expect(activateTab).toHaveBeenCalledWith("diff:beta");
+  });
 });

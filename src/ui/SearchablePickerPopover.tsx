@@ -12,12 +12,11 @@ import {
 import { flushSync } from "react-dom";
 import { isImeComposing } from "./imeComposition";
 import { useActiveOption } from "./listNavigation";
-import { PickerOption } from "./PickerOption";
+import { PickerOption, type SearchablePickerOption } from "./PickerOption";
 import { Search } from "./leanIcons";
 import { MenuPopover, type MenuDismissReason } from "./MenuPopover";
 import type { MenuPlacement } from "./menuPopoverPosition";
 import { ResourceStateNotice } from "./ResourceStateNotice";
-import type { SearchablePickerOption } from "./searchablePickerTypes";
 
 const SEARCHABLE_PICKER_MAX_RENDERED = 200;
 const SEARCHABLE_PICKER_DEBOUNCE_MS = 50;
@@ -27,12 +26,14 @@ function optionId(prefix: string, id: string) {
 }
 
 export function SearchablePickerPopover({
+  activeFallback = "none",
   ariaLabel,
   children,
   trailing,
   popoverRole = "none",
   candidates,
   close,
+  dismissOnTab = true,
   draft,
   query,
   onQueryChange,
@@ -58,12 +59,14 @@ export function SearchablePickerPopover({
   stateTitle,
   triggerRef,
 }: {
+  activeFallback?: "first" | "none";
   ariaLabel: string;
   children?: ReactNode;
   trailing?: ReactNode;
   popoverRole?: "dialog" | "none";
   candidates: readonly SearchablePickerOption[];
   close: (reason?: MenuDismissReason) => void;
+  dismissOnTab?: boolean;
   draft: string;
   query: string;
   onQueryChange: (query: string) => void;
@@ -100,7 +103,9 @@ export function SearchablePickerPopover({
     return candidates.filter(
       (candidate) =>
         candidate.alwaysVisible ||
-        candidate.label.toLocaleLowerCase().includes(normalized),
+        (candidate.searchText ?? candidate.label)
+          .toLocaleLowerCase()
+          .includes(normalized),
     );
   }, [candidates, query]);
   const rendered = useMemo(
@@ -114,7 +119,7 @@ export function SearchablePickerPopover({
         .map((candidate) => candidate.id),
     [rendered],
   );
-  const option = useActiveOption(selectableIds, "none");
+  const option = useActiveOption(selectableIds, activeFallback);
   const setActiveId = option.setActiveId;
   const activateFromPointer = useCallback(
     (id: string) => {
@@ -175,7 +180,8 @@ export function SearchablePickerPopover({
       event.preventDefault();
       event.stopPropagation();
       close("escape");
-    } else if (key === "Tab") {
+      triggerRef.current?.focus();
+    } else if (key === "Tab" && dismissOnTab) {
       if (portalTarget !== "document") {
         flushSync(() => close("tab"));
         triggerRef.current?.focus();
@@ -261,28 +267,44 @@ export function SearchablePickerPopover({
         />
       ) : null}
       <div id={`${id}-listbox`} role="listbox" aria-label={ariaLabel}>
-        {rendered.map((candidate) => (
-          <PickerOption
-            tabIndex={
-              popoverRole === "dialog" &&
-              candidate.id ===
-                (selectableIds.includes(selectedId ?? "")
-                  ? selectedId
-                  : selectableIds[0])
-                ? 0
-                : -1
-            }
-            key={candidate.id}
-            active={candidate.id === active}
-            candidate={candidate}
-            id={optionId(id, candidate.id)}
-            onActivate={searchable ? activateFromPointer : undefined}
-            onRender={onOptionRender}
-            onSelect={selectCandidate}
-            selected={candidate.id === selectedId}
-            showSelectedCheck={menuAppearance}
-          />
-        ))}
+        {rendered.map((candidate) => {
+          const optionNode = (
+            <PickerOption
+              tabIndex={
+                popoverRole === "dialog" &&
+                candidate.id ===
+                  (selectableIds.includes(selectedId ?? "")
+                    ? selectedId
+                    : selectableIds[0])
+                  ? 0
+                  : -1
+              }
+              key={candidate.id}
+              active={candidate.id === active}
+              candidate={candidate}
+              id={optionId(id, candidate.id)}
+              onActivate={searchable ? activateFromPointer : undefined}
+              onRender={onOptionRender}
+              onSelect={selectCandidate}
+              selected={candidate.id === selectedId}
+              showSelectedCheck={menuAppearance}
+            />
+          );
+          if (!candidate.trailingAction) return optionNode;
+          return (
+            <div key={candidate.id} className="searchable-picker__row">
+              {optionNode}
+              <button
+                type="button"
+                className="searchable-picker__row-action"
+                aria-label={candidate.trailingAction.label}
+                onClick={candidate.trailingAction.onAction}
+              >
+                {candidate.trailingAction.icon}
+              </button>
+            </div>
+          );
+        })}
         {visible.length > rendered.length ? (
           <p className="searchable-picker__limit">
             {visible.length - rendered.length} more — refine

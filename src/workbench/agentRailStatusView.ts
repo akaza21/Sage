@@ -15,7 +15,7 @@ export type AgentRailProjectSort = "custom" | "name" | "recent";
 
 export type AgentRailChatFilter = "all" | "unread" | "active";
 
-export type AgentRailTrailingStateKind =
+type AgentRailTrailingStateKind =
   "failed" | "waiting" | "working" | "recovering" | "unread";
 
 export interface AgentRailTrailingState {

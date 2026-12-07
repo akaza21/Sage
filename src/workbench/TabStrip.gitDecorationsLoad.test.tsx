@@ -17,7 +17,7 @@ const chunk = {
 beforeEach(() => {
   // A fresh module graph each test, so every test starts with the chunk cold.
   vi.resetModules();
-  vi.doMock("../features/git/gitDecorationsUi", async (importOriginal) => {
+  vi.doMock("../features/git/GitDecorationsView", async (importOriginal) => {
     chunk.state.imports += 1;
     await chunk.state.gate;
     return importOriginal();

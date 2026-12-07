@@ -1,3 +1,9 @@
+import { useSessionAccessModeStore } from "./sessionAccessModeStore";
+import {
+  sessionAccessModeAvailability,
+  sessionAccessModeCandidates,
+  type SessionAccessModeCapability,
+} from "../domain/sessionAccessMode";
 /** Moves the draft's files to the created chat and resolves to the staged
  * batch its first turn names, if any; without a chat it undoes that move and
  * resolves to a notice when the files had to stay in the chat. */
@@ -27,3 +33,29 @@ export const chatAccessDraftPort: {
   /** The new-chat draft's file handoff; registered with its staging part. */
   handOffDraftFiles?: DraftFileHandoff;
 } = {};
+
+export function useSessionAccessSelection(
+  bindingId: string | null | undefined,
+  capabilities: readonly SessionAccessModeCapability[] | undefined,
+) {
+  const mode = useSessionAccessModeStore((state) =>
+    bindingId ? state.modes[bindingId] : undefined,
+  );
+  const ready = useSessionAccessModeStore((state) => state.ready);
+  const error = useSessionAccessModeStore((state) => state.error);
+  const setMode = useSessionAccessModeStore((state) => state.setMode);
+  const candidates = sessionAccessModeCandidates(capabilities);
+  const effective = sessionAccessModeAvailability(mode, candidates).effective;
+  return {
+    ready,
+    setMode,
+    candidates,
+    effective,
+    reason: !ready
+      ? "Permission mode could not be loaded."
+      : (error ??
+        (effective === null
+          ? "Choose a supported access mode before sending."
+          : null)),
+  };
+}

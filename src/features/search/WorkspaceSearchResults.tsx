@@ -2,11 +2,33 @@ import type { KeyboardEvent } from "react";
 
 import { ChevronDown, ChevronRight } from "../../ui/leanIcons";
 import { WorkbenchFileKindIcon as FileKindIcon } from "../../shared/state/workbenchSlots";
-import { searchResultFileName } from "./searchResultFileName";
-import { highlightPreview } from "./workspaceSearchHighlight";
+import {
+  highlightPreview,
+  searchResultFileName,
+} from "./workspaceSearchHighlight";
 import type { WorkspaceSearchMatch } from "./workspaceSearchDomain";
+import type * as ReplaceParts from "./WorkspaceReplaceParts";
 import type { ReplaceContext } from "./WorkspaceReplaceParts";
-import type { loadedReplaceParts } from "./workspaceReplaceLoader";
+
+let replaceParts: typeof ReplaceParts | undefined;
+
+export const loadedReplaceParts = () => replaceParts;
+
+export const loadReplace = () =>
+  import("./WorkspaceReplaceParts").then((parts) => (replaceParts = parts));
+
+export const preloadReplace = () => void loadReplace().catch(() => undefined);
+
+export function preloadReplaceWhenIdle() {
+  if (typeof window.requestIdleCallback === "function") {
+    const handle = window.requestIdleCallback(preloadReplace, {
+      timeout: 2000,
+    });
+    return () => window.cancelIdleCallback(handle);
+  }
+  const timer = setTimeout(preloadReplace, 2000);
+  return () => clearTimeout(timer);
+}
 
 type LoadedReplaceParts = NonNullable<ReturnType<typeof loadedReplaceParts>>;
 

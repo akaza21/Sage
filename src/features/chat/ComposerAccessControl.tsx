@@ -1,7 +1,13 @@
 import { lazy, Suspense, useId, useRef, useState } from "react";
-import { useSessionAccessSelection } from "../../app/useSessionAccessSelection";
+import { useSessionAccessSelection } from "../../app/chatAccessDraftPort";
 import { SESSION_ACCESS_MODE_SCOPE } from "../../domain/sessionAccessMode";
-import { ACCESS_ICONS } from "./composerAccessIcons";
+import { Eye, Hand, Pencil } from "../../ui/leanIcons";
+
+const ACCESS_ICONS = {
+  readOnly: Eye,
+  ask: Hand,
+  workspaceWrite: Pencil,
+};
 import type {
   AccessView,
   ComposerAccessControlProps,
@@ -9,7 +15,7 @@ import type {
 // A chat's own access (live or drafted), its menu, errors, modes and icons
 // load off the chat path. The chunk reports what the trigger shows; until
 // then it shows the default, and the same trigger stays mounted throughout.
-import { preloadChatAccess } from "./composerPreload";
+import { preloadChatAccess } from "./composerLazyParts";
 const ChatAccess = lazy(preloadChatAccess);
 
 export function ComposerAccessControl(props: ComposerAccessControlProps) {

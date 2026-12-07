@@ -6,7 +6,7 @@ import {
   sessionConfigControls,
   sessionModeActions,
 } from "./acpSessionConfigControls";
-import { withoutGovernedModes } from "./governedSessionModes";
+import { withoutGovernedModes } from "./acpSessionAction";
 
 const claudeAccess = [
   {

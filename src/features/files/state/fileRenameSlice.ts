@@ -1,3 +1,4 @@
+import type { EditorConflictSlice, SaveAllFailure } from "./types";
 import type { FileRenameSlice } from "./types";
 import type { StateCreator } from "zustand";
 
@@ -34,4 +35,20 @@ export const createFileRenameSlice: StateCreator<
       source,
       basename,
     ),
+});
+
+export type { SaveAllFailure };
+
+/**
+ * The actions live in `editorConflictActions`, which loads on first use,
+ * outside the initial bundle.
+ */
+export const createEditorConflictSlice: StateCreator<
+  WorkbenchState,
+  [],
+  [],
+  EditorConflictSlice
+> = () => ({
+  saveAllReport: null,
+  editorCompareKey: null,
 });

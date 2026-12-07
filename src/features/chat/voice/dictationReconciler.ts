@@ -1,6 +1,6 @@
 import { utf8ByteLength } from "../../../domain/text";
 
-export interface LiveDictationSpan {
+interface LiveDictationSpan {
   utteranceId: number;
   start: number;
   end: number;

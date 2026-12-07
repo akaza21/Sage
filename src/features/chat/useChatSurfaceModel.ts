@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, type FormEvent } from "react";
 
 import type { HarnessDiscoveryPhase } from "../harness";
 import { openAgentArtifact } from "../../app/openAgentArtifact";
-import { useSessionAccessSelection } from "../../app/useSessionAccessSelection";
+import { useSessionAccessSelection } from "../../app/chatAccessDraftPort";
 import type {
   AcpChatPage,
   AcpCommandFailure,

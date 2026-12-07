@@ -1,6 +1,6 @@
 import { memo } from "react";
 
-import { repositoryKey } from "../domain/repositoryInventory";
+import { repositoryKey } from "../domain/repository";
 import type { RepositoryRef, RepositorySummary } from "../domain/workbench";
 
 /**

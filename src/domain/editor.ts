@@ -1,4 +1,4 @@
-import type { ResourceRef } from "./resource";
+import type { ResourceRef } from "./resourceIdentity";
 
 export interface TextFile {
   resource: ResourceRef;
@@ -14,7 +14,7 @@ export interface DocumentVersion {
   modifiedAt: number | null;
 }
 
-export interface EditorBufferVersion {
+interface EditorBufferVersion {
   fingerprint: string;
   byteLen: number;
   revision: number;

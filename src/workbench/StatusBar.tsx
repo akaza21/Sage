@@ -2,7 +2,6 @@ import { lazy, Suspense, type ReactNode } from "react";
 
 import { useWorkbenchStore } from "../app/store";
 import { editorLanguageStatusLabel } from "../features/files/editorLanguage";
-import { WorkbenchNotices } from "./WorkbenchNotices";
 
 const SourceBranchStatus = lazy(() => import("./StatusBarDetails"));
 const EditorStatusItems = lazy(() => import("./EditorStatusItems"));
@@ -46,5 +45,22 @@ export function StatusBar({
         ) : null}
       </div>
     </footer>
+  );
+}
+
+/** Recovery and browser-data notices; the status bar shows them in Editor,
+ *  the toolbar row in Agent. */
+export function WorkbenchNotices() {
+  const recoveryNotice = useWorkbenchStore((state) => state.recoveryNotice);
+  const browserClearNotice = useWorkbenchStore(
+    (state) => state.browserClearNotice,
+  );
+  return (
+    <>
+      {recoveryNotice ? <span role="status">{recoveryNotice}</span> : null}
+      {browserClearNotice ? (
+        <span role="status">{browserClearNotice}</span>
+      ) : null}
+    </>
   );
 }

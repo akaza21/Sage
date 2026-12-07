@@ -5,7 +5,7 @@ import {
   agentSessionFixture,
 } from "../../../domain/acpProjection.fixture";
 import { AcpDesktopError } from "../../../services/acpDesktop";
-import { canMutateGoal } from "./goalMutability";
+import { canMutateGoal } from "../../../services/acpGoalDesktop";
 import { createGoalMutationController } from "./useGoalMutation";
 
 function context(runtimeEpoch: string | null = "9"): AcpActionContext {

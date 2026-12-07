@@ -15,8 +15,8 @@ import "./acp/AcpChatProjection";
 import { AcpChatPresentation } from "./acp/AcpChatPresentation";
 import { InheritedTurns } from "./ForkHistory";
 import { page, textItem } from "./acp/acpProjection.fixture";
-import { AnswerCopyFeedback } from "./answerCopyFeedback";
-import { ConversationRequestContext } from "./forkChatRequest";
+import { AnswerCopyFeedback } from "./AnswerActions";
+import { ConversationRequestContext } from "./newProjectChat";
 
 afterEach(() => {
   acpProjectionStoreFor("chat-1").setState({ page: null });

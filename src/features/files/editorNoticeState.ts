@@ -64,7 +64,7 @@ const markDeleted = (bridge: EditorStateBridge) =>
  * Windows ends the watch of a deleted folder with a notice, so absent must
  * never read as an empty File that changed.
  */
-export function stillDeleted(
+function stillDeleted(
   bridge: EditorStateBridge,
   document: EditorDocument | null,
 ): boolean {

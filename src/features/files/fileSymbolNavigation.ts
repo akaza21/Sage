@@ -1,4 +1,4 @@
-import { getFilesSlice } from "./state/selectors";
+import { getFilesSlice } from "../../app/store";
 import { sameResource } from "../../domain/resourceIdentity";
 import type { ResourceRef } from "../../domain/workbench";
 import { findLocalSymbol, type OutlineNavigationSelection } from "../outline";

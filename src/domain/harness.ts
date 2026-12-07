@@ -1,4 +1,4 @@
-export type HarnessInstallState =
+type HarnessInstallState =
   "available" | "detecting" | "notInstalled" | "installing" | "unavailable";
 
 export type HarnessUnavailableReason =
@@ -53,7 +53,7 @@ import type { SessionAccessModeCapability } from "./sessionAccessMode";
 export type HarnessBrand =
   "antigravity" | "claude" | "codex" | "opencode" | "pi";
 
-export type OfferedAuthKind = "agent" | "envVar" | "terminal" | "other";
+type OfferedAuthKind = "agent" | "envVar" | "terminal" | "other";
 
 export interface OfferedAuthMethod {
   id: string;
@@ -64,21 +64,21 @@ export interface OfferedAuthMethod {
   envVar?: string | null;
 }
 
-export interface HarnessSignIn {
+interface HarnessSignIn {
   command: string;
   hint: string;
   statusCheck?: "claudeCli";
   offeredMethods?: readonly OfferedAuthMethod[];
 }
 
-export interface HarnessUpdate {
+interface HarnessUpdate {
   latestVersion: string;
   command: string;
   /** Curated known commands newer than the installed release. */
   unlocks?: readonly string[];
 }
 
-export type HarnessBinarySource = "override" | "path" | "knownInstallRoot";
+type HarnessBinarySource = "override" | "path" | "knownInstallRoot";
 
 interface HarnessDefinitionBase {
   id: string;
@@ -186,15 +186,4 @@ export function preferredModelId(
     : previousModelId && models.some((model) => model.id === previousModelId)
       ? previousModelId
       : (models.find((model) => model.isDefault)?.id ?? models[0].id);
-}
-
-/** Presentation-only mark selection; never selects protocol behavior. */
-export function harnessIconKind(
-  name: string | null | undefined,
-): HarnessBrand | undefined {
-  if (!name) return undefined;
-  const match = /(antigravity|claude|codex|opencode)/i.exec(name);
-  if (match) return match[1].toLowerCase() as HarnessBrand;
-  // Pi alone: forks such as Oh My Pi keep the generic mark.
-  return /^pi$/i.test(name.trim()) ? "pi" : undefined;
 }

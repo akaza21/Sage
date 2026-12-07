@@ -209,7 +209,7 @@ export function evaluateRatchet(
   const errors = [];
   const optIn =
     "Set SAGE_ALLOW_LOC_INCREASE=1 (or apply the loc-increase label) or trim production lines.";
-  const tighten = `Tighten ${BASELINE_FILE} with: node scripts/line-count-ratchet.mjs --update`;
+  const tighten = `Tighten ${BASELINE_FILE} with: node scripts/line-count-ratchet.mjs --tighten`;
   const areaNames = [
     ...new Set([
       ...Object.keys(current.areas ?? {}),
@@ -307,6 +307,34 @@ export async function lineCountRatchetErrors(
   return errors;
 }
 
+export function tightenBaseline(current, prev) {
+  const cur = current.areas;
+  const old = prev.areas ?? {};
+  const hasRust = Boolean(
+    cur["rust-app"] &&
+    cur["rust-crates"] &&
+    old["rust-app"] &&
+    old["rust-crates"],
+  );
+  const rustShrank =
+    hasRust &&
+    cur["rust-app"].production + cur["rust-crates"].production <
+      old["rust-app"].production + old["rust-crates"].production;
+  const areas = {};
+  let totalProduction = 0;
+  for (const [area, counts] of Object.entries(cur)) {
+    const base = old[area] ?? counts;
+    const isRust = area === "rust-app" || area === "rust-crates";
+    const production =
+      hasRust && isRust && !rustShrank
+        ? base.production
+        : Math.min(base.production, counts.production);
+    areas[area] = { production, test: counts.test };
+    totalProduction += production;
+  }
+  return { areas, totalProduction, totalTest: current.totalTest };
+}
+
 const isMain =
   process.argv[1] &&
   path.resolve(process.argv[1]) ===
@@ -317,14 +345,15 @@ if (isMain) {
   const args = new Set(process.argv.slice(2));
   const current = await measureAreas(rootDir);
   const baselinePath = path.join(rootDir, BASELINE_FILE);
-  if (args.has("--update")) {
-    await writeFile(
-      baselinePath,
-      `${JSON.stringify(current, null, 2)}\n`,
-      "utf8",
-    );
+  if (args.has("--update") || args.has("--tighten")) {
+    let next = current;
+    if (args.has("--tighten") && existsSync(baselinePath)) {
+      const prev = JSON.parse(await readFile(baselinePath, "utf8"));
+      next = tightenBaseline(current, prev);
+    }
+    await writeFile(baselinePath, `${JSON.stringify(next, null, 2)}\n`, "utf8");
     console.log(`Updated ${BASELINE_FILE}`);
-    console.log(formatDeltaReport(current, current));
+    console.log(formatDeltaReport(current, next));
   } else {
     const baseline = JSON.parse(await readFile(baselinePath, "utf8"));
     const report = formatDeltaReport(current, baseline);

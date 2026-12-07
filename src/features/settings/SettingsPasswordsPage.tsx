@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { isTauriRuntime } from "../../ports/nativeInvoke";
 import { ConfirmDialog } from "../../ui/ConfirmDialog";
-import { useClearOnSuspend } from "../../ui/useClearOnSuspend";
+import { useClearOnSuspend } from "../../ui/useRetainedElement";
 import {
   passwordsCancelImport,
   passwordsCopy,

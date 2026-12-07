@@ -28,7 +28,7 @@ import {
   normalizeHarnessTone,
   resolveActiveBlockIndex,
 } from "./artifactEditorialHelpers";
-import type { ArtifactLiveState } from "./artifactLiveTypes";
+import type { ArtifactLiveState } from "./artifactSync";
 import { useArtifactMarkdownLinks } from "./artifactMarkdownHelpers";
 import {
   MAX_ARTIFACT_ANNOTATION_QUOTE_BYTES,

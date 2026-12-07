@@ -19,7 +19,7 @@ export const mcpAuths = [
   "none",
   "unknown",
 ] as const;
-export type McpAuth = (typeof mcpAuths)[number];
+type McpAuth = (typeof mcpAuths)[number];
 
 export interface McpServer {
   name: string;

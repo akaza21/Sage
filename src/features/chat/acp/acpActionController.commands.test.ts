@@ -19,7 +19,7 @@ import {
   type AcpActionCommands,
 } from "./acpActionController";
 import type { SlashCommandPort } from "../slashCommandTurn";
-import { setPickedCommand } from "../slashCommandPicks";
+import { setPickedCommand } from "../slashCommandTurn";
 
 const scope = {
   projectId: "project-a" as SageProjectId,

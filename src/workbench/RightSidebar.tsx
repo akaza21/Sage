@@ -7,7 +7,7 @@ import {
 } from "../ui/leanIcons";
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent } from "react";
 
-import { requestSettingsPage } from "../app/settingsPageRequest";
+import { requestSettingsPage } from "../app/workbenchSelectors";
 import type { SidebarView, WorkbenchState } from "../app/store";
 import { useWorkbenchStore } from "../app/store";
 import { formatKeymapChords, keymapBinding } from "../domain/keymapRegistry";

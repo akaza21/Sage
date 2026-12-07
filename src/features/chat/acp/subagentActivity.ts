@@ -5,7 +5,7 @@ export type CollaborationProjectionItem = Extract<
   { kind: "collaboration" }
 >;
 
-export const MAX_SUBAGENT_GROUP_ITEMS = 300;
+const MAX_SUBAGENT_GROUP_ITEMS = 300;
 const MAX_SUBAGENT_MESSAGES = 8;
 
 export type SubagentRowState =

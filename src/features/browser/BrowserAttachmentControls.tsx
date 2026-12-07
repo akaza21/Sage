@@ -334,9 +334,3 @@ function BrowserAskPageButton({
     </button>
   );
 }
-
-export function BrowserAttachmentControls(
-  props: Parameters<typeof useBrowserAttachmentControls>[0],
-) {
-  return useBrowserAttachmentControls(props);
-}

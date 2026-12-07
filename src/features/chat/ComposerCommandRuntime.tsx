@@ -22,7 +22,6 @@ import "../../styles/composer-slash.css";
 import { isImeComposing } from "../../ui/imeComposition";
 import { useOwnedFieldAttributes } from "../../ui/ownedFieldAttributes";
 import type { SuggestionKeyEvent } from "../../ui/textFieldSuggestionNavigation";
-import { ComposerCommandHint } from "./ComposerCommandHint";
 import { ComposerTerminalCatch } from "./ComposerTerminalCatch";
 import type * as MenuChunk from "./ComposerSlashMenu";
 import type * as PanelChunk from "./ComposerCommandPanel";
@@ -33,8 +32,8 @@ import {
   slashCommandName,
   slashCommandQuery,
   type PickedSlashCommand,
-} from "./composerSlashCommand";
-import { setPickedCommand } from "./slashCommandPicks";
+} from "./insertSlashCommand";
+import { setPickedCommand } from "./slashCommandTurn";
 import { useDraftCommands } from "./draftCommands";
 import { useWorkbenchStore } from "../../app/store";
 import type { AvailableAcpCommand } from "../../services/acpCommandsDesktop";
@@ -324,4 +323,26 @@ export function ComposerCommandCatalog({
   ) => ReactNode;
 }) {
   return children(useSessionCommands(boundChatId), pickComposerSlashCommand);
+}
+
+function ComposerCommandHint({
+  hint,
+  hintId,
+  text,
+}: {
+  hint: string | null;
+  hintId: string;
+  text: string;
+}) {
+  return hint ? (
+    <>
+      <div className="composer__command-hint" aria-hidden="true">
+        <span className="composer__command-hint-typed">{text}</span>
+        {hint}
+      </div>
+      <span className="sr-only" id={hintId}>
+        {`${text.trim()} expects ${hint}`}
+      </span>
+    </>
+  ) : null;
 }

@@ -21,9 +21,7 @@ let railPulsing = false;
 let pulseTimer: number | null = null;
 const pulseListeners = new Set<() => void>();
 
-export function normalizeSpaceUrl(
-  url: string | null | undefined,
-): string | null {
+function normalizeSpaceUrl(url: string | null | undefined): string | null {
   if (!url) return null;
   const trimmed = url.trim();
   if (!/^https?:\/\//i.test(trimmed)) return null;
@@ -89,7 +87,7 @@ export function useBrowserTabDrag(): BrowserTabDragState | null {
   );
 }
 
-export function triggerSpacesRailPulse() {
+function triggerSpacesRailPulse() {
   if (pulseTimer !== null) window.clearTimeout(pulseTimer);
   railPulsing = true;
   for (const listener of pulseListeners) listener();
@@ -124,7 +122,7 @@ function isPointOverSpacesRail(x: number, y: number): boolean {
   );
 }
 
-export async function pinTabToSpaces(
+async function pinTabToSpaces(
   tab: { id: string; url?: string | null; title?: string | null },
   projectId: string | null,
   scope: "global" | "project" = "global",

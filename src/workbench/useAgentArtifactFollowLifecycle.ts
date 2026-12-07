@@ -1,13 +1,17 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
 import {
   useAgentArtifactFollowStore,
   type AgentArtifactTarget,
 } from "../app/agentArtifactFollowStore";
+import { useWorkbenchStore } from "../app/store";
+import { useSubagentPaneStore } from "../app/subagentPaneStore";
 import { useAgentChangesState } from "../shared/state/agentChangesState";
 import {
   clearPaneOverlays,
+  launcherId,
   selectAgentPaneView,
+  useAgentPaneViews,
 } from "../shared/state/agentPaneViews";
 import { consumeReturningToAgent } from "../shared/state/workbenchWindowMode";
 import {
@@ -15,17 +19,25 @@ import {
   type AgentArtifactOwner,
 } from "../domain/agentArtifact";
 import type { WorkbenchTab } from "../domain/workbench";
-import type { HarnessBrowseSession } from "../features/preview/harnessBrowse";
+import type {
+  HarnessBrowseOwner,
+  HarnessBrowseSession,
+} from "../features/preview/harnessBrowse";
 import {
+  browseSessionForOwner,
+  subscribeBrowseSessions,
   useHarnessBrowseOwner,
-  useHarnessBrowseSession,
-} from "../features/preview/useHarnessBrowseSession";
+} from "../features/preview/harnessBrowseStore";
 
 const follow = useAgentArtifactFollowStore.getState;
 
 export function useFocusedBrowse(focusedOwner: AgentArtifactOwner | null) {
   const browseOwner = useHarnessBrowseOwner();
-  const session = useHarnessBrowseSession(browseOwner);
+  const session = useSyncExternalStore(
+    subscribeBrowseSessions,
+    () => (browseOwner ? browseSessionForOwner(browseOwner) : null),
+    () => null,
+  );
   const owned = !focusedOwner || browseOwner?.chatId === focusedOwner.chatId;
   return { browseOwner, browseSession: owned ? session : null };
 }
@@ -194,4 +206,71 @@ export function useAgentArtifactFollowLifecycle({
     selectAgentPaneView(null);
     if (subagentSelected && !expanded) onExpandedChange?.(true);
   }, [expanded, onExpandedChange, subagentOpenSeq, subagentSelected]);
+}
+
+type FocusedPage = {
+  sessions: ReadonlyArray<{ id: string; runtimeEpoch: string | null }>;
+};
+
+type FocusedScope = { projectGeneration: string };
+
+export function agentPreviewControllerOwner({
+  browseOwner,
+  focusedOwner,
+  focusedPage,
+  focusedScope,
+  nativeTransitionEpoch,
+  projectGeneration,
+}: {
+  browseOwner: HarnessBrowseOwner | null;
+  focusedOwner: AgentArtifactOwner | null;
+  focusedPage: FocusedPage | null;
+  focusedScope: FocusedScope | null;
+  nativeTransitionEpoch: number;
+  projectGeneration: number;
+}): HarnessBrowseOwner | null {
+  const session = focusedPage?.sessions.find(
+    (candidate) => candidate.id === browseOwner?.sessionId,
+  );
+  return focusedOwner &&
+    browseOwner &&
+    browseOwner.projectId === focusedOwner.projectId &&
+    browseOwner.chatId === focusedOwner.chatId &&
+    browseOwner.sessionId === focusedOwner.sessionId &&
+    session?.runtimeEpoch === browseOwner.runtimeEpoch &&
+    focusedScope?.projectGeneration === browseOwner.projectGeneration &&
+    browseOwner.projectGeneration === String(projectGeneration) &&
+    browseOwner.projectGeneration === String(nativeTransitionEpoch) &&
+    browseOwner.transitionEpoch === nativeTransitionEpoch
+    ? browseOwner
+    : null;
+}
+
+/** Focused Chat views; Changes, Subagents, or another active tab takes precedence. */
+export function useAgentPaneViewsFor(
+  chatId: string | null,
+  expanded: boolean,
+  onExpandedChange?: (expanded: boolean) => void,
+) {
+  const { views: all, selected: selectedId, tab, opened } = useAgentPaneViews();
+  const otherTab = useWorkbenchStore(
+    ({ activeTabId, tabs }) =>
+      activeTabId !== tab &&
+      tabs.some(({ id, kind }) => id === activeTabId && kind !== "chat"),
+  );
+  const changesSelected = useAgentChangesState((state) => state.selected);
+  const subagentSelected = useSubagentPaneStore((state) => state.selected);
+  const other = changesSelected || subagentSelected || otherTab;
+  const views = all.filter((view) => view.chatId === chatId);
+  const launcher =
+    !other && chatId !== null && selectedId === launcherId(chatId);
+  const selected =
+    (!other && views.find((view) => view.id === selectedId)) || null;
+  const seen = useRef(opened);
+  useEffect(() => {
+    if (opened > seen.current && !expanded && (selected || !selectedId))
+      onExpandedChange?.(true);
+    seen.current = opened;
+  }, [expanded, onExpandedChange, opened, selected, selectedId]);
+  return { views, selected, launcher };
 }

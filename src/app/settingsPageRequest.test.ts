@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { useSettingsPageRequest } from "./settingsPageRequest";
+import { useSettingsPageRequest } from "./workbenchSelectors";
 import { useWorkbenchStore } from "./store";
 
 const original = useWorkbenchStore.getState();

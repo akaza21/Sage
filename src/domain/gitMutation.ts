@@ -1,5 +1,24 @@
 import { errorMessage } from "./errors";
-import type { FileChange, GitFileMutationAction } from "./workbench";
+import type {
+  FileChange,
+  GitFileMutationAction,
+  GitFileState,
+} from "./workbench";
+
+export type MarkedGitState = Exclude<GitFileState, "unchanged" | "unknown">;
+
+export function markedGitState(change: FileChange): MarkedGitState | null {
+  if (isConflictedChange(change)) return "conflicted";
+  // The working tree's state, else the staged one: when the working tree is
+  // clean, or "unknown" in the post-commit index-only status.
+  const state =
+    change.worktreeStatus === "unchanged" || change.worktreeStatus === "unknown"
+      ? change.indexStatus
+      : change.worktreeStatus;
+  return state === "unchanged" || state === "unknown" || state === "conflicted"
+    ? null
+    : state;
+}
 
 export function isConflictedChange(change: FileChange) {
   return (

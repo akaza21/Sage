@@ -6,7 +6,7 @@ import {
   MAX_RETAINED_TURNS,
 } from "../../../app/acpProjectionStore";
 import type { AcpChatPage } from "../../../domain/acp";
-import { isEditingFiles } from "./editingFiles";
+import { isEditingFiles } from "./turnOwnerHelpers";
 import { itemOwnershipMatches } from "./turnOwnerHelpers";
 import {
   getPermissionStatus,

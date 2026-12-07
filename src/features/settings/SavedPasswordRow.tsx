@@ -1,6 +1,6 @@
 import { useCallback, useState, type FormEvent } from "react";
 
-import { useClearOnSuspend } from "../../ui/useClearOnSuspend";
+import { useClearOnSuspend } from "../../ui/useRetainedElement";
 
 import { siteLabel, type SavedPassword } from "./savedPasswords";
 

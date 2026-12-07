@@ -1,11 +1,26 @@
-import { useEffect } from "react";
-
+import { useEffect, type ReactNode } from "react";
 import { useEditorSettingsStore } from "../app/editorSettingsStore";
 import { startRepositoryAutoRefresh } from "../app/repositoryAutoRefresh";
 import { useWorkbenchStore } from "../app/store";
 import { subscribeWorkspaceNotifyRepository } from "../shared/state/workspaceNotifyBus";
 import { isTauriRuntime } from "../ports/nativeInvoke";
 import { desktop } from "../services/desktop";
+
+export type TerminalDockProjection = Readonly<{
+  visible: boolean;
+  controls: ReactNode;
+  setOpen: (open: boolean) => void;
+  open: () => void;
+}>;
+
+const ignoreTerminal = () => undefined;
+
+export const DISCONNECTED_TERMINAL: TerminalDockProjection = {
+  visible: false,
+  controls: null,
+  setOpen: ignoreTerminal,
+  open: ignoreTerminal,
+};
 
 export function useRepositoryAutoRefresh() {
   const enabled = useEditorSettingsStore(

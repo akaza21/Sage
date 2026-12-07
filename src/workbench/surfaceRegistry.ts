@@ -1,7 +1,7 @@
 import { createElement, type ComponentType, type ReactNode } from "react";
 
 import type { WorkbenchTab } from "../domain/workbench";
-import type { CanvasSurfaceOptions } from "../shared/state/canvasSurfaceTypes";
+import type { CanvasSurfaceOptions } from "../shared/state/chatArtifactsStore";
 
 export type { CanvasSurfaceOptions };
 export type CanvasSurfaceKind = "browser" | "chat" | "diff" | "file";
@@ -28,14 +28,6 @@ export function registerToolSurface(
   surface: ToolSurface,
 ): void {
   toolSurfaces.set(id, surface);
-}
-
-export function listRegisteredCanvasKinds(): CanvasSurfaceKind[] {
-  return [...canvasSurfaces.keys()];
-}
-
-export function listRegisteredToolIds(): ToolSurfaceId[] {
-  return [...toolSurfaces.keys()];
 }
 
 export function renderRegisteredCanvas(

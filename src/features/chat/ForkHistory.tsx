@@ -5,7 +5,7 @@ import type { ImportedHistory } from "../../services/nativeSessionImport";
 import { useWorkbenchStore } from "../../app/store";
 import type { AcpChatPage, ProjectGeneration } from "../../domain/acp";
 import { getGoalChatPage } from "../../services/acpGoalDesktop";
-import { turnViews, type TurnView } from "./turnViewLoader";
+import { turnViews, type TurnView } from "./newProjectChat";
 import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";
 import { TurnDaySeparator } from "./acp/AcpTurnDates";
 import { useTurnDayTimestamps } from "./acp/useTurnDayTimestamps";

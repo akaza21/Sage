@@ -2,10 +2,10 @@ import { act, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../../app/store";
 import { acpDesktop } from "../../services/acpDesktop";
+import { rememberSignInEvidence } from "../../services/acpHarnessDesktop";
 import { page } from "../chat/acp/acpProjection.fixture";
 import {
   refreshHarnessSignIn,
-  reportHarnessSignInRequired,
   resetHarnessSignInForTest,
 } from "./harnessSignIn";
 import { HarnessTurnFailureDetails } from "./HarnessTurnRecovery";
@@ -35,7 +35,7 @@ it("keeps a refused turn's recovery hidden across remounts once a sign-in answer
   const view = () => (
     <HarnessTurnFailureDetails turn={refused.turns[0]} page={refused} />
   );
-  reportHarnessSignInRequired("claude-code", 200);
+  rememberSignInEvidence("fixture", 200, "signedOut");
   const first = render(view());
   expect(screen.getByText("Claude Code isn't signed in")).toBeVisible();
 
@@ -48,7 +48,7 @@ it("keeps a refused turn's recovery hidden across remounts once a sign-in answer
   first.unmount();
 
   // A later refusal signs the harness out again; this turn was answered.
-  reportHarnessSignInRequired("claude-code", 400);
+  rememberSignInEvidence("fixture", 400, "signedOut");
   render(view());
   expect(screen.queryByText(/isn't signed in/)).toBeNull();
 });

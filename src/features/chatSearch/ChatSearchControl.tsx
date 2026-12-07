@@ -13,7 +13,7 @@ import { useWorkbenchStore } from "../../app/store";
 import {
   openProjectCreation,
   useProjectCreationState,
-} from "../../app/projectCreationState";
+} from "../../app/workbenchSelectors";
 import { boundedError } from "../../domain/errors";
 import { projectChatSearchDesktop } from "./chatSearchDesktop";
 import { validateProjectChatSearchRequest } from "./chatSearchDomain";

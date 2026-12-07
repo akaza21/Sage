@@ -1,3 +1,8 @@
+import { useEffect } from "react";
+import { whenIdle } from "../../ui/useRetainedElement";
+import { preloadWorkbenchChatRowMenu } from "../../shared/state/workbenchSlots";
+import { ComposerOptionsPart } from "./lazy/composerOptionsPart";
+import { preloadChatHandoffControl } from "./lazy/handoffControlPart";
 import type * as LocationChunk from "./ComposerLocationStrip";
 import type * as SlashChunk from "./ComposerSlashController";
 import { lazyParts } from "../../ui/lazyPartsFactory";
@@ -17,3 +22,28 @@ export const SlashPart = lazyParts<
  * the gate fetches the chrome itself only while the session reports some.
  */
 export { NoticePart } from "./lazyParts";
+
+export const preloadChatAccess = () => import("./ChatAccessSelection");
+
+export const preloadModelMenu = () => import("./ComposerModelMenu");
+
+let composerChunksPreloaded = false;
+
+function preloadComposerLazyChunks(): void {
+  if (composerChunksPreloaded) return;
+  composerChunksPreloaded = true;
+  void preloadModelMenu().catch(() => undefined);
+  void preloadChatAccess().catch(() => undefined);
+  void SlashPart.preload().catch(() => undefined);
+  void ComposerOptionsPart.preload().catch(() => undefined);
+  void preloadWorkbenchChatRowMenu().catch(() => undefined);
+  void preloadChatHandoffControl().catch(() => undefined);
+}
+
+export function usePreloadComposerChunks(): void {
+  useEffect(
+    () =>
+      composerChunksPreloaded ? undefined : whenIdle(preloadComposerLazyChunks),
+    [],
+  );
+}

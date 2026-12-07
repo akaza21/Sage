@@ -18,7 +18,7 @@ import {
 } from "vitest";
 import { useAgentSettingsState } from "../shared/state/agentSettingsState";
 
-import { useSettingsPageRequest } from "../app/settingsPageRequest";
+import { useSettingsPageRequest } from "../app/workbenchSelectors";
 import { useWorkbenchStore } from "../app/store";
 import type { TabKind } from "../domain/chat";
 import type { EditorDocument } from "../domain/workbench";

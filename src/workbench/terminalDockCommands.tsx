@@ -1,7 +1,7 @@
 import {
   DISCONNECTED_TERMINAL,
   type TerminalDockProjection,
-} from "./terminalDockProjection";
+} from "./useRepositoryAutoRefresh";
 import { useTerminalDockStore } from "../app/terminalDockStore";
 import {
   formatKeymapChords,

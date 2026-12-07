@@ -1,5 +1,5 @@
 import type { GitRecentCommit } from "../domain/workbench";
-import { visibleRecentCommits } from "../features/git/recentCommits";
+import { visibleRecentCommits } from "../features/git/sourceControlActions";
 
 interface Props {
   rootLabel: string;

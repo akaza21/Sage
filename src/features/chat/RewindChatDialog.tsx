@@ -1,13 +1,13 @@
 import { useId, useRef, useState } from "react";
 import "./fork-chat.css";
 import { acpProjectionStoreFor } from "../../app/acpProjectionRegistry";
-import { getChatSlice } from "./state/selectors";
+import { getChatSlice } from "../../app/store";
 import { getGoalChatPage } from "../../services/acpGoalDesktop";
 import { ModalDialog } from "../../ui/ModalDialog";
 import { FileRewindPreview, useFileRewindPreview } from "./FileRewindPreview";
 import { currentContext } from "./acp/useAcpChatActions";
 import { useSessionControl } from "./acp/useSessionControl";
-import type { RewindChatRequest } from "./forkChatRequest";
+import type { RewindChatRequest } from "./newProjectChat";
 
 /** Hosted outside the source turn so recovery and virtualization cannot lose Retry. */
 export function RewindChatDialog({

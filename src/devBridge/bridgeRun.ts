@@ -1,3 +1,9 @@
+import {
+  MAX_IMAGE_LABEL_BYTES,
+  MAX_IMAGE_OWNER_ID_BYTES,
+  MAX_IMAGE_UPLOAD_BYTES,
+} from "../domain/attachedContext";
+
 // A debug backend started by `npm run dev` publishes each run (bridge port and
 // single-use pairing code) and the dev server serves it same-origin
 // (scripts/devBridgeRun.ts). The tab pairs from it without a copied link, and
@@ -73,6 +79,19 @@ export async function pollBridgeRuns<T>(
     await new Promise((wait) => setTimeout(wait, delay));
   }
 }
+
+// JSON can escape each byte as six ASCII bytes. Reserve 20 decimal digits for
+// each of the two counters.
+const MAX_UPLOAD_METADATA_BYTES =
+  (2 * MAX_IMAGE_OWNER_ID_BYTES + MAX_IMAGE_LABEL_BYTES) * 6 + 2 * 20;
+
+const UPLOAD_ENVELOPE =
+  '{"id":,"cmd":"upload_chat_image","args":{"request":{"projectId":"","projectGeneration":,"chatId":"","mediaType":"image/jpeg","dataBase64":"","label":""}}}';
+
+export const MAX_MESSAGE_BYTES =
+  Math.ceil(MAX_IMAGE_UPLOAD_BYTES / 3) * 4 +
+  MAX_UPLOAD_METADATA_BYTES +
+  UPLOAD_ENVELOPE.length;
 
 /** One status line at the bottom of the tab; returns its remover. */
 export function showBridgeNotice(text: string, alert = false): () => void {

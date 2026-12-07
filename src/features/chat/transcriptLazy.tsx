@@ -1,5 +1,5 @@
 import { useEffect, useState, type RefObject } from "react";
-import { useChatSlice } from "./state/selectors";
+import { useChatSlice } from "../../app/store";
 import { isTranscriptQuote } from "../../domain/transcriptQuote";
 import { TranscriptPart } from "./lazyParts";
 

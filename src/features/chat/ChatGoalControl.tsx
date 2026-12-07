@@ -13,7 +13,7 @@ import type {
   AcpGoalState,
   GoalMutationAction,
 } from "../../domain/acpGoal";
-import { formatElapsedSeconds } from "../../domain/duration";
+import { formatElapsedSeconds } from "../../domain/modelDisplayName";
 import "../../styles/chat-goal.css";
 import type * as GoalContentChunk from "./GoalDetails";
 import { lazyParts } from "../../ui/lazyPartsFactory";

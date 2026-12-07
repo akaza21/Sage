@@ -1,3 +1,4 @@
+import { conversationActions } from "./conversationActionAvailability";
 import {
   useCallback,
   useContext,
@@ -22,10 +23,9 @@ import { Copy, GitBranch } from "../../ui/leanIcons";
 import { MenuPopover } from "../../ui/MenuPopover";
 import { ModalDialog } from "../../ui/ModalDialog";
 import { isSideChatId } from "../../shared/state/sideChatState";
-import { UserMessageActions } from "./UserMessageActions";
 import "./fork-chat.css";
 import { inheritComposerModel } from "./inheritedComposerModel";
-import { ConversationRequestContext } from "./forkChatRequest";
+import { ConversationRequestContext } from "./newProjectChat";
 
 export interface ForkTarget {
   chatId: string;
@@ -284,5 +284,40 @@ export function ForkChatDialog({
         </p>
       )}
     </ModalDialog>
+  );
+}
+
+function UserMessageActions({
+  page,
+  turn,
+  onDismiss,
+}: {
+  page: AcpChatPage;
+  turn: TurnProjection;
+  onDismiss: () => void;
+}) {
+  const requestFork = useContext(ConversationRequestContext);
+  const actions = conversationActions(page, turn);
+  if (!actions.fork) return <p role="status">No actions available.</p>;
+  return (
+    <>
+      {requestFork ? (
+        <button
+          type="button"
+          role="menuitem"
+          className="button--compact answer-more-menu__item"
+          onClick={() => {
+            onDismiss();
+            requestFork({
+              chatId: page.chatId,
+              turnId: turn.id,
+              keyboard: false,
+            });
+          }}
+        >
+          Fork from here
+        </button>
+      ) : null}
+    </>
   );
 }

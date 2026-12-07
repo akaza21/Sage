@@ -2,7 +2,7 @@ import type { AcpItem, ToolPresentation } from "../../../domain/acp";
 import {
   elapsedSecondsBetween,
   formatElapsedSeconds,
-} from "../../../domain/duration";
+} from "../../../domain/modelDisplayName";
 import { terminalToolStates } from "./statusSemantics";
 import { commandRowText } from "./toolCommandContent";
 import {

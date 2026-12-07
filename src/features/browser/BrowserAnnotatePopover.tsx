@@ -4,11 +4,30 @@ import {
   handOffBrowserElement,
 } from "../../app/browserAnnotations";
 import { utf8ByteLength } from "../../domain/text";
-import {
-  browserAnnotateConfirm,
-  browserAnnotateFrame,
-  type BrowserAnnotateFrame,
-} from "../../ports/nativeBrowserAnnotatePort";
+import { invokeNative } from "../../ports/nativeInvoke";
+
+interface BrowserAnnotateFrame {
+  jpegBase64: string;
+  width: number;
+  height: number;
+}
+
+function browserAnnotateFrame(tabId: string): Promise<BrowserAnnotateFrame> {
+  return invokeNative("browser_control", { tabId, action: "annotateFrame" });
+}
+
+function browserAnnotateConfirm(
+  tabId: string,
+  ordinal: number,
+  comment: string,
+): Promise<unknown> {
+  return invokeNative("browser_control", {
+    tabId,
+    action: "annotateConfirm",
+    ordinal,
+    comment,
+  });
+}
 import {
   browserControl,
   type BrowserAnnotateSelection,

@@ -10,7 +10,7 @@ import type {
   HarnessNoticePresentation,
   HarnessNoticePresentationProps,
   HarnessNoticeDismissal,
-} from "./harnessNoticePresentation";
+} from "./useBoundGoalDetails";
 import { useAgentSettingsState } from "../../shared/state/agentSettingsState";
 import "./build-notice.css";
 

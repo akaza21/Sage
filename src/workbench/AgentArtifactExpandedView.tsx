@@ -5,7 +5,10 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { closeSubagentTab, openSubagentTab } from "../app/openSubagentTab";
+import {
+  closeSubagentTab,
+  openSubagentTab,
+} from "../app/agentArtifactOwnerCurrent";
 import { useAgentArtifactPaneFocus } from "./useAgentArtifactPaneFocus";
 import type {
   AgentArtifactFollowRecord,
@@ -19,19 +22,19 @@ import type { AcpChatPage } from "../domain/acpProjection";
 import type { AgentArtifactOwner } from "../domain/agentArtifact";
 import type { WorkbenchTab } from "../domain/workbench";
 import { lazyParts } from "../ui/lazyPartsFactory";
-import { RetainedActivity } from "../ui/RetainedActivity";
+import { RetainedActivity } from "../ui/QuestionBadgeIcon";
 import {
   AgentArtifactPaneControls,
   AgentBrowserPaneStatus,
 } from "./AgentArtifactPaneControls";
+import { GitCompareArrows, X } from "../ui/leanIcons";
 import { AgentChangesView } from "./AgentChangesViews";
-import { ChangesTab } from "../features/diff/ChangesTab";
 import type * as OverviewChunk from "./AgentResourcesPopover";
 import {
   showAgentPaneLauncher,
   type AgentPaneView,
 } from "../shared/state/agentPaneViews";
-import { loadSubagentSurface } from "./loadSubagentSurface";
+import { loadSubagentSurface } from "./AgentPaneViewCanvas";
 import {
   renderFileOrDiffCanvas,
   renderRegisteredCanvas,
@@ -321,5 +324,43 @@ export function AgentArtifactExpandedView(
         {focusGuard}
       </aside>
     </RetainedActivity>
+  );
+}
+
+function ChangesTab({
+  selected,
+  select,
+  close,
+}: {
+  selected: boolean;
+  select: () => void;
+  close: () => void;
+}) {
+  return (
+    <div
+      className={`tab ${selected ? "tab--active" : ""}`}
+      role="presentation"
+      data-resource-kind="changes"
+    >
+      <button
+        className="tab__activate"
+        type="button"
+        role="tab"
+        aria-selected={selected}
+        aria-label="Changes"
+        onClick={select}
+      >
+        <GitCompareArrows size={16} aria-hidden="true" />
+        <span className="tab__basename">Changes</span>
+      </button>
+      <button
+        className="tab__close"
+        type="button"
+        aria-label="Close Changes"
+        onClick={close}
+      >
+        <X size={14} aria-hidden="true" />
+      </button>
+    </div>
   );
 }

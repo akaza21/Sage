@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { openSubagentTab } from "../app/openSubagentTab";
+import { openSubagentTab } from "../app/agentArtifactOwnerCurrent";
 import { useWorkbenchStore } from "../app/store";
 import type { AcpChatPage } from "../domain/acpProjection";
 import { Check, Circle, CircleX, LoaderCircle } from "../ui/leanIcons";
@@ -106,21 +106,6 @@ export function subagentTimes(
         }
     }
   return times;
-}
-
-export function subagentAge(updatedAt: number, now: number, active: boolean) {
-  const seconds = Math.max(0, Math.floor((now - updatedAt) / 1_000));
-  const minutes = Math.floor(seconds / 60);
-  const hours = Math.floor(minutes / 60);
-  return seconds < 60
-    ? active
-      ? `${seconds}s`
-      : "just now"
-    : hours >= 24
-      ? `${Math.floor(hours / 24)}d`
-      : hours
-        ? `${hours}h`
-        : `${minutes}m`;
 }
 
 function SubagentStatusIcon({ status }: { status: RecentAgent["status"] }) {

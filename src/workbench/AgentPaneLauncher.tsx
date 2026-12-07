@@ -22,7 +22,7 @@ import {
 import {
   openPaneBrowser,
   useBrowserPaneDisabled,
-} from "../app/openPaneBrowser";
+} from "../app/openAgentInEditor";
 import { useAgentChangesState } from "../shared/state/agentChangesState";
 import { openAgentPaneView } from "../shared/state/agentPaneViewOpen";
 import { selectAgentPaneView } from "../shared/state/agentPaneViews";
@@ -33,7 +33,7 @@ import {
   type AgentTool,
 } from "./AgentToolsProvider";
 import type * as DelegatedChunk from "./DelegatedSubthreads";
-import { loadSubagentSurface } from "./loadSubagentSurface";
+import { loadSubagentSurface } from "./AgentPaneViewCanvas";
 import { projectTaskResources } from "./taskResourceProjection";
 import {
   ChatArtifactsSection,

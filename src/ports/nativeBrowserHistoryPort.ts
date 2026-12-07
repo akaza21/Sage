@@ -19,7 +19,7 @@ export interface BrowserHistoryPage {
   next: BrowserHistoryCursor | null;
 }
 
-export interface BrowserFrequentSite {
+interface BrowserFrequentSite {
   url: string;
   title: string | null;
   visitCount: number;

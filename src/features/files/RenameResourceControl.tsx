@@ -1,19 +1,19 @@
 import { useContext, useState, type FormEvent, type RefObject } from "react";
 import { useWorkbenchStore } from "../../app/store";
 import { errorMessage } from "../../domain/errors";
-import {
-  parentResource,
-  sameOrDescendantResource,
-  sameResource,
-} from "../../domain/resourceIdentity";
+import { parentResource } from "../../domain/resourceIdentity";
 import type { ResourceRef } from "../../domain/workbench";
 import { FilePenLine } from "../../ui/leanIcons";
-import { ModalDialog } from "../../ui/ModalDialog";
-import { Notice } from "../../ui/Notice";
-import { useExplorerActionDialog } from "./explorerActionDialogController";
-import { ExplorerReleasesOpenFiles } from "./explorerOpenFiles";
-import { renameTargetResource } from "../../domain/filePathContract";
-import { renameFolderTargetResource } from "../../domain/filePathContract";
+import {
+  useExplorerActionDialog,
+  useResourceHasOpenTab,
+} from "./explorerActionDialogController";
+import { ExplorerReleasesOpenFiles } from "../../shared/state/workbenchSlots";
+import {
+  renameFolderTargetResource,
+  renameTargetResource,
+} from "../../domain/filePathContract";
+import { previewParentPath, ResourceInlineForm } from "./ResourceInlineForm";
 
 export function RenameResourceControl({
   kind,
@@ -35,25 +35,9 @@ export function RenameResourceControl({
   );
   const inFlight = useWorkbenchStore((state) => state.fileRenameInFlight);
   const nativeError = useWorkbenchStore((state) => state.fileRenameError);
-  const renameProjectFile = useWorkbenchStore(
-    (state) => state.renameProjectFile,
-  );
-  const renameProjectFolder = useWorkbenchStore(
-    (state) => state.renameProjectFolder,
-  );
-  const clearError = useWorkbenchStore((state) => state.clearFileRenameError);
+  const clearError = useWorkbenchStore.getState().clearFileRenameError;
   const releasesOpenFile = useContext(ExplorerReleasesOpenFiles) && !folder;
-  const sourceOpen = useWorkbenchStore(
-    (state) =>
-      !releasesOpenFile &&
-      state.tabs.some(
-        (tab) =>
-          (tab.kind === "file" || tab.kind === "diff") &&
-          (folder
-            ? source !== null && sameOrDescendantResource(tab.resource, source)
-            : sameResource(tab.resource, source)),
-      ),
-  );
+  const sourceOpen = useResourceHasOpenTab(source, folder, releasesOpenFile);
   const [basename, setBasename] = useState("");
   const [localError, setLocalError] = useState<string | null>(null);
   const fieldError = localError ?? nativeError;
@@ -75,20 +59,19 @@ export function RenameResourceControl({
       return;
     }
     setLocalError(null);
-    await dialog.runWithTarget((target) =>
-      folder
-        ? renameProjectFolder(target.source, basename)
+    await dialog.runWithTarget((target) => {
+      const store = useWorkbenchStore.getState();
+      return folder
+        ? store.renameProjectFolder(target.source, basename)
         : releasesOpenFile
-          ? renameProjectFile(target.source, basename, true)
-          : renameProjectFile(target.source, basename),
-    );
+          ? store.renameProjectFile(target.source, basename, true)
+          : store.renameProjectFile(target.source, basename);
+    });
   };
 
   const displaySource = dialog.target?.source ?? source;
   const parent = displaySource ? parentResource(displaySource) : null;
-  const previewParent = parent?.relativePath
-    ? `${rootName ?? "Root"}/${parent.relativePath}`
-    : (rootName ?? "Root");
+  const previewParent = previewParentPath(parent, rootName);
   const triggerTitle = sourceOpen
     ? folder
       ? "Close file and diff tabs for the folder and its descendants before renaming"
@@ -127,60 +110,25 @@ export function RenameResourceControl({
         <span>Rename {kind}</span>
       </button>
       {dialog.target ? (
-        <ModalDialog
-          className="new-file-dialog new-file-dialog--editor"
-          labelledBy={`${id}-title`}
+        <ResourceInlineForm
+          id={id}
+          title={`Rename ${kind}`}
+          description={`Rename one ${folder ? "empty folder" : "closed file"} in its current Explorer directory.`}
+          label={`${kind} name`}
+          value={basename}
+          onChange={(next) => {
+            setBasename(next);
+            setLocalError(null);
+            clearError();
+          }}
+          preview={`${previewParent}/${basename}`}
+          error={fieldError}
+          inFlight={inFlight}
+          submit={inFlight ? "Renaming…" : "Rename"}
+          disabled={inFlight || basename.length === 0}
           onDismiss={() => dialog.closeDialog()}
-        >
-          <form className="new-file-dialog__form" onSubmit={submit}>
-            <h2 id={`${id}-title`}>Rename {kind}</h2>
-            <p>
-              Rename one {folder ? "empty folder" : "closed file"} in its
-              current Explorer directory.
-            </p>
-            <label className="new-file-dialog__field">
-              <span>{kind} name</span>
-              <input
-                autoFocus
-                aria-describedby={`${id}-preview ${id}-error`}
-                aria-invalid={fieldError ? true : undefined}
-                disabled={inFlight}
-                maxLength={255}
-                value={basename}
-                onChange={(event) => {
-                  setBasename(event.target.value);
-                  setLocalError(null);
-                  clearError();
-                }}
-              />
-            </label>
-            {fieldError ? (
-              <div id={`${id}-error`}>
-                <Notice identity={id} severity="warning" message={fieldError} />
-              </div>
-            ) : null}
-            <p id={`${id}-preview`} className="new-file-dialog__preview">
-              Path: {previewParent}/{basename}
-            </p>
-            <div className="dirty-dialog__actions">
-              <button
-                className="button"
-                type="button"
-                disabled={inFlight}
-                onClick={() => dialog.closeDialog()}
-              >
-                Cancel
-              </button>
-              <button
-                className="button button--primary"
-                type="submit"
-                disabled={inFlight || basename.length === 0}
-              >
-                {inFlight ? "Renaming…" : "Rename"}
-              </button>
-            </div>
-          </form>
-        </ModalDialog>
+          onSubmit={submit}
+        />
       ) : null}
     </>
   );

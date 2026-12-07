@@ -5,7 +5,8 @@ import type { AgentArtifactOwner } from "../../../domain/agentArtifact";
 import { RotateCcw } from "../../../ui/leanIcons";
 import { TurnArtifactsSlot } from "./TurnArtifactsSlot";
 import { isSideChatId } from "../../../shared/state/sideChatState";
-import { AnswerActionButton, AnswerActions } from "../AnswerActions";
+import { AnswerActions } from "../AnswerActions";
+import { AnswerActionButton } from "./AcpTurnDates";
 import { ChatTranscriptTurnSummary } from "../ChatTranscriptFooter";
 import { EditSummaryPart } from "../lazy/editSummaryPart";
 import { NavigationPart } from "../lazy/navigationPart";
@@ -18,11 +19,11 @@ import {
 import { RootHarnessActivities } from "./HarnessActivity";
 import { ImageItem } from "./ImageItem";
 import { PrimaryActivities } from "./PrimaryActivities";
-import { ToolRunningIndicator } from "./ToolRunningIndicator";
+import { ToolRunningIndicator } from "./WorkedRows";
 import { ItemView } from "./TurnActivityItem";
 import { RetryTurnButton, TurnFailure } from "./TurnFailure";
 import { TurnHeader } from "./TurnHeader";
-import { renderTurnPrompts } from "./TurnPrompts";
+import { renderTurnPrompts } from "./TurnArtifactsSlot";
 import { TurnSessionActivities } from "./TurnSessionActivities";
 import { turnHasActivities } from "../transcriptSummary";
 import {
@@ -30,7 +31,7 @@ import {
   hasSettledTurnEdits,
   promptAttachmentItems,
 } from "./acpTurnState";
-import { isEditingFiles } from "./editingFiles";
+import { isEditingFiles } from "./turnOwnerHelpers";
 import {
   terminalItemLifecycles,
   terminalTurnStates,

@@ -1,8 +1,8 @@
 import type { RefObject } from "react";
 
-import { getChatSlice } from "./state/selectors";
+import { getChatSlice } from "../../app/store";
 import { isTauriRuntime } from "../../ports/nativeInvoke";
-import { nativePromptAttachments as port } from "../../ports/nativePromptAttachments";
+import { nativePromptAttachments as port } from "../../ports/nativePasswordsPort";
 import type {
   PromptFileOwner,
   PromptPick,

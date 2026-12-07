@@ -15,7 +15,7 @@ export interface VoiceDownloadProgress {
   message: string | null;
 }
 
-export interface WorkerRuntimeInfo {
+interface WorkerRuntimeInfo {
   workerRunning: boolean;
   modelLoaded: boolean;
   workerPid: number | null;

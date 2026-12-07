@@ -1,7 +1,7 @@
 import { decodeBase64 } from "../../domain/text";
 import { browserCaptureScreenshot } from "../../ports/nativeBrowserPort";
 
-export async function copyPngToClipboard(pngBase64: string): Promise<void> {
+async function copyPngToClipboard(pngBase64: string): Promise<void> {
   if (!pngBase64.startsWith("iVBORw0KGgo") || pngBase64.length > 2_000_000) {
     throw new Error("invalid screenshot result");
   }

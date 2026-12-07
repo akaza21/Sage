@@ -10,7 +10,7 @@ import {
 } from "react";
 
 import { useEditorSettingsStore } from "../../app/editorSettingsStore";
-import { openProjectCreation } from "../../app/projectCreationState";
+import { openProjectCreation } from "../../app/workbenchSelectors";
 import { useWorkbenchStore } from "../../app/store";
 import { selectOpenProject } from "../../app/workbenchSelectors";
 import {
@@ -26,8 +26,9 @@ import { ExplorerActions } from "./ExplorerActions";
 import {
   ExplorerContextMenuContext,
   createExplorerContextMenu,
+  displayRootName,
   isContextMenuKey,
-} from "./explorerContextMenu";
+} from "./explorerActionDialogController";
 import { ExplorerRow } from "./ExplorerRow";
 import { FileKindIcon } from "./FileKindIcon";
 import {
@@ -38,7 +39,6 @@ import {
   flattenFileTree,
   type FlattenedFileTree,
 } from "./fileTree";
-import { displayRootName } from "./explorerRootHelpers";
 
 let matcherModule: typeof MatcherModule | undefined;
 // A failed load is reported, and Explorer then shows excluded entries.

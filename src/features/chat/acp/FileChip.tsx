@@ -1,5 +1,5 @@
 import { WorkbenchFileKindIcon as FileKindIcon } from "../../../shared/state/workbenchSlots";
-import { chatFileChipBasename, chatFileChipCount } from "./chatFileChip";
+import { CHAT_FILE_CHIP_NAME_CAP, chatFileChipCount } from "./FileChangeTotals";
 
 export function ChatFileChip({
   path,
@@ -31,4 +31,15 @@ export function ChatFileChip({
       ) : null}
     </span>
   );
+}
+
+export function chatFileChipBasename(relativePath: string): string | null {
+  const trimmed = relativePath.trim();
+  // eslint-disable-next-line no-control-regex -- rejects ASCII control characters in chip filenames
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return null;
+  const parts = trimmed.split(/[\\/]/u).filter(Boolean);
+  const base = parts[parts.length - 1];
+  if (!base) return null;
+  if (base.length <= CHAT_FILE_CHIP_NAME_CAP) return base;
+  return `${base.slice(0, CHAT_FILE_CHIP_NAME_CAP - 1)}…`;
 }

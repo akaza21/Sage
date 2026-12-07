@@ -1,3 +1,4 @@
+import { getBrowserSlice } from "../../app/store";
 import {
   lazy,
   Suspense,
@@ -7,7 +8,7 @@ import {
   useState,
   type ComponentType,
 } from "react";
-import { AgentToolsContext } from "../../shared/state/agentToolsContext";
+import { AgentToolsContext } from "../../shared/state/chatArtifactsStore";
 import { useWorkbenchStore } from "../../app/store";
 import { useBrowserAgentPresence } from "../../app/browserAgentActivityStore";
 import type { WorkbenchTab } from "../../domain/workbench";
@@ -40,10 +41,9 @@ import {
   useBrowserShortcuts,
 } from "./browserShortcuts";
 import { Notice } from "../../ui/Notice";
-import { useBrowserDeviceTrigger } from "./useBrowserDeviceTrigger";
+import { useBrowserDeviceTrigger } from "./useBrowserScreenshot";
 import { useBrowserPlacement } from "./useBrowserPlacement";
 import { useBrowserScreenshot } from "./useBrowserScreenshot";
-import { projectBrowserTabStatus } from "./browserTabProjection";
 import "./browser.css";
 
 const lazyComponent = <P,>(load: () => Promise<ComponentType<P>>) =>
@@ -376,4 +376,12 @@ function LiveBrowserSurface({ tab }: { tab: WorkbenchTab }) {
       </div>
     </section>
   );
+}
+
+function projectBrowserTabStatus(tabId: string, status: BrowserNavigation) {
+  const store = getBrowserSlice();
+  const { favicon, url, title, revision, loading, error } = status;
+  store.updateBrowserTabFavicon(tabId, favicon, revision);
+  if (!loading && !error && url)
+    store.updateBrowserTabTitle(tabId, url, title, revision);
 }

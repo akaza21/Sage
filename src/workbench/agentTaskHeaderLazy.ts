@@ -1,6 +1,6 @@
 import { lazyParts } from "../ui/lazyPartsFactory";
+import type * as NavigationChunk from "./AgentCollapsedNavigation";
 import type * as ResourcesChunk from "./AgentTaskResources";
-import type * as SplitPickerChunk from "./AgentSplitChatPicker";
 
 export const AgentTaskResourcesPart = lazyParts<typeof ResourcesChunk>(() =>
   import("./AgentTaskResources").then(async (module) => {
@@ -9,6 +9,6 @@ export const AgentTaskResourcesPart = lazyParts<typeof ResourcesChunk>(() =>
   }),
 );
 
-export const AgentSplitChatPickerPart = lazyParts<typeof SplitPickerChunk>(
-  () => import("./AgentSplitChatPicker"),
+export const AgentNavigationPart = lazyParts<typeof NavigationChunk>(
+  () => import("./AgentCollapsedNavigation"),
 );

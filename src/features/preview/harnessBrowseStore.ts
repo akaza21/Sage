@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react";
 import { admitHarnessBrowseUrl } from "../../domain/harnessBrowseUrl";
 import {
   type PreviewProjectionOwner,
@@ -90,4 +91,22 @@ export function clearBrowseSessions(): void {
   setCurrentHarnessBrowseOwner(null);
   visibleChatIds.clear();
   if (had) emitBrowseSessions();
+}
+
+export function useHarnessBrowseSession(
+  owner: HarnessBrowseOwner | null,
+): HarnessBrowseSession | null {
+  return useSyncExternalStore(
+    subscribeBrowseSessions,
+    () => (owner ? browseSessionForOwner(owner) : null),
+    () => null,
+  );
+}
+
+export function useHarnessBrowseOwner(): HarnessBrowseOwner | null {
+  return useSyncExternalStore(
+    subscribeBrowseSessions,
+    harnessBrowseOwner,
+    () => null,
+  );
 }

@@ -1,7 +1,7 @@
 import type {
   ArtifactKind,
   ArtifactSummary,
-} from "../../domain/artifactSummary";
+} from "../../domain/projectNameOption";
 import { isRecord } from "../../domain/guards";
 
 export type { ArtifactKind, ArtifactSummary };
@@ -12,7 +12,7 @@ export const MAX_ARTIFACT_ANNOTATION_QUOTE_BYTES = 1024;
 export const MAX_ARTIFACT_ANNOTATION_ANCHOR_BYTES = 256;
 export const MAX_ARTIFACT_ANNOTATION_COMMENT_BYTES = 2048;
 
-export interface ArtifactVersionSummary {
+interface ArtifactVersionSummary {
   version: number;
   title: string;
   summary: string;
@@ -39,12 +39,6 @@ export interface ArtifactRecord extends ArtifactSummary {
   versions: readonly ArtifactVersionSummary[];
   unresolvedAnnotations: readonly ArtifactAnnotation[];
   annotations: readonly ArtifactAnnotation[];
-}
-
-export interface ArtifactUpdatedEventV1 {
-  artifact: ArtifactSummary;
-  open: boolean;
-  isNew: boolean;
 }
 
 export interface ArtifactPreferences {

@@ -10,7 +10,7 @@ export type StreamRuns = {
 
 // 16 chunks at more than 19 ms each outlast the 300 ms fade, so unwrapped runs
 // are solid.
-export const MAX_STREAM_RUNS = 16;
+const MAX_STREAM_RUNS = 16;
 
 export default function nextStreamRuns(
   current: StreamRuns | null | undefined,

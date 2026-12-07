@@ -20,7 +20,7 @@ function ToolActivityRollup({
     />
   );
 }
-import { WorkedTurnTerminal } from "./WorkedTurnTerminal";
+import { WorkedTurnTerminal } from "./WorkedRows";
 
 type ToolProjectionItem = Extract<AcpItem, { kind: "toolCall" }>;
 

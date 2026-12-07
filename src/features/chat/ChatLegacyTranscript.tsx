@@ -1,6 +1,6 @@
 import { type ChatMessage } from "../../domain/chat";
 import { Check } from "../../ui/leanIcons";
-import { chatTimestamp } from "./chatTimestamp";
+import { chatTimestamp } from "./acp/AcpTurnDates";
 import { EditSummary } from "./EditSummary";
 
 export function ChatLegacyTranscript({

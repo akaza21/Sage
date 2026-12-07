@@ -1,5 +1,8 @@
-import { pollBridgeRuns, showBridgeNotice } from "./bridgeRun";
-import { MAX_MESSAGE_BYTES } from "./limits";
+import {
+  MAX_MESSAGE_BYTES,
+  pollBridgeRuns,
+  showBridgeNotice,
+} from "./bridgeRun";
 
 const MAX_PENDING = 64;
 const MAX_CALLBACKS = 256;

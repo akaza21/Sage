@@ -1,4 +1,5 @@
 import {
+  createContext,
   useCallback,
   useContext,
   useEffect,
@@ -7,10 +8,7 @@ import {
   type RefObject,
 } from "react";
 
-import {
-  fileHasUnsavedChanges,
-  UNSAVED_FILE_REASON,
-} from "../../app/unsavedFile";
+import { fileHasUnsavedChanges, UNSAVED_FILE_REASON } from "../../app/tabState";
 import { useWorkbenchStore, type WorkbenchState } from "../../app/store";
 import {
   parentResource,
@@ -19,7 +17,79 @@ import {
   sameResource,
 } from "../../domain/resourceIdentity";
 import type { ResourceRef, TrashResourceKind } from "../../domain/workbench";
-import { ExplorerReleasesOpenFiles } from "./explorerOpenFiles";
+import { ExplorerReleasesOpenFiles } from "../../shared/state/workbenchSlots";
+import type { PopoverPoint } from "../../ui/pointerPopoverPosition";
+
+const UUID_FOLDER_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function displayRootName(name: string): string {
+  return UUID_FOLDER_RE.test(name.trim()) ? "Local Scratch" : name;
+}
+
+export function resourceFromKey(key: string): ResourceRef | null {
+  const separator = key.indexOf(":");
+  if (separator <= 0) return null;
+  const rootLen = Number(key.slice(0, separator));
+  if (!Number.isInteger(rootLen) || rootLen < 0) return null;
+  const start = separator + 1;
+  if (key.length < start + rootLen) return null;
+  return {
+    rootId: key.slice(start, start + rootLen),
+    relativePath: key.slice(start + rootLen),
+  };
+}
+
+type OpenAt = (anchor: HTMLElement, point?: PopoverPoint) => void;
+
+export interface ExplorerContextMenu {
+  register: (openAt: OpenAt) => () => void;
+  open: (anchor: HTMLElement, point?: PopoverPoint) => boolean;
+}
+
+export function createExplorerContextMenu(): ExplorerContextMenu {
+  let current: OpenAt | null = null;
+  return {
+    register: (openAt) => {
+      current = openAt;
+      return () => {
+        if (current === openAt) current = null;
+      };
+    },
+    open: (anchor, point) => {
+      if (!current) return false;
+      current(anchor, point);
+      return true;
+    },
+  };
+}
+
+export const ExplorerContextMenuContext =
+  createContext<ExplorerContextMenu | null>(null);
+
+export const isContextMenuKey = (event: { key: string; shiftKey: boolean }) =>
+  event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey);
+
+export function useResourceHasOpenTab(
+  source: ResourceRef | null,
+  includeDescendants: boolean,
+  releasesOpenFile: boolean,
+  checkActiveEditor = false,
+) {
+  return useWorkbenchStore((state) =>
+    source && !releasesOpenFile
+      ? state.tabs.some(
+          (tab) =>
+            (tab.kind === "file" || tab.kind === "diff") &&
+            (includeDescendants
+              ? sameOrDescendantResource(tab.resource, source)
+              : sameResource(tab.resource, source)),
+        ) ||
+        (checkActiveEditor &&
+          sameOrDescendantResource(state.activeEditor?.resource, source))
+      : false,
+  );
+}
 
 export type ExplorerSelectionAction =
   | { kind: "file"; source: ResourceRef }
@@ -90,7 +160,7 @@ export function explorerSelectionAction(
   return { kind: "emptyFolder", source };
 }
 
-export interface ExplorerActionTarget {
+interface ExplorerActionTarget {
   kind: TrashResourceKind;
   source: ResourceRef;
 }

@@ -17,7 +17,7 @@ import {
 import { sameResource } from "../../domain/resourceIdentity";
 import type { DiffLineCommentContext } from "../../domain/attachedContext";
 import type { WorkbenchTab } from "../../domain/workbench";
-import type { CanvasSurfaceOptions } from "../../shared/state/canvasSurfaceTypes";
+import type { CanvasSurfaceOptions } from "../../shared/state/chatArtifactsStore";
 import { Notice } from "../../ui/Notice";
 import { ResourceStateNotice } from "../../ui/ResourceStateNotice";
 import { DiffHunks } from "./DiffHunks";

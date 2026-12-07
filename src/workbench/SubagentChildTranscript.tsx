@@ -1,7 +1,7 @@
 import type { AcpItem } from "../domain/acp";
 import { PrimaryActivities } from "../features/chat/acp/PrimaryActivities";
 import { ItemView } from "../features/chat/acp/TurnActivityItem";
-import { WorkedTurnTerminal } from "../features/chat/acp/WorkedTurnTerminal";
+import { WorkedTurnTerminal } from "../features/chat/acp/WorkedRows";
 import { AnswerActions } from "../features/chat/AnswerActions";
 import { ChevronDown, ChevronRight } from "../ui/leanIcons";
 import {

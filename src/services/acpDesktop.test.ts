@@ -1,5 +1,5 @@
-import { goalMutations } from "./acpGoalMutations";
-import { acpHarnessDesktop, invokeCodexAuth } from "./acpHarnessDesktop";
+import { goalMutations } from "./acpGoalDesktop";
+import { acpHarnessDesktop } from "./acpHarnessDesktop";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type {
@@ -29,7 +29,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: listenMock }));
 
 import { AcpDesktopError, acpDesktop, safeFailure } from "./acpDesktop";
-import { authenticateHarness } from "./acpHarnessAuth";
+import { authenticateHarness } from "../features/harness/refreshHarnessDiscovery";
 import { safePreviewProjectionChanged } from "./acpDesktopPreview";
 import { safeTurn } from "./acpDesktopResponseTurns";
 import { clearTauriInternals, installTauriInternals } from "../test/tauri";
@@ -430,15 +430,15 @@ describe("ACP desktop bridge", () => {
   });
 
   it.each(["signedOut", "signedIn", "recovery"] as const)(
-    "reads a sanitized %s account phase without starting login",
+    "sanitizes a %s Codex account phase and strips secrets at the WebView boundary",
     async (phase) => {
       setDesktopRuntime(true);
       invokeMock.mockImplementation(async (command) => {
-        if (command !== "get_codex_auth")
+        if (command !== "cancel_codex_auth")
           throw new Error("Unexpected mutation");
         return { ...authRequest, phase, revision: "5", token: "discarded" };
       });
-      expect(await invokeCodexAuth("get_codex_auth", authRequest)).toEqual({
+      expect(await acpHarnessDesktop.cancelCodexAuth(authRequest)).toEqual({
         ...authRequest,
         phase,
         revision: "5",

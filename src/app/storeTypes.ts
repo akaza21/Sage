@@ -1,4 +1,5 @@
-import type { ResourceState } from "../domain/resourceState";
+import type { CreateProjectRequest } from "../domain/workbench";
+import type { ResourceState } from "../domain/resourceIdentity";
 import type { SettingsPageId } from "../domain/settingsNavigation";
 import type {
   ArchivedChatSummary,
@@ -43,7 +44,6 @@ import type {
   RepositoryRemoteSlice,
 } from "../features/git/state/types";
 import type { HarnessSlice } from "../features/harness/state/types";
-import type { ProjectSlice } from "./storeSliceTypes";
 
 export type ChatFeatureSlice = ChatSlice &
   NewChatDraftSlice &
@@ -150,4 +150,18 @@ export interface WorkbenchState
   setSidebarView: (view: SidebarView) => void;
   toggleSidebar: () => void;
   openSettings: (page?: SettingsPageId) => Promise<void>;
+}
+
+export interface ProjectSlice {
+  projectGeneration: number;
+  chatLayoutEpoch: number;
+  nativeTransitionEpoch: number;
+  projectTransitioning: boolean;
+  initialize: () => Promise<void>;
+  persistLayout: () => Promise<void>;
+  closeWorkbench: () => Promise<void>;
+  createProject: (request: CreateProjectRequest) => Promise<boolean>;
+  ensureLocalProject: () => Promise<void>;
+  addProjectRoot: () => Promise<void>;
+  switchProject: (projectId: string) => Promise<void>;
 }
