@@ -267,4 +267,159 @@ describe("ChatMarkdownFileRefCache", () => {
       peekChatFileRefCache("proj-1", "root-1", "src/a.ts"),
     ).toBeUndefined();
   });
+
+  it("keeps in-flight and unrelated negative entries intact during a burst of unrelated created notices", async () => {
+    let deliverA!: (value: ResolvedChatFileRef | null) => void;
+    const resolvedA = ref("root-1", "src/a.ts");
+    const spy = vi
+      .spyOn(acpDesktop, "resolveChatFileReference")
+      .mockImplementation((_projectId, dest) => {
+        if (dest === "src/a.ts") {
+          return new Promise((resolve) => {
+            deliverA = resolve;
+          });
+        }
+        return Promise.resolve(null);
+      });
+
+    // Seed an unrelated negative cache entry and an in-flight lookup for src/a.ts.
+    expect(
+      await resolveChatFileRefCached(
+        "proj-1",
+        "root-1",
+        "src/other-missing.ts",
+      ),
+    ).toBeNull();
+    const inFlightA = resolveChatFileRefCached("proj-1", "root-1", "src/a.ts");
+
+    // Simulate a burst of build/install created notices for unrelated files.
+    for (let i = 0; i < 64; i += 1) {
+      publishWorkspaceNotifySearch(
+        notice({
+          projectId: "proj-1",
+          rootId: "root-1",
+          relativePath: `dist/chunk-${i}.js`,
+          kind: "created",
+        }),
+      );
+    }
+    publishWorkspaceNotifySearch(
+      notice({
+        projectId: "proj-1",
+        rootId: "root-1",
+        relativePath: "a.ts",
+        kind: "created",
+      }),
+    );
+
+    // Unrelated burst must not drop the in-flight lookup or unrelated cached nulls.
+    const dedupedA = resolveChatFileRefCached("proj-1", "root-1", "src/a.ts");
+    expect(dedupedA).toBe(inFlightA);
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect(
+      peekChatFileRefCache("proj-1", "root-1", "src/other-missing.ts"),
+    ).toBeNull();
+
+    deliverA(resolvedA);
+    expect(await inFlightA).toEqual(resolvedA);
+    expect(peekChatFileRefCache("proj-1", "root-1", "src/a.ts")).toEqual(
+      resolvedA,
+    );
+  });
+
+  it("evicts only matching negative entries (including line-suffixed and descendant keys) on created", async () => {
+    vi.spyOn(acpDesktop, "resolveChatFileReference").mockResolvedValue(null);
+
+    await resolveChatFileRefCached("proj-1", "root-1", "src/a.ts");
+    await resolveChatFileRefCached("proj-1", "root-1", "src/a.ts:42");
+    await resolveChatFileRefCached("proj-1", "root-1", "src/b.ts");
+    await resolveChatFileRefCached("proj-1", "root-1", "src/dir/nested.ts");
+
+    publishWorkspaceNotifySearch(
+      notice({
+        projectId: "proj-1",
+        rootId: "root-1",
+        relativePath: "src/a.ts",
+        kind: "created",
+      }),
+    );
+
+    expect(
+      peekChatFileRefCache("proj-1", "root-1", "src/a.ts"),
+    ).toBeUndefined();
+    expect(
+      peekChatFileRefCache("proj-1", "root-1", "src/a.ts:42"),
+    ).toBeUndefined();
+    expect(peekChatFileRefCache("proj-1", "root-1", "src/b.ts")).toBeNull();
+    expect(
+      peekChatFileRefCache("proj-1", "root-1", "src/dir/nested.ts"),
+    ).toBeNull();
+
+    // Creating an ancestor directory evicts cached negative descendants.
+    publishWorkspaceNotifySearch(
+      notice({
+        projectId: "proj-1",
+        rootId: "root-1",
+        relativePath: "src/dir",
+        kind: "created",
+      }),
+    );
+    expect(
+      peekChatFileRefCache("proj-1", "root-1", "src/dir/nested.ts"),
+    ).toBeUndefined();
+    expect(peekChatFileRefCache("proj-1", "root-1", "src/b.ts")).toBeNull();
+  });
+
+  it("coalesces rapid resync/ignored bursts per project without disturbing other projects", async () => {
+    let deliverOther!: (value: ResolvedChatFileRef | null) => void;
+    const otherRef = ref("root-2", "src/other.ts");
+    const freshRef = ref("root-1", "src/fresh.ts");
+
+    vi.spyOn(acpDesktop, "resolveChatFileReference").mockImplementation(
+      (projectId, dest) => {
+        if (projectId === "proj-2") {
+          return new Promise((resolve) => {
+            deliverOther = resolve;
+          });
+        }
+        return Promise.resolve(dest === "src/fresh.ts" ? freshRef : null);
+      },
+    );
+
+    await resolveChatFileRefCached("proj-1", "root-1", "src/old.ts");
+    const otherInFlight = resolveChatFileRefCached(
+      "proj-2",
+      "root-2",
+      "src/other.ts",
+    );
+
+    for (let i = 0; i < 16; i += 1) {
+      publishWorkspaceNotifySearch(
+        notice({
+          projectId: "proj-1",
+          kind: i % 2 === 0 ? "resync" : "ignored",
+        }),
+      );
+    }
+
+    expect(
+      peekChatFileRefCache("proj-1", "root-1", "src/old.ts"),
+    ).toBeUndefined();
+
+    // A new lookup resolved before the coalesced microtask sweep stays cached.
+    expect(
+      await resolveChatFileRefCached("proj-1", "root-1", "src/fresh.ts"),
+    ).toEqual(freshRef);
+    await Promise.resolve();
+    expect(peekChatFileRefCache("proj-1", "root-1", "src/fresh.ts")).toEqual(
+      freshRef,
+    );
+
+    // Project 2's in-flight request still resolves and caches cleanly.
+    deliverOther(otherRef);
+    expect(await otherInFlight).toEqual(otherRef);
+    expect(peekChatFileRefCache("proj-2", "root-2", "src/other.ts")).toEqual(
+      otherRef,
+    );
+  });
 });

@@ -6,7 +6,7 @@ import {
   sameResource,
 } from "../../../domain/resourceIdentity";
 import type { ResourceRef } from "../../../domain/resource";
-import { getFileEditorController } from "../editor/fileEditorController";
+import type { FileEditorController } from "../editor/fileEditorController";
 import {
   enqueueEditorOperation,
   storeEditorBridge,
@@ -25,7 +25,14 @@ export const createEditorSlice: StateCreator<
   [],
   EditorSlice
 > = (set, get) => {
-  const editorController = getFileEditorController();
+  let loadedController: FileEditorController | undefined;
+  const loadEditorController = async (): Promise<FileEditorController> => {
+    if (loadedController) return loadedController;
+    const { getFileEditorController } =
+      await import("../editor/fileEditorController");
+    loadedController = getFileEditorController();
+    return loadedController;
+  };
   const editorState = storeEditorBridge(set, get);
   const reportFailure = async (
     error: unknown,
@@ -123,7 +130,7 @@ export const createEditorSlice: StateCreator<
         );
         requestGeneration = request.token;
         return {
-          activeEditor: editorController.loading(resource),
+          activeEditor: { phase: "loading", resource },
           requestGenerations: request.intents,
           requestIntentSequence: request.sequence,
         };
@@ -136,11 +143,24 @@ export const createEditorSlice: StateCreator<
           "file",
           candidate,
         ) && matchesRequestIntent(get(), requestKey, requestGeneration);
+      let editorController: FileEditorController | undefined;
       try {
+        editorController = await loadEditorController();
+        if (!stillLoading(resource)) return;
         await editorController.load(resource, editorState, stillLoading);
       } catch (error) {
         if (!stillLoading(resource)) return;
-        editorController.failLoad(resource, error, editorState);
+        if (editorController) {
+          editorController.failLoad(resource, error, editorState);
+        } else {
+          set({
+            activeEditor: {
+              phase: "error",
+              resource,
+              message: String(error),
+            },
+          });
+        }
       }
     },
 
@@ -155,14 +175,39 @@ export const createEditorSlice: StateCreator<
       ) {
         return;
       }
-      editorController.updateContent(editorState, content, base);
+      if (loadedController) {
+        loadedController.updateContent(editorState, content, base);
+        return;
+      }
+      const bufferContent = editor.document.buffer.content;
+      const unchanged =
+        base?.content === bufferContent
+          ? base.unchanged
+          : content.length === bufferContent.length &&
+            String(content) === bufferContent;
+      editorState.setActiveEditor(
+        {
+          ...editor,
+          content,
+          revision: editor.revision + 1,
+          message: null,
+          details: undefined,
+        },
+        { dirty: unchanged ? editor.document.dirty : true },
+      );
     },
 
     flushActiveEditor: () =>
-      enqueueEditorOperation(() => editorController.flush(editorState)),
+      enqueueEditorOperation(async () => {
+        const active = get().activeEditor;
+        if (!loadedController && (!active || active.phase !== "ready")) return;
+        const ctrl = loadedController ?? (await loadEditorController());
+        await ctrl.flush(editorState);
+      }),
 
     saveActiveEditor: () =>
       runEditorTransition("save", false, async (generation, projectId) => {
+        const editorController = await loadEditorController();
         const savedResource = await enqueueEditorOperation(async () => {
           const s = get();
           if (
@@ -196,8 +241,9 @@ export const createEditorSlice: StateCreator<
       }),
 
     discardActiveEditor: () =>
-      runEditorTransition("discard", false, (generation, projectId) =>
-        enqueueEditorOperation(async () => {
+      runEditorTransition("discard", false, async (generation, projectId) => {
+        const editorController = await loadEditorController();
+        return enqueueEditorOperation(async () => {
           const s = get();
           if (
             s.projectTransitioning ||
@@ -210,7 +256,7 @@ export const createEditorSlice: StateCreator<
             (resource) => activeFileMatches(generation, projectId, resource),
           );
           return document !== null;
-        }),
-      ),
+        });
+      }),
   };
 };

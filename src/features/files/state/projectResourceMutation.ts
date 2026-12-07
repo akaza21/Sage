@@ -2,11 +2,14 @@ import { boundedError } from "../../../domain/errors";
 import {
   parentResource,
   resourceKey,
+  sameOrDescendantResource,
   sameResource,
 } from "../../../domain/resourceIdentity";
 import type {
   BootstrapSnapshot,
   DirectoryListing,
+  TrashProjectResourceResult,
+  TrashResourceKind,
 } from "../../../domain/project";
 import type { ResourceRef } from "../../../domain/resource";
 import { getWorkbenchPorts } from "../../../ports/workbenchRuntime";
@@ -262,4 +265,116 @@ export async function projectResourceMutation<
       });
     }
   }
+}
+
+const hasOpenResource = (s: WorkbenchState, source: ResourceRef) =>
+  s.tabs.some(
+    (t) =>
+      (t.kind === "file" || t.kind === "diff") &&
+      sameOrDescendantResource(t.resource, source),
+  ) || sameOrDescendantResource(s.activeEditor?.resource, source);
+
+export async function runTrashProjectResource(
+  set: Set,
+  get: Get,
+  source: ResourceRef,
+  kind: TrashResourceKind,
+  trashLabel: string,
+  validateTrash: (
+    result: TrashProjectResourceResult,
+    expected: {
+      projectId: string;
+      projectGeneration: number;
+      transitionEpoch: number;
+      source: ResourceRef;
+    },
+  ) => Pick<TrashProjectResourceResult, "outcome" | "resourceConfirmed">,
+): Promise<boolean> {
+  return projectResourceMutation(get, set, {
+    source,
+    isValidSource: (sourceEntry, sourceListing) =>
+      (kind === "file" && sourceEntry?.kind === "file") ||
+      (kind === "emptyFolder" &&
+        sourceEntry?.kind === "directory" &&
+        sourceListing?.phase === "ready" &&
+        !sourceListing.value.truncated &&
+        sourceListing.value.entries.length === 0),
+    invalidSourceError:
+      "Select one visible closed file or empty folder in an available project root.",
+    hasOpenResource: (state) => hasOpenResource(state, source),
+    openResourceError: `Close file and diff tabs for the resource and its descendants before moving it to the ${trashLabel}.`,
+    getRequestGeneration: (state) => state.resourceTrashRequestGeneration,
+    isInFlight: (state, reqGen) =>
+      state.resourceTrashInFlight &&
+      state.resourceTrashRequestGeneration === reqGen,
+    setStart: (reqGen) => ({
+      resourceTrashInFlight: true,
+      resourceTrashError: null,
+      resourceTrashNotice: null,
+      resourceTrashRequestGeneration: reqGen,
+    }),
+    setError: (message) => ({ resourceTrashError: message }),
+    setClearInFlight: () => ({ resourceTrashInFlight: false }),
+    preload: async () => undefined,
+    execute: ({
+      projectId,
+      projectGeneration,
+      transitionEpoch,
+      currentLayout,
+    }) =>
+      getWorkbenchPorts().project.trashProjectResource({
+        projectId,
+        projectGeneration,
+        expectedTransitionEpoch: transitionEpoch,
+        source,
+        kind,
+        currentLayout,
+      }),
+    commit: async (
+      result,
+      { projectId, projectGeneration, transitionEpoch, parent },
+    ) => {
+      const validated = validateTrash(result, {
+        projectId,
+        projectGeneration,
+        transitionEpoch,
+        source,
+      });
+      if (validated.outcome === "unsupported") {
+        set({
+          resourceTrashInFlight: false,
+          projectTransitioning: false,
+          resourceTrashError: result.warning,
+        });
+        return false;
+      }
+      set((cur) => ({
+        ...projectResourceMutationState(cur, result, {
+          parent: result.parent,
+          confirmedSelection: result.parent,
+          expandedDirectories: withoutResourceHierarchy(
+            cur.expandedDirectories,
+            result.source,
+          ),
+        }),
+        projectGeneration: nextProjectGeneration(projectGeneration),
+        projectTransitioning: false,
+        resourceTrashInFlight: false,
+        resourceTrashError: null,
+        resourceTrashNotice: result.warning,
+      }));
+      if (validated.outcome === "effectUnknown") {
+        await Promise.all([
+          get().loadDirectory(parent),
+          get().refreshRepository(),
+        ]);
+      } else if (
+        !result.snapshot ||
+        result.snapshot.repositories.roots.length === 0
+      ) {
+        void get().refreshRepository();
+      }
+      return true;
+    },
+  });
 }

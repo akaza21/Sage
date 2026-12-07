@@ -11,6 +11,7 @@ export default defineConfig({
     "**/*.visual.ts",
     "**/agent-turn-journeys.spec.ts",
     "**/chat-performance-budgets.spec.ts",
+    "**/editor-scroll-budget.spec.ts",
   ],
   snapshotPathTemplate:
     "{testDir}/workbench.visual.spec.ts-snapshots/{arg}-{projectName}-{platform}{ext}",
