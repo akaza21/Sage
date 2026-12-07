@@ -291,7 +291,7 @@ fn another_volume_uses_its_own_trash_directory_per_the_specification() {
     use std::os::unix::fs::PermissionsExt;
 
     let fixture = Fixture::new();
-    let top = fixture.base.join("top");
+    let top = fixture._base.join("top");
     let volume = |path: &std::path::Path| fs::metadata(path).unwrap().dev();
     let open = |path: &std::path::Path| fs::File::open(path).unwrap();
 
@@ -317,7 +317,7 @@ fn another_volume_uses_its_own_trash_directory_per_the_specification() {
     fs::remove_dir_all(&private).unwrap();
     fs::remove_dir_all(top.join(".Trash")).unwrap();
 
-    let elsewhere = fixture.base.join("elsewhere");
+    let elsewhere = fixture._base.join("elsewhere");
     fs::create_dir(&elsewhere).unwrap();
     std::os::unix::fs::symlink(&elsewhere, &private).unwrap();
     assert!(freedesktop::topdir_trash(&open(&top), volume(&top)).is_none());

@@ -210,8 +210,7 @@ fn refuses_protected_folders_and_leaves_them_alone() {
 #[test]
 fn refuses_a_file_reached_through_a_link() {
     let fixture = Fixture::new();
-    let outside = std::env::temp_dir().join(format!("sage-replace-outside-{}", Uuid::new_v4()));
-    fs::create_dir_all(&outside).unwrap();
+    let outside = sage_test_support::temp_dir::TestTempDir::new("sage-replace-outside");
     fs::write(outside.join("target.txt"), "old\n").unwrap();
     std::os::unix::fs::symlink(outside.join("target.txt"), fixture.root.join("link.txt")).unwrap();
     let resource = ResourceRef {
@@ -226,7 +225,6 @@ fn refuses_a_file_reached_through_a_link() {
         fs::read_to_string(outside.join("target.txt")).unwrap(),
         "old\n"
     );
-    fs::remove_dir_all(outside).unwrap();
 }
 
 #[test]

@@ -16,7 +16,7 @@ struct WatchTest {
     notices: Receiver<EditorExternalWatchKind>,
     completed: Receiver<std::io::Result<()>>,
     worker: Option<JoinHandle<()>>,
-    directory: sage_test_support::temp_dir::TestTempDir,
+    _directory: sage_test_support::temp_dir::TestTempDir,
 }
 
 impl WatchTest {
@@ -56,7 +56,7 @@ impl WatchTest {
             notices: receive_notice,
             completed: receive_completion,
             worker: Some(worker),
-            directory,
+            _directory: directory,
         };
         receive_ready
             .recv_timeout(WAIT)

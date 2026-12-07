@@ -431,10 +431,8 @@ mod tests {
 
     #[test]
     fn a_hard_link_under_a_case_variant_is_a_collision() {
-        let dir =
-            Dir(std::env::temp_dir().join(format!("sage-rename-case-{}", uuid::Uuid::new_v4())));
-        let root = &dir.0;
-        std::fs::create_dir_all(root).unwrap();
+        let dir = sage_test_support::temp_dir::TestTempDir::new("sage-rename-case");
+        let root = dir.path();
         std::fs::write(root.join("a.rs"), "held\n").unwrap();
         let parent = File::open(root).unwrap();
         let held = identity(&root.join("a.rs"));
