@@ -74,6 +74,7 @@ const hooks = vi.hoisted(() => ({
     clearError: vi.fn(),
     modeError: null as string | null,
     modeChanging: false,
+    pendingPrompt: null as string | null,
   },
 }));
 
@@ -3183,7 +3184,7 @@ describe("ChatSurface ACP resource integration", () => {
     };
     rerender(<ChatSurface />);
 
-    expect(scrollTo).toHaveBeenCalledWith({ behavior: "smooth", top: 600 });
+    expect(scrollTo).toHaveBeenCalledWith({ behavior: "auto", top: 600 });
   });
 
   it("follows without smooth motion when reduced motion is requested", () => {
@@ -3201,13 +3202,11 @@ describe("ChatSurface ACP resource integration", () => {
     measureTranscript({ scrollTop: 600 });
     scrollTo.mockClear();
 
-    hooks.page = {
-      ...hooks.page!,
-      projectionRevision: "3" as never,
-    };
+    hooks.actions.pendingPrompt = "Reduced motion send";
     rerender(<ChatSurface />);
 
     expect(scrollTo).toHaveBeenCalledWith({ behavior: "auto", top: 600 });
+    hooks.actions.pendingPrompt = null;
   });
 
   it("stops following when the reader scrolls away and offers a return to latest", () => {

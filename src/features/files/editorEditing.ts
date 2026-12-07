@@ -90,7 +90,6 @@ const editingKey = (
   ...extra,
 });
 
-/** A test keeps these chords equal to `EDITOR_EDITING_BINDINGS`. */
 export const EDITING_KEYS: readonly (KeyBinding & {
   id: string;
   key: string;
@@ -115,34 +114,24 @@ export const EDITING_KEYS: readonly (KeyBinding & {
   editingKey("editor.unfold", "Mod-Shift-]", unfoldCode, { mac: "Mod-Alt-]" }),
 ];
 
-/**
- * On macOS Shift+Option+A types "Å", and CodeMirror matches Option chords by
- * the typed character, so the block comment chord goes by the physical key.
- */
 const macBlockComment: KeyBinding = {
-  any: (view, event) => {
+  any: (view, e) => {
     const chord =
-      event.code === "KeyA" &&
-      event.shiftKey &&
-      event.altKey &&
-      !event.metaKey &&
-      !event.ctrlKey &&
+      e.code === "KeyA" &&
+      e.shiftKey &&
+      e.altKey &&
+      !e.metaKey &&
+      !e.ctrlKey &&
       usesMetaModifier();
-    // Handled even without block comment syntax, so "Å" is never typed.
     if (chord) toggleBlockComment(view);
     return chord;
   },
 };
 
 const toggleWordWrapKey: KeyBinding = {
-  any: (_view, event) => {
-    const match =
-      event.code === "KeyZ" &&
-      event.altKey &&
-      !event.shiftKey &&
-      !event.metaKey &&
-      !event.ctrlKey;
-    if (!match) return false;
+  any: (_view, e) => {
+    if (e.code !== "KeyZ" || !e.altKey || e.shiftKey || e.metaKey || e.ctrlKey)
+      return false;
     const store = useEditorSettingsStore.getState();
     store.setSettings({
       "editor.wordWrap": !store.settings["editor.wordWrap"],
@@ -158,11 +147,8 @@ export const OCCURRENCE_DELAY_MS = 250;
 
 const refreshFoldArrows = StateEffect.define<null>();
 
-function hasEffect(update: ViewUpdate, type: StateEffectType<null>) {
-  return update.transactions.some((transaction) =>
-    transaction.effects.some((effect) => effect.is(type)),
-  );
-}
+const hasEffect = (update: ViewUpdate, type: StateEffectType<null>) =>
+  update.transactions.some((t) => t.effects.some((e) => e.is(type)));
 
 function pause(
   view: EditorView,
@@ -191,11 +177,9 @@ class FoldArrow extends GutterMarker {
   constructor(readonly open: boolean) {
     super();
   }
-
   eq(other: GutterMarker) {
     return other instanceof FoldArrow && other.open === this.open;
   }
-
   toDOM() {
     const marker = document.createElement("span");
     marker.className = "cm-foldMarker";
@@ -216,8 +200,14 @@ function foldOnLine(state: EditorState, from: number, to: number) {
 }
 
 function buildArrows(view: EditorView) {
+  const ranges = view.visibleRanges;
+  if (ranges.length === 0) return RangeSet.empty;
   const builder = new RangeSetBuilder<GutterMarker>();
+  let r = 0;
   for (const line of view.viewportLineBlocks) {
+    while (r < ranges.length && ranges[r]!.to < line.from) r += 1;
+    if (r >= ranges.length) break;
+    if (line.to < ranges[r]!.from) continue;
     const arrow = foldOnLine(view.state, line.from, line.to)
       ? CAN_UNFOLD
       : foldable(view.state, line.from, line.to)
@@ -262,106 +252,75 @@ const foldArrows = ViewPlugin.fromClass(
   },
 );
 
-function foldsEdited(update: ViewUpdate) {
-  return (
-    foldedRanges(update.startState).size !== foldedRanges(update.state).size ||
-    update.transactions.some((transaction) =>
-      transaction.effects.some(
-        (effect) => effect.is(foldEffect) || effect.is(unfoldEffect),
-      ),
-    )
+const foldsEdited = (update: ViewUpdate) =>
+  foldedRanges(update.startState).size !== foldedRanges(update.state).size ||
+  update.transactions.some((t) =>
+    t.effects.some((e) => e.is(foldEffect) || e.is(unfoldEffect)),
   );
-}
 
-function treeMoved(update: ViewUpdate) {
-  return (
-    syntaxTree(update.startState) !== syntaxTree(update.state) ||
-    update.startState.facet(language) !== update.state.facet(language)
-  );
-}
+const treeMoved = (update: ViewUpdate) =>
+  syntaxTree(update.startState) !== syntaxTree(update.state) ||
+  update.startState.facet(language) !== update.state.facet(language);
 
-function foldGutter(): Extension {
-  return [
-    foldArrows,
-    // Low precedence places fold arrows after the line numbers.
-    Prec.low(
-      gutter({
-        class: "cm-foldGutter",
-        markers: (view) => view.plugin(foldArrows)?.arrows ?? RangeSet.empty,
-        initialSpacer: () => CAN_UNFOLD,
-        domEventHandlers: {
-          click: (view, line) => {
-            const folded = foldOnLine(view.state, line.from, line.to);
-            if (folded) {
-              view.dispatch({ effects: unfoldEffect.of(folded) });
-              return true;
-            }
-            const range = foldable(view.state, line.from, line.to);
-            if (!range) return false;
-            view.dispatch({ effects: foldEffect.of(range) });
+const foldGutter = (): Extension => [
+  foldArrows,
+  // Low precedence places fold arrows after the line numbers.
+  Prec.low(
+    gutter({
+      class: "cm-foldGutter",
+      markers: (view) => view.plugin(foldArrows)?.arrows ?? RangeSet.empty,
+      initialSpacer: () => CAN_UNFOLD,
+      domEventHandlers: {
+        click: (view, line) => {
+          const folded = foldOnLine(view.state, line.from, line.to);
+          if (folded) {
+            view.dispatch({ effects: unfoldEffect.of(folded) });
             return true;
-          },
+          }
+          const range = foldable(view.state, line.from, line.to);
+          if (!range) return false;
+          view.dispatch({ effects: foldEffect.of(range) });
+          return true;
         },
-      }),
-    ),
-    codeFolding(),
-  ];
-}
+      },
+    }),
+  ),
+  codeFolding(),
+];
 
-/**
- * CodeMirror's match highlighter rescans the visible text on every change, so
- * the first keystroke switches it off and it returns once typing pauses.
- */
 const occurrenceSlot = new Compartment();
 const OCCURRENCES = highlightSelectionMatches({
   highlightWordAroundCursor: true,
 });
 const occurrences: Extension = [
   occurrenceSlot.of(OCCURRENCES),
-  EditorState.transactionExtender.of((transaction) =>
-    transaction.docChanged &&
-    occurrenceSlot.get(transaction.startState) === OCCURRENCES
+  EditorState.transactionExtender.of((t) =>
+    t.docChanged && occurrenceSlot.get(t.startState) === OCCURRENCES
       ? { effects: occurrenceSlot.reconfigure([]) }
       : null,
   ),
-  ViewPlugin.fromClass(
-    class {
-      private readonly pause: ReturnType<typeof pause>;
-
-      constructor(view: EditorView) {
-        this.pause = pause(view, OCCURRENCE_DELAY_MS, () =>
-          occurrenceSlot.reconfigure(OCCURRENCES),
-        );
-      }
-
-      update(update: ViewUpdate) {
-        if (update.docChanged) this.pause.schedule();
-      }
-
-      destroy() {
-        this.pause.cancel();
-      }
-    },
-  ),
+  ViewPlugin.define((view) => {
+    const p = pause(view, OCCURRENCE_DELAY_MS, () =>
+      occurrenceSlot.reconfigure(OCCURRENCES),
+    );
+    return {
+      update: (u: ViewUpdate) => {
+        if (u.docChanged) p.schedule();
+      },
+      destroy: () => p.cancel(),
+    };
+  }),
 ];
 
-/**
- * CodeMirror's drawn cursors cost about 3 ms a keystroke in a 1 MiB File, so
- * a single cursor stays the browser's own caret and the drawn layer joins
- * only while there are several cursors to show.
- */
 const cursorDrawing = new Compartment();
 const DRAWN_CURSORS = drawSelection();
-const drawCursorsWhenSeveral = EditorState.transactionExtender.of(
-  (transaction) => {
-    const several = transaction.newSelection.ranges.length > 1;
-    const drawn = cursorDrawing.get(transaction.startState) === DRAWN_CURSORS;
-    if (several === drawn) return null;
-    return {
-      effects: cursorDrawing.reconfigure(several ? DRAWN_CURSORS : []),
-    };
-  },
-);
+const drawCursorsWhenSeveral = EditorState.transactionExtender.of((t) => {
+  const several = t.newSelection.ranges.length > 1;
+  const drawn = cursorDrawing.get(t.startState) === DRAWN_CURSORS;
+  return several === drawn
+    ? null
+    : { effects: cursorDrawing.reconfigure(several ? DRAWN_CURSORS : []) };
+});
 
 export function editingExtensions(
   editing: EditorEditing,
@@ -410,16 +369,23 @@ export function indentGuides(tabSize: number): Extension {
   const step = Math.max(1, tabSize);
   const paint = (v: EditorView): DecorationSet => {
     const b = new RangeSetBuilder<Decoration>();
+    const doc = v.state.doc;
     let seen = -1;
-    for (const block of v.viewportLineBlocks) {
-      if (block.from <= seen) continue;
-      seen = block.from;
-      const m = v.state.doc.lineAt(block.from).text.match(/^[ \t]+(?=\S)/)?.[0];
-      if (!m) continue;
-      for (let j = 0, col = 0; j < m.length && j < 160; j++) {
-        if (col % step === 0)
-          b.add(block.from + j, block.from + j + 1, guideMark);
-        col += m[j] === "\t" ? step - (col % step) : 1;
+    for (const { from, to } of v.visibleRanges) {
+      for (let pos = from; pos <= to;) {
+        const line = doc.lineAt(pos);
+        pos = line.to + 1;
+        if (line.from <= seen) continue;
+        seen = line.from;
+        const t = line.text;
+        let ws = 0;
+        while (ws < t.length && (t[ws] === " " || t[ws] === "\t")) ws++;
+        if (ws === 0 || ws === t.length) continue;
+        for (let j = 0, col = 0, end = Math.min(ws, 160); j < end; j++) {
+          if (col % step === 0)
+            b.add(line.from + j, line.from + j + 1, guideMark);
+          col += t[j] === "\t" ? step - (col % step) : 1;
+        }
       }
     }
     return b.finish();

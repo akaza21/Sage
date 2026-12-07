@@ -183,3 +183,31 @@ export function resizeAgentChatSplit({
     Math.max(AGENT_CHAT_SPLIT_MIN, percentage),
   );
 }
+
+const SPLIT_VAR = "--agent-chat-split";
+const splitColumns = (value: number) =>
+  `minmax(0,${value}fr) 8px minmax(0,${100 - value}fr)`;
+
+export function previewAgentChatSplit(
+  panes: HTMLDivElement,
+  splitter: HTMLDivElement,
+  value: number,
+): void {
+  splitter.setAttribute("aria-valuenow", String(value));
+  panes.style.setProperty(SPLIT_VAR, `${value}%`);
+  panes.style.gridTemplateColumns = splitColumns(value);
+}
+
+export function clearAgentChatSplitPreview(
+  panes: HTMLDivElement | null,
+  restore?: number,
+  splitter?: HTMLDivElement | null,
+): void {
+  if (panes) {
+    panes.style.removeProperty(SPLIT_VAR);
+    if (restore !== undefined)
+      panes.style.gridTemplateColumns = splitColumns(restore);
+  }
+  if (restore !== undefined)
+    splitter?.setAttribute("aria-valuenow", String(restore));
+}

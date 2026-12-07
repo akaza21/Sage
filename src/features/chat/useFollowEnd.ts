@@ -10,43 +10,35 @@ const FOLLOW_END_THRESHOLD_PX = 64;
 
 export const JUMP_DURATION_MS = 320;
 
-function followEndScrollBehavior(): ScrollBehavior {
-  return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+const followEndScrollBehavior = (): ScrollBehavior =>
+  window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
     ? "auto"
     : "smooth";
-}
 
-function scrollTranscript(
+const scrollTranscript = (
   transcript: HTMLElement,
   top: number,
   behavior: ScrollBehavior,
-) {
-  if (typeof transcript.scrollTo === "function")
-    transcript.scrollTo({ behavior, top });
-  else transcript.scrollTop = top;
-}
+) =>
+  typeof transcript.scrollTo === "function"
+    ? transcript.scrollTo({ behavior, top })
+    : (transcript.scrollTop = top);
 
-function transcriptIsAtEnd(
-  transcript: Pick<HTMLElement, "clientHeight" | "scrollHeight" | "scrollTop">,
-): boolean {
-  return distanceFromEnd(transcript) <= FOLLOW_END_THRESHOLD_PX;
-}
-
-function distanceFromEnd(
-  transcript: Pick<HTMLElement, "clientHeight" | "scrollHeight" | "scrollTop">,
-): number {
-  return (
-    transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight
-  );
-}
-
-function isAt(transcript: Pick<HTMLElement, "scrollTop">, top: number | null) {
-  return top !== null && Math.abs(transcript.scrollTop - top) <= 1;
-}
+type ScrollBox = Pick<
+  HTMLElement,
+  "clientHeight" | "scrollHeight" | "scrollTop"
+>;
+const distanceFromEnd = (t: ScrollBox) =>
+  t.scrollHeight - t.scrollTop - t.clientHeight;
+const transcriptIsAtEnd = (t: ScrollBox) =>
+  distanceFromEnd(t) <= FOLLOW_END_THRESHOLD_PX;
+const isAt = (t: Pick<HTMLElement, "scrollTop">, top: number | null) =>
+  top !== null && Math.abs(t.scrollTop - top) <= 1;
 
 export function useFollowEnd({
   ownerKey,
   revision,
+  sendKey = null,
   running = false,
   transcriptRef,
   contentRef,
@@ -54,6 +46,7 @@ export function useFollowEnd({
 }: {
   ownerKey: string;
   revision: string | number | undefined;
+  sendKey?: string | number | null;
   running?: boolean;
   transcriptRef: RefObject<HTMLElement | null>;
   contentRef: RefObject<HTMLElement | null>;
@@ -79,6 +72,8 @@ export function useFollowEnd({
   const lastScrollTopRef = useRef(0);
   const followingEndRef = useRef(followingEnd);
   const navigationPausedRef = useRef(false);
+  const prevSendKeyRef = useRef<string | number | null>(sendKey);
+  const prevOwnerRef = useRef(ownerKey);
   // Content height while the reader last followed the end.
   const followedHeightRef = useRef(Infinity);
 
@@ -106,9 +101,8 @@ export function useFollowEnd({
     (following: boolean) => {
       followingEndRef.current = following;
       const next = `${ownerKey}:${following ? 1 : 0}`;
-      if (followKeyRef.current === next) return;
-      followKeyRef.current = next;
-      setFollowKey(next);
+      if (followKeyRef.current !== next)
+        setFollowKey((followKeyRef.current = next));
     },
     [ownerKey],
   );
@@ -120,20 +114,17 @@ export function useFollowEnd({
           : visible
             ? `${ownerKey}:1`
             : "";
-      if (jumpKeyRef.current === next) return;
-      jumpKeyRef.current = next;
-      setJumpKey(next);
+      if (jumpKeyRef.current !== next) setJumpKey((jumpKeyRef.current = next));
     },
     [ownerKey],
   );
   const jumpFor = useCallback(
-    (transcript: HTMLElement) =>
-      running && transcript.scrollHeight > followedHeightRef.current
+    (t: HTMLElement) =>
+      running && t.scrollHeight > followedHeightRef.current
         ? ("activity" as const)
-        : distanceFromEnd(transcript) > transcript.clientHeight,
+        : distanceFromEnd(t) > t.clientHeight,
     [running],
   );
-
   const anchorToEnd = useCallback(
     (behavior: ScrollBehavior) => {
       const transcript = transcriptRef.current;
@@ -200,53 +191,52 @@ export function useFollowEnd({
     };
     const wheel = (event: WheelEvent) =>
       movesTranscriptUp(event) ? navigate() : readerInput();
-    transcript.addEventListener("wheel", wheel, { passive: true });
-    transcript.addEventListener("pointerdown", readerInput);
-    transcript.addEventListener("touchstart", readerInput, { passive: true });
-    transcript.addEventListener("keydown", readerInput);
-    transcript.addEventListener("toggle", onToggle, true);
-    transcript.addEventListener("sage-chat-navigation", navigate);
+    const listeners: [
+      string,
+      EventListener,
+      (AddEventListenerOptions | boolean)?,
+    ][] = [
+      ["wheel", wheel as EventListener, { passive: true }],
+      ["pointerdown", readerInput],
+      ["touchstart", readerInput, { passive: true }],
+      ["keydown", readerInput],
+      ["toggle", onToggle, true],
+      ["sage-chat-navigation", navigate],
+    ];
+    for (const [type, fn, opts] of listeners)
+      transcript.addEventListener(type, fn, opts);
     return () => {
-      transcript.removeEventListener("wheel", wheel);
-      transcript.removeEventListener("pointerdown", readerInput);
-      transcript.removeEventListener("touchstart", readerInput);
-      transcript.removeEventListener("keydown", readerInput);
-      transcript.removeEventListener("toggle", onToggle, true);
-      transcript.removeEventListener("sage-chat-navigation", navigate);
+      for (const [type, fn, opts] of listeners)
+        transcript.removeEventListener(type, fn, opts);
     };
   }, [interruptJump, running, setFollow, transcriptRef]);
 
   useEffect(() => {
+    const ownerChanged = prevOwnerRef.current !== ownerKey;
+    const explicitSend =
+      !ownerChanged && sendKey !== null && sendKey !== prevSendKeyRef.current;
+    prevOwnerRef.current = ownerKey;
+    prevSendKeyRef.current = sendKey;
     // A jump drives its own travel; a native smooth scroll would fight it.
     if (!followingEnd || jumpingRef.current) return;
-    anchorToEnd(followEndScrollBehavior());
-  }, [anchorToEnd, followingEnd, revision]);
+    anchorToEnd(explicitSend ? followEndScrollBehavior() : "auto");
+  }, [anchorToEnd, followingEnd, ownerKey, revision, sendKey]);
 
   useEffect(() => {
-    if (typeof ResizeObserver === "undefined") return;
-    const transcript = transcriptRef.current;
-    if (!transcript) return;
-
+    if (typeof ResizeObserver === "undefined" || !transcriptRef.current) return;
     const observer = new ResizeObserver(() => {
       const current = transcriptRef.current;
-      if (!current) return;
-      if (jumpingRef.current) return;
-      if (!followingEndRef.current) {
-        setJump(jumpFor(current));
-        return;
-      }
+      if (!current || jumpingRef.current) return;
+      if (!followingEndRef.current) return setJump(jumpFor(current));
       followedHeightRef.current = current.scrollHeight;
-      // Keep stale smooth steps protected until the anchor actually lands.
       if (distanceFromEnd(current) <= 1) {
         anchoringRef.current = false;
         return;
       }
       anchorToEnd("auto");
     });
-    observer.observe(transcript);
-    const content = contentRef.current;
-    if (content) observer.observe(content);
-
+    observer.observe(transcriptRef.current);
+    if (contentRef.current) observer.observe(contentRef.current);
     return () => observer.disconnect();
   }, [anchorToEnd, contentRef, jumpFor, running, setJump, transcriptRef]);
 

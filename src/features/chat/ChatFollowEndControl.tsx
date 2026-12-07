@@ -5,6 +5,7 @@ import { useFollowEnd } from "./useFollowEnd";
 export const ChatFollowEndControl = memo(function ChatFollowEndControl({
   ownerKey,
   revision,
+  sendKey,
   running,
   transcriptRef,
   contentRef,
@@ -12,6 +13,7 @@ export const ChatFollowEndControl = memo(function ChatFollowEndControl({
 }: {
   ownerKey: string;
   revision: string | number | undefined;
+  sendKey?: string | number | null;
   running?: boolean;
   transcriptRef: RefObject<HTMLDivElement | null>;
   contentRef: RefObject<HTMLDivElement | null>;
@@ -20,6 +22,7 @@ export const ChatFollowEndControl = memo(function ChatFollowEndControl({
   const { showJumpToLatest, updateFollowEnd, jumpToLatest } = useFollowEnd({
     ownerKey,
     revision,
+    sendKey,
     running,
     transcriptRef,
     contentRef,

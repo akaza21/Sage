@@ -1056,4 +1056,92 @@ describe("useFollowEnd", () => {
     expect(view.result.current.followingEnd).toBe(true);
     expect(view.result.current.showJumpToLatest).not.toBe("activity");
   });
+
+  it("uses instant auto scroll for streaming growth and reserves smooth scroll for explicit send", () => {
+    const transcript = document.createElement("div");
+    const content = document.createElement("div");
+    const end = document.createElement("div");
+    transcript.append(content, end);
+    document.body.append(transcript);
+    measure(transcript, {
+      clientHeight: 400,
+      scrollHeight: 1200,
+      scrollTop: 780,
+    });
+    const scrollTo = vi.fn();
+    transcript.scrollTo = scrollTo as unknown as HTMLElement["scrollTo"];
+
+    const view = renderHook(
+      ({
+        revision,
+        sendKey = null,
+      }: {
+        revision: string;
+        sendKey?: string | null;
+      }) =>
+        useFollowEnd({
+          ownerKey: "chat-1",
+          revision,
+          sendKey,
+          running: true,
+          transcriptRef: { current: transcript },
+          contentRef: { current: content },
+          endRef: { current: end },
+        }),
+      { initialProps: { revision: "0:1", sendKey: null as string | null } },
+    );
+    expect(scrollTo).toHaveBeenLastCalledWith({ behavior: "auto", top: 800 });
+
+    // Streaming growth revision -> instant auto scroll.
+    scrollTo.mockClear();
+    measure(transcript, {
+      clientHeight: 400,
+      scrollHeight: 1400,
+      scrollTop: 800,
+    });
+    view.rerender({ revision: "0:2", sendKey: null });
+    expect(scrollTo).toHaveBeenLastCalledWith({ behavior: "auto", top: 1000 });
+
+    // Explicit user send (sendKey transitions to new prompt) -> smooth.
+    scrollTo.mockClear();
+    measure(transcript, {
+      clientHeight: 400,
+      scrollHeight: 1550,
+      scrollTop: 1000,
+    });
+    view.rerender({ revision: "0:2:1", sendKey: "Send one" });
+    expect(scrollTo).toHaveBeenLastCalledWith({
+      behavior: "smooth",
+      top: 1150,
+    });
+
+    // Subsequent streaming while same sendKey is still active -> auto.
+    scrollTo.mockClear();
+    measure(transcript, {
+      clientHeight: 400,
+      scrollHeight: 1700,
+      scrollTop: 1150,
+    });
+    view.rerender({ revision: "0:3:1", sendKey: "Send one" });
+    expect(scrollTo).toHaveBeenLastCalledWith({ behavior: "auto", top: 1300 });
+
+    // Reduced motion downgrades an explicit send from smooth to auto.
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn(
+        (query) =>
+          ({
+            matches: query === "(prefers-reduced-motion: reduce)",
+          }) as MediaQueryList,
+      ),
+    );
+    scrollTo.mockClear();
+    measure(transcript, {
+      clientHeight: 400,
+      scrollHeight: 1850,
+      scrollTop: 1300,
+    });
+    view.rerender({ revision: "0:4:1", sendKey: "Send two" });
+    expect(scrollTo).toHaveBeenLastCalledWith({ behavior: "auto", top: 1450 });
+  });
 });

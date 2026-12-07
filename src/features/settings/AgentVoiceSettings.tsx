@@ -22,26 +22,22 @@ interface VoiceInputDevice {
   isDefault: boolean;
 }
 
-const IDLE_PRESETS: ReadonlyArray<{
-  value: string;
-  label: string;
-  secs: number | null;
-}> = [
+const IDLE_PRESETS = [
   { value: "0", label: "Immediately (0 s)", secs: 0 },
   { value: "60", label: "1 minute", secs: 60 },
   { value: "300", label: "5 minutes (Default)", secs: 300 },
   { value: "900", label: "15 minutes", secs: 900 },
   { value: "never", label: "Never", secs: null },
-];
+] as const;
 
-function idleSelectValue(secs: number | null | undefined): string {
-  if (secs === null) return "never";
-  if (secs === 0 || secs === 60 || secs === 300 || secs === 900)
-    return String(secs);
-  return "300";
-}
+const idleSelectValue = (secs: number | null | undefined) =>
+  secs === null
+    ? "never"
+    : secs === 0 || secs === 60 || secs === 300 || secs === 900
+      ? String(secs)
+      : "300";
 
-const refreshAfterDownload = () =>
+const refreshVoice = () =>
   loadVoiceRuntime().then((m) => m.refreshVoiceStatus(invokeNative));
 
 export default function AgentVoiceSettings() {
@@ -50,9 +46,6 @@ export default function AgentVoiceSettings() {
   const downloading = useVoiceStatusStore((s) => s.downloading);
   const progress = useVoiceStatusStore((s) => s.downloadProgress);
   const snapshot = useVoiceStatusStore((s) => s.snapshot);
-  const refresh = () =>
-    loadVoiceRuntime().then((m) => m.refreshVoiceStatus(invokeNative));
-
   const [devices, setDevices] = useState<VoiceInputDevice[]>([]);
   const [testingMic, setTestingMic] = useState(false);
   const [micLevel, setMicLevel] = useState(0);
@@ -60,17 +53,14 @@ export default function AgentVoiceSettings() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    void ensureVoiceDownloadListener(refreshAfterDownload);
-    void loadVoiceRuntime().then((m) => m.refreshVoiceStatus(invokeNative));
+    void ensureVoiceDownloadListener(refreshVoice);
+    void refreshVoice();
     if (!isTauriRuntime()) return;
     let active = true;
-    void invokeNative<VoiceInputDevice[]>("list_voice_input_devices")
-      .then((list) => {
-        if (active) setDevices(list);
-      })
-      .catch(() => {
-        // Leave device list empty if enumeration fails.
-      });
+    void invokeNative<VoiceInputDevice[]>("list_voice_input_devices").then(
+      (list) => active && setDevices(list),
+      () => undefined,
+    );
     return () => {
       active = false;
     };
@@ -85,9 +75,14 @@ export default function AgentVoiceSettings() {
       try {
         const listen = await loadNativeListen();
         if (!active) return;
-        unlisten = await listen<{ rms: number }>("voice-level", (event) => {
+        const stop = await listen<{ rms: number }>("voice-level", (event) => {
           if (active) setMicLevel(Math.min(1, event.payload.rms * 4));
         });
+        if (!active) {
+          stop();
+          return;
+        }
+        unlisten = stop;
       } catch {
         // Ignore listener failure.
       }
@@ -106,72 +101,54 @@ export default function AgentVoiceSettings() {
     idleUnloadSecs: 300,
   };
 
-  const updatePrefs = async (patch: Partial<VoicePreferences>) => {
+  const runVoiceAction = async (
+    task: () => Promise<void>,
+    fallback: string,
+    busy?: string,
+  ) => {
     if (!isTauriRuntime()) return;
+    if (busy) setBusyAction(busy);
     setError(null);
-    const next: VoicePreferences = { ...prefs, ...patch };
     try {
+      await task();
+    } catch (cause) {
+      setError(typeof cause === "string" ? cause : fallback);
+    } finally {
+      if (busy) setBusyAction(null);
+    }
+  };
+
+  const updatePrefs = (patch: Partial<VoicePreferences>) =>
+    runVoiceAction(async () => {
       await invokeNative<VoicePreferences>("set_voice_preferences", {
-        preferences: next,
+        preferences: { ...prefs, ...patch },
       });
-      await refresh();
-    } catch (cause) {
-      setError(
-        typeof cause === "string" ? cause : "Could not save voice preferences.",
-      );
-    }
-  };
+      await refreshVoice();
+    }, "Could not save voice preferences.");
 
-  const handleDeleteModel = async () => {
-    if (!isTauriRuntime()) return;
-    setBusyAction("delete");
-    setError(null);
-    try {
-      await invokeNative<void>("delete_voice_model");
-      await refresh();
-    } catch (cause) {
-      setError(
-        typeof cause === "string" ? cause : "Could not delete voice model.",
-      );
-    } finally {
-      setBusyAction(null);
-    }
-  };
+  const invokeAndRefresh = (cmd: string, fallback: string, busy: string) =>
+    runVoiceAction(
+      async () => {
+        await invokeNative<void>(cmd);
+        await refreshVoice();
+      },
+      fallback,
+      busy,
+    );
 
-  const handleUnloadNow = async () => {
+  const toggleMicTest = () => {
     if (!isTauriRuntime()) return;
-    setBusyAction("unload");
-    setError(null);
-    try {
-      await invokeNative<void>("unload_voice_worker");
-      await refresh();
-    } catch (cause) {
-      setError(
-        typeof cause === "string" ? cause : "Could not unload voice worker.",
-      );
-    } finally {
-      setBusyAction(null);
-    }
-  };
-
-  const toggleMicTest = async () => {
-    if (!isTauriRuntime()) return;
-    setError(null);
     if (testingMic) {
+      setError(null);
       setTestingMic(false);
-      await invokeNative<void>("stop_voice_mic_test").catch(() => undefined);
-      return;
+      return invokeNative<void>("stop_voice_mic_test").catch(() => undefined);
     }
-    try {
+    return runVoiceAction(async () => {
       await invokeNative<void>("start_voice_mic_test", {
         deviceId: prefs.inputDeviceId,
       });
       setTestingMic(true);
-    } catch (cause) {
-      setError(
-        typeof cause === "string" ? cause : "Could not start microphone test.",
-      );
-    }
+    }, "Could not start microphone test.");
   };
 
   const totalBytes =
@@ -185,12 +162,11 @@ export default function AgentVoiceSettings() {
 
   return (
     <div className="agent-voice-settings">
-      {error ? (
+      {error && (
         <p className="agent-voice-settings__error" role="alert">
           {error}
         </p>
-      ) : null}
-
+      )}
       <section
         className="agent-settings__card"
         aria-label="Offline speech model"
@@ -222,7 +198,13 @@ export default function AgentVoiceSettings() {
                 type="button"
                 className="button button--compact"
                 disabled={busyAction !== null}
-                onClick={() => void handleDeleteModel()}
+                onClick={() =>
+                  void invokeAndRefresh(
+                    "delete_voice_model",
+                    "Could not delete voice model.",
+                    "delete",
+                  )
+                }
               >
                 {busyAction === "delete" ? "Deleting…" : "Delete model"}
               </button>
@@ -231,17 +213,14 @@ export default function AgentVoiceSettings() {
                 type="button"
                 className="button button--compact button--primary"
                 disabled={!supported}
-                onClick={() =>
-                  void startVoiceModelDownload(refreshAfterDownload)
-                }
+                onClick={() => void startVoiceModelDownload(refreshVoice)}
               >
                 Download model (~{formatBytesCompact(totalBytes)})
               </button>
             )}
           </div>
         </SettingsRow>
-
-        {downloading && progress ? (
+        {downloading && progress && (
           <div className="agent-voice-settings__progress" role="status">
             <div className="agent-voice-settings__bar" aria-hidden="true">
               <div style={{ width: `${pct}%` }} />
@@ -252,15 +231,13 @@ export default function AgentVoiceSettings() {
                 : `${formatBytesCompact(doneBytes)} / ${formatBytesCompact(totalBytes)} (${pct}%)${progress.currentFile ? ` · ${progress.currentFile}` : ""}`}
             </span>
           </div>
-        ) : null}
-
-        {!downloading && progress?.stage === "error" && progress.message ? (
+        )}
+        {!downloading && progress?.stage === "error" && progress.message && (
           <p className="agent-voice-settings__error" role="alert">
             {progress.message}
           </p>
-        ) : null}
+        )}
       </section>
-
       <section className="agent-settings__card" aria-label="Microphone">
         <SettingsRow
           title="Input device"
@@ -271,23 +248,22 @@ export default function AgentVoiceSettings() {
             className="select agent-voice-settings__select"
             disabled={!supported}
             value={prefs.inputDeviceId ?? "default"}
-            onChange={(event) => {
-              const raw = event.target.value;
+            onChange={(e) =>
               void updatePrefs({
-                inputDeviceId: raw === "default" ? null : raw,
-              });
-            }}
+                inputDeviceId:
+                  e.target.value === "default" ? null : e.target.value,
+              })
+            }
           >
             <option value="default">System default microphone</option>
-            {devices.map((device) => (
-              <option key={device.id} value={device.id}>
-                {device.name}
-                {device.isDefault ? " (Default)" : ""}
+            {devices.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.name}
+                {d.isDefault ? " (Default)" : ""}
               </option>
             ))}
           </select>
         </SettingsRow>
-
         <SettingsRow
           title="Microphone test"
           description="Verify input signal locally without starting a transcription."
@@ -308,7 +284,6 @@ export default function AgentVoiceSettings() {
           </div>
         </SettingsRow>
       </section>
-
       <section
         className="agent-settings__card"
         aria-label="Memory and idle unload"
@@ -322,21 +297,18 @@ export default function AgentVoiceSettings() {
             className="select agent-voice-settings__select"
             disabled={!supported}
             value={idleSelectValue(prefs.idleUnloadSecs)}
-            onChange={(event) => {
-              const preset = IDLE_PRESETS.find(
-                (p) => p.value === event.target.value,
-              );
-              if (preset) void updatePrefs({ idleUnloadSecs: preset.secs });
+            onChange={(e) => {
+              const p = IDLE_PRESETS.find((x) => x.value === e.target.value);
+              if (p) void updatePrefs({ idleUnloadSecs: p.secs });
             }}
           >
-            {IDLE_PRESETS.map((preset) => (
-              <option key={preset.value} value={preset.value}>
-                {preset.label}
+            {IDLE_PRESETS.map((p) => (
+              <option key={p.value} value={p.value}>
+                {p.label}
               </option>
             ))}
           </select>
         </SettingsRow>
-
         <SettingsRow
           title="Speech worker status"
           description={
@@ -349,12 +321,17 @@ export default function AgentVoiceSettings() {
             type="button"
             className="button button--compact"
             disabled={!snapshot?.runtime.workerRunning || busyAction !== null}
-            onClick={() => void handleUnloadNow()}
+            onClick={() =>
+              void invokeAndRefresh(
+                "unload_voice_worker",
+                "Could not unload voice worker.",
+                "unload",
+              )
+            }
           >
             {busyAction === "unload" ? "Unloading…" : "Unload now"}
           </button>
         </SettingsRow>
-
         <SettingsRow
           title="Dictation shortcut"
           description={`Press ${chord} from any composer or annotation box to start or stop dictation.`}

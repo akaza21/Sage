@@ -53,14 +53,16 @@ export function AgentRailTelemetry({
         (r) => alive && onQuotas(readProviderQuotas(r?.quotas)),
         noop,
       );
-      void loadNativeListen().then((listen) =>
-        listen("provider-usage-changed-v1", (e) =>
-          dispatchEvent(new CustomEvent("sage:usage", { detail: e.payload })),
-        ).then((u) => {
-          if (alive) off = u;
-          else void Promise.resolve().then(u).catch(noop);
-        }, noop),
-      );
+      void loadNativeListen()
+        .then((listen) =>
+          listen("provider-usage-changed-v1", (e) =>
+            dispatchEvent(new CustomEvent("sage:usage", { detail: e.payload })),
+          ).then((u) => {
+            if (alive) off = u;
+            else void Promise.resolve().then(u).catch(noop);
+          }, noop),
+        )
+        .catch(() => {});
     }
     return () => {
       alive = false;

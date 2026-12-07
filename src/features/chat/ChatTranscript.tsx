@@ -68,6 +68,7 @@ export const ChatTranscript = memo(function ChatTranscript({
   onJumpToLatest,
   followEndOwnerKey,
   followEndRevision,
+  followEndSendKey,
   followEndRunning,
   pendingPrompt = null,
   homeHarnessName,
@@ -122,6 +123,7 @@ export const ChatTranscript = memo(function ChatTranscript({
   onJumpToLatest?: () => void;
   followEndOwnerKey?: string;
   followEndRevision?: string | number;
+  followEndSendKey?: string | number | null;
   followEndRunning?: boolean;
   pendingPrompt?: string | null;
   homeHarnessName?: string | null;
@@ -339,6 +341,7 @@ export const ChatTranscript = memo(function ChatTranscript({
           <ChatFollowEndControl
             ownerKey={followEndOwnerKey}
             revision={followEndRevision}
+            sendKey={followEndSendKey}
             running={followEndRunning}
             transcriptRef={transcriptRef}
             contentRef={contentRef}

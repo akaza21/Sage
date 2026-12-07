@@ -1,17 +1,20 @@
 // @vitest-environment node
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { build, resolveConfig, type InlineConfig } from "vite";
 import { describe, expect, it } from "vitest";
 
 import {
   CHAT_SETUP_MODULES,
+  CHUNK_MANIFEST,
+  chunkGroupModules,
   DESKTOP_NATIVE_BUILD_MODE,
   DESKTOP_NATIVE_CODE_SPLITTING_GROUPS,
   resolveSimulatorWorkbenchRuntime,
   simulatorWorkbenchRuntimePlugin,
   UI_FIXTURE_MODE,
+  type ChunkGroupSpec,
 } from "./vite.config";
 import viteConfig from "./vite.config";
 
@@ -67,121 +70,27 @@ const LANE_BASE_DESKTOP_GROUPS: typeof DESKTOP_GROUPS = [
   ),
 ];
 const BROWSER_FIXTURE_MODULE = "/tests/ui/simulator/browserWorkspaceFixture.ts";
-const CODEMIRROR_LANGUAGE_DYNAMIC_FACADES = {
-  css: "src/features/files/editorLanguageCss.ts",
-  html: "src/features/files/editorLanguageHtml.ts",
-  javascript: "src/features/files/editorLanguageJavaScript.ts",
-  json: "src/features/files/editorLanguageJson.ts",
-  markdown: "src/features/files/editorLanguageMarkdown.ts",
-  python: "src/features/files/editorLanguagePython.ts",
-  rust: "src/features/files/editorLanguageRust.ts",
-} as const;
-
-const COMPOSER_MENU_DYNAMIC_FACADES = [
-  // The `@` file picker loads with the draft's first `@`.
-  "src/features/chat/ComposerMentionController.tsx",
-  // The attach flow and its file chips load with the first attach press.
-  "src/features/chat/ComposerAttach.tsx",
-  "src/features/chat/ComposerAccessMenu.tsx",
-  "src/features/chat/ComposerAddActions.tsx",
-  "src/features/chat/ComposerSectionMenu.tsx",
-  "src/features/chat/ComposerCommandRuntime.tsx",
-  "src/features/chat/ComposerEffortMenu.tsx",
-  "src/features/chat/ComposerModelMenu.tsx",
-  // The Thinking level a new chat chooses before its first session loads
-  // only when the selected model lists levels.
-  "src/features/chat/DraftEffortControl.tsx",
-  // The `/` command controller loads with the field's first focus, its
-  // menu with the first `/` typed.
-  "src/features/chat/ComposerSlashController.tsx",
-  "src/features/chat/ComposerSlashMenu.tsx",
-  // `/status` and `/mcp` load their panel when first opened.
-  "src/features/chat/ComposerCommandPanel.tsx",
-  // The suggestion listbox both menus share loads with either controller.
-  "src/ui/TextFieldSuggestions.tsx",
-];
-const REQUEST_ONLY_DYNAMIC_FACADES = [
-  // The draft actions (and the navigation they use) load with the first
-  // new-chat draft.
-  "src/app/newChatDraftActions.ts",
-  "src/app/runNewChatDraftSend.ts",
-  "src/app/runSetChatProject.ts",
-  "src/features/chat/CreateChatProjectDialog.tsx",
-  "src/features/chat/ProjectScopeChip.tsx",
-  "src/app/runCreateChat.ts",
-  "src/features/chat/NewChatDraftSurface.tsx",
-  "src/features/chat/ChatSessionHeader.tsx",
-  // Only the question card sends answers.
-  "src/services/acpDesktopUserInputAnswer.ts",
-  "src/features/chat/acp/ChatMarkdown.tsx",
-  "src/features/files/FileMarkdownPreview.tsx",
-  "src/features/files/FileConflictNotice.tsx",
-  "src/app/editorConflictActions.ts",
-  "src/features/files/editorNoticeState.ts",
-  "src/features/files/FileConflictCompare.tsx",
-  "src/features/files/SaveAllNotice.tsx",
-  "src/features/chat/ComposerUsageContext.tsx",
-  "src/features/chat/ComposerUsageLimits.tsx",
-  "src/features/chat/composerDictationRuntime.ts",
-  "src/features/chat/voice/FieldDictationMic.tsx",
-  "src/workbench/DirtyTabDialog.tsx",
-  "src/ports/editorWatchSession.ts",
-  "src/features/files/newFileResult.ts",
-  "src/app/browserPopupNative.ts",
-  "src/app/agentWorkingDiffRepository.ts",
-  "src/features/files/fileRenameResult.ts",
-  // File and folder rename load with the first rename.
-  "src/app/fileRenameActions.ts",
-  "src/features/files/resourceTrashContract.ts",
-  "src/features/browser/browserClipboard.ts",
-  "src/features/browser/BrowserFindControls.tsx",
-  "src/features/browser/BrowserAnnotatePopover.tsx",
-  "src/features/browser/ClosedBrowserSurface.tsx",
-  "src/features/browser/attachBrowserPageContext.ts",
-  "src/features/files/fileSymbolNavigation.ts",
-  // Search execution warms on dialog open; results ride in the palette.
-  "src/features/chatSearch/chatSearchExecution.ts",
-  // A harness's composer chrome loads only while its session reports some.
-  "src/features/chat/acp/ComposerChrome.tsx",
-  // Archived chats load with their settings page.
-  "src/features/settings/AgentArchivedSettings.tsx",
-];
 const BUDGETED_LAZY_FEATURE_FACADES: readonly string[] = (
   JSON.parse(
     readFileSync(path.join(root, "docs/performance/budgets.json"), "utf8"),
   ) as { bundle: { lazyFeatureChunks: readonly { entry: string }[] } }
 ).bundle.lazyFeatureChunks.map((chunk) => chunk.entry);
 
-// Dynamic facades that do not carry a per-feature budget entry in
-// `docs/performance/budgets.json` (vendor APIs, folded deferred-js entries,
-// terminal/subagent chunks with dedicated top-level budgets, diagnostics).
-const UNBUDGETED_DYNAMIC_FACADES = [
-  "node_modules/@tauri-apps/api/core.js",
-  "node_modules/@tauri-apps/api/event.js",
-  "src/app/PerfDiagnosticsOverlay.tsx",
-  "src/app/openFileRelease.ts",
-  "src/app/perfDiagnostics.ts",
-  "src/app/workspaceNotifyLifecycle.ts",
-  "src/domain/pathGlobMatcher.ts",
-  "src/features/artifacts/mermaidEngine.ts",
-  "src/features/chat/ChatAccessSelection.tsx",
-  "src/features/chat/ChatQueueRuntime.tsx",
-  "src/features/chat/ComposerMcpServers.tsx",
-  "src/features/chat/ImportedHistory.tsx",
-  "src/features/files/editorFocusRequest.ts",
-  "src/features/files/editorTextReplace.ts",
-  "src/features/files/workspaceNotifyRefreshes.ts",
-  "src/features/git/gitDecorationsUi.ts",
-  "src/features/quickOpen/QuickOpenHost.tsx",
-  "src/workbench/AgentRecentChats.tsx",
-  "src/workbench/ArchivedChatList.tsx",
-  "src/workbench/ChatRowErrorNotice.tsx",
-  "src/workbench/SubagentSurface.tsx",
-  "src/workbench/TerminalDock.tsx",
-  "src/workbench/TerminalDockShell.tsx",
-  "src/workbench/terminalDockCommands.tsx",
-  "src/workbench/useAgentRailStatus.ts",
-] as const;
+const CODEMIRROR_LANGUAGE_DYNAMIC_FACADES = Object.fromEntries(
+  BUDGETED_LAZY_FEATURE_FACADES.flatMap((entry) => {
+    const match =
+      /^src\/features\/files\/editorLanguage([A-Z][A-Za-z]+)\.ts$/u.exec(entry);
+    return match ? [[match[1]!.toLowerCase(), entry]] : [];
+  }),
+) as Record<
+  "css" | "html" | "javascript" | "json" | "markdown" | "python" | "rust",
+  string
+>;
+
+const COMPOSER_MENU_DYNAMIC_FACADES =
+  CHUNK_MANIFEST.dynamicFacades.composerMenu;
+const REQUEST_ONLY_DYNAMIC_FACADES = CHUNK_MANIFEST.dynamicFacades.requestOnly;
+const UNBUDGETED_DYNAMIC_FACADES = CHUNK_MANIFEST.dynamicFacades.unbudgeted;
 
 const REQUIRED_DYNAMIC_FACADES = Array.from(
   new Set([
@@ -193,29 +102,12 @@ const REQUIRED_DYNAMIC_FACADES = Array.from(
   ]),
 ).sort();
 
-const ORDINARY_DYNAMIC_FACADES = [
-  ...REQUIRED_DYNAMIC_FACADES,
-  "src/app/browserNativeEvents.ts",
-  "src/app/openAgentInEditor.ts",
-  "src/features/chat/acp/dispatchBrowse.ts",
-  "src/workbench/agentChatSplitStore.ts",
-  // An extension's custom message; grouped, it lives in the markdown chunk
-  // a transcript has already loaded.
-  "src/features/chat/acp/ExtensionMessage.tsx",
-  "src/app/agentDiffAdmission.ts",
-  "src/app/agentDiffLoad.ts",
-  "src/features/chat/acp/AcpChatPresentation.tsx",
-  "src/features/chat/acp/InlineSavedDiff.tsx",
-  "src/features/preview/AgentPreviewSurface.tsx",
-  "src/features/preview/previewDesktop.ts",
-  "src/services/acpFileSnapshot.ts",
-  "src/features/files/CodeMirrorEditorRuntime.ts",
-  // A searchable picker's open list loads before its first open; grouped,
-  // it lives in the menu-popover chunk, which has no single facade.
-  "src/ui/SearchablePickerPopover.tsx",
-  "src/workbench/AgentWorkbenchBody.tsx",
-  "src/workbench/Workbench.tsx",
-].sort();
+const ORDINARY_DYNAMIC_FACADES = Array.from(
+  new Set([
+    ...REQUIRED_DYNAMIC_FACADES,
+    ...CHUNK_MANIFEST.dynamicFacades.ordinaryOnly,
+  ]),
+).sort();
 
 // Mermaid bundles its own diagram grammars, parser chunks and optional KaTeX
 // behind dynamic imports reachable only from `mermaidEngine.ts`.
@@ -227,32 +119,8 @@ const appDynamicFacades = (facades: readonly string[]) =>
 
 // Off-startup, CSS-free dynamic entries folded into the shared `deferred-js`
 // chunk in desktop-native grouped builds.
-const DEFERRED_JS_FOLDED_FACADES = [
-  "src/app/agentWorkingDiffRepository.ts",
-  "src/app/browserPopupNative.ts",
-  "src/app/editorConflictActions.ts",
-  "src/app/openFileRelease.ts",
-  "src/app/workspaceNotifyLifecycle.ts",
-  "src/features/browser/BrowserFindControls.tsx",
-  "src/features/browser/ClosedBrowserSurface.tsx",
-  "src/features/browser/attachBrowserPageContext.ts",
-  "src/features/browser/browserClipboard.ts",
-  "src/features/chat/ChatQueueRuntime.tsx",
-  "src/features/files/FileConflictCompare.tsx",
-  "src/features/files/FileMarkdownPreview.tsx",
-  "src/features/files/editorNoticeState.ts",
-  "src/features/files/fileRenameResult.ts",
-  "src/features/files/newFileResult.ts",
-  "src/features/files/resourceTrashContract.ts",
-  "src/features/files/workspaceNotifyRefreshes.ts",
-  "src/features/quickOpen/QuickOpenHost.tsx",
-  "src/services/acpDesktopUserInputAnswer.ts",
-  "src/workbench/AgentRecentChats.tsx",
-  "src/workbench/ArchivedChatList.tsx",
-  "src/workbench/ChatRowErrorNotice.tsx",
-  "src/workbench/DirtyTabDialog.tsx",
-  "src/workbench/terminalDockCommands.tsx",
-];
+const DEFERRED_JS_FOLDED_FACADES: readonly string[] =
+  CHUNK_MANIFEST.dynamicFacades.foldedIntoDeferredJs;
 
 const DEFERRED_CHAT_GROUPS: Record<string, readonly string[]> = {
   "chat-setup": CHAT_SETUP_MODULES,
@@ -263,12 +131,13 @@ const GROUPED_DYNAMIC_FACADES = REQUIRED_DYNAMIC_FACADES.filter(
     !DEFERRED_JS_FOLDED_FACADES.includes(entry),
 );
 
-const DEFERRED_PREVIEW_MODULES = [
-  "src/features/preview/AgentPreviewSurface.tsx",
-  "src/features/preview/previewDesktop.ts",
-  "src/features/preview/previewPresentation.ts",
-  "src/features/preview/previewProjectionStore.ts",
-].sort();
+const DEFERRED_PREVIEW_MODULES = chunkGroupModules("deferred-js")
+  .filter(
+    (entry) =>
+      entry.startsWith("src/features/preview/") &&
+      !entry.endsWith("/harnessBrowse.ts"),
+  )
+  .sort();
 
 const CONSOLIDATED_AGENT_MODULES = [
   "src/app/subagentPaneStore.ts",
@@ -404,12 +273,17 @@ function graphInventory(result: Awaited<ReturnType<typeof build>>) {
       }
     }
   }
+  const normalizeModuleId = (id: string) => {
+    const rel = path.relative(root, id).split(path.sep).join("/");
+    const nm = rel.lastIndexOf("/node_modules/");
+    return nm >= 0 ? rel.slice(nm + 1) : rel;
+  };
   const dynamicFiles = new Set(chunks.flatMap((chunk) => chunk.dynamicImports));
   const dynamicStaticClosures = chunks
     .filter((chunk) => chunk.isDynamicEntry || dynamicFiles.has(chunk.fileName))
     .map((chunk) => ({
       facadeModuleId: chunk.facadeModuleId
-        ? path.relative(root, chunk.facadeModuleId).split(path.sep).join("/")
+        ? normalizeModuleId(chunk.facadeModuleId)
         : undefined,
       modules: Object.keys(chunk.modules).sort(),
       staticClosure: staticChunkClosure(chunk),
@@ -422,7 +296,7 @@ function graphInventory(result: Awaited<ReturnType<typeof build>>) {
     moduleFiles: new Map(
       chunks.flatMap((chunk) =>
         Object.keys(chunk.modules).map((id) => [
-          path.relative(root, id).split(path.sep).join("/"),
+          normalizeModuleId(id),
           chunk.fileName,
         ]),
       ),
@@ -644,6 +518,41 @@ describe("desktop-native runtime resolver", () => {
 });
 
 describe("desktop-native chunk topology", () => {
+  it("validates single-source chunk manifest ownership and paths on disk", () => {
+    const groups = CHUNK_MANIFEST.groups as readonly ChunkGroupSpec[];
+    expect(DESKTOP_GROUPS.map((g) => g.name)).toEqual(
+      groups.map((g) => g.name),
+    );
+    const seenModules = new Map<string, string>();
+    for (const group of groups) {
+      for (const mod of group.modules ?? []) {
+        expect(mod.startsWith("src/"), `${group.name}: ${mod}`).toBe(true);
+        expect(existsSync(path.join(root, mod)), `${group.name}: ${mod}`).toBe(
+          true,
+        );
+        expect(
+          seenModules.has(mod),
+          `${mod} duplicated in ${seenModules.get(mod)} and ${group.name}`,
+        ).toBe(false);
+        seenModules.set(mod, group.name);
+      }
+    }
+    const deferredSet = new Set(chunkGroupModules("deferred-js"));
+    for (const folded of DEFERRED_JS_FOLDED_FACADES) {
+      expect(deferredSet.has(folded), `folded facade ${folded}`).toBe(true);
+    }
+    for (const facade of [
+      ...COMPOSER_MENU_DYNAMIC_FACADES,
+      ...REQUEST_ONLY_DYNAMIC_FACADES,
+      ...UNBUDGETED_DYNAMIC_FACADES,
+      ...CHUNK_MANIFEST.dynamicFacades.ordinaryOnly,
+    ]) {
+      if (!facade.startsWith("node_modules/")) {
+        expect(existsSync(path.join(root, facade)), facade).toBe(true);
+      }
+    }
+  });
+
   it("ignores generated work and evidence paths without ignoring application source", () => {
     const config = initialGroupConfig("serve", DESKTOP_NATIVE_BUILD_MODE);
     const ignored = config.server?.watch?.ignored;
@@ -979,13 +888,7 @@ describe("desktop-native chunk topology", () => {
     // The shared menu and the searchable picker list built on it load as
     // one chunk, outside the Agent body and the initial set. The Agent
     // header menu body keeps a chunk of its own.
-    const menuModules = [
-      "src/ui/MenuPopover.tsx",
-      "src/ui/menuPopoverPosition.ts",
-      "src/ui/menuPopoverDialogFocus.ts",
-      "src/ui/SearchablePickerPopover.tsx",
-      "src/ui/PickerOption.tsx",
-    ];
+    const menuModules = chunkGroupModules("menu-popover");
     const menuFile = groupedGraph.moduleFiles.get(menuModules[0]!);
     expect(groupedGraph.chunkNames.get(menuFile!)).toBe("menu-popover");
     expect(menuFile).not.toBe(agentFile);
@@ -1182,13 +1085,9 @@ describe("desktop-native chunk topology", () => {
       "src/features/diff/snapshotDiff.ts",
     );
     expect(groupedGraph.chunkNames.get(snapshotFile!)).toBe("snapshotDiff");
-    for (const module of [
-      "src/app/agentDiffAdmission.ts",
-      "src/app/agentDiffLoad.ts",
-      "src/app/snapshotTabPresence.ts",
-      "src/services/acpFileSnapshot.ts",
-      "src/features/chat/acp/InlineSavedDiff.tsx",
-    ]) {
+    for (const module of chunkGroupModules("snapshotDiff").filter(
+      (entry) => entry !== "src/features/diff/snapshotDiff.ts",
+    )) {
       expect(groupedGraph.moduleFiles.get(module), module).toBe(snapshotFile);
       for (const facade of [
         workbench,

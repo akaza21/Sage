@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 
 import type { AgentSessionChrome } from "../../app/agentChatOwner";
 import { useSideChatState } from "../../shared/state/sideChatState";
@@ -19,7 +19,17 @@ export function useAgentSessionChromePublisher(
     ...actions,
     focusComposer: () => composerRef.current?.focus(),
   });
+  const transcriptRef = useRef({
+    acpPage: chrome.acpPage,
+    messages: chrome.messages,
+  });
   const { closeSession, endSession } = actions;
+  const { harnessStatus, canCloseSession, canEndSession, busy } = chrome;
+  const { acpPage, messages } = chrome;
+  useLayoutEffect(() => {
+    transcriptRef.current.acpPage = acpPage;
+    transcriptRef.current.messages = messages;
+  }, [acpPage, messages]);
   useEffect(() => {
     Object.assign(sessionActions.current, { closeSession, endSession });
   }, [closeSession, endSession]);
@@ -29,8 +39,8 @@ export function useAgentSessionChromePublisher(
     ),
   );
   const shown = focusedChatId === chatId || heldBySide;
-  const { harnessStatus, canCloseSession, canEndSession, busy } = chrome;
-  const { acpPage, messages } = chrome;
+  const hasAcpPage = acpPage !== null;
+  const messageCount = messages.length;
   useEffect(() => {
     if (!publish || !chatId || !shown) return;
     publish(chatId, {
@@ -39,11 +49,14 @@ export function useAgentSessionChromePublisher(
       canCloseSession,
       canEndSession,
       busy,
-      acpPage,
-      messages,
+      get acpPage() {
+        return transcriptRef.current.acpPage;
+      },
+      get messages() {
+        return transcriptRef.current.messages;
+      },
       actions: sessionActions,
     });
-    return () => publish(chatId, null);
   }, [
     publish,
     chatId,
@@ -52,7 +65,12 @@ export function useAgentSessionChromePublisher(
     canCloseSession,
     canEndSession,
     busy,
-    acpPage,
-    messages,
+    hasAcpPage,
+    messageCount,
   ]);
+  useEffect(
+    () =>
+      publish && chatId && shown ? () => publish(chatId, null) : undefined,
+    [publish, chatId, shown],
+  );
 }
