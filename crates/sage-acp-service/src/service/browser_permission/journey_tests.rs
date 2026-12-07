@@ -1,5 +1,5 @@
 use super::*;
-use crate::browser::{
+use sage_browser::{
     BrowserAction, BrowserCapability, BrowserCommand, BrowserFailure, BrowserRequest,
     BrowserResult, BrowserScope, FakeBrowserCapability, FillSecret,
     permission::{
@@ -97,7 +97,7 @@ fn approve_operations(
     };
     let port = Arc::new(Mutex::new(FakeBrowserCapability::default()));
     port.lock().unwrap().open_tab(scope.clone());
-    let mut handle: Option<crate::browser::ElementHandle> = None;
+    let mut handle: Option<sage_browser::ElementHandle> = None;
     for step in 0..2 {
         let authority = lease.authority_for(&scope).unwrap();
         let command = if step == 0 {
@@ -329,7 +329,7 @@ fn refused_join_leaves_the_user_tab_plain_and_pending_approval_resolvable() {
         let service = Arc::clone(&service);
         let owner = owner.clone();
         std::thread::spawn(move || {
-            use crate::browser::permission::BrowserPermissionDecider;
+            use sage_browser::permission::BrowserPermissionDecider;
             ServiceBrowserPermissionDecider {
                 service: &service,
                 owner,

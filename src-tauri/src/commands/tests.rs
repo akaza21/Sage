@@ -48,14 +48,15 @@ use sage_acp_protocol::{
     scheduler::RuntimeOwner,
 };
 #[cfg(windows)]
+use sage_acp_runtime::{
+    HostCancelIntent, HostCloseIntent, HostError, HostPromptIntent, PromptWrite, RuntimeEngine,
+    RuntimeHost, RuntimeShutdownRecovery,
+};
+#[cfg(windows)]
 use sage_acp_service::{
     ipc::{
         ActivateAcpSessionRequest, CancelAcpTurnRequest, CloseAcpSessionRequest, PromptDispatch,
         SendAcpTurnFailure, SendAcpTurnRequest,
-    },
-    runtime::{
-        HostCancelIntent, HostCloseIntent, HostError, HostPromptIntent, PromptWrite, RuntimeEngine,
-        RuntimeHost, RuntimeShutdownRecovery,
     },
     transcript_quote::Prompt,
 };
@@ -1494,7 +1495,7 @@ fn an_admitted_opencode_session_routes_the_mandatory_core_through_its_own_bindin
         );
         assert!(matches!(
             turn,
-            Err(sage_acp_service::prompt_send::PromptSendError { error, .. })
+            Err(sage_acp_core::prompt_send::PromptSendError { error, .. })
                 if !matches!(error, sage_acp_service::service::SessionDispatchError::Binding)
         ));
 

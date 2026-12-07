@@ -8,12 +8,7 @@ use crate::service::{AcpService, CodexSessionError};
 use crate::test_support::ChatCreateStore;
 use crate::test_support::ProjectCreateStore;
 use crate::test_support::WorkbenchStore;
-use crate::{
-    runtime::{
-        HostCancelIntent, ProjectionPublishError, ProjectionPublishStatus, ProjectionPublisher,
-    },
-    transcript_quote::Prompt,
-};
+use crate::transcript_quote::Prompt;
 use sage_acp_protocol::{
     contract::{
         ClientIntentId, ProjectGeneration, ProjectionRevision, RuntimeEpoch, SageChatId,
@@ -22,6 +17,9 @@ use sage_acp_protocol::{
     intent::BindingId,
     lifecycle::{ItemLifecycle, SessionState, ToolState, TurnState},
     scheduler::RuntimeOwner,
+};
+use sage_acp_runtime::{
+    HostCancelIntent, ProjectionPublishError, ProjectionPublishStatus, ProjectionPublisher,
 };
 use sage_acp_store::{
     projection::{ItemContent, ToolPresentation},
@@ -517,7 +515,7 @@ async fn assert_lost_steer_result_after_reopen(
     fixture_receipt: Option<PathBuf>,
 ) {
     use crate::chat_queue::{DurableQueuedPrompt, QueuedPromptStatus};
-    use crate::runtime::HostSteerIntent;
+    use sage_acp_runtime::HostSteerIntent;
 
     let owner = if let Some(receipt) = &fixture_receipt {
         let owner = setup

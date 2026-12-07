@@ -17,22 +17,13 @@ pub use intent_validation::{
     validate_session_intent, validate_steer_intent,
 };
 
-#[cfg(test)]
-pub(crate) use super::runtime::notice_routes::MAX_PROJECTION_NOTICE_ROUTES;
-pub use super::runtime::notice_routes::{ProjectionNoticeRoutes, route_projection_notice};
+pub use sage_acp_runtime::notice_routes::{ProjectionNoticeRoutes, route_projection_notice};
 
 pub const ACP_PROJECTION_CHANGED_EVENT: &str = "acp-projection-changed-v1";
 pub const ACP_PROJECTION_DELTA_EVENT: &str = "acp-projection-delta-v1";
 pub const ACP_CHILD_PROJECTION_CHANGED_EVENT: &str = "acp-child-projection-changed-v1";
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChildProjectionChangedV1 {
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
-    pub child_projection_epoch: u64,
-}
+pub use sage_acp_core::projection_events::ChildProjectionChangedV1;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -273,7 +264,7 @@ pub struct AcpMutationResponse {
     pub projection: AcpChatPage,
 }
 
-pub use sage_acp_store::store::projection_delta::ProjectionChangedV1;
+pub use sage_acp_core::projection_events::ProjectionChangedV1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -350,12 +341,7 @@ pub enum AcpIpcError {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum PromptDispatch {
-    NotStarted,
-    Unknown,
-}
+pub use sage_acp_core::prompt_send::PromptDispatch;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

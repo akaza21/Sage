@@ -83,7 +83,8 @@ impl AcpService {
 }
 
 pub(crate) fn store_error(error: sage_acp_store::store::StoreError) -> CodexSessionError {
-    crate::runtime::SessionCoordinatorError::from(crate::runtime::JournalError::Store(error)).into()
+    sage_acp_runtime::SessionCoordinatorError::from(sage_acp_runtime::JournalError::Store(error))
+        .into()
 }
 
 pub(crate) fn next_runtime_epoch(

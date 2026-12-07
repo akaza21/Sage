@@ -1,9 +1,9 @@
-use crate::runtime::{ActivationTransport, EgressTransport, StdinTransport};
 use sage_acp_core::{
     characterization_observation::{CharacterizationObservation, CharacterizationObservationEvent},
     process::{StdinEndpoint, monotonic_tick},
     transport::{FrameWriteOutcome, OutboundFrame},
 };
+use sage_acp_runtime::{ActivationTransport, EgressTransport, StdinTransport};
 
 use super::types::CharacterizationCase;
 

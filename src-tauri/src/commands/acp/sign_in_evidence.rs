@@ -19,7 +19,7 @@ pub(crate) async fn send_acp_turn_inner(
             client_intent_id, ..
         } => (client_intent_id.clone(), None),
     };
-    let pause = sage_acp_service::repository_mutation_guard::project_pause(
+    let pause = sage_acp_runtime::repository_mutation_guard::project_pause(
         &state.database.connection(),
         project.as_str(),
     )

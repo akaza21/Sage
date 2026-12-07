@@ -2,7 +2,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
 use super::{AnnotateChange, AnnotateMode, BrowserState, Exit, InspectOverlay, change, emit};
-use sage_acp_service::browser::element::{self, BrowserElement, ElementBox, Picked, Viewport};
+use sage_browser::element::{self, BrowserElement, ElementBox, Picked, Viewport};
 
 use sage_browser::annotate::Frame;
 

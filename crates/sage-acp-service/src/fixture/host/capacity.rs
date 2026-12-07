@@ -2,11 +2,9 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
-use crate::{
-    fixture::generated_cases::FrozenCase,
-    runtime::{CapacityScope, LiveCapacityError, LiveCapacityLease, LiveCapacityPool},
-};
+use crate::fixture::generated_cases::FrozenCase;
 use sage_acp_protocol::contract::SageAgentSessionId;
+use sage_acp_runtime::{CapacityScope, LiveCapacityError, LiveCapacityLease, LiveCapacityPool};
 
 pub(crate) const CASE_IDS: &[&str] = &[
     "rpc-session-16-global-32",

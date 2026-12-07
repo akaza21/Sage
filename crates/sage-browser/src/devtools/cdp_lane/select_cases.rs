@@ -2,7 +2,7 @@ use serde_json::json;
 
 use super::{CSRF_CANARY, Lane, PASSWORD_CANARY, annotate_helpers::cdp};
 use crate::annotate::Frame;
-use sage_acp_service::browser::element::{self, PageElement};
+use crate::element::{self, PageElement};
 
 const EMAIL_CANARY: &str = "CANARY-EMAIL-1c90e2";
 const NOTES_CANARY: &str = "CANARY-NOTES-6b2f71";

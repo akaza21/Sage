@@ -222,6 +222,7 @@ pub fn is_local_probe_root(dir: &Path) -> bool {
         const DRIVE_FIXED: u32 = 3;
         const DRIVE_RAMDISK: u32 = 6;
         matches!(
+            // SAFETY: `wide` is a NUL-terminated UTF-16 root path that outlives the call.
             unsafe { windows_sys::Win32::Storage::FileSystem::GetDriveTypeW(wide.as_ptr()) },
             DRIVE_REMOVABLE | DRIVE_FIXED | DRIVE_RAMDISK
         )

@@ -200,7 +200,8 @@ test("compareWorkspaceCycles catches a new pair in any crate even when another c
   assert.equal(exact.totalAdded, 0);
   assert.equal(exact.totalResolved, 0);
 
-  // Reduction in one crate passes and reports resolved pair cleanly.
+  // A reduction in one crate reports the resolved pair and fails as a stale
+  // baseline until it is tightened with --update; it is not a regression.
   const reduced = compareWorkspaceCycles(
     {
       sage: ["sage::a <-> sage::b"],
@@ -209,10 +210,31 @@ test("compareWorkspaceCycles catches a new pair in any crate even when another c
     },
     baseline,
   );
-  assert.equal(reduced.failed, false);
+  assert.equal(reduced.failed, true);
   assert.equal(reduced.totalCurrent, 2);
   assert.equal(reduced.totalResolved, 1);
+  assert.equal(reduced.totalAdded, 0);
+  assert.equal(reduced.totalExceeded, false);
+  assert.equal(reduced.totalStale, true);
+  assert.equal(reduced.crateResults.sage.stale, true);
+  assert.equal(reduced.crateResults["sage-acp-service"].stale, false);
   assert.deepEqual(reduced.crateResults.sage.resolved, ["sage::c <-> sage::d"]);
+  // Tightening the baseline makes the reduced graph pass again.
+  assert.equal(
+    compareWorkspaceCycles(
+      {
+        sage: ["sage::a <-> sage::b"],
+        "sage-acp-service": ["svc::x <-> svc::y"],
+        "sage-core": [],
+      },
+      buildWorkspaceBaseline({
+        sage: ["sage::a <-> sage::b"],
+        "sage-acp-service": ["svc::x <-> svc::y"],
+        "sage-core": [],
+      }),
+    ).failed,
+    false,
+  );
 
   // Adding a cycle in sage-core fails even when sage resolved one (total stayed equal).
   const shifted = compareWorkspaceCycles(

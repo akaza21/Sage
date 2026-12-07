@@ -2,19 +2,17 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 
-use crate::{
-    fixture::{generated_cases::FrozenCase, wire},
-    runtime::{
-        AdapterPump, DriverError, DriverMailbox, EgressTransport, JournalHandle,
-        ProcessAdapterDriver, ProcessTreeControl, ProjectionMailbox, SqliteAdapterBatchJournal,
-        StdinTransport, TeardownCause, TreeLeaseOwner,
-    },
-};
+use crate::fixture::{generated_cases::FrozenCase, wire};
 use sage_acp_core::{
     process::TreeExit,
     transport::{FrameWriteOutcome, OutboundFrame},
 };
 use sage_acp_protocol::{permissions::PermissionDecision, scheduler::RuntimeOwner};
+use sage_acp_runtime::{
+    AdapterPump, DriverError, DriverMailbox, EgressTransport, JournalHandle, ProcessAdapterDriver,
+    ProcessTreeControl, ProjectionMailbox, SqliteAdapterBatchJournal, StdinTransport,
+    TeardownCause, TreeLeaseOwner,
+};
 use sage_process::error::LaunchError;
 
 use super::{
@@ -73,7 +71,7 @@ async fn observe(case: &FrozenCase) -> Value {
     )
     .unwrap();
     let clock = Arc::new(FixtureClock::new(10));
-    let driver_clock: Arc<dyn crate::runtime::DriverClock> = clock.clone();
+    let driver_clock: Arc<dyn sage_acp_runtime::DriverClock> = clock.clone();
     let mut driver = ProcessAdapterDriver::new(
         pump,
         transport,

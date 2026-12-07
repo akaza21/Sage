@@ -6,7 +6,7 @@ use sage_core::limits::LIMITS;
 
 use super::{
     FixtureError,
-    interpreter::{field_str, field_u64},
+    step_spec::{field_str, field_u64},
     wire::{WireState, emit_repeated, write_stdout},
 };
 

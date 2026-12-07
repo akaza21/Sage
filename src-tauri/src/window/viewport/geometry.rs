@@ -39,14 +39,17 @@ pub(super) fn observe(webview: Webview) {
         let Ok(window) = target.window().hwnd() else {
             return;
         };
+        // SAFETY: this runs on the GUI thread and `host` is a valid out-pointer.
         if let Err(error) = unsafe { platform.controller().ParentWindow(&mut host) } {
             warn!(?error, "main viewport host is unavailable");
             return;
         }
         let mut processes = [0; 2];
+        // SAFETY: `host` is a window handle and the process id slot is a valid out-pointer.
         unsafe {
             GetWindowThreadProcessId(host, Some(&mut processes[0]));
         }
+        // SAFETY: the controller is used on its GUI thread and the process id slot is writable.
         let browser = unsafe {
             platform
                 .controller()
@@ -78,6 +81,7 @@ pub(super) fn observe(webview: Webview) {
             if processes[..index].contains(&process) {
                 continue;
             }
+            // SAFETY: the callback is a static extern fn hooked out-of-context here.
             let hook = unsafe {
                 SetWinEventHook(
                     EVENT_OBJECT_LOCATIONCHANGE,
@@ -91,6 +95,7 @@ pub(super) fn observe(webview: Webview) {
             };
             if hook.is_invalid() {
                 for hook in hooks {
+                    // SAFETY: each hook was installed above on this thread and is unhooked once.
                     let _ = unsafe { UnhookWinEvent(hook) };
                 }
                 warn!("main viewport geometry subscription failed");
@@ -99,16 +104,19 @@ pub(super) fn observe(webview: Webview) {
             hooks.push(hook);
         }
         let mut window_process = 0;
+        // SAFETY: `window` is a window handle and `window_process` is a valid out-pointer.
         unsafe {
             GetWindowThreadProcessId(window, Some(&mut window_process));
         }
         if window_process == 0 {
             for hook in hooks {
+                // SAFETY: each hook was installed above on this thread and is unhooked once.
                 let _ = unsafe { UnhookWinEvent(hook) };
             }
             warn!("main viewport window process is unavailable");
             return;
         }
+        // SAFETY: the callback is a static extern fn hooked out-of-context here.
         let minimize = unsafe {
             SetWinEventHook(
                 EVENT_SYSTEM_MINIMIZESTART,
@@ -122,6 +130,7 @@ pub(super) fn observe(webview: Webview) {
         };
         if minimize.is_invalid() {
             for hook in hooks {
+                // SAFETY: each hook was installed above on this thread and is unhooked once.
                 let _ = unsafe { UnhookWinEvent(hook) };
             }
             warn!("main viewport restore subscription failed");
@@ -162,6 +171,7 @@ pub(super) fn stop() {
         target.pending.close();
         // Unsubscribe on the same GUI thread that installed the callback.
         for hook in target.hooks {
+            // SAFETY: the hooks were installed on this thread and leave TARGET here once.
             let _ = unsafe { UnhookWinEvent(hook) };
         }
     }
@@ -199,6 +209,7 @@ unsafe extern "system" fn location_changed(
     let Some(host) = host else {
         return;
     };
+    // SAFETY: IsChild only compares two window handles and tolerates stale ones.
     if !unsafe { IsChild(host, hwnd) }.as_bool() {
         return;
     }

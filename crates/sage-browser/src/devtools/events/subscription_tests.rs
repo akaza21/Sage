@@ -1,5 +1,5 @@
 use super::*;
-use sage_acp_service::browser::BrowserFailure;
+use crate::BrowserFailure;
 
 #[derive(Clone)]
 struct FakeRegistration(Arc<Mutex<Vec<&'static str>>>, &'static str);
@@ -110,8 +110,8 @@ fn failed_enable_is_not_reused_and_retry_replaces_it() {
 
 #[test]
 fn a_stale_sleep_registration_cannot_reuse_or_remove_a_woken_ring() {
+    use crate::attachment::BrowserAttachments;
     use sage_acp_protocol::contract::{SageChatId, SageProjectId};
-    use sage_acp_service::browser::attachment::BrowserAttachments;
     let registry = BrowserAttachments::default();
     let project = SageProjectId::parse("project-one").unwrap();
     let chat = SageChatId::parse("chat-one").unwrap();

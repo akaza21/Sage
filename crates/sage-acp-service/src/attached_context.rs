@@ -6,7 +6,7 @@ use sage_acp_protocol::contract::{
 use sage_acp_protocol::file_diff::{DiffRef, SnapshotReadError, wire_counter};
 use sage_core::limits::{ATTACHED_CONTEXT_LIMIT, ATTACHED_CONTEXT_NOTE_BYTES};
 
-use crate::browser::element::BrowserElement;
+use sage_browser::element::BrowserElement;
 use sage_images::attachment::ImageAttachedContext;
 
 pub use super::attached_context_artifact::ArtifactAnnotationContext;
@@ -265,7 +265,7 @@ pub fn admit_browser_elements(contexts: &AttachedContexts) -> Result<(), Browser
     }
     if elements
         .iter()
-        .any(|element| crate::browser::element::redacted(element).is_err())
+        .any(|element| sage_browser::element::redacted(element).is_err())
     {
         return Err(BrowserElementRefusal::Unredacted);
     }

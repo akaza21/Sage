@@ -1,12 +1,12 @@
 use crate::state::AppState;
 use sage_acp_protocol::scheduler::RuntimeOwner;
+use sage_acp_runtime::HostSteerIntent;
 use sage_acp_service::{
     attached_context::effective_prompt,
     ipc::{
         AcpIpcError, AcpMutationResponse, SendAcpTurnFailure, SteerAcpTurnRequest,
         validate_steer_intent,
     },
-    runtime::HostSteerIntent,
 };
 
 use super::super::errors::{dispatch_error, intent_error, safe_message, store_error};

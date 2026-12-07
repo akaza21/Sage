@@ -1,6 +1,7 @@
 use serde_json::{Map, Value};
 
 use super::{ClaudeSdkRuntime, SdkBridge, sdk_frame};
+pub(super) use sage_acp_core::adapter::NoResources;
 use sage_acp_core::{
     transport::{Frame, StructuralError},
     {
@@ -13,20 +14,6 @@ use sage_acp_core::{
 };
 
 const BOUNDED_PREVIEW_BYTES: usize = 8_192;
-
-pub(super) struct NoResources;
-
-impl ResourceMapper for NoResources {
-    fn map_existing(
-        &self,
-        _absolute_path: &str,
-    ) -> Result<
-        sage_acp_protocol::intent::SafeResourceRef,
-        sage_acp_protocol::intent::UnavailableResourceReason,
-    > {
-        Err(sage_acp_protocol::intent::UnavailableResourceReason::Foreign)
-    }
-}
 
 impl ClaudeSdkRuntime {
     pub(super) fn ingest_oversize(

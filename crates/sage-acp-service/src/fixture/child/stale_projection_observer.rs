@@ -8,10 +8,6 @@ use serde_json::{Value, json};
 use crate::{
     fixture::{adapter::FixtureAdapter, generated_cases::FrozenCase, wire},
     ipc::ProjectionChangedV1,
-    runtime::{
-        NotificationError, NotificationSink, NotificationSinkFuture, ProjectionNotifier,
-        PublishOutcome,
-    },
     transcript_quote::Prompt,
 };
 use sage_acp_core::{
@@ -24,6 +20,9 @@ use sage_acp_protocol::{
     },
     intent::{ExternalId, SafeResourceRef, UnavailableResourceReason},
     lifecycle::TurnState,
+};
+use sage_acp_runtime::{
+    NotificationError, NotificationSink, NotificationSinkFuture, ProjectionNotifier, PublishOutcome,
 };
 use sage_acp_store::store::{
     AdapterInboundBatchCommand, AdapterInboundEvent, AdapterStoreOwner, apply_adapter_inbound_batch,

@@ -2,24 +2,23 @@ use rusqlite::Connection;
 use sage_core::error::AppResult;
 
 use super::{
-    fingerprint::{self, SchemaClass},
-    invalid,
-    step::apply_step,
+    fingerprint::SchemaClass,
+    step::{InPlaceStep, apply_in_place},
 };
 pub(super) const VERSION: u32 = 24;
 pub(super) const SQL: &str = include_str!("../../migrations/024_session_resume_link.sql");
 
 pub(super) fn apply(connection: &mut Connection) -> AppResult<()> {
-    match fingerprint::classify_connection(connection)? {
-        schema if schema.has_reached(SchemaClass::CurrentResumeLink) => return Ok(()),
-        SchemaClass::CurrentV23 => {}
-        _ => return invalid("session resume links require exact schema v23"),
-    }
-    apply_step(connection, VERSION, SQL)?;
-    if fingerprint::classify_connection(connection)? != SchemaClass::CurrentResumeLink {
-        return invalid("database did not reach the exact session resume link schema");
-    }
-    Ok(())
+    apply_in_place(
+        connection,
+        &InPlaceStep {
+            target: SchemaClass::CurrentResumeLink,
+            version: VERSION,
+            sql: SQL,
+            requires: "session resume links require exact schema v23",
+            reached: "database did not reach the exact session resume link schema",
+        },
+    )
 }
 
 #[cfg(test)]

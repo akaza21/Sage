@@ -175,6 +175,7 @@ mod native {
         let label = webview.label().to_owned();
         let callback_window_label = window_label.to_owned();
         if let Err(error) = webview.with_webview(move |platform| {
+            // SAFETY: `with_webview` runs this closure on the GUI thread that owns the controller.
             let core = match unsafe { platform.controller().CoreWebView2() } {
                 Ok(core) => core,
                 Err(error) => {
@@ -195,6 +196,7 @@ mod native {
                 MemoryTarget::Low => COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
                 MemoryTarget::Normal => COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
             };
+            // SAFETY: `core` is a live CoreWebView2 used on its owning GUI thread.
             if let Err(error) = unsafe { core.SetMemoryUsageTargetLevel(level) } {
                 clear_failed_target(&callback_window_label, target);
                 warn!(

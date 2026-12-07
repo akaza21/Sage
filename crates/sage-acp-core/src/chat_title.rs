@@ -12,6 +12,14 @@ pub const CHAT_TITLE_PREFIX: &str = "Chat: ";
 pub const SIDE_CHAT_ID_PREFIX: &str = "side-";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TitleCapability {
+    Receive,
+    ReadExisting,
+    GenerateIsolated,
+    Unsupported,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChatTitleSource {
     Default,
     Prompt,

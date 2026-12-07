@@ -2,31 +2,24 @@ use rusqlite::Connection;
 use sage_core::error::AppResult;
 
 use super::{
-    fingerprint::{self, SchemaClass},
-    invalid,
-    step::apply_step,
+    fingerprint::SchemaClass,
+    step::{InPlaceStep, apply_in_place},
 };
 pub(super) const VERSION: u32 = 27;
 pub(super) const SQL: &str =
     include_str!("../../migrations/027_browser_operation_terminal_index.sql");
 
 pub(super) fn apply(connection: &mut Connection) -> AppResult<()> {
-    match fingerprint::classify_connection(connection)? {
-        schema if schema.has_reached(SchemaClass::CurrentOperationTerminalIndex) => {
-            return Ok(());
-        }
-        SchemaClass::CurrentSessionFactsTurnIndex => {}
-        _ => {
-            return invalid(
-                "the browser operation terminal index requires the exact session facts Turn index schema",
-            );
-        }
-    }
-    apply_step(connection, VERSION, SQL)?;
-    if fingerprint::classify_connection(connection)? != SchemaClass::CurrentOperationTerminalIndex {
-        return invalid("database did not reach the exact browser operation terminal index schema");
-    }
-    Ok(())
+    apply_in_place(
+        connection,
+        &InPlaceStep {
+            target: SchemaClass::CurrentOperationTerminalIndex,
+            version: VERSION,
+            sql: SQL,
+            requires: "the browser operation terminal index requires the exact session facts Turn index schema",
+            reached: "database did not reach the exact browser operation terminal index schema",
+        },
+    )
 }
 
 #[cfg(test)]

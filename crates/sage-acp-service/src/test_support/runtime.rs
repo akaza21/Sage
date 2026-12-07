@@ -116,11 +116,11 @@ pub struct OperationTrace {
 
 pub struct SuccessfulShutdownRecovery(pub u64);
 
-impl crate::runtime::RuntimeShutdownRecovery for SuccessfulShutdownRecovery {
+impl sage_acp_runtime::RuntimeShutdownRecovery for SuccessfulShutdownRecovery {
     fn shutdown_recovery_before(
         &self,
         _: Instant,
-    ) -> Result<sage_acp_core::process::ZeroProcessToken, crate::runtime::HostError> {
+    ) -> Result<sage_acp_core::process::ZeroProcessToken, sage_acp_runtime::HostError> {
         Ok(sage_acp_core::process::ZeroProcessToken::for_test(self.0))
     }
 }
@@ -142,35 +142,35 @@ pub struct BlockingPrepareRecovery {
     pub release: Mutex<Receiver<()>>,
 }
 
-impl crate::runtime::RuntimeShutdownRecovery for BlockingShutdownRecovery {
+impl sage_acp_runtime::RuntimeShutdownRecovery for BlockingShutdownRecovery {
     fn shutdown_recovery_before(
         &self,
         _: Instant,
-    ) -> Result<sage_acp_core::process::ZeroProcessToken, crate::runtime::HostError> {
+    ) -> Result<sage_acp_core::process::ZeroProcessToken, sage_acp_runtime::HostError> {
         self.entered
             .send(())
-            .map_err(|_| crate::runtime::HostError::RecoveryRequired)?;
+            .map_err(|_| sage_acp_runtime::HostError::RecoveryRequired)?;
         self.release
             .lock()
             .unwrap()
             .recv_timeout(Duration::from_secs(1))
-            .map_err(|_| crate::runtime::HostError::RecoveryRequired)?;
+            .map_err(|_| sage_acp_runtime::HostError::RecoveryRequired)?;
         Ok(sage_acp_core::process::ZeroProcessToken::for_test(
             self.epoch,
         ))
     }
 }
 
-pub type TerminalListing = Result<sage_acp_core::goal::NativeRpcReply, crate::runtime::HostError>;
+pub type TerminalListing = Result<sage_acp_core::goal::NativeRpcReply, sage_acp_runtime::HostError>;
 
 #[derive(Default)]
 pub struct TestRuntime {
     pub script: Option<(OperationFailure, Arc<std::sync::Mutex<OperationTrace>>)>,
     pub blocking_close: Option<BlockingCloseRecovery>,
     pub blocking_prepare: Option<BlockingPrepareRecovery>,
-    pub pending_steer: Option<Arc<Mutex<Option<crate::runtime::SteerCompletionSink>>>>,
+    pub pending_steer: Option<Arc<Mutex<Option<sage_acp_runtime::SteerCompletionSink>>>>,
     pub steer_attempts: Option<Arc<AtomicUsize>>,
-    pub pending_native: Option<Arc<Mutex<Option<crate::runtime::NativeRpcCompletionSink>>>>,
+    pub pending_native: Option<Arc<Mutex<Option<sage_acp_runtime::NativeRpcCompletionSink>>>>,
     pub terminals: Option<Arc<Mutex<TerminalListing>>>,
 }
 
@@ -222,7 +222,7 @@ impl TestRuntime {
     }
 
     pub fn delayed_first_steer(
-        pending: Arc<Mutex<Option<crate::runtime::SteerCompletionSink>>>,
+        pending: Arc<Mutex<Option<sage_acp_runtime::SteerCompletionSink>>>,
         attempts: Arc<AtomicUsize>,
     ) -> Self {
         Self {
@@ -273,13 +273,13 @@ pub struct RetryingShutdownRecovery {
     pub epoch: u64,
 }
 
-impl crate::runtime::RuntimeShutdownRecovery for RetryingShutdownRecovery {
+impl sage_acp_runtime::RuntimeShutdownRecovery for RetryingShutdownRecovery {
     fn shutdown_recovery_before(
         &self,
         _: Instant,
-    ) -> Result<sage_acp_core::process::ZeroProcessToken, crate::runtime::HostError> {
+    ) -> Result<sage_acp_core::process::ZeroProcessToken, sage_acp_runtime::HostError> {
         if self.attempts.fetch_add(1, Ordering::AcqRel) == 0 {
-            Err(crate::runtime::HostError::RecoveryRequired)
+            Err(sage_acp_runtime::HostError::RecoveryRequired)
         } else {
             Ok(sage_acp_core::process::ZeroProcessToken::for_test(
                 self.epoch,

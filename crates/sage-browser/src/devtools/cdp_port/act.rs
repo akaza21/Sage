@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
 use crate::devtools::snapshot::DocumentStamp;
-use sage_acp_service::browser::{BrowserAction, BrowserFailure};
+use crate::{BrowserAction, BrowserFailure};
 
 use super::{CdpPort, CdpTransport, highlight};
 

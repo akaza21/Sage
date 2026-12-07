@@ -24,7 +24,7 @@ fn shutdown_running_codex_turn_converges_within_close_budget() {
             .unwrap();
         setup.wait_for_running_turn(&owner);
         let host = setup.service.lane_at(0).runtime.active().unwrap();
-        assert_eq!(host.state().unwrap(), crate::runtime::HostState::Running);
+        assert_eq!(host.state().unwrap(), sage_acp_runtime::HostState::Running);
         let started = Instant::now();
         let outcome = setup.service.shutdown_blocking();
         let elapsed = started.elapsed();

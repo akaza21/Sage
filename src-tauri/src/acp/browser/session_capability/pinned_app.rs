@@ -9,14 +9,11 @@ use crate::{
     },
     state::AppState,
 };
-use sage_acp_service::browser::attached;
-use sage_acp_service::{
-    browser::{
-        BrowserCapability, BrowserCommand, BrowserFailure, BrowserRequest, BrowserResult,
-        BrowserScope, PinnedAppCallError, attachment::AttachmentLease,
-        permission::BrowserPermissionGate,
-    },
-    service::browser_permission::ServiceBrowserPermissionDecider,
+use sage_acp_service::service::browser_attached as attached;
+use sage_acp_service::service::browser_permission::ServiceBrowserPermissionDecider;
+use sage_browser::{
+    BrowserCapability, BrowserCommand, BrowserFailure, BrowserRequest, BrowserResult, BrowserScope,
+    PinnedAppCallError, attachment::AttachmentLease, permission::BrowserPermissionGate,
 };
 
 const MAX_LISTED_SURFACES: usize = 32;
@@ -253,7 +250,7 @@ pub(super) fn perform_pinned_app(
                 .settled_tab(&label_for_guard)
                 .is_ok_and(|(_, current)| current == revision)
         });
-    let result = sage_acp_service::browser::attached::with_session_owner_guards(
+    let result = sage_acp_service::service::browser_attached::with_session_owner_guards(
         gate,
         context.clone(),
         owner,

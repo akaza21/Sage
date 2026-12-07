@@ -120,7 +120,8 @@ test("package resources admit only the pinned Pi bridge bytes", async () => {
   }
 });
 
-const { sourceSecurityErrors } = await import("./check-policy.mjs");
+const { isPureDataModule, sourceSecurityErrors, testDoubleStructErrors } =
+  await import("./check-policy.mjs");
 
 for (const [description, source] of [
   [
@@ -248,6 +249,118 @@ test("source security accepts the current source tree", () => {
   assert.deepEqual(errors, []);
 });
 
+test("pure data TS modules qualify for the line-cap exemption; logic does not", () => {
+  const table = [
+    'import type { Icon } from "./icon";',
+    "export type Row = { readonly id: string; readonly icon: Icon };",
+    "export interface Lookup { find(id: string): Row | undefined }",
+    "const rows = [",
+    '  { id: "a", icon: "x", note: "() => not code" },',
+    '  { id: "b", icon: "y", note: `function ${"literal"}` },',
+    "] as const satisfies readonly Row[];",
+    "export const ROWS: readonly Row[] = rows;",
+    "export const BY_ID = new Map(ROWS.map((row) => [row.id, row]));",
+    'export { ROWS as DEFAULT_ROWS } from "./self";',
+  ].join("\n");
+  // The Map built with an arrow is logic, so the whole file is not data.
+  assert.equal(isPureDataModule("src/table.ts", table), false);
+  const data = table.replace(
+    "export const BY_ID = new Map(ROWS.map((row) => [row.id, row]));",
+    'export const BY_ID = new Map([["a", 1]]);',
+  );
+  assert.equal(isPureDataModule("src/table.ts", data), true);
+  for (const [description, line] of [
+    ["function declaration", "export function lookup() {}"],
+    ["arrow function", "export const lookup = () => ROWS[0];"],
+    ["function expression", "export const lookup = function () {};"],
+    ["object method", "export const api = { lookup() { return 1; } };"],
+    ["accessor", "export const api = { get first() { return 1; } };"],
+    ["class", "export class Table {}"],
+    ["let binding", "export let mutable = 1;"],
+    ["top-level statement", "console.log(ROWS);"],
+    ["control flow", "if (ROWS.length === 0) throw new Error();"],
+  ]) {
+    assert.equal(
+      isPureDataModule("src/table.ts", `${data}\n${line}`),
+      false,
+      description,
+    );
+  }
+  assert.equal(
+    isPureDataModule("src/table.tsx", 'export const view = <div id="a" />;'),
+    false,
+  );
+  assert.equal(isPureDataModule("src/table.tsx", data), false);
+  assert.equal(isPureDataModule("src/types.d.ts", data), false);
+  assert.equal(
+    isPureDataModule("src/broken.ts", "export const rows = [ ;"),
+    false,
+  );
+});
+
+test("test double structs are rejected in production Rust only", () => {
+  const fake = "pub(crate) struct FakeStore { rows: Vec<u8> }";
+  for (const name of ["FakeStore", "MockClock", "StubTransport"]) {
+    assert.deepEqual(
+      testDoubleStructErrors(
+        "crates/sage-demo/src/store.rs",
+        `pub fn run() {}\nstruct ${name};`,
+      ),
+      [
+        `crates/sage-demo/src/store.rs declares test double struct ${name} in production code; gate it behind cfg(test) or move it to test_support or a fixture module.`,
+      ],
+    );
+  }
+  assert.equal(
+    testDoubleStructErrors("src-tauri/src/state.rs", fake).length,
+    1,
+  );
+  for (const source of [
+    `#[cfg(test)]\nmod tests {\n    ${fake}\n}`,
+    `#[cfg(test)]\n#[derive(Default)]\n${fake}`,
+    `#[cfg(all(test, feature = "fixture"))]\n${fake}`,
+    `// ${fake}`,
+    `const DOC: &str = "${fake}";`,
+    "pub struct NotFakeStore;",
+    "pub struct RealStore;",
+  ]) {
+    assert.deepEqual(
+      testDoubleStructErrors("crates/sage-demo/src/store.rs", source),
+      [],
+      source,
+    );
+  }
+  for (const file of [
+    "crates/sage-demo/src/store_tests.rs",
+    "crates/sage-demo/src/tests/store.rs",
+    "crates/sage-demo/src/test_support/store.rs",
+    "crates/sage-demo/src/test_support.rs",
+    "crates/sage-demo/src/fixture/host.rs",
+    "crates/sage-test-support/src/store.rs",
+    "crates/sage-demo/tests/store.rs",
+  ]) {
+    assert.deepEqual(testDoubleStructErrors(file, fake), [], file);
+  }
+  // A module declared behind cfg(test) in its parent is test-only.
+  assert.deepEqual(
+    testDoubleStructErrors(
+      "crates/sage-demo/src/browser/fake.rs",
+      fake,
+      new Set(["crates/sage-demo/src/browser/fake.rs"]),
+    ),
+    [],
+  );
+  // cfg(any(test, feature)) still links into feature builds.
+  assert.equal(
+    testDoubleStructErrors(
+      "crates/sage-demo/src/store.rs",
+      `#[cfg(any(test, feature = "test-support"))]
+${fake}`,
+    ).length,
+    1,
+  );
+});
+
 function layerDep(name, overrides = {}) {
   return { name, kind: null, optional: false, ...overrides };
 }
@@ -335,6 +448,14 @@ test("workspaceLayeringErrors enforces binding isolation, upward layering, and o
       ],
     },
     {
+      name: "sage-acp-runtime",
+      dependencies: [
+        layerDep("sage-acp-service"),
+        layerDep("sage-browser"),
+        layerDep("sage-binding-codex"),
+      ],
+    },
+    {
       name: "sage-browser",
       dependencies: [layerDep("sage-acp-service"), layerDep("sage")],
     },
@@ -342,6 +463,9 @@ test("workspaceLayeringErrors enforces binding isolation, upward layering, and o
 
   assert.deepEqual(workspaceLayeringErrors(meta, new Set()), [
     "sage may not take a non-optional normal dependency on sage-test-fixtures.",
+    "sage-acp-runtime may not depend upward on sage-acp-service.",
+    "sage-acp-runtime may not depend upward on sage-browser.",
+    "sage-acp-runtime may not depend on binding crate sage-binding-codex.",
     "sage-binding-acp may not depend on sibling binding crate sage-binding-pi.",
     "sage-binding-acp may not depend upward on sage-acp-store.",
     "sage-binding-acp may not depend upward on sage-acp-service.",
@@ -360,6 +484,9 @@ test("workspaceLayeringErrors enforces binding isolation, upward layering, and o
     ),
     [
       "sage may not take a non-optional normal dependency on sage-test-fixtures.",
+      "sage-acp-runtime may not depend upward on sage-acp-service.",
+      "sage-acp-runtime may not depend upward on sage-browser.",
+      "sage-acp-runtime may not depend on binding crate sage-binding-codex.",
       "sage-binding-acp may not depend on sibling binding crate sage-binding-pi.",
       "sage-binding-acp may not depend upward on sage-acp-service.",
       "sage-browser may not depend on the app shell crate sage.",

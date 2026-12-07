@@ -277,6 +277,7 @@ fn folder_past_the_watch_cap_resyncs_and_the_watch_keeps_running() {
 fn exchange(first: &Path, second: &Path) {
     let first = std::ffi::CString::new(first.as_os_str().as_bytes()).expect("first path");
     let second = std::ffi::CString::new(second.as_os_str().as_bytes()).expect("second path");
+    // SAFETY: both paths are NUL-terminated CStrings that outlive the renameat2 syscall.
     let result = unsafe {
         libc::syscall(
             libc::SYS_renameat2,

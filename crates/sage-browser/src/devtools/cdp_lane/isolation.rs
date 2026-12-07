@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use super::{Lane, handle};
 use crate::devtools::{cdp_port::page_context, transport::CdpTransport};
-use sage_acp_service::browser::{BrowserAction, BrowserFailure, BrowserResult, FillSecret};
+use crate::{BrowserAction, BrowserFailure, BrowserResult, FillSecret};
 
 const FAKE: &str = "FAKE-PHRASE-9d1";
 const TRUTH: &str = "hostile-truth-41";

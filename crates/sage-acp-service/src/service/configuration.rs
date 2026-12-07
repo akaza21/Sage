@@ -1,9 +1,7 @@
 use std::sync::Arc;
 
-use crate::{
-    runtime::{NotificationSink, ProjectionNotifier},
-    service::registry::BindingRegistry,
-};
+use crate::service::registry::BindingRegistry;
+use sage_acp_runtime::{NotificationSink, ProjectionNotifier};
 use sage_acp_store::store::StoreError;
 use sage_db::database::Database;
 
@@ -12,7 +10,8 @@ use sage_binding_codex::CodexBindingRegistration;
 
 #[cfg(all(windows, feature = "fixture"))]
 use super::CharacterizationBinding;
-use super::{AcpHost, AcpService, chat_title};
+use super::{AcpHost, AcpService};
+use sage_acp_runtime::chat_title;
 
 #[derive(Default)]
 pub struct ServiceHostConfig {
@@ -73,7 +72,7 @@ impl AcpService {
     ) -> Result<Self, StoreError> {
         Self::build(
             database,
-            Arc::new(crate::runtime::ProjectionMailbox::default()),
+            Arc::new(sage_acp_runtime::ProjectionMailbox::default()),
             None,
             ServiceConfiguration {
                 registry,
@@ -96,7 +95,7 @@ impl AcpService {
     pub fn new_with_codex_publisher_for_test(
         database: Database,
         codex: CodexBindingRegistration,
-        publisher: Arc<dyn crate::runtime::ProjectionPublisher>,
+        publisher: Arc<dyn sage_acp_runtime::ProjectionPublisher>,
     ) -> Result<Self, StoreError> {
         Self::new_with_registry_publisher_for_test(
             database,
@@ -109,7 +108,7 @@ impl AcpService {
     pub fn new_with_registry_publisher_for_test(
         database: Database,
         registry: Arc<BindingRegistry>,
-        publisher: Arc<dyn crate::runtime::ProjectionPublisher>,
+        publisher: Arc<dyn sage_acp_runtime::ProjectionPublisher>,
     ) -> Result<Self, StoreError> {
         Self::build(
             database,
@@ -153,7 +152,7 @@ impl AcpService {
     ) -> Result<Self, StoreError> {
         Self::build(
             database,
-            Arc::new(crate::runtime::ProjectionMailbox::default()),
+            Arc::new(sage_acp_runtime::ProjectionMailbox::default()),
             None,
             ServiceConfiguration {
                 registry,

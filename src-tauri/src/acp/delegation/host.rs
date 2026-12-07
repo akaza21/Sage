@@ -17,15 +17,16 @@ use sage_acp_protocol::{
 use sage_acp_service::transcript_quote::Prompt;
 
 pub(crate) use super::host_turns::{cancel_child_chat_inner, cancel_delegated_descendants};
-use super::{
+use super::host_turns::{run_child_turn, send_child_followup};
+use sage_acp_core::host_tools::AGENTS_MCP_SERVER_NAME;
+use sage_acp_service::delegation::{
     AGENTS_MCP_BRIDGE_ARG, DELEGATED_SUBTHREADS_CHANGED_EVENT, DelegatedSubthreadRead,
     DelegatedSubthreadSummary, DelegatedSubthreadsChangedV1, MAX_DELEGATION_DEPTH, WorkspaceMode,
     access_mode_wire, clamp_access_mode,
-    host_turns::{run_child_turn, send_child_followup},
     mcp::{
-        AgentsMcpServer, AgentsMcpTcpHost, AgentsOrchestrationPort, HarnessListing, MessageArgs,
-        SpawnArgs, WaitArgs,
+        AgentsMcpServer, AgentsOrchestrationPort, HarnessListing, MessageArgs, SpawnArgs, WaitArgs,
     },
+    mcp_transport::AgentsMcpTcpHost,
     parse_access_mode,
     store::{
         CreateSubthreadInput, chat_delegation_depth, create_delegated_subthread,
@@ -33,7 +34,6 @@ use super::{
         verify_parent_owns_child,
     },
 };
-use sage_acp_core::host_tools::AGENTS_MCP_SERVER_NAME;
 
 pub(crate) struct ServiceAgentsPort {
     app: tauri::AppHandle,

@@ -5,7 +5,7 @@ use super::super::{
     tests::{Overlay, off, on},
 };
 use super::*;
-use sage_acp_service::browser::element::{PageElement, Rect};
+use sage_browser::element::{PageElement, Rect};
 
 pub(crate) fn selection(label: &str) -> Selection {
     selection_of(

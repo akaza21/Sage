@@ -259,16 +259,16 @@ pub(crate) async fn queue_acp_session_config_choice(
     mutation_response(&state, request.project_id, request.chat_id)
 }
 
-pub(super) fn map_config_error(error: sage_acp_service::runtime::HostError) -> AcpIpcError {
+pub(super) fn map_config_error(error: sage_acp_runtime::HostError) -> AcpIpcError {
     match error {
-        sage_acp_service::runtime::HostError::Intent => AcpIpcError::Conflict {
+        sage_acp_runtime::HostError::Intent => AcpIpcError::Conflict {
             resource: sage_acp_service::ipc::AcpConflictResource::ConfigRevision,
             message: safe_message("The live session configuration changed; reload and retry."),
         },
-        sage_acp_service::runtime::HostError::ConfigMutationRejected => AcpIpcError::Rejected {
+        sage_acp_runtime::HostError::ConfigMutationRejected => AcpIpcError::Rejected {
             message: safe_message("The harness rejected this session configuration change."),
         },
-        sage_acp_service::runtime::HostError::SignInRequired => AcpIpcError::SignInRequired {
+        sage_acp_runtime::HostError::SignInRequired => AcpIpcError::SignInRequired {
             terminal_at: None,
             message: safe_message("The harness requires sign-in before it can continue."),
         },
@@ -287,7 +287,7 @@ mod tests {
     #[test]
     fn correlated_harness_refusal_maps_to_bounded_rejected_ipc_failure() {
         assert!(matches!(
-            map_config_error(sage_acp_service::runtime::HostError::ConfigMutationRejected),
+            map_config_error(sage_acp_runtime::HostError::ConfigMutationRejected),
             AcpIpcError::Rejected { message }
                 if message.as_str()
                     == "The harness rejected this session configuration change."
@@ -297,7 +297,7 @@ mod tests {
     #[test]
     fn transport_failure_still_requires_authoritative_recovery() {
         assert!(matches!(
-            map_config_error(sage_acp_service::runtime::HostError::DeliveryUnknown),
+            map_config_error(sage_acp_runtime::HostError::DeliveryUnknown),
             AcpIpcError::RecoveryRequired { .. }
         ));
     }
@@ -305,7 +305,7 @@ mod tests {
     #[test]
     fn sign_in_refusal_maps_to_the_stable_sign_in_ipc_failure() {
         assert!(matches!(
-            map_config_error(sage_acp_service::runtime::HostError::SignInRequired),
+            map_config_error(sage_acp_runtime::HostError::SignInRequired),
             AcpIpcError::SignInRequired { message, .. }
                 if message.as_str() == "The harness requires sign-in before it can continue."
         ));

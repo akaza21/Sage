@@ -4,7 +4,7 @@ use super::events::ingest;
 use super::screenshot::admit_jpeg;
 use super::snapshot::{DocumentStamp, NativeNode};
 use super::wait::{WaitBudget, WaitStep};
-use sage_acp_service::browser::{
+use crate::{
     BrowserAction, BrowserCapability, BrowserCommand, BrowserFailure, BrowserRequest,
     BrowserResult, BrowserScope, ViewportRegion, WaitCondition, dispatch,
 };

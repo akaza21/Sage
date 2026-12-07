@@ -3,18 +3,18 @@ use std::{
     time::Duration,
 };
 
-use crate::runtime::{
+use sage_acp_protocol::{contract::SageProjectId, scheduler::Scheduler};
+use sage_acp_runtime::{
     BoundedThread, JournalError, JournalHandle, JournalLane, ProjectionNotifier,
     ProjectionPublisher, SessionCoordinator,
 };
-use sage_acp_protocol::{contract::SageProjectId, scheduler::Scheduler};
 use sage_acp_store::store::{DatabaseAcpStore, StoreError, StoreMutation, StoreMutationResult};
 use sage_db::database::Database;
 
 use super::{AcpService, CodexAuthManager, CodexDiscoveryManager, ServiceConfiguration};
 
 impl AcpService {
-    pub(super) fn title_settings(&self) -> Option<super::chat_title::TitleSettings> {
+    pub(super) fn title_settings(&self) -> Option<sage_acp_runtime::chat_title::TitleSettings> {
         self.title_settings.clone()
     }
 
@@ -88,7 +88,7 @@ impl AcpService {
             file_stages: Arc::new(std::sync::Mutex::new(Default::default())),
             file_stage_reader: Arc::new(tokio::sync::Mutex::new(())),
             browser_permissions: std::sync::Mutex::new(std::collections::HashMap::new()),
-            browser_attachments: crate::browser::attachment::BrowserAttachments::default(),
+            browser_attachments: sage_browser::attachment::BrowserAttachments::default(),
             host: configuration.host_config.host,
             agents_mcp: AtomicBool::new(false),
             browser_enabled: AtomicBool::new(false),

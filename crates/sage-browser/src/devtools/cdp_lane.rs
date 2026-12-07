@@ -17,7 +17,7 @@ pub use chromium::Chromium;
 pub use site::{PageLookup, Site};
 
 use crate::devtools::{capability::DevtoolsCapability, cdp_port::CdpPort, transport::CdpTransport};
-use sage_acp_service::browser::{
+use crate::{
     BrowserAction, BrowserCommand, BrowserFailure, BrowserRequest, BrowserResult, BrowserScope,
     ElementHandle, SnapshotNode, ViewportRegion, WaitCondition, dispatch,
 };

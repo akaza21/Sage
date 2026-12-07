@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn late_repository_busy_refusals_keep_the_operation_and_restart_advice() {
-    use sage_acp_service::repository_mutation_guard::RepositoryPause;
+    use sage_acp_runtime::repository_mutation_guard::RepositoryPause;
     for (pause, message) in [
         (
             RepositoryPause::ChangingFiles,
@@ -49,7 +49,7 @@ fn discovery_transport_subtypes_are_visible_without_native_diagnostics() {
 #[test]
 fn activation_bootstrap_failure_is_a_safe_recovery_subtype() {
     let error = session_error(sage_acp_service::service::CodexSessionError::Session(
-        sage_acp_service::runtime::SessionCoordinatorError::BootstrapRequired,
+        sage_acp_runtime::SessionCoordinatorError::BootstrapRequired,
     ));
 
     assert!(matches!(
@@ -74,11 +74,11 @@ fn sign_in_refusal_has_a_stable_distinct_ipc_kind() {
 #[test]
 fn occupied_chat_session_head_is_a_safe_session_conflict_subtype() {
     let error = session_error(sage_acp_service::service::CodexSessionError::Session(
-        sage_acp_service::runtime::SessionCoordinatorError::Journal(
-            sage_acp_service::runtime::JournalError::Store(StoreError::Conflict {
+        sage_acp_runtime::SessionCoordinatorError::Journal(sage_acp_runtime::JournalError::Store(
+            StoreError::Conflict {
                 resource: "chatSessionHead",
-            }),
-        ),
+            },
+        )),
     ));
 
     assert!(matches!(

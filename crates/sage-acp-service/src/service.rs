@@ -6,16 +6,16 @@ use std::sync::{
 
 use crate::{
     ipc::IntentSnapshot,
-    runtime::{
-        BoundedThread, JournalHandle, ProjectionNotifier, ProjectionPublisher, SessionCoordinator,
-        ThreadWaitError,
-    },
     service::registry::{AdmittedBindingRecord, BindingRegistry, RegistryUnavailable},
 };
 use sage_acp_protocol::{
     contract::{ProjectGeneration, SageChatId, SageProjectId},
     intent::{BindingId, PageCursor},
     page_admission::{PageAdmissionError, PageReadAdmission, PageReadLease},
+};
+use sage_acp_runtime::{
+    BoundedThread, JournalHandle, ProjectionNotifier, ProjectionPublisher, SessionCoordinator,
+    ThreadWaitError,
 };
 use sage_acp_store::{
     projection::AcpChatPage,
@@ -36,6 +36,7 @@ use sage_binding_codex::{CodexProjectRootAuthority, CodexRuntime};
 
 pub mod background_terminals;
 mod bootstrap;
+pub mod browser_attached;
 mod browser_attachment;
 #[cfg(windows)]
 mod browser_mcp;
@@ -69,7 +70,6 @@ mod file_snapshot;
 pub use file_snapshot::verify_current_owner;
 pub mod catalog_capabilities;
 mod chat_fork;
-pub mod chat_title;
 mod child_transcript;
 mod goal;
 pub mod handoff_context;
@@ -146,13 +146,13 @@ pub struct AcpService {
             browser_permission::PendingBrowserPermission,
         >,
     >,
-    browser_attachments: crate::browser::attachment::BrowserAttachments,
+    browser_attachments: sage_browser::attachment::BrowserAttachments,
     host: Option<Arc<dyn AcpHost>>,
     agents_mcp: AtomicBool,
     browser_enabled: AtomicBool,
     registry: Arc<BindingRegistry>,
     title_admission: Arc<sage_acp_core::title_admission::TitleAdmission>,
-    title_settings: Option<chat_title::TitleSettings>,
+    title_settings: Option<sage_acp_runtime::chat_title::TitleSettings>,
     codex_gate: Arc<codex_operation::CodexOperationGate>,
     codex_discovery: Arc<CodexDiscoveryManager>,
     codex_auth: Arc<CodexAuthManager>,
@@ -327,14 +327,16 @@ impl AcpService {
     pub fn dispatch_session_turn(
         &self,
         binding_id: &BindingId,
-        intent: crate::runtime::HostPromptIntent,
+        intent: sage_acp_runtime::HostPromptIntent,
     ) -> Result<
-        crate::runtime::HostOutcome,
-        crate::prompt_send::PromptSendError<SessionDispatchError>,
+        sage_acp_runtime::HostOutcome,
+        sage_acp_core::prompt_send::PromptSendError<SessionDispatchError>,
     > {
         self.resolve_session_binding(binding_id)
             .map_err(|_| {
-                crate::prompt_send::PromptSendError::not_started(SessionDispatchError::Binding)
+                sage_acp_core::prompt_send::PromptSendError::not_started(
+                    SessionDispatchError::Binding,
+                )
             })?
             .dispatch_turn(self, intent)
             .map_err(|failure| failure.map(SessionDispatchError::Operation))
@@ -343,8 +345,8 @@ impl AcpService {
     pub fn dispatch_session_cancel(
         &self,
         binding_id: &BindingId,
-        intent: crate::runtime::HostCancelIntent,
-    ) -> Result<crate::runtime::HostOutcome, SessionDispatchError> {
+        intent: sage_acp_runtime::HostCancelIntent,
+    ) -> Result<sage_acp_runtime::HostOutcome, SessionDispatchError> {
         self.session_operation_binding(binding_id)
             .map_err(|_| SessionDispatchError::Binding)?
             .dispatch_cancel(self, intent)

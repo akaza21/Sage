@@ -194,22 +194,9 @@ fn open_through_v18(path: &Path) -> AppResult<OpenedDatabase> {
             anchor.verify_path(path)?;
             Ok(opened_database(connection, anchor))
         }
-        SchemaClass::CurrentV17 => upgrade_current_through_v9(&paths, SchemaClass::CurrentV17),
-        SchemaClass::CurrentV16 => upgrade_current_through_v9(&paths, SchemaClass::CurrentV16),
-        SchemaClass::CurrentV15 => upgrade_current_through_v9(&paths, SchemaClass::CurrentV15),
-        SchemaClass::CurrentV14 => upgrade_current_through_v9(&paths, SchemaClass::CurrentV14),
-        SchemaClass::CurrentV13 => upgrade_current_through_v9(&paths, SchemaClass::CurrentV13),
-        SchemaClass::CurrentV12 => upgrade_current_through_v9(&paths, SchemaClass::CurrentV12),
-        SchemaClass::CurrentV11 => upgrade_current_through_v9(&paths, SchemaClass::CurrentV11),
-        SchemaClass::CurrentV10 => upgrade_current_through_v9(&paths, SchemaClass::CurrentV10),
-        SchemaClass::CurrentV10LegacySessionEvents => {
-            upgrade_current_through_v9(&paths, SchemaClass::CurrentV10LegacySessionEvents)
+        class if class.has_reached(SchemaClass::CurrentV5) => {
+            upgrade_current_through_v9(&paths, class)
         }
-        SchemaClass::CurrentV9 => upgrade_current_through_v9(&paths, SchemaClass::CurrentV9),
-        SchemaClass::CurrentV8 => upgrade_current_through_v9(&paths, SchemaClass::CurrentV8),
-        SchemaClass::CurrentV7 => upgrade_current_through_v9(&paths, SchemaClass::CurrentV7),
-        SchemaClass::CurrentV6 => upgrade_current_through_v9(&paths, SchemaClass::CurrentV6),
-        SchemaClass::CurrentV5 => upgrade_current_through_v9(&paths, SchemaClass::CurrentV5),
         class if class.is_legacy() => migrate_replacement(&paths),
         _ => Err(AppError::InvalidRequest(
             "database schema is not admitted for migration".into(),

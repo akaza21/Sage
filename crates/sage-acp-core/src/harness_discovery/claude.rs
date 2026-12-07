@@ -96,15 +96,10 @@ pub fn read_json(path: &Path) -> Option<Value> {
     if metadata.len() > PACKAGE_JSON_BYTES_MAX {
         return None;
     }
-    let mut bytes = Vec::with_capacity(metadata.len() as usize);
-    fs::File::open(path)
-        .ok()?
-        .take(PACKAGE_JSON_BYTES_MAX + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    (bytes.len() as u64 <= PACKAGE_JSON_BYTES_MAX)
-        .then(|| serde_json::from_slice(&bytes).ok())
-        .flatten()
+    let bytes =
+        sage_core::bounded_read::read_capped(fs::File::open(path).ok()?, PACKAGE_JSON_BYTES_MAX)
+            .ok()??;
+    serde_json::from_slice(&bytes).ok()
 }
 
 pub fn required_package_text(value: &Value, key: &str) -> Option<String> {

@@ -40,7 +40,9 @@ fn validate_opened_file(
         GetFileInformationByHandle,
     };
 
+    // SAFETY: BY_HANDLE_FILE_INFORMATION is plain data for which all-zero bytes are valid.
     let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { zeroed() };
+    // SAFETY: `file` owns a live handle and `info` is a valid, writable out-pointer.
     let succeeded =
         unsafe { GetFileInformationByHandle(file.as_raw_handle(), std::ptr::addr_of_mut!(info)) };
     if succeeded == 0 {
@@ -142,6 +144,7 @@ fn handle_path(file: &File) -> AppResult<PathBuf> {
     }
     PATH_BUFFER.with(|slot| {
         let mut buffer = slot.borrow_mut();
+        // SAFETY: `file` owns a live handle and `buffer` is writable for the UTF-16 length passed.
         let length = unsafe {
             GetFinalPathNameByHandleW(
                 file.as_raw_handle(),
@@ -183,6 +186,7 @@ fn handle_path(file: &File) -> AppResult<PathBuf> {
     }
 
     let mut buffer = vec![0_u8; MAX_PATH_BYTES];
+    // SAFETY: `file` owns a live descriptor and F_GETPATH writes at most 1024 bytes into `buffer`.
     let result = unsafe { fcntl(file.as_raw_fd(), F_GETPATH, buffer.as_mut_ptr()) };
     if result == -1 {
         return Err(std::io::Error::last_os_error().into());

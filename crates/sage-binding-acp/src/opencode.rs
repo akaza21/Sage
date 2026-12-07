@@ -215,7 +215,7 @@ pub(super) fn runtime_relative(requirement: NpmPackageManifestRequirement) -> Op
 
 fn bounded_file_bytes(path: &Path) -> Option<Vec<u8>> {
     let file = std::fs::File::open(path).ok()?;
-    sage_acp_core::bounded_read::read_capped(file, PACKAGE_BYTES_MAX)
+    sage_core::bounded_read::read_capped(file, PACKAGE_BYTES_MAX)
         .ok()
         .flatten()
 }

@@ -1,4 +1,4 @@
-use crate::semantic_ingress::{SemanticIngressError, validate_permission_payload};
+use sage_acp_core::semantic_ingress::{SemanticIngressError, validate_permission_payload};
 use sage_acp_core::{
     adapter::{
         AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, AdapterIdentity,

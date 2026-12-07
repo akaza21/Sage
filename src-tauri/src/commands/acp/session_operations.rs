@@ -1,12 +1,12 @@
 use crate::state::AppState;
 use sage_acp_protocol::scheduler::RuntimeOwner;
+use sage_acp_runtime::HostCancelIntent;
 use sage_acp_service::{
     attached_context::effective_prompt,
     ipc::{
         AcpIpcError, AcpMutationResponse, CancelAcpTurnRequest, PromptDispatch, SendAcpTurnFailure,
         SendAcpTurnRequest, validate_cancel_intent,
     },
-    runtime::HostCancelIntent,
 };
 use sage_acp_store::store::PrepareTurnCommand;
 
@@ -297,7 +297,7 @@ pub(super) async fn send_acp_turn(
         .acp
         .dispatch_session_turn(
             &binding_id,
-            sage_acp_service::runtime::HostPromptIntent {
+            sage_acp_runtime::HostPromptIntent {
                 command: PrepareTurnCommand {
                     project_id: project_id.clone(),
                     project_generation,

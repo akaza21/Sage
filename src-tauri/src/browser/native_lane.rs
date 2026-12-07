@@ -26,7 +26,7 @@ use crate::{
     launch_profile::resolve_launch_profile, settings_store::SettingsStore, state::AppState,
 };
 use sage_acp_core::fixture_selection::{PROFILE_MARKER_BYTES, PROFILE_MARKER_NAME};
-use sage_acp_service::browser::{
+use sage_browser::{
     BrowserCommand, BrowserFailure, BrowserRequest, BrowserResult, BrowserScope, dispatch,
 };
 

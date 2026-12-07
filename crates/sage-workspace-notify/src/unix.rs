@@ -153,6 +153,7 @@ pub mod linux {
 
     impl Drop for Prepared {
         fn drop(&mut self) {
+            // SAFETY: `Prepared` solely owns the inotify descriptor and closes it once.
             unsafe { close(self.fd) };
         }
     }
@@ -166,6 +167,7 @@ pub mod linux {
         subfolders: bool,
         max_entries: u64,
     ) -> std::io::Result<Prepared> {
+        // SAFETY: inotify_init1 takes only flags and returns a new descriptor or -1.
         let fd = unsafe { inotify_init1(IN_CLOEXEC | IN_NONBLOCK) };
         if fd < 0 {
             return Err(std::io::Error::last_os_error());
@@ -185,6 +187,7 @@ pub mod linux {
         }
         let path = CString::new(prepared.root.as_os_str().as_bytes())
             .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "notify path"))?;
+        // SAFETY: `fd` is a live inotify descriptor and `path` is NUL-terminated for the call.
         let watch = unsafe { inotify_add_watch(fd, path.as_ptr(), IN_WATCH_MASK) };
         if watch < 0 {
             return Err(std::io::Error::last_os_error());
@@ -256,6 +259,7 @@ pub mod linux {
     fn add_watch_on(fd: c_int, folder: &File) -> std::io::Result<c_int> {
         let path = CString::new(format!("/proc/self/fd/{}", folder.as_raw_fd()))
             .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "notify path"))?;
+        // SAFETY: `fd` is a live inotify descriptor and `path` is NUL-terminated for the call.
         let watch = unsafe { inotify_add_watch(fd, path.as_ptr(), IN_TREE_MASK) };
         if watch < 0 {
             return Err(std::io::Error::last_os_error());
@@ -268,8 +272,10 @@ pub mod linux {
     impl Listing {
         fn open(folder: File) -> Option<Self> {
             let fd = folder.into_raw_fd();
+            // SAFETY: `fd` was released from `folder`; fdopendir owns it on success.
             let stream = unsafe { libc::fdopendir(fd) };
             if stream.is_null() {
+                // SAFETY: fdopendir failed, so `fd` is still owned here and closed exactly once.
                 unsafe { close(fd) };
                 return None;
             }
@@ -278,10 +284,12 @@ pub mod linux {
 
         fn next_entry(&mut self) -> Option<(CString, u8)> {
             loop {
+                // SAFETY: `self.0` is a live DIR stream owned by this `Listing`.
                 let entry = unsafe { libc::readdir(self.0) };
                 if entry.is_null() {
                     return None;
                 }
+                // SAFETY: readdir returned a non-null entry whose `d_name` is NUL-terminated.
                 let (name, kind) =
                     unsafe { (CStr::from_ptr((*entry).d_name.as_ptr()), (*entry).d_type) };
                 if name != c"." && name != c".." {
@@ -291,6 +299,7 @@ pub mod linux {
         }
 
         fn open_folder(&self, name: &CStr) -> Option<File> {
+            // SAFETY: `self.0` is a live DIR stream and `name` is NUL-terminated for the call.
             let fd = unsafe {
                 libc::openat(
                     libc::dirfd(self.0),
@@ -298,12 +307,14 @@ pub mod linux {
                     libc::O_RDONLY | libc::O_CLOEXEC | FOLDER_FLAGS,
                 )
             };
+            // SAFETY: openat returned a new descriptor that nothing else owns.
             (fd >= 0).then(|| unsafe { File::from_raw_fd(fd) })
         }
     }
 
     impl Drop for Listing {
         fn drop(&mut self) {
+            // SAFETY: `Listing` exclusively owns the DIR stream and closes it exactly once.
             unsafe { libc::closedir(self.0) };
         }
     }
@@ -311,6 +322,7 @@ pub mod linux {
     fn rewatch(prepared: &mut Prepared) -> std::io::Result<()> {
         let (next, _) = watch_tree(prepared, false)?;
         for watch in prepared.folders.dropped_from(&next) {
+            // SAFETY: `prepared.fd` is a live inotify descriptor and `watch` came from it.
             unsafe { inotify_rm_watch(prepared.fd, watch) };
         }
         prepared.folders = next;
@@ -329,6 +341,7 @@ pub mod linux {
                 events: POLLIN,
                 revents: 0,
             };
+            // SAFETY: `pollfd` is one valid, writable PollFd and the count passed is 1.
             let ready = unsafe { poll(&mut pollfd, 1, 100) };
             if cancelled.load(Ordering::Acquire) {
                 break;
@@ -339,6 +352,7 @@ pub mod linux {
             if ready == 0 {
                 continue;
             }
+            // SAFETY: `buffer` is writable for the length passed and `prepared.fd` is live.
             let read_bytes = unsafe { read(prepared.fd, buffer.as_mut_ptr(), buffer.len()) };
             if read_bytes < 0 {
                 let error = std::io::Error::last_os_error();

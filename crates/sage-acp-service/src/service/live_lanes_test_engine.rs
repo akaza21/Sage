@@ -1,6 +1,6 @@
 use super::*;
-use crate::runtime::*;
 use sage_acp_protocol::contract::SageTurnId;
+use sage_acp_runtime::*;
 use sage_acp_store::store::AdapterTurnCursor;
 use std::time::Instant;
 

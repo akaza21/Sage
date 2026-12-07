@@ -18,7 +18,7 @@ impl AcpService {
     pub fn install_goal_test_runtime(
         &self,
         owner: RuntimeOwner,
-        host: std::sync::Arc<crate::runtime::RuntimeHost>,
+        host: std::sync::Arc<sage_acp_runtime::RuntimeHost>,
         goal: GoalState,
     ) {
         let lane = self.lane_at(0);
@@ -31,24 +31,24 @@ impl AcpService {
         &self,
         owner: RuntimeOwner,
         action: GoalAction,
-    ) -> Result<Option<sage_acp_core::goal::GoalCommand>, crate::runtime::HostError> {
+    ) -> Result<Option<sage_acp_core::goal::GoalCommand>, sage_acp_runtime::HostError> {
         let lane = self
             .lane_for(&owner)
-            .ok_or(crate::runtime::HostError::Intent)?;
+            .ok_or(sage_acp_runtime::HostError::Intent)?;
         let host = lane
             .runtime
             .for_owner(&owner)
-            .map_err(|_| crate::runtime::HostError::Intent)?;
+            .map_err(|_| sage_acp_runtime::HostError::Intent)?;
         let json: String = self.database.connection().query_row(
             "SELECT capabilities_json FROM agent_sessions WHERE id=?1 AND project_id=?2 AND chat_id=?3",
             rusqlite::params![owner.session_id.as_str(), owner.project_id.as_str(), owner.chat_id.as_str()],
             |row| row.get(0),
-        ).map_err(|_| crate::runtime::HostError::Intent)?;
+        ).map_err(|_| sage_acp_runtime::HostError::Intent)?;
         if json.len() > sage_core::limits::LIMITS.wire.capability_metadata_bytes as usize {
-            return Err(crate::runtime::HostError::Intent);
+            return Err(sage_acp_runtime::HostError::Intent);
         }
         let capabilities: sage_acp_protocol::intent::CapabilitySnapshotV1 =
-            serde_json::from_str(&json).map_err(|_| crate::runtime::HostError::Intent)?;
+            serde_json::from_str(&json).map_err(|_| sage_acp_runtime::HostError::Intent)?;
         if (capabilities.goal.observes || matches!(action, GoalAction::PauseExisting))
             && !matches!(action, GoalAction::Set { .. })
             && !matches!(
@@ -56,7 +56,7 @@ impl AcpService {
                 Some(GoalState::Goal { .. })
             )
         {
-            return Err(crate::runtime::HostError::Intent);
+            return Err(sage_acp_runtime::HostError::Intent);
         }
         let admitted = match &action {
             GoalAction::Set { .. } => capabilities.goal.set,
@@ -64,7 +64,7 @@ impl AcpService {
             GoalAction::ClearExisting => capabilities.goal.clear,
         };
         if !admitted {
-            return Err(crate::runtime::HostError::Intent);
+            return Err(sage_acp_runtime::HostError::Intent);
         }
         let result = host.native_rpc(NativeRpcIntent {
             owner: owner.clone(),
@@ -72,11 +72,11 @@ impl AcpService {
         });
         if matches!(
             result,
-            Err(crate::runtime::HostError::Unavailable
-                | crate::runtime::HostError::Closed
-                | crate::runtime::HostError::Deadline
-                | crate::runtime::HostError::DeliveryUnknown
-                | crate::runtime::HostError::RecoveryRequired)
+            Err(sage_acp_runtime::HostError::Unavailable
+                | sage_acp_runtime::HostError::Closed
+                | sage_acp_runtime::HostError::Deadline
+                | sage_acp_runtime::HostError::DeliveryUnknown
+                | sage_acp_runtime::HostError::RecoveryRequired)
         ) {
             self.retain_config_effect_recovery(owner, host);
         }
@@ -135,8 +135,8 @@ impl AcpService {
 }
 
 fn goal_reply(
-    result: Result<NativeRpcReply, crate::runtime::HostError>,
-) -> Result<Option<sage_acp_core::goal::GoalCommand>, crate::runtime::HostError> {
+    result: Result<NativeRpcReply, sage_acp_runtime::HostError>,
+) -> Result<Option<sage_acp_core::goal::GoalCommand>, sage_acp_runtime::HostError> {
     match result {
         Ok(NativeRpcReply::GoalApplied) => Ok(None),
         Ok(NativeRpcReply::GoalCommand(command)) => Ok(Some(command)),
@@ -155,7 +155,7 @@ fn goal_reply(
             | NativeRpcReply::FileRewindPlan(_)
             | NativeRpcReply::McpServers(_)
             | NativeRpcReply::McpSignIn(_),
-        ) => Err(crate::runtime::HostError::RecoveryRequired),
+        ) => Err(sage_acp_runtime::HostError::RecoveryRequired),
         Err(error) => Err(error),
     }
 }
@@ -189,8 +189,8 @@ mod tests {
     fn goal_reply_accepts_only_the_goal_applied_variant() {
         assert_eq!(goal_reply(Ok(NativeRpcReply::GoalApplied)), Ok(None));
         assert_eq!(
-            goal_reply(Err(crate::runtime::HostError::GoalMutationRejected)),
-            Err(crate::runtime::HostError::GoalMutationRejected)
+            goal_reply(Err(sage_acp_runtime::HostError::GoalMutationRejected)),
+            Err(sage_acp_runtime::HostError::GoalMutationRejected)
         );
     }
 

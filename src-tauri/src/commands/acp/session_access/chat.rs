@@ -7,9 +7,9 @@ use sage_acp_protocol::{
     scheduler::RuntimeOwner,
     session_config::{ConfigIntent, SessionConfigOverlay},
 };
+use sage_acp_runtime::HostError;
 use sage_acp_service::{
     ipc::AcpIpcError,
-    runtime::HostError,
     service::registry::access::{offers_mode, session_mode_for_binding},
 };
 
@@ -177,7 +177,7 @@ impl LiveChatHost for LiveChat<'_> {
             .acp
             .dispatch_session_cancel(
                 &binding_id,
-                sage_acp_service::runtime::HostCancelIntent {
+                sage_acp_runtime::HostCancelIntent {
                     owner: owner.clone(),
                     turn_id,
                     client_intent_id: ClientIntentId::new(),

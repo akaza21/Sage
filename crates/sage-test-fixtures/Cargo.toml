@@ -27,5 +27,42 @@ uuid.workspace = true
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true
 
+[dev-dependencies]
+sage-acp-core = { workspace = true, features = ["test-support"] }
+sage-acp-protocol = { workspace = true, features = ["test-support"] }
+sage-acp-runtime = { workspace = true, features = ["test-support"] }
+sage-acp-service = { workspace = true, features = ["test-support"] }
+sage-acp-store.workspace = true
+sage-binding-acp.workspace = true
+sage-binding-codex = { workspace = true, features = ["test-support"] }
+sage-binding-pi = { workspace = true, features = ["test-support"] }
+sage-workspace.workspace = true
+tokio.workspace = true
+
+[[test]]
+name = "codex_menu_tests"
+path = "tests/codex_menu_tests.rs"
+required-features = ["fixture"]
+
+[[test]]
+name = "wire_acp_resource_tests"
+path = "tests/wire_acp_resource_tests.rs"
+required-features = ["fixture"]
+
+[[test]]
+name = "wire_native_projection_tests"
+path = "tests/wire_native_projection_tests.rs"
+required-features = ["fixture"]
+
+[[test]]
+name = "wire_parity_tests"
+path = "tests/wire_parity_tests.rs"
+required-features = ["fixture"]
+
+[[test]]
+name = "wire_pi_activation_tests"
+path = "tests/wire_pi_activation_tests.rs"
+required-features = ["fixture"]
+
 [features]
 fixture = ["sage-acp-protocol/fixture"]

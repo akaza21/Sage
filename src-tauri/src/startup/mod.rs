@@ -20,7 +20,7 @@ fn initialize_tracing() {
 ))]
 fn is_sage_target(metadata: &tracing::Metadata<'_>) -> bool {
     let target = metadata.target();
-    target == "sage_lib" || target.starts_with("sage_")
+    target.starts_with("sage_")
 }
 
 #[cfg(not(any(debug_assertions, feature = "diagnostics")))]

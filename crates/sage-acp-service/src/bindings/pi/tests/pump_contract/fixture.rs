@@ -1,17 +1,15 @@
 use super::*;
-use crate::{
-    ipc::ProjectionChangedV1,
-    runtime::{
-        ActivatedSession, ActiveTurnIntent, AdapterPump, CompletedActivationDriverParts,
-        EgressTransport, IdleActivationParts, JournalHandle, ProjectionPublishError,
-        ProjectionPublishStatus, ProjectionPublisher, PumpIntent, SessionPumpIntent,
-        SqliteAdapterBatchJournal, StdinTransport, SystemDriverClock,
-    },
-};
+use crate::ipc::ProjectionChangedV1;
 use sage_acp_core::transport::{FrameWriteOutcome, OutboundFrame};
 use sage_acp_protocol::{
     contract::{SageChatId, SageProjectId, SageTurnId},
     scheduler::RuntimeOwner,
+};
+use sage_acp_runtime::{
+    ActivatedSession, ActiveTurnIntent, AdapterPump, CompletedActivationDriverParts,
+    EgressTransport, IdleActivationParts, JournalHandle, ProjectionPublishError,
+    ProjectionPublishStatus, ProjectionPublisher, PumpIntent, SessionPumpIntent,
+    SqliteAdapterBatchJournal, StdinTransport, SystemDriverClock,
 };
 use sage_acp_store::store::DatabaseAcpStore;
 use std::sync::{Arc, Mutex};

@@ -172,7 +172,7 @@ fn sanitize_limit_message(raw: &str, max_bytes: usize) -> String {
     if trimmed.is_empty() {
         return "Usage limit reached".to_owned();
     }
-    let pre_clipped = clip_utf8(trimmed, max_bytes);
+    let pre_clipped = sage_core::text::clip_utf8(trimmed, max_bytes);
     let redacted =
         sage_acp_core::redaction::text::redact_reply("usageLimitMessage", pre_clipped, max_bytes)
             .unwrap_or_else(|_| sage_acp_core::redaction::sanitize_diagnostic_text(pre_clipped));
@@ -186,23 +186,12 @@ fn sanitize_limit_message(raw: &str, max_bytes: usize) -> String {
             }
         })
         .collect();
-    let final_text = clip_utf8(cleaned.trim(), max_bytes).trim();
+    let final_text = sage_core::text::clip_utf8(cleaned.trim(), max_bytes).trim();
     if final_text.is_empty() {
         "Usage limit reached".to_owned()
     } else {
         final_text.to_owned()
     }
-}
-
-fn clip_utf8(text: &str, max_bytes: usize) -> &str {
-    if text.len() <= max_bytes {
-        return text;
-    }
-    let mut end = max_bytes;
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    &text[..end]
 }
 
 fn matches_usage_limit_token(text: &str) -> bool {

@@ -4,13 +4,13 @@ use std::{
     time::Duration,
 };
 
-use crate::runtime::{BoundedThread, JournalHandle, SessionCoordinator, ThreadWaitError};
 use crate::test_support::ProjectCreateStore;
 use sage_acp_core::process::{TreeControl, TreeExit};
 use sage_acp_protocol::{
     contract::{ClientIntentId, RequiredText, SafeText, SageChatId, SageProjectId},
     scheduler::Scheduler,
 };
+use sage_acp_runtime::{BoundedThread, JournalHandle, SessionCoordinator, ThreadWaitError};
 use sage_acp_store::store::{
     DatabaseAcpStore, SessionMutation, StartSessionCommand, load_chat_page,
 };

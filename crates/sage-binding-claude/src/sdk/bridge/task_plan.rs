@@ -2,13 +2,12 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
-use sage_acp_protocol::intent::{NormalizedPlanEntry, NormalizedPlanState};
+use sage_acp_protocol::intent::{MAX_PLAN_ENTRIES, NormalizedPlanEntry, NormalizedPlanState};
 
 use sage_acp_core::sanitize::normalized_label_text;
 
 use super::{BridgeEvent, Inbound, SdkBridge, notices::clip};
 
-const MAX_TASKS: usize = 128;
 const MAX_PENDING: usize = 32;
 const LABEL_BYTES: usize = 512;
 const ID_BYTES: usize = 64;
@@ -108,7 +107,9 @@ impl TaskPlan {
                 let Some(task_id) = task.and_then(|task| text(task, "id", ID_BYTES)) else {
                     return false;
                 };
-                if self.tasks.len() >= MAX_TASKS || self.tasks.iter().any(|t| t.id == task_id) {
+                if self.tasks.len() >= MAX_PLAN_ENTRIES
+                    || self.tasks.iter().any(|t| t.id == task_id)
+                {
                     return false;
                 }
                 let subject = task
@@ -159,7 +160,7 @@ impl TaskPlan {
                     return false;
                 };
                 let previous = std::mem::take(&mut self.tasks);
-                for entry in listed.iter().take(MAX_TASKS) {
+                for entry in listed.iter().take(MAX_PLAN_ENTRIES) {
                     let (Some(id), Some(subject)) = (
                         text(entry, "id", ID_BYTES),
                         text(entry, "subject", LABEL_BYTES),
