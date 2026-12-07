@@ -12,6 +12,12 @@ export type FileGoToLineProps = {
   onClose: () => void;
 };
 
+function focusInput(input: HTMLInputElement | null) {
+  if (!input) return;
+  input.focus();
+  input.select();
+}
+
 export function FileGoToLine({
   query,
   content,
@@ -40,11 +46,7 @@ export function FileGoToLine({
         }}
       >
         <input
-          ref={(input) => {
-            if (!input) return;
-            input.focus();
-            input.select();
-          }}
+          ref={focusInput}
           aria-label="Go to line"
           maxLength={MAX_GOTO_LINE_INPUT_CHARS}
           value={query}

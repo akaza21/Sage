@@ -1096,4 +1096,16 @@ describe("live Project workspace notify bind", () => {
     expect(close).toHaveBeenCalledOnce();
     expect(useEditorSettingsStore.getState().persistenceClosing).toBe(false);
   });
+
+  it("registers the workspace notify loader during store bootstrap without Workbench mounting", async () => {
+    vi.resetModules();
+    const { featureLoaders } = await import("../shared/state/featureAdapters");
+    expect(featureLoaders.notify).toBeUndefined();
+    await import("./store");
+    expect(featureLoaders.notify).toBeTypeOf("function");
+    const [eventName, batchNotices, sync] = await featureLoaders.notify();
+    expect(eventName).toBe("workspace-notify-v2");
+    expect(batchNotices).toBeTypeOf("function");
+    expect(sync).toBeTypeOf("function");
+  });
 });

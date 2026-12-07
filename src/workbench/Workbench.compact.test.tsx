@@ -138,9 +138,12 @@ describe("compact Workbench project tools", () => {
       screen.getByRole("button", { name: "Show files & preview · Waiting" }),
     );
     await settleLazyModules();
-    act(() => {
+    await act(async () => {
       vi.stubGlobal("innerWidth", 800);
       window.dispatchEvent(new Event("resize"));
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve()),
+      );
     });
     fireEvent.click(
       screen.getByRole("button", { name: "Show projects and chats" }),
@@ -332,8 +335,13 @@ describe("compact Workbench project tools", () => {
     );
     const composer = screen.getByRole("textbox", { name: "Composer" });
     composer.focus();
-    vi.stubGlobal("innerWidth", 680);
-    fireEvent(window, new Event("resize"));
+    await act(async () => {
+      vi.stubGlobal("innerWidth", 680);
+      fireEvent(window, new Event("resize"));
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve()),
+      );
+    });
     expect(composer).toHaveFocus();
     expect(container.querySelector(".center-region")).not.toHaveAttribute(
       "inert",
@@ -352,8 +360,13 @@ describe("compact Workbench project tools", () => {
     const rail = () =>
       screen.getByRole("complementary", { name: "Projects and chats" });
     within(rail()).getByRole("button", { name: "Home" }).focus();
-    vi.stubGlobal("innerWidth", 360);
-    fireEvent(window, new Event("resize"));
+    await act(async () => {
+      vi.stubGlobal("innerWidth", 360);
+      fireEvent(window, new Event("resize"));
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve()),
+      );
+    });
     expect(screen.getByLabelText("Files & preview")).not.toBeVisible();
     expect(within(rail()).getByRole("button", { name: "Home" })).toHaveFocus();
     expect(rail()).not.toHaveAttribute("inert");
@@ -375,8 +388,13 @@ describe("compact Workbench project tools", () => {
     });
     const home = within(navigation).getByRole("button", { name: "Home" });
     home.focus();
-    vi.stubGlobal("innerWidth", 900);
-    fireEvent(window, new Event("resize"));
+    await act(async () => {
+      vi.stubGlobal("innerWidth", 900);
+      fireEvent(window, new Event("resize"));
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve()),
+      );
+    });
     expect(home).toHaveFocus();
     expect(navigation).not.toHaveAttribute("inert");
     expect(container.querySelector(".center-region")).not.toHaveAttribute(
@@ -395,8 +413,13 @@ describe("compact Workbench project tools", () => {
     );
     (document.activeElement as HTMLElement).blur();
     expect(document.body).toHaveFocus();
-    vi.stubGlobal("innerWidth", 360);
-    fireEvent(window, new Event("resize"));
+    await act(async () => {
+      vi.stubGlobal("innerWidth", 360);
+      fireEvent(window, new Event("resize"));
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve()),
+      );
+    });
     expect(screen.getByLabelText("Files & preview")).not.toBeVisible();
     expect(document.body).toHaveFocus();
   });
@@ -1217,20 +1240,30 @@ describe("compact Workbench project tools", () => {
     expect(rail).toHaveAttribute("aria-valuenow", "304");
     expect(artifact).toHaveAttribute("aria-valuenow", "576");
 
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: 1380,
+    await act(async () => {
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        value: 1380,
+      });
+      fireEvent(window, new Event("resize"));
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve()),
+      );
     });
-    fireEvent(window, new Event("resize"));
     expect(rail).toHaveAttribute("aria-valuenow", "304");
     expect(artifact).toHaveAttribute("aria-valuenow", "621");
 
     fireEvent.keyDown(rail, { key: "ArrowRight" });
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: 1672,
+    await act(async () => {
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        value: 1672,
+      });
+      fireEvent(window, new Event("resize"));
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve()),
+      );
     });
-    fireEvent(window, new Event("resize"));
     expect(rail).toHaveAttribute("aria-valuenow", "312");
     expect(artifact).toHaveAttribute("aria-valuenow", "752");
 
@@ -1264,19 +1297,29 @@ describe("compact Workbench project tools", () => {
     expect(artifact).toHaveAttribute("aria-valuenow", "992");
     screen.getByRole("button", { name: "Expand resource pane" }).focus();
 
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: 680,
+    await act(async () => {
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        value: 680,
+      });
+      fireEvent(window, new Event("resize"));
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve()),
+      );
     });
-    fireEvent(window, new Event("resize"));
     expect(artifact).not.toBeInTheDocument();
     expect(screen.getByLabelText("Files & preview")).toHaveFocus();
 
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: 1672,
+    await act(async () => {
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        value: 1672,
+      });
+      fireEvent(window, new Event("resize"));
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve()),
+      );
     });
-    fireEvent(window, new Event("resize"));
     expect(
       screen.getByRole("separator", { name: "Resize files & preview" }),
     ).toHaveAttribute("aria-valuenow", "992");

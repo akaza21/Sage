@@ -24,7 +24,6 @@ export type WorkspaceNotifyTuple = readonly [
   string,
   (v: unknown) => unknown[],
   (l: NotifyStamp | null, h: NotifyHooks) => Promise<void>,
-  (p: string) => boolean,
 ];
 
 export interface ChatEditSummaryChangeLike {

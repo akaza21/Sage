@@ -29,6 +29,7 @@ import { closeWorkbenchTab } from "./tabClosing";
 import { shareRepositoryStatus } from "./shareRepositoryStatus";
 import { loadOpenEditorSettings } from "../features/settings";
 import { createBrowserSlice } from "../features/browser/state/browserSlice";
+import { registerFeatureAdapters } from "../shared/state/featureAdapters";
 import type {
   BrowserSlice,
   ChatFeatureSlice,
@@ -41,6 +42,18 @@ import type {
 } from "./storeTypes";
 
 export type { SidebarView, TerminalHandoff, WorkbenchState };
+
+registerFeatureAdapters({
+  notify: () =>
+    import("../features/files/workspaceNotifyCompose").then(
+      (m) =>
+        [
+          m.WORKSPACE_NOTIFY_EVENT,
+          m.workspaceNotifyBatchNotices,
+          m.syncLiveProjectWorkspaceNotify,
+        ] as const,
+    ),
+});
 
 const emptyRepositories: ProjectRepositoryStatus = {
   roots: [],

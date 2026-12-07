@@ -41,16 +41,6 @@ export function registerShellWorkbenchSlots(): void {
     loadMermaidFigure: () => import("../features/chat/acp/MermaidFigure"),
   });
   registerFeatureAdapters({
-    notify: () =>
-      import("../features/files/workspaceNotifyCompose").then(
-        (m) =>
-          [
-            m.WORKSPACE_NOTIFY_EVENT,
-            m.workspaceNotifyBatchNotices,
-            m.syncLiveProjectWorkspaceNotify,
-            m.isIgnoreRuleFile,
-          ] as const,
-      ),
     diff: () => import("../features/diff/snapshotDiff"),
     chatEdit: () => import("../features/chat/acp/chatEditSummary"),
     admission: async () => {

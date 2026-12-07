@@ -1,10 +1,11 @@
 import { isShortId, safeOrdinal } from "../../domain/guards";
 import { parentResource } from "../../domain/resourceIdentity";
 import type { ResourceRef } from "../../domain/workbench";
-import type {
-  LiveProjectNotifyStamp,
-  WorkspaceNotifyHooks,
-  WorkspaceNotifyNotice,
+import {
+  isIgnoreRuleFile,
+  type LiveProjectNotifyStamp,
+  type WorkspaceNotifyHooks,
+  type WorkspaceNotifyNotice,
 } from "../../domain/workspaceNotify";
 
 import { createNotifyRefreshes } from "./workspaceNotifyRefreshes";
@@ -27,10 +28,6 @@ export {
 };
 
 export const WORKSPACE_NOTIFY_EVENT = "workspace-notify-v2";
-
-export function isIgnoreRuleFile(relativePath: string): boolean {
-  return /(?:^|\/)\.(?:git)?ignore$/i.test(relativePath);
-}
 
 export function workspaceNotifyBatchNotices(value: unknown): unknown[] {
   const notices = (value as { notices?: unknown } | null)?.notices;

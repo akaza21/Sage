@@ -35,3 +35,7 @@ export interface LiveProjectNotifyStamp {
   transitionEpoch: number;
   roots: Array<{ rootId: string }>;
 }
+
+export function isIgnoreRuleFile(relativePath: string): boolean {
+  return /(?:^|\/)\.(?:git)?ignore$/i.test(relativePath);
+}

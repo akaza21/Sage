@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { childResource, parentResource } from "../../domain/resourceIdentity";
-import type {
-  LiveProjectNotifyStamp,
-  WorkspaceNotifyNotice,
+import {
+  isIgnoreRuleFile,
+  type LiveProjectNotifyStamp,
+  type WorkspaceNotifyNotice,
 } from "../../domain/workspaceNotify";
 import {
   MAX_IN_FLIGHT_NOTIFY_INVALIDATIONS,
@@ -18,7 +19,6 @@ import {
   MAX_NOTIFY_LISTING_WAITERS,
   MAX_NOTIFY_SEARCH_SUBSCRIBERS,
   acceptWorkspaceNotifyNotice,
-  isIgnoreRuleFile,
   listingResourceForNotify,
   resetNotifyListingAdmission,
   resetWorkspaceNotifyComposeForTests,

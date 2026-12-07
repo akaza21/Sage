@@ -1,9 +1,10 @@
 import { resourceKey } from "../domain/resourceIdentity";
 import type { ResourceRef } from "../domain/workbench";
-import type {
-  LiveProjectNotifyStamp,
-  WorkspaceNotifyHooks,
-  WorkspaceNotifyNotice,
+import {
+  isIgnoreRuleFile,
+  type LiveProjectNotifyStamp,
+  type WorkspaceNotifyHooks,
+  type WorkspaceNotifyNotice,
 } from "../domain/workspaceNotify";
 import { listenNative } from "../ports/desktopRuntime";
 import { isTauriRuntime } from "../ports/nativeInvoke";
@@ -14,10 +15,9 @@ import {
 } from "../shared/state/featureAdapters";
 import {
   acquireNotifyListingSlot,
+  MAX_IN_FLIGHT_NOTIFY_INVALIDATIONS,
   releaseNotifyListingSlot,
 } from "../shared/state/workspaceNotifyBus";
-
-const MAX_LISTING_WORKERS = 8;
 import type { WorkbenchState } from "./storeTypes";
 import { bindWorkspaceNotifyClose } from "./workbenchClose";
 
@@ -85,7 +85,7 @@ function discardListingRefreshes(): void {
 
 function startListingRefreshWorkers(): void {
   while (
-    listingRefreshWorkers < MAX_LISTING_WORKERS &&
+    listingRefreshWorkers < MAX_IN_FLIGHT_NOTIFY_INVALIDATIONS &&
     listingRefreshBatches.size > 0
   ) {
     listingRefreshWorkers += 1;
@@ -237,10 +237,7 @@ export function createWorkspaceNotifyHooks(
     invalidate(notice, listing) {
       // A changed ignore file can change what Explorer dims in any listing
       // below it, so it refreshes the root's listings as a resync does.
-      if (
-        notice.kind === "resync" ||
-        /(?:^|\/)\.(?:git)?ignore$/i.test(notice.relativePath)
-      ) {
+      if (notice.kind === "resync" || isIgnoreRuleFile(notice.relativePath)) {
         return refreshListingsForResync(get, notice);
       }
       if (notice.kind === "ignored") {

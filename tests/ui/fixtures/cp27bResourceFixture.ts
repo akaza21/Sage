@@ -1,7 +1,5 @@
-import {
-  applyBrowseIntent,
-  harnessBrowseOwner,
-} from "../../../src/features/preview/harnessBrowse";
+import { applyBrowseIntent } from "../../../src/features/preview/harnessBrowse";
+import { harnessBrowseOwner } from "../../../src/shared/state/harnessBrowseOwner";
 import { installVisualAgentLongPathFixture } from "./surfaces/resourceVisualFixtures";
 import { pinnedAgentChatOwner } from "../../../src/app/agentChatOwner";
 import { acpProjectionStoreFor } from "../../../src/app/acpProjectionRegistry";

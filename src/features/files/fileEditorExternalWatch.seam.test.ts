@@ -481,7 +481,7 @@ describe("IDE-2 editor external watch seam", () => {
       "utf8",
     );
     expect(nativeSource).toContain(
-      `pub const EDITOR_WATCH_LIMIT_ERROR: &str = "${EDITOR_WATCH_LIMIT_ERROR}";`,
+      `pub(crate) const EDITOR_WATCH_LIMIT_ERROR: &str = "${EDITOR_WATCH_LIMIT_ERROR}";`,
     );
     expect(isEditorWatchLimitError(EDITOR_WATCH_LIMIT_ERROR)).toBe(true);
     expect(
