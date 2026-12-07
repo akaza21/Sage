@@ -43,7 +43,7 @@ impl CodexAdapter {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn prompt_with_access_mode(
+    pub(crate) fn prompt_with_access_mode(
         &mut self,
         id: u64,
         prompt: &Prompt,
@@ -59,7 +59,7 @@ impl CodexAdapter {
         )
     }
 
-    pub fn prompt_with_settings(
+    pub(crate) fn prompt_with_settings(
         &mut self,
         id: u64,
         prompt: &Prompt,

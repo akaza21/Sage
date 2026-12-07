@@ -36,10 +36,12 @@ mod receipt;
 pub(super) mod session_config;
 pub(super) mod steer;
 
-pub use batch_journal::{AdapterBatchJournal, JournalReceipt, PumpJournalError};
+pub use batch_journal::AdapterBatchJournal;
+pub(crate) use batch_journal::{JournalReceipt, PumpJournalError};
 use coalescer::PendingIngress;
 pub(crate) use completion::{JOINED_TURN_REFUSED, refused_turn_notice};
-pub use error::{AdapterPumpError, NonfatalRefusal};
+pub use error::AdapterPumpError;
+pub(crate) use error::NonfatalRefusal;
 use payload::hex;
 pub use sage_acp_core::host::PumpIntent;
 pub use sage_acp_core::host::{ActiveTurnIntent, EgressTransport};

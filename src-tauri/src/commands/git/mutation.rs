@@ -22,7 +22,7 @@ const LABELS: GitCommandLabels<'static> = GitCommandLabels {
 };
 
 #[tauri::command]
-pub async fn mutate_git_file(
+pub(crate) async fn mutate_git_file(
     state: State<'_, AppState>,
     request: GitFileMutationRequest,
     expected_transition_epoch: u64,

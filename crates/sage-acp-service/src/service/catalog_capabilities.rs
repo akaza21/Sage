@@ -7,7 +7,7 @@ use sage_acp_core::runtime::CatalogLane;
 use sage_acp_runtime::{ProjectionPublisher, intersect_capabilities};
 use sage_acp_store::store::catalog_capabilities::{CatalogRefresh, refresh_catalog_capabilities};
 
-pub struct CatalogCapabilities {
+pub(crate) struct CatalogCapabilities {
     owner: RuntimeOwner,
     curated: CapabilitySnapshotV1,
     policy: CapabilitySnapshotV1,
@@ -20,7 +20,7 @@ pub struct CatalogCapabilities {
 }
 
 impl CatalogCapabilities {
-    pub fn new(
+    pub(crate) fn new(
         owner: RuntimeOwner,
         (curated, policy): (CapabilitySnapshotV1, CapabilitySnapshotV1),
         database: Database,

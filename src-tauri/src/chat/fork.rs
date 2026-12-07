@@ -34,7 +34,7 @@ pub(crate) async fn committed_transition(
 }
 
 #[tauri::command]
-pub async fn fork_chat(
+pub(crate) async fn fork_chat(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     current_layout: ProjectLayoutRequest,

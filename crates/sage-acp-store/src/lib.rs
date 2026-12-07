@@ -1,5 +1,3 @@
-#![warn(unreachable_pub)]
-
 pub mod chat_title;
 pub mod migration;
 pub mod persisted_limits;

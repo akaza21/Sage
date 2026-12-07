@@ -14,7 +14,7 @@ use crate::state::AppState;
 use sage_domain::resource::ResourceRef;
 use sage_workbench_store::project_registry::ProjectRegistryStore;
 
-pub const EDITOR_EXTERNAL_WATCH_EVENT: &str = "editor-external-watch-v1";
+pub(crate) const EDITOR_EXTERNAL_WATCH_EVENT: &str = "editor-external-watch-v1";
 
 // Allow 32 tabs per project across 8 workspace watches, even though only active
 // File canvases normally watch. This bounds native threads and handles while
@@ -24,7 +24,7 @@ const MAX_GLOBAL_WATCHES: usize = 256;
 /// The IPC error a File editor receives when every watch slot is taken. It is a
 /// stable code rather than display text, so the editor can tell "retry later"
 /// apart from a watch that cannot start at all.
-pub const EDITOR_WATCH_LIMIT_ERROR: &str = "editor-watch-limit-reached";
+pub(crate) const EDITOR_WATCH_LIMIT_ERROR: &str = "editor-watch-limit-reached";
 
 const FILE_ACTION_ADDED: u32 = 1;
 const FILE_ACTION_REMOVED: u32 = 2;
@@ -55,14 +55,14 @@ struct WatchEntry {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum EditorExternalWatchKind {
+pub(crate) enum EditorExternalWatchKind {
     Changed,
     Deleted,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct EditorExternalWatchNotice {
+pub(crate) struct EditorExternalWatchNotice {
     pub resource: ResourceRef,
     pub generation: u32,
     pub kind: EditorExternalWatchKind,
@@ -90,11 +90,11 @@ fn next_generation() -> AppResult<u32> {
 }
 
 #[cfg(test)]
-pub fn watch_event_name() -> &'static str {
+pub(crate) fn watch_event_name() -> &'static str {
     EDITOR_EXTERNAL_WATCH_EVENT
 }
 
-pub fn watch_notice(
+pub(crate) fn watch_notice(
     resource: ResourceRef,
     generation: u32,
     kind: EditorExternalWatchKind,
@@ -106,7 +106,7 @@ pub fn watch_notice(
     }
 }
 
-pub fn start_watch(resource: &ResourceRef) -> AppResult<u32> {
+pub(crate) fn start_watch(resource: &ResourceRef) -> AppResult<u32> {
     let key = WatchKey::from_resource(resource);
     let mut watches = watches();
     if watches.contains_key(&key) {
@@ -130,7 +130,7 @@ pub fn start_watch(resource: &ResourceRef) -> AppResult<u32> {
     Ok(generation)
 }
 
-pub fn stop_watch(resource: &ResourceRef) -> AppResult<()> {
+pub(crate) fn stop_watch(resource: &ResourceRef) -> AppResult<()> {
     if let Some(entry) = watches().remove(&WatchKey::from_resource(resource)) {
         entry.cancelled.store(true, Ordering::Release);
     }
@@ -266,7 +266,7 @@ pub(crate) fn editor_unix_watch_supported() -> bool {
 }
 
 #[tauri::command]
-pub async fn watch_editor_document(
+pub(crate) async fn watch_editor_document(
     app: tauri::AppHandle,
     resource: ResourceRef,
 ) -> Result<u32, String> {
@@ -296,7 +296,7 @@ pub async fn watch_editor_document(
 }
 
 #[tauri::command]
-pub async fn unwatch_editor_document(resource: ResourceRef) -> Result<(), String> {
+pub(crate) async fn unwatch_editor_document(resource: ResourceRef) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         stop_watch(&resource).map_err(|error| error.to_string())
     })

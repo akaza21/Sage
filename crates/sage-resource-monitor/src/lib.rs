@@ -1,5 +1,3 @@
-#![warn(unreachable_pub)]
-
 mod classify;
 mod groups;
 mod history;

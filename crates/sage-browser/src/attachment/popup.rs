@@ -41,7 +41,7 @@ impl BrowserAttachments {
         }
     }
 
-    pub fn agent_acted_recently(&self, label: &str, now: Instant) -> bool {
+    pub(crate) fn agent_acted_recently(&self, label: &str, now: Instant) -> bool {
         self.agent_actions.lock().is_ok_and(|actions| {
             actions.get(label).is_some_and(|activity| {
                 activity.in_flight > 0

@@ -18,7 +18,7 @@ const RAIL_CHAT_TABS: &str = "FROM workbench_tabs w
          LEFT JOIN chats c ON c.project_id = ct.project_id AND c.id = ct.chat_id
          WHERE w.kind = 'chat' AND COALESCE(json_extract(w.metadata_json,'$.ephemeral'),0)=0";
 
-pub const MAX_RAIL_CHATS: usize = sage_acp_store::persisted_limits::MAX_RESTORED_TABS
+pub(crate) const MAX_RAIL_CHATS: usize = sage_acp_store::persisted_limits::MAX_RESTORED_TABS
     + crate::private_chat::MAX_UNSCOPED_CHATS as usize
     + (MAX_PROJECTS as usize - 1) * 2 * MAX_AGENT_RAIL_CHATS_PER_PROJECT as usize;
 
@@ -42,7 +42,7 @@ fn rail_chat_set() -> String {
     )
 }
 
-pub fn rail_chat_ids(connection: &Connection) -> AppResult<Vec<String>> {
+pub(crate) fn rail_chat_ids(connection: &Connection) -> AppResult<Vec<String>> {
     let mut statement = connection
         .prepare(&format!("SELECT tab_id FROM {}", rail_chat_set()))
         .db()?;

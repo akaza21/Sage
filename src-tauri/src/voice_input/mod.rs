@@ -18,14 +18,14 @@ mod download_http;
 mod supervisor;
 mod supervisor_events;
 
-pub use download::VoiceDownloadProgress;
-pub use supervisor::WorkerRuntimeInfo;
+pub(crate) use download::VoiceDownloadProgress;
+pub(crate) use supervisor::WorkerRuntimeInfo;
 
 const VOICE_DOWNLOAD_EVENT: &str = "voice-download";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct VoiceStatusSnapshot {
+pub(crate) struct VoiceStatusSnapshot {
     pub supported: bool,
     pub model_id: &'static str,
     pub model_display_name: &'static str,
@@ -56,14 +56,14 @@ impl Default for DownloadSlot {
     }
 }
 
-pub struct VoiceInputState {
+pub(crate) struct VoiceInputState {
     paths: VoicePaths,
     supervisor: supervisor::WorkerSupervisor,
     download: Arc<Mutex<DownloadSlot>>,
 }
 
 impl VoiceInputState {
-    pub fn new(voice_root: PathBuf) -> Self {
+    pub(crate) fn new(voice_root: PathBuf) -> Self {
         Self {
             paths: VoicePaths::new(voice_root),
             supervisor: supervisor::WorkerSupervisor::default(),
@@ -132,7 +132,7 @@ fn valid_id(id: &str) -> bool {
 }
 
 #[tauri::command]
-pub async fn get_voice_status(
+pub(crate) async fn get_voice_status(
     voice: State<'_, VoiceInputState>,
     app_state: State<'_, AppState>,
 ) -> Result<VoiceStatusSnapshot, String> {
@@ -144,7 +144,7 @@ pub async fn get_voice_status(
 }
 
 #[tauri::command]
-pub async fn list_voice_input_devices() -> Result<Vec<VoiceInputDevice>, String> {
+pub(crate) async fn list_voice_input_devices() -> Result<Vec<VoiceInputDevice>, String> {
     tauri::async_runtime::spawn_blocking(list_input_devices)
         .await
         .map_err(|_| "Failed to enumerate microphones.".to_owned())?
@@ -152,7 +152,10 @@ pub async fn list_voice_input_devices() -> Result<Vec<VoiceInputDevice>, String>
 }
 
 #[tauri::command]
-pub async fn start_voice_mic_test(app: AppHandle, device_id: Option<String>) -> Result<(), String> {
+pub(crate) async fn start_voice_mic_test(
+    app: AppHandle,
+    device_id: Option<String>,
+) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let voice = app.state::<VoiceInputState>();
         let device = device_id.or_else(|| {
@@ -167,7 +170,7 @@ pub async fn start_voice_mic_test(app: AppHandle, device_id: Option<String>) -> 
 }
 
 #[tauri::command]
-pub async fn stop_voice_mic_test(app: AppHandle) -> Result<(), String> {
+pub(crate) async fn stop_voice_mic_test(app: AppHandle) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         app.state::<VoiceInputState>().supervisor.stop_mic_test();
     })
@@ -176,7 +179,7 @@ pub async fn stop_voice_mic_test(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn start_voice_model_download(app: AppHandle) -> Result<(), String> {
+pub(crate) async fn start_voice_model_download(app: AppHandle) -> Result<(), String> {
     let ort = current_ort_runtime_spec()
         .ok_or_else(|| "Offline voice dictation is not supported on this platform.".to_owned())?;
     let voice = app.state::<VoiceInputState>();
@@ -250,7 +253,9 @@ pub async fn start_voice_model_download(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn cancel_voice_model_download(voice: State<'_, VoiceInputState>) -> Result<(), String> {
+pub(crate) async fn cancel_voice_model_download(
+    voice: State<'_, VoiceInputState>,
+) -> Result<(), String> {
     let slot = voice
         .download
         .lock()
@@ -260,7 +265,7 @@ pub async fn cancel_voice_model_download(voice: State<'_, VoiceInputState>) -> R
 }
 
 #[tauri::command]
-pub async fn delete_voice_model(app: AppHandle) -> Result<(), String> {
+pub(crate) async fn delete_voice_model(app: AppHandle) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let voice = app.state::<VoiceInputState>();
         {
@@ -280,7 +285,7 @@ pub async fn delete_voice_model(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn unload_voice_worker(app: AppHandle) -> Result<(), String> {
+pub(crate) async fn unload_voice_worker(app: AppHandle) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         app.state::<VoiceInputState>().supervisor.unload_now();
     })
@@ -289,7 +294,7 @@ pub async fn unload_voice_worker(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn start_voice_input(app: AppHandle, id: String) -> Result<(), String> {
+pub(crate) async fn start_voice_input(app: AppHandle, id: String) -> Result<(), String> {
     if !valid_id(&id) {
         return Err("Invalid voice-input identity.".into());
     }
@@ -308,7 +313,7 @@ pub async fn start_voice_input(app: AppHandle, id: String) -> Result<(), String>
 }
 
 #[tauri::command]
-pub async fn seal_voice_utterance(app: AppHandle, id: String) -> Result<(), String> {
+pub(crate) async fn seal_voice_utterance(app: AppHandle, id: String) -> Result<(), String> {
     if !valid_id(&id) {
         return Err("Invalid voice-input identity.".into());
     }
@@ -322,7 +327,11 @@ pub async fn seal_voice_utterance(app: AppHandle, id: String) -> Result<(), Stri
 }
 
 #[tauri::command]
-pub async fn stop_voice_input(app: AppHandle, id: String, cancel: bool) -> Result<(), String> {
+pub(crate) async fn stop_voice_input(
+    app: AppHandle,
+    id: String,
+    cancel: bool,
+) -> Result<(), String> {
     if !valid_id(&id) {
         return Err("Invalid voice-input identity.".into());
     }
@@ -342,14 +351,17 @@ pub async fn stop_voice_input(app: AppHandle, id: String, cancel: bool) -> Resul
 }
 
 #[tauri::command]
-pub async fn write_voice_clipboard_fallback(app: AppHandle, text: String) -> Result<(), String> {
+pub(crate) async fn write_voice_clipboard_fallback(
+    app: AppHandle,
+    text: String,
+) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || clipboard::write_plain_text(&app, &text))
         .await
         .map_err(|_| "Clipboard fallback could not complete.".to_owned())?
 }
 
 #[tauri::command]
-pub async fn read_terminal_clipboard_text(app: AppHandle) -> Result<String, String> {
+pub(crate) async fn read_terminal_clipboard_text(app: AppHandle) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || clipboard::read_plain_text(&app))
         .await
         .map_err(|_| "Clipboard read could not complete.".to_owned())?

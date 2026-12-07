@@ -206,7 +206,7 @@ impl SettingsStore {
         Ok(())
     }
 
-    pub fn clear_chat_access(&self, session_id: &str) -> AppResult<bool> {
+    pub(crate) fn clear_chat_access(&self, session_id: &str) -> AppResult<bool> {
         validate_session(session_id)?;
         let mut connection = self.lock();
         let transaction = connection.transaction().db()?;
@@ -275,7 +275,10 @@ impl SettingsStore {
         Ok(text.and_then(|text| read_mode(session_id, &text)))
     }
 
-    pub fn retain_chat_access(&self, exists: impl Fn(&str) -> AppResult<bool>) -> AppResult<usize> {
+    pub(crate) fn retain_chat_access(
+        &self,
+        exists: impl Fn(&str) -> AppResult<bool>,
+    ) -> AppResult<usize> {
         let sessions: Vec<String> = {
             let connection = self.lock();
             let mut statement = connection

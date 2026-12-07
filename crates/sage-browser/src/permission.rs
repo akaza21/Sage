@@ -97,7 +97,8 @@ impl BrowserAuthority {
         }))))
     }
 
-    pub fn set_origin(&self, origin: &str) -> Result<(), BrowserFailure> {
+    #[cfg(test)]
+    pub(crate) fn set_origin(&self, origin: &str) -> Result<(), BrowserFailure> {
         let origin = normalized_origin(origin)?;
         let mut state = self.0.lock().map_err(|_| BrowserFailure::Unavailable)?;
         state.origin = origin;
@@ -107,7 +108,8 @@ impl BrowserAuthority {
         Ok(())
     }
 
-    pub fn owner_changed(&self, generation: u64) {
+    #[cfg(test)]
+    pub(crate) fn owner_changed(&self, generation: u64) {
         if let Ok(mut state) = self.0.lock() {
             state.owner_generation = generation;
             state.revision = state.revision.saturating_add(1);

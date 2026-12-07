@@ -3,7 +3,7 @@ mod platform;
 mod visibility;
 
 use crate::state::AppState;
-pub use commands::*;
+pub(crate) use commands::*;
 use sage_acp_service::ipc::ProjectionChangedV1;
 use sage_db::database::Database;
 use sage_workbench_store::notifications::receipts::{self, Event};

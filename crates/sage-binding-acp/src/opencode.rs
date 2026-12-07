@@ -112,11 +112,7 @@ impl super::StandardAcpBindingSource for OpenCodeBindingRegistration {
     }
 }
 
-#[cfg_attr(
-    not(any(test, feature = "test-support")),
-    expect(unreachable_pub, reason = "re-exported for test support only")
-)]
-pub fn candidate_from_global_npm_shim(
+pub(crate) fn candidate_from_global_npm_shim(
     shim: &Path,
     reported_version: String,
 ) -> Option<StandardAcpCandidate> {

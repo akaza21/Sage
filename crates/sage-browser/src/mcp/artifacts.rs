@@ -65,7 +65,7 @@ pub(super) fn json_rpc_error(
     .map_err(|_| BrowserMcpError::Unavailable)
 }
 
-pub fn read_bounded_line(
+pub(crate) fn read_bounded_line(
     reader: &mut impl BufRead,
     frame: &mut Vec<u8>,
     limit: usize,

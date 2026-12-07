@@ -18,13 +18,13 @@ pub(super) struct TerminalOutputSink {
 
 #[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TerminalOutputSnapshot {
+pub(crate) struct TerminalOutputSnapshot {
     pub bytes: Vec<u8>,
     pub truncations: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TerminalOutputPage {
+pub(crate) struct TerminalOutputPage {
     pub bytes: Vec<u8>,
     pub next_cursor: u64,
     pub truncations: u64,

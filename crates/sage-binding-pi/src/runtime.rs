@@ -22,7 +22,7 @@ mod launch;
 mod request_types;
 mod support;
 
-pub use launch::PiLaunch;
+pub(crate) use launch::PiLaunch;
 use request_types::{DeliveryPhase, RequestKind, RequestReservation};
 
 pub(super) struct TurnIntent {

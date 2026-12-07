@@ -45,7 +45,7 @@ pub fn validate_quote_sources(
         })
 }
 
-pub fn validate_quote_source(
+pub(crate) fn validate_quote_source(
     connection: &sage_db::Connection,
     project_id: &str,
     quote: &TranscriptQuoteContext,
@@ -153,14 +153,18 @@ fn prompt_context(display: String, attached: &AttachedContexts) -> Box<PromptCon
     })
 }
 
-pub fn with_context(prompt: Prompt, original: &Prompt, context: &AttachedContexts) -> Prompt {
+pub(crate) fn with_context(
+    prompt: Prompt,
+    original: &Prompt,
+    context: &AttachedContexts,
+) -> Prompt {
     Prompt {
         context: Some(prompt_context(original.as_str().to_owned(), context)),
         ..prompt
     }
 }
 
-pub fn with_preamble(prompt: Prompt, preamble: &str) -> Result<Prompt, ContractError> {
+pub(crate) fn with_preamble(prompt: Prompt, preamble: &str) -> Result<Prompt, ContractError> {
     let context = prompt.context.clone().unwrap_or_else(|| {
         prompt_context(prompt.as_str().to_owned(), &AttachedContexts::default())
     });

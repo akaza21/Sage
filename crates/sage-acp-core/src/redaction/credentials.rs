@@ -1,5 +1,5 @@
 use super::Mode;
-pub use super::tokens::contains_token;
+pub(crate) use super::tokens::contains_token;
 
 const SECRET_PARTS: &[&str] = &[
     "password",
@@ -17,7 +17,7 @@ const SECRET_PARTS: &[&str] = &[
 /// A key is judged both as written and with JSON escapes decoded: an escaped
 /// `\u0074oken` names a token, while the `\t` in a path such as
 /// `C:\keys\token` is only a separator.
-pub fn sensitive_key(key: &str) -> bool {
+pub(crate) fn sensitive_key(key: &str) -> bool {
     let key = key.trim_matches(['-', '\'', '"', '\x60', '{', '}', ':', '\\']);
     let key = key.strip_prefix("$env:").unwrap_or(key);
     let decoded = decode_key(key, false);
@@ -87,7 +87,7 @@ fn sensitive_key_text(decoded: &str) -> bool {
     false
 }
 
-pub fn public_token_key(key: &str) -> bool {
+pub(crate) fn public_token_key(key: &str) -> bool {
     matches!(
         decode_key(key, false).to_ascii_lowercase().as_str(),
         "token_count"
@@ -117,7 +117,7 @@ fn sensitive_token_key(key: &str) -> bool {
     })
 }
 
-pub fn sensitive_assignment(key: &str, separator: char, value: &str) -> bool {
+pub(crate) fn sensitive_assignment(key: &str, separator: char, value: &str) -> bool {
     let bare = key.trim_matches(['-', '\'', '"', '\x60', '{', '}', '\\']);
     if separator == ':' {
         if super::locations::file_reference(bare, value) {
@@ -150,7 +150,7 @@ pub fn sensitive_assignment(key: &str, separator: char, value: &str) -> bool {
 /// Short example ACP/JSON-RPC `sessionId` placeholders such as `"sess_1"` in
 /// assistant prose examples (distinct from opaque credentials or lowercase
 /// cookie keys like `sessionid`).
-pub fn is_non_secret_prose_session_id(key: &str, value: &str) -> bool {
+pub(crate) fn is_non_secret_prose_session_id(key: &str, value: &str) -> bool {
     let bare = key.trim_matches(['-', '\'', '"', '\x60', '{', '}', ',', ';', '\\']);
     if bare != "sessionId" {
         return false;
@@ -181,7 +181,7 @@ pub fn is_non_secret_prose_session_id(key: &str, value: &str) -> bool {
         && !contains_token(inner)
 }
 
-pub fn sensitive_flag(flag: &str) -> bool {
+pub(crate) fn sensitive_flag(flag: &str) -> bool {
     [
         "-u",
         "--user",
@@ -194,7 +194,7 @@ pub fn sensitive_flag(flag: &str) -> bool {
     .any(|candidate| flag.eq_ignore_ascii_case(candidate))
 }
 
-pub fn is_sensitive_prose_flag(input: &str) -> bool {
+pub(crate) fn is_sensitive_prose_flag(input: &str) -> bool {
     let flag = input.trim_matches(['"', '\'', '\x60', ',', ';']);
     flag.starts_with('-')
         && !attached_short_value(flag)
@@ -202,7 +202,7 @@ pub fn is_sensitive_prose_flag(input: &str) -> bool {
         && (sensitive_flag(flag) || sensitive_key(flag))
 }
 
-pub fn is_sensitive_prose_token(input: &str) -> bool {
+pub(crate) fn is_sensitive_prose_token(input: &str) -> bool {
     let token = input.trim_matches(['"', '\'', '\x60', '(', ')', '[', ']', '{', '}', ',', ';']);
     let assigned = token.split(['?', '&']).any(|part| {
         assigned_parts(part).any(|(key, separator, value)| {
@@ -233,7 +233,7 @@ fn assigned_parts(part: &str) -> impl Iterator<Item = (&str, char, &str)> {
 }
 
 /// The byte span of a URL's userinfo, as in `https://u:pw@host/`.
-pub fn url_userinfo(token: &str) -> Option<(usize, usize)> {
+pub(crate) fn url_userinfo(token: &str) -> Option<(usize, usize)> {
     let start = ["://", r":\/\/"]
         .iter()
         .find_map(|delimiter| token.find(delimiter).map(|index| index + delimiter.len()))?;
@@ -243,11 +243,11 @@ pub fn url_userinfo(token: &str) -> Option<(usize, usize)> {
 
 /// Whether a token carries `user:password@` credentials anywhere: in a URL's
 /// userinfo or in any segment of a path such as `/srv/u:pw@db/x`.
-pub fn has_userinfo(token: &str) -> bool {
+pub(crate) fn has_userinfo(token: &str) -> bool {
     url_userinfo(token).is_some() || super::tokens::segment_userinfo(token).is_some()
 }
 
-pub fn decode_key(key: &str, escaped: bool) -> String {
+pub(crate) fn decode_key(key: &str, escaped: bool) -> String {
     let decoded = if escaped {
         key.replace("\\\\", "\\")
     } else {
@@ -292,7 +292,7 @@ pub fn decode_key(key: &str, escaped: bool) -> String {
     output
 }
 
-pub fn auth_scheme(value: &str) -> bool {
+pub(crate) fn auth_scheme(value: &str) -> bool {
     classify_scheme(value).is_some()
 }
 
@@ -317,7 +317,7 @@ fn classify_scheme(value: &str) -> Option<AuthScheme> {
     .find_map(|(name, scheme)| value.eq_ignore_ascii_case(name).then_some(scheme))
 }
 
-pub fn auth_marker(value: &str, mode: Mode) -> bool {
+pub(crate) fn auth_marker(value: &str, mode: Mode) -> bool {
     if mode == Mode::Permission {
         let scheme = classify_scheme(value.trim_end_matches(':'));
         return matches!(scheme, Some(AuthScheme::Bearer | AuthScheme::Basic));
@@ -349,7 +349,7 @@ pub fn auth_marker(value: &str, mode: Mode) -> bool {
         || (has_colon && scheme.is_some())
 }
 
-pub fn auth_continuation(value: &str, mode: Mode) -> bool {
+pub(crate) fn auth_continuation(value: &str, mode: Mode) -> bool {
     let scheme = classify_scheme(value);
     if mode == Mode::Permission {
         matches!(
@@ -361,7 +361,7 @@ pub fn auth_continuation(value: &str, mode: Mode) -> bool {
     }
 }
 
-pub fn assigned_auth_marker(value: &str, mode: Mode) -> bool {
+pub(crate) fn assigned_auth_marker(value: &str, mode: Mode) -> bool {
     let assignment = if mode == Mode::Permission {
         value.rsplit_once('=')
     } else {
@@ -376,13 +376,13 @@ pub fn assigned_auth_marker(value: &str, mode: Mode) -> bool {
     })
 }
 
-pub fn inline_auth(value: &str) -> bool {
+pub(crate) fn inline_auth(value: &str) -> bool {
     value.split_once(':').is_some_and(|(kind, credential)| {
         auth_marker(kind, Mode::Permission) && !credential.is_empty()
     })
 }
 
-pub fn sensitive_header(body: &str, mode: Mode) -> bool {
+pub(crate) fn sensitive_header(body: &str, mode: Mode) -> bool {
     let body = body
         .strip_prefix("-H")
         .or_else(|| body.strip_prefix("-h"))
@@ -400,7 +400,7 @@ pub fn sensitive_header(body: &str, mode: Mode) -> bool {
     })
 }
 
-pub fn sensitive_header_name(name: &str, mode: Mode) -> bool {
+pub(crate) fn sensitive_header_name(name: &str, mode: Mode) -> bool {
     ["authorization", "proxy-authorization"]
         .iter()
         .any(|header| name.eq_ignore_ascii_case(header))
@@ -410,14 +410,14 @@ pub fn sensitive_header_name(name: &str, mode: Mode) -> bool {
                 .any(|header| name.eq_ignore_ascii_case(header)))
 }
 
-pub fn quoted_assignment_syntax(body: &str) -> bool {
+pub(crate) fn quoted_assignment_syntax(body: &str) -> bool {
     body.len() > 2
         && body.starts_with(['\'', '"'])
         && body.ends_with(['\'', '"'])
         && body[..body.len() - 1].ends_with('=')
 }
 
-pub fn attached_short_value(value: &str) -> bool {
+pub(crate) fn attached_short_value(value: &str) -> bool {
     let bytes = value.as_bytes();
     bytes.len() > 2
         && bytes[0] == b'-'

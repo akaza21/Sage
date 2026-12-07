@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use super::super::VaultResult;
 
-pub fn delete_if_same(
+pub(crate) fn delete_if_same(
     path: &Path,
     verify: impl FnOnce(&File) -> VaultResult<()>,
 ) -> VaultResult<()> {

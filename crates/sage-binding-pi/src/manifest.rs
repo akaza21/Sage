@@ -9,7 +9,7 @@ pub fn known_commands() -> &'static sage_acp_core::command_list::placement::Know
 
 pub const PI_VERSION: &str = "1.5.0";
 #[cfg(all(windows, feature = "fixture", debug_assertions))]
-pub const PI_SOURCE_COMMIT: &str = "f9a26365568127461c47a07a37dcb42c140a3ac5";
+pub(crate) const PI_SOURCE_COMMIT: &str = "f9a26365568127461c47a07a37dcb42c140a3ac5";
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct LaunchAdmission {

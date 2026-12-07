@@ -13,7 +13,7 @@ const LABELS: GitCommandLabels<'static> = GitCommandLabels {
 };
 
 #[tauri::command]
-pub async fn rename_git_local_branch(
+pub(crate) async fn rename_git_local_branch(
     state: State<'_, AppState>,
     request: GitRepositoryBranchRenameRequest,
     expected_transition_epoch: u64,

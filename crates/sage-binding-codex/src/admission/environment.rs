@@ -7,7 +7,7 @@ use std::{
 
 use super::CodexAdmissionUnavailable;
 
-pub trait ObservedLaunchInputs: std::fmt::Debug + Send + Sync {
+pub(crate) trait ObservedLaunchInputs: std::fmt::Debug + Send + Sync {
     fn variable(&self, key: &str) -> Option<String>;
     #[cfg_attr(not(any(windows, test)), allow(dead_code, reason = "Windows + tests"))]
     fn config(&self) -> Result<Option<Vec<u8>>, CodexAdmissionUnavailable>;

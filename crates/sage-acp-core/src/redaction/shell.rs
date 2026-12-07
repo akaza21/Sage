@@ -1,7 +1,7 @@
 use thiserror::Error;
 
 #[derive(Debug)]
-pub struct ShellToken {
+pub(crate) struct ShellToken {
     pub start: usize,
     pub end: usize,
     pub cooked: String,

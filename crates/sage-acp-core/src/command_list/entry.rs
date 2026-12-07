@@ -272,7 +272,7 @@ fn clipped(text: &str, cap: usize) -> Result<String, AdapterRuntimeError> {
 }
 
 /// ACP `availableCommands`, in advertised order.
-pub fn parse_acp(value: &Value) -> Result<Vec<AvailableCommand>, AdapterRuntimeError> {
+pub(crate) fn parse_acp(value: &Value) -> Result<Vec<AvailableCommand>, AdapterRuntimeError> {
     value
         .as_array()
         .ok_or(AdapterRuntimeError::BatchCount)?

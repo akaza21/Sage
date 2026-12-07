@@ -25,7 +25,7 @@ use sage_workbench_store::workbench::persistence::store::WorkbenchStore;
 const MAX_TRANSITION_EPOCH: u64 = 9_007_199_254_740_991;
 
 #[tauri::command]
-pub async fn create_chat(
+pub(crate) async fn create_chat(
     state: State<'_, AppState>,
     current_layout: Option<ProjectLayoutRequest>,
     expected_transition_epoch: u64,
@@ -43,7 +43,7 @@ pub async fn create_chat(
 }
 
 #[tauri::command]
-pub async fn set_chat_project(
+pub(crate) async fn set_chat_project(
     state: State<'_, AppState>,
     current_layout: ProjectLayoutRequest,
     expected_transition_epoch: u64,
@@ -67,7 +67,7 @@ pub async fn set_chat_project(
 }
 
 #[tauri::command]
-pub async fn activate_chat(
+pub(crate) async fn activate_chat(
     state: State<'_, AppState>,
     current_layout: ProjectLayoutRequest,
     expected_transition_epoch: u64,
@@ -76,7 +76,7 @@ pub async fn activate_chat(
 }
 
 #[tauri::command]
-pub async fn rename_chat(
+pub(crate) async fn rename_chat(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     request: RenameChatRequest,
@@ -96,7 +96,7 @@ pub async fn rename_chat(
 }
 
 #[tauri::command]
-pub async fn pin_chat(
+pub(crate) async fn pin_chat(
     state: State<'_, AppState>,
     request: PinChatRequest,
     expected_transition_epoch: u64,
@@ -111,7 +111,7 @@ pub async fn pin_chat(
 }
 
 #[tauri::command]
-pub async fn move_chat(
+pub(crate) async fn move_chat(
     state: State<'_, AppState>,
     request: MoveChatRequest,
     expected_transition_epoch: u64,

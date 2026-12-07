@@ -42,7 +42,7 @@ pub fn project(nodes: Vec<NativeNode>) -> Result<(String, Vec<NativeNode>), Brow
     Ok((text, selected))
 }
 
-pub fn parse_ax_tree(payload: &str) -> Result<Vec<NativeNode>, BrowserFailure> {
+pub(crate) fn parse_ax_tree(payload: &str) -> Result<Vec<NativeNode>, BrowserFailure> {
     if payload.len() > 1_048_576 {
         return Err(BrowserFailure::Capacity);
     }

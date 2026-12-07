@@ -163,7 +163,7 @@ pub fn insert_new_chat(
     insert_chat_with_identity(transaction, project_id, source_is_active, parent, None)
 }
 
-pub fn insert_chat_with_identity(
+pub(crate) fn insert_chat_with_identity(
     transaction: &rusqlite::Transaction<'_>,
     project_id: &str,
     source_is_active: bool,

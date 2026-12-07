@@ -5,7 +5,7 @@ use super::{CdpPort, CdpTransport, world::left};
 use crate::{BrowserFailure, developer::ScreenshotCapture};
 
 impl<T: CdpTransport> CdpPort<T> {
-    pub fn bounded_screenshot(
+    pub(crate) fn bounded_screenshot(
         &self,
         params: &str,
         deadline: Instant,

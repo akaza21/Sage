@@ -1,5 +1,3 @@
-#![warn(unreachable_pub)]
-
 pub mod access_policy;
 pub mod adapter;
 pub mod artifact_types;

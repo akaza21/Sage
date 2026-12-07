@@ -340,7 +340,7 @@ impl StandardAcpTranslator {
         )
     }
 
-    pub fn permission_allow_settled(&mut self, request_id: &str) {
+    pub(crate) fn permission_allow_settled(&mut self, request_id: &str) {
         if let Some(tool_id) = self.permissions.remove(request_id) {
             self.record_resolved_permission(request_id, &tool_id);
         }
@@ -396,7 +396,7 @@ impl StandardAcpTranslator {
     }
 
     #[cfg(test)]
-    pub fn permission_cancel_committed(
+    pub(crate) fn permission_cancel_committed(
         &mut self,
         request_id: &str,
     ) -> Result<AdapterEvent, TranslationError> {

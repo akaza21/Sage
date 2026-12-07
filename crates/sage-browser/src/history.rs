@@ -61,7 +61,7 @@ impl BrowserHistory {
         HistoryFinish::NewVisit
     }
 
-    pub fn same_document(&mut self, url: &str) -> HistoryFinish {
+    pub(crate) fn same_document(&mut self, url: &str) -> HistoryFinish {
         if let Some((index, target)) = self.pending.take() {
             if target == url {
                 self.cursor = Some(index);
@@ -77,7 +77,7 @@ impl BrowserHistory {
         HistoryFinish::NewVisit
     }
 
-    pub fn pending_target_is(&self, url: &str) -> bool {
+    pub(crate) fn pending_target_is(&self, url: &str) -> bool {
         self.pending
             .as_ref()
             .is_some_and(|(_, target)| target == url)
@@ -87,7 +87,7 @@ impl BrowserHistory {
         !self.native_diverged
     }
 
-    pub fn mark_native_diverged(&mut self) {
+    pub(crate) fn mark_native_diverged(&mut self) {
         self.native_diverged = true;
         self.retry_available = false;
     }
@@ -113,7 +113,7 @@ impl BrowserHistory {
         }
     }
 
-    pub fn take_failure(&mut self) -> bool {
+    pub(crate) fn take_failure(&mut self) -> bool {
         std::mem::take(&mut self.failed)
     }
 

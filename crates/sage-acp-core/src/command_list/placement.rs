@@ -166,7 +166,7 @@ impl KnownCommandTable {
 }
 
 /// The most built-in commands a draft lists; the curated tables hold far fewer.
-pub const MAX_DRAFT_BUILTINS: usize = 32;
+pub(crate) const MAX_DRAFT_BUILTINS: usize = 32;
 
 /// Minimum versions gate native controls, never the harness's advertised command.
 /// User skills/plugins cannot acquire native command authority.

@@ -7,7 +7,7 @@ use sage_acp_service::chat_queue::ChatQueueStore;
 use sage_acp_service::chat_queue::DurableQueuedPrompt;
 
 #[tauri::command]
-pub async fn get_project_chat_queued_prompts(
+pub(crate) async fn get_project_chat_queued_prompts(
     state: State<'_, AppState>,
     project_id: String,
 ) -> Result<HashMap<String, Vec<DurableQueuedPrompt>>, String> {
@@ -19,7 +19,7 @@ pub async fn get_project_chat_queued_prompts(
 }
 
 #[tauri::command]
-pub async fn replace_chat_queued_prompts(
+pub(crate) async fn replace_chat_queued_prompts(
     state: State<'_, AppState>,
     project_id: String,
     chat_id: String,

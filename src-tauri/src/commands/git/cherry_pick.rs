@@ -14,7 +14,7 @@ const LABELS: GitCommandLabels<'static> = GitCommandLabels {
 };
 
 #[tauri::command]
-pub async fn continue_git_cherry_pick(
+pub(crate) async fn continue_git_cherry_pick(
     state: State<'_, AppState>,
     request: GitRepositoryCherryPickContinueRequest,
     expected_transition_epoch: u64,

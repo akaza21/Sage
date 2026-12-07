@@ -20,7 +20,7 @@ static EXPECTED_LEGACY_V10_SESSION_EVENTS: OnceLock<String> = OnceLock::new();
 /// Historic fixtures must restore the exact DDL belonging to their version,
 /// rather than retaining a table or trigger rewritten by a later migration.
 #[cfg(any(test, feature = "test-support"))]
-pub fn historical_object_sql(version: u32, kind: &str, name: &str) -> AppResult<String> {
+pub(crate) fn historical_object_sql(version: u32, kind: &str, name: &str) -> AppResult<String> {
     expected_schema_connection(version)?
         .query_row(
             "SELECT sql FROM sqlite_schema WHERE type=?1 AND name=?2",

@@ -281,14 +281,14 @@ pub fn forked_from(
         .transpose()
 }
 
-pub struct ForkHistory {
+pub(crate) struct ForkHistory {
     pub session: String,
     pub session_ordinal: i64,
     pub through_ordinal: i64,
     pub sequence: i64,
 }
 
-pub fn history_boundary(
+pub(crate) fn history_boundary(
     connection: &Connection,
     project: &SageProjectId,
     parent: &SageChatId,

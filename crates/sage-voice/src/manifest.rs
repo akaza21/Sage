@@ -8,14 +8,14 @@ use crate::error::VoiceError;
 
 pub const PARAKEET_TDT_V3_MODEL_ID: &str = "parakeet-tdt-0.6b-v3";
 pub const PARAKEET_TDT_V3_DISPLAY_NAME: &str = "Parakeet TDT 0.6B v3 (Multilingual, INT8)";
-pub const ORT_VERSION: &str = "1.23.2";
+pub(crate) const ORT_VERSION: &str = "1.23.2";
 
 #[cfg(test)]
 const HF_COMMIT_BASE: &str = "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce";
 
 const NUGET_ORT_URL: &str = "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.23.2/microsoft.ml.onnxruntime.1.23.2.nupkg";
 
-pub const ALLOWED_DOWNLOAD_HOSTS: &[&str] = &[
+pub(crate) const ALLOWED_DOWNLOAD_HOSTS: &[&str] = &[
     "huggingface.co",
     "cdn-lfs-us-1.hf.co",
     "cdn-lfs.hf.co",
@@ -79,7 +79,7 @@ pub fn current_ort_runtime_spec() -> Option<OrtRuntimeSpec> {
     ort_runtime_spec_for(std::env::consts::OS, std::env::consts::ARCH)
 }
 
-pub fn ort_runtime_spec_for(os: &str, arch: &str) -> Option<OrtRuntimeSpec> {
+pub(crate) fn ort_runtime_spec_for(os: &str, arch: &str) -> Option<OrtRuntimeSpec> {
     match (os, arch) {
         ("windows", "x86_64") => Some(OrtRuntimeSpec {
             platform_id: "win-x64",
@@ -211,7 +211,7 @@ pub fn file_matches_size(path: &Path, expected_bytes: u64) -> bool {
     std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() == expected_bytes)
 }
 
-pub fn sha256_file(path: &Path) -> io::Result<(u64, String)> {
+pub(crate) fn sha256_file(path: &Path) -> io::Result<(u64, String)> {
     let mut file = File::open(path)?;
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 64 * 1024];

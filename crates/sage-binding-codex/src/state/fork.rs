@@ -121,19 +121,19 @@ impl ForkLedger {
 }
 
 impl CodexAdapter {
-    pub fn fork_pending(&self) -> Option<u64> {
+    pub(crate) fn fork_pending(&self) -> Option<u64> {
         self.pending_fork
     }
 
-    pub fn is_fork_thread(&self, thread: &str) -> bool {
+    pub(crate) fn is_fork_thread(&self, thread: &str) -> bool {
         self.pending_fork.is_some() || self.forks.contains(thread)
     }
 
-    pub fn remember_fork(&mut self, thread: ExternalId) {
+    pub(crate) fn remember_fork(&mut self, thread: ExternalId) {
         self.forks.remember(thread);
     }
 
-    pub fn fork_rpc_pending(&self) -> bool {
+    pub(crate) fn fork_rpc_pending(&self) -> bool {
         self.pending_fork.is_some()
             || self
                 .forks
@@ -141,17 +141,17 @@ impl CodexAdapter {
                 .is_some_and(|pending| !pending.background)
     }
 
-    pub fn fork_release_pending(&self) -> Option<(u64, bool)> {
+    pub(crate) fn fork_release_pending(&self) -> Option<(u64, bool)> {
         self.forks
             .pending_release
             .map(|pending| (pending.id, pending.background))
     }
 
-    pub fn fork_ledger_full(&self) -> bool {
+    pub(crate) fn fork_ledger_full(&self) -> bool {
         self.forks.unreleased() >= MAX_UNRELEASED_FORKS
     }
 
-    pub fn queue_fork_release(&mut self, thread: &str, delete: bool) -> bool {
+    pub(crate) fn queue_fork_release(&mut self, thread: &str, delete: bool) -> bool {
         if !self
             .forks
             .pending_release
@@ -206,13 +206,16 @@ impl CodexAdapter {
         true
     }
 
-    pub fn has_deferred_fork_release(&self) -> bool {
+    pub(crate) fn has_deferred_fork_release(&self) -> bool {
         self.forks.pending_release.is_none()
             && self.active_turn_id.is_none()
             && self.forks.next_wanted(self.bound_thread_id()).is_some()
     }
 
-    pub fn next_deferred_fork_release(&mut self, id: u64) -> Result<OutgoingRequest, AdapterError> {
+    pub(crate) fn next_deferred_fork_release(
+        &mut self,
+        id: u64,
+    ) -> Result<OutgoingRequest, AdapterError> {
         if !self.has_deferred_fork_release() {
             return Err(AdapterError::ForeignRequest);
         }
@@ -232,7 +235,11 @@ impl CodexAdapter {
         Ok(request)
     }
 
-    pub fn complete_fork_release(&mut self, id: u64, released: bool) -> Result<bool, AdapterError> {
+    pub(crate) fn complete_fork_release(
+        &mut self,
+        id: u64,
+        released: bool,
+    ) -> Result<bool, AdapterError> {
         let Some(PendingRelease {
             id: pending,
             index,
@@ -289,7 +296,7 @@ impl CodexAdapter {
         Ok(request)
     }
 
-    pub fn complete_fork(&mut self, id: u64) -> Result<(), AdapterError> {
+    pub(crate) fn complete_fork(&mut self, id: u64) -> Result<(), AdapterError> {
         if self.pending_fork != Some(id) || self.pending_kind(id) != Some(RequestKind::Fork) {
             return Err(AdapterError::ForeignRequest);
         }
@@ -299,7 +306,7 @@ impl CodexAdapter {
         Ok(())
     }
 
-    pub fn bound_thread_id(&self) -> Option<&str> {
+    pub(crate) fn bound_thread_id(&self) -> Option<&str> {
         self.external_thread_id.as_ref().map(|value| value.as_str())
     }
 }

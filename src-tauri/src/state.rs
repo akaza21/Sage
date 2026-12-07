@@ -23,24 +23,24 @@ pub(crate) enum ActiveProjectError {
 }
 
 #[derive(Debug)]
-pub struct ProjectTransitionLock(tokio::sync::RwLock<u64>);
+pub(crate) struct ProjectTransitionLock(tokio::sync::RwLock<u64>);
 
 impl ProjectTransitionLock {
-    pub fn new(epoch: u64) -> Self {
+    pub(crate) fn new(epoch: u64) -> Self {
         Self(tokio::sync::RwLock::new(epoch))
     }
 
-    pub async fn lock(&self) -> tokio::sync::RwLockWriteGuard<'_, u64> {
+    pub(crate) async fn lock(&self) -> tokio::sync::RwLockWriteGuard<'_, u64> {
         self.0.write().await
     }
 
-    pub fn try_lock(
+    pub(crate) fn try_lock(
         &self,
     ) -> Result<tokio::sync::RwLockWriteGuard<'_, u64>, tokio::sync::TryLockError> {
         self.0.try_write()
     }
 
-    pub async fn read(&self) -> tokio::sync::RwLockReadGuard<'_, u64> {
+    pub(crate) async fn read(&self) -> tokio::sync::RwLockReadGuard<'_, u64> {
         self.0.read().await
     }
 }
@@ -62,7 +62,7 @@ impl ActiveProjectContext<'_> {
 }
 
 #[derive(Debug)]
-pub struct AppState {
+pub(crate) struct AppState {
     pub database: Database,
     pub settings: SettingsStore,
     pub acp: AcpService,
@@ -129,7 +129,7 @@ impl AppState {
     }
 
     #[cfg(test)]
-    pub fn try_new(database: Database) -> AppResult<Self> {
+    pub(crate) fn try_new(database: Database) -> AppResult<Self> {
         let settings = SettingsStore::in_memory()?;
         let trash_recovery =
             crate::commands::editor::resource_trash::recover_pending_at_startup(&database)?;
@@ -157,7 +157,7 @@ impl AppState {
         })
     }
 
-    pub fn try_new_desktop(
+    pub(crate) fn try_new_desktop(
         database: Database,
         settings: SettingsStore,
         app: tauri::AppHandle,
@@ -259,7 +259,7 @@ impl AppState {
     }
 
     #[cfg(all(windows, feature = "acp-fixture"))]
-    pub fn try_new_characterization_desktop(
+    pub(crate) fn try_new_characterization_desktop(
         database: Database,
         settings: SettingsStore,
         app: tauri::AppHandle,
@@ -337,7 +337,7 @@ impl AppState {
     }
 
     #[cfg(test)]
-    pub fn new(database: Database) -> Self {
+    pub(crate) fn new(database: Database) -> Self {
         Self::try_new(database).expect("test ACP state must recover")
     }
 }

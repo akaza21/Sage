@@ -14,7 +14,7 @@ const LABELS: GitCommandLabels<'static> = GitCommandLabels {
 };
 
 #[tauri::command]
-pub async fn continue_git_revert(
+pub(crate) async fn continue_git_revert(
     state: State<'_, AppState>,
     request: GitRepositoryRevertContinueRequest,
     expected_transition_epoch: u64,

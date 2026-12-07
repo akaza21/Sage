@@ -7,23 +7,23 @@ pub mod unix;
 #[cfg(unix)]
 use unix::delete_if_same;
 #[cfg(windows)]
-pub mod windows;
+pub(crate) mod windows;
 #[cfg(windows)]
 use windows::delete_if_same;
 
-pub struct ImportedFile {
+pub(crate) struct ImportedFile {
     path: PathBuf,
     identity: FileIdentity,
 }
 
 impl ImportedFile {
-    pub fn open(path: PathBuf) -> VaultResult<(File, Self)> {
+    pub(crate) fn open(path: PathBuf) -> VaultResult<(File, Self)> {
         let file = File::open(&path)?;
         let identity = FileIdentity::of(&file)?;
         Ok((file, Self { path, identity }))
     }
 
-    pub fn delete(&self) -> VaultResult<()> {
+    pub(crate) fn delete(&self) -> VaultResult<()> {
         delete_if_same(&self.path, |file| self.check(file))
     }
 

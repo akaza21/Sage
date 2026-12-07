@@ -174,7 +174,7 @@ fn percent_decoded(input: &str) -> String {
     String::from_utf8_lossy(&decoded).into_owned()
 }
 
-pub fn redact_url(input: &str) -> String {
+pub(crate) fn redact_url(input: &str) -> String {
     let Ok(mut url) = url::Url::parse(input) else {
         return "[redacted]".into();
     };
@@ -262,7 +262,7 @@ fn redact_parameters(input: &str) -> Option<String> {
     Some(safe.join("&"))
 }
 
-pub fn safe_page_text(value: &str, limit: usize, multiline: bool) -> String {
+pub(crate) fn safe_page_text(value: &str, limit: usize, multiline: bool) -> String {
     let filtered: String = value
         .chars()
         .filter(|ch| {

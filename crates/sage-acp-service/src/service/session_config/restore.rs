@@ -96,7 +96,7 @@ fn needs_recovery(error: &HostError) -> bool {
 }
 
 impl AcpService {
-    pub fn restore_session_config(&self, owner: &RuntimeOwner) -> Result<(), HostError> {
+    pub(crate) fn restore_session_config(&self, owner: &RuntimeOwner) -> Result<(), HostError> {
         let budget = Instant::now() + Duration::from_millis(LIMITS.deadlines_ms.ordinary_rpc);
         if let Some(lane) = self.lane_for(owner)
             && choices::load(&self.database.connection(), &owner.session_id)

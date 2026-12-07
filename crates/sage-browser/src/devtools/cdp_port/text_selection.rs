@@ -13,7 +13,7 @@ use super::{
     world::left,
 };
 
-pub const READ_SELECTION: &str = r#"((viewportRelative) => {
+pub(crate) const READ_SELECTION: &str = r#"((viewportRelative) => {
   const MAX_DEPTH = 4;
   const MAX_FRAMES = 16;
   let visited = 0;
@@ -176,7 +176,7 @@ fn default_true() -> bool {
 
 #[derive(Deserialize)]
 #[serde(untagged)]
-pub enum SelectionProbe {
+pub(crate) enum SelectionProbe {
     Found {
         found: bool,
         page: PageElement,

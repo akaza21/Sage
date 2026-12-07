@@ -42,7 +42,7 @@ impl AcpService {
         terminals_reply(list, result)
     }
 
-    pub fn idle_terminals(
+    pub(crate) fn idle_terminals(
         &self,
         owner: &RuntimeOwner,
     ) -> Result<Vec<BackgroundTerminal>, TerminalsError> {

@@ -5,13 +5,13 @@ use std::{
 };
 
 #[derive(Debug)]
-pub struct Staging {
+pub(crate) struct Staging {
     directory: PathBuf,
     pub path: PathBuf,
 }
 
 impl Staging {
-    pub fn create(folder: &Path) -> io::Result<Self> {
+    pub(crate) fn create(folder: &Path) -> io::Result<Self> {
         let directory = folder.join(format!(".sage-download-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&directory)?;
         Ok(Self {
@@ -20,7 +20,12 @@ impl Staging {
         })
     }
 
-    pub fn publish(&self, folder: &Path, name: &str, deadline: Deadline) -> io::Result<PathBuf> {
+    pub(crate) fn publish(
+        &self,
+        folder: &Path,
+        name: &str,
+        deadline: Deadline,
+    ) -> io::Result<PathBuf> {
         for candidate in super::folder::destination_candidates(folder, name) {
             deadline.check()?;
             match move_without_replacing(&self.path, &candidate) {
@@ -35,7 +40,7 @@ impl Staging {
         ))
     }
 
-    pub fn cleanup(self, deadline: Deadline) {
+    pub(crate) fn cleanup(self, deadline: Deadline) {
         if deadline.check().is_ok() {
             let _ = std::fs::remove_file(&self.path);
         }

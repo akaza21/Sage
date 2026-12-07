@@ -26,7 +26,7 @@ impl Default for NativeTurn {
 }
 
 impl CodexAdapter {
-    pub fn announce_native_turn(
+    pub(crate) fn announce_native_turn(
         &mut self,
         turn: &str,
     ) -> Result<Option<ScopedExternalId>, AdapterError> {
@@ -53,11 +53,11 @@ impl CodexAdapter {
         Ok(Some(self.scoped(ExternalKind::Session, thread)))
     }
 
-    pub fn has_announced_native_turn(&self) -> bool {
+    pub(crate) fn has_announced_native_turn(&self) -> bool {
         self.native_turn.announced.is_some()
     }
 
-    pub fn native_turn_access(&self) -> Option<SessionAccessMode> {
+    pub(crate) fn native_turn_access(&self) -> Option<SessionAccessMode> {
         self.native_turn
             .announced
             .as_ref()
@@ -97,7 +97,7 @@ impl CodexAdapter {
         .then_some(REVIEW_ACCESS_REFUSED)
     }
 
-    pub fn accept_thread_access(&mut self, request_id: u64) {
+    pub(crate) fn accept_thread_access(&mut self, request_id: u64) {
         if let Some((pending, access)) = self.native_turn.pending_access
             && pending == request_id
         {
@@ -108,7 +108,7 @@ impl CodexAdapter {
         }
     }
 
-    pub fn adopt_native_turn(
+    pub(crate) fn adopt_native_turn(
         &mut self,
         client_message_id: RequiredText<512>,
     ) -> Result<ScopedExternalId, AdapterError> {

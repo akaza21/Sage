@@ -186,7 +186,7 @@ pub struct ArtifactStreamEventV1 {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct CreateArtifactToolArgs {
+pub(crate) struct CreateArtifactToolArgs {
     #[serde(default)]
     pub id: Option<String>,
     pub title: String,
@@ -201,7 +201,7 @@ pub struct CreateArtifactToolArgs {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct UpdateArtifactToolArgs {
+pub(crate) struct UpdateArtifactToolArgs {
     pub id: String,
     pub content: String,
     #[serde(default)]
@@ -214,7 +214,7 @@ pub struct UpdateArtifactToolArgs {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct PatchArtifactToolArgs {
+pub(crate) struct PatchArtifactToolArgs {
     pub id: String,
     #[serde(default)]
     pub find: Option<String>,
@@ -232,7 +232,7 @@ pub struct PatchArtifactToolArgs {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ReadArtifactToolArgs {
+pub(crate) struct ReadArtifactToolArgs {
     pub id: String,
     #[serde(default)]
     pub version: Option<i64>,
@@ -240,4 +240,4 @@ pub struct ReadArtifactToolArgs {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ListArtifactsToolArgs {}
+pub(crate) struct ListArtifactsToolArgs {}

@@ -6,7 +6,7 @@ use serde_json::Value;
 use super::claude::read_json;
 use super::validation::authentic_descendant_file;
 
-pub const BIN_ENTRY_BYTES_MAX: usize = 256;
+pub(crate) const BIN_ENTRY_BYTES_MAX: usize = 256;
 
 #[cfg(any(test, feature = "test-support"))]
 pub fn npm_package_bin(npm_root: &Path, package: &str, name: &str) -> Option<PathBuf> {
@@ -36,7 +36,7 @@ pub fn npm_package_bin_from_manifest(
     authentic_descendant_file(npm_root, &entry).then(|| npm_root.join(entry))
 }
 
-pub fn bin_entry(manifest: &Value, name: &str) -> Option<PathBuf> {
+pub(crate) fn bin_entry(manifest: &Value, name: &str) -> Option<PathBuf> {
     let bin = manifest.get("bin")?;
     let target = match bin {
         Value::String(target) => {

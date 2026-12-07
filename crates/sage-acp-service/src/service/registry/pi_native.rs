@@ -6,9 +6,8 @@ use sage_acp_protocol::{
     intent::CapabilitySnapshotV1,
 };
 use sage_binding_pi::{
-    PI_VERSION,
+    PI_VERSION, PiNativeRuntimeFactory,
     native_admission::{PI_BINDING_ID, PiBindingRegistration},
-    native_runtime::PiNativeRuntimeFactory,
 };
 
 use super::{

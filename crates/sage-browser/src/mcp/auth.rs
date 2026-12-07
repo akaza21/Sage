@@ -9,7 +9,7 @@ impl std::fmt::Debug for BrowserMcpToken {
 }
 
 impl BrowserMcpToken {
-    pub fn into_env_value(self) -> String {
+    pub(crate) fn into_env_value(self) -> String {
         self.0
     }
 
@@ -80,7 +80,7 @@ impl<P: BrowserCapability> BrowserMcpServer<P> {
         Ok(())
     }
 
-    pub fn supports_reconnect(&self) -> bool {
+    pub(crate) fn supports_reconnect(&self) -> bool {
         self.reconnect_digest.is_some()
     }
 }

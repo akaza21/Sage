@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use super::{VaultError, VaultResult};
 
 pub const CLEAR_AFTER: Duration = Duration::from_secs(30);
-pub const CLEAR_FAILED: &str = "Sage could not clear the copied password from the clipboard. Copy something else now to replace it.";
+pub(crate) const CLEAR_FAILED: &str = "Sage could not clear the copied password from the clipboard. Copy something else now to replace it.";
 const SALT_LEN: usize = 16;
 
 #[cfg(windows)]
@@ -62,7 +62,7 @@ impl PendingClear {
     }
 }
 
-pub fn clear_with_retries(mut attempt: impl FnMut() -> VaultResult<()>) -> VaultResult<()> {
+pub(crate) fn clear_with_retries(mut attempt: impl FnMut() -> VaultResult<()>) -> VaultResult<()> {
     let mut result = attempt();
     for backoff_ms in [100, 200, 400] {
         if result.is_ok() {

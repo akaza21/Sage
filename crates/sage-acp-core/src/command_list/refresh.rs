@@ -1,7 +1,7 @@
 use super::CommandState;
 
 impl CommandState {
-    pub fn refresh_after_turn(&self) {
+    pub(crate) fn refresh_after_turn(&self) {
         if let Some(list) = self
             .0
             .lock()
@@ -35,7 +35,7 @@ impl CommandState {
         }
     }
 
-    pub fn take_refresh_request(&self) -> bool {
+    pub(crate) fn take_refresh_request(&self) -> bool {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)

@@ -13,7 +13,7 @@ use sage_domain::file_operations::{
 const MAX_GIT_REMOTE_NAME_BYTES: usize = 255;
 
 #[tauri::command]
-pub async fn fetch_git_remote(
+pub(crate) async fn fetch_git_remote(
     state: State<'_, AppState>,
     request: GitRepositoryRemoteTransportRequest,
     expected_transition_epoch: u64,
@@ -22,7 +22,7 @@ pub async fn fetch_git_remote(
 }
 
 #[tauri::command]
-pub async fn push_git_remote(
+pub(crate) async fn push_git_remote(
     state: State<'_, AppState>,
     request: GitRepositoryRemoteTransportRequest,
     expected_transition_epoch: u64,

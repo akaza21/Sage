@@ -31,7 +31,7 @@ impl std::fmt::Debug for NativeApiKey {
 }
 
 impl CodexAuthProtocol {
-    pub fn api_key_login_request(
+    pub(crate) fn api_key_login_request(
         &mut self,
         key: &NativeApiKey,
     ) -> Result<CodexAuthRequest, CodexAuthError> {
@@ -41,7 +41,7 @@ impl CodexAuthProtocol {
         )
     }
 
-    pub fn accept_api_key_login(
+    pub(crate) fn accept_api_key_login(
         &self,
         frame: &Frame,
         expected_id: u64,

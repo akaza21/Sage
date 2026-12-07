@@ -11,10 +11,7 @@ use super::super::{
 
 #[derive(Clone, Copy)]
 pub(super) enum IngestMode {
-    #[cfg_attr(
-        not(any(test, feature = "test-support")),
-        expect(dead_code, reason = "only the test pump ingests stdout immediately")
-    )]
+    #[cfg(any(test, feature = "test-support"))]
     Immediate,
     Deferred,
 }

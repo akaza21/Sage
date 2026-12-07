@@ -1,7 +1,7 @@
 pub mod create;
 mod local;
 mod rail;
-pub use rail::{MAX_RAIL_CHATS, rail_chat_ids};
+pub(crate) use rail::{MAX_RAIL_CHATS, rail_chat_ids};
 use sage_db::error::SqliteResultExt;
 pub mod seed;
 
@@ -333,7 +333,10 @@ impl ProjectRegistryStore for Database {
     }
 }
 
-pub fn project_summary_in(connection: &Connection, project_id: &str) -> AppResult<ProjectSummary> {
+pub(crate) fn project_summary_in(
+    connection: &Connection,
+    project_id: &str,
+) -> AppResult<ProjectSummary> {
     let name = connection
         .query_row(
             "SELECT name FROM projects WHERE id = ?1",

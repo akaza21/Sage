@@ -22,7 +22,7 @@ pub const MAX_UNSCOPED_CHATS: i64 = 64;
 const MAX_PRIVATE_PROJECTS: i64 = MAX_UNSCOPED_CHATS + 64;
 
 static STORAGE: Mutex<()> = Mutex::new(());
-pub fn lock_storage() -> MutexGuard<'static, ()> {
+pub(crate) fn lock_storage() -> MutexGuard<'static, ()> {
     STORAGE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -32,7 +32,7 @@ fn storage_root(database: &Database) -> AppResult<std::path::PathBuf> {
     Ok(database.profile_directory()?.join("chat-workspaces"))
 }
 
-pub fn require_user_root(database: &Database, root: &std::path::Path) -> AppResult<()> {
+pub(crate) fn require_user_root(database: &Database, root: &std::path::Path) -> AppResult<()> {
     use sage_project::conservative_overlap_key;
     let profile = match database.profile_directory() {
         Ok(profile) => profile,
@@ -217,7 +217,7 @@ pub fn set_project(
     result
 }
 
-pub fn require_empty_source(database: &Database, project: &str) -> AppResult<()> {
+pub(crate) fn require_empty_source(database: &Database, project: &str) -> AppResult<()> {
     if is_internal(&database.connection(), project)? {
         cleanup::require_empty_folder(&storage_root(database)?.join(project))?;
     }
@@ -276,7 +276,7 @@ pub fn require_user_target(connection: &rusqlite::Connection, target: &str) -> A
     Ok(())
 }
 
-pub fn admit_chat(
+pub(crate) fn admit_chat(
     transaction: &rusqlite::Transaction<'_>,
     project: &str,
     parent: Option<&str>,
@@ -304,7 +304,7 @@ pub fn cleanup_empty(database: &Database) {
     }
 }
 
-pub fn visible_chat_set() -> String {
+pub(crate) fn visible_chat_set() -> String {
     format!("(SELECT c.project_id,c.id FROM projects p JOIN chats c ON c.project_id=p.id
         WHERE p.kind='privateChat' AND c.id NOT LIKE 'side-%'
         ORDER BY (p.id IS (SELECT active_project_id FROM app_state WHERE singleton=1)) DESC,c.updated_at DESC,c.id

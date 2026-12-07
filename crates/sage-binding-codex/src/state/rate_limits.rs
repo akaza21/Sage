@@ -10,7 +10,7 @@ pub(super) struct AbandonedReads {
 }
 
 impl CodexAdapter {
-    pub fn rate_limits_read(&mut self, id: u64) -> Result<OutgoingRequest, AdapterError> {
+    pub(crate) fn rate_limits_read(&mut self, id: u64) -> Result<OutgoingRequest, AdapterError> {
         if self.negotiated.is_none() {
             return Err(AdapterError::CapabilityUnavailable);
         }
@@ -24,11 +24,11 @@ impl CodexAdapter {
         self.reserve(OutgoingRequest::rate_limits_read(id)?)
     }
 
-    pub fn rate_limits_read_pending(&self) -> bool {
+    pub(crate) fn rate_limits_read_pending(&self) -> bool {
         self.rate_limits_read_id().is_some()
     }
 
-    pub fn abandon_rate_limits_read(&mut self) {
+    pub(crate) fn abandon_rate_limits_read(&mut self) {
         if let Some(id) = self.rate_limits_read_id() {
             self.take_pending(id);
             self.rate_limits_abandoned.ids.push(id);
@@ -36,11 +36,11 @@ impl CodexAdapter {
         }
     }
 
-    pub fn rate_limits_pushed(&mut self) {
+    pub(crate) fn rate_limits_pushed(&mut self) {
         self.rate_limits_abandoned.blocking = false;
     }
 
-    pub fn take_rate_limits_tombstone(&mut self, id: u64) -> bool {
+    pub(crate) fn take_rate_limits_tombstone(&mut self, id: u64) -> bool {
         let abandoned = &mut self.rate_limits_abandoned;
         let Some(index) = abandoned.ids.iter().position(|abandoned| *abandoned == id) else {
             return false;

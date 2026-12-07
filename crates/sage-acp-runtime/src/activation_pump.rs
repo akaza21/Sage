@@ -39,9 +39,10 @@ pub(super) use available_commands::is_available_commands_update;
 pub use coordinator_journal::{
     CoordinatorActivationHandoff, CoordinatorActivationJournal, CoordinatorShutdownHandoff,
 };
-pub use parts::{IdleActivationParts, RecoveryActivationParts, TeardownActivationParts};
+pub use parts::IdleActivationParts;
+pub(crate) use parts::{RecoveryActivationParts, TeardownActivationParts};
 pub use sage_acp_core::host::ActivationMode;
-pub use startup_step::ActivationStartupStep;
+pub(crate) use startup_step::ActivationStartupStep;
 
 #[cfg(test)]
 mod tests;
@@ -246,7 +247,7 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
     }
 
     #[cfg(test)]
-    pub fn projection_recovery_required(&self) -> bool {
+    pub(crate) fn projection_recovery_required(&self) -> bool {
         self.phase == Phase::RecoveryRequired
     }
 
@@ -259,7 +260,7 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
             && self.egress.control_usage().0 == 0
     }
 
-    pub fn startup_step(&self) -> ActivationStartupStep {
+    pub(crate) fn startup_step(&self) -> ActivationStartupStep {
         self.phase.startup_step(&self.intent.mode)
     }
 
@@ -287,7 +288,7 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
         )
     }
 
-    pub fn try_into_recovery_parts(
+    pub(crate) fn try_into_recovery_parts(
         self,
     ) -> ActivationHandoff<RecoveryActivationParts<A, J, R>, A, J, R> {
         if self.phase != Phase::RecoveryRequired {

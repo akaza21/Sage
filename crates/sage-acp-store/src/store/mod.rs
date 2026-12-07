@@ -1,5 +1,5 @@
-pub mod activation_outcome;
-pub mod activity_ingress;
+pub(crate) mod activation_outcome;
+pub(crate) mod activity_ingress;
 pub mod adapter_batch;
 pub mod agent_writes;
 pub mod browser_operations;
@@ -17,21 +17,21 @@ pub mod harness_turn;
 pub mod title_attempt;
 pub use harness_turn::prompted_turn;
 pub mod history;
-pub mod history_activities;
-pub mod history_cursor;
-pub mod history_items;
+pub(crate) mod history_activities;
+pub(crate) mod history_cursor;
+pub(crate) mod history_items;
 pub mod history_sessions;
-pub mod item_ingress;
-pub mod item_usage;
+pub(crate) mod item_ingress;
+pub(crate) mod item_usage;
 pub mod kept_answers;
 pub mod legacy_welcome;
 #[cfg(any(test, feature = "test-support"))]
 pub use kept_answers::read_for_tests as kept_answers_for_tests;
 pub mod mutations;
 pub mod native_import;
-pub mod paging;
-pub mod permission_item;
-pub mod projection_decode;
+pub(crate) mod paging;
+pub(crate) mod permission_item;
+pub(crate) mod projection_decode;
 pub mod projection_delta;
 pub mod prompt_images;
 pub mod prompt_metadata;
@@ -39,18 +39,18 @@ pub mod queries;
 pub mod renderer_recreation;
 pub use projection_decode::decode_payload;
 pub mod repository_pause;
-pub mod request_identity;
-pub mod request_terminal;
+pub(crate) mod request_identity;
+pub(crate) mod request_terminal;
 pub mod requests;
 pub mod residency;
 pub mod rewind;
 pub mod send;
 pub mod service_queries;
 pub mod session_close;
-pub mod session_duplicates;
-pub mod session_head;
+pub(crate) mod session_duplicates;
+pub(crate) mod session_head;
 pub mod session_notice;
-pub mod session_restart;
+pub(crate) mod session_restart;
 pub mod session_resume;
 pub mod session_surface;
 pub mod session_switch;
@@ -62,7 +62,7 @@ pub mod store_error;
 pub mod terminal;
 pub mod terminal_reason;
 pub mod terminalize;
-pub mod turn_activity_facts;
+pub(crate) mod turn_activity_facts;
 pub mod turn_admission;
 pub mod turn_undo;
 pub mod workspace_queries;
@@ -91,23 +91,24 @@ type StartDuplicateRow = (
     i64,
 );
 
+pub(crate) use activation_outcome::fail_activation;
 pub use activation_outcome::{
     AbortActivationCommand, ActivationAbortCategory, CompleteActivationCommand,
-    FailActivationCommand, abort_activation, complete_activation, fail_activation,
+    FailActivationCommand, abort_activation, complete_activation,
 };
 pub use activity_ingress::ActivityIngressCommand;
 #[cfg(any(test, feature = "test-support"))]
 pub use adapter_batch::apply_adapter_inbound_batch;
+pub(crate) use adapter_batch::collect_provider_turn_spends;
 pub use adapter_batch::{
     AdapterActivityItemCommand, AdapterBatchMutation, AdapterInboundBatchCommand,
     AdapterInboundEvent, AdapterStoreOwner, AdapterTurnCursor, ChildLiveItemCommand,
     TurnSpendCommand, TurnTerminalReasonCommand, TurnUsageSnapshotCommand,
-    collect_provider_turn_spends,
 };
 pub use cancel::{begin_cancel, turn_is_terminal};
 #[cfg(any(test, feature = "test-support"))]
 pub use commands::prepare_turn;
-pub use commands::{lookup_active_turn, lookup_prepared_turn};
+pub(crate) use commands::{lookup_active_turn, lookup_prepared_turn};
 #[cfg(any(test, feature = "test-support"))]
 pub use facts::hex_digest;
 pub use facts::next_projection_revision;
@@ -123,11 +124,11 @@ pub fn load_chat_page(
 }
 pub use item_ingress::ItemIngressCommand;
 pub use mutations::{StoreMutation, StoreMutationResult};
-pub use paging::{RecoveryCandidate, load_recovery_candidates};
+pub(crate) use paging::{RecoveryCandidate, load_recovery_candidates};
 pub use request_terminal::apply_request_state;
 #[cfg(any(test, feature = "test-support"))]
 pub use requests::DenyOnlyPermissionJournal;
-pub use requests::receive_permission_request;
+pub(crate) use requests::receive_permission_request;
 pub use residency::{ParkSessionCommand, park_session_after_zero_process};
 pub use send::parse_turn_state;
 #[cfg(any(test, feature = "test-support"))]
@@ -146,8 +147,8 @@ pub use sessions::{
 };
 pub use snapshots::{FilePairCommand, read_snapshot};
 pub use store_error::StoreError;
-pub use terminal_reason::recordable as recordable_terminal_reason;
-pub use terminalize::{terminalize_epoch, terminalize_recovery_epoch};
+pub(crate) use terminal_reason::recordable as recordable_terminal_reason;
+pub(crate) use terminalize::{terminalize_epoch, terminalize_recovery_epoch};
 pub use turn_undo::{TurnUndoneCommand, UndoneThread, pending_thread_rewind, record_turn_undone};
 pub use {
     activity_ingress::{ActivityIngressMutation, apply_activity_ingress},
@@ -260,7 +261,7 @@ pub struct EntityMutation {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct FactPayload {
+pub(crate) struct FactPayload {
     pub kind: String,
     pub entity_id: String,
     pub state: String,

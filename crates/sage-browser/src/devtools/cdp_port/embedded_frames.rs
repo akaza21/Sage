@@ -7,14 +7,14 @@ use crate::{BrowserFailure, redact_console, safe_page_text};
 
 use super::CdpPort;
 
-pub const MAX_EMBEDDED_FRAMES: usize = 4;
-pub const OOPIF_CAPTURE_BUDGET: Duration = Duration::from_millis(1_500);
+pub(crate) const MAX_EMBEDDED_FRAMES: usize = 4;
+pub(crate) const OOPIF_CAPTURE_BUDGET: Duration = Duration::from_millis(1_500);
 const OOPIF_PROBE_BUDGET: Duration = Duration::from_millis(750);
 const OOPIF_CLEANUP_TIMEOUT: Duration = Duration::from_millis(500);
 const OOPIF_RESULT_BYTES: usize = 16_384;
 const FRAME_HEADER: &str = "[Embedded frame]\n";
 
-pub const VISIBLE_TEXT_SCRIPT: &str = r#"(() => {
+pub(crate) const VISIBLE_TEXT_SCRIPT: &str = r#"(() => {
   const root = document.body;
   if (!root) return "";
   const SKIP = new Set(["SCRIPT","STYLE","NOSCRIPT","TEMPLATE","SVG","OBJECT","EMBED","INPUT","TEXTAREA","SELECT","OPTION"]);
@@ -86,7 +86,7 @@ impl<T: CdpTransport> Drop for OopifProbeGuard<'_, T> {
 }
 
 impl<T: CdpTransport> CdpPort<T> {
-    pub fn capture_fallback_visible_text(
+    pub(crate) fn capture_fallback_visible_text(
         &self,
         navigation_id: u64,
     ) -> Result<String, BrowserFailure> {
@@ -102,7 +102,7 @@ impl<T: CdpTransport> CdpPort<T> {
             .ok_or(BrowserFailure::Unavailable)
     }
 
-    pub fn capture_oopif_text(&self, max_bytes: usize, deadline: Instant) -> String {
+    pub(crate) fn capture_oopif_text(&self, max_bytes: usize, deadline: Instant) -> String {
         if max_bytes == 0 || Instant::now() >= deadline || self.transport.stopped() {
             return String::new();
         }
@@ -185,7 +185,7 @@ impl<T: CdpTransport> CdpPort<T> {
     }
 }
 
-pub fn format_embedded_frames(sections: &[String], max_bytes: usize) -> String {
+pub(crate) fn format_embedded_frames(sections: &[String], max_bytes: usize) -> String {
     let mut out = String::new();
     for section in sections {
         if section.is_empty() {
@@ -209,4 +209,4 @@ pub fn format_embedded_frames(sections: &[String], max_bytes: usize) -> String {
     out
 }
 
-pub use super::super::capability::combine_snapshot_text;
+pub(crate) use super::super::capability::combine_snapshot_text;

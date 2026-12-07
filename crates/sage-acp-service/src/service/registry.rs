@@ -32,9 +32,10 @@ pub use shell_facade::{
     use_pi_bridge_profile_copy,
 };
 mod standard_acp;
+pub(crate) use record::AdmittedBindingRecord;
 pub use record::TitleCapability;
 use record::{Admission, AdmittedBinding, RootPolicy};
-pub use record::{AdmittedBindingRecord, BindingProjectRoot, BindingRecord};
+pub use record::{BindingProjectRoot, BindingRecord};
 #[cfg(all(any(test, feature = "test-support"), windows))]
 mod test_support;
 #[cfg(all(any(test, feature = "test-support"), windows))]
@@ -60,7 +61,7 @@ pub enum AuthProvider {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct WireIdentity {
+pub(crate) struct WireIdentity {
     pub protocol: &'static str,
     pub schema_sha256: &'static str,
 }

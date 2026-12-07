@@ -18,7 +18,7 @@ use super::{
 
 #[derive(Debug, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct RecordAgentEditDispositionRequest {
+pub(crate) struct RecordAgentEditDispositionRequest {
     pub project_id: SageProjectId,
     pub chat_id: SageChatId,
     pub session_id: SageAgentSessionId,
@@ -28,7 +28,7 @@ pub struct RecordAgentEditDispositionRequest {
 }
 
 #[tauri::command]
-pub async fn record_agent_edit_disposition(
+pub(crate) async fn record_agent_edit_disposition(
     app: AppHandle,
     state: State<'_, AppState>,
     request: RecordAgentEditDispositionRequest,

@@ -84,7 +84,7 @@ pub fn enrich_installed_harness_versions(
 }
 
 #[cfg(any(test, feature = "test-support"))]
-pub fn enrich_installed_harness_versions_each(
+pub(crate) fn enrich_installed_harness_versions_each(
     present: &[InstalledHarness],
     cache: &DisplayVersionCache,
     on_each: impl Fn(&InstalledHarness) + Sync,
@@ -143,7 +143,7 @@ pub fn enrich_installed_harness_versions_each_with_sources(
 
 const MAX_CONCURRENT_VERSION_PROBES: usize = 2;
 
-pub fn each_probed(
+pub(crate) fn each_probed(
     present: &[InstalledHarness],
     probe: impl Fn(&InstalledHarness) -> Option<String> + Sync,
     on_each: impl Fn(&InstalledHarness) + Sync,

@@ -98,7 +98,7 @@ fn scope(parent: &Path) -> Result<(&Path, IgnoreRules, FolderChain, bool), &'sta
     honoured(&rules)?;
     Ok((root, rules, chain, ignored))
 }
-pub fn file_is_excluded(path: &Path) -> Result<bool, &'static str> {
+pub(crate) fn file_is_excluded(path: &Path) -> Result<bool, &'static str> {
     let parent = path.parent().ok_or("Cannot attach a filesystem root.")?;
     let (root, rules, chain, ignored) = scope(parent)?;
     Ok(ignored || always_skipped(path) || rules.is_ignored(&chain, &relative(root, path)?, false))

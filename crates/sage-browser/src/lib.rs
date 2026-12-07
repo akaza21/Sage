@@ -1,5 +1,3 @@
-#![warn(unreachable_pub)]
-
 pub mod admission;
 pub mod annotate;
 pub mod attachment;
@@ -11,7 +9,7 @@ pub mod device;
 pub mod devtools;
 pub mod downloads;
 pub mod element;
-pub mod error;
+mod error;
 pub mod favicon;
 pub mod history;
 pub mod mcp;
@@ -26,14 +24,26 @@ mod redact;
 pub mod site_permissions;
 pub mod teardown;
 #[cfg(any(test, feature = "test-support"))]
-pub mod test_support;
+mod test_support;
 pub mod visibility;
 
-pub use bounds::{admit_capture_pixels, admit_screenshot};
-pub use contract::*;
-pub use error::*;
+pub(crate) use bounds::{admit_capture_pixels, admit_screenshot};
+#[cfg(test)]
+pub(crate) use contract::dispatch_json;
+pub use contract::{
+    BrowserAction, BrowserCapability, BrowserCommand, BrowserFailure, BrowserRequest,
+    BrowserResponse, BrowserResult, BrowserScope, ConsoleEntry, ElementHandle, FillSecret,
+    NetworkEntry, SnapshotNode, ViewportRegion, WaitCondition, dispatch,
+};
+pub(crate) use contract::{validate_request, validate_result};
+pub use error::{
+    AttachmentError, BrowsingHistoryError, DeviceAdmitError, DownloadError, ElementError,
+    NavigationError, PageCaptureError, PinnedAppError, PopupSettleError, SitePermissionError,
+    SitePermissionStoreError, TeardownError,
+};
 pub use pinned_error::PinnedAppCallError;
-pub use redact::{redact_console, redact_url, safe_page_text};
+pub use redact::redact_console;
+pub(crate) use redact::{redact_url, safe_page_text};
 #[cfg(any(test, feature = "test-support"))]
 pub use test_support::fake::FakeBrowserCapability;
 

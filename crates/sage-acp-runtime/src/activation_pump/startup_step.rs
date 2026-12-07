@@ -1,5 +1,5 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ActivationStartupStep {
+pub(crate) enum ActivationStartupStep {
     Initialize,
     ApprovalBridge,
     SessionNew,
@@ -10,7 +10,7 @@ pub enum ActivationStartupStep {
 }
 
 impl ActivationStartupStep {
-    pub fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Initialize => "initialize",
             Self::ApprovalBridge => "approval-bridge",

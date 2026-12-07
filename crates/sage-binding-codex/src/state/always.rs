@@ -14,7 +14,7 @@ const SESSION_ID: &str = "session";
 const POLICY_ID: &str = "execpolicy";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum CodexAlways {
+pub(crate) enum CodexAlways {
     Session,
     ExecPolicy(Vec<String>),
 }
@@ -27,7 +27,7 @@ impl CodexAlways {
         }
     }
 
-    pub fn decision(&self) -> Value {
+    pub(crate) fn decision(&self) -> Value {
         match self {
             Self::Session => json!("acceptForSession"),
             Self::ExecPolicy(tokens) => json!({AMENDMENT: {"execpolicy_amendment": tokens}}),

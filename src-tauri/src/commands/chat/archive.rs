@@ -20,7 +20,7 @@ use sage_workbench_store::chat::archive::ChatArchiveStore;
 use sage_workbench_store::chat::archive::delete::ArchivedChatDeleteStore;
 
 #[derive(Debug, Default)]
-pub struct ArchiveReleases {
+pub(crate) struct ArchiveReleases {
     running: Mutex<usize>,
     settled: Condvar,
 }
@@ -62,7 +62,7 @@ impl Drop for ReleaseRunning<'_> {
 }
 
 #[tauri::command]
-pub async fn archive_chat(
+pub(crate) async fn archive_chat(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     request: ChatLifecycleRequest,
@@ -82,7 +82,7 @@ pub async fn archive_chat(
 }
 
 #[tauri::command]
-pub async fn restore_chat(
+pub(crate) async fn restore_chat(
     state: State<'_, AppState>,
     request: ChatLifecycleRequest,
     expected_transition_epoch: u64,
@@ -91,7 +91,7 @@ pub async fn restore_chat(
 }
 
 #[tauri::command]
-pub async fn delete_chat(
+pub(crate) async fn delete_chat(
     state: State<'_, AppState>,
     request: ChatDeleteRequest,
     expected_transition_epoch: u64,

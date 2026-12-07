@@ -1,8 +1,8 @@
 use std::borrow::Cow;
 
-pub const QUOTE_SCAN_LIMIT: usize = 1024;
+pub(crate) const QUOTE_SCAN_LIMIT: usize = 1024;
 
-pub fn scan_window(value: &str) -> &str {
+pub(crate) fn scan_window(value: &str) -> &str {
     let mut end = value.len().min(QUOTE_SCAN_LIMIT);
     while !value.is_char_boundary(end) {
         end -= 1;
@@ -10,16 +10,16 @@ pub fn scan_window(value: &str) -> &str {
     &value[..end]
 }
 
-pub fn redact_pem(value: &str) -> Cow<'_, str> {
+pub(crate) fn redact_pem(value: &str) -> Cow<'_, str> {
     redact_pem_with_status(value).text
 }
 
-pub struct RedactedPem<'a> {
+pub(crate) struct RedactedPem<'a> {
     pub text: Cow<'a, str>,
     pub truncated: bool,
 }
 
-pub fn redact_pem_with_status(value: &str) -> RedactedPem<'_> {
+pub(crate) fn redact_pem_with_status(value: &str) -> RedactedPem<'_> {
     let Some((mut start, mut label)) = private_key_begin(value) else {
         return RedactedPem {
             text: Cow::Borrowed(value),

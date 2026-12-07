@@ -54,7 +54,7 @@ use sage_acp_service::ipc::{
 use sage_acp_store::projection::AcpChatPage;
 
 #[tauri::command]
-pub async fn get_acp_chat_page(
+pub(crate) async fn get_acp_chat_page(
     state: State<'_, AppState>,
     request: GetAcpChatPageRequest,
 ) -> Result<AcpChatPage, AcpIpcError> {
@@ -93,7 +93,7 @@ pub(crate) async fn get_acp_chat_page_inner(
 }
 
 #[tauri::command]
-pub async fn start_acp_session(
+pub(crate) async fn start_acp_session(
     state: State<'_, AppState>,
     request: StartAcpSessionRequest,
 ) -> Result<AcpMutationResponse, AcpIpcError> {
@@ -101,7 +101,7 @@ pub async fn start_acp_session(
 }
 
 #[tauri::command]
-pub async fn activate_acp_session(
+pub(crate) async fn activate_acp_session(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     request: ActivateAcpSessionRequest,
@@ -115,7 +115,7 @@ pub async fn activate_acp_session(
 }
 
 #[tauri::command]
-pub async fn send_acp_turn(
+pub(crate) async fn send_acp_turn(
     state: State<'_, AppState>,
     request: SendAcpTurnRequest,
 ) -> Result<AcpMutationResponse, SendAcpTurnFailure> {
@@ -123,7 +123,7 @@ pub async fn send_acp_turn(
 }
 
 #[tauri::command]
-pub async fn cancel_acp_turn(
+pub(crate) async fn cancel_acp_turn(
     state: State<'_, AppState>,
     request: CancelAcpTurnRequest,
 ) -> Result<AcpMutationResponse, AcpIpcError> {
@@ -131,7 +131,7 @@ pub async fn cancel_acp_turn(
 }
 
 #[tauri::command]
-pub async fn steer_acp_turn(
+pub(crate) async fn steer_acp_turn(
     state: State<'_, AppState>,
     request: SteerAcpTurnRequest,
 ) -> Result<AcpMutationResponse, AcpIpcError> {
@@ -139,7 +139,7 @@ pub async fn steer_acp_turn(
 }
 
 #[tauri::command]
-pub async fn close_acp_session(
+pub(crate) async fn close_acp_session(
     state: State<'_, AppState>,
     request: CloseAcpSessionRequest,
 ) -> Result<AcpMutationResponse, AcpIpcError> {
@@ -147,7 +147,7 @@ pub async fn close_acp_session(
 }
 
 #[tauri::command]
-pub async fn end_acp_session(
+pub(crate) async fn end_acp_session(
     state: State<'_, AppState>,
     request: CloseAcpSessionRequest,
 ) -> Result<AcpMutationResponse, AcpIpcError> {

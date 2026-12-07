@@ -4,7 +4,7 @@ use super::{OutgoingRequest, RequestError, RequestKind};
 use sage_acp_protocol::contract::RequiredText;
 
 impl OutgoingRequest {
-    pub fn thread_revert(
+    pub(crate) fn thread_revert(
         id: u64,
         thread_id: &RequiredText<512>,
         before_turn_id: &str,

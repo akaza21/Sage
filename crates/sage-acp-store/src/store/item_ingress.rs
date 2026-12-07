@@ -228,7 +228,7 @@ fn existing_item(
     Ok(matches.pop())
 }
 
-pub mod update;
+pub(crate) mod update;
 use update::update_existing;
 
 fn validate_lifecycle(command: &ItemIngressCommand) -> Result<(), StoreError> {

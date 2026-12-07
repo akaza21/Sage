@@ -17,7 +17,7 @@ struct CaptureJob {
 
 type TerminalScope<'a> = (&'a str, &'a str, &'a str, u64, Option<&'a str>);
 
-pub fn needs_terminal_capture(mutations: &[StoreMutation]) -> bool {
+pub(crate) fn needs_terminal_capture(mutations: &[StoreMutation]) -> bool {
     mutations
         .iter()
         .any(|mutation| terminal_scope(mutation).is_some())
@@ -240,7 +240,7 @@ fn save(connection: &Connection, job: &CaptureJob, json: &str) -> Result<(), Sto
     )
 }
 
-pub fn discard_rejected_staging(
+pub(crate) fn discard_rejected_staging(
     database: Option<&Database>,
     mutations: &[StoreMutation],
     result: &Result<sage_acp_store::store::StoreCommit, StoreError>,

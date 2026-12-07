@@ -76,7 +76,7 @@ impl<A: ProjectIntentAuthority> SendCoordinator<A> {
 }
 
 impl<A: ProjectIntentAuthority> SendCoordinator<A> {
-    pub async fn notice_refused_harness_turn(
+    pub(crate) async fn notice_refused_harness_turn(
         &self,
         owner: &sage_acp_protocol::scheduler::RuntimeOwner,
         now_millis: i64,

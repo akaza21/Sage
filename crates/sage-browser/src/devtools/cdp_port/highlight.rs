@@ -7,14 +7,14 @@ use crate::devtools::snapshot::DocumentStamp;
 const BLUE: (u8, u8, u8) = (74, 143, 255);
 const CURSOR_PX: f64 = 10.0;
 const STEP_TIMEOUT: Duration = Duration::from_secs(1);
-pub const LEAD: Duration = Duration::from_millis(300);
+pub(crate) const LEAD: Duration = Duration::from_millis(300);
 
-pub const CLEAR: [(&str, &str); 2] = [
+pub(crate) const CLEAR: [(&str, &str); 2] = [
     ("Overlay.hideHighlight", "{}"),
     ("Overlay.setShowHinge", "{}"),
 ];
 
-pub const DISABLE: [(&str, &str); 2] = [("Overlay.disable", "{}"), ("DOM.disable", "{}")];
+pub(crate) const DISABLE: [(&str, &str); 2] = [("Overlay.disable", "{}"), ("DOM.disable", "{}")];
 
 pub fn mark<T: CdpTransport>(port: &CdpPort<T>, stamp: DocumentStamp, backend_id: u64) -> bool {
     if port.transport.stopped() || port.stamp().ok() != Some(stamp) {

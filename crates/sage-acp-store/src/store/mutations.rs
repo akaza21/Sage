@@ -11,9 +11,6 @@ use super::{
     PreparedTurn, RecoverRuntimeCommand, RequestStateCommand, SendObservation, SessionMutation,
     StartSessionCommand, StoreError, TurnMutation, TurnMutationCommand,
 };
-use super::{
-    ActivityIngressCommand, ActivityIngressMutation, ItemIngressCommand, ItemIngressMutation,
-};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StoreMutationResult {
@@ -23,8 +20,6 @@ pub enum StoreMutationResult {
     Turn(TurnMutation),
     Session(SessionMutation),
     Entity(EntityMutation),
-    Item(ItemIngressMutation),
-    Activity(ActivityIngressMutation),
     AdapterBatch(AdapterBatchMutation),
     Recovery(RecoveryReport),
     Notice(ProjectionRevision),
@@ -62,8 +57,6 @@ pub enum StoreMutation {
         now_millis: i64,
     },
     RequestState(RequestStateCommand),
-    ItemIngress(ItemIngressCommand),
-    ActivityIngress(ActivityIngressCommand),
     AdapterInboundBatch(AdapterInboundBatchCommand),
     RecoverAfterRestart {
         now_millis: i64,
@@ -136,12 +129,6 @@ pub(super) fn standalone_commit(
         StoreMutation::RequestState(command) => {
             StoreMutationResult::Entity(super::apply_request_state(connection, command.clone())?)
         }
-        StoreMutation::ItemIngress(command) => {
-            StoreMutationResult::Item(super::apply_item_ingress(connection, command.clone())?)
-        }
-        StoreMutation::ActivityIngress(command) => StoreMutationResult::Activity(
-            super::apply_activity_ingress(connection, command.clone())?,
-        ),
         StoreMutation::AdapterInboundBatch(command) => StoreMutationResult::AdapterBatch(
             super::adapter_batch::apply_adapter_inbound_batch_ref(connection, command)?,
         ),
@@ -178,8 +165,6 @@ fn result_projection(result: &StoreMutationResult) -> ProjectionRevision {
         StoreMutationResult::Turn(value) => value.projection_revision,
         StoreMutationResult::Session(value) => value.projection_revision,
         StoreMutationResult::Entity(value) => value.projection_revision,
-        StoreMutationResult::Item(value) => value.entity.projection_revision,
-        StoreMutationResult::Activity(value) => value.entity.projection_revision,
         StoreMutationResult::AdapterBatch(value) => value.projection_revision,
         StoreMutationResult::Recovery(value) => value
             .projection_revision

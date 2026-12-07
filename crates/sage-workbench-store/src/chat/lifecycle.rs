@@ -16,7 +16,7 @@ use sage_domain::chat::RenameChatRequest;
 
 pub use super::id::validate_chat_identifier;
 
-pub fn durable_chat_title_in(
+pub(crate) fn durable_chat_title_in(
     transaction: &rusqlite::Transaction<'_>,
     project_id: &str,
     chat_id: &str,
@@ -34,7 +34,7 @@ pub fn durable_chat_title_in(
         })
 }
 
-pub fn attach_chat_tab_in(
+pub(crate) fn attach_chat_tab_in(
     transaction: &rusqlite::Transaction<'_>,
     project_id: &str,
     chat_id: &str,

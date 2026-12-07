@@ -95,7 +95,10 @@ pub(super) fn multi_root_authorities(
 }
 
 impl BindingProjectRoot {
-    pub fn project_matches(&self, project_id: &sage_acp_protocol::contract::SageProjectId) -> bool {
+    pub(crate) fn project_matches(
+        &self,
+        project_id: &sage_acp_protocol::contract::SageProjectId,
+    ) -> bool {
         match self {
             Self::Codex(root) => root.project_id() == project_id,
             Self::Claude(root) => root.scope().0 == project_id,
@@ -160,7 +163,7 @@ impl BindingProjectRoot {
         }
     }
 
-    pub fn configured_resource_roots(&self) -> Vec<ConfiguredResourceRoot> {
+    pub(crate) fn configured_resource_roots(&self) -> Vec<ConfiguredResourceRoot> {
         match self {
             Self::Codex(root) => vec![ConfiguredResourceRoot {
                 root_id: root.root_id().clone(),

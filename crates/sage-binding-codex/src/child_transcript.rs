@@ -7,6 +7,10 @@ use serde_json::Value;
 const MAX_WIRE_BYTES: usize = 1_048_576;
 const MAX_TEXT_BYTES: usize = 16_384;
 
+#[cfg_attr(
+    not(any(test, feature = "test-support")),
+    expect(unreachable_pub, reason = "re-exported for test support only")
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum ChildTranscriptError {
     #[error("child transcript read was rejected")]
@@ -240,7 +244,7 @@ fn bounded_text(value: Option<&Value>) -> Result<String, ChildTranscriptError> {
     Ok(text.into())
 }
 
-pub fn normalize_child_user_message(
+pub(crate) fn normalize_child_user_message(
     item: &serde_json::Map<String, Value>,
 ) -> Result<NormalizedPayload, ChildTranscriptError> {
     let text = user_text(item)?;

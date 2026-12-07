@@ -101,7 +101,7 @@ fn named_target(input: &str) -> Option<ReviewTarget> {
     }
 }
 
-pub const COMMAND_NAMES: [&str; 2] = ["compact", "review"];
+pub(crate) const COMMAND_NAMES: [&str; 2] = ["compact", "review"];
 
 impl SessionAction {
     pub fn admitted_by(&self, capabilities: &CapabilitySnapshotV1) -> bool {

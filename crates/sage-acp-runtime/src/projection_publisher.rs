@@ -11,7 +11,7 @@ pub enum TurnNotice {
 }
 
 impl TurnNotice {
-    pub fn possible_if(condition: bool) -> Self {
+    pub(crate) fn possible_if(condition: bool) -> Self {
         if condition {
             Self::Possible
         } else {

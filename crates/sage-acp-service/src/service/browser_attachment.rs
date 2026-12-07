@@ -126,7 +126,7 @@ impl super::AcpService {
         self.browser_attachments.resolve(project, chat)
     }
 
-    pub fn agent_browser_attachment(
+    pub(crate) fn agent_browser_attachment(
         &self,
         project: &SageProjectId,
         chat: &SageChatId,
@@ -274,7 +274,7 @@ impl super::AcpService {
         self.browser_attachments.revoke_agent_chat(project, chat);
     }
 
-    pub fn revoke_browser_other_projects(&self, active_project: &SageProjectId) {
+    pub(crate) fn revoke_browser_other_projects(&self, active_project: &SageProjectId) {
         for (project, chat) in self.browser_attachments.agent_chats() {
             if &project != active_project {
                 self.revoke_browser_chat(&project, &chat);
@@ -305,7 +305,11 @@ impl super::AcpService {
         self.browser_attachments.hand_back(label)
     }
 
-    pub fn browser_hand_back_generation(&self, project: &SageProjectId, chat: &SageChatId) -> u64 {
+    pub(crate) fn browser_hand_back_generation(
+        &self,
+        project: &SageProjectId,
+        chat: &SageChatId,
+    ) -> u64 {
         self.browser_attachments.hand_back_generation(project, chat)
     }
 
@@ -313,7 +317,7 @@ impl super::AcpService {
         self.browser_attachments.joined_popups(opener)
     }
 
-    pub fn begin_browser_agent_action(
+    pub(crate) fn begin_browser_agent_action(
         &self,
         label: &str,
     ) -> sage_browser::attachment::AgentAction<'_> {

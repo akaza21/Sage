@@ -18,7 +18,7 @@ pub enum CleanupScope {
     Stale(i64),
 }
 
-pub fn scope_condition(scope: CleanupScope) -> String {
+pub(crate) fn scope_condition(scope: CleanupScope) -> String {
     match scope {
         CleanupScope::Archived => ARCHIVED.into(),
         CleanupScope::Project => "1".into(),

@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 use tauri::{AppHandle, Manager, State};
 
 #[tauri::command]
-pub async fn get_notification_preference(
+pub(crate) async fn get_notification_preference(
     state: State<'_, AppState>,
 ) -> Result<NotificationPreference, String> {
     let settings = state.settings.clone();
@@ -20,7 +20,7 @@ pub async fn get_notification_preference(
 }
 
 #[tauri::command]
-pub async fn set_notification_preference(
+pub(crate) async fn set_notification_preference(
     app: AppHandle,
     value: NotificationPreference,
 ) -> Result<NotificationPreference, String> {
@@ -39,7 +39,7 @@ pub async fn set_notification_preference(
 }
 
 #[tauri::command]
-pub async fn begin_notification_visibility(app: AppHandle) -> u64 {
+pub(crate) async fn begin_notification_visibility(app: AppHandle) -> u64 {
     tauri::async_runtime::spawn_blocking(move || {
         app.state::<Notifications>()
             .visibility
@@ -52,7 +52,7 @@ pub async fn begin_notification_visibility(app: AppHandle) -> u64 {
 }
 
 #[tauri::command]
-pub async fn report_notification_visibility(
+pub(crate) async fn report_notification_visibility(
     app: AppHandle,
     update: VisibilityUpdate,
 ) -> Result<(), String> {
@@ -73,7 +73,9 @@ pub async fn report_notification_visibility(
 }
 
 #[tauri::command]
-pub async fn take_notification_chat(app: AppHandle) -> Result<Option<receipts::OpenChat>, String> {
+pub(crate) async fn take_notification_chat(
+    app: AppHandle,
+) -> Result<Option<receipts::OpenChat>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let notifications = app.state::<Notifications>();

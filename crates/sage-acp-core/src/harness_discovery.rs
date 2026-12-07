@@ -6,13 +6,13 @@ use std::{
 
 pub mod candidates;
 pub mod claude;
-pub mod display_versions;
+pub(crate) mod display_versions;
 #[cfg(unix)]
 pub mod native_claude;
 #[cfg(all(test, unix))]
 mod native_claude_tests;
 pub mod npm_package;
-pub mod parsing;
+pub(crate) mod parsing;
 pub mod pi;
 pub mod validation;
 pub mod version_probe;
@@ -48,11 +48,11 @@ use version_probe::run_version_command;
 
 pub const PATH_BYTES_MAX: usize = 32 * 1024;
 pub const PI_PACKAGE: &str = "@earendil-works/pi-coding-agent";
-pub const KNOWN_INSTALL_ROOT_CAP: usize = 12;
-pub const VERSION_OUTPUT_BYTES_MAX: usize = 16 * 1024;
-pub const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
-pub const VERSION_REAP_TIMEOUT: Duration = Duration::from_millis(250);
-pub const VERSION_POLL_INTERVAL: Duration = Duration::from_millis(5);
+pub(crate) const KNOWN_INSTALL_ROOT_CAP: usize = 12;
+pub(crate) const VERSION_OUTPUT_BYTES_MAX: usize = 16 * 1024;
+pub(crate) const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const VERSION_REAP_TIMEOUT: Duration = Duration::from_millis(250);
+pub(crate) const VERSION_POLL_INTERVAL: Duration = Duration::from_millis(5);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HarnessExecutable {
@@ -216,7 +216,7 @@ pub fn known_harness_spec(id: &str) -> Option<&'static KnownHarnessSpec> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HarnessVersion {
+pub(crate) struct HarnessVersion {
     major: u32,
     minor: u32,
     patch: u32,
@@ -247,7 +247,7 @@ impl From<DiscoverySource> for sage_domain::harness::HarnessBinarySource {
 
 #[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DiscoveredHarness {
+pub(crate) struct DiscoveredHarness {
     pub executable: PathBuf,
     pub version: HarnessVersion,
     pub source: DiscoverySource,
@@ -255,7 +255,7 @@ pub struct DiscoveredHarness {
 
 #[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum HarnessDiscovery {
+pub(crate) enum HarnessDiscovery {
     Absent,
     PresentVersionUnreadable {
         executable: PathBuf,
@@ -272,7 +272,7 @@ pub struct ProbeLimits {
 }
 
 impl ProbeLimits {
-    pub const PRODUCTION: Self = Self {
+    pub(crate) const PRODUCTION: Self = Self {
         command_deadline: VERSION_TIMEOUT,
         reap_deadline: VERSION_REAP_TIMEOUT,
         output_bytes_max: VERSION_OUTPUT_BYTES_MAX,
@@ -361,7 +361,7 @@ pub struct InstalledHarness {
     pub version: Option<String>,
 }
 
-pub fn probe_target_for_source(
+pub(crate) fn probe_target_for_source(
     harness: HarnessExecutable,
     executable: &Path,
     is_override: bool,

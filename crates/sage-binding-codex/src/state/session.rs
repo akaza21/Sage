@@ -6,7 +6,7 @@ use super::{
 use sage_acp_protocol::{contract::RequiredText, intent::ModelId};
 
 impl CodexAdapter {
-    pub fn thread_session_id(&self, value: &str) -> Result<ScopedExternalId, AdapterError> {
+    pub(crate) fn thread_session_id(&self, value: &str) -> Result<ScopedExternalId, AdapterError> {
         self.expect_thread(value)?;
         let thread = self
             .external_thread_id

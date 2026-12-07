@@ -79,11 +79,11 @@ impl ActiveDispatch {
         self.accepted_state
     }
 
-    pub fn projection_retry_pending(&self) -> bool {
+    pub(crate) fn projection_retry_pending(&self) -> bool {
         self.projection_retry_pending
     }
 
-    pub async fn reconcile_commit_unknown(
+    pub(crate) async fn reconcile_commit_unknown(
         &mut self,
         now_millis: i64,
     ) -> Result<TurnMutation, CoordinatorError> {
@@ -123,7 +123,7 @@ impl ActiveDispatch {
         Ok(mutation)
     }
 
-    pub fn retry_projection(&mut self) -> Result<(), CoordinatorError> {
+    pub(crate) fn retry_projection(&mut self) -> Result<(), CoordinatorError> {
         if !self.projection_retry_pending {
             return Err(CoordinatorError::Intent);
         }

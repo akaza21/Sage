@@ -29,7 +29,7 @@ pub struct CodexDiscoveryContent {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ProtocolProgress {
+pub(crate) enum ProtocolProgress {
     More,
     AwaitingAccount,
     Complete(CodexDiscoveryContent),

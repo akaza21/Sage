@@ -17,7 +17,7 @@ impl ConfigChannel {
     /// Whether the session of the runtime `owner` names is still reading
     /// what it offers. Its stored choices are not restored until it has, or
     /// until a wait for it has run out.
-    pub fn set_hydrating(&self, owner: &RuntimeOwner, hydrating: bool) {
+    pub(crate) fn set_hydrating(&self, owner: &RuntimeOwner, hydrating: bool) {
         let mut state = self.lock();
         let Some(entry) = state.entry.as_mut().filter(|e| &e.owner == owner) else {
             return;

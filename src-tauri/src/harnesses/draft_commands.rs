@@ -9,7 +9,7 @@ use sage_workbench_store::settings_store::SettingsStore;
 const NO_PROJECT: &str = "";
 
 impl HarnessCatalog {
-    pub fn draft_commands(
+    pub(crate) fn draft_commands(
         &self,
         settings: &SettingsStore,
         harness_id: &str,
@@ -31,7 +31,11 @@ impl HarnessCatalog {
         })
     }
 
-    pub fn record_probed_commands(&self, settings: &SettingsStore, harness_id: &str) -> bool {
+    pub(crate) fn record_probed_commands(
+        &self,
+        settings: &SettingsStore,
+        harness_id: &str,
+    ) -> bool {
         self.registry
             .for_harness(harness_id)
             .and_then(|record| record.probed_commands())

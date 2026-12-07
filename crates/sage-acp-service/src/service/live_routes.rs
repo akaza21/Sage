@@ -55,7 +55,7 @@ impl AcpService {
             .send_session_turn(intent)
     }
 
-    pub fn cancel_session_turn(
+    pub(crate) fn cancel_session_turn(
         &self,
         intent: HostCancelIntent,
     ) -> Result<HostOutcome, CodexSessionError> {
@@ -170,7 +170,10 @@ impl AcpService {
     }
 
     #[cfg(test)]
-    pub fn reclaim_zero_process_capacity(&self, deadline: Instant) -> Result<bool, HostError> {
+    pub(crate) fn reclaim_zero_process_capacity(
+        &self,
+        deadline: Instant,
+    ) -> Result<bool, HostError> {
         let mut reclaimed = false;
         for lane in self.lanes() {
             reclaimed |= lane.reclaim_zero_process_capacity(deadline)?;
@@ -179,7 +182,7 @@ impl AcpService {
     }
 
     #[cfg(test)]
-    pub fn send_codex_turn(
+    pub(crate) fn send_codex_turn(
         &self,
         command: sage_acp_store::store::PrepareTurnCommand,
     ) -> Result<HostOutcome, CodexSessionError> {
@@ -191,7 +194,7 @@ impl AcpService {
     }
 
     #[cfg(test)]
-    pub fn cancel_codex_turn(
+    pub(crate) fn cancel_codex_turn(
         &self,
         intent: HostCancelIntent,
     ) -> Result<HostOutcome, CodexSessionError> {
@@ -222,7 +225,7 @@ impl AcpService {
     }
 
     #[cfg(test)]
-    pub fn close_codex_session(
+    pub(crate) fn close_codex_session(
         &self,
         command: CloseSessionCommand,
     ) -> Result<HostOutcome, CodexSessionError> {
@@ -230,7 +233,7 @@ impl AcpService {
     }
 
     #[cfg(all(test, windows))]
-    pub async fn activate_codex_session(
+    pub(crate) async fn activate_codex_session(
         &self,
         command: ActivateSessionCommand,
         project_root: sage_binding_codex::CodexProjectRootAuthority,
@@ -248,7 +251,7 @@ impl AcpService {
     }
 
     #[cfg(all(test, windows))]
-    pub fn fail_next_runtime_port_finish_park(&self) {
+    pub(crate) fn fail_next_runtime_port_finish_park(&self) {
         *self
             .runtime_port_finish_park_failure
             .lock()
@@ -256,7 +259,7 @@ impl AcpService {
     }
 
     #[cfg(all(test, windows))]
-    pub fn has_retained_live_host_recovery_for(&self, owner: &RuntimeOwner) -> bool {
+    pub(crate) fn has_retained_live_host_recovery_for(&self, owner: &RuntimeOwner) -> bool {
         self.lanes()
             .any(|lane| lane.has_retained_live_host_recovery_for(owner))
     }

@@ -9,7 +9,7 @@ use sage_acp_protocol::lifecycle::TurnState;
 use super::profile::StandardAcpProfile;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SessionUpdateKind {
+pub(crate) enum SessionUpdateKind {
     UserMessageChunk,
     AgentMessageChunk,
     AgentThoughtChunk,
@@ -28,7 +28,7 @@ pub enum SessionUpdateKind {
     SubagentStateUpdate,
 }
 
-pub const SESSION_UPDATE_KINDS: &[SessionUpdateKind] = &[
+pub(crate) const SESSION_UPDATE_KINDS: &[SessionUpdateKind] = &[
     SessionUpdateKind::UserMessageChunk,
     SessionUpdateKind::AgentMessageChunk,
     SessionUpdateKind::AgentThoughtChunk,
@@ -48,14 +48,14 @@ pub const SESSION_UPDATE_KINDS: &[SessionUpdateKind] = &[
 ];
 
 impl SessionUpdateKind {
-    pub fn parse(value: &str) -> Option<Self> {
+    pub(crate) fn parse(value: &str) -> Option<Self> {
         SESSION_UPDATE_KINDS
             .iter()
             .copied()
             .find(|kind| kind.as_wire() == value)
     }
 
-    pub fn as_wire(self) -> &'static str {
+    pub(crate) fn as_wire(self) -> &'static str {
         match self {
             Self::UserMessageChunk => "user_message_chunk",
             Self::AgentMessageChunk => "agent_message_chunk",
@@ -79,7 +79,7 @@ impl SessionUpdateKind {
 
 #[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StopReason {
+pub(crate) enum StopReason {
     EndTurn,
     MaxTokens,
     MaxTurnRequests,
@@ -88,7 +88,7 @@ pub enum StopReason {
 }
 
 #[cfg(test)]
-pub const STOP_REASONS: &[StopReason] = &[
+pub(crate) const STOP_REASONS: &[StopReason] = &[
     StopReason::EndTurn,
     StopReason::MaxTokens,
     StopReason::MaxTurnRequests,
@@ -98,14 +98,14 @@ pub const STOP_REASONS: &[StopReason] = &[
 
 #[cfg(test)]
 impl StopReason {
-    pub fn parse(value: &str) -> Option<Self> {
+    pub(crate) fn parse(value: &str) -> Option<Self> {
         STOP_REASONS
             .iter()
             .copied()
             .find(|reason| reason.as_wire() == value)
     }
 
-    pub fn as_wire(self) -> &'static str {
+    pub(crate) fn as_wire(self) -> &'static str {
         match self {
             Self::EndTurn => "end_turn",
             Self::MaxTokens => "max_tokens",
@@ -115,7 +115,7 @@ impl StopReason {
         }
     }
 
-    pub fn turn_state(self) -> TurnState {
+    pub(crate) fn turn_state(self) -> TurnState {
         match self {
             Self::EndTurn => TurnState::Completed,
             Self::Cancelled => TurnState::Cancelled,
@@ -126,7 +126,7 @@ impl StopReason {
 
 #[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ClientRequestMethod {
+pub(crate) enum ClientRequestMethod {
     RequestPermission,
     ReadTextFile,
     WriteTextFile,
@@ -138,7 +138,7 @@ pub enum ClientRequestMethod {
 }
 
 #[cfg(test)]
-pub const CLIENT_REQUEST_METHODS: &[ClientRequestMethod] = &[
+pub(crate) const CLIENT_REQUEST_METHODS: &[ClientRequestMethod] = &[
     ClientRequestMethod::RequestPermission,
     ClientRequestMethod::ReadTextFile,
     ClientRequestMethod::WriteTextFile,
@@ -151,14 +151,14 @@ pub const CLIENT_REQUEST_METHODS: &[ClientRequestMethod] = &[
 
 #[cfg(test)]
 impl ClientRequestMethod {
-    pub fn parse(value: &str) -> Option<Self> {
+    pub(crate) fn parse(value: &str) -> Option<Self> {
         CLIENT_REQUEST_METHODS
             .iter()
             .copied()
             .find(|method| method.as_wire() == value)
     }
 
-    pub fn as_wire(self) -> &'static str {
+    pub(crate) fn as_wire(self) -> &'static str {
         match self {
             Self::RequestPermission => "session/request_permission",
             Self::ReadTextFile => "fs/read_text_file",
@@ -173,27 +173,27 @@ impl ClientRequestMethod {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ToolCallContentKind {
+pub(crate) enum ToolCallContentKind {
     Content,
     Diff,
     Terminal,
 }
 
-pub const TOOL_CALL_CONTENT_KINDS: &[ToolCallContentKind] = &[
+pub(crate) const TOOL_CALL_CONTENT_KINDS: &[ToolCallContentKind] = &[
     ToolCallContentKind::Content,
     ToolCallContentKind::Diff,
     ToolCallContentKind::Terminal,
 ];
 
 impl ToolCallContentKind {
-    pub fn parse(value: &str) -> Option<Self> {
+    pub(crate) fn parse(value: &str) -> Option<Self> {
         TOOL_CALL_CONTENT_KINDS
             .iter()
             .copied()
             .find(|kind| kind.as_wire() == value)
     }
 
-    pub fn as_wire(self) -> &'static str {
+    pub(crate) fn as_wire(self) -> &'static str {
         match self {
             Self::Content => "content",
             Self::Diff => "diff",
@@ -202,19 +202,22 @@ impl ToolCallContentKind {
     }
 }
 
-pub const UNKNOWN_UPDATE_REASON: &str = "The harness sent a session update this profile does not describe; \
+pub(crate) const UNKNOWN_UPDATE_REASON: &str = "The harness sent a session update this profile does not describe; \
 its raw kind is retained and nothing is inferred from it";
 
-pub const UNKNOWN_NOTIFICATION_REASON: &str = "The harness sent a notification outside the ACP method set; \
+pub(crate) const UNKNOWN_NOTIFICATION_REASON: &str = "The harness sent a notification outside the ACP method set; \
 its raw method is retained and nothing is inferred from it";
 
-pub const HARNESS_RPC_ERROR_CODE: &str = "harness_rpc_error";
+pub(crate) const HARNESS_RPC_ERROR_CODE: &str = "harness_rpc_error";
 
 #[cfg(test)]
 const AUTH_DETAIL_BYTES: usize = 512;
 
 #[cfg(test)]
-pub fn auth_refusal_detail(profile: &StandardAcpProfile, frame: &Value) -> Option<RefusalDetail> {
+pub(crate) fn auth_refusal_detail(
+    profile: &StandardAcpProfile,
+    frame: &Value,
+) -> Option<RefusalDetail> {
     let error = frame.get("error")?;
     let message = bounded_text(error.get("message"));
     let message = match message.as_deref() {
@@ -225,7 +228,7 @@ pub fn auth_refusal_detail(profile: &StandardAcpProfile, frame: &Value) -> Optio
 }
 
 #[cfg(test)]
-pub const AUTH_REQUIRED_MESSAGE: &str = "Authentication required";
+pub(crate) const AUTH_REQUIRED_MESSAGE: &str = "Authentication required";
 
 #[cfg(test)]
 fn bounded_text(value: Option<&Value>) -> Option<String> {
@@ -250,7 +253,7 @@ const STANDARD_UNMAPPED_UPDATES: &[(&str, UnmappedUpdate)] = &[
     ("config_option_update", UnmappedUpdate::Absorbed),
 ];
 
-pub fn unmapped_update(profile: &StandardAcpProfile, kind: &str) -> UnmappedUpdate {
+pub(crate) fn unmapped_update(profile: &StandardAcpProfile, kind: &str) -> UnmappedUpdate {
     profile
         .vendor_updates
         .iter()

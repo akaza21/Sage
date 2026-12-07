@@ -119,7 +119,7 @@ impl CodexDiscoveryProtocol {
         self.platform
     }
 
-    pub fn initialize_request(&mut self) -> Result<DiscoveryRequest, CodexDiscoveryError> {
+    pub(crate) fn initialize_request(&mut self) -> Result<DiscoveryRequest, CodexDiscoveryError> {
         if self.phase != Phase::New {
             return Err(CodexDiscoveryError::Protocol);
         }
@@ -159,7 +159,7 @@ impl CodexDiscoveryProtocol {
         OutboundFrame::new(initialized).map_err(|_| CodexDiscoveryError::Protocol)
     }
 
-    pub fn account_request(&mut self) -> Result<DiscoveryRequest, CodexDiscoveryError> {
+    pub(crate) fn account_request(&mut self) -> Result<DiscoveryRequest, CodexDiscoveryError> {
         if self.phase != Phase::Initialized {
             return Err(CodexDiscoveryError::Protocol);
         }
@@ -172,7 +172,7 @@ impl CodexDiscoveryProtocol {
         json_request(id, "account/read", json!({}))
     }
 
-    pub fn accept_account(
+    pub(crate) fn accept_account(
         &mut self,
         frame: &Frame,
     ) -> Result<CodexAccountSnapshot, CodexDiscoveryError> {
@@ -247,7 +247,7 @@ impl CodexDiscoveryProtocol {
         )
     }
 
-    pub fn accept_model_page(
+    pub(crate) fn accept_model_page(
         &mut self,
         frame: &Frame,
     ) -> Result<ProtocolProgress, CodexDiscoveryError> {
@@ -361,7 +361,9 @@ impl CodexDiscoveryProtocol {
             .map(ProtocolProgress::Complete)
     }
 
-    pub fn take_completed_content(&mut self) -> Result<CodexDiscoveryContent, CodexDiscoveryError> {
+    pub(crate) fn take_completed_content(
+        &mut self,
+    ) -> Result<CodexDiscoveryContent, CodexDiscoveryError> {
         if self.phase != Phase::Complete {
             return Err(CodexDiscoveryError::Protocol);
         }

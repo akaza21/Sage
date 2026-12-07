@@ -2,7 +2,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 
 use crate::{BrowserFailure, BrowserResult, admit_screenshot, validate_result};
 
-pub fn capture_png_with_fallback<T>(
+pub(crate) fn capture_png_with_fallback<T>(
     mut attempt: impl FnMut(f64) -> Result<T, BrowserFailure>,
 ) -> Result<T, BrowserFailure> {
     for scale in [1.0, 0.75, 0.5] {
@@ -14,7 +14,7 @@ pub fn capture_png_with_fallback<T>(
     Err(BrowserFailure::Capacity)
 }
 
-pub fn png_size(png_base64: &str) -> Option<(u32, u32)> {
+pub(crate) fn png_size(png_base64: &str) -> Option<(u32, u32)> {
     let header = STANDARD.decode(png_base64.get(..32)?).ok()?;
     if !header.starts_with(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR") {
         return None;
@@ -24,7 +24,7 @@ pub fn png_size(png_base64: &str) -> Option<(u32, u32)> {
     Some((width, height))
 }
 
-pub fn fit_factor(width: u32, height: u32) -> Option<f64> {
+pub(crate) fn fit_factor(width: u32, height: u32) -> Option<f64> {
     let limits = sage_core::limits::BROWSER_LIMITS;
     let (width, height) = (f64::from(width.max(1)), f64::from(height.max(1)));
     let fit = (f64::from(limits.screenshot_width) / width)
@@ -33,7 +33,7 @@ pub fn fit_factor(width: u32, height: u32) -> Option<f64> {
     (fit < 1.0).then(|| (fit * 1000.0).floor() / 1000.0)
 }
 
-pub fn admit_png(png_base64: &str) -> Result<(u32, u32), BrowserFailure> {
+pub(crate) fn admit_png(png_base64: &str) -> Result<(u32, u32), BrowserFailure> {
     if png_base64.len() > sage_core::limits::BROWSER_LIMITS.screenshot_bytes {
         return Err(BrowserFailure::Capacity);
     }
@@ -52,7 +52,7 @@ pub fn admit_png(png_base64: &str) -> Result<(u32, u32), BrowserFailure> {
     Ok((width, height))
 }
 
-pub fn admit_jpeg(width: u32, height: u32, jpeg_base64: &str) -> Result<(), BrowserFailure> {
+pub(crate) fn admit_jpeg(width: u32, height: u32, jpeg_base64: &str) -> Result<(), BrowserFailure> {
     if !jpeg_base64.starts_with("/9j/")
         || !jpeg_base64.len().is_multiple_of(4)
         || !jpeg_base64

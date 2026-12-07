@@ -13,7 +13,7 @@ pub enum GoalAction {
     ClearExisting,
 }
 
-pub const MAX_GOAL_OBJECTIVE_CHARS: usize = 4_000;
+pub(crate) const MAX_GOAL_OBJECTIVE_CHARS: usize = 4_000;
 pub fn valid_objective(text: &str) -> bool {
     !text.is_empty() && !text.contains('\0') && text.chars().count() <= MAX_GOAL_OBJECTIVE_CHARS
 }
@@ -322,7 +322,7 @@ impl GoalChannel {
 
     /// A stream frame usually leaves its goal unchanged. Clone its bounded
     /// strings only when the observation changes, never for every token delta.
-    pub fn update_observed(&self, owner: &RuntimeOwner, state: &GoalState) {
+    pub(crate) fn update_observed(&self, owner: &RuntimeOwner, state: &GoalState) {
         let mut entry = self
             .entry
             .lock()

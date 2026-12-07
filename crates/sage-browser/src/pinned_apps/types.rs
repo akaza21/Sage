@@ -8,7 +8,7 @@ pub const MAX_PINNED_APPS: usize = 64;
 pub const MAX_KEEP_ALIVE: usize = 2;
 pub const MAX_TITLE_CHARS: usize = 128;
 pub const MAX_URL_BYTES: usize = 2048;
-pub const MAX_ICON_BYTES: usize = 24 * 1024;
+pub(crate) const MAX_ICON_BYTES: usize = 24 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -131,7 +131,7 @@ pub fn canonical_origin(url: &str) -> Result<(Url, String), PinnedAppError> {
     Ok((parsed, origin))
 }
 
-pub fn is_sensitive_origin(host: &str) -> bool {
+pub(crate) fn is_sensitive_origin(host: &str) -> bool {
     let host = host.to_ascii_lowercase();
     const SENSITIVE_SUFFIXES: [&str; 10] = [
         "accounts.google.com",

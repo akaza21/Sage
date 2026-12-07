@@ -18,7 +18,7 @@ mod auth;
 mod developer;
 mod pinned;
 mod schema;
-pub use artifacts::read_bounded_line;
+pub(crate) use artifacts::read_bounded_line;
 use artifacts::{CallParams, call_artifact, json_rpc_error, valid_tools_list_params};
 use schema::tools;
 
@@ -58,7 +58,7 @@ pub enum BrowserMcpError {
     OutcomeUnknown,
 }
 
-pub const MAX_SESSION_CONNECTIONS: u8 = 4;
+pub(crate) const MAX_SESSION_CONNECTIONS: u8 = 4;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -124,7 +124,7 @@ impl<P: BrowserCapability> BrowserMcpServer<P> {
         self.artifact_capability = Some(capability);
     }
 
-    pub fn max_request_bytes(&self) -> usize {
+    pub(crate) fn max_request_bytes(&self) -> usize {
         if self.artifact_capability.is_some() {
             ARTIFACT_MCP_FRAME_BYTES
         } else {
@@ -374,7 +374,7 @@ impl<P: BrowserCapability> BrowserMcpServer<P> {
     }
 
     #[cfg(test)]
-    pub fn serve_ndjson<R: BufRead, W: Write>(
+    pub(crate) fn serve_ndjson<R: BufRead, W: Write>(
         &mut self,
         reader: &mut R,
         writer: &mut W,

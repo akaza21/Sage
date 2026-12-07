@@ -5,7 +5,7 @@ use sage_acp_protocol::intent::SafeResourceLocation;
 /// Most terminals one listing carries; the harness is asked for no more.
 pub const MAX_BACKGROUND_TERMINALS: usize = 32;
 /// Byte cap of the opaque handle the WebView sends back to stop one.
-pub const TERMINAL_HANDLE_BYTES: usize = 128;
+pub(crate) const TERMINAL_HANDLE_BYTES: usize = 128;
 pub const TERMINAL_COMMAND_BYTES: usize = 4_096;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -2,7 +2,7 @@ use super::{Admission, AdmittedBindingRecord};
 pub use sage_acp_core::chat_title::TitleCapability;
 
 impl AdmittedBindingRecord<'_> {
-    pub fn title_capability(&self) -> TitleCapability {
+    pub(crate) fn title_capability(&self) -> TitleCapability {
         use TitleCapability::*;
         if !self.record.session_operations_enabled() {
             return Unsupported;

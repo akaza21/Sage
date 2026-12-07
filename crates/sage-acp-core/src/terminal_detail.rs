@@ -3,7 +3,7 @@ use sage_acp_protocol::lifecycle::{TurnTerminalOutcome, TurnTerminalReason};
 
 const DETAIL_CHARS: usize = 512;
 
-pub fn harness_exited(exit: Option<TreeExit>) -> Option<String> {
+pub(crate) fn harness_exited(exit: Option<TreeExit>) -> Option<String> {
     let detail = match exit? {
         TreeExit::Exited { code: Some(code) } => format!("harness process exited with code {code}"),
         TreeExit::Exited { code: None } => {

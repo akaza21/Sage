@@ -14,7 +14,7 @@ const MAX_SYMBOLS_PER_STEP: usize = 10;
 const PRED_LSTM_LAYERS: usize = 2;
 const PRED_LSTM_HIDDEN: usize = 640;
 
-pub struct ParakeetEngine {
+pub(crate) struct ParakeetEngine {
     _env: Environment,
     preprocessor: Session,
     encoder: Session,
@@ -24,7 +24,7 @@ pub struct ParakeetEngine {
 }
 
 impl ParakeetEngine {
-    pub fn load(model_dir: &Path, ort_lib_path: &Path) -> Result<Self, VoiceError> {
+    pub(crate) fn load(model_dir: &Path, ort_lib_path: &Path) -> Result<Self, VoiceError> {
         let env = ort::init_from(ort_lib_path)
             .map_err(|err| VoiceError::LoadOrtLibrary(err.to_string()))?
             .with_name("sage-voice")
@@ -59,11 +59,11 @@ impl ParakeetEngine {
         })
     }
 
-    pub fn model_id(&self) -> &'static str {
+    pub(crate) fn model_id(&self) -> &'static str {
         PARAKEET_TDT_V3_MODEL_ID
     }
 
-    pub fn transcribe(&mut self, samples: &[f32]) -> Result<String, VoiceError> {
+    pub(crate) fn transcribe(&mut self, samples: &[f32]) -> Result<String, VoiceError> {
         if samples.len() < 400 {
             return Ok(String::new());
         }
@@ -280,7 +280,7 @@ fn argmax(slice: &[f32]) -> usize {
     best_idx
 }
 
-pub fn parse_vocab(vocab_text: &str) -> Result<(Vec<String>, usize), VoiceError> {
+pub(crate) fn parse_vocab(vocab_text: &str) -> Result<(Vec<String>, usize), VoiceError> {
     let mut entries: Vec<(usize, String)> = Vec::new();
     let mut blank_id = None;
     for line in vocab_text.lines() {
@@ -312,7 +312,7 @@ pub fn parse_vocab(vocab_text: &str) -> Result<(Vec<String>, usize), VoiceError>
     Ok((vocab, blank_id))
 }
 
-pub fn detokenize(token_ids: &[usize], vocab: &[String], blank_id: usize) -> String {
+pub(crate) fn detokenize(token_ids: &[usize], vocab: &[String], blank_id: usize) -> String {
     let mut raw = String::new();
     for &id in token_ids {
         if id == blank_id || id >= vocab.len() {

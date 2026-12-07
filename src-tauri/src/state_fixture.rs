@@ -2,7 +2,7 @@ use super::*;
 
 impl AppState {
     #[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
-    pub fn try_new_pi_fixture_desktop(
+    pub(crate) fn try_new_pi_fixture_desktop(
         database: Database,
         settings: SettingsStore,
         app: tauri::AppHandle,
@@ -16,7 +16,7 @@ impl AppState {
     }
 
     #[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
-    pub fn try_new_codex_fixture_desktop(
+    pub(crate) fn try_new_codex_fixture_desktop(
         database: Database,
         settings: SettingsStore,
         app: tauri::AppHandle,
@@ -33,7 +33,7 @@ impl AppState {
     }
 
     #[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
-    pub fn try_new_claude_fixture_desktop(
+    pub(crate) fn try_new_claude_fixture_desktop(
         database: Database,
         settings: SettingsStore,
         app: tauri::AppHandle,

@@ -1,9 +1,8 @@
 use std::{ffi::OsString, path::PathBuf, time::Duration};
 
 use sage_binding_acp::{
-    AdmittedStandardAcpBinding,
-    antigravity_probe::{binding_environment, invalidate_models_cache, profile_directory},
-    auth_probe::{StandardAcpAuthError, probe_acp_auth_methods, run_acp_authenticate},
+    AdmittedStandardAcpBinding, StandardAcpAuthError, binding_environment, invalidate_models_cache,
+    probe_acp_auth_methods, profile_directory, run_acp_authenticate,
 };
 use sage_domain::harness::{OfferedAuthKind, OfferedAuthMethod};
 

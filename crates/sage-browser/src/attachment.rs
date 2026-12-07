@@ -9,7 +9,7 @@ use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 
 const MAX_ATTACHMENTS: usize = 8;
 const MAX_RETIRED: usize = 4;
-pub const MAX_POPUP_TABS_PER_SESSION: usize = 2;
+pub(crate) const MAX_POPUP_TABS_PER_SESSION: usize = 2;
 pub const MAX_AGENT_TABS_PER_SESSION: usize = 8;
 mod agent;
 mod control;

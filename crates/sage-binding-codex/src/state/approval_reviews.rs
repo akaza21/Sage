@@ -1,7 +1,7 @@
 use super::{CodexAdapter, LIMITS};
 
 impl CodexAdapter {
-    pub fn complete_approval_review(&mut self, turn: &str, review: &str) -> bool {
+    pub(crate) fn complete_approval_review(&mut self, turn: &str, review: &str) -> bool {
         let reviews = if self
             .active_turn_id
             .as_ref()

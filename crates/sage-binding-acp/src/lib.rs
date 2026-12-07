@@ -1,11 +1,9 @@
-#![warn(unreachable_pub)]
-
 mod admission;
 mod antigravity;
 mod antigravity_models;
-pub mod antigravity_probe;
+mod antigravity_probe;
 mod antigravity_usage;
-pub mod auth_probe;
+mod auth_probe;
 mod custom;
 pub mod custom_executable;
 mod environment;
@@ -16,7 +14,7 @@ mod opencode_policy;
 mod profile;
 mod registration;
 mod runtime;
-pub mod surface;
+mod surface;
 pub mod translator;
 
 #[cfg(test)]
@@ -39,11 +37,13 @@ pub use admission::{
 pub use antigravity::{
     ANTIGRAVITY_BINDING_ID, AntigravityAdmissionUnavailable, AntigravityBindingRegistration,
 };
+pub use antigravity_probe::{binding_environment, invalidate_models_cache, profile_directory};
+pub use auth_probe::{StandardAcpAuthError, probe_acp_auth_methods, run_acp_authenticate};
 pub use custom::{CUSTOM_ACP_POLICY_ID, CustomAcpRegistration, CustomAcpUnavailable};
 pub use handshake::{StandardAcpHandshake, StandardAcpHandshakeError};
-pub use launch::AcpLaunchAuthority;
-#[cfg(any(test, feature = "test-support"))]
-pub use opencode::candidate_from_global_npm_shim;
+pub(crate) use launch::AcpLaunchAuthority;
+#[cfg(test)]
+pub(crate) use opencode::candidate_from_global_npm_shim;
 pub use opencode::{
     OPENCODE_BINDING_ID, OpenCodeAdmissionUnavailable, OpenCodeBindingRegistration,
 };

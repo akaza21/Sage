@@ -1,21 +1,19 @@
-pub mod capture;
-pub mod decoder;
-pub mod error;
-pub mod manifest;
-pub mod protocol;
-pub mod resample;
-pub mod ring_buffer;
-pub mod segmenter;
-pub mod worker;
+mod capture;
+mod decoder;
+mod error;
+mod manifest;
+mod protocol;
+mod resample;
+mod ring_buffer;
+mod segmenter;
+mod worker;
 
 pub use capture::list_input_devices;
-pub use decoder::ParakeetEngine;
 pub use error::VoiceError;
 pub use manifest::{
-    ALLOWED_DOWNLOAD_HOSTS, ModelFileSpec, ORT_VERSION, OrtRuntimeSpec,
-    PARAKEET_TDT_V3_DISPLAY_NAME, PARAKEET_TDT_V3_MODEL_ID, PARAKEET_V3_FILES, VoicePaths,
-    current_ort_runtime_spec, is_allowed_download_host, ort_runtime_spec_for, total_disk_bytes,
-    total_download_bytes, verify_file_digest,
+    ModelFileSpec, OrtRuntimeSpec, PARAKEET_TDT_V3_DISPLAY_NAME, PARAKEET_TDT_V3_MODEL_ID,
+    PARAKEET_V3_FILES, VoicePaths, current_ort_runtime_spec, file_matches_size, hex_lower,
+    is_allowed_download_host, total_disk_bytes, total_download_bytes, verify_file_digest,
 };
 pub use protocol::{
     MAX_WORKER_FRAME_BYTES, VOICE_WORKER_ARG, VoiceInputDevice, WorkerCommand, WorkerEvent,

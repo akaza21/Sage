@@ -46,8 +46,9 @@ pub enum PickedImageError {
     App(#[from] sage_core::error::AppError),
 }
 
+#[cfg(any(debug_assertions, feature = "diagnostics"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum RuntimeIdentityError {
+pub(crate) enum RuntimeIdentityError {
     #[error("process identity receipt unavailable")]
     ReceiptUnavailable,
     #[error("runtime identity ledger unavailable")]

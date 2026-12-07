@@ -58,17 +58,17 @@ impl CodexAdapter {
         })
     }
 
-    pub fn revert_pending(&self) -> bool {
+    pub(crate) fn revert_pending(&self) -> bool {
         self.pending
             .iter()
             .any(|(_, kind)| *kind == RequestKind::ThreadRevert)
     }
 
-    pub fn revert_unwritten(&mut self) {
+    pub(crate) fn revert_unwritten(&mut self) {
         self.revert_target = None;
     }
 
-    pub fn complete_revert(&mut self, id: u64, error: Option<&Value>) -> NativeRpcReply {
+    pub(crate) fn complete_revert(&mut self, id: u64, error: Option<&Value>) -> NativeRpcReply {
         let removed = self.take_pending(id);
         debug_assert_eq!(removed, Some(RequestKind::ThreadRevert));
         let target = self.revert_target.take();

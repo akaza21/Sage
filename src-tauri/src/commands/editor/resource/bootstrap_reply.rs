@@ -12,7 +12,7 @@ use sage_workbench_store::{
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct BootstrapReply {
+pub(crate) struct BootstrapReply {
     #[serde(flatten)]
     snapshot: BootstrapSnapshot,
     #[serde(skip_serializing_if = "Vec::is_empty")]

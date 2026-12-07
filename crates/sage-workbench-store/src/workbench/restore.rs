@@ -12,7 +12,7 @@ use sage_project::RootRecord;
 use sage_workspace::{Workspace, validate_contract_path};
 
 pub use tab_projection::{tab_projection_bytes, validate_tab_projection};
-pub use tab_repository::{
+pub(crate) use tab_repository::{
     validate_layout_tab_repository, validate_root_membership, validate_tab_repository,
 };
 
@@ -24,14 +24,14 @@ const ALLOWED_TAB_KINDS: &[&str] = &[
     "chat", "file", "diff", "terminal", "search", "problems", "output", "settings", "browser",
 ];
 
-pub struct RestoredLayout {
+pub(crate) struct RestoredLayout {
     pub tabs: Vec<WorkbenchTab>,
     pub active_tab_id: Option<String>,
     pub selected_root_id: Option<String>,
     pub selected_resource: Option<ResourceRef>,
 }
 
-pub fn restore_layout(
+pub(crate) fn restore_layout(
     connection: &rusqlite::Connection,
     project_id: &str,
     roots: &[RootRecord],
@@ -111,7 +111,7 @@ pub fn restore_layout(
     })
 }
 
-pub fn validate_resource_for_project(
+pub(crate) fn validate_resource_for_project(
     connection: &rusqlite::Connection,
     project_id: &str,
     resource: &ResourceRef,

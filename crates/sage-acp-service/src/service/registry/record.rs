@@ -147,7 +147,7 @@ impl BindingRecord {
         (self.cancel_dispatch)(service, intent)
     }
 
-    pub fn dispatch_close(
+    pub(crate) fn dispatch_close(
         &self,
         service: &crate::service::AcpService,
         command: sage_acp_store::store::CloseSessionCommand,
@@ -220,7 +220,7 @@ impl AdmittedBindingRecord<'_> {
     }
 
     #[cfg(all(any(test, feature = "test-support"), windows))]
-    pub fn codex_binding(
+    pub(crate) fn codex_binding(
         &self,
     ) -> Result<&Arc<AdmittedCodexBinding>, RegistryAdmissionUnavailable> {
         super::codex::binding(&self.binding).ok_or(RegistryAdmissionUnavailable::Drift)
@@ -259,7 +259,7 @@ impl AdmittedBindingRecord<'_> {
         (self.record.supported_capabilities)(&self.binding)
     }
 
-    pub fn dispatch_turn(
+    pub(crate) fn dispatch_turn(
         &self,
         service: &crate::service::AcpService,
         intent: sage_acp_runtime::HostPromptIntent,

@@ -48,7 +48,7 @@ pub(super) fn cancel_for_turn(
 
 #[derive(Debug, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct TurnWorkspaceChangesRequest {
+pub(crate) struct TurnWorkspaceChangesRequest {
     project_id: SageProjectId,
     project_generation: ProjectGeneration,
     chat_id: SageChatId,
@@ -57,7 +57,7 @@ pub struct TurnWorkspaceChangesRequest {
 
 #[derive(Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct TurnWorkspaceChangesResponse {
+pub(crate) struct TurnWorkspaceChangesResponse {
     root_id: String,
     tracked: bool,
     truncated: bool,
@@ -141,7 +141,7 @@ pub(super) async fn relock_after_capture<'a>(
 }
 
 #[tauri::command]
-pub async fn get_acp_turn_workspace_changes(
+pub(crate) async fn get_acp_turn_workspace_changes(
     state: State<'_, AppState>,
     request: TurnWorkspaceChangesRequest,
 ) -> Result<TurnWorkspaceChangesResponse, AcpIpcError> {

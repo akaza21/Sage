@@ -8,7 +8,7 @@ pub mod expected;
 pub mod preflight;
 pub mod version;
 #[cfg(any(test, feature = "test-support"))]
-pub use expected::historical_object_sql;
+pub(crate) use expected::historical_object_sql;
 use expected::{expected_legacy_v10_session_events_fingerprint, expected_schema_fingerprint};
 use version::{class_for_version, reject_newer_history};
 

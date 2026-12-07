@@ -1,5 +1,3 @@
-#![warn(unreachable_pub)]
-
 pub mod chat;
 pub mod chat_queries;
 pub mod chat_queue;
@@ -18,4 +16,4 @@ pub mod side_chat_storage;
 pub mod workbench;
 
 #[cfg(test)]
-pub mod test_db;
+pub(crate) mod test_db;

@@ -22,7 +22,7 @@ impl TreeControl {
 
     /// Like [`Self::request_graceful_termination`], with the grace ending at
     /// `kill_at`.
-    pub fn request_graceful_termination_until(
+    pub(crate) fn request_graceful_termination_until(
         &self,
         reason: TreeExit,
         kill_at: Instant,
@@ -66,7 +66,7 @@ impl TreeControl {
     }
 
     #[cfg(test)]
-    pub fn root_has_exited(&self) -> bool {
+    pub(crate) fn root_has_exited(&self) -> bool {
         self.0
             .child
             .lock()

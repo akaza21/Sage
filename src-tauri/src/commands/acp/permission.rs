@@ -20,7 +20,7 @@ use super::errors::safe_message;
 
 #[derive(Debug, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ResolvePermissionDecisionRequest {
+pub(crate) struct ResolvePermissionDecisionRequest {
     pub project_id: SageProjectId,
     pub chat_id: SageChatId,
     pub session_id: SageAgentSessionId,
@@ -80,7 +80,7 @@ fn harness_decision(
 
 #[derive(Debug, Clone, Copy, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum PermissionChoice {
+pub(crate) enum PermissionChoice {
     Ask,
     AllowOnce,
     AllowAlways,
@@ -90,7 +90,7 @@ pub enum PermissionChoice {
 }
 
 #[tauri::command]
-pub async fn resolve_permission_decision(
+pub(crate) async fn resolve_permission_decision(
     state: State<'_, AppState>,
     request: ResolvePermissionDecisionRequest,
 ) -> Result<serde_json::Value, AcpIpcError> {

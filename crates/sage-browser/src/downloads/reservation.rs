@@ -77,7 +77,7 @@ impl Reservation {
     }
 
     #[cfg(windows)]
-    pub fn publish_until(mut self, deadline: Deadline) -> std::io::Result<PathBuf> {
+    pub(crate) fn publish_until(mut self, deadline: Deadline) -> std::io::Result<PathBuf> {
         let staging = self
             .staging
             .take()

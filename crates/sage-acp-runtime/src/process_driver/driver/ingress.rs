@@ -9,6 +9,25 @@ use crate::process_driver::{
     ReaderTerminal, StdinTransport, TeardownCause, TreeLeaseOwner, WorkerEnvelope,
 };
 
+impl DriverStep {
+    fn progress(_progress: DriverProgress) -> Self {
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            Self::Progress(_progress)
+        }
+        #[cfg(not(any(test, feature = "test-support")))]
+        Self::Progress()
+    }
+
+    fn yield_worker(_progress: DriverProgress, envelope: WorkerEnvelope) -> Self {
+        Self::YieldWorker {
+            #[cfg(test)]
+            progress: _progress,
+            envelope,
+        }
+    }
+}
+
 impl<A, J, R, T, C, L> ProcessAdapterDriver<A, J, R, T, C, L>
 where
     A: HarnessAdapter,
@@ -63,7 +82,7 @@ where
             let mut progress = DriverProgress::default();
             self.flush_all_ingress(DispatchSource::Ingress, now_millis, &mut progress)
                 .await?;
-            return Ok(DriverStep::Progress(progress));
+            return Ok(DriverStep::progress(progress));
         }
         let deadline = [
             self.pump.next_deferred_flush_deadline_millis(),
@@ -92,7 +111,7 @@ where
                 self.settle_due_exit(now_millis).await?;
                 let mut progress = self.flush_due(now_millis).await?;
                 self.auto_resolve_due(now_millis, &mut progress).await?;
-                Ok(DriverStep::Progress(progress))
+                Ok(DriverStep::progress(progress))
             }
         }
     }
@@ -122,30 +141,32 @@ where
             ControlMessage::StdoutChunk(chunk) => {
                 self.accept_chunk(&chunk, mailbox, now_millis).await
             }
+            #[cfg(any(test, feature = "test-support"))]
             ControlMessage::Prompt(intent) => {
                 if self.pending_exit.is_some() {
                     let error = self.settle_exit(now_millis).await;
                     intent.reject(error.clone());
                     return Err(error);
                 }
-                self.prompt(intent).map(DriverStep::Progress)
+                self.prompt(intent).map(DriverStep::progress)
             }
+            #[cfg(test)]
             ControlMessage::Cancel(intent) => {
                 if self.pending_exit.is_some() {
                     return Err(self.settle_exit(now_millis).await);
                 }
                 self.cancel(intent, DispatchSource::Cancel)
                     .await
-                    .map(DriverStep::Progress)
+                    .map(DriverStep::progress)
             }
-            ControlMessage::Worker(envelope) => Ok(DriverStep::YieldWorker {
-                progress: DriverProgress::default(),
+            ControlMessage::Worker(envelope) => Ok(DriverStep::yield_worker(
+                DriverProgress::default(),
                 envelope,
-            }),
+            )),
             ControlMessage::ReaderTerminal(terminal) => match terminal {
                 ReaderTerminal::Eof => {
                     self.observe_reader_eof(now_millis).await?;
-                    Ok(DriverStep::Progress(DriverProgress::default()))
+                    Ok(DriverStep::progress(DriverProgress::default()))
                 }
                 ReaderTerminal::Io => Err(self
                     .latch_after_reader_terminal(TeardownCause::ReaderIo, now_millis)
@@ -153,7 +174,7 @@ where
             },
             ControlMessage::ProcessExit(exit) => {
                 self.observe_process_exit(exit, now_millis).await?;
-                Ok(DriverStep::Progress(DriverProgress::default()))
+                Ok(DriverStep::progress(DriverProgress::default()))
             }
         }
     }
@@ -183,6 +204,7 @@ where
         Ok(())
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     fn prompt(
         &mut self,
         intent: crate::process_driver::PromptIntent,
@@ -244,7 +266,7 @@ where
             if nonfatal_refusal.is_none()
                 && let Some(envelope) = self.dispatch_urgent(mailbox, &mut progress).await?
             {
-                return Ok(DriverStep::YieldWorker { progress, envelope });
+                return Ok(DriverStep::yield_worker(progress, envelope));
             }
             if nonfatal_refusal.is_some() {
                 loop {
@@ -279,7 +301,7 @@ where
                 break;
             }
         }
-        nonfatal_refusal.map_or(Ok(DriverStep::Progress(progress)), |refusal| {
+        nonfatal_refusal.map_or(Ok(DriverStep::progress(progress)), |refusal| {
             Err(DriverError::Refused(refusal))
         })
     }
@@ -316,23 +338,24 @@ where
     async fn dispatch_urgent(
         &mut self,
         mailbox: &DriverMailbox,
-        progress: &mut DriverProgress,
+        _progress: &mut DriverProgress,
     ) -> Result<Option<WorkerEnvelope>, DriverError> {
         while let Some(control) = mailbox.try_pop_control() {
             match control {
+                #[cfg(test)]
                 ControlMessage::Cancel(intent) => {
                     if self.pending_exit.is_some() {
                         return Err(self.settle_exit(self.clock.now_millis()).await);
                     }
                     match self.cancel(intent, DispatchSource::Cancel).await {
                         Ok(current) => {
-                            progress.written_frames += current.written_frames;
-                            progress.cancelled_permission_frames +=
+                            _progress.written_frames += current.written_frames;
+                            _progress.cancelled_permission_frames +=
                                 current.cancelled_permission_frames;
-                            progress.zero_byte_failures += current.zero_byte_failures;
+                            _progress.zero_byte_failures += current.zero_byte_failures;
                         }
                         Err(DriverError::RejectedIntent | DriverError::IdentityMismatch) => {
-                            progress.rejected_controls += 1;
+                            _progress.rejected_controls += 1;
                         }
                         Err(error) => return Err(error),
                     }
@@ -349,9 +372,10 @@ where
                 ControlMessage::StdoutChunk(_) => {
                     return Err(self.latch(TeardownCause::ProtocolFailure));
                 }
+                #[cfg(any(test, feature = "test-support"))]
                 ControlMessage::Prompt(intent) => {
                     intent.reject(DriverError::RejectedIntent);
-                    progress.rejected_controls += 1;
+                    _progress.rejected_controls += 1;
                 }
                 ControlMessage::Worker(envelope) => return Ok(Some(envelope)),
             }

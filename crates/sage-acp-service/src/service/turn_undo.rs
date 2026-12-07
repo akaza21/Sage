@@ -29,7 +29,7 @@ impl AcpService {
         Ok((!withheld).then_some(undo))
     }
 
-    pub fn undoable_turn(
+    pub(crate) fn undoable_turn(
         &self,
         owner: &RuntimeOwner,
         turn: &SageTurnId,
@@ -338,7 +338,7 @@ pub enum UndoneRelaunchError {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TurnUndo {
+pub(crate) struct TurnUndo {
     pub(super) keeps_files: bool,
     reverts_thread: bool,
 }

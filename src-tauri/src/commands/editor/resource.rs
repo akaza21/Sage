@@ -15,11 +15,13 @@ use sage_workbench_store::{
 use sage_workspace::Workspace;
 
 mod bootstrap_reply;
-pub mod image_preview;
+pub(crate) mod image_preview;
 use bootstrap_reply::{BootstrapReply, append_startup_recovery_notice, merge_recovered_file_tabs};
 
 #[tauri::command]
-pub async fn get_bootstrap_snapshot(state: State<'_, AppState>) -> Result<BootstrapReply, String> {
+pub(crate) async fn get_bootstrap_snapshot(
+    state: State<'_, AppState>,
+) -> Result<BootstrapReply, String> {
     let transition_epoch = *state.project_transitions.lock().await;
     let database = state.database.clone();
     let harnesses = state.harnesses.clone();
@@ -124,7 +126,7 @@ async fn build_bootstrap_snapshot_with_repository_status(
 }
 
 #[tauri::command]
-pub async fn list_directory(
+pub(crate) async fn list_directory(
     app: AppHandle,
     resource: ResourceRef,
 ) -> Result<DirectoryListing, String> {
@@ -140,7 +142,10 @@ pub async fn list_directory(
 }
 
 #[tauri::command]
-pub async fn read_text_file(app: AppHandle, resource: ResourceRef) -> Result<TextFile, String> {
+pub(crate) async fn read_text_file(
+    app: AppHandle,
+    resource: ResourceRef,
+) -> Result<TextFile, String> {
     let database = app.state::<AppState>().database.clone();
     tauri::async_runtime::spawn_blocking(move || {
         database
@@ -154,7 +159,7 @@ pub async fn read_text_file(app: AppHandle, resource: ResourceRef) -> Result<Tex
 
 #[derive(Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct EditorOpenError {
+pub(crate) struct EditorOpenError {
     kind: &'static str,
     message: String,
 }
@@ -174,7 +179,7 @@ impl From<sage_core::error::AppError> for EditorOpenError {
 }
 
 #[tauri::command]
-pub async fn open_editor_document(
+pub(crate) async fn open_editor_document(
     state: State<'_, AppState>,
     resource: ResourceRef,
 ) -> Result<EditorDocument, EditorOpenError> {
@@ -189,7 +194,7 @@ pub async fn open_editor_document(
 }
 
 #[tauri::command]
-pub async fn snapshot_editor_buffer(
+pub(crate) async fn snapshot_editor_buffer(
     state: State<'_, AppState>,
     request: BufferSnapshotRequest,
 ) -> Result<BufferSnapshotAck, String> {
@@ -205,7 +210,7 @@ pub async fn snapshot_editor_buffer(
 }
 
 #[tauri::command]
-pub async fn rebase_editor_buffer(
+pub(crate) async fn rebase_editor_buffer(
     state: State<'_, AppState>,
     request: sage_domain::editor::BufferRebaseRequest,
 ) -> Result<EditorSaveResult, String> {
@@ -221,7 +226,7 @@ pub async fn rebase_editor_buffer(
 }
 
 #[tauri::command]
-pub async fn save_editor_document(
+pub(crate) async fn save_editor_document(
     state: State<'_, AppState>,
     resource: ResourceRef,
 ) -> Result<EditorSaveResult, String> {
@@ -243,7 +248,7 @@ pub async fn save_editor_document(
 }
 
 #[tauri::command]
-pub async fn discard_editor_buffer(
+pub(crate) async fn discard_editor_buffer(
     state: State<'_, AppState>,
     resource: ResourceRef,
     keep_if_absent: Option<bool>,

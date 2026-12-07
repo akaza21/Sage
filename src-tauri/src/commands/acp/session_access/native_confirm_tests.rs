@@ -9,7 +9,7 @@ pub(in crate::commands::acp) struct Dialog {
 }
 
 impl Dialog {
-    pub fn answering(answer: bool) -> Self {
+    pub(crate) fn answering(answer: bool) -> Self {
         Self {
             answer: Some(answer),
             ..Self::default()

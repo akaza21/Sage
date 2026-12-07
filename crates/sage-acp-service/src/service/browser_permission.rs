@@ -200,7 +200,7 @@ impl super::AcpService {
         })
     }
 
-    pub fn request_browser_permission(
+    pub(crate) fn request_browser_permission(
         &self,
         owner: BrowserPermissionOwner,
         prompt: &BrowserPermissionPrompt,

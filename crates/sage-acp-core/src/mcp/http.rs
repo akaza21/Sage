@@ -11,7 +11,7 @@ use url::{Host, Url};
 
 use super::McpDescriptorError;
 
-pub const MAX_HEADERS: usize = 16;
+pub(crate) const MAX_HEADERS: usize = 16;
 const MAX_URL_BYTES: usize = 2_048;
 const MAX_HEADER_NAME: usize = 128;
 const MAX_HEADER_VALUE: usize = 4_096;

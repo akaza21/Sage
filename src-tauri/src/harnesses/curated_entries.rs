@@ -21,7 +21,7 @@ impl HarnessCatalog {
         }
     }
 
-    pub fn definitions(&self) -> Vec<HarnessDefinition> {
+    pub(crate) fn definitions(&self) -> Vec<HarnessDefinition> {
         self.definitions_for(simulator_in_catalog())
     }
 

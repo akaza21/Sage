@@ -5,13 +5,13 @@ use super::request::RequestError;
 use sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION;
 
 #[derive(Debug, Clone, Copy, Default)]
-pub struct TurnSettings<'a> {
+pub(crate) struct TurnSettings<'a> {
     pub model: Option<&'a sage_acp_protocol::intent::ModelId>,
     pub effort: Option<&'a sage_acp_protocol::contract::RequiredText<512>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TurnPolicySurface {
+pub(crate) enum TurnPolicySurface {
     Unsupported,
     Supported,
 }

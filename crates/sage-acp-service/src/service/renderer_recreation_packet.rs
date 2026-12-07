@@ -73,13 +73,13 @@ pub fn admit_renderer_recreation_frontend_packet(
 }
 
 impl RendererRecreationFrontendPacket {
-    pub fn is_announcement_pair(&self) -> bool {
+    pub(crate) fn is_announcement_pair(&self) -> bool {
         self.live_regions.polite == 1
             && self.live_regions.assertive == 1
             && self.pagehide_listeners == 1
     }
 
-    pub fn projection_slots(&self) -> u8 {
+    pub(crate) fn projection_slots(&self) -> u8 {
         self.projection_slots
     }
 }

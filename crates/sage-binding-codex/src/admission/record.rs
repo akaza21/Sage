@@ -5,7 +5,7 @@ use super::{
 };
 
 impl AdmittedCodexBinding {
-    pub fn admit_observed_with_inputs(
+    pub(crate) fn admit_observed_with_inputs(
         executable: std::path::PathBuf,
         version: String,
         inputs: std::sync::Arc<dyn ObservedLaunchInputs>,

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 /// Hard capacity: 30 seconds at 16 kHz mono f32 (~1.92 MiB).
-pub const MAX_AUDIO_RING_SAMPLES: usize = 16_000 * 30;
+pub(crate) const MAX_AUDIO_RING_SAMPLES: usize = 16_000 * 30;
 
 struct RingInner {
     capacity: usize,
@@ -20,15 +20,15 @@ struct RingInner {
 // acquire/release atomic indices `write_pos` and `read_pos`.
 unsafe impl Sync for RingInner {}
 
-pub struct AudioRingProducer {
+pub(crate) struct AudioRingProducer {
     inner: Arc<RingInner>,
 }
 
-pub struct AudioRingConsumer {
+pub(crate) struct AudioRingConsumer {
     inner: Arc<RingInner>,
 }
 
-pub fn audio_ring(capacity: usize) -> (AudioRingProducer, AudioRingConsumer) {
+pub(crate) fn audio_ring(capacity: usize) -> (AudioRingProducer, AudioRingConsumer) {
     let capacity = capacity.clamp(256, MAX_AUDIO_RING_SAMPLES);
     // Allocate capacity + 1 slots so full vs empty is unambiguous without masking.
     let slots = capacity + 1;
@@ -54,7 +54,7 @@ pub fn audio_ring(capacity: usize) -> (AudioRingProducer, AudioRingConsumer) {
 impl AudioRingProducer {
     /// Non-blocking, non-allocating push from the real-time audio callback.
     /// Drops tail samples rather than blocking if the consumer is stalled.
-    pub fn push_slice(&self, samples: &[f32]) -> usize {
+    pub(crate) fn push_slice(&self, samples: &[f32]) -> usize {
         let cap = self.inner.capacity;
         let mut write = self.inner.write_pos.load(Ordering::Relaxed);
         let read = self.inner.read_pos.load(Ordering::Acquire);
@@ -89,7 +89,7 @@ impl AudioRingProducer {
 
 impl AudioRingConsumer {
     /// Drains up to `out.len()` available samples into `out`.
-    pub fn pop_slice(&self, out: &mut [f32]) -> usize {
+    pub(crate) fn pop_slice(&self, out: &mut [f32]) -> usize {
         let cap = self.inner.capacity;
         let mut read = self.inner.read_pos.load(Ordering::Relaxed);
         let write = self.inner.write_pos.load(Ordering::Acquire);
@@ -113,7 +113,8 @@ impl AudioRingConsumer {
         to_read
     }
 
-    pub fn dropped_samples(&self) -> u64 {
+    #[cfg(test)]
+    pub(crate) fn dropped_samples(&self) -> u64 {
         self.inner.dropped_samples.load(Ordering::Relaxed)
     }
 }

@@ -6,7 +6,7 @@ use zeroize::Zeroizing;
 
 use super::{VaultError, VaultResult, secret::Secret};
 
-pub const KEY_LEN: usize = 32;
+pub(crate) const KEY_LEN: usize = 32;
 const NONCE_LEN: usize = 12;
 const ASSOCIATED_DATA_LABEL: &[u8] = b"sage-browser-password-v1";
 

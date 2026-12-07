@@ -13,7 +13,7 @@ use super::{
 
 const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_RECORD_BYTES: usize = 8 * 1024;
-pub const MAX_CREDENTIALS: usize = 10_000;
+pub(crate) const MAX_CREDENTIALS: usize = 10_000;
 const MAX_FIELDS: usize = 64;
 const READ_BYTES: usize = 64 * 1024;
 
@@ -22,19 +22,19 @@ const USERNAME_HEADERS: &[&str] = &["username", "login_username"];
 const PASSWORD_HEADERS: &[&str] = &["password", "login_password"];
 const HTTP_REALM_HEADER: &str = "httprealm";
 
-pub struct ParsedCsv {
+pub(crate) struct ParsedCsv {
     pub credentials: Vec<NewCredential>,
     pub skipped: u32,
 }
 
-pub fn read_file(file: File, cancel: &dyn Cancellation) -> VaultResult<ParsedCsv> {
+pub(crate) fn read_file(file: File, cancel: &dyn Cancellation) -> VaultResult<ParsedCsv> {
     if file.metadata()?.len() > MAX_FILE_BYTES {
         return Err(too_large());
     }
     read(file, cancel)
 }
 
-pub fn read(source: impl Read, cancel: &dyn Cancellation) -> VaultResult<ParsedCsv> {
+pub(crate) fn read(source: impl Read, cancel: &dyn Cancellation) -> VaultResult<ParsedCsv> {
     let mut records = Records::new(source, cancel);
     let columns = match records.next()? {
         Some(Row::Fields(header)) => Columns::from_header(&header)?,

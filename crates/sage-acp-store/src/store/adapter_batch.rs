@@ -16,14 +16,15 @@ use super::{ItemIngressCommand, MutationDisposition, RequestStateCommand, StoreE
 
 pub mod activity_item;
 pub mod child_threads;
-pub mod file_pairs;
+pub(crate) mod file_pairs;
 pub mod scope;
 pub mod terminal_reason;
 pub mod turns;
 pub mod usage;
 
 pub use terminal_reason::TurnTerminalReasonCommand;
-pub use usage::{TurnSpendCommand, collect_provider_turn_spends};
+pub use usage::TurnSpendCommand;
+pub(crate) use usage::collect_provider_turn_spends;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdapterStoreOwner {

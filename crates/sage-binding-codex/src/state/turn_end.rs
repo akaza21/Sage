@@ -5,7 +5,7 @@ use super::CodexAdapter;
 pub(crate) type PlanEntries = BoundedVec<NormalizedPlanEntry, 128>;
 
 impl CodexAdapter {
-    pub fn stopped_by_user(&self, turn: &str) -> bool {
+    pub(crate) fn stopped_by_user(&self, turn: &str) -> bool {
         match &self.previous_turn {
             Some(previous) if previous.id.as_str() == turn => {
                 previous.state == TurnState::Cancelled
@@ -14,11 +14,11 @@ impl CodexAdapter {
         }
     }
 
-    pub fn remember_turn_plan(&mut self, entries: PlanEntries) {
+    pub(crate) fn remember_turn_plan(&mut self, entries: PlanEntries) {
         self.active_turn_plan = Some(entries);
     }
 
-    pub fn turn_plan(&self, turn: &str) -> Option<PlanEntries> {
+    pub(crate) fn turn_plan(&self, turn: &str) -> Option<PlanEntries> {
         self.active_turn_id
             .as_ref()
             .filter(|active| active.as_str() == turn)?;

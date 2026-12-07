@@ -9,7 +9,7 @@ use std::{sync::mpsc, time::Instant};
 
 mod command;
 mod notification;
-pub use notification::{StartNotification, TerminalNotification};
+pub(crate) use notification::{StartNotification, TerminalNotification};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HostState {
@@ -83,7 +83,7 @@ pub enum HostError {
 }
 
 impl HostError {
-    pub fn refused_before_prepare(&self) -> bool {
+    pub(crate) fn refused_before_prepare(&self) -> bool {
         matches!(
             self,
             Self::Capacity | Self::Intent | Self::RepositoryBusy(_) | Self::PromptRefused(_)

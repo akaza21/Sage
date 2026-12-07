@@ -13,7 +13,7 @@ use sage_workbench_store::chat::lifecycle::validate_chat_identifier;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ListDelegatedSubthreadsRequest {
+pub(crate) struct ListDelegatedSubthreadsRequest {
     pub project_id: String,
     #[serde(default)]
     pub parent_chat_id: Option<String>,
@@ -21,14 +21,14 @@ pub struct ListDelegatedSubthreadsRequest {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct OpenDelegatedSubthreadRequest {
+pub(crate) struct OpenDelegatedSubthreadRequest {
     pub project_id: String,
     pub child_chat_id: String,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct OpenDelegatedSubthreadResponse {
+pub(crate) struct OpenDelegatedSubthreadResponse {
     pub child_chat_id: String,
     pub parent_chat_id: String,
     pub title: String,
@@ -36,13 +36,13 @@ pub struct OpenDelegatedSubthreadResponse {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct CancelDelegatedSubthreadRequest {
+pub(crate) struct CancelDelegatedSubthreadRequest {
     pub project_id: String,
     pub child_chat_id: String,
 }
 
 #[tauri::command]
-pub async fn list_delegated_subthreads_command(
+pub(crate) async fn list_delegated_subthreads_command(
     state: State<'_, AppState>,
     request: ListDelegatedSubthreadsRequest,
 ) -> Result<Vec<DelegatedSubthreadSummary>, String> {
@@ -59,7 +59,7 @@ pub async fn list_delegated_subthreads_command(
 }
 
 #[tauri::command]
-pub async fn open_delegated_subthread_command(
+pub(crate) async fn open_delegated_subthread_command(
     state: State<'_, AppState>,
     request: OpenDelegatedSubthreadRequest,
 ) -> Result<OpenDelegatedSubthreadResponse, String> {
@@ -80,7 +80,7 @@ pub async fn open_delegated_subthread_command(
 }
 
 #[tauri::command]
-pub async fn cancel_delegated_subthread_command(
+pub(crate) async fn cancel_delegated_subthread_command(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     request: CancelDelegatedSubthreadRequest,

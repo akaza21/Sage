@@ -20,7 +20,7 @@ pub fn canonical_artifact_tool_name(name: &str) -> Option<&'static str> {
     None
 }
 
-pub fn clip_utf8_bytes(text: &str, max_bytes: usize) -> String {
+pub(crate) fn clip_utf8_bytes(text: &str, max_bytes: usize) -> String {
     if text.len() <= max_bytes {
         return text.to_owned();
     }
@@ -31,7 +31,7 @@ pub fn clip_utf8_bytes(text: &str, max_bytes: usize) -> String {
     text[..end].to_owned()
 }
 
-pub fn extract_active_block_excerpt(content: &str, offset: usize) -> Option<String> {
+pub(crate) fn extract_active_block_excerpt(content: &str, offset: usize) -> Option<String> {
     if content.is_empty() {
         return None;
     }
@@ -65,7 +65,7 @@ pub fn extract_active_block_excerpt(content: &str, offset: usize) -> Option<Stri
     (!clipped.is_empty()).then_some(clipped)
 }
 
-pub fn compute_diff_focus(previous: &str, next: &str) -> (usize, Option<String>) {
+pub(crate) fn compute_diff_focus(previous: &str, next: &str) -> (usize, Option<String>) {
     let mut first_diff = 0;
     for (prev_ch, next_ch) in previous.chars().zip(next.chars()) {
         if prev_ch != next_ch {
@@ -217,7 +217,7 @@ fn find_top_level_field_value_start(raw: &str, target_key: &str) -> Option<usize
     None
 }
 
-pub fn extract_partial_json_string(raw: &str, field: &str) -> Option<String> {
+pub(crate) fn extract_partial_json_string(raw: &str, field: &str) -> Option<String> {
     let start = find_top_level_field_value_start(raw, field)?;
     let bytes = raw.as_bytes();
     if bytes.get(start).copied() != Some(b'"') {
@@ -226,7 +226,7 @@ pub fn extract_partial_json_string(raw: &str, field: &str) -> Option<String> {
     decode_json_string_prefix(bytes, start + 1).map(|(value, _)| value)
 }
 
-pub fn extract_partial_json_bool(raw: &str, field: &str) -> Option<bool> {
+pub(crate) fn extract_partial_json_bool(raw: &str, field: &str) -> Option<bool> {
     let start = find_top_level_field_value_start(raw, field)?;
     let tail = raw.get(start..)?;
     if tail.starts_with("true") {

@@ -10,16 +10,16 @@ use zeroize::Zeroizing;
 use super::{VaultError, VaultResult, cipher::VaultKey, file_identity::FileIdentity};
 
 #[cfg(windows)]
-pub mod dpapi;
+pub(crate) mod dpapi;
 
 const MAX_WRAPPED_KEY_BYTES: u64 = 4 * 1024;
 
-pub trait KeyProtector: Send + Sync {
+pub(crate) trait KeyProtector: Send + Sync {
     fn protect(&self, key: &[u8]) -> io::Result<Vec<u8>>;
     fn unprotect(&self, wrapped: &[u8]) -> VaultResult<Zeroizing<Vec<u8>>>;
 }
 
-pub fn platform_protector() -> Option<Arc<dyn KeyProtector>> {
+pub(crate) fn platform_protector() -> Option<Arc<dyn KeyProtector>> {
     #[cfg(windows)]
     {
         Some(Arc::new(dpapi::Dpapi))
@@ -30,28 +30,28 @@ pub fn platform_protector() -> Option<Arc<dyn KeyProtector>> {
     }
 }
 
-pub struct LoadedKey {
+pub(crate) struct LoadedKey {
     key: VaultKey,
     file: FileIdentity,
 }
 
 impl LoadedKey {
-    pub fn key(&self) -> &VaultKey {
+    pub(crate) fn key(&self) -> &VaultKey {
         &self.key
     }
 }
 
-pub struct KeyFile {
+pub(crate) struct KeyFile {
     path: PathBuf,
     protector: Arc<dyn KeyProtector>,
 }
 
 impl KeyFile {
-    pub fn new(path: PathBuf, protector: Arc<dyn KeyProtector>) -> Self {
+    pub(crate) fn new(path: PathBuf, protector: Arc<dyn KeyProtector>) -> Self {
         Self { path, protector }
     }
 
-    pub fn load(&self) -> VaultResult<Option<LoadedKey>> {
+    pub(crate) fn load(&self) -> VaultResult<Option<LoadedKey>> {
         let Some(file) = self.open()? else {
             return Ok(None);
         };
@@ -70,7 +70,7 @@ impl KeyFile {
         }))
     }
 
-    pub fn still_holds(&self, loaded: &LoadedKey) -> VaultResult<bool> {
+    pub(crate) fn still_holds(&self, loaded: &LoadedKey) -> VaultResult<bool> {
         Ok(match self.open()? {
             Some(file) => FileIdentity::of(&file)? == loaded.file,
             None => false,
@@ -85,7 +85,7 @@ impl KeyFile {
         }
     }
 
-    pub fn create(&self) -> VaultResult<LoadedKey> {
+    pub(crate) fn create(&self) -> VaultResult<LoadedKey> {
         let key = VaultKey::generate()?;
         let wrapped = self.protector.protect(key.as_bytes())?;
         let staging = self.path.with_extension("key-new");
@@ -101,7 +101,7 @@ impl KeyFile {
         })
     }
 
-    pub fn remove(&self) -> VaultResult<()> {
+    pub(crate) fn remove(&self) -> VaultResult<()> {
         match fs::remove_file(&self.path) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error.into()),
             _ => Ok(()),

@@ -17,7 +17,7 @@ pub fn harness_title_cleared() -> SessionScopedEvent {
     SessionScopedEvent::Title { title: None }
 }
 
-pub fn is_chat_title_trim_character(value: char) -> bool {
+pub(crate) fn is_chat_title_trim_character(value: char) -> bool {
     matches!(
         value,
         '\u{0009}'..='\u{000d}'
@@ -42,14 +42,14 @@ fn is_hidden_format_character(value: char) -> bool {
     )
 }
 
-pub fn is_line_break(value: char) -> bool {
+pub(crate) fn is_line_break(value: char) -> bool {
     matches!(
         value,
         '\n' | '\r' | '\u{000b}' | '\u{000c}' | '\u{0085}' | '\u{2028}' | '\u{2029}'
     )
 }
 
-pub fn title_line(text: &str, max_bytes: usize) -> Option<String> {
+pub(crate) fn title_line(text: &str, max_bytes: usize) -> Option<String> {
     let mut visible = String::new();
     for value in text.split(is_line_break).next()?.chars() {
         if value.is_control() && value.is_whitespace() {
