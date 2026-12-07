@@ -4,7 +4,7 @@ use sage_workbench_store::project_registry::create::ProjectCreateStore;
 
 use sage_acp_protocol::intent::ImageMediaType;
 
-use sage_images::{
+use sage_workbench_store::image_artifacts::{
     ingest_image, read_image_thumbnail, remove_pending_image, verify_image_reference,
 };
 
@@ -308,21 +308,42 @@ fn a_4k_screenshot_is_normalised_at_upload_and_retired_once_sent() {
     let root = database.image_artifact_root().unwrap();
 
     let screenshot = sage_images::screenshot_png(3840, 2160);
-    let image = sage_images::ingest_test_image(&connection, root, "p", "c", &screenshot).unwrap();
+    let image = sage_workbench_store::image_artifacts::ingest_test_image(
+        &connection,
+        root,
+        "p",
+        "c",
+        &screenshot,
+    )
+    .unwrap();
     assert_eq!((image.width, image.height), (2048, 1152));
     assert_eq!(image.media_type, ImageMediaType::Png);
     let stored = verify_image_reference(&connection, root, "p", "c", &image).unwrap();
     assert_eq!(sage_images::png_dimensions(&stored), (2048, 1152));
 
     let noise = sage_images::noise_png(2100, 1600);
-    let noise = sage_images::ingest_test_image(&connection, root, "p", "c", &noise).unwrap();
+    let noise = sage_workbench_store::image_artifacts::ingest_test_image(
+        &connection,
+        root,
+        "p",
+        "c",
+        &noise,
+    )
+    .unwrap();
     assert_eq!(
         (noise.width, noise.height, noise.media_type),
         (2048, 1561, ImageMediaType::Jpeg)
     );
     assert!(noise.byte_length as usize <= sage_core::limits::STORED_IMAGE_BYTES);
 
-    sage_images::retire_sent_images(&connection, root, "p", "c", &[&image.artifact_id]).unwrap();
+    sage_workbench_store::image_artifacts::retire_sent_images(
+        &connection,
+        root,
+        "p",
+        "c",
+        &[&image.artifact_id],
+    )
+    .unwrap();
     assert!(verify_image_reference(&connection, root, "p", "c", &image).is_err());
     assert!(!root.join(format!("{}.full", image.artifact_id)).exists());
     drop(connection);
@@ -388,7 +409,8 @@ fn uploads_queue_for_one_image_work_permit_without_holding_the_project_lock() {
 
 #[test]
 fn reconciliation_removes_owned_orphans_and_counts_live_corruption() {
-    use sage_images::{full_path, reconcile_image_artifacts, thumb_path};
+    use sage_images::{full_path, thumb_path};
+    use sage_workbench_store::image_artifacts::reconcile_image_artifacts;
     use std::fs;
 
     let opened =
@@ -399,7 +421,13 @@ fn reconciliation_removes_owned_orphans_and_counts_live_corruption() {
     let root = std::env::temp_dir()
         .join(format!("sage-image-gc-{}", uuid::Uuid::new_v4()))
         .join("image-artifacts");
-    let image = sage_images::insert_test_image(&connection, &root, "p", "c", "image.png");
+    let image = sage_workbench_store::image_artifacts::insert_test_image(
+        &connection,
+        &root,
+        "p",
+        "c",
+        "image.png",
+    );
     connection
         .execute(
             "UPDATE chat_image_artifacts SET lifecycle='queued',queue_id='q1' WHERE id=?1",

@@ -265,8 +265,11 @@ fn file_name(path: &Path) -> String {
 
 impl AcpService {
     fn project_mapper(&self, project: &str) -> Result<NativeResourceMapper, SessionControlError> {
-        let roots = super::project_roots::root_records(&self.database.connection(), project)
-            .map_err(|_| SessionControlError::Unavailable)?;
+        let roots = sage_workbench_store::project_registry::ProjectRegistryStore::root_records(
+            &self.database,
+            project,
+        )
+        .map_err(|_| SessionControlError::Unavailable)?;
         NativeResourceMapper::new(
             roots
                 .into_iter()

@@ -20,7 +20,7 @@ pub(super) fn restored_browser_url(
         .and_then(|value| value.as_str())
         .filter(|url| {
             url.len() <= MAX_PERSISTED_BROWSER_URL_BYTES
-                && crate::workbench::browser_url::admit_url(url).is_ok()
+                && sage_core::browser_url::admit_url(url).is_ok()
         })
         .map(str::to_owned)
 }

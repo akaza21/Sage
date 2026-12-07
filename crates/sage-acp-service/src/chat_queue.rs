@@ -5,11 +5,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::attached_context::{AttachedContext, AttachedContexts};
 use sage_db::database::Database;
-use sage_images::verify_image_reference;
 use sage_workbench_store::chat_queue::{
     load_project_queued_prompts_store, replace_chat_queued_prompts_store,
     verify_queued_image_identity,
 };
+use sage_workbench_store::image_artifacts::verify_image_reference;
 
 const MAX_PROMPTS: usize = 8;
 const MAX_PROMPT_BYTES: usize = 16 * 1024;

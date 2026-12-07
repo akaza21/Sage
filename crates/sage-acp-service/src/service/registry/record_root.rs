@@ -1,9 +1,10 @@
 use super::RegistryAdmissionUnavailable;
-use crate::service::project_roots::{ProjectRoots, root_records};
+use crate::service::project_roots::ProjectRoots;
 use sage_acp_core::resource_mapper::ConfiguredResourceRoot;
 use sage_binding_codex::CodexProjectRootAuthority;
 use sage_core::error::AppError;
 use sage_project::ProjectRootAcquisitionError;
+use sage_workbench_store::project_registry::ProjectRegistryStore;
 
 #[derive(Debug, Clone, Copy)]
 pub(super) enum RootPolicy {
@@ -57,7 +58,7 @@ pub(super) fn single_root_authority(
     database: &sage_db::database::Database,
     context: &dyn ProjectRoots,
 ) -> Result<sage_project::ProjectRootAuthority, ProjectRootAcquisitionError> {
-    let roots = root_records(&database.connection(), context.project_id().as_str())?;
+    let roots = database.root_records(context.project_id().as_str())?;
     let [root] = roots.as_slice() else {
         return Err(
             AppError::InvalidRequest("the project requires exactly one root".into()).into(),
@@ -72,7 +73,7 @@ pub(super) fn multi_root_authorities(
     database: &sage_db::database::Database,
     context: &dyn ProjectRoots,
 ) -> Result<StandardAcpProjectRoots, ProjectRootAcquisitionError> {
-    let roots = root_records(&database.connection(), context.project_id().as_str())?;
+    let roots = database.root_records(context.project_id().as_str())?;
     if roots.is_empty() || roots.len() > 1 + MAX_ADDITIONAL_DIRS {
         return Err(
             AppError::InvalidRequest("the project must have between 1 and 9 roots".into()).into(),
@@ -208,7 +209,7 @@ pub(super) fn codex_root_authority(
     database: &sage_db::database::Database,
     context: &dyn ProjectRoots,
 ) -> Result<CodexProjectRootAuthority, ProjectRootAcquisitionError> {
-    let roots = root_records(&database.connection(), context.project_id().as_str())?;
+    let roots = database.root_records(context.project_id().as_str())?;
     let [root] = roots.as_slice() else {
         return Err(AppError::HarnessUnavailable(
             "Codex beta requires a Project with exactly one root".into(),

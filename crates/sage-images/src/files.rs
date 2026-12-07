@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use sage_core::error::{AppError, AppResult};
-use sage_db::files::{open_read_no_follow, reject_path_alias, remove_synced};
+use sage_core::files::{open_read_no_follow, reject_path_alias, remove_synced};
 
 pub(crate) fn read_image_file(path: &Path, cap: u64) -> AppResult<Vec<u8>> {
     sage_core::bounded_read::read_capped(open_read_no_follow(path)?, cap)?

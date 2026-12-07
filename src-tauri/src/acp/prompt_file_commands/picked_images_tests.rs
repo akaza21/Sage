@@ -97,7 +97,7 @@ fn a_picked_png_reaches_the_chat_as_an_image_artifact_and_text_stays_a_file() {
         assert_eq!(image.label, "shot.png");
         assert_eq!((image.width, image.height), (1, 1));
         let database = &fixture.state.database;
-        let bytes = sage_images::verify_image_reference(
+        let bytes = sage_workbench_store::image_artifacts::verify_image_reference(
             &database.connection(),
             database.image_artifact_root().unwrap(),
             &fixture.project,

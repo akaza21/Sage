@@ -9,6 +9,26 @@ pub struct PendingWorkspaceCaptureRow {
     pub ambiguous: bool,
 }
 
+pub struct TurnEditScopeInputs {
+    pub has_structured_diff: bool,
+    pub tool_rows: Vec<(String, String, String, String)>,
+}
+
+pub fn turn_edit_scope_inputs(
+    connection: &Connection,
+    project_id: &str,
+    chat_id: &str,
+    session_id: &str,
+    turn_id: &str,
+) -> Result<TurnEditScopeInputs, StoreError> {
+    Ok(TurnEditScopeInputs {
+        has_structured_diff: turn_has_structured_diff(
+            connection, project_id, chat_id, session_id, turn_id,
+        )?,
+        tool_rows: turn_tool_edit_rows(connection, project_id, chat_id, session_id, turn_id)?,
+    })
+}
+
 pub fn turn_has_structured_diff(
     connection: &Connection,
     project_id: &str,

@@ -3,9 +3,9 @@ use sage_core::error::AppResult;
 
 use super::{
     agent_file_writes, catalog_capabilities, child_thread_states, config_choices,
-    delegation_and_limits, imported_history, notifications, operation_terminal_index,
-    private_projects, session_capabilities, session_facts_turn_index, session_resume_link,
-    session_scope, sign_in_evidence_indexes, title_provenance, title_source,
+    delegation_and_limits, imported_history, item_updated_index, notifications,
+    operation_terminal_index, private_projects, session_capabilities, session_facts_turn_index,
+    session_resume_link, session_scope, sign_in_evidence_indexes, title_provenance, title_source,
     turn_undo_intent_indexes, turn_usage_limit_reset, workspace_changes,
 };
 
@@ -28,5 +28,6 @@ pub(super) fn apply(connection: &mut Connection) -> AppResult<()> {
     agent_file_writes::apply(connection)?;
     catalog_capabilities::apply(connection)?;
     turn_usage_limit_reset::apply(connection)?;
-    delegation_and_limits::apply(connection)
+    delegation_and_limits::apply(connection)?;
+    item_updated_index::apply(connection)
 }

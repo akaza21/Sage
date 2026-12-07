@@ -87,7 +87,7 @@ fn with_history(database: &Database, project: &str) -> (String, String) {
     database
         .append_simulator_turn(&chat, "old prompt", "old answer")
         .unwrap();
-    let image = sage_images::insert_test_image(
+    let image = crate::image_artifacts::insert_test_image(
         &database.connection(),
         database.image_artifact_root().unwrap(),
         project,

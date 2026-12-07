@@ -37,7 +37,7 @@ pub struct Writer {
 }
 
 impl Writer {
-    pub(crate) fn invalidate_visits(&mut self, batch: &[Write]) {
+    pub fn invalidate_visits(&mut self, batch: &[Write]) {
         for write in batch {
             if let Write::Visit { tab, .. } = write {
                 self.last.retain(|last| last.tab != tab.as_str());

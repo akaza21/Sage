@@ -30,7 +30,7 @@ pub(crate) struct StartPoint {
 }
 
 enum Reader {
-    Pinned(sage_db::Connection),
+    Pinned(sage_db::database::PinnedReader),
     Live,
     Unavailable,
 }
@@ -121,21 +121,14 @@ impl RendererRecreationReloadLifecycle {
             return;
         }
         settle.before = admitted_codex_page(state).and_then(|(project_id, chat_id)| {
-            let before = match &start.reader {
-                Reader::Pinned(reader) => state.acp.renderer_recreation_snapshot_on(
-                    reader,
-                    &project_id,
-                    &chat_id,
-                    start.usage,
-                ),
-                Reader::Live | Reader::Unavailable => state.acp.renderer_recreation_snapshot_on(
-                    &state.database.connection(),
-                    &project_id,
-                    &chat_id,
-                    start.usage,
-                ),
-            }
-            .ok()?;
+            let pinned = match &start.reader {
+                Reader::Pinned(reader) => Some(reader),
+                Reader::Live | Reader::Unavailable => None,
+            };
+            let before = state
+                .acp
+                .renderer_recreation_snapshot_on(pinned, &project_id, &chat_id, start.usage)
+                .ok()?;
             Some(PendingReload {
                 project_id,
                 chat_id,

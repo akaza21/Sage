@@ -32,7 +32,10 @@ pub(crate) fn reconcile_image_artifacts_for(database: &Database) {
     // and fail closed, so a missing, unreadable or damaged store only costs
     // those images.
     if let Ok(root) = database.image_artifact_root() {
-        match sage_images::reconcile_image_artifacts(&database.connection(), root) {
+        match sage_workbench_store::image_artifacts::reconcile_image_artifacts(
+            &database.connection(),
+            root,
+        ) {
             Ok(0) => {}
             Ok(damaged) => tracing::warn!(damaged, "image artifacts missing or corrupt"),
             Err(error) => tracing::warn!(?error, "image artifact reconcile skipped"),

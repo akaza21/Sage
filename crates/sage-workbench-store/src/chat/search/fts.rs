@@ -23,7 +23,7 @@ const COLD_START_ITEMS_SQL: &str =
      ORDER BY rowid ASC";
 const EDITED_ITEMS_SQL: &str =
     "SELECT rowid, id, chat_id, session_id, turn_id, created_at, ordinal, payload_json, updated_at
-     FROM items INDEXED BY idx_items_owner
+     FROM items INDEXED BY idx_items_project_updated
      WHERE project_id=?1 AND rowid <= ?2 AND updated_at > ?3
        AND origin='primary' AND kind IN ('text', 'userPrompt')";
 const CREATED_ITEMS_SQL: &str =
@@ -273,9 +273,12 @@ mod tests {
             "{cold:?}"
         );
         assert!(
-            edited
-                .iter()
-                .any(|step| step.contains("USING INDEX idx_items_owner (project_id=?)")),
+            edited.iter().any(|step| step
+                .contains("USING INDEX idx_items_project_updated (project_id=? AND updated_at>?)")),
+            "{edited:?}"
+        );
+        assert!(
+            !edited.iter().any(|step| step.contains("idx_items_owner")),
             "{edited:?}"
         );
         assert!(

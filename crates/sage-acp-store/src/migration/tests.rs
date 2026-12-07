@@ -83,7 +83,7 @@ fn populated_v16_item_rebuild_reaches_v18_with_owner_and_triggers_intact() {
         .unwrap();
     assert_eq!(preserved, ("text".into(), payload.into()));
     let rebuilt_objects: i64 = upgraded.query_row("SELECT COUNT(*) FROM sqlite_schema WHERE tbl_name='items' AND type IN ('index','trigger') AND sql IS NOT NULL", [], |row| row.get(0)).unwrap();
-    assert_eq!(rebuilt_objects, 7);
+    assert_eq!(rebuilt_objects, 8);
     let dependent_foreign_keys: i64 = upgraded.query_row("SELECT COUNT(*) FROM pragma_foreign_key_list('session_activities') WHERE \"table\"='items'", [], |row| row.get(0)).unwrap();
     assert_eq!(dependent_foreign_keys, 6);
     assert!(
@@ -1322,6 +1322,7 @@ fn fresh_schema_equals_a_v6_schema_upgraded_in_place() {
     catalog_capabilities::apply(&mut upgraded).unwrap();
     turn_usage_limit_reset::apply(&mut upgraded).unwrap();
     delegation_and_limits::apply(&mut upgraded).unwrap();
+    item_updated_index::apply(&mut upgraded).unwrap();
     let upgraded_fingerprint = database_fingerprint(&upgraded).unwrap();
 
     assert_eq!(
@@ -2640,13 +2641,13 @@ fn replacement_cleanup_prefixes_converge() {
         retire_manifested_source(&paths, &manifest);
         platform::rename_synced(&paths.replacement_stage, &paths.live).unwrap();
         if matches!(prefix, "shm" | "wal" | "main") && paths.retired_shm.exists() {
-            sage_db::files::remove_synced(&paths.retired_shm).unwrap();
+            sage_core::files::remove_synced(&paths.retired_shm).unwrap();
         }
         if matches!(prefix, "wal" | "main") && paths.retired_wal.exists() {
-            sage_db::files::remove_synced(&paths.retired_wal).unwrap();
+            sage_core::files::remove_synced(&paths.retired_wal).unwrap();
         }
         if prefix == "main" {
-            sage_db::files::remove_synced(&paths.retired_live).unwrap();
+            sage_core::files::remove_synced(&paths.retired_live).unwrap();
         }
         let connection = open_or_migrate(&directory.database()).unwrap();
         assert_eq!(

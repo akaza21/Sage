@@ -5,7 +5,8 @@ use tauri::{AppHandle, Emitter, Manager, Webview};
 use super::{
     BrowserState, BrowserTab, BrowserTabs, lifecycle, platform, platform::BrowserPlatformBridge,
 };
-use sage_browser::{admission::admit_url, history::BrowserHistory};
+use sage_browser::history::BrowserHistory;
+use sage_core::browser_url::admit_url;
 
 pub(crate) const FREEZE_AFTER: Duration = Duration::from_secs(45);
 pub(crate) const HIBERNATE_AFTER: Duration = Duration::from_secs(180);

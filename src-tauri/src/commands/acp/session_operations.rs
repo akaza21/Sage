@@ -167,7 +167,7 @@ pub(super) async fn send_acp_turn(
         })
         .map_err(prompt_not_dispatched)?;
     prompt = sage_acp_service::service::handoff_context::attach_harness_switch_context(
-        &state.database.connection(),
+        &state.database,
         project_id.as_str(),
         chat_id.as_str(),
         session_id.as_str(),

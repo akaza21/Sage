@@ -50,7 +50,7 @@ pub enum VaultError {
     #[error("Sage could not generate a random key.")]
     Random,
     #[error("Saved password storage failed: {0}")]
-    Storage(#[from] rusqlite::Error),
+    Storage(#[from] sage_workbench_store::browser_credentials::CredentialDbError),
     #[error("Saved password storage failed: {0}")]
     Io(#[from] std::io::Error),
 }

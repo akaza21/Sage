@@ -11,6 +11,7 @@ pub mod fingerprint;
 pub mod fixture_observation;
 pub mod identity;
 pub mod imported_history;
+pub(crate) mod item_updated_index;
 pub mod legacy;
 pub mod legacy_events;
 pub(crate) mod legacy_project;
@@ -56,8 +57,8 @@ pub use fingerprint::CURRENT_SCHEMA_VERSION;
 pub(crate) use fingerprint::historical_object_sql;
 #[cfg(any(test, feature = "test-support"))]
 pub use identity::legacy_binding_digest;
+use sage_core::files::sync_parent;
 use sage_db::error::SqliteResultExt;
-use sage_db::files::sync_parent;
 
 use std::{fs, path::Path, time::Duration};
 

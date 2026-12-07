@@ -65,8 +65,8 @@ fn written(on_disk: &str, claude: &str, legacy: bool) -> Written {
         session_id: SageAgentSessionId::parse("session-a").unwrap(),
         runtime_epoch: RuntimeEpoch::new(fixture.epoch() as u64).unwrap(),
     };
-    let root = crate::service::project_roots::root_records(
-        &fixture.database.connection(),
+    let root = sage_workbench_store::project_registry::ProjectRegistryStore::root_records(
+        &fixture.database,
         fixture.project.as_str(),
     )
     .unwrap()

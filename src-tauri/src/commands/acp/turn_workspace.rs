@@ -5,9 +5,7 @@ use crate::state::AppState;
 use sage_acp_protocol::contract::{
     ClientIntentId, ProjectGeneration, SageAgentSessionId, SageChatId, SageProjectId,
 };
-use sage_acp_runtime::turn_workspace::{
-    self, TurnUntrackedEditScope, TurnWorkspaceChange, turn_untracked_edit_scope,
-};
+use sage_acp_runtime::turn_workspace::{self, TurnWorkspaceChange};
 use sage_acp_service::ipc::AcpIpcError;
 
 use super::errors::{safe_message, store_error};
@@ -18,12 +16,8 @@ pub(super) fn forget_unprepared(
     session: &SageAgentSessionId,
     intent: &ClientIntentId,
 ) {
-    if turn_workspace::forget_unprepared(
-        &state.database.connection(),
-        session.as_str(),
-        intent.as_str(),
-    )
-    .unwrap_or(false)
+    if turn_workspace::forget_unprepared(&state.database, session.as_str(), intent.as_str())
+        .unwrap_or(false)
     {
         turn_workspace::cancel_background_capture(session.as_str(), intent.as_str());
     }
@@ -94,20 +88,14 @@ async fn mark_before_prompt_with<F>(
     let root = state.database.selected_project_root_authority(&transition);
     drop(transition);
     let Ok(root) = root else { return };
-    let registered = state
-        .database
-        .write_connection()
-        .ok()
-        .and_then(|mut connection| {
-            turn_workspace::remember_pending(
-                &mut connection,
-                session_id.as_str(),
-                client_intent_id.as_str(),
-                root.scope().2.as_str(),
-                root.as_path(),
-            )
-            .ok()
-        });
+    let registered = turn_workspace::remember_pending(
+        &state.database,
+        session_id.as_str(),
+        client_intent_id.as_str(),
+        root.scope().2.as_str(),
+        root.as_path(),
+    )
+    .ok();
     if registered != Some(true) {
         return;
     }
@@ -166,62 +154,20 @@ pub(super) async fn get_acp_turn_workspace_changes_inner(
             reason: sage_acp_service::ipc::AcpUnavailableReason::CapabilityUnavailable,
             message: safe_message("The selected project root is unavailable."),
         })?;
-    let connection = state.database.connection();
-    let turn = sage_acp_store::store::queries::terminal_visible_turn_intent(
-        &connection,
+    let changes = turn_workspace::turn_workspace_changes(
+        &state.database,
         request.project_id.as_str(),
         request.chat_id.as_str(),
         request.turn_id.as_str(),
+        root.scope().2.as_str(),
     )
     .map_err(store_error)?;
-    let changes = match turn {
-        Some((key, session)) => match turn_untracked_edit_scope(
-            &connection,
-            request.project_id.as_str(),
-            request.chat_id.as_str(),
-            &session,
-            request.turn_id.as_str(),
-        )
-        .map_err(store_error)?
-        {
-            TurnUntrackedEditScope::None => turn_workspace::TurnWorkspaceChanges {
-                tracked: true,
-                truncated: false,
-                changes: Vec::new(),
-            },
-            TurnUntrackedEditScope::EditPaths(paths) => {
-                let loaded =
-                    turn_workspace::load(&connection, &session, &key, root.scope().2.as_str())
-                        .map_err(store_error)?;
-                turn_workspace::filter_touched_paths(loaded, &paths)
-            }
-            TurnUntrackedEditScope::WorkspaceDiff => {
-                turn_workspace::load(&connection, &session, &key, root.scope().2.as_str())
-                    .map_err(store_error)?
-            }
-        },
-        _ => turn_workspace::TurnWorkspaceChanges::untracked(),
-    };
     Ok(TurnWorkspaceChangesResponse {
         root_id: root.scope().2.as_str().to_owned(),
         tracked: changes.tracked,
         truncated: changes.truncated,
         changes: changes.changes,
     })
-}
-
-#[cfg(test)]
-pub(super) fn turn_may_have_untracked_workspace_edits(
-    connection: &sage_db::Connection,
-    project_id: &str,
-    chat_id: &str,
-    session_id: &str,
-    turn_id: &str,
-) -> Result<bool, sage_acp_store::store::StoreError> {
-    Ok(
-        turn_untracked_edit_scope(connection, project_id, chat_id, session_id, turn_id)?
-            != TurnUntrackedEditScope::None,
-    )
 }
 
 #[cfg(test)]

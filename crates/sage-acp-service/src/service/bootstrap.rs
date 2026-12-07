@@ -70,7 +70,9 @@ impl AcpService {
             .collect();
         if let Some(notifier) = &notifier
             && let Ok(Some(project_id)) =
-                super::project_roots::active_project_id(&database.read_connection())
+                sage_workbench_store::project_registry::ProjectRegistryStore::active_project_id(
+                    &database,
+                )
             && let Ok(project_id) = SageProjectId::parse(project_id)
         {
             notifier.set_active_project(project_id);

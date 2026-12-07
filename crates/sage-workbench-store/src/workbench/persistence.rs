@@ -59,9 +59,9 @@ pub(crate) fn persist_layout_in(
         };
         crate::workbench::diff_ref::validate_diff_ref_for_persist(&request.project_id, tab)?;
         let browser_url = if tab.kind == "browser" {
-            tab.browser_url.as_deref().filter(|url| {
-                url.len() <= 2048 && crate::workbench::browser_url::admit_url(url).is_ok()
-            })
+            tab.browser_url
+                .as_deref()
+                .filter(|url| url.len() <= 2048 && sage_core::browser_url::admit_url(url).is_ok())
         } else if tab.browser_url.is_some() {
             return Err(AppError::InvalidRequest(
                 "only Browser tabs may carry a persisted browser URL.".into(),

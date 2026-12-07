@@ -67,7 +67,7 @@ pub fn observe_process_live_port_cancel_at_capacity(
             .execute(
                 "INSERT INTO chats(id,project_id,ordinal,title,projection_revision,created_at,updated_at)
                  VALUES (?1,?2,1,'First Turn',0,?3,?3)",
-                sage_db::rusqlite::params![chat_id.as_str(), project_id.as_str(), now_millis],
+                rusqlite::params![chat_id.as_str(), project_id.as_str(), now_millis],
             )
             .unwrap();
         let publisher = Arc::new(ProjectionMailbox::default());

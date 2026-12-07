@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-use crate::{admission::admit_url, error::PinnedAppError};
+use super::PinnedAppError;
+use sage_core::browser_url::admit_url;
 
 pub const FILE_NAME: &str = "browser-pinned-apps.sqlite";
 pub const MAX_PINNED_APPS: usize = 64;

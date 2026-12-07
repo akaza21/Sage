@@ -2,8 +2,8 @@ use std::{collections::BTreeMap, path::PathBuf};
 
 use serde::Serialize;
 
-use crate::admission::admit_url;
 pub use crate::error::DownloadError;
+use sage_core::browser_url::admit_url;
 
 mod close;
 pub mod folder;

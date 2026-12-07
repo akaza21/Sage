@@ -3,7 +3,7 @@ use std::{
     path::Path,
 };
 
-use sage_core::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult};
 
 pub fn reject_path_alias(path: &Path) -> AppResult<()> {
     let metadata = match fs::symlink_metadata(path) {
@@ -64,7 +64,7 @@ pub fn open_read_no_follow(path: &Path) -> AppResult<File> {
 #[cfg(windows)]
 pub fn configure_no_follow(options: &mut OpenOptions) {
     use std::os::windows::fs::OpenOptionsExt;
-    use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
     options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
 }
 
