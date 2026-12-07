@@ -25,9 +25,9 @@ import {
   subscribeSearchablePicker,
 } from "./searchablePickerLoad";
 import type * as PopoverChunk from "./SearchablePickerPopover";
-import { whenIdle } from "./whenIdle";
+import { whenIdle } from "./useRetainedElement";
 
-import type { SearchablePickerOption } from "./searchablePickerTypes";
+import type { SearchablePickerOption } from "./PickerOption";
 export type { SearchablePickerOption };
 
 const preload = () => void preloadSearchablePicker().catch(() => undefined);

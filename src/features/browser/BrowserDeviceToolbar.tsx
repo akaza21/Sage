@@ -2,13 +2,14 @@ import { useRef, useState, type PointerEvent } from "react";
 import { RotateCcw, X } from "../../ui/leanIcons";
 import {
   clampDeviceSide,
+  DEVICE_PRESETS,
   MAX_DEVICE_SIDE,
   MIN_DEVICE_SIDE,
   RESPONSIVE,
   rotateDevice,
+  selectDevicePreset,
   type BrowserDeviceSize,
 } from "./browserDevice";
-import { DEVICE_PRESETS, selectDevicePreset } from "./browserDevicePresets";
 import "./browser-device.css";
 
 interface ToolbarProps {

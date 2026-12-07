@@ -24,7 +24,7 @@ function percentile(values: readonly number[], p: number): number | null {
   return Math.round(sorted[index]! * 10) / 10;
 }
 
-export function ensureLongTaskObserver(): void {
+function ensureLongTaskObserver(): void {
   if (observerStarted || typeof PerformanceObserver === "undefined") return;
   observerStarted = true;
   const supported = PerformanceObserver.supportedEntryTypes ?? [];

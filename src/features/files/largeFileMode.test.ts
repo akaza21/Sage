@@ -2,11 +2,8 @@ import { Text } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
 
 import { createCodeMirrorEditorRuntime } from "./CodeMirrorEditorRuntime";
-import {
-  isLargeFileContent,
-  LARGE_FILE_BYTES,
-  LARGE_FILE_LINES,
-} from "./largeFileMode";
+import { LARGE_FILE_BYTES, LARGE_FILE_LINES } from "./editorContent";
+import { isLargeFileContent } from "./fileSurfaceCommandBus";
 
 describe("largeFileMode", () => {
   it("classifies files by byte size and line count without allocating", () => {

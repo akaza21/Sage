@@ -1,14 +1,11 @@
+import { createContext } from "react";
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, Copy } from "../../ui/leanIcons";
 
 import type { AcpChatPage } from "../../domain/acp";
-import { AnswerCopyFeedback } from "./answerCopyFeedback";
-import { chatTimestamp } from "./chatTimestamp";
+import { AnswerActionButton, chatTimestamp } from "./acp/AcpTurnDates";
 import { NoticePart } from "./lazyParts";
 import "./answer-actions.css";
-import { AnswerActionButton } from "./AnswerActionButton";
-
-export { AnswerActionButton };
 
 export function AnswerActions({
   text,
@@ -92,3 +89,7 @@ export function AnswerActions({
     </div>
   );
 }
+
+export const AnswerCopyFeedback = createContext<
+  ((text: string) => void) | undefined
+>(undefined);

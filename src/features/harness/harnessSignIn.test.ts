@@ -1,7 +1,10 @@
 import { useWorkbenchStore } from "../../app/store";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type * as AcpHarnessDesktopModule from "../../services/acpHarnessDesktop";
-import { harnessSignInFailures } from "../../services/acpHarnessDesktop";
+import {
+  harnessSignInFailures,
+  rememberSignInEvidence,
+} from "../../services/acpHarnessDesktop";
 
 const desktop = vi.hoisted(() => ({
   getClaudeAuthStatus: vi.fn(),
@@ -20,7 +23,6 @@ import {
   harnessSignInStatus,
   harnessSupportsSignIn,
   refreshHarnessSignIn,
-  reportHarnessSignInRequired,
   resetHarnessSignInForTest,
   startHarnessSignIn,
   subscribeHarnessSignIn,
@@ -326,14 +328,14 @@ it.each([150, 250])(
         }),
     );
     const read = refreshHarnessSignIn("claude-code");
-    reportHarnessSignInRequired("claude-code", 200);
+    rememberSignInEvidence("fixture", 200, "signedOut");
     complete({ loggedIn: true, accountReadStartedAt: startedAt });
     expect(await read).toBe(startedAt < 200 ? "signedOut" : "signedIn");
     expect(harnessSignInStatus("claude-code").evidenceAt).toBe(
       startedAt < 200 ? 200 : 250,
     );
     // Replays cannot change which evidence wins.
-    reportHarnessSignInRequired("claude-code", 200);
+    rememberSignInEvidence("fixture", 200, "signedOut");
     expect(harnessSignInStatus("claude-code").state).toBe(
       startedAt < 200 ? "signedOut" : "signedIn",
     );
@@ -341,7 +343,7 @@ it.each([150, 250])(
 );
 
 it("orders failed native reads without hiding recovery or accepting an older successful read", async () => {
-  reportHarnessSignInRequired("claude-code", 200);
+  rememberSignInEvidence("fixture", 200, "signedOut");
   desktop.getClaudeAuthStatus.mockRejectedValueOnce({
     kind: "internal",
     message: "Offline",

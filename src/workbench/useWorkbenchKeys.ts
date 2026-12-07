@@ -1,20 +1,13 @@
-import {
-  createElement,
-  useEffect,
-  useEffectEvent,
-  useState,
-  type Dispatch,
-  type SetStateAction,
-} from "react";
-
-import { DISCONNECTED_TERMINAL } from "./terminalDockProjection";
+import type { Dispatch, SetStateAction } from "react";
+import { createElement, useEffect, useEffectEvent, useState } from "react";
+import { DISCONNECTED_TERMINAL } from "./useRepositoryAutoRefresh";
 import { isTauriRuntime } from "../ports/nativeInvoke";
-import { closeActiveEditor } from "../app/closeActiveEditor";
+import { closeActiveEditor } from "../app/agentReturnAnchor";
 import { useWorkbenchStore } from "../app/store";
 import { errorMessage } from "../domain/errors";
 import { keymapBinding, matchesPlatformChord } from "../domain/keymapRegistry";
 import { useAgentSettingsState } from "../shared/state/agentSettingsState";
-import { requestSettingsPage } from "../app/settingsPageRequest";
+import { requestSettingsPage } from "../app/workbenchSelectors";
 import {
   closeQuickOpen,
   openCommandPalette,

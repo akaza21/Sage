@@ -1,3 +1,5 @@
+import presets from "./browserDevicePresets.json";
+
 export interface BrowserDeviceSize {
   preset: string;
   width: number;
@@ -67,4 +69,37 @@ export function drawnDeviceSize(
     width: Math.max(1, Math.round((size.width * scalePercent) / 100)),
     height: Math.max(1, Math.round((size.height * scalePercent) / 100)),
   };
+}
+
+/** A device toolbar preset. Rust holds the same list with each device's
+ * scale factor, touch and user agent, and admits only these ids and sizes. */
+interface BrowserDevicePreset {
+  id: string;
+  label: string;
+  /** Zero for Responsive, whose size is free. */
+  width: number;
+  height: number;
+}
+
+export const DEVICE_PRESETS: readonly BrowserDevicePreset[] = presets;
+
+function devicePreset(id: string): BrowserDevicePreset | undefined {
+  return DEVICE_PRESETS.find((preset) => preset.id === id);
+}
+
+export function selectDevicePreset(
+  current: BrowserDeviceSize,
+  id: string,
+): BrowserDeviceSize {
+  const preset = devicePreset(id);
+  if (!preset) return current;
+  if (preset.id === RESPONSIVE) return { ...current, preset: RESPONSIVE };
+  const landscape = current.width > current.height;
+  const [short, long] = [
+    Math.min(preset.width, preset.height),
+    Math.max(preset.width, preset.height),
+  ];
+  return landscape
+    ? { preset: preset.id, width: long, height: short }
+    : { preset: preset.id, width: short, height: long };
 }

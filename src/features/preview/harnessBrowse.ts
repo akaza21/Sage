@@ -125,13 +125,3 @@ export function clearBrowseSession(browseOwner: HarnessBrowseOwner): void {
   const h = browseHistories.delete(key);
   if (browseSessions.delete(key) || h) emitBrowseSessions();
 }
-
-export function listBrowseSessions(
-  filterChatIds: readonly string[] = [],
-): HarnessBrowseSession[] {
-  const visible = new Set(filterChatIds.slice(0, 2));
-  return [...browseSessions.values()]
-    .filter((s) => visible.size === 0 || visible.has(s.owner.chatId))
-    .sort((a, b) => a.revision - b.revision)
-    .slice(0, 4);
-}

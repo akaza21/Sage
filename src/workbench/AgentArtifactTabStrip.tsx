@@ -8,7 +8,7 @@ import type {
   SubagentPaneTarget,
 } from "../app/subagentPaneStore";
 import { useRef, type ReactNode } from "react";
-import { SpacesPart } from "./spacesPart";
+import { SpacesPart } from "./registerShellWorkbenchSlots";
 import { useResourceTabStrip } from "./useResourceTabStrip";
 
 import {

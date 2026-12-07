@@ -67,7 +67,7 @@ import type { HarnessDefinition } from "../domain/harness";
 import type {
   NewChatDefaults,
   NewChatDefaultsState,
-} from "../domain/newChatDefaults";
+} from "../domain/projectNameOption";
 import type { EditorSettings } from "../domain/editorSettingsCatalogue";
 import type { SessionAccessModes } from "../domain/sessionAccessMode";
 import type { UiAppearance } from "../domain/uiAppearance";

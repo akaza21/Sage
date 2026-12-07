@@ -1,3 +1,8 @@
+import {
+  LARGE_FILE_BYTES,
+  LARGE_FILE_LINES,
+  type EditorContent,
+} from "./editorContent";
 export type FileSurfaceCommand =
   "find" | "replace" | "goToLine" | "goToSymbol" | "save";
 
@@ -41,4 +46,17 @@ if (typeof window !== "undefined") {
       window.removeEventListener("sage:open-go-to-line", onOpenGoToLine);
     });
   }
+}
+
+export function isLargeFileContent(content: EditorContent): boolean {
+  if (content.length > LARGE_FILE_BYTES) return true;
+  if (typeof content !== "string") return content.lines > LARGE_FILE_LINES;
+  if (content.length < LARGE_FILE_LINES) return false;
+  let lines = 1;
+  for (let index = content.indexOf("\n"); index !== -1;) {
+    lines += 1;
+    if (lines > LARGE_FILE_LINES) return true;
+    index = content.indexOf("\n", index + 1);
+  }
+  return false;
 }

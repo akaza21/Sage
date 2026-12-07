@@ -4,8 +4,7 @@ import { usePortalHost } from "../ui/usePortalHost";
 
 import { useWorkbenchStore } from "../app/store";
 import type { UserTerminalScope } from "../services/userTerminalDesktop";
-import { TerminalDockPanel } from "./TerminalDockPanel";
-import { forScope } from "./terminalScope";
+import { forScope, TerminalDockPanel } from "./TerminalDockPanel";
 import type { WorkbenchWindowMode } from "../shared/state/workbenchWindowMode";
 import "./terminal-dock.css";
 

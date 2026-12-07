@@ -26,7 +26,7 @@ import {
   samePreviewOwner,
 } from "./previewPresentation";
 import { usePreviewProjection } from "./previewProjectionStore";
-import { useHarnessBrowseOwner } from "./useHarnessBrowseSession";
+import { useHarnessBrowseOwner } from "./harnessBrowseStore";
 
 export function PreviewSurface() {
   const project = useWorkbenchStore((state) => state.project);

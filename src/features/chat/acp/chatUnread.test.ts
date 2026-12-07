@@ -9,22 +9,11 @@ import {
   pinUnreadAckIds,
   seenChatUnreadFingerprint,
   snapshotIsLive,
-  unreadDotVisible,
 } from "./chatUnread";
 
 afterEach(() => {
   clearUnreadAcks();
 });
-
-const idle: ChatLiveSnapshot = {
-  chatId: "chat-2",
-  statusLabel: "Completed",
-  statusTone: "idle",
-  latestText: "Done.",
-  streaming: false,
-  waiting: false,
-  working: false,
-};
 
 const neverStarted: ChatLiveSnapshot = {
   chatId: "chat-2",
@@ -55,78 +44,6 @@ describe("chatActivityFingerprint", () => {
         statusLabel: "Failed",
       }),
     ).toBe("Failed:");
-  });
-});
-
-describe("unreadDotVisible", () => {
-  it("hides the unread dot on the focused pane", () => {
-    expect(
-      unreadDotVisible({
-        focused: true,
-        live: true,
-        activityFingerprint: chatActivityFingerprint(idle),
-        seenFingerprint: undefined,
-      }),
-    ).toBe(false);
-  });
-
-  it("shows the unread dot on an unfocused live turn", () => {
-    expect(
-      unreadDotVisible({
-        focused: false,
-        live: true,
-        activityFingerprint: "Running:working",
-        seenFingerprint: "Idle:",
-      }),
-    ).toBe(true);
-  });
-
-  it("hides the unread dot when an unfocused idle pane has no activity fingerprint", () => {
-    expect(
-      unreadDotVisible({
-        focused: false,
-        live: false,
-        activityFingerprint: chatActivityFingerprint(neverStarted),
-        seenFingerprint: undefined,
-      }),
-    ).toBe(false);
-  });
-
-  it("still treats an empty-text completed turn as unseen when unfocused", () => {
-    const fingerprint = chatActivityFingerprint({
-      ...neverStarted,
-      statusLabel: "Completed",
-    });
-    expect(fingerprint).toBe("Completed:");
-    expect(
-      unreadDotVisible({
-        focused: false,
-        live: false,
-        activityFingerprint: fingerprint,
-        seenFingerprint: undefined,
-      }),
-    ).toBe(true);
-  });
-
-  it("keeps the unread dot after an unfocused turn finishes until the pane is seen", () => {
-    const fingerprint = chatActivityFingerprint(idle);
-    expect(snapshotIsLive(idle)).toBe(false);
-    expect(
-      unreadDotVisible({
-        focused: false,
-        live: false,
-        activityFingerprint: fingerprint,
-        seenFingerprint: "Running:partial",
-      }),
-    ).toBe(true);
-    expect(
-      unreadDotVisible({
-        focused: false,
-        live: false,
-        activityFingerprint: fingerprint,
-        seenFingerprint: fingerprint,
-      }),
-    ).toBe(false);
   });
 });
 

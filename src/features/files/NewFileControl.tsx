@@ -10,13 +10,12 @@ import { FilePlus2, FolderPlus } from "../../ui/leanIcons";
 import { useWorkbenchStore } from "../../app/store";
 import { sameResource } from "../../domain/resourceIdentity";
 import type { ResourceRef } from "../../domain/workbench";
-import { ModalDialog } from "../../ui/ModalDialog";
-import { Notice } from "../../ui/Notice";
 import {
   isExplorerScopeCurrent,
   type ExplorerActionScope,
 } from "./explorerActionDialogController";
 import { validateNewFilePath } from "./newFileContract";
+import { previewParentPath, ResourceInlineForm } from "./ResourceInlineForm";
 
 function NewEntryControl({
   parent,
@@ -36,9 +35,6 @@ function NewEntryControl({
   const nativeError = useWorkbenchStore((state) =>
     kind === "file" ? state.fileCreateError : state.folderCreateError,
   );
-  const createProjectResource = useWorkbenchStore((state) =>
-    kind === "file" ? state.createProjectFile : state.createProjectFolder,
-  );
   const clearError = useWorkbenchStore((state) =>
     kind === "file" ? state.clearFileCreateError : state.clearFolderCreateError,
   );
@@ -48,9 +44,7 @@ function NewEntryControl({
   const [scope, setScope] = useState<ExplorerActionScope | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const label = kind === "file" ? "File" : "Folder";
-  const titleId = `new-${kind}-title`;
-  const previewId = `new-${kind}-preview`;
-  const errorId = `new-${kind}-error`;
+  const id = `new-${kind}`;
   const fieldError = localError ?? nativeError;
 
   const close = useCallback(
@@ -88,8 +82,11 @@ function NewEntryControl({
       return;
     }
     setLocalError(null);
-    const before = useWorkbenchStore.getState().activeEditor;
-    if (!(await createProjectResource(parent, basename))) return;
+    const state = useWorkbenchStore.getState();
+    const before = state.activeEditor;
+    const create =
+      kind === "file" ? state.createProjectFile : state.createProjectFolder;
+    if (!(await create(parent, basename))) return;
     const opened = useWorkbenchStore.getState().activeEditor;
     if (
       kind === "file" &&
@@ -105,9 +102,7 @@ function NewEntryControl({
     }
   };
 
-  const previewParent = parent?.relativePath
-    ? `${rootName ?? "Root"}/${parent.relativePath}`
-    : (rootName ?? "Root");
+  const previewParent = previewParentPath(parent, rootName);
   const preview = basename
     ? `${previewParent}/${basename}`
     : `${previewParent}/`;
@@ -141,65 +136,31 @@ function NewEntryControl({
         )}
       </button>
       {open && parent && scope ? (
-        <ModalDialog
-          className="new-file-dialog new-file-dialog--editor"
-          labelledBy={titleId}
+        <ResourceInlineForm
+          id={id}
+          title={`New ${label}`}
+          description={`Create one empty ${kind} in the selected Explorer directory.`}
+          label={`${label} name`}
+          value={basename}
+          onChange={(next) => {
+            setBasename(next);
+            setLocalError(null);
+            clearError();
+          }}
+          preview={preview}
+          error={fieldError}
+          inFlight={inFlight}
+          submit={
+            inFlight
+              ? "Creating…"
+              : kind === "file"
+                ? "Create"
+                : "Create folder"
+          }
+          disabled={inFlight || basename.length === 0}
           onDismiss={() => close()}
-        >
-          <form className="new-file-dialog__form" onSubmit={submit}>
-            <h2 id={titleId}>New {label}</h2>
-            <p>Create one empty {kind} in the selected Explorer directory.</p>
-            <label className="new-file-dialog__field">
-              <span>{label} name</span>
-              <input
-                autoFocus
-                aria-describedby={`${previewId} ${errorId}`}
-                aria-invalid={fieldError ? true : undefined}
-                disabled={inFlight}
-                maxLength={255}
-                value={basename}
-                onChange={(event) => {
-                  setBasename(event.target.value);
-                  setLocalError(null);
-                  clearError();
-                }}
-              />
-            </label>
-            {fieldError ? (
-              <div id={errorId}>
-                <Notice
-                  identity={errorId}
-                  severity="warning"
-                  message={fieldError}
-                />
-              </div>
-            ) : null}
-            <p id={previewId} className="new-file-dialog__preview">
-              Path: {preview}
-            </p>
-            <div className="dirty-dialog__actions">
-              <button
-                className="button"
-                type="button"
-                disabled={inFlight}
-                onClick={() => close()}
-              >
-                Cancel
-              </button>
-              <button
-                className="button button--primary"
-                type="submit"
-                disabled={inFlight || basename.length === 0}
-              >
-                {inFlight
-                  ? "Creating…"
-                  : kind === "file"
-                    ? "Create"
-                    : "Create folder"}
-              </button>
-            </div>
-          </form>
-        </ModalDialog>
+          onSubmit={submit}
+        />
       ) : null}
     </>
   );

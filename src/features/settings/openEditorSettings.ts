@@ -1,10 +1,10 @@
 import type { SettingsPageId } from "../../domain/settingsNavigation";
-import { requestSettingsPage } from "../../app/settingsPageRequest";
+import { requestSettingsPage } from "../../app/workbenchSelectors";
 import { pendingSettingsOpen } from "../../shared/state/workbenchWindowMode";
 import type { StoreApi } from "zustand";
 import type { WorkbenchState } from "../../app/storeTypes";
 import { errorMessage } from "../../domain/errors";
-import { editorNavigationUpdate } from "../../app/editorNavigation";
+import { editorNavigationUpdate } from "../../app/workbenchSelectors";
 
 export default async function openEditorSettings(
   set: StoreApi<WorkbenchState>["setState"],

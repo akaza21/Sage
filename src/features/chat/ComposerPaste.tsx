@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { useChatSlice } from "./state/selectors";
+import { useChatSlice } from "../../app/store";
 import { isTauriRuntime } from "../../ports/nativeInvoke";
 import {
   heldInputMessage,
   pasteAttachmentRefusal,
   type PasteAttachability,
 } from "./composerPasteText";
-import { ComposerPasteNotices } from "./ComposerPasteNotices";
 // Also registers the draft's file handoff on the draft port.
 import { noteDraftFiles } from "./draftFileHandoff";
 import { PastedTextChips } from "./PastedTextChips";
@@ -155,5 +154,29 @@ export function ComposerPaste({
         />
       ) : null}
     </>
+  );
+}
+
+function ComposerPasteNotices({
+  id,
+  notice,
+  reason,
+}: {
+  id: string;
+  notice: string;
+  reason: string;
+}) {
+  return (
+    <div id={id}>
+      <div
+        className={notice ? "composer__disabled-reason" : undefined}
+        aria-live="polite"
+      >
+        {notice}
+      </div>
+      <div className={reason ? "composer__disabled-reason" : undefined}>
+        {reason}
+      </div>
+    </div>
   );
 }

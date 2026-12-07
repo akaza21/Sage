@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { chatTimestamp, dayTimeLabel } from "./chatTimestamp";
+import { chatTimestamp, dayTimeLabel } from "./acp/AcpTurnDates";
 
 it("uses the local clock for message and activity labels while retaining an ISO instant", () => {
   const instant = new Date(2026, 9, 30, 6, 5).getTime();

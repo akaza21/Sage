@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../../app/store";
 import type { EditorDocument } from "../../domain/editor";
 import { OutlineSurface } from "./OutlineSurface";
-import { MAX_OUTLINE_SOURCE_CHARS } from "./outlineAvailability";
+import { MAX_OUTLINE_SOURCE_CHARS } from "./syntaxOutline";
 import { MAX_OUTLINE_SYMBOLS } from "./syntaxOutline";
 // The Outline loads the TypeScript parser lazily. Load it with the file, so
 // the first test's findByText does not race its cold import.

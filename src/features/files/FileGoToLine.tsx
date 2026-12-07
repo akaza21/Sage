@@ -1,8 +1,11 @@
+import {
+  goToLineSelection,
+  MAX_GOTO_LINE_INPUT_CHARS,
+  parseGoToLineInput,
+} from "./fileNavigation";
 import { useState } from "react";
 import { X } from "../../ui/leanIcons";
 import { contentText, type EditorContent } from "./editorContent";
-import { goToLineSelection } from "./goToLine";
-import { MAX_GOTO_LINE_INPUT_CHARS } from "./goToLineLimits";
 
 export type FileGoToLineProps = {
   query: string;
@@ -40,7 +43,9 @@ export function FileGoToLine({
       <form
         className="editor-find__query"
         action={() => {
-          const selection = goToLineSelection(contentText(content), query);
+          const selection = parseGoToLineInput(query)
+            ? goToLineSelection(contentText(content), query)
+            : null;
           if (selection) onSubmit(selection);
           else setInvalidQuery(query);
         }}

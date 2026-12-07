@@ -1,6 +1,9 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { createSettingWriter } from "../app/settingWriteQueue";
+import { useWorkbenchStore } from "../app/store";
+import { draftShownFor } from "../features/chat/state/newChatDraftSlice";
 import { invokeNative, isTauriRuntime } from "../ports/nativeInvoke";
+import { railChatIdIn, useSideChatState } from "../shared/state/sideChatState";
 import {
   AGENT_RAIL_ORDERINGS,
   AGENT_RAIL_ORGANIZE_MODES,
@@ -186,4 +189,9 @@ export function useAgentRailViewPrefs(): AgentRailViewPrefs {
     agentRailViewPrefs,
     agentRailViewPrefs,
   );
+}
+
+export function useRailChatId(activeId: string | null) {
+  const id = useSideChatState((state) => railChatIdIn(state.sides, activeId));
+  return useWorkbenchStore((state) => draftShownFor(state, id)) ? null : id;
 }

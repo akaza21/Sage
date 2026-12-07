@@ -6,7 +6,7 @@ import type { ResourceRef } from "../../domain/workbench";
 import type { PopoverPoint } from "../../ui/pointerPopoverPosition";
 import type { GitDecorationBadge } from "../git";
 import type { GitDecoration } from "../git";
-import { isContextMenuKey } from "./explorerContextMenu";
+import { isContextMenuKey } from "./explorerActionDialogController";
 import { FileKindIcon } from "./FileKindIcon";
 import type { VisibleWorkspaceEntry } from "./fileTree";
 

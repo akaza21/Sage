@@ -1,12 +1,12 @@
 import type { RefObject } from "react";
 import { useWorkbenchStore } from "../app/store";
 import type { WorkbenchTab } from "../domain/workbench";
+import { closableTabs, closeBatch } from "./useResourceTabStrip";
 import { MenuPopover } from "../ui/MenuPopover";
 import {
   pointerPopoverPosition,
   type PopoverPoint,
 } from "../ui/pointerPopoverPosition";
-import { closableTabs, closeBatch } from "./tabBatchClose";
 
 /** Lazy right-click / Shift+F10 context menu for workbench tabs. */
 export default function TabContextMenu({

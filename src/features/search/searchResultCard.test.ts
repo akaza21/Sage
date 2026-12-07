@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { searchResultFileName } from "./searchResultFileName";
+import { searchResultFileName } from "./workspaceSearchHighlight";
 
 describe("searchResultFileName", () => {
   it("shows the basename for search result cards", () => {

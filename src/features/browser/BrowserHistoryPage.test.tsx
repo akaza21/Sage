@@ -14,11 +14,11 @@ import type {
   BrowserVisit,
 } from "../../ports/nativeBrowserHistoryPort";
 import { BrowserHistoryPage } from "./BrowserHistoryPage";
-import { historyDayLabel } from "./historyDays";
 import {
   HISTORY_MAX_LOADED,
   HISTORY_PAGE_SIZE,
   HISTORY_SEARCH_DELAY_MS,
+  historyDayLabel,
   useBrowsingHistory,
 } from "./useBrowsingHistory";
 

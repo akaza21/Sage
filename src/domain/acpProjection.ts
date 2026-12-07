@@ -1,7 +1,7 @@
 import type { AttachedContext } from "./attachedContext";
 import type { AcpSessionAction } from "./acpSessionAction";
 import type { AcpTurnCommand } from "./acpCommand";
-import type { AcpImagePayload } from "./acpImage";
+import type { AcpImagePayload } from "./acpSessionAction";
 import type { AcpGoalState } from "./acpGoal";
 import type {
   AcpRestoredSessionConfig,

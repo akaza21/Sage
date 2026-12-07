@@ -20,7 +20,7 @@ import type { WorkbenchTab } from "../../domain/workbench";
 import { usesMetaModifier } from "../../ui/shortcutLabel";
 import type { EditorAdapterHandle } from "./EditorAdapter";
 import { MAX_EDITABLE_CONTENT_MIB } from "./editorContent";
-import { isLargeFileContent } from "./largeFileMode";
+import { isLargeFileContent } from "./fileSurfaceCommandBus";
 import {
   subscribeEditorFocusRequest,
   takeEditorFocusRequest,

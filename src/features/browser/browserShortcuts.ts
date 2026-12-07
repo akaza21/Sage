@@ -1,6 +1,6 @@
 import { useEffect, useRef, type RefObject } from "react";
 import { isTauriRuntime } from "../../ports/nativeInvoke";
-import { isEditableTextTarget } from "../../ui/editableTextTarget";
+import { isEditableTextTarget } from "../../ui/useRetainedElement";
 import {
   browserShortcutFor,
   type BrowserShortcut,

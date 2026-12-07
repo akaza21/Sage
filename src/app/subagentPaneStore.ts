@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { agentPaneStores } from "../shared/state/agentPaneHost";
+import { agentPaneStores } from "../shared/state/featureAdapters";
 
 import type { AgentArtifactOwner } from "../domain/agentArtifact";
 import type { AcpChatPage, AcpItem } from "../domain/acp";

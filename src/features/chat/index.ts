@@ -13,8 +13,8 @@ export type { TurnWorkspaceChange } from "./acp/turnWorkspaceChanges";
 export type {
   HarnessNoticePresentation,
   HarnessNoticePresentationProps,
-} from "./harnessNoticePresentation";
-export { LazyHarnessNotice } from "./LazyHarnessNotice";
+} from "./useBoundGoalDetails";
+export { LazyHarnessNotice } from "./ComposerMenuLoading";
 export type ImportedHistoryChunk = typeof ImportedHistoryModule;
 export {
   cancelVoiceModelDownload,
@@ -22,7 +22,7 @@ export {
   formatBytesCompact,
   startVoiceModelDownload,
 } from "./voice/voiceDownloadActions";
-export { loadVoiceRuntime } from "./voice/voiceRuntimeLoader";
+export { loadVoiceRuntime } from "./voice/useFieldDictation";
 export {
   useVoiceStatusStore,
   type VoicePreferences,

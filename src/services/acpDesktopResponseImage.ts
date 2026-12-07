@@ -1,9 +1,12 @@
-import type { AcpImageMediaType, AcpImagePayload } from "../domain/acpImage";
+import type {
+  AcpImageMediaType,
+  AcpImagePayload,
+} from "../domain/acpSessionAction";
 import { isBase64, utf8ByteLength } from "../domain/text";
 
 const ADMITTED_MEDIA_TYPES = ["image/png", "image/jpeg", "image/webp"] as const;
 
-export const IMAGE_DATA_URL_MAX_BYTES = 262_144;
+const IMAGE_DATA_URL_MAX_BYTES = 262_144;
 
 export function admittedImageDataUrl(
   mediaType: unknown,
@@ -29,6 +32,6 @@ export function admittedImageDataUrl(
   return { mediaType, dataUrl };
 }
 
-export function isAdmittedMediaType(value: string): value is AcpImageMediaType {
+function isAdmittedMediaType(value: string): value is AcpImageMediaType {
   return (ADMITTED_MEDIA_TYPES as readonly string[]).includes(value);
 }

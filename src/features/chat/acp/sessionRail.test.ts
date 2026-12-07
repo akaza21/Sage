@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  sessionRailGitLabel,
   sessionRailLive,
   sessionRailPill,
   sessionRailStatusLabel,
@@ -76,16 +75,5 @@ describe("sessionRailUnreadVisible", () => {
     );
     expect(sessionRailUnreadVisible({ ...done, readThrough: 200 })).toBe(false);
     expect(sessionRailUnreadVisible({ ...done, readThrough: 100 })).toBe(true);
-  });
-});
-
-describe("sessionRailGitLabel", () => {
-  it("shows a named branch and hides detached HEAD", () => {
-    expect(sessionRailGitLabel("abcdefghij0123456789ABCDEF")).toBe(
-      "abcdefghij0123456789ABC…",
-    );
-    expect(sessionRailGitLabel("main")).toBe("main");
-    expect(sessionRailGitLabel("main (detached)")).toBe("");
-    expect(sessionRailGitLabel(null)).toBe("");
   });
 });

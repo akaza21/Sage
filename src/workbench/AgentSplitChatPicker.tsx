@@ -14,7 +14,7 @@ import { MenuPopover } from "../ui/MenuPopover";
 import { usesMetaModifier } from "../ui/shortcutLabel";
 import { useAcpChatLiveSnapshot } from "../features/chat/acp/useAcpChatLiveSnapshot";
 import { TranscriptPart } from "../features/chat/transcriptLazy";
-import { AgentNavigationPart } from "./agentNavigationLazy";
+import { AgentNavigationPart } from "./agentTaskHeaderLazy";
 import { isSideChatId } from "../shared/state/sideChatState";
 import {
   isPersistentChatId,

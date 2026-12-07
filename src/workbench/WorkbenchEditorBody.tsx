@@ -1,5 +1,5 @@
 import { Activity, type CSSProperties, type ReactNode } from "react";
-import { ExplorerReleasesOpenFiles } from "../features/files/explorerOpenFiles";
+import { ExplorerReleasesOpenFiles } from "../shared/state/workbenchSlots";
 import { LazyModuleBoundary } from "../ui/LazyModuleBoundary";
 import { RightSidebar } from "./RightSidebar";
 import type { TabStripProps } from "./TabStrip";

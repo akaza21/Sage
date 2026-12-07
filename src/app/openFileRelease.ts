@@ -17,12 +17,12 @@ import {
   fileHasUnsavedChanges,
   tabsShowing,
   UNSAVED_FILE_REASON,
-} from "./unsavedFile";
+} from "./tabState";
 
 type GetState = StoreApi<WorkbenchState>["getState"];
 type SetState = StoreApi<WorkbenchState>["setState"];
 
-export interface ReleasedFile {
+interface ReleasedFile {
   projectId: string;
   /** At release; a failed move may still have changed the layout natively. */
   projectGeneration: number;
@@ -70,7 +70,7 @@ function neighbourOf(
  * tabs are taken out first and settled afterwards. Null when nothing is open
  * or the move cannot start; the action itself then reports why.
  */
-export async function releaseCleanFile(
+async function releaseCleanFile(
   get: GetState,
   set: SetState,
   source: ResourceRef,
@@ -119,7 +119,7 @@ export async function releaseCleanFile(
   };
 }
 
-export async function settleReleasedFile(
+async function settleReleasedFile(
   get: GetState,
   set: SetState,
   released: ReleasedFile,

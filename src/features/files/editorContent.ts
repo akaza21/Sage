@@ -5,6 +5,14 @@ export const MAX_EDITABLE_CONTENT_BYTES = 50 * 1024 * 1024;
 export const MAX_EDITABLE_CONTENT_MIB =
   MAX_EDITABLE_CONTENT_BYTES / (1024 * 1024);
 export const MAX_FIND_QUERY_LENGTH = 256;
+/**
+ * Thresholds above which expensive editor features (syntax parsing, folding,
+ * bracket matching, occurrence highlights, indent guides, git gutter, and
+ * periodic recovery snapshots) degrade gracefully to keep typing and scrolling
+ * smooth — matching Zed and VS Code large-file handling.
+ */
+export const LARGE_FILE_BYTES = 2 * 1024 * 1024;
+export const LARGE_FILE_LINES = 50_000;
 
 /**
  * Holding the editor's immutable Text spares building the whole File as a

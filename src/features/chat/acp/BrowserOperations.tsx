@@ -1,6 +1,6 @@
 import "./browser-operations.css";
 import { type BrowserOperationProjection } from "../../../domain/browserOperation";
-import { WorkRow } from "../WorkRow";
+import { WorkRow } from "./WorkedRows";
 import { BrowserOperationItem } from "./BrowserOperationItem";
 
 const MAX_VISIBLE_BROWSER_OPERATIONS = 32;

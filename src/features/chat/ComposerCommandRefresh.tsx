@@ -1,6 +1,12 @@
+import type {
+  AcpSessionMutationIntent,
+  RuntimeEpoch,
+  SageAgentSessionId,
+} from "../../domain/acp";
+import { createClientIntentFactory } from "./acp/clientIntent";
+import { currentContext } from "./acp/acpActionContext";
 import { useState } from "react";
 import { acpCommandCatalogDesktop } from "../../services/acpCommandCatalogDesktop";
-import { commandCatalogRequest } from "./composerCommandCatalogRequest";
 
 export function ComposerCommandRefresh({
   boundChatId,
@@ -54,4 +60,26 @@ export function ComposerCommandRefresh({
       )}
     </>
   );
+}
+
+const nextIntentId = createClientIntentFactory();
+
+function commandCatalogRequest(
+  owner: string,
+  boundChatId?: string,
+): AcpSessionMutationIntent {
+  const context = currentContext(boundChatId);
+  if (!context) throw new Error("This chat is not ready.");
+  const [sessionId, runtimeEpoch] = owner.split("\0") as [
+    SageAgentSessionId,
+    RuntimeEpoch,
+  ];
+  return {
+    ...context.scope,
+    projectGeneration: context.commandProjectGeneration,
+    expectedProjectionRevision: context.page.projectionRevision,
+    clientIntentId: nextIntentId(),
+    sessionId,
+    runtimeEpoch,
+  };
 }

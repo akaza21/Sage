@@ -12,10 +12,10 @@ export const MAX_QUEUED_NOTIFY_INVALIDATIONS = 64;
  */
 export const IGNORED_SUBTREE_REFRESH_MS = 1_000;
 /** Past this many throttled ignored folders, the root resyncs. */
-export const MAX_THROTTLED_IGNORED_FOLDERS = 64;
+const MAX_THROTTLED_IGNORED_FOLDERS = 64;
 
 /** The path the native watcher gives a resync notice. */
-export const LOST_NOTICES_PATH = "lost-notices";
+const LOST_NOTICES_PATH = "lost-notices";
 
 export interface ListingRefresh {
   notice: WorkspaceNotifyNotice;

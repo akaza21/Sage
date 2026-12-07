@@ -1,5 +1,5 @@
 import { useState, useSyncExternalStore } from "react";
-import { getHarnessSlice, useHarnessSlice } from "./state/selectors";
+import { getHarnessSlice, useHarnessSlice } from "../../app/store";
 import type { HarnessDefinition } from "../../domain/harness";
 import {
   harnessSignInChecking,

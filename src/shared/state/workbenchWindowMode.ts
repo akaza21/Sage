@@ -85,7 +85,7 @@ export interface AgentChatReturnAnchor {
   agentArtifactMaximized: boolean;
 }
 
-export interface AgentRightPaneSnapshot {
+interface AgentRightPaneSnapshot {
   expanded: boolean;
   maximized: boolean;
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { trashName } from "./trashName";
+import { trashName } from "../features/files/state/resourceTrashSlice";
 
 function onPlatform(platform: string, userAgent = "") {
   vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);

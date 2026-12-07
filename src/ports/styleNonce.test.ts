@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 
-import { withStyleNonce } from "./styleNonce";
+import { withStyleNonce } from "./nativePasswordsPort";
 
 it("restores ordinary element creation when the callback throws", () => {
   const document = globalThis.document.implementation.createHTMLDocument();

@@ -5,9 +5,13 @@ import type {
 } from "../../domain/acp";
 import { AcpDesktopError } from "../../services/acpDesktop";
 import { acpCommandsDesktop } from "../../services/acpCommandsDesktop";
-import { pickedCommandFor } from "./slashCommandPicks";
 import { terminalOnlyCommand } from "../../services/terminalHandoff";
-import { catchTerminalCommand } from "./ComposerTerminalCatch";
+import {
+  catchTerminalCommand,
+  pickedCommandFor,
+  setPickedCommand,
+} from "./ComposerTerminalCatch";
+export { setPickedCommand };
 
 export type SlashCommandPort = Pick<
   typeof acpCommandsDesktop,

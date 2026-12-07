@@ -1,6 +1,6 @@
 import { memo, useId, useRef, useState } from "react";
 import { isConflictedChange, isSafeDiscardChange } from "../domain/gitMutation";
-import { isRootRepository } from "../domain/repositoryInventory";
+import { isRootRepository } from "../domain/repository";
 import {
   type FileChange,
   type GitFileMutationAction,

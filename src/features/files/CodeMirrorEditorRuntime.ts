@@ -15,7 +15,7 @@ import {
   type EditorEditing,
 } from "./editorAppearance";
 import { editorLanguageForPath, loadEditorLanguage } from "./editorLanguage";
-import { styleNonce } from "../../ports/styleNonce";
+import { styleNonce } from "../../ports/nativePasswordsPort";
 import {
   appearanceExtensions,
   baseFor,

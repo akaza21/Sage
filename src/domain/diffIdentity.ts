@@ -1,6 +1,6 @@
 import { resourceKey } from "./resourceIdentity";
 import type { RepositoryRef } from "./repository";
-import type { ResourceRef } from "./resource";
+import type { ResourceRef } from "./resourceIdentity";
 import type { AgentDiffRef } from "./agentDiff";
 import { agentDiffKey } from "./agentDiffIdentity";
 

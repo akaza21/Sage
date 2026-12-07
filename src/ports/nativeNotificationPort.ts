@@ -6,7 +6,7 @@ export interface NotificationChat {
   projectId: string;
   chatId: string;
 }
-export interface NotificationVisibility {
+interface NotificationVisibility {
   generation: number;
   revision: number;
   documentVisible: boolean;

@@ -8,7 +8,7 @@ import type {
 import type { RecoveredEditorBuffer } from "./editor";
 import type { HarnessDefinition } from "./harness";
 import type { FileChange, ProjectRepositoryStatus } from "./repository";
-import type { ResourceRef } from "./resource";
+import type { ResourceRef } from "./resourceIdentity";
 
 export interface AgentRailChat {
   id: string;
@@ -31,7 +31,7 @@ export interface ProjectListItem {
   railArchived?: ArchivedChatSummary[];
 }
 
-export type RootAvailability =
+type RootAvailability =
   "available" | "missing" | "permissionDenied" | "invalid" | "unavailable";
 
 export interface ProjectRootSummary {
@@ -49,7 +49,7 @@ export interface ProjectSummary {
   roots: ProjectRootSummary[];
 }
 
-export type WorkspaceEntryKind = "directory" | "file" | "symlink" | "other";
+type WorkspaceEntryKind = "directory" | "file" | "symlink" | "other";
 
 export interface WorkspaceEntry {
   name: string;
@@ -161,7 +161,7 @@ export const MAX_PROJECT_NAME_CHARS = 64;
  * A project added from a folder takes the folder's name, which can be as long
  * as a file-system name component (255 on every supported platform).
  */
-export const MAX_PROJECT_LABEL_UNITS = 255;
+const MAX_PROJECT_LABEL_UNITS = 255;
 
 export function projectLabel(name: unknown): string {
   return typeof name === "string" && name.length > 0

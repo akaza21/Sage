@@ -1,4 +1,5 @@
 import { memo } from "react";
+import { UserPromptClamp } from "./AcpTurnDates";
 import { Archive, ChevronRight } from "../../../ui/leanIcons";
 import { formatDuration } from "../transcriptSummary";
 
@@ -15,7 +16,6 @@ import { renderMarkdown } from "./lazyMarkdown";
 import { PermissionItem } from "./PermissionItem";
 import { ToolItem } from "./ToolItem";
 import { UnknownItem } from "./UnknownItem";
-import { UserPromptClamp } from "./UserPromptClamp";
 import { terminalItemLifecycles } from "./statusSemantics";
 import { liveThinking, PlanActivity } from "./WorkedRows";
 

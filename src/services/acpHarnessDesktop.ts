@@ -103,15 +103,15 @@ export const acpHarnessDesktop = {
     return safe;
   },
 };
+
 interface CodexAuthRequests {
-  get_codex_auth: CodexAuthScope;
   start_codex_auth: CodexAuthScope & { consent: true };
   cancel_codex_auth: CodexAuthScope;
   logout_codex_auth: CodexAuthScope;
   login_codex_api_key: CodexAuthScope & { apiKey: string };
 }
 
-export async function invokeCodexAuth<C extends keyof CodexAuthRequests>(
+async function invokeCodexAuth<C extends keyof CodexAuthRequests>(
   command: C,
   request: CodexAuthRequests[C],
 ): Promise<CodexAuthResponse> {
@@ -120,4 +120,12 @@ export async function invokeCodexAuth<C extends keyof CodexAuthRequests>(
     import("./acpHarnessAuthResponse"),
   ]);
   return decodeCodexAuth(response);
+}
+
+/** Sends the key to Codex, which stores it in its own home; Sage keeps no copy. */
+export function loginCodexApiKey(
+  scope: CodexAuthScope,
+  apiKey: string,
+): Promise<CodexAuthResponse> {
+  return invokeCodexAuth("login_codex_api_key", { ...scope, apiKey });
 }

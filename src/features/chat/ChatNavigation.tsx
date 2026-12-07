@@ -1,3 +1,4 @@
+import { Info } from "../../ui/leanIcons";
 import { useCallback, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
@@ -72,4 +73,16 @@ export function ChatNavigation({
 
 export { AcpHistoryNotices } from "./AcpHistoryNotices";
 
-export { WorkspaceTrackingNotice } from "./WorkspaceTrackingNotice";
+export function WorkspaceTrackingNotice() {
+  return (
+    <p
+      className="acp-system-notice"
+      role="status"
+      aria-label="Workspace tracking"
+    >
+      <Info size={14} />
+      <span className="sr-only">System: </span>
+      Workspace change tracking is incomplete for this turn.
+    </p>
+  );
+}

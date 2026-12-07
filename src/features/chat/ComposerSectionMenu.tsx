@@ -10,7 +10,7 @@ import {
 } from "react";
 import { useStore } from "zustand";
 import { acpProjectionStoreFor } from "../../app/acpProjectionRegistry";
-import { AgentToolsContext } from "../../shared/state/agentToolsContext";
+import { AgentToolsContext } from "../../shared/state/chatArtifactsStore";
 import { useActiveHarnessBrand } from "./useActiveHarnessBrand";
 import type {
   ComposerAddActionsProps,
@@ -28,7 +28,7 @@ import {
   sessionModeActions,
   flattenChoices,
 } from "../../domain/acpSessionConfigControls";
-import { withoutGovernedModes } from "../../domain/governedSessionModes";
+import { withoutGovernedModes } from "../../domain/acpSessionAction";
 import { usePinnedAgentChatOwner } from "../../app/agentChatOwner";
 import type { AvailableAcpCommand } from "../../services/acpCommandsDesktop";
 import { lazyParts } from "../../ui/lazyPartsFactory";

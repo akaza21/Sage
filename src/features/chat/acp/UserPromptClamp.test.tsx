@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it } from "vitest";
-import { UserPromptClamp } from "./UserPromptClamp";
+import { UserPromptClamp } from "./AcpTurnDates";
 
 it("clamps a prompt until Expand releases it", () => {
   const { container } = render(

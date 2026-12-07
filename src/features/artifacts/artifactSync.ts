@@ -8,10 +8,6 @@ import {
   useAgentPaneViews,
 } from "../../shared/state/agentPaneViews";
 import { useChatArtifactsStore } from "./chatArtifactsStore";
-import type {
-  ArtifactLiveQueryDetail,
-  ArtifactLiveState,
-} from "./artifactLiveTypes";
 import {
   setArtifactOpenPreference,
   setChatArtifacts,
@@ -322,4 +318,26 @@ export function retainArtifactEventSync(): () => void {
         .catch(() => {});
     }
   };
+}
+
+export interface ArtifactLiveState {
+  projectId: string;
+  chatId: string;
+  artifactId: string;
+  toolCallId?: string;
+  title?: string | null;
+  kind?: ArtifactKind | null;
+  summary?: string | null;
+  content?: string | null;
+  harnessLabel: string;
+  activeBlockText: string | null;
+  activeSectionOffset: number | null;
+  streaming: boolean;
+  updatedAt: number;
+}
+
+export interface ArtifactLiveQueryDetail {
+  chatId: string;
+  artifactId: string;
+  snapshot: ArtifactLiveState | null;
 }

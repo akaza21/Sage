@@ -1,5 +1,5 @@
 import type { ChatHarnessControlsProps } from "./chatHarnessControlsProps";
-import { IconButton } from "../../ui/IconButton";
+import { IconButton } from "../../ui/QuestionBadgeIcon";
 import { Plus } from "../../ui/leanIcons";
 
 import { useStore } from "zustand";
@@ -22,11 +22,13 @@ import { ComposerAccessControl } from "./ComposerAccessControl";
 import { composerOptionLabel } from "./composerChrome";
 import { useComposerToolbarFit } from "./useComposerToolbarFit";
 import { ComposerOptionsPart } from "./lazy/composerOptionsPart";
-import { ComposerMenuLoading } from "./ComposerMenuLoading";
-import { ComposerModelControls } from "./ComposerModelControls";
-import type { DraftEffort } from "./DraftEffortControl";
+import { ComposerMenuLoading, ProjectScopeChip } from "./ComposerMenuLoading";
+import type { DraftEffort } from "./ComposerEffortControl";
+import {
+  ComposerModelControls,
+  useComposerModelSelection,
+} from "./ComposerModelControls";
 import { useInheritedComposerModel } from "./inheritedComposerModelState";
-import { ProjectScopeChip } from "./LazyProjectScopeChip";
 import { usePlanAccess } from "./usePlanAccess";
 import {
   formatContextWindow,
@@ -34,7 +36,6 @@ import {
   useConfirmedModelLabel,
   useMidTurnModelPick,
 } from "./useChatHarnessSelection";
-import { useComposerModelSelection } from "./useComposerModelChoices";
 
 export function ChatHarnessControls({
   modelsPending,

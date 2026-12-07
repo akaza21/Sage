@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import type { HarnessDefinition } from "../../domain/harness";
-import { HarnessVersionDetails } from "./HarnessVersions";
+import { HarnessVersionDetails } from "./HarnessConfigDrawer";
 import { harness } from "../../test/factories";
 
 const claude: HarnessDefinition = harness({

@@ -23,7 +23,7 @@ interface TurnWorkspaceResult {
   incomplete: boolean;
 }
 
-export const MAX_TURN_WORKSPACE_CHANGES = 300;
+const MAX_TURN_WORKSPACE_CHANGES = 300;
 const MAX_CONCURRENT_READS = 5;
 const MAX_CACHED_TURNS = 100;
 // Bound suspended consumers across both visible chat panes.

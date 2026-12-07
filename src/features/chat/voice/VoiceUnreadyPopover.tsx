@@ -6,7 +6,10 @@ import {
   type RefObject,
 } from "react";
 import { MenuPopover } from "../../../ui/MenuPopover";
-import { useVoiceStatusStore } from "./voiceStatusStore";
+import {
+  useVoiceStatusStore,
+  type VoiceStatusSnapshot,
+} from "./voiceStatusStore";
 import {
   cancelVoiceModelDownload,
   ensureVoiceDownloadListener,
@@ -14,9 +17,35 @@ import {
   openVoiceSettings,
   startVoiceModelDownload,
 } from "./voiceDownloadActions";
-import { invokeNative } from "../../../ports/nativeInvoke";
-import { refreshVoiceStatus } from "./voiceStatusRefresh";
+import { invokeNative, isTauriRuntime } from "../../../ports/nativeInvoke";
 import "./voice-unready-popover.css";
+
+export async function refreshVoiceStatus(invoke: typeof invokeNative) {
+  if (!isTauriRuntime()) {
+    useVoiceStatusStore.setState({
+      loaded: true,
+      supported: false,
+      ready: false,
+      downloading: false,
+    });
+    return null;
+  }
+  try {
+    const s = await invoke<VoiceStatusSnapshot>("get_voice_status");
+    useVoiceStatusStore.setState({
+      loaded: true,
+      supported: s.supported,
+      ready: s.ready,
+      downloading: s.downloading,
+      downloadProgress: s.downloadProgress,
+      snapshot: s,
+    });
+    return s;
+  } catch {
+    useVoiceStatusStore.setState({ loaded: true });
+    return null;
+  }
+}
 
 const refreshAfterDownload = () => refreshVoiceStatus(invokeNative);
 

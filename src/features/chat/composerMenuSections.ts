@@ -19,7 +19,7 @@ const sectionLabels = {
 
 /** What a row needs before it acts. Undeclared rows, and every catalog
  * command, need a live session: the requirement fails closed. */
-export type ComposerRowRequirement = "session" | "none";
+type ComposerRowRequirement = "session" | "none";
 
 const sourceLabels = {
   builtin: "Commands",
@@ -43,7 +43,7 @@ export interface ComposerNativeRow {
   content: ReactNode;
 }
 
-export type ComposerMenuRow =
+type ComposerMenuRow =
   | ComposerNativeRow
   | { kind: "command"; id: string; command: AvailableAcpCommand };
 

@@ -6,7 +6,7 @@ import {
 } from "../../../domain/harnessBrowseUrl";
 import { harnessBrowseOwner } from "../../../shared/state/harnessBrowseOwner";
 import { ChatFileChip } from "./FileChip";
-import { chatFileChipBasename } from "./chatFileChip";
+import { chatFileChipBasename } from "./FileChip";
 import { ChatCodeBlock } from "./ChatCodeBlock";
 import { readableErrorText } from "./statusSemantics";
 import type { AgentArtifactOpenIntent } from "../../../domain/agentArtifact";

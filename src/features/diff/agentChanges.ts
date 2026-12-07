@@ -26,9 +26,8 @@ type GitChangeStatus =
 export { latestCurrentSessionTurn };
 export type { OpenReviewInEditorFile, OpenReviewInEditorPayload };
 export type ChangesScope = "thisTurn" | "thisChat" | "unstaged" | "staged";
-export type ChangeStatusBadge = "A" | "M" | "D" | "R" | "U";
-export type ChangesEntrySource =
-  "snapshot" | "shellEdit" | "unstaged" | "staged";
+type ChangeStatusBadge = "A" | "M" | "D" | "R" | "U";
+type ChangesEntrySource = "snapshot" | "shellEdit" | "unstaged" | "staged";
 
 export type ChangesEntry = {
   resource: ResourceRef;

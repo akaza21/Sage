@@ -4,7 +4,7 @@ import {
 } from "../../app/chatAccessDraftPort";
 import { useWorkbenchStore } from "../../app/store";
 import { isTauriRuntime } from "../../ports/nativeInvoke";
-import { nativePromptAttachments as port } from "../../ports/nativePromptAttachments";
+import { nativePromptAttachments as port } from "../../ports/nativePasswordsPort";
 import type { PromptChatOwner } from "../../ports/promptAttachments";
 
 /** Where the last handoff put a draft's files, so its failed send can take

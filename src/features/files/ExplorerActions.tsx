@@ -1,30 +1,20 @@
 import { useWorkbenchStore } from "../../app/store";
 import { selectOpenProject } from "../../app/workbenchSelectors";
 import { childResource } from "../../domain/resourceIdentity";
+import { lucideIcon } from "../../ui/leanIconCore";
 import { RefreshCw } from "../../ui/leanIcons";
 import { ExplorerActionMenu } from "./ExplorerActionMenu";
-import { displayRootName, resourceFromKey } from "./explorerRootHelpers";
+import {
+  displayRootName,
+  resourceFromKey,
+} from "./explorerActionDialogController";
 import { NewFileControl, NewFolderControl } from "./NewFileControl";
 import { explorerCreateParent } from "./newFileContract";
 
-function CollapseAllIcon() {
-  return (
-    <svg
-      width="14"
-      height="14"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.75"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="m7 20 5-5 5 5" />
-      <path d="m7 4 5 5 5-5" />
-    </svg>
-  );
-}
+const CollapseAllIcon = lucideIcon("chevrons-down-up", [
+  "m7 20 5-5 5 5",
+  "m7 4 5 5 5-5",
+]);
 
 export function ExplorerActions() {
   const project = useWorkbenchStore(selectOpenProject);
@@ -37,7 +27,6 @@ export function ExplorerActions() {
   const activeTabId = useWorkbenchStore((state) => state.activeTabId);
   const listings = useWorkbenchStore((state) => state.directoryListings);
   const expanded = useWorkbenchStore((state) => state.expandedDirectories);
-  const loadDirectory = useWorkbenchStore((state) => state.loadDirectory);
   const parent = project
     ? explorerCreateParent(
         project,
@@ -62,6 +51,7 @@ export function ExplorerActions() {
 
   const refreshExplorer = () => {
     if (!project || projectTransitioning) return;
+    const loadDirectory = useWorkbenchStore.getState().loadDirectory;
     for (const root of project.roots) {
       if (root.availability === "available") {
         void loadDirectory(childResource(root.id), true);
@@ -100,7 +90,7 @@ export function ExplorerActions() {
         disabled={!hasExpanded || projectTransitioning}
         onClick={collapseAllFolders}
       >
-        <CollapseAllIcon />
+        <CollapseAllIcon size={14} aria-hidden="true" />
       </button>
       <ExplorerActionMenu />
     </div>

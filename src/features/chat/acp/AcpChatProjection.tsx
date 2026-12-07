@@ -13,7 +13,7 @@ import "./acp-activity-details.css";
 import "./acp-chat-activities.css";
 import "./acp-chat.css";
 import "./acp-child-activity.css";
-import { turnViews } from "../turnViewLoader";
+import { turnViews } from "../newProjectChat";
 
 type AcpChatProjectionProps = {
   page: AcpChatPage;

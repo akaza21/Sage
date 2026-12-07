@@ -6,7 +6,7 @@ import { sessionRailUnreadVisible } from "../features/chat/acp/sessionRail";
 import { useAgentRailInteractions } from "./agentRailInteractions";
 import { ProjectChatRailGlyph } from "./ProjectChatRailGlyph";
 import { useParentChatStatus } from "../shared/state/sideChatState";
-import { useRailChatId } from "./useRailChatId";
+import { useRailChatId } from "./agentRailViewPrefs";
 import {
   agentRailTrailingState,
   type AgentRailTrailingState,

@@ -3,8 +3,8 @@ import { errorMessage } from "../../../domain/errors";
 import {
   isRootRepository,
   rootRepositoryStatus,
-  sameRepository,
-} from "../../../domain/repositoryInventory";
+  sameInventoryRepository,
+} from "../../../domain/repository";
 import { getWorkbenchPorts } from "../../../ports/workbenchRuntime";
 import {
   matchesProjectIntent,
@@ -100,7 +100,7 @@ export const createRepositoryInventorySlice: StateCreator<
       const selected = s.selectedRepository;
       const kept =
         selected !== null &&
-        result.refs.some((r) => sameRepository(r, selected));
+        result.refs.some((r) => sameInventoryRepository(r, selected));
       const nextSelected = kept ? selected : (result.refs[0] ?? null);
       const keepStatus = background && kept;
       set({
@@ -141,12 +141,12 @@ export const createRepositoryInventorySlice: StateCreator<
       matchesProjectIntent(s, gen, projectId) &&
       s.nativeTransitionEpoch === epoch &&
       s.repositoryStatusRequestGeneration === reqGen &&
-      sameRepository(s.selectedRepository, repository);
+      sameInventoryRepository(s.selectedRepository, repository);
     const rootStatus = rootRepositoryStatus(repository, s0.repositories.roots);
     const quiet =
       options?.background === true &&
       !isRootRepository(repository) &&
-      sameRepository(s0.selectedRepository, repository) &&
+      sameInventoryRepository(s0.selectedRepository, repository) &&
       s0.selectedRepositoryStatus !== null;
     set(
       quiet
@@ -174,7 +174,7 @@ export const createRepositoryInventorySlice: StateCreator<
         !isCurrent() ||
         result.projectId !== projectId ||
         result.transitionEpoch !== epoch ||
-        !sameRepository(result.ref, repository)
+        !sameInventoryRepository(result.ref, repository)
       )
         return;
       set({

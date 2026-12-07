@@ -1,4 +1,4 @@
-import { getChatSlice } from "./state/selectors";
+import { getChatSlice } from "../../app/store";
 import {
   MAX_IMAGE_UPLOAD_BYTES,
   imageUploadLimitMessage,

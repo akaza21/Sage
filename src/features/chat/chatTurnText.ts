@@ -5,7 +5,7 @@ import { terminalTurnStates } from "./acp/statusSemantics";
 
 type TextItem = Extract<AcpItem, { kind: "text" }>;
 
-export interface ChatTextSegment {
+interface ChatTextSegment {
   text: string;
   bullet: boolean;
 }

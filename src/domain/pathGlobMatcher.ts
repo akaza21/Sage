@@ -1,5 +1,4 @@
-import { validPathGlob } from "./pathGlob";
-
+import { validPathGlob } from "./editorSettingsCatalogue";
 export type PathGlobMatcher = (path: string) => boolean;
 
 /** `*` and `?` within one name, with one backtrack point: linear per retry, never exponential. */

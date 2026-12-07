@@ -8,14 +8,17 @@ import type { EditorDocument } from "../../domain/workbench";
 import { createBrowserWorkbenchPorts } from "../../../tests/ui/simulator/browserWorkbenchPorts";
 import type { EditorPort } from "../../ports/workbenchPorts";
 import {
+  getWorkbenchPorts,
+  resetWorkbenchPortsForTests,
+} from "../../ports/workbenchRuntime";
+import {
   type ActiveEditorState,
-  bindFileEditorController,
   type EditorStateBridge,
   getFileEditorController,
 } from "./fileEditorController";
-import { registerSaveFormatting } from "./saveFormatting";
 import {
   EDITOR_AUTO_SAVE_DELAY_MS,
+  registerSaveFormatting,
   useFileEditorLifecycle,
 } from "./useFileEditorLifecycle";
 
@@ -54,15 +57,21 @@ function fakeEditorPort(): EditorPort {
   } as EditorPort;
 }
 
+function bindEditorPort(editor: EditorPort) {
+  getWorkbenchPorts().editor = editor;
+  return getFileEditorController();
+}
+
 afterEach(() => {
   vi.useRealTimers();
+  resetWorkbenchPortsForTests();
   useEditorSettingsStore.setState({ settings: DEFAULT_EDITOR_SETTINGS });
 });
 
 describe("file editor controller seam", () => {
   it("bounds native load and recovery diagnostics before retaining them", async () => {
     const editor = fakeEditorPort();
-    const controller = bindFileEditorController(editor);
+    const controller = bindEditorPort(editor);
     let active: ActiveEditorState = controller.ready(document);
     const bridge: EditorStateBridge = {
       getActiveEditor: () => active,
@@ -102,7 +111,7 @@ describe("file editor controller seam", () => {
       document,
     });
     vi.mocked(editor.discardEditorBuffer).mockResolvedValue(document);
-    const controller = bindFileEditorController(editor);
+    const controller = bindEditorPort(editor);
     let activeEditor = controller.ready(document);
     const editorState: EditorStateBridge = {
       getActiveEditor: () => activeEditor,
@@ -162,7 +171,7 @@ describe("file editor controller seam", () => {
         dirty: true,
       }),
     );
-    const controller = bindFileEditorController(editor);
+    const controller = bindEditorPort(editor);
     let activeEditor = controller.ready(document);
     const dirtyUpdates: (boolean | undefined)[] = [];
     const editorState: EditorStateBridge = {
@@ -211,7 +220,7 @@ describe("file editor controller seam", () => {
       rootId: "root-controller-seam",
       relativePath: "notes/bounded.txt",
     };
-    const controller = bindFileEditorController(editor);
+    const controller = bindEditorPort(editor);
     let activeEditor: ActiveEditorState | null = null;
     const dirtyUpdates: boolean[] = [];
     const bridge: EditorStateBridge = {
@@ -308,7 +317,7 @@ describe("file editor controller seam", () => {
         "files.insertFinalNewline": true,
       },
     });
-    const controller = bindFileEditorController(editor);
+    const controller = bindEditorPort(editor);
     let activeEditor = controller.ready(document);
     const bridge: EditorStateBridge = {
       getActiveEditor: () => activeEditor,
@@ -328,7 +337,7 @@ describe("file editor controller seam", () => {
   it("auto-saves dirty editable documents after the delay when enabled and skips read-only views", async () => {
     vi.useFakeTimers();
     const editor = fakeEditorPort();
-    const controller = bindFileEditorController(editor);
+    const controller = bindEditorPort(editor);
     const loadEditor = vi.fn(async () => undefined);
     const flushActiveEditor = vi.fn(async () => undefined);
     const saveActiveEditor = vi.fn(async () => true);

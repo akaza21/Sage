@@ -19,14 +19,14 @@ import {
 import { ComposerTurnControl } from "./ComposerTurnControl";
 import { composerAvailability } from "./ComposerAvailabilityNotice";
 import { SIGN_IN_PHASES } from "./composerDisabledReason";
-import { useComposerFiles } from "./useComposerFiles";
+import { useComposerFiles } from "./ChatHome";
 import { AttachmentsPart, GoalPart, QueuedRows } from "./lazyParts";
 import { LocationPart, NoticePart, SlashPart } from "./composerLazyParts";
 import { TranscriptPart } from "./transcriptLazy";
 import { useBoundGoalDetails } from "./useBoundGoalDetails";
 import { useComposerImageInput } from "./useComposerImageInput";
 import { ComposerPasteSlot } from "./ComposerPastePart";
-import { useComposerPaste } from "./useComposerPaste";
+import { useComposerPaste } from "./transcriptSummary";
 
 export function ChatComposerRegion(props: ChatComposerRegionProps) {
   const {

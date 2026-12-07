@@ -8,7 +8,7 @@ import {
   type BrowserPopupIntent,
   type BrowserPopupOpen,
 } from "../ports/nativeBrowserPort";
-import { browserTabTitle } from "../domain/browserTabTitle";
+import { browserTabTitle } from "../domain/browserOperation";
 import { matchesProjectIntent } from "./projectIntent";
 import { positionTab } from "./tabState";
 import type { WorkbenchState } from "./storeTypes";
@@ -16,7 +16,7 @@ import { reconcileNativeClosedBrowserTabs } from "./tabClosing";
 
 /** A Windows native child is already a live hidden page holding a tab slot;
  * release it whenever the chrome will not adopt it. */
-export async function abandonNativePopup(intent: BrowserPopupIntent) {
+async function abandonNativePopup(intent: BrowserPopupIntent) {
   const child = intent.nativeTabId;
   if (typeof child === "string")
     await browserPopupAbandon(intent.id, intent.openerTabId, child);
@@ -33,7 +33,7 @@ async function abandonOpenedPopup(
   if (inserted) reconcileNativeClosedBrowserTabs(set, get, [opened.tabId]);
 }
 
-export function popupAdoption(
+function popupAdoption(
   set: StoreApi<WorkbenchState>["setState"],
   get: StoreApi<WorkbenchState>["getState"],
   intent: BrowserPopupIntent,

@@ -1,4 +1,4 @@
-import type { ArtifactSummary } from "../../domain/artifactSummary";
+import type { ArtifactSummary } from "../../domain/projectNameOption";
 import { openAgentPaneView } from "../../shared/state/agentPaneViewOpen";
 import type { InlineFormat, MarkdownPreviewDocument } from "../files";
 

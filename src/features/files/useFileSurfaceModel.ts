@@ -12,7 +12,7 @@ import { useWorkbenchStore } from "../../app/store";
 import { resourceKey, sameResource } from "../../domain/resourceIdentity";
 import type { WorkbenchTab } from "../../domain/workbench";
 import { MAX_FIND_QUERY_LENGTH, contentText } from "./editorContent";
-import { isLargeFileContent } from "./largeFileMode";
+import { isLargeFileContent } from "./fileSurfaceCommandBus";
 import { useEditorExternalWatch } from "./editorExternalWatch";
 import type { EditorAdapterHandle } from "./EditorAdapter";
 import type { FindControl, FindOpenRequest } from "./FileFindBar";
@@ -21,8 +21,10 @@ import {
   getFileEditorController,
   type EditorStateBridge,
 } from "./fileEditorController";
-import { registerSaveFormatting } from "./saveFormatting";
-import { useFileEditorLifecycle } from "./useFileEditorLifecycle";
+import {
+  registerSaveFormatting,
+  useFileEditorLifecycle,
+} from "./useFileEditorLifecycle";
 
 registerSaveFormatting();
 

@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
-import { IconButton } from "../ui/IconButton";
+import { IconButton } from "../ui/QuestionBadgeIcon";
 import { useWorkbenchStore } from "../app/store";
 import {
   closeUserTerminal,
@@ -11,8 +11,18 @@ import {
   type UserTerminalSession,
 } from "../services/userTerminalDesktop";
 import { LazyModuleBoundary } from "../ui/LazyModuleBoundary";
-import { forScope } from "./terminalScope";
 import { ChevronDown, Plus, TerminalSquare, X } from "../ui/leanIcons";
+
+/** `a` when it is for exactly the native scope `b`, otherwise null. */
+export const forScope = <T extends UserTerminalScope>(
+  a: T | null | undefined,
+  b: UserTerminalScope,
+) =>
+  a?.projectId === b.projectId &&
+  a.projectGeneration === b.projectGeneration &&
+  (a.chatId ?? null) === (b.chatId ?? null)
+    ? a
+    : null;
 
 const loadTerminalView = () =>
   Promise.all([import("./TerminalDock"), import("./TerminalContextMenu")]).then(

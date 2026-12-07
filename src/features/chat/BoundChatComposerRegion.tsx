@@ -2,7 +2,7 @@ import { useCallback, type FormEvent } from "react";
 import { ChatComposerRegion } from "./ChatComposerRegion";
 import type { ChatComposerRegionProps } from "./chatComposerRegionProps";
 import { SESSION_PROMPT_REFUSAL, sizeReason } from "./composerDisabledReason";
-import { usePreloadComposerChunks } from "./composerPreload";
+import { usePreloadComposerChunks } from "./composerLazyParts";
 import { useBoundComposerText } from "./useBoundChatComposer";
 
 export interface ComposerSizingInputs {

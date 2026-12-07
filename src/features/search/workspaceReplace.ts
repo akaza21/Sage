@@ -32,7 +32,7 @@ export interface ReplaceFileProblem {
   message: string;
 }
 
-export interface ReplaceFilePreview {
+interface ReplaceFilePreview {
   resource: ResourceRef;
   fingerprint: string;
   count: number;
@@ -79,7 +79,7 @@ export interface WorkspaceReplaceGateway {
   }): Promise<TextReplaceResult>;
 }
 
-export type ReplaceTarget =
+type ReplaceTarget =
   | { kind: "disk"; fingerprint: string }
   /** The editor showing the File, as one undoable edit. */
   | { kind: "editor"; text: string; content: string }

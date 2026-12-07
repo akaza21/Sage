@@ -3,7 +3,6 @@ import { useId, useRef, useState, type RefObject } from "react";
 import type { PromptPick } from "../../ports/promptAttachments";
 import { MenuPopover } from "../../ui/MenuPopover";
 import { attachRefusal as refusal } from "./composerAttachRefusal";
-import { ComposerImageInput } from "./ComposerImageInput";
 import type { PickedImages } from "./pastedTextTypes";
 import { pickedImages } from "./pickedImages";
 import { imagesOffered, type ImageAction } from "./useComposerImageInput";
@@ -114,5 +113,32 @@ export function ComposerAttach({
         </MenuPopover>
       ) : null}
     </>
+  );
+}
+
+function ComposerImageInput({
+  inputRef,
+  disabled,
+  onChoose,
+}: {
+  inputRef: RefObject<HTMLInputElement | null>;
+  disabled: boolean;
+  onChoose: (files: File[]) => void;
+}) {
+  return (
+    <input
+      ref={inputRef}
+      className="sr-only"
+      type="file"
+      aria-label="Choose images"
+      accept="image/png,image/jpeg"
+      multiple
+      tabIndex={-1}
+      disabled={disabled}
+      onChange={(event) => {
+        onChoose(Array.from(event.target.files ?? []));
+        event.target.value = "";
+      }}
+    />
   );
 }

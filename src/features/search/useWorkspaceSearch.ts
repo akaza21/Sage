@@ -10,7 +10,10 @@ import {
 import { useEditorSettingsStore } from "../../app/editorSettingsStore";
 import { utf8ByteLength } from "../../domain/text";
 import { subscribeWorkspaceNotifySearch } from "../../shared/state/workspaceNotifyBus";
-import { sameSearchSettings, searchSettingFields } from "./searchSettings";
+import {
+  sameSearchSettings,
+  searchSettingFields,
+} from "./workspaceSearchLimits";
 import type {
   WorkspaceSearchGateway,
   WorkspaceSearchResponse,
@@ -18,7 +21,7 @@ import type {
 import { loadWorkspaceSearchChecks } from "./workspaceSearchDesktop";
 import { WORKSPACE_SEARCH_LIMITS } from "./workspaceSearchLimits";
 
-export type WorkspaceSearchPhase = "idle" | "searching" | "results" | "error";
+type WorkspaceSearchPhase = "idle" | "searching" | "results" | "error";
 
 export interface WorkspaceSearchState {
   phase: WorkspaceSearchPhase;

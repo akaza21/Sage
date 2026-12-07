@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { AgentDiffRef } from "./agentDiff";
 import {
-  attachedContextsEqual,
+  attachedContextKey,
   diffLineCommentContext,
   MAX_ATTACHED_CONTEXT_NOTE_BYTES,
   MAX_ATTACHED_CONTEXTS_PER_TURN,
@@ -169,12 +169,14 @@ describe("attached diff context", () => {
     }
   });
 
-  it("compares captured lists exactly for clear and restore safety", () => {
+  it("keys diff line comment contexts deterministically by content", () => {
     const context = diffLineCommentContext(ref, "new", 3, 3, "note");
-    expect(attachedContextsEqual([context], [{ ...context }])).toBe(true);
-    expect(
-      attachedContextsEqual([context], [{ ...context, note: "other" }]),
-    ).toBe(false);
+    expect(attachedContextKey(context)).toBe(
+      attachedContextKey({ ...context }),
+    );
+    expect(attachedContextKey(context)).not.toBe(
+      attachedContextKey({ ...context, note: "other" }),
+    );
   });
 });
 

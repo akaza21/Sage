@@ -1,3 +1,7 @@
+import type { ComponentProps } from "react";
+import { lazyParts } from "../../ui/lazyPartsFactory";
+import type * as HarnessNoticeChunk from "./HarnessDiscoveryNotice";
+import type * as ProjectScopeChunk from "./ProjectScopeChip";
 import { useEffect, type RefObject } from "react";
 
 import { useDismissLayer } from "../../ui/dismissLayer";
@@ -29,5 +33,31 @@ export function ComposerMenuLoading({
     <span className="sr-only" role="status">
       Loading options…
     </span>
+  );
+}
+
+export const HarnessNoticePart = lazyParts<typeof HarnessNoticeChunk>(
+  () => import("./HarnessDiscoveryNotice"),
+);
+
+export function LazyHarnessNotice(
+  props: ComponentProps<typeof HarnessNoticeChunk.HarnessDiscoveryNotice>,
+) {
+  return <HarnessNoticePart part="HarnessDiscoveryNotice" {...props} />;
+}
+
+const ScopePart = lazyParts<typeof ProjectScopeChunk>(
+  () => import("./ProjectScopeChip"),
+);
+
+export function ProjectScopeChip(
+  props: ComponentProps<typeof ProjectScopeChunk.ProjectScopeChip>,
+) {
+  return (
+    <ScopePart
+      part="ProjectScopeChip"
+      {...props}
+      fallback={props.projectName}
+    />
   );
 }

@@ -3,8 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   isRootRepository,
   repositoryKey,
-  sameRepository,
-} from "./repositoryInventory";
+  sameInventoryRepository,
+} from "./repository";
 
 describe("repository inventory identity", () => {
   it("keeps the empty relative path as the root repository identity", () => {
@@ -13,6 +13,6 @@ describe("repository inventory identity", () => {
 
     expect(isRootRepository(root)).toBe(true);
     expect(repositoryKey(root)).toBe("root-a\u0000");
-    expect(sameRepository(root, nested)).toBe(false);
+    expect(sameInventoryRepository(root, nested)).toBe(false);
   });
 });

@@ -34,7 +34,7 @@ export const HUNK_ADDED = 0;
 export const HUNK_MODIFIED = 1;
 export const HUNK_DELETED = 2;
 export const HUNK_FIELDS = 5;
-export const MAX_GUTTER_HUNKS = 2_000;
+const MAX_GUTTER_HUNKS = 2_000;
 
 interface Tracked {
   base: readonly string[];
@@ -44,7 +44,7 @@ interface Tracked {
   doc: string;
 }
 
-export function splitLines(text: string): string[] {
+function splitLines(text: string): string[] {
   return text.split(/\r\n|\r|\n/);
 }
 

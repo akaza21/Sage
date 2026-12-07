@@ -5,7 +5,7 @@ import {
 } from "../../domain/settingsNavigation";
 import { ModalDialog } from "../../ui/ModalDialog";
 import { X } from "../../ui/leanIcons";
-import { useDocumentVisible } from "../../ui/useDocumentVisible";
+import { useDocumentVisible } from "../../ui/useRetainedElement";
 import "./agent-settings.css";
 import { UnifiedSettingsBody } from "./UnifiedSettingsBody";
 import {

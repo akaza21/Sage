@@ -1,9 +1,9 @@
+import { editorLanguageForPath } from "../files";
 import { useEffect, useState } from "react";
 import { useWorkbenchStore } from "../../app/store";
-import { type ResourceRef } from "../../domain/resource";
+import { type ResourceRef } from "../../domain/resourceIdentity";
 import { contentText, type EditorContent } from "../files";
-import { outlineAvailability } from "./outlineAvailability";
-import { type SyntaxOutline } from "./syntaxOutline";
+import type { OutlineSymbolKind, SyntaxOutline } from "./syntaxOutline";
 
 const OUTLINE_SETTLE_MS = 200;
 
@@ -91,4 +91,31 @@ export function useSyntaxOutline(): ActiveOutline | null {
   }, []);
 
   return active;
+}
+
+const MAX_OUTLINE_SOURCE_CHARS = 1024 * 1024;
+
+type OutlineAvailability = "available" | "unsupported" | "too-large";
+
+function outlineAvailability(
+  path: string,
+  length: number,
+): OutlineAvailability {
+  const language = editorLanguageForPath(path);
+  if (language === "plain" || language === "html") return "unsupported";
+  return length > MAX_OUTLINE_SOURCE_CHARS ? "too-large" : "available";
+}
+
+type OutlineCardKind =
+  | "Function"
+  | "Class"
+  | "Type"
+  | "Variable"
+  | "Module"
+  | "Heading"
+  | "Property"
+  | "Rule";
+
+export function outlineKindLabel(kind: OutlineSymbolKind): OutlineCardKind {
+  return (kind[0].toUpperCase() + kind.slice(1)) as OutlineCardKind;
 }

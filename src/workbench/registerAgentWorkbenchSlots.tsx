@@ -2,7 +2,7 @@ import {
   registerWorkbenchSlots,
   type PlanItem,
 } from "../shared/state/workbenchSlots";
-import { AgentNavigationPart } from "./agentNavigationLazy";
+import { AgentNavigationPart } from "./agentTaskHeaderLazy";
 import { AgentTaskResourcesPart } from "./agentTaskHeaderLazy";
 
 function PlanSummaryChipSlot({ item }: { item: PlanItem }) {

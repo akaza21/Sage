@@ -2,14 +2,15 @@ import { describe, expect, it } from "vitest";
 import {
   clampDeviceSide,
   deviceArea,
+  DEVICE_PRESETS,
   drawnDeviceSize,
   fitScalePercent,
   MAX_DEVICE_SIDE,
   MIN_DEVICE_SIDE,
   responsiveDevice,
   rotateDevice,
+  selectDevicePreset,
 } from "./browserDevice";
-import { DEVICE_PRESETS, selectDevicePreset } from "./browserDevicePresets";
 
 describe("device geometry", () => {
   it("keeps an 18 px gutter beside and below the device", () => {

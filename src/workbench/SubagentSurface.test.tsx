@@ -6,7 +6,6 @@ import {
   useSubagentPaneStore,
 } from "../app/subagentPaneStore";
 import type { AcpChatPage } from "../domain/acp";
-import { subagentAge } from "./SubagentResourceRows";
 import { SubagentSurface } from "./SubagentSurface";
 
 const readChild = vi.hoisted(() => vi.fn());
@@ -61,17 +60,6 @@ describe("SubagentSurface chrome and transcript", () => {
       sessions: [],
       turns: [{ id: "turn", sessionId: "session", activities: [], items }],
     }) as unknown as AcpChatPage;
-
-  it("formats active seconds, settled `just now`, then minutes, hours and days", () => {
-    expect(subagentAge(10_000, 10_400, true)).toBe("0s");
-    expect(subagentAge(10_000, 69_000, true)).toBe("59s");
-    expect(subagentAge(10_000, 20_000, false)).toBe("just now");
-    expect(subagentAge(0, 5 * 60_000, false)).toBe("5m");
-    expect(subagentAge(0, 5 * 60_000, true)).toBe("5m");
-    expect(subagentAge(0, 3 * 3_600_000, false)).toBe("3h");
-    expect(subagentAge(0, 49 * 3_600_000, false)).toBe("2d");
-    expect(subagentAge(5_000, 1_000, true)).toBe("0s");
-  });
 
   it("renders clean sticky header with no duplicate Full View button, no Back arrow, no starburst, and no fake composer", () => {
     const current = page([

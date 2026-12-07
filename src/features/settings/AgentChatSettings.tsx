@@ -1,6 +1,6 @@
 import { useId } from "react";
 import { useWorkbenchStore } from "../../app/store";
-import { useSessionAccessSelection } from "../../app/useSessionAccessSelection";
+import { useSessionAccessSelection } from "../../app/chatAccessDraftPort";
 import { harnessAvailability } from "../../domain/harnessAvailability";
 import { LazyHarnessNotice } from "../chat";
 import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";

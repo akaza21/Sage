@@ -317,14 +317,37 @@ if (isMain) {
   const args = new Set(process.argv.slice(2));
   const current = await measureAreas(rootDir);
   const baselinePath = path.join(rootDir, BASELINE_FILE);
-  if (args.has("--update")) {
-    await writeFile(
-      baselinePath,
-      `${JSON.stringify(current, null, 2)}\n`,
-      "utf8",
-    );
+  if (args.has("--update") || args.has("--tighten")) {
+    let next = current;
+    if (args.has("--tighten") && existsSync(baselinePath)) {
+      const prev = JSON.parse(await readFile(baselinePath, "utf8"));
+      const areas = Object.fromEntries(
+        Object.entries(current.areas).map(([area, counts]) => {
+          const base = prev.areas?.[area] ?? counts;
+          return [
+            area,
+            {
+              production:
+                base.production - counts.production > MAX_PRODUCTION_GROWTH
+                  ? counts.production
+                  : base.production,
+              test: counts.test,
+            },
+          ];
+        }),
+      );
+      next = {
+        areas,
+        totalProduction: Object.values(areas).reduce(
+          (sum, area) => sum + area.production,
+          0,
+        ),
+        totalTest: current.totalTest,
+      };
+    }
+    await writeFile(baselinePath, `${JSON.stringify(next, null, 2)}\n`, "utf8");
     console.log(`Updated ${BASELINE_FILE}`);
-    console.log(formatDeltaReport(current, current));
+    console.log(formatDeltaReport(current, next));
   } else {
     const baseline = JSON.parse(await readFile(baselinePath, "utf8"));
     const report = formatDeltaReport(current, baseline);

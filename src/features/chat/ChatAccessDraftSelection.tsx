@@ -8,7 +8,7 @@ import {
   PERMISSIVE_ACCESS,
   useChatAccessStore,
 } from "../../app/sessionAccessActions";
-import { useSessionAccessSelection } from "../../app/useSessionAccessSelection";
+import { useSessionAccessSelection } from "../../app/chatAccessDraftPort";
 import {
   sessionAccessModeCandidates,
   type SessionAccessMode,

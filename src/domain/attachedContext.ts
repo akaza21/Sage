@@ -41,7 +41,7 @@ export const MAX_ATTACHED_CONTEXT_NOTE_BYTES = 4 * 1024;
  * parity test that reads this file.
  */
 /** Mirrors `STORED_IMAGE_BYTES`: a stored image, for any harness. */
-export const MAX_OUTGOING_IMAGE_BYTES = 4 * 1024 * 1024;
+const MAX_OUTGOING_IMAGE_BYTES = 4 * 1024 * 1024;
 /** Mirrors `PROMPT_IMAGE_COUNT`. */
 export const MAX_PROMPT_IMAGES = 4;
 /** Mirrors `IMAGE_UPLOAD_BYTES`: an attached file before Sage normalises it. */
@@ -346,19 +346,6 @@ export function attachedContextKey(context: AttachedContext): string {
     context.endLine,
     context.note,
   ]);
-}
-
-export function attachedContextsEqual(
-  left: readonly AttachedContext[],
-  right: readonly AttachedContext[],
-): boolean {
-  return (
-    left.length === right.length &&
-    left.every(
-      (context, index) =>
-        attachedContextKey(context) === attachedContextKey(right[index]),
-    )
-  );
 }
 
 export function attachContextToDraft(

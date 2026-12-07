@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import { IconButton } from "./IconButton";
+import { IconButton } from "./QuestionBadgeIcon";
 
 describe("IconButton", () => {
   it("leaves its name to the shared tooltip instead of a native title", () => {

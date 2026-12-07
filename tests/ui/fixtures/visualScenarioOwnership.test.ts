@@ -24,7 +24,6 @@ import {
   applyBrowseIntent,
   browseSessionForOwner,
   clearBrowseSessions,
-  listBrowseSessions,
   setHarnessBrowseOwner,
   type HarnessBrowseOwner,
 } from "../../../src/features/preview/harnessBrowse";
@@ -594,7 +593,6 @@ describe("visual scenario surface ownership", () => {
     const owner = harnessBrowseOwner();
     if (!owner) throw new Error("Preview fixture browse owner was absent.");
     expect(browseSessionForOwner(owner)?.href).toBe(VISUAL_PREVIEW_URL);
-    expect(listBrowseSessions()).toHaveLength(1);
   });
 
   it("keeps Preview selected when a late Chat subscription replays its StrictMode cleanup (R3-13)", async () => {

@@ -1,7 +1,7 @@
 import type { ResourceRef } from "../../domain/workbench";
 import { isRecord } from "../../domain/guards";
 import { MAX_GLOBS } from "../../domain/editorSettingsCatalogue";
-import { validPathGlob } from "../../domain/pathGlob";
+import { validPathGlob } from "../../domain/editorSettingsCatalogue";
 import { utf8ByteLength } from "../../domain/text";
 import { WORKSPACE_SEARCH_LIMITS } from "./workspaceSearchLimits";
 import {

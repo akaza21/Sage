@@ -1,8 +1,31 @@
 import { useWorkbenchStore } from "../../app/store";
 import type { ResourceRef } from "../../domain/workbench";
-import { GitDecorationBadge } from "./GitDecorationBadge";
-import { resourceGitDecoration } from "./gitDecorations";
+import {
+  gitDecorationAt,
+  resourceGitDecoration,
+  rootGitDecorations,
+  type GitDecoration,
+} from "./gitDecorations";
 import "./git-decorations.css";
+
+export { gitDecorationAt, rootGitDecorations };
+
+/** The row's accessible name carries the meaning, so the badge is hidden. */
+export function GitDecorationBadge({
+  decoration,
+}: {
+  decoration: GitDecoration;
+}) {
+  return (
+    <span
+      className={`git-badge git-tone--${decoration.tone}`}
+      title={decoration.label}
+      aria-hidden="true"
+    >
+      {decoration.badge}
+    </span>
+  );
+}
 
 export function GitTabTitle({
   title,

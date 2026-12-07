@@ -51,18 +51,6 @@ export function chatActivityFingerprint(snapshot: ChatLiveSnapshot): string {
   return `${snapshot.statusLabel}:${snapshot.latestText}`;
 }
 
-export function unreadDotVisible(input: {
-  focused: boolean;
-  live: boolean;
-  activityFingerprint: string;
-  seenFingerprint: string | undefined;
-}): boolean {
-  if (input.focused) return false;
-  if (input.live) return true;
-  if (input.activityFingerprint.length === 0) return false;
-  return input.seenFingerprint !== input.activityFingerprint;
-}
-
 export function snapshotIsLive(snapshot: ChatLiveSnapshot): boolean {
   return snapshot.working || snapshot.waiting || snapshot.streaming;
 }

@@ -1,5 +1,5 @@
 import { useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { useGitSlice } from "../features/git/state/selectors";
+import { useGitSlice } from "../features/git/sourceControlActions";
 import type { RootRepositoryStatus } from "../domain/workbench";
 import {
   canCheckoutLocalBranch,

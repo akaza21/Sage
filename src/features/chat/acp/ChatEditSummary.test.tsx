@@ -13,7 +13,7 @@ import { acpDesktop } from "../../../services/acpDesktop";
 import { resourceKey } from "../../../domain/resourceIdentity";
 import { useAgentChangesState } from "../../../shared/state/agentChangesState";
 import { AcpChatPresentation } from "./AcpChatPresentation";
-import * as fileChip from "./chatFileChip";
+import * as fileChip from "./FileChip";
 
 it.each([
   [7, 4, "+11-5", "+7", "+4"],

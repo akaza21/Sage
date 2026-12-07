@@ -1,4 +1,4 @@
-import { getChatSlice } from "./state/selectors";
+import { getChatSlice } from "../../app/store";
 import { decodeBase64 } from "../../domain/text";
 import {
   attachedContextKey,

@@ -1,7 +1,7 @@
 import { render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import { SignInRequiredMessage } from "../harness/HarnessSignInRequiredMessage";
+import { SignInRequiredMessage } from "../harness/HarnessSignInStatus";
 
 describe("SignInRequiredMessage", () => {
   it("names the command only when the harness has one", () => {

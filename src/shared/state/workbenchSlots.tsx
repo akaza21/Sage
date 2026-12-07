@@ -1,4 +1,4 @@
-import type { ComponentType, ReactNode } from "react";
+import { createContext, type ComponentType, type ReactNode } from "react";
 import type { AcpItem } from "../../domain/acp";
 import type { RootRepositoryStatus } from "../../domain/workbench";
 import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";
@@ -39,6 +39,10 @@ export type FileKindIconSlotProps = {
   entryKind?: "file" | "directory" | "symlink";
   size?: number;
 };
+
+/** True in the Editor window: an open File's tab closes for a rename and
+ * reopens at the new name. Elsewhere an open File must be closed first. */
+export const ExplorerReleasesOpenFiles = createContext(false);
 
 export type WorkbenchSlots = {
   PlanSummaryChip: ComponentType<{ item: PlanItem }>;

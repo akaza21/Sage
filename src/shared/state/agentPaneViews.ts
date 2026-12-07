@@ -1,6 +1,6 @@
 import { create } from "zustand";
+import { agentPaneStores } from "./featureAdapters";
 import { useAgentChangesState } from "./agentChangesState";
-import { agentPaneStores } from "./agentPaneHost";
 
 /**
  * Right-pane views that are not workbench tabs: a Chat's diagrams and, once
@@ -8,7 +8,7 @@ import { agentPaneStores } from "./agentPaneHost";
  * output. They are disposable WebView state derived from the transcript, so
  * they stay bounded (see openAgentPaneView) and are never persisted.
  */
-export type AgentPaneViewKind =
+type AgentPaneViewKind =
   | "artifact"
   | "artifactsList"
   | "diagram"

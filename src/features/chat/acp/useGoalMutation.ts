@@ -1,4 +1,4 @@
-import { goalMutations } from "../../../services/acpGoalMutations";
+import { canMutateGoal, goalMutations } from "../../../services/acpGoalDesktop";
 import type { GoalMutationAction } from "../../../domain/acpGoal";
 import { useMemo } from "react";
 import { acpProjectionStoreFor } from "../../../app/acpProjectionRegistry";
@@ -12,7 +12,6 @@ import { createClientIntentFactory } from "./clientIntent";
 import { currentContext } from "./useAcpChatActions";
 import type { AcpActionContext } from "./acpActionController";
 import { sameScope } from "./acpActionProjection";
-import { canMutateGoal } from "./goalMutability";
 
 type Action = GoalMutationAction;
 

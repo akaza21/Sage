@@ -1,20 +1,12 @@
-import type { EditorDocument, ProjectSummary } from "../domain/workbench";
+import type { SettingsPageId } from "../domain/settingsNavigation";
+import { create } from "zustand";
+import type { ProjectSummary } from "../domain/workbench";
 import type { WorkbenchState } from "./storeTypes";
 
 export function selectOpenProject(
   state: WorkbenchState,
 ): ProjectSummary | null {
   return state.project;
-}
-
-export function selectRepositoryStatus(state: WorkbenchState) {
-  return state.repositories;
-}
-
-export function selectActiveChatId(state: WorkbenchState): string | null {
-  const activeTab =
-    state.tabs.find((tab) => tab.id === state.activeTabId) ?? null;
-  return activeTab?.kind === "chat" ? activeTab.id : null;
 }
 
 export function selectProjectSwitchBlocked(state: WorkbenchState): boolean {
@@ -27,19 +19,40 @@ export function selectProjectSwitchBlocked(state: WorkbenchState): boolean {
   );
 }
 
-export function selectAgentSession(state: WorkbenchState): {
-  sessionId: string | null;
-  modelId: string | null;
-} {
-  return {
-    sessionId: state.sessionId,
-    modelId: state.selectedModelId,
-  };
+export const COMPACT_WORKBENCH_QUERY = "(max-width: 760px)";
+
+function isCompactWorkbenchViewport() {
+  return Boolean(window.matchMedia?.(COMPACT_WORKBENCH_QUERY).matches);
 }
 
-export function selectEditorDocument(
-  state: WorkbenchState,
-): EditorDocument | null {
-  const editor = state.activeEditor;
-  return editor?.phase === "ready" ? editor.document : null;
+export function editorNavigationUpdate() {
+  return isCompactWorkbenchViewport() ? { sidebarOpen: false } : undefined;
+}
+
+// Only the open intent survives workbench replacement; the mounted dialog owns
+// its bounded form state and releases it on dismissal.
+export const useProjectCreationState = create(() => ({ open: false }));
+
+export const openProjectCreation = () =>
+  useProjectCreationState.setState({ open: true });
+
+export const closeProjectCreation = () =>
+  useProjectCreationState.setState({ open: false });
+
+/** Type-only import: the page catalogue stays out of startup. */
+export const useSettingsPageRequest = create<{
+  page: SettingsPageId | null;
+  focusSearch: boolean;
+}>(() => ({ page: null, focusSearch: false }));
+
+export function requestSettingsPage(
+  page?: SettingsPageId,
+  options?: { focusSearch?: boolean },
+): void {
+  const focus = !!options?.focusSearch;
+  if (page || focus)
+    useSettingsPageRequest.setState((p) => ({
+      page: page ?? p.page,
+      focusSearch: focus || p.focusSearch,
+    }));
 }
