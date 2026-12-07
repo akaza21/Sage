@@ -152,6 +152,8 @@ export function useAcpStructuralPage(
   const store = acpProjectionStoreFor(chatId ?? null);
   const head = useAcpPageHead(chatId);
   const structure = useStore(store, (state) => acpPageStructureKey(state.page));
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- head and structure key the snapshot
-  return useMemo(() => store.getState().page, [store, head, structure]);
+  return useMemo(
+    () => (head && structure !== null ? store.getState().page : null),
+    [store, head, structure],
+  );
 }

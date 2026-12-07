@@ -140,11 +140,13 @@ const {
   crateUntypedResultErrors,
   isPureDataModule,
   SMALL_TS_FILE_LINE_THRESHOLD,
-  SMALL_TS_FILE_MAX_COUNT,
-  smallTsFileRatchetErrors,
   sourceSecurityErrors,
   testDoubleStructErrors,
 } = await import("./check-policy.mjs");
+import {
+  collectSmallTsFiles,
+  evaluateSmallTsFileRatchet,
+} from "./small-ts-files-ratchet.mjs";
 
 for (const [description, source] of [
   [
@@ -939,12 +941,8 @@ test("crateUntypedResultErrors rejects untyped Result<_, String> and Result<_, (
   );
 });
 
-test("smallTsFileRatchetErrors enforces the <40-line production TS cap and ignores tests, fixtures, and declarations", () => {
+test("smallTsFileRatchetErrors enforces the <40-line production TS cap bidirectionally and ignores tests, fixtures, and declarations", () => {
   assert.equal(SMALL_TS_FILE_LINE_THRESHOLD, 40);
-  assert.ok(
-    SMALL_TS_FILE_MAX_COUNT < 150,
-    `ratchet limit must stay below 150, got ${SMALL_TS_FILE_MAX_COUNT}`,
-  );
   const sample = new Map([
     ["src/app/a.ts", 12],
     ["src/app/b.tsx", 39],
@@ -956,10 +954,30 @@ test("smallTsFileRatchetErrors enforces the <40-line production TS cap and ignor
     ["src/test/helper.ts", 10],
     ["scripts/tool.ts", 6],
   ]);
-  assert.deepEqual(smallTsFileRatchetErrors(sample, 2), []);
-  assert.deepEqual(smallTsFileRatchetErrors(sample, 1), [
-    "Found 2 production TypeScript files with fewer than 40 non-comment lines (ratchet limit 1); fold tiny glue modules into their caller or sibling module.",
-  ]);
+  const measured = collectSmallTsFiles(sample);
+  assert.equal(measured.count, 2);
+  assert.deepEqual(
+    evaluateSmallTsFileRatchet(measured, {
+      threshold: 40,
+      count: 2,
+      files: ["src/app/a.ts", "src/app/b.tsx"],
+    }),
+    [],
+  );
+  const grown = evaluateSmallTsFileRatchet(measured, {
+    threshold: 40,
+    count: 1,
+    files: ["src/app/a.ts"],
+  });
+  assert.equal(grown.length, 1);
+  assert.match(grown[0], /baseline 1, \+1/u);
+  const shrunk = evaluateSmallTsFileRatchet(measured, {
+    threshold: 40,
+    count: 3,
+    files: ["src/app/a.ts", "src/app/b.tsx", "src/app/c.ts"],
+  });
+  assert.equal(shrunk.length, 1);
+  assert.match(shrunk[0], /below baseline 3 \(-1\)/u);
 });
 
 test("expandRustUseTree expands grouped, nested, self, and aliased imports", () => {

@@ -92,3 +92,40 @@ export function pendingSlashCommandHint(
     ? picked.inputHint
     : null;
 }
+
+export type CaughtTerminalCommand = {
+  input: string;
+  name: string;
+  command: string;
+};
+type TerminalCommandCatcher = (caught: CaughtTerminalCommand) => boolean;
+
+// One mounted composer field per chat owns its caught command.
+const catchers = new Map<string, TerminalCommandCatcher>();
+
+export function registerTerminalCommandCatcher(
+  chatId: string,
+  catcher: TerminalCommandCatcher,
+): () => void {
+  catchers.set(chatId, catcher);
+  return () => {
+    if (catchers.get(chatId) === catcher) catchers.delete(chatId);
+  };
+}
+
+/** The send path's hand-off: true when the chat's field took the command. */
+export const catchTerminalCommand = (
+  chatId: string,
+  caught: CaughtTerminalCommand,
+) => !!catchers.get(chatId)?.(caught);
+
+const picks = new Map<string, string>();
+
+export function setPickedCommand(chatId: string, name: string | null) {
+  if (name) picks.set(chatId, name);
+  else picks.delete(chatId);
+}
+
+export function pickedCommandFor(chatId: string): string | undefined {
+  return picks.get(chatId);
+}

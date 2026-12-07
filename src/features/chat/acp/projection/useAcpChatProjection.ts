@@ -1,4 +1,4 @@
-import { useContext, useEffect, useLayoutEffect, useMemo } from "react";
+import { useContext, useEffect, useLayoutEffect } from "react";
 import { useStore } from "zustand";
 import { useShallowRead } from "../../../../app/acp/acpPageSelectors";
 
@@ -260,9 +260,8 @@ export function useAcpChatProjection<T>(
     mode === "read" && !live && projectId && resolvedChatId
       ? (peekCachedAcpPage(projectId, resolvedChatId)?.page ?? null)
       : null;
-  // Keyed on the cached page's identity, so a re-render keeps the read stable.
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- select is a read
-  const cached = useMemo(() => select(cachedPage), [cachedPage]);
+  // Stabilize derived reads across re-renders when reading from cache.
+  const cached = useShallowRead(select)(cachedPage);
 
   if (!enabled || projectTransitioning || !projectId || !resolvedChatId) {
     return null;

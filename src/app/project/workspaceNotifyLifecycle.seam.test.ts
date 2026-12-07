@@ -7,6 +7,7 @@ import type { WorkspaceNotifyNotice } from "../../domain/workspaceNotify";
 import { syncLiveProjectWorkspaceNotify } from "../../features/files/explorer/workspaceNotifyCompose";
 import {
   MAX_IN_FLIGHT_NOTIFY_INVALIDATIONS,
+  notifyListingAdmissionState,
   subscribeWorkspaceNotifyRepository,
   subscribeWorkspaceNotifySearch,
 } from "../../shared/state/workspaceNotifyBus";
@@ -857,7 +858,12 @@ describe("live Project workspace notify bind", () => {
       },
       { rootId: "root-a", relativePath: "" },
     );
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await vi.waitFor(() => {
+      expect(notifyListingAdmissionState()).toEqual({
+        inFlight: 8,
+        waiting: 8,
+      });
+    });
     expect(listDirectory).toHaveBeenCalledTimes(8);
     expect(maxInFlight).toBe(8);
     const firstBatch = finishers.splice(0);
@@ -954,8 +960,14 @@ describe("live Project workspace notify bind", () => {
         ),
       ),
     );
-    // Flush queued rebound invalidations past microtasks while all 8 slots are held.
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    // All rebound invalidations have reached admission, with no free slot.
+    // This makes the following absence assertion independent of microtasks.
+    await vi.waitFor(() => {
+      expect(notifyListingAdmissionState()).toEqual({
+        inFlight: 8,
+        waiting: 8,
+      });
+    });
     expect(listDirectory).toHaveBeenCalledTimes(8);
     expect(maxInFlight).toBe(8);
     const firstBatch = finishers.splice(0);

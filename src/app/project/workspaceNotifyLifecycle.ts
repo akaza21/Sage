@@ -16,6 +16,8 @@ import {
 import {
   acquireNotifyListingSlot,
   MAX_IN_FLIGHT_NOTIFY_INVALIDATIONS,
+  MAX_NOTIFY_LISTING_WAITERS,
+  notifyListingAdmissionState,
   releaseNotifyListingSlot,
 } from "../../shared/state/workspaceNotifyBus";
 import type { WorkbenchState } from "../storeTypes";
@@ -115,6 +117,9 @@ async function admittedLoadDirectory(
   get: () => WorkbenchState,
   resource: ResourceRef,
 ): Promise<void> {
+  if (notifyListingAdmissionState().waiting >= MAX_NOTIFY_LISTING_WAITERS) {
+    return;
+  }
   const acquired = await acquireNotifyListingSlot();
   if (!acquired) return;
   try {

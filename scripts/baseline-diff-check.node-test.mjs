@@ -24,6 +24,8 @@ const lineCount = spec("scripts/line-count-baseline.json");
 const knip = spec("scripts/knip-baseline.json");
 const cycles = spec("scripts/rust-module-cycles-baseline.json");
 const depcruise = spec(".dependency-cruiser-known-violations.json");
+const eslintDisables = spec("scripts/eslint-disable-baseline.json");
+const smallTsFiles = spec("scripts/small-ts-files-baseline.json");
 
 function loc(areas) {
   return {
@@ -41,10 +43,12 @@ function loc(areas) {
 test("every ratchet baseline is compared", () => {
   assert.deepEqual(BASELINES.map((baseline) => baseline.file).sort(), [
     ".dependency-cruiser-known-violations.json",
+    "scripts/eslint-disable-baseline.json",
     "scripts/knip-baseline.json",
     "scripts/knip-prod-baseline.json",
     "scripts/line-count-baseline.json",
     "scripts/rust-module-cycles-baseline.json",
+    "scripts/small-ts-files-baseline.json",
   ]);
 });
 
@@ -117,6 +121,18 @@ test("baselineIncreases reports grown counts per area, crate, and list", () => {
   assert.equal(
     baselineIncreases(depcruise, [{}], [{}, {}])[0].name,
     "known dependency violations",
+  );
+  assert.equal(
+    baselineIncreases(eslintDisables, { count: 31 }, { count: 32 })[0].name,
+    "eslint-disable comments",
+  );
+  assert.equal(
+    baselineIncreases(
+      smallTsFiles,
+      { threshold: 40, count: 138 },
+      { threshold: 40, count: 139 },
+    )[0].name,
+    "small production TS files (<40 lines)",
   );
   // A baseline introduced at head has nothing to grow from.
   assert.deepEqual(baselineIncreases(knip, null, { entries: ["x"] }), []);
@@ -272,11 +288,14 @@ test("guardrail diff helpers catch budget increases, rule downgrades, line excep
 
   assert.equal(
     countEslintDisablesInSource(`
-      const s = "eslint-disable-next-line";
+      /** doc comment */
+      const s = "// eslint-disable-next-line";
       // eslint-disable-next-line no-control-regex -- valid
+      // eslint-disable-next-line react-refresh/only-export-components -- valid
+      /** trailing doc */
       /* eslint-disable @typescript-eslint/no-explicit-any -- valid */
     `),
-    2,
+    3,
   );
 });
 

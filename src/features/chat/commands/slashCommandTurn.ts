@@ -10,7 +10,7 @@ import {
   catchTerminalCommand,
   pickedCommandFor,
   setPickedCommand,
-} from "./ComposerTerminalCatch";
+} from "./insertSlashCommand";
 export { setPickedCommand };
 
 export type SlashCommandPort = Pick<

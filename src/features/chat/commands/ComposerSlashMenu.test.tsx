@@ -27,7 +27,7 @@ import type {
   AvailableAcpCommand,
 } from "../../../services/acpCommandsDesktop";
 import { ChatComposerRegion } from "../composer/ChatComposerRegion";
-import { pickedCommandFor } from "./ComposerTerminalCatch";
+import { pickedCommandFor } from "./insertSlashCommand";
 
 const native = vi.hoisted(() => ({
   lists: [] as AcpCommandList[],

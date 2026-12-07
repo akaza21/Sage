@@ -4,37 +4,19 @@ import { type TerminalHandoff } from "../../../app/store";
 import { useChatWorkbench } from "../state/selectors";
 import { useTerminalDockStore } from "../../../app/terminalDockStore";
 import { AgentToolsContext } from "../../../shared/state/chatArtifactsStore";
+import {
+  registerTerminalCommandCatcher,
+  type CaughtTerminalCommand,
+} from "./insertSlashCommand";
 
-type Caught = { input: string; name: string; command: string };
-type Catcher = (caught: Caught) => boolean;
 // A refused, timed-out or failed prefill: the user can still Copy.
 const failed = "The terminal did not take the command.";
 // The dock opens at most 4 tabs per chat.
 const tabsFull = "4 terminals are already open.";
 const switched = "Open in terminal was cancelled when you left this chat.";
-// One mounted composer field per chat owns its caught command.
-const catchers = new Map<string, Catcher>();
 // A choice whose request a chat switch cancelled, kept for when its chat's
 // field mounts again to say why; one per chat, at most 8.
-const cancelled = new Map<string, Caught>();
-
-/** The send path's hand-off: true when the chat's field took the command. */
-// eslint-disable-next-line react-refresh/only-export-components -- the send path and the choice it opens share this chunk
-export const catchTerminalCommand = (chatId: string, caught: Caught) =>
-  !!catchers.get(chatId)?.(caught);
-
-const picks = new Map<string, string>();
-
-// eslint-disable-next-line react-refresh/only-export-components -- shared slash-pick registry for this chunk
-export function setPickedCommand(chatId: string, name: string | null) {
-  if (name) picks.set(chatId, name);
-  else picks.delete(chatId);
-}
-
-// eslint-disable-next-line react-refresh/only-export-components -- shared slash-pick registry for this chunk
-export function pickedCommandFor(chatId: string): string | undefined {
-  return picks.get(chatId);
-}
+const cancelled = new Map<string, CaughtTerminalCommand>();
 
 /**
  * Owns the one pending choice for a typed terminal-only command. Nothing is
@@ -84,22 +66,20 @@ export function ComposerTerminalCatch({
   useEffect(() => {
     if (consent.current !== text.trim()) consent.current = "";
   }, [text]);
-  useEffect(() => {
-    const take: Catcher = (next) => {
-      const consented = consent.current === next.input;
-      consent.current = "";
-      // Only the prompt this field still shows; a queued send keeps its route.
-      if (consented || fieldRef.current?.value.trim() !== next.input)
-        return false;
-      setCaught(next);
-      setError("");
-      return true;
-    };
-    catchers.set(chatId, take);
-    return () => {
-      if (catchers.get(chatId) === take) catchers.delete(chatId);
-    };
-  }, [chatId, fieldRef]);
+  useEffect(
+    () =>
+      registerTerminalCommandCatcher(chatId, (next) => {
+        const consented = consent.current === next.input;
+        consent.current = "";
+        // Only the prompt this field still shows; a queued send keeps its route.
+        if (consented || fieldRef.current?.value.trim() !== next.input)
+          return false;
+        setCaught(next);
+        setError("");
+        return true;
+      }),
+    [chatId, fieldRef],
+  );
   if (!caught) return null;
   const { input, name, command } = caught;
   // Hands the Copy text to the lazy dock as typed, unrun input: one line, no

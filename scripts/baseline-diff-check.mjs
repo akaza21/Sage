@@ -112,6 +112,22 @@ export const BASELINES = [
     items: (json) => (Array.isArray(json) ? json.map(depcruiseKey) : []),
     itemLabel: "known dependency violations",
   },
+  {
+    file: "scripts/eslint-disable-baseline.json",
+    optIn: BASELINE_OPT_IN,
+    counts: (json) => ({
+      "eslint-disable comments":
+        typeof json?.count === "number" ? json.count : 0,
+    }),
+  },
+  {
+    file: "scripts/small-ts-files-baseline.json",
+    optIn: BASELINE_OPT_IN,
+    counts: (json) => ({
+      "small production TS files (<40 lines)":
+        typeof json?.count === "number" ? json.count : 0,
+    }),
+  },
 ];
 
 // Returns the grown counts (or newly added set entries) of one baseline. A

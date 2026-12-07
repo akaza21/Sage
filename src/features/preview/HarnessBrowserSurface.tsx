@@ -11,6 +11,7 @@ import {
 } from "react";
 
 import {
+  activeBrowseSessionCount,
   applyBrowseIntent,
   browseBack,
   browseForward,
@@ -82,6 +83,7 @@ export function HarnessBrowserSurface({
       ref={browserRef}
       className="harness-browser"
       aria-label="Sage browser"
+      data-browse-sessions={activeBrowseSessionCount()}
     >
       <header className="harness-browser__chrome">
         <span

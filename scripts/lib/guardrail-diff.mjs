@@ -288,11 +288,21 @@ export function productionLineExceptionAdditions(baseSource, headSource) {
   );
 }
 
-const ESLINT_DISABLE_COMMENT_RE =
-  /\/\/[^\r\n]*\beslint-disable(?:-next-line|-line)?\b|\/\*[\s\S]*?\beslint-disable(?:-next-line|-line)?\b[\s\S]*?\*\//gu;
+const JS_COMMENT_OR_STRING_RE =
+  /"(?:\\[\s\S]|[^"\\\r\n])*"|'(?:\\[\s\S]|[^'\\\r\n])*'|\/\/[^\r\n]*|\/\*[^*]*(?:\*(?!\/)[^*]*)*\*\//gu;
+const ESLINT_DISABLE_DIRECTIVE_RE = /\beslint-disable(?:-next-line|-line)?\b/u;
 
 export function countEslintDisablesInSource(source) {
   if (typeof source !== "string") return 0;
-  const matches = source.match(ESLINT_DISABLE_COMMENT_RE);
-  return matches ? matches.length : 0;
+  let count = 0;
+  for (const match of source.matchAll(JS_COMMENT_OR_STRING_RE)) {
+    const token = match[0];
+    if (
+      (token.startsWith("//") || token.startsWith("/*")) &&
+      ESLINT_DISABLE_DIRECTIVE_RE.test(token)
+    ) {
+      count += 1;
+    }
+  }
+  return count;
 }
