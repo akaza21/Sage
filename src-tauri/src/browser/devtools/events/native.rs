@@ -238,8 +238,7 @@ struct NativeSubscription {
 
 impl Subscription for NativeSubscription {
     fn unregister(&self) {
-        // SAFETY: `self.source` is an apartment-bound COM event receiver accessed on the UI STA
-        // thread where `self.token` was registered.
+        // SAFETY: `self.source` is an apartment-bound COM receiver accessed on the UI STA thread where `self.token` was registered.
         let _ = unsafe { self.source.remove_DevToolsProtocolEventReceived(self.token) };
     }
 }

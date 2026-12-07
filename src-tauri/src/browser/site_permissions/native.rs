@@ -68,21 +68,19 @@ pub(crate) async fn register_native(app: AppHandle, webview: Webview) -> Result<
     webview
         .with_webview(move |platform| {
             let result = (|| {
-                // SAFETY: `with_webview` runs on the WebView2 UI STA thread with a live controller.
-                let core = unsafe { platform.controller().CoreWebView2() }
-                    .map_err(|error| error.to_string())?;
                 let mut token = 0;
-                // SAFETY: `core` is a live COM interface on the UI STA thread and `&mut token` receives the event token.
+                let handler = PermissionRequestedEventHandler::create(Box::new(move |_, args| {
+                    if let Some(args) = args {
+                        handle_request(&app, &callback_webview, &tab_id, args);
+                    }
+                    Ok(())
+                }));
+                // SAFETY: `with_webview` runs on the WebView2 UI STA thread with a live controller and `&mut token` receives the event token.
                 unsafe {
-                    core.add_PermissionRequested(
-                        &PermissionRequestedEventHandler::create(Box::new(move |_, args| {
-                            if let Some(args) = args {
-                                handle_request(&app, &callback_webview, &tab_id, args);
-                            }
-                            Ok(())
-                        })),
-                        &mut token,
-                    )
+                    platform
+                        .controller()
+                        .CoreWebView2()?
+                        .add_PermissionRequested(&handler, &mut token)
                 }
                 .map_err(|error| error.to_string())
             })();
@@ -101,14 +99,14 @@ fn handle_request(
     args: ICoreWebView2PermissionRequestedEventArgs,
 ) {
     let prepared = (|| {
-        let mut uri = PWSTR::null();
-        // SAFETY: `args` is a live COM event-args interface on the UI STA thread; `CoTaskMemPWSTR` frees `uri`.
-        unsafe { args.Uri(&mut uri)? };
-        let uri = CoTaskMemPWSTR::from(uri).to_string();
-        let mut native_kind = COREWEBVIEW2_PERMISSION_KIND::default();
-        // SAFETY: `args` is live on the UI STA thread and `&mut native_kind` is a valid out-parameter.
-        unsafe { args.PermissionKind(&mut native_kind)? };
-        Ok::<_, windows_core::Error>((uri, native_kind))
+        let (mut uri, mut native_kind) = (PWSTR::null(), COREWEBVIEW2_PERMISSION_KIND::default());
+        // SAFETY: `args` is a live COM event-args interface on the UI STA thread; `CoTaskMemPWSTR` frees `uri` immediately.
+        unsafe {
+            args.Uri(&mut uri)?;
+            let uri = CoTaskMemPWSTR::from(uri).to_string();
+            args.PermissionKind(&mut native_kind)?;
+            Ok::<_, windows_core::Error>((uri, native_kind))
+        }
     })();
     let Ok((uri, native_kind)) = prepared else {
         deny(&args);
@@ -201,11 +199,10 @@ fn finish(app: &AppHandle, tab_id: &str, id: u64, decision: Decision, save: bool
     let configured = pending.iter().all(|entry| {
         // SAFETY: `entry.args` is live in thread-local `PENDING` on the UI STA thread before deferral completion.
         unsafe {
-            entry
-                .args
-                .SetSavesInProfile(false)
-                .and_then(|()| entry.args.SetHandled(true))
-                .and_then(|()| entry.args.SetState(state))
+            let a = &entry.args;
+            a.SetSavesInProfile(false)
+                .and_then(|()| a.SetHandled(true))
+                .and_then(|()| a.SetState(state))
         }
         .is_ok()
     });

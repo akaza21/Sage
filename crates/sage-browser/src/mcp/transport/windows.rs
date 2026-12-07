@@ -242,7 +242,7 @@ fn accept(
             }
             BrowserMcpSessionState::Live => {}
         }
-        // SAFETY: `pipe.0` owns a live named-pipe server handle and synchronous mode passes null overlapped.
+        // SAFETY: `pipe.0` owns a live named-pipe server handle in non-overlapped (`PIPE_NOWAIT`) mode.
         if unsafe { ConnectNamedPipe(pipe.0.as_raw_handle().cast(), std::ptr::null_mut()) } != 0 {
             return (session_state() == BrowserMcpSessionState::Live)
                 .then_some(())

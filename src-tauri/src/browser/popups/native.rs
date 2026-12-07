@@ -45,40 +45,29 @@ pub(crate) async fn register_native(app: AppHandle, webview: Webview) -> Result<
     webview
         .with_webview(move |platform| {
             let result = (|| {
-                // SAFETY: `with_webview` runs on the WebView2 UI STA thread with a live controller.
-                let core = unsafe { platform.controller().CoreWebView2() }
-                    .map_err(|error| error.to_string())?;
-                let mut token = 0;
-                let close_app = app.clone();
-                let close_label = opener.clone();
-                // SAFETY: `core` is a live COM interface on the UI STA thread and `&mut token` receives the event token.
+                let (mut token, mut close_token) = (0, 0);
+                let (close_app, close_label) = (app.clone(), opener.clone());
+                let new_window =
+                    NewWindowRequestedEventHandler::create(Box::new(move |sender, args| {
+                        if let Some(args) = args {
+                            request(&app, &opener, sender, args);
+                        }
+                        Ok(())
+                    }));
+                let window_close =
+                    WindowCloseRequestedEventHandler::create(Box::new(move |_, _| {
+                        let (app, tab_id) = (close_app.clone(), close_label.clone());
+                        tauri::async_runtime::spawn(async move {
+                            let state = app.state::<BrowserState>();
+                            let _ = lifecycle::close_browser_tab(&app, &state, tab_id).await;
+                        });
+                        Ok(())
+                    }));
+                // SAFETY: `with_webview` runs on the WebView2 UI STA thread with a live controller; out-pointers receive event tokens.
                 unsafe {
-                    core.add_NewWindowRequested(
-                        &NewWindowRequestedEventHandler::create(Box::new(move |sender, args| {
-                            if let Some(args) = args {
-                                request(&app, &opener, sender, args);
-                            }
-                            Ok(())
-                        })),
-                        &mut token,
-                    )
-                }
-                .map_err(|error| error.to_string())?;
-                let mut close_token = 0;
-                // SAFETY: `core` is a live COM interface on the UI STA thread and `&mut close_token` receives the event token.
-                unsafe {
-                    core.add_WindowCloseRequested(
-                        &WindowCloseRequestedEventHandler::create(Box::new(move |_, _| {
-                            let app = close_app.clone();
-                            let tab_id = close_label.clone();
-                            tauri::async_runtime::spawn(async move {
-                                let state = app.state::<BrowserState>();
-                                let _ = lifecycle::close_browser_tab(&app, &state, tab_id).await;
-                            });
-                            Ok(())
-                        })),
-                        &mut close_token,
-                    )
+                    let core = platform.controller().CoreWebView2()?;
+                    core.add_NewWindowRequested(&new_window, &mut token)?;
+                    core.add_WindowCloseRequested(&window_close, &mut close_token)
                 }
                 .map_err(|error| error.to_string())
             })();

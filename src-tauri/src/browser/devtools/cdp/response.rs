@@ -32,8 +32,7 @@ impl ICoreWebView2CallDevToolsProtocolMethodCompletedHandler_Impl for ResponseHa
     fn Invoke(&self, outcome: HRESULT, json: &PCWSTR) -> windows_core::Result<()> {
         let completed = self.completed.borrow_mut().take();
         if let Some(completed) = completed {
-            // SAFETY: WebView2 owns this NUL-terminated UTF-16 buffer for the duration of Invoke,
-            // and neither the pointer nor a borrowed slice escapes this synchronous decode.
+            // SAFETY: WebView2 owns this NUL-terminated UTF-16 buffer for Invoke; nothing escapes this synchronous decode.
             completed(unsafe { decode(*json, self.limit, outcome.is_ok()) })?;
         }
         Ok(())
@@ -48,8 +47,7 @@ unsafe fn decode(json: PCWSTR, limit: usize, succeeded: bool) -> Result<String, 
     // limit + 1 units, without even walking the rest of an oversized response.
     let mut units = 0;
     while units <= limit {
-        // SAFETY: `decode`'s caller guarantees `json` is a live NUL-terminated UTF-16 buffer,
-        // and the loop stops as soon as it observes the terminating 0 code unit.
+        // SAFETY: `decode`'s caller guarantees `json` is live NUL-terminated UTF-16; loop stops at terminator.
         if unsafe { *json.0.add(units) } == 0 {
             break;
         }

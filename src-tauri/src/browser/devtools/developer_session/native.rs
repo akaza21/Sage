@@ -158,8 +158,7 @@ fn send(
 ) -> Result<(), BrowserFailure> {
     let method = super::super::cdp::wide(method);
     let params = super::super::cdp::wide(params);
-    // SAFETY: `core` is a live WebView2 COM object on the UI STA thread; `method` and `params`
-    // are NUL-terminated UTF-16 buffers live for the call, and `done` is a valid COM handler.
+    // SAFETY: `core` is live on the UI STA thread; `method`/`params` are NUL-terminated UTF-16 and `done` is a valid COM handler.
     unsafe {
         core.CallDevToolsProtocolMethod(PCWSTR(method.as_ptr()), PCWSTR(params.as_ptr()), done)
     }

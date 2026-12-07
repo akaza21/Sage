@@ -257,53 +257,55 @@ pub(crate) async fn register_native(app: AppHandle, webview: Webview) -> Result<
                         }
                         Ok(())
                     }));
-                let mut start_token = 0;
-                // SAFETY: `core` is a live COM interface on the UI STA thread and `&mut start_token` receives the event token.
+                let (mut start_token, mut complete_token, mut source_token) = (0, 0, 0);
+                let rollback =
+                    |complete: Option<i64>, source: Option<i64>, content: Option<i64>| {
+                        // SAFETY: Only tokens previously registered on `core` on this UI STA thread are removed.
+                        unsafe {
+                            if let Some(t) = content {
+                                let _ = core.remove_ContentLoading(t);
+                            }
+                            if let Some(t) = source {
+                                let _ = core.remove_SourceChanged(t);
+                            }
+                            if let Some(t) = complete {
+                                let _ = core.remove_NavigationCompleted(t);
+                            }
+                            let _ = core.remove_NavigationStarting(start_token);
+                        }
+                    };
+                // SAFETY: `core` is a live COM interface on the UI STA thread and out-pointers receive registration tokens.
                 unsafe { core.add_NavigationStarting(&starting, &mut start_token) }
                     .map_err(|error| error.to_string())?;
-                let mut complete_token = 0;
-                // SAFETY: `core` is live on the UI STA thread and `&mut complete_token` receives the event token.
-                let completed_reg =
-                    unsafe { core.add_NavigationCompleted(&completed, &mut complete_token) };
-                if let Err(error) = completed_reg {
-                    // SAFETY: `start_token` was registered on `core` on this UI STA thread.
-                    let _ = unsafe { core.remove_NavigationStarting(start_token) };
+                // SAFETY: `core` is a live COM interface on the UI STA thread and `&mut complete_token` receives the token.
+                if let Err(error) =
+                    unsafe { core.add_NavigationCompleted(&completed, &mut complete_token) }
+                {
+                    rollback(None, None, None);
                     return Err(error.to_string());
                 }
-                let mut source_token = 0;
-                // SAFETY: `core` is live on the UI STA thread and `&mut source_token` receives the event token.
-                let source_reg =
-                    unsafe { core.add_SourceChanged(&source_changed, &mut source_token) };
-                if let Err(error) = source_reg {
-                    // SAFETY: tokens were registered on `core` on this UI STA thread.
-                    unsafe {
-                        let _ = core.remove_NavigationCompleted(complete_token);
-                        let _ = core.remove_NavigationStarting(start_token);
-                    }
+                // SAFETY: `core` is a live COM interface on the UI STA thread and `&mut source_token` receives the token.
+                if let Err(error) =
+                    unsafe { core.add_SourceChanged(&source_changed, &mut source_token) }
+                {
+                    rollback(Some(complete_token), None, None);
                     return Err(error.to_string());
                 }
                 let content_token = match commit::register(app.clone(), label.clone(), &core) {
                     Ok(token) => token,
                     Err(error) => {
-                        // SAFETY: tokens were registered on `core` on this UI STA thread.
-                        unsafe {
-                            let _ = core.remove_SourceChanged(source_token);
-                            let _ = core.remove_NavigationCompleted(complete_token);
-                            let _ = core.remove_NavigationStarting(start_token);
-                        }
+                        rollback(Some(complete_token), Some(source_token), None);
                         return Err(error);
                     }
                 };
                 if let Err(error) =
                     title::register(app.clone(), event_webview.clone(), label.clone(), &core)
                 {
-                    // SAFETY: tokens were registered on `core` on this UI STA thread.
-                    unsafe {
-                        let _ = core.remove_ContentLoading(content_token);
-                        let _ = core.remove_SourceChanged(source_token);
-                        let _ = core.remove_NavigationCompleted(complete_token);
-                        let _ = core.remove_NavigationStarting(start_token);
-                    }
+                    rollback(
+                        Some(complete_token),
+                        Some(source_token),
+                        Some(content_token),
+                    );
                     return Err(error.to_string());
                 }
                 favicon::register(app.clone(), event_webview.clone(), label.clone(), &core);

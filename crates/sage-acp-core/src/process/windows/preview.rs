@@ -21,8 +21,7 @@ impl PreviewJobBoundary {
     }
 
     pub(crate) fn assign_process(&self, process: HANDLE) -> Result<(), LaunchError> {
-        // SAFETY: both crate callers pass the raw handle of the preview
-        // process their recovery owns, which stays live for the call.
+        // SAFETY: callers pass the raw handle of their owned preview process, which stays live for the call.
         unsafe { self.0.assign(process) }
     }
 

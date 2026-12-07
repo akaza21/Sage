@@ -151,33 +151,26 @@ async fn native_history_action(webview: Webview, action: String) -> Result<bool,
     let (sender, receiver) = mpsc::sync_channel(1);
     webview
         .with_webview(move |platform| {
-            let result: Result<bool, String> = (|| {
-                // SAFETY: `with_webview` runs on the WebView2 UI STA thread with a live controller.
-                let core = unsafe { platform.controller().CoreWebView2() }
-                    .map_err(|error| error.to_string())?;
-                let mut available = BOOL(0);
-                // SAFETY: `core` is a live COM interface on the UI STA thread and `&mut available` is a valid out-parameter.
-                unsafe {
+            // SAFETY: `with_webview` runs on the WebView2 UI STA thread with a live controller and `&mut available` is a valid out-parameter.
+            let result = unsafe {
+                (|| -> windows_core::Result<bool> {
+                    let core = platform.controller().CoreWebView2()?;
+                    let mut available = BOOL(0);
                     if action == "back" {
-                        core.CanGoBack(&mut available)
+                        core.CanGoBack(&mut available)?;
+                        if available.as_bool() {
+                            core.GoBack()?;
+                        }
                     } else {
-                        core.CanGoForward(&mut available)
-                    }
-                }
-                .map_err(|error| error.to_string())?;
-                if available.as_bool() {
-                    // SAFETY: `core` is a live COM interface on the UI STA thread.
-                    unsafe {
-                        if action == "back" {
-                            core.GoBack()
-                        } else {
-                            core.GoForward()
+                        core.CanGoForward(&mut available)?;
+                        if available.as_bool() {
+                            core.GoForward()?;
                         }
                     }
-                    .map_err(|error| error.to_string())?;
-                }
-                Ok(available.as_bool())
-            })();
+                    Ok(available.as_bool())
+                })()
+            }
+            .map_err(|error| error.to_string());
             let _ = sender.send(result);
         })
         .map_err(|error| error.to_string())?;
