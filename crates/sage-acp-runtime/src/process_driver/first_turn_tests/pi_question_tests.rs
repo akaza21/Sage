@@ -75,44 +75,13 @@ fn pi_questions_between_prepare_and_dispatch_are_declined_before_the_prompt() {
         );
         let writes = Arc::new(Mutex::new(Vec::new()));
         let mailbox = Arc::new(DriverMailbox::new().unwrap());
-        let mut state = FirstTurnWorkerState::Idle(Box::new(CompletedActivationDriverParts {
-            parts: IdleActivationParts::new(
-                adapter,
-                fixture.activation_journal,
-                Mapper,
-                ActivatedSession {
-                    binding_digest: [0x11; 32],
-                    project_id: fixture.project_id.clone(),
-                    chat_id: fixture.chat_id.clone(),
-                    session_id: fixture.started.session_id.clone(),
-                    external_session_id: fixture.external_session,
-                    runtime_epoch: fixture.epoch,
-                    capabilities: fixture.capabilities,
-                    models: Vec::new(),
-                    next_model_cursor: None,
-                },
-            ),
-            idle_decoder: sage_acp_core::transport::IncrementalFrameDecoder::new(),
-            transport: Wire(Arc::clone(&writes)),
-            control: NoChildProcessControl {
-                zero_checks: Default::default(),
-                harness_error: None,
-            },
-            owner: fixture.owner.clone(),
-            clock: Arc::new(SystemDriverClock),
-        }));
-        let authority = Arc::new(Authority(IntentSnapshot {
-            project_id: fixture.project_id.clone(),
-            project_generation: ProjectGeneration::ZERO,
-            chat_id: fixture.chat_id.clone(),
-            projection_revision: fixture.ready_projection_revision,
-            intent_revision: fixture.ready_projection_revision,
-            session_id: Some(fixture.started.session_id.clone()),
-            runtime_epoch: Some(fixture.epoch),
-            turn_id: None,
-            turn_state: None,
-            turn_revision: None,
-        }));
+        let (fixture, completed) =
+            fixture.into_completed(adapter, Wire(Arc::clone(&writes)), default_no_control());
+        let mut state = FirstTurnWorkerState::Idle(Box::new(completed));
+        let authority = Arc::new(Authority(idle_intent_snapshot(
+            &fixture.owner,
+            fixture.ready_projection_revision,
+        )));
         let context = FirstTurnWorkerContext {
             owner: fixture.owner.clone(),
             coordinator: SendCoordinator::new(

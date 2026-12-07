@@ -90,11 +90,11 @@ fn a_turn_codex_starts_after_resume_runs_as_an_adopted_turn_with_stop_through_it
     );
     assert!(
         runtime
-            .command(AdapterCommand::Prompt {
-                prompt: Prompt::new("prompt", "Too early").unwrap(),
-                client_message_id: RequiredText::new("client", "early").unwrap(),
-                access_mode: SessionAccessMode::ReadOnly,
-            })
+            .command(sage_acp_core::test_support::prompt_command(
+                "Too early",
+                "early",
+                SessionAccessMode::ReadOnly
+            ))
             .is_err(),
         "no prompt starts while Codex's own Turn waits to be opened or refused"
     );

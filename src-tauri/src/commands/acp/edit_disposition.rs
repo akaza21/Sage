@@ -95,9 +95,7 @@ mod tests {
     use super::*;
     use crate::workbench::persistence::store::WorkbenchStore;
     use sage_acp_protocol::{
-        contract::{
-            ClientIntentId, ProjectGeneration, RequiredText, RuntimeEpoch, SchemaVersionV1,
-        },
+        contract::{ClientIntentId, ProjectGeneration, RequiredText, RuntimeEpoch},
         intent::{BindingId, CapabilitySnapshotV1, ExternalId},
     };
     use sage_acp_service::transcript_quote::Prompt;
@@ -179,32 +177,9 @@ mod tests {
                     artifact_digest: "a".repeat(64),
                     external_session_id: ExternalId::new("session", "disposition-refresh").unwrap(),
                     capabilities_json: serde_json::to_string(&CapabilitySnapshotV1 {
-                        schema_version: SchemaVersionV1,
                         protocol_version: RequiredText::new("protocol", "fixture-v1").unwrap(),
-                        new_session: true,
-                        resume_session: false,
-                        load_session: false,
-                        close_session: true,
-                        prompt: true,
-                        cancel: true,
-                        rewind: sage_acp_protocol::intent::RewindCapability::latest_fork(false),
-                        native_session_compact: false,
-                        native_session_import: false,
-                        native_review: false,
-                        native_background_terminals: false,
-                        background_task_output_read: false,
-                        goal: Default::default(),
-                        active_turn_steer: false,
-                        child_conversation_projection: false,
-                        child_transcript_read: false,
-                        permission_reject_reason: false,
-                        model_change_during_turn: false,
-                        collaboration_event_projection: false,
-                        multi_root_extension_schema_id: None,
                         model_count: 1,
-                        prompt_resources: false,
-                        prompt_images: false,
-                        config_count: 0,
+                        ..sage_acp_core::test_support::default_capabilities()
                     })
                     .unwrap(),
                     now_millis: 3,

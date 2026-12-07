@@ -225,6 +225,12 @@ impl<A: HarnessAdapter, J, R: ResourceMapper> IdleActivationParts<A, J, R> {
     ) -> Result<(), crate::HostError> {
         crate::adapter_pump::session_config::write_config(&mut self.adapter, transport, intent)
     }
+    pub fn decode_ingress(
+        &self,
+        frame: &Frame,
+    ) -> Result<serde_json::Value, sage_acp_core::transport::StructuralError> {
+        self.adapter.decode_ingress(frame)
+    }
     pub fn validate_ingress(
         &self,
         frame: &Frame,
@@ -241,6 +247,13 @@ impl<A: HarnessAdapter, J, R: ResourceMapper> IdleActivationParts<A, J, R> {
     }
     pub fn frame_rejection_note(&self) -> Option<&'static str> {
         self.adapter.frame_rejection_note()
+    }
+    pub fn ingest_decoded_idle_frame(
+        &mut self,
+        frame: &Frame,
+        value: serde_json::Value,
+    ) -> Result<AdapterBatch, AdapterRuntimeError> {
+        self.adapter.ingest_decoded(frame, value, &self.resources)
     }
     pub fn ingest_idle_frame(
         &mut self,

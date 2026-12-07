@@ -33,7 +33,7 @@ use sage_acp_protocol::{
     access_mode::SessionAccessMode,
     contract::{
         ProjectGeneration, RequiredText, RuntimeEpoch, SageAgentSessionId, SageChatId,
-        SageProjectId, SageRootId, SageServerRequestId, SageTurnId, SchemaVersionV1,
+        SageProjectId, SageRootId, SageServerRequestId, SageTurnId,
     },
     intent::{
         CapabilitySnapshotV1, ExternalId, NormalizedPayload, SafeResourceRef,
@@ -778,32 +778,11 @@ fn replay_scenario_6_usage_limit_429_banner_and_durable_sqlite_row() {
         .expect("migrated db")
         .into_parts();
     let caps_json = serde_json::to_string(&CapabilitySnapshotV1 {
-        schema_version: SchemaVersionV1,
-        protocol_version: RequiredText::new("protocol", "1").unwrap(),
-        new_session: true,
         resume_session: true,
         load_session: true,
-        close_session: true,
-        prompt: true,
-        cancel: true,
-        rewind: sage_acp_protocol::intent::RewindCapability::latest_fork(false),
-        native_session_compact: false,
         native_session_import: true,
-        native_review: false,
-        native_background_terminals: false,
-        background_task_output_read: false,
-        goal: Default::default(),
-        active_turn_steer: false,
-        child_conversation_projection: false,
-        child_transcript_read: false,
-        permission_reject_reason: false,
-        model_change_during_turn: false,
-        collaboration_event_projection: false,
-        multi_root_extension_schema_id: None,
-        model_count: 0,
-        prompt_resources: false,
         prompt_images: true,
-        config_count: 0,
+        ..sage_acp_core::test_support::default_capabilities()
     })
     .unwrap();
     conn.execute_batch(&format!(

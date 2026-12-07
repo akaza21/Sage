@@ -4,9 +4,7 @@ use sage_acp_protocol::contract::{
 };
 use sage_acp_protocol::{
     contract::{ClientIntentId, SafeText},
-    intent::{
-        ImageMediaType, ImageSource, NormalizedPayload, SafeResourceRef, UnavailableResourceReason,
-    },
+    intent::{ImageMediaType, ImageSource, NormalizedPayload},
     lifecycle::ItemLifecycle,
 };
 use sage_acp_store::projection::ItemContent;
@@ -18,13 +16,7 @@ use serde_json::json;
 const PNG: &str =
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
 
-struct NoResources;
-
-impl sage_acp_core::adapter::ResourceMapper for NoResources {
-    fn map_existing(&self, _: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
-        Err(UnavailableResourceReason::Foreign)
-    }
-}
+use sage_acp_core::test_support::NoResources;
 
 struct TestDir(sage_test_support::temp_dir::TestTempDir);
 

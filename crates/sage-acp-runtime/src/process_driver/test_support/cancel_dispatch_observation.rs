@@ -1,3 +1,4 @@
+#[cfg(feature = "fixture")]
 use std::{
     sync::{
         Arc, Mutex,
@@ -7,47 +8,44 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sage_acp_core::{
-    intent_validation::IntentSnapshot, process::TreeExit, prompt::Prompt,
-    transport::IncrementalFrameDecoder,
-};
+#[cfg(feature = "fixture")]
+use sage_acp_core::{process::TreeExit, prompt::Prompt, transport::IncrementalFrameDecoder};
+#[cfg(feature = "fixture")]
 use sage_acp_protocol::{
     access_mode::SessionAccessMode,
-    contract::{
-        ClientIntentId, ProjectGeneration, RequiredText, RuntimeEpoch, SageChatId, SageProjectId,
-        SchemaVersionV1,
-    },
-    intent::{CapabilitySnapshotV1, ExternalId},
-    scheduler::{RuntimeOwner, Scheduler},
+    contract::{ClientIntentId, ProjectGeneration},
 };
-use sage_acp_store::store::{
-    ActivateSessionCommand, CompleteActivationCommand, DatabaseAcpStore, PrepareTurnCommand,
-    SendObservation, StartSessionCommand, load_chat_page,
-};
+#[cfg(feature = "fixture")]
+use sage_acp_store::store::{DatabaseAcpStore, PrepareTurnCommand, SendObservation};
 
-mod support;
+#[cfg(any(test, feature = "fixture"))]
+pub(crate) mod support;
+#[cfg(feature = "fixture")]
 use support::{
-    Authority, CancelSnapshot, CancelTransport, JournalCleanup, Mapper, NoChildProcessControl,
-    ThreadCleanup, cancel_adapter, cancel_snapshot, mailbox_deadline, seed_project,
+    Authority, CancelSnapshot, CancelTransport, Mapper, NoChildProcessControl, ThreadCleanup,
+    cancel_adapter, cancel_snapshot, mailbox_deadline, seed_activated_session,
     wait_for_queued_control,
 };
 
+#[cfg(feature = "fixture")]
 use super::super::{
     CompletedActivationDriverParts, ControlMessage, DriverClock, DriverMailbox, DriverStep,
     FirstTurnWorkerContext, FirstTurnWorkerState, MailboxError, ProcessLivePort, SystemDriverClock,
     WorkerCommand, worker_command::WorkerDeadlineAbort,
 };
+#[cfg(feature = "fixture")]
 use crate::{
-    ActivatedSession, ActivationJournal, BoundedThread, CoordinatorActivationJournal,
-    HostCancelIntent, HostError, HostPromptIntent, IdleActivationParts, JournalHandle,
-    LiveRuntimePort, LiveWrite, ProjectionMailbox, SendCoordinator, SessionCoordinator,
+    ActivatedSession, BoundedThread, HostCancelIntent, HostError, HostPromptIntent,
+    IdleActivationParts, LiveRuntimePort, LiveWrite, SendCoordinator,
 };
 
+#[cfg(feature = "fixture")]
 pub struct CancelDispatchObservation {
     pub cancel_dispatch_ms_maximum: u64,
     pub control_capacity_borrowed: bool,
 }
 
+#[cfg(feature = "fixture")]
 pub fn observe_process_live_port_cancel_at_capacity(
     root: &std::path::Path,
     messages: u64,
@@ -57,110 +55,35 @@ pub fn observe_process_live_port_cancel_at_capacity(
     let root = root.to_path_buf();
     let wait_budget = Duration::from_secs(10);
     tokio::runtime::Runtime::new().unwrap().block_on(async move {
-        let database =
-            sage_acp_store::test_database::open_database(std::path::Path::new(":memory:")).unwrap();
-        let project_id = SageProjectId::parse(seed_project(&database, &root)).unwrap();
-        let chat_id = SageChatId::parse("chat-first-turn").unwrap();
-        let now_millis = sage_core::time::now_millis();
-        database
-            .connection()
-            .execute(
-                "INSERT INTO chats(id,project_id,ordinal,title,projection_revision,created_at,updated_at)
-                 VALUES (?1,?2,1,'First Turn',0,?3,?3)",
-                sage_db::rusqlite::params![chat_id.as_str(), project_id.as_str(), now_millis],
-            )
-            .unwrap();
-        let publisher = Arc::new(ProjectionMailbox::default());
-        let (journal, runner) = JournalHandle::new(DatabaseAcpStore::new(database.clone()));
-        let journal_thread = BoundedThread::spawn("first-turn-journal", move || runner.run_blocking())
-            .expect("spawn first-turn journal");
-        let journal_task = JournalCleanup {
-            journal: journal.clone(),
-            thread: Some(journal_thread),
-        };
-        let scheduler = Scheduler::new();
-        let sessions = SessionCoordinator::new(journal.clone(), scheduler.clone(), publisher.clone());
-        let initial =
-            load_chat_page(&database.connection(), project_id.clone(), chat_id.clone(), None).unwrap();
-        let started = sessions
-            .start_session(StartSessionCommand {
-                project_id: project_id.clone(),
-                chat_id: chat_id.clone(),
-                expected_projection_revision: initial.projection_revision,
-                client_intent_id: ClientIntentId::parse("intent-start").unwrap(),
-                binding_id: RequiredText::new("binding", "binding-test").unwrap(),
-                binding_digest: "11".repeat(32),
-                harness_version: None,
-                model_id: None,
-                now_millis,
-            })
-            .await
-            .unwrap();
-        let epoch = RuntimeEpoch::new(1).unwrap();
-        let lease = sessions
-            .activate_session(ActivateSessionCommand {
-                project_id: project_id.clone(),
-                chat_id: chat_id.clone(),
-                session_id: started.session_id.clone(),
-                expected_projection_revision: started.projection_revision,
-                client_intent_id: ClientIntentId::parse("intent-activate").unwrap(),
-                runtime_epoch: epoch,
-                artifact_digest: "22".repeat(32),
-                now_millis: now_millis + 1,
-            })
-            .await
-            .unwrap();
-        let capabilities = CapabilitySnapshotV1 {
-            schema_version: SchemaVersionV1,
-            protocol_version: RequiredText::new("protocol", "1").unwrap(),
-            new_session: true,
-            resume_session: false,
-            load_session: false,
-            close_session: true,
-            prompt: true,
-            cancel: true,
-            rewind: sage_acp_protocol::intent::RewindCapability::latest_fork(false),
-            native_session_compact: false,
-            native_session_import: false,
-            native_review: false,
-            native_background_terminals: false,
-            background_task_output_read: false,
-            goal: Default::default(),
-            active_turn_steer: false,
-            child_conversation_projection: false,
-            child_transcript_read: false,
-            permission_reject_reason: false,
-            model_change_during_turn: false,
-            collaboration_event_projection: false,
-            multi_root_extension_schema_id: None,
-            model_count: 0,
-            prompt_resources: false,
-            prompt_images: false,
-            config_count: 0,
-        };
-        let external_session = ExternalId::new("external", "external-session").unwrap();
-        let mut activation_journal = CoordinatorActivationJournal::new(lease);
-        let ready_projection_revision = activation_journal
-            .commit_ready(CompleteActivationCommand {
-                project_id: project_id.clone(),
-                chat_id: chat_id.clone(),
-                session_id: started.session_id.clone(),
-                runtime_epoch: epoch,
-                binding_digest: "11".repeat(32),
-                artifact_digest: "22".repeat(32),
-                external_session_id: external_session.clone(),
-                capabilities_json: serde_json::to_string(&capabilities).unwrap(),
-                now_millis: now_millis + 2,
-            })
-            .await
-            .unwrap()
-            .projection_revision;
-        let owner = RuntimeOwner {
-            project_id: project_id.clone(),
-            chat_id: chat_id.clone(),
-            session_id: started.session_id.clone(),
-            runtime_epoch: epoch,
-        };
+        let seeded = seed_activated_session(
+            &root,
+            "chat-first-turn",
+            "First Turn",
+            "first-turn-journal",
+            "binding-test",
+            "11",
+            "22",
+            "intent-start",
+            "intent-activate",
+            "external-session",
+            |db| DatabaseAcpStore::new(db.clone()),
+        )
+        .await;
+        let database = seeded.database;
+        let project_id = seeded.project_id;
+        let chat_id = seeded.chat_id;
+        let now_millis = seeded.now_millis;
+        let publisher = seeded.publisher;
+        let journal = seeded.journal;
+        let journal_task = seeded.journal_task;
+        let scheduler = seeded.scheduler;
+        let started = seeded.started;
+        let epoch = seeded.epoch;
+        let capabilities = seeded.capabilities;
+        let external_session = seeded.external_session;
+        let activation_journal = seeded.activation_journal;
+        let ready_projection_revision = seeded.ready_projection_revision;
+        let owner = seeded.owner;
         let cancel_count = Arc::new(AtomicUsize::new(0));
         let writes = Arc::new(AtomicUsize::new(0));
         let zero_checks = Arc::new(AtomicUsize::new(0));
@@ -191,18 +114,10 @@ pub fn observe_process_live_port_cancel_at_capacity(
             owner: owner.clone(),
             clock: Arc::new(SystemDriverClock) as Arc<dyn DriverClock>,
         };
-        let authority = Arc::new(Authority(IntentSnapshot {
-            project_id: project_id.clone(),
-            project_generation: ProjectGeneration::ZERO,
-            chat_id: chat_id.clone(),
-            projection_revision: ready_projection_revision,
-            intent_revision: ready_projection_revision,
-            session_id: Some(started.session_id.clone()),
-            runtime_epoch: Some(epoch),
-            turn_id: None,
-            turn_state: None,
-            turn_revision: None,
-        }));
+        let authority = Arc::new(Authority(sage_acp_core::test_support::idle_intent_snapshot(
+            &owner,
+            ready_projection_revision,
+        )));
         let mailbox = Arc::new(DriverMailbox::new().unwrap());
         let context = FirstTurnWorkerContext {
             owner: owner.clone(),

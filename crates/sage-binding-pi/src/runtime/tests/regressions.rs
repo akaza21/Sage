@@ -262,11 +262,11 @@ fn assert_continuation(fixture: &str) {
         }
         if !settled {
             assert!(matches!(
-                runtime.command(AdapterCommand::Prompt {
-                    prompt: Prompt::new("prompt", "Must not steal ownership").unwrap(),
-                    client_message_id: RequiredText::new("client", "next").unwrap(),
-                    access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-                }),
+                runtime.command(sage_acp_core::test_support::prompt_command(
+                    "Must not steal ownership",
+                    "next",
+                    sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly
+                )),
                 Err(AdapterRuntimeError::Operation)
             ));
         }
@@ -606,11 +606,11 @@ fn bridged_runtime(epoch: u64) -> (PiRuntime, TempWorkspace) {
     runtime.ingest(&frame(announcement()), &Mapper).unwrap();
     ready(&mut runtime);
     let egress = runtime
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "work").unwrap(),
-            client_message_id: RequiredText::new("client", format!("reg-{epoch}")).unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::WorkspaceWrite,
-        })
+        .command(sage_acp_core::test_support::prompt_command(
+            "work",
+            format!("reg-{epoch}"),
+            sage_acp_protocol::access_mode::SessionAccessMode::WorkspaceWrite,
+        ))
         .unwrap();
     let sent = deliver(&mut runtime, egress);
     runtime

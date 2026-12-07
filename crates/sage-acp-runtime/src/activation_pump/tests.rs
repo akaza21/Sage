@@ -5,11 +5,12 @@ use std::{
 
 use sage_acp_core::{
     adapter::{AdapterBatch, AdapterIdentity, EgressToken},
+    test_support::FixedMapper,
     transport::Frame,
 };
 use sage_acp_protocol::{
-    contract::{RequiredText, SafeText, SchemaVersionV1},
-    intent::{ModelId, NormalizedPayload, SafeResourceRef},
+    contract::{RequiredText, SafeText},
+    intent::{ModelId, NormalizedPayload},
 };
 
 use super::*;
@@ -59,15 +60,8 @@ fn make_adapter(
         .on_commit_mandatory_egress(|_| Err(AdapterRuntimeError::EgressIntent))
 }
 
-struct NoResources(u8);
-
-impl ResourceMapper for NoResources {
-    fn map_existing(
-        &self,
-        _absolute_path: &str,
-    ) -> Result<SafeResourceRef, sage_acp_protocol::intent::UnavailableResourceReason> {
-        Err(sage_acp_protocol::intent::UnavailableResourceReason::Unsupported)
-    }
+fn no_resources(tag: &'static str) -> FixedMapper {
+    FixedMapper::new("", tag, "")
 }
 
 #[derive(Clone)]
@@ -140,7 +134,7 @@ fn initialize_new_session_commits_exact_effective_identity_before_ready() {
         let mut pump = ActivationPump::new(
             adapter(advertised, batches),
             journal,
-            NoResources(17),
+            no_resources("17"),
             intent(ActivationMode::New {
                 native_root: r"C:\repo".into(),
                 model: None,
@@ -182,7 +176,10 @@ fn initialize_new_session_commits_exact_effective_identity_before_ready() {
             adapter.next_request, 3,
             "the same live adapter was returned"
         );
-        assert_eq!(resources.0, 17, "the same native mapper was returned");
+        assert_eq!(
+            resources.root_id, "17",
+            "the same native mapper was returned"
+        );
         assert!(Arc::ptr_eq(&returned_journal.commands, &commands));
         let committed = commands.lock().unwrap();
         assert_eq!(committed.len(), 1);
@@ -232,7 +229,7 @@ fn prompt_capability_stays_enabled_without_a_model_catalog() {
         let mut pump = ActivationPump::new(
             adapter(advertised, batches),
             journal,
-            NoResources(17),
+            no_resources("17"),
             activation_intent,
         )
         .unwrap();
@@ -328,7 +325,7 @@ fn an_absorbed_harness_state_notification_between_initialize_and_session_does_no
         let mut pump = ActivationPump::new(
             adapter(advertised, batches),
             journal,
-            NoResources(17),
+            no_resources("17"),
             intent(ActivationMode::New {
                 native_root: r"C:\repo".into(),
                 model: None,
@@ -380,38 +377,22 @@ fn resume_and_load_bind_only_the_persisted_external_session() {
             ),
         ] {
             let advertised = capabilities(true, true);
-            let batches = vec![
-                AdapterBatch::new(
-                    vec![AdapterEvent::Initialized {
-                        capabilities: advertised.clone(),
-                    }],
-                    vec![],
-                )
-                .unwrap(),
-                AdapterBatch::new(
-                    vec![AdapterEvent::SessionReady {
-                        id: identity("persisted", RuntimeEpoch::new(7).unwrap()),
-                        loaded,
-                    }],
-                    vec![],
-                )
-                .unwrap(),
-            ];
-            let (journal, commands) = journal(Ok(ActivationReceipt {
-                projection_revision: ProjectionRevision::new(3).unwrap(),
-            }));
-            let mut pump = ActivationPump::new(
-                adapter(advertised, batches),
-                journal,
-                NoResources(17),
+            let batches = ready_batches(
+                &advertised,
+                identity("persisted", RuntimeEpoch::new(7).unwrap()),
+                loaded,
+                Vec::new(),
+            );
+            let (mut pump, _transport, commands) = pump_through_init(
+                advertised,
+                batches,
+                Ok(ActivationReceipt {
+                    projection_revision: ProjectionRevision::new(3).unwrap(),
+                }),
+                "17",
                 intent(mode),
             )
-            .unwrap();
-            let mut transport = Transport(VecDeque::new());
-            pump.begin().unwrap();
-            pump.flush_one(&mut transport).unwrap();
-            push_frame(&mut pump, 1).await.unwrap();
-            pump.flush_one(&mut transport).unwrap();
+            .await;
             push_frame(&mut pump, 2).await.unwrap();
             let parts = pump.try_into_idle_parts().ok().unwrap();
             assert_eq!(parts.session().external_session_id.as_str(), "persisted");
@@ -426,44 +407,17 @@ fn foreign_session_ready_is_rejected_without_durable_completion() {
         let advertised = capabilities(true, true);
         let mut foreign = identity("external-1", RuntimeEpoch::new(8).unwrap());
         foreign.session_id = SageAgentSessionId::parse("foreign-session").unwrap();
-        let batches = vec![
-            AdapterBatch::new(
-                vec![AdapterEvent::Initialized {
-                    capabilities: advertised.clone(),
-                }],
-                vec![],
-            )
-            .unwrap(),
-            AdapterBatch::new(
-                vec![AdapterEvent::SessionReady {
-                    id: foreign,
-                    loaded: false,
-                }],
-                vec![],
-            )
-            .unwrap(),
-        ];
-        let (journal, commands) = journal(Ok(ActivationReceipt {
-            projection_revision: ProjectionRevision::new(1).unwrap(),
-        }));
-        let mut pump = ActivationPump::new(
-            adapter(advertised, batches),
-            journal,
-            NoResources(17),
-            intent_with_epoch(
-                ActivationMode::New {
-                    native_root: "/repo".into(),
-                    model: None,
-                },
-                8,
-            ),
+        let batches = ready_batches(&advertised, foreign, false, Vec::new());
+        let (mut pump, _transport, commands) = pump_through_init(
+            advertised,
+            batches,
+            Ok(ActivationReceipt {
+                projection_revision: ProjectionRevision::new(1).unwrap(),
+            }),
+            "17",
+            intent_with_epoch(new_repo_mode(), 8),
         )
-        .unwrap();
-        let mut transport = Transport(VecDeque::new());
-        pump.begin().unwrap();
-        pump.flush_one(&mut transport).unwrap();
-        push_frame(&mut pump, 1).await.unwrap();
-        pump.flush_one(&mut transport).unwrap();
+        .await;
         assert!(matches!(
             push_frame(&mut pump, 2).await,
             Err(ActivationPumpError::Intent)
@@ -472,7 +426,7 @@ fn foreign_session_ready_is_rejected_without_durable_completion() {
         assert!(commands.lock().unwrap().is_empty());
         let teardown = pump.try_into_teardown_parts().ok().unwrap();
         assert_eq!(teardown.adapter.batches.len(), 0);
-        assert_eq!(teardown.resources.0, 17);
+        assert_eq!(teardown.resources.root_id, "17");
         assert!(Arc::ptr_eq(&teardown.journal.commands, &commands));
     });
 }
@@ -487,7 +441,7 @@ fn malformed_and_unknown_activation_frames_fail_closed() {
         let mut malformed = ActivationPump::new(
             adapter(advertised.clone(), vec![]),
             malformed_journal,
-            NoResources(17),
+            no_resources("17"),
             intent(ActivationMode::New {
                 native_root: "/repo".into(),
                 model: None,
@@ -517,7 +471,7 @@ fn malformed_and_unknown_activation_frames_fail_closed() {
         let mut unknown_pump = ActivationPump::new(
             adapter(advertised, vec![unknown]),
             journal,
-            NoResources(17),
+            no_resources("17"),
             intent(ActivationMode::New {
                 native_root: "/repo".into(),
                 model: None,
@@ -564,7 +518,7 @@ fn models_limit_plus_one_fails_before_retaining_or_committing() {
         let mut exact_pump = ActivationPump::new(
             adapter(advertised.clone(), vec![exact_batch]),
             exact_journal,
-            NoResources(17),
+            no_resources("17"),
             intent(ActivationMode::New {
                 native_root: "/repo".into(),
                 model: None,
@@ -601,7 +555,7 @@ fn models_limit_plus_one_fails_before_retaining_or_committing() {
         let mut pump = ActivationPump::new(
             adapter(advertised, vec![batch]),
             journal,
-            NoResources(17),
+            no_resources("17"),
             intent(ActivationMode::New {
                 native_root: "/repo".into(),
                 model: None,
@@ -630,7 +584,7 @@ fn zero_bytes_retries_once_but_possible_bytes_never_replays() {
     let mut pump = ActivationPump::new(
         make_adapter(advertised, Vec::new(), Arc::clone(&resolutions)),
         zero_journal,
-        NoResources(17),
+        no_resources("17"),
         intent(ActivationMode::New {
             native_root: "/repo".into(),
             model: None,
@@ -667,7 +621,7 @@ fn zero_bytes_retries_once_but_possible_bytes_never_replays() {
     let mut pump = ActivationPump::new(
         adapter(advertised, vec![]),
         uncertain_journal,
-        NoResources(17),
+        no_resources("17"),
         intent(ActivationMode::New {
             native_root: "/repo".into(),
             model: None,
@@ -688,49 +642,29 @@ fn zero_bytes_retries_once_but_possible_bytes_never_replays() {
         Err(ActivationPumpError::TeardownRequired)
     ));
     let teardown = pump.try_into_teardown_parts().ok().unwrap();
-    assert_eq!(teardown.resources.0, 17);
+    assert_eq!(teardown.resources.root_id, "17");
 }
 
 #[test]
 fn ownership_handoff_waits_for_the_decoder_and_egress_to_be_quiescent() {
     runtime().block_on(async {
         let advertised = capabilities(true, true);
-        let batches = vec![
-            AdapterBatch::new(
-                vec![AdapterEvent::Initialized {
-                    capabilities: advertised.clone(),
-                }],
-                vec![],
-            )
-            .unwrap(),
-            AdapterBatch::new(
-                vec![AdapterEvent::SessionReady {
-                    id: identity("external-1", RuntimeEpoch::new(7).unwrap()),
-                    loaded: false,
-                }],
-                vec![],
-            )
-            .unwrap(),
-            AdapterBatch::new(vec![AdapterEvent::IgnoredLate], vec![]).unwrap(),
-        ];
-        let (journal, _) = journal(Ok(ActivationReceipt {
-            projection_revision: ProjectionRevision::new(4).unwrap(),
-        }));
-        let mut pump = ActivationPump::new(
-            adapter(advertised, batches),
-            journal,
-            NoResources(29),
-            intent(ActivationMode::New {
-                native_root: "/repo".into(),
-                model: None,
+        let batches = ready_batches(
+            &advertised,
+            identity("external-1", RuntimeEpoch::new(7).unwrap()),
+            false,
+            vec![AdapterBatch::new(vec![AdapterEvent::IgnoredLate], vec![]).unwrap()],
+        );
+        let (mut pump, _transport, _commands) = pump_through_init(
+            advertised,
+            batches,
+            Ok(ActivationReceipt {
+                projection_revision: ProjectionRevision::new(4).unwrap(),
             }),
+            "29",
+            intent(new_repo_mode()),
         )
-        .unwrap();
-        let mut transport = Transport(VecDeque::new());
-        pump.begin().unwrap();
-        pump.flush_one(&mut transport).unwrap();
-        push_frame(&mut pump, 1).await.unwrap();
-        pump.flush_one(&mut transport).unwrap();
+        .await;
 
         assert!(pump.push_stdout_chunk(b"{}\n{}\n", 2).await.unwrap());
         assert!(
@@ -748,7 +682,7 @@ fn ownership_handoff_waits_for_the_decoder_and_egress_to_be_quiescent() {
         let parts = pump.try_into_idle_parts().ok().unwrap();
         let (adapter, _journal, resources, session) = parts.into_parts();
         assert_eq!(adapter.batches.len(), 0);
-        assert_eq!(resources.0, 29);
+        assert_eq!(resources.root_id, "29");
         assert_eq!(session.external_session_id.as_str(), "external-1");
     });
 }
@@ -757,39 +691,20 @@ fn ownership_handoff_waits_for_the_decoder_and_egress_to_be_quiescent() {
 fn commit_unknown_blocks_for_authoritative_recovery_without_releasing_ownership() {
     runtime().block_on(async {
         let advertised = capabilities(true, true);
-        let batches = vec![
-            AdapterBatch::new(
-                vec![AdapterEvent::Initialized {
-                    capabilities: advertised.clone(),
-                }],
-                vec![],
-            )
-            .unwrap(),
-            AdapterBatch::new(
-                vec![AdapterEvent::SessionReady {
-                    id: identity("external-1", RuntimeEpoch::new(7).unwrap()),
-                    loaded: false,
-                }],
-                vec![],
-            )
-            .unwrap(),
-        ];
-        let (journal, commands) = journal(Err(ActivationJournalError::CommitUnknown));
-        let mut pump = ActivationPump::new(
-            adapter(advertised, batches),
-            journal,
-            NoResources(17),
-            intent(ActivationMode::New {
-                native_root: "/repo".into(),
-                model: None,
-            }),
+        let batches = ready_batches(
+            &advertised,
+            identity("external-1", RuntimeEpoch::new(7).unwrap()),
+            false,
+            Vec::new(),
+        );
+        let (mut pump, _transport, commands) = pump_through_init(
+            advertised,
+            batches,
+            Err(ActivationJournalError::CommitUnknown),
+            "17",
+            intent(new_repo_mode()),
         )
-        .unwrap();
-        let mut transport = Transport(VecDeque::new());
-        pump.begin().unwrap();
-        pump.flush_one(&mut transport).unwrap();
-        push_frame(&mut pump, 1).await.unwrap();
-        pump.flush_one(&mut transport).unwrap();
+        .await;
         assert!(matches!(
             push_frame(&mut pump, 2).await,
             Err(ActivationPumpError::RecoveryRequired)
@@ -801,7 +716,7 @@ fn commit_unknown_blocks_for_authoritative_recovery_without_releasing_ownership(
         assert!(!pump.completion_ready());
         let recovery = pump.try_into_recovery_parts().ok().unwrap();
         assert_eq!(recovery.adapter.batches.len(), 0);
-        assert_eq!(recovery.resources.0, 17);
+        assert_eq!(recovery.resources.root_id, "17");
         assert!(Arc::ptr_eq(&recovery.journal.commands, &commands));
     });
 }
@@ -810,28 +725,17 @@ fn commit_unknown_blocks_for_authoritative_recovery_without_releasing_ownership(
 fn a_rejected_resume_commit_tears_down_at_the_commit_step() {
     runtime().block_on(async {
         let advertised = capabilities(true, true);
-        let batches = vec![
-            AdapterBatch::new(
-                vec![AdapterEvent::Initialized {
-                    capabilities: advertised.clone(),
-                }],
-                vec![],
-            )
-            .unwrap(),
-            AdapterBatch::new(
-                vec![AdapterEvent::SessionReady {
-                    id: identity("persisted", RuntimeEpoch::new(7).unwrap()),
-                    loaded: false,
-                }],
-                vec![],
-            )
-            .unwrap(),
-        ];
-        let (journal, commands) = journal(Err(ActivationJournalError::Rejected));
-        let mut pump = ActivationPump::new(
-            adapter(advertised, batches),
-            journal,
-            NoResources(17),
+        let batches = ready_batches(
+            &advertised,
+            identity("persisted", RuntimeEpoch::new(7).unwrap()),
+            false,
+            Vec::new(),
+        );
+        let (mut pump, _transport, commands) = pump_through_init(
+            advertised,
+            batches,
+            Err(ActivationJournalError::Rejected),
+            "17",
             intent(ActivationMode::Resume {
                 external_session_id: ExternalId::new("externalSessionId", "persisted").unwrap(),
                 native_root: "/repo".into(),
@@ -839,12 +743,7 @@ fn a_rejected_resume_commit_tears_down_at_the_commit_step() {
                 rewind_at: None,
             }),
         )
-        .unwrap();
-        let mut transport = Transport(VecDeque::new());
-        pump.begin().unwrap();
-        pump.flush_one(&mut transport).unwrap();
-        push_frame(&mut pump, 1).await.unwrap();
-        pump.flush_one(&mut transport).unwrap();
+        .await;
         assert_eq!(pump.startup_step(), ActivationStartupStep::SessionResume);
         assert!(matches!(
             push_frame(&mut pump, 2).await,
@@ -862,39 +761,20 @@ fn a_rejected_resume_commit_tears_down_at_the_commit_step() {
 fn post_commit_bootstrap_failure_blocks_ready_projection() {
     runtime().block_on(async {
         let advertised = capabilities(true, true);
-        let batches = vec![
-            AdapterBatch::new(
-                vec![AdapterEvent::Initialized {
-                    capabilities: advertised.clone(),
-                }],
-                vec![],
-            )
-            .unwrap(),
-            AdapterBatch::new(
-                vec![AdapterEvent::SessionReady {
-                    id: identity("external-1", RuntimeEpoch::new(7).unwrap()),
-                    loaded: false,
-                }],
-                vec![],
-            )
-            .unwrap(),
-        ];
-        let (journal, commands) = journal(Err(ActivationJournalError::BootstrapRequired));
-        let mut pump = ActivationPump::new(
-            adapter(advertised, batches),
-            journal,
-            NoResources(17),
-            intent(ActivationMode::New {
-                native_root: "/repo".into(),
-                model: None,
-            }),
+        let batches = ready_batches(
+            &advertised,
+            identity("external-1", RuntimeEpoch::new(7).unwrap()),
+            false,
+            Vec::new(),
+        );
+        let (mut pump, mut transport, commands) = pump_through_init(
+            advertised,
+            batches,
+            Err(ActivationJournalError::BootstrapRequired),
+            "17",
+            intent(new_repo_mode()),
         )
-        .unwrap();
-        let mut transport = Transport(VecDeque::new());
-        pump.begin().unwrap();
-        pump.flush_one(&mut transport).unwrap();
-        push_frame(&mut pump, 1).await.unwrap();
-        pump.flush_one(&mut transport).unwrap();
+        .await;
         assert!(matches!(
             push_frame(&mut pump, 2).await,
             Err(ActivationPumpError::BootstrapRequired)
@@ -912,9 +792,63 @@ fn post_commit_bootstrap_failure_blocks_ready_projection() {
         ));
         let recovery = pump.try_into_recovery_parts().ok().unwrap();
         assert_eq!(recovery.adapter.batches.len(), 0);
-        assert_eq!(recovery.resources.0, 17);
+        assert_eq!(recovery.resources.root_id, "17");
         assert!(Arc::ptr_eq(&recovery.journal.commands, &commands));
     });
+}
+
+fn new_repo_mode() -> ActivationMode {
+    ActivationMode::New {
+        native_root: "/repo".into(),
+        model: None,
+    }
+}
+
+fn ready_batches(
+    advertised: &CapabilitySnapshotV1,
+    id: AdapterIdentity,
+    loaded: bool,
+    mut extra: Vec<AdapterBatch>,
+) -> Vec<AdapterBatch> {
+    let mut batches = vec![
+        AdapterBatch::new(
+            vec![AdapterEvent::Initialized {
+                capabilities: advertised.clone(),
+            }],
+            vec![],
+        )
+        .unwrap(),
+        AdapterBatch::new(vec![AdapterEvent::SessionReady { id, loaded }], vec![]).unwrap(),
+    ];
+    batches.append(&mut extra);
+    batches
+}
+
+async fn pump_through_init(
+    advertised: CapabilitySnapshotV1,
+    batches: Vec<AdapterBatch>,
+    journal_result: Result<ActivationReceipt, ActivationJournalError>,
+    resource_id: &'static str,
+    activation_intent: ActivationIntent,
+) -> (
+    ActivationPump<FakeAdapter, JournalState, FixedMapper>,
+    Transport,
+    Arc<Mutex<Vec<CompleteActivationCommand>>>,
+) {
+    let (journal, commands) = journal(journal_result);
+    let mut pump = ActivationPump::new(
+        adapter(advertised, batches),
+        journal,
+        no_resources(resource_id),
+        activation_intent,
+    )
+    .unwrap();
+    let mut transport = Transport(VecDeque::new());
+    pump.begin().unwrap();
+    pump.flush_one(&mut transport).unwrap();
+    push_frame(&mut pump, 1).await.unwrap();
+    pump.flush_one(&mut transport).unwrap();
+    (pump, transport, commands)
 }
 
 fn adapter(capabilities: CapabilitySnapshotV1, batches: Vec<AdapterBatch>) -> FakeAdapter {
@@ -935,7 +869,7 @@ fn journal(
 }
 
 async fn push_frame(
-    pump: &mut ActivationPump<FakeAdapter, JournalState, NoResources>,
+    pump: &mut ActivationPump<FakeAdapter, JournalState, FixedMapper>,
     now: i64,
 ) -> Result<bool, ActivationPumpError> {
     pump.push_stdout_chunk(b"{}\n", now).await
@@ -976,32 +910,14 @@ fn session_id() -> SageAgentSessionId {
 
 fn capabilities(prompt: bool, cancel: bool) -> CapabilitySnapshotV1 {
     CapabilitySnapshotV1 {
-        schema_version: SchemaVersionV1,
         protocol_version: RequiredText::new("protocolVersion", "acp-test-v1").unwrap(),
-        new_session: true,
         resume_session: true,
         load_session: true,
         close_session: false,
         prompt,
         cancel,
-        rewind: sage_acp_protocol::intent::RewindCapability::latest_fork(false),
-        native_session_compact: false,
-        native_session_import: false,
-        native_review: false,
-        native_background_terminals: false,
-        background_task_output_read: false,
-        goal: Default::default(),
-        active_turn_steer: false,
-        child_conversation_projection: false,
-        child_transcript_read: false,
-        permission_reject_reason: false,
-        model_change_during_turn: false,
-        collaboration_event_projection: false,
-        multi_root_extension_schema_id: None,
         model_count: 128,
-        prompt_resources: false,
-        prompt_images: false,
-        config_count: 0,
+        ..sage_acp_core::test_support::default_capabilities()
     }
 }
 

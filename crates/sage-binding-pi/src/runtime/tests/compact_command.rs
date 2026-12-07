@@ -13,11 +13,11 @@ fn slash(runtime: &mut PiRuntime, text: &str, revision: u64) -> Value {
     let mut prompt = Prompt::new("prompt", text).unwrap();
     prompt.command_revision = Some(revision);
     let send = runtime
-        .command(AdapterCommand::Prompt {
+        .command(sage_acp_core::test_support::prompt_command_with(
             prompt,
-            client_message_id: RequiredText::new("client", "slash").unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        })
+            "slash",
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        ))
         .unwrap();
     deliver(runtime, send)
 }
@@ -247,11 +247,11 @@ fn the_compact_action_runs_pis_compaction_without_a_listed_command() {
     let mut prompt = Prompt::new("prompt", action.prompt_text()).unwrap();
     prompt.action = Some(action);
     let send = runtime
-        .command(AdapterCommand::Prompt {
+        .command(sage_acp_core::test_support::prompt_command_with(
             prompt,
-            client_message_id: RequiredText::new("client", "compact-action").unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        })
+            "compact-action",
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        ))
         .unwrap();
     let request = deliver(&mut runtime, send);
     assert_eq!(request, json!({"type":"compact","id":request["id"]}));
@@ -275,11 +275,11 @@ fn a_review_action_is_refused_since_pi_has_no_review() {
     let mut prompt = Prompt::new("prompt", action.prompt_text()).unwrap();
     prompt.action = Some(action);
     assert!(matches!(
-        runtime.command(AdapterCommand::Prompt {
+        runtime.command(sage_acp_core::test_support::prompt_command_with(
             prompt,
-            client_message_id: RequiredText::new("client", "review-action").unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        }),
+            "review-action",
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly
+        )),
         Err(AdapterRuntimeError::UnsupportedCommand)
     ));
     running(&mut runtime);

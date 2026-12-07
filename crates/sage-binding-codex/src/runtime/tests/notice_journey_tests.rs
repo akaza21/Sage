@@ -102,11 +102,11 @@ fn startup_notices_journey_delivers_the_early_config_warning_on_bind_then_the_re
     );
 
     let prompt = runtime
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "Inspect only").unwrap(),
-            client_message_id: RequiredText::new("client", "client-1").unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        })
+        .command(sage_acp_core::test_support::prompt_command(
+            "Inspect only",
+            "client-1",
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        ))
         .unwrap();
     answer(&mut runtime, prompt, take(&frames, "", 4));
     ingest(&mut runtime, take(&frames, "turn/started", 0));

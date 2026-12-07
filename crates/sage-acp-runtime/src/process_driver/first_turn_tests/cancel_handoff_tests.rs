@@ -74,44 +74,15 @@ async fn accept_terminal_behind_late_starts(
         );
         let writes = Arc::new(Mutex::new(Vec::new()));
         let mailbox = Arc::new(DriverMailbox::new().unwrap());
-        let completed = CompletedActivationDriverParts {
-            parts: IdleActivationParts::new(
-                adapter,
-                fixture.activation_journal,
-                Mapper,
-                ActivatedSession {
-                    binding_digest: [0x11; 32],
-                    project_id: fixture.project_id.clone(),
-                    chat_id: fixture.chat_id.clone(),
-                    session_id: fixture.started.session_id.clone(),
-                    external_session_id: fixture.external_session.clone(),
-                    runtime_epoch: fixture.epoch,
-                    capabilities: fixture.capabilities,
-                    models: Vec::new(),
-                    next_model_cursor: None,
-                },
-            ),
-            idle_decoder: sage_acp_core::transport::IncrementalFrameDecoder::new(),
-            transport: RecordingTransport(Arc::clone(&writes)),
-            control: NoChildProcessControl {
-                zero_checks: Arc::new(AtomicUsize::new(0)),
-                harness_error: None,
-            },
-            owner: fixture.owner.clone(),
-            clock: Arc::new(SystemDriverClock),
-        };
-        let authority = Arc::new(Mutex::new(IntentSnapshot {
-            project_id: fixture.project_id.clone(),
-            project_generation: ProjectGeneration::ZERO,
-            chat_id: fixture.chat_id.clone(),
-            projection_revision: fixture.ready_projection_revision,
-            intent_revision: fixture.ready_projection_revision,
-            session_id: Some(fixture.started.session_id.clone()),
-            runtime_epoch: Some(fixture.epoch),
-            turn_id: None,
-            turn_state: None,
-            turn_revision: None,
-        }));
+        let (fixture, completed) = fixture.into_completed(
+            adapter,
+            RecordingTransport(Arc::clone(&writes)),
+            default_no_control(),
+        );
+        let authority = Arc::new(Mutex::new(idle_intent_snapshot(
+            &fixture.owner,
+            fixture.ready_projection_revision,
+        )));
         let context = FirstTurnWorkerContext {
             owner: fixture.owner.clone(),
             coordinator: SendCoordinator::new(

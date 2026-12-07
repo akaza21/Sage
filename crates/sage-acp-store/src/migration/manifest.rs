@@ -249,15 +249,9 @@ pub(super) fn write_stage<T: Serialize>(path: &Path, value: &T) -> AppResult<()>
 
 pub(super) fn read<T: for<'de> Deserialize<'de>>(path: &Path) -> AppResult<T> {
     reject_path_alias(path)?;
-    use std::io::Read;
     let file = open_read_no_follow(path)?;
-    let mut bytes = Vec::with_capacity(MANIFEST_BYTES as usize + 1);
-    file.take(MANIFEST_BYTES + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MANIFEST_BYTES {
-        return Err(AppError::ResourceLimit(
-            "migration manifest exceeds 64 KiB".into(),
-        ));
-    }
+    let bytes = sage_core::bounded_read::read_capped(file, MANIFEST_BYTES)?
+        .ok_or_else(|| AppError::ResourceLimit("migration manifest exceeds 64 KiB".into()))?;
     serde_json::from_slice(&bytes).map_err(|error| AppError::InvalidRequest(error.to_string()))
 }
 

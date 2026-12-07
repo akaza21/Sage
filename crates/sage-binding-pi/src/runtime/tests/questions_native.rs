@@ -67,12 +67,11 @@ fn installed_pi_150_answers_four_dialog_kinds_in_command_turns_and_at_idle() {
         let mut prompt = Prompt::new("prompt", format!("/fixture-questions {mode}")).unwrap();
         prompt.command_revision = Some(catalog.revision);
         let outbound = runtime
-            .command(AdapterCommand::Prompt {
+            .command(sage_acp_core::test_support::prompt_command_with(
                 prompt,
-                client_message_id: RequiredText::new("client", format!("questions-{mode}"))
-                    .unwrap(),
-                access_mode: SessionAccessMode::ReadOnly,
-            })
+                format!("questions-{mode}"),
+                SessionAccessMode::ReadOnly,
+            ))
             .unwrap();
         let sent = deliver(runtime, outbound);
         pi.send(sent.clone());

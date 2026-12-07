@@ -226,9 +226,9 @@ pub(super) fn started_codex_turn() -> CodexRuntime {
         .unwrap();
     codex.ingest(&codex_frame(serde_json::json!({"id":codex_request_id(&start),"result":{"thread":{"id":"external-session"}}})), &Mapper).unwrap();
     codex
-        .command(prompt_cmd(
+        .command(sage_acp_core::test_support::prompt_command(
             "Inspect only",
-            message(),
+            message().as_str(),
             sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
         ))
         .unwrap();

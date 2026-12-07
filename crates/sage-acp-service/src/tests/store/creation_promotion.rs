@@ -251,6 +251,104 @@ impl Harness {
         let events = self.deferred.take().unwrap_or_default();
         self.ingest(&events);
     }
+
+    fn notify_diff(
+        &mut self,
+        update: &str,
+        tool: &str,
+        status: &str,
+        path: &str,
+        old_text: Option<Value>,
+        new_text: &str,
+    ) -> Vec<StandardEvent> {
+        let mut diff = serde_json::Map::new();
+        diff.insert("type".into(), json!("diff"));
+        diff.insert("path".into(), json!(path));
+        if let Some(old) = old_text {
+            diff.insert("oldText".into(), old);
+        }
+        diff.insert("newText".into(), json!(new_text));
+        let mut payload = serde_json::Map::new();
+        payload.insert("sessionUpdate".into(), json!(update));
+        payload.insert("toolCallId".into(), json!(tool));
+        if update == "tool_call" {
+            payload.insert("kind".into(), json!("edit"));
+        }
+        payload.insert("status".into(), json!(status));
+        payload.insert("content".into(), Value::Array(vec![Value::Object(diff)]));
+        self.notify(Value::Object(payload))
+    }
+
+    fn notify_claude_write_open(&mut self, tool: &str) {
+        self.notify(json!({
+            "_meta": {"claudeCode": {"toolName": "Write"}},
+            "toolCallId": tool,
+            "sessionUpdate": "tool_call",
+            "rawInput": {},
+            "status": "pending",
+            "title": "Preparing file",
+            "kind": "edit",
+            "content": [],
+            "locations": [],
+        }));
+    }
+
+    fn notify_claude_write_diff(&mut self, tool: &str, path: &str, body: &str) {
+        self.notify(json!({
+            "_meta": {"claudeCode": {"toolName": "Write"}},
+            "toolCallId": tool,
+            "sessionUpdate": "tool_call_update",
+            "rawInput": {"file_path": path, "content": body},
+            "title": "Write hr6-permission.txt",
+            "kind": "edit",
+            "content": [{"type": "diff", "path": path, "oldText": Value::Null, "newText": body}],
+            "locations": [{"path": path}],
+        }));
+    }
+
+    fn assert_claude_write_permission(&mut self, tool: &str, path: &str, body: &str) {
+        let permission = self
+            .translator
+            .translate_permission_request_value(json!({
+                "id": 0,
+                "method": "session/request_permission",
+                "params": {
+                    "sessionId": "session-1",
+                    "toolCall": {
+                        "toolCallId": tool,
+                        "name": "Write",
+                        "status": "pending",
+                        "rawInput": {"file_path": path, "content": body},
+                        "title": "Write hr6-permission.txt",
+                        "kind": "edit",
+                        "content": [{"type": "diff", "path": path, "oldText": Value::Null, "newText": body}],
+                        "locations": [{"path": path}],
+                    },
+                    "_meta": {"permission": {"version": 1, "title": "Write hr6-permission.txt"}},
+                    "options": [
+                        {"optionId": "allow-once", "name": "Yes", "kind": "allow_once"},
+                        {"optionId": "reject", "name": "No", "kind": "reject_once"},
+                    ],
+                },
+            }))
+            .unwrap();
+        assert!(!permission.is_empty());
+    }
+
+    fn assert_promoted(&self, operation: FileOperation) {
+        let promoted = self.only_change();
+        assert_eq!(promoted.pair_state, FilePairState::Available);
+        assert_eq!(promoted.operation, operation);
+        assert_eq!(pair_count(&self.fixture), 1);
+        assert_reconciled(&self.fixture);
+    }
+
+    fn assert_unavailable_reconciled(&self) {
+        assert_eq!(self.only_change().pair_state, FilePairState::Unavailable);
+        assert_eq!(self.openable(), 0);
+        assert_eq!(pair_count(&self.fixture), 0);
+        assert_reconciled(&self.fixture);
+    }
 }
 
 fn install_terminal_item_triggers(fixture: &Fixture) {
@@ -297,79 +395,25 @@ fn an_approved_write_promotes_without_mutating_an_immutable_terminal_item() {
     let tool = "toolu_019P3dyzqj4bj6hZTaR7UrVG";
     let body = "hr6 permission granted\n";
 
-    harness.notify(json!({
-        "_meta": {"claudeCode": {"toolName": "Write"}},
-        "toolCallId": tool,
-        "sessionUpdate": "tool_call",
-        "rawInput": {},
-        "status": "pending",
-        "title": "Preparing file",
-        "kind": "edit",
-        "content": [],
-        "locations": [],
-    }));
-    harness.notify(json!({
-        "_meta": {"claudeCode": {"toolName": "Write"}},
-        "toolCallId": tool,
-        "sessionUpdate": "tool_call_update",
-        "rawInput": {"file_path": path, "content": body},
-        "title": "Write hr6-permission.txt",
-        "kind": "edit",
-        "content": [{"type": "diff", "path": path, "oldText": Value::Null, "newText": body}],
-        "locations": [{"path": path}],
-    }));
+    harness.notify_claude_write_open(tool);
+    harness.notify_claude_write_diff(tool, &path, body);
     assert_eq!(harness.only_change().pair_state, FilePairState::Unavailable);
 
-    let permission = harness
-        .translator
-        .translate_permission_request_value(json!({
-            "id": 0,
-            "method": "session/request_permission",
-            "params": {
-                "sessionId": "session-1",
-                "toolCall": {
-                    "toolCallId": tool,
-                    "name": "Write",
-                    "status": "pending",
-                    "rawInput": {"file_path": path, "content": body},
-                    "title": "Write hr6-permission.txt",
-                    "kind": "edit",
-                    "content": [{"type": "diff", "path": path, "oldText": Value::Null, "newText": body}],
-                    "locations": [{"path": path}],
-                },
-                "_meta": {"permission": {"version": 1, "title": "Write hr6-permission.txt"}},
-                "options": [
-                    {"optionId": "allow-once", "name": "Yes", "kind": "allow_once"},
-                    {"optionId": "reject", "name": "No", "kind": "reject_once"},
-                ],
-            },
-        }))
-        .unwrap();
-    assert!(!permission.is_empty());
+    harness.assert_claude_write_permission(tool, &path, body);
 
     fs::write(&target, body).unwrap();
-    harness.notify(json!({
-        "_meta": {"claudeCode": {"toolName": "Write"}},
-        "toolCallId": tool,
-        "sessionUpdate": "tool_call_update",
-        "status": "completed",
-        "rawOutput": "File created successfully",
-        "content": [{"type": "diff", "path": path, "oldText": Value::Null, "newText": body}],
-    }));
-    harness.notify(json!({
-        "_meta": {"claudeCode": {"toolName": "Write"}},
-        "toolCallId": tool,
-        "sessionUpdate": "tool_call_update",
-        "status": "completed",
-        "rawOutput": "File created successfully",
-        "content": [{"type": "diff", "path": path, "oldText": Value::Null, "newText": body}],
-    }));
+    for _ in 0..2 {
+        harness.notify(json!({
+            "_meta": {"claudeCode": {"toolName": "Write"}},
+            "toolCallId": tool,
+            "sessionUpdate": "tool_call_update",
+            "status": "completed",
+            "rawOutput": "File created successfully",
+            "content": [{"type": "diff", "path": path, "oldText": Value::Null, "newText": body}],
+        }));
+    }
 
-    let promoted = harness.only_change();
-    assert_eq!(promoted.pair_state, FilePairState::Available);
-    assert_eq!(promoted.operation, FileOperation::Created);
-    assert_eq!(pair_count(&harness.fixture), 1);
-    assert_reconciled(&harness.fixture);
+    harness.assert_promoted(FileOperation::Created);
 }
 
 #[test]
@@ -407,27 +451,8 @@ fn the_captured_claude_write_approval_promotes_inside_a_single_coalesced_batch()
     let body = "hr6 permission granted\n";
     harness.coalesce();
 
-    harness.notify(json!({
-        "_meta": {"claudeCode": {"toolName": "Write"}},
-        "toolCallId": tool,
-        "sessionUpdate": "tool_call",
-        "rawInput": {},
-        "status": "pending",
-        "title": "Preparing file",
-        "kind": "edit",
-        "content": [],
-        "locations": [],
-    }));
-    harness.notify(json!({
-        "_meta": {"claudeCode": {"toolName": "Write"}},
-        "toolCallId": tool,
-        "sessionUpdate": "tool_call_update",
-        "rawInput": {"file_path": path, "content": body},
-        "title": "Write hr6-permission.txt",
-        "kind": "edit",
-        "content": [{"type": "diff", "path": path, "oldText": Value::Null, "newText": body}],
-        "locations": [{"path": path}],
-    }));
+    harness.notify_claude_write_open(tool);
+    harness.notify_claude_write_diff(tool, &path, body);
 
     fs::write(&target, body).unwrap();
     harness.notify(json!({
@@ -439,11 +464,7 @@ fn the_captured_claude_write_approval_promotes_inside_a_single_coalesced_batch()
     }));
     harness.flush();
 
-    let promoted = harness.only_change();
-    assert_eq!(promoted.pair_state, FilePairState::Available);
-    assert_eq!(promoted.operation, FileOperation::Created);
-    assert_eq!(pair_count(&harness.fixture), 1);
-    assert_reconciled(&harness.fixture);
+    harness.assert_promoted(FileOperation::Created);
 }
 
 #[test]
@@ -550,23 +571,26 @@ fn a_vanished_file_keeps_the_resource_identity_its_diff_first_published() {
     fs::write(&target, "one\n").unwrap();
     let path = target.to_str().unwrap().to_owned();
 
-    let opened = harness.notify(json!({
-        "sessionUpdate": "tool_call",
-        "toolCallId": "tool-1",
-        "kind": "edit",
-        "status": "pending",
-        "content": [{"type": "diff", "path": path, "oldText": "one\n", "newText": "two\n"}],
-    }));
+    let opened = harness.notify_diff(
+        "tool_call",
+        "tool-1",
+        "pending",
+        &path,
+        Some(json!("one\n")),
+        "two\n",
+    );
     assert_eq!(diff_lifecycles(&opened), vec!["streaming"]);
     let published = harness.only_change().resource;
 
     fs::remove_file(&target).unwrap();
-    harness.notify(json!({
-        "sessionUpdate": "tool_call_update",
-        "toolCallId": "tool-1",
-        "status": "in_progress",
-        "content": [{"type": "diff", "path": path, "oldText": "one\n", "newText": "two\nthree\n"}],
-    }));
+    harness.notify_diff(
+        "tool_call_update",
+        "tool-1",
+        "in_progress",
+        &path,
+        Some(json!("one\n")),
+        "two\nthree\n",
+    );
     assert_eq!(harness.only_change().resource, published);
 
     harness.settle("tool-1", "failed");
@@ -661,17 +685,7 @@ fn the_captured_claude_write_approval_promotes_exactly_one_openable_pair() {
     let tool = "toolu_01VxPvQHiywMnCJRonXWy9oU";
     let body = "hr6 permission granted\n";
 
-    harness.notify(json!({
-        "_meta": {"claudeCode": {"toolName": "Write"}},
-        "toolCallId": tool,
-        "sessionUpdate": "tool_call",
-        "rawInput": {},
-        "status": "pending",
-        "title": "Preparing file",
-        "kind": "edit",
-        "content": [],
-        "locations": [],
-    }));
+    harness.notify_claude_write_open(tool);
     harness.notify(json!({
         "_meta": {"claudeCode": {"toolName": "Write"}},
         "toolCallId": tool,
@@ -681,44 +695,10 @@ fn the_captured_claude_write_approval_promotes_exactly_one_openable_pair() {
         "kind": "edit",
         "locations": [{"path": path}],
     }));
-    harness.notify(json!({
-        "_meta": {"claudeCode": {"toolName": "Write"}},
-        "toolCallId": tool,
-        "sessionUpdate": "tool_call_update",
-        "rawInput": {"file_path": path, "content": body},
-        "title": "Write hr6-permission.txt",
-        "kind": "edit",
-        "content": [{"type": "diff", "path": path, "oldText": Value::Null, "newText": body}],
-        "locations": [{"path": path}],
-    }));
+    harness.notify_claude_write_diff(tool, &path, body);
     assert_eq!(harness.only_change().pair_state, FilePairState::Unavailable);
 
-    let permission = harness
-       .translator
-       .translate_permission_request_value(json!({
-            "id": 0,
-            "method": "session/request_permission",
-            "params": {
-                "sessionId": "session-1",
-                "toolCall": {
-                    "toolCallId": tool,
-                    "name": "Write",
-                    "status": "pending",
-                    "rawInput": {"file_path": path, "content": body},
-                    "title": "Write hr6-permission.txt",
-                    "kind": "edit",
-                    "content": [{"type": "diff", "path": path, "oldText": Value::Null, "newText": body}],
-                    "locations": [{"path": path}],
-                },
-                "_meta": {"permission": {"version": 1, "title": "Write hr6-permission.txt"}},
-                "options": [
-                    {"optionId": "allow-once", "name": "Yes", "kind": "allow_once"},
-                    {"optionId": "reject", "name": "No", "kind": "reject_once"},
-                ],
-            },
-       }))
-       .unwrap();
-    assert!(!permission.is_empty());
+    harness.assert_claude_write_permission(tool, &path, body);
 
     fs::write(&target, body).unwrap();
     harness.notify(json!({
@@ -741,11 +721,7 @@ fn the_captured_claude_write_approval_promotes_exactly_one_openable_pair() {
         "rawOutput": "File created successfully",
     }));
 
-    let promoted = harness.only_change();
-    assert_eq!(promoted.pair_state, FilePairState::Available);
-    assert_eq!(promoted.operation, FileOperation::Created);
-    assert_eq!(pair_count(&harness.fixture), 1);
-    assert_reconciled(&harness.fixture);
+    harness.assert_promoted(FileOperation::Created);
 }
 
 #[test]
@@ -756,33 +732,25 @@ fn an_oversized_creation_rebound_to_an_existing_path_never_becomes_openable() {
     fs::write(&present, "body").unwrap();
     let oversized = "x".repeat(DIFF_SIDE_BYTES_MAX + 1);
 
-    harness.notify(json!({
-        "sessionUpdate": "tool_call",
-        "toolCallId": "tool-1",
-        "kind": "edit",
-        "status": "pending",
-        "content": [{
-            "type": "diff",
-            "path": pending.to_str().unwrap(),
-            "newText": oversized,
-        }],
-    }));
+    harness.notify_diff(
+        "tool_call",
+        "tool-1",
+        "pending",
+        pending.to_str().unwrap(),
+        None,
+        &oversized,
+    );
     assert_eq!(harness.only_change().pair_state, FilePairState::Unavailable);
 
-    harness.notify(json!({
-        "sessionUpdate": "tool_call_update",
-        "toolCallId": "tool-1",
-        "status": "in_progress",
-        "content": [{
-            "type": "diff",
-            "path": present.to_str().unwrap(),
-            "newText": "body",
-        }],
-    }));
-    assert_eq!(harness.only_change().pair_state, FilePairState::Unavailable);
-    assert_eq!(harness.openable(), 0);
-    assert_eq!(pair_count(&harness.fixture), 0);
-    assert_reconciled(&harness.fixture);
+    harness.notify_diff(
+        "tool_call_update",
+        "tool-1",
+        "in_progress",
+        present.to_str().unwrap(),
+        None,
+        "body",
+    );
+    harness.assert_unavailable_reconciled();
 }
 
 #[test]
@@ -797,16 +765,14 @@ fn a_creation_past_the_hold_limit_rebound_to_an_existing_path_never_becomes_open
     fs::write(&present, "body").unwrap();
     harness.start_write("tool-overflow", &pending);
 
-    harness.notify(json!({
-        "sessionUpdate": "tool_call_update",
-        "toolCallId": "tool-overflow",
-        "status": "in_progress",
-        "content": [{
-            "type": "diff",
-            "path": present.to_str().unwrap(),
-            "newText": "body",
-        }],
-    }));
+    harness.notify_diff(
+        "tool_call_update",
+        "tool-overflow",
+        "in_progress",
+        present.to_str().unwrap(),
+        None,
+        "body",
+    );
     assert_eq!(harness.openable(), 0);
     assert_eq!(pair_count(&harness.fixture), 0);
     assert_reconciled(&harness.fixture);
@@ -819,35 +785,25 @@ fn an_unavailable_update_rebound_to_an_existing_path_never_becomes_openable() {
     let present = harness.target("present.txt");
     fs::write(&present, "body").unwrap();
 
-    harness.notify(json!({
-        "sessionUpdate": "tool_call",
-        "toolCallId": "tool-1",
-        "kind": "edit",
-        "status": "pending",
-        "content": [{
-            "type": "diff",
-            "path": pending.to_str().unwrap(),
-            "oldText": "before",
-            "newText": "after",
-        }],
-    }));
+    harness.notify_diff(
+        "tool_call",
+        "tool-1",
+        "pending",
+        pending.to_str().unwrap(),
+        Some(json!("before")),
+        "after",
+    );
     assert_eq!(harness.only_change().pair_state, FilePairState::Unavailable);
 
-    harness.notify(json!({
-        "sessionUpdate": "tool_call_update",
-        "toolCallId": "tool-1",
-        "status": "in_progress",
-        "content": [{
-            "type": "diff",
-            "path": present.to_str().unwrap(),
-            "oldText": "before",
-            "newText": "after",
-        }],
-    }));
-    assert_eq!(harness.only_change().pair_state, FilePairState::Unavailable);
-    assert_eq!(harness.openable(), 0);
-    assert_eq!(pair_count(&harness.fixture), 0);
-    assert_reconciled(&harness.fixture);
+    harness.notify_diff(
+        "tool_call_update",
+        "tool-1",
+        "in_progress",
+        present.to_str().unwrap(),
+        Some(json!("before")),
+        "after",
+    );
+    harness.assert_unavailable_reconciled();
 }
 
 #[test]
@@ -859,20 +815,15 @@ fn a_creation_that_failed_verification_never_becomes_openable_on_a_later_frame()
     assert_eq!(harness.only_change().pair_state, FilePairState::Unavailable);
 
     fs::write(&target, "body").unwrap();
-    harness.notify(json!({
-        "sessionUpdate": "tool_call_update",
-        "toolCallId": "tool-1",
-        "status": "completed",
-        "content": [{
-            "type": "diff",
-            "path": target.to_str().unwrap(),
-            "newText": "body",
-        }],
-    }));
-    assert_eq!(harness.only_change().pair_state, FilePairState::Unavailable);
-    assert_eq!(harness.openable(), 0);
-    assert_eq!(pair_count(&harness.fixture), 0);
-    assert_reconciled(&harness.fixture);
+    harness.notify_diff(
+        "tool_call_update",
+        "tool-1",
+        "completed",
+        target.to_str().unwrap(),
+        None,
+        "body",
+    );
+    harness.assert_unavailable_reconciled();
 }
 
 #[test]
@@ -884,26 +835,21 @@ fn a_diff_index_rebound_to_another_path_never_becomes_openable() {
     harness.start_write("tool-1", &pending);
     assert_eq!(harness.only_change().pair_state, FilePairState::Unavailable);
 
-    harness.notify(json!({
-        "sessionUpdate": "tool_call_update",
-        "toolCallId": "tool-1",
-        "status": "in_progress",
-        "content": [{
-            "type": "diff",
-            "path": present.to_str().unwrap(),
-            "newText": "body",
-        }],
-    }));
+    harness.notify_diff(
+        "tool_call_update",
+        "tool-1",
+        "in_progress",
+        present.to_str().unwrap(),
+        None,
+        "body",
+    );
     assert_eq!(harness.only_change().pair_state, FilePairState::Unavailable);
     assert_eq!(harness.openable(), 0);
     assert_eq!(pair_count(&harness.fixture), 0);
 
     fs::write(&pending, "body").unwrap();
     harness.settle("tool-1", "completed");
-    assert_eq!(harness.only_change().pair_state, FilePairState::Unavailable);
-    assert_eq!(harness.openable(), 0);
-    assert_eq!(pair_count(&harness.fixture), 0);
-    assert_reconciled(&harness.fixture);
+    harness.assert_unavailable_reconciled();
 }
 
 #[test]
@@ -968,33 +914,38 @@ fn an_evolving_existing_file_diff_terminalizes_once_when_the_tool_settles() {
     fs::write(&target, "one\n").unwrap();
     let path = target.to_str().unwrap().to_owned();
 
-    let opened = harness.notify(json!({
-        "sessionUpdate": "tool_call",
-        "toolCallId": "tool-1",
-        "kind": "edit",
-        "status": "pending",
-        "content": [{"type": "diff", "path": path, "oldText": "one\n", "newText": "two\n"}],
-    }));
+    let opened = harness.notify_diff(
+        "tool_call",
+        "tool-1",
+        "pending",
+        &path,
+        Some(json!("one\n")),
+        "two\n",
+    );
     assert_eq!(diff_lifecycles(&opened), vec!["streaming"]);
     assert_eq!(emitted_pairs(&opened), 0);
     assert_eq!(harness.only_change().pair_state, FilePairState::Unavailable);
 
-    let grown = harness.notify(json!({
-        "sessionUpdate": "tool_call_update",
-        "toolCallId": "tool-1",
-        "status": "in_progress",
-        "content": [{"type": "diff", "path": path, "oldText": "one\n", "newText": "two\nthree\n"}],
-    }));
+    let grown = harness.notify_diff(
+        "tool_call_update",
+        "tool-1",
+        "in_progress",
+        &path,
+        Some(json!("one\n")),
+        "two\nthree\n",
+    );
     assert_eq!(diff_lifecycles(&grown), vec!["streaming"]);
     assert_eq!(emitted_pairs(&grown), 0);
     assert_eq!(pair_count(&harness.fixture), 0);
 
-    let repeated = harness.notify(json!({
-        "sessionUpdate": "tool_call_update",
-        "toolCallId": "tool-1",
-        "status": "in_progress",
-        "content": [{"type": "diff", "path": path, "oldText": "one\n", "newText": "two\nthree\n"}],
-    }));
+    let repeated = harness.notify_diff(
+        "tool_call_update",
+        "tool-1",
+        "in_progress",
+        &path,
+        Some(json!("one\n")),
+        "two\nthree\n",
+    );
     assert!(
         repeated
             .iter()
@@ -1005,11 +956,7 @@ fn an_evolving_existing_file_diff_terminalizes_once_when_the_tool_settles() {
     assert_eq!(diff_lifecycles(&settled), vec!["completed"]);
     assert_eq!(emitted_pairs(&settled), 1);
 
-    let change = harness.only_change();
-    assert_eq!(change.pair_state, FilePairState::Available);
-    assert_eq!(change.operation, FileOperation::Updated);
-    assert_eq!(pair_count(&harness.fixture), 1);
-    assert_reconciled(&harness.fixture);
+    harness.assert_promoted(FileOperation::Updated);
 }
 
 #[test]
@@ -1020,21 +967,18 @@ fn a_creation_completed_in_its_first_frame_promotes_in_that_frame() {
     fs::write(&target, "body\n").unwrap();
     let path = target.to_str().unwrap().to_owned();
 
-    let frame = harness.notify(json!({
-        "sessionUpdate": "tool_call",
-        "toolCallId": "tool-1",
-        "kind": "edit",
-        "status": "completed",
-        "content": [{"type": "diff", "path": path, "oldText": Value::Null, "newText": "body\n"}],
-    }));
+    let frame = harness.notify_diff(
+        "tool_call",
+        "tool-1",
+        "completed",
+        &path,
+        Some(Value::Null),
+        "body\n",
+    );
     assert_eq!(diff_lifecycles(&frame), vec!["completed"]);
     assert_eq!(emitted_pairs(&frame), 1);
 
-    let change = harness.only_change();
-    assert_eq!(change.pair_state, FilePairState::Available);
-    assert_eq!(change.operation, FileOperation::Created);
-    assert_eq!(pair_count(&harness.fixture), 1);
-    assert_reconciled(&harness.fixture);
+    harness.assert_promoted(FileOperation::Created);
 }
 
 #[test]
@@ -1045,21 +989,18 @@ fn an_edit_completed_in_its_first_frame_admits_its_pair_in_that_frame() {
     fs::write(&target, "after\n").unwrap();
     let path = target.to_str().unwrap().to_owned();
 
-    let frame = harness.notify(json!({
-        "sessionUpdate": "tool_call",
-        "toolCallId": "tool-1",
-        "kind": "edit",
-        "status": "completed",
-        "content": [{"type": "diff", "path": path, "oldText": "before\n", "newText": "after\n"}],
-    }));
+    let frame = harness.notify_diff(
+        "tool_call",
+        "tool-1",
+        "completed",
+        &path,
+        Some(json!("before\n")),
+        "after\n",
+    );
     assert_eq!(diff_lifecycles(&frame), vec!["completed"]);
     assert_eq!(emitted_pairs(&frame), 1);
 
-    let change = harness.only_change();
-    assert_eq!(change.pair_state, FilePairState::Available);
-    assert_eq!(change.operation, FileOperation::Updated);
-    assert_eq!(pair_count(&harness.fixture), 1);
-    assert_reconciled(&harness.fixture);
+    harness.assert_promoted(FileOperation::Updated);
 }
 
 #[test]
@@ -1070,22 +1011,21 @@ fn a_denied_tool_terminalizes_its_mapped_diff_as_unavailable() {
     fs::write(&target, "one\n").unwrap();
     let path = target.to_str().unwrap().to_owned();
 
-    let opened = harness.notify(json!({
-        "sessionUpdate": "tool_call",
-        "toolCallId": "tool-1",
-        "kind": "edit",
-        "status": "pending",
-        "content": [{"type": "diff", "path": path, "oldText": "one\n", "newText": "two\n"}],
-    }));
+    let opened = harness.notify_diff(
+        "tool_call",
+        "tool-1",
+        "pending",
+        &path,
+        Some(json!("one\n")),
+        "two\n",
+    );
     assert_eq!(diff_lifecycles(&opened), vec!["streaming"]);
     assert_eq!(emitted_pairs(&opened), 0);
 
     let settled = harness.settle("tool-1", "failed");
     assert_eq!(diff_lifecycles(&settled), vec!["completed"]);
     assert_eq!(emitted_pairs(&settled), 0);
-    assert_eq!(harness.only_change().pair_state, FilePairState::Unavailable);
-    assert_eq!(pair_count(&harness.fixture), 0);
-    assert_reconciled(&harness.fixture);
+    harness.assert_unavailable_reconciled();
 }
 
 #[test]
@@ -1096,13 +1036,14 @@ fn a_cancelled_turn_terminalizes_a_mapped_diff_without_admitting_a_pair() {
     fs::write(&target, "one\n").unwrap();
     let path = target.to_str().unwrap().to_owned();
 
-    let opened = harness.notify(json!({
-        "sessionUpdate": "tool_call",
-        "toolCallId": "tool-1",
-        "kind": "edit",
-        "status": "pending",
-        "content": [{"type": "diff", "path": path, "oldText": "one\n", "newText": "two\n"}],
-    }));
+    let opened = harness.notify_diff(
+        "tool_call",
+        "tool-1",
+        "pending",
+        &path,
+        Some(json!("one\n")),
+        "two\n",
+    );
     assert_eq!(diff_lifecycles(&opened), vec!["streaming"]);
     assert_eq!(emitted_pairs(&opened), 0);
 
@@ -1119,7 +1060,5 @@ fn a_cancelled_turn_terminalizes_a_mapped_diff_without_admitting_a_pair() {
         late.iter()
             .all(|event| matches!(event, StandardEvent::IgnoredLate))
     );
-    assert_eq!(harness.only_change().pair_state, FilePairState::Unavailable);
-    assert_eq!(pair_count(&harness.fixture), 0);
-    assert_reconciled(&harness.fixture);
+    harness.assert_unavailable_reconciled();
 }

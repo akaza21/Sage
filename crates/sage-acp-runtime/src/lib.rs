@@ -20,7 +20,7 @@ pub mod repository_mutation_guard;
 mod runtime_host;
 mod session_coordinator;
 pub mod shared_host;
-#[cfg(any(test, feature = "fixture"))]
+#[cfg(any(test, feature = "fixture", feature = "test-support"))]
 mod test_support;
 pub mod turn_workspace;
 
@@ -102,12 +102,14 @@ pub use test_support::live_capacity::{
 };
 #[cfg(any(test, feature = "fixture"))]
 pub use test_support::normalizer::{NormalizerInput, normalize};
+#[cfg(any(test, feature = "test-support"))]
+pub use test_support::stub_engine::{StubEngine, StubRuntimeEngine};
 
 #[cfg(test)]
 mod journal_admission_tests;
 #[cfg(test)]
 mod notifier_tests;
 #[cfg(all(test, feature = "fixture"))]
-mod store_fixtures;
+pub(crate) use sage_acp_store::store_fixtures;
 #[cfg(test)]
 mod tests;

@@ -1,31 +1,57 @@
+#[cfg(feature = "fixture")]
+use std::sync::mpsc;
 use std::{
     path::Path,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
-        mpsc,
     },
     time::{Duration, Instant},
 };
 
+use sage_acp_core::transport::{FrameWriteOutcome, OutboundFrame};
+#[cfg(feature = "fixture")]
 use sage_acp_core::{
     adapter::{AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, EgressToken},
     intent_validation::IntentSnapshot,
     process::TreeExit,
-    transport::{FrameWriteOutcome, OutboundFrame},
 };
+#[cfg(feature = "fixture")]
+use sage_acp_protocol::{access_mode::SessionAccessMode, contract::SageTurnId};
 use sage_acp_protocol::{
-    access_mode::SessionAccessMode, contract::SageTurnId, scheduler::RuntimeOwner,
+    contract::{
+        ClientIntentId, ProjectionRevision, RequiredText, RuntimeEpoch, SageChatId, SageProjectId,
+    },
+    intent::{CapabilitySnapshotV1, ExternalId},
+    scheduler::{RuntimeOwner, Scheduler},
 };
-use sage_acp_store::{project_seed, store::PrepareTurnCommand};
+#[cfg(feature = "fixture")]
+use sage_acp_store::store::PrepareTurnCommand;
+use sage_acp_store::{
+    project_seed,
+    store::{
+        AcpStore, ActivateSessionCommand, CompleteActivationCommand, SessionMutation,
+        StartSessionCommand, load_chat_page,
+    },
+};
 use sage_db::{database::Database, error::SqliteResultExt};
+#[cfg(feature = "fixture")]
 use sage_process::error::LaunchError;
 
-use super::super::super::{DriverClock, DriverMailbox, ProcessTreeControl, StdinTransport};
-use crate::{BoundedThread, EgressTransport, JournalHandle, ProjectIntentAuthority};
+use super::super::super::{DriverClock, StdinTransport};
+#[cfg(feature = "fixture")]
+use super::super::super::{DriverMailbox, ProcessTreeControl};
+#[cfg(feature = "fixture")]
+use crate::ProjectIntentAuthority;
+use crate::{
+    ActivationJournal, BoundedThread, CoordinatorActivationJournal, EgressTransport, JournalHandle,
+    ProjectionMailbox, SessionCoordinator,
+};
 
+#[cfg(feature = "fixture")]
 pub(super) struct Authority(pub(super) IntentSnapshot);
 
+#[cfg(feature = "fixture")]
 impl ProjectIntentAuthority for Authority {
     fn current_snapshot(&self, _: &PrepareTurnCommand) -> Option<IntentSnapshot> {
         Some(self.0.clone())
@@ -40,6 +66,7 @@ impl ProjectIntentAuthority for Authority {
     }
 }
 
+#[cfg(feature = "fixture")]
 pub(super) fn cancel_adapter(
     cancel_count: Arc<AtomicUsize>,
 ) -> sage_acp_core::test_support::ScriptedAdapter {
@@ -60,10 +87,11 @@ pub(super) fn cancel_adapter(
         .on_ingest(|_, _| AdapterBatch::new(vec![AdapterEvent::IgnoredLate], vec![]))
 }
 
-pub(super) use sage_acp_core::adapter::NoResources as Mapper;
+#[cfg(feature = "fixture")]
+pub(crate) use sage_acp_core::adapter::NoResources as Mapper;
 
-pub(super) struct CancelTransport {
-    pub(super) writes: Arc<AtomicUsize>,
+pub(crate) struct CancelTransport {
+    pub(crate) writes: Arc<AtomicUsize>,
 }
 
 impl EgressTransport for CancelTransport {
@@ -77,10 +105,12 @@ impl StdinTransport for CancelTransport {
     fn close(&mut self) {}
 }
 
+#[cfg(feature = "fixture")]
 pub(super) struct NoChildProcessControl {
     pub(super) zero_checks: Arc<AtomicUsize>,
 }
 
+#[cfg(feature = "fixture")]
 impl ProcessTreeControl for NoChildProcessControl {
     type ZeroProof = ();
 
@@ -102,19 +132,39 @@ impl ProcessTreeControl for NoChildProcessControl {
     }
 }
 
-pub(super) struct JournalCleanup {
-    pub(super) journal: JournalHandle,
-    pub(super) thread: Option<BoundedThread>,
+pub(crate) struct JournalCleanup {
+    pub(crate) journal: JournalHandle,
+    pub(crate) thread: Option<BoundedThread>,
 }
 
 impl JournalCleanup {
-    pub(super) fn finish(mut self) {
+    pub(crate) fn finish(mut self) {
         self.journal.close_when_drained();
         let wait_limit =
             Duration::from_millis(sage_core::limits::LIMITS.deadlines_ms.wal_convergence);
         if let Some(mut thread) = self.thread.take() {
             thread.wait(wait_limit).unwrap();
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn finish_before(mut self, deadline: Instant) {
+        self.journal.close_when_drained();
+        let wait_limit =
+            Duration::from_millis(sage_core::limits::LIMITS.deadlines_ms.wal_convergence);
+        let remaining = deadline
+            .checked_duration_since(Instant::now())
+            .expect("recovery test exceeded its whole-test deadline")
+            .min(wait_limit);
+        let result = self
+            .thread
+            .as_mut()
+            .expect("journal thread retained")
+            .wait_and_join(remaining);
+        if result.is_ok() {
+            self.thread.take();
+        }
+        result.unwrap();
     }
 }
 
@@ -129,12 +179,14 @@ impl Drop for JournalCleanup {
     }
 }
 
+#[cfg(feature = "fixture")]
 pub(super) struct ThreadCleanup {
     pub(super) thread: Option<BoundedThread>,
     pub(super) release: Option<mpsc::SyncSender<()>>,
     pub(super) mailbox: Arc<DriverMailbox>,
 }
 
+#[cfg(feature = "fixture")]
 impl ThreadCleanup {
     pub(super) fn release(&mut self) {
         if let Some(release) = self.release.take() {
@@ -153,6 +205,7 @@ impl ThreadCleanup {
     }
 }
 
+#[cfg(feature = "fixture")]
 impl Drop for ThreadCleanup {
     fn drop(&mut self) {
         self.mailbox.close();
@@ -165,6 +218,7 @@ impl Drop for ThreadCleanup {
     }
 }
 
+#[cfg(feature = "fixture")]
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct CancelSnapshot {
     pub(super) state: String,
@@ -176,6 +230,7 @@ pub(super) struct CancelSnapshot {
     pub(super) cancel_intent_facts: i64,
 }
 
+#[cfg(feature = "fixture")]
 pub(super) fn cancel_snapshot(database: &Database, turn_id: &SageTurnId) -> CancelSnapshot {
     database
         .connection()
@@ -203,6 +258,7 @@ pub(super) fn cancel_snapshot(database: &Database, turn_id: &SageTurnId) -> Canc
         .unwrap()
 }
 
+#[cfg(feature = "fixture")]
 pub(super) fn wait_for_queued_control(mailbox: &DriverMailbox) {
     let deadline = Instant::now()
         + Duration::from_millis(sage_core::limits::LIMITS.deadlines_ms.cancel_dispatch);
@@ -212,13 +268,149 @@ pub(super) fn wait_for_queued_control(mailbox: &DriverMailbox) {
     }
 }
 
-pub(super) fn mailbox_deadline(clock: &dyn DriverClock, timeout_millis: u64) -> i64 {
+pub(crate) fn mailbox_deadline(clock: &dyn DriverClock, timeout_millis: u64) -> i64 {
     clock
         .now_millis()
         .saturating_add(i64::try_from(timeout_millis).unwrap_or(i64::MAX))
 }
 
-pub(super) fn seed_project(database: &Database, root: &Path) -> String {
+pub(crate) struct SeededActivatedSession {
+    pub(crate) database: Database,
+    pub(crate) project_id: SageProjectId,
+    pub(crate) chat_id: SageChatId,
+    pub(crate) now_millis: i64,
+    pub(crate) publisher: Arc<ProjectionMailbox>,
+    pub(crate) journal: JournalHandle,
+    pub(crate) journal_task: JournalCleanup,
+    pub(crate) scheduler: Scheduler,
+    pub(crate) sessions: SessionCoordinator,
+    pub(crate) started: SessionMutation,
+    pub(crate) epoch: RuntimeEpoch,
+    pub(crate) activation_journal: CoordinatorActivationJournal,
+    pub(crate) capabilities: CapabilitySnapshotV1,
+    pub(crate) external_session: ExternalId,
+    pub(crate) owner: RuntimeOwner,
+    pub(crate) ready_projection_revision: ProjectionRevision,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn seed_activated_session<S: AcpStore + Send + 'static>(
+    root: &Path,
+    chat_id_str: &str,
+    chat_title: &str,
+    journal_name: &'static str,
+    binding_name: &str,
+    binding_byte: &str,
+    artifact_byte: &str,
+    start_intent: &str,
+    activate_intent: &str,
+    external_session_name: &str,
+    make_store: impl FnOnce(&Database) -> S,
+) -> SeededActivatedSession {
+    let database = sage_acp_store::test_database::open_database(Path::new(":memory:")).unwrap();
+    let project_id = SageProjectId::parse(seed_project(&database, root)).unwrap();
+    let chat_id = SageChatId::parse(chat_id_str).unwrap();
+    let now_millis = sage_core::time::now_millis();
+    database
+        .connection()
+        .execute(
+            "INSERT INTO chats(id,project_id,ordinal,title,projection_revision,created_at,updated_at)
+             VALUES (?1,?2,1,?3,0,?4,?4)",
+            sage_db::rusqlite::params![chat_id.as_str(), project_id.as_str(), chat_title, now_millis],
+        )
+        .unwrap();
+    let publisher = Arc::new(ProjectionMailbox::default());
+    let (journal, runner) = JournalHandle::new(make_store(&database));
+    let journal_thread = BoundedThread::spawn(journal_name, move || runner.run_blocking())
+        .expect("spawn test journal");
+    let journal_task = JournalCleanup {
+        journal: journal.clone(),
+        thread: Some(journal_thread),
+    };
+    let scheduler = Scheduler::new();
+    let sessions = SessionCoordinator::new(journal.clone(), scheduler.clone(), publisher.clone());
+    let initial = load_chat_page(
+        &database.connection(),
+        project_id.clone(),
+        chat_id.clone(),
+        None,
+    )
+    .unwrap();
+    let binding_digest = binding_byte.repeat(32);
+    let artifact_digest = artifact_byte.repeat(32);
+    let started = sessions
+        .start_session(StartSessionCommand {
+            project_id: project_id.clone(),
+            chat_id: chat_id.clone(),
+            expected_projection_revision: initial.projection_revision,
+            client_intent_id: ClientIntentId::parse(start_intent).unwrap(),
+            binding_id: RequiredText::new("binding", binding_name).unwrap(),
+            binding_digest: binding_digest.clone(),
+            harness_version: None,
+            model_id: None,
+            now_millis,
+        })
+        .await
+        .unwrap();
+    let epoch = RuntimeEpoch::new(1).unwrap();
+    let lease = sessions
+        .activate_session(ActivateSessionCommand {
+            project_id: project_id.clone(),
+            chat_id: chat_id.clone(),
+            session_id: started.session_id.clone(),
+            expected_projection_revision: started.projection_revision,
+            client_intent_id: ClientIntentId::parse(activate_intent).unwrap(),
+            runtime_epoch: epoch,
+            artifact_digest: artifact_digest.clone(),
+            now_millis: now_millis + 1,
+        })
+        .await
+        .unwrap();
+    let capabilities = sage_acp_core::test_support::default_capabilities();
+    let external_session = ExternalId::new("external", external_session_name).unwrap();
+    let mut activation_journal = CoordinatorActivationJournal::new(lease);
+    let ready_projection_revision = activation_journal
+        .commit_ready(CompleteActivationCommand {
+            project_id: project_id.clone(),
+            chat_id: chat_id.clone(),
+            session_id: started.session_id.clone(),
+            runtime_epoch: epoch,
+            binding_digest,
+            artifact_digest,
+            external_session_id: external_session.clone(),
+            capabilities_json: serde_json::to_string(&capabilities).unwrap(),
+            now_millis: now_millis + 2,
+        })
+        .await
+        .unwrap()
+        .projection_revision;
+    let owner = RuntimeOwner {
+        project_id: project_id.clone(),
+        chat_id: chat_id.clone(),
+        session_id: started.session_id.clone(),
+        runtime_epoch: epoch,
+    };
+    SeededActivatedSession {
+        database,
+        project_id,
+        chat_id,
+        now_millis,
+        publisher,
+        journal,
+        journal_task,
+        scheduler,
+        sessions,
+        started,
+        epoch,
+        activation_journal,
+        capabilities,
+        external_session,
+        owner,
+        ready_projection_revision,
+    }
+}
+
+pub(crate) fn seed_project(database: &Database, root: &Path) -> String {
     let root = sage_core::win32_path::simplified(&root.canonicalize().unwrap());
     let project_id = uuid::Uuid::new_v4().to_string();
     let root_id = uuid::Uuid::new_v4().to_string();

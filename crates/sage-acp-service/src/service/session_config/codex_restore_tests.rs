@@ -11,15 +11,12 @@ use sage_acp_core::{
     transport::{Frame, IncrementalFrameDecoder},
 };
 use sage_acp_protocol::{
-    contract::{RequiredText, SageTurnId},
-    intent::ExternalId,
-    session_config::ConfigMutation,
+    contract::RequiredText, intent::ExternalId, session_config::ConfigMutation,
 };
 use sage_acp_runtime::{
-    ConfigCompletionSink, HostCancelIntent, HostCloseIntent, HostError, HostPromptIntent,
-    PromptWrite, RuntimeEngine, RuntimeHost,
+    ConfigCompletionSink, HostError, RuntimeHost, StubEngine, StubRuntimeEngine,
 };
-use sage_acp_store::{session_config::choices, store::AdapterTurnCursor};
+use sage_acp_store::session_config::choices;
 use sage_binding_codex::{
     CodexRuntime, Platform,
     test_identity::{MANAGED_CODEX_HOME, user_agent},
@@ -116,7 +113,7 @@ fn catalogue(id: &Value) -> Value {
 
 struct CodexEngine(Arc<Mutex<NativeRuntime>>);
 
-impl RuntimeEngine for CodexEngine {
+impl StubRuntimeEngine for CodexEngine {
     fn begin_configure_session(
         &mut self,
         intent: &ConfigIntent,
@@ -128,57 +125,6 @@ impl RuntimeEngine for CodexEngine {
             Ok(None) => Ok(()),
             _ => Err(HostError::ConfigMutationRejected),
         });
-        Ok(())
-    }
-    fn activate(&mut self, _: &RuntimeOwner) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn prepare_prompt(&mut self, _: &HostPromptIntent) -> Result<SageTurnId, HostError> {
-        Err(HostError::State)
-    }
-    fn dispatch_prompt(
-        &mut self,
-        _: &RuntimeOwner,
-        _: &SageTurnId,
-    ) -> Result<PromptWrite, HostError> {
-        Err(HostError::State)
-    }
-    fn retry_prompt(&mut self, _: &RuntimeOwner, _: &SageTurnId) -> Result<PromptWrite, HostError> {
-        Err(HostError::State)
-    }
-    fn record_delivery_unknown(
-        &mut self,
-        _: &RuntimeOwner,
-        _: &SageTurnId,
-    ) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn record_retry_exhausted(
-        &mut self,
-        _: &RuntimeOwner,
-        _: &SageTurnId,
-    ) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn begin_cancel(&mut self, _: &HostCancelIntent) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn dispatch_cancel(&mut self, _: &HostCancelIntent) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn accept_terminal(&mut self, _: &AdapterTurnCursor) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn begin_close(&mut self, _: &HostCloseIntent) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn converge_zero(&mut self, _: &HostCloseIntent) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn finalize_close(&mut self, _: &HostCloseIntent) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn shutdown(&mut self, _: std::time::Instant) -> Result<(), HostError> {
         Ok(())
     }
 }
@@ -242,7 +188,7 @@ fn go_live_writing(
         runtime.resolve_egress(egress.into_token(), write).unwrap();
         request["id"].clone()
     };
-    let host = Arc::new(RuntimeHost::start(CodexEngine(Arc::clone(runtime))).unwrap());
+    let host = Arc::new(RuntimeHost::start(StubEngine(CodexEngine(Arc::clone(runtime)))).unwrap());
     host.activate(owner.clone()).unwrap();
     slot.finish_start(owner, host).unwrap();
     slot.publish_start(owner).unwrap();

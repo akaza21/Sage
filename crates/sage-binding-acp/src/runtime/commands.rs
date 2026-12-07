@@ -278,6 +278,15 @@ impl HarnessAdapter for StandardAcpRuntime {
         resources: &dyn SharedResourceMapper,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
         let value = decode_frame(frame.as_bytes()).map_err(|_| AdapterRuntimeError::Frame)?;
+        self.ingest_decoded(frame, value, resources)
+    }
+
+    fn ingest_decoded(
+        &mut self,
+        frame: &Frame,
+        value: serde_json::Value,
+        resources: &dyn SharedResourceMapper,
+    ) -> Result<AdapterBatch, AdapterRuntimeError> {
         if self.read_title_response(&value, frame.len()) {
             return AdapterBatch::new(vec![AdapterEvent::Absorbed], Vec::new());
         }

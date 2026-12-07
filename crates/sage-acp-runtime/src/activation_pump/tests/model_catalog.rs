@@ -63,7 +63,7 @@ fn idle_catalog_accepts_exact_shared_model_limit_and_rejects_one_more_before_mut
         next_model_cursor: None,
     };
     let mut idle =
-        IdleActivationParts::new(adapter(advertised, vec![]), (), NoResources(17), session);
+        IdleActivationParts::new(adapter(advertised, vec![]), (), no_resources("17"), session);
     let mut transport = IdleCatalogTransport(0);
     idle.accept_idle_batch(
         AdapterBatch::new(
@@ -114,7 +114,7 @@ fn catalog_error_before_activation_preserves_empty_or_partial_catalog_and_live_s
             let initialize = seed.command(AdapterCommand::Initialize).unwrap();
             seed.ingest(
                 &frame(json!({"id":request_id(&initialize),"result":initialize_result()})),
-                &NoResources(17),
+                &no_resources("17"),
             )
             .unwrap();
             let capabilities = seed.capabilities().unwrap();
@@ -133,7 +133,8 @@ fn catalog_error_before_activation_preserves_empty_or_partial_catalog_and_live_s
                 projection_revision: ProjectionRevision::new(1).unwrap(),
             }));
             let mut pump =
-                ActivationPump::new(adapter, journal, NoResources(17), activation_intent).unwrap();
+                ActivationPump::new(adapter, journal, no_resources("17"), activation_intent)
+                    .unwrap();
             let mut transport = Transport(VecDeque::new());
             pump.begin().unwrap();
             pump.flush_one(&mut transport).unwrap();
@@ -208,7 +209,7 @@ fn invalid_optional_thread_model_and_effort_do_not_fail_start_or_resume_activati
                     let initialize = seed.command(AdapterCommand::Initialize).unwrap();
                     seed.ingest(
                         &frame(json!({"id":request_id(&initialize),"result":initialize_result()})),
-                        &NoResources(17),
+                        &no_resources("17"),
                     )
                     .unwrap();
                     let capabilities = seed.capabilities().unwrap();
@@ -237,9 +238,13 @@ fn invalid_optional_thread_model_and_effort_do_not_fail_start_or_resume_activati
                     let (journal, commands) = journal(Ok(ActivationReceipt {
                         projection_revision: ProjectionRevision::new(1).unwrap(),
                     }));
-                    let mut pump =
-                        ActivationPump::new(adapter, journal, NoResources(17), activation_intent)
-                            .unwrap();
+                    let mut pump = ActivationPump::new(
+                        adapter,
+                        journal,
+                        no_resources("17"),
+                        activation_intent,
+                    )
+                    .unwrap();
                     let mut transport = Transport(VecDeque::new());
                     pump.begin().unwrap();
                     pump.flush_one(&mut transport).unwrap();
@@ -266,7 +271,7 @@ fn invalid_optional_thread_model_and_effort_do_not_fail_start_or_resume_activati
                                     "defaultReasoningEffort":"high","supportedReasoningEfforts":[
                                         {"reasoningEffort":"high","description":"Deep"}]}]
                             }})),
-                            &NoResources(17),
+                            &no_resources("17"),
                         )
                         .unwrap();
                     assert!(pump.adapter.session_config().is_none());
@@ -300,7 +305,7 @@ fn settings_in_the_session_response_chunk_defer_catalog_hydration_until_handoff(
             let initialize = seed.command(AdapterCommand::Initialize).unwrap();
             seed.ingest(
                 &frame(json!({"id":request_id(&initialize),"result":initialize_result()})),
-                &NoResources(17),
+                &no_resources("17"),
             )
             .unwrap();
             let capabilities = seed.capabilities().unwrap();
@@ -326,7 +331,7 @@ fn settings_in_the_session_response_chunk_defer_catalog_hydration_until_handoff(
                 projection_revision: ProjectionRevision::new(1).unwrap(),
             }));
             let mut pump =
-                ActivationPump::new(adapter, journal, NoResources(17), activation_intent).unwrap();
+                ActivationPump::new(adapter, journal, no_resources("17"), activation_intent).unwrap();
             let mut transport = Transport(VecDeque::new());
             pump.begin().unwrap();
             pump.flush_one(&mut transport).unwrap();

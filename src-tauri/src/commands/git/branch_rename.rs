@@ -1,16 +1,13 @@
 use tauri::State;
 
-use super::repository_mutation_common::{GitCommandLabels, command_error, run_on_admitted_root};
+use super::repository_mutation_common::{GitCommandLabels, run_git_root_command};
 use crate::state::AppState;
 use sage_domain::file_operations::{
     GitFileMutationCommandError, GitRepositoryBranchRenameRequest, GitRepositoryCheckoutResult,
 };
 
-const LABELS: GitCommandLabels<'static> = GitCommandLabels {
-    subject: "Git rename branch",
-    requested: "Git rename branch",
-    outcome: "rename branch",
-};
+const LABELS: GitCommandLabels<'static> =
+    GitCommandLabels::same("Git rename branch", "rename branch");
 
 #[tauri::command]
 pub(crate) async fn rename_git_local_branch(
@@ -18,22 +15,15 @@ pub(crate) async fn rename_git_local_branch(
     request: GitRepositoryBranchRenameRequest,
     expected_transition_epoch: u64,
 ) -> Result<GitRepositoryCheckoutResult, GitFileMutationCommandError> {
-    let GitRepositoryBranchRenameRequest {
-        project_id,
-        root_id,
-        from,
-        to,
-    } = request;
-    run_on_admitted_root(
+    run_git_root_command(
         &state,
-        project_id,
-        root_id,
+        request,
         expected_transition_epoch,
         &LABELS,
-        move |workspace| async move {
-            sage_git::branch_rename::rename_listed_local_branch(&workspace, &from, &to).await
+        sage_git::public_error::rename_branch,
+        |ws, (from, to)| async move {
+            sage_git::branch_rename::rename_listed_local_branch(&ws, &from, &to).await
         },
     )
     .await
-    .map_err(|error| command_error(error, sage_git::public_error::rename_branch))
 }

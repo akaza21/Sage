@@ -4,17 +4,7 @@ use sage_acp_core::process::TreeExit;
 #[test]
 fn a_shutdown_of_an_unprompted_runtime_ends_the_harness_input() {
     sage_test_support::test_wait::guarded("unprompted runtime shutdown", async {
-        let FirstTurnFixture {
-            project_id,
-            chat_id,
-            started,
-            epoch,
-            activation_journal,
-            capabilities,
-            external_session,
-            owner,
-            ..
-        } = prepare_first_turn_fixture().await;
+        let fixture = prepare_first_turn_fixture().await;
         let scratch =
             std::env::temp_dir().join(format!("sage-shutdown-stdin-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&scratch).unwrap();
@@ -33,40 +23,16 @@ fn a_shutdown_of_an_unprompted_runtime_ends_the_harness_input() {
             &format!("cat >/dev/null; : > '{}'", marker.display()),
         );
         let (stdin, _stdout, harness) = tree.into_parts();
-        let completed = CompletedActivationDriverParts {
-            parts: IdleActivationParts::new(
-                sequenced_adapter(
-                    [0x11; 32],
-                    epoch,
-                    started.session_id.clone(),
-                    external_session.clone(),
-                    Arc::new(Mutex::new(Vec::new())),
-                    Arc::new(AtomicUsize::new(0)),
-                    Arc::new(Mutex::new(VecDeque::new())),
-                ),
-                activation_journal,
-                Mapper,
-                ActivatedSession {
-                    binding_digest: [0x11; 32],
-                    project_id,
-                    chat_id,
-                    session_id: started.session_id.clone(),
-                    external_session_id: external_session,
-                    runtime_epoch: epoch,
-                    capabilities,
-                    models: Vec::new(),
-                    next_model_cursor: None,
-                },
-            ),
-            idle_decoder: sage_acp_core::transport::IncrementalFrameDecoder::new(),
-            transport: stdin,
-            control: NoChildProcessControl {
-                zero_checks: Arc::new(AtomicUsize::new(0)),
-                harness_error: None,
-            },
-            owner,
-            clock: Arc::new(SystemDriverClock),
-        };
+        let adapter = sequenced_adapter(
+            [0x11; 32],
+            fixture.epoch,
+            fixture.started.session_id.clone(),
+            fixture.external_session.clone(),
+            Arc::new(Mutex::new(Vec::new())),
+            Arc::new(AtomicUsize::new(0)),
+            Arc::new(Mutex::new(VecDeque::new())),
+        );
+        let (live, completed) = fixture.into_completed(adapter, stdin, default_no_control());
         let mut state = FirstTurnWorkerState::Idle(Box::new(completed));
         assert!(state.close_stdin_for_shutdown());
         let begun = std::time::Instant::now();
@@ -82,6 +48,8 @@ fn a_shutdown_of_an_unprompted_runtime_ends_the_harness_input() {
             begun.elapsed() < std::time::Duration::from_secs(5),
             "it exited on its own, not at the end of the grace"
         );
+        drop(state);
+        live.finish();
         let _ = std::fs::remove_dir_all(&scratch);
     });
 }

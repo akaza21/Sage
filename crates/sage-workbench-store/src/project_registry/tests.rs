@@ -84,32 +84,22 @@ fn ordinary_and_legacy_verbatim_roots_share_one_identity_and_cannot_be_added_twi
     assert_eq!(database.root_records(&project.id).unwrap().len(), 2);
 }
 
-struct Folders {
-    base: sage_test_support::temp_dir::TestTempDir,
-}
+struct Folders(sage_test_support::factories::TestFolders);
 
 impl Folders {
     fn new() -> Self {
-        Self {
-            base: sage_test_support::temp_dir::TestTempDir::new("sage-projects"),
-        }
+        Self(sage_test_support::factories::TestFolders::new(
+            "sage-projects",
+        ))
     }
 
     fn root(&self, name: &str) -> PathBuf {
-        let root = self.base.join(name);
-        fs::create_dir_all(&root).unwrap();
-        root
+        self.0.root(name)
     }
 }
 
 fn layout(snapshot: &sage_domain::project::BootstrapSnapshot) -> ProjectLayoutRequest {
-    ProjectLayoutRequest {
-        project_id: snapshot.project.as_ref().unwrap().id.clone(),
-        tabs: snapshot.tabs.clone(),
-        active_tab_id: snapshot.active_tab_id.clone(),
-        selected_root_id: snapshot.selected_root_id.clone(),
-        selected_resource: snapshot.selected_resource.clone(),
-    }
+    crate::test_support::layout_request_from_snapshot(snapshot)
 }
 
 #[test]
@@ -355,13 +345,7 @@ fn ensure_local_project_creates_a_zero_root_chat_home() {
 }
 
 fn snapshot_layout(snapshot: &sage_domain::project::BootstrapSnapshot) -> ProjectLayoutRequest {
-    ProjectLayoutRequest {
-        project_id: snapshot.project.as_ref().unwrap().id.clone(),
-        tabs: snapshot.tabs.clone(),
-        active_tab_id: snapshot.active_tab_id.clone(),
-        selected_root_id: snapshot.selected_root_id.clone(),
-        selected_resource: snapshot.selected_resource.clone(),
-    }
+    crate::test_support::layout_request_from_snapshot(snapshot)
 }
 
 #[test]

@@ -29,7 +29,7 @@ fn goal_active_response_mismatch_reaches_sqlite_only_after_client_verification()
             "id":codex_request_id(&start),"result":{"thread":{"id":"external-session"}}
         })), &Mapper).unwrap();
         codex.enable_observed_goal_for_test();
-        let prompt = codex.command(prompt_cmd("Inspect only", message(), sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly)).unwrap();
+        let prompt = codex.command(sage_acp_core::test_support::prompt_command("Inspect only", message().as_str(), sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly)).unwrap();
         let intent = session_intent().bind_turn(ActiveTurnIntent {
             turn_id: turn("one"), external_turn_id: None, client_message_id: message(),
         });
@@ -178,32 +178,5 @@ pub(super) fn migrated_database_with_session(
 }
 
 fn pending_capabilities() -> CapabilitySnapshotV1 {
-    CapabilitySnapshotV1 {
-        schema_version: SchemaVersionV1,
-        protocol_version: RequiredText::new("protocol", "1").unwrap(),
-        new_session: true,
-        resume_session: false,
-        load_session: false,
-        close_session: true,
-        prompt: true,
-        cancel: true,
-        rewind: sage_acp_protocol::intent::RewindCapability::latest_fork(false),
-        native_session_compact: false,
-        native_session_import: false,
-        native_review: false,
-        native_background_terminals: false,
-        background_task_output_read: false,
-        goal: Default::default(),
-        active_turn_steer: false,
-        child_conversation_projection: false,
-        child_transcript_read: false,
-        permission_reject_reason: false,
-        model_change_during_turn: false,
-        collaboration_event_projection: false,
-        multi_root_extension_schema_id: None,
-        model_count: 0,
-        prompt_resources: false,
-        prompt_images: false,
-        config_count: 0,
-    }
+    sage_acp_core::test_support::default_capabilities()
 }

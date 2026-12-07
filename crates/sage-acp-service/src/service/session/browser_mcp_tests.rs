@@ -3,7 +3,7 @@ use crate::service::registry::BindingProjectRoot;
 use crate::test_support::ProjectCreateStore;
 use crate::test_support::WorkbenchStore;
 use sage_acp_core::{
-    adapter::{AdapterCommand, AdapterEvent, EgressResolution, HarnessAdapter, ResourceMapper},
+    adapter::{AdapterCommand, AdapterEvent, EgressResolution, HarnessAdapter},
     mcp::McpAdmission,
 };
 use sage_acp_protocol::contract::{ClientIntentId, RuntimeEpoch, SageChatId, SageProjectId};
@@ -141,18 +141,7 @@ fn browser_activation(version: &str, browser_admitted: bool) {
     });
 }
 
-struct NoResources;
-impl ResourceMapper for NoResources {
-    fn map_existing(
-        &self,
-        _: &str,
-    ) -> Result<
-        sage_acp_protocol::intent::SafeResourceRef,
-        sage_acp_protocol::intent::UnavailableResourceReason,
-    > {
-        panic!("this protocol exchange has no file resources")
-    }
-}
+use sage_acp_core::test_support::NoResources;
 
 fn frame(value: serde_json::Value) -> sage_acp_core::transport::Frame {
     let bytes = format!("{value}\n");

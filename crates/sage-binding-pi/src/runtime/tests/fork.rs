@@ -188,11 +188,12 @@ fn the_chat_cannot_prompt_or_change_settings_until_pi_is_back() {
     let mut chat = saved_chat();
     cloned(&mut chat);
     assert!(matches!(
-        chat.runtime.command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "hello").unwrap(),
-            client_message_id: RequiredText::new("client", "client-pi-1").unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        }),
+        chat.runtime
+            .command(sage_acp_core::test_support::prompt_command(
+                "hello",
+                "client-pi-1",
+                sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly
+            )),
         Err(AdapterRuntimeError::Operation)
     ));
     assert!(chat.runtime.read_usage().is_err());

@@ -1,81 +1,19 @@
-use std::{fs, path::Path, process::Command, time::Instant};
+use std::{fs, time::Instant};
 
 use sage_git::status;
-use sage_test_support::temp_dir::TestTempDir as TempDir;
+use sage_test_support::{
+    factories::{init_fixture_git_repo, percentile_95, read_runtime_budget_ms, run_fixture_git},
+    temp_dir::TestTempDir as TempDir,
+};
 use sage_workspace::Workspace;
-use serde_json::Value;
-
-fn read_runtime_budget_ms(key: &str) -> f64 {
-    let budget_path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
-        .join("docs")
-        .join("performance")
-        .join("budgets.json");
-    let raw = fs::read_to_string(&budget_path).expect("read docs/performance/budgets.json");
-    let parsed: Value = serde_json::from_str(&raw).expect("parse budgets.json");
-    let value = parsed
-        .get("runtime")
-        .and_then(|runtime| runtime.get(key))
-        .and_then(Value::as_f64)
-        .unwrap_or_else(|| panic!("missing numeric runtime.{key} in budgets.json"));
-    assert!(
-        value.is_finite() && value > 0.0,
-        "runtime.{key} must be positive"
-    );
-    value
-}
-
-fn run_fixture_git(root: &Path, args: &[&str]) {
-    let mut command = Command::new("git");
-    for name in [
-        "GIT_DIR",
-        "GIT_WORK_TREE",
-        "GIT_INDEX_FILE",
-        "GIT_CONFIG_GLOBAL",
-        "GIT_CONFIG_SYSTEM",
-        "GIT_CONFIG_PARAMETERS",
-        "GIT_CONFIG_COUNT",
-    ] {
-        command.env_remove(name);
-    }
-    let output = command
-        .arg("-C")
-        .arg(root)
-        .args(args)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_SYSTEM", "/dev/null")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("LC_ALL", "C")
-        .output()
-        .expect("spawn fixture git");
-    assert!(
-        output.status.success(),
-        "git {args:?} failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
-fn percentile_95(samples: &[f64]) -> f64 {
-    assert!(!samples.is_empty(), "samples must not be empty");
-    let mut sorted = samples.to_vec();
-    sorted.sort_by(f64::total_cmp);
-    let rank = (sorted.len() * 95).div_ceil(100);
-    sorted[rank.saturating_sub(1).min(sorted.len() - 1)]
-}
 
 #[test]
 fn git_status_refresh_p95_stays_within_budget() {
-    let budget_ms = read_runtime_budget_ms("gitStatusP95Ms");
+    let budget_ms = read_runtime_budget_ms(env!("CARGO_MANIFEST_DIR"), "gitStatusP95Ms");
     let fixture = TempDir::new("sage-git-status-budget");
     let root = fixture.path();
 
-    run_fixture_git(root, &["init", "-q", "-b", "main"]);
-    run_fixture_git(root, &["config", "user.email", "sage@example.invalid"]);
-    run_fixture_git(root, &["config", "user.name", "Sage Budget"]);
-    run_fixture_git(root, &["config", "core.autocrlf", "false"]);
-    run_fixture_git(root, &["config", "commit.gpgsign", "false"]);
+    init_fixture_git_repo(root);
 
     for dir_index in 0..6 {
         let dir = root.join("src").join(format!("mod_{dir_index:02}"));

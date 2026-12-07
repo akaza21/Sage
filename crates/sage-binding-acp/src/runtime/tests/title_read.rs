@@ -154,11 +154,11 @@ fn partially_written_title_read_blocks_foreground_commands() {
     assert!(
         fixture
             .runtime
-            .command(AdapterCommand::Prompt {
-                prompt: Prompt::new("prompt", "Continue").unwrap(),
-                client_message_id: RequiredText::new("client", "foreground").unwrap(),
-                access_mode: SessionAccessMode::ReadOnly,
-            })
+            .command(sage_acp_core::test_support::prompt_command(
+                "Continue",
+                "foreground",
+                SessionAccessMode::ReadOnly,
+            ))
             .is_err()
     );
 }
@@ -168,11 +168,11 @@ fn title_read_starts_during_an_active_turn_and_absorbs_session_list_without_disr
     let mut fixture = running("mid-turn-title");
     let prompt_egress = fixture
         .runtime
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "Can we inspect the sidebar layout?").unwrap(),
-            client_message_id: RequiredText::new("client", "turn-1").unwrap(),
-            access_mode: SessionAccessMode::ReadOnly,
-        })
+        .command(sage_acp_core::test_support::prompt_command(
+            "Can we inspect the sidebar layout?",
+            "turn-1",
+            SessionAccessMode::ReadOnly,
+        ))
         .unwrap();
     let prompt_req = written(&mut fixture.runtime, prompt_egress);
 

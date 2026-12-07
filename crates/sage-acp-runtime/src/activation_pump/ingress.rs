@@ -105,8 +105,8 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
         now_millis: i64,
     ) -> Result<bool, ActivationPumpError> {
         let Some(frame) = frame else { return Ok(false) };
-        let batch = match self.adapter.validate_ingress(&frame) {
-            Ok(()) => {
+        let batch = match self.adapter.decode_ingress(&frame) {
+            Ok(decoded) => {
                 if self.is_ready_handoff_available_commands_update(&frame) {
                     self.adapter
                         .receive_command_update(&frame)
@@ -117,7 +117,7 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
                     return Ok(true);
                 }
                 self.adapter
-                    .ingest(&frame, &self.resources)
+                    .ingest_decoded(&frame, decoded, &self.resources)
                     .map_err(|error| {
                         if error == sage_acp_core::adapter::AdapterRuntimeError::ApprovalBridgeUnavailable {
                             self.fail_closed_at(ActivationStartupStep::ApprovalBridge);

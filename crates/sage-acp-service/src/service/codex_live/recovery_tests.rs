@@ -216,26 +216,98 @@ async fn activating_session_fixture(
     (service, owner, lease)
 }
 
+fn install_test_host(
+    service: &AcpService,
+    owner: &RuntimeOwner,
+) -> Arc<sage_acp_runtime::RuntimeHost> {
+    let host = Arc::new(sage_acp_runtime::RuntimeHost::start(TestRuntime::default()).unwrap());
+    host.activate(owner.clone()).unwrap();
+    service.install_runtime_for_test(owner.clone(), Arc::clone(&host));
+    host
+}
+
+fn install_recovery_host<R>(
+    service: &AcpService,
+    owner: &RuntimeOwner,
+    recovery: R,
+) -> Arc<sage_acp_runtime::RuntimeHost>
+where
+    R: sage_acp_runtime::RuntimeShutdownRecovery + 'static,
+{
+    let host = Arc::new(
+        sage_acp_runtime::RuntimeHost::start_with_shutdown_recovery(
+            TestRuntime::default(),
+            Arc::new(recovery),
+        )
+        .unwrap(),
+    );
+    host.activate(owner.clone()).unwrap();
+    service.install_runtime_for_test(owner.clone(), Arc::clone(&host));
+    host
+}
+
+fn fixture_runner(epoch: u64, terminate: bool) -> Arc<LiveRunnerHandle> {
+    let running = sage_acp_core::process::launch_fixture_for_test(epoch);
+    let (_, _, control) = running.into_parts();
+    if terminate {
+        control
+            .terminate_zero(sage_acp_core::process::TreeExit::ProtocolFailure)
+            .expect("fixture tree reaches zero");
+    }
+    LiveRunnerHandle::new(Arc::new(DriverMailbox::new().unwrap()), control)
+}
+
+fn install_blocking_shutdown_host(
+    service: &AcpService,
+    owner: &RuntimeOwner,
+) -> (
+    Arc<sage_acp_runtime::RuntimeHost>,
+    std::sync::mpsc::Receiver<()>,
+    std::sync::mpsc::SyncSender<()>,
+) {
+    let (entered_sender, entered_receiver) = std::sync::mpsc::sync_channel(1);
+    let (release_sender, release_receiver) = std::sync::mpsc::sync_channel(1);
+    let host = install_recovery_host(
+        service,
+        owner,
+        BlockingShutdownRecovery {
+            entered: entered_sender,
+            release: Mutex::new(release_receiver),
+            epoch: owner.runtime_epoch.get(),
+        },
+    );
+    (host, entered_receiver, release_sender)
+}
+
+fn observe_runner_failure(
+    service: &AcpService,
+    owner: &RuntimeOwner,
+    runner: &Arc<LiveRunnerHandle>,
+    with_active_gate: bool,
+) {
+    let active = if with_active_gate {
+        let prepared = service.codex_gate.prepare_live().unwrap();
+        Some(service.codex_gate.begin(&prepared).unwrap())
+    } else {
+        None
+    };
+    super::super::observe_runner_failure_for_test(
+        &service.lane_at(0).runtime,
+        owner,
+        runner,
+        &service.lane_at(0).codex_recovery,
+        Arc::new(std::sync::Mutex::new(active)),
+    );
+}
+
 #[test]
 fn cancel_after_runner_failure_recovers_durable_runtime_then_releases_slot() {
     crate::test_support::block_on(async {
         let (service, owner) = ready_runtime_fixture("observer").await;
 
-        let running = sage_acp_core::process::launch_fixture_for_test(owner.runtime_epoch.get());
-        let (_, _, control) = running.into_parts();
-        let runner = LiveRunnerHandle::new(Arc::new(DriverMailbox::new().unwrap()), control);
-        let host = Arc::new(sage_acp_runtime::RuntimeHost::start(TestRuntime::default()).unwrap());
-        host.activate(owner.clone()).unwrap();
-        service.install_runtime_for_test(owner.clone(), host);
-        let prepared = service.codex_gate.prepare_live().unwrap();
-        let active = service.codex_gate.begin(&prepared).unwrap();
-        super::super::observe_runner_failure_for_test(
-            &service.lane_at(0).runtime,
-            &owner,
-            &runner,
-            &service.lane_at(0).codex_recovery,
-            Arc::new(std::sync::Mutex::new(Some(active))),
-        );
+        let runner = fixture_runner(owner.runtime_epoch.get(), false);
+        install_test_host(&service, &owner);
+        observe_runner_failure(&service, &owner, &runner, true);
 
         assert!(matches!(
             service.lane_at(0).runtime.for_owner(&owner),
@@ -283,24 +355,9 @@ fn cancel_after_runner_failure_recovers_durable_runtime_then_releases_slot() {
 fn zero_process_runner_failure_is_reclaimed_before_another_live_admission() {
     crate::test_support::block_on(async {
         let (service, owner) = ready_runtime_fixture("zero-process-reclaim").await;
-        let running = sage_acp_core::process::launch_fixture_for_test(owner.runtime_epoch.get());
-        let (_, _, control) = running.into_parts();
-        control
-            .terminate_zero(sage_acp_core::process::TreeExit::ProtocolFailure)
-            .expect("fixture tree reaches zero");
-        let runner = LiveRunnerHandle::new(Arc::new(DriverMailbox::new().unwrap()), control);
-        let host = Arc::new(sage_acp_runtime::RuntimeHost::start(TestRuntime::default()).unwrap());
-        host.activate(owner.clone()).unwrap();
-        service.install_runtime_for_test(owner.clone(), host);
-        let prepared = service.codex_gate.prepare_live().unwrap();
-        let active = service.codex_gate.begin(&prepared).unwrap();
-        super::super::observe_runner_failure_for_test(
-            &service.lane_at(0).runtime,
-            &owner,
-            &runner,
-            &service.lane_at(0).codex_recovery,
-            Arc::new(std::sync::Mutex::new(Some(active))),
-        );
+        let runner = fixture_runner(owner.runtime_epoch.get(), true);
+        install_test_host(&service, &owner);
+        observe_runner_failure(&service, &owner, &runner, true);
 
         assert!(
             service
@@ -322,21 +379,9 @@ fn zero_process_runner_failure_is_reclaimed_before_another_live_admission() {
 fn live_process_runner_failure_remains_capacity_blocked() {
     crate::test_support::block_on(async {
         let (service, owner) = ready_runtime_fixture("live-process-retain").await;
-        let running = sage_acp_core::process::launch_fixture_for_test(owner.runtime_epoch.get());
-        let (_, _, control) = running.into_parts();
-        let runner = LiveRunnerHandle::new(Arc::new(DriverMailbox::new().unwrap()), control);
-        let host = Arc::new(sage_acp_runtime::RuntimeHost::start(TestRuntime::default()).unwrap());
-        host.activate(owner.clone()).unwrap();
-        service.install_runtime_for_test(owner.clone(), host);
-        let prepared = service.codex_gate.prepare_live().unwrap();
-        let active = service.codex_gate.begin(&prepared).unwrap();
-        super::super::observe_runner_failure_for_test(
-            &service.lane_at(0).runtime,
-            &owner,
-            &runner,
-            &service.lane_at(0).codex_recovery,
-            Arc::new(std::sync::Mutex::new(Some(active))),
-        );
+        let runner = fixture_runner(owner.runtime_epoch.get(), false);
+        install_test_host(&service, &owner);
+        observe_runner_failure(&service, &owner, &runner, true);
 
         assert!(matches!(
             service
@@ -421,15 +466,11 @@ fn effect_unknown_send_retains_the_exact_host_until_bounded_shutdown_without_rep
 #[test]
 fn native_end_proves_zero_process_and_terminalizes_the_exact_runtime() {
     let (service, owner) = crate::test_support::block_on(ready_runtime_fixture("native-end"));
-    let host = Arc::new(
-        sage_acp_runtime::RuntimeHost::start_with_shutdown_recovery(
-            TestRuntime::default(),
-            Arc::new(SuccessfulShutdownRecovery(owner.runtime_epoch.get())),
-        )
-        .unwrap(),
+    install_recovery_host(
+        &service,
+        &owner,
+        SuccessfulShutdownRecovery(owner.runtime_epoch.get()),
     );
-    host.activate(owner.clone()).unwrap();
-    service.install_runtime_for_test(owner.clone(), host);
 
     service.end_session_natively(owner.clone()).unwrap();
 
@@ -443,9 +484,7 @@ fn native_end_proves_zero_process_and_terminalizes_the_exact_runtime() {
 fn native_end_without_native_proof_refuses_without_mutating_the_runtime() {
     let (service, owner) =
         crate::test_support::block_on(ready_runtime_fixture("native-end-no-proof"));
-    let host = Arc::new(sage_acp_runtime::RuntimeHost::start(TestRuntime::default()).unwrap());
-    host.activate(owner.clone()).unwrap();
-    service.install_runtime_for_test(owner.clone(), Arc::clone(&host));
+    install_test_host(&service, &owner);
 
     assert!(matches!(
         service.end_session_natively(owner.clone()),
@@ -462,18 +501,14 @@ fn native_end_without_native_proof_refuses_without_mutating_the_runtime() {
 fn native_end_retries_its_exact_retained_recovery() {
     let (service, owner) = crate::test_support::block_on(ready_runtime_fixture("native-end-retry"));
     let attempts = Arc::new(AtomicUsize::new(0));
-    let host = Arc::new(
-        sage_acp_runtime::RuntimeHost::start_with_shutdown_recovery(
-            TestRuntime::default(),
-            Arc::new(RetryingShutdownRecovery {
-                attempts: Arc::clone(&attempts),
-                epoch: owner.runtime_epoch.get(),
-            }),
-        )
-        .unwrap(),
+    install_recovery_host(
+        &service,
+        &owner,
+        RetryingShutdownRecovery {
+            attempts: Arc::clone(&attempts),
+            epoch: owner.runtime_epoch.get(),
+        },
     );
-    host.activate(owner.clone()).unwrap();
-    service.install_runtime_for_test(owner.clone(), host);
 
     assert!(matches!(
         service.end_session_natively(owner.clone()),
@@ -493,21 +528,7 @@ fn native_end_retries_its_exact_retained_recovery() {
 fn native_end_preserves_its_terminal_outcome_against_inflight_and_late_config_recovery() {
     let (service, owner) =
         crate::test_support::block_on(ready_runtime_fixture("native-end-in-flight"));
-    let (entered_sender, entered_receiver) = std::sync::mpsc::sync_channel(1);
-    let (release_sender, release_receiver) = std::sync::mpsc::sync_channel(1);
-    let host = Arc::new(
-        sage_acp_runtime::RuntimeHost::start_with_shutdown_recovery(
-            TestRuntime::default(),
-            Arc::new(BlockingShutdownRecovery {
-                entered: entered_sender,
-                release: Mutex::new(release_receiver),
-                epoch: owner.runtime_epoch.get(),
-            }),
-        )
-        .unwrap(),
-    );
-    host.activate(owner.clone()).unwrap();
-    service.install_runtime_for_test(owner.clone(), Arc::clone(&host));
+    let (host, entered_receiver, release_sender) = install_blocking_shutdown_host(&service, &owner);
 
     let result = std::thread::scope(|scope| {
         let worker = scope.spawn(|| service.end_session_natively(owner.clone()));
@@ -542,21 +563,7 @@ fn native_end_preserves_its_terminal_outcome_against_inflight_and_late_config_re
 fn shutdown_retry_keeps_native_end_inflight_when_a_runner_fails() {
     let (service, owner) =
         crate::test_support::block_on(ready_runtime_fixture("native-end-shutdown"));
-    let (entered_sender, entered_receiver) = std::sync::mpsc::sync_channel(1);
-    let (release_sender, release_receiver) = std::sync::mpsc::sync_channel(1);
-    let host = Arc::new(
-        sage_acp_runtime::RuntimeHost::start_with_shutdown_recovery(
-            TestRuntime::default(),
-            Arc::new(BlockingShutdownRecovery {
-                entered: entered_sender,
-                release: Mutex::new(release_receiver),
-                epoch: owner.runtime_epoch.get(),
-            }),
-        )
-        .unwrap(),
-    );
-    host.activate(owner.clone()).unwrap();
-    service.install_runtime_for_test(owner.clone(), Arc::clone(&host));
+    let (host, entered_receiver, release_sender) = install_blocking_shutdown_host(&service, &owner);
     service.lane_at(0).runtime.mark_recovery(&owner).unwrap();
     service
         .lane_at(0)
@@ -565,12 +572,7 @@ fn shutdown_retry_keeps_native_end_inflight_when_a_runner_fails() {
             host: Arc::clone(&host),
             phase: LiveHostRecoveryPhase::NativeEnd,
         }));
-    let running = sage_acp_core::process::launch_fixture_for_test(owner.runtime_epoch.get());
-    let (_, _, control) = running.into_parts();
-    control
-        .terminate_zero(sage_acp_core::process::TreeExit::ProtocolFailure)
-        .unwrap();
-    let runner = LiveRunnerHandle::new(Arc::new(DriverMailbox::new().unwrap()), control);
+    let runner = fixture_runner(owner.runtime_epoch.get(), true);
 
     let result = std::thread::scope(|scope| {
         let worker = scope
@@ -578,13 +580,7 @@ fn shutdown_retry_keeps_native_end_inflight_when_a_runner_fails() {
         entered_receiver
             .recv_timeout(Duration::from_secs(1))
             .unwrap();
-        super::super::observe_runner_failure_for_test(
-            &service.lane_at(0).runtime,
-            &owner,
-            &runner,
-            &service.lane_at(0).codex_recovery,
-            Arc::new(std::sync::Mutex::new(None)),
-        );
+        observe_runner_failure(&service, &owner, &runner, false);
         assert_native_end_in_flight(&service, &owner, &host);
 
         release_sender.send(()).unwrap();
@@ -617,25 +613,14 @@ fn close_recovery_keeps_live_authority_inflight_when_a_runner_fails() {
         service.close_codex_session(command.clone()),
         Err(CodexSessionError::Recovery)
     ));
-    let running = sage_acp_core::process::launch_fixture_for_test(owner.runtime_epoch.get());
-    let (_, _, control) = running.into_parts();
-    control
-        .terminate_zero(sage_acp_core::process::TreeExit::ProtocolFailure)
-        .unwrap();
-    let runner = LiveRunnerHandle::new(Arc::new(DriverMailbox::new().unwrap()), control);
+    let runner = fixture_runner(owner.runtime_epoch.get(), true);
 
     let result = std::thread::scope(|scope| {
         let worker = scope.spawn(|| service.close_codex_session(command));
         entered_receiver
             .recv_timeout(Duration::from_secs(1))
             .unwrap();
-        super::super::observe_runner_failure_for_test(
-            &service.lane_at(0).runtime,
-            &owner,
-            &runner,
-            &service.lane_at(0).codex_recovery,
-            Arc::new(std::sync::Mutex::new(None)),
-        );
+        observe_runner_failure(&service, &owner, &runner, false);
         service.lane_at(0).retain_live_failure_recovery(
             owner.clone(),
             Arc::clone(&host),
@@ -1130,15 +1115,11 @@ fn close_session(owner: &RuntimeOwner) -> sage_acp_store::store::CloseSessionCom
 fn native_end_refuses_to_replace_an_existing_recovery() {
     let (service, owner) =
         crate::test_support::block_on(ready_runtime_fixture("native-end-existing"));
-    let host = Arc::new(
-        sage_acp_runtime::RuntimeHost::start_with_shutdown_recovery(
-            TestRuntime::default(),
-            Arc::new(SuccessfulShutdownRecovery(owner.runtime_epoch.get())),
-        )
-        .unwrap(),
+    let host = install_recovery_host(
+        &service,
+        &owner,
+        SuccessfulShutdownRecovery(owner.runtime_epoch.get()),
     );
-    host.activate(owner.clone()).unwrap();
-    service.install_runtime_for_test(owner.clone(), Arc::clone(&host));
     service.lane_at(0).runtime.mark_recovery(&owner).unwrap();
     service
         .lane_at(0)

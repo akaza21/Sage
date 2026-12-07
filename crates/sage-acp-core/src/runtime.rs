@@ -58,6 +58,28 @@ macro_rules! delegate {
     };
 }
 
+impl<T: TitleLane, C: CatalogLane> NativeRuntime<T, C> {
+    fn finish_ingest(
+        &mut self,
+        result: Result<AdapterBatch, AdapterRuntimeError>,
+    ) -> Result<AdapterBatch, AdapterRuntimeError> {
+        if result.is_err() {
+            self.publish_commands();
+        }
+        let batch = result?;
+        self.publish_mcp();
+        self.follow_catalog_triggers(&batch);
+        self.follow_catalog_capabilities(Some(&batch));
+        self.publish_config()?;
+        if let Some((owner, channel)) = &self.goal
+            && let Some(goal) = self.inner.goal_state()
+        {
+            channel.update_observed(owner, goal);
+        }
+        Ok(batch)
+    }
+}
+
 impl<T: TitleLane, C: CatalogLane> HarnessAdapter for NativeRuntime<T, C> {
     delegate! {
         fn command_catalog_path(&self, frame: &Frame) -> crate::transport::CommandWirePath;
@@ -286,20 +308,17 @@ impl<T: TitleLane, C: CatalogLane> HarnessAdapter for NativeRuntime<T, C> {
         resources: &dyn ResourceMapper,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
         let result = self.inner.ingest(frame, resources);
-        if result.is_err() {
-            self.publish_commands();
-        }
-        let batch = result?;
-        self.publish_mcp();
-        self.follow_catalog_triggers(&batch);
-        self.follow_catalog_capabilities(Some(&batch));
-        self.publish_config()?;
-        if let Some((owner, channel)) = &self.goal
-            && let Some(goal) = self.inner.goal_state()
-        {
-            channel.update_observed(owner, goal);
-        }
-        Ok(batch)
+        self.finish_ingest(result)
+    }
+
+    fn ingest_decoded(
+        &mut self,
+        frame: &Frame,
+        value: serde_json::Value,
+        resources: &dyn ResourceMapper,
+    ) -> Result<AdapterBatch, AdapterRuntimeError> {
+        let result = self.inner.ingest_decoded(frame, value, resources);
+        self.finish_ingest(result)
     }
 
     fn resolve_egress(

@@ -2,11 +2,11 @@ use super::*;
 
 fn start_first_turn(runtime: &mut CodexRuntime) -> AdapterBatch {
     runtime
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "Continue without browser").unwrap(),
-            client_message_id: RequiredText::new("client", "browser-failed-before-turn").unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        })
+        .command(sage_acp_core::test_support::prompt_command(
+            "Continue without browser",
+            "browser-failed-before-turn",
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        ))
         .unwrap();
     runtime
         .ingest(

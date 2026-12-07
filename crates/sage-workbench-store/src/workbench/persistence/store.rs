@@ -9,10 +9,10 @@ pub trait HarnessCatalogRestore {
     fn preferred_available_harness_id(&self, definitions: &[HarnessDefinition]) -> Option<String>;
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) struct EmptyHarnessCatalog;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl HarnessCatalogRestore for EmptyHarnessCatalog {
     fn definitions(&self) -> Vec<HarnessDefinition> {
         Vec::new()
@@ -36,7 +36,7 @@ impl HarnessCatalogRestore for EmptyHarnessCatalog {
 }
 
 pub trait WorkbenchStore {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn bootstrap_snapshot(&self) -> AppResult<BootstrapSnapshot>;
 
     fn bootstrap_snapshot_with_catalog<C: HarnessCatalogRestore>(
@@ -50,7 +50,7 @@ pub trait WorkbenchStore {
 }
 
 impl WorkbenchStore for Database {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn bootstrap_snapshot(&self) -> AppResult<BootstrapSnapshot> {
         self.bootstrap_snapshot_with_catalog(&EmptyHarnessCatalog)
     }

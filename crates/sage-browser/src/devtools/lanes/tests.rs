@@ -4,8 +4,8 @@ use crate::devtools::{
     snapshot::{DocumentStamp, NativeNode},
 };
 use crate::{
-    BrowserAction, BrowserCapability, BrowserCommand, BrowserRequest, BrowserResult,
-    ViewportRegion, WaitCondition, attachment::BrowserAttachments,
+    BrowserAction, BrowserCapability, BrowserCommand, BrowserRequest, BrowserResult, WaitCondition,
+    attachment::BrowserAttachments,
 };
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 
@@ -35,18 +35,6 @@ impl DevtoolsPort for Page {
         _: &BrowserAction,
     ) -> Result<bool, BrowserFailure> {
         Ok(stamp.navigation_id == 1 && backend_id == self.0)
-    }
-
-    fn capture(&mut self, _: Option<ViewportRegion>) -> Result<BrowserResult, BrowserFailure> {
-        Err(BrowserFailure::Unavailable)
-    }
-
-    fn matches(
-        &mut self,
-        _: &WaitCondition,
-        _: std::time::Duration,
-    ) -> Result<bool, BrowserFailure> {
-        Ok(false)
     }
 }
 
@@ -320,9 +308,6 @@ fn switching_developer_mode_off_during_an_ordinary_wait_keeps_its_result_and_his
     impl DevtoolsPort for RevokingPage {
         fn snapshot(&mut self) -> Result<(DocumentStamp, Vec<NativeNode>), BrowserFailure> {
             Page(1).snapshot()
-        }
-        fn capture(&mut self, _: Option<ViewportRegion>) -> Result<BrowserResult, BrowserFailure> {
-            Err(BrowserFailure::Unavailable)
         }
         fn matches(
             &mut self,

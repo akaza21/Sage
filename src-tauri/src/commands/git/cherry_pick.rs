@@ -1,17 +1,17 @@
 use tauri::State;
 
-use super::repository_mutation_common::{GitCommandLabels, command_error, run_on_admitted_root};
+use super::repository_mutation_common::{GitCommandLabels, run_git_root_command};
 use crate::state::AppState;
 use sage_domain::file_operations::{
     GitFileMutationCommandError, GitRepositoryCherryPickContinueRequest,
     GitRepositoryCherryPickContinueResult,
 };
 
-const LABELS: GitCommandLabels<'static> = GitCommandLabels {
-    subject: "Continue cherry-pick",
-    requested: "cherry-pick continue",
-    outcome: "cherry-pick",
-};
+const LABELS: GitCommandLabels<'static> = GitCommandLabels::new(
+    "Continue cherry-pick",
+    "cherry-pick continue",
+    "cherry-pick",
+);
 
 #[tauri::command]
 pub(crate) async fn continue_git_cherry_pick(
@@ -19,18 +19,13 @@ pub(crate) async fn continue_git_cherry_pick(
     request: GitRepositoryCherryPickContinueRequest,
     expected_transition_epoch: u64,
 ) -> Result<GitRepositoryCherryPickContinueResult, GitFileMutationCommandError> {
-    let GitRepositoryCherryPickContinueRequest {
-        project_id,
-        root_id,
-    } = request;
-    run_on_admitted_root(
+    run_git_root_command(
         &state,
-        project_id,
-        root_id,
+        request,
         expected_transition_epoch,
         &LABELS,
-        move |workspace| async move { sage_git::conflict::continue_cherry_pick(&workspace).await },
+        sage_git::public_error::cherry_pick,
+        |ws, ()| async move { sage_git::conflict::continue_cherry_pick(&ws).await },
     )
     .await
-    .map_err(|error| command_error(error, sage_git::public_error::cherry_pick))
 }

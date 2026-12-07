@@ -93,11 +93,11 @@ fn a_picked_skill_reaches_the_journeys_turn_as_its_skill_input() {
     let mut prompt = Prompt::new("prompt", "/pdf summarise it").unwrap();
     prompt.command_revision = Some(runtime.available_commands().snapshot().revision);
     let egress = runtime
-        .command(AdapterCommand::Prompt {
+        .command(sage_acp_core::test_support::prompt_command_with(
             prompt,
-            client_message_id: RequiredText::new("client", "client-1").unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        })
+            "client-1",
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        ))
         .unwrap();
     let mut turn = wire(&egress);
     turn["id"] = json!(104);

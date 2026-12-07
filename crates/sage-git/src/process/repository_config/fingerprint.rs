@@ -7,8 +7,7 @@
 //! the stamp and invalidates the verdict.
 
 use std::{
-    fs,
-    io::{self, Read as _},
+    fs, io,
     path::{Path, PathBuf},
 };
 
@@ -145,11 +144,8 @@ fn read_regular_file(path: &Path) -> io::Result<Result<Vec<u8>, Fingerprint>> {
     if !metadata.is_file() {
         return Ok(Err(Fingerprint::Special));
     }
-    let mut bytes = Vec::new();
-    file.take(MAX_WATCHED_FILE_BYTES + 1)
-        .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_WATCHED_FILE_BYTES {
+    let Some(bytes) = sage_core::bounded_read::read_capped(file, MAX_WATCHED_FILE_BYTES)? else {
         return Ok(Err(Fingerprint::Oversized));
-    }
+    };
     Ok(Ok(bytes))
 }

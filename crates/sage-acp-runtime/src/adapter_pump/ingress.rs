@@ -113,11 +113,13 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             return Ok(std::mem::take(&mut self.oversize_event));
         };
         self.enforce_provisional_deadline(now_millis)?;
-        if let Err(structural_error) = self.adapter.validate_ingress(&frame) {
-            match self
-                .adapter
-                .recover_structural_frame(&frame, structural_error, &self.resources)
-            {
+        let decoded = match self.adapter.decode_ingress(&frame) {
+            Ok(decoded) => decoded,
+            Err(structural_error) => match self.adapter.recover_structural_frame(
+                &frame,
+                structural_error,
+                &self.resources,
+            ) {
                 Ok(batch) => {
                     self.accept_batch(batch, now_millis, IngestMode::Deferred)
                         .await?;
@@ -131,9 +133,12 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                     );
                     return self.fail_deferred_frame(failure).await;
                 }
-            }
-        }
-        match self.adapter.ingest(&frame, &self.resources) {
+            },
+        };
+        match self
+            .adapter
+            .ingest_decoded(&frame, decoded, &self.resources)
+        {
             Ok(batch) => {
                 self.refresh_provisional_deadline(now_millis);
                 self.accept_ingested(batch, now_millis, IngestMode::Deferred)
@@ -221,26 +226,32 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         };
         self.ensure_live()?;
         self.enforce_provisional_deadline(now_millis)?;
-        if let Err(structural_error) = self.adapter.validate_ingress(&frame) {
-            if self.skip_stdout_preamble(&frame) {
-                return Ok(false);
+        let decoded = match self.adapter.decode_ingress(&frame) {
+            Ok(decoded) => decoded,
+            Err(structural_error) => {
+                if self.skip_stdout_preamble(&frame) {
+                    return Ok(false);
+                }
+                if let Ok(batch) =
+                    self.adapter
+                        .recover_structural_frame(&frame, structural_error, &self.resources)
+                {
+                    self.accept_batch(batch, now_millis, mode).await?;
+                    return Ok(true);
+                }
+                let failure = sage_acp_core::transport::FrameFailure::from_structure(
+                    structural_error,
+                    &frame,
+                    self.adapter.frame_rejection_note(),
+                );
+                return self.fail_frame_for_mode(mode, failure).await;
             }
-            if let Ok(batch) =
-                self.adapter
-                    .recover_structural_frame(&frame, structural_error, &self.resources)
-            {
-                self.accept_batch(batch, now_millis, mode).await?;
-                return Ok(true);
-            }
-            let failure = sage_acp_core::transport::FrameFailure::from_structure(
-                structural_error,
-                &frame,
-                self.adapter.frame_rejection_note(),
-            );
-            return self.fail_frame_for_mode(mode, failure).await;
-        }
+        };
         self.stdout_preamble = None;
-        let batch = match self.adapter.ingest(&frame, &self.resources) {
+        let batch = match self
+            .adapter
+            .ingest_decoded(&frame, decoded, &self.resources)
+        {
             Ok(batch) => {
                 self.refresh_provisional_deadline(now_millis);
                 batch

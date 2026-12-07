@@ -252,7 +252,7 @@ fn a_turn_codex_starts_that_sage_refuses_is_shown_before_the_session_fails_close
     runtime().block_on(async {
         let mut codex = ready_codex();
         let prompt = codex
-            .command(prompt_cmd("Write the fix", RequiredText::new("client", "client-1").unwrap(), SessionAccessMode::WorkspaceWrite))
+            .command(sage_acp_core::test_support::prompt_command("Write the fix", "client-1", SessionAccessMode::WorkspaceWrite))
             .unwrap();
         let prompt_id = codex_request_id(&prompt);
         codex
@@ -411,9 +411,9 @@ fn a_narrower_prompt_codex_takes_into_its_own_wider_turn_is_refused() {
             let is_review = matches!(action, Some(SessionAction::Review { .. }));
             let mut codex = ready_codex();
             let prompt = codex
-                .command(prompt_cmd(
+                .command(sage_acp_core::test_support::prompt_command(
                     "Reply with exactly the word READY.",
-                    RequiredText::new("client", "client-1").unwrap(),
+                    "client-1",
                     SessionAccessMode::WorkspaceWrite,
                 ))
                 .unwrap();

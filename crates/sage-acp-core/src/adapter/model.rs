@@ -104,10 +104,14 @@ pub trait HarnessAdapter {
     fn command_catalog_path(&self, frame: &Frame) -> crate::transport::CommandWirePath {
         crate::transport::CommandWirePath::for_frame(frame.as_bytes())
     }
+    fn decode_ingress(
+        &self,
+        frame: &Frame,
+    ) -> Result<serde_json::Value, crate::transport::StructuralError> {
+        crate::transport::decode_structure_with_catalog(frame, || self.command_catalog_path(frame))
+    }
     fn validate_ingress(&self, frame: &Frame) -> Result<(), crate::transport::StructuralError> {
-        crate::transport::validate_structure_with_catalog(frame, || {
-            self.command_catalog_path(frame)
-        })
+        self.decode_ingress(frame).map(|_| ())
     }
 
     fn foreground_turn(&self) -> Option<crate::title_admission::ForegroundLease> {
@@ -358,6 +362,14 @@ pub trait HarnessAdapter {
         frame: &Frame,
         resources: &dyn ResourceMapper,
     ) -> Result<AdapterBatch, AdapterRuntimeError>;
+    fn ingest_decoded(
+        &mut self,
+        frame: &Frame,
+        _value: serde_json::Value,
+        resources: &dyn ResourceMapper,
+    ) -> Result<AdapterBatch, AdapterRuntimeError> {
+        self.ingest(frame, resources)
+    }
     /// Each reply of the active Turn still streaming, shown whole, once the
     /// harness's output has ended and nothing more of it can arrive.
     fn unfinished_replies(&mut self) -> Result<Vec<AdapterEvent>, AdapterRuntimeError>;

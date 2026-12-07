@@ -18,7 +18,7 @@ fn generated_child_opened_journey_admits_owner_and_reads_after_parent_completion
         let database = super::sign_in_tests::migrated_database_with_session("running", parent);
         let mut adapter = ready_codex_parent_for_thread(parent);
         adapter.enable_observed_goal_for_test();
-        let prompt = adapter.command(prompt_cmd("Inspect only", message(), sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly)).unwrap();
+        let prompt = adapter.command(sage_acp_core::test_support::prompt_command("Inspect only", message().as_str(), sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly)).unwrap();
         adapter.ingest(&codex_frame(serde_json::json!({"id":codex_request_id(&prompt),
             "result":{"turn":{"id":native_turn}}})), &Mapper).unwrap();
         let started = frames.iter().find(|frame| frame["method"] == "turn/started").unwrap();
@@ -89,7 +89,7 @@ fn synthetic_child_command_survives_pump_store_and_reopen_without_parent_mutatio
             external_turn_id: Some(ExternalId::new("turn", "turn-1").unwrap()),
             client_message_id: message(),
         });
-        let prompt = adapter.command(prompt_cmd("Inspect only", message(), sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly)).unwrap();
+        let prompt = adapter.command(sage_acp_core::test_support::prompt_command("Inspect only", message().as_str(), sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly)).unwrap();
         let prompt_id = codex_request_id(&prompt);
         adapter.ingest(&codex_frame(serde_json::json!({
             "id":prompt_id,"result":{"turn":{"id":"turn-1"}}
@@ -258,7 +258,7 @@ fn an_idle_child_item_publishes_its_epoch_without_moving_the_revision() {
             external_turn_id: Some(ExternalId::new("turn", "turn-1").unwrap()),
             client_message_id: message(),
         });
-        let prompt = adapter.command(prompt_cmd("Inspect only", message(), sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly)).unwrap();
+        let prompt = adapter.command(sage_acp_core::test_support::prompt_command("Inspect only", message().as_str(), sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly)).unwrap();
         let prompt_id = codex_request_id(&prompt);
         adapter.ingest(&codex_frame(serde_json::json!({
             "id":prompt_id,"result":{"turn":{"id":"turn-1"}}

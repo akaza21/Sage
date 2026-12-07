@@ -11,12 +11,11 @@ use sage_acp_core::{
         AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, EgressResolution,
         HarnessAdapter, ResourceMapper,
     },
-    prompt::Prompt,
     transport::{Frame, IncrementalFrameDecoder},
 };
 use sage_acp_protocol::{
     access_mode::SessionAccessMode,
-    contract::{RequiredText, RuntimeEpoch, SageAgentSessionId, SageRootId, SageServerRequestId},
+    contract::{RuntimeEpoch, SageAgentSessionId, SageRootId, SageServerRequestId},
     intent::SafeResourceRef,
     permissions::PermissionDecision,
 };
@@ -209,11 +208,11 @@ pub(crate) fn open_until_levels(runtime: &mut PiRuntime) -> Value {
 
 pub fn running(runtime: &mut PiRuntime) {
     let prompt = runtime
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "Inspect read-only").expect("prompt"),
-            client_message_id: RequiredText::new("client", "client-pi-1").expect("client"),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        })
+        .command(sage_acp_core::test_support::prompt_command(
+            "Inspect read-only",
+            "client-pi-1",
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        ))
         .expect("prompt");
     let value = deliver(runtime, prompt);
     runtime

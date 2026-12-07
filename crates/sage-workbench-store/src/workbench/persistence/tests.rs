@@ -1,7 +1,10 @@
 use crate::chat::lifecycle::create::ChatCreateStore;
 use crate::project_registry::create::ProjectCreateStore;
 use crate::session_events::SessionEventStore;
-use std::{fs, path::Path};
+use crate::test_support::{
+    browser_tab, database_with_project_using, seed_closed_simulator_history,
+};
+use std::fs;
 
 use rusqlite::params;
 use uuid::Uuid;
@@ -13,17 +16,7 @@ mod rollback;
 mod switch;
 
 fn database_with_project() -> (Database, String, String) {
-    let database = crate::test_db::open_database(Path::new(":memory:")).unwrap();
-    let root = std::env::temp_dir().join(format!("sage-bootstrap-chat-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).unwrap();
-    let project = database.create_project_with_chat(&root).unwrap();
-    fs::remove_dir_all(root).unwrap();
-    let chat_id = database
-        .bootstrap_snapshot()
-        .unwrap()
-        .active_tab_id
-        .unwrap();
-    (database, project.id, chat_id)
+    database_with_project_using(crate::test_db::open_database)
 }
 
 #[test]
@@ -44,38 +37,20 @@ fn browser_layout_persists_and_restores_without_poisoning_chat_projection() {
         "preserved chat answer",
     );
     let mut tabs = initial.tabs;
-    tabs.push(sage_domain::chat::WorkbenchTab {
-        id: "browser-1".into(),
-        kind: "browser".into(),
-        title: "Browser".into(),
-        position: tabs.len() as i64,
-        pinned: false,
-        dirty: false,
-        status: None,
-        updated_at: None,
-        finished_at: None,
-        resource: None,
-        repository: None,
-        diff_ref: None,
-        browser_url: Some("https://claude.ai/docs/audit".into()),
-        owner_chat_id: Some(chat_id.clone()),
-    });
-    tabs.push(sage_domain::chat::WorkbenchTab {
-        id: "browser-pinned".into(),
-        kind: "browser".into(),
-        title: "Pinned App".into(),
-        position: tabs.len() as i64,
-        pinned: false,
-        dirty: false,
-        status: None,
-        updated_at: None,
-        finished_at: None,
-        resource: None,
-        repository: None,
-        diff_ref: None,
-        browser_url: Some("https://github.com".into()),
-        owner_chat_id: None,
-    });
+    tabs.push(browser_tab(
+        "browser-1",
+        "Browser",
+        tabs.len() as i64,
+        "https://claude.ai/docs/audit",
+        Some(chat_id.clone()),
+    ));
+    tabs.push(browser_tab(
+        "browser-pinned",
+        "Pinned App",
+        tabs.len() as i64,
+        "https://github.com",
+        None,
+    ));
     database
         .persist_project_layout(&ProjectLayoutRequest {
             project_id: project.id,
@@ -167,42 +142,6 @@ fn popup_insertion_reorders_occupied_positions_atomically_and_only_once() {
         database.bootstrap_snapshot().unwrap().tabs[0].id,
         "browser-3"
     );
-}
-
-fn seed_closed_simulator_history(
-    database: &Database,
-    chat_id: &str,
-    prompt: &str,
-    answer: &str,
-) -> String {
-    let history = database
-        .append_simulator_turn(chat_id, prompt, answer)
-        .unwrap();
-    let mut connection = database.write_connection().unwrap();
-    let transaction = connection.transaction().unwrap();
-    transaction
-        .execute(
-            "DELETE FROM chat_session_heads WHERE session_id=?1",
-            [&history.session_id],
-        )
-        .unwrap();
-    let now = now_millis();
-    transaction
-        .execute(
-            "UPDATE agent_sessions SET state='closing',revision=revision+1,updated_at=?2
-             WHERE id=?1 AND state='ready'",
-            params![history.session_id, now],
-        )
-        .unwrap();
-    transaction
-        .execute(
-            "UPDATE agent_sessions SET state='closed',revision=revision+1,updated_at=?2,terminal_at=?2
-             WHERE id=?1 AND state='closing'",
-            params![history.session_id, now],
-        )
-        .unwrap();
-    transaction.commit().unwrap();
-    history.session_id
 }
 
 fn insert_empty_chat(database: &Database, project_id: &str, chat_id: &str, ordinal: i64) {

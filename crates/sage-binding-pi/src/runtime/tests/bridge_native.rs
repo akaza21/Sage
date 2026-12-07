@@ -208,15 +208,11 @@ fn installed_pi_discovers_commands_and_gates_extension_execution_in_both_modes()
                 for &prompt_text in prompts {
                     let prompt = j
                         .runtime
-                        .command(AdapterCommand::Prompt {
-                            prompt: Prompt::new("prompt", prompt_text).unwrap(),
-                            client_message_id: RequiredText::new(
-                                "client",
-                                format!("native-{scenario}-{prompt_text}"),
-                            )
-                            .unwrap(),
-                            access_mode: mode,
-                        })
+                        .command(sage_acp_core::test_support::prompt_command(
+                            prompt_text,
+                            format!("native-{scenario}-{prompt_text}"),
+                            mode,
+                        ))
                         .unwrap();
                     pi.send(deliver(&mut j.runtime, prompt));
                     let mut cards = 0;

@@ -5,15 +5,11 @@ use sage_acp_core::{
         AdapterCommand, AdapterEgress, AdapterEvent, AdapterRuntimeError, EgressResolution,
         HarnessAdapter,
     },
-    prompt::Prompt,
     runtime::NativeRuntime,
 };
 use sage_acp_protocol::{
-    access_mode::SessionAccessMode,
-    contract::{RequiredText, SageServerRequestId},
-    intent::NormalizedPayload,
-    lifecycle::TurnState,
-    permissions::PermissionDecision,
+    access_mode::SessionAccessMode, contract::SageServerRequestId, intent::NormalizedPayload,
+    lifecycle::TurnState, permissions::PermissionDecision,
 };
 
 use crate::{StandardAcpBindingSource, test_support::*};
@@ -28,11 +24,11 @@ mod title_read;
 fn start_turn(fixture: &mut Fixture) -> u64 {
     let request = fixture
         .runtime
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "Hello agent").unwrap(),
-            client_message_id: RequiredText::new("client", "message-1").unwrap(),
-            access_mode: SessionAccessMode::Ask,
-        })
+        .command(sage_acp_core::test_support::prompt_command(
+            "Hello agent",
+            "message-1",
+            SessionAccessMode::Ask,
+        ))
         .expect("prompt");
     let value = written(&mut fixture.runtime, request);
     assert_eq!(value["method"], "session/prompt");

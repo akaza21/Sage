@@ -3,126 +3,61 @@ use super::*;
 #[test]
 fn queued_steer_overtaken_by_cancel_never_writes() {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
-        let FirstTurnFixture {
-            database,
-            project_id,
-            chat_id,
-            now_millis,
-            publisher,
-            journal,
-            journal_task,
-            scheduler,
-            sessions,
-            started,
-            epoch,
-            activation_journal,
-            mut capabilities,
-            external_session,
-            owner,
-            ready_projection_revision,
-            root,
-        } = prepare_first_turn_fixture().await;
-        capabilities.active_turn_steer = true;
+        let mut fixture = prepare_first_turn_fixture().await;
+        fixture.capabilities.active_turn_steer = true;
         let writes = Arc::new(AtomicUsize::new(0));
-        let zero_checks = Arc::new(AtomicUsize::new(0));
-        let completed = CompletedActivationDriverParts {
-            parts: IdleActivationParts::new(
-                first_turn_adapter(Arc::new(AtomicUsize::new(0)), None, None),
-                activation_journal,
-                Mapper,
-                ActivatedSession {
-                    binding_digest: [0x11; 32],
-                    project_id: project_id.clone(),
-                    chat_id: chat_id.clone(),
-                    session_id: started.session_id.clone(),
-                    external_session_id: external_session,
-                    runtime_epoch: epoch,
-                    capabilities,
-                    models: Vec::new(),
-                    next_model_cursor: None,
-                },
-            ),
-            idle_decoder: sage_acp_core::transport::IncrementalFrameDecoder::new(),
-            transport: CancelTransport {
+        let (live, completed) = fixture.into_completed(
+            first_turn_adapter(Arc::new(AtomicUsize::new(0)), None, None),
+            CancelTransport {
                 writes: Arc::clone(&writes),
             },
-            control: NoChildProcessControl {
-                zero_checks,
-                harness_error: None,
-            },
-            owner: owner.clone(),
-            clock: Arc::new(SystemDriverClock),
-        };
-        let authority = Arc::new(Authority(IntentSnapshot {
-            project_id: project_id.clone(),
-            project_generation: ProjectGeneration::ZERO,
-            chat_id: chat_id.clone(),
-            projection_revision: ready_projection_revision,
-            intent_revision: ready_projection_revision,
-            session_id: Some(started.session_id.clone()),
-            runtime_epoch: Some(epoch),
-            turn_id: None,
-            turn_state: None,
-            turn_revision: None,
-        }));
-        let mailbox = Arc::new(DriverMailbox::new().unwrap());
-        let context = FirstTurnWorkerContext {
-            owner: owner.clone(),
-            coordinator: SendCoordinator::new(authority, journal.clone(), publisher.clone()),
-            journal: journal.clone(),
-            publisher,
-            clock: Arc::new(SystemDriverClock),
-            mailbox: Arc::clone(&mailbox),
-            session_recovery: None,
-            zero_sequence: std::sync::atomic::AtomicU64::new(0),
-        };
-        let mut state = FirstTurnWorkerState::Idle(Box::new(completed));
-        let prepare = mailbox
-            .submit_worker(WorkerCommand::PreparePrompt(HostPromptIntent {
-                command: PrepareTurnCommand {
-                    project_id,
-                    project_generation: ProjectGeneration::ZERO,
-                    chat_id,
-                    session_id: started.session_id.clone(),
-                    runtime_epoch: epoch,
-                    expected_projection_revision: ready_projection_revision,
-                    client_intent_id: ClientIntentId::parse("intent-steer-cancel-turn").unwrap(),
-                    prompt: Prompt::new("prompt", "start").unwrap(),
-                    now_millis: now_millis + 3,
-                },
-                access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-            }))
-            .unwrap();
-        state = handle_next(state, &context).await;
-        let WorkerReply::Prepared(turn_id) = prepare.recv().unwrap().unwrap() else {
+            default_no_control(),
+        );
+        let (mailbox, context) = live.idle_worker_context();
+        let state = FirstTurnWorkerState::Idle(Box::new(completed));
+        let (state, reply) = submit_worker_step(
+            &mailbox,
+            &context,
+            state,
+            live.prepare_prompt_cmd(
+                ClientIntentId::parse("intent-steer-cancel-turn").unwrap(),
+                "start",
+                3,
+            ),
+        )
+        .await;
+        let WorkerReply::Prepared(turn_id) = reply.unwrap() else {
             panic!("prompt was not prepared")
         };
-        let dispatch = mailbox
-            .submit_worker(WorkerCommand::DispatchPrompt {
-                owner: owner.clone(),
+        let (state, reply) = submit_worker_step(
+            &mailbox,
+            &context,
+            state,
+            WorkerCommand::DispatchPrompt {
+                owner: live.owner.clone(),
                 turn_id: turn_id.clone(),
-            })
-            .unwrap();
-        state = handle_next(state, &context).await;
-        assert!(matches!(
-            dispatch.recv().unwrap(),
-            Ok(WorkerReply::Write(LiveWrite::Complete))
-        ));
-        let observe = mailbox
-            .submit_worker(WorkerCommand::ObserveSend {
-                owner: owner.clone(),
+            },
+        )
+        .await;
+        assert!(matches!(reply, Ok(WorkerReply::Write(LiveWrite::Complete))));
+        let (mut state, reply) = submit_worker_step(
+            &mailbox,
+            &context,
+            state,
+            WorkerCommand::ObserveSend {
+                owner: live.owner.clone(),
                 turn_id: turn_id.clone(),
                 observation: sage_acp_store::store::SendObservation::CompleteBytes,
-            })
-            .unwrap();
-        state = handle_next(state, &context).await;
-        assert!(matches!(observe.recv().unwrap(), Ok(WorkerReply::Unit)));
+            },
+        )
+        .await;
+        assert!(matches!(reply, Ok(WorkerReply::Unit)));
 
         let (completion_send, completion_receive) = mpsc::sync_channel(2);
         let steer = mailbox
             .submit_worker(WorkerCommand::Steer {
                 intent: crate::HostSteerIntent {
-                    owner: owner.clone(),
+                    owner: live.owner.clone(),
                     turn_id: turn_id.clone(),
                     prompt: Prompt::new("prompt", "must not steer").unwrap(),
                     client_message_id: RequiredText::new("client", "steer-after-cancel").unwrap(),
@@ -133,10 +68,10 @@ fn queued_steer_overtaken_by_cancel_never_writes() {
             })
             .unwrap();
         let cancel = HostCancelIntent {
-            owner: owner.clone(),
+            owner: live.owner.clone(),
             turn_id,
             client_intent_id: ClientIntentId::parse("intent-steer-cancel").unwrap(),
-            now_millis: now_millis + 4,
+            now_millis: live.now_millis + 4,
         };
         let begin_cancel = mailbox
             .submit_worker(WorkerCommand::BeginCancel(cancel.clone()))
@@ -158,12 +93,7 @@ fn queued_steer_overtaken_by_cancel_never_writes() {
 
         drop(state);
         drop(context);
-        drop(sessions);
-        drop(scheduler);
-        drop(journal);
-        journal_task.finish();
-        drop(database);
-        drop(root);
+        live.finish();
     });
 }
 
