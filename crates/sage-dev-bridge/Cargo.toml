@@ -1,5 +1,6 @@
 [package]
 name = "sage-dev-bridge"
+description = "Localhost WebSocket bridge forwarding debug browser-bridge IPC commands and events."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

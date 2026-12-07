@@ -187,6 +187,7 @@ where
     created();
     // Acquire the created identity before any fallible refresh work and retain it
     // together with the parent authority until reconciliation is complete.
+    // SAFETY: the held parent descriptor and NUL-terminated basename are valid for this call.
     let descriptor = unsafe {
         openat(
             directory.as_raw_fd(),

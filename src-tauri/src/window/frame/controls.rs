@@ -57,6 +57,7 @@ impl Action {
     unsafe fn label(self, parent: HWND) -> PCWSTR {
         match self {
             Self::Minimize => w!("Minimize window"),
+            // SAFETY: the caller guarantees `parent` is a window owned by this GUI thread.
             Self::Maximize if unsafe { IsZoomed(parent) }.as_bool() => w!("Restore window"),
             Self::Maximize => w!("Maximize window"),
             Self::Close => w!("Close window"),
@@ -66,6 +67,7 @@ impl Action {
     unsafe fn glyph(self, parent: HWND) -> u16 {
         match self {
             Self::Minimize => 0xE921,
+            // SAFETY: the caller guarantees `parent` is a window owned by this GUI thread.
             Self::Maximize if unsafe { IsZoomed(parent) }.as_bool() => 0xE923,
             Self::Maximize => 0xE922,
             Self::Close => 0xE8BB,
@@ -81,6 +83,7 @@ impl Action {
     }
 
     unsafe fn activate(self, parent: HWND) {
+        // SAFETY: the caller guarantees `parent` is a window owned by this GUI thread.
         unsafe {
             let (message, command) = match self {
                 Self::Minimize => (WM_SYSCOMMAND, SC_MINIMIZE),
@@ -129,6 +132,7 @@ pub(super) async fn set_layout(
     webview
         .with_webview(move |platform| {
             // HWND and subclass state are accessed only on their owning GUI thread.
+            // SAFETY: this runs on the GUI thread that owns `parent` and its host.
             let result = unsafe {
                 (|| {
                     let mut host = HWND::default();
@@ -167,6 +171,7 @@ pub(crate) fn handle_window_event(app: &AppHandle, label: &str, event: &WindowEv
     let Ok(parent) = window.hwnd() else {
         return;
     };
+    // SAFETY: window events run on the GUI thread that owns `parent` and its subclassed buttons.
     unsafe {
         for index in 0..BUTTONS.len() {
             if let Ok(child) = GetDlgItem(Some(parent), FIRST_CONTROL_ID + index as i32)
@@ -180,12 +185,14 @@ pub(crate) fn handle_window_event(app: &AppHandle, label: &str, event: &WindowEv
 
 unsafe fn state(child: HWND) -> Option<*const CaptionButton> {
     let mut data = 0;
+    // SAFETY: the caller guarantees `child` is a window owned by this GUI thread.
     unsafe { GetWindowSubclass(child, Some(subclass), SUBCLASS_ID, Some(&mut data)) }
         .as_bool()
         .then_some(data as *const CaptionButton)
 }
 
 unsafe fn update(parent: HWND, layout: Option<CaptionLayout>) -> windows::core::Result<()> {
+    // SAFETY: the caller guarantees `parent` is a window owned by this GUI thread.
     unsafe {
         for (index, action) in BUTTONS.into_iter().enumerate() {
             let id = FIRST_CONTROL_ID + index as i32;
@@ -237,6 +244,7 @@ unsafe fn update(parent: HWND, layout: Option<CaptionLayout>) -> windows::core::
 }
 
 unsafe fn arrange(child: HWND, button: &CaptionButton) -> windows::core::Result<()> {
+    // SAFETY: the caller guarantees both windows belong to this GUI thread.
     unsafe {
         let mut client = RECT::default();
         GetClientRect(button.parent, &mut client)?;
@@ -285,6 +293,7 @@ unsafe extern "system" fn subclass(
     id: usize,
     data: usize,
 ) -> LRESULT {
+    // SAFETY: `data` is this subclass's CaptionButton, freed only on WM_NCDESTROY.
     unsafe {
         let button = &*(data as *const CaptionButton);
         match message {
@@ -387,6 +396,7 @@ unsafe extern "system" fn subclass(
 }
 
 unsafe fn pointer_inside(hwnd: HWND) -> bool {
+    // SAFETY: the caller guarantees `hwnd` is a window owned by this GUI thread.
     unsafe {
         let mut point = POINT::default();
         let mut rect = RECT::default();
@@ -398,6 +408,7 @@ unsafe fn pointer_inside(hwnd: HWND) -> bool {
 }
 
 unsafe fn release_owned_capture(hwnd: HWND) {
+    // SAFETY: the caller guarantees `hwnd` is a window owned by this GUI thread.
     unsafe {
         if GetCapture() == hwnd {
             let _ = ReleaseCapture();

@@ -2,26 +2,23 @@ use rusqlite::Connection;
 use sage_core::error::AppResult;
 
 use super::{
-    fingerprint::{self, SchemaClass},
-    invalid,
-    step::apply_step,
+    fingerprint::SchemaClass,
+    step::{InPlaceStep, apply_in_place},
 };
 
 pub(super) const V20: &str = include_str!("../../migrations/020_chat_title_provenance.sql");
 
 pub(super) fn apply(connection: &mut Connection) -> AppResult<()> {
-    match fingerprint::classify_connection(connection)? {
-        schema if schema.has_reached(SchemaClass::CurrentV20) => {
-            return Ok(());
-        }
-        SchemaClass::CurrentV19 => {}
-        _ => return invalid("Chat title provenance requires exact schema v19"),
-    }
-    apply_step(connection, 20, V20)?;
-    if fingerprint::classify_connection(connection)? != SchemaClass::CurrentV20 {
-        return invalid("database did not reach exact schema v20");
-    }
-    Ok(())
+    apply_in_place(
+        connection,
+        &InPlaceStep {
+            target: SchemaClass::CurrentV20,
+            version: 20,
+            sql: V20,
+            requires: "Chat title provenance requires exact schema v19",
+            reached: "database did not reach exact schema v20",
+        },
+    )
 }
 
 #[cfg(test)]

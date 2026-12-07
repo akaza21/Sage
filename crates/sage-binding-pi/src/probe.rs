@@ -8,7 +8,7 @@ use std::{
 
 use serde_json::{Value, json};
 
-use sage_acp_core::native_probe::{LineProbe, exchange_lines, lock};
+use sage_acp_core::native_probe::{LineProbe, cache_entry, exchange_lines, lock};
 use sage_core::limits::LIMITS;
 use sage_domain::harness::ModelOption;
 
@@ -46,18 +46,6 @@ const MAX_CACHED_BINDINGS: usize = 8;
 static PROBED: Mutex<Vec<([u8; 32], Probed)>> = Mutex::new(Vec::new());
 static PROBING: Mutex<()> = Mutex::new(());
 
-fn cache_entry(digest: [u8; 32], entry: Probed) {
-    let mut cache = lock(&PROBED);
-    if let Some((_, existing)) = cache.iter_mut().find(|(key, _)| *key == digest) {
-        *existing = entry;
-        return;
-    }
-    if cache.len() >= MAX_CACHED_BINDINGS {
-        cache.remove(0);
-    }
-    cache.push((digest, entry));
-}
-
 pub(crate) fn models(binding: &AdmittedPiBinding) -> Option<Vec<ModelOption>> {
     let digest = binding.binding_digest();
     let ready = || match lock(&PROBED).iter().find(|(key, _)| *key == digest) {
@@ -80,6 +68,8 @@ pub(crate) fn models(binding: &AdmittedPiBinding) -> Option<Vec<ModelOption>> {
         .map(|(state, available)| model_options(state.as_ref(), &available))
         .filter(|list| !list.is_empty());
     cache_entry(
+        &PROBED,
+        MAX_CACHED_BINDINGS,
         digest,
         probed
             .clone()
@@ -105,7 +95,12 @@ pub(crate) fn remember_live_models(
     if options.is_empty() {
         return;
     }
-    cache_entry(binding_digest, Probed::Models(options));
+    cache_entry(
+        &PROBED,
+        MAX_CACHED_BINDINGS,
+        binding_digest,
+        Probed::Models(options),
+    );
 }
 
 fn format_model_key(model: &ModelSummary) -> Option<String> {

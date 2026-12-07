@@ -5,7 +5,10 @@ use crate::{
     incoming::{IncomingEvent, IngressDisposition},
     state::CodexAdapter,
 };
-use sage_acp_core::transport::{Frame, OutboundFrame};
+use sage_acp_core::{
+    adapter::NoResources,
+    transport::{Frame, OutboundFrame},
+};
 use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId};
 use sage_core::limits::LIMITS;
 
@@ -324,20 +327,6 @@ fn response_result(frame: &Frame, expected: u64) -> Result<Map<String, Value>, C
 
 fn require_response_id(frame: &Frame, expected: u64) -> Result<(), CodexAuthError> {
     response_result(frame, expected).map(drop)
-}
-
-struct NoResources;
-
-impl sage_acp_core::adapter::ResourceMapper for NoResources {
-    fn map_existing(
-        &self,
-        _: &str,
-    ) -> Result<
-        sage_acp_protocol::intent::SafeResourceRef,
-        sage_acp_protocol::intent::UnavailableResourceReason,
-    > {
-        Err(sage_acp_protocol::intent::UnavailableResourceReason::Unsupported)
-    }
 }
 
 #[cfg(test)]

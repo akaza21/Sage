@@ -60,7 +60,7 @@ impl HarnessCatalog {
         self.registry.codex_admission().refresh().map(drop)
     }
 
-    #[cfg_attr(not(test), allow(dead_code, reason = "used only by tests"))]
+    #[cfg(test)]
     pub(crate) fn apply_discovery(&self, discovered: Vec<InstalledHarness>) {
         self.discovered.apply(&self.registry, discovered);
     }
@@ -86,7 +86,6 @@ impl HarnessCatalog {
             .apply_probed_with_source(&self.registry, probed, source);
     }
 
-    #[cfg_attr(not(test), allow(dead_code, reason = "used only by tests"))]
     pub(crate) fn apply_presence(&self, discovered: Vec<InstalledHarness>) {
         self.discovered.apply_presence(discovered);
     }

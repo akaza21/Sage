@@ -45,6 +45,7 @@ pub(super) fn observe(
         }
         Ok(())
     }));
+    // SAFETY: the controller is used on its GUI thread and `done` outlives the script call.
     unsafe {
         controller.CoreWebView2()?.ExecuteScript(
             w!("({width:innerWidth,height:innerHeight,pixelRatio:devicePixelRatio})"),
@@ -59,6 +60,7 @@ pub(super) fn correct(
     controller: &ICoreWebView2Controller,
     observed: Observation,
 ) -> windows::core::Result<Correction> {
+    // SAFETY: this runs on the GUI thread that owns `parent` and `controller`.
     unsafe {
         if IsIconic(parent).as_bool() {
             return Ok(Correction::Deferred);

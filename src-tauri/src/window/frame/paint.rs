@@ -33,6 +33,7 @@ pub(super) unsafe fn button(
     hover: bool,
     pressed: bool,
 ) {
+    // SAFETY: the caller guarantees `hwnd` is a caption button handling WM_PAINT on its GUI thread.
     unsafe {
         let mut paint = PAINTSTRUCT::default();
         let dc = BeginPaint(hwnd, &mut paint);
@@ -50,6 +51,7 @@ pub(super) unsafe fn draw(
     hover: bool,
     pressed: bool,
 ) {
+    // SAFETY: the caller guarantees `hwnd` is a live caption button and `dc` its paint context.
     unsafe {
         let mut rect = RECT::default();
         let _ = GetClientRect(hwnd, &mut rect);

@@ -2,30 +2,23 @@ use rusqlite::Connection;
 use sage_core::error::AppResult;
 
 use super::{
-    fingerprint::{self, SchemaClass},
-    invalid,
-    step::apply_step,
+    fingerprint::SchemaClass,
+    step::{InPlaceStep, apply_in_place},
 };
 pub(super) const VERSION: u32 = 29;
 pub(super) const SQL: &str = include_str!("../../migrations/029_imported_session_history.sql");
 
 pub(super) fn apply(connection: &mut Connection) -> AppResult<()> {
-    match fingerprint::classify_connection(connection)? {
-        schema if schema.has_reached(SchemaClass::CurrentImportedHistory) => {
-            return Ok(());
-        }
-        SchemaClass::CurrentTurnUndoIntentIndexes => {}
-        _ => {
-            return invalid(
-                "imported session histories require the exact undo intent index schema",
-            );
-        }
-    }
-    apply_step(connection, VERSION, SQL)?;
-    if fingerprint::classify_connection(connection)? != SchemaClass::CurrentImportedHistory {
-        return invalid("database did not reach the exact imported history schema");
-    }
-    Ok(())
+    apply_in_place(
+        connection,
+        &InPlaceStep {
+            target: SchemaClass::CurrentImportedHistory,
+            version: VERSION,
+            sql: SQL,
+            requires: "imported session histories require the exact undo intent index schema",
+            reached: "database did not reach the exact imported history schema",
+        },
+    )
 }
 
 #[cfg(test)]

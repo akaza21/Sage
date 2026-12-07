@@ -201,6 +201,8 @@ pub enum PermissionOptionKind {
 /// Most always-allow scopes one request may offer.
 pub const ALWAYS_ALLOW_SCOPES_MAX: usize = 4;
 
+pub const MAX_PLAN_ENTRIES: usize = 128;
+
 /// One always-allow choice a harness offers, named the way the harness
 /// scopes it (this chat, this project, every session). Adapters build it
 /// only from the harness's own request data; Sage never invents a scope.
@@ -264,7 +266,7 @@ pub enum NormalizedPayload {
         summary: SafeText<262144>,
     },
     PlanEntries {
-        entries: BoundedVec<NormalizedPlanEntry, 128>,
+        entries: BoundedVec<NormalizedPlanEntry, MAX_PLAN_ENTRIES>,
     },
     CompactionNotice,
     ToolCall {

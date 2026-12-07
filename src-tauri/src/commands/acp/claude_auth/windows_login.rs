@@ -32,6 +32,7 @@ pub(super) fn launch_login(
         ..STARTUPINFOW::default()
     };
     let mut process = PROCESS_INFORMATION::default();
+    // SAFETY: every pointer targets a live NUL-terminated buffer or struct here.
     if unsafe {
         CreateProcessW(
             application.as_ptr(),
@@ -49,6 +50,7 @@ pub(super) fn launch_login(
     {
         return Err("Claude Code sign-in could not start.");
     }
+    // SAFETY: CreateProcessW succeeded, so both handles are live and owned only here.
     unsafe {
         CloseHandle(process.hThread);
         CloseHandle(process.hProcess);

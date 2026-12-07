@@ -5,7 +5,7 @@ use serde_json::{Map, Value};
 use sage_acp_protocol::{
     contract::{BoundedVec, SafeText},
     intent::{
-        ExternalId, FileChangeOperation, NormalizedPayload, NormalizedPlanEntry,
+        ExternalId, FileChangeOperation, MAX_PLAN_ENTRIES, NormalizedPayload, NormalizedPlanEntry,
         NormalizedPlanState, SafeResourceLocation, ToolCategory,
     },
     lifecycle::ItemLifecycle,
@@ -18,8 +18,6 @@ use super::{
     AdapterEvent, MAX_TRACKED_TOOLS, ResourceMapper, StandardAcpTranslator, TranslationError,
 };
 use sage_acp_core::sanitize::normalized_label_text;
-
-const MAX_PLAN_ENTRIES: usize = 128;
 
 #[derive(Debug, Default)]
 pub(super) struct StructuralToolState {

@@ -74,13 +74,4 @@ pub(super) fn pinned_capability_ceiling() -> CuratedCapabilityCeiling {
     }
 }
 
-pub(crate) fn terminal_metadata()
--> &'static sage_acp_core::command_list::placement::TerminalMetadata {
-    static METADATA: std::sync::OnceLock<sage_acp_core::command_list::placement::TerminalMetadata> =
-        std::sync::OnceLock::new();
-    sage_acp_core::command_list::placement::TerminalMetadata::load(
-        &METADATA,
-        include_bytes!("terminal.json"),
-        known_commands(),
-    )
-}
+sage_acp_core::curated_terminal_metadata!(include_bytes!("terminal.json"));

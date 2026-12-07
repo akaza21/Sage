@@ -134,6 +134,7 @@ fn reconcile(
     controller: &ICoreWebView2Controller,
     bounds: bool,
 ) -> windows::core::Result<bool> {
+    // SAFETY: this runs on the GUI thread that owns `parent` and `controller`.
     unsafe {
         if IsIconic(parent).as_bool() {
             return Ok(false);

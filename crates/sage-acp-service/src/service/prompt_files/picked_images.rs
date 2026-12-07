@@ -1,4 +1,4 @@
-use std::{fs::File, io::Read};
+use std::fs::File;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use sage_acp_protocol::intent::ImageMediaType;
@@ -30,14 +30,12 @@ impl PickedImage {
     }
 
     fn read(self) -> Result<PreparedImage, String> {
-        let mut bytes = Vec::new();
-        (&self.file)
-            .take(IMAGE_UPLOAD_BYTES as u64 + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| "Cannot read attachment.")?;
-        if bytes.len() > IMAGE_UPLOAD_BYTES {
+        let Some(bytes) =
+            sage_core::bounded_read::read_capped(&self.file, IMAGE_UPLOAD_BYTES as u64)
+                .map_err(|_| "Cannot read attachment.")?
+        else {
             return Err(super::limits::IMAGE_OVER.clone());
-        }
+        };
         drop(self.file);
         prepare_image(self.media_type, bytes, self.label).map_err(|error| error.to_string())
     }

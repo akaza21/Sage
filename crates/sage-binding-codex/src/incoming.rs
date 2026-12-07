@@ -312,9 +312,6 @@ fn ingest_inner<M: ResourceMapper + ?Sized>(
     mapper: &M,
     declarations: &sage_acp_protocol::declared_test::DeclaredTestCommands,
 ) -> Result<IngressDisposition, IngressError> {
-    if bytes.len() > LIMITS.wire.frame_bytes as usize {
-        return Err(IngressError::FrameBytes);
-    }
     let mut value: Value = serde_json::from_slice(bytes).map_err(|_| IngressError::Malformed)?;
     if let Err(err) = validate_shape(&value).or_else(|_| {
         support::validate_shape_with_catalog(&value, adapter.command_catalog_path(bytes))

@@ -119,27 +119,7 @@ impl SchemaClass {
     }
 
     pub(super) fn requires_retained_backup(self) -> bool {
-        matches!(
-            self,
-            Self::LegacyV1
-                | Self::LegacyV2
-                | Self::LegacyV3
-                | Self::LegacyV4
-                | Self::CurrentV5
-                | Self::CurrentV6
-                | Self::CurrentV7
-                | Self::CurrentV8
-                | Self::CurrentV9
-                | Self::CurrentV10
-                | Self::CurrentV10LegacySessionEvents
-                | Self::CurrentV11
-                | Self::CurrentV12
-                | Self::CurrentV13
-                | Self::CurrentV14
-                | Self::CurrentV15
-                | Self::CurrentV16
-                | Self::CurrentV17
-        )
+        self.is_legacy() || (self.has_reached(Self::CurrentV5) && !self.is_v18_or_later())
     }
 }
 

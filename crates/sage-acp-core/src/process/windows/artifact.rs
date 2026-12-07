@@ -243,7 +243,9 @@ pub(in crate::process) fn open_pinned_regular_file(path: &Path) -> Result<File, 
         .map_err(|_| LaunchError::Io)?;
     let raw = file.as_raw_handle() as HANDLE;
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: raw is borrowed from the live File opened above.
     if unsafe { GetFileType(raw) } != FILE_TYPE_DISK
+        // SAFETY: info is writable and raw remains live for the call.
         || unsafe { GetFileInformationByHandle(raw, &mut info) } == 0
         || info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT) != 0
     {

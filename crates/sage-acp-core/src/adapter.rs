@@ -89,6 +89,17 @@ pub trait ResourceMapper {
     }
 }
 
+pub struct NoResources;
+
+impl ResourceMapper for NoResources {
+    fn map_existing(
+        &self,
+        _absolute_path: &str,
+    ) -> Result<SafeResourceRef, UnavailableResourceReason> {
+        Err(UnavailableResourceReason::Foreign)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct AdapterActivityItem {
     pub activity_id: AdapterIdentity,
@@ -430,3 +441,25 @@ pub const PROVISIONAL_TURN_HANDOFF_MILLIS: u64 = 10_000;
 
 mod byte_count;
 use byte_count::event_bytes;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_resources_maps_every_path_as_foreign_and_shows_no_missing_display() {
+        let mapper: &dyn ResourceMapper = &NoResources;
+        for path in [
+            "/repo/src/main.rs",
+            "",
+            r"C:\Users\me\secret.txt",
+            "relative/x",
+        ] {
+            assert_eq!(
+                mapper.map_existing(path),
+                Err(UnavailableResourceReason::Foreign)
+            );
+            assert_eq!(mapper.map_missing_display(path), None);
+        }
+    }
+}
