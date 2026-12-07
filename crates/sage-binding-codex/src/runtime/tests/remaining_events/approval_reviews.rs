@@ -76,11 +76,11 @@ fn review_capacity_suppresses_new_notices_without_evicting_completed_ids() {
         [AdapterEvent::IgnoredLate]
     ));
     let prompt = runtime
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "Continue").unwrap(),
-            client_message_id: RequiredText::new("client", "client-2").unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        })
+        .command(sage_acp_core::test_support::prompt_command(
+            "Continue",
+            "client-2",
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        ))
         .unwrap();
     runtime
         .ingest(

@@ -87,11 +87,11 @@ fn a_cancel_held_for_an_unnamed_turn_goes_out_with_the_frame_that_names_it() {
     let mut prompt = Prompt::new("sessionAction", "/compact").expect("prompt");
     prompt.action = Some(serde_json::from_value(json!({"kind":"compact"})).expect("action"));
     let compact = runtime
-        .command(AdapterCommand::Prompt {
+        .command(sage_acp_core::test_support::prompt_command_with(
             prompt,
-            client_message_id: RequiredText::new("client", "client-compact").expect("client"),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        })
+            "client-compact",
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        ))
         .expect("compaction request");
     let id = request_id(&compact);
     runtime

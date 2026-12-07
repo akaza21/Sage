@@ -18,11 +18,11 @@ fn written(runtime: &mut ClaudeSdkRuntime, command: AdapterCommand) -> Value {
 fn prompt(runtime: &mut ClaudeSdkRuntime, text: &str, client: &str) -> Value {
     written(
         runtime,
-        AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", text).unwrap(),
-            client_message_id: RequiredText::new("client", client).unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::Ask,
-        },
+        sage_acp_core::test_support::prompt_command(
+            text,
+            client,
+            sage_acp_protocol::access_mode::SessionAccessMode::Ask,
+        ),
     )
 }
 

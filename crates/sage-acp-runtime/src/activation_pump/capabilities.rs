@@ -103,42 +103,17 @@ pub fn intersect(
 
 #[cfg(test)]
 mod tests {
-    use sage_acp_protocol::{
-        contract::{RequiredText, SchemaVersionV1},
-        intent::CapabilitySnapshotV1,
-    };
+    use sage_acp_protocol::{contract::RequiredText, intent::CapabilitySnapshotV1};
 
     use super::intersect;
     use crate::ActivationPumpError;
 
     fn snapshot(version: &str) -> CapabilitySnapshotV1 {
         CapabilitySnapshotV1 {
-            schema_version: SchemaVersionV1,
             protocol_version: RequiredText::new("protocolVersion", version).unwrap(),
-            new_session: true,
             resume_session: true,
             load_session: true,
-            close_session: true,
-            prompt: true,
-            cancel: true,
-            rewind: sage_acp_protocol::intent::RewindCapability::latest_fork(false),
-            native_session_compact: false,
-            native_session_import: false,
-            native_review: false,
-            native_background_terminals: false,
-            background_task_output_read: false,
-            goal: Default::default(),
-            active_turn_steer: false,
-            child_conversation_projection: false,
-            child_transcript_read: false,
-            permission_reject_reason: false,
-            model_change_during_turn: false,
-            collaboration_event_projection: false,
-            multi_root_extension_schema_id: None,
-            model_count: 0,
-            prompt_resources: false,
-            prompt_images: false,
-            config_count: 0,
+            ..sage_acp_core::test_support::default_capabilities()
         }
     }
 

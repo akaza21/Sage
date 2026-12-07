@@ -169,11 +169,11 @@ fn a_listed_skill_runs_with_the_skill_attached() {
         let mut prompt = Prompt::new("prompt", text).unwrap();
         prompt.command_revision = revision;
         let egress = runtime
-            .command(AdapterCommand::Prompt {
+            .command(sage_acp_core::test_support::prompt_command_with(
                 prompt,
-                client_message_id: RequiredText::new("client", "client-1").unwrap(),
-                access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-            })
+                "client-1",
+                sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+            ))
             .unwrap();
         let wire: Value = serde_json::from_slice(egress.frame().payload()).unwrap();
         runtime
@@ -196,11 +196,11 @@ fn typed_text_naming_a_skill_is_only_text() {
     ready(&mut runtime);
     read_skills(&mut runtime, json!([skill("pdf", true)]));
     let egress = runtime
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "/pdf summarise it").unwrap(),
-            client_message_id: RequiredText::new("client", "client-1").unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        })
+        .command(sage_acp_core::test_support::prompt_command(
+            "/pdf summarise it",
+            "client-1",
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        ))
         .unwrap();
     let wire: Value = serde_json::from_slice(egress.frame().payload()).unwrap();
     assert_eq!(
@@ -277,11 +277,11 @@ fn an_oversized_skills_reply_is_a_refused_read_not_a_broken_session() {
     assert!(!runtime.child_read_pending());
     assert!(listed(&runtime).is_empty());
     runtime
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "hello").unwrap(),
-            client_message_id: RequiredText::new("client", "client-1").unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        })
+        .command(sage_acp_core::test_support::prompt_command(
+            "hello",
+            "client-1",
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        ))
         .unwrap();
 }
 
@@ -429,11 +429,11 @@ fn a_listed_review_runs_review_start_with_the_target_it_names() {
     prompt.action = Some(action);
     prompt.command_revision = Some(revision);
     let egress = runtime
-        .command(AdapterCommand::Prompt {
+        .command(sage_acp_core::test_support::prompt_command_with(
             prompt,
-            client_message_id: RequiredText::new("client", "client-1").unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        })
+            "client-1",
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        ))
         .unwrap();
     let wire: Value = serde_json::from_slice(egress.frame().payload()).unwrap();
     assert_eq!(wire["method"], "review/start");

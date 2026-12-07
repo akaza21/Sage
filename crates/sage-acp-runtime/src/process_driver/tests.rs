@@ -956,27 +956,60 @@ fn prompt_crosses_the_bounded_driver_mailbox_and_returns_exact_write_evidence() 
     });
 }
 
+fn permission_request_event() -> AdapterEvent {
+    AdapterEvent::PermissionRequest {
+        turn_id: identity_one("turn-envelope"),
+        item_id: identity_one("permission-item"),
+        external_request_id: ExternalId::new("permissionRequest", "request-allow")
+            .expect("request"),
+        payload: NormalizedPayload::PermissionRequest {
+            user_input: None,
+            category: sage_acp_protocol::intent::ToolCategory::Other,
+            summary: SafeText::new("summary", "permission").expect("summary"),
+            always_allow_scopes: Default::default(),
+            accepts_deny_reason: false,
+            offered_option_kinds: None,
+            reason: None,
+        },
+        request_payload_digest: [3; 32],
+    }
+}
+
+fn first_permission_request_id(shared: &Shared) -> SageServerRequestId {
+    shared
+        .0
+        .lock()
+        .expect("shared")
+        .durable
+        .iter()
+        .flatten()
+        .find_map(|event| match event {
+            DurableAdapterEvent::PermissionRequest { intent, .. } => {
+                Some(intent.request_id.clone())
+            }
+            _ => None,
+        })
+        .expect("durable scoped permission request")
+}
+
+fn harness_exited_outcome(code: i32) -> Option<sage_acp_protocol::lifecycle::TurnTerminalOutcome> {
+    Some(sage_acp_protocol::lifecycle::TurnTerminalOutcome {
+        reason: sage_acp_protocol::lifecycle::TurnTerminalReason::HarnessExited,
+        message: Some(format!("harness process exited with code {code}")),
+        remediation: None,
+        resets_at_ms: None,
+    })
+}
+
+fn delivery_unknown(bytes_written: usize) -> VecDeque<FrameWriteOutcome> {
+    VecDeque::from([FrameWriteOutcome::DeliveryUnknown { bytes_written }])
+}
+
 #[test]
 fn permission_write_settles_the_durable_decision() {
     runtime().block_on(async {
-        let permission = AdapterEvent::PermissionRequest {
-            turn_id: identity_one("turn-envelope"),
-            item_id: identity_one("permission-item"),
-            external_request_id: ExternalId::new("permissionRequest", "request-allow")
-                .expect("request"),
-            payload: NormalizedPayload::PermissionRequest {
-                user_input: None,
-                category: sage_acp_protocol::intent::ToolCategory::Other,
-                summary: SafeText::new("summary", "permission").expect("summary"),
-                always_allow_scopes: Default::default(),
-                accepts_deny_reason: false,
-                offered_option_kinds: None,
-                reason: None,
-            },
-            request_payload_digest: [3; 32],
-        };
         let (mut driver, shared, _, _) = build_driver(
-            vec![owned(vec![permission])],
+            vec![owned(vec![permission_request_event()])],
             VecDeque::from([FrameWriteOutcome::Complete]),
         );
         let mailbox = DriverMailbox::new().expect("mailbox");
@@ -988,20 +1021,7 @@ fn permission_write_settles_the_durable_decision() {
             .await
             .expect("permission journaled");
 
-        let request_id = shared
-            .0
-            .lock()
-            .expect("shared")
-            .durable
-            .iter()
-            .flatten()
-            .find_map(|event| match event {
-                DurableAdapterEvent::PermissionRequest { intent, .. } => {
-                    Some(intent.request_id.clone())
-                }
-                _ => None,
-            })
-            .expect("durable scoped permission request");
+        let request_id = first_permission_request_id(&shared);
 
         driver
             .resolve_permission(&request_id, PermissionDecision::AllowOnce)
@@ -1024,24 +1044,8 @@ fn permission_write_settles_the_durable_decision() {
 #[test]
 fn a_turn_that_only_waited_on_an_approval_ends_once_its_answer_is_written() {
     runtime().block_on(async {
-        let permission = AdapterEvent::PermissionRequest {
-            turn_id: identity_one("turn-envelope"),
-            item_id: identity_one("permission-item"),
-            external_request_id: ExternalId::new("permissionRequest", "request-allow")
-                .expect("request"),
-            payload: NormalizedPayload::PermissionRequest {
-                user_input: None,
-                category: sage_acp_protocol::intent::ToolCategory::Other,
-                summary: SafeText::new("summary", "permission").expect("summary"),
-                always_allow_scopes: Default::default(),
-                accepts_deny_reason: false,
-                offered_option_kinds: None,
-                reason: None,
-            },
-            request_payload_digest: [3; 32],
-        };
         let (mut driver, shared, _, _) = build_driver(
-            vec![owned(vec![permission])],
+            vec![owned(vec![permission_request_event()])],
             VecDeque::from([FrameWriteOutcome::Complete]),
         );
         let mailbox = DriverMailbox::new().expect("mailbox");
@@ -1052,20 +1056,7 @@ fn a_turn_that_only_waited_on_an_approval_ends_once_its_answer_is_written() {
             .run_next(&mailbox)
             .await
             .expect("permission journaled");
-        let request_id = shared
-            .0
-            .lock()
-            .expect("shared")
-            .durable
-            .iter()
-            .flatten()
-            .find_map(|event| match event {
-                DurableAdapterEvent::PermissionRequest { intent, .. } => {
-                    Some(intent.request_id.clone())
-                }
-                _ => None,
-            })
-            .expect("durable scoped permission request");
+        let request_id = first_permission_request_id(&shared);
         shared.0.lock().expect("shared").delivered = Some(owned(vec![terminal(
             identity_one("end"),
             TurnState::Completed,
@@ -1088,24 +1079,8 @@ fn a_turn_that_only_waited_on_an_approval_ends_once_its_answer_is_written() {
 #[test]
 fn raw_external_permission_id_tears_down_without_writing_a_decision() {
     runtime().block_on(async {
-        let permission = AdapterEvent::PermissionRequest {
-            turn_id: identity_one("turn-envelope"),
-            item_id: identity_one("permission-item"),
-            external_request_id: ExternalId::new("permissionRequest", "request-allow")
-                .expect("request"),
-            payload: NormalizedPayload::PermissionRequest {
-                user_input: None,
-                category: sage_acp_protocol::intent::ToolCategory::Other,
-                summary: SafeText::new("summary", "permission").expect("summary"),
-                always_allow_scopes: Default::default(),
-                accepts_deny_reason: false,
-                offered_option_kinds: None,
-                reason: None,
-            },
-            request_payload_digest: [3; 32],
-        };
         let (mut driver, shared, _, _) = build_driver(
-            vec![owned(vec![permission])],
+            vec![owned(vec![permission_request_event()])],
             VecDeque::from([FrameWriteOutcome::Complete]),
         );
         let mailbox = DriverMailbox::new().expect("mailbox");
@@ -1334,15 +1309,7 @@ fn process_exit_admits_stdout_the_reader_has_not_delivered_yet() {
             !shared.0.lock().expect("shared").durable.is_empty(),
             "the late observation must be durable before teardown"
         );
-        assert_eq!(
-            driver.terminal_outcome(),
-            Some(sage_acp_protocol::lifecycle::TurnTerminalOutcome {
-                reason: sage_acp_protocol::lifecycle::TurnTerminalReason::HarnessExited,
-                message: Some("harness process exited with code 17".to_owned()),
-                remediation: None,
-                resets_at_ms: None,
-            })
-        );
+        assert_eq!(driver.terminal_outcome(), harness_exited_outcome(17));
     });
 }
 
@@ -1368,15 +1335,7 @@ fn reader_eof_processed_before_watcher_exit_preserves_the_observed_exit_code() {
             driver.run_next(&mailbox).await,
             Err(DriverError::TeardownRequired(TeardownCause::ProcessExit))
         );
-        assert_eq!(
-            driver.terminal_outcome(),
-            Some(sage_acp_protocol::lifecycle::TurnTerminalOutcome {
-                reason: sage_acp_protocol::lifecycle::TurnTerminalReason::HarnessExited,
-                message: Some("harness process exited with code 17".to_owned()),
-                remediation: None,
-                resets_at_ms: None,
-            })
-        );
+        assert_eq!(driver.terminal_outcome(), harness_exited_outcome(17));
     });
 }
 
@@ -1435,12 +1394,7 @@ fn pending_process_exit_latches_on_the_absolute_cleanup_deadline_without_eof() {
 #[test]
 fn cancel_after_process_exit_never_writes_to_dead_stdin() {
     runtime().block_on(async {
-        let (mut driver, _, _, _) = build_driver(
-            Vec::new(),
-            VecDeque::from(vec![FrameWriteOutcome::DeliveryUnknown {
-                bytes_written: 2,
-            }]),
-        );
+        let (mut driver, _, _, _) = build_driver(Vec::new(), delivery_unknown(2));
         let mailbox = DriverMailbox::new().expect("mailbox");
         mailbox
             .signal_process_exit(TreeExit::Exited { code: Some(17) })
@@ -1458,27 +1412,14 @@ fn cancel_after_process_exit_never_writes_to_dead_stdin() {
             Err(DriverError::TeardownRequired(TeardownCause::ProcessExit))
         );
         assert_eq!(driver.first_delivery_unknown(), None);
-        assert_eq!(
-            driver.terminal_outcome(),
-            Some(sage_acp_protocol::lifecycle::TurnTerminalOutcome {
-                reason: sage_acp_protocol::lifecycle::TurnTerminalReason::HarnessExited,
-                message: Some("harness process exited with code 17".to_owned()),
-                remediation: None,
-                resets_at_ms: None,
-            })
-        );
+        assert_eq!(driver.terminal_outcome(), harness_exited_outcome(17));
     });
 }
 
 #[test]
 fn urgent_cancel_after_process_exit_never_writes_to_dead_stdin() {
     runtime().block_on(async {
-        let (mut driver, _, _, _) = build_driver(
-            Vec::new(),
-            VecDeque::from(vec![FrameWriteOutcome::DeliveryUnknown {
-                bytes_written: 2,
-            }]),
-        );
+        let (mut driver, _, _, _) = build_driver(Vec::new(), delivery_unknown(2));
         let mailbox = DriverMailbox::new().expect("mailbox");
         mailbox
             .signal_process_exit(TreeExit::Exited { code: Some(17) })
@@ -1533,12 +1474,7 @@ fn reader_terminal_is_never_delivered_on_the_urgent_control_lane() {
 #[test]
 fn prepared_write_prompt_is_refused_after_process_exit() {
     runtime().block_on(async {
-        let (mut driver, _, _, _) = build_driver(
-            Vec::new(),
-            VecDeque::from(vec![FrameWriteOutcome::DeliveryUnknown {
-                bytes_written: 2,
-            }]),
-        );
+        let (mut driver, _, _, _) = build_driver(Vec::new(), delivery_unknown(2));
         let mailbox = DriverMailbox::new().expect("mailbox");
         mailbox
             .signal_process_exit(TreeExit::Exited { code: Some(17) })
@@ -1631,15 +1567,7 @@ fn final_drain_failure_cannot_replace_the_known_process_exit() {
             driver.run_next(&mailbox).await,
             Err(DriverError::TeardownRequired(TeardownCause::ProcessExit))
         );
-        assert_eq!(
-            driver.terminal_outcome(),
-            Some(sage_acp_protocol::lifecycle::TurnTerminalOutcome {
-                reason: sage_acp_protocol::lifecycle::TurnTerminalReason::HarnessExited,
-                message: Some("harness process exited with code 17".to_owned()),
-                remediation: None,
-                resets_at_ms: None,
-            })
-        );
+        assert_eq!(driver.terminal_outcome(), harness_exited_outcome(17));
     });
 }
 
@@ -1669,15 +1597,7 @@ fn delivery_unknown_after_process_exit_keeps_the_durable_harness_exited_reason()
             driver.run_next(&mailbox).await,
             Err(DriverError::TeardownRequired(TeardownCause::ProcessExit))
         );
-        assert_eq!(
-            driver.terminal_outcome(),
-            Some(sage_acp_protocol::lifecycle::TurnTerminalOutcome {
-                reason: sage_acp_protocol::lifecycle::TurnTerminalReason::HarnessExited,
-                message: Some("harness process exited with code 17".to_owned()),
-                remediation: None,
-                resets_at_ms: None,
-            })
-        );
+        assert_eq!(driver.terminal_outcome(), harness_exited_outcome(17));
     });
 }
 
@@ -1701,27 +1621,14 @@ fn failed_immediate_termination_retries_and_reports_the_failure_with_the_exit_de
                 TreeExit::Exited { code: Some(17) }
             ]
         );
-        assert_eq!(
-            driver.terminal_outcome(),
-            Some(sage_acp_protocol::lifecycle::TurnTerminalOutcome {
-                reason: sage_acp_protocol::lifecycle::TurnTerminalReason::HarnessExited,
-                message: Some("harness process exited with code 17".to_owned()),
-                remediation: None,
-                resets_at_ms: None,
-            })
-        );
+        assert_eq!(driver.terminal_outcome(), harness_exited_outcome(17));
     });
 }
 
 #[test]
 fn close_session_after_process_exit_never_writes_to_dead_stdin() {
     runtime().block_on(async {
-        let (mut driver, shared, _, _) = build_driver(
-            Vec::new(),
-            VecDeque::from(vec![FrameWriteOutcome::DeliveryUnknown {
-                bytes_written: 2,
-            }]),
-        );
+        let (mut driver, shared, _, _) = build_driver(Vec::new(), delivery_unknown(2));
         let mailbox = DriverMailbox::new().expect("mailbox");
         mailbox
             .signal_process_exit(TreeExit::Exited { code: Some(17) })
@@ -1734,42 +1641,16 @@ fn close_session_after_process_exit_never_writes_to_dead_stdin() {
         );
         assert_eq!(driver.first_delivery_unknown(), None);
         assert!(shared.0.lock().expect("shared").commands.is_empty());
-        assert_eq!(
-            driver.terminal_outcome(),
-            Some(sage_acp_protocol::lifecycle::TurnTerminalOutcome {
-                reason: sage_acp_protocol::lifecycle::TurnTerminalReason::HarnessExited,
-                message: Some("harness process exited with code 17".to_owned()),
-                remediation: None,
-                resets_at_ms: None,
-            })
-        );
+        assert_eq!(driver.terminal_outcome(), harness_exited_outcome(17));
     });
 }
 
 #[test]
 fn permission_resolution_after_process_exit_never_writes_to_dead_stdin() {
     runtime().block_on(async {
-        let permission = AdapterEvent::PermissionRequest {
-            turn_id: identity_one("turn-envelope"),
-            item_id: identity_one("permission-item"),
-            external_request_id: ExternalId::new("permissionRequest", "request-allow")
-                .expect("request"),
-            payload: NormalizedPayload::PermissionRequest {
-                user_input: None,
-                category: sage_acp_protocol::intent::ToolCategory::Other,
-                summary: SafeText::new("summary", "permission").expect("summary"),
-                always_allow_scopes: Default::default(),
-                accepts_deny_reason: false,
-                offered_option_kinds: None,
-                reason: None,
-            },
-            request_payload_digest: [3; 32],
-        };
         let (mut driver, _, _, _) = build_driver(
-            vec![owned(vec![permission])],
-            VecDeque::from(vec![FrameWriteOutcome::DeliveryUnknown {
-                bytes_written: 2,
-            }]),
+            vec![owned(vec![permission_request_event()])],
+            delivery_unknown(2),
         );
         let mailbox = DriverMailbox::new().expect("mailbox");
         mailbox
@@ -1794,15 +1675,7 @@ fn permission_resolution_after_process_exit_never_writes_to_dead_stdin() {
             Err(DriverError::TeardownRequired(TeardownCause::ProcessExit))
         );
         assert_eq!(driver.first_delivery_unknown(), None);
-        assert_eq!(
-            driver.terminal_outcome(),
-            Some(sage_acp_protocol::lifecycle::TurnTerminalOutcome {
-                reason: sage_acp_protocol::lifecycle::TurnTerminalReason::HarnessExited,
-                message: Some("harness process exited with code 17".to_owned()),
-                remediation: None,
-                resets_at_ms: None,
-            })
-        );
+        assert_eq!(driver.terminal_outcome(), harness_exited_outcome(17));
     });
 }
 

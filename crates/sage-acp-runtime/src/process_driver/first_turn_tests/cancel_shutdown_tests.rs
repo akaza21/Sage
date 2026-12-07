@@ -3,136 +3,77 @@ use super::*;
 #[test]
 fn committed_cancellation_is_an_intentional_shutdown_before_terminal_acknowledgement() {
     sage_test_support::test_wait::guarded("committed cancellation shutdown", async {
-        let FirstTurnFixture {
-            database,
-            project_id,
-            chat_id,
-            now_millis,
-            publisher,
-            journal,
-            journal_task,
-            scheduler,
-            sessions,
-            started,
-            epoch,
-            activation_journal,
-            capabilities,
-            external_session,
-            owner,
-            ready_projection_revision,
-            root,
-        } = prepare_first_turn_fixture().await;
-        let completed = CompletedActivationDriverParts {
-            parts: IdleActivationParts::new(
-                sequenced_adapter(
-                    [0x11; 32],
-                    epoch,
-                    started.session_id.clone(),
-                    external_session.clone(),
-                    Arc::new(Mutex::new(Vec::new())),
-                    Arc::new(AtomicUsize::new(0)),
-                    Arc::new(Mutex::new(VecDeque::from([TurnState::Cancelled]))),
-                ),
-                activation_journal,
-                Mapper,
-                ActivatedSession {
-                    binding_digest: [0x11; 32],
-                    project_id: project_id.clone(),
-                    chat_id: chat_id.clone(),
-                    session_id: started.session_id.clone(),
-                    external_session_id: external_session,
-                    runtime_epoch: epoch,
-                    capabilities,
-                    models: Vec::new(),
-                    next_model_cursor: None,
-                },
-            ),
-            idle_decoder: sage_acp_core::transport::IncrementalFrameDecoder::new(),
-            transport: Transport(Mutex::new(VecDeque::new())),
-            control: NoChildProcessControl {
-                zero_checks: Arc::new(AtomicUsize::new(0)),
-                harness_error: None,
-            },
-            owner: owner.clone(),
-            clock: Arc::new(SystemDriverClock),
-        };
-        let authority = Arc::new(Authority(IntentSnapshot {
-            project_id: project_id.clone(),
-            project_generation: ProjectGeneration::ZERO,
-            chat_id: chat_id.clone(),
-            projection_revision: ready_projection_revision,
-            intent_revision: ready_projection_revision,
-            session_id: Some(started.session_id.clone()),
-            runtime_epoch: Some(epoch),
-            turn_id: None,
-            turn_state: None,
-            turn_revision: None,
-        }));
-        let mailbox = Arc::new(DriverMailbox::new().unwrap());
-        let context = FirstTurnWorkerContext {
-            owner: owner.clone(),
-            coordinator: SendCoordinator::new(authority, journal.clone(), publisher.clone()),
-            journal: journal.clone(),
-            publisher,
-            clock: Arc::new(SystemDriverClock),
-            mailbox: Arc::clone(&mailbox),
-            session_recovery: None,
-            zero_sequence: std::sync::atomic::AtomicU64::new(0),
-        };
-        let mut state = FirstTurnWorkerState::Idle(Box::new(completed));
-        macro_rules! step {
-            ($command:expr) => {{
-                let response = mailbox.submit_worker($command).unwrap();
-                let Some(ControlMessage::Worker(envelope)) = mailbox
-                    .wait_next_until(None, context.clock.as_ref())
-                    .unwrap()
-                else {
-                    panic!("queued worker command")
-                };
-                state = state.handle(&context, envelope).await;
-                response.recv().unwrap().unwrap()
-            }};
-        }
-        let WorkerReply::Prepared(turn_id) =
-            step!(WorkerCommand::PreparePrompt(HostPromptIntent {
-                command: PrepareTurnCommand {
-                    project_id,
-                    project_generation: ProjectGeneration::ZERO,
-                    chat_id,
-                    session_id: started.session_id.clone(),
-                    runtime_epoch: epoch,
-                    expected_projection_revision: ready_projection_revision,
-                    client_intent_id: ClientIntentId::new(),
-                    prompt: Prompt::new("prompt", "cancel this turn").unwrap(),
-                    now_millis: now_millis + 3,
-                },
-                access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-            }))
-        else {
+        let fixture = prepare_first_turn_fixture().await;
+        let adapter = sequenced_adapter(
+            [0x11; 32],
+            fixture.epoch,
+            fixture.started.session_id.clone(),
+            fixture.external_session.clone(),
+            Arc::new(Mutex::new(Vec::new())),
+            Arc::new(AtomicUsize::new(0)),
+            Arc::new(Mutex::new(VecDeque::from([TurnState::Cancelled]))),
+        );
+        let (live, completed) = fixture.into_completed(
+            adapter,
+            Transport(Mutex::new(VecDeque::new())),
+            default_no_control(),
+        );
+        let (mailbox, context) = live.idle_worker_context();
+        let state = FirstTurnWorkerState::Idle(Box::new(completed));
+        let (state, reply) = submit_worker_step(
+            &mailbox,
+            &context,
+            state,
+            live.prepare_prompt_cmd(ClientIntentId::new(), "cancel this turn", 3),
+        )
+        .await;
+        let WorkerReply::Prepared(turn_id) = reply.unwrap() else {
             panic!("prepared turn")
         };
-        step!(WorkerCommand::DispatchPrompt {
-            owner: owner.clone(),
-            turn_id: turn_id.clone()
-        });
-        step!(WorkerCommand::ObserveSend {
-            owner: owner.clone(),
-            turn_id: turn_id.clone(),
-            observation: sage_acp_store::store::SendObservation::CompleteBytes,
-        });
-        step!(WorkerCommand::BeginCancel(HostCancelIntent {
-            owner,
-            turn_id: turn_id.clone(),
-            client_intent_id: ClientIntentId::new(),
-            now_millis: now_millis + 4,
-        }));
+        let (state, reply) = submit_worker_step(
+            &mailbox,
+            &context,
+            state,
+            WorkerCommand::DispatchPrompt {
+                owner: live.owner.clone(),
+                turn_id: turn_id.clone(),
+            },
+        )
+        .await;
+        reply.unwrap();
+        let (state, reply) = submit_worker_step(
+            &mailbox,
+            &context,
+            state,
+            WorkerCommand::ObserveSend {
+                owner: live.owner.clone(),
+                turn_id: turn_id.clone(),
+                observation: sage_acp_store::store::SendObservation::CompleteBytes,
+            },
+        )
+        .await;
+        reply.unwrap();
+        let (state, reply) = submit_worker_step(
+            &mailbox,
+            &context,
+            state,
+            WorkerCommand::BeginCancel(HostCancelIntent {
+                owner: live.owner.clone(),
+                turn_id: turn_id.clone(),
+                client_intent_id: ClientIntentId::new(),
+                now_millis: live.now_millis + 4,
+            }),
+        )
+        .await;
+        reply.unwrap();
         mailbox.try_push_chunk(b"{}\n".to_vec()).unwrap();
         let FirstTurnWorkerState::Active(mut active) = state else {
             panic!("active turn")
         };
         active.turn.driver.run_next(mailbox.as_ref()).await.unwrap();
         assert_eq!(active.turn.dispatch.state(), TurnState::Cancelling);
-        let committed: String = database
+        let committed: String = live
+            .database
             .connection()
             .query_row(
                 "SELECT state FROM turns WHERE id=?1",
@@ -160,11 +101,6 @@ fn committed_cancellation_is_an_intentional_shutdown_before_terminal_acknowledge
         );
         drop(exit);
         drop(context);
-        drop(sessions);
-        drop(scheduler);
-        drop(journal);
-        journal_task.finish();
-        drop(database);
-        drop(root);
+        live.finish();
     });
 }

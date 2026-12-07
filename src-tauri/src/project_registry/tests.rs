@@ -15,32 +15,22 @@ fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Runtime::new().unwrap()
 }
 
-struct Folders {
-    base: sage_test_support::temp_dir::TestTempDir,
-}
+struct Folders(sage_test_support::factories::TestFolders);
 
 impl Folders {
     fn new() -> Self {
-        Self {
-            base: sage_test_support::temp_dir::TestTempDir::new("sage-projects-shell"),
-        }
+        Self(sage_test_support::factories::TestFolders::new(
+            "sage-projects-shell",
+        ))
     }
 
     fn root(&self, name: &str) -> PathBuf {
-        let path = self.base.join(name);
-        fs::create_dir_all(&path).unwrap();
-        path
+        self.0.root(name)
     }
 }
 
 fn layout(snapshot: &sage_domain::project::BootstrapSnapshot) -> ProjectLayoutRequest {
-    ProjectLayoutRequest {
-        project_id: snapshot.project.as_ref().unwrap().id.clone(),
-        tabs: snapshot.tabs.clone(),
-        active_tab_id: snapshot.active_tab_id.clone(),
-        selected_root_id: snapshot.selected_root_id.clone(),
-        selected_resource: snapshot.selected_resource.clone(),
-    }
+    sage_workbench_store::test_support::layout_request_from_snapshot(snapshot)
 }
 
 #[test]
@@ -118,7 +108,7 @@ fn retained_process_root_detects_or_blocks_directory_substitution() {
     runtime().block_on(async {
         let folders = Folders::new();
         let root = folders.root("root");
-        let moved = folders.base.join("moved");
+        let moved = folders.0.path().join("moved");
         let database = crate::database::open_database(Path::new(":memory:")).unwrap();
         let project = database.create_project_with_chat(&root).unwrap();
         let state = AppState::new(database.clone());
@@ -150,7 +140,7 @@ fn process_root_authority_rejects_registered_symlink_alias() {
     runtime().block_on(async {
         let folders = Folders::new();
         let root = folders.root("root");
-        let alias = folders.base.join("alias");
+        let alias = folders.0.path().join("alias");
         symlink(&root, &alias).unwrap();
         let database = crate::database::open_database(Path::new(":memory:")).unwrap();
         let project = database.create_project_with_chat(&root).unwrap();
@@ -179,7 +169,7 @@ fn process_root_authority_rejects_registered_windows_directory_alias() {
     runtime().block_on(async {
         let folders = Folders::new();
         let root = folders.root("root");
-        let alias = folders.base.join("alias");
+        let alias = folders.0.path().join("alias");
         if std::os::windows::fs::symlink_dir(&root, &alias).is_err() {
             return;
         }

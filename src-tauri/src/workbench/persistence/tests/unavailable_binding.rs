@@ -40,7 +40,7 @@ fn unknown_persisted_binding_restores_as_unavailable_without_losing_the_chat() {
             binding_digest: "a".repeat(64),
             harness_version: None,
             model_id: None,
-            now_millis: now_millis(),
+            now_millis: sage_core::time::now_millis(),
         },
     )
     .unwrap();

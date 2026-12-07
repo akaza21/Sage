@@ -134,51 +134,22 @@ fn idle_worker_hydrates_model_catalog_and_bounds_pagination() {
             let writes = Arc::new(Mutex::new(Vec::new()));
             let skills_reads = Arc::new(AtomicUsize::new(0));
             let mailbox = Arc::new(DriverMailbox::new().unwrap());
-            let mut completed = CompletedActivationDriverParts {
-                parts: IdleActivationParts::new(
-                    adapter,
-                    fixture.activation_journal,
-                    Mapper,
-                    ActivatedSession {
-                        binding_digest: [0x11; 32],
-                        project_id: fixture.project_id.clone(),
-                        chat_id: fixture.chat_id.clone(),
-                        session_id: fixture.started.session_id.clone(),
-                        external_session_id: fixture.external_session,
-                        runtime_epoch: fixture.epoch,
-                        capabilities: fixture.capabilities,
-                        models: Vec::new(),
-                        next_model_cursor: None,
-                    },
-                ),
-                idle_decoder: sage_acp_core::transport::IncrementalFrameDecoder::new(),
-                transport: CatalogTransport {
+            let (fixture, mut completed) = fixture.into_completed(
+                adapter,
+                CatalogTransport {
                     skills_reads: Arc::clone(&skills_reads),
                     ..CatalogTransport::new(&writes, Arc::clone(&mailbox), Some(4))
                 },
-                control: NoChildProcessControl {
-                    zero_checks: Arc::new(AtomicUsize::new(0)),
-                    harness_error: None,
-                },
-                owner: fixture.owner.clone(),
-                clock: Arc::new(SystemDriverClock),
-            };
+                default_no_control(),
+            );
             completed
                 .parts
                 .hydrate_model_config(&mut completed.transport);
             let first_id = writes.lock().unwrap()[0]["id"].as_u64().unwrap();
-            let authority = Arc::new(Authority(IntentSnapshot {
-                project_id: fixture.project_id,
-                project_generation: ProjectGeneration::ZERO,
-                chat_id: fixture.chat_id,
-                projection_revision: fixture.ready_projection_revision,
-                intent_revision: fixture.ready_projection_revision,
-                session_id: Some(fixture.started.session_id),
-                runtime_epoch: Some(fixture.epoch),
-                turn_id: None,
-                turn_state: None,
-                turn_revision: None,
-            }));
+            let authority = Arc::new(Authority(idle_intent_snapshot(
+                &fixture.owner,
+                fixture.ready_projection_revision,
+            )));
             let context = FirstTurnWorkerContext {
                 owner: fixture.owner,
                 coordinator: SendCoordinator::new(

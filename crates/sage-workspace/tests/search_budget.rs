@@ -1,6 +1,11 @@
 use std::{fs, io::Write, path::Path, time::Instant};
 
-use sage_test_support::temp_dir::TestTempDir as TempDir;
+use serde_json::Value;
+
+use sage_test_support::{
+    factories::{percentile_95, read_runtime_budget_ms},
+    temp_dir::TestTempDir as TempDir,
+};
 use sage_workspace::{
     Workspace,
     path_index::{
@@ -13,7 +18,7 @@ use sage_workspace::{
         types::WorkspaceSearchRequest,
     },
 };
-use serde_json::{Value, json};
+use serde_json::json;
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
@@ -30,35 +35,6 @@ impl Drop for ProjectIndexGuard {
     fn drop(&mut self) {
         path_index::forget_project(&self.0);
     }
-}
-
-fn read_runtime_budget_ms(key: &str) -> f64 {
-    let budget_path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
-        .join("docs")
-        .join("performance")
-        .join("budgets.json");
-    let raw = fs::read_to_string(&budget_path).expect("read docs/performance/budgets.json");
-    let parsed: Value = serde_json::from_str(&raw).expect("parse budgets.json");
-    let value = parsed
-        .get("runtime")
-        .and_then(|runtime| runtime.get(key))
-        .and_then(Value::as_f64)
-        .unwrap_or_else(|| panic!("missing numeric runtime.{key} in budgets.json"));
-    assert!(
-        value.is_finite() && value > 0.0,
-        "runtime.{key} must be positive"
-    );
-    value
-}
-
-fn percentile_95(samples: &[f64]) -> f64 {
-    assert!(!samples.is_empty(), "samples must not be empty");
-    let mut sorted = samples.to_vec();
-    sorted.sort_by(f64::total_cmp);
-    let rank = (sorted.len() * 95).div_ceil(100);
-    sorted[rank.saturating_sub(1).min(sorted.len() - 1)]
 }
 
 fn populate_workspace_fixture(root: &Path) -> usize {
@@ -92,7 +68,7 @@ fn populate_workspace_fixture(root: &Path) -> usize {
 }
 
 fn quick_open_first_result_p95_stays_within_budget() {
-    let budget_ms = read_runtime_budget_ms("quickOpenFirstResultP95Ms");
+    let budget_ms = read_runtime_budget_ms(env!("CARGO_MANIFEST_DIR"), "quickOpenFirstResultP95Ms");
     let fixture = TempDir::new("sage-quick-open-budget");
     populate_workspace_fixture(fixture.path());
 
@@ -172,7 +148,7 @@ fn quick_open_first_result_p95_stays_within_budget() {
 }
 
 fn search_first_batch_p95_stays_within_budget() {
-    let budget_ms = read_runtime_budget_ms("searchFirstBatchP95Ms");
+    let budget_ms = read_runtime_budget_ms(env!("CARGO_MANIFEST_DIR"), "searchFirstBatchP95Ms");
     let fixture = TempDir::new("sage-search-batch-budget");
     let expected_matches = populate_workspace_fixture(fixture.path());
 

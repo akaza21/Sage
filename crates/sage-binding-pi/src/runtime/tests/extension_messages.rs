@@ -19,11 +19,11 @@ fn settle(runtime: &mut PiRuntime) {
 
 fn prompt_state_read(runtime: &mut PiRuntime, client: &str) -> Value {
     let prompt = runtime
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "Next").unwrap(),
-            client_message_id: RequiredText::new("client", client).unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        })
+        .command(sage_acp_core::test_support::prompt_command(
+            "Next",
+            client,
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        ))
         .unwrap();
     let prompt = deliver(runtime, prompt);
     let (_, egress) = runtime

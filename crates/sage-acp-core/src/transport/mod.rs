@@ -18,9 +18,9 @@ pub use egress::{QueueError, ReservedQueue};
 pub use framer::FrameReader;
 pub use framer::{Frame, FrameError, IncrementalFrameDecoder};
 pub use ingress::StructuralError;
+pub(crate) use ingress::decode_structure_with_catalog;
 #[cfg(any(test, feature = "test-support"))]
 pub use ingress::validate_structure;
-pub(crate) use ingress::validate_structure_with_catalog;
 pub use request_digest::{request_payload_digest, request_value_digest};
 pub use writer::{FrameWriteOutcome, OutboundFrame, OutboundFrameClass};
 

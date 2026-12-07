@@ -7,11 +7,11 @@ const PLAN: &str = "# Plan: greet.js prints 'hello'\n\n- Edit `greet.js` line 1:
 fn prompt(runtime: &mut ClaudeSdkRuntime) {
     send(
         runtime,
-        AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "Plan the change").unwrap(),
-            client_message_id: RequiredText::new("client", "client-1").unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::Ask,
-        },
+        sage_acp_core::test_support::prompt_command(
+            "Plan the change",
+            "client-1",
+            sage_acp_protocol::access_mode::SessionAccessMode::Ask,
+        ),
     );
 }
 

@@ -1,6 +1,8 @@
+pub mod factories;
 mod intercepting_adapter;
 mod scripted_adapter;
 
+pub use factories::{default_capabilities, idle_intent_snapshot, test_owner};
 pub use intercepting_adapter::InterceptingAdapter;
 pub use scripted_adapter::ScriptedAdapter;
 
@@ -32,12 +34,12 @@ pub fn json_frame(value: &Value) -> Frame {
 }
 
 pub fn prompt_command(
-    text: &str,
-    client_message_id: &str,
+    text: impl AsRef<str>,
+    client_message_id: impl AsRef<str>,
     access_mode: SessionAccessMode,
 ) -> AdapterCommand {
     prompt_command_with(
-        Prompt::new("prompt", text).expect("test prompt"),
+        Prompt::new("prompt", text.as_ref()).expect("test prompt"),
         client_message_id,
         access_mode,
     )
@@ -45,17 +47,18 @@ pub fn prompt_command(
 
 pub fn prompt_command_with(
     prompt: Prompt,
-    client_message_id: &str,
+    client_message_id: impl AsRef<str>,
     access_mode: SessionAccessMode,
 ) -> AdapterCommand {
     AdapterCommand::Prompt {
         prompt,
-        client_message_id: RequiredText::new("client", client_message_id)
+        client_message_id: RequiredText::new("client", client_message_id.as_ref())
             .expect("test client message id"),
         access_mode,
     }
 }
 
+pub use crate::adapter::NoResources;
 pub use crate::adapter::NoResources as ForeignResources;
 
 #[derive(Debug, Clone, Copy, Default)]

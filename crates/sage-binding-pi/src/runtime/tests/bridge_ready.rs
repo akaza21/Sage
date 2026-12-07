@@ -27,11 +27,11 @@ fn missing_or_mismatched_bridge_handshake_fails_closed_before_initialization() {
         }
         assert!(
             runtime
-                .command(AdapterCommand::Prompt {
-                    prompt: Prompt::new("prompt", "hello").unwrap(),
-                    client_message_id: RequiredText::new("client", "blocked").unwrap(),
-                    access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-                })
+                .command(sage_acp_core::test_support::prompt_command(
+                    "hello",
+                    "blocked",
+                    sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly
+                ))
                 .is_err()
         );
     }

@@ -1,13 +1,7 @@
 use super::*;
 
 fn layout(snapshot: &BootstrapSnapshot) -> ProjectLayoutRequest {
-    ProjectLayoutRequest {
-        project_id: snapshot.project.as_ref().unwrap().id.clone(),
-        tabs: snapshot.tabs.clone(),
-        active_tab_id: snapshot.active_tab_id.clone(),
-        selected_root_id: snapshot.selected_root_id.clone(),
-        selected_resource: snapshot.selected_resource.clone(),
-    }
+    crate::test_support::layout_request_from_snapshot(snapshot)
 }
 
 #[test]

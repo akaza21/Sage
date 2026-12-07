@@ -64,11 +64,11 @@ fn pi_consecutive_turn_items_and_images_ingest_without_identity_conflicts() {
             )
             .unwrap();
         let prompt = runtime
-            .command(AdapterCommand::Prompt {
-                prompt: Prompt::new("prompt", "Inspect read-only").unwrap(),
-                client_message_id: RequiredText::new("client", client.as_str()).unwrap(),
-                access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-            })
+            .command(sage_acp_core::test_support::prompt_command(
+                "Inspect read-only",
+                client.as_str(),
+                sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+            ))
             .unwrap();
         let prompt = deliver(&mut runtime, prompt);
         runtime

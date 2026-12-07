@@ -73,11 +73,11 @@ fn settings_updated(thread: &str, model: &str, effort: &str) -> Value {
 
 fn turn_start(runtime: &mut CodexRuntime, client: &str) -> Value {
     let prompt = runtime
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "continue").unwrap(),
-            client_message_id: RequiredText::new("client", client).unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        })
+        .command(sage_acp_core::test_support::prompt_command(
+            "continue",
+            client,
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        ))
         .unwrap();
     let request: Value = serde_json::from_slice(prompt.frame().payload()).unwrap();
     assert_eq!(request["method"], "turn/start");

@@ -19,16 +19,15 @@ use sage_acp_core::goal::{
     GoalState, NativeRead, NativeRpcIntent, NativeRpcReply, NativeRpcRequest, NativeTurnsPage,
 };
 use sage_acp_protocol::{
-    contract::{ClientIntentId, RequiredText, SafeText, SageTurnId, SchemaVersionV1},
+    contract::{ClientIntentId, RequiredText, SafeText},
     intent::{BindingId, CapabilitySnapshotV1},
 };
 use sage_acp_runtime::{
-    HostCancelIntent, HostCloseIntent, HostError, HostPromptIntent, NativeRpcCompletionSink,
-    PromptWrite, RuntimeEngine, RuntimeHost,
+    HostError, NativeRpcCompletionSink, RuntimeHost, StubEngine, StubRuntimeEngine,
 };
 use sage_acp_store::store::{
-    ActivateSessionCommand, AdapterTurnCursor, CompleteActivationCommand, StartSessionCommand,
-    activate_session, complete_activation, start_session,
+    ActivateSessionCommand, CompleteActivationCommand, StartSessionCommand, activate_session,
+    complete_activation, start_session,
 };
 use sage_binding_codex::test_transcript::child_read;
 
@@ -38,7 +37,7 @@ struct ChildEngine {
     calls: Arc<AtomicUsize>,
 }
 
-impl RuntimeEngine for ChildEngine {
+impl StubRuntimeEngine for ChildEngine {
     fn begin_native_rpc(
         &mut self,
         intent: &NativeRpcIntent,
@@ -65,57 +64,6 @@ impl RuntimeEngine for ChildEngine {
                 next_cursor: None,
             })
         })));
-        Ok(())
-    }
-    fn activate(&mut self, _: &RuntimeOwner) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn prepare_prompt(&mut self, _: &HostPromptIntent) -> Result<SageTurnId, HostError> {
-        Err(HostError::State)
-    }
-    fn dispatch_prompt(
-        &mut self,
-        _: &RuntimeOwner,
-        _: &SageTurnId,
-    ) -> Result<PromptWrite, HostError> {
-        Err(HostError::State)
-    }
-    fn retry_prompt(&mut self, _: &RuntimeOwner, _: &SageTurnId) -> Result<PromptWrite, HostError> {
-        Err(HostError::State)
-    }
-    fn record_delivery_unknown(
-        &mut self,
-        _: &RuntimeOwner,
-        _: &SageTurnId,
-    ) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn record_retry_exhausted(
-        &mut self,
-        _: &RuntimeOwner,
-        _: &SageTurnId,
-    ) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn begin_cancel(&mut self, _: &HostCancelIntent) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn dispatch_cancel(&mut self, _: &HostCancelIntent) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn accept_terminal(&mut self, _: &AdapterTurnCursor) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn begin_close(&mut self, _: &HostCloseIntent) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn converge_zero(&mut self, _: &HostCloseIntent) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn finalize_close(&mut self, _: &HostCloseIntent) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn shutdown(&mut self, _: Instant) -> Result<(), HostError> {
         Ok(())
     }
 }
@@ -248,32 +196,10 @@ async fn child_ipc_journey(
         )
         .unwrap();
         let capabilities = CapabilitySnapshotV1 {
-            schema_version: SchemaVersionV1,
             protocol_version: RequiredText::new("protocol", protocol).unwrap(),
-            new_session: true,
-            resume_session: false,
-            load_session: false,
-            close_session: true,
-            prompt: true,
-            cancel: true,
-            rewind: sage_acp_protocol::intent::RewindCapability::latest_fork(false),
-            native_session_compact: false,
-            native_session_import: false,
-            native_review: false,
-            native_background_terminals: false,
-            background_task_output_read: false,
-            goal: Default::default(),
-            active_turn_steer: false,
-            child_conversation_projection: false,
             child_transcript_read: true,
-            permission_reject_reason: false,
-            model_change_during_turn: false,
-            collaboration_event_projection: false,
-            multi_root_extension_schema_id: None,
             model_count: 1,
-            prompt_resources: false,
-            prompt_images: false,
-            config_count: 0,
+            ..sage_acp_core::test_support::default_capabilities()
         };
         complete_activation(
             &mut connection,
@@ -370,11 +296,11 @@ async fn child_ipc_journey(
     }
     let calls = Arc::new(AtomicUsize::new(0));
     let host = Arc::new(
-        RuntimeHost::start(ChildEngine {
+        RuntimeHost::start(StubEngine(ChildEngine {
             snapshot: snapshot.clone(),
             replies: VecDeque::from([NativeRpcReply::Rejected, NativeRpcReply::TooLarge]),
             calls: Arc::clone(&calls),
-        })
+        }))
         .unwrap(),
     );
     host.activate(owner.clone()).unwrap();

@@ -17,6 +17,26 @@ const SECRET_PARTS: &[&str] = &[
 /// A key is judged both as written and with JSON escapes decoded: an escaped
 /// `\u0074oken` names a token, while the `\t` in a path such as
 /// `C:\keys\token` is only a separator.
+pub fn redact_token(token: &str, redact_next: bool, mode: Mode) -> (&str, bool) {
+    let redacted = redact_next
+        || is_sensitive_prose_token(token)
+        || (sensitive_header(token, Mode::CommandOutput)
+            && !token.eq_ignore_ascii_case("authorization:")
+            && !token.eq_ignore_ascii_case("proxy-authorization:"));
+    let next = !redact_next
+        && (auth_marker(token, mode)
+            || is_sensitive_prose_flag(token)
+            || assigned_auth_marker(token, mode));
+    let replacement = if redacted {
+        super::secrets::REDACTED
+    } else if super::paths::absolute_path(token, mode).is_some() {
+        "[path]"
+    } else {
+        token
+    };
+    (replacement, next)
+}
+
 pub(crate) fn sensitive_key(key: &str) -> bool {
     let key = key.trim_matches(['-', '\'', '"', '\x60', '{', '}', ':', '\\']);
     let key = key.strip_prefix("$env:").unwrap_or(key);

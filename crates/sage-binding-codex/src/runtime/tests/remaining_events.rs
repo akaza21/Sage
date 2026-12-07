@@ -343,11 +343,11 @@ fn thread_settings_update_refreshes_the_model_and_effort() {
     assert_eq!(config.confirmed_model.unwrap().id.as_str(), "gpt-6-astra");
     assert!(config.confirmed_effort.is_none());
     let prompt = runtime
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "continue").unwrap(),
-            client_message_id: RequiredText::new("client", "settings-effort").unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        })
+        .command(sage_acp_core::test_support::prompt_command(
+            "continue",
+            "settings-effort",
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        ))
         .unwrap();
     let request: Value = serde_json::from_slice(prompt.frame().payload()).unwrap();
     assert!(request["params"].get("effort").is_none());

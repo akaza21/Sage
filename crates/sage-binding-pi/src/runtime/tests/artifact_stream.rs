@@ -157,11 +157,11 @@ fn pi_tool_execution_lifecycle_emits_artifact_stream_and_clears_on_turn_end() {
         .expect("agent settled");
 
     let prompt = runtime
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "Second Pi turn").expect("prompt"),
-            client_message_id: RequiredText::new("client", "client-pi-2").expect("client"),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        })
+        .command(sage_acp_core::test_support::prompt_command(
+            "Second Pi turn",
+            "client-pi-2",
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        ))
         .expect("second prompt");
     let value = deliver(&mut runtime, prompt);
     runtime

@@ -85,9 +85,9 @@ fn ready_pi(files: &Sessions) -> NativeRuntime {
 async fn completed_pi(files: &Sessions) -> CompletedPumpParts<NativeRuntime, FakeJournal, Mapper> {
     let mut adapter = ready_pi(files);
     let prompt = adapter
-        .command(prompt_cmd(
+        .command(sage_acp_core::test_support::prompt_command(
             "Inspect only",
-            message(),
+            message().as_str(),
             sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
         ))
         .unwrap();

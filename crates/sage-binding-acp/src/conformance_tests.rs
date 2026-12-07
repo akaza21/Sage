@@ -9,22 +9,12 @@ use super::{
     handshake::{StandardAcpHandshake, StandardAcpHandshakeError},
     profile::StandardAcpProfile,
     retired_replay_profiles::replay_profile,
-    translator::{AdapterEvent, PromptTerminal, ResourceMapper, StandardAcpTranslator},
+    translator::{AdapterEvent, PromptTerminal, StandardAcpTranslator},
 };
-use sage_acp_protocol::intent::{NormalizedPayload, SafeResourceRef, UnavailableResourceReason};
+use sage_acp_core::test_support::ForeignResources;
+use sage_acp_protocol::intent::NormalizedPayload;
 
 const UNASSERTED_EXPECTED_KEYS: &[&str] = &["updateMode"];
-
-struct ForeignResources;
-
-impl ResourceMapper for ForeignResources {
-    fn map_existing(
-        &self,
-        _absolute_path: &str,
-    ) -> Result<SafeResourceRef, UnavailableResourceReason> {
-        Err(UnavailableResourceReason::Foreign)
-    }
-}
 
 struct Scenario {
     harness: String,

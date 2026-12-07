@@ -23,7 +23,7 @@ fn initialization_followups_are_bounded_and_control_egress_is_rejected() {
         let mut pump = ActivationPump::new(
             adapter(advertised.clone(), batches),
             journal,
-            NoResources(17),
+            no_resources("17"),
             intent(ActivationMode::New {
                 native_root: "/repo".into(),
                 model: None,
@@ -66,7 +66,7 @@ fn initialization_followups_are_bounded_and_control_egress_is_rejected() {
             let mut pump = ActivationPump::new(
                 adapter(advertised.clone(), vec![batch]),
                 journal,
-                NoResources(17),
+                no_resources("17"),
                 intent(ActivationMode::New {
                     native_root: "/repo".into(),
                     model: None,

@@ -322,14 +322,14 @@ impl Fixture {
         let calls = Arc::new(Mutex::new(Vec::new()));
         let prompts = Arc::new(Mutex::new(Vec::new()));
         let host = Arc::new(
-            RuntimeHost::start(CommandHostEngine {
+            RuntimeHost::start(StubEngine(CommandHostEngine {
                 database: self.state.database.clone(),
                 owner: self.owner.clone(),
                 calls: calls.clone(),
                 turn_id: None,
                 prompts: Some(prompts.clone()),
                 fail_dispatch,
-            })
+            }))
             .unwrap(),
         );
         host.activate(self.owner.clone()).unwrap();

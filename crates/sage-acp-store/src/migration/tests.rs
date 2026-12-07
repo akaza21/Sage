@@ -1058,16 +1058,7 @@ fn wal_v5_retry_reuses_original_backup_after_physical_checkpoint() {
         fingerprint::classify_connection(&checkpointed).unwrap(),
         SchemaClass::CurrentV5
     );
-    assert_eq!(
-        checkpointed
-            .query_row(
-                "SELECT name FROM projects WHERE id='project-a'",
-                [],
-                |row| { row.get::<_, String>(0) }
-            )
-            .unwrap(),
-        "committed-in-wal"
-    );
+    assert_eq!(project_a_name(&checkpointed), "committed-in-wal");
     drop(checkpointed);
 
     let migrated = open_or_migrate(&paths.live).unwrap();
@@ -1076,16 +1067,7 @@ fn wal_v5_retry_reuses_original_backup_after_physical_checkpoint() {
         fingerprint::classify_connection(&migrated).unwrap(),
         crate::migration::fingerprint::CURRENT_SCHEMA
     );
-    assert_eq!(
-        migrated
-            .query_row(
-                "SELECT name FROM projects WHERE id='project-a'",
-                [],
-                |row| { row.get::<_, String>(0) }
-            )
-            .unwrap(),
-        "committed-in-wal"
-    );
+    assert_eq!(project_a_name(&migrated), "committed-in-wal");
     drop(migrated);
     backup::verify_retained_pair(&paths).unwrap();
     assert_eq!(backup_after_failure, fs::read(&paths.backup_final).unwrap());
@@ -1098,16 +1080,7 @@ fn wal_v5_retry_reuses_original_backup_after_physical_checkpoint() {
         fingerprint::classify_connection(&original).unwrap(),
         SchemaClass::CurrentV5
     );
-    assert_eq!(
-        original
-            .query_row(
-                "SELECT name FROM projects WHERE id='project-a'",
-                [],
-                |row| { row.get::<_, String>(0) }
-            )
-            .unwrap(),
-        "committed-in-wal"
-    );
+    assert_eq!(project_a_name(&original), "committed-in-wal");
 }
 
 #[cfg(windows)]
@@ -1433,6 +1406,34 @@ fn faux_v7_marker_on_a_v6_schema_is_rejected_without_changing_bytes() {
     assert_eq!(before, file_fingerprint(&directory.database()).unwrap());
 }
 
+fn project_a_name(connection: &Connection) -> String {
+    connection
+        .query_row(
+            "SELECT name FROM projects WHERE id='project-a'",
+            [],
+            |row| row.get::<_, String>(0),
+        )
+        .unwrap()
+}
+
+fn live_wal_fingerprints(
+    paths: &MigrationPaths,
+) -> [crate::migration::fingerprint::FileFingerprint; 3] {
+    [
+        file_fingerprint(&paths.live).unwrap(),
+        file_fingerprint(&paths.live_wal).unwrap(),
+        file_fingerprint(&paths.live_shm).unwrap(),
+    ]
+}
+
+fn live_wal_mtimes(paths: &MigrationPaths) -> [std::time::SystemTime; 3] {
+    [
+        fs::metadata(&paths.live).unwrap().modified().unwrap(),
+        fs::metadata(&paths.live_wal).unwrap().modified().unwrap(),
+        fs::metadata(&paths.live_shm).unwrap().modified().unwrap(),
+    ]
+}
+
 #[test]
 fn bounded_probe_reads_committed_wal_without_touching_any_source_file() {
     let directory = TestDir::new();
@@ -1447,34 +1448,12 @@ fn bounded_probe_reads_committed_wal_without_touching_any_source_file() {
         )
         .unwrap();
     let paths = MigrationPaths::new(&directory.database()).unwrap();
-    let before = [
-        file_fingerprint(&paths.live).unwrap(),
-        file_fingerprint(&paths.live_wal).unwrap(),
-        file_fingerprint(&paths.live_shm).unwrap(),
-    ];
-    let modified = [
-        fs::metadata(&paths.live).unwrap().modified().unwrap(),
-        fs::metadata(&paths.live_wal).unwrap().modified().unwrap(),
-        fs::metadata(&paths.live_shm).unwrap().modified().unwrap(),
-    ];
+    let before = live_wal_fingerprints(&paths);
+    let modified = live_wal_mtimes(&paths);
     let _lock = MigrationLock::acquire(paths.parent()).unwrap();
     assert_eq!(probe::classify_live(&paths).unwrap(), SchemaClass::LegacyV4);
-    assert_eq!(
-        before,
-        [
-            file_fingerprint(&paths.live).unwrap(),
-            file_fingerprint(&paths.live_wal).unwrap(),
-            file_fingerprint(&paths.live_shm).unwrap(),
-        ]
-    );
-    assert_eq!(
-        modified,
-        [
-            fs::metadata(&paths.live).unwrap().modified().unwrap(),
-            fs::metadata(&paths.live_wal).unwrap().modified().unwrap(),
-            fs::metadata(&paths.live_shm).unwrap().modified().unwrap(),
-        ]
-    );
+    assert_eq!(before, live_wal_fingerprints(&paths));
+    assert_eq!(modified, live_wal_mtimes(&paths));
     drop(writer);
 }
 
@@ -1489,34 +1468,12 @@ fn unsupported_schema_committed_in_wal_is_rejected_without_source_changes() {
         .execute("CREATE TABLE injected(value TEXT)", [])
         .unwrap();
     let paths = MigrationPaths::new(&directory.database()).unwrap();
-    let before = [
-        file_fingerprint(&paths.live).unwrap(),
-        file_fingerprint(&paths.live_wal).unwrap(),
-        file_fingerprint(&paths.live_shm).unwrap(),
-    ];
-    let modified = [
-        fs::metadata(&paths.live).unwrap().modified().unwrap(),
-        fs::metadata(&paths.live_wal).unwrap().modified().unwrap(),
-        fs::metadata(&paths.live_shm).unwrap().modified().unwrap(),
-    ];
+    let before = live_wal_fingerprints(&paths);
+    let modified = live_wal_mtimes(&paths);
     let _lock = MigrationLock::acquire(paths.parent()).unwrap();
     assert!(probe::classify_live(&paths).is_err());
-    assert_eq!(
-        before,
-        [
-            file_fingerprint(&paths.live).unwrap(),
-            file_fingerprint(&paths.live_wal).unwrap(),
-            file_fingerprint(&paths.live_shm).unwrap(),
-        ]
-    );
-    assert_eq!(
-        modified,
-        [
-            fs::metadata(&paths.live).unwrap().modified().unwrap(),
-            fs::metadata(&paths.live_wal).unwrap().modified().unwrap(),
-            fs::metadata(&paths.live_shm).unwrap().modified().unwrap(),
-        ]
-    );
+    assert_eq!(before, live_wal_fingerprints(&paths));
+    assert_eq!(modified, live_wal_mtimes(&paths));
     drop(writer);
 }
 

@@ -47,11 +47,11 @@ fn initial_load_failure(launch: &sage_acp_core::harness_discovery::DiscoveredPiL
         "the NBSP import must actually fail"
     );
     let error = runtime
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "hello").unwrap(),
-            client_message_id: RequiredText::new("client", "blocked").unwrap(),
-            access_mode: SessionAccessMode::ReadOnly,
-        })
+        .command(sage_acp_core::test_support::prompt_command(
+            "hello",
+            "blocked",
+            SessionAccessMode::ReadOnly,
+        ))
         .err()
         .expect("no prompt may be admitted without the bridge");
     assert_eq!(error, AdapterRuntimeError::ApprovalBridgeUnavailable);
@@ -104,11 +104,11 @@ fn startup_failure(launch: &sage_acp_core::harness_discovery::DiscoveredPiLaunch
     assert!(error.to_string().contains("No prompt was sent"));
     assert!(
         runtime
-            .command(AdapterCommand::Prompt {
-                prompt: Prompt::new("prompt", "hello").unwrap(),
-                client_message_id: RequiredText::new("client", "blocked").unwrap(),
-                access_mode: SessionAccessMode::ReadOnly,
-            })
+            .command(sage_acp_core::test_support::prompt_command(
+                "hello",
+                "blocked",
+                SessionAccessMode::ReadOnly
+            ))
             .is_err()
     );
 }
@@ -157,11 +157,11 @@ fn reload_failure(launch: &sage_acp_core::harness_discovery::DiscoveredPiLaunch)
     );
     let error = j
         .runtime
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "hello").unwrap(),
-            client_message_id: RequiredText::new("client", "after-failed-reload").unwrap(),
-            access_mode: SessionAccessMode::ReadOnly,
-        })
+        .command(sage_acp_core::test_support::prompt_command(
+            "hello",
+            "after-failed-reload",
+            SessionAccessMode::ReadOnly,
+        ))
         .err()
         .expect("failed replacement bridge must close admission");
     assert_eq!(error, AdapterRuntimeError::ApprovalBridgeUnavailable);

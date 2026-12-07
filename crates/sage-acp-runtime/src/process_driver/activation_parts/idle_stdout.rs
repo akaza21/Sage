@@ -45,35 +45,39 @@ where
                 }
             }
             if let Some(frame) = frame {
-                if let Err(structural_error) = self.parts.validate_ingress(&frame) {
-                    let batch = self
-                        .parts
-                        .recover_structural_frame(&frame, structural_error)
-                        .map_err(|_| {
-                            log_idle_frame_rejection(&frame, "invalid-structure");
+                match self.parts.decode_ingress(&frame) {
+                    Err(structural_error) => {
+                        let batch = self
+                            .parts
+                            .recover_structural_frame(&frame, structural_error)
+                            .map_err(|_| {
+                                log_idle_frame_rejection(&frame, "invalid-structure");
+                                AdapterPumpError::Frame(
+                                    sage_acp_core::transport::FrameFailure::from_structure(
+                                        structural_error,
+                                        &frame,
+                                        self.parts.frame_rejection_note(),
+                                    ),
+                                )
+                            })?;
+                        self.parts.accept_idle_batch(batch, &mut self.transport)?;
+                    }
+                    Ok(_)
+                        if crate::activation_pump::is_available_commands_update(
+                            &frame,
+                            self.parts.session().external_session_id.as_str(),
+                        ) =>
+                    {
+                        self.parts.receive_command_update(&frame).map_err(|_| {
                             AdapterPumpError::Frame(
-                                sage_acp_core::transport::FrameFailure::from_structure(
-                                    structural_error,
+                                sage_acp_core::transport::FrameFailure::from_command_update(
                                     &frame,
                                     self.parts.frame_rejection_note(),
                                 ),
                             )
                         })?;
-                    self.parts.accept_idle_batch(batch, &mut self.transport)?;
-                } else if crate::activation_pump::is_available_commands_update(
-                    &frame,
-                    self.parts.session().external_session_id.as_str(),
-                ) {
-                    self.parts.receive_command_update(&frame).map_err(|_| {
-                        AdapterPumpError::Frame(
-                            sage_acp_core::transport::FrameFailure::from_command_update(
-                                &frame,
-                                self.parts.frame_rejection_note(),
-                            ),
-                        )
-                    })?;
-                } else {
-                    match self.parts.ingest_idle_frame(&frame) {
+                    }
+                    Ok(decoded) => match self.parts.ingest_decoded_idle_frame(&frame, decoded) {
                         Ok(batch) => {
                             if let Err(error) =
                                 self.parts.accept_idle_batch(batch, &mut self.transport)
@@ -102,7 +106,7 @@ where
                                 ),
                             ));
                         }
-                    }
+                    },
                 }
             }
             if self.parts.turn_started() || !self.idle_decoder.has_pending_input() {

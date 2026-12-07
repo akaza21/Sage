@@ -64,11 +64,11 @@ fn a_refused_catalog_read_revokes_the_list_and_allows_another_refresh() {
     let mut prompt = Prompt::new("command", "/review src").unwrap();
     prompt.command_revision = Some(selected);
     assert!(matches!(
-        runtime.command(AdapterCommand::Prompt {
+        runtime.command(sage_acp_core::test_support::prompt_command_with(
             prompt,
-            client_message_id: RequiredText::new("client", "revoked-review").unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::Ask,
-        }),
+            "revoked-review",
+            sage_acp_protocol::access_mode::SessionAccessMode::Ask
+        )),
         Err(AdapterRuntimeError::UnsupportedCommand)
     ));
     commands.request_refresh();
@@ -85,11 +85,11 @@ fn completed_reload_placement_requests_a_new_claude_catalog() {
     let mut prompt = Prompt::new("command", "/reload-skills").unwrap();
     prompt.command_revision = Some(list.revision);
     let egress = runtime
-        .command(AdapterCommand::Prompt {
+        .command(sage_acp_core::test_support::prompt_command_with(
             prompt,
-            client_message_id: RequiredText::new("client", "reload-turn").unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::Ask,
-        })
+            "reload-turn",
+            sage_acp_protocol::access_mode::SessionAccessMode::Ask,
+        ))
         .unwrap();
     runtime
         .resolve_egress(egress.into_token(), EgressResolution::Written)
@@ -129,11 +129,11 @@ fn identical_claude_refresh_preserves_a_selected_command_for_send() {
     reply(&mut runtime, &request, catalog);
     let sent = send(
         &mut runtime,
-        AdapterCommand::Prompt {
+        sage_acp_core::test_support::prompt_command_with(
             prompt,
-            client_message_id: RequiredText::new("client", "selected-review").unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::Ask,
-        },
+            "selected-review",
+            sage_acp_protocol::access_mode::SessionAccessMode::Ask,
+        ),
     );
     assert_eq!(sent["message"]["content"][0]["text"], "/review src");
     assert_eq!(runtime.available_commands().snapshot().revision, selected);

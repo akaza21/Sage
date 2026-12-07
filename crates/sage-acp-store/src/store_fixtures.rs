@@ -1,11 +1,11 @@
+use sage_acp_core::host::{ActiveTurnIntent, PumpIntent};
 use sage_acp_protocol::{intent::CapabilitySnapshotV1, scheduler::RuntimeOwner};
-use sage_acp_store::store::test_fixtures::{self, Fixture};
 use sage_db::database::Database;
 
-use sage_acp_runtime::{ActiveTurnIntent, PumpIntent};
+use crate::store::test_fixtures::{self, Fixture};
 
-fn database_from(connection: &rusqlite::Connection) -> Database {
-    let database = crate::test_support::open_database(std::path::Path::new(":memory:")).unwrap();
+pub fn database_from(connection: &rusqlite::Connection) -> Database {
+    let database = crate::test_database::open_database(std::path::Path::new(":memory:")).unwrap();
     rusqlite::backup::Backup::new(connection, &mut database.connection())
         .unwrap()
         .run_to_completion(100, std::time::Duration::ZERO, None)
@@ -13,7 +13,7 @@ fn database_from(connection: &rusqlite::Connection) -> Database {
     database
 }
 
-fn scheduled(fixture: Fixture) -> (Database, PumpIntent) {
+pub fn scheduled(fixture: Fixture) -> (Database, PumpIntent) {
     let database = database_from(&fixture.connection);
     let owner = fixture.owner;
     let intent = PumpIntent {
@@ -28,15 +28,15 @@ fn scheduled(fixture: Fixture) -> (Database, PumpIntent) {
     (database, intent)
 }
 
-pub(crate) fn title_fixture() -> (Database, PumpIntent) {
+pub fn title_fixture() -> (Database, PumpIntent) {
     scheduled(test_fixtures::completed())
 }
 
-pub(crate) fn running_title_fixture() -> (Database, PumpIntent) {
+pub fn running_title_fixture() -> (Database, PumpIntent) {
     scheduled(test_fixtures::running_turn())
 }
 
-pub(crate) fn activating_fixture() -> (
+pub fn activating_fixture() -> (
     Database,
     RuntimeOwner,
     CapabilitySnapshotV1,

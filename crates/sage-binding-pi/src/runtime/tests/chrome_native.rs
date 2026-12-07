@@ -142,15 +142,11 @@ fn installed_pi_150_extension_status_widget_editor_text_and_title_are_bounded_ch
         let mut prompt = Prompt::new("prompt", text).unwrap();
         prompt.command_revision = Some(catalog.revision);
         let outbound = runtime
-            .command(AdapterCommand::Prompt {
+            .command(sage_acp_core::test_support::prompt_command_with(
                 prompt,
-                client_message_id: RequiredText::new(
-                    "client",
-                    text.trim_start_matches('/').replace(' ', "-"),
-                )
-                .unwrap(),
-                access_mode: SessionAccessMode::ReadOnly,
-            })
+                text.trim_start_matches('/').replace(' ', "-"),
+                SessionAccessMode::ReadOnly,
+            ))
             .unwrap();
         let sent = deliver(runtime, outbound);
         pi.send(sent.clone());

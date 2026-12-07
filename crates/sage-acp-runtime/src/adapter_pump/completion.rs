@@ -94,8 +94,10 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
                 }
             }
             if let Some(current) = frame {
-                let batch = match self.adapter.validate_ingress(&current) {
-                    Ok(()) => self.adapter.ingest(&current, &self.resources),
+                let batch = match self.adapter.decode_ingress(&current) {
+                    Ok(decoded) => self
+                        .adapter
+                        .ingest_decoded(&current, decoded, &self.resources),
                     Err(structural_error) => match self.adapter.recover_structural_frame(
                         &current,
                         structural_error,

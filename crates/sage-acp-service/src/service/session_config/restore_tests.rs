@@ -11,10 +11,9 @@ use sage_acp_protocol::{
     },
 };
 use sage_acp_runtime::{
-    ConfigCompletionSink, HostCancelIntent, HostCloseIntent, HostError, HostPromptIntent,
-    PromptWrite, RuntimeEngine, RuntimeHost,
+    ConfigCompletionSink, HostError, RuntimeHost, StubEngine, StubRuntimeEngine,
 };
-use sage_acp_store::{session_config::choices, store::AdapterTurnCursor};
+use sage_acp_store::session_config::choices;
 
 struct InMemoryConfigRuntime {
     owner: RuntimeOwner,
@@ -213,7 +212,7 @@ impl HarnessEngine {
     }
 }
 
-impl RuntimeEngine for HarnessEngine {
+impl StubRuntimeEngine for HarnessEngine {
     fn begin_configure_session(
         &mut self,
         intent: &ConfigIntent,
@@ -230,64 +229,6 @@ impl RuntimeEngine for HarnessEngine {
         }
         std::thread::sleep(delay);
         completion.complete(self.configure(intent));
-        Ok(())
-    }
-    fn activate(&mut self, _: &RuntimeOwner) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn prepare_prompt(
-        &mut self,
-        _: &HostPromptIntent,
-    ) -> Result<sage_acp_protocol::contract::SageTurnId, HostError> {
-        Err(HostError::State)
-    }
-    fn dispatch_prompt(
-        &mut self,
-        _: &RuntimeOwner,
-        _: &sage_acp_protocol::contract::SageTurnId,
-    ) -> Result<PromptWrite, HostError> {
-        Err(HostError::State)
-    }
-    fn retry_prompt(
-        &mut self,
-        _: &RuntimeOwner,
-        _: &sage_acp_protocol::contract::SageTurnId,
-    ) -> Result<PromptWrite, HostError> {
-        Err(HostError::State)
-    }
-    fn record_delivery_unknown(
-        &mut self,
-        _: &RuntimeOwner,
-        _: &sage_acp_protocol::contract::SageTurnId,
-    ) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn record_retry_exhausted(
-        &mut self,
-        _: &RuntimeOwner,
-        _: &sage_acp_protocol::contract::SageTurnId,
-    ) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn begin_cancel(&mut self, _: &HostCancelIntent) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn dispatch_cancel(&mut self, _: &HostCancelIntent) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn accept_terminal(&mut self, _: &AdapterTurnCursor) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn begin_close(&mut self, _: &HostCloseIntent) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn converge_zero(&mut self, _: &HostCloseIntent) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn finalize_close(&mut self, _: &HostCloseIntent) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn shutdown(&mut self, _: std::time::Instant) -> Result<(), HostError> {
         Ok(())
     }
 }
@@ -314,32 +255,8 @@ fn seed_binding(service: &AcpService, binding: &str) {
 
 fn capabilities() -> String {
     serde_json::to_string(&sage_acp_protocol::intent::CapabilitySnapshotV1 {
-        schema_version: sage_acp_protocol::contract::SchemaVersionV1,
-        protocol_version: sage_acp_protocol::contract::RequiredText::new("protocol", "1").unwrap(),
-        new_session: true,
         resume_session: true,
-        load_session: false,
-        close_session: true,
-        prompt: true,
-        cancel: true,
-        rewind: sage_acp_protocol::intent::RewindCapability::latest_fork(false),
-        native_session_compact: false,
-        native_session_import: false,
-        native_review: false,
-        native_background_terminals: false,
-        background_task_output_read: false,
-        goal: Default::default(),
-        active_turn_steer: false,
-        child_conversation_projection: false,
-        child_transcript_read: false,
-        permission_reject_reason: false,
-        model_change_during_turn: false,
-        collaboration_event_projection: false,
-        multi_root_extension_schema_id: None,
-        model_count: 0,
-        prompt_resources: false,
-        prompt_images: false,
-        config_count: 0,
+        ..sage_acp_core::test_support::default_capabilities()
     })
     .unwrap()
 }
@@ -406,10 +323,10 @@ fn open_reserved(
         on_send: None,
     }));
     let host = Arc::new(
-        RuntimeHost::start(HarnessEngine {
+        RuntimeHost::start(StubEngine(HarnessEngine {
             runtime,
             agent: Arc::clone(&agent),
-        })
+        }))
         .unwrap(),
     );
     host.activate(owner.clone()).unwrap();
@@ -814,7 +731,7 @@ fn a_change_that_needs_recovery_is_reported_instead_of_the_prompt_being_sent() {
     let agent = start(&service, &resumed, effort("low"));
     agent.lock().unwrap().fail = Some(HostError::RecoveryRequired);
     let failure = service
-        .send_session_turn(HostPromptIntent {
+        .send_session_turn(sage_acp_runtime::HostPromptIntent {
             command: sage_acp_store::store::PrepareTurnCommand {
                 project_id: resumed.project_id.clone(),
                 project_generation: sage_acp_protocol::contract::ProjectGeneration::new(1).unwrap(),

@@ -9,7 +9,7 @@ pub mod ipc;
 pub mod prompt_mentions;
 pub mod service;
 #[cfg(all(test, feature = "fixture"))]
-mod store_fixtures;
+pub(crate) use sage_acp_store::store_fixtures;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 pub mod transcript_quote;

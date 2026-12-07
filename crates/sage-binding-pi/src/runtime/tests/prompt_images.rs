@@ -17,11 +17,11 @@ fn prompt(sizes: &[usize]) -> AdapterCommand {
             })
             .collect(),
     ));
-    AdapterCommand::Prompt {
+    sage_acp_core::test_support::prompt_command_with(
         prompt,
-        client_message_id: RequiredText::new("client", "image-prompt").unwrap(),
-        access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-    }
+        "image-prompt",
+        sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+    )
 }
 
 #[test]

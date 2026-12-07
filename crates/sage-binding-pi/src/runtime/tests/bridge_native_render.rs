@@ -125,11 +125,11 @@ fn check(launch: &sage_acp_core::harness_discovery::DiscoveredPiLaunch) {
         prompt.command_revision = None;
         let send = j
             .runtime
-            .command(AdapterCommand::Prompt {
+            .command(sage_acp_core::test_support::prompt_command_with(
                 prompt,
-                client_message_id: RequiredText::new("client", format!("render-{index}")).unwrap(),
-                access_mode: SessionAccessMode::ReadOnly,
-            })
+                format!("render-{index}"),
+                SessionAccessMode::ReadOnly,
+            ))
             .unwrap();
         pi.send(deliver(&mut j.runtime, send));
         let events = receive(&mut j.runtime, &mut pi, |runtime, value| {

@@ -543,6 +543,51 @@ fn pending_steer_does_not_block_controls_or_admit_a_second_steer() {
     host.shutdown(RuntimeHost::close_deadline()).unwrap();
 }
 
+fn wait_for_slot<T>(slot: &Mutex<Option<T>>) {
+    let started = Instant::now();
+    while slot.lock().unwrap().is_none() {
+        assert!(started.elapsed() < Duration::from_secs(1));
+        std::thread::yield_now();
+    }
+}
+
+fn take_slot<T>(slot: &Mutex<Option<T>>) -> T {
+    wait_for_slot(slot);
+    slot.lock().unwrap().take().unwrap()
+}
+
+fn spawn_configure_and_wait(
+    host: &Arc<RuntimeHost>,
+    runtime: &RuntimeOwner,
+    completion: &Mutex<Option<ConfigCompletionSink>>,
+) -> std::thread::JoinHandle<Result<HostOutcome, HostError>> {
+    let host = Arc::clone(host);
+    let intent = config(runtime);
+    let handle = std::thread::spawn(move || host.configure_session(intent));
+    wait_for_slot(completion);
+    handle
+}
+
+fn spawn_native_rpc_and_wait(
+    host: &Arc<RuntimeHost>,
+    intent: sage_acp_core::goal::NativeRpcIntent,
+    completion: &Mutex<Option<NativeRpcCompletionSink>>,
+) -> std::thread::JoinHandle<Result<sage_acp_core::goal::NativeRpcReply, HostError>> {
+    let host = Arc::clone(host);
+    let handle = std::thread::spawn(move || host.native_rpc(intent));
+    wait_for_slot(completion);
+    handle
+}
+
+fn pause_goal_intent(owner: RuntimeOwner) -> sage_acp_core::goal::NativeRpcIntent {
+    sage_acp_core::goal::NativeRpcIntent {
+        owner,
+        request: sage_acp_core::goal::NativeRpcRequest::Goal(
+            sage_acp_core::goal::GoalAction::PauseExisting,
+        ),
+    }
+}
+
 #[test]
 fn pending_configuration_does_not_block_permission_resolution() {
     let completion = Arc::new(Mutex::new(None));
@@ -554,16 +599,7 @@ fn pending_configuration_does_not_block_permission_resolution() {
     host.activate(runtime.clone()).unwrap();
     host.send(prompt(&runtime)).unwrap();
 
-    let configuring = {
-        let host = Arc::clone(&host);
-        let intent = config(&runtime);
-        std::thread::spawn(move || host.configure_session(intent))
-    };
-    let started = Instant::now();
-    while completion.lock().unwrap().is_none() {
-        assert!(started.elapsed() < Duration::from_secs(1));
-        std::thread::yield_now();
-    }
+    let configuring = spawn_configure_and_wait(&host, &runtime, &completion);
 
     assert_eq!(
         host.resolve_permission(
@@ -594,22 +630,7 @@ fn native_rpc_returns_a_typed_reply_without_coercing_it_to_an_outcome() {
     let host = Arc::new(RuntimeHost::start(engine).unwrap());
     let runtime = owner("project-a");
     host.activate(runtime.clone()).unwrap();
-    let pending = {
-        let host = Arc::clone(&host);
-        std::thread::spawn(move || {
-            host.native_rpc(sage_acp_core::goal::NativeRpcIntent {
-                owner: runtime,
-                request: sage_acp_core::goal::NativeRpcRequest::Goal(
-                    sage_acp_core::goal::GoalAction::PauseExisting,
-                ),
-            })
-        })
-    };
-    let started = Instant::now();
-    while completion.lock().unwrap().is_none() {
-        assert!(started.elapsed() < Duration::from_secs(1));
-        std::thread::yield_now();
-    }
+    let pending = spawn_native_rpc_and_wait(&host, pause_goal_intent(runtime), &completion);
     completion
         .lock()
         .unwrap()
@@ -631,12 +652,7 @@ fn native_rpc_rejects_a_foreign_owner_without_dispatch() {
     let host = RuntimeHost::start(engine).unwrap();
     host.activate(owner("project-a")).unwrap();
     assert_eq!(
-        host.native_rpc(sage_acp_core::goal::NativeRpcIntent {
-            owner: owner("project-b"),
-            request: sage_acp_core::goal::NativeRpcRequest::Goal(
-                sage_acp_core::goal::GoalAction::PauseExisting,
-            ),
-        }),
+        host.native_rpc(pause_goal_intent(owner("project-b"))),
         Err(HostError::Intent)
     );
     assert!(completion.lock().unwrap().is_none());
@@ -656,16 +672,7 @@ fn an_idle_park_waits_out_a_native_rpc_and_refuses_one_while_it_runs() {
         owner: runtime,
         request: sage_acp_core::goal::NativeRpcRequest::ForkSession,
     };
-    let pending = {
-        let host = Arc::clone(&host);
-        let intent = intent.clone();
-        std::thread::spawn(move || host.native_rpc(intent))
-    };
-    let started = Instant::now();
-    while completion.lock().unwrap().is_none() {
-        assert!(started.elapsed() < Duration::from_secs(1));
-        std::thread::yield_now();
-    }
+    let pending = spawn_native_rpc_and_wait(&host, intent.clone(), &completion);
     assert!(!host.controls_settled());
     assert!(host.claim_idle_park().is_none());
     completion
@@ -708,25 +715,8 @@ fn late_native_rpc_completion_cannot_escape_its_deadline() {
     let runtime = owner("project-a");
     host.without_timeout_override(|| host.activate(runtime.clone()))
         .unwrap();
-    let pending = {
-        let host = Arc::clone(&host);
-        std::thread::spawn(move || {
-            host.native_rpc(sage_acp_core::goal::NativeRpcIntent {
-                owner: runtime,
-                request: sage_acp_core::goal::NativeRpcRequest::Goal(
-                    sage_acp_core::goal::GoalAction::PauseExisting,
-                ),
-            })
-        })
-    };
-    let started = Instant::now();
-    let retained = loop {
-        if let Some(retained) = completion.lock().unwrap().take() {
-            break retained;
-        }
-        assert!(started.elapsed() < Duration::from_secs(1));
-        std::thread::yield_now();
-    };
+    let pending = spawn_native_rpc_and_wait(&host, pause_goal_intent(runtime), &completion);
+    let retained = take_slot(&completion);
     assert_eq!(pending.join().unwrap(), Err(HostError::Deadline));
     retained.complete(Ok(sage_acp_core::goal::NativeRpcReply::GoalApplied));
     host.without_timeout_override(|| assert_eq!(host.state(), Ok(HostState::Recovery)));
@@ -862,26 +852,8 @@ fn close_settles_pending_native_rpc_and_ignores_its_late_reply() {
     let host = Arc::new(RuntimeHost::start(engine).unwrap());
     let runtime = owner("project-a");
     host.activate(runtime.clone()).unwrap();
-    let pending = {
-        let host = Arc::clone(&host);
-        let runtime = runtime.clone();
-        std::thread::spawn(move || {
-            host.native_rpc(sage_acp_core::goal::NativeRpcIntent {
-                owner: runtime,
-                request: sage_acp_core::goal::NativeRpcRequest::Goal(
-                    sage_acp_core::goal::GoalAction::PauseExisting,
-                ),
-            })
-        })
-    };
-    let started = Instant::now();
-    let retained = loop {
-        if let Some(retained) = completion.lock().unwrap().take() {
-            break retained;
-        }
-        assert!(started.elapsed() < Duration::from_secs(1));
-        std::thread::yield_now();
-    };
+    let pending = spawn_native_rpc_and_wait(&host, pause_goal_intent(runtime.clone()), &completion);
+    let retained = take_slot(&completion);
     assert_eq!(host.close(close(&runtime)).unwrap(), HostOutcome::Closed);
     assert_eq!(pending.join().unwrap(), Err(HostError::Closed));
     retained.complete(Ok(sage_acp_core::goal::NativeRpcReply::GoalApplied));
@@ -899,16 +871,7 @@ fn pending_configuration_does_not_block_exact_turn_cancellation() {
     host.activate(runtime.clone()).unwrap();
     host.send(prompt(&runtime)).unwrap();
 
-    let configuring = {
-        let host = Arc::clone(&host);
-        let intent = config(&runtime);
-        std::thread::spawn(move || host.configure_session(intent))
-    };
-    let started = Instant::now();
-    while completion.lock().unwrap().is_none() {
-        assert!(started.elapsed() < Duration::from_secs(1));
-        std::thread::yield_now();
-    }
+    let configuring = spawn_configure_and_wait(&host, &runtime, &completion);
 
     assert_eq!(
         host.cancel(cancel(&runtime)).unwrap(),
@@ -936,16 +899,7 @@ fn close_abandons_pending_configuration_before_progressing() {
     let runtime = owner("project-a");
     host.activate(runtime.clone()).unwrap();
 
-    let configuring = {
-        let host = Arc::clone(&host);
-        let intent = config(&runtime);
-        std::thread::spawn(move || host.configure_session(intent))
-    };
-    let started = Instant::now();
-    while completion.lock().unwrap().is_none() {
-        assert!(started.elapsed() < Duration::from_secs(1));
-        std::thread::yield_now();
-    }
+    let configuring = spawn_configure_and_wait(&host, &runtime, &completion);
 
     assert_eq!(host.close(close(&runtime)).unwrap(), HostOutcome::Closed);
     assert_eq!(configuring.join().unwrap(), Err(HostError::Closed));
@@ -968,16 +922,7 @@ fn shutdown_abandons_pending_configuration_before_progressing() {
     let runtime = owner("project-a");
     host.activate(runtime.clone()).unwrap();
 
-    let configuring = {
-        let host = Arc::clone(&host);
-        let intent = config(&runtime);
-        std::thread::spawn(move || host.configure_session(intent))
-    };
-    let started = Instant::now();
-    while completion.lock().unwrap().is_none() {
-        assert!(started.elapsed() < Duration::from_secs(1));
-        std::thread::yield_now();
-    }
+    let configuring = spawn_configure_and_wait(&host, &runtime, &completion);
 
     host.shutdown(RuntimeHost::close_deadline()).unwrap();
     assert_eq!(configuring.join().unwrap(), Err(HostError::Closed));
@@ -1039,16 +984,7 @@ fn second_configuration_cannot_displace_the_pending_exact_owner() {
     let runtime = owner("project-a");
     host.activate(runtime.clone()).unwrap();
 
-    let configuring = {
-        let host = Arc::clone(&host);
-        let intent = config(&runtime);
-        std::thread::spawn(move || host.configure_session(intent))
-    };
-    let started = Instant::now();
-    while completion.lock().unwrap().is_none() {
-        assert!(started.elapsed() < Duration::from_secs(1));
-        std::thread::yield_now();
-    }
+    let configuring = spawn_configure_and_wait(&host, &runtime, &completion);
     assert_eq!(
         host.configure_session(config(&runtime)),
         Err(HostError::State)

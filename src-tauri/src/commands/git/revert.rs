@@ -1,17 +1,14 @@
 use tauri::State;
 
-use super::repository_mutation_common::{GitCommandLabels, command_error, run_on_admitted_root};
+use super::repository_mutation_common::{GitCommandLabels, run_git_root_command};
 use crate::state::AppState;
 use sage_domain::file_operations::{
     GitFileMutationCommandError, GitRepositoryRevertContinueRequest,
     GitRepositoryRevertContinueResult,
 };
 
-const LABELS: GitCommandLabels<'static> = GitCommandLabels {
-    subject: "Continue revert",
-    requested: "revert continue",
-    outcome: "revert",
-};
+const LABELS: GitCommandLabels<'static> =
+    GitCommandLabels::new("Continue revert", "revert continue", "revert");
 
 #[tauri::command]
 pub(crate) async fn continue_git_revert(
@@ -19,18 +16,13 @@ pub(crate) async fn continue_git_revert(
     request: GitRepositoryRevertContinueRequest,
     expected_transition_epoch: u64,
 ) -> Result<GitRepositoryRevertContinueResult, GitFileMutationCommandError> {
-    let GitRepositoryRevertContinueRequest {
-        project_id,
-        root_id,
-    } = request;
-    run_on_admitted_root(
+    run_git_root_command(
         &state,
-        project_id,
-        root_id,
+        request,
         expected_transition_epoch,
         &LABELS,
-        move |workspace| async move { sage_git::revert::continue_revert(&workspace).await },
+        sage_git::public_error::revert,
+        |ws, ()| async move { sage_git::revert::continue_revert(&ws).await },
     )
     .await
-    .map_err(|error| command_error(error, sage_git::public_error::revert))
 }
