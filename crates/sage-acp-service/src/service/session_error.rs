@@ -1,4 +1,4 @@
-use crate::runtime::SessionCoordinatorError;
+use sage_acp_runtime::SessionCoordinatorError;
 
 use super::CodexLaunchSetupError;
 

@@ -1,12 +1,12 @@
 use std::time::{Duration, Instant};
 
-use crate::runtime::HostError;
 use sage_acp_protocol::{
     scheduler::RuntimeOwner,
     session_config::{
         ConfigIntent, ConfigMutation, SessionConfig, SessionConfigOverlay, reported::current_value,
     },
 };
+use sage_acp_runtime::HostError;
 use sage_acp_store::session_config::{choices, notices::NoticeReason};
 use sage_core::limits::LIMITS;
 

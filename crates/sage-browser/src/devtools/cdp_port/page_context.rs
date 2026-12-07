@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
-use sage_acp_service::browser::{BrowserFailure, redact_console, redact_url, safe_page_text};
+use crate::{BrowserFailure, redact_console, redact_url, safe_page_text};
 
 use super::super::snapshot::project;
 use super::{CdpPort, CdpTransport, DevtoolsPort, embedded_frames};

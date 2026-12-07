@@ -3,19 +3,17 @@ use std::{
     time::Instant,
 };
 
-use crate::{
-    runtime::{
-        ActiveCloseBeginState, AdapterPump, BlockingStdoutReader, BoundedThread, DriverError,
-        DriverMailbox, JournalHandle, LiveWrite, ProcessAdapterDriver, ProjectionMailbox,
-        SqliteAdapterBatchJournal, TeardownCause, TreeLeaseOwner,
-    },
-    transcript_quote::Prompt,
-};
+use crate::transcript_quote::Prompt;
 use sage_acp_core::process::{StdinEndpoint, TreeCapacityPool, TreeControl, TreeExit};
 use sage_acp_protocol::{
     contract::{ClientIntentId, RequiredText},
     lifecycle::{ItemLifecycle, TurnState},
     scheduler::{RuntimeOwner, Scheduler, TreeLease},
+};
+use sage_acp_runtime::{
+    ActiveCloseBeginState, AdapterPump, BlockingStdoutReader, BoundedThread, DriverError,
+    DriverMailbox, JournalHandle, LiveWrite, ProcessAdapterDriver, ProjectionMailbox,
+    SqliteAdapterBatchJournal, TeardownCause, TreeLeaseOwner,
 };
 use sage_acp_store::{
     projection::ItemContent,

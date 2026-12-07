@@ -11,7 +11,6 @@ use uuid::Uuid;
 
 use super::types::SharedHostKey;
 use super::*;
-use crate::runtime::RunnerProcessControl;
 use sage_acp_core::{
     process::{
         BoundedEnvironment, BoundedOsArgs, LaunchSpec, PlatformSupervisor, TreeCapacityPool,
@@ -22,6 +21,7 @@ use sage_acp_core::{
 use sage_acp_protocol::contract::{
     ProjectGeneration, RuntimeEpoch, SageAgentSessionId, SageProjectId, SageRootId,
 };
+use sage_acp_runtime::RunnerProcessControl;
 use sage_binding_codex::{CodexBindingRegistration, CodexProjectRootAuthority, CodexRuntime};
 use sage_project::ProjectRootAuthority;
 

@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use crate::runtime::{CancelDispatchObservation, observe_process_live_port_cancel_at_capacity};
+use sage_acp_runtime::{CancelDispatchObservation, observe_process_live_port_cancel_at_capacity};
 use sage_core::limits::LIMITS;
 
 pub(super) fn execute(steps: &[Value]) -> Value {

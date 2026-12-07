@@ -16,12 +16,12 @@ use sage_acp_protocol::{
     lifecycle::TurnState,
     scheduler::RuntimeOwner,
 };
+use sage_acp_runtime::HostState;
 use sage_acp_service::{
     ipc::{
         ActivateAcpSessionRequest, CancelAcpTurnRequest, CloseAcpSessionRequest,
         GetAcpChatPageRequest, SendAcpTurnRequest, StartAcpSessionRequest,
     },
-    runtime::HostState,
     service::{
         CHARACTERIZATION_BINDING_ID, CharacterizationArtifact, CharacterizationBinding,
         CharacterizationCase, CharacterizationError,

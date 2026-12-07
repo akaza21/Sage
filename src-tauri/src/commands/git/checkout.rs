@@ -36,7 +36,7 @@ fn checkout_command_error(error: AppError) -> GitFileMutationCommandError {
                 }
                 GitContainmentState::PotentiallyRunning => format!(
                     "A prior Git process may still be changing files in this repository. Restart Sage before retrying. {}",
-                    sage_acp_service::repository_mutation_guard::LEASE_KEPT
+                    sage_acp_runtime::repository_mutation_guard::LEASE_KEPT
                 ),
             },
         },
@@ -76,10 +76,10 @@ async fn checkout_git_local_branch_with(
     )
     .await?;
     let workspace = &admitted.workspace;
-    let checkout_result = sage_acp_service::repository_mutation_guard::with_idle_repository(
+    let checkout_result = sage_acp_runtime::repository_mutation_guard::with_idle_repository(
         &state.database,
         workspace,
-        sage_acp_service::repository_mutation_guard::RepositoryOperation::SWITCH_BRANCHES,
+        sage_acp_runtime::repository_mutation_guard::RepositoryOperation::SWITCH_BRANCHES,
         || async {
             before_checkout.await;
             sage_git::checkout::checkout_listed_local_branch(workspace, &request.branch).await

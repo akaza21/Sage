@@ -1,5 +1,5 @@
-use crate::runtime::{HostOutcome, HostSteerIntent};
 use sage_acp_protocol::intent::BindingId;
+use sage_acp_runtime::{HostOutcome, HostSteerIntent};
 
 use super::{helpers::map_slot_error, types::LiveHostRecoveryPhase};
 use crate::service::{AcpService, CodexSessionError, SessionDispatchError, live_lanes::Lane};

@@ -40,21 +40,21 @@ pub(super) fn launch_factory(
 
 pub(super) fn turn_dispatch(
     _: &crate::service::AcpService,
-    _: crate::runtime::HostPromptIntent,
+    _: sage_acp_runtime::HostPromptIntent,
 ) -> Result<
-    crate::runtime::HostOutcome,
-    crate::prompt_send::PromptSendError<crate::service::CodexSessionError>,
+    sage_acp_runtime::HostOutcome,
+    sage_acp_core::prompt_send::PromptSendError<crate::service::CodexSessionError>,
 > {
     TEST_TURN_DISPATCHED.store(true, Ordering::Release);
-    Err(crate::prompt_send::PromptSendError::unknown(
+    Err(sage_acp_core::prompt_send::PromptSendError::unknown(
         crate::service::CodexSessionError::Intent,
     ))
 }
 
 pub(super) fn cancel_dispatch(
     _: &crate::service::AcpService,
-    _: crate::runtime::HostCancelIntent,
-) -> Result<crate::runtime::HostOutcome, crate::service::CodexSessionError> {
+    _: sage_acp_runtime::HostCancelIntent,
+) -> Result<sage_acp_runtime::HostOutcome, crate::service::CodexSessionError> {
     TEST_CANCEL_DISPATCHED.store(true, Ordering::Release);
     Err(crate::service::CodexSessionError::Intent)
 }
@@ -62,7 +62,7 @@ pub(super) fn cancel_dispatch(
 pub(super) fn close_dispatch(
     _: &crate::service::AcpService,
     _: sage_acp_store::store::CloseSessionCommand,
-) -> Result<crate::runtime::HostOutcome, crate::service::CodexSessionError> {
+) -> Result<sage_acp_runtime::HostOutcome, crate::service::CodexSessionError> {
     TEST_CLOSE_DISPATCHED.store(true, Ordering::Release);
     Err(crate::service::CodexSessionError::Intent)
 }

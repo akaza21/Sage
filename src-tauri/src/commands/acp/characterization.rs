@@ -1,5 +1,6 @@
 use crate::state::AppState;
 use sage_acp_protocol::{contract::SafeText, scheduler::RuntimeOwner};
+use sage_acp_runtime::HostCancelIntent;
 use sage_acp_service::{
     attached_context::effective_prompt,
     ipc::{
@@ -7,7 +8,6 @@ use sage_acp_service::{
         AcpUnavailableReason, ActivateAcpSessionRequest, CancelAcpTurnRequest,
         CloseAcpSessionRequest, SendAcpTurnFailure, SendAcpTurnRequest, StartAcpSessionRequest,
     },
-    runtime::HostCancelIntent,
     service::{CHARACTERIZATION_BINDING_DIGEST, CharacterizationError},
 };
 use sage_acp_store::store::{

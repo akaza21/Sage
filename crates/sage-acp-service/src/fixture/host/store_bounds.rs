@@ -1,10 +1,7 @@
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::{
-    fixture::generated_cases::FrozenCase,
-    runtime::{NormalizerInput, normalize},
-};
+use crate::fixture::generated_cases::FrozenCase;
 use sage_acp_core::host::ActivityRole;
 use sage_acp_protocol::{
     contract::{
@@ -14,6 +11,7 @@ use sage_acp_protocol::{
     intent::{ActivityProvenanceV1, ActivitySourceKind, ExternalId, NormalizedPayload},
     lifecycle::{ActivityLifecycle, ItemLifecycle},
 };
+use sage_acp_runtime::{NormalizerInput, normalize};
 use sage_acp_store::store::{
     ActivityIngressCommand, ItemIngressCommand, StoreError, apply_activity_ingress,
     apply_item_ingress, load_chat_page,

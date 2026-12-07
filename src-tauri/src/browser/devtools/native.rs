@@ -7,7 +7,7 @@ use std::{
 };
 use tauri::{Manager, Webview};
 
-use sage_acp_service::browser::{
+use sage_browser::{
     BrowserCapability, BrowserFailure, BrowserRequest, BrowserScope,
     permission::{BrowserDispatchPermit, PendingBrowserResult},
 };
@@ -326,7 +326,7 @@ impl CdpTransport for NativeTransport {
 pub(crate) fn for_attachment(
     state: &BrowserState,
     scope: BrowserScope,
-    lease: &sage_acp_service::browser::attachment::AttachmentLease,
+    lease: &sage_browser::attachment::AttachmentLease,
     generation: u64,
     permit: &BrowserDispatchPermit,
 ) -> Result<NativeDevtools, BrowserFailure> {
@@ -340,7 +340,7 @@ pub(crate) fn for_attachment(
 
 pub(crate) fn wake_diagnostics(
     capability: &mut NativeDevtools,
-    lease: &sage_acp_service::browser::attachment::AttachmentLease,
+    lease: &sage_browser::attachment::AttachmentLease,
     permit: &BrowserDispatchPermit,
 ) -> Result<(), BrowserFailure> {
     let previous = capability.diagnostic_rings();

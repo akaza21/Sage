@@ -1,11 +1,11 @@
 use std::sync::Arc;
 
-use crate::runtime::{HostError, RuntimeHost};
 use sage_acp_core::goal::{NativeRead, NativeRpcIntent, NativeRpcReply, NativeRpcRequest};
 use sage_acp_protocol::{
     codex_protocol::{ChildTurn, MAX_ITEMS, MAX_TURNS},
     scheduler::RuntimeOwner,
 };
+use sage_acp_runtime::{HostError, RuntimeHost};
 
 use super::AcpService;
 

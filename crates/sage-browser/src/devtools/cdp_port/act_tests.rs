@@ -8,8 +8,8 @@ use std::{
 };
 
 use super::*;
+use crate::ElementHandle;
 use crate::devtools::transport::{CdpTransport, Settled};
-use sage_acp_service::browser::ElementHandle;
 
 const STAMP: DocumentStamp = DocumentStamp {
     navigation_id: 3,

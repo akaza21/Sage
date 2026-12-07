@@ -27,7 +27,7 @@ impl RuntimeSlot {
             }
         };
         let host = host.expect("recovery host retained");
-        host.shutdown(crate::runtime::RuntimeHost::close_deadline())
+        host.shutdown(sage_acp_runtime::RuntimeHost::close_deadline())
             .map_err(|_| RuntimeSlotError::Recovery)?;
         let mut state = self.lock();
         match &*state {

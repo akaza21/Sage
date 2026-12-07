@@ -1,4 +1,4 @@
-use sage_acp_service::browser::attached;
+use sage_acp_service::service::browser_attached as attached;
 use tauri::{AppHandle, Emitter, Manager};
 mod developer;
 #[cfg(test)]
@@ -12,18 +12,18 @@ use crate::{
     state::AppState,
 };
 use sage_acp_protocol::contract::{SageAgentSessionId, SageChatId, SageProjectId};
-use sage_acp_service::{
-    browser::{
-        BrowserCapability, BrowserFailure, BrowserRequest, BrowserResult,
-        attachment::{AttachmentLease, MAX_AGENT_TABS_PER_SESSION},
-        permission::{
-            BrowserAuthority, BrowserCapabilityDispatch, BrowserDispatchPermit,
-            BrowserPermissionGate, PendingBrowserResult,
-        },
-    },
-    service::browser_permission::{BrowserPermissionOwner, ServiceBrowserPermissionDecider},
+use sage_acp_service::service::browser_permission::{
+    BrowserPermissionOwner, ServiceBrowserPermissionDecider,
 };
-use sage_browser::devtools::lanes::AttachmentLanes;
+use sage_browser::{
+    BrowserCapability, BrowserFailure, BrowserRequest, BrowserResult,
+    attachment::{AttachmentLease, MAX_AGENT_TABS_PER_SESSION},
+    devtools::lanes::AttachmentLanes,
+    permission::{
+        BrowserAuthority, BrowserCapabilityDispatch, BrowserDispatchPermit, BrowserPermissionGate,
+        PendingBrowserResult,
+    },
+};
 
 pub(crate) struct SessionBrowserCapability {
     app: AppHandle,
@@ -44,7 +44,7 @@ impl BrowserCapabilityDispatch for OpenTabPort {
         request: &BrowserRequest,
         permit: BrowserDispatchPermit,
     ) -> Result<PendingBrowserResult, BrowserFailure> {
-        let sage_acp_service::browser::BrowserCommand::OpenTab { url } = &request.command else {
+        let sage_browser::BrowserCommand::OpenTab { url } = &request.command else {
             return Err(BrowserFailure::InvalidRequest);
         };
         let app = self.app.clone();
@@ -197,7 +197,7 @@ impl SessionBrowserCapability {
             return Err(BrowserFailure::Denied);
         }
         let app_state = self.app.state::<AppState>();
-        if let sage_acp_service::browser::BrowserCommand::OpenTab { url } = &request.command {
+        if let sage_browser::BrowserCommand::OpenTab { url } = &request.command {
             if app_state
                 .acp
                 .browser_chat_under_user_control(&self.project_id, &self.chat_id)
@@ -262,8 +262,8 @@ impl BrowserCapability for SessionBrowserCapability {
     fn perform_pinned_app(
         &mut self,
         app_id: &str,
-        command: &sage_acp_service::browser::BrowserCommand,
-    ) -> Result<BrowserResult, sage_acp_service::browser::PinnedAppCallError> {
+        command: &sage_browser::BrowserCommand,
+    ) -> Result<BrowserResult, sage_browser::PinnedAppCallError> {
         pinned_app::perform_pinned_app(self, app_id, command)
     }
 
@@ -280,7 +280,7 @@ impl BrowserCapability for SessionBrowserCapability {
         );
         let open_tab = matches!(
             request.command,
-            sage_acp_service::browser::BrowserCommand::OpenTab { .. }
+            sage_browser::BrowserCommand::OpenTab { .. }
         );
         if !open_tab {
             return attached::AttachedSessionCapability::new(
@@ -324,7 +324,7 @@ impl attached::BrowserSessionContext for AppSessionContext {
     fn developer_policy(
         &self,
         lease: &AttachmentLease,
-    ) -> Option<std::sync::Arc<dyn sage_acp_service::browser::developer::DeveloperModePolicy>> {
+    ) -> Option<std::sync::Arc<dyn sage_browser::developer::DeveloperModePolicy>> {
         Some(developer::LeaseDeveloperPolicy::new(
             lease.clone(),
             self.0.state::<AppState>().settings.clone(),

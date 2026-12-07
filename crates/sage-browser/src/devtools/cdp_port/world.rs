@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sage_acp_service::browser::BrowserFailure;
+use crate::BrowserFailure;
 
 use super::{CdpPort, CdpTransport};
 
@@ -303,8 +303,8 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use super::*;
+    use crate::WaitCondition;
     use crate::devtools::{capability::DevtoolsPort, snapshot::DocumentStamp, transport::Settled};
-    use sage_acp_service::browser::WaitCondition;
 
     #[derive(Default)]
     struct Page {

@@ -17,7 +17,7 @@ use webview2_com::{
 };
 use windows_core::{PCWSTR, PWSTR};
 
-use sage_acp_service::browser::BrowserFailure;
+use sage_browser::BrowserFailure;
 
 use super::oopif_native::{
     self, call_session_async, enable_session_inspect_async, event_session_id,

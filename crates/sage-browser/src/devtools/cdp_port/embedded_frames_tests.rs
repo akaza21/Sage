@@ -12,7 +12,7 @@ use crate::devtools::{
     snapshot::DocumentStamp,
     transport::{CdpTransport, OopifSession, Settled},
 };
-use sage_acp_service::browser::{
+use crate::{
     BrowserCapability, BrowserCommand, BrowserFailure, BrowserRequest, BrowserResult, BrowserScope,
 };
 use sage_core::limits::BROWSER_LIMITS;

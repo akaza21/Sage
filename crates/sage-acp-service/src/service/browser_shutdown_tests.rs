@@ -1,5 +1,5 @@
 use super::*;
-use crate::browser::BrowserScope;
+use sage_browser::BrowserScope;
 use std::sync::{Arc, Mutex};
 
 #[test]

@@ -27,7 +27,7 @@ use webview2_com::{
 };
 use windows_core::{Interface, PCWSTR, PWSTR};
 
-use sage_acp_service::browser::BrowserFailure;
+use sage_browser::BrowserFailure;
 
 use super::cdp;
 use sage_browser::devtools::{cdp_port::inspect::inspect_params, transport::OopifSession};

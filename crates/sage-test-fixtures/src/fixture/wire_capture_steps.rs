@@ -48,8 +48,8 @@ pub fn capture_steps(steps: &[Value]) -> Result<(Vec<u8>, Vec<u8>), FixtureError
     let mut state = WireState::new();
     for step in steps {
         if matches!(
-            crate::fixture::interpreter::classify(field_str(step, "op")?)?,
-            crate::fixture::interpreter::StepOwner::Wire
+            crate::fixture::step_spec::classify(field_str(step, "op")?)?,
+            crate::fixture::step_spec::StepOwner::Wire
         ) {
             execute_with_io(step, &mut state, &mut input, &mut output, &mut error)?;
         }

@@ -1,15 +1,13 @@
 use super::*;
-use crate::{
-    runtime::{
-        HostCancelIntent, HostCloseIntent, HostError, HostPromptIntent, HostState, PromptWrite,
-        RuntimeEngine, RuntimeHost,
-    },
-    service::runtime_slot::RuntimeSlotError,
-};
+use crate::service::runtime_slot::RuntimeSlotError;
 use sage_acp_protocol::{
     contract::{EntityRevision, ProjectionRevision, RuntimeEpoch, SafeText, SageAgentSessionId},
     intent::CapabilitySnapshotV1,
     session_config::{ConfigId, ConfigMutation, ConfigValue, SessionConfig},
+};
+use sage_acp_runtime::{
+    HostCancelIntent, HostCloseIntent, HostError, HostPromptIntent, HostState, PromptWrite,
+    RuntimeEngine, RuntimeHost,
 };
 use sage_acp_store::{projection::SessionProjection, store::AdapterTurnCursor};
 use serde_json::json;
@@ -21,7 +19,7 @@ impl RuntimeEngine for ConfigErrorEngine {
         &mut self,
         _: &ConfigIntent,
         _: std::time::Instant,
-        completion: crate::runtime::ConfigCompletionSink,
+        completion: sage_acp_runtime::ConfigCompletionSink,
     ) -> Result<(), HostError> {
         completion.complete(Err(self.0.clone()));
         Ok(())

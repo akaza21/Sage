@@ -14,10 +14,6 @@ use crate::{
         test_support::{FixtureDeadline, JournalCleanup},
     },
     ipc::{IntentSnapshot, ProjectionChangedV1},
-    runtime::{
-        JournalHandle, PrepareDispatch, ProjectIntentAuthority, ProjectionPublishError,
-        ProjectionPublishStatus, ProjectionPublisher, SendCoordinator, SessionCoordinator,
-    },
     transcript_quote::Prompt,
 };
 use sage_acp_core::{
@@ -32,6 +28,10 @@ use sage_acp_protocol::{
     intent::{CapabilitySnapshotV1, ExternalId},
     lifecycle::DeliveryState,
     scheduler::Scheduler,
+};
+use sage_acp_runtime::{
+    JournalHandle, PrepareDispatch, ProjectIntentAuthority, ProjectionPublishError,
+    ProjectionPublishStatus, ProjectionPublisher, SendCoordinator, SessionCoordinator,
 };
 use sage_acp_store::{
     recovery::recover_after_restart,

@@ -5,8 +5,8 @@ use super::restore_tests::{
 };
 use super::stored_tests::seed_chat;
 use super::*;
-use crate::runtime::HostError;
 use sage_acp_protocol::session_config::{ConfigId, ConfigMutation};
+use sage_acp_runtime::HostError;
 use sage_acp_store::session_config::{
     choices,
     notices::{self, NoticeReason, SessionConfigNotice},
@@ -184,7 +184,7 @@ fn a_restore_change_not_sent_in_time_stays_pending_and_the_session_keeps_running
     let host = service.lane_at(0).runtime.for_owner(&resumed).unwrap();
     assert!(!matches!(
         host.state(),
-        Ok(crate::runtime::HostState::Recovery) | Err(_)
+        Ok(sage_acp_runtime::HostState::Recovery) | Err(_)
     ));
     assert!(stored(&service).contains(&option("effort", "high")));
     assert_eq!(shown_effort(&service, &resumed), "low");

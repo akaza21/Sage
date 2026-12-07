@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 
 use crate::devtools::transport::{CdpTransport, OopifSession};
-use sage_acp_service::browser::{BrowserFailure, redact_console, safe_page_text};
+use crate::{BrowserFailure, redact_console, safe_page_text};
 
 use super::CdpPort;
 

@@ -107,7 +107,7 @@ pub(super) fn adapter_fact(event: sage_acp_core::adapter::AdapterEvent) -> Optio
 }
 
 pub(super) fn steered_message() -> Fact {
-    let (id, payload) = crate::runtime::steered_prompt_item(
+    let (id, payload) = sage_acp_runtime::steered_prompt_item(
         &crate::transcript_quote::Prompt::new("prompt", STEER).unwrap(),
         &sage_acp_protocol::contract::RequiredText::new("client", STEER_CLIENT_ID).unwrap(),
     )

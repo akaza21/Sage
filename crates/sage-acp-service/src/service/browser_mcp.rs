@@ -1,9 +1,9 @@
 use rusqlite::OptionalExtension;
 
 use super::host::McpListenerGuard;
-use crate::browser::mcp::transport::BrowserMcpSessionState;
 use sage_acp_core::mcp::McpAdmission;
 use sage_acp_protocol::scheduler::RuntimeOwner;
+use sage_browser::mcp::transport::BrowserMcpSessionState;
 
 pub fn session_state(
     database: &sage_db::database::Database,

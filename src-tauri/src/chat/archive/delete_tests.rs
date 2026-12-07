@@ -178,7 +178,7 @@ fn remember_orphan_workspace_change(fixture: &Fixture, chat: &str) -> bool {
         )
         .unwrap();
     let mut connection = fixture.database.write_connection().unwrap();
-    sage_acp_service::turn_workspace::remember(
+    sage_acp_runtime::turn_workspace::remember(
         &mut connection,
         &session,
         "orphan-intent",

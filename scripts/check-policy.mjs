@@ -828,8 +828,12 @@ function memberDependencyErrors(file, manifest) {
         /^[A-Za-z0-9_-]+\s*=\s*\{\s*workspace\s*=\s*true\s*,\s*features\s*=\s*\["test-support"\]\s*\}\s*$/u.test(
           line,
         );
+      const fixtureDevDep =
+        /^sage-test-fixtures\s*=\s*\{\s*workspace\s*=\s*true\s*,\s*features\s*=\s*\["fixture"\]\s*\}\s*$/u.test(
+          line,
+        );
       if (
-        !(kind === "dev-" && testSupport) &&
+        !(kind === "dev-" && (testSupport || fixtureDevDep)) &&
         !/^[A-Za-z0-9_-]+(?:\.workspace\s*=\s*true|\s*=\s*\{\s*workspace\s*=\s*true\s*,\s*optional\s*=\s*true\s*\})\s*$/u.test(
           line,
         )

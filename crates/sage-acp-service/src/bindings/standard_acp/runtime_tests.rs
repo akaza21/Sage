@@ -165,7 +165,7 @@ fn idle_receive_command_update_persists_catalog_capabilities_to_sqlite() {
         ))
         .unwrap();
 
-    let notices = Arc::new(crate::runtime::ProjectionMailbox::default());
+    let notices = Arc::new(sage_acp_runtime::ProjectionMailbox::default());
     let mut runtime: crate::bindings::runtime::NativeRuntime = fix.runtime.into_lanes();
     runtime.attach_catalog_capabilities(
         crate::service::catalog_capabilities::CatalogCapabilities::new(
@@ -214,15 +214,15 @@ fn idle_receive_command_update_persists_catalog_capabilities_to_sqlite() {
 
 #[test]
 fn oversized_title_pages_through_the_idle_pump_leave_foreground_prompts_usable() {
-    use crate::runtime::{
-        ActivatedSession, CompletedActivationDriverParts, EgressTransport, IdleActivationParts,
-        StdinTransport, SystemDriverClock,
-    };
     use sage_acp_core::transport::{FrameWriteOutcome, OutboundFrame};
     use sage_acp_protocol::{
         contract::{SageAgentSessionId, SageChatId},
         intent::ExternalId,
         scheduler::RuntimeOwner,
+    };
+    use sage_acp_runtime::{
+        ActivatedSession, CompletedActivationDriverParts, EgressTransport, IdleActivationParts,
+        StdinTransport, SystemDriverClock,
     };
     struct Transport;
     impl EgressTransport for Transport {

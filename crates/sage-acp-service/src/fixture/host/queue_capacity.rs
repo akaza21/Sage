@@ -1,10 +1,6 @@
 use serde_json::{Value, json};
 
-use crate::{
-    fixture::generated_cases::FrozenCase,
-    runtime::{DriverMailbox, DriverMailboxError, JournalError, JournalHandle, JournalLane},
-    transcript_quote::Prompt,
-};
+use crate::{fixture::generated_cases::FrozenCase, transcript_quote::Prompt};
 use sage_acp_core::transport::{EgressQueue, OutboundFrame, QueueError};
 use sage_acp_protocol::{
     contract::{
@@ -13,6 +9,9 @@ use sage_acp_protocol::{
     },
     intent::ExternalId,
     permissions::PermissionIntent,
+};
+use sage_acp_runtime::{
+    DriverMailbox, DriverMailboxError, JournalError, JournalHandle, JournalLane,
 };
 use sage_acp_store::store::{AcpStore, StoreCommit, StoreError, StoreMutation};
 

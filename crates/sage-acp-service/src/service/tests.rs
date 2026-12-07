@@ -9,13 +9,6 @@ use crate::test_support::ProjectCreateStore;
 use crate::test_support::WorkbenchStore;
 use crate::{
     ipc::{IntentSnapshot, ProjectionChangedV1},
-    runtime::{
-        ActivationMode, ActiveTurnIntent, AdapterBatchJournal, DurableAdapterEvent,
-        HostCancelIntent, HostCloseIntent, HostError, HostPromptIntent, HostState, JournalLane,
-        NotificationError, NotificationSink, NotificationSinkFuture, PrepareDispatch,
-        ProjectIntentAuthority, PromptWrite, PublishOutcome, RuntimeEngine, RuntimeHost,
-        SendCoordinator, SessionPumpIntent, SqliteAdapterBatchJournal, TurnScope, ZeroProcessProof,
-    },
     transcript_quote::Prompt,
 };
 use sage_acp_protocol::{
@@ -26,6 +19,13 @@ use sage_acp_protocol::{
     intent::{CapabilitySnapshotV1, ExternalId},
     lifecycle::TurnState,
     scheduler::RuntimeOwner,
+};
+use sage_acp_runtime::{
+    ActivationMode, ActiveTurnIntent, AdapterBatchJournal, DurableAdapterEvent, HostCancelIntent,
+    HostCloseIntent, HostError, HostPromptIntent, HostState, JournalLane, NotificationError,
+    NotificationSink, NotificationSinkFuture, PrepareDispatch, ProjectIntentAuthority, PromptWrite,
+    PublishOutcome, RuntimeEngine, RuntimeHost, SendCoordinator, SessionPumpIntent,
+    SqliteAdapterBatchJournal, TurnScope, ZeroProcessProof,
 };
 use sage_acp_store::store::{
     AbortActivationCommand, ActivateSessionCommand, ActivationAbortCategory, AdapterTurnCursor,

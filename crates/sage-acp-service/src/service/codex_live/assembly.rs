@@ -3,15 +3,13 @@ use std::{
     time::Instant,
 };
 
-use crate::{
-    runtime::{
-        ActivationProcessDriver, ActivationPump, CoordinatorActivationJournal, DriverClock,
-        DriverMailbox, FirstTurnWorkerContext, LiveRunnerHandle, LiveRuntimeEngine,
-        ProcessLivePort, RuntimeHost, SendCoordinator, SystemDriverClock,
-    },
-    service::{CodexSessionError, live_lanes::Lane},
-};
+use crate::service::{CodexSessionError, live_lanes::Lane};
 use sage_acp_core::resource_mapper::NativeResourceMapper;
+use sage_acp_runtime::{
+    ActivationProcessDriver, ActivationPump, CoordinatorActivationJournal, DriverClock,
+    DriverMailbox, FirstTurnWorkerContext, LiveRunnerHandle, LiveRuntimeEngine, ProcessLivePort,
+    RuntimeHost, SendCoordinator, SystemDriverClock,
+};
 use sage_acp_store::store::{ActivateSessionCommand, ActivationAbortCategory};
 
 use super::{
@@ -44,7 +42,7 @@ impl Lane<'_> {
             .map_err(map_slot_error)?;
         if matches!(
             prepared.intent.mode,
-            crate::runtime::ActivationMode::New { .. }
+            sage_acp_runtime::ActivationMode::New { .. }
         ) {
             self.runtime.config.mark_new_session(&prepared.owner);
             prepared
@@ -150,7 +148,7 @@ impl Lane<'_> {
                 Arc::clone(&self.publisher),
             ),
         );
-        let titles = super::super::chat_title::TitleScheduler::new(
+        let titles = sage_acp_runtime::chat_title::TitleScheduler::new(
             self.database.clone(),
             Arc::clone(&self.publisher),
             title_capability,

@@ -32,21 +32,23 @@ type SupportedCapabilities =
     fn(&AdmittedBinding) -> Result<CapabilitySnapshotV1, RegistryAdmissionUnavailable>;
 type TurnDispatch = fn(
     &crate::service::AcpService,
-    crate::runtime::HostPromptIntent,
+    sage_acp_runtime::HostPromptIntent,
 ) -> Result<
-    crate::runtime::HostOutcome,
-    crate::prompt_send::PromptSendError<crate::service::CodexSessionError>,
+    sage_acp_runtime::HostOutcome,
+    sage_acp_core::prompt_send::PromptSendError<crate::service::CodexSessionError>,
 >;
-type CancelDispatch = fn(
-    &crate::service::AcpService,
-    crate::runtime::HostCancelIntent,
-) -> Result<crate::runtime::HostOutcome, crate::service::CodexSessionError>;
+type CancelDispatch =
+    fn(
+        &crate::service::AcpService,
+        sage_acp_runtime::HostCancelIntent,
+    ) -> Result<sage_acp_runtime::HostOutcome, crate::service::CodexSessionError>;
 type LaunchEffort =
     fn(&ModelOption, &str) -> Option<sage_acp_protocol::session_config::ConfigOption>;
 type CloseDispatch = fn(
     &crate::service::AcpService,
     sage_acp_store::store::CloseSessionCommand,
-) -> Result<crate::runtime::HostOutcome, crate::service::CodexSessionError>;
+)
+    -> Result<sage_acp_runtime::HostOutcome, crate::service::CodexSessionError>;
 
 pub(super) enum Admission {
     Codex(CodexBindingRegistration),
@@ -140,8 +142,8 @@ impl BindingRecord {
     pub fn dispatch_cancel(
         &self,
         service: &crate::service::AcpService,
-        intent: crate::runtime::HostCancelIntent,
-    ) -> Result<crate::runtime::HostOutcome, crate::service::CodexSessionError> {
+        intent: sage_acp_runtime::HostCancelIntent,
+    ) -> Result<sage_acp_runtime::HostOutcome, crate::service::CodexSessionError> {
         (self.cancel_dispatch)(service, intent)
     }
 
@@ -149,7 +151,7 @@ impl BindingRecord {
         &self,
         service: &crate::service::AcpService,
         command: sage_acp_store::store::CloseSessionCommand,
-    ) -> Result<crate::runtime::HostOutcome, crate::service::CodexSessionError> {
+    ) -> Result<sage_acp_runtime::HostOutcome, crate::service::CodexSessionError> {
         (self.close_dispatch)(service, command)
     }
 }
@@ -260,10 +262,10 @@ impl AdmittedBindingRecord<'_> {
     pub fn dispatch_turn(
         &self,
         service: &crate::service::AcpService,
-        intent: crate::runtime::HostPromptIntent,
+        intent: sage_acp_runtime::HostPromptIntent,
     ) -> Result<
-        crate::runtime::HostOutcome,
-        crate::prompt_send::PromptSendError<crate::service::CodexSessionError>,
+        sage_acp_runtime::HostOutcome,
+        sage_acp_core::prompt_send::PromptSendError<crate::service::CodexSessionError>,
     > {
         (self.record.turn_dispatch)(service, intent)
     }

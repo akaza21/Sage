@@ -1,4 +1,4 @@
-use sage_acp_service::browser::{BrowserFailure, redact_console};
+use crate::{BrowserFailure, redact_console};
 use sage_core::limits::BROWSER_LIMITS;
 use std::collections::{HashMap, VecDeque};
 

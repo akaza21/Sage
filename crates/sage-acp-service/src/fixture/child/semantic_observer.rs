@@ -1,10 +1,8 @@
 use serde_json::{Value, json};
 
-use crate::{
-    fixture::adapter::FixtureAdapter,
-    semantic_ingress::{
-        SemanticIngressError, decode_capability_token, validate_metadata, validate_models,
-    },
+use crate::fixture::adapter::FixtureAdapter;
+use sage_acp_core::semantic_ingress::{
+    SemanticIngressError, decode_capability_token, validate_metadata, validate_models,
 };
 use sage_acp_core::{
     adapter::{AdapterEvent, AdapterModel, AdapterRuntimeError, HarnessAdapter, ResourceMapper},

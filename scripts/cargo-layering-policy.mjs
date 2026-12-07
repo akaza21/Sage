@@ -5,18 +5,22 @@
 
 const SHELL_CRATE = "sage";
 const TEST_FIXTURES_CRATE = "sage-test-fixtures";
+const RUNTIME_CRATE = "sage-acp-runtime";
 const BINDING_PREFIX = "sage-binding-";
 const BINDING_FORBIDDEN_UPWARD = new Set([
   "sage-acp-store",
+  "sage-acp-runtime",
+  "sage-acp-service",
+  "sage-browser",
+  "sage-dev-bridge",
+]);
+const RUNTIME_FORBIDDEN_UPWARD = new Set([
   "sage-acp-service",
   "sage-browser",
   "sage-dev-bridge",
 ]);
 
-// Temporary layering edge still present until S3 (sage-browser -> sage-acp-service) lands.
-export const ALLOWED_TEMPORARY_LAYER_EDGES = new Set([
-  "sage-browser -> sage-acp-service",
-]);
+export const ALLOWED_TEMPORARY_LAYER_EDGES = new Set();
 
 function isForbiddenTauriStackCrate(name) {
   return (
@@ -120,6 +124,17 @@ export function workspaceLayeringErrors(
           if (!allowedTemporaryEdges.has(edge)) {
             errors.push(`${pkg.name} may not depend upward on ${dep.name}.`);
           }
+        }
+      }
+
+      if (pkg.name === RUNTIME_CRATE) {
+        if (dep.name.startsWith(BINDING_PREFIX)) {
+          errors.push(
+            `${pkg.name} may not depend on binding crate ${dep.name}.`,
+          );
+        }
+        if (RUNTIME_FORBIDDEN_UPWARD.has(dep.name)) {
+          errors.push(`${pkg.name} may not depend upward on ${dep.name}.`);
         }
       }
 

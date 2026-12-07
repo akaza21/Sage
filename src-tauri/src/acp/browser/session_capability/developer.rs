@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 
 use crate::settings_store::SettingsStore;
-use sage_acp_service::browser::{
+use sage_browser::{
     attachment::{AttachmentLease, DeveloperCommand},
     developer::{self, CdpAuditEntry, DeveloperModePolicy},
 };
@@ -104,10 +104,10 @@ mod tests;
 
 pub(crate) fn audit_refused(
     settings: &SettingsStore,
-    request: &sage_acp_service::browser::BrowserRequest,
-    failure: sage_acp_service::browser::BrowserFailure,
+    request: &sage_browser::BrowserRequest,
+    failure: sage_browser::BrowserFailure,
 ) {
-    let sage_acp_service::browser::BrowserCommand::Cdp { method, params } = &request.command else {
+    let sage_browser::BrowserCommand::Cdp { method, params } = &request.command else {
         return;
     };
     let mut method = method.clone();
@@ -130,7 +130,7 @@ pub(crate) fn audit_refused(
             method,
             params: serde_json::to_string(params).unwrap_or_default(),
             result_bytes: None,
-            outcome: sage_acp_service::browser::developer::CdpAuditOutcome::Failed(failure),
+            outcome: sage_browser::developer::CdpAuditOutcome::Failed(failure),
         },
     );
 }

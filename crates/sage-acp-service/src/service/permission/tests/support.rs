@@ -3,10 +3,6 @@ use std::{
     time::Instant,
 };
 
-use crate::runtime::{
-    HostCancelIntent, HostError, HostPromptIntent, LiveRuntimeEngine, LiveRuntimePort, LiveWrite,
-    RuntimeHost,
-};
 use crate::test_support::ProjectCreateStore;
 use crate::test_support::WorkbenchStore;
 use sage_acp_core::adapter::AdapterCommand;
@@ -14,6 +10,10 @@ use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId, SageServerRequestId},
     permissions::PermissionDecision,
     scheduler::RuntimeOwner,
+};
+use sage_acp_runtime::{
+    HostCancelIntent, HostError, HostPromptIntent, LiveRuntimeEngine, LiveRuntimePort, LiveWrite,
+    RuntimeHost,
 };
 use sage_acp_store::store::{AdapterTurnCursor, CloseSessionCommand, SendObservation};
 

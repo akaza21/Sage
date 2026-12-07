@@ -1,6 +1,6 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 
-use sage_acp_service::browser::{BrowserFailure, BrowserResult, admit_screenshot, validate_result};
+use crate::{BrowserFailure, BrowserResult, admit_screenshot, validate_result};
 
 pub fn capture_png_with_fallback<T>(
     mut attempt: impl FnMut(f64) -> Result<T, BrowserFailure>,

@@ -5,7 +5,7 @@ use super::{
     attached_context::{AttachedContext, AttachedContexts, DiffLineSide},
     attached_context_artifact::ArtifactAnnotationContext,
 };
-use crate::browser::element::BrowserElement;
+use sage_browser::element::BrowserElement;
 
 use sage_acp_core::prompt::is_leading_slash_command;
 
@@ -140,7 +140,7 @@ pub fn effective_prompt(
             AttachedContext::BrowserElement(_) if rendered_elements => {}
             AttachedContext::BrowserElement(_) => {
                 rendered_elements = true;
-                crate::browser::element::render_prompt(&mut rendered, &elements);
+                sage_browser::element::render_prompt(&mut rendered, &elements);
             }
             AttachedContext::Image(_) => {}
         }

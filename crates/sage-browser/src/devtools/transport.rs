@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use sage_acp_service::browser::BrowserFailure;
+use crate::BrowserFailure;
 
 use super::snapshot::DocumentStamp;
 
@@ -51,7 +51,7 @@ pub trait CdpTransport {
     fn release_raw_objects(&self) {
         let _ = self.observe(
             "Runtime.releaseObjectGroup",
-            &sage_acp_service::browser::developer::release_params(),
+            &crate::developer::release_params(),
             4096,
             Duration::from_secs(2),
         );

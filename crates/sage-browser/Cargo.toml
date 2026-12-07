@@ -19,8 +19,10 @@ aes.workspace = true
 aes-gcm.workspace = true
 csv-core.workspace = true
 getrandom.workspace = true
+regex.workspace = true
 rusqlite.workspace = true
-sage-acp-service.workspace = true
+sage-acp-core.workspace = true
+sage-acp-protocol.workspace = true
 sage-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -41,8 +43,8 @@ windows-core.workspace = true
 windows-sys.workspace = true
 
 [dev-dependencies]
-sage-acp-protocol.workspace = true
-sage-acp-service = { workspace = true, features = ["test-support"] }
+sage-acp-core = { workspace = true, features = ["test-support"] }
+sage-acp-protocol = { workspace = true, features = ["test-support"] }
 sage-test-support.workspace = true
 
 [features]

@@ -1,5 +1,6 @@
 use super::*;
-use crate::{ipc::GetCodexDiscoveryRequest, runtime::HostSteerIntent};
+use crate::ipc::GetCodexDiscoveryRequest;
+use sage_acp_runtime::HostSteerIntent;
 use sage_binding_codex::CodexDiscoveryDeadline;
 use std::sync::mpsc;
 use std::time::Duration;

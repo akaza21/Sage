@@ -11,10 +11,10 @@ use sage_acp_protocol::{
     permissions::{DenyReason, PermissionDecision},
 };
 use sage_acp_service::{
-    browser::permission::BrowserPermissionChoice,
     ipc::{AcpIpcError, AcpUnavailableReason},
     service::{PermissionDecisionIntent, browser_permission::BrowserPermissionOwner},
 };
+use sage_browser::permission::BrowserPermissionChoice;
 
 use super::errors::safe_message;
 

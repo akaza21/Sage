@@ -7,8 +7,8 @@ use std::{
     time::Instant,
 };
 
-use crate::runtime::{JournalHandle, ProjectionPublisher, RuntimeHost, SessionCoordinator};
 use sage_acp_protocol::scheduler::{RuntimeOwner, Scheduler};
+use sage_acp_runtime::{JournalHandle, ProjectionPublisher, RuntimeHost, SessionCoordinator};
 use sage_core::limits::LIMITS;
 
 use super::{
@@ -132,7 +132,7 @@ pub(crate) struct Lane<'a> {
     pub(super) scheduler: Scheduler,
     pub(crate) sessions: SessionCoordinator,
     pub(super) codex_recovery: RecoveryCell,
-    pub(super) eviction: Mutex<Option<crate::runtime::IdleParkClaim>>,
+    pub(super) eviction: Mutex<Option<sage_acp_runtime::IdleParkClaim>>,
 }
 
 impl Deref for Lane<'_> {

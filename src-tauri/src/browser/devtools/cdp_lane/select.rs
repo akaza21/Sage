@@ -4,7 +4,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::json;
 
 use super::open;
-use sage_acp_service::browser::element;
+use sage_browser::element;
 use sage_browser::{
     annotate::Frame,
     devtools::cdp_lane::{

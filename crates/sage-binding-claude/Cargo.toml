@@ -21,7 +21,6 @@ sage-core.workspace = true
 sage-domain.workspace = true
 sage-images.workspace = true
 sage-project.workspace = true
-sage-test-fixtures = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -34,12 +33,12 @@ uuid.workspace = true
 
 [dev-dependencies]
 sage-acp-core = { workspace = true, features = ["test-support"] }
+sage-test-fixtures = { workspace = true, features = ["fixture"] }
 sage-test-support.workspace = true
 
 [features]
 fixture = [
     "sage-acp-core/fixture",
     "sage-acp-protocol/fixture",
-    "sage-test-fixtures/fixture",
 ]
 test-support = ["sage-acp-core/test-support"]

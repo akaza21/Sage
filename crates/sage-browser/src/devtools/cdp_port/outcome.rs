@@ -1,4 +1,4 @@
-use sage_acp_service::browser::BrowserFailure;
+use crate::BrowserFailure;
 
 pub fn dispatch_timeout_failure(issued: bool) -> BrowserFailure {
     if issued {

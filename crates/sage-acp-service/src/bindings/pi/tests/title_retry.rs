@@ -1,15 +1,51 @@
 use super::*;
-use crate::service::chat_title::{
-    TitleScheduler,
-    tests::{next_completed, scheduler, shown},
+use sage_acp_core::{
+    chat_title::TitleCapability, runtime::TitleLane, title_admission::TitleAdmission,
 };
-use sage_acp_core::{runtime::TitleLane, title_admission::TitleAdmission};
+use sage_acp_runtime::{
+    ActiveTurnIntent, ProjectionMailbox, PumpIntent, chat_title::TitleScheduler,
+};
+use sage_db::database::Database;
 use std::{
     path::PathBuf,
     process::Command,
     sync::Arc,
     time::{Duration, Instant},
 };
+
+fn scheduler(db: &Database, admission: &Arc<TitleAdmission>) -> TitleScheduler {
+    TitleScheduler::new(
+        db.clone(),
+        Arc::new(ProjectionMailbox::default()),
+        TitleCapability::GenerateIsolated,
+        Arc::clone(admission),
+    )
+}
+
+fn shown(db: &Database) -> String {
+    db.connection()
+        .query_row("SELECT title FROM chats", [], |r| r.get(0))
+        .unwrap()
+}
+
+fn next_completed(db: &Database, intent: &PumpIntent) -> PumpIntent {
+    let mut next = intent.clone();
+    let id = format!("turn-{}", uuid::Uuid::new_v4());
+    db.connection()
+        .execute(
+            "INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,
+         client_intent_id,state,delivery_state,revision,created_at,updated_at,terminal_at)
+         SELECT ?1,project_id,chat_id,session_id,runtime_epoch,
+         (SELECT MAX(ordinal)+1 FROM turns),?1,'completed','correlated',0,100,100,100
+         FROM turns WHERE id=?2",
+            rusqlite::params![id, intent.active_turn.turn_id.as_str()],
+        )
+        .unwrap();
+    next.active_turn =
+        ActiveTurnIntent::store_minted(sage_acp_protocol::contract::SageTurnId::parse(id).unwrap())
+            .unwrap();
+    next
+}
 
 struct Directory(PathBuf);
 impl Directory {
@@ -20,7 +56,7 @@ impl Directory {
         std::fs::create_dir_all(&path).unwrap();
         Self(path)
     }
-    fn runtime(&self, scenario: &str, intent: &crate::runtime::PumpIntent) -> PiRuntime {
+    fn runtime(&self, scenario: &str, intent: &sage_acp_runtime::PumpIntent) -> PiRuntime {
         let mut command = Command::new("node");
         command
             .arg(concat!(

@@ -1,14 +1,12 @@
 use rusqlite::{OptionalExtension, params};
 
-use crate::{
-    bindings::runtime::NativeRuntime,
-    runtime::{ActivationIntent, ActivationMode},
-};
+use crate::bindings::runtime::NativeRuntime;
 use sage_acp_protocol::{
     contract::SafeText,
     intent::{ExternalId, ModelId},
     scheduler::RuntimeOwner,
 };
+use sage_acp_runtime::{ActivationIntent, ActivationMode};
 use sage_acp_store::store::{ActivateSessionCommand, SessionMutation, StartSessionCommand};
 
 use super::{AcpService, CodexSessionError};

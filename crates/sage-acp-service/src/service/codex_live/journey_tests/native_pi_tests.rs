@@ -1,9 +1,7 @@
 use super::*;
-use crate::{
-    runtime::{HostOutcome, HostPromptIntent},
-    service::registry::{BindingProjectRoot, BindingRegistry},
-};
+use crate::service::registry::{BindingProjectRoot, BindingRegistry};
 use sage_acp_protocol::session_config::{ConfigId, ConfigIntent, ConfigMutation, ConfigValue};
+use sage_acp_runtime::{HostOutcome, HostPromptIntent};
 use sage_acp_store::projection::TextRole;
 use std::fs;
 use std::sync::Arc;

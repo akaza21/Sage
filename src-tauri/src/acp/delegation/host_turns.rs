@@ -12,11 +12,10 @@ use sage_acp_protocol::{
 
 use crate::state::AppState;
 use sage_acp_service::{
+    delegation::store::{active_descendant_chat_ids, mark_subthread_lifecycle},
     ipc::{ActivateAcpSessionRequest, SendAcpTurnRequest, StartAcpSessionRequest},
     transcript_quote::Prompt,
 };
-
-use super::store::{active_descendant_chat_ids, mark_subthread_lifecycle};
 
 pub(super) async fn current_generation(state: &AppState) -> ProjectGeneration {
     let epoch = *state.project_transitions.lock().await;
@@ -195,7 +194,7 @@ pub(crate) fn cancel_child_chat_inner(state: &AppState, project_id: &str, child_
     {
         let _ = state.acp.dispatch_session_cancel(
             &binding_id,
-            sage_acp_service::runtime::HostCancelIntent {
+            sage_acp_runtime::HostCancelIntent {
                 owner: RuntimeOwner {
                     project_id,
                     chat_id,
