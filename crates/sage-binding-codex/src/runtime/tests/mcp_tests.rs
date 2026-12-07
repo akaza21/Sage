@@ -27,7 +27,7 @@ fn answer(runtime: &mut CodexRuntime, id: u64, body: Value) {
         .as_object_mut()
         .unwrap()
         .extend(body.as_object().unwrap().clone());
-    runtime.ingest(&frame(reply), &Mapper).expect("answer");
+    runtime.ingest(&frame(reply), &MAPPER).expect("answer");
 }
 
 #[test]

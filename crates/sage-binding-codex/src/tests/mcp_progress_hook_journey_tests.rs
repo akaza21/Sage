@@ -32,14 +32,14 @@ fn replay(case: &str) -> Vec<Shown> {
         .unwrap();
     let thread = frames.iter().find(|frame| frame["id"] == 1).unwrap();
     adapter
-        .ingest(&serde_json::to_vec(thread).unwrap(), &Mapper)
+        .ingest(&serde_json::to_vec(thread).unwrap(), &MAPPER)
         .unwrap();
     arm_turn(&mut adapter, 2, "client-journey");
     let turn = frames.iter().position(|frame| frame["id"] == 2).unwrap();
     let mut shown = Vec::new();
     for frame in &frames[turn..] {
         let disposition = adapter
-            .ingest(&serde_json::to_vec(frame).unwrap(), &Mapper)
+            .ingest(&serde_json::to_vec(frame).unwrap(), &MAPPER)
             .unwrap_or_else(|error| panic!("{case} refused {frame}: {error:?}"));
         let IngressDisposition::Events(events) = disposition else {
             panic!("{case} dropped {frame}: {disposition:?}")

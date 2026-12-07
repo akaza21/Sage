@@ -16,7 +16,7 @@ fn unresolved_read_summaries_preserve_completion_at_the_byte_limit() {
         adapter
             .ingest(
                 br#"{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"inProgress"}}}"#,
-                &Mapper,
+                &MAPPER,
             )
             .unwrap();
         let started = json!({"method":"item/started","params":{
@@ -36,7 +36,7 @@ fn unresolved_read_summaries_preserve_completion_at_the_byte_limit() {
             (completed, ItemLifecycle::Completed),
         ] {
             let IngressDisposition::Events(events) = adapter
-                .ingest(&serde_json::to_vec(&frame).unwrap(), &Mapper)
+                .ingest(&serde_json::to_vec(&frame).unwrap(), &MAPPER)
                 .expect("a long display summary must not cause teardown")
             else {
                 panic!("expected a read event");
@@ -68,7 +68,7 @@ fn unresolved_read_summaries_preserve_completion_at_the_byte_limit() {
         assert!(matches!(
             adapter.ingest(
                 br#"{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"completed"}}}"#,
-                &Mapper,
+                &MAPPER,
             ).unwrap(),
             IngressDisposition::Events(events) if matches!(
                 events.as_slice(), [IncomingEvent::Turn { state: TurnState::Completed, .. }]

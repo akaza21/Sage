@@ -47,6 +47,8 @@ pub mod session_action;
 pub mod session_title;
 pub mod system_browser;
 pub mod terminal_detail;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 pub mod title_admission;
 pub mod title_process;
 pub mod transport;

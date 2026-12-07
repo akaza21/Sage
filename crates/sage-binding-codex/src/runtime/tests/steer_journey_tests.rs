@@ -19,7 +19,7 @@ fn journey() -> Vec<Value> {
 
 fn ingest(runtime: &mut CodexRuntime, value: &Value) -> Vec<AdapterEvent> {
     runtime
-        .ingest(&frame(value.clone()), &Mapper)
+        .ingest(&frame(value.clone()), &MAPPER)
         .unwrap_or_else(|error| panic!("refused {value}: {error:?}"))
         .events()
         .to_vec()

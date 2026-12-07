@@ -13,7 +13,7 @@ fn start_first_turn(runtime: &mut CodexRuntime) -> AdapterBatch {
             &frame(json!({"method":"turn/started","params":{
                 "threadId":"thread-1","turn":{"id":"turn-1","status":"inProgress"}
             }})),
-            &Mapper,
+            &MAPPER,
         )
         .unwrap()
 }
@@ -116,7 +116,7 @@ fn failed_optional_browser_helper_is_reported_without_exposing_codex_error() {
                     "threadId": "thread-1"
                 }
             })),
-            &Mapper,
+            &MAPPER,
         )
         .expect("optional browser helper failure must not stop the chat");
 
@@ -149,8 +149,8 @@ fn repeated_browser_helper_failure_is_reported_once_per_session() {
         }))
     };
 
-    let first = runtime.ingest(&failed(), &Mapper).unwrap();
-    let second = runtime.ingest(&failed(), &Mapper).unwrap();
+    let first = runtime.ingest(&failed(), &MAPPER).unwrap();
+    let second = runtime.ingest(&failed(), &MAPPER).unwrap();
     assert!(matches!(first.events(), [AdapterEvent::IgnoredLate]));
     assert!(matches!(second.events(), [AdapterEvent::IgnoredLate]));
     let started = start_first_turn(&mut runtime);
@@ -158,7 +158,7 @@ fn repeated_browser_helper_failure_is_reported_once_per_session() {
         started.events(),
         [AdapterEvent::Turn { .. }, AdapterEvent::Error(_)]
     ));
-    let later = runtime.ingest(&failed(), &Mapper).unwrap();
+    let later = runtime.ingest(&failed(), &MAPPER).unwrap();
     assert!(matches!(later.events(), [AdapterEvent::IgnoredLate]));
 }
 
@@ -190,7 +190,7 @@ fn browser_failure_before_first_prompt_is_reported_once_after_turn_bind() {
     }));
     let (_, diagnostics) = sage_test_support::test_diagnostics::capture_diagnostics(|| {
         for _ in 0..2 {
-            let early = runtime.ingest(&failed, &Mapper).unwrap();
+            let early = runtime.ingest(&failed, &MAPPER).unwrap();
             assert!(matches!(early.events(), [AdapterEvent::IgnoredLate]));
         }
         let started = start_first_turn(&mut runtime);
@@ -240,9 +240,9 @@ fn browser_startup_warning_is_emitted_once_for_accepted_failure() {
         }))
     };
     let (_, diagnostics) = sage_test_support::test_diagnostics::capture_diagnostics(|| {
-        assert!(runtime.ingest(&failure("foreign-thread"), &Mapper).is_err());
-        runtime.ingest(&failure("thread-1"), &Mapper).unwrap();
-        runtime.ingest(&failure("thread-1"), &Mapper).unwrap();
+        assert!(runtime.ingest(&failure("foreign-thread"), &MAPPER).is_err());
+        runtime.ingest(&failure("thread-1"), &MAPPER).unwrap();
+        runtime.ingest(&failure("thread-1"), &MAPPER).unwrap();
         start_first_turn(&mut runtime);
     });
     assert_eq!(
@@ -268,7 +268,7 @@ fn browser_helper_failure_for_a_foreign_thread_is_rejected() {
                 "threadId": "foreign-thread"
             }
         })),
-        &Mapper,
+        &MAPPER,
     );
     assert!(foreign.is_err());
 }

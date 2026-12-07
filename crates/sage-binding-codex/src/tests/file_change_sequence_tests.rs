@@ -77,7 +77,7 @@ fn completed_file_change_notification_has_journal_compatible_shape() {
         "threadId":"thread-1","turn":{"id":"turn-1","status":"inProgress"}
     }});
     adapter
-        .ingest(&serde_json::to_vec(&turn).unwrap(), &Mapper)
+        .ingest(&serde_json::to_vec(&turn).unwrap(), &MAPPER)
         .unwrap();
 
     let file = json!({"method":"item/completed","params":{
@@ -87,7 +87,7 @@ fn completed_file_change_notification_has_journal_compatible_shape() {
         }
     }});
     let IngressDisposition::Events(events) = adapter
-        .ingest(&serde_json::to_vec(&file).unwrap(), &Mapper)
+        .ingest(&serde_json::to_vec(&file).unwrap(), &MAPPER)
         .unwrap()
     else {
         panic!("expected file change event");
@@ -127,7 +127,7 @@ fn a_declined_or_failed_file_change_settles_its_diff_without_an_edit_row() {
             "threadId":"thread-1","turn":{"id":"turn-1","status":"inProgress"}
         }});
         adapter
-            .ingest(&serde_json::to_vec(&turn).unwrap(), &Mapper)
+            .ingest(&serde_json::to_vec(&turn).unwrap(), &MAPPER)
             .unwrap();
         let file = json!({"method":"item/completed","params":{
             "threadId":"thread-1","turnId":"turn-1","item":{
@@ -136,7 +136,7 @@ fn a_declined_or_failed_file_change_settles_its_diff_without_an_edit_row() {
             }
         }});
         let IngressDisposition::Events(events) = adapter
-            .ingest(&serde_json::to_vec(&file).unwrap(), &Mapper)
+            .ingest(&serde_json::to_vec(&file).unwrap(), &MAPPER)
             .unwrap()
         else {
             panic!("expected file change event");
@@ -164,7 +164,7 @@ fn a_file_change_id_too_long_for_the_edit_row_still_settles_its_diff() {
         "threadId":"thread-1","turn":{"id":"turn-1","status":"inProgress"}
     }});
     adapter
-        .ingest(&serde_json::to_vec(&turn).unwrap(), &Mapper)
+        .ingest(&serde_json::to_vec(&turn).unwrap(), &MAPPER)
         .unwrap();
     let file = json!({"method":"item/completed","params":{
         "threadId":"thread-1","turnId":"turn-1","item":{
@@ -173,7 +173,7 @@ fn a_file_change_id_too_long_for_the_edit_row_still_settles_its_diff() {
         }
     }});
     let IngressDisposition::Events(events) = adapter
-        .ingest(&serde_json::to_vec(&file).unwrap(), &Mapper)
+        .ingest(&serde_json::to_vec(&file).unwrap(), &MAPPER)
         .unwrap()
     else {
         panic!("expected file change event");

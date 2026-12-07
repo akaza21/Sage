@@ -3,8 +3,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use uuid::Uuid;
-
 use super::filesystem::{cleanup_failed_save_with, read_editable_bytes, temporary_contract_path};
 use super::*;
 use crate::editor_runtime::coordination::{EditorOperationCoordinator, EditorOperationKind};
@@ -13,25 +11,25 @@ use crate::project_registry::create::ProjectCreateStore;
 use sage_domain::editor::{
     BufferRebaseRequest, BufferSnapshotRequest, DocumentVersion, EditorBufferVersion,
 };
+use sage_test_support::temp_dir::TestTempDir;
 use sage_workspace::MAX_EDITABLE_BYTES;
 
 struct Fixture {
-    root: PathBuf,
-    workspace: Workspace,
     database: Option<Database>,
+    workspace: Workspace,
+    root: TestTempDir,
 }
 
 impl Fixture {
     fn new() -> Self {
-        let root = std::env::temp_dir().join(format!("sage-editor-{}", Uuid::new_v4()));
-        fs::create_dir_all(&root).unwrap();
+        let root = TestTempDir::new("sage-editor");
         let database = crate::database::open_database(&root.join("sage.db")).unwrap();
         let project = database.create_project_with_chat(&root).unwrap();
         let workspace = Workspace::open(&project.id, &project.roots[0].id, &root).unwrap();
         Self {
-            root,
-            workspace,
             database: Some(database),
+            workspace,
+            root,
         }
     }
 
@@ -45,6 +43,14 @@ impl Fixture {
             fs::create_dir_all(parent).unwrap();
         }
         fs::write(absolute, content).unwrap();
+    }
+
+    fn read(&self, path: &str) -> Vec<u8> {
+        fs::read(self.root.join(path)).unwrap()
+    }
+
+    fn remove(&self, path: &str) {
+        fs::remove_file(self.root.join(path)).unwrap();
     }
 
     fn reopen_database(&mut self) {
@@ -64,12 +70,8 @@ impl Fixture {
     }
 
     fn buffer(&self, path: &str) -> Option<PersistedEditorBuffer> {
-        let resource = ResourceRef {
-            root_id: self.workspace.root_id().into(),
-            relative_path: path.into(),
-        };
         self.database()
-            .editor_buffer(self.workspace.project_id(), &resource)
+            .editor_buffer(self.workspace.project_id(), &self.resource_unchecked(path))
             .unwrap()
     }
 
@@ -78,12 +80,118 @@ impl Fixture {
             .dirty_editor_buffers(self.workspace.project_id(), None)
             .unwrap()
     }
-}
 
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        drop(self.database.take());
-        let _ = fs::remove_dir_all(&self.root);
+    fn open(&self, path: &str) -> AppResult<EditorDocument> {
+        open_document(
+            self.database(),
+            &self.workspace,
+            &self.resource_unchecked(path),
+        )
+    }
+
+    fn snapshot(
+        &self,
+        document: &EditorDocument,
+        content: impl Into<String>,
+        revision: u64,
+    ) -> AppResult<BufferSnapshotAck> {
+        let request = snapshot_request(document, content, revision);
+        snapshot_buffer(self.database(), &self.workspace, request)
+    }
+
+    fn dirty(&self, path: &str, base: &[u8], content: &str) -> EditorDocument {
+        self.write(path, base);
+        let opened = self.open(path).unwrap();
+        self.snapshot(&opened, content, 1).unwrap();
+        opened
+    }
+
+    fn save(&self, path: &str) -> AppResult<EditorSaveResult> {
+        save_document(
+            self.database(),
+            &self.workspace,
+            &self.resource_unchecked(path),
+        )
+    }
+
+    fn save_with(
+        &self,
+        path: &str,
+        observe: impl FnMut(SaveStage) -> std::io::Result<()>,
+    ) -> AppResult<EditorSaveResult> {
+        save_document_with(
+            self.database(),
+            &self.workspace,
+            &self.resource(path),
+            observe,
+        )
+    }
+
+    fn save_formatted(&self, path: &str) -> AppResult<EditorSaveResult> {
+        let options = crate::editor_runtime::content::SaveFormatOptions {
+            trim_trailing_whitespace: true,
+            insert_final_newline: true,
+        };
+        save_document_with_options(
+            self.database(),
+            &self.workspace,
+            &self.resource(path),
+            options,
+        )
+    }
+
+    fn discard(&self, path: &str) -> AppResult<EditorDocument> {
+        discard_document(
+            self.database(),
+            &self.workspace,
+            &self.resource_unchecked(path),
+        )
+    }
+
+    fn revert(&self, path: &str) -> AppResult<EditorDocument> {
+        revert_document(
+            self.database(),
+            &self.workspace,
+            &self.resource_unchecked(path),
+        )
+    }
+
+    fn rebase(
+        &self,
+        document: &EditorDocument,
+        expected_disk: DocumentVersion,
+        content: &str,
+        revision: u64,
+    ) -> AppResult<EditorSaveResult> {
+        let request = rebase_request(document, expected_disk, content, revision);
+        rebase_buffer(self.database(), &self.workspace, request)
+    }
+
+    fn create_with(
+        &self,
+        path: &str,
+        before_rename: impl FnOnce() -> std::io::Result<()>,
+    ) -> AppResult<EditorSaveResult> {
+        let buffer = self.buffer(path).unwrap();
+        super::absent::create_document_with(
+            self.database(),
+            &self.workspace,
+            self.resource_unchecked(path),
+            buffer,
+            before_rename,
+        )
+    }
+
+    fn pending_temp(&self, path: &str) -> String {
+        let temp_path = temporary_contract_path(path).unwrap();
+        self.database()
+            .set_editor_pending_temp(
+                self.workspace.project_id(),
+                &self.resource(path),
+                &temp_path,
+            )
+            .unwrap();
+        temp_path
     }
 }
 
@@ -98,37 +206,6 @@ fn snapshot_request(
         line_ending: document.line_ending.clone(),
         content: content.into(),
         revision,
-    }
-}
-
-fn open_document(
-    database: &Database,
-    workspace: &Workspace,
-    path: &str,
-) -> AppResult<EditorDocument> {
-    super::open_document(database, workspace, &spelled(workspace, path))
-}
-
-fn save_document(
-    database: &Database,
-    workspace: &Workspace,
-    path: &str,
-) -> AppResult<EditorSaveResult> {
-    super::save_document(database, workspace, &spelled(workspace, path))
-}
-
-fn discard_document(
-    database: &Database,
-    workspace: &Workspace,
-    path: &str,
-) -> AppResult<EditorDocument> {
-    super::discard_document(database, workspace, &spelled(workspace, path))
-}
-
-fn spelled(workspace: &Workspace, path: &str) -> ResourceRef {
-    ResourceRef {
-        root_id: workspace.root_id().into(),
-        relative_path: path.into(),
     }
 }
 
@@ -152,66 +229,38 @@ fn sqlite_sidecar_path_preserves_the_database_filename() {
 fn unicode_crlf_round_trips_and_successful_save_cleans_temp() {
     let fixture = Fixture::new();
     let path = "notes/unicode.txt";
-    fixture.write(path, "héllo\r\n世界\r\n".as_bytes());
-    let permissions_before = fs::metadata(fixture.root.join(path))
-        .unwrap()
-        .permissions()
-        .readonly();
-    let opened = open_document(fixture.database(), &fixture.workspace, path).unwrap();
-
-    assert_eq!(opened.line_ending, "crlf");
-    assert_eq!(opened.buffer.content, "héllo\n世界\n");
-    snapshot_buffer(
-        fixture.database(),
-        &fixture.workspace,
-        snapshot_request(&opened, "héllo\n世界!\n", 1),
-    )
-    .unwrap();
-    let result = save_document(fixture.database(), &fixture.workspace, path).unwrap();
-
-    assert_eq!(result.outcome, "saved");
-    assert!(!result.document.dirty);
-    assert_eq!(
-        fs::read(fixture.root.join(path)).unwrap(),
-        "héllo\r\n世界!\r\n".as_bytes()
-    );
-    assert_eq!(
+    let readonly = || {
         fs::metadata(fixture.root.join(path))
             .unwrap()
             .permissions()
-            .readonly(),
-        permissions_before
-    );
-    assert!(
-        fs::read_dir(fixture.root.join("notes"))
-            .unwrap()
-            .all(|entry| !entry
-                .unwrap()
-                .file_name()
-                .to_string_lossy()
-                .contains(".sage-"))
-    );
+            .readonly()
+    };
+    let opened = fixture.dirty(path, "héllo\r\n世界\r\n".as_bytes(), "héllo\n世界!\n");
+    let permissions_before = readonly();
+
+    assert_eq!(opened.line_ending, "crlf");
+    assert_eq!(opened.buffer.content, "héllo\n世界\n");
+    let result = fixture.save(path).unwrap();
+
+    assert_eq!(result.outcome, "saved");
+    assert!(!result.document.dirty);
+    assert_eq!(fixture.read(path), "héllo\r\n世界!\r\n".as_bytes());
+    assert_eq!(readonly(), permissions_before);
+    assert_eq!(temp_entries(&fixture.root.join("notes")), 0);
 }
 
 #[test]
 fn same_size_rapid_external_change_blocks_save_and_preserves_buffer() {
     let fixture = Fixture::new();
     let path = "same-size.txt";
-    fixture.write(path, b"alpha\n");
-    let opened = open_document(fixture.database(), &fixture.workspace, path).unwrap();
-    snapshot_buffer(
-        fixture.database(),
-        &fixture.workspace,
-        snapshot_request(&opened, "gamma\n", 1),
-    )
-    .unwrap();
+    fixture.dirty(path, b"alpha\n", "gamma\n");
     fixture.write(path, b"bravo\n");
 
-    let result = save_document(fixture.database(), &fixture.workspace, path).unwrap();
+    let result = fixture.save(path).unwrap();
 
     assert_eq!(result.outcome, "conflict");
     assert!(result.document.conflict.is_some());
-    assert_eq!(fs::read(fixture.root.join(path)).unwrap(), b"bravo\n");
+    assert_eq!(fixture.read(path), b"bravo\n");
     assert_eq!(fixture.buffer(path).unwrap().content, "gamma\n");
 }
 
@@ -220,16 +269,11 @@ fn restart_recovers_an_unsaved_buffer() {
     let mut fixture = Fixture::new();
     let path = "restart.txt";
     fixture.write(path, b"base\n");
-    let opened = open_document(fixture.database(), &fixture.workspace, path).unwrap();
-    snapshot_buffer(
-        fixture.database(),
-        &fixture.workspace,
-        snapshot_request(&opened, "unsaved λ\n", 4),
-    )
-    .unwrap();
+    let opened = fixture.open(path).unwrap();
+    fixture.snapshot(&opened, "unsaved λ\n", 4).unwrap();
 
     fixture.reopen_database();
-    let recovered = open_document(fixture.database(), &fixture.workspace, path).unwrap();
+    let recovered = fixture.open(path).unwrap();
 
     assert!(recovered.dirty);
     assert_eq!(recovered.buffer.revision, 4);
@@ -242,17 +286,10 @@ fn restart_recovers_an_unsaved_buffer() {
 fn discard_restores_the_current_disk_projection() {
     let fixture = Fixture::new();
     let path = "discard.txt";
-    fixture.write(path, b"base\n");
-    let opened = open_document(fixture.database(), &fixture.workspace, path).unwrap();
-    snapshot_buffer(
-        fixture.database(),
-        &fixture.workspace,
-        snapshot_request(&opened, "dirty\n", 1),
-    )
-    .unwrap();
+    fixture.dirty(path, b"base\n", "dirty\n");
     fixture.write(path, b"other\n");
 
-    let discarded = discard_document(fixture.database(), &fixture.workspace, path).unwrap();
+    let discarded = fixture.discard(path).unwrap();
 
     assert!(!discarded.dirty);
     assert_eq!(discarded.buffer.content, "other\n");
@@ -262,14 +299,9 @@ fn discard_restores_the_current_disk_projection() {
 #[test]
 fn discard_of_a_deleted_file_drops_its_recovery_buffer() {
     let fixture = dirty_fixture("discard-missing.txt", b"base\n", "dirty\n");
-    fs::remove_file(fixture.root.join("discard-missing.txt")).unwrap();
+    fixture.remove("discard-missing.txt");
 
-    let discarded = discard_document(
-        fixture.database(),
-        &fixture.workspace,
-        "discard-missing.txt",
-    )
-    .unwrap();
+    let discarded = fixture.discard("discard-missing.txt").unwrap();
 
     assert!(!discarded.dirty);
     assert_eq!(discarded.conflict.unwrap().kind, "deleted");
@@ -281,19 +313,9 @@ fn stale_snapshot_revision_cannot_replace_newer_durable_content() {
     let fixture = Fixture::new();
     let path = "revision.txt";
     fixture.write(path, b"base\n");
-    let opened = open_document(fixture.database(), &fixture.workspace, path).unwrap();
-    snapshot_buffer(
-        fixture.database(),
-        &fixture.workspace,
-        snapshot_request(&opened, "newer\n", 2),
-    )
-    .unwrap();
-    let stale = snapshot_buffer(
-        fixture.database(),
-        &fixture.workspace,
-        snapshot_request(&opened, "stale\n", 1),
-    )
-    .unwrap();
+    let opened = fixture.open(path).unwrap();
+    fixture.snapshot(&opened, "newer\n", 2).unwrap();
+    let stale = fixture.snapshot(&opened, "stale\n", 1).unwrap();
 
     assert_eq!(stale.revision, 2);
     assert_eq!(fixture.buffer(path).unwrap().content, "newer\n");
@@ -304,20 +326,10 @@ fn delayed_clean_snapshot_cannot_delete_newer_dirty_content() {
     let fixture = Fixture::new();
     let path = "clean-revision.txt";
     fixture.write(path, b"base\n");
-    let opened = open_document(fixture.database(), &fixture.workspace, path).unwrap();
-    snapshot_buffer(
-        fixture.database(),
-        &fixture.workspace,
-        snapshot_request(&opened, "newer\n", 2),
-    )
-    .unwrap();
+    let opened = fixture.open(path).unwrap();
+    fixture.snapshot(&opened, "newer\n", 2).unwrap();
 
-    let stale_clean = snapshot_buffer(
-        fixture.database(),
-        &fixture.workspace,
-        snapshot_request(&opened, "base\n", 1),
-    )
-    .unwrap();
+    let stale_clean = fixture.snapshot(&opened, "base\n", 1).unwrap();
 
     assert_eq!(stale_clean.revision, 2);
     assert!(stale_clean.dirty);
@@ -330,31 +342,23 @@ fn delayed_clean_snapshot_cannot_delete_newer_dirty_content() {
 fn delayed_snapshot_cannot_resurrect_after_successful_save() {
     let fixture = Fixture::new();
     let path = "save-race.txt";
-    fixture.write(path, b"base\n");
-    let opened = open_document(fixture.database(), &fixture.workspace, path).unwrap();
-    snapshot_buffer(
-        fixture.database(),
-        &fixture.workspace,
-        snapshot_request(&opened, "saved\n", 1),
-    )
-    .unwrap();
-    let delayed_request = snapshot_request(&opened, "stale\n", 2);
+    let opened = fixture.dirty(path, b"base\n", "saved\n");
     let operations = EditorOperationCoordinator::default();
     let delayed_ticket = operations.issue_ticket().unwrap();
     let save_ticket = operations.issue_ticket().unwrap();
 
     let saved = operations
         .execute(save_ticket, EditorOperationKind::Terminal, || {
-            save_document(fixture.database(), &fixture.workspace, path)
+            fixture.save(path)
         })
         .unwrap();
     let delayed = operations.execute(delayed_ticket, EditorOperationKind::Snapshot, || {
-        snapshot_buffer(fixture.database(), &fixture.workspace, delayed_request)
+        fixture.snapshot(&opened, "stale\n", 2)
     });
 
     assert_eq!(saved.outcome, "saved");
     assert!(matches!(delayed, Err(AppError::InvalidRequest(_))));
-    assert_eq!(fs::read(fixture.root.join(path)).unwrap(), b"saved\n");
+    assert_eq!(fixture.read(path), b"saved\n");
     assert!(fixture.buffer(path).is_none());
 }
 
@@ -362,30 +366,22 @@ fn delayed_snapshot_cannot_resurrect_after_successful_save() {
 fn delayed_snapshot_cannot_resurrect_after_discard() {
     let fixture = Fixture::new();
     let path = "discard-race.txt";
-    fixture.write(path, b"base\n");
-    let opened = open_document(fixture.database(), &fixture.workspace, path).unwrap();
-    snapshot_buffer(
-        fixture.database(),
-        &fixture.workspace,
-        snapshot_request(&opened, "dirty\n", 1),
-    )
-    .unwrap();
-    let delayed_request = snapshot_request(&opened, "stale\n", 2);
+    let opened = fixture.dirty(path, b"base\n", "dirty\n");
     let operations = EditorOperationCoordinator::default();
     let delayed_ticket = operations.issue_ticket().unwrap();
     let discard_ticket = operations.issue_ticket().unwrap();
 
     operations
         .execute(discard_ticket, EditorOperationKind::Terminal, || {
-            discard_document(fixture.database(), &fixture.workspace, path)
+            fixture.discard(path)
         })
         .unwrap();
     let delayed = operations.execute(delayed_ticket, EditorOperationKind::Snapshot, || {
-        snapshot_buffer(fixture.database(), &fixture.workspace, delayed_request)
+        fixture.snapshot(&opened, "stale\n", 2)
     });
 
     assert!(matches!(delayed, Err(AppError::InvalidRequest(_))));
-    assert_eq!(fs::read(fixture.root.join(path)).unwrap(), b"base\n");
+    assert_eq!(fixture.read(path), b"base\n");
     assert!(fixture.buffer(path).is_none());
 }
 
@@ -394,14 +390,10 @@ fn snapshot_without_a_durable_row_rejects_a_changed_disk_base() {
     let fixture = Fixture::new();
     let path = "missing-row.txt";
     fixture.write(path, b"base\n");
-    let opened = open_document(fixture.database(), &fixture.workspace, path).unwrap();
+    let opened = fixture.open(path).unwrap();
     fixture.write(path, b"external\n");
 
-    let result = snapshot_buffer(
-        fixture.database(),
-        &fixture.workspace,
-        snapshot_request(&opened, "stale\n", 1),
-    );
+    let result = fixture.snapshot(&opened, "stale\n", 1);
 
     assert!(matches!(result, Err(AppError::InvalidRequest(_))));
     assert!(fixture.buffer(path).is_none());
@@ -411,23 +403,8 @@ fn snapshot_without_a_durable_row_rejects_a_changed_disk_base() {
 fn recovery_removes_pre_replace_temp_and_keeps_dirty_buffer() {
     let fixture = Fixture::new();
     let path = "pre-replace.txt";
-    fixture.write(path, b"base\n");
-    let opened = open_document(fixture.database(), &fixture.workspace, path).unwrap();
-    snapshot_buffer(
-        fixture.database(),
-        &fixture.workspace,
-        snapshot_request(&opened, "dirty\n", 1),
-    )
-    .unwrap();
-    let temp_path = temporary_contract_path(path).unwrap();
-    fixture
-        .database()
-        .set_editor_pending_temp(
-            fixture.workspace.project_id(),
-            &fixture.resource(path),
-            &temp_path,
-        )
-        .unwrap();
+    fixture.dirty(path, b"base\n", "dirty\n");
+    let temp_path = fixture.pending_temp(path);
     fixture.write(&temp_path, b"dirty\n");
 
     recover_pending_saves(fixture.database(), &fixture.workspace).unwrap();
@@ -442,23 +419,8 @@ fn recovery_removes_pre_replace_temp_and_keeps_dirty_buffer() {
 fn recovery_finalizes_a_post_replace_save() {
     let fixture = Fixture::new();
     let path = "post-replace.txt";
-    fixture.write(path, b"base\n");
-    let opened = open_document(fixture.database(), &fixture.workspace, path).unwrap();
-    snapshot_buffer(
-        fixture.database(),
-        &fixture.workspace,
-        snapshot_request(&opened, "saved\n", 1),
-    )
-    .unwrap();
-    let temp_path = temporary_contract_path(path).unwrap();
-    fixture
-        .database()
-        .set_editor_pending_temp(
-            fixture.workspace.project_id(),
-            &fixture.resource(path),
-            &temp_path,
-        )
-        .unwrap();
+    fixture.dirty(path, b"base\n", "saved\n");
+    let temp_path = fixture.pending_temp(path);
     fixture.write(&temp_path, b"saved\n");
     fixture.write(path, b"saved\n");
 
@@ -472,49 +434,31 @@ fn recovery_finalizes_a_post_replace_save() {
 fn failed_temp_removal_keeps_recovery_record_until_absence_is_known() {
     let fixture = Fixture::new();
     let path = "cleanup-failure.txt";
-    fixture.write(path, b"base\n");
-    let opened = open_document(fixture.database(), &fixture.workspace, path).unwrap();
-    snapshot_buffer(
-        fixture.database(),
-        &fixture.workspace,
-        snapshot_request(&opened, "dirty\n", 1),
-    )
-    .unwrap();
-    let temp_path = temporary_contract_path(path).unwrap();
-    fixture
-        .database()
-        .set_editor_pending_temp(
+    fixture.dirty(path, b"base\n", "dirty\n");
+    let temp_path = fixture.pending_temp(path);
+    let absolute_temp = fixture.root.join(&temp_path);
+    let cleanup = |remove: fn(&Path) -> std::io::Result<()>| {
+        cleanup_failed_save_with(
+            fixture.database(),
             fixture.workspace.project_id(),
             &fixture.resource(path),
-            &temp_path,
-        )
-        .unwrap();
-    let absolute_temp = fixture.root.join(&temp_path);
+            &absolute_temp,
+            remove,
+        );
+    };
 
-    cleanup_failed_save_with(
-        fixture.database(),
-        fixture.workspace.project_id(),
-        &fixture.resource(path),
-        &absolute_temp,
-        |_| {
-            Err(std::io::Error::new(
-                std::io::ErrorKind::PermissionDenied,
-                "injected removal failure",
-            ))
-        },
-    );
+    cleanup(|_| {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "injected removal failure",
+        ))
+    });
     assert_eq!(
         fixture.buffer(path).unwrap().pending_temp_path.as_deref(),
         Some(temp_path.as_str())
     );
 
-    cleanup_failed_save_with(
-        fixture.database(),
-        fixture.workspace.project_id(),
-        &fixture.resource(path),
-        &absolute_temp,
-        |_| Err(std::io::Error::from(std::io::ErrorKind::NotFound)),
-    );
+    cleanup(|_| Err(std::io::Error::from(std::io::ErrorKind::NotFound)));
     assert!(fixture.buffer(path).unwrap().pending_temp_path.is_none());
 }
 
@@ -524,18 +468,14 @@ fn oversized_file_and_buffer_are_rejected() {
     let path = "oversized.txt";
     fixture.write(path, &vec![b'a'; MAX_EDITABLE_BYTES as usize + 1]);
     assert!(matches!(
-        open_document(fixture.database(), &fixture.workspace, path),
+        fixture.open(path),
         Err(AppError::ResourceLimit(_))
     ));
 
     fixture.write(path, b"base");
-    let opened = open_document(fixture.database(), &fixture.workspace, path).unwrap();
+    let opened = fixture.open(path).unwrap();
     assert!(matches!(
-        snapshot_buffer(
-            fixture.database(),
-            &fixture.workspace,
-            snapshot_request(&opened, "a".repeat(MAX_EDITABLE_BYTES as usize + 1), 1)
-        ),
+        fixture.snapshot(&opened, "a".repeat(MAX_EDITABLE_BYTES as usize + 1), 1),
         Err(AppError::ResourceLimit(_))
     ));
     assert!(fixture.buffer(path).is_none());
@@ -580,14 +520,7 @@ fn held_read_rejects_a_file_that_grows_after_its_metadata_check() {
 
 fn dirty_fixture(path: &str, base: &[u8], dirty: &str) -> Fixture {
     let fixture = Fixture::new();
-    fixture.write(path, base);
-    let opened = open_document(fixture.database(), &fixture.workspace, path).unwrap();
-    snapshot_buffer(
-        fixture.database(),
-        &fixture.workspace,
-        snapshot_request(&opened, dirty, 1),
-    )
-    .unwrap();
+    fixture.dirty(path, base, dirty);
     fixture
 }
 
@@ -612,14 +545,17 @@ fn assert_failed_save_kept_buffer(fixture: &Fixture, path: &str, dirty: &str, di
     assert_eq!(temp_entries(directory), 0);
 }
 
+fn at(
+    stage: SaveStage,
+    mut action: impl FnMut() -> std::io::Result<()>,
+) -> impl FnMut(SaveStage) -> std::io::Result<()> {
+    move |current| if current == stage { action() } else { Ok(()) }
+}
+
 fn fail_at(stage: SaveStage) -> impl FnMut(SaveStage) -> std::io::Result<()> {
-    move |current| {
-        if current == stage {
-            Err(std::io::Error::other("injected save failure"))
-        } else {
-            Ok(())
-        }
-    }
+    at(stage, || {
+        Err(std::io::Error::other("injected save failure"))
+    })
 }
 
 #[test]
@@ -627,15 +563,10 @@ fn save_failing_partway_through_the_temp_write_removes_it_and_keeps_the_target()
     let path = "partial.txt";
     let fixture = dirty_fixture(path, b"base\n", "dirty\n");
 
-    let result = save_document_with(
-        fixture.database(),
-        &fixture.workspace,
-        &fixture.resource(path),
-        fail_at(SaveStage::TempWritten),
-    );
+    let result = fixture.save_with(path, fail_at(SaveStage::TempWritten));
 
     assert!(matches!(result, Err(AppError::Io(_))));
-    assert_eq!(fs::read(fixture.root.join(path)).unwrap(), b"base\n");
+    assert_eq!(fixture.read(path), b"base\n");
     assert_failed_save_kept_buffer(&fixture, path, "dirty\n", &fixture.root);
 }
 
@@ -645,22 +576,17 @@ fn save_whose_replace_fails_after_the_temp_exists_removes_it_and_keeps_the_targe
     let fixture = dirty_fixture(path, b"base\n", "dirty\n");
     let mut temp_existed = false;
 
-    let result = save_document_with(
-        fixture.database(),
-        &fixture.workspace,
-        &fixture.resource(path),
-        |stage| {
-            if stage != SaveStage::BeforeReplace {
-                return Ok(());
-            }
+    let result = fixture.save_with(
+        path,
+        at(SaveStage::BeforeReplace, || {
             temp_existed = temp_entries(&fixture.root) == 1;
             Err(std::io::Error::other("injected replace failure"))
-        },
+        }),
     );
 
     assert!(temp_existed);
     assert!(matches!(result, Err(AppError::Io(_))));
-    assert_eq!(fs::read(fixture.root.join(path)).unwrap(), b"base\n");
+    assert_eq!(fixture.read(path), b"base\n");
     assert_failed_save_kept_buffer(&fixture, path, "dirty\n", &fixture.root);
 }
 
@@ -678,7 +604,7 @@ fn read_refuses_a_target_or_parent_swapped_for_a_symlink_after_resolution() {
     fixture.resource("doc.txt");
     fixture.resource("dir/doc.txt");
 
-    fs::remove_file(fixture.root.join("doc.txt")).unwrap();
+    fixture.remove("doc.txt");
     symlink(outside.join("doc.txt"), fixture.root.join("doc.txt")).unwrap();
     assert!(read_disk_document(&fixture.workspace, "doc.txt").is_err());
 
@@ -699,17 +625,12 @@ fn save_refuses_a_target_swapped_for_a_symlink_just_before_the_replace() {
     let outside = fixture.root.with_extension("outside.txt");
     fs::write(&outside, b"base\n").unwrap();
 
-    let result = save_document_with(
-        fixture.database(),
-        &fixture.workspace,
-        &fixture.resource(path),
-        |stage| {
-            if stage == SaveStage::BeforeReplace {
-                fs::remove_file(fixture.root.join(path))?;
-                symlink(&outside, fixture.root.join(path))?;
-            }
-            Ok(())
-        },
+    let result = fixture.save_with(
+        path,
+        at(SaveStage::BeforeReplace, || {
+            fs::remove_file(fixture.root.join(path))?;
+            symlink(&outside, fixture.root.join(path))
+        }),
     );
 
     assert!(result.is_err());
@@ -726,33 +647,31 @@ fn swap_parent_for_link(root: &Path, outside: &Path) -> std::io::Result<()> {
 }
 
 #[cfg(unix)]
+fn outside_with_base_doc(fixture: &Fixture) -> PathBuf {
+    let outside = fixture.root.with_extension("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("doc.txt"), b"base\n").unwrap();
+    outside
+}
+
+#[cfg(unix)]
 #[test]
 fn save_refuses_a_parent_swapped_after_it_is_held() {
     let path = "dir/doc.txt";
     let fixture = dirty_fixture(path, b"base\n", "dirty\n");
-    let outside = fixture.root.with_extension("outside");
-    fs::create_dir_all(&outside).unwrap();
-    fs::write(outside.join("doc.txt"), b"base\n").unwrap();
+    let outside = outside_with_base_doc(&fixture);
 
-    let result = save_document_with(
-        fixture.database(),
-        &fixture.workspace,
-        &fixture.resource(path),
-        |stage| {
-            if stage == SaveStage::ParentHeld {
-                swap_parent_for_link(&fixture.root, &outside)?;
-            }
-            Ok(())
-        },
+    let result = fixture.save_with(
+        path,
+        at(SaveStage::ParentHeld, || {
+            swap_parent_for_link(&fixture.root, &outside)
+        }),
     );
 
     assert!(result.is_err());
     assert_eq!(fs::read(outside.join("doc.txt")).unwrap(), b"base\n");
     assert_eq!(fs::read_dir(&outside).unwrap().count(), 1);
-    assert_eq!(
-        fs::read(fixture.root.join("dir-held/doc.txt")).unwrap(),
-        b"base\n"
-    );
+    assert_eq!(fixture.read("dir-held/doc.txt"), b"base\n");
     assert_failed_save_kept_buffer(&fixture, path, "dirty\n", &fixture.root.join("dir-held"));
     fs::remove_dir_all(outside).unwrap();
 }
@@ -762,27 +681,17 @@ fn save_refuses_a_parent_swapped_after_it_is_held() {
 fn save_reports_a_parent_swapped_after_the_replace_and_keeps_the_buffer() {
     let path = "dir/doc.txt";
     let fixture = dirty_fixture(path, b"base\n", "dirty\n");
-    let outside = fixture.root.with_extension("outside");
-    fs::create_dir_all(&outside).unwrap();
-    fs::write(outside.join("doc.txt"), b"base\n").unwrap();
+    let outside = outside_with_base_doc(&fixture);
 
-    let result = save_document_with(
-        fixture.database(),
-        &fixture.workspace,
-        &fixture.resource(path),
-        |stage| {
-            if stage == SaveStage::AfterReplace {
-                swap_parent_for_link(&fixture.root, &outside)?;
-            }
-            Ok(())
-        },
+    let result = fixture.save_with(
+        path,
+        at(SaveStage::AfterReplace, || {
+            swap_parent_for_link(&fixture.root, &outside)
+        }),
     );
 
     assert!(matches!(result, Err(AppError::InvalidRequest(_))));
-    assert_eq!(
-        fs::read(fixture.root.join("dir-held/doc.txt")).unwrap(),
-        b"dirty\n"
-    );
+    assert_eq!(fixture.read("dir-held/doc.txt"), b"dirty\n");
     assert_eq!(fs::read(outside.join("doc.txt")).unwrap(), b"base\n");
     assert_eq!(fs::read_dir(&outside).unwrap().count(), 1);
     assert_failed_save_kept_buffer(&fixture, path, "dirty\n", &fixture.root.join("dir-held"));
@@ -794,21 +703,16 @@ fn save_keeps_the_buffer_when_the_target_is_replaced_after_the_replace() {
     let path = "replaced.txt";
     let fixture = dirty_fixture(path, b"base\n", "dirty\n");
 
-    let result = save_document_with(
-        fixture.database(),
-        &fixture.workspace,
-        &fixture.resource(path),
-        |stage| {
-            if stage == SaveStage::AfterReplace {
-                fs::remove_file(fixture.root.join(path))?;
-                fs::write(fixture.root.join(path), b"other\n")?;
-            }
-            Ok(())
-        },
+    let result = fixture.save_with(
+        path,
+        at(SaveStage::AfterReplace, || {
+            fs::remove_file(fixture.root.join(path))?;
+            fs::write(fixture.root.join(path), b"other\n")
+        }),
     );
 
     assert!(matches!(result, Err(AppError::InvalidRequest(_))));
-    assert_eq!(fs::read(fixture.root.join(path)).unwrap(), b"other\n");
+    assert_eq!(fixture.read(path), b"other\n");
     assert_failed_save_kept_buffer(&fixture, path, "dirty\n", &fixture.root);
 }
 
@@ -819,20 +723,15 @@ fn save_keeps_the_buffer_when_identical_bytes_replace_the_installed_file() {
     let replacement = fixture.root.join("replacement.txt");
     fs::write(&replacement, b"dirty\n").unwrap();
 
-    let result = save_document_with(
-        fixture.database(),
-        &fixture.workspace,
-        &fixture.resource(path),
-        |stage| {
-            if stage == SaveStage::AfterReplace {
-                fs::rename(&replacement, fixture.root.join(path))?;
-            }
-            Ok(())
-        },
+    let result = fixture.save_with(
+        path,
+        at(SaveStage::AfterReplace, || {
+            fs::rename(&replacement, fixture.root.join(path))
+        }),
     );
 
     assert!(matches!(result, Err(AppError::InvalidRequest(_))));
-    assert_eq!(fs::read(fixture.root.join(path)).unwrap(), b"dirty\n");
+    assert_eq!(fixture.read(path), b"dirty\n");
     assert_failed_save_kept_buffer(&fixture, path, "dirty\n", &fixture.root);
 }
 
@@ -841,16 +740,11 @@ fn save_keeps_the_buffer_when_the_target_is_deleted_after_the_replace() {
     let path = "deleted.txt";
     let fixture = dirty_fixture(path, b"base\n", "dirty\n");
 
-    let result = save_document_with(
-        fixture.database(),
-        &fixture.workspace,
-        &fixture.resource(path),
-        |stage| {
-            if stage == SaveStage::AfterReplace {
-                fs::remove_file(fixture.root.join(path))?;
-            }
-            Ok(())
-        },
+    let result = fixture.save_with(
+        path,
+        at(SaveStage::AfterReplace, || {
+            fs::remove_file(fixture.root.join(path))
+        }),
     );
 
     assert!(matches!(result, Err(AppError::InvalidRequest(_))));
@@ -864,23 +758,15 @@ fn save_keeps_the_buffer_when_the_parent_is_renamed_before_verification() {
     let path = "dir/doc.txt";
     let fixture = dirty_fixture(path, b"base\n", "dirty\n");
 
-    let result = save_document_with(
-        fixture.database(),
-        &fixture.workspace,
-        &fixture.resource(path),
-        |stage| {
-            if stage == SaveStage::AfterReplace {
-                fs::rename(fixture.root.join("dir"), fixture.root.join("dir-moved"))?;
-            }
-            Ok(())
-        },
+    let result = fixture.save_with(
+        path,
+        at(SaveStage::AfterReplace, || {
+            fs::rename(fixture.root.join("dir"), fixture.root.join("dir-moved"))
+        }),
     );
 
     assert!(matches!(result, Err(AppError::InvalidRequest(_))));
-    assert_eq!(
-        fs::read(fixture.root.join("dir-moved/doc.txt")).unwrap(),
-        b"dirty\n"
-    );
+    assert_eq!(fixture.read("dir-moved/doc.txt"), b"dirty\n");
     assert_failed_save_kept_buffer(&fixture, path, "dirty\n", &fixture.root.join("dir-moved"));
 }
 
@@ -890,26 +776,19 @@ fn post_verification_parent_rename_on_unix_is_accepted_as_a_user_move() {
     let path = "dir/doc.txt";
     let fixture = dirty_fixture(path, b"base\n", "dirty\n");
 
-    let result = save_document_with(
-        fixture.database(),
-        &fixture.workspace,
-        &fixture.resource(path),
-        |stage| {
-            if stage == SaveStage::BeforeRecoveryClear {
-                fs::rename(fixture.root.join("dir"), fixture.root.join("dir-moved"))?;
-            }
-            Ok(())
-        },
-    )
-    .unwrap();
+    let result = fixture
+        .save_with(
+            path,
+            at(SaveStage::BeforeRecoveryClear, || {
+                fs::rename(fixture.root.join("dir"), fixture.root.join("dir-moved"))
+            }),
+        )
+        .unwrap();
 
     assert_eq!(result.outcome, "saved");
     assert!(!result.document.dirty);
     assert_eq!(result.document.buffer.content, "dirty\n");
-    assert_eq!(
-        fs::read(fixture.root.join("dir-moved/doc.txt")).unwrap(),
-        b"dirty\n"
-    );
+    assert_eq!(fixture.read("dir-moved/doc.txt"), b"dirty\n");
     assert!(fixture.buffer(path).is_none());
 }
 
@@ -919,18 +798,14 @@ fn post_verification_target_delete_on_unix_is_accepted_as_a_user_move() {
     let path = "deleted-after.txt";
     let fixture = dirty_fixture(path, b"base\n", "dirty\n");
 
-    let result = save_document_with(
-        fixture.database(),
-        &fixture.workspace,
-        &fixture.resource(path),
-        |stage| {
-            if stage == SaveStage::BeforeRecoveryClear {
-                fs::remove_file(fixture.root.join(path))?;
-            }
-            Ok(())
-        },
-    )
-    .unwrap();
+    let result = fixture
+        .save_with(
+            path,
+            at(SaveStage::BeforeRecoveryClear, || {
+                fs::remove_file(fixture.root.join(path))
+            }),
+        )
+        .unwrap();
 
     assert_eq!(result.outcome, "saved");
     assert_eq!(result.document.buffer.content, "dirty\n");
@@ -948,22 +823,19 @@ fn held_handles_block_changes_to_the_saved_file_until_recovery_is_cleared() {
     fs::write(&replacement, b"other\n").unwrap();
     let mut refused = (false, false, false);
 
-    let result = save_document_with(
-        fixture.database(),
-        &fixture.workspace,
-        &fixture.resource(path),
-        |stage| {
-            if stage == SaveStage::BeforeRecoveryClear {
+    let result = fixture
+        .save_with(
+            path,
+            at(SaveStage::BeforeRecoveryClear, || {
                 refused = (
                     fs::remove_file(&target).is_err(),
                     fs::rename(&replacement, &target).is_err(),
                     fs::rename(fixture.root.join("dir"), fixture.root.join("dir-moved")).is_err(),
                 );
-            }
-            Ok(())
-        },
-    )
-    .unwrap();
+                Ok(())
+            }),
+        )
+        .unwrap();
 
     assert_eq!(refused, (true, true, true));
     assert_eq!(result.outcome, "saved");
@@ -979,23 +851,20 @@ fn held_parent_cannot_be_renamed_while_a_save_holds_it() {
     let fixture = dirty_fixture(path, b"base\n", "dirty\n");
     let mut rename_refused = false;
 
-    let result = save_document_with(
-        fixture.database(),
-        &fixture.workspace,
-        &fixture.resource(path),
-        |stage| {
-            if stage == SaveStage::ParentHeld {
+    let result = fixture
+        .save_with(
+            path,
+            at(SaveStage::ParentHeld, || {
                 rename_refused =
                     fs::rename(fixture.root.join("dir"), fixture.root.join("dir-moved")).is_err();
-            }
-            Ok(())
-        },
-    )
-    .unwrap();
+                Ok(())
+            }),
+        )
+        .unwrap();
 
     assert!(rename_refused);
     assert_eq!(result.outcome, "saved");
-    assert_eq!(fs::read(fixture.root.join(path)).unwrap(), b"dirty\n");
+    assert_eq!(fixture.read(path), b"dirty\n");
     assert!(fixture.buffer(path).is_none());
     fs::rename(fixture.root.join("dir"), fixture.root.join("dir-moved")).unwrap();
 }
@@ -1014,16 +883,16 @@ fn save_reports_a_target_held_open_without_delete_sharing_and_removes_the_temp()
         .open(fixture.root.join(path))
         .unwrap();
 
-    let result = save_document(fixture.database(), &fixture.workspace, path);
+    let result = fixture.save(path);
 
     assert!(matches!(result, Err(AppError::Io(_))));
-    assert_eq!(fs::read(fixture.root.join(path)).unwrap(), b"base\n");
+    assert_eq!(fixture.read(path), b"base\n");
     assert_failed_save_kept_buffer(&fixture, path, "dirty\n", &fixture.root);
     drop(holder);
 
-    let saved = save_document(fixture.database(), &fixture.workspace, path).unwrap();
+    let saved = fixture.save(path).unwrap();
     assert_eq!(saved.outcome, "saved");
-    assert_eq!(fs::read(fixture.root.join(path)).unwrap(), b"dirty\n");
+    assert_eq!(fixture.read(path), b"dirty\n");
     assert!(fixture.buffer(path).is_none());
     assert_eq!(temp_entries(&fixture.root), 0);
 }
@@ -1032,26 +901,14 @@ fn save_reports_a_target_held_open_without_delete_sharing_and_removes_the_temp()
 fn dirty_buffer_count_is_bounded_without_losing_existing_rows() {
     let fixture = Fixture::new();
     for index in 0..16 {
-        let path = format!("count-{index}.txt");
-        fixture.write(&path, b"a");
-        let opened = open_document(fixture.database(), &fixture.workspace, &path).unwrap();
-        snapshot_buffer(
-            fixture.database(),
-            &fixture.workspace,
-            snapshot_request(&opened, "b", 1),
-        )
-        .unwrap();
+        fixture.dirty(&format!("count-{index}.txt"), b"a", "b");
     }
     let overflow_path = "count-overflow.txt";
     fixture.write(overflow_path, b"a");
-    let overflow = open_document(fixture.database(), &fixture.workspace, overflow_path).unwrap();
+    let overflow = fixture.open(overflow_path).unwrap();
 
     assert!(matches!(
-        snapshot_buffer(
-            fixture.database(),
-            &fixture.workspace,
-            snapshot_request(&overflow, "b", 1)
-        ),
+        fixture.snapshot(&overflow, "b", 1),
         Err(AppError::ResourceLimit(_))
     ));
     assert_eq!(fixture.dirty_buffers().len(), 16);
@@ -1065,26 +922,14 @@ fn total_dirty_buffer_bytes_are_bounded() {
     let chunk_len = (MAX_TOTAL_DIRTY_BYTES as usize) / 4;
     let chunk = "x".repeat(chunk_len);
     for index in 0..4 {
-        let path = format!("bytes-{index}.txt");
-        fixture.write(&path, b"a");
-        let opened = open_document(fixture.database(), &fixture.workspace, &path).unwrap();
-        snapshot_buffer(
-            fixture.database(),
-            &fixture.workspace,
-            snapshot_request(&opened, chunk.clone(), 1),
-        )
-        .unwrap();
+        fixture.dirty(&format!("bytes-{index}.txt"), b"a", &chunk);
     }
     let overflow_path = "bytes-overflow.txt";
     fixture.write(overflow_path, b"a");
-    let overflow = open_document(fixture.database(), &fixture.workspace, overflow_path).unwrap();
+    let overflow = fixture.open(overflow_path).unwrap();
 
     assert!(matches!(
-        snapshot_buffer(
-            fixture.database(),
-            &fixture.workspace,
-            snapshot_request(&overflow, "b", 1)
-        ),
+        fixture.snapshot(&overflow, "b", 1),
         Err(AppError::ResourceLimit(_))
     ));
     assert_eq!(
@@ -1108,19 +953,12 @@ fn benchmarks_one_mebibyte_save_latency() {
     let mut elapsed_millis = Vec::with_capacity(20);
     for index in 0..20 {
         let path = format!("save-benchmark-{index}.txt");
-        fixture.write(&path, b"a");
-        let opened = open_document(fixture.database(), &fixture.workspace, &path).unwrap();
-        snapshot_buffer(
-            fixture.database(),
-            &fixture.workspace,
-            snapshot_request(&opened, content.clone(), 1),
-        )
-        .unwrap();
+        fixture.dirty(&path, b"a", &content);
         let started = Instant::now();
         let ticket = operations.issue_ticket().unwrap();
         let result = operations
             .execute(ticket, EditorOperationKind::Terminal, || {
-                save_document(fixture.database(), &fixture.workspace, &path)
+                fixture.save(&path)
             })
             .unwrap();
         assert_eq!(result.outcome, "saved");
@@ -1153,34 +991,22 @@ fn measures_bounded_sqlite_growth() {
     for index in 0..16 {
         let path = format!("growth-{index}.txt");
         fixture.write(&path, b"a");
-        opened_documents
-            .push(open_document(fixture.database(), &fixture.workspace, &path).unwrap());
+        opened_documents.push(fixture.open(&path).unwrap());
     }
-    snapshot_buffer(
-        fixture.database(),
-        &fixture.workspace,
-        snapshot_request(&opened_documents[0], content.clone(), 1),
-    )
-    .unwrap();
+    fixture
+        .snapshot(&opened_documents[0], content.clone(), 1)
+        .unwrap();
     let one = sizes(&database_path);
     for document in opened_documents.iter().skip(1) {
-        snapshot_buffer(
-            fixture.database(),
-            &fixture.workspace,
-            snapshot_request(document, content.clone(), 1),
-        )
-        .unwrap();
+        fixture.snapshot(document, content.clone(), 1).unwrap();
     }
     let sixteen = sizes(&database_path);
     for revision in 2..=101 {
         let mut updated = content.clone();
         updated.replace_range(..1, if revision % 2 == 0 { "y" } else { "x" });
-        snapshot_buffer(
-            fixture.database(),
-            &fixture.workspace,
-            snapshot_request(&opened_documents[0], updated, revision),
-        )
-        .unwrap();
+        fixture
+            .snapshot(&opened_documents[0], updated, revision)
+            .unwrap();
     }
     let repeated = sizes(&database_path);
     println!(
@@ -1208,23 +1034,20 @@ fn rebase_request(
 fn keep_mine_rebases_the_buffer_so_the_save_overwrites_the_change() {
     let fixture = dirty_fixture("keep.txt", b"base\n", "mine\n");
     fixture.write("keep.txt", b"theirs\n");
-    let seen = open_document(fixture.database(), &fixture.workspace, "keep.txt").unwrap();
+    let seen = fixture.open("keep.txt").unwrap();
     assert_eq!(seen.conflict.as_ref().unwrap().kind, "external-change");
 
-    let rebased = rebase_buffer(
-        fixture.database(),
-        &fixture.workspace,
-        rebase_request(&seen, seen.disk.clone(), "mine\n", 2),
-    )
-    .unwrap();
+    let rebased = fixture
+        .rebase(&seen, seen.disk.clone(), "mine\n", 2)
+        .unwrap();
 
     assert_eq!(rebased.outcome, "rebased");
     assert!(rebased.document.conflict.is_none());
     assert!(rebased.document.dirty);
     assert_eq!(rebased.document.base.fingerprint, seen.disk.fingerprint);
-    let saved = save_document(fixture.database(), &fixture.workspace, "keep.txt").unwrap();
+    let saved = fixture.save("keep.txt").unwrap();
     assert_eq!(saved.outcome, "saved");
-    assert_eq!(fs::read(fixture.root.join("keep.txt")).unwrap(), b"mine\n");
+    assert_eq!(fixture.read("keep.txt"), b"mine\n");
     assert!(fixture.buffer("keep.txt").is_none());
 }
 
@@ -1232,76 +1055,58 @@ fn keep_mine_rebases_the_buffer_so_the_save_overwrites_the_change() {
 fn keep_mine_is_refused_when_disk_moved_on_again() {
     let fixture = dirty_fixture("again.txt", b"base\n", "mine\n");
     fixture.write("again.txt", b"first change\n");
-    let seen = open_document(fixture.database(), &fixture.workspace, "again.txt").unwrap();
+    let seen = fixture.open("again.txt").unwrap();
     fixture.write("again.txt", b"second change\n");
 
-    let refused = rebase_buffer(
-        fixture.database(),
-        &fixture.workspace,
-        rebase_request(&seen, seen.disk.clone(), "mine, edited\n", 2),
-    )
-    .unwrap();
+    let refused = fixture
+        .rebase(&seen, seen.disk.clone(), "mine, edited\n", 2)
+        .unwrap();
 
     assert_eq!(refused.outcome, "conflict");
     assert_ne!(refused.document.disk.fingerprint, seen.disk.fingerprint);
     let buffer = fixture.buffer("again.txt").unwrap();
     assert_eq!(buffer.content, "mine\n");
     assert_eq!(buffer.base_fingerprint, seen.base.fingerprint);
-    assert_eq!(
-        fs::read(fixture.root.join("again.txt")).unwrap(),
-        b"second change\n"
-    );
+    assert_eq!(fixture.read("again.txt"), b"second change\n");
 }
 
 #[test]
 fn a_deleted_file_opens_as_its_buffer_and_keep_mine_saves_it_back() {
     let fixture = dirty_fixture("gone/kept.txt", b"base\n", "kept\n");
-    fs::remove_file(fixture.root.join("gone/kept.txt")).unwrap();
+    fixture.remove("gone/kept.txt");
 
-    let deleted = open_document(fixture.database(), &fixture.workspace, "gone/kept.txt").unwrap();
+    let deleted = fixture.open("gone/kept.txt").unwrap();
     assert_eq!(deleted.conflict.as_ref().unwrap().kind, "deleted");
     assert_eq!(deleted.buffer.content, "kept\n");
     assert_eq!(deleted.disk.fingerprint, ABSENT_FINGERPRINT);
 
-    let rebased = rebase_buffer(
-        fixture.database(),
-        &fixture.workspace,
-        rebase_request(&deleted, deleted.disk.clone(), "kept\n", 2),
-    )
-    .unwrap();
+    let rebased = fixture
+        .rebase(&deleted, deleted.disk.clone(), "kept\n", 2)
+        .unwrap();
     assert_eq!(rebased.outcome, "rebased");
     assert!(rebased.document.conflict.is_none());
     assert!(rebased.document.dirty);
 
-    let saved = save_document(fixture.database(), &fixture.workspace, "gone/kept.txt").unwrap();
+    let saved = fixture.save("gone/kept.txt").unwrap();
     assert_eq!(saved.outcome, "saved");
-    assert_eq!(
-        fs::read(fixture.root.join("gone/kept.txt")).unwrap(),
-        b"kept\n"
-    );
+    assert_eq!(fixture.read("gone/kept.txt"), b"kept\n");
     assert!(fixture.buffer("gone/kept.txt").is_none());
 }
 
 #[test]
 fn a_kept_deleted_file_is_not_overwritten_if_it_comes_back() {
     let fixture = dirty_fixture("back.txt", b"base\n", "kept\n");
-    fs::remove_file(fixture.root.join("back.txt")).unwrap();
-    let deleted = open_document(fixture.database(), &fixture.workspace, "back.txt").unwrap();
-    rebase_buffer(
-        fixture.database(),
-        &fixture.workspace,
-        rebase_request(&deleted, deleted.disk.clone(), "kept\n", 2),
-    )
-    .unwrap();
+    fixture.remove("back.txt");
+    let deleted = fixture.open("back.txt").unwrap();
+    fixture
+        .rebase(&deleted, deleted.disk.clone(), "kept\n", 2)
+        .unwrap();
     fixture.write("back.txt", b"recreated elsewhere\n");
 
-    let result = save_document(fixture.database(), &fixture.workspace, "back.txt").unwrap();
+    let result = fixture.save("back.txt").unwrap();
 
     assert_eq!(result.outcome, "conflict");
-    assert_eq!(
-        fs::read(fixture.root.join("back.txt")).unwrap(),
-        b"recreated elsewhere\n"
-    );
+    assert_eq!(fixture.read("back.txt"), b"recreated elsewhere\n");
     assert_eq!(fixture.buffer("back.txt").unwrap().content, "kept\n");
 }
 
@@ -1309,49 +1114,40 @@ fn absent() -> DocumentVersion {
     super::absent::absent_version()
 }
 
+fn kept_after_removal(path: &str, removed: &str) -> Fixture {
+    let fixture = dirty_fixture(path, b"base\n", "kept\n");
+    let removed = fixture.root.join(removed);
+    if removed.is_dir() {
+        fs::remove_dir_all(removed).unwrap();
+    } else {
+        fs::remove_file(removed).unwrap();
+    }
+    let deleted = fixture.open(path).unwrap();
+    fixture.rebase(&deleted, absent(), "kept\n", 2).unwrap();
+    fixture
+}
+
 #[test]
 fn a_kept_file_whose_folders_were_deleted_too_is_saved_with_them() {
     let fixture = dirty_fixture("gone/deeper/kept.txt", b"base\n", "kept\n");
     fs::remove_dir_all(fixture.root.join("gone")).unwrap();
-    let deleted = open_document(
-        fixture.database(),
-        &fixture.workspace,
-        "gone/deeper/kept.txt",
-    )
-    .unwrap();
+    let deleted = fixture.open("gone/deeper/kept.txt").unwrap();
     assert_eq!(deleted.conflict.as_ref().unwrap().kind, "deleted");
 
-    let rebased = rebase_buffer(
-        fixture.database(),
-        &fixture.workspace,
-        rebase_request(&deleted, absent(), "kept\n", 2),
-    )
-    .unwrap();
+    let rebased = fixture.rebase(&deleted, absent(), "kept\n", 2).unwrap();
     assert_eq!(rebased.outcome, "rebased");
-    let saved = save_document(
-        fixture.database(),
-        &fixture.workspace,
-        "gone/deeper/kept.txt",
-    )
-    .unwrap();
+    let saved = fixture.save("gone/deeper/kept.txt").unwrap();
 
     assert_eq!(saved.outcome, "saved");
-    assert_eq!(
-        fs::read(fixture.root.join("gone/deeper/kept.txt")).unwrap(),
-        b"kept\n"
-    );
+    assert_eq!(fixture.read("gone/deeper/kept.txt"), b"kept\n");
     assert_eq!(temp_entries(&fixture.root.join("gone/deeper")), 0);
 }
 
 #[test]
 fn an_absent_base_needs_a_file_the_editor_opened() {
     let fixture = Fixture::new();
-    let never = ResourceRef {
-        root_id: fixture.workspace.root_id().into(),
-        relative_path: "never-opened.txt".into(),
-    };
     let document = EditorDocument {
-        resource: never.clone(),
+        resource: fixture.resource_unchecked("never-opened.txt"),
         disk: absent(),
         base: absent(),
         buffer: EditorBufferVersion {
@@ -1365,16 +1161,8 @@ fn an_absent_base_needs_a_file_the_editor_opened() {
         conflict: None,
     };
 
-    let rebase = rebase_buffer(
-        fixture.database(),
-        &fixture.workspace,
-        rebase_request(&document, absent(), "created\n", 1),
-    );
-    let snapshot = snapshot_buffer(
-        fixture.database(),
-        &fixture.workspace,
-        snapshot_request(&document, "created\n", 1),
-    );
+    let rebase = fixture.rebase(&document, absent(), "created\n", 1);
+    let snapshot = fixture.snapshot(&document, "created\n", 1);
 
     assert!(rebase.is_err());
     assert!(snapshot.is_err());
@@ -1385,19 +1173,10 @@ fn an_absent_base_needs_a_file_the_editor_opened() {
 #[test]
 fn keep_mine_cannot_create_a_file_in_protected_metadata() {
     let fixture = dirty_fixture(".git/hooks/post-commit", b"base\n", "mine\n");
-    fs::remove_file(fixture.root.join(".git/hooks/post-commit")).unwrap();
-    let deleted = open_document(
-        fixture.database(),
-        &fixture.workspace,
-        ".git/hooks/post-commit",
-    )
-    .unwrap();
+    fixture.remove(".git/hooks/post-commit");
+    let deleted = fixture.open(".git/hooks/post-commit").unwrap();
 
-    let refused = rebase_buffer(
-        fixture.database(),
-        &fixture.workspace,
-        rebase_request(&deleted, absent(), "mine\n", 2),
-    );
+    let refused = fixture.rebase(&deleted, absent(), "mine\n", 2);
 
     assert!(refused.is_err());
     assert!(!fixture.root.join(".git/hooks/post-commit").exists());
@@ -1411,17 +1190,12 @@ fn keep_mine_cannot_create_a_file_in_protected_metadata() {
 fn an_opened_file_deleted_before_any_snapshot_keeps_its_edits() {
     let fixture = Fixture::new();
     fixture.write("fresh.txt", b"base\n");
-    let opened = open_document(fixture.database(), &fixture.workspace, "fresh.txt").unwrap();
-    fs::remove_file(fixture.root.join("fresh.txt")).unwrap();
+    let opened = fixture.open("fresh.txt").unwrap();
+    fixture.remove("fresh.txt");
 
-    snapshot_buffer(
-        fixture.database(),
-        &fixture.workspace,
-        snapshot_request(&opened, "edited\n", 1),
-    )
-    .unwrap();
+    fixture.snapshot(&opened, "edited\n", 1).unwrap();
 
-    let reopened = open_document(fixture.database(), &fixture.workspace, "fresh.txt").unwrap();
+    let reopened = fixture.open("fresh.txt").unwrap();
     assert_eq!(reopened.buffer.content, "edited\n");
     assert_eq!(reopened.conflict.unwrap().kind, "deleted");
 }
@@ -1430,49 +1204,28 @@ fn an_opened_file_deleted_before_any_snapshot_keeps_its_edits() {
 fn keep_mine_with_no_durable_buffer_starts_one_on_the_new_disk_version() {
     let fixture = Fixture::new();
     fixture.write("plain.txt", b"base\n");
-    open_document(fixture.database(), &fixture.workspace, "plain.txt").unwrap();
+    fixture.open("plain.txt").unwrap();
     fixture.write("plain.txt", b"theirs\n");
-    let seen = open_document(fixture.database(), &fixture.workspace, "plain.txt").unwrap();
+    let seen = fixture.open("plain.txt").unwrap();
     assert!(fixture.buffer("plain.txt").is_none());
 
-    let rebased = rebase_buffer(
-        fixture.database(),
-        &fixture.workspace,
-        rebase_request(&seen, seen.disk.clone(), "mine\n", 1),
-    )
-    .unwrap();
+    let rebased = fixture
+        .rebase(&seen, seen.disk.clone(), "mine\n", 1)
+        .unwrap();
 
     assert_eq!(rebased.outcome, "rebased");
     assert!(rebased.document.dirty);
-    assert_eq!(
-        save_document(fixture.database(), &fixture.workspace, "plain.txt")
-            .unwrap()
-            .outcome,
-        "saved"
-    );
-    assert_eq!(fs::read(fixture.root.join("plain.txt")).unwrap(), b"mine\n");
+    assert_eq!(fixture.save("plain.txt").unwrap().outcome, "saved");
+    assert_eq!(fixture.read("plain.txt"), b"mine\n");
 }
 
 #[test]
 fn a_failed_create_leaves_no_file_and_keeps_the_buffer() {
-    let fixture = dirty_fixture("lost.txt", b"base\n", "kept\n");
-    fs::remove_file(fixture.root.join("lost.txt")).unwrap();
-    let deleted = open_document(fixture.database(), &fixture.workspace, "lost.txt").unwrap();
-    rebase_buffer(
-        fixture.database(),
-        &fixture.workspace,
-        rebase_request(&deleted, absent(), "kept\n", 2),
-    )
-    .unwrap();
-    let buffer = fixture.buffer("lost.txt").unwrap();
+    let fixture = kept_after_removal("lost.txt", "lost.txt");
 
-    let failed = super::absent::create_document_with(
-        fixture.database(),
-        &fixture.workspace,
-        fixture.resource_unchecked("lost.txt"),
-        buffer,
-        || Err(std::io::Error::other("the disk is full")),
-    );
+    let failed = fixture.create_with("lost.txt", || {
+        Err(std::io::Error::other("the disk is full"))
+    });
 
     assert!(failed.is_err());
     assert!(!fixture.root.join("lost.txt").exists());
@@ -1484,26 +1237,12 @@ fn a_failed_create_leaves_no_file_and_keeps_the_buffer() {
 
 #[test]
 fn a_file_that_appears_just_before_the_create_is_not_overwritten() {
-    let fixture = dirty_fixture("raced.txt", b"base\n", "kept\n");
-    fs::remove_file(fixture.root.join("raced.txt")).unwrap();
-    let deleted = open_document(fixture.database(), &fixture.workspace, "raced.txt").unwrap();
-    rebase_buffer(
-        fixture.database(),
-        &fixture.workspace,
-        rebase_request(&deleted, absent(), "kept\n", 2),
-    )
-    .unwrap();
-    let buffer = fixture.buffer("raced.txt").unwrap();
+    let fixture = kept_after_removal("raced.txt", "raced.txt");
     let target = fixture.root.join("raced.txt");
 
-    let result = super::absent::create_document_with(
-        fixture.database(),
-        &fixture.workspace,
-        fixture.resource_unchecked("raced.txt"),
-        buffer,
-        || fs::write(&target, b"theirs\n"),
-    )
-    .unwrap();
+    let result = fixture
+        .create_with("raced.txt", || fs::write(&target, b"theirs\n"))
+        .unwrap();
 
     assert_eq!(result.outcome, "conflict");
     assert_eq!(fs::read(&target).unwrap(), b"theirs\n");
@@ -1514,24 +1253,9 @@ fn a_file_that_appears_just_before_the_create_is_not_overwritten() {
 #[test]
 fn a_failed_create_removes_only_the_folders_it_made() {
     let path = "kept/gone/deeper/lost.txt";
-    let fixture = dirty_fixture(path, b"base\n", "kept\n");
-    fs::remove_dir_all(fixture.root.join("kept/gone")).unwrap();
-    let deleted = open_document(fixture.database(), &fixture.workspace, path).unwrap();
-    rebase_buffer(
-        fixture.database(),
-        &fixture.workspace,
-        rebase_request(&deleted, absent(), "kept\n", 2),
-    )
-    .unwrap();
-    let buffer = fixture.buffer(path).unwrap();
+    let fixture = kept_after_removal(path, "kept/gone");
 
-    let failed = super::absent::create_document_with(
-        fixture.database(),
-        &fixture.workspace,
-        fixture.resource_unchecked(path),
-        buffer,
-        || Err(std::io::Error::other("the disk is full")),
-    );
+    let failed = fixture.create_with(path, || Err(std::io::Error::other("the disk is full")));
 
     assert!(failed.is_err());
     assert!(fixture.root.join("kept").is_dir());
@@ -1543,16 +1267,12 @@ fn a_failed_create_removes_only_the_folders_it_made() {
 fn an_unbuffered_snapshot_of_a_deleted_file_must_name_the_version_opened() {
     let fixture = Fixture::new();
     fixture.write("opened.txt", b"base\n");
-    let opened = open_document(fixture.database(), &fixture.workspace, "opened.txt").unwrap();
-    fs::remove_file(fixture.root.join("opened.txt")).unwrap();
+    let opened = fixture.open("opened.txt").unwrap();
+    fixture.remove("opened.txt");
     let mut other = opened.clone();
     other.base.fingerprint = "0".repeat(opened.base.fingerprint.len());
 
-    let refused = snapshot_buffer(
-        fixture.database(),
-        &fixture.workspace,
-        snapshot_request(&other, "edited\n", 1),
-    );
+    let refused = fixture.snapshot(&other, "edited\n", 1);
 
     assert!(refused.is_err());
     assert!(fixture.buffer("opened.txt").is_none());
@@ -1573,60 +1293,41 @@ fn link_and_copy_create_the_target_only_when_it_is_missing() {
     assert!(!parent.link_new("temp", "taken").unwrap());
     assert!(!parent.copy_new("temp", "taken").unwrap());
 
-    let dir = fixture.root.join("dir");
-    assert_eq!(fs::read(dir.join("linked")).unwrap(), b"mine\n");
-    assert_eq!(fs::read(dir.join("copied")).unwrap(), b"mine\n");
-    assert_eq!(fs::read(dir.join("taken")).unwrap(), b"theirs\n");
+    assert_eq!(fixture.read("dir/linked"), b"mine\n");
+    assert_eq!(fixture.read("dir/copied"), b"mine\n");
+    assert_eq!(fixture.read("dir/taken"), b"theirs\n");
 }
 
 #[test]
 fn keep_mine_on_a_deleted_file_that_came_back_shows_it_as_changed() {
     let fixture = Fixture::new();
     fixture.write("back.txt", b"base\n");
-    let opened = open_document(fixture.database(), &fixture.workspace, "back.txt").unwrap();
-    fs::remove_file(fixture.root.join("back.txt")).unwrap();
+    let opened = fixture.open("back.txt").unwrap();
+    fixture.remove("back.txt");
     fixture.write("back.txt", b"theirs\n");
 
-    let refused = rebase_buffer(
-        fixture.database(),
-        &fixture.workspace,
-        rebase_request(&opened, absent(), "mine\n", 1),
-    )
-    .unwrap();
+    let refused = fixture.rebase(&opened, absent(), "mine\n", 1).unwrap();
 
     assert_eq!(refused.outcome, "conflict");
     assert_eq!(refused.document.conflict.unwrap().kind, "external-change");
     assert_ne!(refused.document.disk.fingerprint, ABSENT_FINGERPRINT);
-    let kept = rebase_buffer(
-        fixture.database(),
-        &fixture.workspace,
-        rebase_request(&opened, refused.document.disk.clone(), "mine\n", 1),
-    )
-    .unwrap();
+    let kept = fixture
+        .rebase(&opened, refused.document.disk.clone(), "mine\n", 1)
+        .unwrap();
     assert_eq!(kept.outcome, "rebased");
-    assert_eq!(
-        save_document(fixture.database(), &fixture.workspace, "back.txt")
-            .unwrap()
-            .outcome,
-        "saved"
-    );
-    assert_eq!(fs::read(fixture.root.join("back.txt")).unwrap(), b"mine\n");
+    assert_eq!(fixture.save("back.txt").unwrap().outcome, "saved");
+    assert_eq!(fixture.read("back.txt"), b"mine\n");
 }
 
 #[test]
 fn keep_mine_on_a_file_that_came_back_with_the_same_text_has_no_conflict() {
     let fixture = Fixture::new();
     fixture.write("same.txt", b"base\n");
-    let opened = open_document(fixture.database(), &fixture.workspace, "same.txt").unwrap();
-    fs::remove_file(fixture.root.join("same.txt")).unwrap();
+    let opened = fixture.open("same.txt").unwrap();
+    fixture.remove("same.txt");
     fixture.write("same.txt", b"mine\n");
 
-    let result = rebase_buffer(
-        fixture.database(),
-        &fixture.workspace,
-        rebase_request(&opened, absent(), "mine\n", 1),
-    )
-    .unwrap();
+    let result = fixture.rebase(&opened, absent(), "mine\n", 1).unwrap();
 
     assert_eq!(result.outcome, "matched");
     assert!(result.document.conflict.is_none());
@@ -1636,11 +1337,10 @@ fn keep_mine_on_a_file_that_came_back_with_the_same_text_has_no_conflict() {
 #[test]
 fn keep_mine_never_reports_older_recovery_text_as_matching_a_restored_file() {
     let fixture = dirty_fixture("restored.txt", b"base\n", "older\n");
-    fs::remove_file(fixture.root.join("restored.txt")).unwrap();
+    fixture.remove("restored.txt");
     fixture.write("restored.txt", b"base\n");
-    let resource = fixture.resource_unchecked("restored.txt");
     let request = BufferRebaseRequest {
-        resource,
+        resource: fixture.resource_unchecked("restored.txt"),
         expected_disk: absent(),
         line_ending: "lf".into(),
         content: "newest\n".into(),
@@ -1653,10 +1353,7 @@ fn keep_mine_never_reports_older_recovery_text_as_matching_a_restored_file() {
     assert_eq!(result.document.conflict.unwrap().kind, "external-change");
     assert_ne!(result.document.disk.fingerprint, ABSENT_FINGERPRINT);
     assert_eq!(fixture.buffer("restored.txt").unwrap().content, "older\n");
-    assert_eq!(
-        fs::read(fixture.root.join("restored.txt")).unwrap(),
-        b"base\n"
-    );
+    assert_eq!(fixture.read("restored.txt"), b"base\n");
 
     fixture.write("restored.txt", b"newest\n");
     let matched = rebase_buffer(fixture.database(), &fixture.workspace, request).unwrap();
@@ -1668,25 +1365,15 @@ fn keep_mine_never_reports_older_recovery_text_as_matching_a_restored_file() {
 #[test]
 fn reload_of_a_file_that_is_gone_keeps_the_buffer() {
     let fixture = dirty_fixture("gone.txt", b"base\n", "mine\n");
-    fs::remove_file(fixture.root.join("gone.txt")).unwrap();
+    fixture.remove("gone.txt");
 
-    let reverted = revert_document(
-        fixture.database(),
-        &fixture.workspace,
-        &fixture.resource_unchecked("gone.txt"),
-    )
-    .unwrap();
+    let reverted = fixture.revert("gone.txt").unwrap();
 
     assert_eq!(reverted.conflict.unwrap().kind, "deleted");
     assert_eq!(reverted.buffer.content, "mine\n");
     assert_eq!(fixture.buffer("gone.txt").unwrap().content, "mine\n");
     fixture.write("gone.txt", b"back\n");
-    let reloaded = revert_document(
-        fixture.database(),
-        &fixture.workspace,
-        &fixture.resource_unchecked("gone.txt"),
-    )
-    .unwrap();
+    let reloaded = fixture.revert("gone.txt").unwrap();
     assert_eq!(reloaded.buffer.content, "back\n");
     assert!(fixture.buffer("gone.txt").is_none());
 }
@@ -1699,36 +1386,23 @@ fn a_kept_file_is_created_again_in_a_folder_of_many_entries() {
         fixture.write(&format!("big/entry-{index}.txt"), b"");
     }
     fs::remove_dir_all(fixture.root.join("big/gone")).unwrap();
-    let deleted = open_document(fixture.database(), &fixture.workspace, path).unwrap();
-    rebase_buffer(
-        fixture.database(),
-        &fixture.workspace,
-        rebase_request(&deleted, absent(), "kept\n", 2),
-    )
-    .unwrap();
+    let deleted = fixture.open(path).unwrap();
+    fixture.rebase(&deleted, absent(), "kept\n", 2).unwrap();
 
-    let saved = save_document(fixture.database(), &fixture.workspace, path).unwrap();
+    let saved = fixture.save(path).unwrap();
 
     assert_eq!(saved.outcome, "saved");
-    assert_eq!(fs::read(fixture.root.join(path)).unwrap(), b"kept\n");
+    assert_eq!(fixture.read(path), b"kept\n");
 }
 
 fn kept_behind_a_link(path: &str, folder: &str, link: impl FnOnce(&Path)) -> Fixture {
-    let fixture = dirty_fixture(path, b"base\n", "kept\n");
-    fs::remove_dir_all(fixture.root.join(folder)).unwrap();
-    let deleted = open_document(fixture.database(), &fixture.workspace, path).unwrap();
-    rebase_buffer(
-        fixture.database(),
-        &fixture.workspace,
-        rebase_request(&deleted, absent(), "kept\n", 2),
-    )
-    .unwrap();
+    let fixture = kept_after_removal(path, folder);
     link(&fixture.root.join(folder));
     fixture
 }
 
 fn assert_refused_behind_a_link(fixture: &Fixture, path: &str, outside: &Path) {
-    let refused = save_document(fixture.database(), &fixture.workspace, path);
+    let refused = fixture.save(path);
 
     let message = refused.unwrap_err().to_string();
     assert!(
@@ -1742,39 +1416,35 @@ fn assert_refused_behind_a_link(fixture: &Fixture, path: &str, outside: &Path) {
 #[cfg(unix)]
 #[test]
 fn recreating_a_folder_never_follows_a_link_out_of_the_project() {
-    let outside = std::env::temp_dir().join(format!("sage-outside-{}", Uuid::new_v4()));
-    fs::create_dir_all(&outside).unwrap();
+    let outside = TestTempDir::new("sage-outside");
     for (path, folder) in [
         ("linked/kept.txt", "linked"),
         ("deep/linked/more/kept.txt", "deep/linked"),
     ] {
         let fixture = kept_behind_a_link(path, folder, |at| {
             fs::create_dir_all(at.parent().unwrap()).unwrap();
-            std::os::unix::fs::symlink(&outside, at).unwrap();
+            std::os::unix::fs::symlink(&*outside, at).unwrap();
         });
         assert_refused_behind_a_link(&fixture, path, &outside);
     }
-    fs::remove_dir_all(outside).unwrap();
 }
 
 #[cfg(windows)]
 #[test]
 fn recreating_a_folder_never_follows_a_junction_out_of_the_project() {
-    let outside = std::env::temp_dir().join(format!("sage-outside-{}", Uuid::new_v4()));
-    fs::create_dir_all(&outside).unwrap();
+    let outside = TestTempDir::new("sage-outside");
     let fixture = kept_behind_a_link("joined/kept.txt", "joined", |at| {
         let status = std::process::Command::new("cmd")
             .arg("/C")
             .arg("mklink")
             .arg("/J")
             .arg(at)
-            .arg(&outside)
+            .arg(&*outside)
             .status()
             .unwrap();
         assert!(status.success());
     });
     assert_refused_behind_a_link(&fixture, "joined/kept.txt", &outside);
-    fs::remove_dir_all(outside).unwrap();
 }
 
 #[test]
@@ -1782,14 +1452,8 @@ fn a_snapshot_says_whether_its_text_is_the_stored_buffer() {
     let fixture = Fixture::new();
     let path = "acked.txt";
     fixture.write(path, b"base\n");
-    let opened = open_document(fixture.database(), &fixture.workspace, path).unwrap();
-    let snapshot = |content: &str, revision| {
-        snapshot_buffer(
-            fixture.database(),
-            &fixture.workspace,
-            snapshot_request(&opened, content, revision),
-        )
-    };
+    let opened = fixture.open(path).unwrap();
+    let snapshot = |content: &str, revision| fixture.snapshot(&opened, content, revision);
 
     assert!(snapshot("two\n", 2).unwrap().applied);
     assert!(snapshot("two\n", 2).unwrap().applied);
@@ -1805,47 +1469,15 @@ fn a_snapshot_says_whether_its_text_is_the_stored_buffer() {
 fn save_with_formatting_trims_trailing_whitespace_and_inserts_final_newline() {
     let fixture = Fixture::new();
     let path = "formatted.txt";
-    fixture.write(path, b"one\n");
-    let opened = open_document(fixture.database(), &fixture.workspace, path).unwrap();
-    snapshot_buffer(
-        fixture.database(),
-        &fixture.workspace,
-        snapshot_request(&opened, "alpha   \t\nbeta  ", 1),
-    )
-    .unwrap();
-    let saved = save_document_with_options(
-        fixture.database(),
-        &fixture.workspace,
-        &fixture.resource(path),
-        crate::editor_runtime::content::SaveFormatOptions {
-            trim_trailing_whitespace: true,
-            insert_final_newline: true,
-        },
-    )
-    .unwrap();
+    fixture.dirty(path, b"one\n", "alpha   \t\nbeta  ");
+    let saved = fixture.save_formatted(path).unwrap();
     assert_eq!(saved.outcome, "saved");
     assert_eq!(saved.document.buffer.content, "alpha\nbeta\n");
-    assert_eq!(fs::read(fixture.root.join(path)).unwrap(), b"alpha\nbeta\n");
+    assert_eq!(fixture.read(path), b"alpha\nbeta\n");
 
     let empty_path = "empty.txt";
-    fixture.write(empty_path, b"seed\n");
-    let empty_doc = open_document(fixture.database(), &fixture.workspace, empty_path).unwrap();
-    snapshot_buffer(
-        fixture.database(),
-        &fixture.workspace,
-        snapshot_request(&empty_doc, "   \t", 1),
-    )
-    .unwrap();
-    let saved_empty = save_document_with_options(
-        fixture.database(),
-        &fixture.workspace,
-        &fixture.resource(empty_path),
-        crate::editor_runtime::content::SaveFormatOptions {
-            trim_trailing_whitespace: true,
-            insert_final_newline: true,
-        },
-    )
-    .unwrap();
+    fixture.dirty(empty_path, b"seed\n", "   \t");
+    let saved_empty = fixture.save_formatted(empty_path).unwrap();
     assert_eq!(saved_empty.document.buffer.content, "");
-    assert_eq!(fs::read(fixture.root.join(empty_path)).unwrap(), b"");
+    assert_eq!(fixture.read(empty_path), b"");
 }

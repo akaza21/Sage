@@ -12,7 +12,7 @@ use super::incoming::{ItemUpdateMode, UNPROJECTED_DIAGNOSTIC};
 use super::test_identity::{MANAGED_CODEX_HOME, user_agent, version_line};
 use super::*;
 use super::{incoming::IngressError, request::RequestKind, state::AdapterError};
-use sage_acp_core::adapter::ResourceMapper;
+use sage_acp_core::{adapter::ResourceMapper, test_support::FixedMapper};
 use sage_acp_protocol::codex_protocol::{PINNED_CODEX_VERSION, PINNED_PROTOCOL_IDENTITY};
 
 mod command_summary_tests;
@@ -25,7 +25,39 @@ mod request_evidence;
 mod session_action_tests;
 mod terminal_error_tests;
 
-struct Mapper;
+const MAPPER: FixedMapper = FixedMapper::new(r"C:\repo\src\lib.rs", "root-one", "src/lib.rs");
+
+trait Feed {
+    fn raw(&mut self, bytes: &[u8]) -> Result<IngressDisposition, AdapterError>;
+
+    fn feed(&mut self, value: &Value) -> Result<IngressDisposition, AdapterError> {
+        self.raw(&serde_json::to_vec(value).unwrap())
+    }
+
+    #[track_caller]
+    fn raw_ok(&mut self, bytes: &[u8]) -> IngressDisposition {
+        self.raw(bytes).unwrap()
+    }
+
+    #[track_caller]
+    fn feed_ok(&mut self, value: &Value) -> IngressDisposition {
+        self.feed(value).unwrap()
+    }
+}
+
+impl Feed for CodexAdapter {
+    fn raw(&mut self, bytes: &[u8]) -> Result<IngressDisposition, AdapterError> {
+        self.ingest(bytes, &MAPPER)
+    }
+}
+
+#[track_caller]
+fn events(disposition: IngressDisposition) -> Vec<IncomingEvent> {
+    let events = events(disposition else {
+        panic!("expected events, got {disposition:?}")
+    };
+    events
+}
 
 #[test]
 fn the_protocol_identity_names_the_pinned_version_and_schema_prefix() {
@@ -63,19 +95,6 @@ fn native_service_gates_admit_only_exact_managed_or_observed_identity() {
     }
 }
 
-impl ResourceMapper for Mapper {
-    fn map_existing(
-        &self,
-        absolute_path: &str,
-    ) -> Result<SafeResourceRef, sage_acp_protocol::intent::UnavailableResourceReason> {
-        (absolute_path == r"C:\repo\src\lib.rs")
-            .then(|| {
-                SafeResourceRef::new(SageRootId::parse("root-one").unwrap(), "src/lib.rs").unwrap()
-            })
-            .ok_or(sage_acp_protocol::intent::UnavailableResourceReason::Foreign)
-    }
-}
-
 fn adapter() -> CodexAdapter {
     CodexAdapter::for_test(
         [7; 32],
@@ -100,11 +119,7 @@ fn initialize_result(id: u64) -> Vec<u8> {
 fn negotiate(adapter: &mut CodexAdapter) {
     let request = adapter.initialize(900).unwrap();
     assert!(!request.bytes.ends_with(b"\n"));
-    let IngressDisposition::Events(events) =
-        adapter.ingest(&initialize_result(900), &Mapper).unwrap()
-    else {
-        panic!()
-    };
+    let IngressDisposition::Events(events) = adapter.raw_ok(&initialize_result(900)));
     assert!(matches!(events[0], IncomingEvent::Initialized { .. }));
     assert!(!adapter.initialized().unwrap().ends_with(b"\n"));
 }
@@ -116,7 +131,7 @@ fn ready(adapter: &mut CodexAdapter) {
         .unwrap();
     let response = br#"{"id":1,"result":{"thread":{"id":"thread-1"}}}"#;
     assert!(matches!(
-        adapter.ingest(response, &Mapper).unwrap(),
+        adapter.raw_ok(response),
         IngressDisposition::Events(_)
     ));
 }
@@ -124,26 +139,18 @@ fn ready(adapter: &mut CodexAdapter) {
 fn observed_goal_ready(adapter: &mut CodexAdapter) {
     adapter.enable_observed_goal_for_test();
     adapter.initialize(900).unwrap();
-    adapter
-        .ingest(
-            &serde_json::to_vec(&json!({"id":900,"result":{
-                "userAgent":user_agent("Codex Desktop", "dumb"),
-                "codexHome":r"C:\Users\test\.codex",
-                "platformFamily":"windows","platformOs":"windows"
-            }}))
-            .unwrap(),
-            &Mapper,
-        )
-        .unwrap();
+    adapter.raw_ok(
+        &serde_json::to_vec(&json!({"id":900,"result":{
+            "userAgent":user_agent("Codex Desktop", "dumb"),
+            "codexHome":r"C:\Users\test\.codex",
+            "platformFamily":"windows","platformOs":"windows"
+        }}))
+        .unwrap(),
+    );
     adapter
         .start(1, &adapter.project_root(r"C:\repo".into()).unwrap(), None)
         .unwrap();
-    adapter
-        .ingest(
-            br#"{"id":1,"result":{"thread":{"id":"thread-1"}}}"#,
-            &Mapper,
-        )
-        .unwrap();
+    adapter.raw_ok(br#"{"id":1,"result":{"thread":{"id":"thread-1"}}}"#);
 }
 
 #[test]
@@ -192,18 +199,14 @@ fn clear_requires_an_observed_existing_goal_and_projects_only_confirmed_clear() 
     assert_eq!(wire["method"], "thread/goal/clear");
     assert_eq!(wire["params"], json!({"threadId":"thread-1"}));
     assert!(adapter.goal_clear(62).is_err());
-    let refusal = adapter
-        .ingest(br#"{"id":61,"result":{"cleared":false}}"#, &Mapper)
-        .unwrap();
+    let refusal = adapter.raw_ok(br#"{"id":61,"result":{"cleared":false}}"#);
     assert_eq!(refusal, IngressDisposition::GoalMutationRejected);
     assert_eq!(
         adapter.goal_state().objective(),
         Some("Keep the native goal")
     );
     adapter.goal_clear(63).unwrap();
-    let accepted = adapter
-        .ingest(br#"{"id":63,"result":{"cleared":true}}"#, &Mapper)
-        .unwrap();
+    let accepted = adapter.raw_ok(br#"{"id":63,"result":{"cleared":true}}"#);
     assert_eq!(accepted, IngressDisposition::GoalMutationApplied);
     assert_eq!(adapter.goal_state().availability(), "noGoal");
 }
@@ -214,7 +217,7 @@ fn native_goal_replies_decode_integer_timestamps_for_get_and_pause() {
     observed_goal_ready(&mut adapter);
     adapter.goal_get(80).unwrap();
     let reply = br#"{"id":80,"result":{"goal":{"threadId":"thread-1","objective":"Ship safely","status":"active","tokenBudget":40000,"tokensUsed":3,"timeUsedSeconds":5,"createdAt":1795300000,"updatedAt":1795300005}}}"#;
-    adapter.ingest(reply, &Mapper).unwrap();
+    adapter.raw_ok(reply);
     let projected = serde_json::to_value(adapter.goal_state()).unwrap();
     assert_eq!(projected["snapshot"]["createdAt"], "1795300000");
     assert_eq!(projected["snapshot"]["updatedAt"], "1795300005");
@@ -224,7 +227,7 @@ fn native_goal_replies_decode_integer_timestamps_for_get_and_pause() {
     adapter.goal_pause(81).unwrap();
     let reply = br#"{"id":81,"result":{"goal":{"threadId":"thread-1","objective":"Ship safely","status":"paused","tokenBudget":40000,"tokensUsed":8,"timeUsedSeconds":9,"createdAt":1795300000,"updatedAt":1795300009}}}"#;
     assert_eq!(
-        adapter.ingest(reply, &Mapper).unwrap(),
+        adapter.raw_ok(reply),
         IngressDisposition::GoalMutationApplied
     );
     let projected = serde_json::to_value(adapter.goal_state()).unwrap();
@@ -245,9 +248,7 @@ fn native_goal_notifications_normalize_int64_timestamps_and_reject_other_types()
             "createdAt":i64::MIN,"updatedAt":i64::MAX
         }
     }});
-    adapter
-        .ingest(&serde_json::to_vec(&notification).unwrap(), &Mapper)
-        .unwrap();
+    adapter.feed_ok(&notification);
     let projected = serde_json::to_value(adapter.goal_state()).unwrap();
     assert_eq!(projected["snapshot"]["createdAt"], "-9223372036854775808");
     assert_eq!(projected["snapshot"]["updatedAt"], "9223372036854775807");
@@ -260,9 +261,7 @@ fn native_goal_notifications_normalize_int64_timestamps_and_reject_other_types()
         ] {
             let mut invalid_frame = notification.clone();
             invalid_frame["params"]["goal"][key] = invalid;
-            adapter
-                .ingest(&serde_json::to_vec(&invalid_frame).unwrap(), &Mapper)
-                .unwrap();
+            adapter.feed_ok(&invalid_frame);
             assert_eq!(adapter.goal_state().availability(), "unavailable");
         }
         let mut missing_field = notification.clone();
@@ -270,9 +269,7 @@ fn native_goal_notifications_normalize_int64_timestamps_and_reject_other_types()
             .as_object_mut()
             .unwrap()
             .remove(key);
-        adapter
-            .ingest(&serde_json::to_vec(&missing_field).unwrap(), &Mapper)
-            .unwrap();
+        adapter.feed_ok(&missing_field);
         assert_eq!(adapter.goal_state().availability(), "unavailable");
     }
 }
@@ -288,15 +285,10 @@ fn newer_goal_notification_wins_over_late_pause_reply_and_refusal_is_nonfatal() 
     adapter.goal_updated(&json!({
         "objective":"Newer","status":"blocked","tokensUsed":4,"timeUsedSeconds":6,"createdAt":1795300000,"updatedAt":1795300005
     }));
-    adapter.ingest(br#"{"id":64,"result":{"goal":{"objective":"Original","status":"paused","tokensUsed":3,"timeUsedSeconds":5,"createdAt":1795300000,"updatedAt":1795300005}}}"#, &Mapper).unwrap();
+    adapter.raw_ok(br#"{"id":64,"result":{"goal":{"objective":"Original","status":"paused","tokensUsed":3,"timeUsedSeconds":5,"createdAt":1795300000,"updatedAt":1795300005}}}"#);
     assert_eq!(adapter.goal_state().objective(), Some("Newer"));
     adapter.goal_pause(65).unwrap();
-    let refusal = adapter
-        .ingest(
-            br#"{"id":65,"error":{"code":-1,"message":"denied"}}"#,
-            &Mapper,
-        )
-        .unwrap();
+    let refusal = adapter.raw_ok(br#"{"id":65,"error":{"code":-1,"message":"denied"}}"#);
     assert_eq!(refusal, IngressDisposition::GoalMutationRejected);
     assert_eq!(adapter.goal_state().objective(), Some("Newer"));
 }
@@ -309,7 +301,7 @@ fn malformed_pause_reply_is_refused_without_changing_the_observed_goal() {
         "objective":"Original","status":"active","tokensUsed":3,"timeUsedSeconds":5,"createdAt":1795300000,"updatedAt":1795300005
     }));
     adapter.goal_pause(66).unwrap();
-    let refusal = adapter.ingest(br#"{"id":66,"result":{"goal":{"objective":"Original","status":"active","tokensUsed":3,"timeUsedSeconds":5,"createdAt":1795300000,"updatedAt":1795300005}}}"#, &Mapper).unwrap();
+    let refusal = adapter.raw_ok(br#"{"id":66,"result":{"goal":{"objective":"Original","status":"active","tokensUsed":3,"timeUsedSeconds":5,"createdAt":1795300000,"updatedAt":1795300005}}}"#);
     assert_eq!(refusal, IngressDisposition::GoalMutationRejected);
     assert_eq!(adapter.goal_state().objective(), Some("Original"));
 }
@@ -322,18 +314,8 @@ fn newer_goal_notification_wins_over_late_get_response() {
     let wire: Value = serde_json::from_slice(&request.bytes).unwrap();
     assert_eq!(wire["method"], "thread/goal/get");
     assert_eq!(wire["params"]["threadId"], "thread-1");
-    adapter
-        .ingest(
-            br#"{"method":"thread/goal/updated","params":{"threadId":"thread-1","goal":{"objective":"newer goal","status":"active","tokensUsed":3,"timeUsedSeconds":5,"createdAt":1795300000,"updatedAt":1795300005}}}"#,
-            &Mapper,
-        )
-        .unwrap();
-    adapter
-        .ingest(
-            br#"{"id":44,"result":{"goal":{"objective":"older goal","status":"paused","tokensUsed":1,"timeUsedSeconds":2,"createdAt":1795300000,"updatedAt":1795300005}}}"#,
-            &Mapper,
-        )
-        .unwrap();
+    adapter.raw_ok(br#"{"method":"thread/goal/updated","params":{"threadId":"thread-1","goal":{"objective":"newer goal","status":"active","tokensUsed":3,"timeUsedSeconds":5,"createdAt":1795300000,"updatedAt":1795300005}}}"#);
+    adapter.raw_ok(br#"{"id":44,"result":{"goal":{"objective":"older goal","status":"paused","tokensUsed":1,"timeUsedSeconds":2,"createdAt":1795300000,"updatedAt":1795300005}}}"#);
     assert_eq!(adapter.goal_state().objective(), Some("newer goal"));
 }
 
@@ -342,16 +324,8 @@ fn goal_clear_notification_wins_over_late_get_response() {
     let mut adapter = adapter();
     observed_goal_ready(&mut adapter);
     adapter.goal_get(45).unwrap();
-    adapter
-        .ingest(
-            br#"{"method":"thread/goal/cleared","params":{"threadId":"thread-1"}}"#,
-            &Mapper,
-        )
-        .unwrap();
-    adapter.ingest(
-        br#"{"id":45,"result":{"goal":{"objective":"stale","status":"active","tokensUsed":1,"timeUsedSeconds":2,"createdAt":1795300000,"updatedAt":1795300005}}}"#,
-        &Mapper,
-    ).unwrap();
+    adapter.raw_ok(br#"{"method":"thread/goal/cleared","params":{"threadId":"thread-1"}}"#);
+    adapter.raw_ok(br#"{"id":45,"result":{"goal":{"objective":"stale","status":"active","tokensUsed":1,"timeUsedSeconds":2,"createdAt":1795300000,"updatedAt":1795300005}}}"#);
     assert_eq!(adapter.goal_state().availability(), "noGoal");
 }
 
@@ -360,9 +334,7 @@ fn goal_get_null_hydrates_no_goal_without_creating_a_turn() {
     let mut adapter = adapter();
     observed_goal_ready(&mut adapter);
     adapter.goal_get(46).unwrap();
-    adapter
-        .ingest(br#"{"id":46,"result":{"goal":null}}"#, &Mapper)
-        .unwrap();
+    adapter.raw_ok(br#"{"id":46,"result":{"goal":null}}"#);
     assert_eq!(adapter.goal_state().availability(), "noGoal");
     assert!(!adapter.has_active_turn());
 }
@@ -374,16 +346,13 @@ fn malformed_native_goal_is_unavailable_without_tearing_down_the_chat() {
     adapter.goal_get(47).unwrap();
     assert!(
         adapter
-            .ingest(br#"{"id":47,"result":{"goal":{"objective":""}}}"#, &Mapper)
+            .raw(br#"{"id":47,"result":{"goal":{"objective":""}}}"#)
             .is_ok()
     );
     assert_eq!(adapter.goal_state().availability(), "unavailable");
     assert!(
         adapter
-            .ingest(
-                br#"{"method":"thread/goal/updated","params":{"threadId":"thread-1","goal":{}}}"#,
-                &Mapper
-            )
+            .raw(br#"{"method":"thread/goal/updated","params":{"threadId":"thread-1","goal":{}}}"#)
             .is_ok()
     );
     assert_eq!(adapter.goal_state().availability(), "unavailable");
@@ -394,11 +363,7 @@ fn malformed_goal_get_envelope_is_unavailable_without_tearing_down_the_chat() {
     let mut adapter = adapter();
     observed_goal_ready(&mut adapter);
     adapter.goal_get(48).unwrap();
-    assert!(
-        adapter
-            .ingest(br#"{"id":48,"result":null}"#, &Mapper)
-            .is_ok()
-    );
+    assert!(adapter.raw(br#"{"id":48,"result":null}"#).is_ok());
     assert_eq!(adapter.goal_state().availability(), "unavailable");
     assert!(!adapter.has_active_turn());
 }
@@ -408,8 +373,7 @@ fn unsafe_goal_counters_do_not_poison_the_chat_projection() {
     let mut adapter = adapter();
     observed_goal_ready(&mut adapter);
     adapter.goal_get(49).unwrap();
-    assert!(adapter
-        .ingest(br#"{"id":49,"result":{"goal":{"objective":"counting","status":"active","tokensUsed":9007199254740992,"timeUsedSeconds":0,"createdAt":1795300000,"updatedAt":1795300005}}}"#, &Mapper)
+    assert!(adapter.raw(br#"{"id":49,"result":{"goal":{"objective":"counting","status":"active","tokensUsed":9007199254740992,"timeUsedSeconds":0,"createdAt":1795300000,"updatedAt":1795300005}}}"#)
         .is_ok());
     assert_eq!(adapter.goal_state().availability(), "unavailable");
 }
@@ -424,15 +388,8 @@ fn goal_ready_after_previous_turn() -> CodexAdapter {
     let mut adapter = adapter();
     observed_goal_ready(&mut adapter);
     arm_turn(&mut adapter, 50, "first-client");
-    adapter
-        .ingest(
-            br#"{"id":50,"result":{"turn":{"id":"turn-previous"}}}"#,
-            &Mapper,
-        )
-        .unwrap();
-    adapter
-        .ingest(br#"{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-previous","status":"completed"}}}"#, &Mapper)
-        .unwrap();
+    adapter.raw_ok(br#"{"id":50,"result":{"turn":{"id":"turn-previous"}}}"#);
+    adapter.raw_ok(br#"{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-previous","status":"completed"}}}"#);
     adapter.goal_updated(&serde_json::json!({
         "objective":"Continue bounded work","status":"active","tokensUsed":0,"timeUsedSeconds":0,"createdAt":1795300000,"updatedAt":1795300005
     }));
@@ -444,22 +401,14 @@ fn goal_ready_after_previous_turn() -> CodexAdapter {
 fn goal_provisional_turn_rejects_reuse_of_the_previous_native_turn_id() {
     let mut response_collision = goal_ready_after_previous_turn();
     assert!(matches!(
-        response_collision.ingest(
-            br#"{"id":51,"result":{"turn":{"id":"turn-previous"}}}"#,
-            &Mapper,
-        ),
+        response_collision.raw(br#"{"id":51,"result":{"turn":{"id":"turn-previous"}}}"#),
         Err(AdapterError::Ingress(IngressError::Identity))
     ));
 
     let mut started_collision = goal_ready_after_previous_turn();
-    started_collision
-        .ingest(br#"{"id":51,"result":{"turn":{"id":"turn-new"}}}"#, &Mapper)
-        .unwrap();
+    started_collision.raw_ok(br#"{"id":51,"result":{"turn":{"id":"turn-new"}}}"#);
     assert!(matches!(
-        started_collision.ingest(
-            br#"{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-previous"}}}"#,
-            &Mapper,
-        ),
+        started_collision.raw(br#"{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-previous"}}}"#),
         Err(AdapterError::Ingress(IngressError::Identity))
     ));
 }
@@ -493,12 +442,7 @@ fn pinned_codex_uses_captured_read_only_spellings_per_request_shape() {
     assert!(value.to_string().contains("sage_browse"));
     assert!(!value.to_string().contains("sage.read_text"));
     assert!(!value.to_string().contains("sage.apply_file"));
-    candidate
-        .ingest(
-            br#"{"id":1,"result":{"thread":{"id":"thread-1"}}}"#,
-            &Mapper,
-        )
-        .unwrap();
+    candidate.raw_ok(br#"{"id":1,"result":{"thread":{"id":"thread-1"}}}"#);
     let prompt = Prompt::new("prompt", "inspect").unwrap();
     let client = RequiredText::new("client", "client-read-only").unwrap();
     let turn = candidate.prompt(2, &prompt, &client).unwrap();
@@ -532,12 +476,7 @@ fn pinned_codex_admits_ask_and_workspace_write_before_turn_start() {
         negotiate(&mut candidate);
         let root = candidate.project_root(r"C:\repo".into()).unwrap();
         candidate.start(1, &root, None).unwrap();
-        candidate
-            .ingest(
-                br#"{"id":1,"result":{"thread":{"id":"thread-1"}}}"#,
-                &Mapper,
-            )
-            .unwrap();
+        candidate.raw_ok(br#"{"id":1,"result":{"thread":{"id":"thread-1"}}}"#);
         let result = candidate.prompt_with_access_mode(
             2,
             &Prompt::new("prompt", "inspect").unwrap(),
@@ -679,9 +618,7 @@ fn only_one_turn_start_can_be_pending_or_active_and_failed_egress_rolls_back() {
     let started = json!({"method":"turn/started","params":{
         "threadId":"thread-1","turn":{"id":"turn-1","status":"inProgress"}
     }});
-    adapter
-        .ingest(&serde_json::to_vec(&started).unwrap(), &Mapper)
-        .unwrap();
+    adapter.feed_ok(&started);
     assert!(matches!(
         adapter.prompt(4, &prompt, &client),
         Err(AdapterError::TurnAlreadyActive)
@@ -696,21 +633,14 @@ fn structured_turn_plan_preserves_step_states_without_a_tool_row() {
     let started = json!({"method":"turn/started","params":{
         "threadId":"thread-1","turn":{"id":"turn-1","status":"inProgress"}
     }});
-    adapter
-        .ingest(&serde_json::to_vec(&started).unwrap(), &Mapper)
-        .unwrap();
+    adapter.feed_ok(&started);
     let update = json!({"method":"turn/plan/updated","params":{
         "threadId":"thread-1","turnId":"turn-1","plan":[
             {"step":"Inspect","status":"completed"},
             {"step":"Patch","status":"inProgress"}
         ]
     }});
-    let IngressDisposition::Events(events) = adapter
-        .ingest(&serde_json::to_vec(&update).unwrap(), &Mapper)
-        .unwrap()
-    else {
-        panic!()
-    };
+    let events = events(adapter.feed_ok(&update));
     assert!(matches!(events.as_slice(), [IncomingEvent::Item {
         payload: NormalizedPayload::PlanEntries { entries }, tool_state: None, ..
     }] if entries.as_slice().len() == 2
@@ -726,9 +656,7 @@ fn pinned_error_notification_validates_identity_and_preserves_retryability() {
     let started = json!({"method":"turn/started","params":{
         "threadId":"thread-1","turn":{"id":"turn-1","status":"inProgress"}
     }});
-    adapter
-        .ingest(&serde_json::to_vec(&started).unwrap(), &Mapper)
-        .unwrap();
+    adapter.feed_ok(&started);
 
     let error = |thread: &str, turn: &str| {
         json!({"method":"error","params":{
@@ -738,15 +666,7 @@ fn pinned_error_notification_validates_identity_and_preserves_retryability() {
             "error":{"message":"retrying error"}
         }})
     };
-    let IngressDisposition::Events(events) = adapter
-        .ingest(
-            &serde_json::to_vec(&error("thread-1", "turn-1")).unwrap(),
-            &Mapper,
-        )
-        .unwrap()
-    else {
-        panic!()
-    };
+    let events = events(adapter.feed_ok(&error("thread-1", "turn-1")));
     assert!(matches!(
         events.as_slice(),
         [IncomingEvent::Error(NormalizedPayload::Error {
@@ -762,7 +682,7 @@ fn pinned_error_notification_validates_identity_and_preserves_retryability() {
         error("thread-1", "foreign-turn"),
     ] {
         assert!(matches!(
-            adapter.ingest(&serde_json::to_vec(&foreign).unwrap(), &Mapper),
+            adapter.feed(&foreign),
             Err(AdapterError::Ingress(IngressError::Identity))
         ));
     }
@@ -770,7 +690,7 @@ fn pinned_error_notification_validates_identity_and_preserves_retryability() {
         "threadId":"thread-1","turnId":"turn-1","itemId":"item-1","delta":"still active"
     }});
     assert!(matches!(
-        adapter.ingest(&serde_json::to_vec(&delta).unwrap(), &Mapper),
+        adapter.feed(&delta),
         Ok(IngressDisposition::Events(_))
     ));
 }
@@ -783,9 +703,7 @@ fn malformed_pinned_error_notifications_fail_closed() {
     let started = json!({"method":"turn/started","params":{
         "threadId":"thread-1","turn":{"id":"turn-1","status":"inProgress"}
     }});
-    adapter
-        .ingest(&serde_json::to_vec(&started).unwrap(), &Mapper)
-        .unwrap();
+    adapter.feed_ok(&started);
 
     for params in [
         json!({"threadId":"thread-1","turnId":"turn-1","willRetry":true}),
@@ -796,7 +714,7 @@ fn malformed_pinned_error_notifications_fail_closed() {
     ] {
         let frame = json!({"method":"error","params":params});
         assert!(matches!(
-            adapter.ingest(&serde_json::to_vec(&frame).unwrap(), &Mapper),
+            adapter.feed(&frame),
             Err(AdapterError::Ingress(IngressError::Malformed))
         ));
     }
@@ -804,7 +722,7 @@ fn malformed_pinned_error_notifications_fail_closed() {
         "threadId":"thread-1","turnId":"turn-1","itemId":"item-1","delta":"still active"
     }});
     assert!(matches!(
-        adapter.ingest(&serde_json::to_vec(&delta).unwrap(), &Mapper),
+        adapter.feed(&delta),
         Ok(IngressDisposition::Events(_))
     ));
 }
@@ -817,14 +735,9 @@ fn notification_first_turn_start_error_fails_active_turn_or_is_late() {
     let started = json!({"method":"turn/started","params":{
         "threadId":"thread-1","turn":{"id":"turn-1","status":"inProgress"}
     }});
-    adapter
-        .ingest(&serde_json::to_vec(&started).unwrap(), &Mapper)
-        .unwrap();
+    adapter.feed_ok(&started);
     let response_error = br#"{"id":2,"error":{"message":"start rejected"}}"#;
-    let IngressDisposition::Events(events) = adapter.ingest(response_error, &Mapper).unwrap()
-    else {
-        panic!()
-    };
+    let events = events(adapter.raw_ok(response_error));
     assert!(matches!(
         events.as_slice(),
         [
@@ -836,7 +749,7 @@ fn notification_first_turn_start_error_fails_active_turn_or_is_late() {
         ]
     ));
     assert!(matches!(
-        adapter.ingest(response_error, &Mapper),
+        adapter.raw(response_error),
         Err(AdapterError::Ingress(IngressError::Uncorrelated))
     ));
 
@@ -844,19 +757,13 @@ fn notification_first_turn_start_error_fails_active_turn_or_is_late() {
     let next_started = json!({"method":"turn/started","params":{
         "threadId":"thread-1","turn":{"id":"turn-2","status":"inProgress"}
     }});
-    adapter
-        .ingest(&serde_json::to_vec(&next_started).unwrap(), &Mapper)
-        .unwrap();
+    adapter.feed_ok(&next_started);
     let completed = json!({"method":"turn/completed","params":{
         "threadId":"thread-1","turn":{"id":"turn-2","status":"failed"}
     }});
-    adapter
-        .ingest(&serde_json::to_vec(&completed).unwrap(), &Mapper)
-        .unwrap();
+    adapter.feed_ok(&completed);
     assert_eq!(
-        adapter
-            .ingest(br#"{"id":3,"error":{"message":"late rejection"}}"#, &Mapper)
-            .unwrap(),
+        adapter.raw_ok(br#"{"id":3,"error":{"message":"late rejection"}}"#),
         IngressDisposition::DuplicateTerminal
     );
 }
@@ -870,43 +777,26 @@ fn response_first_turn_start_rejects_previous_terminal_without_corrupting_correl
     let started = json!({"method":"turn/started","params":{
         "threadId":"thread-1","turn":{"id":"turn-1","status":"inProgress"}
     }});
-    adapter
-        .ingest(&serde_json::to_vec(&started).unwrap(), &Mapper)
-        .unwrap();
+    adapter.feed_ok(&started);
     let completed = json!({"method":"turn/completed","params":{
         "threadId":"thread-1","turn":{"id":"turn-1","status":"completed"}
     }});
-    adapter
-        .ingest(&serde_json::to_vec(&completed).unwrap(), &Mapper)
-        .unwrap();
+    adapter.feed_ok(&completed);
 
     arm_turn(&mut adapter, 3, "client-new-response-first");
     assert!(matches!(
-        adapter.ingest(
-            br#"{"id":3,"result":{"turn":{"id":"turn-1","status":"inProgress"}}}"#,
-            &Mapper,
-        ),
+        adapter.raw(br#"{"id":3,"result":{"turn":{"id":"turn-1","status":"inProgress"}}}"#),
         Err(AdapterError::Ingress(IngressError::Identity))
     ));
     assert_eq!(adapter.pending_kind(2), Some(RequestKind::TurnStart));
     assert_eq!(adapter.pending_kind(3), Some(RequestKind::TurnStart));
 
     assert_eq!(
-        adapter
-            .ingest(
-                br#"{"id":2,"result":{"turn":{"id":"turn-1","status":"inProgress"}}}"#,
-                &Mapper,
-            )
-            .unwrap(),
+        adapter.raw_ok(br#"{"id":2,"result":{"turn":{"id":"turn-1","status":"inProgress"}}}"#),
         IngressDisposition::DuplicateTerminal
     );
     assert!(matches!(
-        adapter
-            .ingest(
-                br#"{"id":3,"result":{"turn":{"id":"turn-2","status":"inProgress"}}}"#,
-                &Mapper,
-            )
-            .unwrap(),
+        adapter.raw_ok(br#"{"id":3,"result":{"turn":{"id":"turn-2","status":"inProgress"}}}"#),
         IngressDisposition::Events(_)
     ));
 }
@@ -928,38 +818,22 @@ fn delayed_turn_start_response_stays_terminal_after_tombstone_eviction() {
 
     arm_turn(&mut adapter, 2, "client-delayed-oldest");
     for frame in [started("turn-1"), completed("turn-1")] {
-        adapter
-            .ingest(&serde_json::to_vec(&frame).unwrap(), &Mapper)
-            .unwrap();
+        adapter.feed_ok(&frame);
     }
 
     for (request_id, turn_id) in [(3, "turn-2"), (4, "turn-3")] {
         arm_turn(&mut adapter, request_id, &format!("client-{turn_id}"));
-        adapter
-            .ingest(&serde_json::to_vec(&started(turn_id)).unwrap(), &Mapper)
-            .unwrap();
+        adapter.feed_ok(&started(turn_id));
         let response = json!({
             "id": request_id,
             "result": {"turn":{"id":turn_id,"status":"inProgress"}}
         });
-        assert_eq!(
-            adapter
-                .ingest(&serde_json::to_vec(&response).unwrap(), &Mapper)
-                .unwrap(),
-            IngressDisposition::IgnoredLate
-        );
-        adapter
-            .ingest(&serde_json::to_vec(&completed(turn_id)).unwrap(), &Mapper)
-            .unwrap();
+        assert_eq!(adapter.feed_ok(&response), IngressDisposition::IgnoredLate);
+        adapter.feed_ok(&completed(turn_id));
     }
 
     assert_eq!(
-        adapter
-            .ingest(
-                br#"{"id":2,"result":{"turn":{"id":"turn-1","status":"inProgress"}}}"#,
-                &Mapper,
-            )
-            .unwrap(),
+        adapter.raw_ok(br#"{"id":2,"result":{"turn":{"id":"turn-1","status":"inProgress"}}}"#),
         IngressDisposition::DuplicateTerminal
     );
 }
@@ -975,32 +849,22 @@ fn pinned_lifecycle_stream_normalizes_and_late_delta_is_ignored() {
     .unwrap();
     for frame in &frames {
         let encoded = serde_json::to_vec(frame).unwrap();
-        adapter.ingest(&encoded, &Mapper).unwrap();
+        adapter.raw_ok(&encoded);
     }
     let duplicate = serde_json::to_vec(&frames[3]).unwrap();
     assert_eq!(
-        adapter.ingest(&duplicate, &Mapper).unwrap(),
+        adapter.raw_ok(&duplicate),
         IngressDisposition::DuplicateTerminal
     );
     let late = json!({"method":"item/agentMessage/delta","params":{
         "threadId":"thread-1","turnId":"turn-1","itemId":"item-1","delta":"late"
     }});
-    assert_eq!(
-        adapter
-            .ingest(&serde_json::to_vec(&late).unwrap(), &Mapper)
-            .unwrap(),
-        IngressDisposition::IgnoredLate
-    );
+    assert_eq!(adapter.feed_ok(&late), IngressDisposition::IgnoredLate);
     let late_item = json!({"method":"item/started","params":{
         "threadId":"thread-1","turnId":"turn-1",
         "item":{"type":"agentMessage","id":"late-item","text":"late"}
     }});
-    assert_eq!(
-        adapter
-            .ingest(&serde_json::to_vec(&late_item).unwrap(), &Mapper)
-            .unwrap(),
-        IngressDisposition::IgnoredLate
-    );
+    assert_eq!(adapter.feed_ok(&late_item), IngressDisposition::IgnoredLate);
 }
 
 #[test]
@@ -1025,33 +889,15 @@ fn item_terminal_identity_is_turn_scoped_and_retains_one_previous_tombstone() {
         }})
     };
 
-    adapter
-        .ingest(&serde_json::to_vec(&started("turn-1")).unwrap(), &Mapper)
-        .unwrap();
-    adapter
-        .ingest(
-            br#"{"id":2,"result":{"turn":{"id":"turn-1","status":"inProgress"}}}"#,
-            &Mapper,
-        )
-        .unwrap();
+    adapter.feed_ok(&started("turn-1"));
+    adapter.raw_ok(br#"{"id":2,"result":{"turn":{"id":"turn-1","status":"inProgress"}}}"#);
     for frame in [item("turn-1", "one"), complete("turn-1")] {
-        adapter
-            .ingest(&serde_json::to_vec(&frame).unwrap(), &Mapper)
-            .unwrap();
+        adapter.feed_ok(&frame);
     }
     arm_turn(&mut adapter, 3, "client-turn-two");
-    adapter
-        .ingest(&serde_json::to_vec(&started("turn-2")).unwrap(), &Mapper)
-        .unwrap();
-    let second = adapter
-        .ingest(
-            &serde_json::to_vec(&item("turn-2", "two")).unwrap(),
-            &Mapper,
-        )
-        .unwrap();
-    let IngressDisposition::Events(events) = second else {
-        panic!()
-    };
+    adapter.feed_ok(&started("turn-2"));
+    let second = adapter.feed_ok(&item("turn-2", "two"));
+    let events = events(second);
     let IncomingEvent::Item { id, .. } = &events[0] else {
         panic!()
     };
@@ -1064,19 +910,9 @@ fn item_terminal_identity_is_turn_scoped_and_retains_one_previous_tombstone() {
     let late_old = json!({"method":"item/agentMessage/delta","params":{
         "threadId":"thread-1","turnId":"turn-1","itemId":"old-new-item","delta":"late"
     }});
+    assert_eq!(adapter.feed_ok(&late_old), IngressDisposition::IgnoredLate);
     assert_eq!(
-        adapter
-            .ingest(&serde_json::to_vec(&late_old).unwrap(), &Mapper)
-            .unwrap(),
-        IngressDisposition::IgnoredLate
-    );
-    assert_eq!(
-        adapter
-            .ingest(
-                &serde_json::to_vec(&item("turn-1", "one")).unwrap(),
-                &Mapper
-            )
-            .unwrap(),
+        adapter.feed_ok(&item("turn-1", "one")),
         IngressDisposition::DuplicateTerminal
     );
 }
@@ -1086,25 +922,19 @@ fn turn_completed_keeps_the_active_turn_correlation() {
     let mut adapter = adapter();
     ready(&mut adapter);
     arm_turn(&mut adapter, 2, "client-completed-scope");
-    adapter
-        .ingest(
-            &serde_json::to_vec(&json!({"method":"turn/started","params":{
-                "threadId":"thread-1","turn":{"id":"turn-1","status":"inProgress"}
-            }}))
-            .unwrap(),
-            &Mapper,
-        )
-        .unwrap();
-    let completed = adapter
-        .ingest(
-            &serde_json::to_vec(&json!({"method":"turn/completed","params":{
-                "threadId":"thread-1","turn":{"id":"turn-1","status":"completed"}
-            }}))
-            .unwrap(),
-            &Mapper,
-        )
-        .unwrap();
-    let IngressDisposition::Events(events) = completed else {
+    adapter.raw_ok(
+        &serde_json::to_vec(&json!({"method":"turn/started","params":{
+            "threadId":"thread-1","turn":{"id":"turn-1","status":"inProgress"}
+        }}))
+        .unwrap(),
+    );
+    let completed = adapter.raw_ok(
+        &serde_json::to_vec(&json!({"method":"turn/completed","params":{
+            "threadId":"thread-1","turn":{"id":"turn-1","status":"completed"}
+        }}))
+        .unwrap(),
+    );
+    let events = events(completed else {
         panic!("completed turn must emit events")
     };
     let IncomingEvent::Turn { id, state } = &events[0] else {
@@ -1124,33 +954,14 @@ fn conflicting_terminal_and_foreign_scope_fail_closed() {
     ready(&mut adapter);
     arm_turn(&mut adapter, 2, "client-conflict");
     let started = json!({"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"inProgress"}}});
-    adapter
-        .ingest(&serde_json::to_vec(&started).unwrap(), &Mapper)
-        .unwrap();
+    adapter.feed_ok(&started);
     let overlapping = json!({"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-2","status":"inProgress"}}});
-    assert!(
-        adapter
-            .ingest(&serde_json::to_vec(&overlapping).unwrap(), &Mapper)
-            .is_err()
-    );
+    assert!(adapter.feed(&overlapping).is_err());
     let complete = |status: &str| json!({"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":status}}});
-    adapter
-        .ingest(
-            &serde_json::to_vec(&complete("completed")).unwrap(),
-            &Mapper,
-        )
-        .unwrap();
-    assert!(
-        adapter
-            .ingest(&serde_json::to_vec(&complete("failed")).unwrap(), &Mapper)
-            .is_err()
-    );
+    adapter.feed_ok(&complete("completed"));
+    assert!(adapter.feed(&complete("failed")).is_err());
     let foreign = json!({"method":"item/started","params":{"threadId":"foreign","turnId":"turn-1","item":{"type":"agentMessage","id":"item","text":"x"}}});
-    assert!(
-        adapter
-            .ingest(&serde_json::to_vec(&foreign).unwrap(), &Mapper)
-            .is_err()
-    );
+    assert!(adapter.feed(&foreign).is_err());
 }
 
 #[test]
@@ -1223,19 +1034,12 @@ fn permission_request_produces_only_a_decline_and_no_raw_authority() {
     ready(&mut adapter);
     arm_turn(&mut adapter, 2, "client-permission");
     let turn = json!({"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"inProgress"}}});
-    adapter
-        .ingest(&serde_json::to_vec(&turn).unwrap(), &Mapper)
-        .unwrap();
+    adapter.feed_ok(&turn);
     let request = json!({"id":"approval-1","method":"item/commandExecution/requestApproval","params":{
         "threadId":"thread-1","turnId":"turn-1","itemId":"item-1",
         "command":"dangerous secret command","cwd":"C:\\Users\\secret"
     }});
-    let IngressDisposition::Events(events) = adapter
-        .ingest(&serde_json::to_vec(&request).unwrap(), &Mapper)
-        .unwrap()
-    else {
-        panic!()
-    };
+    let IngressDisposition::Events(events) = adapter.feed_ok(&request));
     let IncomingEvent::Permission {
         payload, denial, ..
     } = &events[0]
@@ -1260,9 +1064,7 @@ fn permission_request_produces_only_a_decline_and_no_raw_authority() {
     assert!(!serde_json::to_string(payload).unwrap().contains("Users"));
 
     assert_eq!(
-        adapter
-            .ingest(&serde_json::to_vec(&request).unwrap(), &Mapper)
-            .unwrap(),
+        adapter.feed_ok(&request),
         IngressDisposition::DuplicateServerRequest { denial: None }
     );
 
@@ -1276,9 +1078,7 @@ fn permission_request_produces_only_a_decline_and_no_raw_authority() {
             .advance_permission("string:approval-1", state)
             .unwrap();
     }
-    let duplicate = adapter
-        .ingest(&serde_json::to_vec(&request).unwrap(), &Mapper)
-        .unwrap();
+    let duplicate = adapter.feed_ok(&request);
     assert!(matches!(
         duplicate,
         IngressDisposition::DuplicateServerRequest { denial: Some(bytes) }
@@ -1289,7 +1089,7 @@ fn permission_request_produces_only_a_decline_and_no_raw_authority() {
         "threadId":"thread-1","turnId":"turn-1","itemId":"item-2"
     }});
     assert!(matches!(
-        adapter.ingest(&serde_json::to_vec(&conflicting).unwrap(), &Mapper),
+        adapter.feed(&conflicting),
         Err(AdapterError::Ingress(
             IngressError::PermissionTeardownRequired
         ))
@@ -1303,19 +1103,12 @@ fn a_chosen_always_scope_answers_codex_with_its_own_decision() {
     ready(&mut adapter);
     arm_turn(&mut adapter, 2, "client-permission");
     let turn = json!({"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"inProgress"}}});
-    adapter
-        .ingest(&serde_json::to_vec(&turn).unwrap(), &Mapper)
-        .unwrap();
+    adapter.feed_ok(&turn);
     let request = json!({"id":"approval-1","method":"item/commandExecution/requestApproval","params":{
         "threadId":"thread-1","turnId":"turn-1","itemId":"item-1",
         "command":"cargo test --secret-flag","proposedExecpolicyAmendment":["cargo","test"]
     }});
-    let IngressDisposition::Events(events) = adapter
-        .ingest(&serde_json::to_vec(&request).unwrap(), &Mapper)
-        .unwrap()
-    else {
-        panic!()
-    };
+    let events = events(adapter.feed_ok(&request));
     let IncomingEvent::Permission { payload, .. } = &events[0] else {
         panic!()
     };
@@ -1367,16 +1160,11 @@ fn command_approval_receipt_never_projects_untrusted_command_text() {
         ready(&mut adapter);
         arm_turn(&mut adapter, 2, "client-permission");
         let turn = json!({"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"inProgress"}}});
-        adapter
-            .ingest(&serde_json::to_vec(&turn).unwrap(), &Mapper)
-            .unwrap();
+        adapter.feed_ok(&turn);
         let request = json!({"id":format!("approval-{index}"),"method":"item/commandExecution/requestApproval","params":{
             "threadId":"thread-1","turnId":"turn-1","itemId":"item-1","command":command
         }});
-        let IngressDisposition::Events(events) = adapter
-            .ingest(&serde_json::to_vec(&request).unwrap(), &Mapper)
-            .unwrap()
-        else {
+        let events = events(adapter.feed_ok(&request) else {
             panic!("events")
         };
         let IncomingEvent::Permission {
@@ -1411,9 +1199,7 @@ fn command_approval_carries_codex_reason_sanitized_and_only_when_given() {
         ready(&mut adapter);
         arm_turn(&mut adapter, 2, "client-permission");
         let turn = json!({"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"inProgress"}}});
-        adapter
-            .ingest(&serde_json::to_vec(&turn).unwrap(), &Mapper)
-            .unwrap();
+        adapter.feed_ok(&turn);
         let mut params = json!({
             "threadId":"thread-1","turnId":"turn-1","itemId":"item-1","command":"curl.exe -s"
         });
@@ -1421,10 +1207,7 @@ fn command_approval_carries_codex_reason_sanitized_and_only_when_given() {
             params["reason"] = json!(reason);
         }
         let request = json!({"id":format!("approval-{index}"),"method":"item/commandExecution/requestApproval","params":params});
-        let IngressDisposition::Events(events) = adapter
-            .ingest(&serde_json::to_vec(&request).unwrap(), &Mapper)
-            .unwrap()
-        else {
+        let IngressDisposition::Events(events) = adapter.feed_ok(&request) else {
             panic!("events")
         };
         let IncomingEvent::Permission {
@@ -1454,18 +1237,14 @@ fn unresolved_permission_requests_are_bounded_at_exact_and_plus_one() {
     let turn = json!({"method":"turn/started","params":{
         "threadId":"thread-1","turn":{"id":"turn-1","status":"inProgress"}
     }});
-    adapter
-        .ingest(&serde_json::to_vec(&turn).unwrap(), &Mapper)
-        .unwrap();
+    adapter.feed_ok(&turn);
     for index in 0..sage_core::limits::LIMITS.queues.server_requests_per_session {
         let request = json!({"id":format!("approval-{index}"),
         "method":"item/commandExecution/requestApproval","params":{
             "threadId":"thread-1","turnId":"turn-1","itemId":format!("item-{index}")
         }});
         assert!(matches!(
-            adapter
-                .ingest(&serde_json::to_vec(&request).unwrap(), &Mapper)
-                .unwrap(),
+            adapter.feed_ok(&request),
             IngressDisposition::Events(_)
         ));
     }
@@ -1474,7 +1253,7 @@ fn unresolved_permission_requests_are_bounded_at_exact_and_plus_one() {
         "threadId":"thread-1","turnId":"turn-1","itemId":"item-over"
     }});
     assert!(matches!(
-        adapter.ingest(&serde_json::to_vec(&over).unwrap(), &Mapper),
+        adapter.feed(&over),
         Err(AdapterError::Ingress(
             IngressError::PermissionTeardownRequired
         ))
@@ -1487,19 +1266,12 @@ fn paths_and_secrets_are_redacted_and_file_paths_require_native_mapping() {
     ready(&mut adapter);
     arm_turn(&mut adapter, 2, "client-redaction");
     let turn = json!({"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"inProgress"}}});
-    adapter
-        .ingest(&serde_json::to_vec(&turn).unwrap(), &Mapper)
-        .unwrap();
+    adapter.feed_ok(&turn);
     let delta = json!({"method":"item/agentMessage/delta","params":{
         "threadId":"thread-1","turnId":"turn-1","itemId":"item-1",
         "delta":"read C:\\Users\\secret\\token and Bearer abc"
     }});
-    let IngressDisposition::Events(events) = adapter
-        .ingest(&serde_json::to_vec(&delta).unwrap(), &Mapper)
-        .unwrap()
-    else {
-        panic!()
-    };
+    let IngressDisposition::Events(events) = adapter.feed_ok(&delta));
     let IncomingEvent::Item {
         payload: NormalizedPayload::Text { text },
         update_mode: ItemUpdateMode::Append,
@@ -1518,12 +1290,7 @@ fn paths_and_secrets_are_redacted_and_file_paths_require_native_mapping() {
         "threadId":"thread-1","turnId":"turn-1","itemId":"item-2",
         "delta":"  keep\t(C:\\Users\\private\\x) `/home/private/x` file:///C:/private/x\n"
     }});
-    let IngressDisposition::Events(events) = adapter
-        .ingest(&serde_json::to_vec(&spaced).unwrap(), &Mapper)
-        .unwrap()
-    else {
-        panic!()
-    };
+    let events = events(adapter.feed_ok(&spaced));
     let IncomingEvent::Item {
         payload: NormalizedPayload::Text { text },
         ..
@@ -1539,8 +1306,7 @@ fn paths_and_secrets_are_redacted_and_file_paths_require_native_mapping() {
     );
 
     let unknown = json!({"method":"`C:\\Users\\private\\method`","params":{}});
-    let (disposition, captured) =
-        capture_diagnostics(|| adapter.ingest(&serde_json::to_vec(&unknown).unwrap(), &Mapper));
+    let (disposition, captured) = capture_diagnostics(|| adapter.feed(&unknown));
     assert!(matches!(disposition, Ok(IngressDisposition::IgnoredLate)));
     assert!(captured.contains(UNPROJECTED_DIAGNOSTIC));
     assert!(captured.contains("[path]"));
@@ -1549,12 +1315,7 @@ fn paths_and_secrets_are_redacted_and_file_paths_require_native_mapping() {
     let file = json!({"method":"item/completed","params":{"threadId":"thread-1","turnId":"turn-1","item":{
         "type":"fileChange","id":"file-1","status":"completed","changes":[{"path":"C:\\foreign\\x.rs","kind":{"type":"update"},"diff":"secret"}]
     }}});
-    let IngressDisposition::Events(events) = adapter
-        .ingest(&serde_json::to_vec(&file).unwrap(), &Mapper)
-        .unwrap()
-    else {
-        panic!()
-    };
+    let events = events(adapter.feed_ok(&file));
     assert!(matches!(
         &events[0],
         IncomingEvent::Item {
@@ -1587,11 +1348,10 @@ fn paths_and_secrets_are_redacted_and_file_paths_require_native_mapping() {
 #[test]
 fn malformed_oversized_and_unknown_inputs_are_bounded() {
     let mut adapter = adapter();
-    assert!(adapter.ingest(b"{", &Mapper).is_err());
-    assert!(adapter.ingest(&vec![b'x'; 1_048_577], &Mapper).is_err());
+    assert!(adapter.raw(b"{").is_err());
+    assert!(adapter.raw(&vec![b'x'; 1_048_577]).is_err());
     let unknown = json!({"method":"future/event","params":{}});
-    let (disposition, captured) =
-        capture_diagnostics(|| adapter.ingest(&serde_json::to_vec(&unknown).unwrap(), &Mapper));
+    let (disposition, captured) = capture_diagnostics(|| adapter.feed(&unknown));
     assert!(matches!(disposition, Ok(IngressDisposition::IgnoredLate)));
     assert!(captured.contains(UNPROJECTED_DIAGNOSTIC));
 }
@@ -1606,7 +1366,7 @@ fn known_status_updates_and_user_echoes_do_not_create_unsupported_transcript_ite
     ] {
         let account = json!({"method":method,"params":{"account":"ignored"}});
         assert!(matches!(
-            adapter.ingest(&serde_json::to_vec(&account).unwrap(), &Mapper),
+            adapter.feed(&account),
             Ok(IngressDisposition::IgnoredLate)
         ));
     }
@@ -1616,9 +1376,7 @@ fn known_status_updates_and_user_echoes_do_not_create_unsupported_transcript_ite
     let started = json!({"method":"turn/started","params":{
         "threadId":"thread-1","turn":{"id":"turn-1","status":"inProgress"}
     }});
-    adapter
-        .ingest(&serde_json::to_vec(&started).unwrap(), &Mapper)
-        .unwrap();
+    adapter.feed_ok(&started);
     for method in ["item/started", "item/completed"] {
         let echo = json!({"method":method,"params":{
             "threadId":"thread-1","turnId":"turn-1","item":{
@@ -1626,7 +1384,7 @@ fn known_status_updates_and_user_echoes_do_not_create_unsupported_transcript_ite
             }
         }});
         assert!(matches!(
-            adapter.ingest(&serde_json::to_vec(&echo).unwrap(), &Mapper),
+            adapter.feed(&echo),
             Ok(IngressDisposition::Events(events)) if events.is_empty()
         ));
     }
@@ -1638,15 +1396,13 @@ fn a_spoofed_dynamic_tool_call_requires_runtime_teardown() {
     ready(&mut adapter);
     arm_turn(&mut adapter, 2, "client-unsupported");
     let turn = json!({"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"inProgress"}}});
-    adapter
-        .ingest(&serde_json::to_vec(&turn).unwrap(), &Mapper)
-        .unwrap();
+    adapter.feed_ok(&turn);
     let request = json!({"id":"unsafe-1","method":"item/tool/call","params":{
         "threadId":"thread-1","turnId":"turn-1","callId":"call-1","tool":"_sage/browse",
         "arguments":{"url":"http://127.0.0.1:1/"}
     }});
     assert!(matches!(
-        adapter.ingest(&serde_json::to_vec(&request).unwrap(), &Mapper),
+        adapter.feed(&request),
         Err(AdapterError::Ingress(
             IngressError::UnsupportedServerRequest
         ))
@@ -1661,19 +1417,12 @@ fn codex_dynamic_browse_call_returns_only_admitted_loopback_text() {
     let started = json!({"method":"turn/started","params":{
         "threadId":"thread-1","turn":{"id":"turn-1","status":"inProgress"}
     }});
-    candidate
-        .ingest(&serde_json::to_vec(&started).unwrap(), &Mapper)
-        .unwrap();
+    candidate.feed_ok(&started);
     let request = json!({"id":"browse-request-1","method":"item/tool/call","params":{
         "threadId":"thread-1","turnId":"turn-1","callId":"browse-call-1",
         "tool":"sage_browse","arguments":{"url":"http://127.0.0.1:43124/proof"}
     }});
-    let IngressDisposition::Events(events) = candidate
-        .ingest(&serde_json::to_vec(&request).unwrap(), &Mapper)
-        .unwrap()
-    else {
-        panic!()
-    };
+    let events = events(candidate.feed_ok(&request));
     let [IncomingEvent::HostToolReply { bytes }] = events.as_slice() else {
         panic!()
     };
@@ -1691,15 +1440,13 @@ fn codex_dynamic_browse_call_returns_only_admitted_loopback_text() {
     let started = json!({"method":"turn/started","params":{
         "threadId":"thread-1","turn":{"id":"turn-1","status":"inProgress"}
     }});
-    adapter
-        .ingest(&serde_json::to_vec(&started).unwrap(), &Mapper)
-        .unwrap();
+    adapter.feed_ok(&started);
     let foreign = json!({"id":"browse-request-2","method":"item/tool/call","params":{
         "threadId":"thread-1","turnId":"turn-1","callId":"browse-call-2",
         "tool":"sage_browse","arguments":{"url":"https://example.com/"}
     }});
     assert!(matches!(
-        adapter.ingest(&serde_json::to_vec(&foreign).unwrap(), &Mapper),
+        adapter.feed(&foreign),
         Err(AdapterError::Ingress(IngressError::Malformed))
     ));
 }
@@ -1728,7 +1475,7 @@ fn all_outgoing_lifecycle_methods_are_exact_and_bounded() {
         })
     );
     assert!(!initialize.bytes.ends_with(b"\n"));
-    candidate.ingest(&initialize_result(1), &Mapper).unwrap();
+    candidate.raw_ok(&initialize_result(1));
     assert_eq!(
         serde_json::from_slice::<Value>(&candidate.initialized().unwrap()).unwrap()["method"],
         "initialized"
@@ -1749,11 +1496,7 @@ fn all_outgoing_lifecycle_methods_are_exact_and_bounded() {
         "model/list"
     );
     let model_response = br#"{"id":4,"result":{"data":[{"id":"gpt-5","displayName":"GPT-5","isDefault":true}],"nextCursor":"page-2"}}"#;
-    let IngressDisposition::Events(model_events) =
-        candidate.ingest(model_response, &Mapper).unwrap()
-    else {
-        panic!()
-    };
+    let model_events = events(candidate.raw_ok(model_response));
     let IncomingEvent::Models {
         models,
         next_cursor,
@@ -1780,7 +1523,7 @@ fn all_outgoing_lifecycle_methods_are_exact_and_bounded() {
         "turn/start"
     );
     let response = br#"{"id":2,"result":{"turn":{"id":"turn-1","status":"inProgress"}}}"#;
-    active.ingest(response, &Mapper).unwrap();
+    active.raw_ok(response);
     let usage = json!({"method":"thread/tokenUsage/updated","params":{
         "threadId":"thread-1","turnId":"turn-1","tokenUsage":{
             "total":{"inputTokens":10,"outputTokens":4},
@@ -1788,12 +1531,7 @@ fn all_outgoing_lifecycle_methods_are_exact_and_bounded() {
             "modelContextWindow":272000
         }
     }});
-    let IngressDisposition::Events(usage_events) = active
-        .ingest(&serde_json::to_vec(&usage).unwrap(), &Mapper)
-        .unwrap()
-    else {
-        panic!()
-    };
+    let usage_events = events(active.feed_ok(&usage));
     assert!(matches!(
         &usage_events[0],
         IncomingEvent::Usage {

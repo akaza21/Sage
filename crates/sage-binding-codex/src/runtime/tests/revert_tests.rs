@@ -32,7 +32,7 @@ fn run_turn(runtime: &mut CodexRuntime, sage: &str, codex: &str) {
         json!({"id":id,"result":{"turn":{"id":codex}}}),
         json!({"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":codex}}}),
     ] {
-        runtime.ingest(&frame(frame_value), &Mapper).expect("turn");
+        runtime.ingest(&frame(frame_value), &MAPPER).expect("turn");
     }
     assert!(runtime.session_control(&undo(sage)).is_err());
     runtime
@@ -40,7 +40,7 @@ fn run_turn(runtime: &mut CodexRuntime, sage: &str, codex: &str) {
             &frame(json!({"method":"turn/completed","params":{
                 "threadId":"thread-1","turn":{"id":codex,"status":"completed","items":[]}
             }})),
-            &Mapper,
+            &MAPPER,
         )
         .expect("turn completes");
 }
@@ -82,7 +82,7 @@ fn undo_reverts_the_thread_before_the_latest_turn_once() {
                 "method": "thread/status/changed",
                 "params": {"threadId": "thread-1", "status": {"type": "notLoaded"}}
             })),
-            &Mapper,
+            &MAPPER,
         )
         .expect("notLoaded status during revert");
     runtime
@@ -91,13 +91,13 @@ fn undo_reverts_the_thread_before_the_latest_turn_once() {
                 "method": "thread/status/changed",
                 "params": {"threadId": "thread-1", "status": {"type": "idle"}}
             })),
-            &Mapper,
+            &MAPPER,
         )
         .expect("idle status after revert reload");
     runtime
         .ingest(
             &frame(json!({"id":id,"result":{"thread":{"id":"thread-1","turns":[]}}})),
-            &Mapper,
+            &MAPPER,
         )
         .expect("reverted");
     assert!(!runtime.native_rpc_pending());
@@ -126,7 +126,7 @@ fn a_refused_undo_carries_codex_reason_and_may_be_tried_again() {
     runtime
         .ingest(
             &frame(json!({"id":id,"error":{"code":-32600,"message":"thread is not paginated"}})),
-            &Mapper,
+            &MAPPER,
         )
         .expect("refused");
     let Some(NativeRpcReply::ControlRefused(Some(reason))) = runtime.take_native_rpc_reply() else {
@@ -190,7 +190,7 @@ fn rewinding_at_a_middle_turn_reverts_before_its_native_id_and_retires_the_last_
                 "method": "thread/status/changed",
                 "params": {"threadId": "thread-1", "status": {"type": "notLoaded"}}
             })),
-            &Mapper,
+            &MAPPER,
         )
         .expect("notLoaded status during revert");
     runtime
@@ -199,13 +199,13 @@ fn rewinding_at_a_middle_turn_reverts_before_its_native_id_and_retires_the_last_
                 "method": "thread/status/changed",
                 "params": {"threadId": "thread-1", "status": {"type": "idle"}}
             })),
-            &Mapper,
+            &MAPPER,
         )
         .expect("idle status after revert reload");
     runtime
         .ingest(
             &frame(json!({"id":id,"result":{"thread":{"id":"thread-1","turns":[]}}})),
-            &Mapper,
+            &MAPPER,
         )
         .expect("reverted");
     assert_eq!(
@@ -237,7 +237,7 @@ fn a_rewind_never_written_may_be_retried() {
     runtime
         .ingest(
             &frame(json!({"id":id,"error":{"code":-32600,"message":"unknown turn"}})),
-            &Mapper,
+            &MAPPER,
         )
         .expect("refused");
     assert!(matches!(
@@ -294,7 +294,7 @@ fn forking_at_a_middle_turn_cuts_before_its_native_id_and_deletes_an_uncommitted
                 "approvalPolicy":"never","approvalsReviewer":"user",
                 "sandbox":{"type":"readOnly","networkAccess":false}
             }})),
-            &Mapper,
+            &MAPPER,
         )
         .expect("forked");
     let fork = ExternalId::new("externalSessionId", "thread-fork".to_owned()).unwrap();
@@ -311,7 +311,7 @@ fn forking_at_a_middle_turn_cuts_before_its_native_id_and_deletes_an_uncommitted
         .resolve_egress(release.into_token(), EgressResolution::Written)
         .unwrap();
     runtime
-        .ingest(&frame(json!({"id":id,"result":{}})), &Mapper)
+        .ingest(&frame(json!({"id":id,"result":{}})), &MAPPER)
         .expect("deleted");
     assert_eq!(
         runtime.take_native_rpc_reply(),
@@ -344,7 +344,7 @@ fn a_turn_codex_refused_to_start_is_not_undone() {
     runtime
         .ingest(
             &frame(json!({"id":id,"error":{"code":-32600,"message":"busy"}})),
-            &Mapper,
+            &MAPPER,
         )
         .expect("refused start");
     assert!(runtime.session_control(&undo(TURN)).is_err());
@@ -364,7 +364,7 @@ fn a_turn_sent_during_an_undo_runs_and_can_itself_be_undone() {
                 "method": "thread/status/changed",
                 "params": {"threadId": "thread-1", "status": {"type": "notLoaded"}}
             })),
-            &Mapper,
+            &MAPPER,
         )
         .expect("notLoaded status during revert");
     runtime
@@ -373,13 +373,13 @@ fn a_turn_sent_during_an_undo_runs_and_can_itself_be_undone() {
                 "method": "thread/status/changed",
                 "params": {"threadId": "thread-1", "status": {"type": "idle"}}
             })),
-            &Mapper,
+            &MAPPER,
         )
         .expect("idle status after revert reload");
     runtime
         .ingest(
             &frame(json!({"id":id,"result":{"thread":{"id":"thread-1","turns":[]}}})),
-            &Mapper,
+            &MAPPER,
         )
         .expect("reverted");
     assert_eq!(

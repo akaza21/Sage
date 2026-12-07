@@ -22,7 +22,7 @@ fn a_turnless_hook_reaches_the_pump_as_an_exact_session_event() {
     let mut runtime = fixture_runtime();
     ready(&mut runtime);
     let batch = runtime
-        .ingest(&hook_started(Value::Null), &Mapper)
+        .ingest(&hook_started(Value::Null), &MAPPER)
         .expect("hook admitted");
     let [AdapterEvent::Session { id, event }] = batch.events() else {
         panic!("expected one session event, got {:?}", batch.events())
@@ -52,7 +52,7 @@ fn mcp_progress_reaches_the_pump_as_an_update_of_the_running_item() {
                 "item":{"type":"mcpToolCall","id":"mcp-1","server":"docs","tool":"search",
                     "status":"inProgress","arguments":{},"result":null,"error":null}
             }})),
-            &Mapper,
+            &MAPPER,
         )
         .expect("item started");
     let [AdapterEvent::Item { id: started_id, .. }] = started.events() else {
@@ -64,7 +64,7 @@ fn mcp_progress_reaches_the_pump_as_an_update_of_the_running_item() {
                 "threadId":"thread-1","turnId":"turn-1","itemId":"mcp-1",
                 "message":"Fetched 2 of 4 pages"
             }})),
-            &Mapper,
+            &MAPPER,
         )
         .expect("progress admitted");
     let [
