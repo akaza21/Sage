@@ -19,11 +19,36 @@ pub(super) fn forget_unprepared(
     session: &SageAgentSessionId,
     intent: &ClientIntentId,
 ) {
-    let _ = turn_workspace::forget_unprepared(
+    if turn_workspace::forget_unprepared(
         &state.database.connection(),
         session.as_str(),
         intent.as_str(),
-    );
+    )
+    .unwrap_or(false)
+    {
+        turn_workspace::cancel_background_capture(session.as_str(), intent.as_str());
+    }
+}
+
+pub(super) fn cancel_for_turn(
+    state: &AppState,
+    session: &SageAgentSessionId,
+    turn_id: &sage_acp_protocol::contract::SageTurnId,
+) {
+    let intent: Option<String> = state
+        .database
+        .connection()
+        .query_row(
+            "SELECT client_intent_id FROM turns WHERE session_id=?1 AND id=?2",
+            rusqlite::params![session.as_str(), turn_id.as_str()],
+            |row| row.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten();
+    if let Some(intent) = intent {
+        turn_workspace::cancel_background_capture(session.as_str(), &intent);
+    }
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -35,7 +60,7 @@ pub struct TurnWorkspaceChangesRequest {
     turn_id: sage_acp_protocol::contract::SageTurnId,
 }
 
-#[derive(Debug, serde::Serialize)]
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TurnWorkspaceChangesResponse {
     root_id: String,
@@ -55,20 +80,22 @@ pub(super) async fn mark_before_prompt(
         transition,
         client_intent_id,
         session_id,
-        |path| async move { turn_workspace::capture_baseline(&path).await },
+        turn_workspace::try_capture_cached_baseline,
+        |path| async move { turn_workspace::capture_uncached_baseline(&path).await },
     )
     .await;
 }
 
-async fn mark_before_prompt_with<
-    F: std::future::Future<Output = turn_workspace::BaselineCapture>,
->(
+async fn mark_before_prompt_with<F>(
     state: &AppState,
     transition: crate::state::ActiveProjectContext<'_>,
     client_intent_id: &ClientIntentId,
     session_id: &SageAgentSessionId,
-    capture: impl FnOnce(std::path::PathBuf) -> F,
-) {
+    try_cached: impl FnOnce(&std::path::Path) -> Option<turn_workspace::BaselineCapture>,
+    capture_uncached: impl FnOnce(std::path::PathBuf) -> F,
+) where
+    F: std::future::Future<Output = turn_workspace::BaselineCapture> + Send + 'static,
+{
     let root = state.database.selected_project_root_authority(&transition);
     drop(transition);
     let Ok(root) = root else { return };
@@ -77,44 +104,32 @@ async fn mark_before_prompt_with<
         .write_connection()
         .ok()
         .and_then(|mut connection| {
-            turn_workspace::remember(
+            turn_workspace::remember_pending(
                 &mut connection,
                 session_id.as_str(),
                 client_intent_id.as_str(),
                 root.scope().2.as_str(),
                 root.as_path(),
-                None,
             )
             .ok()
         });
     if registered != Some(true) {
         return;
     }
-    let captured = capture(root.as_path().to_path_buf()).await;
-    let connection = state.database.connection();
-    let result = match captured {
-        turn_workspace::BaselineCapture::Captured(mark) => turn_workspace::publish_baseline(
-            &connection,
+    if let Some(captured) = try_cached(root.as_path()) {
+        turn_workspace::publish_captured_baseline(
+            &state.database,
             session_id.as_str(),
             client_intent_id.as_str(),
-            Some(*mark),
-        ),
-        turn_workspace::BaselineCapture::Unsupported => turn_workspace::publish_baseline(
-            &connection,
+            captured,
+        );
+    } else {
+        turn_workspace::spawn_background_capture(
+            &state.database,
             session_id.as_str(),
             client_intent_id.as_str(),
-            None,
-        ),
-        turn_workspace::BaselineCapture::Failed => turn_workspace::publish_baseline_failure(
-            &connection,
-            session_id.as_str(),
-            client_intent_id.as_str(),
-        ),
-    };
-    drop(connection);
-    if let Err(error) = result {
-        tracing::warn!(?error, "Workspace baseline was not saved");
-        forget_unprepared(state, session_id, client_intent_id);
+            capture_uncached(root.as_path().to_path_buf()),
+        );
     }
 }
 
@@ -135,8 +150,15 @@ pub async fn get_acp_turn_workspace_changes(
     state: State<'_, AppState>,
     request: TurnWorkspaceChangesRequest,
 ) -> Result<TurnWorkspaceChangesResponse, AcpIpcError> {
+    get_acp_turn_workspace_changes_inner(&state, request).await
+}
+
+pub(super) async fn get_acp_turn_workspace_changes_inner(
+    state: &AppState,
+    request: TurnWorkspaceChangesRequest,
+) -> Result<TurnWorkspaceChangesResponse, AcpIpcError> {
     let (transition, _snapshot) = snapshot_for(
-        &state,
+        state,
         request.project_id.clone(),
         request.project_generation,
         request.chat_id.clone(),

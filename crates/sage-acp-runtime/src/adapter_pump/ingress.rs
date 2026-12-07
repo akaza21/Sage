@@ -14,6 +14,7 @@ use super::{
     error::{AdapterPumpError, NonfatalRefusal},
     events::DurableAdapterEvent,
     normalize::{control_critical, validate_batch},
+    payload::finalize_event_payload,
 };
 
 mod decode;
@@ -349,7 +350,19 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             if durable.try_reserve_exact(facts.len()).is_err() {
                 return self.fail_capacity(AdapterPumpError::BatchCapacity);
             }
-            durable.extend(facts.into_iter().map(|fact| fact.event));
+            let mut exact_batch_bytes = 0usize;
+            for mut fact in facts {
+                let exact_bytes = match finalize_event_payload(&mut fact.event) {
+                    Ok(Some(bytes)) => bytes,
+                    Ok(None) => fact.exact_payload_bytes.unwrap_or(fact.payload_bytes),
+                    Err(error) => return self.fail_deferred_protocol(mode, error).await,
+                };
+                exact_batch_bytes = exact_batch_bytes.saturating_add(exact_bytes);
+                if exact_batch_bytes > LIMITS.queues.journal_bytes_per_transaction as usize {
+                    return self.fail_capacity(AdapterPumpError::BatchCapacity);
+                }
+                durable.push(fact.event);
+            }
             return self.commit_and_egress(durable, source_bytes, egress).await;
         }
 
