@@ -10,19 +10,19 @@ import {
   type EditorReviewSession,
 } from "./editorReviewScopeStore";
 import { useWorkbenchStore } from "./store";
+import type { AcpChatPage } from "../domain/acpProjection";
 import type { AgentDiffRef } from "../domain/agentDiff";
-import { sameResource } from "../domain/resourceIdentity";
-import type { ResourceRef } from "../domain/workbench";
+import { resourceKey, sameResource } from "../domain/resourceIdentity";
+import type { ProjectRepositoryStatus, ResourceRef } from "../domain/workbench";
+import type { OpenReviewInEditorPayload } from "../shared/state/agentChangesState";
 import {
-  latestCurrentSessionTurn,
-  projectChanges,
-  toEditorReviewFile,
-  type OpenReviewInEditorPayload,
-} from "../features/diff/agentChanges";
+  featureLoaders,
+  type ChatEditSummaryChangeLike,
+} from "../shared/state/featureAdapters";
 import { enterEditorModeFromChat } from "./agentReturnAnchor";
 import { isAgentArtifactTabKind } from "../shared/state/workbenchWindowMode";
 
-export type OpenAgentInEditorOwner = {
+type OpenAgentInEditorOwner = {
   projectId: string;
   chatId: string;
   sessionId: string | null;
@@ -57,21 +57,106 @@ function resolvePopoverMode(
       : "pill";
 }
 
-function projectChatReviewFiles(chatId: string): {
+export function latestCurrentSessionTurn(page: AcpChatPage | null) {
+  if (!page) return null;
+  for (
+    let i = page.turns.length - 1;
+    i >= Math.max(0, page.turns.length - 128);
+    i -= 1
+  ) {
+    if (page.turns[i].sessionId === page.currentSessionId) return page.turns[i];
+  }
+  return null;
+}
+
+export function indexGitChanges(repos: ProjectRepositoryStatus | null) {
+  const byResource = new Map<
+    string,
+    ProjectRepositoryStatus["roots"][number]["changes"][number]
+  >();
+  for (const root of repos?.roots.slice(0, 32) ?? []) {
+    if (root.state !== "repository") continue;
+    for (const change of root.changes.slice(0, 300)) {
+      const key = resourceKey(change.resource);
+      if (!byResource.has(key)) byResource.set(key, change);
+      if (byResource.size >= 300) return byResource;
+    }
+  }
+  return byResource;
+}
+
+function projectReviewEntries(
+  changes: readonly ChatEditSummaryChangeLike[],
+  sessionId: string | null,
+  repos: ProjectRepositoryStatus | null,
+): EditorReviewFile[] {
+  const gitByKey = indexGitChanges(repos);
+  const byKey = new Map<string, EditorReviewFile>();
+  for (const c of changes) {
+    const resource =
+      c.resource.kind === "resource"
+        ? c.resource.resource
+        : c.resource.reason === "missing"
+          ? c.resource.displayResource
+          : null;
+    if (!resource) continue;
+    const key = resourceKey(resource);
+    byKey.delete(key);
+    const same = !c.turn || c.turn.sessionId === sessionId;
+    const git = c.diffRef && same ? undefined : gitByKey.get(key);
+    const live =
+      git &&
+      git.indexStatus !== "conflicted" &&
+      git.worktreeStatus !== "conflicted" &&
+      (git.worktreeStatus !== "unchanged" || git.indexStatus !== "unchanged")
+        ? git
+        : undefined;
+    byKey.set(key, {
+      resource,
+      additions: live ? (c.additions ?? live.additions) : c.additions,
+      deletions: live ? (c.deletions ?? live.deletions) : c.deletions,
+      operation: c.operation,
+      ...(c.diffRef && same
+        ? { diffRef: c.diffRef }
+        : live
+          ? {
+              gitScope:
+                live.worktreeStatus !== "unchanged" ? "unstaged" : "staged",
+            }
+          : {}),
+    });
+    if (byKey.size >= 300) break;
+  }
+  return [...byKey.values()];
+}
+
+async function projectChatReviewFiles(chatId: string): Promise<{
   turnId: string | null;
   turnFiles: readonly EditorReviewFile[];
   chatFiles: readonly EditorReviewFile[];
-} {
+}> {
+  const { projectTurnEditSummary, projectChatEditSummary } =
+    await featureLoaders.chatEdit();
   const page = acpProjectionStoreFor(chatId).getState().page;
   const repos = useWorkbenchStore.getState().repositories;
+  const turn = latestCurrentSessionTurn(page);
   return {
-    turnId: latestCurrentSessionTurn(page)?.id ?? null,
-    turnFiles: projectChanges("thisTurn", page, repos).entries.map(
-      toEditorReviewFile,
-    ),
-    chatFiles: projectChanges("thisChat", page, repos).entries.map(
-      toEditorReviewFile,
-    ),
+    turnId: turn?.id ?? null,
+    turnFiles:
+      page && turn
+        ? projectReviewEntries(
+            projectTurnEditSummary(page, turn).changes,
+            page.currentSessionId,
+            repos,
+          )
+        : [],
+    chatFiles: page
+      ? projectReviewEntries(
+          projectChatEditSummary(page).changes,
+          page.currentSessionId,
+          repos,
+        )
+      : [],
   };
 }
 
@@ -133,7 +218,8 @@ export async function openAgentInEditor(
     return session;
   }
 
-  const { turnId, turnFiles, chatFiles } = projectChatReviewFiles(chatId);
+  const { turnId, turnFiles, chatFiles } = await projectChatReviewFiles(chatId);
+  if (!stillCurrent()) return null;
   const scope = turnFiles.length
     ? "thisTurn"
     : chatFiles.length

@@ -10,7 +10,7 @@ import {
 } from "../../domain/attachedContext";
 import { utf8ByteLength } from "../../domain/text";
 import type { ResourceRef } from "../../domain/workbench";
-import { LazyFieldMic } from "../chat/voice/LazyFieldMic";
+import { LazyFieldMic } from "../../ui/LazyFieldMic";
 
 export interface WorkingTreeLineNote {
   resource: ResourceRef;

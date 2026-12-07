@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { useWorkbenchStore } from "../../app/store";
 import { AgentSettingsSurface } from "./AgentSettingsSurface";
-import { useAgentSettingsState } from "./agentSettingsState";
+import { useAgentSettingsState } from "../../shared/state/agentSettingsState";
 
 // The Harnesses module arrives only when the test releases it, like a cold
 // import on a slow disk.

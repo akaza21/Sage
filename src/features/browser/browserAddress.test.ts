@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 
 import { resolveBrowserAddress } from "./browserAddress";
-import { browserFaviconDataUrl } from "./browserFavicon";
+import { browserFaviconDataUrl } from "../../ui/browserFavicon";
 
 it("opens web addresses and searches ordinary text", () => {
   expect(resolveBrowserAddress("example.com/docs")).toBe(

@@ -1,6 +1,6 @@
 import type { RefObject } from "react";
 
-import { useWorkbenchStore } from "../../app/store";
+import { getChatSlice } from "./state/selectors";
 import { isTauriRuntime } from "../../ports/nativeInvoke";
 import { nativePromptAttachments as port } from "../../ports/nativePromptAttachments";
 import type {
@@ -41,7 +41,7 @@ function failure(error: unknown, fallback: string): string {
  * by its token, as its chat has no id until the draft's first send. */
 function owner({ chatId, draft }: StagedOwner): PromptFileOwner | null {
   if (draft) return chatId && isTauriRuntime() ? { draftToken: chatId } : null;
-  const state = useWorkbenchStore.getState();
+  const state = getChatSlice();
   const intent = chatId ? state.captureChatOwnership(chatId) : null;
   if (!intent || !isTauriRuntime()) return null;
   return {

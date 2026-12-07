@@ -1,4 +1,4 @@
-import { useAgentSettingsState } from "../features/settings/agentSettingsState";
+import { useAgentSettingsState } from "../shared/state/agentSettingsState";
 import {
   act,
   fireEvent,

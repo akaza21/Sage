@@ -1,4 +1,28 @@
 import { create } from "zustand";
+import type { AgentDiffRef } from "../../domain/agentDiff";
+import type { ResourceRef } from "../../domain/workbench";
+
+export interface OpenReviewInEditorFile {
+  resource: ResourceRef;
+  additions: number | null;
+  deletions: number | null;
+  operation?: "created" | "updated" | "deleted" | "renamed" | "unknown";
+  diffRef?: AgentDiffRef;
+  gitScope?: "staged" | "unstaged";
+}
+
+export interface OpenReviewInEditorPayload {
+  projectId: string;
+  chatId: string;
+  sessionId: string | null;
+  turnId: string | null;
+  scope: "thisTurn" | "thisChat" | "allGit";
+  files: readonly OpenReviewInEditorFile[];
+  turnFiles?: readonly OpenReviewInEditorFile[];
+  chatFiles?: readonly OpenReviewInEditorFile[];
+  activePath: string | null;
+  activeResource: ResourceRef | null;
+}
 
 export type ChangesOwner = {
   projectId: string;

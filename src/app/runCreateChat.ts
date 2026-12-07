@@ -15,7 +15,7 @@ import {
   validateTransitionIntent,
 } from "./projectIntent";
 import { currentProjectLayout } from "./projectProjection";
-import type { CreateChatResult } from "./storeSliceTypes";
+import type { CreateChatResult } from "./storeTypes";
 import type { WorkbenchState } from "./storeTypes";
 
 export type { CreateChatResult };

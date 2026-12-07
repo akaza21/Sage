@@ -69,6 +69,50 @@ module.exports = {
         path: "^src/app/",
       },
     },
+    {
+      name: "shared-not-to-workbench",
+      severity: "error",
+      comment:
+        "src/shared/ sits below src/workbench/; workbench registers into shared seams instead of shared importing it.",
+      from: {
+        path: "^src/shared/",
+        pathNot: "\\.(?:test|spec|fixture)\\.[cm]?[jt]sx?$",
+      },
+      to: {
+        path: "^src/workbench/",
+        pathNot: "\\.(?:test|spec|fixture)\\.[cm]?[jt]sx?$",
+      },
+    },
+    {
+      name: "no-cross-feature-deep",
+      severity: "error",
+      comment:
+        "Cross-feature imports must go through the target feature's public index.ts barrel, never deep internal modules.",
+      from: {
+        path: "^src/features/([^/]+)/",
+        pathNot: "\\.(?:test|spec|fixture)\\.[cm]?[jt]sx?$",
+      },
+      to: {
+        path: "^src/features/[^/]+/",
+        pathNot:
+          "^src/features/$1/|^src/features/[^/]+/index\\.tsx?$|\\.(?:test|spec|fixture)\\.[cm]?[jt]sx?$",
+      },
+    },
+    {
+      name: "app-not-to-features",
+      severity: "error",
+      comment:
+        "src/app/ stays feature-agnostic outside root bootstrap and store composition (App.tsx, mountApp.tsx, store.ts, storeTypes.ts).",
+      from: {
+        path: "^src/app/",
+        pathNot:
+          "^src/app/(?:App\\.tsx|mountApp\\.tsx|store\\.ts|storeTypes\\.ts)$|\\.(?:test|spec|fixture)\\.[cm]?[jt]sx?$",
+      },
+      to: {
+        path: "^src/features/",
+        pathNot: "\\.(?:test|spec|fixture)\\.[cm]?[jt]sx?$",
+      },
+    },
   ],
   options: {
     doNotFollow: {

@@ -1,9 +1,6 @@
 import type { AcpItem, TurnProjection } from "../../domain/acp";
-import {
-  renderMarkdownPreview,
-  type InlineFormat,
-} from "../files/markdownPreview";
-import { markdownTextLocations } from "../files/markdownTextLocations";
+import { renderMarkdownPreview, type InlineFormat } from "../files";
+import { markdownTextLocations } from "../files";
 import { terminalTurnStates } from "./acp/statusSemantics";
 
 type TextItem = Extract<AcpItem, { kind: "text" }>;

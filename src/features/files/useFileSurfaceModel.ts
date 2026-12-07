@@ -7,7 +7,7 @@ import {
   type RefObject,
 } from "react";
 
-import { tabsWithEditorUpdate } from "../../app/editorSlice";
+import { tabsWithEditorUpdate } from "../../app/editorOperations";
 import { useWorkbenchStore } from "../../app/store";
 import { resourceKey, sameResource } from "../../domain/resourceIdentity";
 import type { WorkbenchTab } from "../../domain/workbench";
@@ -39,14 +39,6 @@ export function useFileSurfaceModel(
   const projectTransitioning = useWorkbenchStore(
     (state) => state.projectTransitioning,
   );
-  const loadEditor = useWorkbenchStore((state) => state.loadEditor);
-  const updateEditorContent = useWorkbenchStore(
-    (state) => state.updateEditorContent,
-  );
-  const flushActiveEditor = useWorkbenchStore(
-    (state) => state.flushActiveEditor,
-  );
-  const saveActiveEditor = useWorkbenchStore((state) => state.saveActiveEditor);
   const fileNavigationTarget = useWorkbenchStore(
     (state) => state.fileNavigationTarget,
   );
@@ -56,9 +48,13 @@ export function useFileSurfaceModel(
   const nativeTransitionEpoch = useWorkbenchStore(
     (state) => state.nativeTransitionEpoch,
   );
-  const consumeFileNavigationTarget = useWorkbenchStore(
-    (state) => state.consumeFileNavigationTarget,
-  );
+  const {
+    loadEditor,
+    updateEditorContent,
+    flushActiveEditor,
+    saveActiveEditor,
+    consumeFileNavigationTarget,
+  } = useWorkbenchStore.getState();
   const controller = getFileEditorController();
   const watchBridge = useMemo<EditorStateBridge>(
     () => ({
@@ -154,16 +150,20 @@ export function useFileSurfaceModel(
     if (
       sel &&
       !sel.isCollapsed &&
-      sel.anchorNode &&
-      sel.focusNode &&
       view!.contentDOM.contains(sel.anchorNode) &&
       view!.contentDOM.contains(sel.focusNode)
     )
       raw = sel.toString();
     const selected = raw.replace(/\r?\n$/, "");
-    const oneLine =
-      selected.length <= MAX_FIND_QUERY_LENGTH && !selected.includes("\n");
-    setFindRequest({ replace, seed: selected && oneLine ? selected : null });
+    setFindRequest({
+      replace,
+      seed:
+        selected &&
+        selected.length <= MAX_FIND_QUERY_LENGTH &&
+        !selected.includes("\n")
+          ? selected
+          : null,
+    });
   };
   return {
     resource,
@@ -174,8 +174,6 @@ export function useFileSurfaceModel(
     projectTransitioning,
     updateEditorContent,
     saveActiveEditor,
-    content,
-    findOpen: findRequest !== null,
     openFind,
     closeFind,
     hideFind: () => setFindRequest(null),

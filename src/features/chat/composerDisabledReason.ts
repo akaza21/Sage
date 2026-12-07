@@ -5,7 +5,7 @@ import {
   harnessUnavailableReason,
   type HarnessDefinition,
 } from "../../domain/harness";
-import type { HarnessDiscoveryPhase } from "../../app/harnessSlice";
+import type { HarnessDiscoveryPhase } from "../harness";
 import { currentSession } from "./acp/acpTurnState";
 
 export type SurfaceHarness = Pick<

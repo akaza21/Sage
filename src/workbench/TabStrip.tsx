@@ -18,7 +18,7 @@ import { useEditorSettingsStore } from "../app/editorSettingsStore";
 import { FileKindIcon } from "../features/files/FileKindIcon";
 import { useBrowserAgentPresence } from "../app/browserAgentActivityStore";
 import type { WorkbenchTab } from "../domain/workbench";
-import { BrowserFavicon } from "../features/browser/browserFavicon";
+import { BrowserFavicon } from "../ui/browserFavicon";
 import {
   resourceHasGitMark,
   useGitDecorationsUi,

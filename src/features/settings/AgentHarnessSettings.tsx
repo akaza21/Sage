@@ -2,26 +2,25 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { useWorkbenchStore } from "../../app/store";
 import { isTauriRuntime } from "../../ports/desktopRuntime";
 import { errorMessage } from "../../domain/errors";
-import { harnessAvailability } from "../chat/harnessAvailability";
-import { LazyHarnessNotice } from "../chat/lazyParts";
+import { harnessAvailability } from "../../domain/harnessAvailability";
+import { LazyHarnessNotice, type HarnessNoticePresentation } from "../chat";
 import {
   ensureHarnessSignInChecked,
   harnessSignInRevision,
   harnessSignInStatus,
   subscribeHarnessSignIn,
-} from "../harness/harnessSignIn";
+} from "../harness";
 import {
   hydrateHarnessOnboardingDetails,
   refreshHarnessDiscovery,
-} from "../harness/refreshHarnessDiscovery";
+} from "../harness";
 import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";
 import { RefreshCw } from "../../ui/leanIcons";
 import { HarnessCard } from "./HarnessCard";
-import { harnessCardStatus, harnessGroupRank } from "./harnessCardStatus";
 import { HarnessDiagnostics } from "./HarnessDiagnostics";
+import { harnessCardStatus, harnessGroupRank } from "./harnessCardStatus";
 import { getHarnessOverrides, type HarnessOverride } from "./harnessOverrides";
 import { HarnessUpdateCheckSetting } from "./HarnessUpdateCheckSetting";
-import type { HarnessNoticePresentation } from "../chat/harnessNoticePresentation";
 
 const GROUPS = [
   "Available harnesses",

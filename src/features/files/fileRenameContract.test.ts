@@ -5,7 +5,7 @@ import type {
   RenameProjectFileResult,
   ResourceRef,
 } from "../../domain/workbench";
-import { renameTargetResource } from "./fileRenameContract";
+import { renameTargetResource } from "../../domain/filePathContract";
 import { validateFileRenameResult } from "./fileRenameResult";
 
 const source = { rootId: "root-a", relativePath: "src/old.ts" };

@@ -6,7 +6,6 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { useWorkbenchStore } from "../../app/store";
 import type {
   ProviderUsageSummary,
   QuotaWindowSummary,
@@ -22,8 +21,9 @@ import {
   harnessSupportsSignIn,
   startHarnessSignIn,
   subscribeHarnessSignIn,
-} from "../harness/harnessSignIn";
-import { useAgentSettingsState } from "../settings/agentSettingsState";
+  useHarnessSlice,
+} from "../harness";
+import { useAgentSettingsState } from "../../shared/state/agentSettingsState";
 
 const RING_CIRCUMFERENCE = 113.1;
 const USAGE_EVENT_NAME = "sage:usage";
@@ -79,7 +79,7 @@ export function ProviderUsageRings({
   providerId?: UsageProviderId;
   onClose?: () => void;
 }) {
-  const harnesses = useWorkbenchStore((state) => state.harnesses);
+  const harnesses = useHarnessSlice((state) => state.harnesses);
   useSyncExternalStore(subscribeHarnessSignIn, harnessSignInRevision);
   const [data, setData] = useState<ProviderUsageSummary | null>(null);
   const [busy, setBusy] = useState(false);

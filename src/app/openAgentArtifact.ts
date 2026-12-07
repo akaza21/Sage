@@ -10,6 +10,7 @@ import { sameRepository } from "../domain/diffIdentity";
 import { sameResource } from "../domain/resourceIdentity";
 import { sameAgentArtifactOwner } from "../domain/agentArtifact";
 import { agentDiffKey } from "../domain/agentDiffIdentity";
+import { featureLoaders } from "../shared/state/featureAdapters";
 import { useAgentChangesState } from "../shared/state/agentChangesState";
 import {
   clearPaneOverlays,
@@ -70,7 +71,7 @@ export async function openAgentArtifact(
     repository = resolved.repository;
     await get().openDiff(intent.resource, repository);
   } else {
-    const admission = await import("./agentDiffAdmission");
+    const admission = await featureLoaders.admission();
     const ref = intent.diffRef;
     if (
       !ref ||

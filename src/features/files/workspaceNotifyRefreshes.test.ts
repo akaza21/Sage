@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { childResource } from "../../domain/resourceIdentity";
 import type { ResourceRef } from "../../domain/workbench";
-import type { WorkspaceNotifyNotice } from "./workspaceNotifyCompose";
+import type { WorkspaceNotifyNotice } from "../../domain/workspaceNotify";
 import {
   IGNORED_SUBTREE_REFRESH_MS,
   MAX_QUEUED_NOTIFY_INVALIDATIONS,

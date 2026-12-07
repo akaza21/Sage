@@ -17,7 +17,7 @@ vi.mock("../ports/nativeBrowserPort", () => ({
 }));
 
 import { closeBrowser } from "../ports/nativeBrowserPort";
-import { createBrowserSlice } from "./browserSlice";
+import { createBrowserSlice } from "../features/browser/state/browserSlice";
 import { useWorkbenchStore } from "./store";
 
 const original = useWorkbenchStore.getState();

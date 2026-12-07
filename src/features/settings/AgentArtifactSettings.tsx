@@ -2,8 +2,8 @@ import { useEffect, useState } from "react";
 import { errorMessage } from "../../domain/errors";
 import { isTauriRuntime } from "../../ports/nativeInvoke";
 import { Notice } from "../../ui/Notice";
-import { setArtifactOpenPreference } from "../artifacts/artifactStoreActions";
-import { artifactsDesktop } from "../artifacts/artifactsDesktop";
+import { setArtifactOpenPreference } from "../artifacts";
+import { artifactsDesktop } from "../artifacts";
 import { SettingsRow } from "./SettingsRow";
 
 export default function AgentArtifactSettings() {

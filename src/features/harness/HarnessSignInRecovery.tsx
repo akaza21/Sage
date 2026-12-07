@@ -1,11 +1,17 @@
 import { useEffect, useRef, type ReactNode } from "react";
-import { useHarnessSignIn } from "../chat/ComposerHarnessMenuExtras";
-import type { ComposerStatusNoticeProps } from "../chat/chatComposerRegionProps";
+import { useHarnessSignIn } from "./ComposerHarnessMenuExtras";
 import { lazyParts } from "../../ui/lazyPartsFactory";
 import type * as AuthPickerChunk from "./AcpAuthMethodPicker";
 import { HarnessLoginAction } from "./HarnessSignInAction";
 import { harnessSignInStatus } from "./harnessSignIn";
 import { hydrateHarnessOnboardingDetails } from "./refreshHarnessDiscovery";
+
+export interface HarnessAuthRecovery {
+  harnessId: string;
+  scope: string;
+  receivedAt?: number | null;
+  onSignedIn: () => void;
+}
 
 const AuthPickerPart = lazyParts<typeof AuthPickerChunk>(
   () => import("./AcpAuthMethodPicker"),
@@ -15,7 +21,7 @@ export function HarnessSignInRecovery({
   recovery,
   refusal,
 }: {
-  recovery: NonNullable<ComposerStatusNoticeProps["authRecovery"]>;
+  recovery: HarnessAuthRecovery;
   refusal?: ReactNode;
 }) {
   const harnesses = useHarnessSignIn(true);

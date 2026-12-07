@@ -31,7 +31,7 @@ import {
 } from "./browserTabEvents";
 import { BrowserDownloadsControl } from "./BrowserDownloadsControl";
 import { BrowserSitePermissions } from "./BrowserSitePermissions";
-import { useAgentSettingsState } from "../settings/agentSettingsState";
+import { useAgentSettingsState } from "../../shared/state/agentSettingsState";
 import { BrowserClearData } from "./BrowserClearData";
 import { BrowserNavigationControls } from "./BrowserNavigationControls";
 import { useBrowserZoomController } from "./BrowserZoomControl";

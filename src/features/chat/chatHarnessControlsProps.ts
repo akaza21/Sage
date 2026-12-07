@@ -1,5 +1,5 @@
 import type { ComponentProps } from "react";
-import type { HarnessDiscoveryPhase } from "../../app/harnessSlice";
+import type { HarnessDiscoveryPhase } from "../harness";
 import type { ChatUsage } from "./acp/chatUsage";
 import type { ComposerContext } from "./ComposerContext";
 import type {

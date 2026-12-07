@@ -1,8 +1,8 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
 
-import type { HarnessDiscoveryPhase } from "../../app/harnessSlice";
-import { preferredModelId } from "../../app/harnessSlice";
+import type { HarnessDiscoveryPhase } from "../harness";
+import { preferredModelId } from "../../domain/harness";
 import {
   cachedHarnessModels,
   harnessModelIdentity,

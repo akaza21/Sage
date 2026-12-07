@@ -1,12 +1,15 @@
-import { useRef } from "react";
-import FileGoToLineBar, { type FileGoToLineBarProps } from "./FileGoToLineBar";
+import { useState } from "react";
+import { X } from "../../ui/leanIcons";
+import { contentText, type EditorContent } from "./editorContent";
+import { goToLineSelection } from "./goToLine";
 import { MAX_GOTO_LINE_INPUT_CHARS } from "./goToLineLimits";
 
-export type FileGoToLineProps = Omit<
-  FileGoToLineBarProps,
-  "submitRef" | "pendingSubmitRef"
-> & {
+export type FileGoToLineProps = {
+  query: string;
+  content: EditorContent;
   onQueryChange: (query: string) => void;
+  onSubmit: (selection: { start: number; end: number }) => void;
+  onClose: () => void;
 };
 
 function focusInput(input: HTMLInputElement | null) {
@@ -15,10 +18,14 @@ function focusInput(input: HTMLInputElement | null) {
   input.select();
 }
 
-/** One input and its pending command survive the lazy bar's load. */
-export function FileGoToLine({ onQueryChange, ...props }: FileGoToLineProps) {
-  const pendingSubmitRef = useRef(false);
-  const submitRef = useRef<() => void>(null);
+export function FileGoToLine({
+  query,
+  content,
+  onQueryChange,
+  onSubmit,
+  onClose,
+}: FileGoToLineProps) {
+  const [invalidQuery, setInvalidQuery] = useState<string>();
   return (
     <div
       className="editor-find"
@@ -26,43 +33,48 @@ export function FileGoToLine({ onQueryChange, ...props }: FileGoToLineProps) {
       aria-label="Go to line"
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
-          pendingSubmitRef.current = false;
-          props.onClose();
+          onClose();
         }
       }}
     >
       <form
         className="editor-find__query"
         action={() => {
-          const submit = submitRef.current;
-          if (submit) submit();
-          else pendingSubmitRef.current = true;
+          const selection = goToLineSelection(contentText(content), query);
+          if (selection) onSubmit(selection);
+          else setInvalidQuery(query);
         }}
       >
         <input
           ref={focusInput}
           aria-label="Go to line"
           maxLength={MAX_GOTO_LINE_INPUT_CHARS}
-          value={props.query}
-          onChange={(event) =>
+          value={query}
+          onChange={(event) => {
+            setInvalidQuery(undefined);
             onQueryChange(
               event.target.value.slice(0, MAX_GOTO_LINE_INPUT_CHARS),
-            )
-          }
+            );
+          }}
           onKeyDown={(event) => {
             if (event.key !== "Escape") return;
             event.preventDefault();
             event.stopPropagation();
-            pendingSubmitRef.current = false;
-            props.onClose();
+            onClose();
           }}
         />
       </form>
-      <FileGoToLineBar
-        {...props}
-        pendingSubmitRef={pendingSubmitRef}
-        submitRef={submitRef}
-      />
+      <span className="editor-find__status" role="status">
+        {invalidQuery === query ? "Enter a line" : "Line or line:column"}
+      </span>
+      <button
+        className="icon-button editor-find__button"
+        type="button"
+        aria-label="Close go to line"
+        onClick={onClose}
+      >
+        <X size={14} aria-hidden="true" />
+      </button>
     </div>
   );
 }

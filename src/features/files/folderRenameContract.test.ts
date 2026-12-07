@@ -5,7 +5,7 @@ import type {
   ResourceRef,
 } from "../../domain/workbench";
 import { validateFolderRenameResult } from "./fileRenameResult";
-import { renameFolderTargetResource } from "./folderRenameContract";
+import { renameFolderTargetResource } from "../../domain/filePathContract";
 
 const source: ResourceRef = { rootId: "root-a", relativePath: "src/empty" };
 const target: ResourceRef = {

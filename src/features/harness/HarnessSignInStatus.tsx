@@ -1,12 +1,12 @@
 import { useId, useRef, useState, type ReactNode } from "react";
-import { useHarnessSignIn } from "../chat/ComposerHarnessMenuExtras";
+import { useHarnessSignIn } from "./ComposerHarnessMenuExtras";
 import { HarnessLoginAction } from "./HarnessSignInAction";
 import { HarnessSignInMenu } from "./HarnessSignInMenu";
 import { harnessesNeedingSignIn } from "./harnessSignIn";
 
 export { HarnessTurnFailureDetails as default } from "./HarnessTurnRecovery";
-export { SignInRequiredMessage } from "../chat/HarnessSignInRequiredMessage";
-export { ComposerHarnessMenuExtras } from "../chat/ComposerHarnessMenuExtras";
+export { SignInRequiredMessage } from "./HarnessSignInRequiredMessage";
+export { ComposerHarnessMenuExtras } from "./ComposerHarnessMenuExtras";
 export { AgentHarnessPanel } from "./AgentHarnessPanel";
 export { HarnessSignInRecovery } from "./HarnessSignInRecovery";
 

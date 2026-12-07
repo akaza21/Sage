@@ -9,7 +9,7 @@ import {
 import type {
   EditorAppearance,
   EditorEditing,
-} from "../features/files/editorAppearance";
+} from "../domain/editorAppearance";
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
 import { bindEditorSettingsClose } from "./workbenchClose";
 

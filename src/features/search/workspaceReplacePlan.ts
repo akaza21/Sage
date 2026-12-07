@@ -4,7 +4,7 @@ import { useWorkbenchStore } from "../../app/store";
 import { resourceKey, sameResource } from "../../domain/resourceIdentity";
 import type { EditorDocument, ResourceRef } from "../../domain/workbench";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
-import { contentText } from "../files/editorContent";
+import { contentText } from "../files";
 import type {
   MatchPosition,
   PlannedFile,

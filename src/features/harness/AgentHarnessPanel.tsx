@@ -1,14 +1,14 @@
 import { useWorkbenchStore } from "../../app/store";
 import { PickerLogo } from "../../ui/PickerLogo";
 import { Settings } from "../../ui/leanIcons";
+import { harnessRowStatus } from "../../domain/harnessAvailability";
 import {
   HarnessRefreshButton,
   MAX_LISTED,
   NotInstalledHarnesses,
   openHarnessSettings,
   useHarnessSignIn,
-} from "../chat/ComposerHarnessMenuExtras";
-import { harnessRowStatus } from "../chat/harnessAvailability";
+} from "./ComposerHarnessMenuExtras";
 import { harnessSignInStatus, type HarnessSignInState } from "./harnessSignIn";
 
 const SIGN_IN_LABELS: Partial<Record<HarnessSignInState, string>> = {

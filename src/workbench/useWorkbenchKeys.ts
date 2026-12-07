@@ -13,7 +13,7 @@ import { closeActiveEditor } from "../app/closeActiveEditor";
 import { useWorkbenchStore } from "../app/store";
 import { errorMessage } from "../domain/errors";
 import { keymapBinding, matchesPlatformChord } from "../domain/keymapRegistry";
-import { useAgentSettingsState } from "../features/settings/agentSettingsState";
+import { useAgentSettingsState } from "../shared/state/agentSettingsState";
 import { requestSettingsPage } from "../app/settingsPageRequest";
 import {
   closeQuickOpen,

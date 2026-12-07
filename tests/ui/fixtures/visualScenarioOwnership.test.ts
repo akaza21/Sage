@@ -25,11 +25,11 @@ import {
   applyBrowseIntent,
   browseSessionForOwner,
   clearBrowseSessions,
-  harnessBrowseOwner,
   listBrowseSessions,
   setHarnessBrowseOwner,
   type HarnessBrowseOwner,
 } from "../../../src/features/preview/harnessBrowse";
+import { harnessBrowseOwner } from "../../../src/shared/state/harnessBrowseOwner";
 
 import {
   AGENT_VISUAL_SCENARIOS,

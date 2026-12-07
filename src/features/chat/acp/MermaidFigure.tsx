@@ -10,6 +10,7 @@ import { pinnedAgentChatOwner } from "../../../app/agentChatOwner";
 import { ChevronRight, Copy } from "../../../ui/leanIcons";
 import { Workflow } from "../../../ui/leanIconNodesLazy";
 import { openAgentPaneView } from "../../../shared/state/agentPaneViewOpen";
+import { featureLoaders } from "../../../shared/state/featureAdapters";
 import { diagramKindMeta, mermaidAccessibility } from "./mermaidAccessibility";
 
 const UNSAFE_DIAGRAM_SOURCE_RE = /<\s*script\b|javascript:/iu;
@@ -54,7 +55,8 @@ export function MermaidFigure({
         active = false;
       };
     }
-    void import("../../artifacts/mermaidEngine")
+    void featureLoaders
+      .mermaid()
       .then(({ renderMermaidToSvg }) => renderMermaidToSvg(source))
       .then((sanitized) => {
         if (!active) return;

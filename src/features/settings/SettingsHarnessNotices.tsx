@@ -1,6 +1,6 @@
 import { harnessUnavailableReason } from "../../domain/harness";
 import { Info, X } from "../../ui/leanIcons";
-import type { HarnessNoticePresentationProps } from "../chat/harnessNoticePresentation";
+import type { HarnessNoticePresentationProps } from "../chat";
 
 /** Preserve Settings output while chat notices migrate independently. */
 export function SettingsHarnessNotices({

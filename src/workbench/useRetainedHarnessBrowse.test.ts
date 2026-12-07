@@ -6,11 +6,11 @@ import {
   clearAcpProjectionRegistry,
 } from "../app/acpProjectionRegistry";
 import { useWorkbenchStore } from "../app/store";
+import { harnessBrowseOwner } from "../shared/state/harnessBrowseOwner";
 import {
   applyBrowseIntent,
   browseSessionForOwner,
   clearBrowseSessions,
-  harnessBrowseOwner,
   type HarnessBrowseOwner,
 } from "../features/preview/harnessBrowse";
 import { AgentChatPanes } from "./AgentChatPanes";

@@ -4,7 +4,7 @@ import "../../styles/composer-command-panel.css";
 import { acpProjectionStoreFor } from "../../app/acpProjectionRegistry";
 import { useChatAccessStore } from "../../app/sessionAccessActions";
 import { useSessionAccessModeStore } from "../../app/sessionAccessModeStore";
-import { useWorkbenchStore } from "../../app/store";
+import { useHarnessSlice } from "../harness";
 import type { AcpChatPage } from "../../domain/acp";
 import type { SessionNotice } from "../../domain/acpProjection";
 import type { AcpCommandPanel } from "../../domain/acpCommand";
@@ -101,7 +101,7 @@ function SessionStatus({
 }) {
   const bid = page ? currentSession(page)?.bindingId : undefined;
   const config = page?.sessionConfig;
-  const capabilities = useWorkbenchStore(
+  const capabilities = useHarnessSlice(
     (s) => s.harnesses.find((h) => h.bindingId === bid)?.accessModes,
   );
   const stored = useSessionAccessModeStore((s) =>

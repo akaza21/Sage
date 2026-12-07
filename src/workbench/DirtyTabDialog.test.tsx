@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { useEffect, useRef, useState } from "react";
 
 import { useWorkbenchStore } from "../app/store";
-import type { ActiveEditorState } from "../app/editorSlice";
+import type { ActiveEditorState } from "../features/files/fileEditorController";
 import {
   subscribeEditorFocusRequest,
   takeEditorFocusRequest,

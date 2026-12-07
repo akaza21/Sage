@@ -9,7 +9,7 @@ import {
 
 import { useEditorSettingsStore } from "../../app/editorSettingsStore";
 import { utf8ByteLength } from "../../domain/text";
-import { subscribeWorkspaceNotifySearch } from "../files/workspaceNotifyCompose";
+import { subscribeWorkspaceNotifySearch } from "../../shared/state/workspaceNotifyBus";
 import { sameSearchSettings, searchSettingFields } from "./searchSettings";
 import type {
   WorkspaceSearchGateway,

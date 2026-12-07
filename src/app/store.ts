@@ -1,41 +1,59 @@
 import { create } from "zustand";
-import { createNewChatDraftSlice } from "./newChatDraftSlice";
+import { createNewChatDraftSlice } from "../features/chat/state/newChatDraftSlice";
 
 import { diffCacheKey } from "../domain/diffIdentity";
 import { childResource } from "../domain/resourceIdentity";
 import type { ProjectRepositoryStatus } from "../domain/workbench";
 import { desktop } from "../services/desktop";
-import { createEditorSlice } from "./editorSlice";
-import { createEditorConflictSlice } from "./editorConflictSlice";
-import { createFileCreateSlice } from "./fileCreateSlice";
-import { createFileRenameSlice } from "./fileRenameSlice";
-import { createHarnessSlice } from "./harnessSlice";
-import { createResourceTrashSlice } from "./resourceTrashSlice";
-import { createChatSlice } from "./chatSlice";
-import { createChatArchiveSlice } from "./chatArchiveSlice";
-import { createChatHandoffSlice } from "./chatHandoffSlice";
-import { createChatOwnershipSlice } from "./chatOwnershipSlice";
+import { createEditorSlice } from "../features/files/state/editorSlice";
+import { createEditorConflictSlice } from "../features/files/state/editorConflictSlice";
+import { createFileCreateSlice } from "../features/files/state/fileCreateSlice";
+import { createFileRenameSlice } from "../features/files/state/fileRenameSlice";
+import { createHarnessSlice } from "../features/harness/state/harnessSlice";
+import { createResourceTrashSlice } from "../features/files/state/resourceTrashSlice";
+import { createChatSlice } from "../features/chat/state/chatSlice";
+import { createChatArchiveSlice } from "../features/chat/state/chatArchiveSlice";
+import { createChatHandoffSlice } from "../features/chat/state/chatHandoffSlice";
+import { createChatOwnershipSlice } from "../features/chat/state/chatOwnershipSlice";
 import { matchesProjectIntent, nextProjectGeneration } from "./projectIntent";
 import { hasFileMoveOrTransition } from "./projectProjection";
 import { createProjectSlice } from "./projectSlice";
-import { createResourceSlice } from "./resourceSlice";
-import { createRepositoryCommitSlice } from "./repositoryCommitSlice";
-import { createRepositoryCheckoutSlice } from "./repositoryCheckoutSlice";
-import { createRepositoryRemoteSlice } from "./repositoryRemoteSlice";
-import { createRepositoryMutationSlice } from "./repositoryMutationSlice";
-import { createRepositoryInventorySlice } from "./repositoryInventorySlice";
-import { createFileNavigationSlice } from "./fileNavigationSlice";
+import { createResourceSlice } from "../features/files/state/resourceSlice";
+import { createRepositoryCommitSlice } from "../features/git/state/repositoryCommitSlice";
+import { createRepositoryCheckoutSlice } from "../features/git/state/repositoryCheckoutSlice";
+import { createRepositoryRemoteSlice } from "../features/git/state/repositoryRemoteSlice";
+import { createRepositoryMutationSlice } from "../features/git/state/repositoryMutationSlice";
+import { createRepositoryInventorySlice } from "../features/git/state/repositoryInventorySlice";
+import { createFileNavigationSlice } from "../features/files/state/fileNavigationSlice";
 import { closeWorkbenchTab } from "./tabClosing";
 import { shareRepositoryStatus } from "./shareRepositoryStatus";
-import { createBrowserSlice } from "./browserSlice";
+import { loadOpenEditorSettings } from "../features/settings";
+import { createBrowserSlice } from "../features/browser/state/browserSlice";
+import { registerFeatureAdapters } from "../shared/state/featureAdapters";
 import type {
-  ResourceState,
+  BrowserSlice,
+  ChatFeatureSlice,
+  FilesFeatureSlice,
+  GitFeatureSlice,
+  HarnessSlice,
   SidebarView,
   TerminalHandoff,
   WorkbenchState,
 } from "./storeTypes";
 
-export type { ResourceState, SidebarView, TerminalHandoff, WorkbenchState };
+export type { SidebarView, TerminalHandoff, WorkbenchState };
+
+registerFeatureAdapters({
+  notify: () =>
+    import("../features/files/workspaceNotifyCompose").then(
+      (m) =>
+        [
+          m.WORKSPACE_NOTIFY_EVENT,
+          m.workspaceNotifyBatchNotices,
+          m.syncLiveProjectWorkspaceNotify,
+        ] as const,
+    ),
+});
 
 const emptyRepositories: ProjectRepositoryStatus = {
   roots: [],
@@ -177,8 +195,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get, store) => {
 
     openSettings: async (page) => {
       const source = get();
-      const { default: openEditorSettings } =
-        await import("../features/settings/openEditorSettings");
+      const { default: openEditorSettings } = await loadOpenEditorSettings();
       return openEditorSettings(
         set,
         get,
@@ -250,3 +267,16 @@ import { errorMessage } from "../domain/errors";
 import { agentPaneStores } from "../shared/state/agentPaneHost";
 
 agentPaneStores.workbench = useWorkbenchStore;
+
+const getWorkbenchState = useWorkbenchStore.getState;
+type SliceHook<S> = <T>(selector: (state: S) => T) => T;
+export const useBrowserSlice: SliceHook<BrowserSlice> = useWorkbenchStore;
+export const getBrowserSlice: () => BrowserSlice = getWorkbenchState;
+export const useChatSlice: SliceHook<ChatFeatureSlice> = useWorkbenchStore;
+export const getChatSlice: () => ChatFeatureSlice = getWorkbenchState;
+export const useFilesSlice: SliceHook<FilesFeatureSlice> = useWorkbenchStore;
+export const getFilesSlice: () => FilesFeatureSlice = getWorkbenchState;
+export const useGitSlice: SliceHook<GitFeatureSlice> = useWorkbenchStore;
+export const getGitSlice: () => GitFeatureSlice = getWorkbenchState;
+export const useHarnessSlice: SliceHook<HarnessSlice> = useWorkbenchStore;
+export const getHarnessSlice: () => HarnessSlice = getWorkbenchState;

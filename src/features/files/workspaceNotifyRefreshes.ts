@@ -1,4 +1,8 @@
 import type { ResourceRef } from "../../domain/workbench";
+import type {
+  WorkspaceNotifyHooks,
+  WorkspaceNotifyNotice,
+} from "../../domain/workspaceNotify";
 
 /** Past this many queued folder refreshes, the root resyncs. */
 export const MAX_QUEUED_NOTIFY_INVALIDATIONS = 64;
@@ -134,33 +138,4 @@ export function createNotifyRefreshes(
   };
 
   return { folder, ignoredFolder, dispose };
-}
-
-export interface WorkspaceNotifyNotice {
-  projectId: string;
-  projectGeneration: number;
-  transitionEpoch: number;
-  rootId: string;
-  relativePath: string;
-  kind: string;
-  /** False for listing/search delivery; Git may be decided separately. */
-  gitRelevant?: boolean;
-}
-
-export interface WorkspaceNotifyHooks {
-  watch(input: {
-    stamp: {
-      projectId: string;
-      projectGeneration: number;
-      transitionEpoch: number;
-    };
-    roots: Array<{ rootId: string }>;
-  }): Promise<{ generation: number }>;
-  unwatch(input: { projectId: string }): Promise<void>;
-  listen(emit: (value: unknown) => void): Promise<() => void>;
-  invalidate(
-    notice: WorkspaceNotifyNotice,
-    listing: ResourceRef,
-  ): void | Promise<void>;
-  dispose?(): void;
 }

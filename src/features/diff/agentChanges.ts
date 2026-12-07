@@ -1,3 +1,7 @@
+import {
+  indexGitChanges,
+  latestCurrentSessionTurn,
+} from "../../app/openAgentInEditor";
 import type { AcpChatPage, TurnProjection } from "../../domain/acpProjection";
 import type { AgentDiffRef } from "../../domain/agentDiff";
 import { resourceKey } from "../../domain/resourceIdentity";
@@ -5,20 +9,24 @@ import type {
   ProjectRepositoryStatus,
   ResourceRef,
 } from "../../domain/workbench";
-
-type GitChange = ProjectRepositoryStatus["roots"][number]["changes"][number];
-type GitChangeStatus = GitChange["worktreeStatus"];
-import type { AgentEditSummaryChange } from "../chat/acp/agentEditSummary";
+import type {
+  OpenReviewInEditorFile,
+  OpenReviewInEditorPayload,
+} from "../../shared/state/agentChangesState";
 import {
   projectChatEditSummary,
   projectTurnEditSummary,
-} from "../chat/acp/chatEditSummary";
-import type { TurnWorkspaceChange } from "../chat/acp/turnWorkspaceChanges";
+  type AgentEditSummaryChange,
+  type TurnWorkspaceChange,
+} from "../chat";
 
+type GitChangeStatus =
+  ProjectRepositoryStatus["roots"][number]["changes"][number]["worktreeStatus"];
+
+export { latestCurrentSessionTurn };
+export type { OpenReviewInEditorFile, OpenReviewInEditorPayload };
 export type ChangesScope = "thisTurn" | "thisChat" | "unstaged" | "staged";
-
 export type ChangeStatusBadge = "A" | "M" | "D" | "R" | "U";
-
 export type ChangesEntrySource =
   "snapshot" | "shellEdit" | "unstaged" | "staged";
 
@@ -37,110 +45,46 @@ export type ChangesEntry = {
 
 export const OPEN_REVIEW_IN_EDITOR_EVENT = "sage:open-review-in-editor";
 
-export interface OpenReviewInEditorFile {
-  resource: ResourceRef;
-  additions: number | null;
-  deletions: number | null;
-  operation?: "created" | "updated" | "deleted" | "renamed" | "unknown";
-  diffRef?: AgentDiffRef;
-  gitScope?: "staged" | "unstaged";
-}
+export const provenanceLabel = (e: ChangesEntry): string =>
+  e.source === "snapshot" || e.diffRef
+    ? "Saved turn snapshot"
+    : e.source === "shellEdit"
+      ? "Working tree · shell edit"
+      : e.source === "staged" || e.gitScope === "staged"
+        ? "Staged in Git"
+        : "Unstaged in Git";
 
-export interface OpenReviewInEditorPayload {
-  projectId: string;
-  chatId: string;
-  sessionId: string | null;
-  turnId: string | null;
-  scope: "thisTurn" | "thisChat" | "allGit";
-  files: readonly OpenReviewInEditorFile[];
-  turnFiles?: readonly OpenReviewInEditorFile[];
-  chatFiles?: readonly OpenReviewInEditorFile[];
-  activePath: string | null;
-  activeResource: ResourceRef | null;
-}
+export const toEditorReviewFile = (
+  e: ChangesEntry,
+): OpenReviewInEditorFile => ({
+  resource: e.resource,
+  additions: e.additions,
+  deletions: e.deletions,
+  operation: e.operation,
+  diffRef: e.diffRef,
+  gitScope: e.gitScope,
+});
 
-export function provenanceLabel(entry: ChangesEntry): string {
-  if (entry.source === "snapshot" || entry.diffRef) {
-    return "Saved turn snapshot";
-  }
-  if (entry.source === "shellEdit") {
-    return "Working tree · shell edit";
-  }
-  if (entry.source === "staged" || entry.gitScope === "staged") {
-    return "Staged in Git";
-  }
-  return "Unstaged in Git";
-}
+const OP_BADGE: Partial<
+  Record<AgentEditSummaryChange["operation"], ChangeStatusBadge>
+> = { created: "A", deleted: "D", renamed: "R" };
 
-export function toEditorReviewFile(
-  entry: ChangesEntry,
-): OpenReviewInEditorFile {
-  return {
-    resource: entry.resource,
-    additions: entry.additions,
-    deletions: entry.deletions,
-    operation: entry.operation,
-    diffRef: entry.diffRef,
-    gitScope: entry.gitScope,
-  };
-}
+const GIT_BADGE: Partial<Record<GitChangeStatus, ChangeStatusBadge>> = {
+  added: "A",
+  untracked: "A",
+  deleted: "D",
+  renamed: "R",
+  copied: "R",
+  conflicted: "U",
+};
 
-export function latestCurrentSessionTurn(
-  page: AcpChatPage | null,
-): TurnProjection | null {
-  if (!page) return null;
-  for (
-    let index = page.turns.length - 1;
-    index >= Math.max(0, page.turns.length - 128);
-    index -= 1
-  ) {
-    const candidate = page.turns[index];
-    if (candidate.sessionId === page.currentSessionId) return candidate;
-  }
-  return null;
-}
-
-function badgeForOperation(
-  operation: AgentEditSummaryChange["operation"],
-): ChangeStatusBadge {
-  if (operation === "created") return "A";
-  if (operation === "deleted") return "D";
-  if (operation === "renamed") return "R";
-  return "M";
-}
-
-function badgeForGitStatus(status: GitChangeStatus): ChangeStatusBadge {
-  if (status === "added" || status === "untracked") return "A";
-  if (status === "deleted") return "D";
-  if (status === "renamed" || status === "copied") return "R";
-  if (status === "conflicted") return "U";
-  return "M";
-}
-
-function operationForGitStatus(
-  status: GitChangeStatus,
-): ChangesEntry["operation"] {
-  if (status === "added" || status === "untracked") return "created";
-  if (status === "deleted") return "deleted";
-  if (status === "renamed" || status === "copied") return "renamed";
-  return "updated";
-}
-
-function indexGitChanges(
-  repositories: ProjectRepositoryStatus | null,
-): Map<string, GitChange> {
-  const byResource = new Map<string, GitChange>();
-  if (!repositories) return byResource;
-  for (const root of repositories.roots.slice(0, 32)) {
-    if (root.state !== "repository") continue;
-    for (const change of root.changes.slice(0, 300)) {
-      const key = resourceKey(change.resource);
-      if (!byResource.has(key)) byResource.set(key, change);
-      if (byResource.size >= 300) return byResource;
-    }
-  }
-  return byResource;
-}
+const GIT_OP: Partial<Record<GitChangeStatus, ChangesEntry["operation"]>> = {
+  added: "created",
+  untracked: "created",
+  deleted: "deleted",
+  renamed: "renamed",
+  copied: "renamed",
+};
 
 function projectSummaryEntries(
   changes: readonly (AgentEditSummaryChange & { turn?: TurnProjection })[],
@@ -160,37 +104,31 @@ function projectSummaryEntries(
     const key = resourceKey(resource);
     const sameSession =
       !change.turn || change.turn.sessionId === currentSessionId;
-    const statusBadge = badgeForOperation(change.operation);
+    const statusBadge = OP_BADGE[change.operation] ?? "M";
     byResource.delete(key);
-
+    const base = {
+      resource,
+      additions: change.additions,
+      deletions: change.deletions,
+      operation: change.operation,
+      statusBadge,
+    };
     if (change.diffRef && sameSession) {
       byResource.set(key, {
-        resource,
-        additions: change.additions,
-        deletions: change.deletions,
-        operation: change.operation,
-        statusBadge,
+        ...base,
         source: "snapshot",
         diffRef: change.diffRef,
       });
       continue;
     }
-
-    const gitChange = gitByResource.get(key);
+    const git = gitByResource.get(key);
     const conflicted =
-      gitChange?.indexStatus === "conflicted" ||
-      gitChange?.worktreeStatus === "conflicted";
-    const hasWorking =
-      gitChange !== undefined && gitChange.worktreeStatus !== "unchanged";
-    const hasIndexed =
-      gitChange !== undefined && gitChange.indexStatus !== "unchanged";
-
+      git?.indexStatus === "conflicted" || git?.worktreeStatus === "conflicted";
+    const hasWorking = git !== undefined && git.worktreeStatus !== "unchanged";
+    const hasIndexed = git !== undefined && git.indexStatus !== "unchanged";
     if (conflicted) {
       byResource.set(key, {
-        resource,
-        additions: change.additions,
-        deletions: change.deletions,
-        operation: change.operation,
+        ...base,
         statusBadge: "U",
         source: "shellEdit",
         unavailable:
@@ -198,22 +136,16 @@ function projectSummaryEntries(
       });
     } else if (hasWorking || hasIndexed) {
       byResource.set(key, {
-        resource,
-        additions: change.additions ?? gitChange.additions,
-        deletions: change.deletions ?? gitChange.deletions,
-        operation: change.operation,
-        statusBadge,
+        ...base,
+        additions: change.additions ?? git.additions,
+        deletions: change.deletions ?? git.deletions,
         source: "shellEdit",
         gitScope: hasWorking ? "unstaged" : "staged",
-        blobHash: gitChange.blobHash ?? null,
+        blobHash: git.blobHash ?? null,
       });
     } else {
       byResource.set(key, {
-        resource,
-        additions: change.additions,
-        deletions: change.deletions,
-        operation: change.operation,
-        statusBadge,
+        ...base,
         source: "shellEdit",
         unavailable: !sameSession
           ? "Saved edit belongs to an earlier session and has no working-tree diff."
@@ -235,38 +167,27 @@ export function projectChanges(
   workspaceIncompleteTurns: ReadonlySet<string> = new Set(),
   focusTurnId: string | null = null,
 ): { entries: ChangesEntry[]; truncated: boolean } {
-  if (scope === "thisTurn") {
-    const turn =
-      (focusTurnId
-        ? page?.turns.find((candidate) => candidate.id === focusTurnId)
-        : null) ?? latestCurrentSessionTurn(page);
-    if (!page || !turn) return { entries: [], truncated: false };
-    const summary = projectTurnEditSummary(
-      page,
-      turn,
-      workspaceChanges,
-      workspaceIncompleteTurns.has(turn.id),
-    );
-    return {
-      entries: projectSummaryEntries(
-        summary.changes,
-        page.currentSessionId,
-        repositories,
-      ),
-      truncated:
-        summary.sourceTruncated ||
-        summary.omittedCount > 0 ||
-        summary.rejectedUnsafeOrStale,
-    };
-  }
-
-  if (scope === "thisChat") {
+  if (scope === "thisTurn" || scope === "thisChat") {
     if (!page) return { entries: [], truncated: false };
-    const summary = projectChatEditSummary(
-      page,
-      workspaceChanges,
-      workspaceIncompleteTurns.size > 0,
-    );
+    const turn =
+      scope === "thisTurn"
+        ? ((focusTurnId
+            ? page.turns.find((c) => c.id === focusTurnId)
+            : null) ?? latestCurrentSessionTurn(page))
+        : null;
+    if (scope === "thisTurn" && !turn) return { entries: [], truncated: false };
+    const summary = turn
+      ? projectTurnEditSummary(
+          page,
+          turn,
+          workspaceChanges,
+          workspaceIncompleteTurns.has(turn.id),
+        )
+      : projectChatEditSummary(
+          page,
+          workspaceChanges,
+          workspaceIncompleteTurns.size > 0,
+        );
     return {
       entries: projectSummaryEntries(
         summary.changes,
@@ -279,7 +200,6 @@ export function projectChanges(
         summary.rejectedUnsafeOrStale,
     };
   }
-
   const entries: ChangesEntry[] = [];
   if (!repositories) return { entries, truncated: false };
   let truncated = repositories.truncated || repositories.roots.length > 32;
@@ -287,27 +207,24 @@ export function projectChanges(
     truncated ||= root.truncated || root.changes.length > 300;
     if (root.state !== "repository") continue;
     for (const change of root.changes.slice(0, 300)) {
-      const indexed = change.indexStatus !== "unchanged";
-      const working = change.worktreeStatus !== "unchanged";
-      if (!(scope === "staged" ? indexed : working)) continue;
-      if (entries.length === 300) return { entries, truncated: true };
       const status =
         scope === "staged" ? change.indexStatus : change.worktreeStatus;
-      const unavailable =
-        change.indexStatus === "conflicted" ||
-        change.worktreeStatus === "conflicted"
-          ? "Resolve this file's merge conflict before viewing its scoped diff."
-          : undefined;
+      if (status === "unchanged") continue;
+      if (entries.length === 300) return { entries, truncated: true };
       entries.push({
         resource: change.resource,
         additions: null,
         deletions: null,
-        operation: operationForGitStatus(status),
-        statusBadge: badgeForGitStatus(status),
+        operation: GIT_OP[status] ?? "updated",
+        statusBadge: GIT_BADGE[status] ?? "M",
         source: scope,
         gitScope: scope,
         blobHash: change.blobHash ?? null,
-        unavailable,
+        unavailable:
+          change.indexStatus === "conflicted" ||
+          change.worktreeStatus === "conflicted"
+            ? "Resolve this file's merge conflict before viewing its scoped diff."
+            : undefined,
       });
     }
   }

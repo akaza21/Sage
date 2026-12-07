@@ -24,7 +24,6 @@ import { MAX_EDITABLE_CONTENT_BYTES } from "./editorContent";
 // against a one-second query.
 import "./CodeMirrorEditorRuntime";
 import "./FileFindBar";
-import "./FileGoToLineBar";
 import "./fileSymbolNavigation";
 import "../outline/syntaxOutline";
 import "./editorLanguageJavaScript";
@@ -1270,6 +1269,23 @@ describe("FileSurface Go-to Line", () => {
       ctrlKey: true,
     });
     expect(screen.queryByRole("search", { name: "Go to line" })).toBeNull();
+  });
+
+  it("focuses and selects Go to line once on mount without re-selecting on each keystroke", async () => {
+    setReadyEditor(tab, "alpha\nbeta\ngamma\ndelta");
+    render(<FileSurface tab={tab} />);
+    const editor = await screen.findByRole("textbox", {
+      name: `Edit ${path}`,
+    });
+    fireEvent.keyDown(editor, { key: "g", ctrlKey: true });
+    const input = (await screen.findByRole("textbox", {
+      name: "Go to line",
+    })) as HTMLInputElement;
+    const selectSpy = vi.spyOn(input, "select");
+    fireEvent.change(input, { target: { value: "1" } });
+    fireEvent.change(input, { target: { value: "12" } });
+    expect(input).toHaveValue("12");
+    expect(selectSpy).not.toHaveBeenCalled();
   });
 });
 

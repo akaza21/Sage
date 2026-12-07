@@ -1,4 +1,4 @@
-import type { DraftCreation } from "./storeSliceTypes";
+import type { DraftCreation } from "./storeTypes";
 import type { WorkbenchState } from "./storeTypes";
 
 type DraftOwnerState = Pick<

@@ -3,8 +3,8 @@ import type { HarnessDefinition } from "../../domain/harness";
 import { Check, ChevronRight, Copy } from "../../ui/leanIcons";
 import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";
 import { PickerLogo } from "../../ui/PickerLogo";
-import { HarnessLoginAction } from "../harness/HarnessSignInAction";
-import { signInProvider } from "../harness/harnessSignInProvider";
+import { HarnessLoginAction } from "../harness";
+import { signInProvider } from "../harness";
 import type { HarnessOverride } from "./harnessOverrides";
 import {
   HARNESS_BADGE_LABEL,

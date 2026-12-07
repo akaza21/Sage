@@ -1,24 +1,30 @@
 // Loaded on first use: resolving a change on disk and Save All are rare, so
 // they stay out of the initial bundle.
+import { EXTERNAL_CHANGE } from "../domain/editorWatch";
 import { errorMessage } from "../domain/errors";
 import {
   parentResource,
   resourceKey,
   sameResource,
 } from "../domain/resourceIdentity";
-import { ABSENT_FINGERPRINT, type ResourceRef } from "../domain/workbench";
-import { contentText } from "../features/files/editorContent";
 import {
-  actionFailed,
-  EXTERNAL_CHANGE,
-} from "../features/files/editorNoticeState";
-import { getFileEditorController } from "../features/files/fileEditorController";
+  ABSENT_FINGERPRINT,
+  type EditorDocument,
+  type ResourceRef,
+} from "../domain/workbench";
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
-import type { SaveAllFailure } from "./editorConflictSlice";
-import { enqueueEditorOperation } from "./editorOperations";
-import { storeEditorBridge, tabsWithEditorUpdate } from "./editorSlice";
+import {
+  featureLoaders,
+  type FeatureAdapters,
+} from "../shared/state/featureAdapters";
+import {
+  enqueueEditorOperation,
+  storeEditorBridge,
+  tabsWithEditorUpdate,
+} from "./editorOperations";
 import { matchesActiveTabIntent, matchesProjectIntent } from "./projectIntent";
 import { useWorkbenchStore } from "./store";
+import type { SaveAllFailure } from "./storeTypes";
 
 const set = useWorkbenchStore.setState;
 const get = useWorkbenchStore.getState;
@@ -30,6 +36,9 @@ export const DELETED_ON_DISK =
 function conflictText(kind?: string) {
   return kind === "deleted" ? DELETED_ON_DISK : CHANGED_ON_DISK;
 }
+
+const contentText = (content: string | { toString(): string }) =>
+  typeof content === "string" ? content : content.toString();
 
 /**
  * An action that waited for this module to load, or in the queue, must never
@@ -49,12 +58,12 @@ async function runActiveConflictAction(
   resource: ResourceRef,
   action: "keep" | "reload",
   work: (
-    controller: ReturnType<typeof getFileEditorController>,
+    controller: ReturnType<FeatureAdapters["editorCtrl"]>,
     bridge: ReturnType<typeof storeEditorBridge>,
     canCommit: (other: ResourceRef) => boolean,
   ) => Promise<boolean>,
 ): Promise<boolean> {
-  const controller = getFileEditorController();
+  const controller = featureLoaders.editorCtrl();
   const bridge = storeEditorBridge(set, get);
   const generation = get().projectGeneration;
   const projectId = get().project?.id;
@@ -68,18 +77,18 @@ async function runActiveConflictAction(
     );
   } catch (error) {
     if (projectId && matchesProjectIntent(get(), generation, projectId)) {
-      set({ error: actionFailed(bridge, error, action) });
+      await get().reportEditorFailure(error, action);
     }
     return false;
   }
 }
 
 function commitReadyEditor(
-  controller: ReturnType<typeof getFileEditorController>,
+  controller: ReturnType<FeatureAdapters["editorCtrl"]>,
   bridge: ReturnType<typeof storeEditorBridge>,
-  document: Parameters<ReturnType<typeof getFileEditorController>["ready"]>[0],
+  document: EditorDocument,
 ) {
-  bridge.setActiveEditor(controller.ready(document), {
+  bridge.setActiveEditor(controller.ready(document) as never, {
     dirty: document.dirty,
     tabStatus: null,
   });

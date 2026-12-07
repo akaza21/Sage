@@ -45,7 +45,7 @@ const nativeCases = JSON.parse(
   readFileSync(
     path.resolve(
       __dirname,
-      "../../src-tauri/src/settings_store/editor_settings_cases.json",
+      "../../crates/sage-workbench-store/src/settings_store/editor_settings_cases.json",
     ),
     "utf8",
   ),

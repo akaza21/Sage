@@ -142,15 +142,11 @@ export function useEditorExternalWatch(
       }
     };
     let retrying = false;
-    const retryOnFocus = () => {
-      if (retrying) return;
-      retrying = true;
-      document.addEventListener("focusin", retryWhenFocused);
-    };
-    const stopRetryingOnFocus = () => {
-      if (!retrying) return;
-      retrying = false;
-      document.removeEventListener("focusin", retryWhenFocused);
+    const setFocusRetry = (enable: boolean) => {
+      if (retrying === enable) return;
+      retrying = enable;
+      if (enable) document.addEventListener("focusin", retryWhenFocused);
+      else document.removeEventListener("focusin", retryWhenFocused);
     };
     let starting = false;
     let start = cancellation.current;
@@ -172,7 +168,7 @@ export function useEditorExternalWatch(
             return;
           }
           subscription = nextSubscription;
-          stopRetryingOnFocus();
+          setFocusRetry(false);
           setUnwatched(null);
           missing = false;
           if (reread) {
@@ -194,9 +190,7 @@ export function useEditorExternalWatch(
             setUnwatched({ resource: watched, message: WATCH_MISSING_MESSAGE });
             return;
           }
-          if (limited) {
-            retryOnFocus();
-          }
+          if (limited) setFocusRetry(true);
           setUnwatched({
             resource: watched,
             message: limited ? WATCH_LIMIT_MESSAGE : WATCH_UNAVAILABLE_MESSAGE,
@@ -210,7 +204,7 @@ export function useEditorExternalWatch(
 
     return () => {
       clearTimeout(retryTimer);
-      stopRetryingOnFocus();
+      setFocusRetry(false);
       setUnwatched(null);
       cancelled = true;
       pendingNotice = undefined;

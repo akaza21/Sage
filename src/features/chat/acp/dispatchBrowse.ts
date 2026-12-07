@@ -1,8 +1,6 @@
 import type { AcpChatPage, AcpItem } from "../../../domain/acp";
-import {
-  extractAdmittedBrowseUrl,
-  harnessBrowseOwner,
-} from "../../preview/harnessBrowse";
+import { extractAdmittedBrowseUrl } from "../../../domain/harnessBrowseUrl";
+import { harnessBrowseOwner } from "../../../shared/state/harnessBrowseOwner";
 import { CURATED_BROWSE_TOOL_NAME, invokeBrowseTool } from "./toolHost";
 export { CURATED_BROWSE_TOOL_NAME, invokeBrowseTool };
 

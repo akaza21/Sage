@@ -1,5 +1,10 @@
 import { type Text } from "@codemirror/state";
-import { useEffect, type KeyboardEventHandler, type RefObject } from "react";
+import {
+  useEffect,
+  type KeyboardEventHandler,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import type { EditorView } from "@codemirror/view";
 
 import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";
@@ -28,20 +33,31 @@ export function FileSurfaceResourceState({
   error,
   path,
   identity,
+  notFound,
+  children,
 }: {
   error?: string;
   path: string;
   identity: string;
+  notFound?: boolean;
+  children?: ReactNode;
 }) {
   const isBinary =
-    error !== undefined &&
-    /binary files cannot be opened in the editor/i.test(error);
+    !!error && /binary files cannot be opened in the editor/i.test(error);
   return (
     <section
       className="file-surface resource-document"
       aria-label={`File editor ${path}`}
     >
-      {error === undefined ? (
+      {notFound ? (
+        <ResourceStateNotice
+          state="idle"
+          title={`${path} was not found on disk`}
+          detail="This file was removed, renamed, or moved outside Sage."
+        >
+          {children}
+        </ResourceStateNotice>
+      ) : error === undefined ? (
         <ResourceStateNotice state="loading" title={`Loading ${path}…`} />
       ) : isBinary ? (
         <ResourceStateNotice
@@ -74,110 +90,88 @@ const loadFindBar = () =>
 
 type FileSurfaceGoToView = Omit<FileGoToLineProps, "content">;
 
-export function FileSurfaceContent({
-  activeResourceKey,
-  dirty,
-  editor,
-  editorInputRef,
-  find,
-  goTo,
-  languageNavigationStatus,
-  path,
-  projectName,
-  previewing,
-  transitioning,
-  readOnly = false,
-  reviewOnly = false,
-  hostHeader = false,
-  agentMarkdown = false,
-  onCaretOffset,
-  onLimitExceeded,
-  onEditorView,
-  onEditorChange,
-  onSelectBreadcrumbFolder,
-  onSurfaceKeyDown,
-  onTogglePreview,
-}: {
-  activeResourceKey: string;
+export function FileSurfaceContent(p: {
+  resourceKey: string;
   dirty: boolean;
   editor: ReadyEditorState;
-  editorInputRef: RefObject<EditorAdapterHandle | null>;
+  editorRef: RefObject<EditorAdapterHandle | null>;
   find: FileSurfaceFindView | null;
   goTo: FileSurfaceGoToView | null;
-  languageNavigationStatus: string;
+  status: string;
   path: string;
   projectName?: string;
   previewing: boolean;
   transitioning: boolean;
   readOnly?: boolean;
-  reviewOnly?: boolean;
   hostHeader?: boolean;
   agentMarkdown?: boolean;
-  onCaretOffset: (offset: number, document: Text) => void;
-  onLimitExceeded: () => void;
-  onEditorView?: (view: EditorView | null, text: string | null) => void;
-  onEditorChange: (
-    content: EditorContent,
-    base?: EditorContentBase | null,
-  ) => void;
-  onSelectBreadcrumbFolder?: (folderRelativePath: string) => void;
-  onSurfaceKeyDown: KeyboardEventHandler<HTMLElement>;
-  onTogglePreview: () => void;
+  onCaret: (offset: number, document: Text) => void;
+  onLimit: () => void;
+  onView?: (view: EditorView | null, text: string | null) => void;
+  onChange: (content: EditorContent, base?: EditorContentBase | null) => void;
+  onFolder?: (folderRelativePath: string) => void;
+  onKeyDown: KeyboardEventHandler<HTMLElement>;
+  onPreview: () => void;
 }) {
   // Loads the Find bar while idle, so the first Ctrl+F types straight into it.
   useEffect(() => {
     const timer = setTimeout(() => void loadFindBar(), 1000);
     return () => clearTimeout(timer);
   }, []);
+  const { editor, editorRef, path, previewing } = p;
+  const doc = editor.document;
+  const reviewReadOnly = !!p.readOnly && !p.transitioning;
+  const isMd = canPreviewMarkdown(path);
+  const canPreview = isMd || canPreviewDiagram(path);
   return (
     <section
       className="file-surface resource-document"
       aria-label={`File editor ${path}`}
       aria-keyshortcuts="F12"
-      onKeyDownCapture={onSurfaceKeyDown}
+      onKeyDownCapture={p.onKeyDown}
     >
-      {!hostHeader ? (
+      {!p.hostHeader ? (
         <FileEditorHeader
           path={path}
-          projectName={projectName}
-          lineEnding={editor.document.lineEnding}
-          diskByteLen={editor.document.disk.byteLen}
+          projectName={p.projectName}
+          lineEnding={doc.lineEnding}
+          diskByteLen={doc.disk.byteLen}
           deleted={
-            editor.document.conflict
-              ? editor.document.conflict.kind === "deleted"
-              : editor.document.base.fingerprint === ABSENT_FINGERPRINT
+            doc.conflict
+              ? doc.conflict.kind === "deleted"
+              : doc.base.fingerprint === ABSENT_FINGERPRINT
           }
           unwatched={editor.unwatched}
           persisting={editor.persisting}
-          dirty={dirty}
+          dirty={p.dirty}
           saving={editor.saving}
-          transitioning={transitioning}
-          canPreview={canPreviewMarkdown(path) || canPreviewDiagram(path)}
+          transitioning={p.transitioning}
+          canPreview={canPreview}
           previewing={previewing}
-          agentMarkdown={agentMarkdown}
-          onSelectBreadcrumbFolder={onSelectBreadcrumbFolder}
-          onTogglePreview={onTogglePreview}
+          agentMarkdown={p.agentMarkdown}
+          onSelectBreadcrumbFolder={p.onFolder}
+          onTogglePreview={p.onPreview}
         />
-      ) : canPreviewMarkdown(path) || canPreviewDiagram(path) ? (
+      ) : canPreview ? (
         <div className="file-surface__peek-mode">
           <button
             type="button"
             className="button button--compact"
             aria-pressed={previewing}
-            onClick={onTogglePreview}
+            onClick={p.onPreview}
           >
             {previewing ? "Source" : "Preview"}
           </button>
         </div>
       ) : null}
-      <FileEditorNotices editor={editor} editable={!readOnly} />
-      {languageNavigationStatus ? (
+      <FileEditorNotices editor={editor} editable={!reviewReadOnly} />
+      {p.status ? (
         <p role="status" className="file-language-navigation-status">
-          {languageNavigationStatus}
+          {p.status}
         </p>
       ) : null}
-      {goTo && !previewing ? (
-        <FileGoToLine {...goTo} content={editor.content} />
+      {p.goTo && !previewing ? (
+        <FileGoToLine {...p.goTo} content={editor.content} />
       ) : null}
       {previewing ? (
         <LazyModuleBoundary
@@ -186,43 +180,41 @@ export function FileSurfaceContent({
           render={(FileMarkdownPreview) => (
             <FileMarkdownPreview
               source={contentText(editor.content)}
-              asDiagram={canPreviewDiagram(path) && !canPreviewMarkdown(path)}
+              asDiagram={!isMd}
             />
           )}
         />
       ) : (
         <div className="file-editor-stage">
-          {find ? (
+          {p.find ? (
             <LazyModuleBoundary
               load={loadFindBar}
               label="Find"
               fallback={null}
               render={(FileFindBar) => (
                 <FileFindBar
-                  {...find}
-                  editorRef={editorInputRef}
-                  canReplace={
-                    !readOnly && !reviewOnly && !transitioning && !editor.saving
-                  }
+                  {...p.find!}
+                  editorRef={editorRef}
+                  canReplace={!(p.readOnly || p.transitioning || editor.saving)}
                 />
               )}
             />
           ) : null}
           <EditorAdapter
-            key={readOnly ? "read-only" : "editable"}
-            ref={editorInputRef}
-            stateKey={activeResourceKey}
+            key={reviewReadOnly ? "read-only" : "editable"}
+            ref={editorRef}
+            stateKey={p.resourceKey}
             ariaLabel={`Edit ${path}`}
-            documentIdentity={`${activeResourceKey}\0${editor.revision}\0${editor.document.buffer.fingerprint}`}
+            documentIdentity={`${p.resourceKey}\0${editor.revision}\0${doc.buffer.fingerprint}`}
             path={path}
             content={editor.content}
+            disabled={!!(editor.saving || p.transitioning || p.readOnly)}
+            readOnly={!!p.readOnly}
             maxContentLength={MAX_EDITABLE_CONTENT_BYTES}
-            disabled={editor.saving || transitioning || readOnly}
-            readOnly={readOnly || reviewOnly}
-            onChange={onEditorChange}
-            onCaretOffset={onCaretOffset}
-            onLimitExceeded={onLimitExceeded}
-            onView={onEditorView}
+            onChange={p.onChange}
+            onCaretOffset={p.onCaret}
+            onLimitExceeded={p.onLimit}
+            onView={p.onView}
           />
         </div>
       )}

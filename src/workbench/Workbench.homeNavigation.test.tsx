@@ -4,7 +4,7 @@ import { useWorkbenchStore } from "../app/store";
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
 import { resetBrowserDesktopForTests } from "../../tests/ui/simulator/browserDesktop";
 import { settleLazyModules } from "../test/settleLazyModules";
-import { useAgentSettingsState } from "../features/settings/agentSettingsState";
+import { useAgentSettingsState } from "../shared/state/agentSettingsState";
 import { Workbench } from "./Workbench";
 import { LeftSidebar } from "./LeftSidebar";
 import { AgentCollapsedNavigation } from "./AgentCollapsedNavigation";
@@ -181,18 +181,24 @@ it("restores Files with collapsed navigation when split space returns and lets n
   await settleLazyModules();
   const composer = screen.getByRole("combobox", { name: "Message agent" });
   composer.focus();
-  act(() => {
+  await act(async () => {
     vi.stubGlobal("innerWidth", 700);
     window.dispatchEvent(new Event("resize"));
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => resolve()),
+    );
   });
   expect(screen.queryByRole("dialog", { name: "Files & preview" })).toBeNull();
   expect(
     screen.queryByRole("complementary", { name: "Files & preview" }),
   ).toBeNull();
   expect(composer).toHaveFocus();
-  act(() => {
+  await act(async () => {
     vi.stubGlobal("innerWidth", 800);
     window.dispatchEvent(new Event("resize"));
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => resolve()),
+    );
   });
   await settleLazyModules();
   expect(

@@ -2,7 +2,7 @@ import { useEffect, type ComponentProps } from "react";
 import { lazyParts } from "../../ui/lazyPartsFactory";
 import type * as Runtime from "./ComposerCommandRuntime";
 import type { FirstCommandHold } from "./slashCommandTurn";
-import { draftShownFor } from "../../app/newChatDraftSlice";
+import { draftShownFor } from "./state/newChatDraftSlice";
 import { useWorkbenchStore, type WorkbenchState } from "../../app/store";
 import type {
   AcpChatPage,

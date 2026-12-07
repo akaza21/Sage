@@ -1,8 +1,5 @@
 import { truncateUtf8 } from "../../domain/text";
-import type {
-  MarkdownPreviewBlock,
-  MarkdownPreviewDocument,
-} from "../files/markdownPreview";
+import type { MarkdownPreviewBlock, MarkdownPreviewDocument } from "../files";
 import { MAX_ARTIFACT_ANNOTATION_ANCHOR_BYTES } from "./types";
 
 const MAX_SCAN_CHARS = 200_000;

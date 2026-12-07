@@ -1,4 +1,4 @@
-import type { ChatRowError } from "../app/chatArchiveSlice";
+import type { ChatRowError } from "../features/chat/state/chatArchiveSlice";
 import { useWorkbenchStore } from "../app/store";
 
 export function useChatRowError(

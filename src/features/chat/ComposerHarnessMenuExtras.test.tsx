@@ -3,8 +3,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../../app/store";
 import type { HarnessDefinition } from "../../domain/harness";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
-import { useAgentSettingsState } from "../settings/agentSettingsState";
-import { ComposerHarnessMenuExtras } from "./ComposerHarnessMenuExtras";
+import { useAgentSettingsState } from "../../shared/state/agentSettingsState";
+import { ComposerHarnessMenuExtras } from "../harness/ComposerHarnessMenuExtras";
 
 const initial = useWorkbenchStore.getState();
 afterEach(() => {

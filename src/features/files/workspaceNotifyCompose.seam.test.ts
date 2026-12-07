@@ -2,23 +2,27 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { childResource, parentResource } from "../../domain/resourceIdentity";
 import {
+  isIgnoreRuleFile,
+  type LiveProjectNotifyStamp,
+  type WorkspaceNotifyNotice,
+} from "../../domain/workspaceNotify";
+import {
   MAX_IN_FLIGHT_NOTIFY_INVALIDATIONS,
+  acquireNotifyListingSlot,
+  publishWorkspaceNotifySearch,
+  releaseNotifyListingSlot,
+  subscribeWorkspaceNotifyRepository,
+  subscribeWorkspaceNotifySearch,
+} from "../../shared/state/workspaceNotifyBus";
+import {
   MAX_NOTIFY_BATCH_NOTICES,
   MAX_NOTIFY_LISTING_WAITERS,
   MAX_NOTIFY_SEARCH_SUBSCRIBERS,
   acceptWorkspaceNotifyNotice,
-  acquireNotifyListingSlot,
-  isIgnoreRuleFile,
   listingResourceForNotify,
-  publishWorkspaceNotifySearch,
-  releaseNotifyListingSlot,
   resetNotifyListingAdmission,
   resetWorkspaceNotifyComposeForTests,
-  subscribeWorkspaceNotifySearch,
-  subscribeWorkspaceNotifyRepository,
   syncLiveProjectWorkspaceNotify,
-  type LiveProjectNotifyStamp,
-  type WorkspaceNotifyNotice,
   workspaceNotifyBatchNotices,
 } from "./workspaceNotifyCompose";
 import type { ResourceRef } from "../../domain/workbench";

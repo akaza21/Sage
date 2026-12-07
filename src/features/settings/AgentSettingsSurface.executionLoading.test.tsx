@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { AgentSettingsSurface } from "./AgentSettingsSurface";
-import { useAgentSettingsState } from "./agentSettingsState";
+import { useAgentSettingsState } from "../../shared/state/agentSettingsState";
 
 const execution = vi.hoisted(() => ({ fail: null as (() => void) | null }));
 vi.mock(

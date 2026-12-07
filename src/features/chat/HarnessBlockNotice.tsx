@@ -1,6 +1,6 @@
 import type { RefObject } from "react";
 import { useWorkbenchStore } from "../../app/store";
-import { useAgentSettingsState } from "../settings/agentSettingsState";
+import { useAgentSettingsState } from "../../shared/state/agentSettingsState";
 import type { HarnessBlock, HarnessBlockAction } from "./harnessBlockReason";
 
 const ACTIONS: Record<

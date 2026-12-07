@@ -1,7 +1,4 @@
-import {
-  BROWSER_SHORTCUT_BINDINGS,
-  type BrowserShortcut,
-} from "../browser/browserShortcutRegistry";
+import { BROWSER_SHORTCUT_BINDINGS, type BrowserShortcut } from "../browser";
 
 const labels: Record<BrowserShortcut, string> = {
   focusAddress: "Focus browser address",

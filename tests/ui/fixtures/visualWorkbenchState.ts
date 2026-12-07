@@ -11,10 +11,10 @@ import { useWorkbenchStore } from "../../../src/app/store";
 import { useAgentArtifactAdmissionStore } from "../../../src/app/agentArtifactAdmissionStore";
 import {
   applyBrowseIntent,
-  harnessBrowseOwner,
   setHarnessBrowseOwner,
   subscribeBrowseSessions,
 } from "../../../src/features/preview/harnessBrowse";
+import { harnessBrowseOwner } from "../../../src/shared/state/harnessBrowseOwner";
 
 import type { BuiltVisualScenario } from "./visualScenarioTypes";
 import { VISUAL_PREVIEW_URL } from "./visualPreviewFixture";

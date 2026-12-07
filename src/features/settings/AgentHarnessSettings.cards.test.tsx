@@ -8,7 +8,7 @@ import {
   resetHarnessSignInForTest,
 } from "../harness/harnessSignIn";
 import { AgentSettingsSurface } from "./AgentSettingsSurface";
-import { useAgentSettingsState } from "./agentSettingsState";
+import { useAgentSettingsState } from "../../shared/state/agentSettingsState";
 import type * as AcpDesktopModule from "../../services/acpDesktop";
 
 vi.mock("../../ports/desktopRuntime", () => ({ isTauriRuntime: () => true }));

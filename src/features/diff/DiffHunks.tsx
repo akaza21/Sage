@@ -9,8 +9,14 @@ import {
 } from "react";
 
 import type { DiffLine, DiffLineKind, FileDiff } from "../../domain/workbench";
-import type { highlightCodeSource } from "../files/CodeMirrorEditorRuntime";
-import { editorLanguageForPath } from "../files/editorLanguage";
+import { editorLanguageForPath } from "../../domain/editorLanguage";
+import {
+  featureLoaders,
+  type FeatureAdapters,
+} from "../../shared/state/featureAdapters";
+type CodeMirrorRuntimeAdapter = Awaited<
+  ReturnType<FeatureAdapters["codeMirror"]>
+>;
 
 export type HighlightSpan = readonly [
   from: number,
@@ -157,7 +163,7 @@ export function useDiffChunkHighlights<Row, Chunk>(
     rows: readonly Row[],
     chunkStart: number,
     chunkEnd: number,
-    highlight: typeof highlightCodeSource,
+    highlight: CodeMirrorRuntimeAdapter["highlightCodeSource"],
     language: ReturnType<typeof editorLanguageForPath>,
     alive: () => boolean,
   ) => Promise<Chunk>,
@@ -178,7 +184,8 @@ export function useDiffChunkHighlights<Row, Chunk>(
     }
     if (!missing.length) return;
     let cancelled = false;
-    void import("../files/CodeMirrorEditorRuntime")
+    void featureLoaders
+      .codeMirror()
       .then(async ({ highlightCodeSource }) => {
         const added: Array<readonly [number, Chunk]> = [];
         for (const chunkIdx of missing) {
@@ -219,7 +226,7 @@ async function highlightDiffChunk(
   items: readonly DiffRow[],
   chunkStart: number,
   chunkEnd: number,
-  highlight: typeof highlightCodeSource,
+  highlight: CodeMirrorRuntimeAdapter["highlightCodeSource"],
   language: ReturnType<typeof editorLanguageForPath>,
   alive: () => boolean,
 ) {

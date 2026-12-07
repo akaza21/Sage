@@ -2,9 +2,9 @@ import { useAgentArtifactFollowStore } from "../../../app/agentArtifactFollowSto
 import type { SafeResourceLocation, AcpItem } from "../../../domain/acp";
 import {
   extractAdmittedBrowseUrl,
-  harnessBrowseOwner,
   type HarnessBrowseUrl,
-} from "../../preview/harnessBrowseStore";
+} from "../../../domain/harnessBrowseUrl";
+import { harnessBrowseOwner } from "../../../shared/state/harnessBrowseOwner";
 import { ChatFileChip } from "./FileChip";
 import { chatFileChipBasename } from "./chatFileChip";
 import { ChatCodeBlock } from "./ChatCodeBlock";

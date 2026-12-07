@@ -90,12 +90,12 @@ export const TurnEditSummary = memo(function TurnEditSummary({
   );
   const ownerKey = page.chatId + page.currentSessionId;
   const [expandedOwner, setExpandedOwner] = useState<string | null>(null);
-  const expanded = expandedOwner === ownerKey;
   const [recording, setRecording] = useState<AgentEditDispositionState | null>(
     null,
   );
   const [dispositionError, setDispositionError] = useState(false);
   const [previewKey, setPreviewKey] = useState<string | null>(null);
+  const expanded = expandedOwner === ownerKey;
   const count = summary.changes.length;
   if (!count) return null;
   const multiRoot = Object.keys(rootLabels).length > 1;
@@ -140,9 +140,6 @@ export const TurnEditSummary = memo(function TurnEditSummary({
     latestTurnId && summary.changes.every((c) => c.turn.id === latestTurnId)
       ? "thisTurn"
       : "thisChat";
-  const fileLabel = summaryIncomplete
-    ? `Showing ${count} changed ${noun}`
-    : `${count} ${noun} changed`;
   const openDiff = onOpenInEditor ?? onOpenResource;
   const reviewable = onOpenResource
     ? summary.changes.find(
@@ -187,7 +184,11 @@ export const TurnEditSummary = memo(function TurnEditSummary({
             if (expanded) setPreviewKey(null);
           }}
         >
-          <strong>{fileLabel}</strong>
+          <strong>
+            {summaryIncomplete
+              ? `Showing ${count} changed ${noun}`
+              : `${count} ${noun} changed`}
+          </strong>
           {dispositionError ? (
             <span className="acp-file-changes__error">Needs attention</span>
           ) : null}
@@ -286,9 +287,7 @@ export const TurnEditSummary = memo(function TurnEditSummary({
                       aria-label={`Preview saved diff ${qualifiedLabel}`}
                       aria-expanded={previewKey === diffKey}
                       onClick={() =>
-                        setPreviewKey((current) =>
-                          current === diffKey ? null : diffKey,
-                        )
+                        setPreviewKey(previewKey === diffKey ? null : diffKey)
                       }
                     >
                       Preview

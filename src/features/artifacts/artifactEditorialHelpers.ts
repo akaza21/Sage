@@ -1,4 +1,4 @@
-import type { MarkdownPreviewBlock } from "../files/markdownPreview";
+import type { MarkdownPreviewBlock } from "../files";
 
 export const EDITORIAL_ZOOM_STEPS = [75, 85, 100, 115, 125, 150] as const;
 

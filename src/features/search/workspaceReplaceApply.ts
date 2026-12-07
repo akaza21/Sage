@@ -1,16 +1,16 @@
 // Loads with the first preview, so the Replace row carries none of it.
 
-import { tabsWithEditorUpdate } from "../../app/editorSlice";
-import { enqueueEditorOperation } from "../../app/editorOperations";
+import {
+  enqueueEditorOperation,
+  tabsWithEditorUpdate,
+} from "../../app/editorOperations";
 import { matchesProjectIntent } from "../../app/projectIntent";
 import { useWorkbenchStore } from "../../app/store";
 import { resourceKey, sameResource } from "../../domain/resourceIdentity";
 import type { EditorDocument, ResourceRef } from "../../domain/workbench";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
-import {
-  getFileEditorController,
-  type EditorStateBridge,
-} from "../files/fileEditorController";
+import { getFileEditorController, type EditorStateBridge } from "../files";
+import { featureLoaders } from "../../shared/state/featureAdapters";
 import type {
   ReplaceFileProblem,
   ReplaceOutcome,
@@ -29,7 +29,7 @@ async function replaceInEditor(
   text: string,
   content: string,
 ) {
-  const { replaceEditorText } = await import("../files/editorTextReplace");
+  const { replaceEditorText } = await featureLoaders.textReplace();
   const result = replaceEditorText(resourceKey(file), text, content);
   if (result === "missing") throw new Error("its editor is not showing");
   if (result === "changed") throw staleError();

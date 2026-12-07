@@ -6,8 +6,8 @@ import {
   type HarnessDefinition,
 } from "../domain/harness";
 import { signInEvidenceBlocks } from "../services/acpHarnessDesktop";
-import { preferredModelId } from "./harnessSlice";
-import type { NewChatDraft } from "./storeSliceTypes";
+import { preferredModelId } from "../domain/harness";
+import type { NewChatDraft } from "./storeTypes";
 import type { WorkbenchState } from "./storeTypes";
 type Set = StoreApi<WorkbenchState>["setState"];
 type Get = StoreApi<WorkbenchState>["getState"];

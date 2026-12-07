@@ -4,7 +4,7 @@ import type {
   MarkdownPreviewBlock,
   MarkdownPreviewDocument,
 } from "./markdownPreview";
-import { MermaidFigureBoundary } from "../chat/acp/MermaidFigureBoundary";
+import { WorkbenchMermaidFigure } from "../../shared/state/workbenchSlots";
 
 export function MarkdownBlocks({
   document,
@@ -129,7 +129,7 @@ export function MarkdownBlocks({
           {renderCode ? (
             renderCode(block)
           ) : block.language.toLowerCase() === "mermaid" ? (
-            <MermaidFigureBoundary source={block.text} />
+            <WorkbenchMermaidFigure source={block.text} />
           ) : (
             <pre>{block.text}</pre>
           )}

@@ -6,16 +6,10 @@ import {
   type ReactNode,
 } from "react";
 
-import {
-  admitHttpWebUrl,
-  renderMarkdownPreview,
-} from "../../files/markdownPreview";
-import {
-  renderMarkdownStream,
-  type MarkdownStream,
-} from "../../files/markdownStream";
-import { markdownListMarkerWidth } from "../../files/markdownTextLocations";
-import { MarkdownBlocks } from "../../files/MarkdownBlocks";
+import { admitHttpWebUrl, renderMarkdownPreview } from "../../files";
+import { renderMarkdownStream, type MarkdownStream } from "../../files";
+import { markdownListMarkerWidth } from "../../files";
+import { MarkdownBlocks } from "../../files";
 import type { ResourceRef } from "../../../domain/workbench";
 import type { AgentArtifactOwner } from "../../../domain/agentArtifact";
 import {
@@ -35,8 +29,8 @@ import {
   findMatchingChatArtifact,
   inlineCandidatesFor,
   openChatArtifactView,
-} from "../../artifacts/chatArtifactLinks";
-import { useChatArtifacts } from "../../artifacts/chatArtifactsStore";
+} from "../chatArtifactLinks";
+import { useChatArtifacts } from "../../../shared/state/chatArtifactsStore";
 import { MermaidFigureBoundary } from "./MermaidFigureBoundary";
 import { ChatCodeBlock } from "./ChatCodeBlock";
 import type { StreamRuns } from "./streamTail";

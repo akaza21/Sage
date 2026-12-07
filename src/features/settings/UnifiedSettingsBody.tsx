@@ -24,7 +24,7 @@ import {
 import { loadSettingsPasswordsPage } from "./settingsPageLoaders";
 import { AgentAppearanceSettings } from "./AgentAppearanceSettings";
 import { AgentChatSettings } from "./AgentChatSettings";
-import type { HarnessNoticePresentation } from "../chat/harnessNoticePresentation";
+import type { HarnessNoticePresentation } from "../chat";
 import { SettingsHarnessNotices } from "./SettingsHarnessNotices";
 import { SettingsBrowserShortcuts } from "./SettingsBrowserShortcuts";
 import { SettingsEditorPage } from "./SettingsEditorPage";

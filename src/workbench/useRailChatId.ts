@@ -1,4 +1,4 @@
-import { draftShownFor } from "../app/newChatDraftSlice";
+import { draftShownFor } from "../features/chat/state/newChatDraftSlice";
 import { useWorkbenchStore } from "../app/store";
 import { railChatIdIn, useSideChatState } from "../shared/state/sideChatState";
 

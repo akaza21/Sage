@@ -1,4 +1,10 @@
+import type {
+  ArtifactKind,
+  ArtifactSummary,
+} from "../../domain/artifactSummary";
 import { isRecord } from "../../domain/guards";
+
+export type { ArtifactKind, ArtifactSummary };
 
 export const MAX_ARTIFACTS_PER_CHAT = 32;
 const MAX_ARTIFACT_VERSION = 20;
@@ -6,30 +12,11 @@ export const MAX_ARTIFACT_ANNOTATION_QUOTE_BYTES = 1024;
 export const MAX_ARTIFACT_ANNOTATION_ANCHOR_BYTES = 256;
 export const MAX_ARTIFACT_ANNOTATION_COMMENT_BYTES = 2048;
 
-export type ArtifactKind = "markdown" | "diagram" | "html";
-
 export interface ArtifactVersionSummary {
   version: number;
   title: string;
   summary: string;
   createdAt: number;
-}
-
-export interface ArtifactSummary {
-  id: string;
-  projectId: string;
-  chatId: string;
-  turnId: string | null;
-  title: string;
-  kind: ArtifactKind;
-  summary: string;
-  actionable: boolean;
-  version: number;
-  unresolvedAnnotationCount: number;
-  resolvedAnnotationCount: number;
-  createdAt: number;
-  updatedAt: number;
-  filePath: string | null;
 }
 
 export interface ArtifactAnnotation {

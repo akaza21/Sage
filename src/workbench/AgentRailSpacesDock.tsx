@@ -9,7 +9,7 @@ import {
 } from "../ui/pointerPopoverPosition";
 import { usePinnedAppsStore } from "../app/pinnedAppsStore";
 import { useWorkbenchStore } from "../app/store";
-import { BrowserFavicon } from "../features/browser/browserFavicon";
+import { BrowserFavicon } from "../ui/browserFavicon";
 import type {
   PinnedAppScope,
   PinnedAppView,

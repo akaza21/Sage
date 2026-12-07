@@ -3,7 +3,7 @@ import "./agent-archived-chats.css";
 import { RotateCcw, Trash2 } from "../ui/leanIcons";
 import { useWorkbenchStore } from "../app/store";
 import { errorMessage } from "../domain/errors";
-import { useAgentSettingsState } from "../features/settings/agentSettingsState";
+import { useAgentSettingsState } from "../shared/state/agentSettingsState";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 
 const ALL_SCOPE = "scope:all";

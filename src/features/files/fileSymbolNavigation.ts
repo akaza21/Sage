@@ -1,10 +1,7 @@
-import { useWorkbenchStore } from "../../app/store";
+import { getFilesSlice } from "./state/selectors";
 import { sameResource } from "../../domain/resourceIdentity";
 import type { ResourceRef } from "../../domain/workbench";
-import {
-  findLocalSymbol,
-  type OutlineNavigationSelection,
-} from "../outline/outlineNavigation";
+import { findLocalSymbol, type OutlineNavigationSelection } from "../outline";
 import type { EditorAdapterHandle } from "./EditorAdapter";
 import { contentText, sameContent } from "./editorContent";
 import type { ActiveEditorState } from "./fileEditorController";
@@ -24,7 +21,7 @@ export async function navigateFileSymbol(
     contentText(content),
     selection,
   );
-  const current = useWorkbenchStore.getState().activeEditor;
+  const current = getFilesSlice().activeEditor;
   if (
     current?.phase !== "ready" ||
     !sameResource(current.resource, resource) ||

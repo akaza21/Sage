@@ -6,14 +6,16 @@ import type {
   DirectoryListing,
   ProjectRepositoryStatus,
 } from "../domain/workbench";
+import type { WorkspaceNotifyNotice } from "../domain/workspaceNotify";
 import {
   getNotifyListingAdmissionState,
+  syncLiveProjectWorkspaceNotify,
+} from "../features/files/workspaceNotifyCompose";
+import {
   MAX_IN_FLIGHT_NOTIFY_INVALIDATIONS,
   subscribeWorkspaceNotifyRepository,
   subscribeWorkspaceNotifySearch,
-  syncLiveProjectWorkspaceNotify,
-  type WorkspaceNotifyNotice,
-} from "../features/files/workspaceNotifyCompose";
+} from "../shared/state/workspaceNotifyBus";
 import { createNotifyRefreshes } from "../features/files/workspaceNotifyRefreshes";
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
 import { desktop } from "../services/desktop";
@@ -1093,5 +1095,17 @@ describe("live Project workspace notify bind", () => {
     await closing;
     expect(close).toHaveBeenCalledOnce();
     expect(useEditorSettingsStore.getState().persistenceClosing).toBe(false);
+  });
+
+  it("registers the workspace notify loader during store bootstrap without Workbench mounting", async () => {
+    vi.resetModules();
+    const { featureLoaders } = await import("../shared/state/featureAdapters");
+    expect(featureLoaders.notify).toBeUndefined();
+    await import("./store");
+    expect(featureLoaders.notify).toBeTypeOf("function");
+    const [eventName, batchNotices, sync] = await featureLoaders.notify();
+    expect(eventName).toBe("workspace-notify-v2");
+    expect(batchNotices).toBeTypeOf("function");
+    expect(sync).toBeTypeOf("function");
   });
 });
