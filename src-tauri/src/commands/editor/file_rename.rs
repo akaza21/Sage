@@ -1,25 +1,23 @@
 use std::sync::Arc;
 
 use sage_core::error::{AppError, AppResult};
-use sage_db::error::SqliteResultExt;
 use tauri::State;
 
 use crate::{
     commands::editor::resource::build_lightweight_bootstrap_snapshot,
     preview_lifecycle::on_committed_project_transition_epoch, state::AppState,
-    workbench::persistence::validate_layout,
 };
 use sage_db::database::Database;
 use sage_domain::{
     file_operations::{FileRenameOutcome, RenameProjectFileRequest, RenameProjectFileResult},
     resource::ResourceRef,
 };
+use sage_workbench_store::file_operations::{
+    FileRenameKind, execute_file_rename_blocking, recover_file_rename_effect_unknown,
+};
 use sage_workspace::file_rename::{FileRenameCommit, FileRenameMarker};
 
-use validation::{
-    MAX_JAVASCRIPT_SAFE_INTEGER, ensure_request_resources_closed, ensure_resources_closed,
-    migrate_selection, resolve_workspace, validate_request,
-};
+use validation::{MAX_JAVASCRIPT_SAFE_INTEGER, validate_request};
 
 mod validation;
 
@@ -86,7 +84,7 @@ async fn execute_with<F>(
     after_rename: F,
 ) -> AppResult<RenameProjectFileResult>
 where
-    F: FnOnce(&rusqlite::Transaction<'_>) -> AppResult<()> + Send + 'static,
+    F: FnOnce(&()) -> AppResult<()> + Send + 'static,
 {
     execute_with_hooks(state, request, after_rename, || Ok(()), || Ok(())).await
 }
@@ -100,7 +98,7 @@ async fn execute_with_hooks<F, R, S>(
     before_snapshot: S,
 ) -> AppResult<RenameProjectFileResult>
 where
-    F: FnOnce(&rusqlite::Transaction<'_>) -> AppResult<()> + Send + 'static,
+    F: FnOnce(&()) -> AppResult<()> + Send + 'static,
     R: FnOnce() -> AppResult<()>,
     S: FnOnce() -> AppResult<()>,
 {
@@ -124,7 +122,7 @@ async fn execute_with_kind<F, R, S>(
     before_snapshot: S,
 ) -> AppResult<RenameProjectFileResult>
 where
-    F: FnOnce(&rusqlite::Transaction<'_>) -> AppResult<()> + Send + 'static,
+    F: FnOnce(&()) -> AppResult<()> + Send + 'static,
     R: FnOnce() -> AppResult<()>,
     S: FnOnce() -> AppResult<()>,
 {
@@ -216,6 +214,13 @@ where
     ))
 }
 
+fn store_kind(kind: RenameKind) -> FileRenameKind {
+    match kind {
+        RenameKind::File => FileRenameKind::File,
+        RenameKind::Folder => FileRenameKind::Folder,
+    }
+}
+
 fn execute_blocking<F>(
     database: Database,
     request: RenameProjectFileRequest,
@@ -224,43 +229,11 @@ fn execute_blocking<F>(
     after_rename: F,
 ) -> AppResult<FileRenameCommit>
 where
-    F: FnOnce(&rusqlite::Transaction<'_>) -> AppResult<()>,
+    F: FnOnce(&()) -> AppResult<()>,
 {
-    let mut connection = database.write_connection()?;
-    let transaction = connection.transaction().db()?;
-    let workspace = resolve_workspace(&transaction, &request)?;
-    let target = match kind {
-        RenameKind::File => workspace.rename_file_target(&request.source, &request.basename)?,
-        RenameKind::Folder => workspace.rename_file_target(&request.source, &request.basename)?,
-    };
-    ensure_resources_closed(
-        &transaction,
-        &request.project_id,
-        &request.source,
-        &target,
-        kind,
-    )?;
-    validate_layout(&transaction, &request.current_layout)?;
-    ensure_request_resources_closed(&request, &target, kind)?;
-    let commit = match kind {
-        RenameKind::File => {
-            workspace.rename_file_observed(&request.source, &request.basename, marker)?
-        }
-        RenameKind::Folder => {
-            workspace.rename_empty_folder_unavailable(&request.source, &request.basename)?
-        }
-    };
-    if commit.resource_confirmed {
-        migrate_selection(
-            &transaction,
-            &request.project_id,
-            &commit.source,
-            &commit.target,
-        )?;
-    }
-    after_rename(&transaction)?;
-    transaction.commit().db()?;
-    Ok(commit)
+    execute_file_rename_blocking(&database, &request, store_kind(kind), marker, || {
+        after_rename(&())
+    })
 }
 
 fn recover_effect_unknown(
@@ -269,42 +242,7 @@ fn recover_effect_unknown(
     kind: RenameKind,
     marker: &FileRenameMarker,
 ) -> AppResult<FileRenameCommit> {
-    let mut connection = database.write_connection()?;
-    let transaction = connection.transaction().db()?;
-    let workspace = resolve_workspace(&transaction, &request)?;
-    let target = match kind {
-        RenameKind::File => workspace.rename_file_target(&request.source, &request.basename)?,
-        RenameKind::Folder => workspace.rename_file_target(&request.source, &request.basename)?,
-    };
-    ensure_resources_closed(
-        &transaction,
-        &request.project_id,
-        &request.source,
-        &target,
-        kind,
-    )?;
-    validate_layout(&transaction, &request.current_layout)?;
-    ensure_request_resources_closed(&request, &target, kind)?;
-    let commit = match kind {
-        RenameKind::File => {
-            workspace.confirm_renamed_file(&request.source, &request.basename, marker)?
-        }
-        RenameKind::Folder => {
-            return Err(AppError::InvalidRequest(
-                "folder rename recovery authority is unavailable".into(),
-            ));
-        }
-    };
-    if commit.resource_confirmed {
-        migrate_selection(
-            &transaction,
-            &request.project_id,
-            &commit.source,
-            &commit.target,
-        )?;
-    }
-    transaction.commit().db()?;
-    Ok(commit)
+    recover_file_rename_effect_unknown(&database, &request, store_kind(kind), marker)
 }
 
 fn fallback_commit(request: &RenameProjectFileRequest, warning: &str) -> FileRenameCommit {

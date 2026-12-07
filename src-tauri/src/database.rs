@@ -12,8 +12,8 @@ use sage_db::{
     physical_storage::StorageLimits,
 };
 
-use crate::side_chat_storage::SideChatStore;
 use sage_acp_store::migration;
+use sage_workbench_store::side_chat_storage::SideChatStore;
 
 #[cfg(any(test, feature = "native-lane"))]
 pub(crate) fn open_database(path: &Path) -> AppResult<Database> {
@@ -66,7 +66,7 @@ fn open_database_inner(
         connection,
         live_path_anchor,
         DatabaseOptions {
-            reader_busy_timeout: crate::chat::search::READER_BUSY_TIMEOUT,
+            reader_busy_timeout: sage_workbench_store::chat::search::READER_BUSY_TIMEOUT,
             storage_limits,
         },
     )?;
@@ -75,7 +75,7 @@ fn open_database_inner(
     if let Err(error) = database.purge_side_chats() {
         tracing::warn!(?error, "temporary Chat cleanup will retry later");
     }
-    crate::private_chat::cleanup_empty(&database);
+    sage_workbench_store::private_chat::cleanup_empty(&database);
     if reconcile_images {
         reconcile_image_artifacts_for(&database);
     }
@@ -88,8 +88,8 @@ mod image_tests;
 
 #[cfg(test)]
 mod tests {
-    use crate::project_registry::create::ProjectCreateStore;
     use rusqlite::Connection;
+    use sage_workbench_store::project_registry::create::ProjectCreateStore;
 
     use super::*;
 
@@ -392,9 +392,9 @@ mod tests {
         let shared = database.clone();
         let (send, receive) = std::sync::mpsc::sync_channel(1);
         let worker = std::thread::spawn(move || {
-            let result = crate::chat::search::search_project_chats(
+            let result = sage_workbench_store::chat::search::search_project_chats(
                 &shared,
-                &crate::chat::search::ProjectChatSearchRequest {
+                &sage_workbench_store::chat::search::ProjectChatSearchRequest {
                     project_id: project.id,
                     project_generation: 0,
                     expected_transition_epoch: 0,

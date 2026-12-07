@@ -1,0 +1,46 @@
+[package]
+name = "sage-workbench-store"
+description = "Durable workbench SQLite store: projects, workbench layout, chats, settings, editor recovery buffers, and cleanup."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+rusqlite.workspace = true
+sage-acp-core.workspace = true
+sage-acp-protocol.workspace = true
+sage-acp-store.workspace = true
+sage-core.workspace = true
+sage-db.workspace = true
+sage-domain.workspace = true
+sage-images.workspace = true
+sage-project.workspace = true
+sage-voice.workspace = true
+sage-workspace.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tracing.workspace = true
+url.workspace = true
+uuid.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[dev-dependencies]
+sage-acp-store = { workspace = true, features = ["test-support"] }
+sage-db = { workspace = true, features = ["test-support"] }
+sage-images = { workspace = true, features = ["test-support"] }
+sage-test-support.workspace = true
+
+[features]
+default = []
+test-support = []

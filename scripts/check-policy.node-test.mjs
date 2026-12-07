@@ -437,7 +437,17 @@ test("workspaceLayeringErrors enforces binding isolation, upward layering, and o
       dependencies: [
         layerDep("sage-binding-pi"),
         layerDep("sage-acp-store"),
+        layerDep("sage-workbench-store"),
         layerDep("sage-acp-service"),
+      ],
+    },
+    {
+      name: "sage-workbench-store",
+      dependencies: [
+        layerDep("sage-acp-runtime"),
+        layerDep("sage-acp-service"),
+        layerDep("sage-browser"),
+        layerDep("sage-binding-acp"),
       ],
     },
     {
@@ -468,9 +478,14 @@ test("workspaceLayeringErrors enforces binding isolation, upward layering, and o
     "sage-acp-runtime may not depend on binding crate sage-binding-codex.",
     "sage-binding-acp may not depend on sibling binding crate sage-binding-pi.",
     "sage-binding-acp may not depend upward on sage-acp-store.",
+    "sage-binding-acp may not depend upward on sage-workbench-store.",
     "sage-binding-acp may not depend upward on sage-acp-service.",
     "sage-browser may not depend on sage-acp-service.",
     "sage-browser may not depend on the app shell crate sage.",
+    "sage-workbench-store may not depend upward on sage-acp-runtime.",
+    "sage-workbench-store may not depend upward on sage-acp-service.",
+    "sage-workbench-store may not depend upward on sage-browser.",
+    "sage-workbench-store may not depend on binding crate sage-binding-acp.",
   ]);
 
   // Temporary allowlist only exempts named edges, never sibling or shell deps.
@@ -488,8 +503,13 @@ test("workspaceLayeringErrors enforces binding isolation, upward layering, and o
       "sage-acp-runtime may not depend upward on sage-browser.",
       "sage-acp-runtime may not depend on binding crate sage-binding-codex.",
       "sage-binding-acp may not depend on sibling binding crate sage-binding-pi.",
+      "sage-binding-acp may not depend upward on sage-workbench-store.",
       "sage-binding-acp may not depend upward on sage-acp-service.",
       "sage-browser may not depend on the app shell crate sage.",
+      "sage-workbench-store may not depend upward on sage-acp-runtime.",
+      "sage-workbench-store may not depend upward on sage-acp-service.",
+      "sage-workbench-store may not depend upward on sage-browser.",
+      "sage-workbench-store may not depend on binding crate sage-binding-acp.",
     ],
   );
 });

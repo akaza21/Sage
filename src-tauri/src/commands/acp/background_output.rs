@@ -1,4 +1,4 @@
-use rusqlite::{Connection, OptionalExtension, params};
+use sage_db::Connection;
 use tauri::State;
 
 use crate::state::AppState;
@@ -69,23 +69,8 @@ pub(crate) fn read_output(
     task: &str,
     cursor: u64,
 ) -> Result<OutputChunk, OutputReadError> {
-    let session: Option<(String, String)> = connection
-        .query_row(
-            "SELECT external_session_id, capabilities_json FROM agent_sessions
-             WHERE id=?1 AND project_id=?2 AND chat_id=?3",
-            params![
-                owner.session_id.as_str(),
-                owner.project_id.as_str(),
-                owner.chat_id.as_str()
-            ],
-            |row| {
-                row.get::<_, Option<String>>(0)
-                    .map(|id| id.zip(row.get(1).ok()))
-            },
-        )
-        .optional()
-        .map_err(|_| OutputReadError::Unknown)?
-        .flatten();
+    let session = sage_acp_store::store::queries::background_output_session(connection, owner)
+        .map_err(|_| OutputReadError::Unknown)?;
     let Some((external, capabilities)) = session else {
         return Err(OutputReadError::Unknown);
     };
@@ -120,24 +105,13 @@ fn command_output(
     owner: &RuntimeOwner,
     external_item_id: &str,
 ) -> Result<String, OutputReadError> {
-    let encoded: String = connection
-        .query_row(
-            "SELECT payload_json FROM items
-             WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND runtime_epoch=?4
-               AND external_item_id=?5 AND kind='toolCall'
-             ORDER BY rowid DESC LIMIT 1",
-            params![
-                owner.project_id.as_str(),
-                owner.chat_id.as_str(),
-                owner.session_id.as_str(),
-                owner.runtime_epoch.get() as i64,
-                external_item_id
-            ],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(|_| OutputReadError::Unknown)?
-        .ok_or(OutputReadError::Unknown)?;
+    let encoded = sage_acp_store::store::queries::background_output_tool_payload(
+        connection,
+        owner,
+        external_item_id,
+    )
+    .map_err(|_| OutputReadError::Unknown)?
+    .ok_or(OutputReadError::Unknown)?;
     match serde_json::from_str(&encoded) {
         Ok(NormalizedPayload::ToolCall { output_summary, .. }) => Ok(output_summary
             .map(|output| output.as_str().to_owned())

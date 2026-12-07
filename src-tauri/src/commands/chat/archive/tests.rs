@@ -1,7 +1,7 @@
-use crate::chat::lifecycle::create::ChatCreateStore;
-use crate::project_registry::create::ProjectCreateStore;
 use crate::workbench::persistence::store::WorkbenchStore;
 use sage_acp_service::chat_queue::ChatQueueStore;
+use sage_workbench_store::chat::lifecycle::create::ChatCreateStore;
+use sage_workbench_store::project_registry::create::ProjectCreateStore;
 use std::fs;
 
 use uuid::Uuid;
@@ -50,7 +50,7 @@ fn native_archive_and_restore_are_epoch_checked_transitions() {
         state
             .settings
             .mark_chat_read(
-                &crate::settings_store::ChatReadMark {
+                &sage_workbench_store::settings_store::ChatReadMark {
                     chat_id: first_chat_id.clone(),
                     read_through: 5_000,
                 },
@@ -212,7 +212,7 @@ fn startup_forgets_read_marks_of_deleted_chats_only() {
         state
             .settings
             .mark_chat_read(
-                &crate::settings_store::ChatReadMark {
+                &sage_workbench_store::settings_store::ChatReadMark {
                     chat_id: chat_id.into(),
                     read_through: 1,
                 },

@@ -6,7 +6,6 @@ use std::path::PathBuf;
 
 use sage_core::error::{AppError, AppResult};
 
-use crate::project_registry::ProjectRegistryStore;
 use crate::workbench::persistence::store::WorkbenchStore;
 use crate::{
     browser::BrowserState, commands::editor::resource::build_bootstrap_snapshot,
@@ -19,6 +18,7 @@ use sage_domain::{
     chat::ProjectLayoutRequest,
     project::{ProjectSwitchRequest, ProjectTransitionResult},
 };
+use sage_workbench_store::project_registry::ProjectRegistryStore;
 use tauri::{AppHandle, State, Window};
 use tauri_plugin_dialog::DialogExt;
 use tracing::info;
@@ -342,9 +342,9 @@ fn apply_add_root_selection(
 
 #[cfg(test)]
 mod tests {
-    use crate::project_registry::ProjectRegistryStore;
-    use crate::project_registry::create::ProjectCreateStore;
     use crate::workbench::persistence::store::WorkbenchStore;
+    use sage_workbench_store::project_registry::ProjectRegistryStore;
+    use sage_workbench_store::project_registry::create::ProjectCreateStore;
     use std::{
         path::Path,
         sync::{Arc, mpsc},

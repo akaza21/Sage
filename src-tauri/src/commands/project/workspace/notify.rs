@@ -4,9 +4,9 @@ use serde::Serialize;
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::project_registry::ProjectRegistryStore;
 use crate::state::AppState;
 use sage_db::database::Database;
+use sage_workbench_store::project_registry::ProjectRegistryStore;
 use sage_workspace_notify::{
     WORKSPACE_NOTIFY_EVENT, WorkspaceNotifyError, apply_unwatch_workspace_notify, reject,
     watch::authenticate_workspace_notify_root,

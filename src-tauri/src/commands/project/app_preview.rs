@@ -1,13 +1,12 @@
 mod runtime;
 
-use rusqlite::params;
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use crate::project_registry::ProjectRegistryStore;
 use crate::state::AppState;
 use sage_acp_protocol::contract::ProjectGeneration;
 use sage_acp_service::ipc::ACP_PROJECTION_CHANGED_EVENT;
 use sage_db::database::Database;
+use sage_workbench_store::project_registry::ProjectRegistryStore;
 
 use self::runtime::{
     PreviewDiscoveryRequest, PreviewDiscoveryResponse, PreviewError, PreviewFailure,
@@ -200,37 +199,14 @@ fn validate_session_owner(
     database: &Database,
     owner: &PreviewProjectionOwner,
 ) -> Result<(), PreviewError> {
-    let admitted = database
-        .connection()
-        .query_row(
-            "SELECT EXISTS(
-               SELECT 1
-                 FROM app_state a
-                 JOIN agent_sessions s
-                   ON s.project_id=a.active_project_id
-                 JOIN session_runtime_epochs e
-                   ON e.project_id=s.project_id
-                  AND e.chat_id=s.chat_id
-                  AND e.session_id=s.id
-                WHERE a.singleton=1
-                  AND a.active_project_id=?1
-                  AND s.project_id=?1
-                  AND s.chat_id=?2
-                  AND s.id=?3
-                  AND s.state IN ('ready','active')
-                  AND s.residency='hot'
-                  AND e.runtime_epoch=?4
-                  AND e.state='running'
-            )",
-            params![
-                owner.project_id.as_str(),
-                owner.chat_id.as_str(),
-                owner.session_id.as_str(),
-                owner.runtime_epoch.get() as i64,
-            ],
-            |row| row.get::<_, bool>(0),
-        )
-        .map_err(|_| PreviewError::internal("Preview owner could not be validated."))?;
+    let admitted = sage_workbench_store::chat_queries::app_preview_session_admitted(
+        database,
+        owner.project_id.as_str(),
+        owner.chat_id.as_str(),
+        owner.session_id.as_str(),
+        owner.runtime_epoch.get(),
+    )
+    .map_err(|_| PreviewError::internal("Preview owner could not be validated."))?;
     admitted.then_some(()).ok_or_else(|| {
         PreviewError::conflict("previewOwner", "Preview owner or runtime epoch is stale.")
     })

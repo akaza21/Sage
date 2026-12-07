@@ -6,15 +6,23 @@
 const SHELL_CRATE = "sage";
 const TEST_FIXTURES_CRATE = "sage-test-fixtures";
 const RUNTIME_CRATE = "sage-acp-runtime";
+const WORKBENCH_STORE_CRATE = "sage-workbench-store";
 const BINDING_PREFIX = "sage-binding-";
 const BINDING_FORBIDDEN_UPWARD = new Set([
   "sage-acp-store",
+  "sage-workbench-store",
   "sage-acp-runtime",
   "sage-acp-service",
   "sage-browser",
   "sage-dev-bridge",
 ]);
 const RUNTIME_FORBIDDEN_UPWARD = new Set([
+  "sage-acp-service",
+  "sage-browser",
+  "sage-dev-bridge",
+]);
+const STORE_FORBIDDEN_UPWARD = new Set([
+  "sage-acp-runtime",
   "sage-acp-service",
   "sage-browser",
   "sage-dev-bridge",
@@ -134,6 +142,17 @@ export function workspaceLayeringErrors(
           );
         }
         if (RUNTIME_FORBIDDEN_UPWARD.has(dep.name)) {
+          errors.push(`${pkg.name} may not depend upward on ${dep.name}.`);
+        }
+      }
+
+      if (pkg.name === WORKBENCH_STORE_CRATE) {
+        if (dep.name.startsWith(BINDING_PREFIX)) {
+          errors.push(
+            `${pkg.name} may not depend on binding crate ${dep.name}.`,
+          );
+        }
+        if (STORE_FORBIDDEN_UPWARD.has(dep.name)) {
           errors.push(`${pkg.name} may not depend upward on ${dep.name}.`);
         }
       }

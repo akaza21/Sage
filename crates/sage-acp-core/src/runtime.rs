@@ -10,7 +10,7 @@ use std::sync::Arc;
 mod commands;
 mod state;
 use state::OwnedChannels;
-pub use state::{CatalogLane, NoCatalogLane, NoTitleLane, TitleLane};
+pub use state::{CatalogLane, ChatRuntimeRelease, NoCatalogLane, NoTitleLane, TitleLane};
 
 use super::adapter::{
     AdapterBatch, AdapterCommand, AdapterEgress, AdapterRuntimeError, EgressResolution,

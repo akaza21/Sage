@@ -1,8 +1,8 @@
 use tauri::{AppHandle, Manager, RunEvent};
 use tracing::{info, warn};
 
-use crate::side_chat_storage::SideChatStore;
 use crate::{browser::BrowserState, preview_lifecycle, state::AppState};
+use sage_workbench_store::side_chat_storage::SideChatStore;
 
 #[path = "exit_cleanup.rs"]
 mod exit_cleanup;

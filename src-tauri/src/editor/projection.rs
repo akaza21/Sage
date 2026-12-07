@@ -1,12 +1,12 @@
 use super::DiskDocument;
 use super::absent::{ABSENT_FINGERPRINT, deleted_conflict, disk_version};
-use crate::editor_runtime::persistence::PersistedEditorBuffer;
 use sage_domain::{
     editor::{
         DocumentVersion, EditorBufferVersion, EditorConflict, EditorDocument, EditorSaveResult,
     },
     resource::ResourceRef,
 };
+use sage_workbench_store::editor_persistence::PersistedEditorBuffer;
 
 pub(super) fn clean_document(resource: ResourceRef, disk: DiskDocument) -> EditorDocument {
     EditorDocument {

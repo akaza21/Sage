@@ -1,6 +1,7 @@
 use tauri::State;
 
-use crate::{settings_store::AgentChatSplit, state::AppState};
+use crate::state::AppState;
+use sage_workbench_store::settings_store::AgentChatSplit;
 
 #[tauri::command]
 pub(crate) async fn get_agent_chat_split(

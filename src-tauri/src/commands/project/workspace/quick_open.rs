@@ -2,9 +2,10 @@ use sage_core::error::{AppError, AppResult};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
-use crate::project_registry::ProjectRegistryStore;
-use crate::{settings_store::EditorValue, state::AppState};
+use crate::state::AppState;
 use sage_domain::resource::ResourceRef;
+use sage_workbench_store::project_registry::ProjectRegistryStore;
+use sage_workbench_store::settings_store::EditorValue;
 use sage_workspace::{Workspace, ignore_rules::global_excludes_path};
 
 use sage_workspace::path_index::{

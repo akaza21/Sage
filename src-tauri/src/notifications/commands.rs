@@ -1,5 +1,7 @@
-use super::{Notifications, receipts, visibility::VisibilityUpdate};
-use crate::{settings_store::NotificationPreference, state::AppState};
+use super::{Notifications, visibility::VisibilityUpdate};
+use crate::state::AppState;
+use sage_workbench_store::notifications::receipts;
+use sage_workbench_store::settings_store::NotificationPreference;
 use std::sync::atomic::Ordering;
 use tauri::{AppHandle, Manager, State};
 
@@ -29,7 +31,7 @@ pub async fn set_notification_preference(
             .settings
             .set_notification_preference(value)
             .map_err(|_| "notification preference could not be saved".to_owned())?;
-        notifications.apply(&app, &state.database.connection(), value);
+        notifications.apply(&app, &state.database, value);
         Ok(value)
     })
     .await
@@ -57,7 +59,6 @@ pub async fn report_notification_visibility(
     tauri::async_runtime::spawn_blocking(move || {
         let app_state = app.state::<AppState>();
         let state = app.state::<Notifications>();
-        // The Chats shown are also those whose idle runtime is kept longest.
         let shown = update.shown_chats();
         state
             .visibility

@@ -1,10 +1,13 @@
-use crate::settings_store::SettingsStore;
+use crate::settings_store::{BrowserSitePermissionsStore, SettingsSitePermissions};
 use sage_browser::site_permissions::*;
+use sage_workbench_store::settings_store::SettingsStore;
 use std::collections::BTreeSet;
 
 fn attached(store: &SettingsStore) -> SitePermissions {
     let mut permissions = SitePermissions::default();
-    permissions.attach_store(store.clone()).unwrap();
+    permissions
+        .attach_store(SettingsSitePermissions(store.clone()))
+        .unwrap();
     permissions
 }
 

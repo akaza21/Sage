@@ -1,26 +1,23 @@
 use std::path::PathBuf;
 
-use rusqlite::{OptionalExtension, TransactionBehavior::Immediate, params};
-use sage_core::{
-    error::{AppError, AppResult},
-    time::now_millis,
-};
-use sage_db::error::SqliteResultExt;
-use sha2::{Digest, Sha256};
-
+use sage_core::error::{AppError, AppResult};
 use sage_db::database::Database;
 use sage_domain::{
     file_operations::{TrashProjectResourceRequest, TrashResourceKind},
     resource::ResourceRef,
 };
-use sage_project::RootRecord;
+use sage_workbench_store::file_operations::trash::{
+    TrashIntentRecord, clear_trash_intent, load_trash_intent, load_trash_root,
+    persist_trash_intent, settle_trash_recovery,
+};
 use sage_workspace::{
     MAX_DIRECTORY_ENTRIES,
     resource_trash::{ResourceTrashIdentity, TRASH_NAME},
     root_identity_path,
 };
+use sha2::{Digest, Sha256};
 
-use super::{MAX_JAVASCRIPT_SAFE_INTEGER, layout, parent_resource};
+use super::{MAX_JAVASCRIPT_SAFE_INTEGER, parent_resource};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct PendingTrashIntent {
@@ -64,6 +61,10 @@ impl PendingTrashIntent {
         pending
     }
 
+    pub(super) fn digest(&self) -> &str {
+        &self.digest
+    }
+
     fn calculate_digest(&self) -> String {
         let mut hash = Sha256::new();
         for value in [
@@ -101,83 +102,38 @@ impl PendingTrashIntent {
         sage_workspace::validate_contract_path(&self.source.relative_path, false)?;
         sage_workspace::validate_contract_path(&self.parent.relative_path, true)
     }
+
+    fn to_record(&self) -> TrashIntentRecord {
+        TrashIntentRecord {
+            project_id: self.project_id.clone(),
+            project_generation: self.project_generation as i64,
+            transition_epoch: self.transition_epoch as i64,
+            root_id: self.source.root_id.clone(),
+            source_relative_path: self.source.relative_path.clone(),
+            parent_relative_path: self.parent.relative_path.clone(),
+            kind: kind_text(self.kind).to_owned(),
+            root_identity: self.root_identity.to_vec(),
+            parent_identity: self.parent_identity.to_vec(),
+            source_identity: self.source_identity.to_vec(),
+            identity_digest: self.digest.clone(),
+        }
+    }
 }
 
 pub(super) fn persist(database: &Database, pending: &PendingTrashIntent) -> AppResult<()> {
     pending.validate()?;
-    let mut connection = database.write_connection()?;
-    let transaction = connection.transaction_with_behavior(Immediate).db()?;
-    let exists: bool = transaction
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM resource_trash_intents WHERE singleton=1)",
-            [],
-            |row| row.get(0),
-        )
-        .db()?;
-    if exists {
-        return Err(AppError::InvalidRequest(format!(
-            "another pending {TRASH_NAME} intent requires startup reconciliation"
-        )));
-    }
-    transaction
-        .execute(
-            "INSERT INTO resource_trash_intents(
-           singleton,project_id,project_generation,transition_epoch,root_id,
-           source_relative_path,parent_relative_path,kind,root_identity,
-           parent_identity,source_identity,identity_digest,created_at
-         ) VALUES (1,?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
-            params![
-                pending.project_id,
-                pending.project_generation as i64,
-                pending.transition_epoch as i64,
-                pending.source.root_id,
-                pending.source.relative_path,
-                pending.parent.relative_path,
-                kind_text(pending.kind),
-                pending.root_identity.as_slice(),
-                pending.parent_identity.as_slice(),
-                pending.source_identity.as_slice(),
-                pending.digest,
-                now_millis(),
-            ],
-        )
-        .db()?;
-    transaction.commit().db()?;
-    Ok(())
-}
-
-pub(super) fn delete_exact(
-    transaction: &rusqlite::Transaction<'_>,
-    pending: &PendingTrashIntent,
-) -> AppResult<()> {
-    let removed = transaction
-        .execute(
-            "DELETE FROM resource_trash_intents
-         WHERE singleton=1 AND identity_digest=?1",
-            [&pending.digest],
-        )
-        .db()?;
-    if removed != 1 {
-        return Err(AppError::InvalidRequest(format!(
-            "pending {TRASH_NAME} intent changed before settlement"
-        )));
-    }
-    Ok(())
+    persist_trash_intent(database, &pending.to_record())
 }
 
 pub(super) fn clear(database: &Database, pending: &PendingTrashIntent) -> AppResult<()> {
-    let mut connection = database.write_connection()?;
-    let transaction = connection.transaction_with_behavior(Immediate).db()?;
-    delete_exact(&transaction, pending)?;
-    transaction.commit().db()?;
-    Ok(())
+    clear_trash_intent(database, &pending.digest)
 }
 
 pub(crate) fn recover_at_startup(database: &Database) -> AppResult<Option<StartupTrashRecovery>> {
     let Some(pending) = load(database)? else {
         return Ok(None);
     };
-    let observation = load_root(database, &pending)
+    let observation = load_trash_root(database, &pending.project_id, &pending.source.root_id)
         .and_then(|root| observe_filesystem(&root.absolute_path, &pending));
     let confirmed_absent = observation
         .as_ref()
@@ -186,18 +142,14 @@ pub(crate) fn recover_at_startup(database: &Database) -> AppResult<Option<Startu
         .as_ref()
         .is_ok_and(|observed| observed.authority_matches && observed.source_matches);
 
-    let mut connection = database.write_connection()?;
-    let transaction = connection.transaction_with_behavior(Immediate).db()?;
-    if confirmed_absent {
-        layout::migrate_selection(
-            &transaction,
-            &pending.project_id,
-            &pending.source,
-            &pending.parent,
-        )?;
-    }
-    delete_exact(&transaction, &pending)?;
-    transaction.commit().db()?;
+    settle_trash_recovery(
+        database,
+        &pending.project_id,
+        &pending.source,
+        &pending.parent,
+        &pending.digest,
+        confirmed_absent,
+    )?;
 
     let detail = if confirmed_absent {
         "the source is absent and the durable Explorer selection was repaired"
@@ -215,91 +167,29 @@ pub(crate) fn recover_at_startup(database: &Database) -> AppResult<Option<Startu
 }
 
 pub(super) fn load(database: &Database) -> AppResult<Option<PendingTrashIntent>> {
-    let connection = database.connection();
-    let row = connection
-        .query_row(
-            "SELECT project_id,project_generation,transition_epoch,root_id,
-                    source_relative_path,parent_relative_path,kind,root_identity,
-                    parent_identity,source_identity,identity_digest
-             FROM resource_trash_intents WHERE singleton=1",
-            [],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, i64>(1)?,
-                    row.get::<_, i64>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, String>(4)?,
-                    row.get::<_, String>(5)?,
-                    row.get::<_, String>(6)?,
-                    row.get::<_, Vec<u8>>(7)?,
-                    row.get::<_, Vec<u8>>(8)?,
-                    row.get::<_, Vec<u8>>(9)?,
-                    row.get::<_, String>(10)?,
-                ))
-            },
-        )
-        .optional()
-        .db()?;
-    let Some((
-        project_id,
-        generation,
-        epoch,
-        root_id,
-        source,
-        parent,
-        kind,
-        root_identity,
-        parent_identity,
-        source_identity,
-        digest,
-    )) = row
-    else {
+    let Some(row) = load_trash_intent(database)? else {
         return Ok(None);
     };
     let pending = PendingTrashIntent {
-        project_id,
-        project_generation: nonnegative(generation)?,
-        transition_epoch: nonnegative(epoch)?,
+        project_id: row.project_id,
+        project_generation: nonnegative(row.project_generation)?,
+        transition_epoch: nonnegative(row.transition_epoch)?,
         source: ResourceRef {
-            root_id: root_id.clone(),
-            relative_path: source,
+            root_id: row.root_id.clone(),
+            relative_path: row.source_relative_path,
         },
         parent: ResourceRef {
-            root_id,
-            relative_path: parent,
+            root_id: row.root_id,
+            relative_path: row.parent_relative_path,
         },
-        kind: parse_kind(&kind)?,
-        root_identity: identity_array(root_identity)?,
-        parent_identity: identity_array(parent_identity)?,
-        source_identity: identity_array(source_identity)?,
-        digest,
+        kind: parse_kind(&row.kind)?,
+        root_identity: identity_array(row.root_identity)?,
+        parent_identity: identity_array(row.parent_identity)?,
+        source_identity: identity_array(row.source_identity)?,
+        digest: row.identity_digest,
     };
     pending.validate()?;
     Ok(Some(pending))
-}
-
-fn load_root(database: &Database, pending: &PendingTrashIntent) -> AppResult<RootRecord> {
-    database
-        .connection()
-        .query_row(
-            "SELECT id,project_id,absolute_path,ordinal FROM project_roots
-             WHERE id=?1 AND project_id=?2",
-            params![pending.source.root_id, pending.project_id],
-            |row| {
-                Ok(RootRecord {
-                    id: row.get(0)?,
-                    project_id: row.get(1)?,
-                    absolute_path: row.get::<_, String>(2)?.into(),
-                    ordinal: row.get(3)?,
-                })
-            },
-        )
-        .optional()
-        .db()?
-        .ok_or_else(|| {
-            AppError::InvalidRequest(format!("pending {TRASH_NAME} root is unavailable"))
-        })
 }
 
 struct FilesystemObservation {

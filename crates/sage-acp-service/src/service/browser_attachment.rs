@@ -69,19 +69,11 @@ impl super::AcpService {
     }
 
     fn browser_chat_is_live(&self, project: &SageProjectId, chat: &SageChatId) -> bool {
-        self.database
-            .connection()
-            .query_row(
-                "SELECT EXISTS(
-                   SELECT 1 FROM chat_tabs t
-                   JOIN projects p ON p.id=t.project_id
-                   JOIN app_state a ON a.singleton=1 AND a.active_project_id=t.project_id
-                   WHERE t.project_id=?1 AND t.chat_id=?2
-                 )",
-                rusqlite::params![project.as_str(), chat.as_str()],
-                |row| row.get::<_, bool>(0),
-            )
-            .unwrap_or(false)
+        sage_workbench_store::chat_queries::chat_is_live_in_active_project(
+            &self.database,
+            project.as_str(),
+            chat.as_str(),
+        )
     }
 
     #[expect(

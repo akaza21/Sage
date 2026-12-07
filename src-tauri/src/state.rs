@@ -2,11 +2,7 @@ mod harness_refresh;
 
 use sage_core::error::AppResult;
 
-use crate::project_registry::ProjectRegistryStore;
-use crate::{
-    editor_runtime::coordination::EditorOperationCoordinator, harnesses::HarnessCatalog,
-    settings_store::SettingsStore,
-};
+use crate::{editor_runtime::coordination::EditorOperationCoordinator, harnesses::HarnessCatalog};
 use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId};
 use sage_acp_runtime::{NotificationError, NotificationSink, NotificationSinkFuture};
 use sage_acp_service::{
@@ -14,6 +10,8 @@ use sage_acp_service::{
     service::{AcpService, registry::BindingRegistry},
 };
 use sage_db::database::Database;
+use sage_workbench_store::project_registry::ProjectRegistryStore;
+use sage_workbench_store::settings_store::SettingsStore;
 use tauri::Manager;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -245,7 +243,7 @@ impl AppState {
         if fixture_isolation {
             harnesses.apply_presence(Vec::new());
         }
-        crate::settings_store::forget_removed_chat_access(&database, &settings);
+        sage_workbench_store::settings_store::forget_removed_chat_access(&database, &settings);
         Ok(Self {
             database,
             settings,

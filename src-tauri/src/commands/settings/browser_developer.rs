@@ -53,7 +53,7 @@ pub(crate) async fn browser_set_developer_mode(
 }
 
 fn persist_after_revocation(
-    settings: &crate::settings_store::SettingsStore,
+    settings: &sage_workbench_store::settings_store::SettingsStore,
     enabled: bool,
     revoke: impl FnOnce(),
 ) -> Result<bool, String> {

@@ -1,3 +1,4 @@
+use crate::project_registry::ProjectRootAuthorityStore;
 use crate::{
     project_registry::{ProjectRegistryStore, create::ProjectCreateStore},
     workbench::persistence::store::WorkbenchStore,
@@ -14,6 +15,7 @@ use sage_binding_codex::CodexBindingRegistration;
 use std::{fs, sync::Arc};
 
 #[cfg(all(windows, feature = "acp-fixture"))]
+#[path = "service_tests/live.rs"]
 mod live;
 
 #[test]
@@ -29,7 +31,7 @@ fn private_chat_session_uses_its_registered_folder_and_freezes_scope_before_a_tu
         let database = crate::database::open_database(&root.join("sage.db")).unwrap();
         let real = database.create_project_with_chat(&root).unwrap();
         let chat = uuid::Uuid::new_v4().to_string();
-        crate::private_chat::create(&database, None, &chat).unwrap();
+        sage_workbench_store::private_chat::create(&database, None, &chat).unwrap();
         let snapshot = database.bootstrap_snapshot().unwrap();
         let project = snapshot.project.unwrap();
         let folder = database.root_records(&project.id).unwrap()[0]
@@ -126,7 +128,13 @@ fn private_chat_session_uses_its_registered_folder_and_freezes_scope_before_a_tu
             selected_resource: snapshot.selected_resource,
         };
         assert!(
-            crate::private_chat::set_project(&database, &current, &chat, Some(&real.id)).is_err()
+            sage_workbench_store::private_chat::set_project(
+                &database,
+                &current,
+                &chat,
+                Some(&real.id)
+            )
+            .is_err()
         );
         drop(prepared);
         service.shutdown_blocking().unwrap();

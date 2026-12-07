@@ -68,15 +68,13 @@ impl AcpService {
             });
         }
 
-        let current_rev: i64 = self
-            .database
-            .connection()
-            .query_row(
-                "SELECT projection_revision FROM chats WHERE project_id=?1 AND id=?2",
-                rusqlite::params![command.project_id.as_str(), command.chat_id.as_str()],
-                |row| row.get(0),
-            )
-            .map_err(|_| CodexSessionError::Intent)?;
+        let current_rev = sage_acp_store::store::service_queries::chat_projection_revision(
+            &self.database.connection(),
+            command.project_id.as_str(),
+            command.chat_id.as_str(),
+        )
+        .map_err(|_| CodexSessionError::Intent)?
+        .ok_or(CodexSessionError::Intent)?;
         if let Ok(rev) = ProjectionRevision::new(current_rev.max(0) as u64)
             && rev.get() > command.expected_projection_revision.get()
         {

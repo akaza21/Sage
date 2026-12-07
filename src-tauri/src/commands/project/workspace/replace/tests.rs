@@ -4,8 +4,8 @@ use uuid::Uuid;
 
 use super::*;
 use crate::editor;
-use crate::project_registry::create::ProjectCreateStore;
 use sage_domain::editor::BufferSnapshotRequest;
+use sage_workbench_store::project_registry::create::ProjectCreateStore;
 use sage_workspace::Workspace;
 
 struct Fixture {

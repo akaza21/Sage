@@ -78,14 +78,10 @@ fn changed(app: &AppHandle, harness_id: &str) {
 }
 
 fn session_harness(state: &AppState, owner: &RuntimeOwner) -> Option<String> {
-    let binding: String = state
-        .database
-        .connection()
-        .query_row(
-            "SELECT binding_id FROM agent_sessions WHERE id = ?1",
-            [owner.session_id.as_str()],
-            |row| row.get(0),
-        )
-        .ok()?;
+    let binding = sage_acp_store::store::queries::session_binding_id(
+        &state.database.connection(),
+        owner.session_id.as_str(),
+    )
+    .ok()??;
     state.harnesses.harness_id_for_binding(&binding)
 }

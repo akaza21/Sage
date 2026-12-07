@@ -1,6 +1,5 @@
 use std::time::Instant;
 
-use crate::project_registry::create::ProjectCreateStore;
 use crate::workbench::persistence::store::WorkbenchStore;
 use crate::{
     commands::acp::{
@@ -29,6 +28,7 @@ use sage_acp_service::{
     transcript_quote::Prompt,
 };
 use sage_acp_store::projection::{ItemContent, TextRole};
+use sage_workbench_store::project_registry::create::ProjectCreateStore;
 
 struct FixtureDeadline(Instant);
 

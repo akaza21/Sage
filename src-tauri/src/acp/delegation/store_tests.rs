@@ -1,4 +1,3 @@
-use crate::project_registry::create::ProjectCreateStore;
 use crate::workbench::persistence::store::WorkbenchStore;
 use sage_acp_service::delegation::{
     WorkspaceMode,
@@ -8,6 +7,7 @@ use sage_acp_service::delegation::{
         verify_parent_owns_child,
     },
 };
+use sage_workbench_store::project_registry::create::ProjectCreateStore;
 
 fn seed_project_chat() -> (sage_db::database::Database, String, String) {
     let root = std::env::temp_dir().join(format!("sage-deleg-{}", uuid::Uuid::new_v4()));

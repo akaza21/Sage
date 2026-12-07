@@ -8,11 +8,11 @@ use uuid::Uuid;
 use super::filesystem::{cleanup_failed_save_with, read_editable_bytes, temporary_contract_path};
 use super::*;
 use crate::editor_runtime::coordination::{EditorOperationCoordinator, EditorOperationKind};
-use crate::editor_runtime::persistence::store::EditorBufferStore;
-use crate::project_registry::create::ProjectCreateStore;
 use sage_domain::editor::{
     BufferRebaseRequest, BufferSnapshotRequest, DocumentVersion, EditorBufferVersion,
 };
+use sage_workbench_store::editor_persistence::store::EditorBufferStore;
+use sage_workbench_store::project_registry::create::ProjectCreateStore;
 use sage_workspace::MAX_EDITABLE_BYTES;
 
 struct Fixture {

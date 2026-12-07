@@ -3,7 +3,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rusqlite::OptionalExtension;
 use tauri::{Emitter, Manager};
 
 use crate::state::AppState;
@@ -110,17 +109,12 @@ impl AgentsOrchestrationPort for ServiceAgentsPort {
             .and_then(WorkspaceMode::parse)
             .unwrap_or(WorkspaceMode::ReadOnly);
 
-        let fallback_binding: Option<String> = state
-            .database
-            .connection()
-            .query_row(
-                "SELECT binding_id FROM agent_sessions WHERE id=?1",
-                [self.owner.session_id.as_str()],
-                |row| row.get(0),
-            )
-            .optional()
-            .ok()
-            .flatten();
+        let fallback_binding = sage_acp_store::store::queries::session_binding_id(
+            &state.database.connection(),
+            self.owner.session_id.as_str(),
+        )
+        .ok()
+        .flatten();
         let binding_str = args
             .harness_id
             .clone()
@@ -363,21 +357,13 @@ pub(crate) fn attach_agents_mcp(
         .name("sage-agents-mcp-host".into())
         .spawn(move || {
             host.serve(server, stop_bg, move || {
-                let live: bool = db
-                    .connection()
-                    .query_row(
-                        "SELECT EXISTS(SELECT 1 FROM agent_sessions
-                         WHERE project_id=?1 AND chat_id=?2 AND id=?3
-                           AND state IN ('created','starting','recovering','ready','active'))",
-                        rusqlite::params![
-                            check_owner.project_id.as_str(),
-                            check_owner.chat_id.as_str(),
-                            check_owner.session_id.as_str()
-                        ],
-                        |row| row.get(0),
-                    )
-                    .unwrap_or(false);
-                live
+                sage_acp_store::store::queries::session_is_live(
+                    &db.connection(),
+                    check_owner.project_id.as_str(),
+                    check_owner.chat_id.as_str(),
+                    check_owner.session_id.as_str(),
+                )
+                .unwrap_or(false)
             });
         });
     Some(sage_acp_service::service::McpListenerGuard::new(stop))

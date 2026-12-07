@@ -9,8 +9,8 @@ use sage_voice::{
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use crate::settings_store::VoicePreferences;
 use crate::state::AppState;
+use sage_workbench_store::settings_store::VoicePreferences;
 
 mod clipboard;
 mod download;

@@ -44,22 +44,13 @@ pub fn retry_origin(
     project: &str,
     chat: &str,
     turn: &str,
-) -> rusqlite::Result<Option<super::RetryOrigin>> {
-    use rusqlite::OptionalExtension;
-    let row: Option<(String, Option<String>)> = database
-        .connection()
-        .query_row(
-            concat!(
-                "SELECT t.client_intent_id, i.payload_json
-                 FROM turns t LEFT JOIN items i ON i.turn_id=t.id AND i.ordinal=0 AND i.kind='text'
-                   AND ",
-                sage_acp_store::store::prompted_turn!("t.session_id", "t.id"),
-                " WHERE t.id=?1 AND t.project_id=?2 AND t.chat_id=?3"
-            ),
-            rusqlite::params![turn, project, chat],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
+) -> Result<Option<super::RetryOrigin>, sage_acp_store::store::StoreError> {
+    let row = sage_acp_store::store::service_queries::retry_origin_row(
+        &database.connection(),
+        project,
+        chat,
+        turn,
+    )?;
     Ok(row.map(|(client_intent_id, payload)| super::RetryOrigin {
         client_intent_id,
         attachments: payload.as_deref().and_then(attachment_count),
@@ -79,14 +70,6 @@ pub fn attachment(
     database: &sage_db::database::Database,
     project: &str,
     chat: &str,
-) -> rusqlite::Result<Option<i64>> {
-    use rusqlite::OptionalExtension;
-    database
-        .connection()
-        .query_row(
-            "SELECT attached_at FROM chat_tabs WHERE project_id=?1 AND chat_id=?2",
-            rusqlite::params![project, chat],
-            |row| row.get(0),
-        )
-        .optional()
+) -> sage_core::error::AppResult<Option<i64>> {
+    sage_workbench_store::chat_queries::chat_tab_attached_at(database, project, chat)
 }

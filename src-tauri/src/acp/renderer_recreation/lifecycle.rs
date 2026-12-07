@@ -30,7 +30,7 @@ pub(crate) struct StartPoint {
 }
 
 enum Reader {
-    Pinned(rusqlite::Connection),
+    Pinned(sage_db::Connection),
     Live,
     Unavailable,
 }

@@ -55,15 +55,14 @@ impl BrowserState {
         })
     }
 
-    /// Called once at startup, before any browser tab opens.
     pub(crate) fn attach_site_settings(
         &self,
-        settings: crate::settings_store::SettingsStore,
+        settings: sage_workbench_store::settings_store::SettingsStore,
     ) -> Result<(), String> {
         self.permissions
             .lock()
             .map_err(|error| error.to_string())?
-            .attach_store(settings)
+            .attach_store(crate::settings_store::SettingsSitePermissions(settings))
     }
 
     pub(crate) fn validate_project_roots(&self, roots: &[PathBuf]) -> Result<(), String> {

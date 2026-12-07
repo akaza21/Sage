@@ -8,7 +8,6 @@ use super::*;
 use crate::commands::acp::{
     activate_acp_session_inner, close_acp_session_inner, send_acp_turn_inner,
 };
-use crate::project_registry::create::ProjectCreateStore;
 use crate::workbench::persistence::store::WorkbenchStore;
 use sage_acp_core::custom_agent::CustomAcpAgent;
 use sage_acp_protocol::{
@@ -23,6 +22,7 @@ use sage_acp_service::{
     transcript_quote::Prompt,
 };
 use sage_binding_codex::CodexBindingRegistration;
+use sage_workbench_store::project_registry::create::ProjectCreateStore;
 
 const CASE: &str = "custom-acp-embedded-resources";
 const AGENT: &str = "custom-acp-1";
@@ -139,7 +139,7 @@ async fn open_journey() -> Journey {
     registry.apply_custom_acp_agents(&[fixture_agent()]);
     let state = AppState {
         database: database.clone(),
-        settings: crate::settings_store::SettingsStore::in_memory().unwrap(),
+        settings: sage_workbench_store::settings_store::SettingsStore::in_memory().unwrap(),
         acp: sage_acp_service::service::AcpService::new_with_registry_for_test(
             database,
             Arc::clone(&registry),

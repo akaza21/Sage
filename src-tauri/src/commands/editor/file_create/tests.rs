@@ -1,5 +1,5 @@
-use crate::project_registry::ProjectRegistryStore;
-use crate::project_registry::create::ProjectCreateStore;
+use sage_workbench_store::project_registry::ProjectRegistryStore;
+use sage_workbench_store::project_registry::create::ProjectCreateStore;
 use std::{fs, path::Path, sync::Arc};
 
 use uuid::Uuid;

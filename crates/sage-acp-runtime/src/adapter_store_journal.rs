@@ -298,14 +298,9 @@ fn log_adapter_batch_rejection(
     error: &JournalError,
 ) {
     let (sqlite_code, sqlite_extended_code, sqlite_message) = match error {
-        JournalError::Store(StoreError::Database(rusqlite::Error::SqliteFailure(
-            sqlite,
-            message,
-        ))) => (
-            format!("{:?}", sqlite.code),
-            sqlite.extended_code.to_string(),
-            message.as_deref().unwrap_or("none"),
-        ),
+        JournalError::Store(store_error) => store_error
+            .sqlite_failure_details()
+            .unwrap_or_else(|| ("none".to_owned(), "none".to_owned(), "none")),
         _ => ("none".to_owned(), "none".to_owned(), "none"),
     };
 

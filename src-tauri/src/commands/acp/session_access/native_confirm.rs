@@ -42,7 +42,9 @@ pub(super) struct Timing {
 impl Timing {
     pub(super) const NATIVE: Self = Self {
         min_decision: MIN_DECISION,
-        limit: Duration::from_millis(crate::settings_store::ACCESS_CONFIRMATION_MILLIS as u64),
+        limit: Duration::from_millis(
+            sage_workbench_store::settings_store::ACCESS_CONFIRMATION_MILLIS as u64,
+        ),
     };
 }
 
@@ -181,27 +183,13 @@ fn harness_name(binding_id: &str) -> String {
     }
 }
 
-/// The project, chat and harness of a session, as stored by Sage.
 pub(super) fn session_label(state: &AppState, session_id: &SageAgentSessionId) -> SessionLabel {
-    let stored = state
-        .database
-        .connection()
-        .query_row(
-            "SELECT projects.name, chats.title, agent_sessions.binding_id
-             FROM agent_sessions
-             JOIN chats ON chats.id=agent_sessions.chat_id
-             JOIN projects ON projects.id=agent_sessions.project_id
-             WHERE agent_sessions.id=?1",
-            [session_id.as_str()],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                ))
-            },
-        )
-        .ok();
+    let stored = sage_workbench_store::chat_queries::session_label_fields(
+        &state.database,
+        session_id.as_str(),
+    )
+    .ok()
+    .flatten();
     let (project, chat, binding) = stored.unwrap_or_default();
     SessionLabel {
         project,

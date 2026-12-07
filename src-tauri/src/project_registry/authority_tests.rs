@@ -1,4 +1,10 @@
 use super::*;
+use crate::project_registry::ProjectRootAuthorityStore;
+use sage_domain::resource::ResourceRef;
+use sage_project::{authority_path_key, conservative_overlap_key};
+use sage_workspace::Workspace;
+use std::path::Path;
+use uuid::Uuid;
 
 #[cfg(windows)]
 #[test]

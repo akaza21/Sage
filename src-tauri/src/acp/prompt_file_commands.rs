@@ -1,4 +1,3 @@
-use crate::project_registry::ProjectRegistryStore;
 use crate::state::AppState;
 use sage_acp_service::service::prompt_files::{
     StagedFiles, attachment,
@@ -8,6 +7,7 @@ use sage_acp_service::service::prompt_files::{
     release_detached,
 };
 use sage_images::attachment::ImageAttachedContext;
+use sage_workbench_store::project_registry::ProjectRegistryStore;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State, Window};
 use tauri_plugin_dialog::DialogExt;

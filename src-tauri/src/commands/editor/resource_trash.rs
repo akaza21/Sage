@@ -1,14 +1,11 @@
 use std::sync::Arc;
 
-use rusqlite::{OptionalExtension, params};
 use sage_core::error::{AppError, AppResult};
-use sage_db::error::SqliteResultExt;
 use tauri::State;
 
 use crate::{
     commands::editor::resource::build_lightweight_bootstrap_snapshot,
     preview_lifecycle::on_committed_project_transition_epoch, state::AppState,
-    workbench::persistence::validate_layout,
 };
 use sage_db::database::Database;
 use sage_domain::{
@@ -17,7 +14,7 @@ use sage_domain::{
     },
     resource::ResourceRef,
 };
-use sage_project::RootRecord;
+use sage_workbench_store::file_operations::trash::{admit_trash_request, settle_trash_commit};
 use sage_workspace::{
     Workspace,
     resource_trash::{
@@ -99,7 +96,7 @@ where
         ) -> AppResult<ResourceTrashCommit>
         + Send
         + 'static,
-    A: FnOnce(&rusqlite::Transaction<'_>) -> AppResult<()> + Send + 'static,
+    A: FnOnce(&()) -> AppResult<()> + Send + 'static,
     S: FnOnce() -> AppResult<()>,
 {
     validate_request(&request)?;
@@ -188,9 +185,10 @@ where
         ResourceTrashIdentity,
         Arc<ResourceTrashMarker>,
     ) -> AppResult<ResourceTrashCommit>,
-    A: FnOnce(&rusqlite::Transaction<'_>) -> AppResult<()>,
+    A: FnOnce(&()) -> AppResult<()>,
 {
-    let workspace = admit_request(&database, &request)?;
+    let workspace =
+        admit_trash_request(&database, &request, layout::ensure_request_resource_closed)?;
     let identity = workspace.resource_trash_identity(&request.source, request.kind)?;
     let pending = intent::PendingTrashIntent::new(&request, identity);
     intent::persist(&database, &pending)?;
@@ -208,52 +206,17 @@ where
         }
         Err(error) => return Err(error),
     };
-    settle_commit(database, &request, &pending, &commit, after_trash)?;
+    settle_trash_commit(
+        &database,
+        &request,
+        pending.digest(),
+        commit.resource_confirmed,
+        &commit.source,
+        &commit.parent,
+        layout::ensure_request_resource_closed,
+        || after_trash(&()),
+    )?;
     Ok(commit)
-}
-
-fn admit_request(
-    database: &Database,
-    request: &TrashProjectResourceRequest,
-) -> AppResult<Workspace> {
-    let mut connection = database.write_connection()?;
-    let transaction = connection.transaction().db()?;
-    let workspace = resolve_workspace(&transaction, request)?;
-    layout::ensure_resource_closed(&transaction, &request.project_id, &request.source)?;
-    validate_layout(&transaction, &request.current_layout)?;
-    layout::ensure_request_resource_closed(request)?;
-    transaction.commit().db()?;
-    Ok(workspace)
-}
-
-fn settle_commit<A>(
-    database: Database,
-    request: &TrashProjectResourceRequest,
-    pending: &intent::PendingTrashIntent,
-    commit: &ResourceTrashCommit,
-    after_trash: A,
-) -> AppResult<()>
-where
-    A: FnOnce(&rusqlite::Transaction<'_>) -> AppResult<()>,
-{
-    let mut connection = database.write_connection()?;
-    let transaction = connection.transaction().db()?;
-    let _workspace = resolve_workspace(&transaction, request)?;
-    layout::ensure_resource_closed(&transaction, &request.project_id, &request.source)?;
-    validate_layout(&transaction, &request.current_layout)?;
-    layout::ensure_request_resource_closed(request)?;
-    if commit.resource_confirmed {
-        layout::migrate_selection(
-            &transaction,
-            &request.project_id,
-            &commit.source,
-            &commit.parent,
-        )?;
-    }
-    after_trash(&transaction)?;
-    intent::delete_exact(&transaction, pending)?;
-    transaction.commit().db()?;
-    Ok(())
 }
 
 fn recover_effect_unknown(
@@ -264,54 +227,22 @@ fn recover_effect_unknown(
     let pending = intent::load(&database)?.ok_or_else(|| {
         AppError::InvalidRequest(format!("pending {TRASH_NAME} intent is unavailable"))
     })?;
-    let workspace = admit_request(&database, &request)?;
+    let workspace =
+        admit_trash_request(&database, &request, layout::ensure_request_resource_closed)?;
     let commit = workspace
         .confirm_trashed_resource(&request.source, marker)
         .unwrap_or_else(|_| fallback_commit(&request));
-    settle_commit(database, &request, &pending, &commit, |_| Ok(()))?;
+    settle_trash_commit(
+        &database,
+        &request,
+        pending.digest(),
+        commit.resource_confirmed,
+        &commit.source,
+        &commit.parent,
+        layout::ensure_request_resource_closed,
+        || Ok(()),
+    )?;
     Ok(commit)
-}
-
-fn resolve_workspace(
-    transaction: &rusqlite::Transaction<'_>,
-    request: &TrashProjectResourceRequest,
-) -> AppResult<Workspace> {
-    let active = transaction
-        .query_row(
-            "SELECT active_project_id FROM app_state WHERE singleton=1",
-            [],
-            |row| row.get::<_, Option<String>>(0),
-        )
-        .optional()
-        .db()?
-        .flatten();
-    if active.as_deref() != Some(request.project_id.as_str()) {
-        return Err(AppError::InvalidRequest(format!(
-            "{TRASH_NAME} Project is not active"
-        )));
-    }
-    let root = transaction
-        .query_row(
-            "SELECT id,project_id,absolute_path,ordinal
-             FROM project_roots WHERE id=?1 AND project_id=?2",
-            params![request.source.root_id, request.project_id],
-            |row| {
-                Ok(RootRecord {
-                    id: row.get(0)?,
-                    project_id: row.get(1)?,
-                    absolute_path: row.get::<_, String>(2)?.into(),
-                    ordinal: row.get(3)?,
-                })
-            },
-        )
-        .optional()
-        .db()?
-        .ok_or_else(|| {
-            AppError::InvalidRequest(format!(
-                "{TRASH_NAME} root does not belong to the active Project"
-            ))
-        })?;
-    Workspace::open_registered_root(&root.project_id, &root.id, &root.absolute_path)
 }
 
 fn validate_request(request: &TrashProjectResourceRequest) -> AppResult<()> {

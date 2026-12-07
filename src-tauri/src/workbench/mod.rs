@@ -1,3 +1,6 @@
-pub(crate) mod diff_ref;
 pub(crate) mod persistence;
-pub(crate) mod restore;
+pub(crate) mod restore {
+    #[cfg(test)]
+    pub(crate) use sage_workbench_store::workbench::restore::MAX_RESOURCE_TABS;
+    pub(crate) use sage_workbench_store::workbench::restore::validate_tab_projection;
+}

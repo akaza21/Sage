@@ -10,9 +10,9 @@ use std::{
 use sage_core::error::{AppError, AppResult};
 use tauri::{Emitter, Manager};
 
-use crate::project_registry::ProjectRegistryStore;
 use crate::state::AppState;
 use sage_domain::resource::ResourceRef;
+use sage_workbench_store::project_registry::ProjectRegistryStore;
 
 pub const EDITOR_EXTERNAL_WATCH_EVENT: &str = "editor-external-watch-v1";
 
