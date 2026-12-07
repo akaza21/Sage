@@ -2,8 +2,8 @@ use crate::{
     CoordinatorError, HostError, JournalError, PreparedWriteError, ProjectIntentAuthority,
     SqliteAdapterBatchJournal,
 };
-use sage_acp_core::adapter::{HarnessAdapter, ResourceMapper};
-use sage_acp_store::store::{SendObservation, StoreError};
+use sage_acp_core::{HarnessAdapter, ResourceMapper};
+use sage_acp_store::{SendObservation, StoreError};
 
 use super::{
     FirstTurnWorkerContext, FirstTurnWorkerState, RunnerExit, StdinTransport,

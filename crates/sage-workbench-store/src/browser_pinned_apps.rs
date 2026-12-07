@@ -1,5 +1,5 @@
-pub mod store;
-pub mod types;
+pub(crate) mod store;
+pub(crate) mod types;
 
 #[derive(Debug, thiserror::Error)]
 pub enum PinnedAppError {

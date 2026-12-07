@@ -1,7 +1,8 @@
 use std::sync::atomic::{AtomicI64, Ordering};
 
+use sage_acp_core::{ActiveTurnIntent, PumpIntent};
 use sage_acp_protocol::{contract::RequiredText, intent::ExternalId, scheduler::RuntimeOwner};
-use sage_acp_runtime::{ActiveTurnIntent, DriverClock, PumpIntent};
+use sage_acp_runtime::DriverClock;
 
 use super::permission_store_fixture::{BINDING_DIGEST, PermissionStoreFixture};
 

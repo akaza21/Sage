@@ -1,4 +1,4 @@
-pub use crate::error::PopupSettleError;
+pub(crate) use crate::error::PopupSettleError;
 
 pub trait NewWindowRequest {
     fn set_new_window(&mut self) -> Result<(), PopupSettleError>;
@@ -18,7 +18,7 @@ pub fn settle<E: std::fmt::Display>(
     prepared: Result<(), E>,
 ) -> Settlement {
     let attached = prepared
-        .map_err(|error| PopupSettleError(error.to_string()))
+        .map_err(|error| PopupSettleError::Prepare(error.to_string()))
         .and_then(|()| request.set_new_window());
     if let Err(error) = attached {
         let mut reason = error.to_string();
@@ -59,7 +59,7 @@ mod tests {
         fn call(&mut self, name: &'static str) -> Result<(), PopupSettleError> {
             self.calls.push(name);
             if self.fail.contains(&name) {
-                Err(PopupSettleError(format!("{name} E_FAIL")))
+                Err(PopupSettleError::Platform(format!("{name} E_FAIL")))
             } else {
                 Ok(())
             }
@@ -92,10 +92,38 @@ mod tests {
     fn preparation_failure_denies_without_set_new_window_and_falls_back() {
         let mut request = Recorder::default();
         assert_eq!(
-            settle(&mut request, Err(PopupSettleError("hooks failed".into()))),
+            settle(&mut request, Err("hooks failed")),
             Settlement::FallBack("hooks failed".into())
         );
         assert_eq!(request.calls, ["SetHandled", "Complete"]);
+    }
+
+    struct Expired;
+
+    impl NewWindowRequest for Expired {
+        fn set_new_window(&mut self) -> Result<(), PopupSettleError> {
+            Err(PopupSettleError::RequestExpired)
+        }
+        fn set_handled(&mut self) -> Result<(), PopupSettleError> {
+            Err(PopupSettleError::RequestExpired)
+        }
+        fn complete(&mut self) -> Result<(), PopupSettleError> {
+            Err(PopupSettleError::DeferralCompleted)
+        }
+    }
+
+    #[test]
+    fn structured_failures_render_the_settlement_reason() {
+        assert_eq!(
+            settle(&mut Expired, Ok::<(), PopupSettleError>(())),
+            Settlement::FallBack(
+                concat!(
+                    "popup request expired; SetHandled failed: popup request expired; ",
+                    "Complete failed: deferral already completed"
+                )
+                .into()
+            )
+        );
     }
 
     #[test]

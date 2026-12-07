@@ -1,6 +1,10 @@
 use crate::settings_store::{BrowserSitePermissionsStore, SettingsSitePermissions};
-use sage_browser::site_permissions::*;
-use sage_workbench_store::settings_store::SettingsStore;
+use sage_browser::{
+    MAX_SITE_PERMISSIONS, PermissionDecisionView, PermissionKind, PermissionPrompt,
+    SitePermissionDecision as Decision, SitePermissionRequestOutcome as RequestOutcome,
+    SitePermissions,
+};
+use sage_workbench_store::SettingsStore;
 use std::collections::BTreeSet;
 
 fn attached(store: &SettingsStore) -> SitePermissions {

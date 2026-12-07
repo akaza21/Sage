@@ -2,9 +2,7 @@ use std::time::{Duration, Instant};
 
 use crate::{BoundedThread, ProjectIntentAuthority, RunnerProcessControl};
 use sage_acp_core::{
-    adapter::{HarnessAdapter, ResourceMapper},
-    process::{TreeExit, graceful_exit},
-    terminal_detail,
+    EXIT_GRACE, HarnessAdapter, ResourceMapper, TreeExit, close_budget, observed_exit, runtime_lost,
 };
 use sage_acp_protocol::lifecycle::TurnTerminalOutcome;
 
@@ -71,7 +69,7 @@ where
             false
         };
         let requested = if graceful {
-            control.request_graceful_termination_with_grace(exit.reason, graceful_exit::EXIT_GRACE)
+            control.request_graceful_termination_with_grace(exit.reason, EXIT_GRACE)
         } else {
             control.request_termination(exit.reason)
         };
@@ -200,15 +198,15 @@ fn lost_runtime_outcome(
         .unwrap_or(root_exit);
     let harness_error =
         turn_watermark.and_then(|watermark| control.harness_error(Instant::now(), watermark));
-    terminal_detail::runtime_lost(
-        terminal_detail::observed_exit(runner_exit, root_exit),
+    runtime_lost(
+        observed_exit(runner_exit, root_exit),
         teardown,
         harness_error.as_deref(),
     )
 }
 
 pub(super) fn cleanup_budget() -> Duration {
-    graceful_exit::close_budget()
+    close_budget()
 }
 
 #[cfg(test)]

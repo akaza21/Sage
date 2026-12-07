@@ -4,12 +4,12 @@ use sage_core::error::{AppError, AppResult};
 use sage_db::database::Database;
 
 use crate::{launch_profile::LaunchProfile, launch_trace};
-use sage_workbench_store::settings_store::SettingsStore;
+use sage_workbench_store::SettingsStore;
 
 pub(crate) struct ParallelStores {
     pub database: AppResult<Database>,
     pub settings: AppResult<SettingsStore>,
-    pub passwords: sage_browser::passwords::PasswordsState,
+    pub passwords: sage_browser::PasswordsState,
 }
 
 pub(crate) fn open_parallel_stores(profile: &LaunchProfile) -> ParallelStores {
@@ -18,14 +18,14 @@ pub(crate) fn open_parallel_stores(profile: &LaunchProfile) -> ParallelStores {
     let (settings, passwords, parallel_prep_ms, database) = std::thread::scope(|scope| {
         let prep_handle = scope.spawn(move || {
             let started = Instant::now();
-            sage_acp_service::service::registry::use_pi_bridge_profile_copy(
+            sage_acp_service::use_pi_bridge_profile_copy(
                 pi_bridge_resources(),
                 durable_dir.join("pi-bridge"),
             );
             if let Some(dir) = webview_dir.as_deref() {
                 let _ = fs::create_dir_all(dir);
             }
-            let passwords = sage_browser::passwords::PasswordsState::new(&durable_dir);
+            let passwords = sage_browser::PasswordsState::new(&durable_dir);
             let settings = SettingsStore::open(&durable_dir.join("settings.db"));
             let elapsed = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
             (settings, passwords, elapsed)
@@ -46,8 +46,8 @@ pub(crate) fn open_parallel_stores(profile: &LaunchProfile) -> ParallelStores {
         }
     });
     launch_trace::record_parallel_prep_ms(parallel_prep_ms);
-    let passwords = passwords
-        .unwrap_or_else(|| sage_browser::passwords::PasswordsState::new(profile.durable_dir()));
+    let passwords =
+        passwords.unwrap_or_else(|| sage_browser::PasswordsState::new(profile.durable_dir()));
     ParallelStores {
         database,
         settings,
@@ -57,7 +57,7 @@ pub(crate) fn open_parallel_stores(profile: &LaunchProfile) -> ParallelStores {
 
 fn pi_bridge_resources() -> Option<PathBuf> {
     if cfg!(any(test, debug_assertions)) && (cfg!(test) || tauri::is_dev()) {
-        return sage_acp_service::service::registry::pi_bridge_checkout_root();
+        return sage_acp_service::pi_bridge_checkout_root();
     }
     let package = tauri::utils::PackageInfo {
         name: "Sage".into(),

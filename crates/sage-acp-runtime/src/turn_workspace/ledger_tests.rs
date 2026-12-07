@@ -1,7 +1,7 @@
 use super::*;
 use crate::turn_workspace::{capture, freeze_session_for_test, invalidate_active, settle_terminal};
 use rusqlite::{Connection, params};
-use sage_acp_store::store::workspace_settle::MAX_ACTIVE_BASELINES;
+use sage_acp_store::MAX_ACTIVE_BASELINES;
 use sage_core::limits::LIMITS;
 
 fn connection(path: &Path) -> Connection {
@@ -42,7 +42,7 @@ fn remember(
     root: &Path,
     mark: Option<WorkspaceMark>,
 ) -> Result<bool, StoreError> {
-    workspace_settle::remember_serialized(
+    sage_acp_store::remember_serialized(
         connection,
         session,
         key,
@@ -59,7 +59,7 @@ fn remember_pending(
     root_id: &str,
     root: &Path,
 ) -> Result<bool, StoreError> {
-    workspace_settle::remember_serialized(
+    sage_acp_store::remember_serialized(
         connection,
         session,
         key,
@@ -75,7 +75,7 @@ fn publish_baseline(
     key: &str,
     mark: Option<WorkspaceMark>,
 ) -> Result<(), StoreError> {
-    workspace_settle::publish_baseline_serialized(
+    sage_acp_store::publish_baseline_serialized(
         connection,
         session,
         key,
@@ -89,7 +89,7 @@ fn publish_baseline_failure(
     session: &str,
     key: &str,
 ) -> Result<(), StoreError> {
-    workspace_settle::publish_baseline_failure(
+    sage_acp_store::publish_baseline_failure(
         connection,
         session,
         key,
@@ -102,7 +102,7 @@ fn forget_unprepared(
     session: &str,
     key: &str,
 ) -> Result<bool, StoreError> {
-    workspace_settle::forget_unprepared(connection, session, key)
+    sage_acp_store::forget_unprepared(connection, session, key)
 }
 
 fn load(
@@ -111,7 +111,7 @@ fn load(
     key: &str,
     root_id: &str,
 ) -> Result<TurnWorkspaceChanges, StoreError> {
-    workspace_settle::load_workspace_changes(connection, session, key, root_id)
+    sage_acp_store::load_workspace_changes(connection, session, key, root_id)
 }
 
 fn root() -> std::path::PathBuf {

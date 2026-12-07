@@ -1,6 +1,6 @@
 use sha2::{Digest, Sha256};
 
-use sage_acp_core::adapter::{AdapterCommand, HarnessAdapter, ResourceMapper};
+use sage_acp_core::{AdapterCommand, HarnessAdapter, ResourceMapper};
 use sage_acp_protocol::{
     contract::{RequiredText, SageServerRequestId},
     intent::{ExternalId, NormalizedPayload},
@@ -18,8 +18,8 @@ use super::super::{
 };
 
 pub(super) struct PermissionRequestEvent {
-    pub(super) turn_id: sage_acp_core::adapter::AdapterIdentity,
-    pub(super) item_id: sage_acp_core::adapter::AdapterIdentity,
+    pub(super) turn_id: sage_acp_core::AdapterIdentity,
+    pub(super) item_id: sage_acp_core::AdapterIdentity,
     pub(super) external_request_id: ExternalId,
     pub(super) payload: NormalizedPayload,
     pub(super) request_payload_digest: [u8; 32],

@@ -6,33 +6,28 @@ use std::{
 use tauri::{Emitter, Manager};
 
 use crate::state::AppState;
-use sage_acp_core::mcp::{McpAdmission, McpEnv, McpServerDescriptor};
+use sage_acp_core::Prompt;
+use sage_acp_core::{McpAdmission, McpEnv, McpServerDescriptor};
 use sage_acp_protocol::{
     access_mode::SessionAccessMode,
     contract::RequiredText,
     intent::{BindingId, ModelId},
     scheduler::RuntimeOwner,
 };
-use sage_acp_service::transcript_quote::Prompt;
 
 pub(crate) use super::host_turns::{cancel_child_chat_inner, cancel_delegated_descendants};
 use super::host_turns::{run_child_turn, send_child_followup};
-use sage_acp_core::host_tools::AGENTS_MCP_SERVER_NAME;
-use sage_acp_service::delegation::{
-    AGENTS_MCP_BRIDGE_ARG, DELEGATED_SUBTHREADS_CHANGED_EVENT, DelegatedSubthreadRead,
-    DelegatedSubthreadSummary, DelegatedSubthreadsChangedV1, MAX_DELEGATION_DEPTH, WorkspaceMode,
-    access_mode_wire, clamp_access_mode,
-    mcp::{
-        AgentsMcpServer, AgentsOrchestrationPort, DelegationPortError, HarnessListing, MessageArgs,
-        SpawnArgs, WaitArgs,
-    },
-    mcp_transport::AgentsMcpTcpHost,
+use sage_acp_core::AGENTS_MCP_SERVER_NAME;
+use sage_acp_service::{
+    AGENTS_MCP_BRIDGE_ARG, AgentsMcpServer, AgentsMcpTcpHost, AgentsOrchestrationPort,
+    DELEGATED_SUBTHREADS_CHANGED_EVENT, DelegatedSubthreadsChangedV1, DelegationPortError,
+    HarnessListing, MessageArgs, SpawnArgs, WaitArgs, access_mode_wire, clamp_access_mode,
     parse_access_mode,
-    store::{
-        CreateSubthreadInput, chat_delegation_depth, create_delegated_subthread,
-        list_delegated_subthreads, mark_subthread_lifecycle, read_delegated_subthread,
-        verify_parent_owns_child,
-    },
+};
+use sage_workbench_store::{
+    CreateSubthreadInput, DelegatedSubthreadRead, DelegatedSubthreadSummary, MAX_DELEGATION_DEPTH,
+    WorkspaceMode, chat_delegation_depth, create_delegated_subthread, list_delegated_subthreads,
+    mark_subthread_lifecycle, read_delegated_subthread, verify_parent_owns_child,
 };
 
 pub(crate) struct ServiceAgentsPort {
@@ -117,7 +112,7 @@ impl AgentsOrchestrationPort for ServiceAgentsPort {
             .and_then(WorkspaceMode::parse)
             .unwrap_or(WorkspaceMode::ReadOnly);
 
-        let fallback_binding = sage_acp_store::store::queries::session_binding_id(
+        let fallback_binding = sage_acp_store::session_binding_id(
             &state.database.connection(),
             self.owner.session_id.as_str(),
         )
@@ -341,7 +336,7 @@ pub(crate) fn attach_agents_mcp(
     database: &sage_db::database::Database,
     owner: &RuntimeOwner,
     admission: &mut McpAdmission,
-) -> Option<sage_acp_service::service::McpListenerGuard> {
+) -> Option<sage_acp_service::McpListenerGuard> {
     if chat_delegation_depth(
         &database.connection(),
         owner.project_id.as_str(),
@@ -377,7 +372,7 @@ pub(crate) fn attach_agents_mcp(
         .name("sage-agents-mcp-host".into())
         .spawn(move || {
             host.serve(server, stop_bg, move || {
-                sage_acp_store::store::queries::session_is_live(
+                sage_acp_store::session_is_live(
                     &db.connection(),
                     check_owner.project_id.as_str(),
                     check_owner.chat_id.as_str(),
@@ -386,5 +381,5 @@ pub(crate) fn attach_agents_mcp(
                 .unwrap_or(false)
             });
         });
-    Some(sage_acp_service::service::McpListenerGuard::new(stop))
+    Some(sage_acp_service::McpListenerGuard::new(stop))
 }

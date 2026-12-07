@@ -18,7 +18,7 @@ impl PartialEq for Placeholder {
 
 impl Eq for Placeholder {}
 
-pub fn create(path: &Path) -> io::Result<Placeholder> {
+pub(crate) fn create(path: &Path) -> io::Result<Placeholder> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(windows)]

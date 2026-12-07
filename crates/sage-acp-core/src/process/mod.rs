@@ -1,7 +1,7 @@
 // P1 defines the private process contract before P2 connects the runtime.
 
 mod capacity;
-pub mod graceful_exit;
+pub(crate) mod graceful_exit;
 mod identity;
 mod manifest;
 mod platform;
@@ -44,8 +44,7 @@ pub use supervisor::EntryPointKind;
 pub use supervisor::TreeExit;
 pub use supervisor::ZeroProcessToken;
 pub use supervisor::{
-    ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec, ProcessDeadlines,
-    RequiredContainment, TreeLimits,
+    ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec, RequiredContainment,
 };
 #[cfg(all(any(test, feature = "test-support"), windows))]
 struct FixtureLiveProcess {

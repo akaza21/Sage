@@ -10,9 +10,9 @@ pub const MAX_COMMANDS: usize = 512;
 pub const MAX_COMMAND_BYTES: usize = 256 * 1024;
 
 mod entry;
-pub mod placement;
+pub(crate) mod placement;
 mod refresh;
-pub mod surface;
+pub(crate) mod surface;
 pub use entry::*;
 
 fn priority(command: &AvailableCommand) -> u8 {

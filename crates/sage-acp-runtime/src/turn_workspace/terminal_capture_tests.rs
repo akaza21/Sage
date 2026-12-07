@@ -85,7 +85,7 @@ fn staging_never_charges_more_than_the_reserved_payload_even_for_fallback() {
         baseline_pending: false,
         skip_capture: false,
     };
-    workspace_queries::save_terminal_workspace_json(
+    sage_acp_store::save_terminal_workspace_json(
         &connection,
         &job.session,
         &job.key,

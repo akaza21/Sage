@@ -11,14 +11,14 @@ fn reopen_discards_pending_image_but_preserves_queued_image() {
         let database = crate::test_support::open_database(&path).unwrap();
         database.connection().execute("INSERT INTO projects(id,name,created_at,updated_at,last_opened_at) VALUES('p','P',1,1,1)", []).unwrap();
         database.connection().execute("INSERT INTO chats(id,project_id,ordinal,title,created_at,updated_at) VALUES('c','p',0,'C',1,1)", []).unwrap();
-        pending = sage_workbench_store::image_artifacts::insert_test_image(
+        pending = sage_workbench_store::insert_test_image(
             &database.connection(),
             database.image_artifact_root().unwrap(),
             "p",
             "c",
             "pending.png",
         );
-        queued = sage_workbench_store::image_artifacts::insert_test_image(
+        queued = sage_workbench_store::insert_test_image(
             &database.connection(),
             database.image_artifact_root().unwrap(),
             "p",
@@ -63,7 +63,7 @@ fn reopen_discards_pending_image_but_preserves_queued_image() {
             1
         );
         assert!(
-            sage_workbench_store::image_artifacts::verify_image_reference(
+            sage_workbench_store::verify_image_reference(
                 &database.connection(),
                 root,
                 "p",
@@ -84,7 +84,7 @@ fn queued_image_identity_is_committed_with_the_prompt_and_retired_on_removal() {
     let database = crate::test_support::open_database(&directory.join("sage.db")).unwrap();
     database.connection().execute("INSERT INTO projects(id,name,created_at,updated_at,last_opened_at) VALUES('p','P',1,1,1)", []).unwrap();
     database.connection().execute("INSERT INTO chats(id,project_id,ordinal,title,created_at,updated_at) VALUES('c','p',0,'C',1,1)", []).unwrap();
-    let image = sage_workbench_store::image_artifacts::insert_test_image(
+    let image = sage_workbench_store::insert_test_image(
         &database.connection(),
         database.image_artifact_root().unwrap(),
         "p",

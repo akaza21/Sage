@@ -3,10 +3,10 @@ use serde::{Deserialize, Deserializer, Serialize, de};
 use super::attached_context::AttachedContexts;
 use sage_acp_protocol::contract::{ContractError, RequiredText, has_unsafe_display_character};
 
-pub fn assistant_text(payload_json: &str) -> Option<String> {
+pub(crate) fn assistant_text(payload_json: &str) -> Option<String> {
     use sage_acp_protocol::intent::NormalizedPayload;
-    use sage_acp_store::projection::TextRole;
-    match sage_acp_store::store::decode_payload(payload_json).ok()? {
+    use sage_acp_store::TextRole;
+    match sage_acp_store::decode_payload(payload_json).ok()? {
         (NormalizedPayload::Text { text }, None | Some(TextRole::Assistant)) => {
             Some(text.as_str().to_owned())
         }
@@ -130,8 +130,8 @@ impl<'de> Deserialize<'de> for TranscriptQuoteContext {
     }
 }
 
-pub use sage_acp_core::prompt::Prompt;
-use sage_acp_core::prompt::PromptContext;
+pub(crate) use sage_acp_core::Prompt;
+use sage_acp_core::PromptContext;
 
 fn prompt_context(display: String, attached: &AttachedContexts) -> Box<PromptContext> {
     Box::new(PromptContext {
@@ -234,7 +234,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(
-            sage_acp_store::store::prompt_metadata::load_prompt_metadata(&connection, "turn")
+            sage_acp_store::load_prompt_metadata(&connection, "turn")
                 .unwrap()
                 .attached_context,
             vec![serde_json::to_value(&quote).unwrap()]
@@ -297,7 +297,7 @@ mod tests {
         project_id: &str,
         quote: &TranscriptQuoteContext,
     ) -> Result<(), QuoteSourceMismatch> {
-        let payload = sage_acp_store::store::service_queries::visible_text_item_payload(
+        let payload = sage_acp_store::visible_text_item_payload(
             connection,
             project_id,
             &quote.source_turn_id,

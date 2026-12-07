@@ -1,8 +1,8 @@
 use super::super::{PiRuntime, TurnIntent};
 use super::stream::closed_snapshot;
 use crate::TerminalOutcome;
-use sage_acp_core::adapter::{AdapterEvent, AdapterRuntimeError};
-use sage_acp_core::redaction::text::ReplyStream;
+use sage_acp_core::ReplyStream;
+use sage_acp_core::{AdapterEvent, AdapterRuntimeError};
 use sage_acp_protocol::{
     contract::{RequiredText, SafeText},
     intent::{ExternalId, NormalizedPayload},

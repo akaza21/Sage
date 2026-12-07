@@ -3,9 +3,9 @@
 
 use super::*;
 use crate::commands::acp::slash_commands::{RunCommandRequest, run};
-use sage_acp_core::fixture_selection::FixtureSelection;
+use sage_acp_core::FixtureSelection;
 use sage_acp_protocol::contract::RequiredText;
-use sage_acp_service::service::registry::BindingRegistry;
+use sage_acp_service::BindingRegistry;
 
 fn fixture_selection(directory: &Path, case: &str) -> FixtureSelection {
     let profile = directory.join("profile");
@@ -16,7 +16,7 @@ fn fixture_selection(directory: &Path, case: &str) -> FixtureSelection {
         .parent()
         .unwrap()
         .join("acp-adversarial-fixture.exe");
-    let hash = sage_acp_core::harness_discovery::sha256_file(&artifact)
+    let hash = sage_acp_core::sha256_file(&artifact)
         .expect("coordinator must build the acp-fixture executable");
     let mut sha256 = [0; 32];
     for (index, byte) in sha256.iter_mut().enumerate() {
@@ -99,14 +99,14 @@ fn claude_slash_commands_run_through_the_command_route_with_the_live_revision() 
         let registry = Arc::new(BindingRegistry::desktop_claude_fixture(selection).unwrap());
         let state = AppState {
             database: database.clone(),
-            settings: sage_workbench_store::settings_store::SettingsStore::in_memory().unwrap(),
-            acp: sage_acp_service::service::AcpService::new_with_registry_for_test(
+            settings: sage_workbench_store::SettingsStore::in_memory().unwrap(),
+            acp: sage_acp_service::AcpService::new_with_registry_for_test(
                 database,
                 Arc::clone(&registry),
             )
             .unwrap(),
             harnesses: crate::harnesses::HarnessCatalog::with_registry(registry),
-            harness_version_cache: sage_acp_core::harness_discovery::DisplayVersionCache::default(),
+            harness_version_cache: sage_acp_core::DisplayVersionCache::default(),
             editor_operations:
                 crate::editor_runtime::coordination::EditorOperationCoordinator::default(),
             project_transitions: crate::state::ProjectTransitionLock::new(0),
@@ -232,7 +232,7 @@ fn claude_slash_commands_run_through_the_command_route_with_the_live_revision() 
         .await
         .unwrap();
         sage_test_support::test_wait::until("the fixture process to exit", || {
-            sage_acp_core::process::TreeCapacityPool::global()
+            sage_acp_core::TreeCapacityPool::global()
                 .observation_usage()
                 .0
                 == 0

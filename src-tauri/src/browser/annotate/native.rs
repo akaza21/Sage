@@ -4,7 +4,7 @@ use tauri::{Manager, Webview};
 
 use super::{InspectOverlay, NativeOverlay, selection::Selection};
 use crate::browser::devtools;
-use sage_browser::element;
+use sage_browser::pick_element;
 
 impl NativeOverlay<'_> {
     fn webview(&self, label: &str) -> Result<Webview, String> {
@@ -86,7 +86,7 @@ impl InspectOverlay for NativeOverlay<'_> {
             .map_err(|_| "browser unavailable")?
             .openable_url(label)?;
         let node = devtools::pick_element(&webview, backend_node_id, session_id)?;
-        let picked = element::pick(&node.page, &node.role, &node.name, label, &url)
+        let picked = pick_element(&node.page, &node.role, &node.name, label, &url)
             .map_err(|error| error.to_string())
             .and_then(|picked| {
                 freeze();
@@ -114,7 +114,7 @@ impl InspectOverlay for NativeOverlay<'_> {
         let Some(node) = devtools::pick_text_selection(&webview)? else {
             return Ok(None);
         };
-        let picked = element::pick(&node.page, &node.role, &node.name, label, &url)
+        let picked = pick_element(&node.page, &node.role, &node.name, label, &url)
             .map_err(|error| error.to_string())?;
         freeze();
         webview.hide().map_err(unavailable)?;

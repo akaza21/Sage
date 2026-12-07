@@ -1,6 +1,5 @@
 use sage_acp_core::{
-    adapter::{AdapterEgress, AdapterEvent, AdapterRuntimeError, EgressResolution, EgressToken},
-    transport::OutboundFrame,
+    AdapterEgress, AdapterEvent, AdapterRuntimeError, EgressResolution, EgressToken, OutboundFrame,
 };
 use sage_acp_protocol::{contract::SafeText, intent::NormalizedPayload, lifecycle::ItemLifecycle};
 use sage_core::limits::LIMITS;

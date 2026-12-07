@@ -2,8 +2,8 @@ use crate::{
     CoordinatorActivationJournal, CoordinatorError, HostError, JournalError, PrepareRecovery,
     SessionTreeLease, SqliteAdapterBatchJournal,
 };
-use sage_acp_core::adapter::{HarnessAdapter, ResourceMapper};
-use sage_acp_store::store::StoreError;
+use sage_acp_core::{HarnessAdapter, ResourceMapper};
+use sage_acp_store::StoreError;
 
 use super::super::super::{
     CompletedActivationDriverParts, CompletedDriverParts, CoordinatorZeroToken,
@@ -110,7 +110,7 @@ fn map_prepare_next(error: &PrepareDriverTurnError) -> HostError {
 
 fn repository_busy<P>(
     failure: &PrepareDriverTurnFailure<P>,
-) -> Option<sage_acp_store::store::repository_pause::RepositoryPause> {
+) -> Option<sage_acp_store::RepositoryPause> {
     if failure.recovery.is_some() {
         return None;
     }

@@ -118,12 +118,12 @@ impl SdkBridge {
         };
         let id = format!("{TASK_PREFIX}{id}");
         if let Some(path) = field("output_file").map(std::path::PathBuf::from)
-            && let Some(identity) = sage_acp_core::background_output::file_identity(&path)
+            && let Some(identity) = sage_acp_core::file_identity(&path)
         {
-            sage_acp_core::background_output::remember(
+            sage_acp_core::remember(
                 &self.session_id,
                 &id,
-                sage_acp_core::background_output::OutputSource::File { path, identity },
+                sage_acp_core::OutputSource::File { path, identity },
             );
         }
         activity(inbound, &id, kind, label, state, progress.as_deref());
@@ -147,7 +147,7 @@ impl SdkBridge {
 
 impl Drop for SdkBridge {
     fn drop(&mut self) {
-        sage_acp_core::background_output::forget_session(&self.session_id);
+        sage_acp_core::forget_session(&self.session_id);
     }
 }
 

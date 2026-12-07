@@ -1,4 +1,4 @@
-use sage_acp_core::goal::NativeRead;
+use sage_acp_core::NativeRead;
 use sage_acp_protocol::contract::RequiredText;
 
 use super::{AdapterError, CodexAdapter};

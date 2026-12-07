@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-use sage_acp_core::transport::Frame;
+use sage_acp_core::Frame;
 
 pub(super) fn log_initialize_response(frame: &Frame) {
     let Ok(value) = serde_json::from_slice::<Value>(frame.as_bytes()) else {

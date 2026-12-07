@@ -1,6 +1,6 @@
 use super::{PiRuntime, RequestKind};
 use crate::{AdapterOutput, Operation, test_support::deliver};
-use sage_acp_core::{adapter::HarnessAdapter, test_support::InterceptingAdapter};
+use sage_acp_core::{HarnessAdapter, test_support::InterceptingAdapter};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 
@@ -35,7 +35,7 @@ pub fn saturated(
             .unwrap();
         *slot_filled.lock().unwrap() = Some(deliver(runtime, command));
         assert_eq!(runtime.translator.pending_count(), 16);
-        let digest = sage_acp_core::transport::request_payload_digest(frame).unwrap();
+        let digest = sage_acp_core::request_payload_digest(frame).unwrap();
         runtime.translate_outputs(outputs, None, digest, resources)
     });
     (refresh, pending, filled)

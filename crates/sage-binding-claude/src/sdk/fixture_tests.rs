@@ -7,10 +7,7 @@ use super::{
     launch::SessionLaunch,
     tools::ToolSpec,
 };
-use sage_acp_core::{
-    goal::NativeRpcReply,
-    prompt::{Mention, Mentions, Prompt},
-};
+use sage_acp_core::{Mention, Mentions, NativeRpcReply, Prompt};
 use sage_acp_protocol::{
     intent::{
         NormalizedPlanEntry, NormalizedPlanState, ToolCategory, session_event::SessionScopedEvent,

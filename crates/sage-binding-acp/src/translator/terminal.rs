@@ -8,7 +8,7 @@ use sage_acp_protocol::{
     lifecycle::ItemLifecycle,
 };
 
-use sage_acp_core::sanitize::normalized_text;
+use sage_acp_core::normalized_text;
 
 use super::super::surface::HARNESS_RPC_ERROR_CODE;
 use super::{

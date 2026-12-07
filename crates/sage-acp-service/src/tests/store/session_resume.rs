@@ -2,9 +2,7 @@ use rusqlite::params;
 use sage_acp_protocol::contract::{
     ProjectionRevision, SafeText, SageAgentSessionId, SageChatId, SageProjectId,
 };
-use sage_acp_store::store::{
-    MutationDisposition, SessionMutation, StoreError, sessions::PENDING_CAPABILITIES_JSON,
-};
+use sage_acp_store::{MutationDisposition, PENDING_CAPABILITIES_JSON, SessionMutation, StoreError};
 
 use crate::test_support::ChatCreateStore;
 use crate::test_support::ProjectCreateStore;
@@ -13,12 +11,12 @@ use sage_acp_protocol::{
     contract::{ClientIntentId, RuntimeEpoch},
     intent::{ExternalId, NormalizedPayload, ToolCategory},
 };
-use sage_acp_store::store::session_resume::*;
-use sage_acp_store::store::{
+use sage_acp_store::{
     AbortActivationCommand, ActivateSessionCommand, ActivationAbortCategory,
     CompleteActivationCommand, abort_activation, activate_session, complete_activation,
     load_chat_page,
 };
+use sage_acp_store::{ResumeEarlierSessionCommand, link_resumed_session, unstarted_continuation};
 use sage_db::database::Database;
 
 const EARLIER_DIGEST: &str = "e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1";
@@ -194,13 +192,10 @@ fn an_earlier_session_continues_in_a_linked_head_that_fills_the_same_thread() {
     let linked = fixture.link().unwrap();
     assert_eq!(linked.disposition, MutationDisposition::Applied);
     assert_eq!(
-        sage_acp_store::store::preceding_session(
-            &fixture.database.connection(),
-            &linked.session_id
-        )
-        .unwrap()
-        .as_ref()
-        .map(SageAgentSessionId::as_str),
+        sage_acp_store::preceding_session(&fixture.database.connection(), &linked.session_id)
+            .unwrap()
+            .as_ref()
+            .map(SageAgentSessionId::as_str),
         Some("session-earlier")
     );
     let id = linked.session_id.as_str();
@@ -310,7 +305,7 @@ fn history_spans_the_earlier_and_the_linked_session() {
         reason: None,
     })
     .unwrap();
-    let digest = sage_acp_store::store::facts::hex_digest(body.as_bytes());
+    let digest = sage_acp_store::hex_digest(body.as_bytes());
     let (project, chat) = (fixture.project.as_str(), fixture.chat.as_str());
     let connection = fixture.database.connection();
     connection.execute("INSERT INTO items VALUES('item-permission',?1,?2,'session-earlier','turn-earlier',1,0,'primary',NULL,'permissionRequest','completed','declined','external-permission',?3,?4,?5,0,2,2,2)",params![project,chat,body,body.len() as i64,digest]).unwrap();
@@ -357,7 +352,7 @@ fn history_spans_the_earlier_and_the_linked_session() {
         page.turns.as_slice()[1].items.as_slice(),
         [item] if matches!(
             item.content,
-            sage_acp_store::projection::ItemContent::PermissionRequest {
+            sage_acp_store::ItemContent::PermissionRequest {
                 state: sage_acp_protocol::lifecycle::ServerRequestState::ResolvedDeclined,
                 ..
             }

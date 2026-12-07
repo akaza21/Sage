@@ -1,4 +1,4 @@
-pub mod trash;
+pub(crate) mod trash;
 
 use std::sync::Arc;
 

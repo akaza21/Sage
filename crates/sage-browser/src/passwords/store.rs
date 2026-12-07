@@ -1,8 +1,6 @@
 use std::path::Path;
 
-use sage_workbench_store::browser_credentials::{
-    CredentialDb, CredentialDbError, CredentialTransaction,
-};
+use sage_workbench_store::{CredentialDb, CredentialDbError, CredentialTransaction};
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -12,7 +10,7 @@ use super::{
     secret::Secret,
 };
 
-pub const MAX_LISTED: u32 = 200;
+pub(crate) const MAX_LISTED: u32 = 200;
 pub(crate) const MAX_STORED: u32 = 50_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -32,7 +30,7 @@ pub struct CredentialPage {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub enum Source {
+pub(crate) enum Source {
     Csv,
 }
 
@@ -44,7 +42,7 @@ impl Source {
     }
 }
 
-pub struct NewCredential {
+pub(crate) struct NewCredential {
     pub origin: String,
     pub username: String,
     pub password: Secret,
@@ -58,7 +56,7 @@ pub struct MergeCounts {
     pub unchanged: u32,
 }
 
-pub struct Store(CredentialDb);
+pub(crate) struct Store(CredentialDb);
 
 fn opened(result: Result<CredentialDb, CredentialDbError>) -> VaultResult<Store> {
     match result {
@@ -71,20 +69,20 @@ fn opened(result: Result<CredentialDb, CredentialDbError>) -> VaultResult<Store>
 }
 
 impl Store {
-    pub fn open(path: &Path) -> VaultResult<Self> {
+    pub(crate) fn open(path: &Path) -> VaultResult<Self> {
         opened(CredentialDb::open(path))
     }
 
     #[cfg(test)]
-    pub fn in_memory() -> VaultResult<Self> {
+    pub(crate) fn in_memory() -> VaultResult<Self> {
         opened(CredentialDb::in_memory())
     }
 
-    pub fn is_empty(&self) -> VaultResult<bool> {
+    pub(crate) fn is_empty(&self) -> VaultResult<bool> {
         Ok(self.0.is_empty()?)
     }
 
-    pub fn page(&self, query: &str) -> VaultResult<CredentialPage> {
+    pub(crate) fn page(&self, query: &str) -> VaultResult<CredentialPage> {
         let needle = query.trim().to_ascii_lowercase();
         let page = self.0.page(&needle, MAX_LISTED)?;
         Ok(CredentialPage {
@@ -102,11 +100,11 @@ impl Store {
         })
     }
 
-    pub fn contains(&self, id: &str) -> VaultResult<bool> {
+    pub(crate) fn contains(&self, id: &str) -> VaultResult<bool> {
         Ok(self.0.contains(id)?)
     }
 
-    pub fn password(&self, key: &VaultKey, id: &str) -> VaultResult<Secret> {
+    pub(crate) fn password(&self, key: &VaultKey, id: &str) -> VaultResult<Secret> {
         let (origin, username, sealed) = self.0.sealed(id)?.ok_or(VaultError::NotFound)?;
         key.open(
             &Binding {
@@ -118,7 +116,7 @@ impl Store {
         )
     }
 
-    pub fn merge(
+    pub(crate) fn merge(
         &mut self,
         key: &VaultKey,
         source: Source,
@@ -177,7 +175,7 @@ impl Store {
         Ok(counts)
     }
 
-    pub fn update(
+    pub(crate) fn update(
         &mut self,
         key: &VaultKey,
         id: &str,
@@ -208,7 +206,7 @@ impl Store {
         Ok(())
     }
 
-    pub fn delete(&self, id: &str) -> VaultResult<()> {
+    pub(crate) fn delete(&self, id: &str) -> VaultResult<()> {
         if self.0.delete(id)? {
             Ok(())
         } else {
@@ -216,7 +214,7 @@ impl Store {
         }
     }
 
-    pub fn delete_all(&self) -> VaultResult<()> {
+    pub(crate) fn delete_all(&self) -> VaultResult<()> {
         Ok(self.0.delete_all()?)
     }
 }

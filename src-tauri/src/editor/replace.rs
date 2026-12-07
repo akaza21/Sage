@@ -13,9 +13,9 @@ use crate::editor_runtime::content::{
 };
 use sage_db::database::Database;
 use sage_domain::resource::ResourceRef;
-use sage_workbench_store::editor_persistence::replace_record::ReplaceRecordStore;
-use sage_workbench_store::editor_persistence::store::EditorBufferStore;
-use sage_workbench_store::editor_persistence::{PersistedEditorBuffer, ReplaceRecord};
+use sage_workbench_store::EditorBufferStore;
+use sage_workbench_store::ReplaceRecordStore;
+use sage_workbench_store::{PersistedEditorBuffer, ReplaceRecord};
 use sage_workspace::{Workspace, directory_skip::protected_workspace_name};
 
 /// `content` has `\n` line ends; `line_ending` is the File's own, restored on write.

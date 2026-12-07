@@ -1,2 +1,2 @@
-pub mod choices;
-pub mod notices;
+pub(crate) mod choices;
+pub(crate) mod notices;

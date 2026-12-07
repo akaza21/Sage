@@ -10,8 +10,8 @@ use sage_acp_protocol::{
 };
 use sage_core::limits::{COMMAND_RESOURCE_LIMIT, LIMITS};
 
-use sage_acp_core::adapter::{AdapterEvent, AdapterIdentity, AdapterRuntimeError};
-use sage_acp_core::redaction::text::ReplyStream;
+use sage_acp_core::ReplyStream;
+use sage_acp_core::{AdapterEvent, AdapterIdentity, AdapterRuntimeError};
 
 #[path = "runtime_translate_diffs.rs"]
 pub(super) mod diffs;

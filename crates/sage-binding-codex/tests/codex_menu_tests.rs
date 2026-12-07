@@ -10,7 +10,7 @@ use sage_binding_codex::{
 use sage_test_fixtures::{WireState, execute_with_io};
 use serde_json::json;
 
-use sage_acp_core::adapter::NoResources as NoCodexResources;
+use sage_acp_core::NoResources as NoCodexResources;
 
 #[test]
 fn codex_adapter_projects_the_fixture_effort_catalog_page() {

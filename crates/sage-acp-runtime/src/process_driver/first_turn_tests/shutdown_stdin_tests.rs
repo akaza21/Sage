@@ -1,5 +1,5 @@
 use super::*;
-use sage_acp_core::process::TreeExit;
+use sage_acp_core::TreeExit;
 
 #[test]
 fn a_shutdown_of_an_unprompted_runtime_ends_the_harness_input() {
@@ -10,7 +10,7 @@ fn a_shutdown_of_an_unprompted_runtime_ends_the_harness_input() {
         std::fs::create_dir_all(&scratch).unwrap();
         let marker = scratch.join("saved");
         #[cfg(windows)]
-        let tree = sage_acp_core::process::launch_script_for_test(
+        let tree = sage_acp_core::launch_script_for_test(
             91,
             &format!(
                 "%SystemRoot%\\System32\\findstr.exe x >nul & type nul > {}",
@@ -18,7 +18,7 @@ fn a_shutdown_of_an_unprompted_runtime_ends_the_harness_input() {
             ),
         );
         #[cfg(not(windows))]
-        let tree = sage_acp_core::process::launch_shell_for_test(
+        let tree = sage_acp_core::launch_shell_for_test(
             91,
             &format!("cat >/dev/null; : > '{}'", marker.display()),
         );
@@ -37,10 +37,7 @@ fn a_shutdown_of_an_unprompted_runtime_ends_the_harness_input() {
         assert!(state.close_stdin_for_shutdown());
         let begun = std::time::Instant::now();
         harness
-            .request_graceful_termination(
-                TreeExit::ParentShutdown,
-                sage_acp_core::process::graceful_exit::EXIT_GRACE,
-            )
+            .request_graceful_termination(TreeExit::ParentShutdown, sage_acp_core::EXIT_GRACE)
             .unwrap();
         harness.wait_zero().unwrap();
         assert!(marker.exists(), "the harness saw its input end and exited");

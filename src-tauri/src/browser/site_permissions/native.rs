@@ -17,7 +17,10 @@ use windows_core::{Interface, PWSTR};
 
 use super::commands::{emit_site_settings, snapshot};
 use crate::browser::BrowserState;
-use sage_browser::site_permissions::{Decision, PermissionKind, RequestOutcome};
+use sage_browser::{
+    PermissionKind, SitePermissionDecision as Decision,
+    SitePermissionRequestOutcome as RequestOutcome,
+};
 use sage_core::browser_url::admit_url;
 
 struct PendingPermission {

@@ -381,7 +381,7 @@ mod tests {
         },
         intent::ExternalId,
     };
-    use sage_acp_store::store::EncodedItemPayload;
+    use sage_acp_store::EncodedItemPayload;
 
     fn text_fact(external_id: &str, text: &str, digest: &str) -> NormalizedFact {
         let payload = NormalizedPayload::Text {

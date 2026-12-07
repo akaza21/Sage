@@ -2,11 +2,11 @@ use serde_json::{Value, json};
 
 use crate::ipc::{
     AcpIpcError, ActivateAcpSessionRequest, CancelAcpTurnRequest, CloseAcpSessionRequest,
-    GetAcpChatPageRequest, IntentError, IntentSnapshot, ProjectionChangedV1, PromptDispatch,
-    SendAcpTurnFailure, SendAcpTurnRequest, StagedSelection, StartAcpSessionRequest,
-    SteerAcpTurnRequest, validate_base_intent, validate_cancel_intent, validate_session_intent,
-    validate_steer_intent,
+    GetAcpChatPageRequest, IntentSnapshot, PromptDispatch, SendAcpTurnFailure, SendAcpTurnRequest,
+    StagedSelection, StartAcpSessionRequest, SteerAcpTurnRequest, validate_cancel_intent,
+    validate_session_intent, validate_steer_intent,
 };
+use sage_acp_core::{IntentError, ProjectionChangedV1, validate_base_intent};
 use sage_acp_protocol::{
     contract::{
         BoundedVec, ClientIntentId, EntityRevision, ProjectGeneration, ProjectionRevision,
@@ -19,7 +19,7 @@ use sage_acp_protocol::{
         SessionState, TerminalUpdate, ToolState, TurnState, classify_terminal,
     },
 };
-use sage_acp_store::projection::{
+use sage_acp_store::{
     AcpChatPage, ItemContent, ItemOrigin, ItemProjection, SessionProjection, TextRole,
     TurnProjection,
 };
@@ -860,7 +860,7 @@ fn native_chat_page_serializes_the_typescript_wire_shape() {
         session_config: None,
         restored_session_config: None,
         session_config_notice: None,
-        goal: sage_acp_core::goal::GoalState::Unsupported,
+        goal: sage_acp_core::GoalState::Unsupported,
         usage: false,
         session_surface: None,
         project_id,

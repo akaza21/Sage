@@ -1,14 +1,13 @@
 use crate::state::AppState;
+use sage_acp_core::{Mentions, Prompt};
 use sage_acp_protocol::{
     contract::{SageAgentSessionId, SageChatId, SageProjectId},
     intent::BindingId,
 };
 use sage_acp_service::{
-    ipc::SendAcpTurnFailure,
-    prompt_mentions::{MentionRoot, Mentions, mention_tokens, resolve},
-    transcript_quote::Prompt,
+    MentionRoot, SendAcpTurnFailure, mention_tokens, resolve_mentions as resolve,
 };
-use sage_workbench_store::project_registry::ProjectRegistryStore;
+use sage_workbench_store::ProjectRegistryStore;
 use sage_workspace::Workspace;
 
 use super::super::errors::{internal_error, store_error};
@@ -62,7 +61,7 @@ pub(super) async fn resolve_mentions(
                         &root.absolute_path,
                     )
                     .ok()?,
-                    name: sage_workbench_store::project_registry::folder_name(&root.absolute_path),
+                    name: sage_workbench_store::folder_name(&root.absolute_path),
                 })
             })
             .collect();

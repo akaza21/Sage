@@ -23,7 +23,7 @@ use sage_acp_runtime::{
     ActiveDispatch, CoordinatorError, JournalHandle, PrepareDispatch, ProjectionMailbox,
     SendCoordinator,
 };
-use sage_acp_store::store::{
+use sage_acp_store::{
     ActivateSessionCommand, AdapterInboundBatchCommand, AdapterInboundEvent, AdapterStoreOwner,
     CompleteActivationCommand, DatabaseAcpStore, PrepareTurnCommand, SessionEventCommand,
     StartSessionCommand, TurnMutationCommand, activate_session, apply_adapter_inbound_batch,

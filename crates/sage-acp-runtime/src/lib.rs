@@ -25,10 +25,9 @@ mod test_support;
 pub mod turn_workspace;
 
 pub use activation_pump::{
-    ActivatedSession, ActivationFlush, ActivationIntent, ActivationJournal, ActivationMode,
-    ActivationPump, ActivationTransport, CoordinatorActivationHandoff,
-    CoordinatorActivationJournal, CoordinatorShutdownHandoff, IdleActivationParts,
-    intersect_capabilities,
+    ActivatedSession, ActivationFlush, ActivationIntent, ActivationJournal, ActivationPump,
+    ActivationTransport, CoordinatorActivationHandoff, CoordinatorActivationJournal,
+    CoordinatorShutdownHandoff, IdleActivationParts, intersect_capabilities,
 };
 #[cfg(any(test, feature = "test-support", feature = "fixture"))]
 pub use activation_pump::{ActivationJournalError, ActivationReceipt};
@@ -37,13 +36,12 @@ pub(crate) use activation_pump::{
 };
 #[cfg(test)]
 pub(crate) use adapter_pump::JournalReceipt;
-pub use adapter_pump::PumpIntent;
 #[cfg(any(test, feature = "fixture"))]
 pub use adapter_pump::normalized_payload_bytes;
 pub use adapter_pump::steer::steered_prompt_item;
 pub use adapter_pump::{
-    ActiveTurnIntent, AdapterBatchJournal, AdapterPump, AdapterPumpError, DurableAdapterEvent,
-    EgressTransport, SessionPumpIntent, TurnScope,
+    AdapterBatchJournal, AdapterPump, AdapterPumpError, DurableAdapterEvent, SessionPumpIntent,
+    TurnScope,
 };
 pub(crate) use adapter_pump::{
     CompletedPumpParts, FlushDisposition, NonfatalRefusal, PumpJournalError, QueueDisposition,

@@ -4,16 +4,14 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::json;
 
 use super::open;
-use sage_browser::element;
 use sage_browser::{
-    annotate::Frame,
-    devtools::cdp_lane::{
-        annotate_helpers::{
-            assert_main_world_untouched, cdp, mouse, overlay_event, press_button, watch_main_world,
-        },
-        select_cases::{self, item_of},
-    },
+    AnnotateFrame as Frame, cdp_lane::annotate_helpers::assert_main_world_untouched,
+    cdp_lane::annotate_helpers::cdp, cdp_lane::annotate_helpers::mouse,
+    cdp_lane::annotate_helpers::overlay_event, cdp_lane::annotate_helpers::press_button,
+    cdp_lane::annotate_helpers::watch_main_world, cdp_lane::select_cases,
+    cdp_lane::select_cases::item_of,
 };
+use sage_browser::{confirm_element, pick_element};
 
 fn jpeg_size(data: &str) -> (u32, u32) {
     let bytes = STANDARD.decode(data).expect("frame base64");
@@ -86,8 +84,8 @@ fn a_click_in_annotate_picks_the_element_without_reaching_the_page() {
     );
 
     let url = lane.site.url("/hostile.html");
-    let item = element::pick(&picked.page, &picked.role, &picked.name, "browser-1", &url)
-        .and_then(|picked| element::confirm(&picked, 1, "Make this primary"))
+    let item = pick_element(&picked.page, &picked.role, &picked.name, "browser-1", &url)
+        .and_then(|picked| confirm_element(&picked, 1, "Make this primary"))
         .expect("a valid element item");
     assert_eq!(
         serde_json::to_value(&item).unwrap()["box"],

@@ -12,11 +12,8 @@ use super::super::{
 };
 use super::{ActiveTurn, ClaudeSdkRuntime, InflightOutcome, SdkBridge, sdk_frame};
 use sage_acp_core::{
-    later_permission::resolve_later_permission,
-    {
-        access_policy::session_mode,
-        adapter::{AdapterCommand, AdapterEgress, AdapterRuntimeError, EgressToken},
-    },
+    AdapterCommand, AdapterEgress, AdapterRuntimeError, EgressToken, resolve_later_permission,
+    session_mode,
 };
 
 impl ClaudeSdkRuntime {
@@ -139,7 +136,7 @@ impl ClaudeSdkRuntime {
 
     fn start_prompt(
         &mut self,
-        prompt: sage_acp_core::prompt::Prompt,
+        prompt: sage_acp_core::Prompt,
         client_message_id: RequiredText<512>,
         access_mode: sage_acp_protocol::access_mode::SessionAccessMode,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {

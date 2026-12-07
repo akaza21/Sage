@@ -1,7 +1,7 @@
 use super::*;
 use rusqlite::Connection;
 use sage_core::error::AppError;
-use sage_workbench_store::settings_store::{MAX_SITE_ORIGIN_BYTES, MAX_SITE_PERMISSIONS};
+use sage_workbench_store::{MAX_SITE_ORIGIN_BYTES, MAX_SITE_PERMISSIONS};
 
 fn temp_store_path(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
     let directory = std::env::temp_dir().join(format!("sage-{name}-{}", uuid::Uuid::new_v4()));

@@ -1,5 +1,5 @@
 use super::{Refusal, files::Request};
-use sage_acp_core::{command_summary::escape_hidden_format, redaction::text};
+use sage_acp_core::{escape_hidden_format, redact_complete_arguments};
 use sage_acp_protocol::contract::{RequiredText, SafeText};
 use std::borrow::Cow;
 
@@ -45,7 +45,7 @@ pub(super) fn prepare(request: Request) -> Result<Extension, Refusal> {
 
 fn display_text(field: &'static str, input: &str, maximum: usize) -> Result<String, Refusal> {
     let redacted =
-        text::redact_complete_arguments(field, input, maximum).map_err(|_| Refusal::TooLarge)?;
+        redact_complete_arguments(field, input, maximum).map_err(|_| Refusal::TooLarge)?;
     match escape_hidden_format(&redacted, maximum).map_err(|_| Refusal::TooLarge)? {
         Cow::Borrowed(_) => Ok(redacted),
         Cow::Owned(shown) => Ok(shown),

@@ -4,16 +4,14 @@ use std::{
     time::Duration,
 };
 
-use sage_acp_core::process::{TreeControl, TreeExit};
+use sage_acp_core::{TreeControl, TreeExit};
 use sage_acp_protocol::{
     contract::{ClientIntentId, RequiredText, SafeText, SageChatId, SageProjectId},
     scheduler::Scheduler,
 };
 use sage_acp_runtime::{BoundedThread, JournalHandle, SessionCoordinator, ThreadWaitError};
 use sage_acp_service::test_support::ProjectCreateStore;
-use sage_acp_store::store::{
-    DatabaseAcpStore, SessionMutation, StartSessionCommand, load_chat_page,
-};
+use sage_acp_store::{DatabaseAcpStore, SessionMutation, StartSessionCommand, load_chat_page};
 use sage_db::database::Database;
 
 use super::external_fixture_adapters::{CommitCheckingPublisher, hex};

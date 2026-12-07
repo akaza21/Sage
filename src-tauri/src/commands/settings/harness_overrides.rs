@@ -7,11 +7,11 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
 
 use crate::{harnesses::HarnessCatalog, state::AppState};
-use sage_acp_core::harness_discovery::{
+use sage_acp_core::{
     clean_display_path, is_local_probe_root, known_harness_spec, revalidate_harness_version,
     validate_override_file,
 };
-use sage_workbench_store::settings_store::{HarnessOverride, SettingsStore};
+use sage_workbench_store::{HarnessOverride, SettingsStore};
 
 const MAX_CONFIG_DIR_BYTES: usize = 1024;
 

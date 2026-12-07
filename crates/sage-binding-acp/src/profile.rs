@@ -1,5 +1,5 @@
 #[cfg(test)]
-use sage_acp_core::harness_discovery::{KnownHarnessSignIn, known_harness_spec};
+use sage_acp_core::{KnownHarnessSignIn, known_harness_spec};
 
 use super::surface::UnmappedUpdate;
 

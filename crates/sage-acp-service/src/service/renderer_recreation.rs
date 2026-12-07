@@ -1,7 +1,7 @@
 use super::AcpService;
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
-use sage_acp_store::store::StoreError;
-pub use sage_acp_store::store::renderer_recreation::RendererRecreationNativeSnapshot;
+pub(crate) use sage_acp_store::RendererRecreationNativeSnapshot;
+use sage_acp_store::StoreError;
 use sage_db::database::PinnedReader;
 
 #[derive(Debug, Clone, Copy)]
@@ -23,7 +23,7 @@ impl AcpService {
 
     pub fn renderer_recreation_usage(&self) -> RendererRecreationUsage {
         let (live_trees, live_descendants) =
-            sage_acp_core::process::TreeCapacityPool::global().observation_usage();
+            sage_acp_core::TreeCapacityPool::global().observation_usage();
         RendererRecreationUsage {
             runtime_slot_active: u8::try_from(self.live_runtime_count()).unwrap_or(u8::MAX),
             live_trees,

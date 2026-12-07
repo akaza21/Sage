@@ -1,5 +1,5 @@
 use crate::{AdapterBatchJournal, AdapterPumpError};
-use sage_acp_core::adapter::{HarnessAdapter, ResourceMapper};
+use sage_acp_core::{HarnessAdapter, ResourceMapper};
 
 use super::super::{
     DriverError, ProcessTreeControl, StdinTransport, TeardownCause, TeardownDetail, TreeLeaseOwner,
@@ -19,9 +19,9 @@ fn pump_error_summary(error: &AdapterPumpError) -> &'static str {
         AdapterPumpError::RecoveryRequired => "projection delivery failed",
         AdapterPumpError::Frame(_) => "harness sent a malformed protocol frame",
         AdapterPumpError::Refused(_) => "harness refused the request",
-        AdapterPumpError::Adapter(
-            sage_acp_core::adapter::AdapterRuntimeError::HarnessTurnRefused,
-        ) => crate::adapter_pump::JOINED_TURN_REFUSED,
+        AdapterPumpError::Adapter(sage_acp_core::AdapterRuntimeError::HarnessTurnRefused) => {
+            crate::adapter_pump::JOINED_TURN_REFUSED
+        }
         AdapterPumpError::Adapter(_) => "harness adapter rejected the exchange",
     }
 }
@@ -104,19 +104,14 @@ where
         let reason = sage_acp_protocol::lifecycle::TurnTerminalReason::from(cause.clone());
         let message = match (&cause, self.teardown_detail) {
             (TeardownCause::RefusedVersion { observed }, _) => {
-                sage_acp_core::terminal_detail::refused_version(observed.as_str(), &[])
+                sage_acp_core::refused_version(observed.as_str(), &[])
             }
             (_, Some(TeardownDetail::Exit(exit))) => {
-                sage_acp_core::terminal_detail::harness_exited_with_error(
-                    exit,
-                    self.harness_error.as_deref(),
-                )
+                sage_acp_core::harness_exited_with_error(exit, self.harness_error.as_deref())
             }
-            (_, Some(TeardownDetail::Summary(summary))) => {
-                sage_acp_core::terminal_detail::protocol_error(summary)
-            }
+            (_, Some(TeardownDetail::Summary(summary))) => sage_acp_core::protocol_error(summary),
             (_, Some(TeardownDetail::Frame(failure))) => {
-                sage_acp_core::terminal_detail::protocol_error(&failure.summary())
+                sage_acp_core::protocol_error(&failure.summary())
             }
             (_, None) => None,
         };
@@ -132,7 +127,7 @@ where
         self.stderr_watermark
     }
 
-    pub(crate) fn teardown_exit(&self) -> Option<sage_acp_core::process::TreeExit> {
+    pub(crate) fn teardown_exit(&self) -> Option<sage_acp_core::TreeExit> {
         match (self.teardown_cause(), self.teardown_detail) {
             (Some(_), Some(TeardownDetail::Exit(exit))) => Some(exit),
             (Some(cause), _) => Some(tree_exit(cause)),
@@ -190,7 +185,7 @@ where
                 Some(TeardownDetail::Frame(failure)),
             ),
             AdapterPumpError::Adapter(
-                sage_acp_core::adapter::AdapterRuntimeError::MandatoryDenyTeardown,
+                sage_acp_core::AdapterRuntimeError::MandatoryDenyTeardown,
             ) => (
                 TeardownCause::MandatoryDenyFailure,
                 Some(TeardownDetail::Summary(summary)),

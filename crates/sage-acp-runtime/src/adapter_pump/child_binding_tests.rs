@@ -1,6 +1,6 @@
 use super::*;
 use crate::{JournalHandle, ProjectionMailbox, SqliteAdapterBatchJournal};
-use sage_acp_store::store::DatabaseAcpStore;
+use sage_acp_store::DatabaseAcpStore;
 use sage_binding_codex::test_identity::{MANAGED_CODEX_HOME, user_agent};
 use sage_binding_codex::{CodexRuntime, Platform};
 
@@ -51,13 +51,13 @@ fn generated_child_opened_journey_admits_owner_and_reads_after_parent_completion
         let observations: i64 = database.connection().query_row(
             "SELECT COUNT(*) FROM items WHERE turn_id='turn-one' AND kind='collaboration'", [], |row| row.get(0)).unwrap();
         assert_eq!(observations, 2);
-        let scope = sage_acp_store::store::child_transcript::ChildTranscriptScope {
+        let scope = sage_acp_store::ChildTranscriptScope {
             owner: sage_acp_protocol::scheduler::RuntimeOwner {
                 project_id: SageProjectId::parse("project-one").unwrap(), chat_id: SageChatId::parse("chat-one").unwrap(),
                 session_id: session("one"), runtime_epoch: RuntimeEpoch::new(1).unwrap(),
             }, item_id, child_thread_id: "fixture-child-1".into(), parent_thread_id: parent.into(),
         };
-        sage_acp_store::store::child_transcript::verify_current_binding(&database.connection(), &scope).unwrap();
+        sage_acp_store::verify_current_binding(&database.connection(), &scope).unwrap();
         let mut idle = pump.try_into_completed_parts().ok().expect("completed parent handoff");
         let mut output = CaptureTransport(Vec::new());
         idle.write_child(&mut output, &child_turns_read("fixture-child-1", parent)).unwrap();
@@ -68,10 +68,10 @@ fn generated_child_opened_journey_admits_owner_and_reads_after_parent_completion
         let reply = replies.iter().find(|frame| frame.get("id") == Some(&request["id"])
             && frame.pointer("/result/data").is_some()).unwrap();
         idle.accept_idle_stdout_chunk(&codex_line(reply.clone()), 10, &mut output).await.unwrap();
-        let Some(sage_acp_core::goal::NativeRpcReply::TurnsPage(page)) = idle.take_native_rpc_reply() else { panic!("child read did not settle") };
+        let Some(sage_acp_core::NativeRpcReply::TurnsPage(page)) = idle.take_native_rpc_reply() else { panic!("child read did not settle") };
         let snapshot = sage_binding_codex::test_transcript::child_snapshot(page, "fixture-child-1", parent);
-        sage_acp_store::store::child_transcript::persist_snapshot(&mut database.connection(), &scope, &snapshot, 10).unwrap();
-        assert_eq!(sage_acp_store::store::child_transcript::load_snapshot(&database.connection(), &scope).unwrap(), Some(snapshot));
+        sage_acp_store::persist_snapshot(&mut database.connection(), &scope, &snapshot, 10).unwrap();
+        assert_eq!(sage_acp_store::load_snapshot(&database.connection(), &scope).unwrap(), Some(snapshot));
         drop(idle);
         handle.close_when_drained();
         task.await.unwrap();
@@ -157,7 +157,7 @@ fn synthetic_child_command_survives_pump_store_and_reopen_without_parent_mutatio
                 .run_to_completion(256, std::time::Duration::ZERO, None).unwrap();
         }
         drop(database);
-        let mut reopened = sage_acp_store::migration::open_or_migrate(&path).unwrap();
+        let mut reopened = sage_acp_store::open_or_migrate(&path).unwrap();
         let stored: (String, String, String, String, String, i64) = reopened.query_row(
             "SELECT o.parent_thread_id,o.native_child_thread_id,b.session_id,b.turn_id,i.external_item_id,b.runtime_epoch
              FROM acp_child_thread_owners o JOIN acp_child_thread_bindings b
@@ -174,7 +174,7 @@ fn synthetic_child_command_survives_pump_store_and_reopen_without_parent_mutatio
             "SELECT item_id FROM acp_child_thread_bindings WHERE native_child_thread_id='child-native'",
             [], |row| row.get(0),
         ).unwrap();
-        let scope = sage_acp_store::store::child_transcript::ChildTranscriptScope {
+        let scope = sage_acp_store::ChildTranscriptScope {
             owner: sage_acp_protocol::scheduler::RuntimeOwner {
                 project_id: SageProjectId::parse("project-one").unwrap(),
                 chat_id: SageChatId::parse("chat-one").unwrap(),
@@ -185,7 +185,7 @@ fn synthetic_child_command_survives_pump_store_and_reopen_without_parent_mutatio
             child_thread_id: "child-native".into(),
             parent_thread_id: "external-session".into(),
         };
-        let snapshot = sage_acp_store::store::child_transcript::load_snapshot(&reopened, &scope)
+        let snapshot = sage_acp_store::load_snapshot(&reopened, &scope)
             .unwrap().expect("persisted synthetic child command");
         assert_eq!(snapshot.turns.len(), 1);
         assert_eq!(snapshot.turns[0].id, "native-turn-1");
@@ -208,8 +208,8 @@ fn synthetic_child_command_survives_pump_store_and_reopen_without_parent_mutatio
         ).unwrap();
         assert_eq!(read.turns[0].items.len(), 1);
         read.turns[0].items[0].role = None;
-        sage_acp_store::store::child_transcript::persist_snapshot(&mut reopened, &scope, &read, 11).unwrap();
-        let merged = sage_acp_store::store::child_transcript::load_snapshot(&reopened, &scope)
+        sage_acp_store::persist_snapshot(&mut reopened, &scope, &read, 11).unwrap();
+        let merged = sage_acp_store::load_snapshot(&reopened, &scope)
             .unwrap().unwrap();
         assert_eq!(merged.turns.len(), 1);
         assert_eq!(merged.turns[0].items.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(),
@@ -231,8 +231,8 @@ fn synthetic_child_command_survives_pump_store_and_reopen_without_parent_mutatio
         let overlapping_read = sage_binding_codex::test_transcript::child_read(
             &serde_json::to_vec(&read_wire).unwrap(), 41, "child-native", "external-session", &Mapper
         ).unwrap();
-        sage_acp_store::store::child_transcript::persist_snapshot(&mut reopened, &scope, &overlapping_read, 12).unwrap();
-        let deduped = sage_acp_store::store::child_transcript::load_snapshot(&reopened, &scope)
+        sage_acp_store::persist_snapshot(&mut reopened, &scope, &overlapping_read, 12).unwrap();
+        let deduped = sage_acp_store::load_snapshot(&reopened, &scope)
             .unwrap().unwrap();
         assert_eq!(deduped.turns[0].items.len(), 6);
         assert!(matches!(deduped.turns[0].items[1].lifecycle, ItemLifecycle::Completed));
@@ -241,7 +241,7 @@ fn synthetic_child_command_survives_pump_store_and_reopen_without_parent_mutatio
         ).unwrap();
         assert_eq!(parent_items, 1);
         reopened.execute("UPDATE session_runtime_epochs SET state='exited',terminal_at=13,exit_kind='processExit' WHERE session_id='session-one' AND runtime_epoch=1", []).unwrap();
-        assert_eq!(sage_acp_store::store::child_transcript::load_earlier_snapshot(&reopened, &scope).unwrap(), Some(deduped));
+        assert_eq!(sage_acp_store::load_earlier_snapshot(&reopened, &scope).unwrap(), Some(deduped));
         drop(reopened);
         std::fs::remove_dir_all(directory).unwrap();
     });
@@ -324,7 +324,7 @@ fn an_idle_child_item_publishes_its_epoch_without_moving_the_revision() {
             .await
             .unwrap();
         assert!(mailbox.take().is_none());
-        let page = sage_acp_store::store::load_chat_page(
+        let page = sage_acp_store::load_chat_page(
             &database.connection(),
             SageProjectId::parse("project-one").unwrap(),
             SageChatId::parse("chat-one").unwrap(),

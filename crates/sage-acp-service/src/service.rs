@@ -1,4 +1,4 @@
-pub mod prompt_files;
+pub(crate) mod prompt_files;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
@@ -17,30 +17,27 @@ use sage_acp_runtime::{
     BoundedThread, JournalHandle, ProjectionNotifier, ProjectionPublisher, SessionCoordinator,
     ThreadWaitError,
 };
-use sage_acp_store::{
-    projection::AcpChatPage,
-    store::{StoreError, load_chat_page},
-};
+use sage_acp_store::{AcpChatPage, StoreError, load_chat_page};
 use sage_db::database::Database;
 
-use sage_acp_core::errors::SessionControlError;
+use sage_acp_core::SessionControlError;
 #[cfg(any(test, feature = "test-support"))]
 use sage_binding_codex::CodexBindingRegistration;
 
 #[cfg(all(any(test, feature = "test-support"), windows))]
-use sage_acp_core::adapter::AdapterRuntimeError;
+use sage_acp_core::AdapterRuntimeError;
 #[cfg(all(any(test, feature = "test-support"), windows))]
 use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId};
 #[cfg(all(any(test, feature = "test-support"), windows))]
 use sage_binding_codex::{CodexProjectRootAuthority, CodexRuntime};
 
-pub mod background_terminals;
+pub(crate) mod background_terminals;
 mod bootstrap;
-pub mod browser_attached;
+pub(crate) mod browser_attached;
 mod browser_attachment;
 #[cfg(windows)]
 mod browser_mcp;
-pub mod browser_permission;
+pub(crate) mod browser_permission;
 mod browser_shutdown;
 #[cfg(all(windows, feature = "fixture"))]
 mod characterization;
@@ -56,7 +53,8 @@ mod live_lanes;
 mod live_routes;
 mod lost_children;
 mod page_bytes;
-pub use live_lanes::{ChatRuntimeRelease, LIVE_RUNTIME_LANES, explicit_close_deadline};
+pub(crate) use live_lanes::ChatRuntimeRelease;
+pub use live_lanes::{LIVE_RUNTIME_LANES, explicit_close_deadline};
 mod permission;
 #[cfg(all(test, feature = "fixture"))]
 pub(crate) use permission::tests::support::{
@@ -65,13 +63,13 @@ pub(crate) use permission::tests::support::{
 mod session;
 mod session_close;
 pub use permission::PermissionDecisionIntent;
-pub mod catalog_capabilities;
+pub(crate) mod catalog_capabilities;
 mod chat_fork;
 mod child_transcript;
-pub mod file_rewind;
+pub(crate) mod file_rewind;
 mod file_snapshot;
 mod goal;
-pub mod handoff_context;
+pub(crate) mod handoff_context;
 mod harness_access;
 pub(crate) use harness_access::HarnessTurnAccess;
 mod native_import;
@@ -79,10 +77,10 @@ mod native_read;
 mod project_switch;
 pub use child_transcript::{ChildTranscriptRead, ChildTranscriptReadError};
 pub use native_import::{ImportLister, ImportedHistory, ListedSessions};
-pub mod registry;
-pub mod renderer_recreation;
-pub mod renderer_recreation_orchestrator;
-pub mod renderer_recreation_packet;
+pub(crate) mod registry;
+pub(crate) mod renderer_recreation;
+pub(crate) mod renderer_recreation_orchestrator;
+pub(crate) mod renderer_recreation_packet;
 #[cfg(any(debug_assertions, feature = "diagnostics"))]
 pub(crate) mod runtime_identity;
 mod runtime_slot;
@@ -95,12 +93,12 @@ mod turn_undo;
 pub use turn_undo::UndoneRelaunchError;
 mod session_error;
 mod slash_commands;
-pub mod usage;
+pub(crate) mod usage;
 pub use session_error::{CodexSessionError, SessionDispatchError};
 mod host;
-pub mod project_roots;
+pub(crate) mod project_roots;
 mod shutdown;
-pub mod standard_auth;
+pub(crate) mod standard_auth;
 #[cfg(any(test, feature = "test-support"))]
 mod test_hooks;
 #[cfg(windows)]
@@ -114,9 +112,12 @@ pub use characterization::{
     CharacterizationCase, CharacterizationError,
 };
 pub(crate) use codex_auth::CodexAuthManager;
-pub use codex_auth::{CodexAuthAction, CodexAuthDeadline, NativeApiKey, PreparedCodexAuth};
+pub use codex_auth::{CodexAuthAction, PreparedCodexAuth};
+mod codex_boundary;
+pub use codex_boundary::{
+    CodexAdmissionRefusal, CodexApiKey, CodexAuthWindow, CodexDiscoveryWindow, CodexRunError,
+};
 use codex_discovery::CodexDiscoveryManager;
-pub use codex_discovery::{CodexDiscoveryDeadline, CodexDiscoveryRunError};
 pub use codex_launch_failure::CodexLaunchSetupError;
 use configuration::ServiceConfiguration;
 pub use configuration::ServiceHostConfig;
@@ -129,7 +130,7 @@ use runtime_identity::CodexRuntimeIdentityLedger;
 use runtime_slot::RuntimeSlot;
 
 pub struct AcpService {
-    pub file_stages: Arc<Mutex<crate::attached_context::files::FileStages>>,
+    pub file_stages: Arc<Mutex<crate::service::prompt_files::FileStages>>,
     pub file_stage_reader: Arc<tokio::sync::Mutex<()>>,
     database: Database,
     journal: JournalHandle,
@@ -146,13 +147,13 @@ pub struct AcpService {
             browser_permission::PendingBrowserPermission,
         >,
     >,
-    browser_attachments: sage_browser::attachment::BrowserAttachments,
+    browser_attachments: sage_browser::BrowserAttachments,
     host: Option<Arc<dyn AcpHost>>,
     agents_mcp: AtomicBool,
     browser_enabled: AtomicBool,
     registry: Arc<BindingRegistry>,
-    title_admission: Arc<sage_acp_core::title_admission::TitleAdmission>,
-    title_settings: Option<sage_acp_runtime::chat_title::TitleSettings>,
+    title_admission: Arc<sage_acp_core::TitleAdmission>,
+    title_settings: Option<sage_acp_core::TitleSettings>,
     codex_gate: Arc<codex_operation::CodexOperationGate>,
     codex_discovery: Arc<CodexDiscoveryManager>,
     codex_auth: Arc<CodexAuthManager>,
@@ -278,14 +279,12 @@ impl AcpService {
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn refresh_codex_binding(
         &self,
-    ) -> Result<AdmittedBindingRecord<'_>, sage_binding_codex::CodexAdmissionUnavailable> {
+    ) -> Result<AdmittedBindingRecord<'_>, CodexAdmissionRefusal> {
         self.registry
             .resolve(self.registry.codex().binding_id())
             .map_err(|error| match error {
                 RegistryUnavailable::Admission(reason) => reason,
-                RegistryUnavailable::UnknownBinding => {
-                    sage_binding_codex::CodexAdmissionUnavailable::IndependentAdmission
-                }
+                RegistryUnavailable::UnknownBinding => CodexAdmissionRefusal::IndependentAdmission,
             })
             .inspect_err(|_| {
                 self.codex_discovery.invalidate();
@@ -303,9 +302,7 @@ impl AcpService {
             .inspect_err(|error| {
                 if matches!(
                     error,
-                    RegistryUnavailable::Admission(
-                        sage_binding_codex::CodexAdmissionUnavailable::Drift
-                    )
+                    RegistryUnavailable::Admission(CodexAdmissionRefusal::Drift)
                 ) {
                     self.codex_discovery.invalidate();
                     self.codex_auth.invalidate();
@@ -328,15 +325,11 @@ impl AcpService {
         &self,
         binding_id: &BindingId,
         intent: sage_acp_runtime::HostPromptIntent,
-    ) -> Result<
-        sage_acp_runtime::HostOutcome,
-        sage_acp_core::prompt_send::PromptSendError<SessionDispatchError>,
-    > {
+    ) -> Result<sage_acp_runtime::HostOutcome, sage_acp_core::PromptSendError<SessionDispatchError>>
+    {
         self.resolve_session_binding(binding_id)
             .map_err(|_| {
-                sage_acp_core::prompt_send::PromptSendError::not_started(
-                    SessionDispatchError::Binding,
-                )
+                sage_acp_core::PromptSendError::not_started(SessionDispatchError::Binding)
             })?
             .dispatch_turn(self, intent)
             .map_err(|failure| failure.map(SessionDispatchError::Operation))
@@ -377,7 +370,7 @@ impl AcpService {
             self.compose_session_config(&mut page)?;
             let mut size = PageBytes::measure(&page)?;
             if let Some(reserve) = session_config::config_reserve(&mut page, &size)? {
-                page = sage_acp_store::store::load_chat_page_reserving(
+                page = sage_acp_store::load_chat_page_reserving(
                     &self.database.read_connection(),
                     project_id,
                     chat_id,

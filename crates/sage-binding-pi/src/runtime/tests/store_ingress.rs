@@ -1,7 +1,7 @@
 use super::*;
 use rusqlite::params;
 use sage_acp_protocol::contract::{SageChatId, SageProjectId, SageTurnId};
-use sage_acp_store::store::{ItemIngressCommand, apply_item_ingress};
+use sage_acp_store::{ItemIngressCommand, apply_item_ingress};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
@@ -15,8 +15,7 @@ fn assistant_message(content: Value, stop_reason: &str) -> Value {
 #[test]
 fn pi_consecutive_turn_items_and_images_ingest_without_identity_conflicts() {
     let mut connection =
-        sage_acp_store::migration::open_or_migrate(std::path::Path::new(":memory:"))
-            .expect("migrated store");
+        sage_acp_store::open_or_migrate(std::path::Path::new(":memory:")).expect("migrated store");
     let mut runtime = fixture_runtime(71);
     ready(&mut runtime);
     connection

@@ -1,11 +1,11 @@
 use std::time::{Duration, Instant};
 
 #[cfg(windows)]
-use sage_acp_core::process::{
+use sage_acp_core::{
     LaunchFailure, LaunchSpec, PlatformSupervisor, RunningTree, TreeCapacityLease, TreeExit,
 };
 use sage_acp_runtime::{BoundedThread, JournalHandle, JournalRunner, ThreadWaitError};
-use sage_acp_store::store::AcpStore;
+use sage_acp_store::AcpStore;
 use sage_core::limits::LIMITS;
 #[cfg(windows)]
 use sage_process::error::LaunchError;

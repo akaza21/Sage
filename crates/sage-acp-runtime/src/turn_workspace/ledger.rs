@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use sage_acp_store::store::{StoreError, workspace_settle};
+use sage_acp_store::StoreError;
 use sage_db::database::Database;
 
 use super::{TurnWorkspaceChanges, WorkspaceMark};
@@ -21,7 +21,7 @@ pub fn remember(
     root: &Path,
     mark: Option<WorkspaceMark>,
 ) -> Result<bool, StoreError> {
-    workspace_settle::remember_serialized(
+    sage_acp_store::remember_serialized(
         &mut database.connection(),
         session,
         key,
@@ -41,7 +41,7 @@ pub fn remember_pending(
     let mut connection = database
         .write_connection()
         .map_err(|_| StoreError::Corrupt("workspace baseline storage"))?;
-    workspace_settle::remember_serialized(
+    sage_acp_store::remember_serialized(
         &mut connection,
         session,
         key,
@@ -57,7 +57,7 @@ pub(crate) fn publish_baseline(
     key: &str,
     mark: Option<WorkspaceMark>,
 ) -> Result<(), StoreError> {
-    workspace_settle::publish_baseline_serialized(
+    sage_acp_store::publish_baseline_serialized(
         &database.connection(),
         session,
         key,
@@ -71,7 +71,7 @@ pub fn publish_baseline_failure(
     session: &str,
     key: &str,
 ) -> Result<(), StoreError> {
-    workspace_settle::publish_baseline_failure(
+    sage_acp_store::publish_baseline_failure(
         &database.connection(),
         session,
         key,
@@ -84,7 +84,7 @@ pub fn forget_unprepared(
     session: &str,
     key: &str,
 ) -> Result<bool, StoreError> {
-    workspace_settle::forget_unprepared(&database.connection(), session, key)
+    sage_acp_store::forget_unprepared(&database.connection(), session, key)
 }
 
 pub fn load(
@@ -93,7 +93,7 @@ pub fn load(
     key: &str,
     root_id: &str,
 ) -> Result<TurnWorkspaceChanges, StoreError> {
-    workspace_settle::load_workspace_changes(&database.connection(), session, key, root_id)
+    sage_acp_store::load_workspace_changes(&database.connection(), session, key, root_id)
 }
 
 pub fn turn_workspace_changes(
@@ -104,16 +104,12 @@ pub fn turn_workspace_changes(
     root_id: &str,
 ) -> Result<TurnWorkspaceChanges, StoreError> {
     let connection = database.connection();
-    let turn = sage_acp_store::store::queries::terminal_visible_turn_intent(
-        &connection,
-        project_id,
-        chat_id,
-        turn_id,
-    )?;
+    let turn =
+        sage_acp_store::terminal_visible_turn_intent(&connection, project_id, chat_id, turn_id)?;
     let Some((key, session)) = turn else {
         return Ok(TurnWorkspaceChanges::untracked());
     };
-    let inputs = sage_acp_store::store::workspace_queries::turn_edit_scope_inputs(
+    let inputs = sage_acp_store::turn_edit_scope_inputs(
         &connection,
         project_id,
         chat_id,
@@ -127,11 +123,11 @@ pub fn turn_workspace_changes(
             changes: Vec::new(),
         },
         super::TurnUntrackedEditScope::EditPaths(paths) => super::filter_touched_paths(
-            workspace_settle::load_workspace_changes(&connection, &session, &key, root_id)?,
+            sage_acp_store::load_workspace_changes(&connection, &session, &key, root_id)?,
             &paths,
         ),
         super::TurnUntrackedEditScope::WorkspaceDiff => {
-            workspace_settle::load_workspace_changes(&connection, &session, &key, root_id)?
+            sage_acp_store::load_workspace_changes(&connection, &session, &key, root_id)?
         }
     })
 }

@@ -5,8 +5,9 @@ use crate::state::AppState;
 use sage_acp_protocol::contract::{
     ClientIntentId, ProjectGeneration, SageAgentSessionId, SageChatId, SageProjectId,
 };
-use sage_acp_runtime::turn_workspace::{self, TurnWorkspaceChange};
-use sage_acp_service::ipc::AcpIpcError;
+use sage_acp_runtime::turn_workspace;
+use sage_acp_service::AcpIpcError;
+use sage_acp_store::TurnWorkspaceChange;
 
 use super::errors::{safe_message, store_error};
 use super::helpers::{lock_acp_context, snapshot_for};
@@ -28,7 +29,7 @@ pub(super) fn cancel_for_turn(
     session: &SageAgentSessionId,
     turn_id: &sage_acp_protocol::contract::SageTurnId,
 ) {
-    let intent = sage_acp_store::store::queries::turn_client_intent_id(
+    let intent = sage_acp_store::turn_client_intent_id(
         &state.database.connection(),
         session.as_str(),
         turn_id.as_str(),
@@ -151,7 +152,7 @@ pub(super) async fn get_acp_turn_workspace_changes_inner(
         .database
         .selected_project_root_authority(&transition)
         .map_err(|_| AcpIpcError::Unavailable {
-            reason: sage_acp_service::ipc::AcpUnavailableReason::CapabilityUnavailable,
+            reason: sage_acp_service::AcpUnavailableReason::CapabilityUnavailable,
             message: safe_message("The selected project root is unavailable."),
         })?;
     let changes = turn_workspace::turn_workspace_changes(

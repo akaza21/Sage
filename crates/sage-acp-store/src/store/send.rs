@@ -381,7 +381,7 @@ pub(crate) fn turn_state_text(value: TurnState) -> &'static str {
     }
 }
 
-pub fn parse_delivery_state(value: &str) -> Result<DeliveryState, StoreError> {
+pub(crate) fn parse_delivery_state(value: &str) -> Result<DeliveryState, StoreError> {
     match value {
         "notWritten" => Ok(DeliveryState::NotWritten),
         "writing" => Ok(DeliveryState::Writing),

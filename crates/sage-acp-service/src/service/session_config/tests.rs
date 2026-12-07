@@ -6,7 +6,7 @@ use sage_acp_protocol::{
     session_config::{ConfigId, ConfigMutation, ConfigValue, SessionConfig},
 };
 use sage_acp_runtime::{HostError, HostState, RuntimeHost, StubEngine, StubRuntimeEngine};
-use sage_acp_store::projection::SessionProjection;
+use sage_acp_store::SessionProjection;
 use serde_json::json;
 
 struct ConfigErrorEngine(HostError);
@@ -93,7 +93,7 @@ fn fixture(error: HostError) -> (AcpService, ConfigIntent, AcpChatPage) {
         session_config: None,
         restored_session_config: None,
         session_config_notice: None,
-        goal: sage_acp_core::goal::GoalState::Unsupported,
+        goal: sage_acp_core::GoalState::Unsupported,
         usage: false,
         session_surface: None,
         project_id: owner.project_id.clone(),

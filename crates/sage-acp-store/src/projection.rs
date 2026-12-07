@@ -1,14 +1,14 @@
 use serde::Serialize;
 
-pub mod browser_operation;
+pub(crate) mod browser_operation;
 pub(crate) mod item_roles;
 pub(crate) mod permission_source;
 pub(crate) mod session_activity;
-pub use browser_operation::BrowserOperationProjection;
-pub use item_roles::{ItemOrigin, TextRole};
-pub use permission_source::PermissionRequestSource;
-use sage_acp_core::host::ActivityRole;
-pub use session_activity::TurnSessionActivityProjection;
+pub(crate) use browser_operation::BrowserOperationProjection;
+pub(crate) use item_roles::{ItemOrigin, TextRole};
+pub(crate) use permission_source::PermissionRequestSource;
+use sage_acp_core::ActivityRole;
+pub(crate) use session_activity::TurnSessionActivityProjection;
 
 use sage_acp_protocol::{
     contract::*,
@@ -393,7 +393,7 @@ pub struct AcpChatPage {
     pub restored_session_config: Option<super::session_config::choices::RestoredSessionConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_config_notice: Option<super::session_config::notices::SessionConfigNotice>,
-    pub goal: sage_acp_core::goal::GoalState,
+    pub goal: sage_acp_core::GoalState,
     /// The current session's live runtime reports usage limits.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub usage: bool,
@@ -431,4 +431,4 @@ fn is_zero(value: &u64) -> bool {
     *value == 0
 }
 
-pub mod validation;
+pub(crate) mod validation;

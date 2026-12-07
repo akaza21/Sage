@@ -1,6 +1,6 @@
 use super::super::CodexRuntime;
 use crate::state::CodexAdapter;
-use sage_acp_core::adapter::{AdapterEgress, AdapterRuntimeError};
+use sage_acp_core::{AdapterEgress, AdapterRuntimeError};
 use sage_acp_protocol::intent::ExternalId;
 
 impl CodexRuntime {

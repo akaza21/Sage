@@ -1,8 +1,8 @@
 use rusqlite::Connection;
 use sage_core::error::{AppError, DatabaseError};
 
-pub mod store;
-pub mod writer;
+pub(crate) mod store;
+pub(crate) mod writer;
 
 pub use store::{
     Cursor, FrequentSite, HistoryHighlights, MAX_HIGHLIGHTS, MAX_PAGE, MAX_REMOVE,

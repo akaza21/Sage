@@ -1,7 +1,4 @@
-use sage_acp_store::store::{
-    StoreError,
-    workspace_queries::{self, TurnEditScopeInputs},
-};
+use sage_acp_store::{StoreError, TurnEditScopeInputs};
 use sage_db::database::Database;
 
 use super::shell_classify::shell_command_may_mutate;
@@ -20,7 +17,7 @@ pub fn turn_untracked_edit_scope(
     session_id: &str,
     turn_id: &str,
 ) -> Result<TurnUntrackedEditScope, StoreError> {
-    let inputs = workspace_queries::turn_edit_scope_inputs(
+    let inputs = sage_acp_store::turn_edit_scope_inputs(
         &database.connection(),
         project_id,
         chat_id,

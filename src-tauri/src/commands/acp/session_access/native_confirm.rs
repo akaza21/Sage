@@ -42,9 +42,7 @@ pub(super) struct Timing {
 impl Timing {
     pub(super) const NATIVE: Self = Self {
         min_decision: MIN_DECISION,
-        limit: Duration::from_millis(
-            sage_workbench_store::settings_store::ACCESS_CONFIRMATION_MILLIS as u64,
-        ),
+        limit: Duration::from_millis(sage_workbench_store::ACCESS_CONFIRMATION_MILLIS as u64),
     };
 }
 
@@ -184,12 +182,9 @@ fn harness_name(binding_id: &str) -> String {
 }
 
 pub(super) fn session_label(state: &AppState, session_id: &SageAgentSessionId) -> SessionLabel {
-    let stored = sage_workbench_store::chat_queries::session_label_fields(
-        &state.database,
-        session_id.as_str(),
-    )
-    .ok()
-    .flatten();
+    let stored = sage_workbench_store::session_label_fields(&state.database, session_id.as_str())
+        .ok()
+        .flatten();
     let (project, chat, binding) = stored.unwrap_or_default();
     SessionLabel {
         project,

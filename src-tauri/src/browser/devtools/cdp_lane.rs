@@ -3,8 +3,9 @@ mod chromium;
 mod select;
 mod site;
 
-use sage_browser::devtools::cdp_lane::{
-    Lane, agent_marker, core_cases, developer, device, isolation,
+use sage_browser::{
+    cdp_lane::Lane, cdp_lane::agent_marker, cdp_lane::core_cases, cdp_lane::developer,
+    cdp_lane::device, cdp_lane::isolation,
 };
 
 pub(super) fn open(path: &str) -> Lane {

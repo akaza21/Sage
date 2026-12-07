@@ -5,10 +5,10 @@ use sage_acp_protocol::intent::ImageMediaType;
 use sage_core::limits::{IMAGE_LABEL_BYTES, IMAGE_UPLOAD_BYTES};
 use sage_db::database::Database;
 use sage_images::attachment::ImageAttachedContext;
-use sage_workbench_store::image_artifacts::{ingest_image, remove_pending_image};
+use sage_workbench_store::{ingest_image, remove_pending_image};
 use serde::Serialize;
 
-pub use crate::error::PickedImageError;
+pub(crate) use crate::error::PickedImageError;
 use sage_core::error::{AppError, AppResult};
 use sage_images::normalize_upload;
 
@@ -144,8 +144,7 @@ pub fn store_image(
     chat_id: &str,
     image: &PreparedImage,
 ) -> AppResult<ImageAttachedContext> {
-    if sage_workbench_store::project_registry::ProjectRegistryStore::active_project_id(database)?
-        .as_deref()
+    if sage_workbench_store::ProjectRegistryStore::active_project_id(database)?.as_deref()
         != Some(project_id)
     {
         return Err(AppError::InvalidRequest(

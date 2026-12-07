@@ -2,9 +2,9 @@ use sage_acp_protocol::{
     contract::{SageChatId, SageProjectId, SageTurnId},
     intent::ExternalId,
 };
-use sage_acp_store::store::chat_fork::{ForkSource, fork_source};
+use sage_acp_store::{ForkSource, fork_source};
 use sage_domain::{chat::ProjectLayoutRequest, project::ProjectTransitionResult};
-use sage_workbench_store::chat::fork::{ChatForkStore, FORK_UNFINISHED, ForkChatError};
+use sage_workbench_store::{ChatForkStore, FORK_UNFINISHED, ForkChatError};
 use tauri::{Manager, State};
 
 use crate::state::AppState;
@@ -51,9 +51,7 @@ pub(crate) async fn fork_chat(
         stale(*epoch, expected_transition_epoch, "forking the chat")?;
         fork_source(&state.database.connection(), &project, &chat, &turn).map_err(|error| {
             match error {
-                sage_acp_store::store::StoreError::RewindUnavailable { reason } => {
-                    reason.to_owned()
-                }
+                sage_acp_store::StoreError::RewindUnavailable { reason } => reason.to_owned(),
                 _ => "This chat can't be forked from this answer".to_owned(),
             }
         })?

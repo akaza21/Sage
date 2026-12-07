@@ -1,9 +1,8 @@
 use std::{path::PathBuf, sync::Arc};
 
 use crate::adapter::FixtureAdapter;
-use sage_acp_core::process::{
-    StdinEndpoint, StdoutEndpoint, TreeCapacityPool, TreeControl, TreeExit,
-};
+use sage_acp_core::{IntentSnapshot, Prompt};
+use sage_acp_core::{StdinEndpoint, StdoutEndpoint, TreeCapacityPool, TreeControl, TreeExit};
 use sage_acp_protocol::{
     contract::{ClientIntentId, ProjectGeneration, RuntimeEpoch, SageChatId, SageProjectId},
     intent::ExternalId,
@@ -15,8 +14,7 @@ use sage_acp_runtime::{
     HostPromptIntent, IdleActivationParts, JournalHandle, PreparedProcessWrite, SendCoordinator,
     SqliteAdapterBatchJournal, SystemDriverClock,
 };
-use sage_acp_service::{ipc::IntentSnapshot, transcript_quote::Prompt};
-use sage_acp_store::store::{
+use sage_acp_store::{
     ActivateSessionCommand, CompleteActivationCommand, PrepareTurnCommand, SessionMutation,
 };
 use sage_db::database::Database;
@@ -190,7 +188,7 @@ pub(super) async fn prepare_external_case(
         control,
         owner,
         clock: Arc::new(SystemDriverClock) as Arc<dyn DriverClock>,
-        idle_decoder: sage_acp_core::transport::IncrementalFrameDecoder::new(),
+        idle_decoder: sage_acp_core::IncrementalFrameDecoder::new(),
     };
     let sends = SendCoordinator::new(
         Arc::new(Authority(IntentSnapshot {

@@ -13,7 +13,7 @@ use tokio::{
 };
 
 use crate::state::AppState;
-use sage_workbench_store::project_registry::ProjectRegistryStore;
+use sage_workbench_store::ProjectRegistryStore;
 
 use sage_workspace::search::{
     helper_process,
@@ -227,7 +227,7 @@ mod tests {
 
     use super::*;
     use crate::state::AppState;
-    use sage_workbench_store::project_registry::create::ProjectCreateStore;
+    use sage_workbench_store::ProjectCreateStore;
     use sage_workspace::search::test_support::{execute, request};
 
     #[test]

@@ -3,10 +3,10 @@ use super::{
     test_fixtures::{Fixture, batch, chat, fixture, item, migrated_fixture, project},
     *,
 };
-use sage_acp_core::host::ActivityRole;
+use sage_acp_core::ActivityRole;
 
 use crate::projection::ItemContent;
-use sage_acp_core::prompt::Prompt;
+use sage_acp_core::Prompt;
 use sage_acp_protocol::{
     contract::{
         ClientIntentId, EntityRevision, ProjectGeneration, RequiredText, SafeText, SchemaVersionV1,

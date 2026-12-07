@@ -23,7 +23,7 @@ pub(crate) async fn browser_developer_mode(
     Ok(BrowserDeveloperMode {
         available: AVAILABLE,
         enabled: AVAILABLE && enabled,
-        allowed_methods: sage_browser::developer::allowed_methods(),
+        allowed_methods: sage_browser::allowed_methods(),
     })
 }
 
@@ -37,7 +37,7 @@ pub(crate) async fn browser_set_developer_mode(
     }
     let enabled = tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        sage_browser::developer::with_switch_change(|| {
+        sage_browser::with_switch_change(|| {
             persist_after_revocation(&state.settings, enabled, || {
                 state.acp.end_browser_developer_mode();
             })
@@ -48,12 +48,12 @@ pub(crate) async fn browser_set_developer_mode(
     Ok(BrowserDeveloperMode {
         available: AVAILABLE,
         enabled,
-        allowed_methods: sage_browser::developer::allowed_methods(),
+        allowed_methods: sage_browser::allowed_methods(),
     })
 }
 
 fn persist_after_revocation(
-    settings: &sage_workbench_store::settings_store::SettingsStore,
+    settings: &sage_workbench_store::SettingsStore,
     enabled: bool,
     revoke: impl FnOnce(),
 ) -> Result<bool, String> {

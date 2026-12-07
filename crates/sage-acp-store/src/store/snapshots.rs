@@ -10,9 +10,8 @@ use sage_acp_protocol::{
 };
 use sage_core::limits::DIFFS_PER_TURN;
 
-pub mod read;
-pub mod rows;
-pub use read::read_snapshot;
+pub(crate) mod read;
+pub(crate) mod rows;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FilePairCommand {

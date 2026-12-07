@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::service::{CodexSessionError, codex_operation::ActiveCodexOperation, live_lanes::Lane};
 use sage_acp_runtime::{CoordinatorActivationJournal, RuntimeHost, ZeroProcessProof};
-use sage_acp_store::store::ActivationAbortCategory;
+use sage_acp_store::ActivationAbortCategory;
 
 use super::types::{ActivationAbortIntent, PendingCodexRecovery};
 
@@ -11,7 +11,7 @@ impl Lane<'_> {
         &self,
         abort: &ActivationAbortIntent,
         journal: CoordinatorActivationJournal,
-        token: sage_acp_core::process::ZeroProcessToken,
+        token: sage_acp_core::ZeroProcessToken,
         host: Arc<RuntimeHost>,
         active: Option<ActiveCodexOperation>,
     ) -> Result<(), CodexSessionError> {

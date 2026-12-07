@@ -2,9 +2,10 @@
 
 use std::{future::Future, pin::Pin};
 
+use sage_acp_core::ActivationMode;
 use sage_acp_core::{
-    adapter::{AdapterBatch, AdapterEgress, AdapterEvent, EgressResolution, HarnessAdapter},
-    transport::{FrameWriteOutcome, IncrementalFrameDecoder, OutboundFrame},
+    AdapterBatch, AdapterEgress, AdapterEvent, EgressResolution, FrameWriteOutcome, HarnessAdapter,
+    IncrementalFrameDecoder, OutboundFrame,
 };
 use sage_acp_protocol::{
     contract::{
@@ -15,10 +16,10 @@ use sage_acp_protocol::{
     lifecycle::TurnState,
 };
 use sage_acp_runtime::{
-    ActivationFlush, ActivationIntent, ActivationJournal, ActivationJournalError, ActivationMode,
-    ActivationPump, ActivationReceipt, ActivationTransport,
+    ActivationFlush, ActivationIntent, ActivationJournal, ActivationJournalError, ActivationPump,
+    ActivationReceipt, ActivationTransport,
 };
-use sage_acp_store::store::CompleteActivationCommand;
+use sage_acp_store::CompleteActivationCommand;
 use sage_binding_pi::PiRuntime;
 use sage_test_fixtures::{WireState, execute_with_io};
 use serde_json::{Value, json};

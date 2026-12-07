@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use sage_acp_core::custom_agent::MAX_CUSTOM_ACP_AGENTS;
+use sage_acp_core::MAX_CUSTOM_ACP_AGENTS;
 use sage_acp_protocol::codex_protocol::PINNED_PROTOCOL_IDENTITY;
 use sage_binding_acp::{
     ANTIGRAVITY_BINDING_ID, AntigravityAdmissionUnavailable, AntigravityBindingRegistration,
@@ -8,11 +8,11 @@ use sage_binding_acp::{
     OpenCodeBindingRegistration,
 };
 use sage_binding_codex::{
-    CODEX_BINDING_ID, CODEX_SCHEMA_SHA256, CodexBindingRegistration,
+    CODEX_BINDING_ID, CODEX_SCHEMA_SHA256, CodexAdmissionUnavailable, CodexBindingRegistration,
     startup_codex_binding_registration,
 };
 
-pub mod access;
+pub(crate) mod access;
 mod claude_sdk;
 mod codex;
 #[cfg(all(windows, feature = "fixture", debug_assertions))]
@@ -26,14 +26,12 @@ mod record_root;
 pub use record_root::CodexRootAuthorityStore;
 mod shell_facade;
 pub use shell_facade::{
-    CodexAdmissionUnavailable, ExecutableRefusal, canonical_access_binding_key,
-    check_custom_acp_executable, known_commands, observe_codex_host_present,
-    pi_bridge_checkout_root, prompt_image_bounds, requires_prompt_image_echo_fit,
-    use_pi_bridge_profile_copy,
+    canonical_access_binding_key, check_custom_acp_executable, known_commands,
+    observe_codex_host_present, pi_bridge_checkout_root, prompt_image_bounds,
+    requires_prompt_image_echo_fit, use_pi_bridge_profile_copy,
 };
 mod standard_acp;
 pub(crate) use record::AdmittedBindingRecord;
-pub use record::TitleCapability;
 use record::{Admission, AdmittedBinding, RootPolicy};
 pub use record::{BindingProjectRoot, BindingRecord};
 #[cfg(all(any(test, feature = "test-support"), windows))]
@@ -95,7 +93,7 @@ impl From<RegistryAdmissionUnavailable> for CodexAdmissionUnavailable {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RegistryUnavailable {
     UnknownBinding,
-    Admission(CodexAdmissionUnavailable),
+    Admission(super::CodexAdmissionRefusal),
 }
 
 pub struct BindingRegistry {
@@ -306,9 +304,9 @@ impl BindingRegistry {
         &self,
         binding_id: &str,
     ) -> Result<AdmittedBindingRecord<'_>, RegistryUnavailable> {
-        self.route(binding_id)?
-            .admit()
-            .map_err(|reason| RegistryUnavailable::Admission(reason.into()))
+        self.route(binding_id)?.admit().map_err(|reason| {
+            RegistryUnavailable::Admission(CodexAdmissionUnavailable::from(reason).into())
+        })
     }
 
     pub fn route(&self, binding_id: &str) -> Result<&BindingRecord, RegistryUnavailable> {

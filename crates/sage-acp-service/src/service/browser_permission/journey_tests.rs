@@ -1,11 +1,8 @@
 use super::*;
 use sage_browser::{
-    BrowserAction, BrowserCapability, BrowserCommand, BrowserFailure, BrowserRequest,
-    BrowserResult, BrowserScope, FakeBrowserCapability, FillSecret,
-    permission::{
-        BrowserCapabilityDispatch, BrowserDispatchPermit, BrowserPermissionGate,
-        PendingBrowserResult,
-    },
+    BrowserAction, BrowserCapability, BrowserCapabilityDispatch, BrowserCommand,
+    BrowserDispatchPermit, BrowserFailure, BrowserPermissionGate, BrowserRequest, BrowserResult,
+    BrowserScope, FakeBrowserCapability, FillSecret, PendingBrowserResult,
 };
 use std::sync::{Arc, Mutex};
 
@@ -329,7 +326,7 @@ fn refused_join_leaves_the_user_tab_plain_and_pending_approval_resolvable() {
         let service = Arc::clone(&service);
         let owner = owner.clone();
         std::thread::spawn(move || {
-            use sage_browser::permission::BrowserPermissionDecider;
+            use sage_browser::BrowserPermissionDecider;
             ServiceBrowserPermissionDecider {
                 service: &service,
                 owner,

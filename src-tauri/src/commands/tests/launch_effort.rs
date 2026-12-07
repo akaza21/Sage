@@ -33,7 +33,7 @@ async fn start_with(
     project: &SageProjectId,
     chat: &SageChatId,
     effort: &str,
-) -> Result<sage_acp_service::ipc::AcpMutationResponse, AcpIpcError> {
+) -> Result<sage_acp_service::AcpMutationResponse, AcpIpcError> {
     let page = state
         .acp
         .load_chat_page(project.clone(), chat.clone(), None)
@@ -89,7 +89,7 @@ fn a_drafted_level_the_model_does_not_list_starts_no_session() {
         let started = start_with(&state, &project, &chat, "low").await.unwrap();
         let session = started.projection.current_session_id.unwrap();
         assert_eq!(
-            sage_acp_store::session_config::choices::load(&state.database.connection(), &session)
+            sage_acp_store::load_session_config_choices(&state.database.connection(), &session)
                 .unwrap(),
             [ConfigMutation::Option {
                 config_id: ConfigId::new("configId", "effort").unwrap(),

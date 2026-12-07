@@ -98,7 +98,7 @@ impl AcpService {
 pub struct PreparedActivationProbe(super::session::PreparedActivation);
 
 impl PreparedActivationProbe {
-    pub fn mode(&self) -> &sage_acp_runtime::ActivationMode {
+    pub fn mode(&self) -> &sage_acp_core::ActivationMode {
         &self.0.intent.mode
     }
 }
@@ -107,7 +107,7 @@ impl AcpService {
     pub fn prepare_session_activation_for_test(
         &self,
         admitted: super::registry::AdmittedBindingRecord<'_>,
-        command: sage_acp_store::store::ActivateSessionCommand,
+        command: sage_acp_store::ActivateSessionCommand,
         project_root: super::registry::BindingProjectRoot,
     ) -> Result<PreparedActivationProbe, super::CodexSessionError> {
         self.prepare_session_activation(admitted, command, project_root)

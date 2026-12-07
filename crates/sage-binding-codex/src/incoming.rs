@@ -49,7 +49,7 @@ mod model_catalog;
 use model_catalog::parse_models;
 pub(crate) use model_catalog::parse_reasoning_efforts;
 
-pub(crate) use sage_acp_core::adapter::ResourceMapper;
+pub(crate) use sage_acp_core::ResourceMapper;
 
 pub(crate) const UNPROJECTED_DIAGNOSTIC: &str = "Codex emitted a message Sage does not project";
 
@@ -99,7 +99,7 @@ pub struct DenyResponse {
     pub bytes: Vec<u8>,
 }
 
-pub(crate) use sage_acp_core::adapter::ItemUpdateMode;
+pub(crate) use sage_acp_core::ItemUpdateMode;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IncomingEvent {
@@ -203,12 +203,12 @@ pub enum IngressDisposition {
     DroppedRawReasoning,
     GoalMutationRejected,
     GoalMutationApplied,
-    Controlled(sage_acp_core::goal::NativeRpcReply),
+    Controlled(sage_acp_core::NativeRpcReply),
     UsageUpdated(rate_limits::RateLimitBucket),
     UsageRead(Option<rate_limits::RateLimits>),
     UsageRefused,
     UsageReset,
-    Terminals(Option<sage_acp_core::goal::NativeRpcReply>),
+    Terminals(Option<sage_acp_core::NativeRpcReply>),
     SettingsUpdated {
         model: sage_acp_protocol::intent::ModelId,
         effort: Option<RequiredText<512>>,

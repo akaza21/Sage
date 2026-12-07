@@ -22,8 +22,8 @@ use super::permission_text::{
 };
 use super::{MAX_TRACKED_TOOLS, SdkTranslator, TrackedTool, TurnIds, map_locations};
 use crate::option_admitted;
-use sage_acp_core::adapter::{AdapterEvent, AdapterRuntimeError, ResourceMapper};
-use sage_acp_core::sanitize::normalized_label_text;
+use sage_acp_core::normalized_label_text;
+use sage_acp_core::{AdapterEvent, AdapterRuntimeError, ResourceMapper};
 
 #[derive(Serialize)]
 struct DigestEnvelope<'a> {
@@ -122,9 +122,9 @@ impl SdkTranslator {
                 label: label.clone(),
                 generic_label: generic && ask.title.is_none() && ask.elicitation_title.is_none(),
                 input_summary: command_input.or_else(|| {
-                    spec.command.as_deref().and_then(|c| {
-                        sage_acp_core::command_summary::sanitize_command_summary(c).ok()
-                    })
+                    spec.command
+                        .as_deref()
+                        .and_then(|c| sage_acp_core::sanitize_command_summary(c).ok())
                 }),
                 output_summary: None,
                 locations,

@@ -5,7 +5,7 @@ use std::{
 
 use tokio::sync::Notify;
 
-use sage_acp_store::store::{StoreCommit, StoreError};
+use sage_acp_store::{StoreCommit, StoreError};
 
 use super::{JournalError, now_millis};
 

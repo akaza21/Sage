@@ -22,7 +22,9 @@ use windows_core::{Interface, PWSTR};
 
 use super::super::{BrowserState, lifecycle};
 use super::{INITIAL_BLANK, MAX_PENDING_POPUPS, emit_popup_intent, enqueue_intent};
-use sage_browser::popup_settle::{NewWindowRequest, PopupSettleError, Settlement, settle};
+use sage_browser::{
+    NewWindowRequest, PopupSettleError, PopupSettlement as Settlement, settle_popup as settle,
+};
 
 struct PendingPopup {
     args: ICoreWebView2NewWindowRequestedEventArgs,
@@ -220,7 +222,7 @@ fn prepare(
         .downloads
         .lock()
         .map_err(|error| error.to_string())?
-        .set_provenance(label, sage_browser::downloads::NavigationProvenance::User);
+        .set_provenance(label, sage_browser::NavigationProvenance::User);
     // Hooks go on before SetNewWindow so that SetNewWindow stays the last
     // step that can still fall back without a duplicate tab. `with_webview`
     // runs inline on the main thread, so `block_on` cannot wait on itself.
@@ -233,14 +235,14 @@ struct NativeRequest {
     webview: Option<Webview>,
 }
 
-fn pending_args(id: u64) -> Result<ICoreWebView2NewWindowRequestedEventArgs, String> {
+fn pending_args(id: u64) -> Result<ICoreWebView2NewWindowRequestedEventArgs, PopupSettleError> {
     PENDING
         .with_borrow(|pending| pending.get(&id).map(|popup| popup.args.clone()))
-        .ok_or_else(|| "popup request expired".to_owned())
+        .ok_or(PopupSettleError::RequestExpired)
 }
 
 fn popup_err(error: impl std::fmt::Display) -> PopupSettleError {
-    PopupSettleError(error.to_string())
+    PopupSettleError::Platform(error.to_string())
 }
 
 impl NewWindowRequest for NativeRequest {
@@ -248,7 +250,7 @@ impl NewWindowRequest for NativeRequest {
         let webview = self
             .webview
             .as_ref()
-            .ok_or_else(|| popup_err("popup tab unavailable"))?;
+            .ok_or(PopupSettleError::TabUnavailable)?;
         let (sender, receiver) = mpsc::sync_channel(1);
         let id = self.id;
         webview
@@ -256,22 +258,22 @@ impl NewWindowRequest for NativeRequest {
                 let result = (|| {
                     // SAFETY: `with_webview` runs on the WebView2 UI STA thread with a live controller.
                     let core = unsafe { platform.controller().CoreWebView2() }
-                        .map_err(|e| popup_err(format!("CoreWebView2 failed: {e}")))?;
-                    let args = pending_args(id).map_err(PopupSettleError)?;
+                        .map_err(|e| PopupSettleError::CoreWebView(e.to_string()))?;
+                    let args = pending_args(id)?;
                     // SAFETY: `args` and `core` are live apartment-bound COM interfaces on the same UI STA thread before deferral completion.
                     unsafe { args.SetNewWindow(&core) }
-                        .map_err(|e| popup_err(format!("SetNewWindow failed: {e}")))
+                        .map_err(|e| PopupSettleError::SetNewWindow(e.to_string()))
                 })();
                 let _ = sender.send(result);
             })
             .map_err(popup_err)?;
         receiver
             .try_recv()
-            .map_err(|_| popup_err("popup attach did not run on the main thread"))?
+            .map_err(|_| PopupSettleError::OffMainThread)?
     }
 
     fn set_handled(&mut self) -> Result<(), PopupSettleError> {
-        let args = pending_args(self.id).map_err(PopupSettleError)?;
+        let args = pending_args(self.id)?;
         // SAFETY: `args` is live in thread-local `PENDING` on the UI STA thread before deferral completion.
         unsafe { args.SetHandled(true) }.map_err(popup_err)
     }
@@ -279,7 +281,7 @@ impl NewWindowRequest for NativeRequest {
     fn complete(&mut self) -> Result<(), PopupSettleError> {
         let popup = PENDING
             .with_borrow_mut(|pending| pending.remove(&self.id))
-            .ok_or_else(|| popup_err("deferral already completed"))?;
+            .ok_or(PopupSettleError::DeferralCompleted)?;
         // SAFETY: `popup` was removed from thread-local `PENDING`, so its deferral is completed once on the UI STA thread.
         unsafe { popup.deferral.Complete() }.map_err(popup_err)
     }

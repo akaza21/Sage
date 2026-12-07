@@ -6,11 +6,11 @@ use crate::project_registry::create::ProjectCreateStore;
 use crate::session_events::SessionEventStore;
 use crate::workbench::persistence::store::WorkbenchStore;
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
-use sage_acp_store::store::load_chat_page;
+use sage_acp_store::load_chat_page;
 use sage_db::database::Database;
 use sage_domain::chat::ProjectLayoutRequest;
 
-fn page(database: &Database, project: &str, chat: &str) -> sage_acp_store::projection::AcpChatPage {
+fn page(database: &Database, project: &str, chat: &str) -> sage_acp_store::AcpChatPage {
     load_chat_page(
         &database.connection(),
         SageProjectId::parse(project).unwrap(),

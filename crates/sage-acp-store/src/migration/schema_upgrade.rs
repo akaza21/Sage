@@ -12,8 +12,8 @@ use super::{
     tool_result_fold,
 };
 
-pub mod child_thread;
-pub mod item_kind;
+pub(crate) mod child_thread;
+pub(crate) mod item_kind;
 #[cfg(test)]
 pub(super) use child_thread::{apply_through_v16, build_fresh_v16};
 #[cfg(test)]

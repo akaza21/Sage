@@ -11,6 +11,8 @@ use uuid::Uuid;
 
 use super::*;
 use sage_core::limits::LIMITS;
+use sage_db::database::Database;
+use sage_domain::project::{BootstrapSnapshot, ProjectSwitchRequest};
 
 mod rollback;
 mod switch;

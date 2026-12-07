@@ -31,11 +31,11 @@ async fn run_catalog_page_crossing_turn(
     confirmed_config: bool,
 ) {
     let fixture = prepare_first_turn_fixture().await;
-    let channel = Arc::new(sage_acp_core::config_channel::ConfigChannel::default());
+    let channel = Arc::new(sage_acp_core::ConfigChannel::default());
     channel.reserve(fixture.owner.clone());
-    let mut adapter = sage_acp_core::runtime::NativeRuntime::<
-        sage_acp_core::runtime::NoTitleLane,
-        sage_acp_core::runtime::NoCatalogLane,
+    let mut adapter = sage_acp_core::NativeRuntime::<
+        sage_acp_core::NoTitleLane,
+        sage_acp_core::NoCatalogLane,
     >::new(CodexRuntime::fixture_with_identity(
         Platform::WindowsX86_64,
         [0x11; 32],
@@ -179,7 +179,7 @@ async fn run_catalog_page_crossing_turn(
         WorkerCommand::ObserveSend {
             owner: fixture.owner.clone(),
             turn_id,
-            observation: sage_acp_store::store::SendObservation::CompleteBytes,
+            observation: sage_acp_store::SendObservation::CompleteBytes,
         },
     ] {
         let reply = mailbox.submit_worker(command).unwrap();

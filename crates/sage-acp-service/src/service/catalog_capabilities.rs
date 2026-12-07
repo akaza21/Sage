@@ -3,9 +3,9 @@ use std::sync::Arc;
 use sage_acp_protocol::{intent::CapabilitySnapshotV1, scheduler::RuntimeOwner};
 use sage_db::database::Database;
 
-use sage_acp_core::runtime::CatalogLane;
+use sage_acp_core::CatalogLane;
 use sage_acp_runtime::{ProjectionPublisher, intersect_capabilities};
-use sage_acp_store::store::catalog_capabilities::{CatalogRefresh, refresh_catalog_capabilities};
+use sage_acp_store::{CatalogRefresh, refresh_catalog_capabilities};
 
 pub(crate) struct CatalogCapabilities {
     owner: RuntimeOwner,
@@ -59,7 +59,7 @@ impl CatalogCapabilities {
                 self.stored = Some(advertised);
                 let _ = self
                     .publisher
-                    .publish_committed(crate::ipc::ProjectionChangedV1 {
+                    .publish_committed(sage_acp_core::ProjectionChangedV1 {
                         project_id: self.owner.project_id.clone(),
                         chat_id: self.owner.chat_id.clone(),
                         session_id: self.owner.session_id.clone(),

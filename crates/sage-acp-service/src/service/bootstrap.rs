@@ -8,13 +8,13 @@ use sage_acp_runtime::{
     BoundedThread, JournalError, JournalHandle, JournalLane, ProjectionNotifier,
     ProjectionPublisher, SessionCoordinator,
 };
-use sage_acp_store::store::{DatabaseAcpStore, StoreError, StoreMutation, StoreMutationResult};
+use sage_acp_store::{DatabaseAcpStore, StoreError, StoreMutation, StoreMutationResult};
 use sage_db::database::Database;
 
 use super::{AcpService, CodexAuthManager, CodexDiscoveryManager, ServiceConfiguration};
 
 impl AcpService {
-    pub(super) fn title_settings(&self) -> Option<sage_acp_runtime::chat_title::TitleSettings> {
+    pub(super) fn title_settings(&self) -> Option<sage_acp_core::TitleSettings> {
         self.title_settings.clone()
     }
 
@@ -58,7 +58,7 @@ impl AcpService {
             let mut connection = database
                 .write_connection()
                 .map_err(|_| StoreError::Corrupt("browser recovery storage"))?;
-            sage_acp_store::store::browser_operations::recover_started(
+            sage_acp_store::recover_started_browser_operations(
                 &mut connection,
                 sage_core::time::now_millis(),
             )?;
@@ -70,9 +70,7 @@ impl AcpService {
             .collect();
         if let Some(notifier) = &notifier
             && let Ok(Some(project_id)) =
-                sage_workbench_store::project_registry::ProjectRegistryStore::active_project_id(
-                    &database,
-                )
+                sage_workbench_store::ProjectRegistryStore::active_project_id(&database)
             && let Ok(project_id) = SageProjectId::parse(project_id)
         {
             notifier.set_active_project(project_id);
@@ -90,7 +88,7 @@ impl AcpService {
             file_stages: Arc::new(std::sync::Mutex::new(Default::default())),
             file_stage_reader: Arc::new(tokio::sync::Mutex::new(())),
             browser_permissions: std::sync::Mutex::new(std::collections::HashMap::new()),
-            browser_attachments: sage_browser::attachment::BrowserAttachments::default(),
+            browser_attachments: sage_browser::BrowserAttachments::default(),
             host: configuration.host_config.host,
             agents_mcp: AtomicBool::new(false),
             browser_enabled: AtomicBool::new(false),

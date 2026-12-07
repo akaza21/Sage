@@ -2,17 +2,15 @@ use std::sync::Arc;
 
 use sage_acp_protocol::contract::{SageAgentSessionId, SageChatId, SageProjectId};
 
-pub use crate::error::BrowserTabQueryError;
+pub(crate) use crate::error::BrowserTabQueryError;
 use crate::service::{
     AcpService,
     browser_permission::{BrowserPermissionOwner, ServiceBrowserPermissionDecider},
 };
 use sage_browser::{
-    BrowserCapability, BrowserCommand, BrowserFailure, BrowserRequest, BrowserResult,
-    attachment::AttachmentLease,
-    developer::DeveloperModePolicy,
-    pause,
-    permission::{BrowserCapabilityDispatch, BrowserPermissionGate},
+    AttachmentLease, BrowserCapability, BrowserCapabilityDispatch, BrowserCommand, BrowserFailure,
+    BrowserPermissionGate, BrowserRequest, BrowserResult, DeveloperModePolicy, HAND_BACK_WAIT,
+    PAUSE_POLL, PauseSignals, paused, run_with_pause,
 };
 
 pub trait BrowserSessionContext: Clone + Send + Sync + 'static {
@@ -191,7 +189,7 @@ pub fn with_pause<C: BrowserSessionContext>(
     let owner = service.current_browser_owner(project, chat, session);
     let open_tab = matches!(request.command, BrowserCommand::OpenTab { .. });
     let label = format!("browser-{}", request.scope.tab_id);
-    pause::run_with_pause(
+    run_with_pause(
         attempt,
         |outcome| {
             let declined_by_take_over = !open_tab
@@ -202,9 +200,9 @@ pub fn with_pause<C: BrowserSessionContext>(
                             && &control.project_id == project
                             && &control.chat_id == chat
                     });
-            pause::paused(outcome, declined_by_take_over)
+            paused(outcome, declined_by_take_over)
         },
-        pause::PauseSignals {
+        PauseSignals {
             user_holds: || service.browser_chat_under_user_control(project, chat),
             hand_backs: || service.browser_hand_back_generation(project, chat),
             owner_current: || {
@@ -213,8 +211,8 @@ pub fn with_pause<C: BrowserSessionContext>(
                     .is_some_and(|owner| service.browser_owner_precheck_matches(owner))
             },
         },
-        pause::HAND_BACK_WAIT,
-        pause::POLL,
+        HAND_BACK_WAIT,
+        PAUSE_POLL,
     )
 }
 

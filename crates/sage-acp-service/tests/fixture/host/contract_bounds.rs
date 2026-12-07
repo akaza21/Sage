@@ -1,9 +1,9 @@
 use serde_json::{Value, json};
 
 use crate::generated_cases::FrozenCase;
+use sage_acp_core::Prompt;
 use sage_acp_protocol::intent::{NormalizedPayload, PageCursor, ToolCategory};
 use sage_acp_runtime::{NormalizerInput, normalize, normalized_payload_bytes};
-use sage_acp_service::transcript_quote::Prompt;
 
 pub(crate) const CASE_IDS: &[&str] = &[
     "page-cursor-bytes-512",

@@ -16,7 +16,7 @@ const TIMEOUT: Duration = Duration::from_secs(2);
 const STACK_BYTES: usize = 256 * 1024;
 type Job = Box<dyn FnOnce() + Send>;
 
-pub mod probe;
+pub(crate) mod probe;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Deadline(Instant);
@@ -161,7 +161,7 @@ pub fn acquire(folder: &Path) -> Option<Destination> {
     executor().acquire(folder)
 }
 
-pub fn cleanup_deadline() -> Deadline {
+pub(crate) fn cleanup_deadline() -> Deadline {
     Deadline(Instant::now() + TIMEOUT)
 }
 
@@ -239,7 +239,7 @@ impl Destination {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-pub fn flush() {
+pub(crate) fn flush() {
     let deadline = Instant::now() + Duration::from_secs(10);
     while executor().active.load(Ordering::Acquire) != 0 {
         assert!(Instant::now() < deadline, "destination I/O did not drain");

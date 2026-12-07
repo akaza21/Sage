@@ -1,5 +1,5 @@
 use super::{Admission, AdmittedBindingRecord};
-pub use sage_acp_core::chat_title::TitleCapability;
+use sage_acp_core::TitleCapability;
 
 impl AdmittedBindingRecord<'_> {
     pub(crate) fn title_capability(&self) -> TitleCapability {

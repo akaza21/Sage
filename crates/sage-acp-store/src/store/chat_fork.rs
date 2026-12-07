@@ -258,7 +258,7 @@ pub fn install_fork(
 
 /// The parent of a forked Chat and the parent Turn the fork carries history
 /// through, for the inherited history and the "Continued from chat" link.
-pub fn forked_from(
+pub(crate) fn forked_from(
     connection: &Connection,
     project_id: &SageProjectId,
     chat_id: &SageChatId,

@@ -2,7 +2,7 @@
 use serde_json::Value;
 
 #[cfg(test)]
-use sage_acp_core::adapter::RefusalDetail;
+use sage_acp_core::RefusalDetail;
 #[cfg(test)]
 use sage_acp_protocol::lifecycle::TurnState;
 

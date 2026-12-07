@@ -4,9 +4,9 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::state::AppState;
 use sage_acp_protocol::contract::ProjectGeneration;
-use sage_acp_service::ipc::ACP_PROJECTION_CHANGED_EVENT;
+use sage_acp_service::ACP_PROJECTION_CHANGED_EVENT;
 use sage_db::database::Database;
-use sage_workbench_store::project_registry::ProjectRegistryStore;
+use sage_workbench_store::ProjectRegistryStore;
 
 use self::runtime::{
     PreviewDiscoveryRequest, PreviewDiscoveryResponse, PreviewError, PreviewFailure,
@@ -199,7 +199,7 @@ fn validate_session_owner(
     database: &Database,
     owner: &PreviewProjectionOwner,
 ) -> Result<(), PreviewError> {
-    let admitted = sage_workbench_store::chat_queries::app_preview_session_admitted(
+    let admitted = sage_workbench_store::app_preview_session_admitted(
         database,
         owner.project_id.as_str(),
         owner.chat_id.as_str(),

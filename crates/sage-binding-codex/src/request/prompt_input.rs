@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use super::RequestError;
-use sage_acp_core::prompt::Prompt;
+use sage_acp_core::Prompt;
 
 pub(super) fn prompt_input(prompt: &Prompt) -> Result<Vec<Value>, RequestError> {
     let images = prompt

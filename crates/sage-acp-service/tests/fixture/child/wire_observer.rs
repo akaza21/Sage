@@ -1,8 +1,6 @@
 use serde_json::{Value, json};
 
-use sage_acp_core::transport::{
-    FrameError, IncrementalFrameDecoder, StructuralError, validate_structure,
-};
+use sage_acp_core::{FrameError, IncrementalFrameDecoder, StructuralError, validate_structure};
 use sage_acp_runtime::protocol_failure_requests_tree_exit;
 use sage_core::limits::LIMITS;
 

@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 
 use super::tests::{SESSION, initialized, prompt, success};
 use super::*;
-use sage_acp_core::prompt::Prompt;
+use sage_acp_core::Prompt;
 use sage_acp_protocol::permissions::PermissionDecision;
 
 fn send_prompt(bridge: &mut SdkBridge, id: u64, msg_id: Option<&str>) -> Value {

@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use sage_acp_core::process::BoundedEnvironment;
+use sage_acp_core::BoundedEnvironment;
 use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId, SageRootId};
 use sage_project::ProjectRootAuthority;
 
@@ -34,7 +34,7 @@ fn npm_tree(label: &str) -> (TempTree, PathBuf, PathBuf) {
     (root, shim, manifest)
 }
 
-fn launch_spec(label: &str, shim: &Path, project_dir: &Path) -> sage_acp_core::process::LaunchSpec {
+fn launch_spec(label: &str, shim: &Path, project_dir: &Path) -> sage_acp_core::LaunchSpec {
     let binding = admit(
         profile_for("opencode").expect("OpenCode profile"),
         candidate_from_global_npm_shim(shim, MANIFEST_TEST_VERSION.into()).expect("candidate"),

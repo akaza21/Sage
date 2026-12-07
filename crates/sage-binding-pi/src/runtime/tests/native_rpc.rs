@@ -1,5 +1,5 @@
 use super::*;
-use sage_acp_core::goal::NativeRpcReply;
+use sage_acp_core::NativeRpcReply;
 use sage_acp_protocol::{session_control::SessionControl, usage::UsageState};
 
 fn stats() -> Value {
@@ -216,8 +216,7 @@ fn native_requests_wait_for_pis_session() {
 fn a_rename_reaches_pi_through_the_runtime_wrapper_the_app_uses() {
     let mut pi = fixture_runtime(1);
     ready(&mut pi);
-    let mut runtime: sage_acp_core::runtime::NativeRuntime =
-        sage_acp_core::runtime::NativeRuntime::new(pi);
+    let mut runtime: sage_acp_core::NativeRuntime = sage_acp_core::NativeRuntime::new(pi);
     let control = SessionControl::SetTitle {
         title: RequiredText::new("sessionTitle", "Fix the login flow").unwrap(),
     };

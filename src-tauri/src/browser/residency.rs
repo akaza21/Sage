@@ -5,7 +5,7 @@ use tauri::{AppHandle, Emitter, Manager, Webview};
 use super::{
     BrowserState, BrowserTab, BrowserTabs, lifecycle, platform, platform::BrowserPlatformBridge,
 };
-use sage_browser::history::BrowserHistory;
+use sage_browser::BrowserHistory;
 use sage_core::browser_url::admit_url;
 
 pub(crate) const FREEZE_AFTER: Duration = Duration::from_secs(45);
@@ -149,7 +149,7 @@ impl<T> BrowserTabs<T> {
                 visibility: std::sync::Arc::default(),
                 zoom_percent: saved.zoom_percent,
                 device: super::device::TabDevice::default(),
-                nav: sage_browser::navigation::TabNavigation::restored(
+                nav: sage_browser::TabNavigation::restored(
                     loading,
                     saved.title,
                     saved.favicon,
@@ -297,9 +297,9 @@ pub(crate) async fn ensure_live_tab(
         downloads.set_provenance(
             tab_id,
             if agent {
-                sage_browser::downloads::NavigationProvenance::Agent
+                sage_browser::NavigationProvenance::Agent
             } else {
-                sage_browser::downloads::NavigationProvenance::User
+                sage_browser::NavigationProvenance::User
             },
         );
     }

@@ -1,10 +1,10 @@
 use super::{
     BrowserCapability, BrowserFailure, BrowserRequest, BrowserResponse, BrowserScope, dispatch,
 };
-use sage_acp_core::artifacts::{
+use sage_acp_core::JsonRpcEnvelope;
+use sage_acp_core::{
     ARTIFACT_MCP_FRAME_BYTES, ArtifactCapability, artifact_mcp_tools, is_artifact_tool,
 };
-use sage_acp_core::mcp::JsonRpcEnvelope;
 use sage_core::limits::BROWSER_LIMITS;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -402,4 +402,4 @@ impl<P: BrowserCapability> BrowserMcpServer<P> {
 
 #[cfg(test)]
 mod tests;
-pub mod transport;
+pub(crate) mod transport;

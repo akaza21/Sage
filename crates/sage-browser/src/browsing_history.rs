@@ -8,9 +8,9 @@ use std::{
     time::Duration,
 };
 
-pub use crate::error::BrowsingHistoryError;
-use sage_workbench_store::browser_history::{
-    Cursor, HistoryDb, HistoryHighlights, VisitPage, Write, Writer,
+pub(crate) use crate::error::BrowsingHistoryError;
+use sage_workbench_store::{
+    Cursor, HistoryDb, HistoryHighlights, HistoryWrite as Write, HistoryWriter as Writer, VisitPage,
 };
 
 pub const FILE_NAME: &str = "browsing-history.db";

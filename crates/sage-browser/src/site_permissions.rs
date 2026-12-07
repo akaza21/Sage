@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-pub use crate::error::{SitePermissionError, SitePermissionStoreError};
+pub(crate) use crate::error::{SitePermissionError, SitePermissionStoreError};
 use sage_core::browser_url::admit_url;
 
 pub const MAX_SITE_PERMISSIONS: usize = 256;

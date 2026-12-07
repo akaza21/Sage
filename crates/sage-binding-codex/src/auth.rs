@@ -5,10 +5,7 @@ use crate::{
     incoming::{IncomingEvent, IngressDisposition},
     state::CodexAdapter,
 };
-use sage_acp_core::{
-    adapter::NoResources,
-    transport::{Frame, OutboundFrame},
-};
+use sage_acp_core::{Frame, NoResources, OutboundFrame};
 use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId};
 use sage_core::limits::LIMITS;
 
@@ -24,10 +21,11 @@ mod runner;
 mod transport;
 pub use api_key::NativeApiKey;
 pub use browser::NativeBrowser;
-pub use notification::{CodexAuthMode, CodexAuthNotification};
+pub(crate) use notification::{CodexAuthMode, CodexAuthNotification};
+pub(crate) use runner::{AuthBrowser, AuthTransport};
 pub use runner::{
-    AuthBrowser, AuthTransport, CodexAuthDeadline, CodexAuthOutcome, run_account_protocol,
-    run_api_key_protocol, run_login_protocol, run_logout_protocol,
+    CodexAuthDeadline, CodexAuthOutcome, run_account_protocol, run_api_key_protocol,
+    run_login_protocol, run_logout_protocol,
 };
 pub use transport::ProductionAuthTransport;
 

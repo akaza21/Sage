@@ -1,4 +1,4 @@
-use sage_acp_core::adapter::{AdapterRuntimeError, EgressResolution};
+use sage_acp_core::{AdapterRuntimeError, EgressResolution};
 
 use super::super::super::request::RequestKind;
 use super::super::{CodexRuntime, support::map_adapter};

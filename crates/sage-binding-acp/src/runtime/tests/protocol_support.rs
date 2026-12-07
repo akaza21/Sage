@@ -7,13 +7,9 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use sage_acp_core::{
-    adapter::{
-        AdapterBatch, AdapterCommand, AdapterEvent, AdapterRuntimeError, HarnessAdapter,
-        ResourceMapper,
-    },
-    config_channel::ConfigChannel,
-    runtime::{NativeRuntime, RuntimeFactory},
-    test_support::{json_frame, prompt_command},
+    AdapterBatch, AdapterCommand, AdapterEvent, AdapterRuntimeError, ConfigChannel, HarnessAdapter,
+    NativeRuntime, ResourceMapper, RuntimeFactory, test_support::json_frame,
+    test_support::prompt_command,
 };
 use sage_acp_protocol::{
     access_mode::SessionAccessMode,

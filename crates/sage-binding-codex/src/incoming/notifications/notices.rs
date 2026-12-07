@@ -3,7 +3,7 @@ use std::fmt::Write as _;
 use serde_json::{Map, Value};
 
 use crate::state::{ScopedExternalId, WarningKind};
-use sage_acp_core::redaction::text::{clip_display as clip, neutralized};
+use sage_acp_core::{clip_display as clip, neutralized};
 use sage_acp_protocol::{
     contract::RequiredText,
     intent::session_event::{

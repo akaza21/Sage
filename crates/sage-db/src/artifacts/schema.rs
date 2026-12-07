@@ -10,7 +10,8 @@ use sage_core::error::{AppError, AppResult};
 use crate::error::SqliteResultExt;
 use sage_core::files::reject_path_alias;
 
-use super::types::{ArtifactKind, MAX_SEGMENT_BYTES, validate_artifact_id, validate_path_segment};
+use super::types::{validate_artifact_id, validate_path_segment};
+use sage_core::artifacts::{ArtifactKind, MAX_SEGMENT_BYTES};
 
 pub(super) const SCHEMA_SQL: &str = "
 CREATE TABLE IF NOT EXISTS chat_artifacts (

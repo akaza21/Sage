@@ -5,8 +5,7 @@ use serde_json::{Value, json};
 use super::{FILE, Fact, Mapper, NEW_TEXT, OLD_TEXT, STEER, STEER_CLIENT_ID, Scenario, frame};
 use crate::transcript_quote::Prompt;
 use sage_acp_core::{
-    adapter::{AdapterCommand, AdapterEgress, EgressResolution, HarnessAdapter},
-    runtime::RuntimeFactory,
+    AdapterCommand, AdapterEgress, EgressResolution, HarnessAdapter, RuntimeFactory,
 };
 use sage_acp_protocol::{
     access_mode::SessionAccessMode,
@@ -16,10 +15,8 @@ use sage_acp_protocol::{
     },
 };
 use sage_binding_acp::{
-    AntigravityBindingRegistration, StandardAcpBindingSource, StandardAcpRuntimeFactory,
-    custom_executable::write_test_executable,
-    profile_for,
-    translator::{AdapterEvent, StandardAcpTranslator},
+    AntigravityBindingRegistration, StandardAcpBindingSource, StandardAcpEvent as AdapterEvent,
+    StandardAcpRuntimeFactory, StandardAcpTranslator, profile_for, write_test_executable,
 };
 use sage_project::ProjectRootAuthority;
 

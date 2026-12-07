@@ -1,4 +1,4 @@
-use sage_acp_core::adapter::{AdapterCommand, HarnessAdapter, ResourceMapper};
+use sage_acp_core::{AdapterCommand, HarnessAdapter, ResourceMapper};
 use sage_acp_protocol::{
     contract::{RequiredText, RuntimeEpoch, SageAgentSessionId, SageServerRequestId, SageTurnId},
     lifecycle::ServerRequestState,

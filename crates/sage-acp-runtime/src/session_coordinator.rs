@@ -1,15 +1,15 @@
 use std::sync::Arc;
 
-use sage_acp_core::process::ZeroProcessToken;
-use sage_acp_core::projection_events::ProjectionChangedV1;
+use sage_acp_core::ProjectionChangedV1;
+use sage_acp_core::ZeroProcessToken;
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId},
     lifecycle::TurnTerminalOutcome,
     scheduler::{RuntimeOwner, Scheduler, SchedulerError, TreeLease},
 };
 #[cfg(any(test, all(windows, feature = "fixture")))]
-use sage_acp_store::store::FailActivationCommand;
-use sage_acp_store::store::{
+use sage_acp_store::FailActivationCommand;
+use sage_acp_store::{
     ActivateSessionCommand, CloseSessionCommand, CompleteActivationCommand, FinalizeCloseCommand,
     ParkSessionCommand, RecoverRuntimeCommand, SessionMutation, StartSessionCommand, StoreCommit,
     StoreError, StoreMutation, StoreMutationResult,
@@ -72,8 +72,7 @@ pub struct SessionTreeLease {
     owner: RuntimeOwner,
     tree: Option<TreeLease>,
     #[cfg(feature = "fixture")]
-    characterization_observation:
-        Option<sage_acp_core::characterization_observation::CharacterizationObservation>,
+    characterization_observation: Option<sage_acp_core::CharacterizationObservation>,
 }
 
 pub struct ActivationFailure {
@@ -306,7 +305,7 @@ mod tests {
         intent::{BindingId, ExternalId, ModelId},
         lifecycle::SessionState,
     };
-    use sage_acp_store::store::{
+    use sage_acp_store::{
         AbortActivationCommand, AcpStore, ActivationAbortCategory, MutationDisposition, StoreCommit,
     };
 
@@ -903,7 +902,7 @@ mod tests {
             result: Ok(StoreCommit {
                 projection_revision,
                 results: vec![StoreMutationResult::Recovery(
-                    sage_acp_store::recovery::RecoveryReport {
+                    sage_acp_store::RecoveryReport {
                         recovered_sessions,
                         terminal_turn: None,
                         projection_revision: Some(projection_revision),

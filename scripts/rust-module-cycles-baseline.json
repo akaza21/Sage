@@ -1,5 +1,5 @@
 {
-  "total": 151,
+  "total": 133,
   "crates": {
     "sage": {
       "count": 17,
@@ -175,23 +175,8 @@
       ]
     },
     "sage-browser": {
-      "count": 19,
+      "count": 4,
       "pairs": [
-        "sage_browser::attachment::agent <-> sage_browser::attachment::control",
-        "sage_browser::attachment::agent <-> sage_browser::attachment::developer",
-        "sage_browser::attachment::agent <-> sage_browser::attachment::pinned",
-        "sage_browser::attachment::agent <-> sage_browser::attachment::popup",
-        "sage_browser::attachment::agent <-> sage_browser::attachment::resources",
-        "sage_browser::attachment::control <-> sage_browser::attachment::developer",
-        "sage_browser::attachment::control <-> sage_browser::attachment::pinned",
-        "sage_browser::attachment::control <-> sage_browser::attachment::popup",
-        "sage_browser::attachment::control <-> sage_browser::attachment::resources",
-        "sage_browser::attachment::developer <-> sage_browser::attachment::pinned",
-        "sage_browser::attachment::developer <-> sage_browser::attachment::popup",
-        "sage_browser::attachment::developer::command <-> sage_browser::attachment::developer::session",
-        "sage_browser::attachment::pinned <-> sage_browser::attachment::popup",
-        "sage_browser::attachment::pinned <-> sage_browser::attachment::resources",
-        "sage_browser::attachment::popup <-> sage_browser::attachment::resources",
         "sage_browser::bounds <-> sage_browser::contract",
         "sage_browser::contract <-> sage_browser::pinned_error",
         "sage_browser::contract <-> sage_browser::redact",
@@ -249,12 +234,8 @@
       "pairs": []
     },
     "sage-workbench-store": {
-      "count": 3,
-      "pairs": [
-        "sage_workbench_store::chat::archive <-> sage_workbench_store::workbench::persistence",
-        "sage_workbench_store::chat::lifecycle <-> sage_workbench_store::workbench::persistence",
-        "sage_workbench_store::workbench::persistence::bootstrap <-> sage_workbench_store::workbench::persistence::store"
-      ]
+      "count": 0,
+      "pairs": []
     },
     "sage-workspace": {
       "count": 2,

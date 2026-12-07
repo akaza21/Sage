@@ -27,17 +27,15 @@ where
             let method = self
                 .idle_decoder
                 .take_rejected_method()
-                .or_else(|| sage_acp_core::transport::extract_wire_tag(chunk));
-            AdapterPumpError::Frame(sage_acp_core::transport::FrameFailure::from_transport(
-                error, method,
-            ))
+                .or_else(|| sage_acp_core::extract_wire_tag(chunk));
+            AdapterPumpError::Frame(sage_acp_core::FrameFailure::from_transport(error, method))
         })?;
         let mut nonfatal_refusal = None;
         loop {
             if let Some(id) = self.idle_decoder.take_oversize_id() {
                 self.parts.accept_oversized_response(id).map_err(|_| {
-                    AdapterPumpError::Frame(sage_acp_core::transport::FrameFailure::kind_only(
-                        sage_acp_core::transport::FrameFailureKind::OversizedAnswer,
+                    AdapterPumpError::Frame(sage_acp_core::FrameFailure::kind_only(
+                        sage_acp_core::FrameFailureKind::OversizedAnswer,
                     ))
                 })?;
                 if !self.parts.child_read_pending() {
@@ -53,7 +51,7 @@ where
                             .map_err(|_| {
                                 log_idle_frame_rejection(&frame, "invalid-structure");
                                 AdapterPumpError::Frame(
-                                    sage_acp_core::transport::FrameFailure::from_structure(
+                                    sage_acp_core::FrameFailure::from_structure(
                                         structural_error,
                                         &frame,
                                         self.parts.frame_rejection_note(),
@@ -70,7 +68,7 @@ where
                     {
                         self.parts.receive_command_update(&frame).map_err(|_| {
                             AdapterPumpError::Frame(
-                                sage_acp_core::transport::FrameFailure::from_command_update(
+                                sage_acp_core::FrameFailure::from_command_update(
                                     &frame,
                                     self.parts.frame_rejection_note(),
                                 ),
@@ -86,21 +84,19 @@ where
                                 return Err(error);
                             }
                         }
-                        Err(
-                            sage_acp_core::adapter::AdapterRuntimeError::ConfigMutationRejected,
-                        ) => {
+                        Err(sage_acp_core::AdapterRuntimeError::ConfigMutationRejected) => {
                             nonfatal_refusal = Some(crate::NonfatalRefusal::ConfigMutation);
                         }
                         Err(
-                            sage_acp_core::adapter::AdapterRuntimeError::BatchBytes
-                            | sage_acp_core::adapter::AdapterRuntimeError::BatchCount,
+                            sage_acp_core::AdapterRuntimeError::BatchBytes
+                            | sage_acp_core::AdapterRuntimeError::BatchCount,
                         ) => {
                             return Err(AdapterPumpError::BatchCapacity);
                         }
                         Err(_) => {
                             log_idle_frame_rejection(&frame, "adapter-rejected");
                             return Err(AdapterPumpError::Frame(
-                                sage_acp_core::transport::FrameFailure::from_adapter(
+                                sage_acp_core::FrameFailure::from_adapter(
                                     &frame,
                                     self.parts.frame_rejection_note(),
                                 ),
@@ -116,9 +112,7 @@ where
             }
             frame = self.idle_decoder.drain_pending().map_err(|error| {
                 let method = self.idle_decoder.take_rejected_method();
-                AdapterPumpError::Frame(sage_acp_core::transport::FrameFailure::from_transport(
-                    error, method,
-                ))
+                AdapterPumpError::Frame(sage_acp_core::FrameFailure::from_transport(error, method))
             })?;
         }
     }

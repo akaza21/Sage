@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use super::{CodexAuthError, CodexAuthProtocol, CodexAuthRequest, response_result};
-use sage_acp_core::transport::Frame;
+use sage_acp_core::Frame;
 
 const API_KEY_BYTES: usize = 4_096;
 

@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 
 #[cfg(test)]
-use sage_acp_core::harness_discovery::PATH_BYTES_MAX;
-use sage_acp_core::harness_discovery::{authentic_harness_file, path_candidates_for_basename};
+use sage_acp_core::PATH_BYTES_MAX;
+use sage_acp_core::{authentic_harness_file, path_candidates_for_basename};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CodexHostPresence {

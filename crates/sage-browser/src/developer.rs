@@ -1,10 +1,12 @@
 use serde_json::{Map, Value};
 
 use super::BrowserFailure;
-mod screenshot;
-pub use screenshot::ScreenshotCapture;
-mod switch;
-pub use switch::{switch_generation, switch_is_current, with_switch_change};
+pub(crate) mod screenshot;
+pub(crate) use screenshot::ScreenshotCapture;
+pub(crate) mod switch;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use switch::switch_generation;
+pub(crate) use switch::switch_is_current;
 
 const EVALUATE: &[&str] = &[
     "expression",

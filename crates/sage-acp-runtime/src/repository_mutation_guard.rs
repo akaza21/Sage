@@ -1,6 +1,6 @@
 use std::future::Future;
 
-use sage_acp_store::store::repository_pause::{
+use sage_acp_store::{
     RepositoryLeaseOutcome, acquire_repository_lease, clear_repository_lease,
     ensure_registered_roots_within_limit, mark_repository_lease_kept, registered_project_roots,
 };
@@ -11,10 +11,6 @@ use sage_workspace::Workspace;
 use sage_project::{MAX_PROJECTS, MAX_ROOTS_PER_PROJECT};
 
 mod identity;
-
-#[cfg(any(test, feature = "test-support"))]
-pub use sage_acp_store::store::repository_pause::TURN_BLOCKED;
-pub use sage_acp_store::store::repository_pause::{RepositoryPause, project_pause};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RepositoryOperation(&'static str);

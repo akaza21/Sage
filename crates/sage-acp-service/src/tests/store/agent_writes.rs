@@ -4,8 +4,8 @@ use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId, SageRootId, SageTurnId},
     intent::ExternalId,
 };
-use sage_acp_store::store::AdapterStoreOwner;
-use sage_acp_store::store::agent_writes::*;
+use sage_acp_store::AdapterStoreOwner;
+use sage_acp_store::{HEADROOM_PERCENT, LastWrites, last_writes, record_agent_write as record};
 
 const FIRST: &str = "turn-6f9619ff-8b86-4011-b42d-00cf4fc964ff";
 const SECOND: &str = "turn-6f9619ff-8b86-4011-b42d-00cf4fc964fe";

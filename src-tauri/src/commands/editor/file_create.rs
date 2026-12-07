@@ -11,7 +11,7 @@ use sage_domain::file_operations::{
     CreateProjectFileRequest, CreateProjectFileResult, CreateProjectFolderRequest,
     CreateProjectFolderResult, FileCreationOutcome,
 };
-use sage_workbench_store::project_registry::ProjectRegistryStore;
+use sage_workbench_store::ProjectRegistryStore;
 use sage_workspace::Workspace;
 
 const MAX_JAVASCRIPT_SAFE_INTEGER: u64 = 9_007_199_254_740_991;

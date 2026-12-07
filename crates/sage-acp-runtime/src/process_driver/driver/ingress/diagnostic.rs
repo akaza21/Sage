@@ -48,12 +48,10 @@ where
             .and_then(Value::as_object)
             .and_then(|object| object.get("method"))
             .and_then(Value::as_str)
-            .and_then(sage_acp_core::transport::BoundedMethodTag::from_str_sanitized)
+            .and_then(sage_acp_core::BoundedMethodTag::from_str_sanitized)
             .map(|tag| tag.as_str().to_owned())
             .or(error_method)
-            .or_else(|| {
-                sage_acp_core::transport::extract_wire_tag(chunk).map(|tag| tag.as_str().to_owned())
-            });
+            .or_else(|| sage_acp_core::extract_wire_tag(chunk).map(|tag| tag.as_str().to_owned()));
         let id = parsed
             .as_ref()
             .and_then(Value::as_object)

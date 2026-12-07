@@ -1,4 +1,4 @@
-use sage_acp_core::adapter::{AdapterEvent, HarnessAdapter, ResourceMapper};
+use sage_acp_core::{AdapterEvent, HarnessAdapter, ResourceMapper};
 use sage_acp_protocol::{
     intent::{ExternalId, NormalizedPayload},
     lifecycle::TurnState,
@@ -204,7 +204,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                         .is_none_or(|parent| self.exact_turn(parent))
                     && terminal.is_none() =>
             {
-                let sage_acp_core::adapter::AdapterActivityItem {
+                let sage_acp_core::AdapterActivityItem {
                     activity_id,
                     item_id,
                     parent_activity_id,
@@ -377,7 +377,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn latch_frame<T>(
         &mut self,
-        failure: sage_acp_core::transport::FrameFailure,
+        failure: sage_acp_core::FrameFailure,
     ) -> Result<T, AdapterPumpError> {
         self.pending.clear();
         self.teardown = true;

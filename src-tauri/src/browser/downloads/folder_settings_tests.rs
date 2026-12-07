@@ -1,12 +1,12 @@
 use std::path::{Path, PathBuf};
 
-use sage_browser::downloads::{
-    DownloadRegistry, NavigationProvenance,
-    folder::{Plan, admit_folder, folder_of_choice, plan},
+use sage_browser::{
+    DownloadPlan as Plan, DownloadRegistry, NavigationProvenance,
+    admit_download_folder as admit_folder, folder_of_choice, plan_download as plan,
 };
 
 use crate::commands::settings::browser_download_folder::{remember_first_choice, remember_folder};
-use sage_workbench_store::settings_store::SettingsStore;
+use sage_workbench_store::SettingsStore;
 
 struct Scratch(
     PathBuf,

@@ -1,7 +1,7 @@
 use super::*;
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
-use sage_browser::{BrowserScope, attachment::BrowserAttachments};
-use sage_workbench_store::settings_store::SettingsStore;
+use sage_browser::{BrowserAttachments, BrowserScope};
+use sage_workbench_store::SettingsStore;
 use std::sync::{Arc, Mutex};
 
 #[test]

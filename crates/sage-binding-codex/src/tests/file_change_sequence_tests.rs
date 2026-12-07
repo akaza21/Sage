@@ -8,7 +8,7 @@ struct TempRoot {
 }
 
 #[cfg(windows)]
-struct LiveMapper(sage_acp_core::resource_mapper::NativeResourceMapper);
+struct LiveMapper(sage_acp_core::NativeResourceMapper);
 
 #[cfg(windows)]
 impl ResourceMapper for LiveMapper {
@@ -16,11 +16,11 @@ impl ResourceMapper for LiveMapper {
         &self,
         absolute_path: &str,
     ) -> Result<SafeResourceRef, sage_acp_protocol::intent::UnavailableResourceReason> {
-        sage_acp_core::adapter::ResourceMapper::map_existing(&self.0, absolute_path)
+        sage_acp_core::ResourceMapper::map_existing(&self.0, absolute_path)
     }
 
     fn map_missing_display(&self, absolute_path: &str) -> Option<SafeResourceRef> {
-        sage_acp_core::adapter::ResourceMapper::map_missing_display(&self.0, absolute_path)
+        sage_acp_core::ResourceMapper::map_missing_display(&self.0, absolute_path)
     }
 }
 
@@ -38,7 +38,7 @@ impl TempRoot {
 
 #[cfg(windows)]
 fn live_mapper(root: &TempRoot) -> LiveMapper {
-    use sage_acp_core::resource_mapper::{ConfiguredResourceRoot, NativeResourceMapper};
+    use sage_acp_core::{ConfiguredResourceRoot, NativeResourceMapper};
 
     LiveMapper(
         NativeResourceMapper::new([ConfiguredResourceRoot {

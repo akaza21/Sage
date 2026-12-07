@@ -44,14 +44,9 @@ fn read_snapshot(
     diff_ref: &DiffRef,
 ) -> Result<SnapshotData, SnapshotReadError> {
     let connection = database.connection();
-    sage_acp_store::store::service_queries::verify_diff_snapshot_owner(
-        &connection,
-        expected_revision,
-        diff_ref,
-    )?;
-    let roots =
-        sage_acp_store::store::service_queries::snapshot_project_roots(&connection, project_id)?;
-    sage_acp_store::store::read_snapshot(&connection, diff_ref, &roots)
+    sage_acp_store::verify_diff_snapshot_owner(&connection, expected_revision, diff_ref)?;
+    let roots = sage_acp_store::snapshot_project_roots(&connection, project_id)?;
+    sage_acp_store::read_snapshot(&connection, diff_ref, &roots)
 }
 
 #[cfg(test)]
@@ -60,7 +55,7 @@ mod tests {
 
     use super::*;
     use sage_acp_protocol::page_admission::PageReadAdmission;
-    use sage_acp_store::store::service_queries::verify_diff_snapshot_owner as verify_current_owner;
+    use sage_acp_store::verify_diff_snapshot_owner as verify_current_owner;
 
     #[test]
     fn snapshot_database_work_does_not_run_on_the_async_executor_thread() {

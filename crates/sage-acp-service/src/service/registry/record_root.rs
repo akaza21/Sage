@@ -1,10 +1,10 @@
 use super::RegistryAdmissionUnavailable;
 use crate::service::project_roots::ProjectRoots;
-use sage_acp_core::resource_mapper::ConfiguredResourceRoot;
+use sage_acp_core::ConfiguredResourceRoot;
 use sage_binding_codex::CodexProjectRootAuthority;
 use sage_core::error::AppError;
 use sage_project::ProjectRootAcquisitionError;
-use sage_workbench_store::project_registry::ProjectRegistryStore;
+use sage_workbench_store::ProjectRegistryStore;
 
 #[derive(Debug, Clone, Copy)]
 pub(super) enum RootPolicy {
@@ -20,7 +20,7 @@ impl RootPolicy {
     }
 }
 
-use sage_acp_core::native_launch::MAX_ADDITIONAL_DIRS;
+use sage_acp_core::MAX_ADDITIONAL_DIRS;
 
 pub struct StandardAcpProjectRoots {
     pub primary: sage_project::ProjectRootAuthority,

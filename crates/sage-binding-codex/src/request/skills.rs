@@ -39,7 +39,7 @@ impl OutgoingRequest {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sage_acp_core::prompt::Prompt;
+    use sage_acp_core::Prompt;
     use sage_acp_protocol::contract::RequiredText;
 
     #[test]

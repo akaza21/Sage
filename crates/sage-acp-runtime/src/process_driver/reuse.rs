@@ -3,18 +3,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 #[cfg(all(any(test, feature = "test-support"), windows, feature = "fixture"))]
-use sage_acp_core::process::ZeroProcessToken;
+use sage_acp_core::ZeroProcessToken;
 
 use crate::{
-    ActiveDispatch, ActiveTurnIntent, AdapterBatchJournal, CompletedPumpParts, PrepareDispatch,
-    PrepareRecovery, ProjectIntentAuthority, SendCoordinator, SessionTreeLease,
+    ActiveDispatch, AdapterBatchJournal, CompletedPumpParts, PrepareDispatch, PrepareRecovery,
+    ProjectIntentAuthority, SendCoordinator, SessionTreeLease,
 };
-use sage_acp_core::{
-    adapter::{HarnessAdapter, ResourceMapper},
-    process::TreeExit,
-};
+use sage_acp_core::ActiveTurnIntent;
+use sage_acp_core::{HarnessAdapter, ResourceMapper, TreeExit};
 use sage_acp_protocol::scheduler::RuntimeOwner;
-use sage_acp_store::store::PrepareTurnCommand;
+use sage_acp_store::PrepareTurnCommand;
 use sage_process::error::LaunchError;
 
 mod harness_turn;
@@ -131,7 +129,7 @@ where
 }
 
 #[cfg(all(any(test, feature = "test-support"), windows, feature = "fixture"))]
-impl<A, J, R, T, L> ProcessAdapterDriver<A, J, R, T, sage_acp_core::process::TreeControl, L>
+impl<A, J, R, T, L> ProcessAdapterDriver<A, J, R, T, sage_acp_core::TreeControl, L>
 where
     A: HarnessAdapter,
     J: AdapterBatchJournal,
@@ -220,7 +218,7 @@ where
     C: ProcessTreeControl,
     L: TreeLeaseOwner,
 {
-    pub(crate) fn terminal_cursor(&self) -> &sage_acp_store::store::AdapterTurnCursor {
+    pub(crate) fn terminal_cursor(&self) -> &sage_acp_store::AdapterTurnCursor {
         self.completed.terminal_cursor()
     }
 
@@ -302,7 +300,7 @@ where
     T: StdinTransport,
     C: ProcessTreeControl,
 {
-    pub(crate) async fn park_after_zero(&mut self, token: sage_acp_core::process::ZeroProcessToken)
+    pub(crate) async fn park_after_zero(&mut self, token: sage_acp_core::ZeroProcessToken)
     where
         C::ZeroProof: CoordinatorZeroToken,
     {
@@ -319,7 +317,7 @@ where
         };
         let _ = lease
             .park_after_zero_process(
-                sage_acp_store::store::ParkSessionCommand {
+                sage_acp_store::ParkSessionCommand {
                     project_id: self.owner.project_id.clone(),
                     chat_id: self.owner.chat_id.clone(),
                     session_id: self.owner.session_id.clone(),

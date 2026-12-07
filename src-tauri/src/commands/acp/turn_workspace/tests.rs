@@ -1,9 +1,9 @@
 use super::*;
 use crate::workbench::persistence::store::WorkbenchStore;
 use sage_acp_protocol::{contract::ProjectionRevision, intent::BindingId};
-use sage_acp_store::store::{StartSessionCommand, start_session};
-use sage_workbench_store::chat::lifecycle::create::ChatCreateStore;
-use sage_workbench_store::project_registry::create::ProjectCreateStore;
+use sage_acp_store::{StartSessionCommand, start_session};
+use sage_workbench_store::ChatCreateStore;
+use sage_workbench_store::ProjectCreateStore;
 
 #[tokio::test]
 async fn optional_baseline_releases_transition_before_waiting_and_never_blocks_send_on_capacity() {
@@ -205,7 +205,7 @@ async fn an_archive_during_the_unlocked_capture_fails_the_send_as_stale() {
         matches!(
             relocked,
             Some(AcpIpcError::Conflict {
-                resource: sage_acp_service::ipc::AcpConflictResource::ProjectGeneration,
+                resource: sage_acp_service::AcpConflictResource::ProjectGeneration,
                 ..
             })
         ),
@@ -513,8 +513,8 @@ impl BackgroundTurnFixture {
     }
 
     fn prepare_terminal_process_lost(&self, turn_id: &sage_acp_protocol::contract::SageTurnId) {
-        let mutation = sage_acp_store::store::StoreMutation::ObserveSend {
-            command: sage_acp_store::store::TurnMutationCommand {
+        let mutation = sage_acp_store::StoreMutation::ObserveSend {
+            command: sage_acp_store::TurnMutationCommand {
                 project_id: self.project_id.clone(),
                 chat_id: self.chat_id.clone(),
                 session_id: self.session_id.clone(),
@@ -523,7 +523,7 @@ impl BackgroundTurnFixture {
                 expected_revision: sage_acp_protocol::contract::EntityRevision::ZERO,
                 now_millis: 2,
             },
-            observation: sage_acp_store::store::SendObservation::ProcessLost,
+            observation: sage_acp_store::SendObservation::ProcessLost,
             terminal_reason: None,
         };
         turn_workspace::prepare_terminal(
@@ -542,8 +542,7 @@ impl BackgroundTurnFixture {
             [turn_id.as_str()],
         )
         .unwrap();
-        sage_acp_store::store::workspace_settle::settle_terminal(&tx, self.session_id.as_str())
-            .unwrap();
+        sage_acp_store::settle_terminal(&tx, self.session_id.as_str()).unwrap();
         tx.commit().unwrap();
     }
 
@@ -828,8 +827,8 @@ fn turn_may_have_untracked_workspace_edits(
     chat_id: &str,
     session_id: &str,
     turn_id: &str,
-) -> Result<bool, sage_acp_store::store::StoreError> {
-    let inputs = sage_acp_store::store::workspace_queries::turn_edit_scope_inputs(
+) -> Result<bool, sage_acp_store::StoreError> {
+    let inputs = sage_acp_store::turn_edit_scope_inputs(
         connection, project_id, chat_id, session_id, turn_id,
     )?;
     Ok(turn_workspace::classify_edit_scope(inputs) != turn_workspace::TurnUntrackedEditScope::None)

@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::service::registry::BindingRegistry;
 use sage_acp_runtime::{NotificationSink, ProjectionNotifier};
-use sage_acp_store::store::StoreError;
+use sage_acp_store::StoreError;
 use sage_db::database::Database;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -11,12 +11,11 @@ use sage_binding_codex::CodexBindingRegistration;
 #[cfg(all(windows, feature = "fixture"))]
 use super::CharacterizationBinding;
 use super::{AcpHost, AcpService};
-use sage_acp_runtime::chat_title;
 
 #[derive(Default)]
 pub struct ServiceHostConfig {
     pub host: Option<Arc<dyn AcpHost>>,
-    pub title_settings: Option<chat_title::TitleSettings>,
+    pub title_settings: Option<sage_acp_core::TitleSettings>,
 }
 
 pub(super) struct ServiceConfiguration {

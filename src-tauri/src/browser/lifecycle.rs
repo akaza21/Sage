@@ -1,5 +1,5 @@
 use super::*;
-use sage_browser::teardown::{TeardownQuarantine, UNCERTAIN_CLOSE_PREFIX};
+use sage_browser::{TeardownQuarantine, UNCERTAIN_CLOSE_PREFIX};
 use std::future::Future;
 
 mod close_wait;
@@ -12,8 +12,8 @@ pub(super) use builder::register_tab_hooks;
 pub(super) use builder::{TabEnvironment, open_popup_tab};
 
 fn finish_browser_tab_close(
-    downloads: &Mutex<sage_browser::downloads::DownloadRegistry>,
-    permissions: &Mutex<sage_browser::site_permissions::SitePermissions>,
+    downloads: &Mutex<sage_browser::DownloadRegistry>,
+    permissions: &Mutex<sage_browser::SitePermissions>,
     label: &str,
     revoke: impl FnOnce(&str),
 ) {
@@ -303,9 +303,9 @@ pub(super) async fn open_browser_tab_tracked(
         .set_provenance(
             &label,
             if agent {
-                sage_browser::downloads::NavigationProvenance::Agent
+                sage_browser::NavigationProvenance::Agent
             } else {
-                sage_browser::downloads::NavigationProvenance::User
+                sage_browser::NavigationProvenance::User
             },
         );
     let registration = register_tab_hooks(&app, &webview).await;

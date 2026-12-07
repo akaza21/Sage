@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use sage_acp_core::goal::{NativeRead, NativeRpcIntent, NativeRpcReply, NativeRpcRequest};
+use sage_acp_core::{NativeRead, NativeRpcIntent, NativeRpcReply, NativeRpcRequest};
 use sage_acp_protocol::{
     codex_protocol::{ChildTurn, MAX_ITEMS, MAX_TURNS},
     scheduler::RuntimeOwner,
@@ -137,7 +137,7 @@ fn page_reply(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sage_acp_core::goal::NativeTurnsPage;
+    use sage_acp_core::NativeTurnsPage;
     use sage_acp_protocol::{codex_protocol::ChildItem, lifecycle::ItemLifecycle};
 
     fn turn(id: usize, items: usize) -> ChildTurn {

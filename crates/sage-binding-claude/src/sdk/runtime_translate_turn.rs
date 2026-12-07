@@ -12,14 +12,13 @@ use sha2::{Digest, Sha256};
 use super::super::{bridge::TurnOutcome, tools::ToolSpec};
 use super::{MAX_TRACKED_TOOLS, SdkTranslator, TrackedTool, TurnIds};
 use crate::SIGN_IN_REMEDIATION;
-use sage_acp_core::redaction::text::redact_reply;
-use sage_acp_core::sanitize::{
-    normalized_label_text, sanitized_command_output, sanitized_content_output,
-    sanitized_read_output,
+use sage_acp_core::redact_reply;
+use sage_acp_core::{
+    AdapterEvent, AdapterRuntimeError, RefusalDetail, ResourceMapper, sanitize_command_summary,
 };
 use sage_acp_core::{
-    adapter::{AdapterEvent, AdapterRuntimeError, RefusalDetail, ResourceMapper},
-    command_summary::sanitize_command_summary,
+    normalized_label_text, sanitized_command_output, sanitized_content_output,
+    sanitized_read_output,
 };
 
 pub(in crate::sdk) struct ToolFinishData {
@@ -238,7 +237,7 @@ impl SdkTranslator {
                 });
             }
             TurnOutcome::MaxTokens { detail } => {
-                let formatted = sage_acp_core::error_format::format_provider_error(&detail);
+                let formatted = sage_acp_core::format_provider_error(&detail);
                 let msg = clean_terminal_message(&formatted.headline);
                 out.push(AdapterEvent::TerminalReason {
                     id: identity.turn_id()?,
@@ -255,7 +254,7 @@ impl SdkTranslator {
                 });
             }
             TurnOutcome::MaxTurns { detail } => {
-                let formatted = sage_acp_core::error_format::format_provider_error(&detail);
+                let formatted = sage_acp_core::format_provider_error(&detail);
                 let msg = clean_terminal_message(&formatted.headline);
                 out.push(AdapterEvent::TerminalReason {
                     id: identity.turn_id()?,
@@ -272,7 +271,7 @@ impl SdkTranslator {
                 });
             }
             TurnOutcome::Refusal { detail } => {
-                let formatted = sage_acp_core::error_format::format_provider_error(&detail);
+                let formatted = sage_acp_core::format_provider_error(&detail);
                 let msg = clean_terminal_message(&formatted.headline);
                 out.push(AdapterEvent::TerminalReason {
                     id: identity.turn_id()?,
@@ -289,7 +288,7 @@ impl SdkTranslator {
                 });
             }
             TurnOutcome::Failed { detail } => {
-                let formatted = sage_acp_core::error_format::format_provider_error(&detail);
+                let formatted = sage_acp_core::format_provider_error(&detail);
                 let msg = clean_terminal_message(&formatted.headline);
                 if let Some(ref text) = msg {
                     let err_key = ExternalId::new(

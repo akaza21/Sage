@@ -5,7 +5,7 @@ use super::{
     fork::{Fork, ForkCopy},
     transcript,
 };
-use sage_acp_core::{adapter::AdapterRuntimeError, host::ActivationMode};
+use sage_acp_core::{ActivationMode, AdapterRuntimeError};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SessionLaunch {

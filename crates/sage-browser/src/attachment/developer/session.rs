@@ -1,6 +1,6 @@
-use super::*;
+use super::{DeveloperAccess, DeveloperGrant, TabGrants};
 use crate::BrowserFailure;
-use resources::DeveloperRelease;
+use crate::attachment::types::DeveloperRelease;
 
 impl TabGrants {
     pub(super) fn release_ungranted(&mut self) {

@@ -4,11 +4,9 @@ mod activation;
 mod cancel;
 
 use sage_acp_core::{
-    adapter::{
-        AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, AdapterIdentity,
-        AdapterRuntimeError, EgressResolution, EgressToken, HarnessAdapter, ResourceMapper,
-    },
-    transport::{Frame, OutboundFrame},
+    AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, AdapterIdentity,
+    AdapterRuntimeError, EgressResolution, EgressToken, Frame, HarnessAdapter, OutboundFrame,
+    ResourceMapper,
 };
 use sage_acp_protocol::{
     contract::{RequiredText, RuntimeEpoch, SafeText, SageAgentSessionId},
@@ -350,7 +348,7 @@ impl HarnessAdapter for FixtureAdapter {
     }
     fn unfinished_replies(
         &mut self,
-    ) -> Result<Vec<sage_acp_core::adapter::AdapterEvent>, AdapterRuntimeError> {
+    ) -> Result<Vec<sage_acp_core::AdapterEvent>, AdapterRuntimeError> {
         Ok(Vec::new())
     }
     fn held_batch(&mut self) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {

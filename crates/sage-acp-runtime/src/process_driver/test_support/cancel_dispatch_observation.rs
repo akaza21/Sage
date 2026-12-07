@@ -9,14 +9,14 @@ use std::{
 };
 
 #[cfg(feature = "fixture")]
-use sage_acp_core::{process::TreeExit, prompt::Prompt, transport::IncrementalFrameDecoder};
+use sage_acp_core::{IncrementalFrameDecoder, Prompt, TreeExit};
 #[cfg(feature = "fixture")]
 use sage_acp_protocol::{
     access_mode::SessionAccessMode,
     contract::{ClientIntentId, ProjectGeneration},
 };
 #[cfg(feature = "fixture")]
-use sage_acp_store::store::{DatabaseAcpStore, PrepareTurnCommand, SendObservation};
+use sage_acp_store::{DatabaseAcpStore, PrepareTurnCommand, SendObservation};
 
 #[cfg(any(test, feature = "fixture"))]
 pub(crate) mod support;

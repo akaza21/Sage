@@ -4,7 +4,7 @@ use sage_acp_protocol::{
     intent::{ExternalId, NormalizedPayload, ToolCategory},
     permissions::PermissionIntent,
 };
-use sage_browser::permission::{BrowserPermissionChoice, BrowserPermissionPrompt};
+use sage_browser::{BrowserPermissionChoice, BrowserPermissionPrompt};
 use sha2::{Digest, Sha256};
 
 pub(super) fn local_intent(

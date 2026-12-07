@@ -1,5 +1,5 @@
 use super::*;
-use sage_acp_core::goal::{
+use sage_acp_core::{
     GoalAction, GoalNoticeSink, GoalState, NativeRpcIntent, NativeRpcReply, NativeRpcRequest,
 };
 use sage_acp_protocol::scheduler::RuntimeOwner;
@@ -11,7 +11,7 @@ impl AcpService {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn goal_channel_for_test(&self) -> std::sync::Arc<sage_acp_core::goal::GoalChannel> {
+    pub fn goal_channel_for_test(&self) -> std::sync::Arc<sage_acp_core::GoalChannel> {
         std::sync::Arc::clone(&self.lane_at(0).runtime.goal)
     }
     #[cfg(any(test, feature = "test-support"))]
@@ -31,7 +31,7 @@ impl AcpService {
         &self,
         owner: RuntimeOwner,
         action: GoalAction,
-    ) -> Result<Option<sage_acp_core::goal::GoalCommand>, sage_acp_runtime::HostError> {
+    ) -> Result<Option<sage_acp_core::GoalCommand>, sage_acp_runtime::HostError> {
         let lane = self
             .lane_for(&owner)
             .ok_or(sage_acp_runtime::HostError::Intent)?;
@@ -39,7 +39,7 @@ impl AcpService {
             .runtime
             .for_owner(&owner)
             .map_err(|_| sage_acp_runtime::HostError::Intent)?;
-        let json = sage_acp_store::store::queries::session_capabilities_json(
+        let json = sage_acp_store::session_capabilities_json(
             &self.database.connection(),
             owner.session_id.as_str(),
             owner.project_id.as_str(),
@@ -139,7 +139,7 @@ impl AcpService {
 
 fn goal_reply(
     result: Result<NativeRpcReply, sage_acp_runtime::HostError>,
-) -> Result<Option<sage_acp_core::goal::GoalCommand>, sage_acp_runtime::HostError> {
+) -> Result<Option<sage_acp_core::GoalCommand>, sage_acp_runtime::HostError> {
     match result {
         Ok(NativeRpcReply::GoalApplied) => Ok(None),
         Ok(NativeRpcReply::GoalCommand(command)) => Ok(Some(command)),
@@ -185,7 +185,7 @@ fn fit_goal_to_page_budget(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sage_acp_core::goal::{GoalSnapshot, GoalStatus};
+    use sage_acp_core::{GoalSnapshot, GoalStatus};
     use sage_acp_protocol::contract::{BoundedVec, ProjectionRevision, SafeText};
 
     #[test]

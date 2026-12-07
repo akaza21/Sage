@@ -1,9 +1,6 @@
 use serde_json::{Value, json};
 
-use sage_acp_core::{
-    adapter::AdapterRuntimeError,
-    command_list::{AvailableCommand, CommandDispatch, CommandSource},
-};
+use sage_acp_core::{AdapterRuntimeError, AvailableCommand, CommandDispatch, CommandSource};
 
 pub(in crate::sdk) fn available_commands(
     reply: &Value,
@@ -110,8 +107,11 @@ impl super::SdkBridge {
     pub(in crate::sdk) fn command_catalog_path(
         &self,
         bytes: &[u8],
-    ) -> sage_acp_core::transport::CommandWirePath {
-        use sage_acp_core::transport::CommandWirePath::{Commands, Field, Other, Unread};
+    ) -> sage_acp_core::CommandWirePath {
+        use sage_acp_core::{
+            CommandWirePath::Commands, CommandWirePath::Field, CommandWirePath::Other,
+            CommandWirePath::Unread,
+        };
         let Ok(envelope) = serde_json::from_slice::<CatalogEnvelope>(bytes) else {
             return Other;
         };

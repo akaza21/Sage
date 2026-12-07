@@ -5,7 +5,7 @@ use sage_acp_protocol::{
     permissions::PermissionDecision,
     scheduler::RuntimeOwner,
 };
-use sage_acp_store::store::AdapterTurnCursor;
+use sage_acp_store::AdapterTurnCursor;
 
 use crate::{
     ConfigCompletionSink, HostCancelIntent, HostCloseIntent, HostError, HostPromptIntent,
@@ -15,7 +15,7 @@ use crate::{
 pub trait StubRuntimeEngine: Send + 'static {
     fn begin_native_rpc(
         &mut self,
-        _intent: &sage_acp_core::goal::NativeRpcIntent,
+        _intent: &sage_acp_core::NativeRpcIntent,
         _deadline: Instant,
         completion: NativeRpcCompletionSink,
     ) -> Result<(), HostError> {
@@ -123,7 +123,7 @@ pub struct StubEngine<T>(pub T);
 impl<T: StubRuntimeEngine> RuntimeEngine for StubEngine<T> {
     fn begin_native_rpc(
         &mut self,
-        intent: &sage_acp_core::goal::NativeRpcIntent,
+        intent: &sage_acp_core::NativeRpcIntent,
         deadline: Instant,
         completion: NativeRpcCompletionSink,
     ) -> Result<(), HostError> {

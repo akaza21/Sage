@@ -1,3 +1,3 @@
-pub mod diff_ref;
-pub mod persistence;
-pub mod restore;
+pub(crate) mod diff_ref;
+pub(crate) mod persistence;
+pub(crate) mod restore;

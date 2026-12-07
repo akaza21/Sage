@@ -4,11 +4,8 @@ use sage_acp_protocol::{
     lifecycle::ItemLifecycle,
 };
 use sage_acp_store::{
-    projection::{ItemContent, PlanEntryState},
-    store::{
-        AdapterInboundBatchCommand, AdapterInboundEvent, AdapterStoreOwner, ItemIngressCommand,
-        apply_adapter_inbound_batch, hex_digest, load_chat_page,
-    },
+    AdapterInboundBatchCommand, AdapterInboundEvent, AdapterStoreOwner, ItemContent,
+    ItemIngressCommand, PlanEntryState, apply_adapter_inbound_batch, hex_digest, load_chat_page,
 };
 
 #[test]
@@ -147,10 +144,9 @@ fn apply(
 }
 
 fn store(adapter: &CodexAdapter) -> (rusqlite::Connection, AdapterStoreOwner) {
-    let (connection, _) =
-        sage_acp_store::migration::open_or_migrate(std::path::Path::new(":memory:"))
-            .unwrap()
-            .into_parts();
+    let (connection, _) = sage_acp_store::open_or_migrate(std::path::Path::new(":memory:"))
+        .unwrap()
+        .into_parts();
     connection.execute_batch(&format!(
         "INSERT INTO projects(id,name,created_at,updated_at,last_opened_at) VALUES('project-one','Plan',1,1,1);
          INSERT INTO project_roots(id,project_id,absolute_path,canonical_key,ordinal) VALUES('root-one','project-one','C:/repo','c:/repo',0);

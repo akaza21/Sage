@@ -1,5 +1,5 @@
 use super::{capabilities, *};
-use sage_acp_core::transport::Frame;
+use sage_acp_core::Frame;
 
 impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<A, J, R> {
     pub fn flush_one<T: ActivationTransport>(
@@ -51,10 +51,8 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
             let method = self
                 .decoder
                 .take_rejected_method()
-                .or_else(|| sage_acp_core::transport::extract_wire_tag(chunk));
-            ActivationPumpError::Frame(sage_acp_core::transport::FrameFailure::from_transport(
-                error, method,
-            ))
+                .or_else(|| sage_acp_core::extract_wire_tag(chunk));
+            ActivationPumpError::Frame(sage_acp_core::FrameFailure::from_transport(error, method))
         })?;
         self.decoder_frame_aligned = match &frame {
             Some(_) => !self.decoder.has_pending_input(),
@@ -72,9 +70,7 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
             self.decoder_frame_aligned = false;
             self.fail_closed();
             let method = self.decoder.take_rejected_method();
-            ActivationPumpError::Frame(sage_acp_core::transport::FrameFailure::from_transport(
-                error, method,
-            ))
+            ActivationPumpError::Frame(sage_acp_core::FrameFailure::from_transport(error, method))
         })?;
         if frame.is_some() && !self.decoder.has_pending_input() {
             self.decoder_frame_aligned = true;
@@ -91,9 +87,7 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
             self.decoder_frame_aligned = false;
             self.fail_closed();
             let method = self.decoder.take_rejected_method();
-            ActivationPumpError::Frame(sage_acp_core::transport::FrameFailure::from_transport(
-                error, method,
-            ))
+            ActivationPumpError::Frame(sage_acp_core::FrameFailure::from_transport(error, method))
         })?;
         self.decoder_frame_aligned = !self.decoder.has_pending_input();
         self.accept_optional(frame, now_millis).await
@@ -119,13 +113,13 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
                 self.adapter
                     .ingest_decoded(&frame, decoded, &self.resources)
                     .map_err(|error| {
-                        if error == sage_acp_core::adapter::AdapterRuntimeError::ApprovalBridgeUnavailable {
+                        if error == sage_acp_core::AdapterRuntimeError::ApprovalBridgeUnavailable {
                             self.fail_closed_at(ActivationStartupStep::ApprovalBridge);
                         } else {
                             self.fail_closed();
                         }
-                        if error == sage_acp_core::adapter::AdapterRuntimeError::Frame {
-                            ActivationPumpError::Frame(sage_acp_core::transport::FrameFailure::from_adapter(
+                        if error == sage_acp_core::AdapterRuntimeError::Frame {
+                            ActivationPumpError::Frame(sage_acp_core::FrameFailure::from_adapter(
                                 &frame,
                                 self.adapter.frame_rejection_note(),
                             ))
@@ -139,13 +133,11 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
                 .recover_structural_frame(&frame, structural_error, &self.resources)
                 .map_err(|_| {
                     self.fail_closed();
-                    ActivationPumpError::Frame(
-                        sage_acp_core::transport::FrameFailure::from_structure(
-                            structural_error,
-                            &frame,
-                            self.adapter.frame_rejection_note(),
-                        ),
-                    )
+                    ActivationPumpError::Frame(sage_acp_core::FrameFailure::from_structure(
+                        structural_error,
+                        &frame,
+                        self.adapter.frame_rejection_note(),
+                    ))
                 })?,
         };
         match self.accept_batch(batch, now_millis).await {
@@ -172,7 +164,7 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
 
     async fn accept_batch(
         &mut self,
-        batch: sage_acp_core::adapter::AdapterBatch,
+        batch: sage_acp_core::AdapterBatch,
         now_millis: i64,
     ) -> Result<(), ActivationPumpError> {
         if batch.actual_bytes() > LIMITS.queues.journal_bytes_per_transaction as usize {
@@ -279,7 +271,7 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
 
     fn validate_session_ready(
         &mut self,
-        id: sage_acp_core::adapter::AdapterIdentity,
+        id: sage_acp_core::AdapterIdentity,
         loaded: bool,
     ) -> Result<ActivatedSession, ActivationPumpError> {
         let mode_matches = match &self.intent.mode {

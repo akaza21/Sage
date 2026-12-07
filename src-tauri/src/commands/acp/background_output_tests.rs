@@ -1,6 +1,6 @@
 use super::*;
 use rusqlite::params;
-use sage_acp_core::background_output::{file_identity, remember};
+use sage_acp_core::{file_identity, remember};
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SafeText, SageAgentSessionId, SageChatId, SageProjectId},
     intent::ToolCategory,
@@ -72,7 +72,7 @@ fn a_codex_terminal_reads_its_stored_command_row_from_a_cursor() {
         read_output(&database, &owner(), "proc-unknown", 0),
         Err(OutputReadError::Unknown)
     );
-    sage_acp_core::background_output::forget_session(&thread);
+    sage_acp_core::forget_session(&thread);
     assert_eq!(
         read_output(&database, &owner(), "proc-7", 0),
         Err(OutputReadError::Unknown),
@@ -95,7 +95,7 @@ fn a_session_that_did_not_negotiate_the_read_reads_nothing() {
         read_output(&database, &owner(), "proc-7", 0),
         Err(OutputReadError::Unknown)
     );
-    sage_acp_core::background_output::forget_session(&thread);
+    sage_acp_core::forget_session(&thread);
 }
 
 #[test]
@@ -121,6 +121,6 @@ fn a_claude_task_reads_only_the_file_its_report_named() {
         read_output(&database, &owner(), "task:b1", 0),
         Err(OutputReadError::Changed)
     );
-    sage_acp_core::background_output::forget_session(&session);
+    sage_acp_core::forget_session(&session);
     std::fs::remove_dir_all(directory).unwrap();
 }

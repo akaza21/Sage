@@ -7,15 +7,16 @@ use sage_acp_protocol::scheduler::RuntimeOwner;
 
 use sage_acp_protocol::codex_protocol::{ChildTranscriptSnapshot, MAX_SNAPSHOT_BYTES};
 
-pub mod live;
-pub mod merge;
-pub mod settled;
-pub use live::persist_live_item_in;
-pub use live::persist_turn_status_in;
+pub(crate) mod live;
+pub(crate) mod merge;
+pub(crate) mod settled;
+pub(crate) use live::persist_live_item_in;
+pub(crate) use live::persist_turn_status_in;
 use live::validate_bounds;
 use merge::merge_snapshots;
 pub(crate) use settled::project_settled_children;
-pub use settled::settle_lost_children;
+#[cfg(test)]
+pub(crate) use settled::settle_lost_children;
 
 const MAX_SPAWN_SCAN: i64 = 256;
 

@@ -32,7 +32,7 @@ macro_rules! prompted_turn {
         )
     };
 }
-pub use crate::prompted_turn;
+pub(crate) use crate::prompted_turn;
 
 /// Opens a Turn the harness started on its own: no prompt item, already
 /// running, and correlated, since the harness itself named it. The Turn is its

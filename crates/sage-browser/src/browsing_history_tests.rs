@@ -1,5 +1,5 @@
 use super::*;
-use sage_workbench_store::browser_history::MAX_PAGE;
+use sage_workbench_store::MAX_PAGE;
 
 fn urls(history: &BrowsingHistory, search: &str) -> Vec<String> {
     history

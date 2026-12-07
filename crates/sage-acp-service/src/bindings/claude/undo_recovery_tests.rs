@@ -1,24 +1,25 @@
 use super::*;
+use sage_acp_store::{
+    ParkSessionCommand, PrepareTurnCommand, SendObservation, TurnMutationCommand, UndoneThread,
+    begin_send, ensure_turn_undo_settled, load_chat_page, park_session_after_zero_process,
+    pending_thread_rewind, prepare_turn, record_send_observation, record_turn_undone,
+};
 
 #[test]
 fn a_prompt_that_may_have_been_delivered_after_an_undo_relaunch_retires_the_session() {
     for observation in [
         None,
-        Some(store::SendObservation::CompleteBytes),
-        Some(store::SendObservation::PossibleBytes),
+        Some(SendObservation::CompleteBytes),
+        Some(SendObservation::PossibleBytes),
     ] {
         let chat = Chat::new(true);
         let command = chat.stage(LAST).unwrap();
-        store::record_turn_undone(&mut chat.fixture.database.connection(), &command).unwrap();
-        sage_acp_store::recovery::recover_after_restart(
-            &mut chat.fixture.database.connection(),
-            70,
-        )
-        .unwrap();
+        record_turn_undone(&mut chat.fixture.database.connection(), &command).unwrap();
+        sage_acp_store::recover_after_restart(&mut chat.fixture.database.connection(), 70).unwrap();
         let session = SageAgentSessionId::parse("session-a").unwrap();
         chat.activate(&session, 3, SESSION);
         let prepared = chat.send(session.clone(), 3).unwrap();
-        let mut sending = store::TurnMutationCommand {
+        let mut sending = TurnMutationCommand {
             project_id: chat.fixture.project.clone(),
             chat_id: chat.fixture.chat.clone(),
             session_id: session.clone(),
@@ -27,11 +28,10 @@ fn a_prompt_that_may_have_been_delivered_after_an_undo_relaunch_retires_the_sess
             expected_revision: prepared.turn_revision,
             now_millis: 110,
         };
-        let started =
-            store::begin_send(&mut chat.fixture.database.connection(), sending.clone()).unwrap();
+        let started = begin_send(&mut chat.fixture.database.connection(), sending.clone()).unwrap();
         if let Some(observation) = observation {
             sending.expected_revision = started.revision;
-            store::record_send_observation(
+            record_send_observation(
                 &mut chat.fixture.database.connection(),
                 sending,
                 observation,
@@ -41,8 +41,8 @@ fn a_prompt_that_may_have_been_delivered_after_an_undo_relaunch_retires_the_sess
         assert!(chat.fixture.pending().is_some());
         let reopened =
             crate::test_support::open_database(&chat.fixture.root.join("sage.db")).unwrap();
-        sage_acp_store::recovery::recover_after_restart(&mut reopened.connection(), 120).unwrap();
-        let page = store::load_chat_page(
+        sage_acp_store::recover_after_restart(&mut reopened.connection(), 120).unwrap();
+        let page = load_chat_page(
             &reopened.connection(),
             chat.fixture.project.clone(),
             chat.fixture.chat.clone(),
@@ -68,7 +68,7 @@ fn a_prompt_that_may_have_been_delivered_after_an_undo_relaunch_retires_the_sess
             })
         ));
         assert_eq!(
-            sage_acp_store::recovery::recover_after_restart(&mut reopened.connection(), 130)
+            sage_acp_store::recover_after_restart(&mut reopened.connection(), 130)
                 .unwrap()
                 .recovered_sessions,
             0
@@ -88,9 +88,9 @@ fn a_crash_before_undo_dispatch_keeps_the_turns_files_and_transcript() {
         let transcript = std::fs::read(&chat.transcript).unwrap();
         let command = chat.stage(LAST).unwrap();
         if parked {
-            store::park_session_after_zero_process(
+            park_session_after_zero_process(
                 &mut chat.fixture.database.connection(),
-                store::ParkSessionCommand {
+                ParkSessionCommand {
                     project_id: command.project_id,
                     chat_id: command.chat_id,
                     session_id: command.session_id,
@@ -103,7 +103,7 @@ fn a_crash_before_undo_dispatch_keeps_the_turns_files_and_transcript() {
         }
         let reopened =
             crate::test_support::open_database(&chat.fixture.root.join("sage.db")).unwrap();
-        sage_acp_store::recovery::recover_after_restart(&mut reopened.connection(), 70).unwrap();
+        sage_acp_store::recover_after_restart(&mut reopened.connection(), 70).unwrap();
         assert_eq!(chat.fixture.page_turns(), [LAST, FIRST]);
         assert_eq!(
             std::fs::read_to_string(edited).unwrap(),
@@ -115,7 +115,7 @@ fn a_crash_before_undo_dispatch_keeps_the_turns_files_and_transcript() {
         );
         assert_eq!(std::fs::read(&chat.transcript).unwrap(), transcript);
         assert!(chat.fixture.pending().is_none());
-        store::turn_undo::intent::ensure_settled(
+        ensure_turn_undo_settled(
             &reopened.connection(),
             chat.fixture.project.as_str(),
             chat.fixture.chat.as_str(),
@@ -137,11 +137,11 @@ fn undo_interrupted_after_persisting_the_intent_recovers_on_restart() {
         let chat = Chat::new(true);
         if earlier_cut {
             let command = chat.stage(LAST).unwrap();
-            store::record_turn_undone(&mut chat.fixture.database.connection(), &command).unwrap();
+            record_turn_undone(&mut chat.fixture.database.connection(), &command).unwrap();
         }
         let command = chat.stage(if earlier_cut { FIRST } else { LAST }).unwrap();
         if confirmed {
-            store::record_turn_undone(&mut chat.fixture.database.connection(), &command).unwrap();
+            record_turn_undone(&mut chat.fixture.database.connection(), &command).unwrap();
         }
         let visible = if confirmed || earlier_cut {
             vec![FIRST]
@@ -156,9 +156,9 @@ fn undo_interrupted_after_persisting_the_intent_recovers_on_restart() {
                 if resource == if confirmed { "sessionEpoch" } else { "unsettledUndo" }
         ));
         if parked {
-            store::park_session_after_zero_process(
+            park_session_after_zero_process(
                 &mut chat.fixture.database.connection(),
-                store::ParkSessionCommand {
+                ParkSessionCommand {
                     project_id: chat.fixture.project.clone(),
                     chat_id: chat.fixture.chat.clone(),
                     session_id: session.clone(),
@@ -171,12 +171,12 @@ fn undo_interrupted_after_persisting_the_intent_recovers_on_restart() {
         }
         let reopened =
             crate::test_support::open_database(&chat.fixture.root.join("sage.db")).unwrap();
-        sage_acp_store::recovery::recover_after_restart(&mut reopened.connection(), 70).unwrap();
+        sage_acp_store::recover_after_restart(&mut reopened.connection(), 70).unwrap();
         if !confirmed {
             assert_eq!(chat.fixture.page_turns(), visible);
-            let pending = earlier_cut.then(|| (LAST.to_owned(), store::UndoneThread::Cut));
+            let pending = earlier_cut.then(|| (LAST.to_owned(), UndoneThread::Cut));
             assert_eq!(chat.fixture.pending(), pending);
-            let page = store::load_chat_page(
+            let page = load_chat_page(
                 &reopened.connection(),
                 chat.fixture.project.clone(),
                 chat.fixture.chat.clone(),
@@ -187,7 +187,7 @@ fn undo_interrupted_after_persisting_the_intent_recovers_on_restart() {
                 page.current_session_id.is_none(),
                 "uncertain session is retired"
             );
-            store::turn_undo::intent::ensure_settled(
+            ensure_turn_undo_settled(
                 &reopened.connection(),
                 chat.fixture.project.as_str(),
                 chat.fixture.chat.as_str(),
@@ -202,7 +202,7 @@ fn undo_interrupted_after_persisting_the_intent_recovers_on_restart() {
             continue;
         }
         assert_eq!(chat.fixture.page_turns(), [FIRST]);
-        let rewind = store::pending_thread_rewind(&reopened.connection(), "session-a")
+        let rewind = pending_thread_rewind(&reopened.connection(), "session-a")
             .unwrap()
             .unwrap();
         assert_eq!(rewind.cut_at.as_deref(), Some(REPLY));
@@ -215,7 +215,7 @@ fn undo_interrupted_after_persisting_the_intent_recovers_on_restart() {
         std::fs::remove_file(&chat.transcript).unwrap();
         assert!(launch().is_err());
         assert!(
-            store::pending_thread_rewind(&reopened.connection(), "session-a")
+            pending_thread_rewind(&reopened.connection(), "session-a")
                 .unwrap()
                 .is_some()
         );
@@ -224,7 +224,7 @@ fn undo_interrupted_after_persisting_the_intent_recovers_on_restart() {
         chat.activate(&session, 3, SESSION);
         chat.send(session, 3).unwrap();
         assert!(
-            store::pending_thread_rewind(&reopened.connection(), "session-a")
+            pending_thread_rewind(&reopened.connection(), "session-a")
                 .unwrap()
                 .is_some()
         );
@@ -249,9 +249,9 @@ fn undo_interrupted_after_persisting_the_intent_recovers_on_restart() {
         )
         .unwrap();
         if parked {
-            store::park_session_after_zero_process(
+            park_session_after_zero_process(
                 &mut fixture.database.connection(),
-                store::ParkSessionCommand {
+                ParkSessionCommand {
                     project_id: fixture.project.clone(),
                     chat_id: fixture.chat.clone(),
                     session_id: owner.session_id.clone(),
@@ -263,18 +263,18 @@ fn undo_interrupted_after_persisting_the_intent_recovers_on_restart() {
             .unwrap();
         }
         let reopened = crate::test_support::open_database(&fixture.root.join("sage.db")).unwrap();
-        sage_acp_store::recovery::recover_after_restart(&mut reopened.connection(), 70).unwrap();
+        sage_acp_store::recover_after_restart(&mut reopened.connection(), 70).unwrap();
         assert_eq!(fixture.page_turns(), [FIRST]);
-        store::turn_undo::intent::ensure_settled(
+        ensure_turn_undo_settled(
             &reopened.connection(),
             fixture.project.as_str(),
             fixture.chat.as_str(),
         )
         .unwrap();
         let revision = fixture.revision();
-        let send = store::prepare_turn(
+        let send = prepare_turn(
             &mut reopened.connection(),
-            store::PrepareTurnCommand {
+            PrepareTurnCommand {
                 project_id: fixture.project.clone(),
                 project_generation: ProjectGeneration::new(1).unwrap(),
                 chat_id: fixture.chat.clone(),

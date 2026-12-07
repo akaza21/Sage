@@ -9,13 +9,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sage_acp_core::transport::{FrameWriteOutcome, OutboundFrame};
 #[cfg(feature = "fixture")]
 use sage_acp_core::{
-    adapter::{AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, EgressToken},
-    intent_validation::IntentSnapshot,
-    process::TreeExit,
+    AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, EgressToken, IntentSnapshot,
+    TreeExit,
 };
+use sage_acp_core::{EgressTransport, FrameWriteOutcome, OutboundFrame};
 #[cfg(feature = "fixture")]
 use sage_acp_protocol::{access_mode::SessionAccessMode, contract::SageTurnId};
 use sage_acp_protocol::{
@@ -26,13 +25,10 @@ use sage_acp_protocol::{
     scheduler::{RuntimeOwner, Scheduler},
 };
 #[cfg(feature = "fixture")]
-use sage_acp_store::store::PrepareTurnCommand;
+use sage_acp_store::PrepareTurnCommand;
 use sage_acp_store::{
-    project_seed,
-    store::{
-        AcpStore, ActivateSessionCommand, CompleteActivationCommand, SessionMutation,
-        StartSessionCommand, load_chat_page,
-    },
+    AcpStore, ActivateSessionCommand, CompleteActivationCommand, SessionMutation,
+    StartSessionCommand, load_chat_page,
 };
 use sage_db::{database::Database, error::SqliteResultExt};
 #[cfg(feature = "fixture")]
@@ -44,7 +40,7 @@ use super::super::super::{DriverMailbox, ProcessTreeControl};
 #[cfg(feature = "fixture")]
 use crate::ProjectIntentAuthority;
 use crate::{
-    ActivationJournal, BoundedThread, CoordinatorActivationJournal, EgressTransport, JournalHandle,
+    ActivationJournal, BoundedThread, CoordinatorActivationJournal, JournalHandle,
     ProjectionMailbox, SessionCoordinator,
 };
 
@@ -88,7 +84,7 @@ pub(super) fn cancel_adapter(
 }
 
 #[cfg(feature = "fixture")]
-pub(crate) use sage_acp_core::adapter::NoResources as Mapper;
+pub(crate) use sage_acp_core::NoResources as Mapper;
 
 pub(crate) struct CancelTransport {
     pub(crate) writes: Arc<AtomicUsize>,
@@ -422,10 +418,10 @@ pub(crate) fn seed_project(database: &Database, root: &Path) -> String {
     let now = sage_core::time::now_millis();
     let mut connection = database.write_connection().unwrap();
     let transaction = connection.transaction().db().unwrap();
-    project_seed::insert_project_row(&transaction, &project_id, "Project", now).unwrap();
-    project_seed::insert_root(&transaction, &project_id, &root_id, &root, 0).unwrap();
-    project_seed::seed_empty_project(&transaction, &project_id, Some(&root_id), now).unwrap();
-    project_seed::seed_chat_in(&transaction, &project_id, None, now).unwrap();
+    sage_acp_store::insert_project_row(&transaction, &project_id, "Project", now).unwrap();
+    sage_acp_store::insert_root(&transaction, &project_id, &root_id, &root, 0).unwrap();
+    sage_acp_store::seed_empty_project(&transaction, &project_id, Some(&root_id), now).unwrap();
+    sage_acp_store::seed_chat_in(&transaction, &project_id, None, now).unwrap();
     transaction.commit().db().unwrap();
     project_id
 }

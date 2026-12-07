@@ -47,7 +47,7 @@ fn queued_steer_overtaken_by_cancel_never_writes() {
             WorkerCommand::ObserveSend {
                 owner: live.owner.clone(),
                 turn_id: turn_id.clone(),
-                observation: sage_acp_store::store::SendObservation::CompleteBytes,
+                observation: sage_acp_store::SendObservation::CompleteBytes,
             },
         )
         .await;

@@ -1,5 +1,8 @@
-use super::*;
 use std::time::{Duration, Instant};
+
+use sage_acp_protocol::contract::{SageChatId, SageProjectId};
+
+use super::{AttachmentLease, BrowserAttachments};
 
 pub(super) const AGENT_ACTION_WINDOW: Duration = Duration::from_secs(2);
 
@@ -209,6 +212,9 @@ impl BrowserAttachments {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::BrowserScope;
+    use crate::attachment::control::AgentControl;
+    use crate::attachment::types::{MAX_AGENT_TABS_PER_SESSION, MAX_POPUP_TABS_PER_SESSION};
 
     fn ids() -> (SageProjectId, SageChatId) {
         (

@@ -15,7 +15,7 @@ pub fn startup_codex_binding_registration() -> CodexBindingRegistration {
 
 pub fn admit_discovered_codex_with_config_dir(
     registration: &CodexBindingRegistration,
-    candidate: Option<sage_acp_core::harness_discovery::InstalledHarness>,
+    candidate: Option<sage_acp_core::InstalledHarness>,
     config_dir: Option<&str>,
 ) -> bool {
     admit_discovered_codex_with_inputs(
@@ -29,19 +29,17 @@ pub fn admit_discovered_codex_with_config_dir(
 
 fn admit_discovered_codex_with_inputs(
     registration: &CodexBindingRegistration,
-    candidate: Option<sage_acp_core::harness_discovery::InstalledHarness>,
+    candidate: Option<sage_acp_core::InstalledHarness>,
     inputs: Arc<dyn ObservedLaunchInputs>,
 ) -> bool {
     candidate.is_some_and(|candidate| {
-        sage_acp_core::harness_discovery::revalidate_harness_version(
-            candidate.id,
-            &candidate.executable,
+        sage_acp_core::revalidate_harness_version(candidate.id, &candidate.executable).is_some_and(
+            |version| {
+                registration
+                    .authenticate_observed_with_inputs(candidate.executable, version, inputs)
+                    .is_ok()
+            },
         )
-        .is_some_and(|version| {
-            registration
-                .authenticate_observed_with_inputs(candidate.executable, version, inputs)
-                .is_ok()
-        })
     })
 }
 
@@ -99,7 +97,7 @@ mod tests {
 
         assert!(admit_discovered_codex_with_inputs(
             &registration,
-            Some(sage_acp_core::harness_discovery::InstalledHarness {
+            Some(sage_acp_core::InstalledHarness {
                 id: "codex",
                 executable: executable.clone(),
                 version: Some(PINNED_CODEX_VERSION.into()),
@@ -152,7 +150,7 @@ mod tests {
         let discover = |registration: &CodexBindingRegistration| {
             admit_discovered_codex_with_inputs(
                 registration,
-                Some(sage_acp_core::harness_discovery::InstalledHarness {
+                Some(sage_acp_core::InstalledHarness {
                     id: "codex",
                     executable: executable.clone(),
                     version: None,
@@ -214,7 +212,7 @@ mod tests {
 
         assert!(!admit_discovered_codex_with_inputs(
             &registration,
-            Some(sage_acp_core::harness_discovery::InstalledHarness {
+            Some(sage_acp_core::InstalledHarness {
                 id: "codex",
                 executable,
                 version: Some(PINNED_CODEX_VERSION.into()),

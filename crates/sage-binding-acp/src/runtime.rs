@@ -24,9 +24,7 @@ use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 use serde_json::Value;
 
 use sage_acp_core::{
-    adapter::{AdapterEgress, AdapterRuntimeError, RefusalDetail},
-    mcp::McpAdmission,
-    transport::OutboundFrame,
+    AdapterEgress, AdapterRuntimeError, McpAdmission, OutboundFrame, RefusalDetail,
 };
 use sage_acp_protocol::{
     contract::{RequiredText, RuntimeEpoch, SageAgentSessionId},
@@ -68,23 +66,23 @@ pub(super) struct StandardAcpRuntime {
     config_hydrating: bool,
     pending_initial_model: Option<ModelId>,
     pending_native_read: Option<session_list::PendingNativeRead>,
-    native_rpc_reply: Option<sage_acp_core::goal::NativeRpcReply>,
+    native_rpc_reply: Option<sage_acp_core::NativeRpcReply>,
     pending_prompt: Option<DeferredPrompt>,
     permissions: BTreeMap<String, PermissionIntent>,
     elicitations: BTreeMap<String, elicitation::ElicitationIntent>,
     sign_in: auth::SignIn,
     refusal_detail: Option<RefusalDetail>,
     deferred: Vec<super::translator::AdapterEvent>,
-    loading_commands: std::sync::Arc<sage_acp_core::command_list::CommandState>,
+    loading_commands: std::sync::Arc<sage_acp_core::CommandState>,
     safety_alerted: bool,
     title_read: Option<title_read::TitleRead>,
     usage_cell: Option<Arc<sage_acp_protocol::usage::UsageCell>>,
-    artifact_capability: Option<Arc<dyn sage_acp_core::artifacts::ArtifactCapability>>,
-    artifact_stream: sage_acp_core::artifacts::ArtifactStreamTracker,
+    artifact_capability: Option<Arc<dyn sage_acp_core::ArtifactCapability>>,
+    artifact_stream: sage_acp_core::ArtifactStreamTracker,
 }
 
 struct ActiveSession {
-    commands: std::sync::Arc<sage_acp_core::command_list::CommandState>,
+    commands: std::sync::Arc<sage_acp_core::CommandState>,
     external_id: ExternalId,
     translator: StandardAcpTranslator,
     coalescer: StreamCoalescer,
@@ -101,7 +99,7 @@ struct TurnIntent {
 }
 
 struct DeferredPrompt {
-    prompt: sage_acp_core::prompt::Prompt,
+    prompt: sage_acp_core::Prompt,
     client_message_id: RequiredText<512>,
     mode_id: String,
     request_id: u64,
@@ -182,7 +180,7 @@ impl StandardAcpRuntime {
         let (project_root, additional_project_roots) = roots;
         let additional_roots = additional_project_roots
             .iter()
-            .take(sage_acp_core::native_launch::MAX_ADDITIONAL_DIRS)
+            .take(sage_acp_core::MAX_ADDITIONAL_DIRS)
             .map(|root| root.as_path().to_path_buf())
             .collect();
         let usage_cell = source.usage_cell();
@@ -225,7 +223,7 @@ impl StandardAcpRuntime {
             title_read: None,
             usage_cell,
             artifact_capability,
-            artifact_stream: sage_acp_core::artifacts::ArtifactStreamTracker::default(),
+            artifact_stream: sage_acp_core::ArtifactStreamTracker::default(),
         }
     }
 
@@ -246,7 +244,7 @@ impl StandardAcpRuntime {
         self.next_request_id = id;
         Ok(AdapterEgress::new(
             frame,
-            sage_acp_core::adapter::EgressToken::request(id),
+            sage_acp_core::EgressToken::request(id),
         ))
     }
 

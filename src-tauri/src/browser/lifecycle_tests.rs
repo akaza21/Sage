@@ -39,12 +39,12 @@ async fn late_success_reconciles_timed_out_tab_and_publishes_closure() {
         wait_for_native_close(receiver, std::time::Duration::ZERO).await
     });
     assert!(close.await.is_err());
-    let downloads = Mutex::new(sage_browser::downloads::DownloadRegistry::default());
-    downloads.lock().unwrap().set_provenance(
-        "browser-1",
-        sage_browser::downloads::NavigationProvenance::Agent,
-    );
-    let permissions = Mutex::new(sage_browser::site_permissions::SitePermissions::default());
+    let downloads = Mutex::new(sage_browser::DownloadRegistry::default());
+    downloads
+        .lock()
+        .unwrap()
+        .set_provenance("browser-1", sage_browser::NavigationProvenance::Agent);
+    let permissions = Mutex::new(sage_browser::SitePermissions::default());
     permissions.lock().unwrap().cancel_tab("browser-1");
     let mut revoked = Vec::new();
     let mut events = Vec::new();
@@ -62,10 +62,10 @@ async fn late_success_reconciles_timed_out_tab_and_publishes_closure() {
         permissions.lock().unwrap().request(
             "browser-1",
             "https://example.com/",
-            sage_browser::site_permissions::PermissionKind::Camera,
+            sage_browser::PermissionKind::Camera,
             false,
         ),
-        sage_browser::site_permissions::RequestOutcome::Prompt(_)
+        sage_browser::SitePermissionRequestOutcome::Prompt(_)
     ));
     let (_, reservation) = open_with(&tabs, &clearing_data, false, |_| Ok(2)).unwrap();
     drop(reservation);

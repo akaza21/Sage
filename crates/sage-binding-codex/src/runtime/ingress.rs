@@ -1,14 +1,14 @@
 use super::super::state::{AdapterError, McpListAnswer, unbounded_mcp_list};
 use super::*;
-use sage_acp_core::adapter::{RefusalDetail, ResourceMapper};
-use sage_acp_core::transport::{Frame, request_payload_digest};
+use sage_acp_core::{Frame, request_payload_digest};
+use sage_acp_core::{RefusalDetail, ResourceMapper};
 use sage_acp_protocol::intent::ExternalId;
 
 impl CodexRuntime {
     pub(super) fn recover_dense_frame(
         &mut self,
         frame: &Frame,
-        error: sage_acp_core::transport::StructuralError,
+        error: sage_acp_core::StructuralError,
         resources: &dyn ResourceMapper,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
         self.last_rejection_note = None;
@@ -25,7 +25,7 @@ impl CodexRuntime {
             AdapterRuntimeError::Frame
         })?;
         let artifact_snapshot = self.snapshot_artifact_stream_frame(&value);
-        let request_digest = sage_acp_core::transport::request_value_digest(&value);
+        let request_digest = sage_acp_core::request_value_digest(&value);
         let disposition = super::super::incoming::ingest_dense_value(
             &mut self.inner,
             value,
@@ -48,8 +48,7 @@ impl CodexRuntime {
         frame: &Frame,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
         self.last_rejection_note = None;
-        let id = sage_acp_core::adapter::response_id_for_discard(frame)
-            .ok_or(AdapterRuntimeError::Frame)?;
+        let id = sage_acp_core::response_id_for_discard(frame).ok_or(AdapterRuntimeError::Frame)?;
         if self.reject_title_response(id) {
             return super::support::one(AdapterEvent::Absorbed);
         }
@@ -59,7 +58,7 @@ impl CodexRuntime {
             }
             Some(McpListAnswer::RefreshAwaited) => {
                 let reply = unbounded_mcp_list(frame.as_bytes());
-                let updated = matches!(reply, sage_acp_core::goal::NativeRpcReply::McpServers(_));
+                let updated = matches!(reply, sage_acp_core::NativeRpcReply::McpServers(_));
                 let egress = self
                     .finish_mcp_refresh_egress(updated)?
                     .into_iter()
@@ -115,7 +114,7 @@ impl CodexRuntime {
             {
                 let reply = super::super::state::fork_reply(&value, self.inner.bound_thread_id());
                 self.inner.complete_fork(pending).map_err(map_adapter)?;
-                if let sage_acp_core::goal::NativeRpcReply::Forked(thread) = &reply {
+                if let sage_acp_core::NativeRpcReply::Forked(thread) = &reply {
                     self.inner.remember_fork(thread.clone());
                 }
                 self.native_rpc_reply = Some(reply);
@@ -135,9 +134,9 @@ impl CodexRuntime {
                     .map_err(map_adapter)?;
                 if !background {
                     self.native_rpc_reply = Some(if released {
-                        sage_acp_core::goal::NativeRpcReply::Released
+                        sage_acp_core::NativeRpcReply::Released
                     } else {
-                        sage_acp_core::goal::NativeRpcReply::Rejected
+                        sage_acp_core::NativeRpcReply::Rejected
                     });
                 }
                 return one(AdapterEvent::IgnoredLate);
@@ -161,7 +160,7 @@ impl CodexRuntime {
                     use super::super::child_transcript::{
                         ChildTranscriptError, normalize_sessions_page, normalize_turns_page,
                     };
-                    use sage_acp_core::goal::{NativeRead, NativeRpcReply};
+                    use sage_acp_core::{NativeRead, NativeRpcReply};
                     let wire = frame.as_bytes();
                     let reply = if matches!(read, NativeRead::ImportableSessions { .. }) {
                         normalize_sessions_page(wire, id).map(|page| {
@@ -321,7 +320,7 @@ impl CodexRuntime {
         &mut self,
         control: &sage_acp_protocol::session_control::SessionControl,
     ) -> bool {
-        use sage_acp_core::goal::NativeRpcReply;
+        use sage_acp_core::NativeRpcReply;
         use sage_acp_protocol::{contract::SafeText, session_control::SessionControl};
         self.native_rpc_reply = Some(match control {
             SessionControl::UndoTurn { turn_id } if self.inner.reverted(turn_id.as_str()) => {
@@ -329,7 +328,7 @@ impl CodexRuntime {
             }
             SessionControl::RewindConversation { before } if before.native_turn_id.is_none() => {
                 NativeRpcReply::ControlRefused(
-                    SafeText::new("controlSummary", sage_acp_core::rewind::OLDER_MESSAGES).ok(),
+                    SafeText::new("controlSummary", sage_acp_core::OLDER_MESSAGES).ok(),
                 )
             }
             _ => return false,
@@ -355,7 +354,7 @@ impl CodexRuntime {
     ) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
         self.native_rpc_reply = None;
         if self.inner.queue_fork_release(fork.as_str(), !committed) {
-            self.native_rpc_reply = Some(sage_acp_core::goal::NativeRpcReply::Released);
+            self.native_rpc_reply = Some(sage_acp_core::NativeRpcReply::Released);
             return Ok(None);
         }
         self.request(|adapter, id| adapter.release_fork(id, fork.as_str(), !committed))
@@ -369,7 +368,7 @@ impl CodexRuntime {
     ) -> bool {
         let deferred = self.inner.defer_fork_release(fork.as_str(), !committed);
         if deferred {
-            self.native_rpc_reply = Some(sage_acp_core::goal::NativeRpcReply::Released);
+            self.native_rpc_reply = Some(sage_acp_core::NativeRpcReply::Released);
         }
         deferred
     }

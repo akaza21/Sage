@@ -4,10 +4,8 @@
 use std::sync::Arc;
 
 use super::{DiscoveryState, HarnessCatalog, PublishedReleases};
-use sage_acp_core::harness_discovery::InstalledHarness;
-use sage_acp_service::service::registry::{
-    BindingRegistry, CodexAdmissionUnavailable, observe_codex_host_present,
-};
+use sage_acp_core::InstalledHarness;
+use sage_acp_service::{BindingRegistry, CodexAdmissionRefusal, observe_codex_host_present};
 
 #[cfg(all(test, windows, feature = "acp-fixture"))]
 use sage_binding_codex::startup_codex_binding_registration;
@@ -55,7 +53,7 @@ impl HarnessCatalog {
         self
     }
 
-    pub(crate) fn refresh_codex_registration(&self) -> Result<(), CodexAdmissionUnavailable> {
+    pub(crate) fn refresh_codex_registration(&self) -> Result<(), CodexAdmissionRefusal> {
         self.registry.refresh_codex()
     }
 
@@ -66,10 +64,7 @@ impl HarnessCatalog {
 
     pub(crate) fn apply_discovery_with_sources(
         &self,
-        discovered: Vec<(
-            InstalledHarness,
-            sage_acp_core::harness_discovery::DiscoverySource,
-        )>,
+        discovered: Vec<(InstalledHarness, sage_acp_core::DiscoverySource)>,
     ) {
         self.discovered
             .apply_with_sources(&self.registry, discovered);
@@ -79,7 +74,7 @@ impl HarnessCatalog {
     pub(crate) fn apply_probed_with_source(
         &self,
         probed: &InstalledHarness,
-        source: sage_acp_core::harness_discovery::DiscoverySource,
+        source: sage_acp_core::DiscoverySource,
     ) {
         self.discovered
             .apply_probed_with_source(&self.registry, probed, source);
@@ -91,10 +86,7 @@ impl HarnessCatalog {
 
     pub(crate) fn apply_presence_with_sources(
         &self,
-        discovered: Vec<(
-            InstalledHarness,
-            sage_acp_core::harness_discovery::DiscoverySource,
-        )>,
+        discovered: Vec<(InstalledHarness, sage_acp_core::DiscoverySource)>,
     ) {
         self.discovered.apply_presence_with_sources(discovered);
     }
@@ -172,10 +164,7 @@ impl HarnessCatalog {
     pub(super) fn discovered_with_source(
         &self,
         harness_id: &str,
-    ) -> Option<(
-        InstalledHarness,
-        Option<sage_acp_core::harness_discovery::DiscoverySource>,
-    )> {
+    ) -> Option<(InstalledHarness, Option<sage_acp_core::DiscoverySource>)> {
         self.discovered.find_with_source(harness_id)
     }
 }

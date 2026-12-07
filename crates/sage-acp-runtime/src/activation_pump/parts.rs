@@ -1,7 +1,4 @@
-use sage_acp_core::{
-    adapter::{AdapterBatch, AdapterRuntimeError, HarnessAdapter, ResourceMapper},
-    transport::Frame,
-};
+use sage_acp_core::{AdapterBatch, AdapterRuntimeError, Frame, HarnessAdapter, ResourceMapper};
 use sage_acp_protocol::intent::session_event::PendingSessionEvents;
 use sage_core::limits::LIMITS;
 
@@ -81,12 +78,12 @@ impl<A: HarnessAdapter, J, R: ResourceMapper> IdleActivationParts<A, J, R> {
     pub fn turn_started(&self) -> bool {
         self.turn_started
     }
-    pub fn harness_turn_authority(&self) -> Option<sage_acp_core::adapter::HarnessTurnAuthority> {
+    pub fn harness_turn_authority(&self) -> Option<sage_acp_core::HarnessTurnAuthority> {
         self.adapter.harness_turn_authority()
     }
     pub fn decline_started_turn(
         &mut self,
-        transport: &mut impl crate::EgressTransport,
+        transport: &mut impl sage_acp_core::EgressTransport,
     ) -> Result<(), crate::AdapterPumpError> {
         let egress = self.adapter.decline_turn()?;
         self.turn_started = false;
@@ -95,7 +92,7 @@ impl<A: HarnessAdapter, J, R: ResourceMapper> IdleActivationParts<A, J, R> {
     pub fn poll_title(
         &mut self,
         cancel: bool,
-        transport: &mut impl crate::EgressTransport,
+        transport: &mut impl sage_acp_core::EgressTransport,
     ) -> Result<bool, crate::HostError> {
         crate::adapter_pump::session_config::poll_title(&mut self.adapter, cancel, transport)
     }
@@ -106,7 +103,7 @@ impl<A: HarnessAdapter, J, R: ResourceMapper> IdleActivationParts<A, J, R> {
 
     pub(crate) fn validate_command_prompt(
         &self,
-        prompt: &sage_acp_core::prompt::Prompt,
+        prompt: &sage_acp_core::Prompt,
         access: sage_acp_protocol::access_mode::SessionAccessMode,
     ) -> Result<(), crate::HostError> {
         if let Some(refusal) = self.adapter.prompt_refusal(prompt, access) {
@@ -121,13 +118,16 @@ impl<A: HarnessAdapter, J, R: ResourceMapper> IdleActivationParts<A, J, R> {
         Ok(())
     }
 
-    pub(crate) fn hydrate_model_config(&mut self, transport: &mut impl crate::EgressTransport) {
+    pub(crate) fn hydrate_model_config(
+        &mut self,
+        transport: &mut impl sage_acp_core::EgressTransport,
+    ) {
         crate::adapter_pump::session_config::hydrate_model_config(&mut self.adapter, transport);
     }
 
     pub(crate) fn write_discovered_commands(
         &mut self,
-        transport: &mut impl crate::EgressTransport,
+        transport: &mut impl sage_acp_core::EgressTransport,
     ) {
         crate::adapter_pump::session_config::write_discovered_commands(
             &mut self.adapter,
@@ -135,8 +135,8 @@ impl<A: HarnessAdapter, J, R: ResourceMapper> IdleActivationParts<A, J, R> {
         );
     }
 
-    pub(crate) fn hydrate_goal(&mut self, transport: &mut impl crate::EgressTransport) {
-        use sage_acp_core::adapter::EgressResolution;
+    pub(crate) fn hydrate_goal(&mut self, transport: &mut impl sage_acp_core::EgressTransport) {
+        use sage_acp_core::EgressResolution;
         let Ok(Some(egress)) = self.adapter.goal_get() else {
             return;
         };
@@ -150,7 +150,7 @@ impl<A: HarnessAdapter, J, R: ResourceMapper> IdleActivationParts<A, J, R> {
     pub fn native_rpc_pending(&self) -> bool {
         self.adapter.native_rpc_pending()
     }
-    pub fn take_native_rpc_reply(&mut self) -> Option<sage_acp_core::goal::NativeRpcReply> {
+    pub fn take_native_rpc_reply(&mut self) -> Option<sage_acp_core::NativeRpcReply> {
         self.adapter.take_native_rpc_reply()
     }
     pub fn abandon_passive_read(&mut self) {
@@ -158,41 +158,41 @@ impl<A: HarnessAdapter, J, R: ResourceMapper> IdleActivationParts<A, J, R> {
     }
     pub(crate) fn write_goal(
         &mut self,
-        transport: &mut impl crate::EgressTransport,
-        action: sage_acp_core::goal::GoalAction,
+        transport: &mut impl sage_acp_core::EgressTransport,
+        action: sage_acp_core::GoalAction,
     ) -> Result<(), crate::HostError> {
         crate::adapter_pump::session_config::write_goal(&mut self.adapter, transport, action)
     }
     pub(crate) fn write_usage_read(
         &mut self,
-        transport: &mut impl crate::EgressTransport,
+        transport: &mut impl sage_acp_core::EgressTransport,
     ) -> Result<(), crate::HostError> {
         crate::adapter_pump::session_config::write_usage_read(&mut self.adapter, transport)
     }
     pub(crate) fn write_terminals(
         &mut self,
-        transport: &mut impl crate::EgressTransport,
-        action: &sage_acp_core::background_terminals::TerminalAction,
+        transport: &mut impl sage_acp_core::EgressTransport,
+        action: &sage_acp_core::TerminalAction,
     ) -> Result<(), crate::HostError> {
         crate::adapter_pump::session_config::write_terminals(&mut self.adapter, transport, action)
     }
     pub(crate) fn write_control(
         &mut self,
-        transport: &mut impl crate::EgressTransport,
+        transport: &mut impl sage_acp_core::EgressTransport,
         control: &sage_acp_protocol::session_control::SessionControl,
     ) -> Result<(), crate::HostError> {
         crate::adapter_pump::session_config::write_control(&mut self.adapter, transport, control)
     }
     pub(crate) fn write_child(
         &mut self,
-        transport: &mut impl crate::EgressTransport,
-        read: &sage_acp_core::goal::NativeRead,
+        transport: &mut impl sage_acp_core::EgressTransport,
+        read: &sage_acp_core::NativeRead,
     ) -> Result<(), crate::HostError> {
         crate::adapter_pump::session_config::write_child(&mut self.adapter, transport, read)
     }
     pub(crate) fn write_release_fork(
         &mut self,
-        transport: &mut impl crate::EgressTransport,
+        transport: &mut impl sage_acp_core::EgressTransport,
         fork: &sage_acp_protocol::intent::ExternalId,
         committed: bool,
     ) -> Result<(), crate::HostError> {
@@ -205,7 +205,7 @@ impl<A: HarnessAdapter, J, R: ResourceMapper> IdleActivationParts<A, J, R> {
     }
     pub(crate) fn write_fork(
         &mut self,
-        transport: &mut impl crate::EgressTransport,
+        transport: &mut impl sage_acp_core::EgressTransport,
     ) -> Result<(), crate::HostError> {
         crate::adapter_pump::session_config::write_fork(&mut self.adapter, transport)
     }
@@ -220,7 +220,7 @@ impl<A: HarnessAdapter, J, R: ResourceMapper> IdleActivationParts<A, J, R> {
     }
     pub fn write_session_config(
         &mut self,
-        transport: &mut impl crate::EgressTransport,
+        transport: &mut impl sage_acp_core::EgressTransport,
         intent: &sage_acp_protocol::session_config::ConfigIntent,
     ) -> Result<(), crate::HostError> {
         crate::adapter_pump::session_config::write_config(&mut self.adapter, transport, intent)
@@ -228,19 +228,16 @@ impl<A: HarnessAdapter, J, R: ResourceMapper> IdleActivationParts<A, J, R> {
     pub fn decode_ingress(
         &self,
         frame: &Frame,
-    ) -> Result<serde_json::Value, sage_acp_core::transport::StructuralError> {
+    ) -> Result<serde_json::Value, sage_acp_core::StructuralError> {
         self.adapter.decode_ingress(frame)
     }
-    pub fn validate_ingress(
-        &self,
-        frame: &Frame,
-    ) -> Result<(), sage_acp_core::transport::StructuralError> {
+    pub fn validate_ingress(&self, frame: &Frame) -> Result<(), sage_acp_core::StructuralError> {
         self.adapter.validate_ingress(frame)
     }
     pub fn recover_structural_frame(
         &mut self,
         frame: &Frame,
-        error: sage_acp_core::transport::StructuralError,
+        error: sage_acp_core::StructuralError,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
         self.adapter
             .recover_structural_frame(frame, error, &self.resources)
@@ -265,13 +262,10 @@ impl<A: HarnessAdapter, J, R: ResourceMapper> IdleActivationParts<A, J, R> {
     pub fn accept_idle_batch(
         &mut self,
         batch: AdapterBatch,
-        transport: &mut impl crate::EgressTransport,
+        transport: &mut impl sage_acp_core::EgressTransport,
     ) -> Result<(), crate::AdapterPumpError> {
         use crate::AdapterPumpError;
-        use sage_acp_core::{
-            adapter::{AdapterEvent, EgressResolution},
-            transport::{FrameFailure, FrameFailureKind},
-        };
+        use sage_acp_core::{AdapterEvent, EgressResolution, FrameFailure, FrameFailureKind};
         let (events, egress) = batch.into_parts();
         let mut catalog = None;
         for event in events {

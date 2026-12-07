@@ -2,7 +2,7 @@ use std::{ffi::OsStr, sync::Arc};
 
 use super::super::StandardAcpRuntimeFactory;
 use super::*;
-use sage_acp_core::runtime::RuntimeFactory;
+use sage_acp_core::RuntimeFactory;
 use sage_acp_protocol::contract::{
     ProjectGeneration, RuntimeEpoch, SageAgentSessionId, SageProjectId, SageRootId,
 };

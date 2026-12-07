@@ -1,4 +1,4 @@
-pub mod sign_in_evidence;
+pub(crate) mod sign_in_evidence;
 
 use rusqlite::{OptionalExtension, Transaction, params};
 

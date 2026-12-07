@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use crate::generated_cases::FrozenCase;
-use sage_acp_core::resource_mapper::{ResourceMapError, validate_native_path_bytes};
+use sage_acp_core::{ResourceMapError, validate_native_path_bytes};
 use sage_acp_protocol::{contract::SageRootId, intent::SafeResourceRef};
 
 pub(crate) const CASE_IDS: &[&str] = &[

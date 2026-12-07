@@ -1,9 +1,6 @@
 use serde_json::{Map, Value, json};
 
-use sage_acp_core::{
-    adapter::{TRUNCATED_PAYLOAD_SUFFIX, write_bounded_json_preview},
-    transport::{Frame, StructuralError},
-};
+use sage_acp_core::{Frame, StructuralError, TRUNCATED_PAYLOAD_SUFFIX, write_bounded_json_preview};
 
 const BOUNDED_PREVIEW_BYTES: usize = 8_192;
 const BOUNDED_LOCATIONS_KEEP: usize = 32;

@@ -11,14 +11,14 @@ use crate::{
     tests::store::turn_undo::fixture::Fixture,
     transcript_quote::Prompt,
 };
-use sage_acp_core::{errors::SessionControlError, goal::NativeRpcReply};
+use sage_acp_core::{NativeRpcReply, SessionControlError};
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId, SageRootId, SageTurnId},
     intent::{ExternalId, SafeResourceRef},
     scheduler::RuntimeOwner,
     session_control::{ConversationTarget, SessionControl},
 };
-use sage_acp_store::store::{AdapterStoreOwner, agent_writes};
+use sage_acp_store::{AdapterStoreOwner, record_agent_write};
 use sage_binding_claude::sdk::test_support::{Bridge, SESSION, success};
 
 const TURN: &str = "turn-6f9619ff-8b86-4011-b42d-00cf4fc964ff";
@@ -36,7 +36,7 @@ fn agent_wrote_a_file() -> Rewind {
     let service = AcpService::new(fixture.database.clone()).unwrap();
     fixture.run();
     fixture.turn(TURN, 0);
-    let root = sage_workbench_store::project_registry::ProjectRegistryStore::root_records(
+    let root = sage_workbench_store::ProjectRegistryStore::root_records(
         &fixture.database,
         fixture.project.as_str(),
     )
@@ -52,7 +52,7 @@ fn agent_wrote_a_file() -> Rewind {
     };
     let mut connection = fixture.database.write_connection().unwrap();
     let transaction = connection.transaction().unwrap();
-    agent_writes::record(
+    record_agent_write(
         &transaction,
         &AdapterStoreOwner {
             project_id: owner.project_id.clone(),

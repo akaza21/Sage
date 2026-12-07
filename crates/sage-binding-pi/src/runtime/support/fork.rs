@@ -1,10 +1,7 @@
 use serde_json::Value;
 
 use crate::{NativeCommand, NativeRequest, Operation, session_file_key};
-use sage_acp_core::{
-    adapter::{AdapterEgress, AdapterRuntimeError},
-    goal::NativeRpcReply,
-};
+use sage_acp_core::{AdapterEgress, AdapterRuntimeError, NativeRpcReply};
 use sage_acp_protocol::intent::ExternalId;
 
 use super::super::{PiRuntime, RequestKind};

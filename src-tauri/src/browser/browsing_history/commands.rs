@@ -2,8 +2,8 @@ use serde::Deserialize;
 use tauri::State;
 
 use crate::browser::BrowserState;
-use sage_browser::browsing_history::BrowsingHistory;
-use sage_workbench_store::browser_history::{
+use sage_browser::BrowsingHistory;
+use sage_workbench_store::{
     Cursor, HistoryHighlights, MAX_HIGHLIGHTS, MAX_PAGE, MAX_REMOVE, MAX_SEARCH_CHARS, VisitPage,
 };
 

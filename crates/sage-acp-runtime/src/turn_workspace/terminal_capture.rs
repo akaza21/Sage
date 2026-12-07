@@ -1,10 +1,7 @@
 use std::time::Duration;
 
 use super::{TurnWorkspaceChanges, WorkspaceMark, capture_after, diff_marks};
-use sage_acp_store::store::{
-    SendObservation, StoreError, StoreMutation,
-    workspace_queries::{self, PendingWorkspaceCaptureRow},
-};
+use sage_acp_store::{PendingWorkspaceCaptureRow, SendObservation, StoreError, StoreMutation};
 use sage_db::database::Database;
 
 struct CaptureJob {
@@ -98,7 +95,7 @@ pub fn prepare_terminal(
             let connection = database
                 .write_connection()
                 .map_err(|_| StoreError::Corrupt("workspace capture storage"))?;
-            workspace_queries::save_terminal_workspace_json(
+            sage_acp_store::save_terminal_workspace_json(
                 &connection,
                 &job.session,
                 &job.key,
@@ -119,7 +116,7 @@ fn pending_scoped(
     turn: Option<&str>,
 ) -> Result<Vec<CaptureJob>, StoreError> {
     let connection = database.connection();
-    if !workspace_queries::has_active_turn_for_capture(
+    if !sage_acp_store::has_active_turn_for_capture(
         &connection,
         project,
         chat,
@@ -131,13 +128,13 @@ fn pending_scoped(
     }
     let mut jobs = jobs(
         session,
-        workspace_queries::pending_workspace_captures(&connection, session)?,
+        sage_acp_store::pending_workspace_captures(&connection, session)?,
     );
     if let Some(turn_id) = turn {
         let has_tools =
-            workspace_queries::turn_has_tool_items(&connection, project, chat, session, turn_id)?;
+            sage_acp_store::turn_has_tool_items(&connection, project, chat, session, turn_id)?;
         if has_tools
-            && super::edit_scope::classify_edit_scope(workspace_queries::turn_edit_scope_inputs(
+            && super::edit_scope::classify_edit_scope(sage_acp_store::turn_edit_scope_inputs(
                 &connection,
                 project,
                 chat,
@@ -256,7 +253,7 @@ fn untracked_json() -> Result<String, StoreError> {
 pub(crate) fn discard_rejected_staging(
     database: Option<&Database>,
     mutations: &[StoreMutation],
-    result: &Result<sage_acp_store::store::StoreCommit, StoreError>,
+    result: &Result<sage_acp_store::StoreCommit, StoreError>,
 ) {
     if matches!(result,Err(error) if !matches!(error,StoreError::CommitUnknown))
         && let Some(database) = database
@@ -264,7 +261,7 @@ pub(crate) fn discard_rejected_staging(
     {
         for mutation in mutations {
             if let Some((project, chat, session, epoch, turn)) = terminal_scope(mutation) {
-                workspace_queries::discard_terminal_workspace_staging(
+                sage_acp_store::discard_terminal_workspace_staging(
                     &connection,
                     project,
                     chat,

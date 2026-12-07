@@ -1,5 +1,5 @@
-use sage_workbench_store::project_registry::ProjectRegistryStore;
-use sage_workbench_store::project_registry::create::ProjectCreateStore;
+use sage_workbench_store::ProjectCreateStore;
+use sage_workbench_store::ProjectRegistryStore;
 use std::{fs, path::Path, sync::Arc};
 
 use uuid::Uuid;

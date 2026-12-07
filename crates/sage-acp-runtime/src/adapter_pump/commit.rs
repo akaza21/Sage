@@ -1,5 +1,5 @@
 use crate::{ProjectionPublishStatus, TurnNotice};
-use sage_acp_core::adapter::{AdapterEgress, HarnessAdapter, ResourceMapper};
+use sage_acp_core::{AdapterEgress, HarnessAdapter, ResourceMapper};
 use sage_acp_protocol::{
     contract::{ProjectionRevision, SageServerRequestId},
     intent::NormalizedPayload,
@@ -167,7 +167,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         let disposition = self
             .publisher
             .publish_committed_with(
-                sage_acp_core::projection_events::ProjectionChangedV1 {
+                sage_acp_core::ProjectionChangedV1 {
                     project_id: self.intent.project_id.clone(),
                     chat_id: self.intent.chat_id.clone(),
                     session_id: self.intent.session_id.clone(),

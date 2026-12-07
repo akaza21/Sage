@@ -1,4 +1,7 @@
-use super::*;
+use std::sync::{Arc, atomic::Ordering};
+
+use super::DeveloperGrant;
+use crate::attachment::AttachmentLease;
 
 pub struct DeveloperCommand {
     lease: AttachmentLease,

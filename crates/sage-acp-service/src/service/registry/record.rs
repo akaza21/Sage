@@ -6,9 +6,8 @@ mod browser_mcp;
 mod models;
 mod title;
 mod undo;
-pub use title::TitleCapability;
 
-use sage_acp_core::runtime::RuntimeFactory;
+use sage_acp_core::RuntimeFactory;
 use sage_acp_protocol::intent::CapabilitySnapshotV1;
 use sage_binding_acp::{
     AdmittedStandardAcpBinding, AntigravityBindingRegistration, CustomAcpRegistration,
@@ -23,11 +22,8 @@ use super::{AuthProvider, ModelProvider, RegistryAdmissionUnavailable, WireIdent
 pub use super::record_root::BindingProjectRoot;
 pub(super) use super::record_root::RootPolicy;
 
-type LaunchFactory = fn(
-    AdmittedBinding,
-    BindingProjectRoot,
-    sage_acp_core::mcp::McpAdmission,
-) -> Box<dyn RuntimeFactory>;
+type LaunchFactory =
+    fn(AdmittedBinding, BindingProjectRoot, sage_acp_core::McpAdmission) -> Box<dyn RuntimeFactory>;
 type SupportedCapabilities =
     fn(&AdmittedBinding) -> Result<CapabilitySnapshotV1, RegistryAdmissionUnavailable>;
 type TurnDispatch = fn(
@@ -35,7 +31,7 @@ type TurnDispatch = fn(
     sage_acp_runtime::HostPromptIntent,
 ) -> Result<
     sage_acp_runtime::HostOutcome,
-    sage_acp_core::prompt_send::PromptSendError<crate::service::CodexSessionError>,
+    sage_acp_core::PromptSendError<crate::service::CodexSessionError>,
 >;
 type CancelDispatch =
     fn(
@@ -46,7 +42,7 @@ type LaunchEffort =
     fn(&ModelOption, &str) -> Option<sage_acp_protocol::session_config::ConfigOption>;
 type CloseDispatch = fn(
     &crate::service::AcpService,
-    sage_acp_store::store::CloseSessionCommand,
+    sage_acp_store::CloseSessionCommand,
 )
     -> Result<sage_acp_runtime::HostOutcome, crate::service::CodexSessionError>;
 
@@ -150,7 +146,7 @@ impl BindingRecord {
     pub(crate) fn dispatch_close(
         &self,
         service: &crate::service::AcpService,
-        command: sage_acp_store::store::CloseSessionCommand,
+        command: sage_acp_store::CloseSessionCommand,
     ) -> Result<sage_acp_runtime::HostOutcome, crate::service::CodexSessionError> {
         (self.close_dispatch)(service, command)
     }
@@ -248,7 +244,7 @@ impl AdmittedBindingRecord<'_> {
     pub fn into_factory(
         self,
         root: BindingProjectRoot,
-        mcp: sage_acp_core::mcp::McpAdmission,
+        mcp: sage_acp_core::McpAdmission,
     ) -> Box<dyn RuntimeFactory> {
         (self.record.launch_factory)(self.binding, root, mcp)
     }
@@ -265,7 +261,7 @@ impl AdmittedBindingRecord<'_> {
         intent: sage_acp_runtime::HostPromptIntent,
     ) -> Result<
         sage_acp_runtime::HostOutcome,
-        sage_acp_core::prompt_send::PromptSendError<crate::service::CodexSessionError>,
+        sage_acp_core::PromptSendError<crate::service::CodexSessionError>,
     > {
         (self.record.turn_dispatch)(service, intent)
     }

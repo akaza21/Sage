@@ -1,8 +1,5 @@
 use crate::ActivationJournal;
-use sage_acp_core::{
-    adapter::{HarnessAdapter, ResourceMapper},
-    process::TreeExit,
-};
+use sage_acp_core::{HarnessAdapter, ResourceMapper, TreeExit};
 use sage_core::limits::LIMITS;
 
 use super::{ActivationDriverError, ActivationProcessDriver, State};

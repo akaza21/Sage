@@ -1,5 +1,5 @@
 use super::*;
-use sage_acp_core::adapter::AdapterBatch;
+use sage_acp_core::AdapterBatch;
 use sage_acp_protocol::{
     contract::{SageChatId, SageProjectId},
     lifecycle::ItemLifecycle,

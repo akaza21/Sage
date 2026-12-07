@@ -1,9 +1,9 @@
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::state::AppState;
-use sage_acp_core::custom_agent::CustomAcpAgent;
-use sage_acp_service::service::registry::check_custom_acp_executable;
-use sage_workbench_store::settings_store::CustomAcpAgentDraft;
+use sage_acp_core::CustomAcpAgent;
+use sage_acp_service::check_custom_acp_executable;
+use sage_workbench_store::CustomAcpAgentDraft;
 
 #[tauri::command]
 pub(crate) async fn custom_acp_agents(
@@ -50,9 +50,8 @@ pub(crate) fn save(
     state: &AppState,
     draft: &CustomAcpAgentDraft,
 ) -> Result<Vec<CustomAcpAgent>, String> {
-    let (_, executable, _, _) =
-        sage_workbench_store::settings_store::validate_custom_acp_agent(draft)
-            .map_err(|error| error.to_string())?;
+    let (_, executable, _, _) = sage_workbench_store::validate_custom_acp_agent(draft)
+        .map_err(|error| error.to_string())?;
     check_custom_acp_executable(std::path::Path::new(&executable))
         .map_err(|refusal| refusal.message())?;
     state
@@ -95,8 +94,8 @@ pub(crate) fn apply_saved(state: &AppState) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sage_binding_acp::custom_executable::write_test_executable;
-    use sage_workbench_store::settings_store::CustomAcpAgentDraft;
+    use sage_binding_acp::write_test_executable;
+    use sage_workbench_store::CustomAcpAgentDraft;
 
     fn draft(executable: &std::path::Path) -> CustomAcpAgentDraft {
         CustomAcpAgentDraft {

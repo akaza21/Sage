@@ -12,7 +12,7 @@ use super::{
 };
 
 #[derive(Clone)]
-pub struct Candidate {
+pub(crate) struct Candidate {
     pub executable: PathBuf,
     pub source: DiscoverySource,
 }
@@ -111,7 +111,7 @@ pub(crate) fn select_spec_candidate(
     found
 }
 
-pub fn path_candidates_for_basename(expected_basename: &str) -> Vec<PathBuf> {
+pub(crate) fn path_candidates_for_basename(expected_basename: &str) -> Vec<PathBuf> {
     path_roots()
         .into_iter()
         .map(|root| root.join(expected_basename))

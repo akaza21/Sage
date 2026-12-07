@@ -2,10 +2,7 @@ use serde_json::Value;
 
 use super::{ClaudeSdkRuntime, InflightOutcome, SdkBridge, sdk_frame};
 use crate::sdk::bridge::UsageReply;
-use sage_acp_core::{
-    adapter::{AdapterEgress, AdapterRuntimeError, EgressToken},
-    goal::NativeRpcReply,
-};
+use sage_acp_core::{AdapterEgress, AdapterRuntimeError, EgressToken, NativeRpcReply};
 use sage_acp_protocol::{
     contract::{RequiredText, SchemaVersionV1},
     intent::{CapabilitySnapshotV1, GoalCapabilities},
@@ -14,9 +11,9 @@ use sage_acp_protocol::{
 impl ClaudeSdkRuntime {
     pub(super) fn prepare_goal(
         &mut self,
-        action: &sage_acp_core::goal::GoalAction,
+        action: &sage_acp_core::GoalAction,
     ) -> Result<bool, AdapterRuntimeError> {
-        use sage_acp_core::goal::{GoalAction, GoalCommand, valid_objective};
+        use sage_acp_core::{GoalAction, GoalCommand, valid_objective};
         let bridge = self.bridge.as_ref().ok_or(AdapterRuntimeError::Operation)?;
         let capabilities = bridge.goal_capabilities();
         let input = match action {
@@ -38,8 +35,7 @@ impl ClaudeSdkRuntime {
             .snapshot();
         let name = bridge.goal_command_name();
         if !commands.commands.iter().any(|command| {
-            command.name == name
-                && command.source == sage_acp_core::command_list::CommandSource::Builtin
+            command.name == name && command.source == sage_acp_core::CommandSource::Builtin
         }) {
             return Err(AdapterRuntimeError::UnsupportedCommand);
         }
@@ -168,7 +164,7 @@ pub(in crate::sdk) fn sdk_capabilities(
 const FILE_REWIND_PREVIEW_MINIMUM: &str = "2.1.326";
 
 pub fn rewind_capability(version: &str) -> sage_acp_protocol::intent::RewindCapability {
-    use sage_acp_core::release_version::ReleaseVersion;
+    use sage_acp_core::ReleaseVersion;
     use sage_acp_protocol::intent::{RewindCapability, RewindEffects, RewindTargets};
     let file_preview = ReleaseVersion::parse(version)
         .zip(ReleaseVersion::parse(FILE_REWIND_PREVIEW_MINIMUM))

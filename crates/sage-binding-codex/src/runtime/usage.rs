@@ -2,10 +2,7 @@ use sage_acp_protocol::intent::session_event::SessionScopedEvent;
 
 use super::{CodexRuntime, support::one};
 use crate::incoming::{IncomingEvent, IngressDisposition, rate_limits::RateLimitBucket};
-use sage_acp_core::{
-    adapter::{AdapterBatch, AdapterEvent, AdapterRuntimeError},
-    goal::NativeRpcReply,
-};
+use sage_acp_core::{AdapterBatch, AdapterEvent, AdapterRuntimeError, NativeRpcReply};
 
 impl CodexRuntime {
     pub(super) fn apply_usage(&mut self, disposition: IngressDisposition) {

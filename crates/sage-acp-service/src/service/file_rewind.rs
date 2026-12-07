@@ -1,17 +1,14 @@
 use std::path::{Path, PathBuf};
 
 use super::*;
-use sage_acp_core::{
-    goal::NativeRpcReply,
-    resource_mapper::{ConfiguredResourceRoot, ContentState, NativeResourceMapper},
-};
+use sage_acp_core::{ConfiguredResourceRoot, ContentState, NativeResourceMapper, NativeRpcReply};
 use sage_acp_protocol::{
     contract::{SafeText, SageRootId, SageTurnId},
     intent::{RewindCapability, RewindTargets},
     scheduler::RuntimeOwner,
     session_control::{ConversationTarget, SessionControl},
 };
-use sage_acp_store::store::agent_writes::{self, LastWrites};
+use sage_acp_store::{LastWrites, last_writes};
 
 mod view;
 
@@ -83,7 +80,7 @@ pub(crate) fn offers_file_rewind(rewind: RewindCapability) -> bool {
         && rewind.targets != RewindTargets::LatestTurn
 }
 
-pub type Control<'a> =
+pub(crate) type Control<'a> =
     &'a mut (dyn FnMut(SessionControl) -> Result<NativeRpcReply, SessionControlError> + Send);
 
 #[derive(Debug)]
@@ -109,7 +106,7 @@ pub(crate) fn staged_error(restored: bool, error: SessionControlError) -> Sessio
     }
 }
 
-pub fn plan(
+pub(crate) fn plan(
     target: &ConversationTarget,
     control: Control<'_>,
 ) -> Result<Vec<PathBuf>, SessionControlError> {
@@ -190,18 +187,18 @@ fn restored_summary(planned: &[PathBuf], restored: &[PathBuf]) -> Option<SafeTex
     SafeText::new("controlSummary", text).ok()
 }
 
-pub fn refusal(text: &str) -> SessionControlError {
+pub(crate) fn refusal(text: &str) -> SessionControlError {
     SessionControlError::Refused(SafeText::new("controlSummary", text).ok())
 }
 
-pub struct Probed {
+pub(crate) struct Probed {
     shown: String,
     key: Option<(String, String)>,
     state: ContentState,
 }
 
-pub fn probe(mapper: &NativeResourceMapper, files: &[PathBuf]) -> Vec<Probed> {
-    use sage_acp_core::adapter::ResourceMapper;
+pub(crate) fn probe(mapper: &NativeResourceMapper, files: &[PathBuf]) -> Vec<Probed> {
+    use sage_acp_core::ResourceMapper;
     let mut budget = CHECK_HASH_BYTES;
     files
         .iter()
@@ -233,7 +230,7 @@ pub fn probe(mapper: &NativeResourceMapper, files: &[PathBuf]) -> Vec<Probed> {
         .collect()
 }
 
-pub fn compare(probed: Vec<Probed>, writes: &LastWrites) -> FileRewindPreview {
+pub(crate) fn compare(probed: Vec<Probed>, writes: &LastWrites) -> FileRewindPreview {
     let mut preview = FileRewindPreview::default();
     for file in probed {
         let recorded = file
@@ -265,11 +262,9 @@ fn file_name(path: &Path) -> String {
 
 impl AcpService {
     fn project_mapper(&self, project: &str) -> Result<NativeResourceMapper, SessionControlError> {
-        let roots = sage_workbench_store::project_registry::ProjectRegistryStore::root_records(
-            &self.database,
-            project,
-        )
-        .map_err(|_| SessionControlError::Unavailable)?;
+        let roots =
+            sage_workbench_store::ProjectRegistryStore::root_records(&self.database, project)
+                .map_err(|_| SessionControlError::Unavailable)?;
         NativeResourceMapper::new(
             roots
                 .into_iter()
@@ -294,9 +289,8 @@ impl AcpService {
         let probed = sage_core::rt::spawn_blocking(move || probe(&mapper, &files))
             .await
             .map_err(|_| SessionControlError::Unavailable)?;
-        let writes =
-            agent_writes::last_writes(&self.database.connection(), owner.session_id.as_str())
-                .map_err(|_| SessionControlError::RecoveryRequired(None))?;
+        let writes = last_writes(&self.database.connection(), owner.session_id.as_str())
+            .map_err(|_| SessionControlError::RecoveryRequired(None))?;
         Ok(compare(probed, &writes))
     }
 
@@ -306,12 +300,12 @@ impl AcpService {
         target: &ConversationTarget,
         control: Control<'_>,
         stage: impl FnOnce() -> Result<
-            (sage_acp_store::store::TurnUndoneCommand, SessionControl),
+            (sage_acp_store::TurnUndoneCommand, SessionControl),
             SessionControlError,
         >,
     ) -> Result<
         (
-            sage_acp_store::store::TurnUndoneCommand,
+            sage_acp_store::TurnUndoneCommand,
             Option<SafeText<512>>,
             bool,
         ),
@@ -355,7 +349,7 @@ impl AcpService {
         &self,
         owner: &RuntimeOwner,
     ) -> Result<RewindCapability, SessionControlError> {
-        let json = sage_acp_store::store::service_queries::session_capabilities_by_id(
+        let json = sage_acp_store::session_capabilities_by_id(
             &self.database.connection(),
             owner.session_id.as_str(),
         )
@@ -371,7 +365,7 @@ impl AcpService {
         owner: &RuntimeOwner,
         turn: &SageTurnId,
     ) -> Result<ConversationTarget, SessionControlError> {
-        sage_acp_store::store::rewind::target(
+        sage_acp_store::rewind_target(
             &self.database.connection(),
             owner.project_id.as_str(),
             owner.chat_id.as_str(),

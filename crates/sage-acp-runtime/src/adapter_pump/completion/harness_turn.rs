@@ -1,7 +1,4 @@
-use sage_acp_core::{
-    adapter::{HarnessAdapter, ResourceMapper},
-    host::ActiveTurnIntent,
-};
+use sage_acp_core::{ActiveTurnIntent, HarnessAdapter, ResourceMapper};
 use sage_acp_protocol::{
     contract::RequiredText,
     intent::session_event::{
@@ -24,8 +21,8 @@ pub(crate) fn refused_turn_notice() -> Result<SessionNotice, AdapterPumpError> {
         level: SessionNoticeLevel::Error,
         diagnostic: false,
         text: RequiredText::new("text", REFUSED_TURN).map_err(|_| {
-            AdapterPumpError::Frame(sage_acp_core::transport::FrameFailure::kind_only(
-                sage_acp_core::transport::FrameFailureKind::PayloadContract,
+            AdapterPumpError::Frame(sage_acp_core::FrameFailure::kind_only(
+                sage_acp_core::FrameFailureKind::PayloadContract,
             ))
         })?,
         source: None,
@@ -37,16 +34,14 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
         self.turn_started
     }
 
-    pub(crate) fn harness_turn_authority(
-        &self,
-    ) -> Option<sage_acp_core::adapter::HarnessTurnAuthority> {
+    pub(crate) fn harness_turn_authority(&self) -> Option<sage_acp_core::HarnessTurnAuthority> {
         self.adapter.harness_turn_authority()
     }
 
     pub async fn decline_started_turn(
         &mut self,
         now_millis: i64,
-        transport: &mut impl crate::adapter_pump::EgressTransport,
+        transport: &mut impl sage_acp_core::EgressTransport,
     ) -> Result<(), AdapterPumpError> {
         if !self.turn_started {
             return Err(AdapterPumpError::Intent);
@@ -66,9 +61,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
         let frame = if self.idle_decoder.has_pending_input() {
             self.idle_decoder.drain_pending().map_err(|error| {
                 let method = self.idle_decoder.take_rejected_method();
-                AdapterPumpError::Frame(sage_acp_core::transport::FrameFailure::from_transport(
-                    error, method,
-                ))
+                AdapterPumpError::Frame(sage_acp_core::FrameFailure::from_transport(error, method))
             })?
         } else {
             None
@@ -83,7 +76,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
         if !self.turn_started
             || (self.adapter.config_pending()
                 && self.adapter.harness_turn_authority()
-                    != Some(sage_acp_core::adapter::HarnessTurnAuthority::Questions))
+                    != Some(sage_acp_core::HarnessTurnAuthority::Questions))
         {
             return Err(Box::new((self, AdapterPumpError::Intent)));
         }

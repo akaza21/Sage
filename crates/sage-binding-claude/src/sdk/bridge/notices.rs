@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use super::{AuthFailureKind, BridgeEvent, Inbound, SdkBridge};
-use sage_acp_core::redaction::text::{neutralized, redact_reply};
+use sage_acp_core::{neutralized, redact_reply};
 use sage_acp_protocol::{
     contract::RequiredText,
     intent::{
@@ -126,7 +126,7 @@ impl SdkBridge {
             }
             Some("model_refusal_no_fallback") => {
                 let raw = field("content").unwrap_or("Claude declined to answer this request.");
-                let formatted = sage_acp_core::error_format::format_provider_error(raw);
+                let formatted = sage_acp_core::format_provider_error(raw);
                 push_notice(
                     inbound,
                     SessionNoticeLevel::Error,

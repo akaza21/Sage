@@ -1,8 +1,7 @@
 use sage_core::limits::{COMMAND_OUTPUT_REDACTION_BYTES, LIMITS};
 
 use super::IngressError;
-use sage_acp_core::redaction::text::{Mode, credentials::redact_token, reply_text};
-use sage_acp_core::sanitize::sanitized_content_output;
+use sage_acp_core::{Mode, redact_token, reply_text, sanitized_content_output};
 
 pub(crate) fn sanitize(value: &str) -> String {
     reply_text(value)
@@ -232,10 +231,8 @@ mod tests {
             "https://alice:hunter2@example.com/repo",
         ] {
             let shared_cmd =
-                sage_acp_core::redaction::text::redact("text", sample, 4096, Mode::CommandOutput)
-                    .unwrap();
-            let shared_prose =
-                sage_acp_core::redaction::text::redact("text", sample, 4096, Mode::Prose).unwrap();
+                sage_acp_core::redact("text", sample, 4096, Mode::CommandOutput).unwrap();
+            let shared_prose = sage_acp_core::redact("text", sample, 4096, Mode::Prose).unwrap();
             assert_eq!(command(sample), shared_cmd, "command parity: {sample}");
             assert_eq!(streamed(sample), shared_cmd, "streamed parity: {sample}");
             assert_eq!(

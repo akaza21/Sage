@@ -4,7 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sage_acp_store::store::{AcpStore, StoreError, StoreMutation};
+use sage_acp_store::{AcpStore, StoreError, StoreMutation};
 use sage_core::limits::LIMITS;
 
 use super::journal_support::{

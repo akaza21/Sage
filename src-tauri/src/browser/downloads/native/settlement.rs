@@ -5,7 +5,7 @@ use std::{path::PathBuf, sync::Mutex};
 use tauri::{AppHandle, Manager};
 
 use super::{ACTIVE, BrowserState, RESERVED, emit_views};
-use sage_browser::downloads::{DownloadRegistry, worker};
+use sage_browser::{DownloadRegistry, submit_download};
 
 pub(super) fn finish(
     app: &AppHandle,
@@ -23,7 +23,7 @@ pub(super) fn finish(
         let reservation = reservation.completed();
         let publish_app = app.clone();
         let publish_tab = tab_id.to_owned();
-        if !worker::submit(move || {
+        if !submit_download(move || {
             let claim_app = publish_app.clone();
             let claim_tab = publish_tab.clone();
             let result_app = publish_app.clone();
@@ -118,13 +118,11 @@ fn record(app: &AppHandle, tab_id: &str, id: u64, terminal: &'static str, saved:
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sage_browser::downloads::{
-        NavigationProvenance, folder::unique_destination, reservation::Reservation,
-    };
+    use sage_browser::{NavigationProvenance, Reservation, flush_downloads, unique_destination};
 
     #[test]
     fn cancel_or_tab_close_while_queued_on_destination_writes_no_final_file() {
-        use sage_browser::downloads::io;
+        use sage_browser::acquire_download_io;
         use std::{
             sync::{Arc, mpsc},
             time::Duration,
@@ -150,7 +148,7 @@ mod tests {
             let downloads = Arc::new(Mutex::new(registry));
             let (release, wait) = mpsc::sync_channel::<()>(0);
             let (started, start) = mpsc::sync_channel(1);
-            io::acquire(&folder).unwrap().cleanup(move |_| {
+            acquire_download_io(&folder).unwrap().cleanup(move |_| {
                 started.send(()).unwrap();
                 let _ = wait.recv();
             });
@@ -179,7 +177,7 @@ mod tests {
                     .unwrap(),
                 None
             );
-            worker::flush();
+            flush_downloads();
             assert_eq!(
                 downloads.lock().unwrap().views("browser-one")[0].state,
                 "canceled"
@@ -219,7 +217,7 @@ mod tests {
                 publish_if_downloading(&downloads, id, || reservation.publish()).unwrap(),
                 None
             );
-            worker::flush();
+            flush_downloads();
             assert_eq!(
                 downloads.lock().unwrap().views("browser-one")[0].state,
                 "canceled"
@@ -231,7 +229,7 @@ mod tests {
 
     #[test]
     fn cancellation_after_publication_starts_preserves_the_real_outcome() {
-        use sage_browser::downloads::{cancel_after_native, cancel_tab_after_native};
+        use sage_browser::{cancel_after_native, cancel_tab_after_native};
 
         for close_tab in [false, true] {
             for fail_publish in [false, true] {
@@ -279,14 +277,14 @@ mod tests {
                 } else {
                     assert!(cancellation.unwrap().is_err());
                 }
-                worker::flush();
+                flush_downloads();
                 if fail_publish {
                     assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
                 } else {
                     let path = published.unwrap().unwrap();
                     assert_eq!(
                         path,
-                        sage_browser::downloads::folder::admit_folder(&folder)
+                        sage_browser::admit_download_folder(&folder)
                             .unwrap()
                             .join("report.txt")
                     );
@@ -300,7 +298,7 @@ mod tests {
 
     #[test]
     fn failed_native_close_during_publication_cannot_overwrite_completion() {
-        use sage_browser::downloads::cancel_tab_after_native;
+        use sage_browser::cancel_tab_after_native;
 
         let folder = std::env::temp_dir().join(format!(
             "sage-publish-close-failed-{}",

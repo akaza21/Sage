@@ -1,10 +1,6 @@
 use std::sync::Arc;
 
-use sage_acp_core::{
-    adapter::AdapterRuntimeError,
-    process::LaunchSpec,
-    runtime::{NativeRuntime, RuntimeFactory},
-};
+use sage_acp_core::{AdapterRuntimeError, LaunchSpec, NativeRuntime, RuntimeFactory};
 use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId};
 
 use super::{PiLaunch, PiRuntime, fixture_admission::PiFixtureBinding};
@@ -12,7 +8,7 @@ use super::{PiLaunch, PiRuntime, fixture_admission::PiFixtureBinding};
 pub struct PiFixtureRuntimeFactory {
     pub binding: Arc<PiFixtureBinding>,
     pub root: sage_project::ProjectRootAuthority,
-    pub mcp: sage_acp_core::mcp::McpAdmission,
+    pub mcp: sage_acp_core::McpAdmission,
 }
 
 impl RuntimeFactory for PiFixtureRuntimeFactory {
@@ -40,7 +36,7 @@ impl RuntimeFactory for PiFixtureRuntimeFactory {
 struct FixturePi {
     binding: Arc<PiFixtureBinding>,
     root: Option<sage_project::ProjectRootAuthority>,
-    mcp: sage_acp_core::mcp::McpAdmission,
+    mcp: sage_acp_core::McpAdmission,
 }
 
 impl PiLaunch for FixturePi {

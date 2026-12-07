@@ -13,12 +13,8 @@ use sage_acp_protocol::usage::UsageSnapshot;
 use sage_core::limits::LIMITS;
 use sage_domain::harness::ModelOption;
 
-use sage_acp_core::command_list::MAX_COMMANDS;
-use sage_acp_core::{
-    command_list::AvailableCommand,
-    command_list::placement::place_commands,
-    native_probe::{LineProbe, exchange_lines, lock},
-};
+use sage_acp_core::MAX_COMMANDS;
+use sage_acp_core::{AvailableCommand, LineProbe, exchange_lines, lock, place_commands};
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
 const REQUEST_ID: &str = "sage-model-probe";

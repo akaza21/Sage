@@ -5,10 +5,8 @@ use sage_acp_protocol::{
 };
 
 use super::{SdkTranslator, TurnIds};
-use sage_acp_core::adapter::{AdapterEvent, AdapterRuntimeError};
-use sage_acp_core::sanitize::{
-    normalized_label_text, sanitized_command_output, sanitized_content_output,
-};
+use sage_acp_core::{AdapterEvent, AdapterRuntimeError};
+use sage_acp_core::{normalized_label_text, sanitized_command_output, sanitized_content_output};
 
 impl SdkTranslator {
     pub(in crate::sdk) fn can_enrich_tracked_tool(

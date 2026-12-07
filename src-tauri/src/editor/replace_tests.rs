@@ -6,8 +6,8 @@ use std::{
 
 use super::*;
 use crate::editor::recover_pending_saves;
-use sage_workbench_store::editor_persistence::store::EditorBufferStore;
-use sage_workbench_store::project_registry::create::ProjectCreateStore;
+use sage_workbench_store::EditorBufferStore;
+use sage_workbench_store::ProjectCreateStore;
 
 struct Fixture {
     workspace: Workspace,

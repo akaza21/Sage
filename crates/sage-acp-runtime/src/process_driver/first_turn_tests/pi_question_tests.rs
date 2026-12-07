@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 struct Wire(Arc<Mutex<Vec<Value>>>);
 
-impl crate::EgressTransport for Wire {
+impl sage_acp_core::EgressTransport for Wire {
     fn write(&mut self, frame: &OutboundFrame) -> FrameWriteOutcome {
         self.0
             .lock()
@@ -33,7 +33,7 @@ fn respond(adapter: &mut PiRuntime, egress: AdapterEgress, data: Value) -> Adapt
     adapter
         .resolve_egress(egress.into_token(), EgressResolution::Written)
         .unwrap();
-    let frame = sage_acp_core::transport::IncrementalFrameDecoder::new().push_chunk(&line(json!({
+    let frame = sage_acp_core::IncrementalFrameDecoder::new().push_chunk(&line(json!({
         "type":"response", "id":request["id"], "command":request["type"], "success":true, "data":data
     }))).unwrap().unwrap();
     adapter.ingest(&frame, &Mapper).unwrap()
@@ -160,7 +160,7 @@ fn pi_questions_between_prepare_and_dispatch_are_declined_before_the_prompt() {
             step!(WorkerCommand::ObserveSend {
                 owner: fixture.owner.clone(),
                 turn_id,
-                observation: sage_acp_store::store::SendObservation::CompleteBytes,
+                observation: sage_acp_store::SendObservation::CompleteBytes,
             }),
             Ok(WorkerReply::Unit)
         ));
@@ -169,7 +169,7 @@ fn pi_questions_between_prepare_and_dispatch_are_declined_before_the_prompt() {
         };
         mailbox.try_push_chunk(line(json!({"type":"extension_ui_request","id":"after-dispatch","method":"input","title":"Answer?"}))).unwrap();
         active.turn.driver.run_next(&mailbox).await.unwrap();
-        let page = sage_acp_store::store::load_chat_page(
+        let page = sage_acp_store::load_chat_page(
             &fixture.database.connection(),
             fixture.project_id,
             fixture.chat_id,
@@ -183,7 +183,7 @@ fn pi_questions_between_prepare_and_dispatch_are_declined_before_the_prompt() {
                 .flat_map(|turn| turn.items.as_slice())
                 .any(|item| matches!(
                     &item.content,
-                    sage_acp_store::projection::ItemContent::PermissionRequest {
+                    sage_acp_store::ItemContent::PermissionRequest {
                         user_input: Some(_),
                         ..
                     }

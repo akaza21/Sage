@@ -1,11 +1,12 @@
 use crate::bindings::runtime::NativeRuntime;
+use sage_acp_core::ActivationMode;
 use sage_acp_protocol::{
     contract::SafeText,
     intent::{ExternalId, ModelId},
     scheduler::RuntimeOwner,
 };
-use sage_acp_runtime::{ActivationIntent, ActivationMode};
-use sage_acp_store::store::{ActivateSessionCommand, SessionMutation, StartSessionCommand};
+use sage_acp_runtime::ActivationIntent;
+use sage_acp_store::{ActivateSessionCommand, SessionMutation, StartSessionCommand};
 
 use super::{AcpService, CodexSessionError};
 
@@ -62,9 +63,11 @@ impl AcpService {
         project_root
             .revalidate()
             .map_err(|_| CodexSessionError::Intent)?;
-        let model_discovery = admitted
-            .has_model_discovery()
-            .map_err(|error| CodexSessionError::Binding(error.into()))?;
+        let model_discovery = admitted.has_model_discovery().map_err(|error| {
+            CodexSessionError::Binding(
+                sage_binding_codex::CodexAdmissionUnavailable::from(error).into(),
+            )
+        })?;
         if model_discovery {
             self.codex_discovery
                 .validate_session_model(
@@ -140,7 +143,7 @@ impl AcpService {
         #[cfg(windows)] prepare_browser: impl FnOnce(
             &RuntimeOwner,
         ) -> (
-            sage_acp_core::mcp::McpAdmission,
+            sage_acp_core::McpAdmission,
             Option<super::host::McpListenerGuard>,
         ),
     ) -> Result<PreparedActivation, CodexSessionError> {
@@ -181,9 +184,11 @@ impl AcpService {
             .map_err(|_| CodexSessionError::Intent)?;
         let rewind_at = pending_cut(&self.database, &owner)?;
         let mode = activation_mode(session, native_root, model, rewind_at)?;
-        let ceiling = admitted
-            .supported_capabilities()
-            .map_err(|error| CodexSessionError::Binding(error.into()))?;
+        let ceiling = admitted.supported_capabilities().map_err(|error| {
+            CodexSessionError::Binding(
+                sage_binding_codex::CodexAdmissionUnavailable::from(error).into(),
+            )
+        })?;
         command.artifact_digest = identity.artifact_digest.to_owned();
         let intent = ActivationIntent {
             binding_digest: identity.binding_digest,
@@ -210,13 +215,13 @@ impl AcpService {
                     )
                 });
                 if let Some(notice) = notice {
-                    mcp = sage_acp_core::mcp::McpAdmission::without_browser_tools(notice);
+                    mcp = sage_acp_core::McpAdmission::without_browser_tools(notice);
                     drop(browser_mcp_guard.take());
                 }
             }
         }
         #[cfg(not(windows))]
-        let mut mcp = sage_acp_core::mcp::McpAdmission::default();
+        let mut mcp = sage_acp_core::McpAdmission::default();
         let agents_mcp_guard = self
             .agents_host()
             .and_then(|host| host.attach_agents_mcp(&self.database, &owner, &mut mcp));
@@ -244,7 +249,7 @@ fn load_durable_session(
     chat_id: &sage_acp_protocol::contract::SageChatId,
     session_id: &sage_acp_protocol::contract::SageAgentSessionId,
 ) -> Result<DurableSession, CodexSessionError> {
-    let row = sage_acp_store::store::service_queries::durable_session_row(
+    let row = sage_acp_store::durable_session_row(
         &database.connection(),
         project_id.as_str(),
         chat_id.as_str(),
@@ -268,13 +273,11 @@ fn pending_cut(
     database: &sage_db::database::Database,
     owner: &RuntimeOwner,
 ) -> Result<Option<String>, CodexSessionError> {
-    let rewind = sage_acp_store::store::pending_thread_rewind(
-        &database.connection(),
-        owner.session_id.as_str(),
-    )
-    .map_err(|_| CodexSessionError::Intent)?;
+    let rewind =
+        sage_acp_store::pending_thread_rewind(&database.connection(), owner.session_id.as_str())
+            .map_err(|_| CodexSessionError::Intent)?;
     rewind
-        .filter(|rewind| rewind.thread == sage_acp_store::store::UndoneThread::Cut)
+        .filter(|rewind| rewind.thread == sage_acp_store::UndoneThread::Cut)
         .map(|rewind| rewind.cut_at.ok_or(CodexSessionError::RewindUnavailable))
         .transpose()
 }

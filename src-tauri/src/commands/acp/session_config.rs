@@ -2,17 +2,14 @@ use serde::Deserialize;
 use tauri::State;
 
 use crate::state::AppState;
+use sage_acp_core::{IntentError, validate_base_intent};
 use sage_acp_protocol::{
     contract::*,
     scheduler::RuntimeOwner,
     session_config::{ConfigId, ConfigIntent, ConfigMutation, ConfigRevision, ConfigValue},
 };
 use sage_acp_service::{
-    ipc::{
-        AcpIpcError, AcpMutationResponse, ActivateAcpSessionRequest, IntentError,
-        validate_base_intent,
-    },
-    service::registry::access::governs_session_modes,
+    AcpIpcError, AcpMutationResponse, ActivateAcpSessionRequest, governs_session_modes,
 };
 
 use super::errors::{self, intent_error, safe_message, store_error};
@@ -139,7 +136,7 @@ pub(crate) async fn configure(
         .map_err(|error| {
             errors::persisted_sign_in_error(
                 state,
-                sage_acp_store::store::commands::sign_in_evidence::RefusalCommand {
+                sage_acp_store::RefusalCommand {
                     project_id: request.project_id.as_str(),
                     chat_id: request.chat_id.as_str(),
                     client_intent_id: request.client_intent_id.as_str(),
@@ -213,7 +210,7 @@ pub(crate) async fn queue_acp_session_config_choice(
     .map_err(intent_error)?;
     let target = match snapshot.session_id.clone() {
         Some(head) => Some(head),
-        None => sage_acp_store::store::ended_head(
+        None => sage_acp_store::ended_head(
             &state.database.connection(),
             request.project_id.as_str(),
             request.chat_id.as_str(),
@@ -244,15 +241,14 @@ pub(crate) async fn queue_acp_session_config_choice(
         .acp
         .queue_session_config_choice(&request.session_id, runtime.as_ref(), &choice)
         .map_err(|error| match error {
-            sage_acp_service::service::QueueError::NotOffered
-            | sage_acp_service::service::QueueError::Live => AcpIpcError::Conflict {
-                resource: sage_acp_service::ipc::AcpConflictResource::ConfigRevision,
-                message: safe_message("The session configuration changed; reload and retry."),
-            },
-            sage_acp_service::service::QueueError::Foreign => {
-                intent_error(IntentError::ForeignSession)
+            sage_acp_service::QueueError::NotOffered | sage_acp_service::QueueError::Live => {
+                AcpIpcError::Conflict {
+                    resource: sage_acp_service::AcpConflictResource::ConfigRevision,
+                    message: safe_message("The session configuration changed; reload and retry."),
+                }
             }
-            sage_acp_service::service::QueueError::Store => AcpIpcError::RecoveryRequired {
+            sage_acp_service::QueueError::Foreign => intent_error(IntentError::ForeignSession),
+            sage_acp_service::QueueError::Store => AcpIpcError::RecoveryRequired {
                 message: safe_message("The session configuration choice could not be saved."),
             },
         })?;
@@ -262,7 +258,7 @@ pub(crate) async fn queue_acp_session_config_choice(
 pub(super) fn map_config_error(error: sage_acp_runtime::HostError) -> AcpIpcError {
     match error {
         sage_acp_runtime::HostError::Intent => AcpIpcError::Conflict {
-            resource: sage_acp_service::ipc::AcpConflictResource::ConfigRevision,
+            resource: sage_acp_service::AcpConflictResource::ConfigRevision,
             message: safe_message("The live session configuration changed; reload and retry."),
         },
         sage_acp_runtime::HostError::ConfigMutationRejected => AcpIpcError::Rejected {

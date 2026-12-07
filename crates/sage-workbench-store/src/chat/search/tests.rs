@@ -268,7 +268,7 @@ fn prompts_stored_by_the_send_path_are_searchable() {
     database
         .append_simulator_turn_for_model(&chat_id, "sage-simulator-default", "first", "answer")
         .unwrap();
-    let prompt = sage_acp_core::prompt::Prompt::new("prompt", "Fix the sidebar needle").unwrap();
+    let prompt = sage_acp_core::Prompt::new("prompt", "Fix the sidebar needle").unwrap();
     let payload =
         serde_json::json!({ "kind": "text", "payload": prompt.user_payload() }).to_string();
     assert!(payload.contains("\"attachments\":0"));

@@ -1,7 +1,7 @@
-use sage_acp_core::process::LaunchFailure;
+use sage_acp_core::LaunchFailure;
 use sage_acp_protocol::{lifecycle::SessionState, scheduler::RuntimeOwner};
 use sage_acp_runtime::{SessionTreeLease, ZeroProcessProof};
-use sage_acp_store::store::FailActivationCommand;
+use sage_acp_store::FailActivationCommand;
 
 use super::{AcpService, BINDING_DIGEST_HEX, CharacterizationError, support::map_slot};
 

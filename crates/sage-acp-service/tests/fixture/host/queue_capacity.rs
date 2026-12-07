@@ -1,7 +1,8 @@
 use serde_json::{Value, json};
 
 use crate::generated_cases::FrozenCase;
-use sage_acp_core::transport::{EgressQueue, OutboundFrame, QueueError};
+use sage_acp_core::Prompt;
+use sage_acp_core::{EgressQueue, OutboundFrame, QueueError};
 use sage_acp_protocol::{
     contract::{
         RequiredText, RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId,
@@ -13,8 +14,7 @@ use sage_acp_protocol::{
 use sage_acp_runtime::{
     DriverMailbox, DriverMailboxError, JournalError, JournalHandle, JournalLane,
 };
-use sage_acp_service::transcript_quote::Prompt;
-use sage_acp_store::store::{AcpStore, StoreCommit, StoreError, StoreMutation};
+use sage_acp_store::{AcpStore, StoreCommit, StoreError, StoreMutation};
 
 pub(crate) const CASE_IDS: &[&str] = &[
     "driver-data-messages-256",

@@ -2,8 +2,7 @@ use std::sync::Arc;
 
 use crate::ProjectionPublisher;
 use sage_acp_core::{
-    adapter::{AdapterEgress, HarnessAdapter, ResourceMapper},
-    transport::{IncrementalFrameDecoder, ReservedQueue},
+    AdapterEgress, HarnessAdapter, IncrementalFrameDecoder, ReservedQueue, ResourceMapper,
 };
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageServerRequestId},
@@ -11,7 +10,7 @@ use sage_acp_protocol::{
     lifecycle::{ServerRequestState, TurnState},
     permissions::PermissionIntent,
 };
-use sage_acp_store::store::AdapterTurnCursor;
+use sage_acp_store::AdapterTurnCursor;
 use sage_core::limits::LIMITS;
 
 mod auto_resolution;
@@ -43,8 +42,8 @@ pub(crate) use completion::{JOINED_TURN_REFUSED, refused_turn_notice};
 pub use error::AdapterPumpError;
 pub(crate) use error::NonfatalRefusal;
 use payload::hex;
-pub use sage_acp_core::host::PumpIntent;
-pub use sage_acp_core::host::{ActiveTurnIntent, EgressTransport};
+use sage_acp_core::PumpIntent;
+use sage_acp_core::{ActiveTurnIntent, EgressTransport};
 
 #[cfg(any(test, feature = "fixture"))]
 pub use payload::normalized_payload_bytes;
@@ -84,7 +83,7 @@ impl SessionPumpIntent {
         }
     }
 
-    pub(crate) fn owns(&self, id: &sage_acp_core::adapter::AdapterIdentity) -> bool {
+    pub(crate) fn owns(&self, id: &sage_acp_core::AdapterIdentity) -> bool {
         id.is_exact_session(
             &self.binding_digest,
             self.runtime_epoch,
@@ -121,7 +120,7 @@ pub enum FlushDisposition {
 }
 
 pub struct AdapterPump<A, J, R> {
-    foreground: Option<sage_acp_core::title_admission::ForegroundLease>,
+    foreground: Option<sage_acp_core::ForegroundLease>,
     adapter: A,
     journal: J,
     resources: R,
@@ -279,7 +278,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         }
     }
 
-    fn exact_session(&self, id: &sage_acp_core::adapter::AdapterIdentity) -> bool {
+    fn exact_session(&self, id: &sage_acp_core::AdapterIdentity) -> bool {
         id.is_exact_session(
             &self.intent.binding_digest,
             self.intent.runtime_epoch,
@@ -288,7 +287,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         )
     }
 
-    fn exact_turn(&mut self, id: &sage_acp_core::adapter::AdapterIdentity) -> bool {
+    fn exact_turn(&mut self, id: &sage_acp_core::AdapterIdentity) -> bool {
         let exact_scope = id.binding_digest == self.intent.binding_digest
             && id.runtime_epoch == self.intent.runtime_epoch
             && id.session_id == self.intent.session_id

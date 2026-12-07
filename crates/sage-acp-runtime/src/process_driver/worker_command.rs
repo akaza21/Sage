@@ -7,13 +7,13 @@ use crate::{
     ConfigCompletionSink, HostCancelIntent, HostError, HostPromptIntent, HostSteerIntent,
     LiveWrite, NativeRpcCompletionSink, SteerCompletionSink,
 };
-use sage_acp_core::process::TreeExit;
+use sage_acp_core::TreeExit;
 use sage_acp_protocol::{
     contract::{SageServerRequestId, SageTurnId},
     permissions::PermissionDecision,
     scheduler::RuntimeOwner,
 };
-use sage_acp_store::store::{AdapterTurnCursor, CloseSessionCommand, SendObservation};
+use sage_acp_store::{AdapterTurnCursor, CloseSessionCommand, SendObservation};
 
 use super::{ControlMessage, DriverMailbox, MailboxError, WorkerZeroProof};
 
@@ -27,7 +27,7 @@ pub(crate) enum WorkerCommand {
         completion: ConfigCompletionSink,
     },
     NativeRpc {
-        intent: sage_acp_core::goal::NativeRpcIntent,
+        intent: sage_acp_core::NativeRpcIntent,
         completion: NativeRpcCompletionSink,
     },
     AbandonConfiguration {
@@ -106,7 +106,7 @@ impl WorkerCommand {
             | Self::FinalizeClose { .. }
             | Self::BeginPark
             | Self::ParkAfterZero { .. }
-            | Self::Shutdown => sage_acp_core::process::graceful_exit::close_budget_ms(),
+            | Self::Shutdown => sage_acp_core::close_budget_ms(),
             Self::PreparePrompt(_)
             | Self::DispatchPrompt { .. }
             | Self::Steer { .. }

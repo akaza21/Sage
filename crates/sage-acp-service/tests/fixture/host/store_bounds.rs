@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::generated_cases::FrozenCase;
-use sage_acp_core::host::ActivityRole;
+use sage_acp_core::ActivityRole;
 use sage_acp_protocol::{
     contract::{
         RequiredText, RuntimeEpoch, SafeText, SageChatId, SageItemId, SageProjectId,
@@ -12,7 +12,7 @@ use sage_acp_protocol::{
     lifecycle::{ActivityLifecycle, ItemLifecycle},
 };
 use sage_acp_runtime::{NormalizerInput, normalize};
-use sage_acp_store::store::{
+use sage_acp_store::{
     ActivityIngressCommand, ItemIngressCommand, StoreError, apply_activity_ingress,
     apply_item_ingress, load_chat_page,
 };
@@ -84,7 +84,7 @@ fn item_fixture_for_activity() -> SchemaFixture {
     fixture
 }
 
-fn activity_page(fixture: &SchemaFixture) -> sage_acp_store::projection::AcpChatPage {
+fn activity_page(fixture: &SchemaFixture) -> sage_acp_store::AcpChatPage {
     load_chat_page(
         &fixture.database.connection(),
         SageProjectId::parse("project-a").unwrap(),

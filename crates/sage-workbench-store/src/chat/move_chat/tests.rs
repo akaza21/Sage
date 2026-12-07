@@ -190,7 +190,7 @@ fn moves_only_a_proven_legacy_welcome_and_preserves_rows_accounting_and_guards()
                 .unwrap();
             assert_eq!(owner, second.id);
             assert!(
-                sage_acp_store::store::legacy_welcome::turn_id(&connection, &chat_id)
+                sage_acp_store::legacy_welcome_turn_id(&connection, &chat_id)
                     .unwrap()
                     .is_some()
             );

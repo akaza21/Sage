@@ -1,6 +1,6 @@
 use sage_acp_protocol::lifecycle::TurnState;
 
-pub use sage_acp_core::intent_validation::{IntentError, IntentSnapshot, validate_base_intent};
+pub(crate) use sage_acp_core::{IntentError, IntentSnapshot, validate_base_intent};
 
 use super::{ActivateAcpSessionRequest, CancelAcpTurnRequest, SteerAcpTurnRequest};
 

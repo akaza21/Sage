@@ -1,5 +1,5 @@
 use super::{Resource, Resources, picked_images::PickedImage};
-use sage_acp_core::prompt_secrets as secrets;
+use sage_acp_core::{is_secret, path_is_secret};
 use sage_acp_protocol::intent::ImageMediaType;
 use sage_core::limits::prompt_files::{FILE_BYTES, FILE_COUNT, TOTAL_BYTES};
 use sage_core::limits::{IMAGE_UPLOAD_BYTES, PROMPT_IMAGE_COUNT};
@@ -59,7 +59,7 @@ pub fn read_picked(paths: &[String], images: bool) -> Result<Picked, &'static st
         if !selected.is_absolute() || selected.components().count() > DEPTH {
             return Err("Attachment paths must be absolute and at most 64 components deep.");
         }
-        if secrets::path_is_secret(selected, selected.is_dir()) {
+        if path_is_secret(selected, selected.is_dir()) {
             return Err("Credential files and folders cannot be attached.");
         }
         for ancestor in selected.ancestors() {
@@ -144,7 +144,7 @@ impl Reader {
             || path
                 .file_name()
                 .and_then(|name| name.to_str())
-                .is_some_and(|name| secrets::is_secret(name, meta.is_dir()))
+                .is_some_and(|name| is_secret(name, meta.is_dir()))
             || rules.is_ignored(chain, &rel, meta.is_dir())
         {
             return Ok(false);

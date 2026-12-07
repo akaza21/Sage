@@ -29,10 +29,10 @@ macro_rules! visible_turn {
         )
     };
 }
-pub use crate::visible_turn;
+pub(crate) use crate::visible_turn;
 
-pub mod intent;
-pub mod recovery;
+pub(crate) mod intent;
+pub(crate) mod recovery;
 
 const TURN_UNDONE: &str = "turnUndone";
 

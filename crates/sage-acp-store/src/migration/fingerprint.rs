@@ -4,9 +4,9 @@ use rusqlite::{Connection, types::ValueRef};
 use sage_db::error::SqliteResultExt;
 use sha2::{Digest, Sha256};
 
-pub mod expected;
-pub mod preflight;
-pub mod version;
+pub(crate) mod expected;
+pub(crate) mod preflight;
+pub(crate) mod version;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use expected::historical_object_sql;
 use expected::{expected_legacy_v10_session_events_fingerprint, expected_schema_fingerprint};

@@ -14,20 +14,12 @@ use crate::{
     runtime::ingress::path_norm::normalize_acp_path_lexical,
     test_support::{wire, written},
 };
-use sage_acp_core::config_channel::ConfigChannel;
+use sage_acp_core::ConfigChannel;
 use sage_acp_core::{
-    adapter::{
-        AdapterBatch, AdapterCommand, AdapterEvent, AdapterRuntimeError, EgressResolution,
-        HarnessAdapter, ResourceMapper,
-    },
-    goal::{NativeRead, NativeRpcReply},
-    harness_discovery::{
-        DisplayVersionCache, discover_installed_harness_presence_with_overrides,
-        enrich_installed_harness_versions,
-    },
-    prompt::Prompt,
-    runtime::{NativeRuntime, RuntimeFactory},
-    test_support::prompt_command,
+    AdapterBatch, AdapterCommand, AdapterEvent, AdapterRuntimeError, DisplayVersionCache,
+    EgressResolution, HarnessAdapter, NativeRead, NativeRpcReply, NativeRuntime, Prompt,
+    ResourceMapper, RuntimeFactory, discover_installed_harness_presence_with_overrides,
+    enrich_installed_harness_versions, test_support::prompt_command,
 };
 use sage_acp_protocol::{
     access_mode::SessionAccessMode,
@@ -44,7 +36,7 @@ use sage_acp_protocol::{
     scheduler::RuntimeOwner,
     session_config::{Choices, ConfigKind},
 };
-use sage_acp_store::store::{
+use sage_acp_store::{
     AdapterInboundBatchCommand, AdapterInboundEvent, AdapterStoreOwner, TurnTerminalReasonCommand,
     apply_adapter_inbound_batch, load_chat_page,
 };
@@ -774,7 +766,7 @@ fn replay_scenario_6_usage_limit_429_banner_and_durable_sqlite_row() {
     assert!(saw_banner, "UsageLimitNotice banner must emit");
     let reason_cmd = terminal_reason_cmd.expect("TerminalReason(UsageLimit) must emit");
 
-    let (mut conn, _) = sage_acp_store::migration::open_or_migrate(Path::new(":memory:"))
+    let (mut conn, _) = sage_acp_store::open_or_migrate(Path::new(":memory:"))
         .expect("migrated db")
         .into_parts();
     let caps_json = serde_json::to_string(&CapabilitySnapshotV1 {
@@ -1192,7 +1184,7 @@ fn live_agy_v1_5_19_e2e_smoke() {
 
 #[test]
 fn real_native_resource_mapper_resolves_slash_prefixed_windows_paths_for_reads_and_diffs() {
-    use sage_acp_core::resource_mapper::{ConfiguredResourceRoot, NativeResourceMapper};
+    use sage_acp_core::{ConfiguredResourceRoot, NativeResourceMapper};
     use sage_acp_protocol::intent::{SafeResourceLocation, ToolCategory};
 
     let mut h = ReplayHarness::new("native-mapper-paths");

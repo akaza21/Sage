@@ -1,19 +1,22 @@
 use std::path::Path;
 
-use sage_acp_store::project_seed;
+use sage_acp_store::{
+    active_project_in as store_active_project_in, insert_root as store_insert_root,
+    seed_empty_project as store_seed_empty_project,
+};
 use sage_core::error::AppResult;
 
-pub fn insert_root(
+pub(crate) fn insert_root(
     transaction: &rusqlite::Transaction<'_>,
     project_id: &str,
     root_id: &str,
     canonical: &Path,
     ordinal: i64,
 ) -> AppResult<()> {
-    project_seed::insert_root(transaction, project_id, root_id, canonical, ordinal)
+    store_insert_root(transaction, project_id, root_id, canonical, ordinal)
 }
 
-pub fn seed_project(
+pub(crate) fn seed_project(
     transaction: &rusqlite::Transaction<'_>,
     project_id: &str,
     tab_id: &str,
@@ -31,19 +34,19 @@ pub fn seed_project(
     Ok(())
 }
 
-pub fn seed_empty_project(
+pub(crate) fn seed_empty_project(
     transaction: &rusqlite::Transaction<'_>,
     project_id: &str,
     root_id: Option<&str>,
     now: i64,
 ) -> AppResult<()> {
-    project_seed::seed_empty_project(transaction, project_id, root_id, now)
+    store_seed_empty_project(transaction, project_id, root_id, now)
 }
 
 pub(super) fn active_project_in(
     transaction: &rusqlite::Transaction<'_>,
 ) -> AppResult<Option<String>> {
-    project_seed::active_project_in(transaction)
+    store_active_project_in(transaction)
 }
 
 #[cfg(test)]

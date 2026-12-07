@@ -110,7 +110,7 @@ impl<A: ProjectIntentAuthority> SendCoordinator<A> {
                 Ok(result) => Ok((reservation, mutation, result)),
                 Err(error) => Err(self.ambiguous(reservation, mutation, error)),
             },
-            Err(error @ JournalError::Store(sage_acp_store::store::StoreError::CommitUnknown)) => {
+            Err(error @ JournalError::Store(sage_acp_store::StoreError::CommitUnknown)) => {
                 Err(self.ambiguous(reservation, mutation, error.into()))
             }
             Err(error) => Err(released(reservation, error.into())),

@@ -1,5 +1,5 @@
 use super::*;
-use sage_acp_core::adapter::HarnessAdapter;
+use sage_acp_core::HarnessAdapter;
 use sage_acp_protocol::lifecycle::TurnState;
 
 fn reply(runtime: &mut PiRuntime, message: Value) {

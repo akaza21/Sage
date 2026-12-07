@@ -12,7 +12,7 @@ use sage_core::limits::LIMITS;
 
 use super::super::profile::StandardAcpProfile;
 use super::{AdapterEvent, TranslationError};
-use sage_acp_core::sanitize::normalized_text;
+use sage_acp_core::normalized_text;
 
 const PERMISSION_ENVELOPE_BYTES: usize = 512;
 

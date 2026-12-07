@@ -1,12 +1,9 @@
 use super::*;
 use sage_acp_core::{
-    adapter::{
-        AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, AdapterOptionalEgress,
-        AdapterRuntimeError, EgressResolution, EgressToken, HarnessAdapter, HarnessTurnAuthority,
-        ResourceMapper,
-    },
-    goal,
-    transport::{Frame, OutboundFrame},
+    AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, AdapterOptionalEgress,
+    AdapterRuntimeError, EgressResolution, EgressToken, Frame, GoalAction, GoalState,
+    HarnessAdapter, HarnessTurnAuthority, NativeRead, NativeRpcReply, OutboundFrame,
+    ResourceMapper,
 };
 use sage_acp_protocol::{
     contract::RequiredText, intent::ExternalId, lifecycle::ServerRequestState,
@@ -15,7 +12,7 @@ use sage_acp_protocol::{
 use super::super::state::CodexAdapter;
 
 impl HarnessAdapter for CodexRuntime {
-    fn command_catalog_path(&self, frame: &Frame) -> sage_acp_core::transport::CommandWirePath {
+    fn command_catalog_path(&self, frame: &Frame) -> sage_acp_core::CommandWirePath {
         self.inner.command_catalog_path(frame.as_bytes())
     }
 
@@ -66,12 +63,12 @@ impl HarnessAdapter for CodexRuntime {
     fn recover_structural_frame(
         &mut self,
         frame: &Frame,
-        error: sage_acp_core::transport::StructuralError,
+        error: sage_acp_core::StructuralError,
         resources: &dyn ResourceMapper,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
         self.recover_dense_frame(frame, error, resources)
     }
-    fn available_commands(&self) -> std::sync::Arc<sage_acp_core::command_list::CommandState> {
+    fn available_commands(&self) -> std::sync::Arc<sage_acp_core::CommandState> {
         self.inner.project_terminal_handoff();
         self.inner.skills()
     }
@@ -80,7 +77,7 @@ impl HarnessAdapter for CodexRuntime {
     }
     fn prompt_refusal(
         &self,
-        prompt: &sage_acp_core::prompt::Prompt,
+        prompt: &sage_acp_core::Prompt,
         access: sage_acp_protocol::access_mode::SessionAccessMode,
     ) -> Option<&'static str> {
         self.inner.prompt_refusal(prompt, access)
@@ -137,7 +134,7 @@ impl HarnessAdapter for CodexRuntime {
         }
     }
 
-    fn goal_state(&self) -> Option<&goal::GoalState> {
+    fn goal_state(&self) -> Option<&GoalState> {
         Some(self.inner.goal_state())
     }
 
@@ -173,7 +170,7 @@ impl HarnessAdapter for CodexRuntime {
 
     fn background_terminals(
         &mut self,
-        action: &sage_acp_core::background_terminals::TerminalAction,
+        action: &sage_acp_core::TerminalAction,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
         self.native_rpc_reply = None;
         self.request(|adapter, id| adapter.background_terminals(id, action))
@@ -218,10 +215,7 @@ impl HarnessAdapter for CodexRuntime {
         self.deferred_fork_release_request()
     }
 
-    fn native_read(
-        &mut self,
-        read: &goal::NativeRead,
-    ) -> Result<AdapterEgress, AdapterRuntimeError> {
+    fn native_read(&mut self, read: &NativeRead) -> Result<AdapterEgress, AdapterRuntimeError> {
         self.native_rpc_reply = None;
         self.request(|adapter, id| adapter.native_read(id, read))
     }
@@ -239,24 +233,21 @@ impl HarnessAdapter for CodexRuntime {
             self.inner.oversized_child_response(id)
         };
         if native.map_err(map_adapter)? {
-            self.native_rpc_reply = Some(goal::NativeRpcReply::TooLarge);
+            self.native_rpc_reply = Some(NativeRpcReply::TooLarge);
         }
         Ok(())
     }
 
-    fn take_native_rpc_reply(&mut self) -> Option<goal::NativeRpcReply> {
+    fn take_native_rpc_reply(&mut self) -> Option<NativeRpcReply> {
         self.native_rpc_reply.take()
     }
 
-    fn mutate_goal(
-        &mut self,
-        action: goal::GoalAction,
-    ) -> Result<AdapterEgress, AdapterRuntimeError> {
+    fn mutate_goal(&mut self, action: GoalAction) -> Result<AdapterEgress, AdapterRuntimeError> {
         self.native_rpc_reply = None;
         match action {
-            goal::GoalAction::Set { .. } => Err(AdapterRuntimeError::UnsupportedCommand),
-            goal::GoalAction::PauseExisting => self.request(CodexAdapter::goal_pause),
-            goal::GoalAction::ClearExisting => self.request(CodexAdapter::goal_clear),
+            GoalAction::Set { .. } => Err(AdapterRuntimeError::UnsupportedCommand),
+            GoalAction::PauseExisting => self.request(CodexAdapter::goal_pause),
+            GoalAction::ClearExisting => self.request(CodexAdapter::goal_clear),
         }
     }
 
@@ -343,7 +334,7 @@ impl HarnessAdapter for CodexRuntime {
         ))
     }
 
-    fn refusal_detail(&self) -> Option<sage_acp_core::adapter::RefusalDetail> {
+    fn refusal_detail(&self) -> Option<sage_acp_core::RefusalDetail> {
         self.refusal_detail.clone()
     }
     fn ingest(

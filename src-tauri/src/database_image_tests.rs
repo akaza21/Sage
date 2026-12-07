@@ -25,13 +25,7 @@ fn profile_with_one_image() -> (PathBuf, PathBuf) {
             [],
         )
         .unwrap();
-    let image = sage_workbench_store::image_artifacts::insert_test_image(
-        &connection,
-        &root,
-        "p",
-        "c",
-        "image.png",
-    );
+    let image = sage_workbench_store::insert_test_image(&connection, &root, "p", "c", "image.png");
     connection
         .execute(
             "UPDATE chat_image_artifacts SET lifecycle='queued',queue_id='q1' WHERE id=?1",

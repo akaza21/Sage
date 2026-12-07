@@ -1,6 +1,6 @@
 use super::*;
-use sage_acp_core::goal::NativeRpcReply;
-use sage_acp_core::runtime::NativeRuntime;
+use sage_acp_core::NativeRpcReply;
+use sage_acp_core::NativeRuntime;
 use sage_binding_pi::PiRuntime;
 use serde_json::{Value, json};
 

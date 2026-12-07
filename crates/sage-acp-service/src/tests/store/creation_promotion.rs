@@ -1,5 +1,5 @@
 use sage_acp_protocol::intent::SafeResourceLocation;
-use sage_acp_store::projection::{FileOperation, ItemContent};
+use sage_acp_store::{FileOperation, ItemContent};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -7,22 +7,20 @@ use std::{
 
 use serde_json::{Value, json};
 
+use sage_acp_core::ResourceMapper as StandardMapper;
 use sage_acp_core::{
-    adapter::ResourceMapper as NativeMapping,
-    resource_mapper::{ConfiguredResourceRoot, NativeResourceMapper},
+    ConfiguredResourceRoot, NativeResourceMapper, ResourceMapper as NativeMapping,
 };
 use sage_acp_protocol::{
     contract::SageRootId,
     intent::{SafeResourceRef, UnavailableResourceReason},
 };
-use sage_acp_store::projection::{FileChangeProjection, FilePairState};
-use sage_acp_store::store::{test_fixtures::*, *};
-use sage_binding_acp::{
-    profile_for,
-    translator::{
-        AdapterEvent as StandardEvent, ResourceMapper as StandardMapper, StandardAcpTranslator,
-    },
+use sage_acp_store::{
+    AdapterInboundBatchCommand, AdapterInboundEvent, FilePairCommand, ItemIngressCommand,
+    apply_adapter_inbound_batch, hex_digest, load_chat_page, test_fixtures::*,
 };
+use sage_acp_store::{FileChangeProjection, FilePairState};
+use sage_binding_acp::{StandardAcpEvent as StandardEvent, StandardAcpTranslator, profile_for};
 use sage_core::limits::{DIFF_SIDE_BYTES_MAX, DIFFS_PER_TURN};
 
 struct TempTree(sage_test_support::temp_dir::TestTempDir);
@@ -168,7 +166,7 @@ impl Harness {
                         external_item_id: external_key.clone(),
                         activity_id: None,
                         payload: payload.clone(),
-                        payload_digest: facts::hex_digest(json.as_bytes()),
+                        payload_digest: hex_digest(json.as_bytes()),
                         lifecycle: *lifecycle,
                         tool_state: *tool_state,
                         now_millis: self.now,

@@ -1,4 +1,4 @@
-use sage_acp_core::adapter::AdapterCommand;
+use sage_acp_core::AdapterCommand;
 
 pub(super) fn command_method(command: &AdapterCommand) -> &'static str {
     match command {

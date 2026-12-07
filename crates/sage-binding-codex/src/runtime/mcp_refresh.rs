@@ -1,7 +1,7 @@
 use super::super::state::ScopedExternalId;
 use super::{CodexRuntime, identity};
-use sage_acp_core::adapter::{AdapterEgress, AdapterEvent, AdapterRuntimeError, EgressToken};
-use sage_acp_core::transport::OutboundFrame;
+use sage_acp_core::OutboundFrame;
+use sage_acp_core::{AdapterEgress, AdapterEvent, AdapterRuntimeError, EgressToken};
 use sage_acp_protocol::contract::RequiredText;
 
 impl CodexRuntime {
@@ -11,7 +11,7 @@ impl CodexRuntime {
         };
         match answer {
             super::super::state::McpListAnswer::Awaited => {
-                self.native_rpc_reply = Some(sage_acp_core::goal::NativeRpcReply::TooLarge);
+                self.native_rpc_reply = Some(sage_acp_core::NativeRpcReply::TooLarge);
             }
             super::super::state::McpListAnswer::RefreshAwaited => {
                 self.inner.complete_mcp_refresh(false);

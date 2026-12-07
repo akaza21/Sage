@@ -52,7 +52,7 @@ pub(super) fn ensure_local_project(database: &Database) -> AppResult<ProjectSumm
     }
     let project_id = Uuid::new_v4().to_string();
     let now = now_millis();
-    sage_acp_store::project_seed::insert_project_row(&transaction, &project_id, "Local", now)?;
+    sage_acp_store::insert_project_row(&transaction, &project_id, "Local", now)?;
     seed_empty_project(&transaction, &project_id, None, now)?;
     let summary = project_summary_in(&transaction, &project_id)?;
     transaction.commit().db()?;

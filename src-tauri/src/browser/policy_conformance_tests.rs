@@ -1,7 +1,7 @@
 use super::*;
 use sage_browser::{
-    downloads::{DownloadRegistry, NavigationProvenance},
-    site_permissions::{PermissionKind, RequestOutcome, SitePermissions},
+    DownloadRegistry, NavigationProvenance, PermissionKind,
+    SitePermissionRequestOutcome as RequestOutcome, SitePermissions,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 

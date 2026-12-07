@@ -6,9 +6,11 @@ pub enum DelegationPortError {
     Unavailable(String),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{0}")]
-pub struct BrowserTabQueryError(pub String);
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum BrowserTabQueryError {
+    #[error("browser tab unavailable")]
+    TabUnavailable,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum BrowserAttachmentError {

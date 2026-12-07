@@ -22,8 +22,8 @@ fn texts(events: Vec<SessionScopedEvent>) -> Vec<String> {
 
 struct NoWrites;
 
-impl crate::EgressTransport for NoWrites {
-    fn write(&mut self, _frame: &sage_acp_core::transport::OutboundFrame) -> FrameWriteOutcome {
+impl sage_acp_core::EgressTransport for NoWrites {
+    fn write(&mut self, _frame: &sage_acp_core::OutboundFrame) -> FrameWriteOutcome {
         panic!("session events never write to the harness")
     }
 }
@@ -152,7 +152,7 @@ fn idle_parts_still_reject_turn_scoped_events_before_the_first_turn() {
 }
 
 fn frame() -> Frame {
-    sage_acp_core::transport::IncrementalFrameDecoder::new()
+    sage_acp_core::IncrementalFrameDecoder::new()
         .push_chunk(b"{}\n")
         .unwrap()
         .unwrap()

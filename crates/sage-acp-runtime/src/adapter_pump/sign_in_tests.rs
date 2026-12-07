@@ -2,7 +2,7 @@ use super::*;
 use sage_binding_codex::test_identity::{MANAGED_CODEX_HOME, user_agent};
 
 use crate::{JournalHandle, ProjectionMailbox, SqliteAdapterBatchJournal};
-use sage_acp_store::store::{DatabaseAcpStore, load_chat_page};
+use sage_acp_store::{DatabaseAcpStore, load_chat_page};
 use sage_db::database::Database;
 
 #[test]
@@ -129,7 +129,7 @@ fn a_sign_in_refusal_fails_the_durable_turn_through_the_migrated_store() {
         assert_eq!(projected, [TurnState::Failed]);
         assert_eq!(
             page.turns.as_slice()[0].terminal_reason,
-            Some(sage_acp_store::projection::TurnTerminalReasonProjection {
+            Some(sage_acp_store::TurnTerminalReasonProjection {
                 kind: sage_acp_protocol::lifecycle::TurnTerminalReason::AuthRequired,
                 message: Some("authentication required".to_owned()),
                 remediation: Some("Sign in with your Claude account".to_owned()),

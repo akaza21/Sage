@@ -66,7 +66,7 @@ fn selects_only_the_bound_id_and_rereads_a_default_once_without_paging() {
         .unwrap();
     assert!(matches!(
         batch.events(),
-        [sage_acp_core::adapter::AdapterEvent::Absorbed]
+        [sage_acp_core::AdapterEvent::Absorbed]
     ));
     assert_eq!(fixture.runtime.take_title_result(), None);
     assert!(fixture.runtime.poll_title().is_none());
@@ -145,7 +145,7 @@ fn partially_written_title_read_blocks_foreground_commands() {
     let mut fixture = running("partial-title");
     fixture.runtime.start_title("").unwrap();
     let egress = fixture.runtime.poll_title().unwrap();
-    let outcome = sage_acp_core::transport::FrameWriteOutcome::DeliveryUnknown { bytes_written: 7 };
+    let outcome = sage_acp_core::FrameWriteOutcome::DeliveryUnknown { bytes_written: 7 };
     fixture
         .runtime
         .resolve_egress(egress.into_token(), EgressResolution::from(outcome))
@@ -199,7 +199,7 @@ fn title_read_starts_during_an_active_turn_and_absorbs_session_list_without_disr
         .unwrap();
     assert!(matches!(
         batch.events(),
-        [sage_acp_core::adapter::AdapterEvent::Absorbed]
+        [sage_acp_core::AdapterEvent::Absorbed]
     ));
     assert_eq!(
         fixture.runtime.take_title_result(),

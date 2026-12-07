@@ -1,5 +1,5 @@
 use crate::browser::BrowserTabs;
-use sage_browser::navigation::outcome;
+use sage_browser::{NavigationCompletion, NavigationSettled};
 
 impl<T> BrowserTabs<T> {
     pub(in crate::browser) fn start_navigation(
@@ -88,8 +88,8 @@ impl<T> BrowserTabs<T> {
         &mut self,
         label: &str,
         navigation_id: u64,
-        completion: outcome::Completion<'_>,
-    ) -> Option<outcome::Settled> {
+        completion: NavigationCompletion<'_>,
+    ) -> Option<NavigationSettled> {
         let tab = self.entries.get_mut(label)?;
         let settled = tab
             .nav
@@ -97,7 +97,9 @@ impl<T> BrowserTabs<T> {
         if matches!(
             settled,
             Some(
-                outcome::Settled::Committed | outcome::Settled::Adopted | outcome::Settled::Failed
+                NavigationSettled::Committed
+                    | NavigationSettled::Adopted
+                    | NavigationSettled::Failed
             )
         ) {
             tab.cover_snapshot = None;

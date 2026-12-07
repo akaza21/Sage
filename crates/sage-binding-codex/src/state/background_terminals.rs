@@ -1,6 +1,6 @@
 use super::{AdapterError, CodexAdapter, RequestKind};
 use crate::request::OutgoingRequest;
-use sage_acp_core::background_terminals::TerminalAction;
+use sage_acp_core::TerminalAction;
 
 const MAX_ABANDONED_LISTS: usize = 4;
 

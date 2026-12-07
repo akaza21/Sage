@@ -1,11 +1,8 @@
 use serde_json::{Value, json};
 
 use sage_acp_core::{
-    adapter::{
-        AdapterCommand, AdapterEgress, AdapterEvent, AdapterRuntimeError, EgressResolution,
-        HarnessAdapter,
-    },
-    runtime::NativeRuntime,
+    AdapterCommand, AdapterEgress, AdapterEvent, AdapterRuntimeError, EgressResolution,
+    HarnessAdapter, NativeRuntime,
 };
 use sage_acp_protocol::{
     access_mode::SessionAccessMode, contract::SageServerRequestId, intent::NormalizedPayload,
@@ -450,7 +447,7 @@ fn multiple_agent_auth_methods_refuse_without_guessing_and_record_offered_method
 
 #[test]
 fn dense_acp_tool_update_recovers_while_dense_permission_request_fails_closed() {
-    use sage_acp_core::transport::StructuralError;
+    use sage_acp_core::StructuralError;
 
     let mut fixture = custom_runtime("dense-tool");
     initialize(&mut fixture, json!({}), json!([]));

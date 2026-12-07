@@ -1,9 +1,9 @@
 use sage_domain::harness::{HarnessDefinition, MAX_UPDATE_UNLOCKS};
 
 use super::{catalog_definition::safe_display_version, published_releases::PublishedReleases};
-use sage_acp_core::harness_discovery::KnownHarnessSpec;
-use sage_acp_core::{command_list::placement::KnownCommandTable, release_version::ReleaseVersion};
-use sage_acp_service::service::registry::BindingRegistry;
+use sage_acp_core::KnownHarnessSpec;
+use sage_acp_core::{KnownCommandTable, ReleaseVersion};
+use sage_acp_service::BindingRegistry;
 
 pub(super) fn annotate(
     definition: &mut HarnessDefinition,

@@ -8,12 +8,12 @@ use sage_acp_protocol::{
     },
     intent::{BindingId, CapabilitySnapshotV1, ExternalId, ModelId},
 };
-use sage_acp_store::store::session_switch::*;
-use sage_acp_store::store::{
+use sage_acp_store::{
     ActivateSessionCommand, CompleteActivationCommand, PrepareTurnCommand, StartSessionCommand,
     activate_session, complete_activation, prepare_turn, start_session,
 };
-use sage_acp_store::store::{MutationDisposition, StoreError, sessions::PENDING_CAPABILITIES_JSON};
+use sage_acp_store::{MutationDisposition, PENDING_CAPABILITIES_JSON, StoreError};
+use sage_acp_store::{ReplaceSessionHeadCommand, replace_session_head};
 
 fn seed_chat() -> (sage_db::database::Database, SageProjectId, SageChatId) {
     let root = std::env::temp_dir().join(format!("sage-switch-{}", uuid::Uuid::new_v4()));

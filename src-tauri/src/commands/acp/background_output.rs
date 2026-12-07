@@ -2,11 +2,9 @@ use sage_db::database::Database;
 use tauri::State;
 
 use crate::state::AppState;
-use sage_acp_core::background_output::{
-    OutputChunk, OutputReadError, OutputSource, read_file, read_text, source,
-};
+use sage_acp_core::{OutputChunk, OutputReadError, OutputSource, read_file, read_text, source};
 use sage_acp_protocol::{intent::NormalizedPayload, scheduler::RuntimeOwner};
-use sage_acp_service::ipc::{AcpIpcError, AcpUnavailableReason};
+use sage_acp_service::{AcpIpcError, AcpUnavailableReason};
 
 use super::errors::{internal_error, safe_message};
 use super::usage::{AcpUsageRequest, current_owner};
@@ -66,7 +64,7 @@ pub(crate) fn read_output(
 ) -> Result<OutputChunk, OutputReadError> {
     let (external, activity) = {
         let connection = database.connection();
-        let session = sage_acp_store::store::queries::background_output_session(&connection, owner)
+        let session = sage_acp_store::background_output_session(&connection, owner)
             .map_err(|_| OutputReadError::Unknown)?;
         let Some((external, capabilities)) = session else {
             return Err(OutputReadError::Unknown);
@@ -78,7 +76,7 @@ pub(crate) fn read_output(
         if !negotiated {
             return Err(OutputReadError::Unknown);
         }
-        let activity = sage_acp_store::store::session_surface::activity_id(
+        let activity = sage_acp_store::session_activity_id(
             &connection,
             owner.project_id.as_str(),
             owner.chat_id.as_str(),
@@ -104,7 +102,7 @@ fn command_output(
     owner: &RuntimeOwner,
     external_item_id: &str,
 ) -> Result<String, OutputReadError> {
-    let encoded = sage_acp_store::store::queries::background_output_tool_payload(
+    let encoded = sage_acp_store::background_output_tool_payload(
         &database.connection(),
         owner,
         external_item_id,

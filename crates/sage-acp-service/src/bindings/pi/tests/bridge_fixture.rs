@@ -2,7 +2,7 @@ use super::*;
 use crate::service::{
     AcpService, PermissionDecisionIntent, admit_permission_request, service_with_pending_requests,
 };
-use sage_acp_core::adapter::AdapterEgress;
+use sage_acp_core::AdapterEgress;
 use sage_acp_protocol::{
     access_mode::SessionAccessMode, intent::NormalizedPayload, permissions::PermissionDecision,
 };

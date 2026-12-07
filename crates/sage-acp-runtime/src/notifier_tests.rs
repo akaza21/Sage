@@ -5,7 +5,7 @@ use std::sync::{
 
 use tokio::sync::{Notify, Semaphore};
 
-use sage_acp_core::projection_events::ProjectionChangedV1;
+use sage_acp_core::ProjectionChangedV1;
 use sage_acp_protocol::contract::{
     ProjectionRevision, SageAgentSessionId, SageChatId, SageProjectId,
 };

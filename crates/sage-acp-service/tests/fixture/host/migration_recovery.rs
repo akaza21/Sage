@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use crate::generated_cases::FrozenCase;
-use sage_acp_store::migration::fixture_observation::fixture_insufficient_space_observation;
+use sage_acp_store::fixture_insufficient_space_observation;
 
 pub(crate) struct PlatformObligation {
     pub(crate) case_id: &'static str,
@@ -43,7 +43,7 @@ pub(crate) const EXPLICIT_WINDOWS_ONLY_CASE_IDS: &[&str] = &[
 pub(crate) const PLATFORM_OBLIGATIONS: &[PlatformObligation] = WINDOWS_ONLY_MIGRATION_OBLIGATIONS;
 
 #[cfg(windows)]
-use sage_acp_store::migration::fixture_observation::{
+use sage_acp_store::{
     FIXTURE_RETIREMENT_FAILPOINTS, fixture_backup_failpoint_observation,
     fixture_retirement_observation,
 };

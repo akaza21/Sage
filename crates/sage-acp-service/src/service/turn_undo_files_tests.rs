@@ -10,14 +10,14 @@ use crate::{
     test_support::rewind_history as history,
     transcript_quote::Prompt,
 };
-use sage_acp_core::{errors::SessionControlError, goal::NativeRpcReply};
+use sage_acp_core::{NativeRpcReply, SessionControlError};
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SafeText, SageAgentSessionId, SageRootId, SageTurnId},
     intent::{ExternalId, SafeResourceRef},
     scheduler::RuntimeOwner,
     session_control::SessionControl,
 };
-use sage_acp_store::store::{AdapterStoreOwner, TurnUndoneCommand, agent_writes};
+use sage_acp_store::{AdapterStoreOwner, TurnUndoneCommand, record_agent_write};
 use sha2::Digest;
 use std::{path::PathBuf, sync::Mutex};
 
@@ -65,7 +65,7 @@ fn written(on_disk: &str, claude: &str, legacy: bool) -> Written {
         session_id: SageAgentSessionId::parse("session-a").unwrap(),
         runtime_epoch: RuntimeEpoch::new(fixture.epoch() as u64).unwrap(),
     };
-    let root = sage_workbench_store::project_registry::ProjectRegistryStore::root_records(
+    let root = sage_workbench_store::ProjectRegistryStore::root_records(
         &fixture.database,
         fixture.project.as_str(),
     )
@@ -75,7 +75,7 @@ fn written(on_disk: &str, claude: &str, legacy: bool) -> Written {
     std::fs::write(&file, on_disk).unwrap();
     let mut connection = fixture.database.write_connection().unwrap();
     let transaction = connection.transaction().unwrap();
-    agent_writes::record(
+    record_agent_write(
         &transaction,
         &AdapterStoreOwner {
             project_id: owner.project_id.clone(),
@@ -152,7 +152,7 @@ impl Written {
 
     fn untouched(&self) {
         let fixture = &self.history.fixture;
-        sage_acp_store::store::turn_undo::intent::ensure_settled(
+        sage_acp_store::ensure_turn_undo_settled(
             &fixture.database.connection(),
             fixture.project.as_str(),
             fixture.chat.as_str(),
@@ -163,8 +163,7 @@ impl Written {
 
     fn cut(&self, command: &TurnUndoneCommand) {
         let fixture = &self.history.fixture;
-        sage_acp_store::store::record_turn_undone(&mut fixture.database.connection(), command)
-            .unwrap();
+        sage_acp_store::record_turn_undone(&mut fixture.database.connection(), command).unwrap();
         assert!(fixture.page_turns().is_empty());
     }
 

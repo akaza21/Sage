@@ -1,5 +1,5 @@
 use crate::browser::BrowserTabs;
-use sage_browser::site_permissions::SitePermissions;
+use sage_browser::SitePermissions;
 
 pub(super) fn begin<T>(
     tabs: &mut BrowserTabs<T>,

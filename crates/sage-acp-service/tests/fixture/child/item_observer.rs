@@ -2,8 +2,8 @@ use serde_json::{Value, json};
 
 use crate::adapter::FixtureAdapter;
 use sage_acp_core::{
-    adapter::{AdapterEvent, EgressResolution, HarnessAdapter},
-    transport::{Frame, IncrementalFrameDecoder, validate_structure},
+    AdapterEvent, EgressResolution, Frame, HarnessAdapter, IncrementalFrameDecoder,
+    validate_structure,
 };
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId},

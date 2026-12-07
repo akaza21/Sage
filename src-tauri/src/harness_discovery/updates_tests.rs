@@ -51,10 +51,7 @@ fn a_shim_beside_its_npm_package_updates_through_npm() {
             command: "npm install -g @openai/codex@latest".into(),
         }]
     );
-    assert_eq!(
-        update_command("pi", sage_acp_core::harness_discovery::PI_PACKAGE, &shim),
-        None
-    );
+    assert_eq!(update_command("pi", sage_acp_core::PI_PACKAGE, &shim), None);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -118,7 +115,7 @@ fn the_runner_sees_no_npm_call_once_checking_is_off() {
     };
     let sources = [
         source("codex", "@openai/codex"),
-        source("pi", sage_acp_core::harness_discovery::PI_PACKAGE),
+        source("pi", sage_acp_core::PI_PACKAGE),
     ];
     fn npm() -> Option<(PathBuf, PathBuf)> {
         Some((
@@ -191,10 +188,7 @@ fn the_runner_sees_no_npm_call_once_checking_is_off() {
             PublishedRelease {
                 harness_id: "pi",
                 version: "0.168.0".into(),
-                command: format!(
-                    "npm install -g {}@latest",
-                    sage_acp_core::harness_discovery::PI_PACKAGE
-                )
+                command: format!("npm install -g {}@latest", sage_acp_core::PI_PACKAGE)
             },
         ]
     );

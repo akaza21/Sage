@@ -3,6 +3,10 @@ use std::fs;
 use sage_core::error::AppError;
 
 use super::*;
+use sage_core::artifacts::{
+    MAX_ARTIFACTS_PER_CHAT, MAX_CONTENT_BYTES, MAX_SUMMARY_BYTES, MAX_TITLE_BYTES,
+    MAX_VERSIONS_PER_ARTIFACT,
+};
 
 fn temp_dir(name: &str) -> std::path::PathBuf {
     let path = std::env::temp_dir().join(format!(

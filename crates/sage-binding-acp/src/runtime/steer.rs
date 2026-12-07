@@ -1,8 +1,8 @@
 use serde_json::{Value, json};
 
 use sage_acp_core::{
-    adapter::{AdapterBatch, AdapterEgress, AdapterEvent as SharedEvent, AdapterRuntimeError},
-    goal::{GoalAction, GoalCommand, NativeRpcReply, valid_objective},
+    AdapterBatch, AdapterEgress, AdapterEvent as SharedEvent, AdapterRuntimeError, GoalAction,
+    GoalCommand, NativeRpcReply, valid_objective,
 };
 use sage_acp_protocol::contract::RequiredText;
 
@@ -11,7 +11,7 @@ use super::{PendingRequest, StandardAcpRuntime};
 impl StandardAcpRuntime {
     pub(super) fn steer(
         &mut self,
-        prompt: sage_acp_core::prompt::Prompt,
+        prompt: sage_acp_core::Prompt,
         _client_message_id: RequiredText<512>,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
         if !self
@@ -42,7 +42,7 @@ impl StandardAcpRuntime {
         if active.turn.is_none() {
             return Err(AdapterRuntimeError::Operation);
         }
-        let blocks = sage_acp_core::prompt::prompt_blocks(&prompt, self.capabilities.as_ref())
+        let blocks = sage_acp_core::prompt_blocks(&prompt, self.capabilities.as_ref())
             .map_err(|_| AdapterRuntimeError::UnsupportedCommand)?;
         let id = self.next_request_id.saturating_add(1);
         let session_id = active.external_id.clone();

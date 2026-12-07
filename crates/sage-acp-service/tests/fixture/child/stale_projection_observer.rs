@@ -1,3 +1,4 @@
+use sage_acp_core::ProjectionChangedV1;
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -7,8 +8,8 @@ use serde_json::{Value, json};
 
 use crate::{adapter::FixtureAdapter, generated_cases::FrozenCase, wire};
 use sage_acp_core::{
-    adapter::{AdapterEvent, EgressResolution, HarnessAdapter},
-    transport::{Frame, IncrementalFrameDecoder, validate_structure},
+    AdapterEvent, EgressResolution, Frame, HarnessAdapter, IncrementalFrameDecoder,
+    validate_structure,
 };
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId},
@@ -18,8 +19,7 @@ use sage_acp_protocol::{
 use sage_acp_runtime::{
     NotificationError, NotificationSink, NotificationSinkFuture, ProjectionNotifier, PublishOutcome,
 };
-use sage_acp_service::ipc::ProjectionChangedV1;
-use sage_acp_store::store::{
+use sage_acp_store::{
     AdapterInboundBatchCommand, AdapterInboundEvent, AdapterStoreOwner, apply_adapter_inbound_batch,
 };
 

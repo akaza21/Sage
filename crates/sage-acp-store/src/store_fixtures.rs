@@ -1,4 +1,4 @@
-use sage_acp_core::host::{ActiveTurnIntent, PumpIntent};
+use sage_acp_core::{ActiveTurnIntent, PumpIntent};
 use sage_acp_protocol::{intent::CapabilitySnapshotV1, scheduler::RuntimeOwner};
 use sage_db::database::Database;
 

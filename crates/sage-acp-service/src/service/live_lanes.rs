@@ -19,10 +19,10 @@ use super::{
 pub const LIVE_RUNTIME_LANES: usize = LIMITS.process.operational_live_trees as usize;
 
 pub fn explicit_close_deadline() -> Instant {
-    Instant::now() + sage_acp_core::process::graceful_exit::close_budget()
+    Instant::now() + sage_acp_core::close_budget()
 }
 
-pub use sage_acp_core::runtime::ChatRuntimeRelease;
+pub(crate) use sage_acp_core::ChatRuntimeRelease;
 
 pub(super) type RecoveryCell = Arc<Mutex<Option<PendingCodexRecovery>>>;
 
@@ -368,7 +368,7 @@ impl AcpService {
         &self,
         owner: &RuntimeOwner,
     ) -> Option<sage_acp_protocol::intent::CapabilitySnapshotV1> {
-        sage_acp_store::store::service_queries::external_session_capabilities_json(
+        sage_acp_store::external_session_capabilities_json(
             &self.database.connection(),
             owner.project_id.as_str(),
             owner.chat_id.as_str(),

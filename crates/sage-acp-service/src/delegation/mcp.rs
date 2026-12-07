@@ -3,9 +3,9 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{DelegatedSubthreadRead, DelegatedSubthreadSummary};
 pub use crate::error::DelegationPortError;
-use sage_acp_core::host_tools::AGENTS_MCP_SERVER_NAME;
+use sage_acp_core::AGENTS_MCP_SERVER_NAME;
+use sage_workbench_store::{DelegatedSubthreadRead, DelegatedSubthreadSummary};
 
 const MAX_FRAME_BYTES: usize = 131_072;
 const SERVER_INSTRUCTIONS: &str = "Sage cross-harness agent delegation. Use sage_list_harnesses to inspect installed harnesses, sage_spawn_subthread to start an interactive child sub-thread on any admitted harness, sage_message_subthread for follow-ups, sage_list_subthreads and sage_read_subthread to inspect results, sage_wait_subthread (1-30s) to wait cleanly, and sage_cancel_subthread to stop a child.";
@@ -167,7 +167,7 @@ pub(crate) fn agents_mcp_tools() -> Vec<Value> {
     ]
 }
 
-use sage_acp_core::mcp::JsonRpcEnvelope;
+use sage_acp_core::JsonRpcEnvelope;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

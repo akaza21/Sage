@@ -1,11 +1,11 @@
 use super::*;
-use sage_acp_core::config_channel::NoticeSink;
+use sage_acp_core::NoticeSink;
 use sage_acp_protocol::{
     contract::BoundedVec,
     scheduler::RuntimeOwner,
     session_config::{ConfigIntent, SessionConfig},
 };
-use sage_acp_store::session_config::choices::{Awaiting, RestoredSessionConfig};
+use sage_acp_store::{Awaiting, RestoredSessionConfig};
 
 #[cfg(test)]
 mod codex_restore_tests;
@@ -234,9 +234,9 @@ impl AcpService {
 }
 
 fn next_send_target<'a>(
-    sessions: &'a [sage_acp_store::projection::SessionProjection],
+    sessions: &'a [sage_acp_store::SessionProjection],
     head: Option<&sage_acp_protocol::contract::SageAgentSessionId>,
-) -> Option<(&'a sage_acp_store::projection::SessionProjection, Awaiting)> {
+) -> Option<(&'a sage_acp_store::SessionProjection, Awaiting)> {
     let Some(head) = head else {
         return sessions
             .iter()

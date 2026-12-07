@@ -3,7 +3,7 @@ use sage_acp_protocol::{
     permissions::PermissionDecision,
     scheduler::RuntimeOwner,
 };
-use sage_acp_store::store::{AdapterTurnCursor, CloseSessionCommand, SendObservation};
+use sage_acp_store::{AdapterTurnCursor, CloseSessionCommand, SendObservation};
 use std::time::Instant;
 
 use super::{
@@ -23,7 +23,7 @@ pub trait LiveRuntimePort: Send + 'static {
 
     fn begin_native_rpc(
         &mut self,
-        _intent: &sage_acp_core::goal::NativeRpcIntent,
+        _intent: &sage_acp_core::NativeRpcIntent,
         _deadline: Instant,
         completion: NativeRpcCompletionSink,
     ) -> Result<(), HostError> {
@@ -160,7 +160,7 @@ impl<P: LiveRuntimePort> LiveRuntimeEngine<P> {
 impl<P: LiveRuntimePort> RuntimeEngine for LiveRuntimeEngine<P> {
     fn begin_native_rpc(
         &mut self,
-        intent: &sage_acp_core::goal::NativeRpcIntent,
+        intent: &sage_acp_core::NativeRpcIntent,
         deadline: Instant,
         completion: NativeRpcCompletionSink,
     ) -> Result<(), HostError> {

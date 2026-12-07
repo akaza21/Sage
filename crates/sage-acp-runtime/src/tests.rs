@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 
 use super::*;
-use sage_acp_core::{intent_validation::IntentSnapshot, prompt::Prompt};
+use sage_acp_core::{IntentSnapshot, Prompt};
 use sage_acp_protocol::{
     contract::{
         ClientIntentId, EntityRevision, ProjectGeneration, ProjectionRevision, RuntimeEpoch,
@@ -9,7 +9,7 @@ use sage_acp_protocol::{
     },
     scheduler::{RuntimeOwner, Scheduler},
 };
-use sage_acp_store::store::{
+use sage_acp_store::{
     AcpStore, AdapterTurnCursor, MutationDisposition, PrepareTurnCommand, PreparedTurn,
     SendObservation, StoreCommit, StoreError, StoreMutation, StoreMutationResult, TurnMutation,
     TurnMutationCommand,
@@ -536,7 +536,7 @@ fn post_commit_bootstrap_failure_retains_dispatch_and_terminal_release() {
         let (handle, runner, _) = fake(None, false);
         let mailbox = Arc::new(ProjectionMailbox::default());
         mailbox
-            .publish_committed(sage_acp_core::projection_events::ProjectionChangedV1 {
+            .publish_committed(sage_acp_core::ProjectionChangedV1 {
                 project_id: SageProjectId::parse("project-foreign").unwrap(),
                 chat_id: SageChatId::parse("chat-foreign").unwrap(),
                 session_id: SageAgentSessionId::parse("session-foreign").unwrap(),
@@ -609,7 +609,7 @@ fn a_harness_turn_outside_the_chats_current_access_is_refused_before_journal_or_
                 runtime_epoch: command().runtime_epoch,
             })
             .unwrap();
-        use sage_acp_core::adapter::HarnessTurnAuthority;
+        use sage_acp_core::HarnessTurnAuthority;
         use sage_acp_protocol::access_mode::SessionAccessMode;
         for mode in [
             Some(HarnessTurnAuthority::SessionMode("bypassPermissions")),
@@ -729,14 +729,14 @@ fn known_atomic_store_rejection_releases_only_the_turn_reservation() {
 #[test]
 fn mailbox_contention_requests_bootstrap_without_undoing_commits() {
     let mailbox = ProjectionMailbox::default();
-    let first = sage_acp_core::projection_events::ProjectionChangedV1 {
+    let first = sage_acp_core::ProjectionChangedV1 {
         project_id: SageProjectId::parse("one").unwrap(),
         chat_id: SageChatId::parse("chat-one").unwrap(),
         session_id: SageAgentSessionId::parse("session-one").unwrap(),
         projection_revision: ProjectionRevision::new(1).unwrap(),
         child_projection_epoch: 0,
     };
-    let other = sage_acp_core::projection_events::ProjectionChangedV1 {
+    let other = sage_acp_core::ProjectionChangedV1 {
         project_id: SageProjectId::parse("two").unwrap(),
         chat_id: SageChatId::parse("chat-two").unwrap(),
         session_id: SageAgentSessionId::parse("session-two").unwrap(),

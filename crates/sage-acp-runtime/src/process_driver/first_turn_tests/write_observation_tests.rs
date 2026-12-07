@@ -38,7 +38,7 @@ pub(super) async fn early_stdout_before_observation(
             .submit_worker(WorkerCommand::ObserveSend {
                 owner,
                 turn_id: observed_turn,
-                observation: sage_acp_store::store::SendObservation::CompleteBytes,
+                observation: sage_acp_store::SendObservation::CompleteBytes,
             })
             .ok()?;
         response.recv_timeout(budget).ok()
@@ -63,7 +63,7 @@ pub(super) async fn early_stdout_before_observation(
         .run_next(context.mailbox.as_ref())
         .await
         .unwrap();
-    let page = sage_acp_store::store::load_chat_page(
+    let page = sage_acp_store::load_chat_page(
         &database.connection(),
         context.owner.project_id.clone(),
         context.owner.chat_id.clone(),

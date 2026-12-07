@@ -1,7 +1,7 @@
 use super::*;
 use crate::{BrowserScope, FakeBrowserCapability};
 #[cfg(windows)]
-use sage_acp_core::host_tools::HELPER_ARGUMENT;
+use sage_acp_core::HELPER_ARGUMENT;
 use serde_json::json;
 use std::collections::VecDeque;
 

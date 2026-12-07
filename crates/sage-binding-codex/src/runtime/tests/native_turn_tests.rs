@@ -1,5 +1,5 @@
 use super::*;
-use sage_acp_core::adapter::HarnessTurnAuthority;
+use sage_acp_core::HarnessTurnAuthority;
 use sage_acp_protocol::{access_mode::SessionAccessMode, lifecycle::TurnState};
 
 const THREAD: &str = "01a210c4-72f3-7480-860b-4539c4ec1a60";

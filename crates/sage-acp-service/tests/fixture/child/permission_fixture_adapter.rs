@@ -1,11 +1,9 @@
-use sage_acp_core::semantic_ingress::{SemanticIngressError, validate_permission_payload};
 use sage_acp_core::{
-    adapter::{
-        AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, AdapterIdentity,
-        AdapterRuntimeError, EgressResolution, EgressToken, HarnessAdapter, ResourceMapper,
-    },
-    transport::{Frame, OutboundFrame, request_payload_digest},
+    AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, AdapterIdentity,
+    AdapterRuntimeError, EgressResolution, EgressToken, Frame, HarnessAdapter, OutboundFrame,
+    ResourceMapper, request_payload_digest,
 };
+use sage_acp_core::{SemanticIngressError, validate_permission_payload};
 use sage_acp_protocol::{
     contract::{RequiredText, RuntimeEpoch, SafeText, SageAgentSessionId},
     intent::{CapabilitySnapshotV1, ExternalId, NormalizedPayload, ToolCategory},
@@ -229,7 +227,7 @@ impl HarnessAdapter for PermissionFixtureAdapter {
     }
     fn unfinished_replies(
         &mut self,
-    ) -> Result<Vec<sage_acp_core::adapter::AdapterEvent>, AdapterRuntimeError> {
+    ) -> Result<Vec<sage_acp_core::AdapterEvent>, AdapterRuntimeError> {
         Ok(Vec::new())
     }
     fn held_batch(&mut self) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {

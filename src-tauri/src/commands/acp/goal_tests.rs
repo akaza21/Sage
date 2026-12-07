@@ -1,6 +1,6 @@
 use super::*;
 use crate::workbench::persistence::store::WorkbenchStore;
-use sage_workbench_store::project_registry::create::ProjectCreateStore;
+use sage_workbench_store::ProjectCreateStore;
 use std::{
     path::Path,
     sync::{
@@ -11,8 +11,8 @@ use std::{
 };
 
 use sage_acp_core::{
-    background_terminals::{BackgroundTerminal, TerminalAction},
-    goal::{GoalSnapshot, GoalState, GoalStatus, NativeRpcIntent, NativeRpcReply},
+    BackgroundTerminal, GoalSnapshot, GoalState, GoalStatus, NativeRpcIntent, NativeRpcReply,
+    TerminalAction,
 };
 use sage_acp_protocol::{
     contract::{RequiredText, SchemaVersionV1},
@@ -21,7 +21,7 @@ use sage_acp_protocol::{
 use sage_acp_runtime::{
     HostError, NativeRpcCompletionSink, RuntimeHost, StubEngine, StubRuntimeEngine,
 };
-use sage_acp_store::store::{
+use sage_acp_store::{
     ActivateSessionCommand, CompleteActivationCommand, StartSessionCommand, activate_session,
     complete_activation, start_session,
 };
@@ -29,7 +29,7 @@ use sage_acp_store::store::{
 struct GoalEngine {
     result: Result<(), HostError>,
     calls: Arc<AtomicUsize>,
-    channel: Arc<sage_acp_core::goal::GoalChannel>,
+    channel: Arc<sage_acp_core::GoalChannel>,
 }
 
 impl StubRuntimeEngine for GoalEngine {
@@ -42,10 +42,10 @@ impl StubRuntimeEngine for GoalEngine {
         self.calls.fetch_add(1, Ordering::SeqCst);
         if self.result.is_ok() {
             let next = match &intent.request {
-                sage_acp_core::goal::NativeRpcRequest::Goal(GoalAction::Set { .. }) => {
+                sage_acp_core::NativeRpcRequest::Goal(GoalAction::Set { .. }) => {
                     return Err(HostError::Intent);
                 }
-                sage_acp_core::goal::NativeRpcRequest::Goal(GoalAction::PauseExisting) => {
+                sage_acp_core::NativeRpcRequest::Goal(GoalAction::PauseExisting) => {
                     GoalState::Goal {
                         snapshot: GoalSnapshot {
                             objective: "Keep the native goal".into(),
@@ -59,10 +59,10 @@ impl StubRuntimeEngine for GoalEngine {
                         },
                     }
                 }
-                sage_acp_core::goal::NativeRpcRequest::Goal(GoalAction::ClearExisting) => {
+                sage_acp_core::NativeRpcRequest::Goal(GoalAction::ClearExisting) => {
                     GoalState::NoGoal
                 }
-                sage_acp_core::goal::NativeRpcRequest::BackgroundTerminals(action) => {
+                sage_acp_core::NativeRpcRequest::BackgroundTerminals(action) => {
                     completion.complete(Ok(match action {
                         TerminalAction::List => {
                             NativeRpcReply::BackgroundTerminals(vec![BackgroundTerminal {
@@ -77,12 +77,12 @@ impl StubRuntimeEngine for GoalEngine {
                     }));
                     return Ok(());
                 }
-                sage_acp_core::goal::NativeRpcRequest::Read(_)
-                | sage_acp_core::goal::NativeRpcRequest::RefreshCommands
-                | sage_acp_core::goal::NativeRpcRequest::Control(_)
-                | sage_acp_core::goal::NativeRpcRequest::ForkSession
-                | sage_acp_core::goal::NativeRpcRequest::ReleaseFork { .. }
-                | sage_acp_core::goal::NativeRpcRequest::UsageRead => {
+                sage_acp_core::NativeRpcRequest::Read(_)
+                | sage_acp_core::NativeRpcRequest::RefreshCommands
+                | sage_acp_core::NativeRpcRequest::Control(_)
+                | sage_acp_core::NativeRpcRequest::ForkSession
+                | sage_acp_core::NativeRpcRequest::ReleaseFork { .. }
+                | sage_acp_core::NativeRpcRequest::UsageRead => {
                     return Err(HostError::Intent);
                 }
             };

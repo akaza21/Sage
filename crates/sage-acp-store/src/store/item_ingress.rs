@@ -1,6 +1,6 @@
 use rusqlite::{Transaction, params};
 
-use sage_acp_core::payload::PayloadWriter;
+use sage_acp_core::PayloadWriter;
 use sage_acp_protocol::{
     contract::{
         EntityRevision, ProjectionRevision, RuntimeEpoch, SageActivityId, SageAgentSessionId,

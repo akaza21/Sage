@@ -48,7 +48,7 @@ fn committed_cancellation_is_an_intentional_shutdown_before_terminal_acknowledge
             WorkerCommand::ObserveSend {
                 owner: live.owner.clone(),
                 turn_id: turn_id.clone(),
-                observation: sage_acp_store::store::SendObservation::CompleteBytes,
+                observation: sage_acp_store::SendObservation::CompleteBytes,
             },
         )
         .await;

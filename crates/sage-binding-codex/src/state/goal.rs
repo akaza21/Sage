@@ -3,7 +3,7 @@ use thiserror::Error;
 
 use super::{AdapterError, CodexAdapter};
 use crate::request::OutgoingRequest;
-use sage_acp_core::goal::{GoalSnapshot, GoalState, GoalStatus, valid_objective};
+use sage_acp_core::{GoalSnapshot, GoalState, GoalStatus, valid_objective};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub(crate) enum GoalResultError {
@@ -66,7 +66,7 @@ impl CodexAdapter {
             && matches!(
                 &self.goal_state,
                 GoalState::Goal { snapshot }
-                    if snapshot.status == sage_acp_core::goal::GoalStatus::Active
+                    if snapshot.status == sage_acp_core::GoalStatus::Active
             )
     }
 
@@ -151,7 +151,7 @@ impl CodexAdapter {
             super::super::request::RequestKind::GoalPause => result
                 .and_then(|value| value.get("goal"))
                 .and_then(|value| goal_snapshot(value).ok())
-                .filter(|snapshot| snapshot.status == sage_acp_core::goal::GoalStatus::Paused)
+                .filter(|snapshot| snapshot.status == sage_acp_core::GoalStatus::Paused)
                 .map(|snapshot| GoalState::Goal { snapshot }),
             super::super::request::RequestKind::GoalClear => match result
                 .and_then(|value| value.get("cleared"))

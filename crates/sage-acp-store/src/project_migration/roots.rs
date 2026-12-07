@@ -53,7 +53,7 @@ pub(super) fn canonical_migrated_path(
     Ok(relative_path.into())
 }
 
-pub fn canonical_or_recorded_root(recorded: &str) -> AppResult<PathBuf> {
+pub(crate) fn canonical_or_recorded_root(recorded: &str) -> AppResult<PathBuf> {
     let path = Path::new(recorded);
     if let Ok(canonical) = path.canonicalize() {
         if authority_path_key(path) != authority_path_key(&canonical) {

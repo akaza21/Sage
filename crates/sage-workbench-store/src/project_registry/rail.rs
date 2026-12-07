@@ -18,7 +18,7 @@ const RAIL_CHAT_TABS: &str = "FROM workbench_tabs w
          LEFT JOIN chats c ON c.project_id = ct.project_id AND c.id = ct.chat_id
          WHERE w.kind = 'chat' AND COALESCE(json_extract(w.metadata_json,'$.ephemeral'),0)=0";
 
-pub(crate) const MAX_RAIL_CHATS: usize = sage_acp_store::persisted_limits::MAX_RESTORED_TABS
+pub(crate) const MAX_RAIL_CHATS: usize = sage_acp_store::MAX_RESTORED_TABS
     + crate::private_chat::MAX_UNSCOPED_CHATS as usize
     + (MAX_PROJECTS as usize - 1) * 2 * MAX_AGENT_RAIL_CHATS_PER_PROJECT as usize;
 
@@ -194,7 +194,7 @@ fn attach_rail_archived(
         if project.id.is_empty() || project.id.len() > 512 {
             continue;
         }
-        project.rail_archived = crate::chat::archive::archived_chats_in(connection, &project.id)?;
+        project.rail_archived = crate::chat_rows::archived_chats_in(connection, &project.id)?;
     }
     Ok(())
 }

@@ -14,7 +14,7 @@ use crate::{
     decode::{bounded_string, external_id, redact_structured_text},
     protocol::{AdapterError, AdapterOutput, TerminalOutcome, ToolOutcome},
 };
-use sage_acp_core::redaction::text::{clip_display, neutralized};
+use sage_acp_core::{clip_display, neutralized};
 use sage_acp_protocol::intent::session_event::{
     SESSION_NOTICE_TEXT_BYTES, SESSION_TITLE_BYTES, SessionNoticeLevel,
 };

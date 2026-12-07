@@ -23,24 +23,25 @@ use sage_acp_protocol::{
     contract::{ClientIntentId, ProjectGeneration, SageChatId, SageProjectId},
     intent::BindingId,
 };
-use sage_acp_service::ipc::{
+use sage_acp_service::CodexDiscoveryWindow;
+#[cfg(windows)]
+use sage_acp_service::CodexRootAuthorityStore;
+use sage_acp_service::{
     AcpConflictResource, AcpIpcError, AcpUnavailableReason, GetAcpChatPageRequest,
     GetCodexDiscoveryRequest, StartAcpSessionRequest,
 };
-#[cfg(windows)]
-use sage_acp_service::service::registry::CodexRootAuthorityStore;
-use sage_acp_store::projection::{ItemContent, TextRole};
-use sage_binding_codex::CodexDiscoveryDeadline;
+use sage_acp_store::{ItemContent, TextRole};
 #[cfg(windows)]
 use sage_db::database::Database;
-use sage_workbench_store::project_registry::create::ProjectCreateStore;
-use sage_workbench_store::session_events::SessionEventStore;
+use sage_workbench_store::ProjectCreateStore;
+use sage_workbench_store::SessionEventStore;
 
 #[cfg(windows)]
 use super::acp::{
     activate_acp_session_inner, cancel_acp_turn_inner, close_acp_session_inner,
     end_acp_session_inner, send_acp_turn_inner,
 };
+use sage_acp_core::{Prompt, PromptDispatch};
 #[cfg(windows)]
 use sage_acp_protocol::{
     contract::{EntityRevision, RuntimeEpoch, SageAgentSessionId, SageTurnId},
@@ -54,14 +55,11 @@ use sage_acp_runtime::{
 };
 #[cfg(windows)]
 use sage_acp_service::{
-    ipc::{
-        ActivateAcpSessionRequest, CancelAcpTurnRequest, CloseAcpSessionRequest, PromptDispatch,
-        SendAcpTurnFailure, SendAcpTurnRequest,
-    },
-    transcript_quote::Prompt,
+    ActivateAcpSessionRequest, CancelAcpTurnRequest, CloseAcpSessionRequest, SendAcpTurnFailure,
+    SendAcpTurnRequest,
 };
 #[cfg(windows)]
-use sage_acp_store::store::{
+use sage_acp_store::{
     ActivateSessionCommand, BeginCancelCommand, CompleteActivationCommand, FinalizeCloseCommand,
     PrepareTurnCommand, SendObservation, StartSessionCommand, TurnMutationCommand,
     activate_session, begin_cancel, begin_send, close_session, complete_activation,
@@ -84,15 +82,15 @@ mod embedded_resource_journey;
 
 fn test_app_state(
     database: sage_db::database::Database,
-    acp: sage_acp_service::service::AcpService,
+    acp: sage_acp_service::AcpService,
     harnesses: crate::harnesses::HarnessCatalog,
 ) -> AppState {
     AppState {
         database,
-        settings: sage_workbench_store::settings_store::SettingsStore::in_memory().unwrap(),
+        settings: sage_workbench_store::SettingsStore::in_memory().unwrap(),
         acp,
         harnesses,
-        harness_version_cache: sage_acp_core::harness_discovery::DisplayVersionCache::default(),
+        harness_version_cache: sage_acp_core::DisplayVersionCache::default(),
         editor_operations: crate::editor_runtime::coordination::EditorOperationCoordinator::default(
         ),
         project_transitions: crate::state::ProjectTransitionLock::new(0),
@@ -139,11 +137,9 @@ fn state_with_unavailable_codex_project() -> (AppState, String, String, std::pat
     fs::create_dir_all(&root).unwrap();
     let (database, project_id, chat_id) = open_test_project_db(&root);
     let codex = sage_binding_codex::CodexBindingRegistration::unavailable_for_test();
-    let acp = sage_acp_service::service::AcpService::new_with_codex_for_test(
-        database.clone(),
-        codex.clone(),
-    )
-    .unwrap();
+    let acp =
+        sage_acp_service::AcpService::new_with_codex_for_test(database.clone(), codex.clone())
+            .unwrap();
     let state = test_app_state(
         database,
         acp,
@@ -175,12 +171,12 @@ pub(crate) fn state_with_internal_opencode_registry()
     .unwrap();
     let (database, project_id, chat_id) = open_test_project_db(&root);
     let registry = Arc::new(
-        sage_acp_service::service::registry::BindingRegistry::new_with_opencode_for_test(
+        sage_acp_service::BindingRegistry::new_with_opencode_for_test(
             sage_binding_codex::CodexBindingRegistration::unavailable_for_test(),
             sage_binding_acp::OpenCodeBindingRegistration::admitted_for_test(&shim, "1.18.21"),
         ),
     );
-    let acp = sage_acp_service::service::AcpService::new_with_registry_for_test(
+    let acp = sage_acp_service::AcpService::new_with_registry_for_test(
         database.clone(),
         Arc::clone(&registry),
     )
@@ -240,11 +236,9 @@ async fn seed_internal_opencode_session(
 fn state_with_admitted_codex_project_at(root: &Path) -> (AppState, String, String) {
     let (database, project_id, chat_id) = open_test_project_db(root);
     let codex = sage_binding_codex::CodexBindingRegistration::admitted_for_test();
-    let acp = sage_acp_service::service::AcpService::new_with_codex_for_test(
-        database.clone(),
-        codex.clone(),
-    )
-    .unwrap();
+    let acp =
+        sage_acp_service::AcpService::new_with_codex_for_test(database.clone(), codex.clone())
+            .unwrap();
     let state = test_app_state(
         database,
         acp,
@@ -268,13 +262,11 @@ fn state_with_registry_test_binding_project() -> (AppState, String, String, std:
     let (database, project_id, chat_id) = open_test_project_db(&root);
     let codex = sage_binding_codex::CodexBindingRegistration::admitted_for_test();
     let test_binding = sage_binding_codex::CodexBindingRegistration::admitted_for_test();
-    let registry = Arc::new(
-        sage_acp_service::service::registry::BindingRegistry::with_test_binding(
-            codex,
-            test_binding,
-        ),
-    );
-    let acp = sage_acp_service::service::AcpService::new_with_registry_for_test(
+    let registry = Arc::new(sage_acp_service::BindingRegistry::with_test_binding(
+        codex,
+        test_binding,
+    ));
+    let acp = sage_acp_service::AcpService::new_with_registry_for_test(
         database.clone(),
         Arc::clone(&registry),
     )
@@ -312,8 +304,8 @@ impl RuntimeShutdownRecovery for CommandShutdownRecovery {
     fn shutdown_recovery_before(
         &self,
         _: std::time::Instant,
-    ) -> Result<sage_acp_core::process::ZeroProcessToken, HostError> {
-        Ok(sage_acp_core::process::ZeroProcessToken::for_test(self.0))
+    ) -> Result<sage_acp_core::ZeroProcessToken, HostError> {
+        Ok(sage_acp_core::ZeroProcessToken::for_test(self.0))
     }
 }
 
@@ -588,7 +580,7 @@ async fn start_command_session_for_binding(
     project_id: &SageProjectId,
     chat_id: &SageChatId,
     binding_id: &str,
-) -> (sage_acp_service::ipc::AcpMutationResponse, String) {
+) -> (sage_acp_service::AcpMutationResponse, String) {
     let context = state
         .lock_active_project(project_id, ProjectGeneration::ZERO)
         .await
@@ -598,7 +590,7 @@ async fn start_command_session_for_binding(
         .codex_project_root_authority(&context)
         .unwrap();
     drop(context);
-    let binding_digest_hex = if binding_id == sage_acp_service::service::registry::TEST_BINDING_ID {
+    let binding_digest_hex = if binding_id == sage_acp_service::TEST_BINDING_ID {
         let binding = state
             .acp
             .binding_registry()
@@ -672,7 +664,7 @@ async fn start_registry_test_command_session(
         state,
         project_id,
         chat_id,
-        sage_acp_service::service::registry::TEST_BINDING_ID,
+        sage_acp_service::TEST_BINDING_ID,
     )
     .await
     .0
@@ -720,8 +712,7 @@ fn legacy_access_migration_requires_a_restored_session_not_a_catalog_default() {
         let (mut state, project, chat, root) = state_with_admitted_codex_project();
         state.harnesses = state.harnesses.clone().settled_for_test();
         let settings_path = root.join("legacy-settings.sqlite");
-        state.settings =
-            sage_workbench_store::settings_store::SettingsStore::open(&settings_path).unwrap();
+        state.settings = sage_workbench_store::SettingsStore::open(&settings_path).unwrap();
         rusqlite::Connection::open(&settings_path)
             .unwrap()
             .execute(
@@ -790,7 +781,7 @@ fn codex_discovery_deadline_bounds_the_project_transition_wait() {
         let result = get_codex_discovery_with_deadline(
             &state,
             request.clone(),
-            CodexDiscoveryDeadline::for_test(
+            CodexDiscoveryWindow::for_test(
                 std::time::Duration::from_millis(25),
                 std::time::Duration::from_millis(25),
             ),
@@ -893,7 +884,7 @@ fn codex_auth_observation_preserves_the_catalog_for_a_real_session_start() {
         .unwrap();
         assert_eq!(discovered.models[0].id, model);
 
-        let scope = sage_acp_service::ipc::CodexAuthScope {
+        let scope = sage_acp_service::CodexAuthScope {
             project_id: project.clone(),
             project_generation: ProjectGeneration::ZERO,
             binding_id: binding.clone(),
@@ -902,24 +893,21 @@ fn codex_auth_observation_preserves_the_catalog_for_a_real_session_start() {
         let observed = super::acp::codex_auth::run_codex_auth_with(
             &state,
             scope,
-            sage_acp_service::service::CodexAuthAction::Observe,
+            sage_acp_service::CodexAuthAction::Observe,
             false,
             move |_prepared| {
-                Ok(sage_acp_service::ipc::CodexAuthResponse {
+                Ok(sage_acp_service::CodexAuthResponse {
                     project_id: observed_scope.project_id,
                     project_generation: observed_scope.project_generation,
                     binding_id: observed_scope.binding_id,
-                    phase: sage_acp_service::ipc::CodexAuthPhase::SignedIn,
+                    phase: sage_acp_service::CodexAuthPhase::SignedIn,
                     revision: "2".into(),
                 })
             },
         )
         .await
         .expect("the account observation must succeed");
-        assert_eq!(
-            observed.phase,
-            sage_acp_service::ipc::CodexAuthPhase::SignedIn
-        );
+        assert_eq!(observed.phase, sage_acp_service::CodexAuthPhase::SignedIn);
         let page = state
             .acp
             .load_chat_page(project.clone(), chat.clone(), None)
@@ -977,7 +965,7 @@ fn codex_discovery_serves_the_admitted_catalog_while_a_live_session_holds_the_ru
         );
         assert!(matches!(
             response.account,
-            sage_acp_service::ipc::CodexDiscoveryAccount::ManagedChatgpt
+            sage_acp_service::CodexDiscoveryAccount::ManagedChatgpt
         ));
         drop(live);
         drop(state);
@@ -1001,13 +989,13 @@ fn codex_discovery_refuses_an_uncached_catalog_only_when_live_sessions_fill_ever
             matches!(
                 result,
                 Err(AcpIpcError::Capacity {
-                    resource: sage_acp_service::ipc::AcpCapacityResource::Queue,
+                    resource: sage_acp_service::AcpCapacityResource::Queue,
                     limit: 1,
                     ..
                 })
             )
         };
-        let mut live: Vec<_> = (0..sage_acp_service::service::LIVE_RUNTIME_LANES)
+        let mut live: Vec<_> = (0..sage_acp_service::LIVE_RUNTIME_LANES)
             .map(|_| state.acp.hold_live_operation_for_test())
             .collect();
         let started = std::time::Instant::now();
@@ -1050,12 +1038,12 @@ fn codex_discovery_cleanup_deadline_requests_teardown_without_waiting_for_worker
                     "the codex discovery worker was never released by its test"
                 );
             }
-            Err(sage_binding_codex::CodexDiscoveryRunError::Timeout)
+            Err(sage_acp_service::CodexRunError::Timeout)
         });
 
         let result = await_codex_discovery(
             task,
-            CodexDiscoveryDeadline::for_test(
+            CodexDiscoveryWindow::for_test(
                 std::time::Duration::from_millis(1),
                 std::time::Duration::from_millis(10),
             ),
@@ -1190,7 +1178,7 @@ fn start_preserves_project_root_failure_classification() {
 #[test]
 fn characterization_new_session_send_preserves_invalid_request_classification() {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
-        use sage_acp_service::service::{
+        use sage_acp_service::{
             CharacterizationArtifact, CharacterizationBinding, CharacterizationCase,
         };
 
@@ -1237,7 +1225,7 @@ fn characterization_new_session_send_preserves_invalid_request_classification() 
                 client_intent_id: ClientIntentId::new(),
                 binding_id: BindingId::new(
                     "bindingId",
-                    sage_acp_service::service::CHARACTERIZATION_BINDING_ID,
+                    sage_acp_service::CHARACTERIZATION_BINDING_ID,
                 )
                 .unwrap(),
                 model_id: None,
@@ -1391,8 +1379,8 @@ fn an_admitted_opencode_session_routes_the_mandatory_core_through_its_own_bindin
         );
         assert!(matches!(
             turn,
-            Err(sage_acp_core::prompt_send::PromptSendError { error, .. })
-                if !matches!(error, sage_acp_service::service::SessionDispatchError::Binding)
+            Err(sage_acp_core::PromptSendError { error, .. })
+                if !matches!(error, sage_acp_service::SessionDispatchError::Binding)
         ));
 
         let owner = RuntimeOwner {
@@ -1411,12 +1399,12 @@ fn an_admitted_opencode_session_routes_the_mandatory_core_through_its_own_bindin
                 now_millis: sage_core::time::now_millis(),
                 },
             ),
-            Err(reason) if !matches!(reason, sage_acp_service::service::SessionDispatchError::Binding)
+            Err(reason) if !matches!(reason, sage_acp_service::SessionDispatchError::Binding)
         ));
         assert!(matches!(
             state.acp.dispatch_session_close(
                 &binding_id,
-                sage_acp_store::store::CloseSessionCommand {
+                sage_acp_store::CloseSessionCommand {
                     project_id: project_id.clone(),
                     chat_id: chat_id.clone(),
                     expected_projection_revision: page.projection_revision,
@@ -1426,7 +1414,7 @@ fn an_admitted_opencode_session_routes_the_mandatory_core_through_its_own_bindin
                     now_millis: sage_core::time::now_millis(),
                 },
             ),
-            Err(reason) if !matches!(reason, sage_acp_service::service::SessionDispatchError::Binding)
+            Err(reason) if !matches!(reason, sage_acp_service::SessionDispatchError::Binding)
         ));
         drop(state);
         fs::remove_dir_all(root).unwrap();
@@ -1532,7 +1520,7 @@ fn test_binding_routes_through_registry_resolution_before_durable_start() {
             &state,
             &project_id,
             &chat_id,
-            sage_acp_service::service::registry::TEST_BINDING_ID,
+            sage_acp_service::TEST_BINDING_ID,
         )
         .await;
         let durable: (String, String) = state
@@ -1544,10 +1532,7 @@ fn test_binding_routes_through_registry_resolution_before_durable_start() {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .unwrap();
-        assert_eq!(
-            durable.0,
-            sage_acp_service::service::registry::TEST_BINDING_ID
-        );
+        assert_eq!(durable.0, sage_acp_service::TEST_BINDING_ID);
         assert_eq!(durable.1, digest_hex);
         drop(state);
         fs::remove_dir_all(root).unwrap();
@@ -1593,11 +1578,11 @@ fn test_binding_activation_uses_the_registry_factory_path() {
             &state,
             &project_id,
             &chat_id,
-            sage_acp_service::service::registry::TEST_BINDING_ID,
+            sage_acp_service::TEST_BINDING_ID,
         )
         .await;
         assert!(
-            !sage_acp_service::service::registry::take_test_factory_construction_for_test(),
+            !sage_acp_service::take_test_factory_construction_for_test(),
             "start must not construct a runtime"
         );
         let session_id = started.projection.current_session_id.clone().unwrap();
@@ -1616,15 +1601,11 @@ fn test_binding_activation_uses_the_registry_factory_path() {
         .await;
         assert!(activation.is_err(), "test fixture launch must fail closed");
         assert!(
-            sage_acp_service::service::registry::take_test_factory_construction_for_test(),
+            sage_acp_service::take_test_factory_construction_for_test(),
             "activation must construct through the test record's registry factory"
         );
         let dispatch = state.acp.dispatch_session_turn(
-            &BindingId::new(
-                "bindingId",
-                sage_acp_service::service::registry::TEST_BINDING_ID,
-            )
-            .unwrap(),
+            &BindingId::new("bindingId", sage_acp_service::TEST_BINDING_ID).unwrap(),
             HostPromptIntent {
                 command: PrepareTurnCommand {
                     project_id,
@@ -1642,15 +1623,11 @@ fn test_binding_activation_uses_the_registry_factory_path() {
         );
         assert!(dispatch.is_err(), "test dispatch must fail closed");
         assert!(
-            sage_acp_service::service::registry::take_test_turn_dispatch_for_test(),
+            sage_acp_service::take_test_turn_dispatch_for_test(),
             "send must dispatch through the test record rather than the shared live operation"
         );
         let cancel = state.acp.dispatch_session_cancel(
-            &BindingId::new(
-                "bindingId",
-                sage_acp_service::service::registry::TEST_BINDING_ID,
-            )
-            .unwrap(),
+            &BindingId::new("bindingId", sage_acp_service::TEST_BINDING_ID).unwrap(),
             HostCancelIntent {
                 owner: RuntimeOwner {
                     project_id: SageProjectId::parse("project-dispatch").unwrap(),
@@ -1665,7 +1642,7 @@ fn test_binding_activation_uses_the_registry_factory_path() {
         );
         assert!(cancel.is_err(), "test cancel dispatch must fail closed");
         assert!(
-            sage_acp_service::service::registry::take_test_cancel_dispatch_for_test(),
+            sage_acp_service::take_test_cancel_dispatch_for_test(),
             "cancel must route through the test record without re-admission"
         );
         drop(state);
@@ -1745,7 +1722,7 @@ fn test_binding_session_operations_dispatch_by_durable_binding_id() {
         .await;
         assert!(send.is_err(), "test turn dispatch must fail closed");
         assert!(
-            sage_acp_service::service::registry::take_test_turn_dispatch_for_test(),
+            sage_acp_service::take_test_turn_dispatch_for_test(),
             "send must select the test record from the durable binding ID"
         );
 
@@ -1774,7 +1751,7 @@ fn test_binding_session_operations_dispatch_by_durable_binding_id() {
         .await;
         assert!(close.is_err(), "test close dispatch must fail closed");
         assert!(
-            sage_acp_service::service::registry::take_test_close_dispatch_for_test(),
+            sage_acp_service::take_test_close_dispatch_for_test(),
             "close must select the test record from the durable binding ID"
         );
         state.acp.shutdown_blocking().unwrap();
@@ -1853,7 +1830,7 @@ fn admitted_codex_activate_command_reaches_launch_gate_and_rolls_back_exact_owne
             .acp
             .load_chat_page(project_id.clone(), chat_id.clone(), None)
             .unwrap();
-        let before_processes = sage_acp_core::process::TreeCapacityPool::global().usage();
+        let before_processes = sage_acp_core::TreeCapacityPool::global().usage();
 
         let result = activate_acp_session_inner(
             &state,
@@ -1889,7 +1866,7 @@ fn admitted_codex_activate_command_reaches_launch_gate_and_rolls_back_exact_owne
             .unwrap();
         assert_eq!(durable, ("created".into(), "cold".into(), "aborted".into()));
         assert_eq!(
-            sage_acp_core::process::TreeCapacityPool::global().usage(),
+            sage_acp_core::TreeCapacityPool::global().usage(),
             before_processes
         );
 
@@ -1959,7 +1936,7 @@ impl AdmittedHostFixture {
         }
     }
 
-    fn page(&self) -> sage_acp_store::projection::AcpChatPage {
+    fn page(&self) -> sage_acp_store::AcpChatPage {
         self.state
             .acp
             .load_chat_page(self.project_id.clone(), self.chat_id.clone(), None)
@@ -2093,22 +2070,22 @@ fn admitted_claude_default_access_sends_without_requiring_a_preference_change() 
             .unwrap();
         let launcher = root.join("claude.exe");
         fs::write(&launcher, b"claude").unwrap();
-        let registry = Arc::new(sage_acp_service::service::registry::BindingRegistry::new(
+        let registry = Arc::new(sage_acp_service::BindingRegistry::new(
             sage_binding_codex::CodexBindingRegistration::admitted_for_test(),
         ));
-        registry.claude_sdk_admission().apply_discovery(Some(
-            &sage_acp_core::harness_discovery::InstalledHarness {
+        registry
+            .claude_sdk_admission()
+            .apply_discovery(Some(&sage_acp_core::InstalledHarness {
                 id: "claude-code",
                 executable: launcher,
                 version: Some("2.1.300".into()),
-            },
-        ));
+            }));
         assert!(
             registry
                 .for_harness("claude-code")
                 .is_some_and(|record| record.bound_build().is_some())
         );
-        state.acp = sage_acp_service::service::AcpService::new_with_registry_for_test(
+        state.acp = sage_acp_service::AcpService::new_with_registry_for_test(
             state.database.clone(),
             Arc::clone(&registry),
         )

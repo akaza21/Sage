@@ -1,11 +1,7 @@
 use sage_acp_core::{
-    adapter::{
-        AdapterActivityItem, AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent,
-        AdapterIdentity, AdapterRuntimeError, EgressResolution, EgressToken, HarnessAdapter,
-        ResourceMapper,
-    },
-    host::ActivityRole,
-    transport::{Frame, OutboundFrame},
+    ActivityRole, AdapterActivityItem, AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent,
+    AdapterIdentity, AdapterRuntimeError, EgressResolution, EgressToken, Frame, HarnessAdapter,
+    OutboundFrame, ResourceMapper,
 };
 use sage_acp_protocol::{
     contract::{RequiredText, RuntimeEpoch, SafeText, SageAgentSessionId, SchemaVersionV1},
@@ -219,7 +215,7 @@ impl HarnessAdapter for ActivityFixtureAdapter {
     }
     fn unfinished_replies(
         &mut self,
-    ) -> Result<Vec<sage_acp_core::adapter::AdapterEvent>, AdapterRuntimeError> {
+    ) -> Result<Vec<sage_acp_core::AdapterEvent>, AdapterRuntimeError> {
         Ok(Vec::new())
     }
     fn held_batch(&mut self) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {

@@ -46,7 +46,7 @@ fn isolated_rpc_accepts_only_a_title_with_all_resources_disabled() {
         finish(&mut request).as_deref(),
         Some("Check Sage chat titles")
     );
-    assert!(request.tree.is_empty());
+    assert!(request.tree_is_empty());
 }
 
 #[test]
@@ -57,7 +57,7 @@ fn a_valid_rpc_title_is_collected_before_tree_cleanup_without_sending_eof() {
         finish(&mut request).as_deref(),
         Some("Check Sage chat titles")
     );
-    assert!(request.tree.is_empty());
+    assert!(request.tree_is_empty());
 }
 
 #[test]

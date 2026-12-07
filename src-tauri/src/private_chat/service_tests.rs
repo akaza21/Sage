@@ -1,15 +1,15 @@
 use crate::project_registry::ProjectRootAuthorityStore;
 use crate::workbench::persistence::store::WorkbenchStore;
+use sage_acp_core::ActivationMode;
 use sage_acp_protocol::{
     contract::{ClientIntentId, ProjectGeneration, RuntimeEpoch, SageChatId, SageProjectId},
     intent::BindingId,
 };
-use sage_acp_runtime::ActivationMode;
-use sage_acp_service::service::registry::{BindingProjectRoot, BindingRegistry};
-use sage_acp_service::service::*;
-use sage_acp_store::store::{ActivateSessionCommand, StartSessionCommand};
+use sage_acp_service::*;
+use sage_acp_service::{BindingProjectRoot, BindingRegistry};
+use sage_acp_store::{ActivateSessionCommand, StartSessionCommand};
 use sage_binding_codex::CodexBindingRegistration;
-use sage_workbench_store::project_registry::{ProjectRegistryStore, create::ProjectCreateStore};
+use sage_workbench_store::{ProjectCreateStore, ProjectRegistryStore};
 use std::{fs, sync::Arc};
 
 #[cfg(all(windows, feature = "acp-fixture"))]
@@ -29,7 +29,7 @@ fn private_chat_session_uses_its_registered_folder_and_freezes_scope_before_a_tu
         let database = crate::database::open_database(&root.join("sage.db")).unwrap();
         let real = database.create_project_with_chat(&root).unwrap();
         let chat = uuid::Uuid::new_v4().to_string();
-        sage_workbench_store::private_chat::create(&database, None, &chat).unwrap();
+        sage_workbench_store::create_private_chat(&database, None, &chat).unwrap();
         let snapshot = database.bootstrap_snapshot().unwrap();
         let project = snapshot.project.unwrap();
         let folder = database.root_records(&project.id).unwrap()[0]
@@ -45,13 +45,13 @@ fn private_chat_session_uses_its_registered_folder_and_freezes_scope_before_a_tu
             .unwrap();
         let authority = database.selected_project_root_authority(&context).unwrap();
         let registry = BindingRegistry::new(CodexBindingRegistration::unavailable_for_test());
-        registry.claude_sdk_admission().apply_discovery(Some(
-            &sage_acp_core::harness_discovery::InstalledHarness {
+        registry
+            .claude_sdk_admission()
+            .apply_discovery(Some(&sage_acp_core::InstalledHarness {
                 id: "claude-code",
                 executable: launcher,
                 version: Some("2.1.300".into()),
-            },
-        ));
+            }));
         let service =
             AcpService::new_with_registry_for_test(database.clone(), Arc::new(registry)).unwrap();
         let revision = service
@@ -126,7 +126,7 @@ fn private_chat_session_uses_its_registered_folder_and_freezes_scope_before_a_tu
             selected_resource: snapshot.selected_resource,
         };
         assert!(
-            sage_workbench_store::private_chat::set_project(
+            sage_workbench_store::set_private_chat_project(
                 &database,
                 &current,
                 &chat,

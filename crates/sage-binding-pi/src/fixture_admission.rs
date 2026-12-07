@@ -2,15 +2,12 @@ use std::{ffi::OsString, sync::Arc};
 
 use sha2::{Digest, Sha256};
 
-use sage_acp_core::{
-    adapter::AdapterRuntimeError,
-    process::{BoundedEnvironment, LaunchSpec, RequiredContainment},
-};
+use sage_acp_core::{AdapterRuntimeError, BoundedEnvironment, LaunchSpec, RequiredContainment};
 
 pub const PI_FIXTURE_BINDING_ID: &str = "pi-rpc";
 
 pub struct PiFixtureBinding {
-    selection: sage_acp_core::fixture_selection::FixtureSelection,
+    selection: sage_acp_core::FixtureSelection,
     digest: [u8; 32],
     digest_hex: String,
     artifact_hex: String,
@@ -18,7 +15,7 @@ pub struct PiFixtureBinding {
 
 impl PiFixtureBinding {
     pub fn admit(
-        selection: sage_acp_core::fixture_selection::FixtureSelection,
+        selection: sage_acp_core::FixtureSelection,
     ) -> Result<Arc<Self>, AdapterRuntimeError> {
         if !sage_acp_protocol::native_cases::native_case_matches(&selection.case, "pi") {
             return Err(AdapterRuntimeError::LaunchUnavailable);
@@ -71,7 +68,7 @@ impl PiFixtureBinding {
         &self,
         epoch: u64,
         root: sage_project::ProjectRootAuthority,
-        mcp: &sage_acp_core::mcp::McpAdmission,
+        mcp: &sage_acp_core::McpAdmission,
     ) -> Result<LaunchSpec, AdapterRuntimeError> {
         if !mcp.is_empty() || root.as_path() != self.selection.project_root {
             return Err(AdapterRuntimeError::LaunchUnavailable);

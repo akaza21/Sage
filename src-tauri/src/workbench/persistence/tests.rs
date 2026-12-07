@@ -3,7 +3,7 @@ use std::fs;
 use rusqlite::params;
 use sage_db::database::Database;
 use sage_domain::chat::ProjectLayoutRequest;
-use sage_workbench_store::project_registry::create::ProjectCreateStore;
+use sage_workbench_store::ProjectCreateStore;
 use sage_workbench_store::test_support::{
     database_with_project_using, seed_closed_simulator_history,
 };

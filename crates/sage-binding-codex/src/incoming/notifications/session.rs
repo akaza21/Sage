@@ -1,6 +1,6 @@
 use serde_json::{Map, Value};
 
-use sage_acp_core::session_title::harness_title_event;
+use sage_acp_core::harness_title_event;
 
 use super::super::{
     CodexAdapter, IncomingEvent, IngressDisposition, IngressError,

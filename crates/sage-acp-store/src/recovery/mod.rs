@@ -4,7 +4,7 @@ use crate::store::{
     RecoverRuntimeCommand, RecoveryCandidate, StoreError, load_recovery_candidates,
     next_projection_revision, recordable_terminal_reason, terminalize_recovery_epoch,
 };
-use sage_acp_core::terminal_detail::sage_closed;
+use sage_acp_core::sage_closed;
 #[cfg(test)]
 use sage_acp_protocol::lifecycle::DeliveryState;
 use sage_acp_protocol::{

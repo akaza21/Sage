@@ -1,17 +1,14 @@
 use crate::state::{ActiveProjectContext, ActiveProjectError, AppState};
+use sage_acp_core::{IntentError, IntentSnapshot, validate_base_intent};
 use sage_acp_protocol::{
     contract::{ProjectGeneration, SageAgentSessionId, SageChatId, SageProjectId},
     intent::{BindingId, CapabilitySnapshotV1},
 };
 use sage_acp_service::{
-    attached_context::AttachedContexts,
-    ipc::{
-        AcpIpcError, AcpMutationResponse, IntentError, IntentSnapshot, SendAcpTurnRequest,
-        validate_base_intent,
-    },
-    service::{CodexLaunchSetupError, CodexSessionError},
+    AcpIpcError, AcpMutationResponse, AttachedContexts, CodexLaunchSetupError, CodexSessionError,
+    SendAcpTurnRequest,
 };
-use sage_acp_store::store::{StoreError, read_snapshot};
+use sage_acp_store::{StoreError, read_snapshot};
 use sage_project::ProjectRootAcquisitionError;
 
 use super::errors::{
@@ -146,18 +143,17 @@ fn validate_attached_context(
     if contexts.as_slice().iter().all(|context| {
         matches!(
             context,
-            sage_acp_service::attached_context::AttachedContext::BrowserPage(_)
-                | sage_acp_service::attached_context::AttachedContext::BrowserElement(_)
+            sage_acp_service::AttachedContext::BrowserPage(_)
+                | sage_acp_service::AttachedContext::BrowserElement(_)
         )
     }) {
         return Ok(());
     }
-    let roots =
-        sage_workbench_store::chat_queries::project_root_ids(&state.database, project_id.as_str())
-            .map_err(|_| internal_error())?;
+    let roots = sage_workbench_store::project_root_ids(&state.database, project_id.as_str())
+        .map_err(|_| internal_error())?;
     let connection = state.database.connection();
-    sage_acp_service::transcript_quote::validate_quote_sources(contexts, |turn_id, item_id| {
-        sage_acp_store::store::service_queries::visible_text_item_payload(
+    sage_acp_service::validate_quote_sources(contexts, |turn_id, item_id| {
+        sage_acp_store::visible_text_item_payload(
             &connection,
             project_id.as_str(),
             turn_id,
@@ -174,8 +170,7 @@ fn validate_attached_context(
         })
         .collect::<Result<Vec<_>, _>>()?;
     for context in contexts.as_slice() {
-        let sage_acp_service::attached_context::AttachedContext::DiffLineComment(context) = context
-        else {
+        let sage_acp_service::AttachedContext::DiffLineComment(context) = context else {
             continue;
         };
         let reference = &context.diff_ref;
@@ -184,35 +179,32 @@ fn validate_attached_context(
                 message: safe_message("Attached context belongs to a different project or Chat."),
             });
         }
-        let snapshot = sage_acp_store::store::service_queries::verify_diff_snapshot_owner(
-            &connection,
-            expected_revision,
-            reference,
-        )
-        .and_then(|()| read_snapshot(&connection, reference, &roots))
-        .map_err(|error| match error {
-            sage_acp_protocol::file_diff::SnapshotReadError::Stale
-            | sage_acp_protocol::file_diff::SnapshotReadError::Unavailable => {
-                AcpIpcError::Conflict {
-                    resource: sage_acp_service::ipc::AcpConflictResource::Session,
-                    message: safe_message(
-                        "Attached context belongs to an unavailable file snapshot.",
-                    ),
-                }
-            }
-            sage_acp_protocol::file_diff::SnapshotReadError::Forbidden => {
-                AcpIpcError::InvalidRequest {
-                    message: safe_message(
-                        "Attached context is not available to the current owner.",
-                    ),
-                }
-            }
-            sage_acp_protocol::file_diff::SnapshotReadError::Corrupt => {
-                AcpIpcError::RecoveryRequired {
-                    message: safe_message("Attached context failed its integrity check."),
-                }
-            }
-        })?;
+        let snapshot =
+            sage_acp_store::verify_diff_snapshot_owner(&connection, expected_revision, reference)
+                .and_then(|()| read_snapshot(&connection, reference, &roots))
+                .map_err(|error| match error {
+                    sage_acp_protocol::file_diff::SnapshotReadError::Stale
+                    | sage_acp_protocol::file_diff::SnapshotReadError::Unavailable => {
+                        AcpIpcError::Conflict {
+                            resource: sage_acp_service::AcpConflictResource::Session,
+                            message: safe_message(
+                                "Attached context belongs to an unavailable file snapshot.",
+                            ),
+                        }
+                    }
+                    sage_acp_protocol::file_diff::SnapshotReadError::Forbidden => {
+                        AcpIpcError::InvalidRequest {
+                            message: safe_message(
+                                "Attached context is not available to the current owner.",
+                            ),
+                        }
+                    }
+                    sage_acp_protocol::file_diff::SnapshotReadError::Corrupt => {
+                        AcpIpcError::RecoveryRequired {
+                            message: safe_message("Attached context failed its integrity check."),
+                        }
+                    }
+                })?;
         context
             .validate_line_exists(&snapshot.old_text, &snapshot.new_text)
             .map_err(|_| AcpIpcError::InvalidRequest {
@@ -251,13 +243,11 @@ pub(super) fn durable_binding_id(
     state: &AppState,
     session_id: &SageAgentSessionId,
 ) -> Result<BindingId, StoreError> {
-    let binding_id = sage_acp_store::store::queries::session_binding_id(
-        &state.database.connection(),
-        session_id.as_str(),
-    )?
-    .ok_or(StoreError::Conflict {
-        resource: "session",
-    })?;
+    let binding_id =
+        sage_acp_store::session_binding_id(&state.database.connection(), session_id.as_str())?
+            .ok_or(StoreError::Conflict {
+                resource: "session",
+            })?;
     BindingId::new("bindingId", binding_id)
         .map_err(|_| StoreError::Corrupt("session binding identity"))
 }
@@ -267,7 +257,7 @@ pub(super) fn refuse_archived_chat(
     project_id: &SageProjectId,
     chat_id: &SageChatId,
 ) -> Result<(), AcpIpcError> {
-    match sage_workbench_store::chat::archive::is_archived_chat(
+    match sage_workbench_store::is_archived_chat(
         &state.database.connection(),
         project_id.as_str(),
         chat_id.as_str(),
@@ -284,7 +274,7 @@ pub(super) fn session_capabilities(
     chat_id: &SageChatId,
     session_id: &SageAgentSessionId,
 ) -> Result<Option<CapabilitySnapshotV1>, StoreError> {
-    let capabilities = sage_acp_store::store::queries::session_capabilities_json(
+    let capabilities = sage_acp_store::session_capabilities_json(
         &state.database.connection(),
         session_id.as_str(),
         project_id.as_str(),

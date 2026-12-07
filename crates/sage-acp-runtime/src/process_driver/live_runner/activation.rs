@@ -2,7 +2,7 @@ use crate::{
     ActivationProcessDriver, ActivationTransport, CoordinatorActivationJournal,
     RunnerProcessControl,
 };
-use sage_acp_core::adapter::{HarnessAdapter, ResourceMapper};
+use sage_acp_core::{HarnessAdapter, ResourceMapper};
 
 use super::WorkerState;
 use crate::process_driver::{

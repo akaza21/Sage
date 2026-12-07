@@ -35,7 +35,7 @@ pub(crate) fn expected_basenames(harness: HarnessExecutable) -> &'static [&'stat
     }
 }
 
-pub fn authentic_harness_file(path: &Path, expected_basename: &str) -> bool {
+pub(crate) fn authentic_harness_file(path: &Path, expected_basename: &str) -> bool {
     if path.file_name() != Some(OsStr::new(expected_basename)) {
         return false;
     }
@@ -49,7 +49,7 @@ pub fn authentic_harness_file(path: &Path, expected_basename: &str) -> bool {
     false
 }
 
-pub fn authentic_regular_file(path: &Path) -> bool {
+pub(crate) fn authentic_regular_file(path: &Path) -> bool {
     authentic_file_with_parents(path)
 }
 

@@ -304,7 +304,7 @@ fn empty_stderr_diagnostic() -> SafeStderrDiagnostic {
 }
 
 mod diagnostic;
-pub mod text;
+pub(crate) mod text;
 pub use diagnostic::sanitize_diagnostic_text;
 
 #[cfg(test)]

@@ -10,7 +10,7 @@ use sage_core::limits::LIMITS;
 
 use super::super::surface::ToolCallContentKind;
 use super::{ResourceMapper, StandardAcpTranslator, TranslationError};
-use sage_acp_core::sanitize::{sanitized_command_output, sanitized_content_output};
+use sage_acp_core::{sanitized_command_output, sanitized_content_output};
 
 type CommandSnapshot = (
     Option<SafeText<65536>>,

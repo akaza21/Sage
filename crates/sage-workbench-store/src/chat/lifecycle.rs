@@ -1,8 +1,8 @@
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use sage_db::error::SqliteResultExt;
-pub mod create;
-pub use create::insert_new_chat;
-use sage_acp_core::chat_title::{ChatTitleSource, canonical_chat_title};
+pub(crate) mod create;
+pub(crate) use create::insert_new_chat;
+use sage_acp_core::{ChatTitleSource, canonical_chat_title};
 use sage_core::{
     error::{AppError, AppResult},
     time::now_millis,
@@ -14,56 +14,7 @@ use crate::{
 use sage_db::database::Database;
 use sage_domain::chat::RenameChatRequest;
 
-pub use super::id::validate_chat_identifier;
-
-pub(crate) fn durable_chat_title_in(
-    transaction: &rusqlite::Transaction<'_>,
-    project_id: &str,
-    chat_id: &str,
-) -> AppResult<String> {
-    transaction
-        .query_row(
-            "SELECT title FROM chats WHERE project_id=?1 AND id=?2",
-            params![project_id, chat_id],
-            |row| row.get(0),
-        )
-        .optional()
-        .db()?
-        .ok_or_else(|| {
-            AppError::InvalidRequest("Chat tab does not reference an existing durable Chat".into())
-        })
-}
-
-pub(crate) fn attach_chat_tab_in(
-    transaction: &rusqlite::Transaction<'_>,
-    project_id: &str,
-    chat_id: &str,
-    attached_at: i64,
-) -> AppResult<()> {
-    transaction
-        .execute(
-            "INSERT OR IGNORE INTO chat_tabs(project_id,chat_id,tab_id,attached_at)
-         VALUES (?1,?2,?2,?3)",
-            params![project_id, chat_id, attached_at],
-        )
-        .db()?;
-    let attached: bool = transaction
-        .query_row(
-            "SELECT EXISTS(
-           SELECT 1 FROM chat_tabs
-           WHERE project_id=?1 AND chat_id=?2 AND tab_id=?2
-         )",
-            params![project_id, chat_id],
-            |row| row.get(0),
-        )
-        .db()?;
-    if !attached {
-        return Err(AppError::InvalidRequest(
-            "Chat tab identity conflicts with another attachment".into(),
-        ));
-    }
-    Ok(())
-}
+use crate::chat_rows::validate_chat_identifier;
 
 pub trait ChatRenameStore {
     fn rename_chat(&self, request: &RenameChatRequest) -> AppResult<()>;

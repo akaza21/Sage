@@ -1,8 +1,9 @@
-use sage_acp_core::{characterisation::Characterisation, release_version::ReleaseVersion};
+use sage_acp_core::ReleaseVersion;
 use sage_acp_protocol::{
     contract::{RequiredText, SchemaVersionV1},
     intent::CapabilitySnapshotV1,
 };
+use sage_domain::harness::HarnessCharacterisation;
 
 use super::manifest::CuratedCapabilityCeiling;
 #[cfg(any(test, all(windows, feature = "fixture")))]
@@ -58,7 +59,7 @@ const PROVEN_OPTIONAL_CAPABILITIES: OptionalCapabilities = OptionalCapabilities 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ObservedBuild<'a> {
     pub reported_version: &'a str,
-    pub characterisation: Characterisation,
+    pub characterisation: HarnessCharacterisation,
 }
 
 fn observed_protocol_identity(reported_version: &str) -> String {
@@ -194,7 +195,7 @@ pub(crate) fn projected_desktop_fixture_capabilities(
         ceiling,
         Some(ObservedBuild {
             reported_version: PINNED_CODEX_VERSION,
-            characterisation: Characterisation::Characterised,
+            characterisation: HarnessCharacterisation::Characterised,
         }),
     )?;
     snapshot.protocol_version =
@@ -241,7 +242,7 @@ mod tests {
             &pinned(),
             Some(ObservedBuild {
                 reported_version: &observed_pinned_version(),
-                characterisation: Characterisation::Characterised,
+                characterisation: HarnessCharacterisation::Characterised,
             }),
         )
         .unwrap();
@@ -274,7 +275,7 @@ mod tests {
             &pinned(),
             Some(ObservedBuild {
                 reported_version: "0.999.0",
-                characterisation: Characterisation::Uncharacterised,
+                characterisation: HarnessCharacterisation::Uncharacterised,
             }),
         )
         .unwrap();
@@ -309,7 +310,7 @@ mod tests {
             &pinned(),
             Some(ObservedBuild {
                 reported_version: &observed_pinned_version(),
-                characterisation: Characterisation::Characterised,
+                characterisation: HarnessCharacterisation::Characterised,
             }),
         )
         .unwrap();
@@ -335,10 +336,13 @@ mod tests {
         let (unpinned, _) = projected_capabilities(&other, None).unwrap();
         assert!(!unpinned.rewind.fork_at && !unpinned.native_session_import);
         for (reported, characterisation) in [
-            (observed_pinned_version(), Characterisation::Uncharacterised),
+            (
+                observed_pinned_version(),
+                HarnessCharacterisation::Uncharacterised,
+            ),
             (
                 "codex-cli 0.147.0".to_owned(),
-                Characterisation::Characterised,
+                HarnessCharacterisation::Characterised,
             ),
         ] {
             let (observed, _) = projected_capabilities(
@@ -362,7 +366,7 @@ mod tests {
             &pinned(),
             Some(ObservedBuild {
                 reported_version: &observed_pinned_version(),
-                characterisation: Characterisation::Characterised,
+                characterisation: HarnessCharacterisation::Characterised,
             }),
         )
         .unwrap();
@@ -375,9 +379,7 @@ mod tests {
                 &pinned(),
                 Some(ObservedBuild {
                     reported_version: later,
-                    characterisation: sage_acp_core::characterisation::codex_characterisation(
-                        later,
-                    ),
+                    characterisation: sage_acp_core::codex_characterisation(later),
                 }),
             )
             .unwrap();
@@ -402,7 +404,7 @@ mod tests {
             &pinned(),
             Some(ObservedBuild {
                 reported_version: "codex-cli 0.145.0",
-                characterisation: Characterisation::Uncharacterised,
+                characterisation: HarnessCharacterisation::Uncharacterised,
             }),
         )
         .unwrap();
@@ -439,7 +441,7 @@ mod tests {
                 &pinned(),
                 Some(ObservedBuild {
                     reported_version: reported,
-                    characterisation: Characterisation::Uncharacterised,
+                    characterisation: HarnessCharacterisation::Uncharacterised,
                 }),
             )
             .unwrap();

@@ -33,7 +33,7 @@ impl BindingRecord {
         }
     }
 
-    pub fn probed_commands(&self) -> Option<Vec<sage_acp_core::command_list::AvailableCommand>> {
+    pub fn probed_commands(&self) -> Option<Vec<sage_acp_core::AvailableCommand>> {
         match &self.admission {
             Admission::ClaudeSdk(registration) => registration
                 .admitted()
@@ -195,7 +195,7 @@ impl BindingRecord {
             }),
             Admission::OpenCode(admission) => admission.admitted().map(|binding| BoundBuild {
                 reported_version: binding.harness_version().to_owned(),
-                characterisation: sage_acp_core::characterisation::opencode_characterisation(
+                characterisation: sage_acp_core::opencode_characterisation(
                     binding.harness_version(),
                 ),
                 account_model_discovery: false,
@@ -203,7 +203,7 @@ impl BindingRecord {
             }),
             Admission::Antigravity(admission) => admission.admitted().map(|binding| BoundBuild {
                 reported_version: binding.harness_version().to_owned(),
-                characterisation: sage_acp_core::characterisation::antigravity_characterisation(
+                characterisation: sage_acp_core::antigravity_characterisation(
                     binding.harness_version(),
                 ),
                 account_model_discovery: false,

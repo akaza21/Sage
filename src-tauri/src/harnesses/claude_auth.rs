@@ -7,7 +7,7 @@ impl HarnessCatalog {
         let discovered = self.discovered("claude-code")?;
         #[cfg(unix)]
         {
-            sage_acp_core::harness_discovery::claude_sdk_executable(&discovered.executable)
+            sage_acp_core::claude_sdk_executable(&discovered.executable)
         }
         #[cfg(not(unix))]
         {
@@ -25,7 +25,7 @@ impl HarnessCatalog {
 /// which Sage runs directly.
 pub(crate) fn native_claude_executable(executable: &std::path::Path) -> Option<PathBuf> {
     let name = executable.file_name()?.to_str()?;
-    if !sage_acp_core::harness_discovery::authentic_harness_file(executable, name) {
+    if !sage_acp_core::authentic_harness_file(executable, name) {
         return None;
     }
     if !cfg!(windows)
@@ -44,14 +44,13 @@ pub(crate) fn native_claude_executable(executable: &std::path::Path) -> Option<P
         .join("claude-code")
         .join("bin")
         .join("claude.exe");
-    sage_acp_core::harness_discovery::authentic_npm_global_descendant(root, &relative)
-        .then(|| root.join(relative))
+    sage_acp_core::authentic_npm_global_descendant(root, &relative).then(|| root.join(relative))
 }
 
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
-    use sage_acp_core::harness_discovery::InstalledHarness;
+    use sage_acp_core::InstalledHarness;
 
     #[test]
     fn auth_uses_only_a_valid_native_claude_executable() {

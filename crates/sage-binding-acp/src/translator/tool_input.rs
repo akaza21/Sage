@@ -1,7 +1,7 @@
 use serde_json::{Map, Value};
 
 use super::{ResourceMapper, StandardAcpTranslator};
-use sage_acp_core::command_summary::sanitize_command_summary;
+use sage_acp_core::sanitize_command_summary;
 use sage_acp_protocol::{
     contract::SafeText,
     intent::{SafeResourceLocation, ToolCategory, UnavailableResourceReason},

@@ -1,14 +1,9 @@
 use std::{path::Path, sync::Arc};
 
-use sage_acp_core::{
-    adapter::{AdapterEvent, HarnessAdapter},
-    characterisation::ANTIGRAVITY_TESTED_VERSION,
-    harness_discovery::InstalledHarness,
-};
+use sage_acp_core::{ANTIGRAVITY_TESTED_VERSION, AdapterEvent, HarnessAdapter, InstalledHarness};
 use sage_acp_protocol::intent::CapabilitySnapshotV1;
 use sage_binding_acp::{
-    ANTIGRAVITY_BINDING_ID, OpenCodeBindingRegistration, custom_executable::write_test_executable,
-    test_support::*,
+    ANTIGRAVITY_BINDING_ID, OpenCodeBindingRegistration, test_support::*, write_test_executable,
 };
 
 use sage_test_support::temp_dir::TestTempDir;

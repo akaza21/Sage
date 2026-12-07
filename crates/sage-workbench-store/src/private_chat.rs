@@ -18,7 +18,7 @@ use std::fs;
 use std::sync::{Mutex, MutexGuard};
 use uuid::Uuid;
 mod cleanup;
-pub const MAX_UNSCOPED_CHATS: i64 = 64;
+pub(crate) const MAX_UNSCOPED_CHATS: i64 = 64;
 const MAX_PRIVATE_PROJECTS: i64 = MAX_UNSCOPED_CHATS + 64;
 
 static STORAGE: Mutex<()> = Mutex::new(());
@@ -250,7 +250,7 @@ pub fn require_movable_source(database: &Database, project: &str, chat: &str) ->
     require_empty_source(database, project)
 }
 
-pub fn is_internal(connection: &rusqlite::Connection, project: &str) -> AppResult<bool> {
+pub(crate) fn is_internal(connection: &rusqlite::Connection, project: &str) -> AppResult<bool> {
     connection
         .query_row(
             "SELECT kind='privateChat' FROM projects WHERE id=?1",
@@ -311,7 +311,7 @@ pub(crate) fn visible_chat_set() -> String {
         LIMIT {MAX_UNSCOPED_CHATS})")
 }
 
-pub fn list(database: &Database) -> AppResult<Vec<ProjectListItem>> {
+pub(crate) fn list(database: &Database) -> AppResult<Vec<ProjectListItem>> {
     let connection = database.connection();
     let mut select = connection.prepare(&format!("SELECT p.id,p.last_opened_at,c.id,c.title,
         COALESCE(w.pinned,0),c.ordinal,w.status,c.updated_at,

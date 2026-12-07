@@ -1,5 +1,5 @@
 use crate::normalize_transcript_item;
-use sage_acp_core::adapter::ResourceMapper;
+use sage_acp_core::ResourceMapper;
 use sage_acp_protocol::codex_protocol::{ChildItem, ChildTextRole, ChildTurn, MAX_ITEMS};
 use sage_acp_protocol::{contract::SafeText, intent::NormalizedPayload, lifecycle::ItemLifecycle};
 use serde_json::Value;
@@ -21,8 +21,8 @@ pub enum ChildTranscriptError {
     Malformed,
 }
 
-pub use sage_acp_core::goal::NativeSessionsPage;
-pub(crate) use sage_acp_core::goal::{NativeSessionSummary, NativeTurnsPage};
+use sage_acp_core::NativeSessionsPage;
+pub(crate) use sage_acp_core::{NativeSessionSummary, NativeTurnsPage};
 
 pub(crate) const TURN_PAGE: usize = 4;
 pub(crate) const SESSION_PAGE: usize = 25;
@@ -280,7 +280,7 @@ fn user_text(item: &serde_json::Map<String, Value>) -> Result<String, ChildTrans
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sage_acp_core::resource_mapper::NativeResourceMapper;
+    use sage_acp_core::NativeResourceMapper;
 
     #[test]
     fn full_turns_page_normalizes_text_and_rejects_summary_or_oversize() {

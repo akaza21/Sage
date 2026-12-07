@@ -2,7 +2,7 @@ use crate::service::registry::access::{
     access_modes, effective_mode, governs_session_modes, lists_mode, starting_access_modes,
     turn_mode,
 };
-use sage_acp_core::access_policy::*;
+use sage_acp_core::{Unavailable, admitted_modes, session_mode, turn_among};
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION;
 use serde_json::json;
@@ -17,10 +17,8 @@ fn only_schema_proven_codex_releases_offer_workspace_edits() {
         panic!("the pinned version has three components");
     };
     let ids = |version: &str| {
-        let characterised = sage_acp_core::characterisation::codex_characterisation(&format!(
-            "codex-cli {version}"
-        ))
-        .runs_tested_features();
+        let characterised = sage_acp_core::codex_characterisation(&format!("codex-cli {version}"))
+            .runs_tested_features();
         access_modes("codex-app-server", version, characterised)
             .into_iter()
             .map(|mode| mode.id)

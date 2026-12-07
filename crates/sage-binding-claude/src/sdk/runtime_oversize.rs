@@ -1,16 +1,11 @@
 use serde_json::{Map, Value};
 
 use super::{ClaudeSdkRuntime, SdkBridge, sdk_frame};
-pub(super) use sage_acp_core::adapter::NoResources;
+pub(super) use sage_acp_core::NoResources;
 use sage_acp_core::{
-    transport::{Frame, StructuralError},
-    {
-        adapter::{
-            AdapterBatch, AdapterBatchBuilder, AdapterEgress, AdapterEvent, AdapterRuntimeError,
-            EgressToken, ResourceMapper, TRUNCATED_PAYLOAD_SUFFIX, write_bounded_json_preview,
-        },
-        wire::decode_frame,
-    },
+    AdapterBatch, AdapterBatchBuilder, AdapterEgress, AdapterEvent, AdapterRuntimeError,
+    EgressToken, Frame, ResourceMapper, StructuralError, TRUNCATED_PAYLOAD_SUFFIX, decode_frame,
+    write_bounded_json_preview,
 };
 
 const BOUNDED_PREVIEW_BYTES: usize = 8_192;

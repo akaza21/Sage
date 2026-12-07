@@ -3,7 +3,7 @@ use sage_test_support::test_diagnostics::capture_diagnostics;
 use crate::test_identity::{MANAGED_CODEX_HOME, user_agent};
 use serde_json::{Value, json};
 
-use sage_acp_core::prompt::Prompt;
+use sage_acp_core::Prompt;
 use sage_acp_protocol::{
     contract::{RequiredText, RuntimeEpoch, SageAgentSessionId},
     intent::{NormalizedPayload, SafeResourceRef, UnavailableResourceReason},
@@ -13,7 +13,7 @@ use sage_acp_protocol::{
 use super::incoming::{ItemUpdateMode, UNPROJECTED_DIAGNOSTIC};
 use super::state::CodexAdapter;
 use super::{IncomingEvent, IngressDisposition};
-use sage_acp_core::adapter::ResourceMapper;
+use sage_acp_core::ResourceMapper;
 
 const UNIMPLEMENTED_SERVER_REQUESTS: [&str; 4] = [
     "account/chatgptAuthTokens/refresh",

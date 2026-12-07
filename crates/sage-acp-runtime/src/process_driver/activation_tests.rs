@@ -9,13 +9,13 @@ use std::{
 };
 
 use crate::{
-    ActivationIntent, ActivationJournal, ActivationJournalError, ActivationMode, ActivationPump,
-    ActivationReceipt, ActivationTransport, EgressTransport,
+    ActivationIntent, ActivationJournal, ActivationJournalError, ActivationPump, ActivationReceipt,
+    ActivationTransport,
 };
+use sage_acp_core::{ActivationMode, EgressTransport};
 use sage_acp_core::{
-    adapter::{AdapterBatch, AdapterEgress, AdapterEvent, AdapterIdentity, EgressToken},
-    process::TreeExit,
-    transport::{FrameWriteOutcome, OutboundFrame},
+    AdapterBatch, AdapterEgress, AdapterEvent, AdapterIdentity, EgressToken, FrameWriteOutcome,
+    OutboundFrame, TreeExit,
 };
 use sage_acp_protocol::{
     contract::{
@@ -25,7 +25,7 @@ use sage_acp_protocol::{
     intent::{CapabilitySnapshotV1, ExternalId},
     scheduler::RuntimeOwner,
 };
-use sage_acp_store::store::CompleteActivationCommand;
+use sage_acp_store::CompleteActivationCommand;
 use sage_core::limits::LIMITS;
 use sage_process::error::LaunchError;
 
