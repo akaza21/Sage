@@ -1,9 +1,18 @@
 //! Run it with `npm run test:native-lane` on Windows.
 
-#![allow(
-    clippy::print_stdout,
-    clippy::print_stderr,
-    reason = "the native-lane integration harness reports its results on the console"
+#![cfg_attr(
+    windows,
+    expect(
+        clippy::print_stdout,
+        reason = "the native-lane integration harness reports its results on stdout"
+    )
+)]
+#![cfg_attr(
+    not(windows),
+    expect(
+        clippy::print_stderr,
+        reason = "the native-lane integration harness reports unsupported platforms on stderr"
+    )
 )]
 
 #[cfg(windows)]

@@ -1,8 +1,3 @@
-#![allow(
-    clippy::print_stdout,
-    reason = "build scripts send cargo: directives to Cargo on stdout"
-)]
-
 mod build_command_list;
 
 fn main() {

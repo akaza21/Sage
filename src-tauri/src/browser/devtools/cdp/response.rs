@@ -28,16 +28,12 @@ pub(super) fn handler(
     .into()
 }
 
-#[allow(
-    non_snake_case,
-    reason = "COM interface method names are fixed by the Windows API"
-)]
 impl ICoreWebView2CallDevToolsProtocolMethodCompletedHandler_Impl for ResponseHandler_Impl {
     fn Invoke(&self, outcome: HRESULT, json: &PCWSTR) -> windows_core::Result<()> {
         let completed = self.completed.borrow_mut().take();
         if let Some(completed) = completed {
-            // WebView2 owns this NUL-terminated buffer for the duration of Invoke.
-            // Neither the pointer nor a slice escapes this synchronous decode.
+            // SAFETY: WebView2 owns this NUL-terminated UTF-16 buffer for the duration of Invoke,
+            // and neither the pointer nor a borrowed slice escapes this synchronous decode.
             completed(unsafe { decode(*json, self.limit, outcome.is_ok()) })?;
         }
         Ok(())
@@ -51,7 +47,12 @@ unsafe fn decode(json: PCWSTR, limit: usize, succeeded: bool) -> Result<String, 
     // Every UTF-16 code unit contributes at least one UTF-8 byte. Stop after
     // limit + 1 units, without even walking the rest of an oversized response.
     let mut units = 0;
-    while units <= limit && unsafe { *json.0.add(units) } != 0 {
+    while units <= limit {
+        // SAFETY: `decode`'s caller guarantees `json` is a live NUL-terminated UTF-16 buffer,
+        // and the loop stops as soon as it observes the terminating 0 code unit.
+        if unsafe { *json.0.add(units) } == 0 {
+            break;
+        }
         units += 1;
     }
     if units > limit {
@@ -97,9 +98,10 @@ mod tests {
                 Ok(())
             }),
         );
+        // SAFETY: `data` was asserted NUL-terminated above and lives through the synchronous Invoke call.
         unsafe { callback.Invoke(outcome, PCWSTR(data.as_ptr())) }.unwrap();
         let response = received.borrow_mut().take().unwrap();
-        // Duplicate invocation consumes nothing and does not dereference data.
+        // SAFETY: duplicate invocation finds the callback already taken and does not dereference the null pointer.
         unsafe { callback.Invoke(outcome, PCWSTR::null()) }.unwrap();
         assert!(received.borrow().is_none());
         response

@@ -24,10 +24,6 @@ pub struct AbortActivationCommand {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(
-    clippy::enum_variant_names,
-    reason = "durable wire categories are frozen"
-)]
 pub enum ActivationAbortCategory {
     LaunchFailure,
     AssemblyFailure,

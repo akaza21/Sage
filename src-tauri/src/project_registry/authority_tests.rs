@@ -51,6 +51,7 @@ fn stored_root_rejects_case_sensitive_junction_substitution() {
         .unwrap();
     let mut info = FILE_CASE_SENSITIVE_INFO { Flags: 0 };
     assert_ne!(
+        // SAFETY: `directory` is a live handle and `info` is a properly aligned writable `FILE_CASE_SENSITIVE_INFO` buffer.
         unsafe {
             GetFileInformationByHandleEx(
                 directory.as_raw_handle().cast(),

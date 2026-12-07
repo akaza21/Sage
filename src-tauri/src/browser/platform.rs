@@ -186,11 +186,13 @@ pub(crate) async fn native_print(webview: Webview, expected_revision: u64) -> Re
                         return Err("browser page changed; retry print".into());
                     }
                 }
+                // SAFETY: `with_webview` runs on the WebView2 UI STA thread with a live controller.
                 let core = unsafe { platform.controller().CoreWebView2() }
                     .map_err(|error| error.to_string())?;
                 let printer = core
                     .cast::<ICoreWebView2_16>()
                     .map_err(|_| "system print dialog is unavailable in this WebView".to_owned())?;
+                // SAFETY: `printer` is a live `ICoreWebView2_16` COM interface on the UI STA thread.
                 unsafe { printer.ShowPrintUI(COREWEBVIEW2_PRINT_DIALOG_KIND_SYSTEM) }
                     .map_err(|error| error.to_string())
             })();
@@ -243,29 +245,29 @@ pub(crate) async fn native_find(
     webview
         .with_webview(move |platform| {
             let result: Result<(), String> = (|| {
+                // SAFETY: `with_webview` runs on the WebView2 UI STA thread with a live controller.
                 let core = unsafe { platform.controller().CoreWebView2() }
                     .map_err(|error| error.to_string())?;
-                let find = core
-                    .cast::<ICoreWebView2_28>()
-                    .and_then(|core| unsafe { core.Find() })
+                // SAFETY: `core` is a live COM interface on the UI STA thread.
+                let find = unsafe { core.cast::<ICoreWebView2_28>().and_then(|core| core.Find()) }
                     .map_err(|error| error.to_string())?;
-                let result = match action.as_str() {
-                    "next" => unsafe { find.FindNext() },
-                    "previous" => unsafe { find.FindPrevious() },
-                    "stop" => unsafe { find.Stop() },
-                    _ => {
-                        let environment = core
-                            .cast::<ICoreWebView2_2>()
-                            .and_then(|core| unsafe { core.Environment() })
-                            .and_then(|environment| {
-                                environment.cast::<ICoreWebView2Environment15>()
-                            })
-                            .map_err(|error| error.to_string())?;
-                        let options = unsafe { environment.CreateFindOptions() }
-                            .map_err(|error| error.to_string())?;
-                        let text = query.expect("validated start query");
-                        let text = format!("{text}\0").encode_utf16().collect::<Vec<_>>();
-                        unsafe {
+                // SAFETY: `core`, `find`, and any created options are live COM interfaces on the UI STA thread; `text` is NUL-terminated UTF-16.
+                let result = unsafe {
+                    match action.as_str() {
+                        "next" => find.FindNext(),
+                        "previous" => find.FindPrevious(),
+                        "stop" => find.Stop(),
+                        _ => {
+                            let environment = core
+                                .cast::<ICoreWebView2_2>()
+                                .and_then(|core| core.Environment())
+                                .and_then(|env| env.cast::<ICoreWebView2Environment15>())
+                                .map_err(|error| error.to_string())?;
+                            let options = environment
+                                .CreateFindOptions()
+                                .map_err(|error| error.to_string())?;
+                            let text = query.expect("validated start query");
+                            let text = format!("{text}\0").encode_utf16().collect::<Vec<_>>();
                             options
                                 .SetFindTerm(PCWSTR(text.as_ptr()))
                                 .map_err(|error| error.to_string())?;

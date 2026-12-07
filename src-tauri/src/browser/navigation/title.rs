@@ -14,6 +14,7 @@ pub(super) fn capture_completed_title(
     core: &ICoreWebView2,
 ) {
     let mut raw = PWSTR::null();
+    // SAFETY: `core` is a live COM interface on the UI STA thread; `CoTaskMemPWSTR` frees `raw` on Ok.
     if unsafe { core.DocumentTitle(&mut raw) }.is_err() {
         return;
     }
@@ -33,6 +34,7 @@ pub(super) fn register(
         if let Some(core) = core {
             let mut source = PWSTR::null();
             let mut raw = PWSTR::null();
+            // SAFETY: `core` is a live COM interface on the UI STA thread; `CoTaskMemPWSTR` frees `source` and `raw`.
             unsafe {
                 core.Source(&mut source)?;
                 core.DocumentTitle(&mut raw)?;
@@ -51,6 +53,7 @@ pub(super) fn register(
         Ok(())
     }));
     let mut token = 0;
+    // SAFETY: `core` is a live COM interface on the UI STA thread and `&mut token` receives the event token.
     unsafe { core.add_DocumentTitleChanged(&changed, &mut token) }
         .map_err(|error| error.to_string())
 }

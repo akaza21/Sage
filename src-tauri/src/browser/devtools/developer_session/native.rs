@@ -13,6 +13,7 @@ impl Session {
         let session = self.clone();
         let queued = self.webview.with_webview(move |platform| {
             let result = (|| {
+                // SAFETY: `with_webview` executes on the WebView2 UI STA thread with a live controller.
                 let core = unsafe { platform.controller().CoreWebView2() }
                     .map_err(|_| BrowserFailure::Unavailable)?;
                 core.cast::<ICoreWebView2_11>()
@@ -106,6 +107,7 @@ impl Session {
         // Failure keeps this single slot quarantined until tab teardown.
         // A later grant cannot accumulate native sessions behind it.
         let _ = self.webview.with_webview(move |platform| {
+            // SAFETY: `with_webview` executes on the WebView2 UI STA thread with a live controller.
             let Ok(core) = (unsafe { platform.controller().CoreWebView2() }) else {
                 return;
             };
@@ -131,6 +133,7 @@ impl Session {
             let Some(session) = weak.upgrade() else {
                 return;
             };
+            // SAFETY: `with_webview` executes on the WebView2 UI STA thread with a live controller.
             let Ok(core) = (unsafe { platform.controller().CoreWebView2() }) else {
                 return;
             };
@@ -155,6 +158,8 @@ fn send(
 ) -> Result<(), BrowserFailure> {
     let method = super::super::cdp::wide(method);
     let params = super::super::cdp::wide(params);
+    // SAFETY: `core` is a live WebView2 COM object on the UI STA thread; `method` and `params`
+    // are NUL-terminated UTF-16 buffers live for the call, and `done` is a valid COM handler.
     unsafe {
         core.CallDevToolsProtocolMethod(PCWSTR(method.as_ptr()), PCWSTR(params.as_ptr()), done)
     }

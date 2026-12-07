@@ -64,7 +64,7 @@ impl LiveRunnerHandle {
         self.control.real_tree_control()
     }
 
-    #[allow(clippy::result_large_err, reason = "Err returns owned recovery state")]
+    #[expect(clippy::result_large_err, reason = "Err returns owned recovery state")]
     pub fn start_activation<A, R, T, Auth, C, Out>(
         self: &Arc<Self>,
         activation: ActivationProcessDriver<A, CoordinatorActivationJournal, R, T, C>,

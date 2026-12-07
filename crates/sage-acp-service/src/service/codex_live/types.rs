@@ -113,7 +113,7 @@ pub(in crate::service) enum ClosedShutdownAuthority {
     Release(Option<ZeroProcessProof>),
 }
 
-#[allow(
+#[expect(
     clippy::large_enum_variant,
     reason = "short-lived value moved once; boxing would only add an allocation"
 )]

@@ -30,7 +30,7 @@ pub(crate) struct RecoveryTerminalization {
     pub counts: TerminalizedCounts,
 }
 
-#[allow(clippy::too_many_arguments, reason = "one input per fact column")]
+#[expect(clippy::too_many_arguments, reason = "one input per fact column")]
 pub(crate) fn terminalize_epoch(
     transaction: &Transaction<'_>,
     project: &SageProjectId,
@@ -99,7 +99,7 @@ pub(crate) fn terminalize_epoch(
     })
 }
 
-#[allow(clippy::too_many_arguments, reason = "one input per fact column")]
+#[expect(clippy::too_many_arguments, reason = "one input per fact column")]
 pub(crate) fn terminalize_recovery_epoch(
     transaction: &Transaction<'_>,
     project: &SageProjectId,

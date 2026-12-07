@@ -172,7 +172,7 @@ where
         self.candidate.parts.park_after_zero(token).await;
     }
 
-    #[allow(
+    #[expect(
         clippy::type_complexity,
         reason = "spells out the generic driver types used only at this site"
     )]

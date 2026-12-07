@@ -31,9 +31,13 @@ pub(super) fn clear_profile(webview: &Webview) -> Result<ClearProfileOutcome, St
         .with_webview(move |platform| {
             let callback_sender = sender.clone();
             let result = (|| {
+                // SAFETY: `with_webview` executes on the WebView2 UI STA thread with a live controller.
                 let core = unsafe { platform.controller().CoreWebView2() }?;
+                // SAFETY: `core` is a live `ICoreWebView2_13` COM interface queried on the UI STA thread.
                 let profile = unsafe { core.cast::<ICoreWebView2_13>()?.Profile()? }
                     .cast::<ICoreWebView2Profile2>()?;
+                // SAFETY: `profile` is a live `ICoreWebView2Profile2` on the UI STA thread and the
+                // COM handler stays ref-counted until WebView2 invokes or releases it.
                 unsafe {
                     profile.ClearBrowsingDataAll(&ClearBrowsingDataCompletedHandler::create(
                         Box::new(move |status| {

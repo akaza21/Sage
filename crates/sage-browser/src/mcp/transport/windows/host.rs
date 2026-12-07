@@ -167,6 +167,7 @@ fn poll_replacement<P: BrowserCapability>(
         return Ok(false);
     };
     if candidate.connected_since.is_none() {
+        // SAFETY: `candidate.pipe.0` owns a live non-blocking named-pipe server handle.
         if unsafe {
             ConnectNamedPipe(
                 candidate.pipe.0.as_raw_handle().cast(),
@@ -176,6 +177,7 @@ fn poll_replacement<P: BrowserCapability>(
         {
             candidate.connected_since = Some(Instant::now());
         } else {
+            // SAFETY: `GetLastError` reads this thread's last Win32 error code with no preconditions.
             match unsafe { GetLastError() } {
                 ERROR_PIPE_CONNECTED => candidate.connected_since = Some(Instant::now()),
                 ERROR_PIPE_LISTENING | ERROR_NO_DATA => return Ok(false),
@@ -287,6 +289,8 @@ fn handshake_limit() -> usize {
 fn new_listener(name: &str) -> Result<Listener, BrowserMcpError> {
     let security = PipeSecurity::new(&current_user_sid()?)?;
     let wide = wide(name);
+    // SAFETY: `wide` is a NUL-terminated UTF-16 pipe name and `security.attributes`
+    // points to initialized `SECURITY_DESCRIPTOR` and `ACL` buffers kept alive across the call.
     let handle = unsafe {
         CreateNamedPipeW(
             wide.as_ptr(),
@@ -303,6 +307,8 @@ fn new_listener(name: &str) -> Result<Listener, BrowserMcpError> {
         return Err(BrowserMcpError::Unavailable);
     }
     Ok(Listener {
+        // SAFETY: `handle` was just created by `CreateNamedPipeW`, checked against
+        // `INVALID_HANDLE_VALUE`, and has no other owner.
         pipe: Pipe(unsafe { File::from_raw_handle(handle.cast()) }),
         connected_since: None,
     })

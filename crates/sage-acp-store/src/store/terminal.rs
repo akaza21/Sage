@@ -107,7 +107,7 @@ pub fn apply_turn_terminal(
     )
 }
 
-#[allow(clippy::too_many_arguments, reason = "one input per fact column")]
+#[expect(clippy::too_many_arguments, reason = "one input per fact column")]
 pub(super) fn append_entity_fact(
     transaction: &Transaction<'_>,
     project: &sage_acp_protocol::contract::SageProjectId,

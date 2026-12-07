@@ -111,6 +111,8 @@ impl PreviewLaunchRecovery {
     }
 }
 
+// SAFETY: `PreviewWindowsProcess` owns Win32 process and job kernel handles that
+// have no thread affinity and are not aliased.
 unsafe impl Send for PreviewWindowsProcess {}
 
 impl PreviewWindowsProcess {

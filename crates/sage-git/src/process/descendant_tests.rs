@@ -37,11 +37,19 @@ fn terminate_proxy(pid: u32) {
             WaitForSingleObject,
         },
     };
+    // SAFETY: `pid` identifies the fixture child owned by this test; opening a
+    // process handle with terminate/synchronize rights has no memory preconditions.
     let handle = unsafe { OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, 0, pid) };
     assert!(!handle.is_null(), "open the owned Git proxy");
+    // SAFETY: `handle` is non-null, freshly returned by `OpenProcess`, and uniquely owned here.
     let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
-    assert_ne!(unsafe { TerminateProcess(handle.as_raw_handle(), 1) }, 0);
+    assert_ne!(
+        // SAFETY: `handle` is a live process handle opened with `PROCESS_TERMINATE`.
+        unsafe { TerminateProcess(handle.as_raw_handle(), 1) },
+        0
+    );
     assert_eq!(
+        // SAFETY: `handle` is a live process handle opened with `PROCESS_SYNCHRONIZE`.
         unsafe { WaitForSingleObject(handle.as_raw_handle(), 60_000) },
         WAIT_OBJECT_0,
         "owned Git proxy exit watchdog"
@@ -51,7 +59,11 @@ fn terminate_proxy(pid: u32) {
 #[cfg(unix)]
 fn terminate_proxy(pid: u32) {
     let pid = libc::pid_t::try_from(pid).expect("owned Git process id");
-    assert_eq!(unsafe { libc::kill(pid, libc::SIGKILL) }, 0);
+    assert_eq!(
+        // SAFETY: `pid` is the positive process id of the fixture child owned by this test.
+        unsafe { libc::kill(pid, libc::SIGKILL) },
+        0
+    );
 }
 
 /// Without a job, a killed proxy's backend keeps running, so its inherited

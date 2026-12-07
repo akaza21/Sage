@@ -12,19 +12,21 @@ use super::super::TerminalError;
 /// neither can block past a close.
 pub(super) fn open(columns: u16, rows: u16) -> Result<(OwnedFd, OwnedFd), TerminalError> {
     let master = open_terminal(c"/dev/ptmx")?;
-    // SAFETY: grantpt and unlockpt only act on the master opened above.
-    if unsafe { libc::grantpt(master.as_raw_fd()) } < 0
-        || unsafe { libc::unlockpt(master.as_raw_fd()) } < 0
-    {
+    // SAFETY: `master` is a live PTY master descriptor opened above.
+    let granted = unsafe { libc::grantpt(master.as_raw_fd()) } >= 0;
+    // SAFETY: `master` is a live PTY master descriptor opened above.
+    if !granted || unsafe { libc::unlockpt(master.as_raw_fd()) } < 0 {
         return Err(TerminalError::Backend);
     }
     let slave = open_terminal(&slave_name(&master)?)?;
     resize(&master, columns, rows)?;
-    // SAFETY: F_GETFL and F_SETFL only change the status flags of our master.
+    // SAFETY: `F_GETFL` reads the status flags of the live `master` descriptor.
     let flags = unsafe { libc::fcntl(master.as_raw_fd(), libc::F_GETFL) };
-    if flags < 0
-        || unsafe { libc::fcntl(master.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0
-    {
+    if flags < 0 {
+        return Err(TerminalError::Backend);
+    }
+    // SAFETY: `F_SETFL` updates the status flags of the live `master` descriptor.
+    if unsafe { libc::fcntl(master.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
         return Err(TerminalError::Backend);
     }
     Ok((master, slave))

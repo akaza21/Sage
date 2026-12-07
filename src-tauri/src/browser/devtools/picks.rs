@@ -132,11 +132,13 @@ fn listen(
     on_event: impl Fn(Option<&ICoreWebView2>, &str, Option<String>) + 'static,
 ) -> Result<Registration, BrowserFailure> {
     let name = wide(event);
+    // SAFETY: `core` is a live WebView2 COM interface on the UI STA thread and `name` is NUL-terminated UTF-16.
     let source = unsafe { core.GetDevToolsProtocolEventReceiver(PCWSTR(name.as_ptr())) }
         .map_err(|_| BrowserFailure::Unavailable)?;
     let handler = DevToolsProtocolEventReceivedEventHandler::create(Box::new(move |core, args| {
         if let Some(args) = args {
             let mut raw = PWSTR::null();
+            // SAFETY: `args` is a live COM event-args interface during the callback; `CoTaskMemPWSTR` frees `raw`.
             unsafe { args.ParameterObjectAsJson(&mut raw)? };
             let session_id = event_session_id(&args);
             on_event(
@@ -148,6 +150,7 @@ fn listen(
         Ok(())
     }));
     let mut token = 0;
+    // SAFETY: `source` is a live COM event receiver on the UI STA thread and `&mut token` receives the registration token.
     unsafe { source.add_DevToolsProtocolEventReceived(&handler, &mut token) }
         .map_err(|_| BrowserFailure::Unavailable)?;
     Ok((source, token))
@@ -324,6 +327,7 @@ fn hide_outline(core: &ICoreWebView2) {
 /// reaches an element so Sage's zoom controls and Ctrl+wheel both count.
 fn page_zoom(controller: &ICoreWebView2Controller) -> f64 {
     let mut zoom = 1.0;
+    // SAFETY: `controller` is a live COM interface on the UI STA thread and `&mut zoom` is a valid out-parameter.
     match unsafe { controller.ZoomFactor(&mut zoom) } {
         Ok(()) => zoom,
         Err(_) => f64::NAN,
@@ -335,6 +339,7 @@ fn wide(value: &str) -> Vec<u16> {
 }
 
 fn unregister((source, token): Registration) {
+    // SAFETY: `source` is an apartment-bound COM receiver accessed on the UI STA thread with its registered `token`.
     let _ = unsafe { source.remove_DevToolsProtocolEventReceived(token) };
 }
 
@@ -348,6 +353,7 @@ fn on_main(
     webview
         .with_webview(move |platform| {
             let controller = platform.controller();
+            // SAFETY: `with_webview` executes on the WebView2 UI STA thread with a live controller.
             let result = unsafe { controller.CoreWebView2() }
                 .map_err(|_| BrowserFailure::Unavailable)
                 .and_then(|core| step(&core, &controller));

@@ -1,8 +1,3 @@
-#![cfg_attr(
-    not(any(windows, test)),
-    allow(dead_code, reason = "the in-app browser runtime is WebView2-only")
-)]
-
 use std::time::Instant;
 
 use crate::error::AcpHostError;

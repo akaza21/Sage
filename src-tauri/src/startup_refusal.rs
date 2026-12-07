@@ -74,7 +74,7 @@ pub(crate) fn ending(
     }
 }
 
-#[allow(
+#[expect(
     clippy::print_stderr,
     reason = "a refused launch tells the terminal why before the process exits"
 )]
