@@ -35,6 +35,7 @@ import type {
   PreviewTargetRef,
 } from "../../domain/previewProjection";
 import { browseSessionForOwner, setHarnessBrowseOwner } from "./harnessBrowse";
+import { deferred } from "../../test/factories";
 import { PreviewSurface } from "./PreviewSurface";
 import { getWarning, queryWarning } from "../../test/notice";
 
@@ -91,33 +92,6 @@ function eventFor(
 
 function deliver(event: PreviewProjectionChangedEvent): void {
   act(() => receive?.(event));
-}
-
-type Deferred<Value> = {
-  promise: Promise<Value>;
-  resolve: (value: Value) => void;
-  reject: (reason: Error) => void;
-};
-
-function deferred<Value>(): Deferred<Value> {
-  let resolvePromise: ((value: Value) => void) | undefined;
-  let rejectPromise: ((reason: Error) => void) | undefined;
-  const promise = new Promise<Value>((resolve, reject) => {
-    resolvePromise = resolve;
-    rejectPromise = reject;
-  });
-  return {
-    promise,
-    resolve: (value) => {
-      if (!resolvePromise)
-        throw new Error("Deferred resolver was unavailable.");
-      resolvePromise(value);
-    },
-    reject: (reason) => {
-      if (!rejectPromise) throw new Error("Deferred rejecter was unavailable.");
-      rejectPromise(reason);
-    },
-  };
 }
 
 function seedOwnedSession(value = owner): void {

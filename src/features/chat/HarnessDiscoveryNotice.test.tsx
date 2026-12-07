@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { useWorkbenchStore } from "../../app/store";
 import { HarnessDiscoveryNotice } from "./HarnessDiscoveryNotice";
 import { SettingsHarnessNotices } from "../settings/SettingsHarnessNotices";
+import { harness } from "../../test/factories";
 
 const initialState = useWorkbenchStore.getState();
 
@@ -16,19 +17,14 @@ describe("HarnessDiscoveryNotice", () => {
     const { container } = render(
       <HarnessDiscoveryNotice
         presentation={SettingsHarnessNotices}
-        harness={{
+        harness={harness({
           id: "fixture",
           name: "Fixture",
-          description: "ACP",
-          source: "builtIn",
-          transport: "acp",
-          installState: "available",
           bindingId: "fixture-binding",
-          accountModelDiscovery: false,
           characterisation: "newerThanTested",
           boundVersion: "1.2.3",
           update: { latestVersion: "1.3.0", command: "update fixture" },
-        }}
+        })}
       />,
     );
     expect(screen.getByRole("status")).toHaveTextContent(
@@ -40,16 +36,12 @@ describe("HarnessDiscoveryNotice", () => {
   it("explains that a present Codex harness remains blocked pending admission", () => {
     useWorkbenchStore.setState({
       harnesses: [
-        {
+        harness({
           id: "codex",
           name: "Codex",
-          description: "ACP",
           installState: "unavailable",
-          source: "builtIn",
           accountModelDiscovery: true,
-          transport: "acp",
-          bindingId: "codex-app-server",
-        },
+        }),
       ],
       selectedHarnessId: "codex",
       harnessDiscoveryPhase: "idle",
@@ -66,14 +58,9 @@ describe("HarnessDiscoveryNotice", () => {
   it("shows an untested build and update as separate notices", () => {
     useWorkbenchStore.setState({
       harnesses: [
-        {
+        harness({
           id: "claude-code",
           name: "Claude Code",
-          description: "ACP",
-          installState: "available",
-          source: "builtIn",
-          accountModelDiscovery: false,
-          transport: "acp",
           bindingId: "claude-code-sdk",
           version: "2.1.320",
           boundVersion: "2.1.320",
@@ -82,7 +69,7 @@ describe("HarnessDiscoveryNotice", () => {
             latestVersion: "2.1.330",
             command: "npm install -g @anthropic-ai/claude-code@latest",
           },
-        },
+        }),
       ],
       selectedHarnessId: "claude-code",
       harnessDiscoveryPhase: "idle",
@@ -102,18 +89,13 @@ describe("HarnessDiscoveryNotice", () => {
   it("names the harness and bound build when Sage has not characterised it", () => {
     useWorkbenchStore.setState({
       harnesses: [
-        {
+        harness({
           id: "claude-code",
           name: "Claude Code",
-          description: "ACP",
-          installState: "available",
-          source: "builtIn",
-          accountModelDiscovery: false,
-          transport: "acp",
           bindingId: "claude-code-sdk",
           boundVersion: "0.99.0",
           characterisation: "uncharacterised",
-        },
+        }),
       ],
       selectedHarnessId: "claude-code",
       harnessDiscoveryPhase: "idle",
@@ -131,18 +113,13 @@ describe("HarnessDiscoveryNotice", () => {
   it("stays silent once the bound build is characterised", () => {
     useWorkbenchStore.setState({
       harnesses: [
-        {
+        harness({
           id: "claude-code",
           name: "Claude Code",
-          description: "ACP",
-          installState: "available",
-          source: "builtIn",
-          accountModelDiscovery: false,
-          transport: "acp",
           bindingId: "claude-code-sdk",
           boundVersion: "2.1.320",
           characterisation: "characterised",
-        },
+        }),
       ],
       selectedHarnessId: "claude-code",
       harnessDiscoveryPhase: "idle",
@@ -157,17 +134,12 @@ describe("HarnessDiscoveryNotice", () => {
   it("does not keep an account-connected banner in the chat after discovery", () => {
     useWorkbenchStore.setState({
       harnesses: [
-        {
+        harness({
           id: "codex",
           name: "Codex",
-          description: "ACP",
-          installState: "available",
-          source: "builtIn",
           accountModelDiscovery: true,
-          transport: "acp",
-          bindingId: "codex-app-server",
           characterisation: "characterised",
-        },
+        }),
       ],
       selectedHarnessId: "codex",
       harnessDiscoveryPhase: "ready",
@@ -183,17 +155,13 @@ describe("HarnessDiscoveryNotice", () => {
   it("names the specific refusal instead of a bare unavailable state", () => {
     useWorkbenchStore.setState({
       harnesses: [
-        {
+        harness({
           id: "claude-code",
           name: "Claude Code",
-          description: "ACP",
           installState: "unavailable",
-          source: "builtIn",
-          accountModelDiscovery: false,
-          transport: "acp",
           bindingId: "claude-agent-acp",
           unavailableReason: "nodeEngineMismatch",
-        },
+        }),
       ],
       selectedHarnessId: "claude-code",
       harnessDiscoveryPhase: "idle",
@@ -210,17 +178,13 @@ describe("HarnessDiscoveryNotice", () => {
   it("falls back safely when the backend emits an unknown refusal token", () => {
     useWorkbenchStore.setState({
       harnesses: [
-        {
+        harness({
           id: "claude-code",
           name: "Claude Code",
-          description: "ACP",
           installState: "unavailable",
-          source: "builtIn",
-          accountModelDiscovery: false,
-          transport: "acp",
           bindingId: "claude-code-sdk",
           unavailableReason: "someFutureReason" as never,
-        },
+        }),
       ],
       selectedHarnessId: "claude-code",
       harnessDiscoveryPhase: "idle",
@@ -238,17 +202,13 @@ describe("HarnessDiscoveryNotice", () => {
   it("uses one blocking notice when an account-managed harness is unavailable", () => {
     useWorkbenchStore.setState({
       harnesses: [
-        {
+        harness({
           id: "codex",
           name: "Codex",
-          description: "ACP",
           installState: "unavailable",
-          source: "builtIn",
           accountModelDiscovery: true,
-          transport: "acp",
-          bindingId: "codex-app-server",
           unavailableReason: "admissionIncomplete",
-        },
+        }),
       ],
       selectedHarnessId: "codex",
       harnessDiscoveryPhase: "idle",

@@ -8,6 +8,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
 
 import { acpDesktop } from "./acpDesktop";
 import { safeItem } from "./acpDesktopResponseItems";
+import { clearTauriInternals, installTauriInternals } from "../test/tauri";
 
 function questionItem(userInput: unknown) {
   return safeItem({
@@ -50,14 +51,11 @@ const answer: AnswerUserInputRequest = {
 };
 
 beforeEach(() => {
-  Object.defineProperty(window, "__TAURI_INTERNALS__", {
-    configurable: true,
-    value: {},
-  });
+  installTauriInternals();
 });
 
 afterEach(() => {
-  Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
+  clearTauriInternals();
   invokeMock.mockReset();
 });
 

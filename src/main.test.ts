@@ -4,7 +4,6 @@ afterEach(() => {
   vi.doUnmock("./app/mountApp");
   vi.doUnmock("./ports/workbenchRuntime");
   vi.unstubAllEnvs();
-  vi.restoreAllMocks();
   document.body.replaceChildren();
   vi.resetModules();
 });

@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it } from "vitest";
 import { useWorkbenchStore } from "../../../src/app/store";
 import { getWorkbenchPorts } from "../simulator/workbenchRuntime";
 import { currentProjectLayout } from "../../../src/app/projectProjection";
@@ -14,7 +14,6 @@ afterEach(() => {
   acpDesktop.getChatPage = getChatPage;
   getWorkbenchPorts().chat.createChat = createChat;
   useWorkbenchStore.setState(initial, true);
-  vi.restoreAllMocks();
 });
 
 it.each([null, "current"])(

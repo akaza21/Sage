@@ -5,8 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { notePlace, resetEditorHistory } from "../app/editorHistory";
 import type { FileLocationNavigationRequest } from "../features/files/state/types";
 import { useWorkbenchStore, type WorkbenchState } from "../app/store";
-import type { ResourceRef, WorkbenchTab } from "../domain/workbench";
+import type { ResourceRef } from "../domain/resource";
 import { settleLazyModules } from "../test/settleLazyModules";
+import { fileTab } from "../test/workbench";
 
 const apple = vi.hoisted(() => ({ value: false }));
 vi.mock("../ui/shortcutLabel", () => ({ usesMetaModifier: () => apple.value }));
@@ -18,18 +19,6 @@ const initialState = useWorkbenchStore.getState();
 const a: ResourceRef = { rootId: "root", relativePath: "src/a.ts" };
 const b: ResourceRef = { rootId: "root", relativePath: "src/b.ts" };
 const c: ResourceRef = { rootId: "root", relativePath: "src/c.ts" };
-
-function fileTab(resource: ResourceRef): WorkbenchTab {
-  return {
-    id: `file:${resource.relativePath}`,
-    kind: "file",
-    title: resource.relativePath,
-    position: 0,
-    pinned: false,
-    dirty: false,
-    resource,
-  };
-}
 
 function showFile(resource: ResourceRef) {
   useWorkbenchStore.setState({

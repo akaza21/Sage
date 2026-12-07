@@ -6,34 +6,28 @@ import type {
 } from "../domain/workbench";
 import { currentProjectLayout, snapshotProjection } from "./projectProjection";
 import { useWorkbenchStore } from "./store";
+import {
+  tab as makeTab,
+  chatTab,
+  harness as makeHarness,
+} from "../test/factories";
 
 it("compacts stale tab positions before persisting layout for a chat send", () => {
   const state = useWorkbenchStore.getState();
   const tabs = [
-    {
-      id: "settings",
-      kind: "settings" as const,
-      title: "Settings",
-      position: 0,
-      pinned: false,
-      dirty: false,
-    },
-    {
+    makeTab({ id: "settings", kind: "settings" as const, title: "Settings" }),
+    makeTab({
       id: "browser-1",
       kind: "browser" as const,
       title: "Browser",
       position: 2,
-      pinned: false,
-      dirty: false,
-    },
-    {
+    }),
+    makeTab({
       id: "browser-2",
       kind: "browser" as const,
       title: "Browser",
       position: 2,
-      pinned: false,
-      dirty: false,
-    },
+    }),
   ];
   const layout = currentProjectLayout({
     ...state,
@@ -50,16 +44,7 @@ it("compacts stale tab positions before persisting layout for a chat send", () =
 
 it("preserves a valid gapped layout for authoritative transition comparisons", () => {
   const state = useWorkbenchStore.getState();
-  const tabs = [
-    {
-      id: "chat",
-      kind: "chat" as const,
-      title: "Chat",
-      position: 2,
-      pinned: false,
-      dirty: false,
-    },
-  ];
+  const tabs = [chatTab("chat", { position: 2 })];
   const layout = currentProjectLayout({
     ...state,
     project: { id: "project", name: "Project", roots: [] },
@@ -96,13 +81,10 @@ it("shows the remembered listing for a restored harness still being checked", ()
     id: string,
     installState: HarnessDefinition["installState"],
   ) =>
-    ({
+    makeHarness({
       id,
       name: id,
       description: "",
-      source: "builtIn",
-      accountModelDiscovery: false,
-      transport: "acp",
       installState,
       bindingId: installState === "available" ? `${id}-binding` : null,
       versionChecking: installState !== "available",

@@ -28,6 +28,7 @@ import { useAgentPaneViewsFor } from "./useAgentPaneViewsFor";
 import { AgentRailSections } from "./AgentRailSections";
 import { resetAgentRailViewPrefs } from "./agentRailViewPrefs";
 import { setBrowserTabDrag } from "./spacesDrag";
+import { tab as makeTab } from "../test/factories";
 
 function installFakeNativeIpc(initial: PinnedAppView[]) {
   let apps = [...initial];
@@ -406,14 +407,7 @@ describe("Option C Far-Left Rail Spaces", () => {
           browserUrl: "https://mail.google.com/mail/u/0/#sent",
           ownerChatId: "chat-a",
         }),
-        {
-          id: "file-1",
-          kind: "file",
-          title: "README.md",
-          position: 1,
-          pinned: false,
-          dirty: false,
-        },
+        makeTab({ id: "file-1", title: "README.md", position: 1 }),
       ],
       activeTabId: "file-1",
     });

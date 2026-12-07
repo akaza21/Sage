@@ -12,6 +12,7 @@ import { useWorkbenchStore } from "../../app/store";
 import { WorkbenchNotices } from "../../workbench/WorkbenchNotices";
 import { BrowserClearData } from "./BrowserClearData";
 import { resetBrowserClearDataForTests } from "./browserClearProgress";
+import { tab as makeTab, chatTab } from "../../test/factories";
 
 const browserClearData = vi.fn();
 const closeBrowser = vi.fn();
@@ -45,14 +46,7 @@ beforeEach(() => {
   closeBrowser.mockResolvedValue(undefined);
   useWorkbenchStore.setState({
     tabs: [
-      {
-        id: "browser-clear-test",
-        kind: "browser",
-        title: "Browser",
-        position: 0,
-        pinned: false,
-        dirty: false,
-      },
+      makeTab({ id: "browser-clear-test", kind: "browser", title: "Browser" }),
     ],
     activeTabId: "browser-clear-test",
     error: null,
@@ -253,30 +247,18 @@ it("reconciles every closed tab before activating the next Chat", async () => {
   const activateChat = vi.fn(async () => undefined);
   useWorkbenchStore.setState({
     tabs: [
-      {
+      makeTab({
         id: "browser-clear-test",
         kind: "browser",
         title: "Browser 1",
-        position: 0,
-        pinned: false,
-        dirty: false,
-      },
-      {
-        id: "chat-clear-test",
-        kind: "chat",
-        title: "Chat",
-        position: 1,
-        pinned: false,
-        dirty: false,
-      },
-      {
+      }),
+      chatTab("chat-clear-test", { position: 1 }),
+      makeTab({
         id: "browser-clear-test-2",
         kind: "browser",
         title: "Browser 2",
         position: 2,
-        pinned: false,
-        dirty: false,
-      },
+      }),
     ],
     activeTabId: "browser-clear-test",
     activateChat,

@@ -1,6 +1,5 @@
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -16,6 +15,7 @@ import { MAX_OUTLINE_SYMBOLS } from "./syntaxOutline";
 // The Outline loads the TypeScript parser lazily. Load it with the file, so
 // the first test's findByText does not race its cold import.
 import "../files/editorLanguageJavaScript";
+import { tab } from "../../test/factories";
 const OUTLINE_SETTLE_MS = 200;
 
 const resource = { rootId: "root-a", relativePath: "src/example.ts" };
@@ -70,15 +70,7 @@ function activateResource() {
     nativeTransitionEpoch: 7,
     projectTransitioning: false,
     tabs: [
-      {
-        id: "file:example",
-        kind: "file",
-        title: "example.ts",
-        position: 1,
-        pinned: false,
-        dirty: false,
-        resource,
-      },
+      tab({ id: "file:example", title: "example.ts", position: 1, resource }),
     ],
     activeTabId: "file:example",
   });
@@ -86,7 +78,6 @@ function activateResource() {
 
 afterEach(() => {
   vi.useRealTimers();
-  cleanup();
   useWorkbenchStore.setState(initialState, true);
 });
 
@@ -332,15 +323,13 @@ describe("OutlineSurface", () => {
       },
       activeEditor: null,
       tabs: [
-        {
+        tab({
           id: "diff:example",
           kind: "diff",
           title: "example.ts",
           position: 1,
-          pinned: false,
-          dirty: false,
           resource,
-        },
+        }),
       ],
       activeTabId: "diff:example",
     });

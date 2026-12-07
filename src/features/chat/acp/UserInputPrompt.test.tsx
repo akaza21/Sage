@@ -12,7 +12,6 @@ type PermissionProjectionItem = Extract<AcpItem, { kind: "permissionRequest" }>;
 
 afterEach(() => {
   clearApprovalDecisions();
-  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 

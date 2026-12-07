@@ -7,6 +7,7 @@ import type * as ResourcesChunk from "./AgentTaskResources";
 // Only the resources chunk is held cold here. The rename menu's chunk loads
 // with the file, so opening it never races a cold import against findByRole.
 import "./ProjectChatActionPopover";
+import { chatTab } from "../test/factories";
 
 const gate = vi.hoisted(() => {
   let finish!: () => void;
@@ -27,14 +28,9 @@ afterEach(() => {
 });
 
 it("cancels cold resources on outside pointer, Escape and Tab before loading can steal focus", async () => {
-  const tab: WorkbenchTab = {
-    id: "chat:pending",
-    kind: "chat",
+  const tab: WorkbenchTab = chatTab("chat:pending", {
     title: "Pending header",
-    position: 0,
-    pinned: false,
-    dirty: false,
-  };
+  });
   useWorkbenchStore.setState({
     project: { id: "pending-project", name: "Sage", roots: [] },
     tabs: [tab],

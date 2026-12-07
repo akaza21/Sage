@@ -11,6 +11,7 @@ import {
   type PreviewDiscoveryRequest,
   type PreviewTargetRef,
 } from "./previewDesktop";
+import { installTauriInternals } from "../../test/tauri";
 
 const request = {
   projectId: "project-preview",
@@ -29,10 +30,7 @@ const target: PreviewTargetRef = {
 describe("Preview lifecycle public seam", () => {
   beforeEach(() => {
     invoke.mockReset();
-    Object.defineProperty(window, "__TAURI_INTERNALS__", {
-      configurable: true,
-      value: {},
-    });
+    installTauriInternals();
   });
 
   it("sends the exact native owner fields and accepts serde counter shapes", async () => {

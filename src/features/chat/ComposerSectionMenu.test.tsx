@@ -6,11 +6,12 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { useWorkbenchStore } from "../../app/store";
 import { ExtensionsPopover } from "./ComposerExtensions";
 import { ComposerOptionsMenu } from "./ComposerSectionMenu";
+import { harness } from "../../test/factories";
 
 const initialStore = useWorkbenchStore.getState();
 
@@ -18,7 +19,6 @@ afterEach(() => {
   delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
   delete (window as { __TAURI_EVENT_PLUGIN_INTERNALS__?: unknown })
     .__TAURI_EVENT_PLUGIN_INTERNALS__;
-  vi.restoreAllMocks();
   useWorkbenchStore.setState(initialStore, true);
 });
 
@@ -72,16 +72,12 @@ describe("ComposerSectionMenu sticky search and grouped slash commands", () => {
         error: null,
       },
       harnesses: [
-        {
+        harness({
           id: "claude-code",
           name: "Claude Code",
           description: "",
-          source: "builtIn",
-          transport: "acp",
-          installState: "available",
           bindingId: "claude-binding",
-          accountModelDiscovery: false,
-        },
+        }),
       ],
     });
 

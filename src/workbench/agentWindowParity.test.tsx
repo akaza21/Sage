@@ -6,20 +6,16 @@ import { settleLazyModules } from "../test/settleLazyModules";
 import { Workbench } from "./Workbench";
 import { useAgentSettingsState } from "../shared/state/agentSettingsState";
 import { clearChatSearchFolderRequest } from "../features/chatSearch/chatSearchScope";
+import { chatTab, tab } from "../test/factories";
 
 vi.mock("../features/chat/ChatSurface", () => ({
   ChatSurface: () => <textarea aria-label="Composer" />,
 }));
 
 const initialState = useWorkbenchStore.getState();
-const tabs = ["a", "b"].map((name, position) => ({
-  id: `chat:${name}`,
-  kind: "chat" as const,
-  title: `Chat ${name}`,
-  position,
-  pinned: false,
-  dirty: false,
-}));
+const tabs = ["a", "b"].map((name, position) =>
+  chatTab({ id: `chat:${name}`, title: `Chat ${name}`, position }),
+);
 let resizeCenter: (width: number) => void;
 
 beforeEach(() => {
@@ -402,16 +398,14 @@ it("keeps the right pane hidden on startup, new chats, and empty chat switches, 
     useWorkbenchStore.setState((state) => ({
       tabs: [
         ...state.tabs,
-        {
+        tab({
           id: "browser:b",
           kind: "browser",
           title: "Docs",
           position: state.tabs.length,
-          pinned: false,
-          dirty: false,
           browserUrl: "https://example.com",
           ownerChatId: "chat:b",
-        },
+        }),
       ],
     }));
   });

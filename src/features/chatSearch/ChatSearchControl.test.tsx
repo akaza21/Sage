@@ -1,4 +1,4 @@
-import { deferred } from "../../test/factories";
+import { deferred, chatTab } from "../../test/factories";
 import {
   act,
   fireEvent,
@@ -106,22 +106,8 @@ describe("ChatSearchControl", () => {
         ],
       },
       tabs: [
-        {
-          id: "chat-a",
-          kind: "chat",
-          title: "Chat: A",
-          position: 0,
-          pinned: true,
-          dirty: false,
-        },
-        {
-          id: "chat-b",
-          kind: "chat",
-          title: "Chat: B",
-          position: 1,
-          pinned: false,
-          dirty: false,
-        },
+        chatTab("chat-a", { title: "Chat: A", pinned: true }),
+        chatTab("chat-b", { title: "Chat: B", position: 1 }),
       ],
       archivedChats: [{ id: "chat-old", title: "Chat: Old" }],
       activeTabId: "chat-a",
@@ -970,14 +956,7 @@ describe("ChatSearchControl", () => {
       archivedChats: [],
       tabs: [
         ...useWorkbenchStore.getState().tabs,
-        {
-          id: "chat-old",
-          kind: "chat",
-          title: "Chat: Old",
-          position: 2,
-          pinned: false,
-          dirty: false,
-        },
+        chatTab("chat-old", { title: "Chat: Old", position: 2 }),
       ],
     });
     fireEvent.click(

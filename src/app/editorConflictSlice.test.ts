@@ -34,6 +34,7 @@ import {
 } from "./editorConflictActions";
 import { storeEditorBridge } from "./editorOperations";
 import { useWorkbenchStore } from "./store";
+import { tab as makeTab } from "../test/factories";
 
 // These run against the browser runtime's in-memory files, which keep the
 // native rules: a buffer remembers its disk version and a save refuses once
@@ -69,15 +70,13 @@ const bridge = storeEditorBridge(
 let fileNumber = 0;
 const nextFile = () => browserRef(`src/conflict-${(fileNumber += 1)}.ts`);
 
-const fileTab = (resource: ResourceRef, position: number): WorkbenchTab => ({
-  id: `file:${resourceKey(resource)}`,
-  kind: "file",
-  title: resource.relativePath,
-  position,
-  pinned: false,
-  dirty: false,
-  resource,
-});
+const fileTab = (resource: ResourceRef, position: number): WorkbenchTab =>
+  makeTab({
+    id: `file:${resourceKey(resource)}`,
+    title: resource.relativePath,
+    position,
+    resource,
+  });
 
 const tabOf = (resource: ResourceRef) =>
   store().tabs.find((tab) => sameResource(tab.resource, resource))!;

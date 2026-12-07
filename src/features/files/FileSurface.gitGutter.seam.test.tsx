@@ -16,6 +16,7 @@ import { FileSurface } from "./FileSurface";
 import "./CodeMirrorEditorRuntime";
 import "./editorEditing";
 import "./gitGutter";
+import { tab as makeTab } from "../../test/factories";
 
 // jsdom has no Worker: the shared pool runs the worker's core in-process.
 vi.mock("./gitGutter/gutterWorkerClient", async () => {
@@ -56,15 +57,12 @@ const document: EditorDocument = {
   dirty: false,
   conflict: null,
 };
-const tab: WorkbenchTab = {
+const tab: WorkbenchTab = makeTab({
   id: "file:gutter.txt",
-  kind: "file",
   title: "gutter.txt",
   position: 1,
-  pinned: false,
-  dirty: false,
   resource,
-};
+});
 const root = (): RootRepositoryStatus => ({
   rootId: "root-a",
   state: "repository",

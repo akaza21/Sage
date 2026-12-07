@@ -25,6 +25,7 @@ import {
   startHarnessSignIn,
   subscribeHarnessSignIn,
 } from "./harnessSignIn";
+import { harness } from "../../test/factories";
 
 let nativeTime = 100;
 
@@ -32,17 +33,13 @@ const initial = useWorkbenchStore.getState();
 beforeEach(() => {
   useWorkbenchStore.setState({
     harnesses: [
-      {
+      harness({
         id: "claude-code",
         name: "Claude Code",
-        source: "builtIn",
         description: "",
-        installState: "available",
-        transport: "acp",
         bindingId: "fixture",
-        accountModelDiscovery: false,
         signIn: { command: "", hint: "", statusCheck: "claudeCli" },
-      },
+      }),
     ],
   });
   desktop.getClaudeAuthStatus.mockReset();
@@ -269,16 +266,13 @@ it("discards account checks from a previous workspace and allows a fresh check",
     selectedHarnessId: "account",
     harnessDiscoveryPhase: "signInRequired",
     harnesses: [
-      {
+      harness({
         id: "account",
         name: "Account harness",
         description: "",
-        source: "builtIn",
-        installState: "available",
-        transport: "acp",
         bindingId: "account-binding",
         accountModelDiscovery: true,
-      },
+      }),
     ],
   });
   let complete!: () => void;

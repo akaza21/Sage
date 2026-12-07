@@ -2,16 +2,14 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AgentArtifactHeader } from "./AgentArtifactHeader";
+import { tab as makeTab } from "../test/factories";
 
-const tab = {
+const tab = makeTab({
   id: "file:app",
-  kind: "file" as const,
   title: "app.ts",
   position: 1,
-  pinned: false,
-  dirty: false,
   resource: { rootId: "root-a", relativePath: "src/app.ts" },
-};
+});
 
 afterEach(() => {
   vi.useRealTimers();

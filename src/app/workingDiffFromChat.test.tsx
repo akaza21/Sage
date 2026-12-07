@@ -13,6 +13,7 @@ import { TurnFileActivity } from "../features/chat/acp/TurnFileActivity";
 import { DiffSurface } from "../features/diff/DiffSurface";
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
 import { diffCacheKey } from "../domain/diffIdentity";
+import { tab as makeTab } from "../test/factories";
 
 const initial = useWorkbenchStore.getState();
 afterEach(() => {
@@ -137,7 +138,7 @@ it.each([true, false])(
     useWorkbenchStore.setState((state) => ({
       tabs: [
         ...state.tabs,
-        {
+        makeTab({
           id: "nested-diff",
           kind: "diff",
           title: "Nested repository diff",
@@ -147,9 +148,7 @@ it.each([true, false])(
             relativePath: "nested",
           },
           position: state.tabs.length,
-          pinned: false,
-          dirty: false,
-        },
+        }),
       ],
     }));
     render(

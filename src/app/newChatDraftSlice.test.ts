@@ -10,6 +10,7 @@ import { effectiveDraftChoice } from "./newChatDraftNavigation";
 import type { HarnessDefinition, ModelOption } from "../domain/workbench";
 import { durableChatIds } from "../../tests/ui/simulator/browserChatState";
 import { browserSnapshot as snapshot } from "../../tests/ui/simulator/browserWorkspaceFixture";
+import { harness } from "../test/factories";
 
 const initial = useWorkbenchStore.getState();
 const ports = getWorkbenchPorts();
@@ -32,16 +33,12 @@ async function readyProjectDraft(
   await state.openNewChatDraft(projectId ?? undefined);
   useWorkbenchStore.setState({
     harnesses: [
-      {
+      harness({
         id: "sage-simulator",
         name: "Fixture ACP",
         description: "Draft handoff fixture",
-        source: "builtIn",
-        transport: "acp",
-        installState: "available",
         bindingId: "fixture-binding",
-        accountModelDiscovery: false,
-      },
+      }),
     ],
   });
   await state.selectDraftHarness("sage-simulator");
@@ -214,16 +211,12 @@ it.each([
     const before = await ports.project.getBootstrapSnapshot();
     useWorkbenchStore.setState({
       harnesses: [
-        {
+        harness({
           id: "draft-harness",
           name: "Draft harness",
           description: "Fixture ACP harness",
-          source: "builtIn",
-          transport: "acp",
-          installState: "available",
           bindingId: "draft-binding",
-          accountModelDiscovery: false,
-        },
+        }),
       ],
       selectedHarnessId: "draft-harness",
       models: empty ? [] : [{ id: "model-a", name: "Model A" }],
@@ -342,16 +335,14 @@ it("refuses delayed creation after the project ownership lifetime changes", asyn
 it("keeps the latest draft model when A, B, A discovery completes out of order", async () => {
   resetHarnessModelCache();
   useWorkbenchStore.setState({
-    harnesses: ["A", "B"].map((id): HarnessDefinition => ({
-      id,
-      name: id,
-      description: "Fixture ACP harness",
-      source: "builtIn",
-      transport: "acp",
-      installState: "available",
-      bindingId: `binding-${id}`,
-      accountModelDiscovery: false,
-    })),
+    harnesses: ["A", "B"].map((id): HarnessDefinition =>
+      harness({
+        id,
+        name: id,
+        description: "Fixture ACP harness",
+        bindingId: `binding-${id}`,
+      }),
+    ),
   });
   const models = [
     { id: "default", name: "Default", isDefault: true },
@@ -423,16 +414,12 @@ it.each<{
     resetHarnessModelCache();
     useWorkbenchStore.setState({
       harnesses: [
-        {
+        harness({
           id: "refresh-harness",
           name: "Refresh harness",
           description: "Fixture ACP harness",
-          source: "builtIn",
-          transport: "acp",
-          installState: "available",
           bindingId: "refresh-binding",
-          accountModelDiscovery: false,
-        },
+        }),
       ],
     });
     vi.spyOn(desktop, "listHarnessModels").mockResolvedValue([

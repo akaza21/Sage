@@ -3,13 +3,14 @@ import path from "node:path";
 
 import { render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { useRef } from "react";
 
 import {
   acpProjectionStoreFor,
   clearAcpProjectionRegistry,
 } from "../../../app/acpProjectionRegistry";
 import type { AcpChatPage } from "../../../domain/acp";
+import { acpEnvelope } from "../../../test/factories";
+import { FocusHarness } from "../../../test/workbench";
 import { AcpAnnouncementRegions } from "./AcpAnnouncementRegions";
 import {
   admitRendererRecreationPacket,
@@ -18,47 +19,13 @@ import {
   mountRendererRecreationPacketCollector,
   RENDERER_RECREATION_PACKET_EVAL_SCRIPT,
 } from "./rendererRecreationPacket";
-import {
-  resetRendererRecreationFocusEvidence,
-  useRendererRecreationFocus,
-} from "./useRendererRecreationFocus";
+import { resetRendererRecreationFocusEvidence } from "./useRendererRecreationFocus";
 
 function page(revision = "2"): AcpChatPage {
-  return {
-    projectId: "project-a",
-    chatId: "chat-a",
+  return acpEnvelope({
     title: "Durable chat",
-    projectionRevision: revision,
-    currentSessionId: null,
-    sessions: [],
-    turns: [],
-    nextCursor: null,
-  } as unknown as AcpChatPage;
-}
-
-function FocusHarness({
-  value,
-  open = true,
-  target = true,
-}: {
-  value: AcpChatPage | null;
-  open?: boolean;
-  target?: boolean;
-}) {
-  const surfaceRef = useRef<HTMLElement>(null);
-  useRendererRecreationFocus(surfaceRef, value);
-  return (
-    <section ref={surfaceRef}>
-      <details data-sage-activity-id="activity-a" open={open}>
-        <summary>Activity summary</summary>
-        {target ? (
-          <div data-sage-id="item-a" role="treeitem" tabIndex={0}>
-            Item
-          </div>
-        ) : null}
-      </details>
-    </section>
-  );
+    projectionRevision: revision as AcpChatPage["projectionRevision"],
+  });
 }
 
 function mountedPacketHarness(

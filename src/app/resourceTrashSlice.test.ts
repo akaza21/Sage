@@ -7,6 +7,7 @@ import type {
 } from "../domain/workbench";
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
 import { useWorkbenchStore } from "./store";
+import { tab } from "../test/factories";
 
 const projectPort = getWorkbenchPorts().project;
 const initialState = useWorkbenchStore.getState();
@@ -215,15 +216,12 @@ describe("resource trash store transaction", () => {
     const trash = vi.spyOn(projectPort, "trashProjectResource");
     useWorkbenchStore.setState({
       tabs: [
-        {
+        tab({
           id: "descendant",
           kind: "diff",
           title: "child.ts",
-          position: 0,
-          pinned: false,
-          dirty: false,
           resource: child,
-        },
+        }),
       ],
     });
 

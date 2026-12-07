@@ -2,17 +2,11 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import type { WorkbenchTab } from "../domain/workbench";
 import { openNotifiedChat } from "./openChat";
 import { useWorkbenchStore } from "./store";
+import { chatTab as makeChatTab } from "../test/factories";
 
 const initial = useWorkbenchStore.getState();
-const chatTab = (id: string): WorkbenchTab => ({
-  id,
-  kind: "chat",
-  title: id,
-  position: 0,
-  pinned: false,
-  dirty: false,
-  status: "idle",
-});
+const chatTab = (id: string): WorkbenchTab =>
+  makeChatTab({ id, title: id, status: "idle" });
 
 // Store transitions are native round trips; these stand-ins apply only the
 // layout each one commits, so the routing between them is what is tested.

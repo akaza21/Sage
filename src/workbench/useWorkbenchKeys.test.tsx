@@ -4,6 +4,7 @@ import { afterEach, expect, it } from "vitest";
 import { useWorkbenchStore } from "../app/store";
 import { useWorkbenchKeys } from "./useWorkbenchKeys";
 import type { WorkbenchWindowMode } from "../shared/state/workbenchWindowMode";
+import { tab } from "../test/factories";
 
 const initialState = useWorkbenchStore.getState();
 
@@ -15,15 +16,12 @@ function withDirtyFile(windowMode: WorkbenchWindowMode) {
   useWorkbenchStore.setState({
     activeTabId: "file-a",
     tabs: [
-      {
+      tab({
         id: "file-a",
-        kind: "file",
         title: "main.ts",
-        position: 0,
-        pinned: false,
         dirty: true,
         resource: { rootId: "root-a", relativePath: "src/main.ts" },
-      },
+      }),
     ],
   });
   renderHook(() =>

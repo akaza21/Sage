@@ -7,6 +7,7 @@ import type { WorkbenchTab } from "../domain/workbench";
 import { resetAgentChatHistory } from "./agentChatHistory";
 import { TitleBar } from "./TitleBar";
 import { useHistoryKeys } from "./useHistoryKeys";
+import { chatTab, tab } from "../test/factories";
 
 vi.mock("../ui/shortcutLabel", () => ({
   shortcutLabel: (key: string) => `Ctrl+${key.toUpperCase()}`,
@@ -15,14 +16,8 @@ vi.mock("../ui/shortcutLabel", () => ({
 
 const initialState = useWorkbenchStore.getState();
 
-const chat = (id: string): WorkbenchTab => ({
-  id,
-  kind: "chat",
-  title: `Chat: ${id}`,
-  position: 0,
-  pinned: false,
-  dirty: false,
-});
+const chat = (id: string): WorkbenchTab =>
+  chatTab({ id, title: `Chat: ${id}` });
 
 const layouts: Record<string, WorkbenchTab[]> = {
   "project-a": [chat("a1"), chat("a2")],
@@ -115,15 +110,12 @@ it("keeps Back when a refused switch leaves the retained chat showing", async ()
     useWorkbenchStore.setState({
       tabs: [
         ...layouts["project-a"],
-        {
+        tab({
           id: "file:notes",
-          kind: "file",
           title: "notes.md",
           position: 2,
-          pinned: false,
-          dirty: false,
           resource: { rootId: "root-a", relativePath: "notes.md" },
-        },
+        }),
       ],
       activeTabId: "file:notes",
       activateTab: initialState.activateTab,

@@ -5,6 +5,7 @@ import { parseAgentDiffSnapshot } from "./acpFileSnapshot";
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 import { acpDesktop } from "./acpDesktop";
+import { clearTauriInternals, installTauriInternals } from "../test/tauri";
 
 function fixture(oldText = "old", newText = "new") {
   const old = Buffer.from(oldText),
@@ -51,16 +52,13 @@ function fixture(oldText = "old", newText = "new") {
 beforeEach(() => vi.stubGlobal("crypto", webcrypto));
 afterEach(() => {
   vi.unstubAllGlobals();
-  Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
+  clearTauriInternals();
   invoke.mockReset();
 });
 
 describe("bounded immutable snapshot desktop response", () => {
   it("uses only the narrow native snapshot command with sanitized metadata", async () => {
-    Object.defineProperty(window, "__TAURI_INTERNALS__", {
-      configurable: true,
-      value: {},
-    });
+    installTauriInternals();
     const { request, response } = fixture();
     invoke.mockResolvedValue(response);
     const result = await acpDesktop.getFileSnapshot({

@@ -4,6 +4,7 @@ import { useWorkbenchStore } from "../../app/store";
 import type { HarnessDefinition } from "../../domain/harness";
 import { useAgentSettingsState } from "../../shared/state/agentSettingsState";
 import { AgentHarnessPanel } from "./AgentHarnessPanel";
+import { harness as makeHarness } from "../../test/factories";
 
 const initialState = useWorkbenchStore.getState();
 afterEach(() => {
@@ -16,13 +17,10 @@ const harness = (
   name: string,
   installState: HarnessDefinition["installState"] = "available",
 ) =>
-  ({
+  makeHarness({
     id,
     name,
     description: "",
-    source: "builtIn",
-    accountModelDiscovery: false,
-    transport: "acp",
     installState,
     bindingId: installState === "available" ? `${id}-binding` : null,
   }) as HarnessDefinition;

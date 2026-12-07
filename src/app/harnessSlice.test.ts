@@ -12,6 +12,7 @@ import {
 import { effectiveDraftChoice } from "./newChatDraftNavigation";
 import type { NewChatDraft } from "../features/chat/state/newChatDraftSlice";
 import { useWorkbenchStore } from "./store";
+import { harness } from "../test/factories";
 
 const discoverCodex = vi.fn();
 
@@ -26,33 +27,28 @@ vi.mock("../services/acpHarnessDesktop", async (importOriginal) => {
   };
 });
 
-const detecting: HarnessDefinition = {
+const detecting = harness({
   id: "codex",
   name: "Codex",
   description: "",
-  source: "builtIn",
-  transport: "acp",
   installState: "detecting",
   bindingId: null,
   accountModelDiscovery: true,
-};
+});
 
-const available: HarnessDefinition = {
+const available: HarnessDefinition = harness({
   ...detecting,
   installState: "available",
   bindingId: "codex-app-server",
-};
+});
 
-const simulator: HarnessDefinition = {
+const simulator: HarnessDefinition = harness({
   id: "simulator",
   name: "Simulator",
   description: "",
   source: "development",
   transport: "legacySimulator",
-  installState: "available",
-  bindingId: null,
-  accountModelDiscovery: false,
-};
+});
 
 const discovery = {
   rootId: "root-a",

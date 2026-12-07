@@ -8,6 +8,7 @@ import {
   workbenchLayoutWritesIdle,
   writeWorkbenchLayout,
 } from "./workbenchLayoutStorage";
+import { clearTauriInternals, installTauriInternals } from "../test/tauri";
 
 // The native IPC edge: the layout command Rust answers.
 const native = vi.hoisted(() => ({
@@ -120,7 +121,7 @@ describe("workbench layout storage", () => {
 
 describe("workbench layout in the native store", () => {
   beforeEach(() => {
-    Object.assign(window, { __TAURI_INTERNALS__: {} });
+    installTauriInternals();
     native.writes = [];
     native.refuse = false;
     resetWorkbenchLayoutCache();
@@ -129,7 +130,7 @@ describe("workbench layout in the native store", () => {
 
   afterEach(async () => {
     await workbenchLayoutWritesIdle();
-    delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+    clearTauriInternals();
     resetWorkbenchLayoutCache();
   });
 

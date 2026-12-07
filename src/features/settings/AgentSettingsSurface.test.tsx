@@ -25,6 +25,7 @@ import {
 } from "../../app/acpProjectionRegistry";
 import { page as chatPage } from "../chat/acp/acpProjection.fixture";
 import { findWarning } from "../../test/notice";
+import { harness as makeHarness } from "../../test/factories";
 
 const workbench = useWorkbenchStore.getState();
 const access = useSessionAccessModeStore.getState();
@@ -37,15 +38,11 @@ beforeEach(() => {
     selectedHarnessId: "adapter-a",
     harnessDiscoveryPhase: "ready",
     harnesses: [
-      {
+      makeHarness({
         id: "adapter-a",
         name: "Test harness",
         description: "Discovered adapter",
-        source: "builtIn",
-        transport: "acp",
-        installState: "available",
         bindingId: "binding-a",
-        accountModelDiscovery: false,
         accessModes: [
           {
             id: "readOnly",
@@ -54,7 +51,7 @@ beforeEach(() => {
             fallback: true,
           },
         ],
-      },
+      }),
     ],
     models: [{ id: "model-a", name: "Advertised model" }],
     selectedModelId: "model-a",
@@ -267,7 +264,6 @@ afterEach(() => {
   useWorkbenchStore.setState(workbench, true);
   useSessionAccessModeStore.setState(access, true);
   useUiAppearanceStore.setState(appearance, true);
-  vi.restoreAllMocks();
   clearAgentChatOwner();
   clearAcpProjectionRegistry();
 });

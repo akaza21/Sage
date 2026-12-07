@@ -12,6 +12,10 @@ import {
 } from "./chatReadMarks";
 import { sessionRailUnreadVisible } from "./sessionRail";
 import { useWorkbenchStore } from "../../../app/store";
+import {
+  clearTauriInternals,
+  installTauriInternals,
+} from "../../../test/tauri";
 
 const store = vi.hoisted(() => ({
   capacity: 64,
@@ -79,7 +83,7 @@ vi.mock("../../../ports/nativeInvoke", async (importOriginal) => ({
 }));
 
 beforeEach(() => {
-  Object.assign(window, { __TAURI_INTERNALS__: {} });
+  installTauriInternals();
   store.marks.clear();
   store.failWrites = false;
   store.writes = 0;
@@ -96,7 +100,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
+  clearTauriInternals();
   resetChatReadMarks();
 });
 

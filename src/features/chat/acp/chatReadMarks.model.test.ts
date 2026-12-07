@@ -7,6 +7,10 @@ import {
   resetChatReadMarks,
   restoreChatReadMarks,
 } from "./chatReadMarks";
+import {
+  clearTauriInternals,
+  installTauriInternals,
+} from "../../../test/tauri";
 
 // Models settings_store/chat_read_marks.rs. Every call waits until the test
 // answers it, so the test controls the order of queries, writes and answers.
@@ -199,11 +203,11 @@ async function checkAll(input: {
 }
 
 beforeAll(() => {
-  Object.assign(window, { __TAURI_INTERNALS__: {} });
+  installTauriInternals();
 });
 
 afterAll(() => {
-  Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
+  clearTauriInternals();
   resetChatReadMarks();
 });
 

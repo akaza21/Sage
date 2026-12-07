@@ -11,6 +11,8 @@ import { explorerSelectionAction } from "../features/files/explorerActionDialogC
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
 import { UNSAVED_FILE_REASON } from "./unsavedFile";
 import { resourceTabUpdate } from "./resourceTabs";
+import { chatTab as makeChatTab } from "../test/factories";
+import { fileTab as makeFileTab } from "../test/workbench";
 import { useWorkbenchStore } from "./store";
 
 const projectPort = getWorkbenchPorts().project;
@@ -19,29 +21,20 @@ const source = { rootId: "root-a", relativePath: "src/old.ts" };
 const target = { rootId: "root-a", relativePath: "src/new.ts" };
 const parent = { rootId: "root-a", relativePath: "src" };
 
-const chatTab: WorkbenchTab = {
-  id: "chat-a",
-  kind: "chat",
-  title: "Chat",
-  position: 0,
-  pinned: false,
-  dirty: false,
-};
+const chatTab: WorkbenchTab = makeChatTab("chat-a");
 
 function fileTab(
   kind: "file" | "diff",
   position: number,
   dirty = false,
 ): WorkbenchTab {
-  return {
+  return makeFileTab(source, {
     id: `${kind}:${source.relativePath}`,
     kind,
     title: "old.ts",
     position,
-    pinned: false,
     dirty,
-    resource: source,
-  };
+  });
 }
 
 function snapshot(

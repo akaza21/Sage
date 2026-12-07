@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../app/store";
 import { resetWorkbenchPortsForTests } from "../ports/workbenchRuntime";
 import { AgentProjectMenu } from "./AgentProjectMenu";
+import { installTauriInternals } from "../test/tauri";
 
 const invoke = vi.hoisted(() =>
   vi.fn(async (_command: string, _args?: unknown) => {
@@ -13,7 +14,7 @@ const invoke = vi.hoisted(() =>
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 
 // Native runtime, so the cleanup goes to the mocked Tauri command.
-Object.assign(window, { __TAURI_INTERNALS__: {} });
+installTauriInternals();
 resetWorkbenchPortsForTests();
 const initialState = useWorkbenchStore.getState();
 

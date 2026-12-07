@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -91,12 +90,10 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   clearBrowseSessions();
   clearAcpProjectionRegistry();
   useWorkbenchStore.setState(initialState, true);
   Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
-  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 

@@ -3,6 +3,7 @@ import { afterEach, expect, it } from "vitest";
 import { useWorkbenchStore } from "../../app/store";
 import type { ResourceRef } from "../../domain/workbench";
 import { SaveAllNotice } from "./SaveAllNotice";
+import { tab } from "../../test/factories";
 
 const initialState = useWorkbenchStore.getState();
 afterEach(() => {
@@ -31,15 +32,16 @@ function report(resources: ResourceRef[]) {
         },
       ],
     },
-    tabs: resources.map((resource, index) => ({
-      id: `file-${index}`,
-      kind: "file",
-      title: resource.relativePath,
-      position: index,
-      pinned: true,
-      dirty: true,
-      resource,
-    })),
+    tabs: resources.map((resource, index) =>
+      tab({
+        id: `file-${index}`,
+        title: resource.relativePath,
+        position: index,
+        pinned: true,
+        dirty: true,
+        resource,
+      }),
+    ),
     saveAllReport: {
       projectId: "project",
       failures: resources.map((resource) => ({

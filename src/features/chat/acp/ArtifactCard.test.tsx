@@ -4,6 +4,7 @@ import { useWorkbenchStore } from "../../../app/store";
 import { useAgentPaneViews } from "../../../shared/state/agentPaneViews";
 import { ArtifactCards } from "./ArtifactCard";
 import type { ArtifactSummary } from "../../artifacts/types";
+import { chatTab } from "../../../test/factories";
 
 const initialWorkbench = useWorkbenchStore.getState();
 
@@ -39,16 +40,7 @@ beforeEach(() => {
       project: { id: "proj-1", name: "Sage", roots: [] } as never,
       projectTransitioning: false,
       activeTabId: "chat-1",
-      tabs: [
-        {
-          id: "chat-1",
-          kind: "chat",
-          title: "Chat",
-          position: 0,
-          pinned: false,
-          dirty: false,
-        },
-      ],
+      tabs: [chatTab("chat-1")],
       chatUiById: {},
       activateTab: vi.fn(async () => undefined),
     },

@@ -11,23 +11,19 @@ import { useWorkbenchStore } from "../../app/store";
 import type { HarnessDefinition } from "../../domain/harness";
 import { settleLazyModules } from "../../test/settleLazyModules";
 import { NewChatDraftSurface } from "./NewChatDraftSurface";
+import { harness } from "../../test/factories";
 
 const initial = useWorkbenchStore.getState();
 
-const claude: HarnessDefinition = {
+const claude: HarnessDefinition = harness({
   id: "claude-code",
   name: "Claude Code",
   description: "",
-  source: "builtIn",
-  transport: "acp",
-  installState: "available",
   bindingId: "claude-code-sdk",
-  accountModelDiscovery: false,
-};
+});
 
 afterEach(() => {
   vi.unstubAllGlobals();
-  vi.restoreAllMocks();
   useWorkbenchStore.setState(initial, true);
 });
 

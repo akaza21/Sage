@@ -5,22 +5,19 @@ import type { HarnessDefinition } from "../../domain/harness";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { useAgentSettingsState } from "../../shared/state/agentSettingsState";
 import { ComposerHarnessMenuExtras } from "../harness/ComposerHarnessMenuExtras";
+import { harness } from "../../test/factories";
 
 const initial = useWorkbenchStore.getState();
 afterEach(() => {
   useWorkbenchStore.setState(initial, true);
 });
 
-const claude: HarnessDefinition = {
+const claude: HarnessDefinition = harness({
   id: "claude-code",
   name: "Claude Code",
   description: "",
-  source: "builtIn",
-  accountModelDiscovery: false,
-  transport: "acp",
-  installState: "available",
   bindingId: "claude-code",
-};
+});
 
 function withHarnesses() {
   useWorkbenchStore.setState({

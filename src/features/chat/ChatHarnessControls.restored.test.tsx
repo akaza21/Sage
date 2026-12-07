@@ -17,6 +17,7 @@ import {
   restoredSessionConfigView,
   withSessionConfigNotice,
 } from "./restoredSessionConfigView";
+import { harness } from "../../test/factories";
 
 const initialWorkbenchState = useWorkbenchStore.getState();
 const noop = () => Promise.resolve();
@@ -93,15 +94,11 @@ function coldPage(overrides: Partial<AcpChatPage> = {}): AcpChatPage {
 beforeEach(() => {
   useWorkbenchStore.setState({
     harnesses: [
-      {
+      harness({
         id: "restored-test",
         name: "Restored fixture",
         description: "",
-        installState: "available",
-        source: "builtIn",
-        transport: "acp",
         bindingId: "fixture",
-        accountModelDiscovery: false,
         accessModes: [
           {
             id: "readOnly" as const,
@@ -110,7 +107,7 @@ beforeEach(() => {
             fallback: true,
           },
         ],
-      },
+      }),
     ],
   });
   useSessionAccessModeStore.setState({

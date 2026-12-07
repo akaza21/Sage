@@ -1,4 +1,4 @@
-import { deferred, type Deferred } from "../test/factories";
+import { deferred, type Deferred, harness } from "../test/factories";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
 import { resetBrowserDesktopForTests } from "../../tests/ui/simulator/browserDesktop";
@@ -9,16 +9,12 @@ const initial = useWorkbenchStore.getState();
 const ports = getWorkbenchPorts();
 const catalog = {
   harnesses: [
-    {
+    harness({
       id: "draft-harness",
       name: "Draft harness",
       description: "Fixture ACP harness",
-      source: "builtIn" as const,
-      transport: "acp" as const,
-      installState: "available" as const,
       bindingId: "draft-binding",
-      accountModelDiscovery: false,
-    },
+    }),
   ],
   selectedHarnessId: "draft-harness",
   selectedModelId: "model-a",
@@ -53,7 +49,6 @@ beforeEach(async () => {
 });
 afterEach(() => {
   vi.doUnmock("./runNewChatDraftSend");
-  vi.restoreAllMocks();
   useWorkbenchStore.setState(initial, true);
   resetBrowserDesktopForTests();
 });

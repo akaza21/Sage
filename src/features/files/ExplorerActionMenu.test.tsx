@@ -6,6 +6,7 @@ import { childResource, resourceKey } from "../../domain/resourceIdentity";
 import type { ResourceRef } from "../../domain/workbench";
 import { ExplorerReleasesOpenFiles } from "./explorerOpenFiles";
 import { ExplorerSurface } from "./ExplorerSurface";
+import { tab as makeTab } from "../../test/factories";
 
 const initialState = useWorkbenchStore.getState();
 const root = childResource("root-a");
@@ -58,15 +59,11 @@ function installSelection({
     tabs:
       open && selected
         ? [
-            {
+            makeTab({
               id: "open-resource",
-              kind: "file",
               title: selected.relativePath,
-              position: 0,
-              pinned: false,
-              dirty: false,
               resource: selected,
-            },
+            }),
           ]
         : [],
     activeTabId: open ? "open-resource" : null,

@@ -9,6 +9,7 @@ import {
 } from "../domain/acpProjection.fixture";
 import { decodeBackgroundOutput } from "../services/acpBackgroundTaskOutput";
 import { BackgroundTaskOutput, OUTPUT_POLL_MS } from "./BackgroundTaskOutput";
+import { clearTauriInternals, installTauriInternals } from "../test/tauri";
 
 // The native IPC edge: Rust's bounded read of one task's output.
 const native = vi.hoisted(() => ({
@@ -81,7 +82,7 @@ function page(state: "running" | "completed", readable = true): AcpChatPage {
 
 beforeEach(() => {
   vi.useFakeTimers();
-  Object.assign(window, { __TAURI_INTERNALS__: {} });
+  installTauriInternals();
   native.output = "";
   native.reported = true;
   native.reads = [];
@@ -90,7 +91,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
-  delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+  clearTauriInternals();
   acpProjectionStoreFor("chat-1").setState({ page: null });
 });
 

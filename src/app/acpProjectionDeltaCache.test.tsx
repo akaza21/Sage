@@ -1,4 +1,4 @@
-import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type {
@@ -28,6 +28,7 @@ import { useAcpProjectionStore } from "./acpProjectionStore";
 import { useWorkbenchStore } from "./store";
 import { useAcpChatProjection } from "../features/chat/acp/useAcpChatProjection";
 import { useAcpChatLiveSnapshot } from "../features/chat/acp/useAcpChatLiveSnapshot";
+import { clearTauriInternals, installTauriInternals } from "../test/tauri";
 
 type EventListener = (event: { payload: unknown }) => void;
 
@@ -148,7 +149,7 @@ function makeTurn(
 }
 
 beforeEach(() => {
-  (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+  installTauriInternals();
   ipc.invoke.mockReset();
   ipc.invoke.mockResolvedValue([]);
   ipc.listeners.clear();
@@ -169,10 +170,9 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
-  cleanup();
   clearAcpProjectionRegistry();
   useAcpProjectionStore.getState().clear();
-  delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+  clearTauriInternals();
 });
 
 describe("ACP transcript cache (Phase 2.3) & incremental deltas (Phase 4.1)", () => {

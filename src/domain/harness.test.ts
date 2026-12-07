@@ -5,23 +5,21 @@ import {
   preferredAvailableHarness,
 } from "./harness";
 import type { HarnessDefinition, ModelOption } from "./harness";
+import { harness as makeHarness } from "../test/factories";
 
 it("keeps native executable paths out of the WebView harness DTO", () => {
   expectTypeOf<"executablePath">().not.toExtend<keyof HarnessDefinition>();
   expectTypeOf<HarnessDefinition["version"]>().toEqualTypeOf<
     string | null | undefined
   >();
-  const harness: HarnessDefinition = {
+  const harness: HarnessDefinition = makeHarness({
     id: "pi",
     name: "Pi",
     description: "Local CLI discovery; launch integration remains pending.",
-    source: "builtIn",
-    accountModelDiscovery: false,
-    transport: "acp",
     installState: "unavailable",
     bindingId: null,
     version: "1.2.3",
-  };
+  });
   expect(Object.keys(harness).sort()).toEqual([
     "accountModelDiscovery",
     "bindingId",
@@ -83,13 +81,10 @@ it("holds a remembered harness discovery still checks, and falls back once it fa
     installState: HarnessDefinition["installState"],
     versionChecking = false,
   ) =>
-    ({
+    makeHarness({
       id,
       name: id,
       description: "",
-      source: "builtIn",
-      accountModelDiscovery: false,
-      transport: "acp",
       installState,
       bindingId: installState === "available" ? `${id}-binding` : null,
       versionChecking,

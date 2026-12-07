@@ -9,6 +9,8 @@ import {
 } from "../features/chat/acp/chatReadMarks";
 import { ProjectChatNavigation } from "./ProjectChatNavigation";
 import { clearAgentRailUnread } from "./agentRailInteractions";
+import { clearTauriInternals, installTauriInternals } from "../test/tauri";
+import { chatTab } from "../test/factories";
 
 const FINISHED_AT = 5_000;
 
@@ -53,7 +55,7 @@ vi.mock("../ports/nativeInvoke", async (importOriginal) => ({
 const initialState = useWorkbenchStore.getState();
 
 beforeEach(async () => {
-  Object.assign(window, { __TAURI_INTERNALS__: {} });
+  installTauriInternals();
   store.marks = new Map([["chat:b", FINISHED_AT]]);
   store.refuseUnread = false;
   resetChatReadMarks();
@@ -61,32 +63,20 @@ beforeEach(async () => {
   useWorkbenchStore.setState({
     project: { id: "project-a", name: "A", roots: [] },
     tabs: [
-      {
-        id: "chat:a",
-        kind: "chat",
-        title: "Alpha",
-        position: 0,
-        pinned: false,
-        dirty: false,
-        status: "idle",
-      },
-      {
-        id: "chat:b",
-        kind: "chat",
+      chatTab("chat:a", { title: "Alpha", status: "idle" }),
+      chatTab("chat:b", {
         title: "Beta",
         position: 1,
-        pinned: false,
-        dirty: false,
         status: "complete",
         finishedAt: FINISHED_AT,
-      },
+      }),
     ],
     activeTabId: "chat:a",
   });
 });
 
 afterEach(() => {
-  Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
+  clearTauriInternals();
   resetChatReadMarks();
   clearAgentRailUnread();
   useWorkbenchStore.setState(initialState, true);

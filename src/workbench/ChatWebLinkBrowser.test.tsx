@@ -40,8 +40,8 @@ import { useAgentChangesState } from "../shared/state/agentChangesState";
 import { AgentArtifactPane } from "./AgentArtifactPane";
 import { useAgentPaneViews } from "../shared/state/agentPaneViews";
 import { registerCanvasSurface } from "./surfaceRegistry";
+import { clearTauriInternals, installTauriInternals } from "../test/tauri";
 
-const tauriGlobals = window as Window & { __TAURI_INTERNALS__?: unknown };
 const initialStore = useWorkbenchStore.getState();
 
 function makePage(): AcpChatPage {
@@ -101,7 +101,7 @@ function Harness({ text, owner }: { text: string; owner: AgentArtifactOwner }) {
 }
 
 beforeEach(() => {
-  tauriGlobals.__TAURI_INTERNALS__ = {};
+  installTauriInternals();
   if (typeof globalThis.ResizeObserver === "undefined") {
     vi.stubGlobal(
       "ResizeObserver",
@@ -153,7 +153,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  delete tauriGlobals.__TAURI_INTERNALS__;
+  clearTauriInternals();
   clearAcpProjectionRegistry();
   clearAgentChatOwner();
   useWorkbenchStore.setState(initialStore, true);

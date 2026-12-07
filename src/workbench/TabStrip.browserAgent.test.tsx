@@ -17,6 +17,7 @@ import { closeBrowser } from "../ports/nativeBrowserPort";
 import { TabStrip } from "./TabStrip";
 import { ActiveEditorCanvas } from "./ActiveEditorCanvas";
 import { EDITOR_CANVAS_KINDS } from "../shared/state/workbenchWindowMode";
+import { tab, chatTab } from "../test/factories";
 
 afterEach(() => {
   clearBrowserAgentPresence("browser-7");
@@ -27,22 +28,8 @@ it("marks a browser tab when an agent is using it and names the chat", () => {
   useWorkbenchStore.setState({
     project: { id: "project-1" } as typeof previous.project,
     tabs: [
-      {
-        id: "browser-7",
-        kind: "browser",
-        title: "Browser",
-        position: 0,
-        pinned: false,
-        dirty: false,
-      },
-      {
-        id: "chat-1",
-        kind: "chat",
-        title: "Research chat",
-        position: 1,
-        pinned: false,
-        dirty: false,
-      },
+      tab({ id: "browser-7", kind: "browser", title: "Browser" }),
+      chatTab("chat-1", { title: "Research chat", position: 1 }),
     ],
   });
   recordBrowserAgentOperation({
@@ -62,14 +49,11 @@ it("marks a browser tab when an agent is using it and names the chat", () => {
 
 it("does not carry agent presence into a new browser with a reused tab ID", async () => {
   const previous = useWorkbenchStore.getState();
-  const browser = {
+  const browser = tab({
     id: "browser-7",
     kind: "browser" as const,
     title: "Browser",
-    position: 0,
-    pinned: false,
-    dirty: false,
-  };
+  });
   const oldChat = {
     ...browser,
     id: "old-chat",
@@ -126,23 +110,18 @@ it("shows a browser favicon and falls back to the globe for an unillustrated tab
   const previous = useWorkbenchStore.getState();
   useWorkbenchStore.setState({
     tabs: [
-      {
+      tab({
         id: "browser-icon",
         kind: "browser",
         title: "Example",
-        position: 0,
-        pinned: false,
-        dirty: false,
         favicon: "data:image/png;base64,iVBORw0KGgo=",
-      },
-      {
+      }),
+      tab({
         id: "browser-plain",
         kind: "browser",
         title: "Plain",
         position: 1,
-        pinned: false,
-        dirty: false,
-      },
+      }),
     ],
   });
   render(<TabStrip />);
@@ -179,22 +158,8 @@ it("keeps browser tabs and creation out of the Editor strip", () => {
     project: { id: "project-1" } as typeof previous.project,
     activeTabId: "browser-7",
     tabs: [
-      {
-        id: "browser-7",
-        kind: "browser",
-        title: "Browser",
-        position: 0,
-        pinned: false,
-        dirty: false,
-      },
-      {
-        id: "file-1",
-        kind: "file",
-        title: "file.ts",
-        position: 1,
-        pinned: false,
-        dirty: false,
-      },
+      tab({ id: "browser-7", kind: "browser", title: "Browser" }),
+      tab({ id: "file-1", title: "file.ts", position: 1 }),
     ],
   });
   render(

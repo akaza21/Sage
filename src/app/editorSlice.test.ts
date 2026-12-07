@@ -8,19 +8,19 @@ import type {
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
 import { tabsWithEditorUpdate } from "./editorOperations";
 import { useWorkbenchStore } from "./store";
+import { tab } from "../test/factories";
 
 const target: ResourceRef = { rootId: "root-a", relativePath: "typing.ts" };
 const other: ResourceRef = { rootId: "root-a", relativePath: "other.ts" };
 
-const fileTab = (resource: ResourceRef, dirty = false): WorkbenchTab => ({
-  id: `file:${resource.relativePath}`,
-  kind: "file",
-  title: resource.relativePath,
-  position: 1,
-  pinned: false,
-  dirty,
-  resource,
-});
+const fileTab = (resource: ResourceRef, dirty = false): WorkbenchTab =>
+  tab({
+    id: `file:${resource.relativePath}`,
+    title: resource.relativePath,
+    position: 1,
+    dirty,
+    resource,
+  });
 
 function document(content: string): EditorDocument {
   const version = {

@@ -12,6 +12,7 @@ import {
   validateNewFileBasename,
   validateNewFilePath,
 } from "./newFileContract";
+import { tab as makeTab } from "../../test/factories";
 
 const project: ProjectSummary = {
   id: "project-a",
@@ -204,15 +205,12 @@ describe("new file portable contract", () => {
 
 describe("Explorer create parent", () => {
   const file = { rootId: "root-a", relativePath: "src/main.ts" };
-  const tab: WorkbenchTab = {
+  const tab: WorkbenchTab = makeTab({
     id: "file-a",
-    kind: "file",
     title: "main.ts",
-    position: 0,
-    pinned: false,
     dirty: true,
     resource: file,
-  };
+  });
 
   it("uses an active file's explicitly previewed parent", () => {
     expect(

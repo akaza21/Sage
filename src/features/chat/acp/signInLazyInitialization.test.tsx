@@ -9,6 +9,7 @@ import {
 } from "../../../services/acpHarnessDesktop";
 import { useAcpChatProjection } from "./useAcpChatProjection";
 import { page } from "./acpProjection.fixture";
+import { harness } from "../../../test/factories";
 
 it("retains a restored refusal delivered before the lazy sign-in module loads", async () => {
   const initial = useWorkbenchStore.getState();
@@ -20,16 +21,13 @@ it("retains a restored refusal delivered before the lazy sign-in module loads", 
     activeTabId: "chat-1",
     tabs: [{ id: "chat-1", kind: "chat" }] as never,
     harnesses: [
-      {
+      harness({
         id: "account",
         name: "Account",
         description: "",
-        source: "builtIn",
-        installState: "available",
-        transport: "acp",
         bindingId: "account-binding",
         accountModelDiscovery: true,
-      },
+      }),
     ],
     selectedHarnessId: "account",
     harnessAccount: "managedChatgpt",

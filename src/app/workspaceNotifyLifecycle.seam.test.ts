@@ -33,6 +33,7 @@ import {
   liveProjectNotifyStamp,
   unbindWorkspaceNotify,
 } from "./workspaceNotifyLifecycle";
+import { tab as makeTab } from "../test/factories";
 
 const projectPort = getWorkbenchPorts().project;
 const initialState = useWorkbenchStore.getState();
@@ -106,7 +107,6 @@ describe("live Project workspace notify bind", () => {
   afterEach(async () => {
     await flushEditorSettingsPersistence();
     await unbindWorkspaceNotify();
-    vi.restoreAllMocks();
     useWorkbenchStore.setState(initialState, true);
   });
 
@@ -1037,15 +1037,11 @@ describe("live Project workspace notify bind", () => {
     await useWorkbenchStore.getState().initialize();
     const closing = useWorkbenchStore.getState().closeWorkbench();
     await vi.waitFor(() => expect(finishUnwatch).toBeTypeOf("function"));
-    const tab = {
+    const tab = makeTab({
       id: "late-file",
-      kind: "file" as const,
       title: "late.txt",
-      position: 0,
-      pinned: false,
-      dirty: false,
       resource: { rootId: "root-a", relativePath: "late.txt" },
-    };
+    });
     useWorkbenchStore.setState({ tabs: [tab], activeTabId: tab.id });
     finishUnwatch?.();
     await closing;

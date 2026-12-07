@@ -42,6 +42,7 @@ vi.mock("./TerminalDock", () => ({
 import TerminalDockForWorkbench from "./TerminalDockShell";
 import { TerminalDockPanel } from "./TerminalDockPanel";
 import { useWorkbenchStore } from "../app/store";
+import { chatTab, tab as makeTab } from "../test/factories";
 
 const scope = {
   projectId: "project-1",
@@ -281,22 +282,13 @@ it("opens a workspace terminal in Editor mode even from Settings or with backgro
     projectTransitioning: false,
     activeTabId: "settings:appearance",
     tabs: [
-      {
-        id: "chat-1",
-        kind: "chat",
-        title: "Chat",
-        position: 0,
-        pinned: false,
-        dirty: false,
-      },
-      {
+      chatTab("chat-1"),
+      makeTab({
         id: "settings:appearance",
         kind: "settings",
         title: "Settings",
         position: 1,
-        pinned: false,
-        dirty: false,
-      },
+      }),
     ],
   });
   const onClose = vi.fn();

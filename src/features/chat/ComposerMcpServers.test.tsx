@@ -41,6 +41,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 }));
 
 import { ComposerMcpServers } from "./ComposerMcpServers";
+import { clearTauriInternals, installTauriInternals } from "../../test/tauri";
 
 const liveRequest: AcpUsageRequest = {
   projectId: "proj-1" as SageProjectId,
@@ -78,16 +79,13 @@ function emit(event: string, payload: unknown) {
 
 describe("ComposerMcpServers", () => {
   beforeEach(() => {
-    Object.defineProperty(window, "__TAURI_INTERNALS__", {
-      value: {},
-      configurable: true,
-    });
+    installTauriInternals();
   });
 
   afterEach(() => {
     // Unmount before this nested teardown; the global cleanup runs after it.
     cleanup();
-    delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+    clearTauriInternals();
     ipc.inventories = [];
     ipc.reads = 0;
     ipc.listeners.clear();

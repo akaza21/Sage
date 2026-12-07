@@ -7,18 +7,12 @@ import {
 } from "../features/files/workspaceNotifyCompose";
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
 import { useWorkbenchStore } from "./store";
+import { chatTab as makeChatTab } from "../test/factories";
 
 const initial = useWorkbenchStore.getState();
 
 function chatTab(id: string, title: string, position: number): WorkbenchTab {
-  return {
-    id,
-    kind: "chat",
-    title,
-    position,
-    pinned: false,
-    dirty: false,
-  };
+  return makeChatTab({ id, title, position });
 }
 
 function makeSnapshot(

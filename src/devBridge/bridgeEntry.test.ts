@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 
 import { isTauriRuntime } from "../ports/desktopRuntime";
+import { clearTauriInternals, installTauriInternals } from "../test/tauri";
 
 const code = "a".repeat(64);
 
@@ -8,7 +9,7 @@ afterEach(() => {
   vi.doUnmock("./installBrowserBridge");
   vi.doUnmock("../app/installWorkbenchNavigationGuard");
   vi.doUnmock("../app/mountApp");
-  delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+  clearTauriInternals();
   document.body.replaceChildren();
   history.replaceState(null, "", "/");
   vi.resetModules();
@@ -48,10 +49,7 @@ it("removes the pairing credential before any other module can observe the URL",
   let installedCode: string | undefined;
   const { seen, loaded } = startEntry(async (credential) => {
     installedCode = credential;
-    Object.defineProperty(window, "__TAURI_INTERNALS__", {
-      configurable: true,
-      value: {},
-    });
+    installTauriInternals();
   });
   await loaded;
   await vi.waitFor(() => expect(seen.mounted).toBe(true));
@@ -64,10 +62,7 @@ it("removes the pairing credential before any other module can observe the URL",
 
 it("evaluates the app graph only after the bridge provides the native runtime", async () => {
   const { seen, loaded } = startEntry(async () => {
-    Object.defineProperty(window, "__TAURI_INTERNALS__", {
-      configurable: true,
-      value: {},
-    });
+    installTauriInternals();
   });
   await loaded;
   await vi.waitFor(() => expect(seen.mounted).toBe(true));

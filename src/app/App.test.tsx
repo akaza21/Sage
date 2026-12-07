@@ -6,6 +6,7 @@ import type { HarnessDefinition } from "../domain/harness";
 import type * as AcpHarnessDesktopModule from "../services/acpHarnessDesktop";
 import { App } from "./App";
 import { useWorkbenchStore } from "./store";
+import { harness } from "../test/factories";
 
 const listeners = new Map<
   string,
@@ -61,27 +62,25 @@ vi.mock("../services/acpHarnessDesktop", async (importOriginal) => {
   };
 });
 
-const detecting: HarnessDefinition = {
+const detecting = harness({
   id: "codex",
   name: "Codex",
   description: "",
-  source: "builtIn",
-  transport: "acp",
   installState: "detecting",
   bindingId: null,
   accountModelDiscovery: true,
-};
+});
 
-const discovered: HarnessDefinition = {
+const discovered: HarnessDefinition = harness({
   ...detecting,
   installState: "available",
   bindingId: "codex-app-server",
-};
+});
 
-const detected: HarnessDefinition = {
+const detected: HarnessDefinition = harness({
   ...detecting,
   installState: "notInstalled",
-};
+});
 
 describe("App harness discovery event", () => {
   beforeEach(() => {

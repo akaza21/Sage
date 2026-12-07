@@ -1,4 +1,4 @@
-import { deferred } from "../test/factories";
+import { deferred, tab as makeTab } from "../test/factories";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resourceKey } from "../domain/resourceIdentity";
@@ -73,15 +73,12 @@ beforeEach(() => {
     nativeTransitionEpoch: 5,
     projectTransitioning: false,
     tabs: [
-      {
+      makeTab({
         id: "old",
-        kind: "file",
         title: "old.ts",
-        position: 0,
-        pinned: false,
         dirty: true,
         resource: oldResource,
-      },
+      }),
     ],
     activeTabId: "old",
     selectedRootId: "root-a",

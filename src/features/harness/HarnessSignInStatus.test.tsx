@@ -16,6 +16,7 @@ import {
   harnessSignInStatus,
   reportHarnessSignInRequired,
 } from "./harnessSignIn";
+import { harness as makeHarness } from "../../test/factories";
 
 let nativeTime = 100;
 
@@ -53,27 +54,20 @@ vi.mock("../../services/acpHarnessDesktop", async (importOriginal) => ({
 }));
 const initial = useWorkbenchStore.getState();
 const harnesses: HarnessDefinition[] = [
-  {
+  makeHarness({
     id: "cli-fixture",
     name: "Claude Code",
-    source: "builtIn",
     description: "",
-    installState: "available",
-    transport: "acp",
     bindingId: "cli",
-    accountModelDiscovery: false,
     signIn: { command: "", hint: "", statusCheck: "claudeCli" },
-  },
-  {
+  }),
+  makeHarness({
     id: "account-fixture",
     name: "Codex",
-    source: "builtIn",
     description: "",
-    installState: "available",
-    transport: "acp",
     bindingId: "account",
     accountModelDiscovery: true,
-  },
+  }),
 ];
 afterEach(() => {
   resetHarnessSignInForTest();
@@ -81,7 +75,6 @@ afterEach(() => {
   signedIn = false;
   statusFailure = false;
   loginFailure = false;
-  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 function install(id: string) {

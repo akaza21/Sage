@@ -7,6 +7,7 @@ import { settleLazyModules } from "../test/settleLazyModules";
 import type { WorkbenchTab } from "../domain/workbench";
 import type { ChatLiveSnapshot } from "../features/chat/acp/chatLiveSnapshot";
 import { AgentChatCenterHeader } from "./AgentChatCenterHeader";
+import { chatTab } from "../test/factories";
 
 vi.mock("../features/chat/transcriptLazy", () => ({
   TranscriptPart: ({ chatId }: { chatId: string }) => (
@@ -29,14 +30,7 @@ vi.mock("../features/chat/acp/useAcpChatLiveSnapshot", () => ({
 }));
 
 const initialState = useWorkbenchStore.getState();
-const parent: WorkbenchTab = {
-  id: "chat:parent",
-  kind: "chat",
-  title: "Parent task",
-  position: 0,
-  pinned: false,
-  dirty: false,
-};
+const parent: WorkbenchTab = chatTab("chat:parent", { title: "Parent task" });
 const side: WorkbenchTab = { ...parent, id: "side-1", title: "Side chat" };
 
 function chrome(chatId: string, harnessStatus: string): AgentSessionChrome {

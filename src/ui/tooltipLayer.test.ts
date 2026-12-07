@@ -49,7 +49,6 @@ beforeEach(() => {
 afterEach(() => {
   uninstall();
   vi.useRealTimers();
-  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   document.body.innerHTML = "";
 });

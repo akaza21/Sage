@@ -11,6 +11,7 @@ import { useWorkbenchStore } from "../../app/store";
 import QuickOpen from "./QuickOpen";
 import { setQuickOpenInvoke } from "./quickOpenGateway";
 import { noteRecentFile } from "./quickOpenState";
+import { tab } from "../../test/factories";
 
 const initialState = useWorkbenchStore.getState();
 const FILES = ["src/app.ts", "src/apple/core.ts", "docs/api.md", "README.md"];
@@ -177,15 +178,11 @@ describe("Quick Open", () => {
   it("goes to a line of the active File for a bare :line", async () => {
     useWorkbenchStore.setState({
       tabs: [
-        {
+        tab({
           id: "file:a",
-          kind: "file",
           title: "a.ts",
-          position: 0,
-          pinned: false,
-          dirty: false,
           resource: { rootId: "root-a", relativePath: "src/a.ts" },
-        },
+        }),
       ],
       activeTabId: "file:a",
     });

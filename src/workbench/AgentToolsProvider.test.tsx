@@ -14,6 +14,7 @@ import { AgentToolsContext, AgentToolsProvider } from "./AgentToolsProvider";
 import { useSideChatState } from "../shared/state/sideChatState";
 import { BrowserNewTab } from "../features/browser/BrowserNewTab";
 import { useAgentChangesState } from "../shared/state/agentChangesState";
+import { chatTab } from "../test/factories";
 
 vi.mock(import("../ports/nativeInvoke"), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -25,16 +26,7 @@ beforeEach(() => {
     project: { id: "project-a", name: "Sage", roots: [] },
     projectGeneration: 7,
     projectTransitioning: false,
-    tabs: [
-      {
-        id: "chat-a",
-        title: "Task",
-        kind: "chat",
-        position: 0,
-        pinned: false,
-        dirty: false,
-      },
-    ],
+    tabs: [chatTab("chat-a", { title: "Task" })],
   });
   pinAgentChatOwner("chat-a");
 });
@@ -127,14 +119,7 @@ it("reopens only this Chat's existing side chat", async () => {
     activateTab,
     tabs: [
       ...state.tabs,
-      {
-        id: "side-a",
-        title: "Side chat",
-        kind: "chat",
-        position: 1,
-        pinned: false,
-        dirty: false,
-      },
+      chatTab("side-a", { title: "Side chat", position: 1 }),
     ],
   }));
   useSideChatState.setState({

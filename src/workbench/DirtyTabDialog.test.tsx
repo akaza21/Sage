@@ -1,4 +1,4 @@
-import { deferred } from "../test/factories";
+import { deferred, tab } from "../test/factories";
 import {
   act,
   fireEvent,
@@ -22,24 +22,19 @@ import { DirtyTabDialog } from "./DirtyTabDialog";
 const initialState = useWorkbenchStore.getState();
 
 const fileTabs = [
-  {
+  tab({
     id: "file-a",
-    kind: "file" as const,
     title: "main.ts",
-    position: 0,
-    pinned: false,
     dirty: true,
     resource: { rootId: "root-a", relativePath: "src/main.ts" },
-  },
-  {
+  }),
+  tab({
     id: "file-b",
-    kind: "file" as const,
     title: "other.ts",
     position: 1,
-    pinned: false,
     dirty: true,
     resource: { rootId: "root-a", relativePath: "src/other.ts" },
-  },
+  }),
 ];
 
 afterEach(() => {

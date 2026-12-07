@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { WorkbenchTab } from "../domain/workbench";
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
 import { useWorkbenchStore } from "./store";
+import { chatTab } from "../test/factories";
 
 // The archive actions are a lazy chunk; the test decides when it arrives.
 const chunk = vi.hoisted(() => {
@@ -17,14 +18,8 @@ vi.mock("./chatArchiveActions", async (importOriginal) => {
   return importOriginal();
 });
 
-const tab = (id: string, position: number): WorkbenchTab => ({
-  id,
-  kind: "chat",
-  title: id,
-  position,
-  pinned: false,
-  dirty: false,
-});
+const tab = (id: string, position: number): WorkbenchTab =>
+  chatTab({ id, title: id, position });
 const project = (id: string) => ({
   id,
   name: id,

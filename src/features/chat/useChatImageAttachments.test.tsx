@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../../app/store";
 import type { ImageAttachedContext } from "../../domain/attachedContext";
 import { useChatImageAttachments } from "./useChatImageAttachments";
+import { chatTab } from "../../test/factories";
 
 const transfer = vi.hoisted(() => ({
   upload: vi.fn(),
@@ -41,16 +42,7 @@ const image: ImageAttachedContext = {
 function seedChat() {
   useWorkbenchStore.setState({
     project: { id: "project-a", name: "A", roots: [] },
-    tabs: [
-      {
-        id: "chat-a",
-        kind: "chat",
-        title: "A",
-        position: 0,
-        pinned: false,
-        dirty: false,
-      },
-    ],
+    tabs: [chatTab("chat-a", { title: "A" })],
     activeTabId: "chat-a",
     chatOwnershipEpoch: 1,
     chatUiById: {

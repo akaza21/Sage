@@ -22,6 +22,7 @@ import { acpDesktop } from "../../services/acpDesktop";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { TurnEditSummary } from "../chat/acp/TurnEditSummary";
 import { DiffSurface } from "./DiffSurface";
+import { tab as makeTab, chatTab } from "../../test/factories";
 
 const initial = useWorkbenchStore.getState();
 let projection: ReturnType<typeof seedSnapshotOwner>;
@@ -87,15 +88,13 @@ describe("actual saved-edit card to shared Diff surface", () => {
   });
   it("never substitutes Git when a restored snapshot placement has lost its reference", async () => {
     const git = vi.spyOn(getWorkbenchPorts().repository, "getFileDiff");
-    const tab = {
+    const tab = makeTab({
       id: "diff:snapshot:lost-reference",
       kind: "diff" as const,
       title: "a.ts",
       position: 1,
-      pinned: false,
-      dirty: false,
       resource,
-    };
+    });
     useWorkbenchStore.setState({ tabs: [tab], activeTabId: tab.id });
     render(<DiffSurface tab={tab} />);
     await useWorkbenchStore.getState().loadDiff(resource);
@@ -463,16 +462,7 @@ describe("actual saved-edit card to shared Diff surface", () => {
   it("adds a line comment only to the exact pinned Chat composer", async () => {
     const page = snapshotPage();
     useWorkbenchStore.setState({
-      tabs: [
-        {
-          id: ref.chatId,
-          kind: "chat",
-          title: page.title,
-          position: 0,
-          pinned: true,
-          dirty: false,
-        },
-      ],
+      tabs: [chatTab({ id: ref.chatId, title: page.title, pinned: true })],
       activeTabId: ref.chatId,
       chatOwnershipEpoch: 1,
       chatUiById: {

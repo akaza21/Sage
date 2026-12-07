@@ -21,6 +21,7 @@ import { useAcpProjectionStore } from "../../app/acpProjectionStore";
 import { settleLazyModules } from "../../test/settleLazyModules";
 import { page } from "./acp/acpProjection.fixture";
 import { ChatTranscript } from "./ChatTranscript";
+import { chatTab } from "../../test/factories";
 
 beforeAll(() => preloadSearchablePicker());
 
@@ -343,16 +344,7 @@ it("retains earlier-history retry and discarded-history disclosure after an empt
 
 it("switches projects through the existing keyboard-accessible picker and discards the old home", async () => {
   const setChatProject = vi.fn().mockResolvedValue(undefined);
-  const tabs = [
-    {
-      id: "chat-1",
-      kind: "chat" as const,
-      title: "Chat",
-      position: 0,
-      pinned: false,
-      dirty: false,
-    },
-  ];
+  const tabs = [chatTab("chat-1")];
   useWorkbenchStore.setState({
     tabs,
     activeTabId: "chat-1",

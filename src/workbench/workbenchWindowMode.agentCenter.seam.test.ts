@@ -3,16 +3,14 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useAgentArtifactAdmissionStore } from "../app/agentArtifactAdmissionStore";
-import {
-  acpProjectionStoreFor,
-  clearAcpProjectionRegistry,
-} from "../app/acpProjectionRegistry";
+import { clearAcpProjectionRegistry } from "../app/acpProjectionRegistry";
 import { useWorkbenchStore } from "../app/store";
-import type { AcpChatPage, ProjectGeneration } from "../domain/acp";
 import type { AgentArtifactOwner } from "../domain/agentArtifact";
 import { settleLazyModules } from "../test/settleLazyModules";
+import { seedArtifactOwner as seedSharedArtifactOwner } from "../test/workbench";
 import { Workbench } from "./Workbench";
 import { writeWorkbenchLayout } from "./workbenchLayoutStorage";
+import { tab, chatTab } from "../test/factories";
 
 vi.mock("../features/chat/ChatSurface", () => ({
   ChatSurface: ({ paneHeader }: { paneHeader?: ReactNode }) =>
@@ -45,23 +43,7 @@ const projectListItem = {
 };
 
 function seedArtifactOwner(): void {
-  const store = acpProjectionStoreFor(artifactOwner.chatId);
-  const scope = {
-    projectId: artifactOwner.projectId,
-    projectGeneration: "0" as ProjectGeneration,
-    chatId: artifactOwner.chatId,
-  };
-  store.getState().activateScope(scope);
-  store.getState().applyAuthoritativePage(scope, {
-    projectId: artifactOwner.projectId,
-    chatId: artifactOwner.chatId,
-    title: "Chat B",
-    projectionRevision: "1",
-    currentSessionId: artifactOwner.sessionId,
-    sessions: [],
-    turns: [],
-    nextCursor: null,
-  } as unknown as AcpChatPage);
+  seedSharedArtifactOwner(artifactOwner);
 }
 
 async function pumpTransitionResets(times: number) {
@@ -109,23 +91,12 @@ describe("Agent center workbench window mode seam", () => {
     useWorkbenchStore.setState({
       project,
       tabs: [
-        {
+        tab({
           id: "file:a",
-          kind: "file",
           title: "current.ts",
-          position: 0,
-          pinned: false,
-          dirty: false,
           resource: { rootId: "root-a", relativePath: "src/current.ts" },
-        },
-        {
-          id: "chat:b",
-          kind: "chat",
-          title: "Chat: B",
-          position: 1,
-          pinned: false,
-          dirty: false,
-        },
+        }),
+        chatTab("chat:b", { title: "Chat: B", position: 1 }),
       ],
       activeTabId: "file:a",
       loadEditor: vi.fn(async () => undefined),
@@ -164,15 +135,12 @@ describe("Agent center workbench window mode seam", () => {
     useWorkbenchStore.setState({
       project,
       tabs: [
-        {
+        tab({
           id: "diff:a",
           kind: "diff",
           title: "changed.ts",
-          position: 0,
-          pinned: false,
-          dirty: false,
           resource: { rootId: "root-a", relativePath: "src/changed.ts" },
-        },
+        }),
       ],
       activeTabId: "diff:a",
       loadDiff: vi.fn(async () => undefined),
@@ -201,32 +169,19 @@ describe("Agent center workbench window mode seam", () => {
     useWorkbenchStore.setState({
       project,
       tabs: [
-        {
+        tab({
           id: "file:a",
-          kind: "file",
           title: "current.ts",
-          position: 0,
-          pinned: false,
-          dirty: false,
           resource: { rootId: "root-a", relativePath: "src/current.ts" },
-        },
-        {
+        }),
+        tab({
           id: "diff:d",
           kind: "diff",
           title: "changed.ts",
           position: 1,
-          pinned: false,
-          dirty: false,
           resource: { rootId: "root-a", relativePath: "src/changed.ts" },
-        },
-        {
-          id: "chat:b",
-          kind: "chat",
-          title: "Chat: B",
-          position: 2,
-          pinned: false,
-          dirty: false,
-        },
+        }),
+        chatTab("chat:b", { title: "Chat: B", position: 2 }),
       ],
       activeTabId: "file:a",
       loadEditor: vi.fn(async () => undefined),
@@ -291,16 +246,7 @@ describe("Agent center workbench window mode seam", () => {
     const nextProject = { id: "project-b", name: "B", roots: [] };
     useWorkbenchStore.setState({
       project,
-      tabs: [
-        {
-          id: "chat:a",
-          kind: "chat",
-          title: "Chat: A",
-          position: 0,
-          pinned: false,
-          dirty: false,
-        },
-      ],
+      tabs: [chatTab("chat:a", { title: "Chat: A" })],
       activeTabId: "chat:a",
       activateTab,
       createChat,
@@ -323,23 +269,12 @@ describe("Agent center workbench window mode seam", () => {
         project: nextProject,
         projectGeneration: initialState.projectGeneration + 1,
         tabs: [
-          {
+          tab({
             id: "file:b",
-            kind: "file",
             title: "after.ts",
-            position: 0,
-            pinned: false,
-            dirty: false,
             resource: { rootId: "root-b", relativePath: "src/after.ts" },
-          },
-          {
-            id: "chat:b",
-            kind: "chat",
-            title: "Chat: B",
-            position: 1,
-            pinned: false,
-            dirty: false,
-          },
+          }),
+          chatTab("chat:b", { title: "Chat: B", position: 1 }),
         ],
         activeTabId: "file:b",
       });
@@ -372,15 +307,12 @@ describe("Agent center workbench window mode seam", () => {
     useWorkbenchStore.setState({
       project,
       tabs: [
-        {
+        tab({
           id: "diff:a",
           kind: "diff",
           title: "changed.ts",
-          position: 0,
-          pinned: false,
-          dirty: false,
           resource: { rootId: "root-a", relativePath: "src/changed.ts" },
-        },
+        }),
       ],
       activeTabId: "diff:a",
       loadDiff: vi.fn(async () => undefined),
@@ -408,22 +340,8 @@ describe("Agent center workbench window mode seam", () => {
     useWorkbenchStore.setState({
       project,
       tabs: [
-        {
-          id: "chat:a",
-          kind: "chat",
-          title: "Chat: A",
-          position: 0,
-          pinned: false,
-          dirty: false,
-        },
-        {
-          id: "chat:b",
-          kind: "chat",
-          title: "Chat: B",
-          position: 1,
-          pinned: false,
-          dirty: false,
-        },
+        chatTab("chat:a", { title: "Chat: A" }),
+        chatTab("chat:b", { title: "Chat: B", position: 1 }),
       ],
       activeTabId: "chat:a",
     });
@@ -456,23 +374,12 @@ describe("Agent center workbench window mode seam", () => {
       project,
       projects: [projectListItem],
       tabs: [
-        {
+        tab({
           id: "file:a",
-          kind: "file",
           title: "current.ts",
-          position: 0,
-          pinned: false,
-          dirty: false,
           resource: { rootId: "root-a", relativePath: "src/current.ts" },
-        },
-        {
-          id: "chat:b",
-          kind: "chat",
-          title: "Chat: B",
-          position: 1,
-          pinned: false,
-          dirty: false,
-        },
+        }),
+        chatTab("chat:b", { title: "Chat: B", position: 1 }),
       ],
       activeTabId: "file:a",
       loadEditor: vi.fn(async () => undefined),
@@ -514,23 +421,12 @@ describe("Agent center workbench window mode seam", () => {
     useWorkbenchStore.setState({
       project,
       tabs: [
-        {
+        tab({
           id: "file:a",
-          kind: "file",
           title: "current.ts",
-          position: 0,
-          pinned: false,
-          dirty: false,
           resource: { rootId: "root-a", relativePath: "src/current.ts" },
-        },
-        {
-          id: "chat:b",
-          kind: "chat",
-          title: "Chat: B",
-          position: 1,
-          pinned: false,
-          dirty: false,
-        },
+        }),
+        chatTab("chat:b", { title: "Chat: B", position: 1 }),
       ],
       activeTabId: "file:a",
       loadEditor: vi.fn(async () => undefined),

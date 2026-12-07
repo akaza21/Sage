@@ -2,33 +2,18 @@ import { describe, expect, it } from "vitest";
 
 import type { WorkbenchTab } from "../domain/workbench";
 import { closeTab, orderedTabs } from "./tabState";
+import { chatTab, tab as makeTab } from "../test/factories";
 
 const tabs: WorkbenchTab[] = [
-  {
-    id: "chat",
-    kind: "chat",
-    title: "Chat",
-    position: 1,
-    pinned: false,
-    dirty: false,
-  },
-  {
+  chatTab("chat", { position: 1 }),
+  makeTab({
     id: "diff",
     kind: "diff",
     title: "store.ts",
-    position: 0,
     pinned: true,
-    dirty: false,
     resource: { rootId: "root-a", relativePath: "src/app/store.ts" },
-  },
-  {
-    id: "file",
-    kind: "file",
-    title: "main.rs",
-    position: 2,
-    pinned: false,
-    dirty: false,
-  },
+  }),
+  makeTab({ id: "file", title: "main.rs", position: 2 }),
 ];
 
 describe("tab state", () => {

@@ -4,21 +4,14 @@ import { afterEach, expect, it } from "vitest";
 import type { AgentRailChat } from "../domain/workbench";
 import { resetChatReadMarks } from "../features/chat/acp/chatReadMarks";
 import { CollapsedProjectStatus } from "./CollapsedProjectStatus";
+import { chatTab } from "../test/factories";
 
 afterEach(() => {
   resetChatReadMarks();
 });
 
 const chat = (id: string, status: AgentRailChat["status"]) =>
-  ({
-    id,
-    kind: "chat",
-    title: id,
-    position: 0,
-    pinned: false,
-    dirty: false,
-    status,
-  }) as AgentRailChat;
+  chatTab({ id, title: id, status }) as AgentRailChat;
 
 it("shows a collapsed project as needing attention when one chat waits, like its expanded row", () => {
   const { container } = render(

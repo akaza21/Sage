@@ -39,6 +39,7 @@ import {
   bindFileEditorController,
   type EditorStateBridge,
 } from "./fileEditorController";
+import { tab } from "../../test/factories";
 
 const resource = { rootId: "root-notes", relativePath: "journal/today.md" };
 const version = { fingerprint: "base", byteLen: 5, modifiedAt: null };
@@ -185,15 +186,12 @@ describe("IDE-2 editor external watch seam", () => {
       base: backVersion,
       buffer: { ...document.buffer, fingerprint: "back", content: "back\n" },
     });
-    const fileTab: WorkbenchTab = {
+    const fileTab: WorkbenchTab = tab({
       id: "file:" + resource.relativePath,
-      kind: "file",
       title: resource.relativePath,
       position: 1,
-      pinned: false,
-      dirty: false,
       resource,
-    };
+    });
     useWorkbenchStore.setState({
       tabs: [fileTab],
       activeTabId: fileTab.id,
@@ -241,15 +239,12 @@ describe("IDE-2 editor external watch seam", () => {
           cancel: async () => {},
         };
       });
-    const fileTab: WorkbenchTab = {
+    const fileTab: WorkbenchTab = tab({
       id: "file:" + resource.relativePath,
-      kind: "file",
       title: resource.relativePath,
       position: 1,
-      pinned: false,
-      dirty: false,
       resource,
-    };
+    });
     useWorkbenchStore.setState({
       tabs: [fileTab],
       activeTabId: fileTab.id,
@@ -305,15 +300,13 @@ describe("IDE-2 editor external watch seam", () => {
           cancel: async () => {},
         };
       });
-    const fileTab: WorkbenchTab = {
+    const fileTab: WorkbenchTab = tab({
       id: "file:" + resource.relativePath,
-      kind: "file",
       title: resource.relativePath,
       position: 1,
-      pinned: false,
       dirty: true,
       resource,
-    };
+    });
     const absent = {
       fingerprint: ABSENT_FINGERPRINT,
       byteLen: 0,
@@ -380,15 +373,12 @@ describe("IDE-2 editor external watch seam", () => {
           },
         };
       });
-    const fileTab: WorkbenchTab = {
+    const fileTab: WorkbenchTab = tab({
       id: `file:${resource.relativePath}`,
-      kind: "file",
       title: resource.relativePath,
       position: 1,
-      pinned: false,
-      dirty: false,
       resource,
-    };
+    });
     useWorkbenchStore.setState({
       tabs: [fileTab],
       activeTabId: fileTab.id,

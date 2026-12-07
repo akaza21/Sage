@@ -1,6 +1,5 @@
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -20,6 +19,7 @@ import type { WorkbenchTab } from "../domain/workbench";
 import { AgentTaskHeader } from "./AgentTaskHeader";
 import { useAgentChangesState } from "../shared/state/agentChangesState";
 import { resetSubagentLiveness } from "./subagentLiveness";
+import { chatTab } from "../test/factories";
 
 const readChild = vi.hoisted(() => vi.fn());
 vi.mock("../services/acpChildTranscript", () => ({
@@ -28,14 +28,7 @@ vi.mock("../services/acpChildTranscript", () => ({
 }));
 
 const initialState = useWorkbenchStore.getState();
-const tab: WorkbenchTab = {
-  id: "chat:a",
-  kind: "chat",
-  title: "Agent View",
-  position: 0,
-  pinned: false,
-  dirty: false,
-};
+const tab: WorkbenchTab = chatTab("chat:a", { title: "Agent View" });
 
 function collaboration(
   id: string,
@@ -619,7 +612,6 @@ it("keeps Task lifecycle metadata readable without a child selection or transcri
 
 afterEach(() => {
   resetSubagentLiveness();
-  cleanup();
   useSubagentPaneStore.getState().clear();
   useAgentChangesState.getState().close();
   clearAcpProjectionRegistry();

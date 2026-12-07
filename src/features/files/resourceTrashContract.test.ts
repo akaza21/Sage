@@ -6,6 +6,7 @@ import type {
   TrashProjectResourceResult,
 } from "../../domain/workbench";
 import { validateResourceTrashResult } from "./resourceTrashContract";
+import { tab } from "../../test/factories";
 
 const source = { rootId: "root-b", relativePath: "src/old" };
 const parent = { rootId: "root-b", relativePath: "src" };
@@ -82,15 +83,12 @@ describe("resource trash contract", () => {
         snapshot: {
           ...snapshot(),
           tabs: [
-            {
+            tab({
               id: "descendant",
               kind: "diff",
               title: "child.ts",
-              position: 0,
-              pinned: false,
-              dirty: false,
               resource: { rootId: "root-b", relativePath: "src/old/child.ts" },
-            },
+            }),
           ],
         },
       },

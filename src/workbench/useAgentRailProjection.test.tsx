@@ -18,6 +18,7 @@ import {
   mirrorAgentRailStatus,
   railStatusForTurn,
 } from "./useAgentRailProjection";
+import { chatTab } from "../test/factories";
 
 const initial = useWorkbenchStore.getState();
 afterEach(() => {
@@ -27,17 +28,7 @@ afterEach(() => {
 function seed() {
   useWorkbenchStore.setState({
     project: { id: "project-1", name: "A", roots: [] },
-    tabs: [
-      {
-        id: "chat-1",
-        kind: "chat",
-        title: "Chat: Chat",
-        pinned: false,
-        dirty: false,
-        position: 0,
-        updatedAt: 1,
-      },
-    ],
+    tabs: [chatTab("chat-1", { title: "Chat: Chat", updatedAt: 1 })],
   });
 }
 

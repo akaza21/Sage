@@ -5,6 +5,7 @@ import { resourceKey } from "../domain/resourceIdentity";
 import type { FileDiff, RepositoryRef, ResourceRef } from "../domain/workbench";
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
 import { useWorkbenchStore } from "./store";
+import { chatTab, tab as makeTab } from "../test/factories";
 
 const file: ResourceRef = { rootId: "root-a", relativePath: "src/lib.rs" };
 const nested: RepositoryRef = {
@@ -36,16 +37,7 @@ describe("IDE-3 nested Diff identity seam", () => {
           },
         ],
       },
-      tabs: [
-        {
-          id: "chat:a",
-          kind: "chat",
-          title: "Chat",
-          position: 0,
-          pinned: true,
-          dirty: false,
-        },
-      ],
+      tabs: [chatTab("chat:a", { pinned: true })],
       activeTabId: "chat:a",
       selectedRootId: "root-a",
       selectedResource: null,
@@ -96,16 +88,14 @@ describe("IDE-3 nested Diff identity seam", () => {
   });
 
   it("restored tabs retain repository identity through cache keys", () => {
-    const restored = {
+    const restored = makeTab({
       id: "diff:nested",
       kind: "diff" as const,
       title: "lib.rs",
       position: 1,
-      pinned: false,
-      dirty: false,
       resource: file,
       repository: nested,
-    };
+    });
     useWorkbenchStore.setState({
       tabs: [restored],
       activeTabId: restored.id,

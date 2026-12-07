@@ -14,6 +14,7 @@ import { decodeSessionConfig } from "../../domain/acpSessionConfig";
 import type { SessionAccessModeCapability } from "../../domain/sessionAccessMode";
 import { resetWorkbenchPortsForTests } from "../../ports/workbenchRuntime";
 import { ChatHarnessControls } from "./ChatHarnessControls";
+import { harness } from "../../test/factories";
 
 const port = vi.hoisted(() => ({
   get: vi.fn(),
@@ -97,17 +98,13 @@ beforeEach(() => {
   port.set.mockResolvedValue(undefined);
   useWorkbenchStore.setState({
     harnesses: [
-      {
+      harness({
         id: "governed",
         name: "Governed fixture",
         description: "",
-        installState: "available",
-        source: "builtIn",
-        transport: "acp",
         bindingId: "governed-binding",
-        accountModelDiscovery: false,
         accessModes: governed,
-      },
+      }),
     ],
   });
   useSessionAccessModeStore.setState({ modes: {}, ready: true, error: null });

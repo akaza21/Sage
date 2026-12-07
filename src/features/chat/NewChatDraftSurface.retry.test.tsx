@@ -5,18 +5,15 @@ import { useWorkbenchStore } from "../../app/store";
 import type { HarnessDefinition } from "../../domain/harness";
 import { desktop } from "../../services/desktop";
 import { NewChatDraftSurface } from "./NewChatDraftSurface";
+import { harness } from "../../test/factories";
 
 const initial = useWorkbenchStore.getState();
-const claude: HarnessDefinition = {
+const claude: HarnessDefinition = harness({
   id: "claude-code",
   name: "Claude Code",
   description: "",
-  source: "builtIn",
-  transport: "acp",
-  installState: "available",
   bindingId: "claude-code-sdk",
-  accountModelDiscovery: false,
-};
+});
 const unlisted =
   "Claude Code did not list its models in time. Retry in a moment.";
 

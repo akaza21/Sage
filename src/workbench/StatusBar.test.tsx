@@ -14,6 +14,7 @@ import { useWorkbenchStore } from "../app/store";
 import { registerFileSurfaceCommands } from "../features/files/fileSurfaceCommandBus";
 import { childResource } from "../domain/resourceIdentity";
 import { StatusBar } from "./StatusBar";
+import { tab } from "../test/factories";
 
 const initialState = useWorkbenchStore.getState();
 const initialSettings = useEditorSettingsStore.getState();
@@ -166,33 +167,24 @@ describe("StatusBar repository truth", () => {
   it("shows an admitted File language and hides Diff or plain paths", async () => {
     useWorkbenchStore.setState({
       tabs: [
-        {
+        tab({
           id: "file:app",
-          kind: "file",
           title: "app.ts",
-          position: 0,
-          pinned: false,
-          dirty: false,
           resource: { rootId: "root-a", relativePath: "src/app.ts" },
-        },
-        {
+        }),
+        tab({
           id: "diff:other",
           kind: "diff",
           title: "other.ts",
           position: 1,
-          pinned: false,
-          dirty: false,
           resource: { rootId: "root-a", relativePath: "src/other.ts" },
-        },
-        {
+        }),
+        tab({
           id: "file:license",
-          kind: "file",
           title: "LICENSE",
           position: 2,
-          pinned: false,
-          dirty: false,
           resource: { rootId: "root-a", relativePath: "LICENSE" },
-        },
+        }),
       ],
       activeTabId: "file:app",
     });
@@ -241,17 +233,7 @@ describe("StatusBar repository truth", () => {
     });
     const resource = childResource("root-a", "src/app.ts");
     useWorkbenchStore.setState({
-      tabs: [
-        {
-          id: "file:app",
-          kind: "file",
-          title: "app.ts",
-          resource,
-          position: 0,
-          pinned: false,
-          dirty: false,
-        },
-      ],
+      tabs: [tab({ id: "file:app", title: "app.ts", resource })],
       activeTabId: "file:app",
       activeEditor: {
         phase: "ready",

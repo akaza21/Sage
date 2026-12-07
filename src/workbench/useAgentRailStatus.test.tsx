@@ -9,12 +9,12 @@ import {
   useAgentRailInteractions,
 } from "./agentRailInteractions";
 import { useAgentRailStatus } from "./useAgentRailStatus";
+import { chatTab } from "../test/factories";
 
 vi.mock("../ports/desktopRuntime", () => ({ isTauriRuntime: () => true }));
 const initial = useWorkbenchStore.getState();
 afterEach(() => {
   vi.useRealTimers();
-  vi.restoreAllMocks();
   resetAgentRailInteractions();
   useWorkbenchStore.setState(initial, true);
 });
@@ -31,14 +31,7 @@ function seed() {
     nativeTransitionEpoch: 3,
     projectTransitioning: false,
     activeTabId: "chat-2",
-    tabs: ["chat-1", "chat-2"].map((id, position) => ({
-      id,
-      position,
-      kind: "chat" as const,
-      title: "Chat",
-      pinned: false,
-      dirty: false,
-    })),
+    tabs: ["chat-1", "chat-2"].map((id, position) => chatTab({ id, position })),
   });
 }
 

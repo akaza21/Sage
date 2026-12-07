@@ -18,6 +18,7 @@ import { AgentCenterKeeper } from "./WorkbenchContinuity";
 import * as workspaceNotify from "../app/workspaceNotifyLifecycle";
 import { browserSnapshot } from "../../tests/ui/simulator/browserWorkspaceFixture";
 import { durableChatIds } from "../../tests/ui/simulator/browserChatState";
+import { harness as makeHarness } from "../test/factories";
 
 const initialState = useWorkbenchStore.getState();
 const ports = getWorkbenchPorts();
@@ -71,16 +72,12 @@ it("sends a private chat when continuity runs during a fresh-profile New chat op
     const state = useWorkbenchStore.getState();
     useWorkbenchStore.setState({
       harnesses: [
-        {
+        makeHarness({
           id: "sage-simulator",
           name: "Fixture ACP",
           description: "Draft initialization fixture",
-          source: "builtIn",
-          transport: "acp",
-          installState: "available",
           bindingId: "fixture-binding",
-          accountModelDiscovery: false,
-        },
+        }),
       ],
     });
     await state.selectDraftHarness("sage-simulator");
@@ -122,7 +119,6 @@ afterEach(() => {
   clearAcpProjectionRegistry();
   useSideChatState.setState({ sides: [], pairedId: null });
   useAgentSettingsState.getState().close();
-  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   useWorkbenchStore.setState(initialState, true);
   resetBrowserDesktopForTests();
@@ -335,16 +331,11 @@ it.each(["approval", "disabled"] as const)(
       vi.spyOn(acpDesktop, "getChatPage").mockResolvedValue(page);
       useWorkbenchStore.setState({
         harnesses: [
-          {
+          makeHarness({
             id: "codex",
             name: "Codex",
-            description: "ACP",
-            transport: "acp",
-            bindingId: "codex-app-server",
-            installState: "available",
-            source: "builtIn",
             accountModelDiscovery: true,
-          },
+          }),
         ],
         selectedHarnessId: "codex",
         chatUiById: {
@@ -678,16 +669,8 @@ it("sends Home's draft on the folderless local project with the harness chosen a
   await act(async () => useWorkbenchStore.getState().ensureLocalProject());
   const local = useWorkbenchStore.getState().project!;
   expect(local.roots).toEqual([]);
-  const fixture = (id: string, name: string) => ({
-    id,
-    name,
-    description: "",
-    source: "builtIn" as const,
-    transport: "acp" as const,
-    installState: "available" as const,
-    bindingId: `${id}-binding`,
-    accountModelDiscovery: false,
-  });
+  const fixture = (id: string, name: string) =>
+    makeHarness({ id, name, description: "", bindingId: `${id}-binding` });
   useWorkbenchStore.setState({
     harnesses: [fixture("first", "First"), fixture("chosen", "Chosen")],
     selectedHarnessId: "first",
