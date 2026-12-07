@@ -2,7 +2,7 @@ import type { SettingsPageId } from "../../domain/settingsNavigation";
 import { requestSettingsPage } from "../../app/settingsPageRequest";
 import { pendingSettingsOpen } from "../../shared/state/workbenchWindowMode";
 import type { StoreApi } from "zustand";
-import type { WorkbenchState } from "../../app/store";
+import type { WorkbenchState } from "../../app/storeTypes";
 import { errorMessage } from "../../domain/errors";
 import { editorNavigationUpdate } from "../../app/editorNavigation";
 

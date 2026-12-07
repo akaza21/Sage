@@ -1,4 +1,4 @@
-import { projectNewChatDraft } from "./newChatDraftSlice";
+import { projectNewChatDraft } from "./newChatDraftState";
 import type { StoreApi } from "zustand";
 
 import { childResource } from "../domain/resourceIdentity";
@@ -23,8 +23,9 @@ import {
   projectOptimisticActiveChat,
 } from "./chatOwnershipProjection";
 import type { WorkbenchState } from "./storeTypes";
+import type { ProjectionOutcome } from "./chatIdentityCommit";
 
-export type ProjectionOutcome = "committed" | "unchanged" | "diverged";
+export type { ProjectionOutcome };
 
 const MAX_PROJECTION_ATTEMPTS = 2;
 

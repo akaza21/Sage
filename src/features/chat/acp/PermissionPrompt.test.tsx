@@ -11,7 +11,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AcpItem } from "../../../domain/acp";
 import { acpDesktop } from "../../../services/acpDesktop";
 import { PermissionPrompt } from "./PermissionPrompt";
-import { clearApprovalDecisions, resolveApproval } from "../useApprovalSlot";
+import { resolveApproval } from "../approvalDecisions";
+import { clearApprovalDecisions } from "../useApprovalSlot";
 
 afterEach(() => {
   clearApprovalDecisions();

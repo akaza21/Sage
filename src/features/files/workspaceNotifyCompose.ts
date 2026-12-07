@@ -1,6 +1,12 @@
 import { isShortId, safeOrdinal } from "../../domain/guards";
 import { parentResource } from "../../domain/resourceIdentity";
 import type { ResourceRef } from "../../domain/workbench";
+import type {
+  WorkspaceNotifyHooks,
+  WorkspaceNotifyNotice,
+} from "./workspaceNotifyRefreshes";
+
+export type { WorkspaceNotifyHooks, WorkspaceNotifyNotice };
 
 export const WORKSPACE_NOTIFY_EVENT = "workspace-notify-v2";
 /**
@@ -34,40 +40,11 @@ const NOTICE_KEYS = [
   "kind",
 ] as const;
 
-export interface WorkspaceNotifyNotice {
-  projectId: string;
-  projectGeneration: number;
-  transitionEpoch: number;
-  rootId: string;
-  relativePath: string;
-  kind: string;
-  /** False for listing/search delivery; Git may be decided separately. */
-  gitRelevant?: boolean;
-}
-
 export interface LiveProjectNotifyStamp {
   projectId: string;
   projectGeneration: number;
   transitionEpoch: number;
   roots: Array<{ rootId: string }>;
-}
-
-export interface WorkspaceNotifyHooks {
-  watch(input: {
-    stamp: {
-      projectId: string;
-      projectGeneration: number;
-      transitionEpoch: number;
-    };
-    roots: Array<{ rootId: string }>;
-  }): Promise<{ generation: number }>;
-  unwatch(input: { projectId: string }): Promise<void>;
-  listen(emit: (value: unknown) => void): Promise<() => void>;
-  invalidate(
-    notice: WorkspaceNotifyNotice,
-    listing: ResourceRef,
-  ): void | Promise<void>;
-  dispose?(): void;
 }
 
 interface BoundNotifySession {

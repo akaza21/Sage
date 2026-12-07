@@ -1,18 +1,20 @@
 import { createElement, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 
-import {
-  getPerfDiagnosticsSnapshot,
-  subscribePerfDiagnostics,
-  type PerfDiagnosticsSnapshot,
-} from "./perfDiagnostics";
+import type {
+  PerfDiagnosticsSnapshot,
+  PerfDiagnosticsSource,
+} from "./perfDiagnosticsStore";
 
-export function mountPerfDiagnosticsPanel(onClose: () => void): () => void {
+export function mountPerfDiagnosticsPanel(
+  onClose: () => void,
+  source: PerfDiagnosticsSource,
+): () => void {
   const host = document.createElement("div");
   host.dataset.perfDiagnosticsHost = "true";
   document.body.appendChild(host);
   const root = createRoot(host);
-  root.render(createElement(PerfDiagnosticsPanel, { onClose }));
+  root.render(createElement(PerfDiagnosticsPanel, { onClose, source }));
   return () => {
     root.unmount();
     host.remove();
@@ -23,14 +25,20 @@ function formatMs(value: number | null): string {
   return value === null ? "—" : `${value} ms`;
 }
 
-export function PerfDiagnosticsPanel({ onClose }: { onClose: () => void }) {
+export function PerfDiagnosticsPanel({
+  onClose,
+  source,
+}: {
+  onClose: () => void;
+  source: PerfDiagnosticsSource;
+}) {
   const [snapshot, setSnapshot] = useState<PerfDiagnosticsSnapshot>(() =>
-    getPerfDiagnosticsSnapshot(),
+    source.read(),
   );
 
   useEffect(() => {
-    const sync = () => setSnapshot(getPerfDiagnosticsSnapshot());
-    const unsubscribe = subscribePerfDiagnostics(sync);
+    const sync = () => setSnapshot(source.read());
+    const unsubscribe = source.subscribe(sync);
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") onClose();
     };
@@ -39,7 +47,7 @@ export function PerfDiagnosticsPanel({ onClose }: { onClose: () => void }) {
       unsubscribe();
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [onClose]);
+  }, [onClose, source]);
 
   const latestRoots = snapshot.gitStatusSamples.at(-1)?.roots ?? [];
 

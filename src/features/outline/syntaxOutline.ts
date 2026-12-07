@@ -18,6 +18,7 @@ import {
   collectorFor,
   type Collect,
   type OutlineSink,
+  type OutlineSymbolKind,
 } from "./outlineCollectors";
 
 export const MAX_OUTLINE_SOURCE_CHARS = 1024 * 1024;
@@ -28,15 +29,7 @@ const MAX_SYMBOL_NAME_CHARS = 160;
 export const MAX_OUTLINE_DEPTH = 8;
 export const OUTLINE_PARSE_SLICE_MS = 6;
 
-export type OutlineSymbolKind =
-  | "function"
-  | "class"
-  | "type"
-  | "variable"
-  | "module"
-  | "heading"
-  | "property"
-  | "rule";
+export type { OutlineSymbolKind };
 
 export interface OutlineSymbol {
   name: string;

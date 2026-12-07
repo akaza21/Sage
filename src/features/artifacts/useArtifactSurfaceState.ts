@@ -3,7 +3,7 @@ import { useWorkbenchStore } from "../../app/store";
 import { isArtifactAnnotation } from "../../domain/artifactAnnotationContext";
 import { errorMessage } from "../../domain/errors";
 import { invokeNative } from "../../ports/nativeInvoke";
-import { useArtifactSummary } from "../../shared/state/chatArtifactsStore";
+import { useArtifactSummary } from "./chatArtifactsStore";
 import type { ArtifactViewMode } from "./ArtifactSurfaceHeader";
 import {
   attachArtifactAnnotationToChat,

@@ -1,14 +1,9 @@
-import type { NewChatDraft } from "../../app/newChatDraftSlice";
-import type { ProjectLayoutRequest } from "../../domain/workbench";
-import { ChatProjectCreationSurface } from "./ChatProjectCreationSurface";
-import type { ChatComposerDraft } from "../../domain/chatOwnership";
+import {
+  ChatProjectCreationSurface,
+  type ChatProjectCreation,
+} from "./ChatProjectCreationSurface";
 
-export interface ChatProjectCreation {
-  layout: ProjectLayoutRequest | null;
-  draft: NewChatDraft | null;
-  text: string;
-  composer?: ChatComposerDraft;
-}
+export type { ChatProjectCreation };
 
 export function CreateChatProjectDialog({
   creating,

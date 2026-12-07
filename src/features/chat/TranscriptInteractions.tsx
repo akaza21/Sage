@@ -21,7 +21,7 @@ import {
   type TranscriptQuote,
   type TranscriptQuoteContext,
 } from "../../domain/transcriptQuote";
-import { openSideChat } from "../../shared/state/sideChatActions";
+import { openSideChat } from "./sideChatActions";
 import { AnnotationComment } from "./AnnotationComment";
 import { TranscriptAnnotations } from "./TranscriptAnnotations";
 import { TranscriptSelectionPopover } from "./TranscriptSelectionPopover";

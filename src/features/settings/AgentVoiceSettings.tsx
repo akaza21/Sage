@@ -2,8 +2,8 @@ import { useEffect, useState } from "react";
 import { invokeNative, isTauriRuntime } from "../../ports/nativeInvoke";
 import { usesMetaModifier } from "../../ui/shortcutLabel";
 import { SettingsRow } from "./SettingsRow";
+import { loadVoiceRuntime } from "../chat/voice/voiceRuntimeLoader";
 import {
-  loadVoiceRuntime,
   useVoiceStatusStore,
   type VoicePreferences,
 } from "../chat/voice/voiceStatusStore";
@@ -14,6 +14,7 @@ import {
   startVoiceModelDownload,
 } from "../chat/voice/voiceDownloadActions";
 import "./agent-voice-settings.css";
+import { loadNativeListen } from "../../ports/nativeEvents";
 
 interface VoiceInputDevice {
   id: string;
@@ -40,6 +41,9 @@ function idleSelectValue(secs: number | null | undefined): string {
   return "300";
 }
 
+const refreshAfterDownload = () =>
+  loadVoiceRuntime().then((m) => m.refreshVoiceStatus(invokeNative));
+
 export default function AgentVoiceSettings() {
   const ready = useVoiceStatusStore((s) => s.ready);
   const supported = useVoiceStatusStore((s) => s.supported);
@@ -56,7 +60,7 @@ export default function AgentVoiceSettings() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    void ensureVoiceDownloadListener();
+    void ensureVoiceDownloadListener(refreshAfterDownload);
     void loadVoiceRuntime().then((m) => m.refreshVoiceStatus(invokeNative));
     if (!isTauriRuntime()) return;
     let active = true;
@@ -79,7 +83,7 @@ export default function AgentVoiceSettings() {
     let unlisten: (() => void) | undefined;
     void (async () => {
       try {
-        const { listen } = await import("@tauri-apps/api/event");
+        const listen = await loadNativeListen();
         if (!active) return;
         unlisten = await listen<{ rms: number }>("voice-level", (event) => {
           if (active) setMicLevel(Math.min(1, event.payload.rms * 4));
@@ -227,7 +231,9 @@ export default function AgentVoiceSettings() {
                 type="button"
                 className="button button--compact button--primary"
                 disabled={!supported}
-                onClick={() => void startVoiceModelDownload()}
+                onClick={() =>
+                  void startVoiceModelDownload(refreshAfterDownload)
+                }
               >
                 Download model (~{formatBytesCompact(totalBytes)})
               </button>

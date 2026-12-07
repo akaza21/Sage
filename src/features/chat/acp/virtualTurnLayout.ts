@@ -1,4 +1,14 @@
-import type { VirtualTurnBlock } from "./turnPresentationBlocks";
+import type { ReactNode } from "react";
+import type { TurnProjection } from "../../../domain/acp";
+
+export type VirtualTurnBlock = [
+  key: string,
+  turn: TurnProjection,
+  turnIndex: number,
+  isTurnEnd: boolean,
+  estimatedHeight: number,
+  render: () => ReactNode,
+];
 
 export type BlockLayout = readonly [
   blockOffsets: number[],

@@ -7,7 +7,9 @@ import { TurnArtifactsSlot } from "./TurnArtifactsSlot";
 import { isSideChatId } from "../../../shared/state/sideChatState";
 import { AnswerActionButton, AnswerActions } from "../AnswerActions";
 import { ChatTranscriptTurnSummary } from "../ChatTranscriptFooter";
-import { EditSummaryPart, NavigationPart, TranscriptPart } from "../lazyParts";
+import { EditSummaryPart } from "../lazy/editSummaryPart";
+import { NavigationPart } from "../lazy/navigationPart";
+import { TranscriptPart } from "../lazyParts";
 import type { AcpChatPresentationProps } from "./acpChatPresentationTypes";
 import {
   DeferredBrowserOperations as BrowserOperations,

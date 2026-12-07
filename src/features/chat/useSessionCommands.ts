@@ -11,7 +11,7 @@ import {
   type AcpCommandList,
 } from "../../services/acpCommandsDesktop";
 import { createClientIntentFactory } from "./acp/clientIntent";
-import { currentContext } from "./acp/useAcpChatActions";
+import { currentContext } from "./acp/acpActionContext";
 const nextIntentId = createClientIntentFactory();
 const LOADING: SessionCommandsLoad = { kind: "loading" };
 

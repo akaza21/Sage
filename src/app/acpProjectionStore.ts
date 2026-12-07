@@ -11,9 +11,6 @@ import type {
   AcpPageCursor,
   AcpProjectionChangedEvent,
   AcpProjectionDeltaEvent,
-  ProjectGeneration,
-  SageChatId,
-  SageProjectId,
 } from "../domain/acp";
 import {
   evictCachedAcpPage,
@@ -33,28 +30,20 @@ import {
   MAX_RETAINED_TURNS,
   trimToByteLimit,
 } from "./acpProjectionBytes";
-import { errorField, loadSlot, rejectedRevision } from "./acpProjectionLoads";
+import {
+  errorField,
+  loadSlot,
+  rejectedRevision,
+  type AcpPageLoadIntent,
+  type AcpProjectionScope,
+  type ProjectionCommitDisposition,
+} from "./acpProjectionLoads";
+
+export type { AcpProjectionScope, ProjectionCommitDisposition };
 
 export { MAX_RETAINED_BYTES, MAX_RETAINED_ITEMS, MAX_RETAINED_TURNS };
 
 const MAX_REQUEST_SEQUENCE = Number.MAX_SAFE_INTEGER;
-
-export interface AcpProjectionScope {
-  projectId: SageProjectId;
-  projectGeneration: ProjectGeneration;
-  chatId: SageChatId;
-}
-
-export interface AcpPageLoadIntent extends AcpProjectionScope {
-  requestSequence: number;
-  cursor: AcpPageCursor | null;
-}
-
-export type ProjectionCommitDisposition =
-  | "accepted"
-  | "ignoredStaleIntent"
-  | "ignoredStaleRevision"
-  | "ignoredInvalidRevision";
 
 export type ProjectionNoticeDisposition =
   "queued" | "coalesced" | "ignoredStale" | "requiresBootstrap";

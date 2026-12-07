@@ -4,7 +4,7 @@ import type {
   RootRepositoryStatus,
 } from "../../domain/repository";
 import type { ResourceRef } from "../../domain/workbench";
-import { markedGitState, type MarkedGitState } from "./gitDecorationsGate";
+import { markedGitState, type MarkedGitState } from "./gitMarks";
 
 export type GitDecorationTone =
   "conflict" | "modified" | "deleted" | "added" | "untracked" | "unknown";

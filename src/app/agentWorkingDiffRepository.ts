@@ -1,7 +1,7 @@
 import type { AgentArtifactOpenIntent } from "../domain/agentArtifact";
 import { errorMessage } from "../domain/errors";
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
-import { agentArtifactOwnerIsCurrent } from "./openAgentArtifact";
+import { agentArtifactOwnerIsCurrent } from "./agentArtifactOwnerCurrent";
 import { useWorkbenchStore } from "./store";
 
 export async function resolveAgentWorkingDiffRepository(

@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { expect, it } from "vitest";
-import { ComposerNoticeFrame } from "./ComposerStatusNotices";
+import { ComposerNoticeFrame } from "./ComposerNoticeFrame";
 import { composerProblem } from "./ComposerStatusNotices";
 
 it("renders three channels for the same attachment problem once at its owner", () => {

@@ -11,6 +11,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { acpProjectionStoreFor } from "../../app/acpProjectionRegistry";
 import { snapshotPage } from "../../app/agentDiff.fixture";
 import type { AcpChatPage, TurnProjection } from "../../domain/acp";
+import "./acp/AcpChatProjection";
 import { AcpChatPresentation } from "./acp/AcpChatPresentation";
 import { InheritedTurns } from "./ForkHistory";
 import { page, textItem } from "./acp/acpProjection.fixture";

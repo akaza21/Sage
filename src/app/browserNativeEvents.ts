@@ -9,6 +9,7 @@ import { recordBrowserAgentOperation } from "./browserAgentActivityStore";
 import { matchesProjectIntent } from "./projectIntent";
 import type { WorkbenchState } from "./storeTypes";
 import { reconcileNativeClosedBrowserTabs } from "./tabClosing";
+import { loadNativeListen } from "../ports/nativeEvents";
 
 export function subscribeNativeBrowserEvents(opts: {
   set: StoreApi<WorkbenchState>["setState"];
@@ -29,8 +30,8 @@ export function subscribeNativeBrowserEvents(opts: {
   ) => WorkbenchState["tabs"];
 }) {
   const { set, get } = opts;
-  void import("@tauri-apps/api/event")
-    .then(async ({ listen }) => {
+  void loadNativeListen()
+    .then(async (listen) => {
       const removers: Array<() => void> = [];
       let disposed = false;
       const dispose = () => {

@@ -9,6 +9,7 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { useWorkbenchStore } from "../../app/store";
+import { ExtensionsPopover } from "./ComposerExtensions";
 import { ComposerOptionsMenu } from "./ComposerSectionMenu";
 
 const initialStore = useWorkbenchStore.getState();
@@ -105,6 +106,7 @@ describe("ComposerSectionMenu sticky search and grouped slash commands", () => {
           </button>
           {open ? (
             <ComposerOptionsMenu
+              extensions={ExtensionsPopover}
               id="composer-options"
               selectionKey="claude-code"
               focused={false}

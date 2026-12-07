@@ -1,7 +1,16 @@
 import type { SyntaxNode } from "@lezer/common";
 
 import type { EditorLanguage } from "../files/editorLanguage";
-import type { OutlineSymbolKind } from "./syntaxOutline";
+
+export type OutlineSymbolKind =
+  | "function"
+  | "class"
+  | "type"
+  | "variable"
+  | "module"
+  | "heading"
+  | "property"
+  | "rule";
 
 export interface OutlineSink {
   text(from: number, to: number): string;

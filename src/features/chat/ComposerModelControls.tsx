@@ -10,8 +10,6 @@ import {
 } from "react";
 import { ChevronDown, Sparkles } from "../../ui/leanIcons";
 import { PickerLogo } from "../../ui/PickerLogo";
-import type { HarnessDiscoveryPhase } from "../../app/harnessSlice";
-import type { HarnessDefinition } from "../../domain/harness";
 import {
   type AcpConfigOption,
   type AcpConfigValue,
@@ -24,23 +22,11 @@ import { type ComposerModelChoice } from "./ChatModelPicker";
 import { ComposerMenuLoading } from "./ComposerMenuLoading";
 import { ComposerEffortControl } from "./ComposerEffortControl";
 import type { DraftEffort } from "./DraftEffortControl";
+import type { UnifiedHarnessPickerProps } from "./chatComposerRegionProps";
 
 import { preloadDraftEffortControl, preloadModelMenu } from "./composerPreload";
 const ModelMenu = lazy(preloadModelMenu);
 const DraftEffortControl = lazy(preloadDraftEffortControl);
-
-export interface UnifiedHarnessPickerProps {
-  harnesses: readonly HarnessDefinition[];
-  selectedHarnessId: string | null;
-  selectedHarness: HarnessDefinition | null;
-  discoveryPhase?: HarnessDiscoveryPhase;
-  attention: boolean;
-  canContinueInNewChat?: boolean;
-  switchingHarness?: boolean;
-  harnessSwitchDisabled: boolean;
-  modelsLoading?: boolean;
-  onSelectHarness: (harnessId: string, modelId?: string | null) => void;
-}
 
 /**
  * One trigger shows the model and its thinking level. Its popover lists the

@@ -11,7 +11,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { TurnProjection } from "../../../domain/acp";
 import { useFollowEnd } from "../useFollowEnd";
 import { page } from "./acpProjection.fixture";
-import { PromptPageContext } from "./TurnPrompts";
+import { PromptPageContext } from "./promptPageContext";
 import { VirtualTurnList } from "./VirtualTurnList";
 import {
   estimateTurnBlockCount,

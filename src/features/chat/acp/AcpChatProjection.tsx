@@ -13,6 +13,7 @@ import "./acp-activity-details.css";
 import "./acp-chat-activities.css";
 import "./acp-chat.css";
 import "./acp-child-activity.css";
+import { turnViews } from "../turnViewLoader";
 
 type AcpChatProjectionProps = {
   page: AcpChatPage;
@@ -35,6 +36,8 @@ type AcpChatProjectionProps = {
 };
 
 const loadAcpChatPresentation = () => import("./AcpChatPresentation");
+// Fork history renders inherited turns through this same chunk.
+turnViews.load = loadAcpChatPresentation;
 
 export function AcpChatProjection({
   page,

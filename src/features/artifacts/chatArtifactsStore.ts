@@ -1,6 +1,5 @@
-import { useEffect } from "react";
 import { create } from "zustand";
-import type { ArtifactSummary } from "../../features/artifacts/types";
+import type { ArtifactSummary } from "./types";
 
 const EMPTY_ARTIFACTS: readonly ArtifactSummary[] = [];
 
@@ -37,26 +36,4 @@ export function useArtifactSummary(
       null
     );
   });
-}
-
-export function useArtifactSync(
-  projectId: string | null | undefined,
-  chatId: string | null | undefined,
-): void {
-  useEffect(() => {
-    if (!projectId || !chatId) return;
-    let disposed = false;
-    let release = () => {};
-    void import("../../features/artifacts/artifactSync").then(
-      ({ retainArtifactEventSync, syncArtifactsForChat }) => {
-        if (disposed) return;
-        release = retainArtifactEventSync();
-        void syncArtifactsForChat(projectId, chatId);
-      },
-    );
-    return () => {
-      disposed = true;
-      release();
-    };
-  }, [projectId, chatId]);
 }

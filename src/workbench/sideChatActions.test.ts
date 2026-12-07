@@ -107,7 +107,7 @@ import {
   closeSideChat,
   openSideChat,
   requestCloseSideChat,
-} from "../shared/state/sideChatActions";
+} from "../features/chat/sideChatActions";
 import { useSideChatState } from "../shared/state/sideChatState";
 
 const quote = {

@@ -1,27 +1,8 @@
-import type { AgentSessionChrome } from "../app/agentChatOwner";
-import type { WorkbenchTab } from "../domain/workbench";
-import type { ChatLiveSnapshot } from "../features/chat/acp/chatLiveSnapshot";
+import type { AgentChatCenterHeaderProps } from "./AgentSplitChatPicker";
 import { useAcpChatLiveSnapshot } from "../features/chat/acp/useAcpChatLiveSnapshot";
 import { AgentTaskHeader } from "./AgentTaskHeader";
 import { AgentSplitChatPickerPart } from "./agentTaskHeaderLazy";
 import { isSideChatId } from "../shared/state/sideChatState";
-
-export interface AgentChatCenterHeaderProps {
-  tabs: readonly WorkbenchTab[];
-  paneIds: readonly string[] | null;
-  focusedId: string | null;
-  focusedSnapshot: ChatLiveSnapshot;
-  chatCount?: number;
-  sessionChromeById: Readonly<Record<string, AgentSessionChrome>>;
-  splitPercent: number;
-  navigationCollapsed?: boolean;
-  onSwapSplit?: () => void;
-  onCloseSplit?: (closingChatId: string) => void;
-  collapsedOtherTab?: WorkbenchTab | null;
-  onSwitchCollapsed?: () => void;
-  onCloseCollapsedSplit?: () => void;
-  splitPickerSignal?: number;
-}
 
 export function AgentChatCenterHeader(props: AgentChatCenterHeaderProps) {
   const {

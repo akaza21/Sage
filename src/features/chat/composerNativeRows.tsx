@@ -9,7 +9,7 @@ import {
 import { attachRefusal } from "./composerAttachRefusal";
 import { imagesOffered } from "./useComposerImageInput";
 import { ComposerPlanAccess } from "./ComposerPlanAccess";
-import type { ComposerAddActionsProps } from "./ComposerAddActions";
+import type { ComposerAddActionsProps } from "./chatComposerRegionProps";
 import type { ComposerNativeRow } from "./composerMenuSections";
 import { composerMenuRow } from "./composerMenuRow";
 

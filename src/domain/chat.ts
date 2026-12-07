@@ -1,6 +1,6 @@
 import type { RepositoryRef } from "./repository";
 import type { ResourceRef } from "./resource";
-import type { AgentDiffRef } from "./agentDiff";
+import type { AgentDiffRef } from "./agentDiffIdentity";
 
 export type TabKind =
   | "chat"

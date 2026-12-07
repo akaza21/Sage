@@ -9,18 +9,26 @@ import {
   setComposing,
   type DictationReconcilerState,
 } from "./voice/dictationReconciler";
-import {
-  useVoiceStatusStore,
-  type VoiceStatusSnapshot,
-} from "./voice/voiceStatusStore";
+import { useVoiceStatusStore } from "./voice/voiceStatusStore";
 export { registerDictationElement } from "./voice/dictationRegistry";
 import {
   createFieldDictationHandle,
+  type DictationController,
+  type DictationInputElement,
+  type DictationOptions,
   type FieldDictationHandle,
   type FieldDictationOpts,
   type FieldDictationUiState,
 } from "./voice/fieldDictationController";
-export type { FieldDictationHandle, FieldDictationOpts, FieldDictationUiState };
+import { loadNativeListen } from "../../ports/nativeEvents";
+import { refreshVoiceStatus } from "./voice/voiceStatusRefresh";
+export type {
+  DictationInputElement,
+  FieldDictationHandle,
+  FieldDictationOpts,
+  FieldDictationUiState,
+};
+export { refreshVoiceStatus };
 
 export function mountVoice(
   initialOpts: FieldDictationOpts,
@@ -80,8 +88,6 @@ async function writeVoiceClipboardFallback(
   return copied;
 }
 
-export type DictationInputElement = HTMLTextAreaElement | HTMLInputElement;
-
 export interface VoiceEventPayload {
   id: string;
   kind: "partial" | "final" | "ended" | "error";
@@ -89,54 +95,6 @@ export interface VoiceEventPayload {
   text?: string;
   message?: string;
   reason?: string;
-}
-
-export interface DictationOptions {
-  sequence: number;
-  text: string;
-  input: DictationInputElement | null;
-  getText: () => string;
-  maxBytes?: number;
-  singleLine?: boolean;
-  invoke: typeof invokeNative;
-  onText: (text: string) => void;
-  onError: (message: string) => void;
-  onEnded: () => void;
-  onLevel?: (rms: number) => void;
-}
-
-export interface DictationController {
-  start: () => Promise<boolean>;
-  stop: (onError?: (message: string) => void) => void;
-  cancel: (opts?: { copyToClipboardIfDismissed?: boolean }) => void;
-  getSpokenTranscript: () => string;
-}
-
-export async function refreshVoiceStatus(invoke: typeof invokeNative) {
-  if (!isTauriRuntime()) {
-    useVoiceStatusStore.setState({
-      loaded: true,
-      supported: false,
-      ready: false,
-      downloading: false,
-    });
-    return null;
-  }
-  try {
-    const s = await invoke<VoiceStatusSnapshot>("get_voice_status");
-    useVoiceStatusStore.setState({
-      loaded: true,
-      supported: s.supported,
-      ready: s.ready,
-      downloading: s.downloading,
-      downloadProgress: s.downloadProgress,
-      snapshot: s,
-    });
-    return s;
-  } catch {
-    useVoiceStatusStore.setState({ loaded: true });
-    return null;
-  }
 }
 
 export function createDictation(
@@ -301,7 +259,7 @@ export function createDictation(
       close(true, undefined, opts?.copyToClipboardIfDismissed ?? false),
     start: async () => {
       attachDomListeners();
-      const { listen } = await import("@tauri-apps/api/event");
+      const listen = await loadNativeListen();
       if (!active) {
         cleanupListeners();
         return false;

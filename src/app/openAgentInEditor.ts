@@ -19,7 +19,7 @@ import {
   toEditorReviewFile,
   type OpenReviewInEditorPayload,
 } from "../features/diff/agentChanges";
-import { enterEditorModeFromChat } from "../shared/state/agentReturnAnchor";
+import { enterEditorModeFromChat } from "./agentReturnAnchor";
 import { isAgentArtifactTabKind } from "../shared/state/workbenchWindowMode";
 
 export type OpenAgentInEditorOwner = {

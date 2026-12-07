@@ -1,7 +1,7 @@
 import { toolStateLabels } from "./statusSemantics";
 import { compactToolLabels, toolCommandContent } from "./toolCommandContent";
 import { ToolCommandFrame } from "./ToolCommandFrame";
-import type { ToolItemProps } from "./ToolItem";
+import type { ToolItemProps } from "./ToolItemDetails";
 import { ToolItemDetails } from "./ToolItemDetails";
 
 export function CompactToolItem({

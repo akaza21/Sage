@@ -2,7 +2,7 @@ import { useState, type ComponentProps } from "react";
 import { ComposerFileParts } from "./ComposerFileContext";
 import { imagesOffered } from "./useComposerImageInput";
 
-export function useComposerFileContext(text: string) {
+function useComposerFileContext(text: string) {
   const [mentionArmed, setMentionArmed] = useState(false);
   if (!mentionArmed && text.includes("@")) setMentionArmed(true);
   const [attachPresses, setAttachPresses] = useState(0);

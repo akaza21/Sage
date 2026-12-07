@@ -11,7 +11,7 @@ import { useWorkbenchStore } from "../app/store";
 import { useRetainedElement } from "../ui/useRetainedElement";
 import { agentArtifactAdmitted } from "./agentArtifactAdmission";
 import { AgentArtifactCollapsedPane } from "./AgentArtifactCollapsedPane";
-import { useAgentPaneViewsFor } from "../shared/state/agentPaneViews";
+import { useAgentPaneViewsFor } from "./useAgentPaneViewsFor";
 import { lazyParts } from "../ui/lazyPartsFactory";
 import { agentPreviewControllerOwner } from "./agentPreviewControllerOwner";
 import {

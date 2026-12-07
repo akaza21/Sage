@@ -247,3 +247,6 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get, store) => {
   };
 });
 import { errorMessage } from "../domain/errors";
+import { agentPaneStores } from "../shared/state/agentPaneHost";
+
+agentPaneStores.workbench = useWorkbenchStore;

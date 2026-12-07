@@ -1,7 +1,7 @@
 import { act, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { snapshotPage } from "../../../app/agentDiff.fixture";
-import { NavigationPart } from "../lazyParts";
+import { NavigationPart } from "../lazy/navigationPart";
 import { TurnFileActivity } from "./TurnFileActivity";
 
 vi.mock("../ChatNavigation", () => {

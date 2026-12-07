@@ -51,8 +51,6 @@ export interface VoiceStatusStore {
   } | null;
 }
 
-export const loadVoiceRuntime = () => import("../composerDictationRuntime");
-
 export const useVoiceStatusStore = create<VoiceStatusStore>(
   () => ({ supported: isTauriRuntime() }) as VoiceStatusStore,
 );

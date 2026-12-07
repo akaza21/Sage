@@ -1,11 +1,12 @@
 import { ComposerCommandRefresh } from "./ComposerCommandRefresh";
-import type * as CommandRuntime from "./ComposerCommandRuntime";
 import { lazyParts } from "../../ui/lazyPartsFactory";
 import {
   useEffect,
   useLayoutEffect,
   useMemo,
   type ComponentProps,
+  type ComponentType,
+  type ReactNode,
   type RefObject,
 } from "react";
 import { useActiveHarnessBrand } from "./useActiveHarnessBrand";
@@ -22,6 +23,7 @@ import {
   type TextFieldSuggestionsState,
 } from "../../ui/textFieldSuggestionNavigation";
 import { isImeComposing } from "../../ui/imeComposition";
+import type { pickComposerSlashCommand } from "./insertSlashCommand";
 import type * as SuggestionsChunk from "../../ui/TextFieldSuggestions";
 import { SlashCommandIcon } from "./SlashCommandIcon";
 import type { PickedSlashCommand } from "./composerSlashCommand";
@@ -285,17 +287,32 @@ function ComposerSlashList({
   );
 }
 
-const CatalogPart = lazyParts<
-  Pick<typeof CommandRuntime, "ComposerCommandCatalog">
->(() => import("./ComposerCommandRuntime"));
+/** The command runtime's live catalog (ComposerCommandCatalog). */
+type SlashCommandCatalog = ComponentType<{
+  boundChatId?: string;
+  children: (
+    load: SessionCommandsLoad | null,
+    insertCommand: typeof pickComposerSlashCommand,
+  ) => ReactNode;
+}>;
+
+// The runtime that loads this menu hands over its catalog, so the menu never
+// imports the runtime back; the part still resolves asynchronously once.
+let runtimeCatalog: SlashCommandCatalog | undefined;
+const CatalogPart = lazyParts<{ ComposerCommandCatalog: SlashCommandCatalog }>(
+  async () => ({ ComposerCommandCatalog: runtimeCatalog! }),
+);
 export function ComposerSlashMenu({
   draftCommands,
+  catalog,
   ...props
 }: Omit<ComponentProps<typeof ComposerSlashList>, "load"> & {
   /** Before a session exists, the new-chat draft's commands, as its + menu
    * lists them; a pick only inserts `/name `. */
   draftCommands?: AvailableAcpCommand[];
+  catalog: SlashCommandCatalog;
 }) {
+  runtimeCatalog ??= catalog;
   if (draftCommands)
     return (
       <ComposerSlashList

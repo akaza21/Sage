@@ -7,7 +7,7 @@ import {
   closeAgentPaneView,
   useAgentPaneViews,
 } from "../../shared/state/agentPaneViews";
-import { useChatArtifactsStore } from "../../shared/state/chatArtifactsStore";
+import { useChatArtifactsStore } from "./chatArtifactsStore";
 import type {
   ArtifactLiveQueryDetail,
   ArtifactLiveState,

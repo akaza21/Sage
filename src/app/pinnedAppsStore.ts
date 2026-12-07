@@ -22,6 +22,7 @@ import {
   clearPaneOverlays,
   selectAgentPaneView,
 } from "../shared/state/agentPaneViews";
+import { loadNativeListen } from "../ports/nativeEvents";
 
 export const MAX_SIDEBAR_PINNED_APPS = 32;
 
@@ -78,8 +79,8 @@ function isCurrentRequest(seq: number, projectId: string | null): boolean {
 function ensureNativeListener() {
   if (listenerInstalled || !isTauriRuntime()) return;
   listenerInstalled = true;
-  void import("@tauri-apps/api/event")
-    .then(({ listen }) =>
+  void loadNativeListen()
+    .then((listen) =>
       listen<{ projectId?: string | null }>(
         "browser:pinned-apps-changed",
         ({ payload }) => {

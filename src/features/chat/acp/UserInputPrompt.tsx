@@ -16,7 +16,7 @@ import {
   X,
 } from "../../../ui/leanIcons";
 import { QuestionBadgeIcon } from "../../../ui/QuestionBadgeIcon";
-import { approvalHold, resolveApproval } from "../useApprovalSlot";
+import { approvalHold, resolveApproval } from "../approvalDecisions";
 import { ApprovalCard, runCardArrival, useCardKeyGuard } from "./approvalCard";
 import {
   type FieldState,

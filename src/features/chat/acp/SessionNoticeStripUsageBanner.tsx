@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 
 import type { AcpChatPage } from "../../../domain/acpProjection";
 import { CircleAlert, TriangleAlert } from "../../../ui/leanIcons";
-import { CommandPanelPart } from "../lazyParts";
+import { CommandPanelPart } from "../lazy/commandPanelPart";
 import "./usage-limit-banner.css";
 
 const okN = (v: unknown, max = 1e12) =>

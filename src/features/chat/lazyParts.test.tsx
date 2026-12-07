@@ -7,7 +7,8 @@ vi.mock("./TranscriptInteractions", () => ({
 }));
 
 import { Component, type ReactNode } from "react";
-import { ChatHandoffControl, lazyParts, TranscriptPart } from "./lazyParts";
+import { ChatHandoffControl } from "./lazy/handoffControlPart";
+import { lazyParts, TranscriptPart } from "./lazyParts";
 
 it("preloads without rendering, then opens a part without a fallback commit", async () => {
   const load = vi.fn(async () => ({ Card: () => <p>ready card</p> }));

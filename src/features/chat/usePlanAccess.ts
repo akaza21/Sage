@@ -5,8 +5,8 @@ import {
   governedPlanMode,
   type SessionAccessMode,
 } from "../../domain/sessionAccessMode";
-import type { PlanAccessTarget } from "./ComposerPlanAccess";
-import type { ControlledDraftPickers } from "./chatHarnessControlsProps";
+import type { PlanAccessTarget } from "./chatComposerRegionProps";
+import type { ControlledDraftPickers } from "./chatComposerRegionProps";
 import type { EndedPage } from "./endedSession";
 
 /**

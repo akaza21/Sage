@@ -12,59 +12,21 @@ import type { ProjectGeneration } from "../domain/acp";
 import type { AcpChatPage } from "../domain/acpProjection";
 import type { HarnessBrowseOwner } from "../features/preview/harnessBrowse";
 import {
-  isDelegatedSubthreadId,
-  isSideChatId,
-} from "../shared/state/sideChatState";
+  AGENT_CHAT_SPLIT_MAX,
+  AGENT_CHAT_SPLIT_MIN,
+  getActiveSplitSnapshot,
+  isPersistentChatId,
+  subscribeActiveSplitSnapshot,
+} from "./agentChatSplitSnapshot";
 
 const AGENT_CHAT_SPLIT_DEFAULT = 50;
-export const AGENT_CHAT_SPLIT_MIN = 30;
-export const AGENT_CHAT_SPLIT_MAX = 70;
 export const AGENT_CHAT_SPLIT_MIN_CONTAINER = 860;
 
-export interface PersistentChatSplit {
-  projectId: string;
-  primaryChatId: string;
-  secondaryChatId: string;
-  splitPercent: number;
-}
-
-export function isPersistentChatId(
-  id: string | null | undefined,
-): id is string {
-  return (
-    typeof id === "string" &&
-    id.length > 0 &&
-    id.length <= 512 &&
-    !isSideChatId(id) &&
-    !isDelegatedSubthreadId(id)
-  );
-}
-
-type SplitSnapshot = {
-  pair: PersistentChatSplit | null;
-  hydratedProjectId: string | null;
-};
-
-let snapshot: SplitSnapshot = { pair: null, hydratedProjectId: null };
-const listeners = new Set<() => void>();
-
-export function publishActiveSplitSnapshot(
-  pair: PersistentChatSplit | null,
-  hydratedProjectId: string | null,
-) {
-  if (
-    snapshot.pair === pair &&
-    snapshot.hydratedProjectId === hydratedProjectId
-  )
-    return;
-  snapshot = { pair, hydratedProjectId };
-  listeners.forEach((l) => l());
-}
-
-export const getActiveSplitSnapshot = () => snapshot;
-export const subscribeActiveSplitSnapshot = (l: () => void) => {
-  listeners.add(l);
-  return () => void listeners.delete(l);
+export {
+  AGENT_CHAT_SPLIT_MAX,
+  AGENT_CHAT_SPLIT_MIN,
+  getActiveSplitSnapshot,
+  subscribeActiveSplitSnapshot,
 };
 
 export const useActiveSplitSnapshot = () =>

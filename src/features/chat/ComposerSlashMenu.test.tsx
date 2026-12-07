@@ -69,7 +69,7 @@ const mcp = vi.hoisted(() => ({
 }));
 const CODEX_MCP = { reload: true, signIn: true, reconnect: false };
 vi.mock("../../services/acpMcpDesktop", () => ({ acpMcpDesktop: mcp }));
-vi.mock("./acp/useAcpChatActions", async (original) => ({
+vi.mock("./acp/acpActionContext", async (original) => ({
   ...(await original<object>()),
   currentContext: () => ({
     scope: { projectId: "project-a", chatId: "chat-a" },

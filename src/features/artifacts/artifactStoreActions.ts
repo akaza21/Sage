@@ -1,5 +1,5 @@
 import type { ArtifactSummary } from "./types";
-import { useChatArtifactsStore } from "../../shared/state/chatArtifactsStore";
+import { useChatArtifactsStore } from "./chatArtifactsStore";
 
 const MAX_CHAT_ARTIFACTS = 32;
 const MAX_CACHED_CHATS = 24;
