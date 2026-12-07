@@ -9,6 +9,7 @@ use sage_acp_protocol::{
 };
 use sage_acp_service::transcript_quote::Prompt;
 use sage_acp_store::store::*;
+use sage_git::test_fixture::git;
 use sage_workspace::Workspace;
 
 struct Fixture {
@@ -168,18 +169,6 @@ impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.base);
     }
-}
-
-fn git(root: &Path, args: &[&str]) {
-    assert!(
-        sage_git::process::fixture_git()
-            .arg("-C")
-            .arg(root)
-            .args(args)
-            .status()
-            .unwrap()
-            .success()
-    );
 }
 
 #[tokio::test]

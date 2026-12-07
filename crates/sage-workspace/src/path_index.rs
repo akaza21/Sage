@@ -1,6 +1,3 @@
-//! File events aren't used: the watcher's coverage is bounded and incomplete,
-//! so it can't keep a complete index current.
-
 pub mod arena;
 mod build;
 pub mod query;
@@ -28,7 +25,6 @@ const MAX_INDEXED_FILES: usize = MAX_WORKSPACE_FILES as usize;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IndexInputs {
     pub project_id: String,
-    /// Root IDs with their canonical paths, in Project order.
     pub roots: Vec<(String, PathBuf)>,
     pub use_ignore_files: bool,
     pub files_exclude: Vec<String>,
@@ -62,18 +58,11 @@ impl ProjectIndex {
 }
 
 struct Slot {
-    /// Queries rank a shared handle, so the lock is held only to look it up
-    /// or swap it.
     index: Option<Arc<ProjectIndex>>,
     refreshing: bool,
     epoch: u64,
-    /// The epoch at which each Project closed in this run was last
-    /// forgotten, so a query checked before that keeps nothing.
     forgotten: Vec<(String, u64)>,
-    /// The Project last watched, from the epoch it was; every other
-    /// Project counts as forgotten from then on.
     focus: Option<(String, u64)>,
-    /// Walks under way, by Project, each with the flag that stops it.
     walks: Vec<(String, Arc<AtomicBool>)>,
 }
 
@@ -103,9 +92,6 @@ impl Slot {
     }
 }
 
-/// Ends a walk when dropped, even if it panicked or never ran: it is
-/// unregistered and, for a refresh, `refreshing` is cleared. Never dropped
-/// while `INDEX` is locked.
 struct Walking {
     stop: Arc<AtomicBool>,
     refresh: bool,
@@ -136,25 +122,18 @@ static INDEX: Mutex<Slot> = Mutex::new(Slot {
     focus: None,
     walks: Vec::new(),
 });
-/// Held while a first build walks, so a burst of first queries builds once.
 static BUILDING: Mutex<()> = Mutex::new(());
 static LATEST_GENERATION: AtomicU64 = AtomicU64::new(0);
 
-/// How long a first build waits for the walker thread to start it before
-/// walking on a thread of its own instead. The walker only falls this far
-/// behind if a folder read hangs, as on an unreachable network drive.
 const WALKER_WAIT: Duration = Duration::from_secs(2);
 const WAIT_CHECK: Duration = Duration::from_millis(5);
-/// Memory is handed back after walks and drops of indexes at least this
-/// large (about 13,000 paths); below it there is little to return.
 const TRIM_FROM: usize = 1 << 20;
+const MAX_QUEUED_WALKER_JOBS: usize = 16;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poison| poison.into_inner())
 }
 
-/// When a query was checked against the active Project. Taken before that
-/// check; if the Project is forgotten after it, the query keeps nothing.
 #[derive(Clone, Copy)]
 pub struct Ticket(u64);
 
@@ -162,8 +141,6 @@ pub fn ticket() -> Ticket {
     Ticket(lock(&INDEX).epoch)
 }
 
-/// The lock is only ever held briefly, so this doesn't wait on a walk, and
-/// the index is freed on the walker thread.
 pub fn forget_project(project_id: &str) {
     let mut slot = lock(&INDEX);
     slot.epoch += 1;
@@ -182,8 +159,6 @@ pub fn forget_project(project_id: &str) {
     }
 }
 
-/// A query for the Project being closed can still pass the active-Project
-/// check after its forget and before the switch; this drops what it built.
 pub fn focus_project(project_id: &str) {
     let mut slot = lock(&INDEX);
     slot.epoch += 1;
@@ -207,15 +182,11 @@ fn superseded(generation: u64) -> bool {
 }
 
 pub struct Readied {
-    /// This query walked the Project first.
     pub built: bool,
-    /// A newer index is being built; asking again shortly sees it.
     pub refreshing: bool,
     pub took: Duration,
 }
 
-/// `None` when the Project was forgotten after `ticket`, or a newer query than
-/// `generation` arrived while this one waited for a build.
 fn ready(
     inputs: &IndexInputs,
     session: u64,
@@ -255,8 +226,6 @@ fn ready(
         if slot.forgotten_since(&inputs.project_id, ticket) {
             return None;
         }
-        // Stop any refresh of the old index so this walk isn't queued
-        // behind one.
         slot.stop_walks(|_| true);
         (slot.begin(&inputs.project_id, false), slot.index.take())
     };
@@ -275,7 +244,6 @@ fn ready(
     readied(index, true, false)
 }
 
-/// The flag says whether a background refresh is running.
 fn current(inputs: &IndexInputs, session: u64) -> Option<(Arc<ProjectIndex>, bool)> {
     let mut slot = lock(&INDEX);
     let index = slot.index.clone().filter(|index| &index.inputs == inputs)?;
@@ -285,13 +253,10 @@ fn current(inputs: &IndexInputs, session: u64) -> Option<(Arc<ProjectIndex>, boo
     slot.refreshing = true;
     let walking = slot.begin(&inputs.project_id, true);
     drop(slot);
-    // Queued without the lock held: a job that can't be queued is dropped
-    // here, and dropping `walking` takes the lock.
     let queued = refresh_in_background(Arc::clone(&index), session, walking);
     Some((index, queued))
 }
 
-/// Returns whether the walk was queued.
 fn refresh_in_background(current: Arc<ProjectIndex>, session: u64, walking: Walking) -> bool {
     on_walker(Box::new(move || {
         let inputs = current.inputs.clone();
@@ -316,7 +281,6 @@ fn refresh_in_background(current: Arc<ProjectIndex>, session: u64, walking: Walk
     }))
 }
 
-/// `None` once `stop` is raised.
 fn walk(inputs: &IndexInputs, session: u64, stop: &Arc<AtomicBool>) -> Option<ProjectIndex> {
     let build = {
         let (inputs, stop) = (inputs.clone(), Arc::clone(stop));
@@ -327,8 +291,6 @@ fn walk(inputs: &IndexInputs, session: u64, stop: &Arc<AtomicBool>) -> Option<Pr
             large
         }
     };
-    // Only the walker job and the fallback hold a sender, so a walk that
-    // panics shows here as a disconnect rather than a wait without end.
     let (done, built) = mpsc::sync_channel(1);
     let taken = Arc::new(AtomicBool::new(false));
     let queued = {
@@ -372,12 +334,8 @@ fn free_on_walker(index: Arc<ProjectIndex>) {
     }));
 }
 
-/// Returns whether it freed enough to hand back.
 type Job = Box<dyn FnOnce() -> bool + Send>;
 
-/// With every walk on one thread, glibc's pools hold one walk's worth of
-/// freed memory (about as much again as the index); this returns it. Other
-/// allocators return large freed blocks on their own.
 fn release_freed_memory() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     // SAFETY: `malloc_trim` takes no pointers; it only returns free pages
@@ -387,21 +345,22 @@ fn release_freed_memory() {
     }
 }
 
-/// glibc gives each thread its own memory pool and keeps what is freed there;
-/// with walks spread over many threads the process stayed 50 to 150 MiB
-/// larger after them, while one thread reuses the same memory every time.
-/// Returns false if the thread couldn't be started, having dropped `job`.
 fn on_walker(job: Job) -> bool {
-    static WALKER: Mutex<Option<mpsc::Sender<Job>>> = Mutex::new(None);
+    static WALKER: Mutex<Option<mpsc::SyncSender<Job>>> = Mutex::new(None);
     let mut walker = lock(&WALKER);
     let job = match walker.as_ref() {
-        Some(sender) => match sender.send(job) {
+        Some(sender) => match sender.try_send(job) {
             Ok(()) => return true,
-            Err(mpsc::SendError(job)) => job,
+            Err(mpsc::TrySendError::Full(job)) => {
+                drop(walker);
+                drop(job);
+                return false;
+            }
+            Err(mpsc::TrySendError::Disconnected(job)) => job,
         },
         None => job,
     };
-    let (sender, jobs) = mpsc::channel::<Job>();
+    let (sender, jobs) = mpsc::sync_channel::<Job>(MAX_QUEUED_WALKER_JOBS);
     let started = std::thread::Builder::new()
         .name("quick-open-walk".into())
         .spawn(move || {
@@ -412,14 +371,14 @@ fn on_walker(job: Job) -> bool {
             }
         });
     let rejected = match started {
-        Ok(_) => sender.send(job).err().map(|mpsc::SendError(job)| job),
+        Ok(_) => sender.try_send(job).err().map(|error| match error {
+            mpsc::TrySendError::Full(job) | mpsc::TrySendError::Disconnected(job) => job,
+        }),
         Err(_) => Some(job),
     };
     if rejected.is_none() {
         *walker = Some(sender);
     }
-    // A rejected job may own a `Walking`, which locks `INDEX`; drop it only
-    // after `WALKER` is released, so the lock order stays INDEX then WALKER.
     drop(walker);
     rejected.is_none()
 }
@@ -433,8 +392,6 @@ fn build_index(
     build_index_within(inputs, session, previous, MAX_INDEXED_FILES, stop)
 }
 
-/// Each root may fill an even share of the `limit` Files still allowed, so
-/// one large root can't leave the others out.
 fn build_index_within(
     inputs: &IndexInputs,
     session: u64,

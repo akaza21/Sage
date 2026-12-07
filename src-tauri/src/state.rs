@@ -344,11 +344,13 @@ impl AppState {
     }
 }
 
+use sage_acp_store::store::projection_delta::{ProjectionDeltaTracker, ProjectionDeltaV1};
+
 struct DesktopProjectionSink {
     app: tauri::AppHandle,
     database: Database,
     routes: std::sync::Mutex<sage_acp_service::ipc::ProjectionNoticeRoutes>,
-    deltas: std::sync::Mutex<sage_acp_store::store::projection_delta::ProjectionDeltaTracker>,
+    deltas: std::sync::Arc<std::sync::Mutex<ProjectionDeltaTracker>>,
 }
 
 impl DesktopProjectionSink {
@@ -360,6 +362,25 @@ impl DesktopProjectionSink {
             deltas: Default::default(),
         }
     }
+
+    async fn projection_delta(&self, event: &ProjectionChangedV1) -> Option<ProjectionDeltaV1> {
+        if self.app.webview_windows().is_empty() || self.database.profile_directory().is_err() {
+            return None;
+        }
+        let (database, deltas, event) = (self.database.clone(), self.deltas.clone(), event.clone());
+        tauri::async_runtime::spawn_blocking(move || {
+            let mut tracker = match deltas.try_lock() {
+                Ok(tracker) => tracker,
+                Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => return None,
+            };
+            let connection = database.try_pooled_read_connection()?;
+            tracker.compute(&connection, &event)
+        })
+        .await
+        .ok()
+        .flatten()
+    }
 }
 
 impl NotificationSink for DesktopProjectionSink {
@@ -369,22 +390,16 @@ impl NotificationSink for DesktopProjectionSink {
     fn publish<'a>(&'a self, event: ProjectionChangedV1) -> NotificationSinkFuture<'a> {
         Box::pin(async move {
             use tauri::Emitter;
-            let mut routes = self
-                .routes
-                .lock()
-                .unwrap_or_else(|error| error.into_inner());
-            match sage_acp_service::ipc::route_projection_notice(&mut routes, event) {
+            let routed = {
+                let mut routes = self
+                    .routes
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
+                sage_acp_service::ipc::route_projection_notice(&mut routes, event)
+            };
+            match routed {
                 Ok(event) => {
-                    drop(routes);
-                    let delta = {
-                        let reader = self.database.read_connection();
-                        let mut tracker = self
-                            .deltas
-                            .lock()
-                            .unwrap_or_else(|error| error.into_inner());
-                        tracker.compute(&reader, &event)
-                    };
-                    if let Some(delta) = delta {
+                    if let Some(delta) = self.projection_delta(&event).await {
                         let _ = self
                             .app
                             .emit(sage_acp_service::ipc::ACP_PROJECTION_DELTA_EVENT, delta);
