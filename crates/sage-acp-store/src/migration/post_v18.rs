@@ -1,6 +1,14 @@
-use super::*;
+use rusqlite::Connection;
+use sage_core::error::AppResult;
 
-/// Each step is a no-op on a database already past it.
+use super::{
+    agent_file_writes, catalog_capabilities, child_thread_states, config_choices,
+    delegation_and_limits, imported_history, notifications, operation_terminal_index,
+    private_projects, session_capabilities, session_facts_turn_index, session_resume_link,
+    session_scope, sign_in_evidence_indexes, title_provenance, title_source,
+    turn_undo_intent_indexes, turn_usage_limit_reset, workspace_changes,
+};
+
 pub(super) fn apply(connection: &mut Connection) -> AppResult<()> {
     workspace_changes::apply(connection)?;
     title_provenance::apply(connection)?;

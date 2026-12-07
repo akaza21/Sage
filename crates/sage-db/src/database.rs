@@ -87,6 +87,17 @@ impl ReadPool {
         }
     }
 
+    fn try_acquire(&self) -> Option<Connection> {
+        let mut idle = self
+            .idle
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self.closed.load(Ordering::Acquire) {
+            return None;
+        }
+        idle.pop()
+    }
+
     fn release(&self, connection: Connection) {
         if self.closed.load(Ordering::Acquire) {
             drop(connection);
@@ -282,6 +293,15 @@ impl Database {
         ReadConnection(ReadConnectionInner::Fallback(self.connection()))
     }
 
+    pub fn try_pooled_read_connection(&self) -> Option<ReadConnection<'_>> {
+        let pool = self.read_pool.as_deref()?;
+        let connection = pool.try_acquire()?;
+        Some(ReadConnection(ReadConnectionInner::Pooled {
+            pool,
+            connection: Some(connection),
+        }))
+    }
+
     pub fn chat_search_reader(&self) -> AppResult<Option<SearchReaderGuard<'_>>> {
         let Some(reader) = self.search_reader.as_ref() else {
             return Ok(None);
@@ -425,5 +445,125 @@ impl std::ops::Deref for SearchReaderGuard<'_> {
 impl std::ops::DerefMut for SearchReaderGuard<'_> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         self.connection.as_mut().expect("search reader present")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Debug)]
+    struct Unanchored;
+
+    impl PathAnchor for Unanchored {
+        fn verify_path(&self, _path: &Path) -> AppResult<()> {
+            Ok(())
+        }
+    }
+
+    fn options() -> DatabaseOptions {
+        DatabaseOptions {
+            reader_busy_timeout: Duration::from_millis(250),
+            storage_limits: crate::physical_storage::StorageLimits::production(),
+        }
+    }
+
+    struct Profile(PathBuf);
+
+    impl Profile {
+        fn new(name: &str) -> Self {
+            let directory = std::env::temp_dir().join(format!(
+                "sage-db-{name}-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            std::fs::create_dir_all(&directory).unwrap();
+            Self(directory)
+        }
+
+        fn open(&self) -> Database {
+            let path = self.0.join("sage.db");
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch("CREATE TABLE facts(value INTEGER); INSERT INTO facts VALUES (7);")
+                .unwrap();
+            Database::open(&path, connection, Unanchored, options()).unwrap()
+        }
+    }
+
+    impl Drop for Profile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn read_fact(connection: &Connection) -> i64 {
+        connection
+            .query_row("SELECT value FROM facts", [], |row| row.get(0))
+            .unwrap()
+    }
+
+    #[test]
+    fn an_in_memory_store_has_no_pooled_reader_and_never_waits_for_the_writer() {
+        let database = Database::open(
+            Path::new(":memory:"),
+            Connection::open_in_memory().unwrap(),
+            Unanchored,
+            options(),
+        )
+        .unwrap();
+        let writer = database.connection();
+        assert!(database.try_pooled_read_connection().is_none());
+        assert!(database.try_pooled_read_connection().is_none());
+        drop(writer);
+    }
+
+    #[test]
+    fn pooled_readers_are_read_only_bounded_and_returned_on_drop() {
+        let profile = Profile::new("try-pooled");
+        let database = profile.open();
+        let writer = database.connection();
+        let readers: Vec<_> = (0..READ_POOL_SIZE)
+            .map(|_| {
+                database
+                    .try_pooled_read_connection()
+                    .expect("idle pooled reader")
+            })
+            .collect();
+        for reader in &readers {
+            assert_eq!(read_fact(reader), 7);
+            assert!(reader.execute("INSERT INTO facts VALUES (8)", []).is_err());
+        }
+        assert!(database.try_pooled_read_connection().is_none());
+        drop(writer);
+        assert!(database.try_pooled_read_connection().is_none());
+        drop(readers);
+        for _ in 0..2 {
+            let reader = database
+                .try_pooled_read_connection()
+                .expect("returned reader");
+            assert_eq!(read_fact(&reader), 7);
+        }
+        let all: Vec<_> = (0..READ_POOL_SIZE)
+            .filter_map(|_| database.try_pooled_read_connection())
+            .collect();
+        assert_eq!(all.len(), READ_POOL_SIZE);
+    }
+
+    #[test]
+    fn a_closed_pool_yields_no_reader_while_the_fallback_still_reads() {
+        let profile = Profile::new("try-closed");
+        let database = profile.open();
+        let held = database
+            .try_pooled_read_connection()
+            .expect("pooled reader");
+        database.checkpoint_and_close().unwrap();
+        assert!(database.try_pooled_read_connection().is_none());
+        drop(held);
+        assert!(database.try_pooled_read_connection().is_none());
+        assert_eq!(read_fact(&database.read_connection()), 7);
     }
 }

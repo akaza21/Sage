@@ -4,7 +4,7 @@ use sage_db::error::SqliteResultExt;
 use serde::{Deserialize, Serialize};
 
 use super::SettingsStore;
-use crate::chat_lifecycle::validate_chat_identifier;
+use crate::chat::lifecycle::validate_chat_identifier;
 
 /// One mark per chat the rail can show; these are also the chats the cross-project attention query
 /// considers (chat_read_state.rs). Eviction drops marks of chats the rail no

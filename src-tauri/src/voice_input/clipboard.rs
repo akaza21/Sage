@@ -96,6 +96,7 @@ fn write_platform(app: &AppHandle, text: String) -> Result<(), String> {
             let pb = NSPasteboard::generalPasteboard();
             pb.clearContents();
             let ns = NSString::from_str(&text);
+            // SAFETY: this runs on the main thread and both arguments are live AppKit objects.
             let ok = unsafe { pb.setString_forType(&ns, NSPasteboardTypeString) };
             let _ = tx.send(if ok {
                 Ok(())
@@ -227,6 +228,7 @@ fn read_platform(app: &AppHandle) -> Result<String, String> {
     window
         .run_on_main_thread(move || {
             let pb = NSPasteboard::generalPasteboard();
+            // SAFETY: this runs on the main thread with a static pasteboard type.
             let text = unsafe { pb.stringForType(NSPasteboardTypeString) }
                 .map(|ns| ns.to_string())
                 .unwrap_or_default();

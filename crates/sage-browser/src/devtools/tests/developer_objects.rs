@@ -1,5 +1,5 @@
 use super::*;
-use sage_acp_service::browser::developer::{DEVELOPER_OBJECT_GROUP, EVALUATE_TIMEOUT_MS};
+use crate::developer::{DEVELOPER_OBJECT_GROUP, EVALUATE_TIMEOUT_MS};
 use std::time::Duration;
 
 #[derive(Clone, Default)]

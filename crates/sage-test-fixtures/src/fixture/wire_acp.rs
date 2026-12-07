@@ -1,5 +1,5 @@
 use super::super::FixtureError;
-use super::{WireState, codex};
+use super::{WireState, wire_io};
 use serde_json::{Value, json};
 use std::io::{Read, Write};
 
@@ -38,7 +38,7 @@ pub(super) fn await_request(
         _ => return Err(FixtureError::InvalidArguments),
     };
     for _ in 0..32 {
-        let Some(request) = codex::read_json_line(input, state)? else {
+        let Some(request) = wire_io::read_json_line(input, state)? else {
             return if expected == "session/close" {
                 Ok(())
             } else {
@@ -57,7 +57,7 @@ pub(super) fn await_request(
             if let Some(config) = state.acp_config.as_mut() {
                 let frames = config.answer(id, &request);
                 for frame in frames {
-                    codex::emit_json(output, state, &frame)?;
+                    wire_io::emit_json(output, state, &frame)?;
                 }
                 continue;
             }
@@ -74,7 +74,7 @@ pub(super) fn await_request(
                     .into_iter()
                     .find(|mode| Some(*mode) == requested.as_str())
                 else {
-                    codex::emit_json(
+                    wire_io::emit_json(
                         output,
                         state,
                         &json!({"jsonrpc":"2.0","id":id,"error":{"code":-32602,"message":"Invalid value"}}),
@@ -86,14 +86,14 @@ pub(super) fn await_request(
             let result = if method == Some("session/set_config_option") {
                 json!({"configOptions":config_options(state.acp_mode)})
             } else {
-                codex::emit_json(
+                wire_io::emit_json(
                     output,
                     state,
                     &json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":SESSION,"update":{"sessionUpdate":"config_option_update","configOptions":config_options(state.acp_mode)}}}),
                 )?;
                 json!({})
             };
-            codex::emit_json(
+            wire_io::emit_json(
                 output,
                 state,
                 &json!({"jsonrpc":"2.0","id":id,"result":result}),
@@ -275,7 +275,7 @@ pub(super) fn emit(
                     state.acp_config = Some(AcpConfig::defaults());
                     json!({"protocolVersion":1,"agentCapabilities":{"loadSession":false,"promptCapabilities":{"image":true},"sessionCapabilities":{"close":{},"resume":{}}},"models":[{"id":MODELS[0],"name":"Synthetic replay"},{"id":MODELS[1],"name":"Synthetic replay deep"}],"authMethods":[]})
                 }
-                "acpForkResult" => json!({"sessionId": codex::FORK_THREAD_ID}),
+                "acpForkResult" => json!({"sessionId": wire_io::FORK_THREAD_ID}),
                 "acpSession" if state.acp_config.is_some() => {
                     let config = AcpConfig::defaults();
                     let session = config.session();
@@ -292,7 +292,7 @@ pub(super) fn emit(
         }
         _ => return Err(FixtureError::InvalidArguments),
     };
-    codex::emit_json(output, state, &frame)
+    wire_io::emit_json(output, state, &frame)
 }
 
 pub(super) fn substitute(

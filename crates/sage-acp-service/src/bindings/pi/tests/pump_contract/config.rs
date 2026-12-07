@@ -168,7 +168,7 @@ async fn pi_pump_idle_config_refusals_preserve_session() {
             .write_session_config(&mut transport, &intent(id, value))
             .unwrap();
         let command = &transport.0[0];
-        assert!(matches!(idle.accept_idle_stdout_chunk(&line(json!({"type":"response","id":command["id"],"command":command["type"],"success":false}))),Err(crate::runtime::AdapterPumpError::Refused(_))));
+        assert!(matches!(idle.accept_idle_stdout_chunk(&line(json!({"type":"response","id":command["id"],"command":command["type"],"success":false}))),Err(sage_acp_runtime::AdapterPumpError::Refused(_))));
         assert!(!idle.parts.config_pending());
         let (adapter, _, _, _) = idle.parts.into_parts();
         let fixture = Fixture::new();

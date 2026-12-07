@@ -12,7 +12,9 @@ pub(crate) mod delegation;
 pub(crate) mod edit_disposition;
 mod errors;
 pub(crate) mod file_reference;
+pub(crate) mod file_snapshot;
 pub(crate) mod goal;
+mod helpers;
 pub(crate) mod mcp;
 pub(crate) mod permission;
 pub(crate) mod session_access;
@@ -22,44 +24,34 @@ pub(crate) mod session_control;
 mod session_operations;
 mod session_routes;
 mod sign_in_evidence;
-mod start_recovery;
-pub(crate) use sign_in_evidence::send_acp_turn_inner;
 pub(crate) mod slash_commands;
 pub(crate) mod standard_auth;
+mod start_recovery;
 pub(crate) mod turn_workspace;
 pub(crate) mod usage;
 pub(crate) mod user_input;
 
+pub(crate) use session_operations::{
+    cancel_acp_turn_inner, close_acp_session_inner, end_acp_session_inner, steer_acp_turn_inner,
+};
 pub(crate) use session_routes::{activate_acp_session_inner, start_acp_session_inner};
+pub(crate) use sign_in_evidence::send_acp_turn_inner;
 
 use errors::{
-    archived_chat, binding_unavailable, codex_discovery_error, dispatch_error, intent_error,
-    internal_error, page_admission_error, safe_message, session_error, store_error,
+    codex_discovery_error, intent_error, internal_error, page_admission_error, safe_message,
+    store_error,
 };
+use helpers::{lock_acp_context, mutation_response, snapshot_for};
 
 use tauri::State;
 
-use crate::state::{ActiveProjectContext, ActiveProjectError, AppState};
-use sage_acp_protocol::{
-    contract::{ProjectGeneration, SageChatId, SageProjectId},
-    scheduler::RuntimeOwner,
+use crate::state::AppState;
+use sage_acp_service::ipc::{
+    AcpIpcError, AcpMutationResponse, ActivateAcpSessionRequest, CancelAcpTurnRequest,
+    CloseAcpSessionRequest, GetAcpChatPageRequest, SendAcpTurnFailure, SendAcpTurnRequest,
+    StartAcpSessionRequest, SteerAcpTurnRequest,
 };
-use sage_acp_service::{
-    attached_context::AttachedContexts,
-    ipc::{
-        AcpChatPage, AcpFileSnapshotResponse, AcpIpcError, AcpMutationResponse,
-        ActivateAcpSessionRequest, CancelAcpTurnRequest, CloseAcpSessionRequest,
-        GetAcpChatPageRequest, GetAcpFileSnapshotRequest, IntentError, IntentSnapshot,
-        PromptDispatch, SendAcpTurnFailure, SendAcpTurnRequest, StartAcpSessionRequest,
-        SteerAcpTurnRequest, validate_base_intent, validate_cancel_intent, validate_session_intent,
-        validate_steer_intent,
-    },
-    runtime::{HostCancelIntent, HostSteerIntent},
-};
-use sage_acp_store::store::{
-    ActivateSessionCommand, CloseSessionCommand, PrepareTurnCommand, StartSessionCommand,
-    read_snapshot,
-};
+use sage_acp_store::projection::AcpChatPage;
 
 #[tauri::command]
 pub async fn get_acp_chat_page(
@@ -68,6 +60,7 @@ pub async fn get_acp_chat_page(
 ) -> Result<AcpChatPage, AcpIpcError> {
     get_acp_chat_page_inner(&state, request).await
 }
+
 pub(crate) async fn get_acp_chat_page_inner(
     state: &AppState,
     request: GetAcpChatPageRequest,
@@ -99,8 +92,6 @@ pub(crate) async fn get_acp_chat_page_inner(
     Ok(page)
 }
 
-pub(crate) mod file_snapshot;
-
 #[tauri::command]
 pub async fn start_acp_session(
     state: State<'_, AppState>,
@@ -109,8 +100,6 @@ pub async fn start_acp_session(
     start_acp_session_inner(&state, request).await
 }
 
-/// A start that ends needing recovery is driven on in the background, so its
-/// session returns to one the next send starts without the chat being closed.
 #[tauri::command]
 pub async fn activate_acp_session(
     app: tauri::AppHandle,
@@ -132,10 +121,6 @@ pub async fn send_acp_turn(
 ) -> Result<AcpMutationResponse, SendAcpTurnFailure> {
     send_acp_turn_inner(&state, request).await
 }
-
-pub(crate) use session_operations::{
-    cancel_acp_turn_inner, close_acp_session_inner, end_acp_session_inner, steer_acp_turn_inner,
-};
 
 #[tauri::command]
 pub async fn cancel_acp_turn(
@@ -167,216 +152,4 @@ pub async fn end_acp_session(
     request: CloseAcpSessionRequest,
 ) -> Result<AcpMutationResponse, AcpIpcError> {
     end_acp_session_inner(&state, request).await
-}
-
-async fn snapshot_for<'a>(
-    state: &'a AppState,
-    project_id: SageProjectId,
-    generation: ProjectGeneration,
-    chat_id: SageChatId,
-) -> Result<(ActiveProjectContext<'a>, IntentSnapshot), AcpIpcError> {
-    let transition = lock_acp_context(state, &project_id, generation).await?;
-    let snapshot = state
-        .acp
-        .intent_snapshot(project_id, generation, chat_id)
-        .map_err(store_error)?;
-    Ok((transition, snapshot))
-}
-
-async fn lock_acp_context<'a>(
-    state: &'a AppState,
-    project_id: &SageProjectId,
-    generation: ProjectGeneration,
-) -> Result<ActiveProjectContext<'a>, AcpIpcError> {
-    state
-        .lock_active_project(project_id, generation)
-        .await
-        .map_err(|error| match error {
-            ActiveProjectError::GenerationUnavailable => AcpIpcError::RecoveryRequired {
-                message: safe_message("The native project generation is unavailable; reload Sage."),
-            },
-            ActiveProjectError::StaleGeneration => {
-                intent_error(IntentError::StaleProjectGeneration)
-            }
-            ActiveProjectError::ForeignProject => intent_error(IntentError::ForeignProject),
-            ActiveProjectError::Storage => internal_error(),
-        })
-}
-
-fn send_owner(request: &SendAcpTurnRequest) -> (&SageProjectId, ProjectGeneration, &SageChatId) {
-    match request {
-        SendAcpTurnRequest::Session {
-            project_id,
-            project_generation,
-            chat_id,
-            ..
-        }
-        | SendAcpTurnRequest::NewSession {
-            project_id,
-            project_generation,
-            chat_id,
-            ..
-        } => (project_id, *project_generation, chat_id),
-    }
-}
-
-fn validate_send(
-    state: &AppState,
-    request: &SendAcpTurnRequest,
-    snapshot: &IntentSnapshot,
-) -> Result<(), AcpIpcError> {
-    match request {
-        SendAcpTurnRequest::Session {
-            project_id,
-            project_generation,
-            chat_id,
-            expected_projection_revision,
-            session_id,
-            runtime_epoch,
-            attached_context,
-            ..
-        } => {
-            validate_base_intent(
-                project_id,
-                *project_generation,
-                chat_id,
-                *expected_projection_revision,
-                snapshot,
-            )
-            .map_err(intent_error)?;
-            if snapshot.session_id.as_ref() != Some(session_id) {
-                return Err(intent_error(IntentError::ForeignSession));
-            }
-            if snapshot.runtime_epoch != Some(*runtime_epoch) {
-                return Err(intent_error(IntentError::StaleRuntimeEpoch));
-            }
-            validate_attached_context(
-                state,
-                project_id,
-                chat_id,
-                *expected_projection_revision,
-                attached_context,
-            )
-        }
-        SendAcpTurnRequest::NewSession {
-            project_id,
-            project_generation,
-            chat_id,
-            expected_projection_revision,
-            attached_context,
-            ..
-        } => {
-            validate_base_intent(
-                project_id,
-                *project_generation,
-                chat_id,
-                *expected_projection_revision,
-                snapshot,
-            )
-            .map_err(intent_error)?;
-            validate_attached_context(
-                state,
-                project_id,
-                chat_id,
-                *expected_projection_revision,
-                attached_context,
-            )
-        }
-    }
-}
-
-fn validate_attached_context(
-    state: &AppState,
-    project_id: &SageProjectId,
-    chat_id: &SageChatId,
-    expected_revision: sage_acp_protocol::contract::ProjectionRevision,
-    contexts: &AttachedContexts,
-) -> Result<(), AcpIpcError> {
-    if contexts.as_slice().iter().all(|context| {
-        matches!(
-            context,
-            sage_acp_service::attached_context::AttachedContext::BrowserPage(_)
-                | sage_acp_service::attached_context::AttachedContext::BrowserElement(_)
-        )
-    }) {
-        return Ok(());
-    }
-    let connection = state.database.connection();
-    sage_acp_service::transcript_quote::validate_quote_sources(&connection, project_id, contexts)?;
-    let mut statement = connection
-        .prepare("SELECT id FROM project_roots WHERE project_id=?1 ORDER BY ordinal,id LIMIT 9")
-        .map_err(|_| internal_error())?;
-    let roots = statement
-        .query_map([project_id.as_str()], |row| row.get::<_, String>(0))
-        .map_err(|_| internal_error())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|_| internal_error())?;
-    if roots.is_empty() || roots.len() > 8 {
-        return Err(internal_error());
-    }
-    let roots = roots
-        .into_iter()
-        .map(|root| {
-            sage_acp_protocol::contract::SageRootId::parse(root).map_err(|_| internal_error())
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    for context in contexts.as_slice() {
-        let sage_acp_service::attached_context::AttachedContext::DiffLineComment(context) = context
-        else {
-            continue;
-        };
-        let reference = &context.diff_ref;
-        if reference.project_id != project_id.as_str() || reference.chat_id != chat_id.as_str() {
-            return Err(AcpIpcError::InvalidRequest {
-                message: safe_message("Attached context belongs to a different project or Chat."),
-            });
-        }
-        let snapshot = sage_acp_service::service::verify_current_owner(
-            &connection,
-            expected_revision,
-            reference,
-        )
-        .and_then(|()| read_snapshot(&connection, reference, &roots))
-        .map_err(|error| match error {
-            sage_acp_protocol::file_diff::SnapshotReadError::Stale
-            | sage_acp_protocol::file_diff::SnapshotReadError::Unavailable => {
-                AcpIpcError::Conflict {
-                    resource: sage_acp_service::ipc::AcpConflictResource::Session,
-                    message: safe_message(
-                        "Attached context belongs to an unavailable file snapshot.",
-                    ),
-                }
-            }
-            sage_acp_protocol::file_diff::SnapshotReadError::Forbidden => {
-                AcpIpcError::InvalidRequest {
-                    message: safe_message(
-                        "Attached context is not available to the current owner.",
-                    ),
-                }
-            }
-            sage_acp_protocol::file_diff::SnapshotReadError::Corrupt => {
-                AcpIpcError::RecoveryRequired {
-                    message: safe_message("Attached context failed its integrity check."),
-                }
-            }
-        })?;
-        context
-            .validate_line_exists(&snapshot.old_text, &snapshot.new_text)
-            .map_err(|_| AcpIpcError::InvalidRequest {
-                message: safe_message("Attached context line range is outside the saved snapshot."),
-            })?;
-    }
-    Ok(())
-}
-
-pub(super) fn mutation_response(
-    state: &AppState,
-    project_id: SageProjectId,
-    chat_id: SageChatId,
-) -> Result<AcpMutationResponse, AcpIpcError> {
-    state
-        .acp
-        .load_chat_page(project_id, chat_id, None)
-        .map(|projection| AcpMutationResponse { projection })
-        .map_err(store_error)
 }

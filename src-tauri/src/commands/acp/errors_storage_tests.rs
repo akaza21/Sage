@@ -1,6 +1,6 @@
 use super::*;
 use crate::project_registry::create::ProjectCreateStore;
-use crate::workbench_persistence::store::WorkbenchStore;
+use crate::workbench::persistence::store::WorkbenchStore;
 use sage_acp_protocol::{contract::*, intent::BindingId};
 use sage_acp_store::store::{
     StartSessionCommand, commands::sign_in_evidence::RefusalCommand, start_session,

@@ -11,6 +11,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
+use thiserror::Error;
 use tokio::{
     net::TcpStream,
     sync::{Semaphore, watch},
@@ -23,6 +24,22 @@ use tokio_tungstenite::{
         protocol::WebSocketConfig,
     },
 };
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum TransportError {
+    #[error("websocket upgrade failed")]
+    UpgradeFailed,
+    #[error("authentication frame missing")]
+    MissingAuthFrame,
+    #[error("invalid authentication payload")]
+    InvalidAuthPayload,
+    #[error("authentication rejected")]
+    AuthenticationRejected,
+    #[error("session reply send failed")]
+    ReplySendFailed,
+    #[error("handshake timed out")]
+    HandshakeTimedOut,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CloseRequest {
@@ -117,7 +134,6 @@ impl Session {
             if *state != CloseRequest::Pending {
                 return false;
             }
-            // Forwarding must retain the native second-close escape hatch.
             *state = CloseRequest::Forwarded;
             true
         })
@@ -151,7 +167,10 @@ impl Callback for UpgradeGuard<'_> {
     }
 }
 
-pub async fn accept(stream: TcpStream, access: &Access) -> Result<(BridgeSocket, Session), ()> {
+pub async fn accept(
+    stream: TcpStream,
+    access: &Access,
+) -> Result<(BridgeSocket, Session), TransportError> {
     let config = socket_config(256).read_buffer_size(256);
     let handshake = async {
         let mut socket = accept_hdr_async_with_config(
@@ -160,16 +179,18 @@ pub async fn accept(stream: TcpStream, access: &Access) -> Result<(BridgeSocket,
             Some(config),
         )
         .await
-        .map_err(|_| ())?;
+        .map_err(|_| TransportError::UpgradeFailed)?;
         socket.get_mut().begin_authentication();
         let Some(Ok(Message::Text(text))) = socket.next().await else {
-            return Err(());
+            return Err(TransportError::MissingAuthFrame);
         };
-        let credentials: Credentials = serde_json::from_str(&text).map_err(|_| ())?;
+        let credentials: Credentials =
+            serde_json::from_str(&text).map_err(|_| TransportError::InvalidAuthPayload)?;
         let session = {
             let mut pairing = lock(&access.pairing);
-            let session = pairing.authenticate(credentials).map_err(|_| ())?;
-            // Serialize reset with native close admission so a new request is never lost.
+            let session = pairing
+                .authenticate(credentials)
+                .map_err(|_| TransportError::AuthenticationRejected)?;
             access.close_requests.send_replace(CloseRequest::Idle);
             session
         };
@@ -184,13 +205,13 @@ pub async fn accept(stream: TcpStream, access: &Access) -> Result<(BridgeSocket,
         socket
             .send(Message::Text(reply.into()))
             .await
-            .map_err(|_| ())?;
+            .map_err(|_| TransportError::ReplySendFailed)?;
         let socket = HandshakeIo::promote(socket, socket_config(MAX_MESSAGE_BYTES)).await;
         Ok((BridgeSocket(socket), client))
     };
     tokio::time::timeout(Duration::from_secs(2), handshake)
         .await
-        .map_err(|_| ())?
+        .map_err(|_| TransportError::HandshakeTimedOut)?
 }
 
 fn socket_config(message_bytes: usize) -> WebSocketConfig {

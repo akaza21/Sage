@@ -1,9 +1,9 @@
 use super::*;
-use crate::{
-    bindings::codex::CodexDiscoveryDeadline, ipc::GetCodexDiscoveryRequest,
-    runtime::HostSteerIntent,
-};
+use crate::ipc::GetCodexDiscoveryRequest;
+use sage_acp_runtime::HostSteerIntent;
+use sage_binding_codex::CodexDiscoveryDeadline;
 use std::sync::mpsc;
+use std::time::Duration;
 
 #[test]
 fn a_timed_out_account_refresh_leaves_a_streaming_chat_running_until_its_turn_completes() {

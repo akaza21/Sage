@@ -14,13 +14,13 @@ use super::{
     buffered_document, clean_document, conflict_result, external_change_conflict,
     normalized_resource, open_document,
 };
-use crate::editor_persistence::store::EditorBufferStore;
+use crate::editor_runtime::persistence::store::EditorBufferStore;
 use crate::{
-    editor_content::{
+    editor_runtime::content::{
         canonicalize_editor_content, fingerprint, materialize_content,
         reject_oversized_materialized, reject_unsupported_content, validate_line_ending,
     },
-    editor_persistence::PersistedEditorBuffer,
+    editor_runtime::persistence::PersistedEditorBuffer,
 };
 use sage_db::database::Database;
 use sage_domain::{

@@ -370,7 +370,7 @@ pub fn apply(
     attempt: &TitleAttempt,
     raw: &str,
 ) -> Result<Option<sage_acp_protocol::contract::ProjectionRevision>, StoreError> {
-    let Some(title) = crate::chat_title::generated_title(raw) else {
+    let Some(title) = sage_acp_core::chat_title::generated_title(raw) else {
         return Ok(None);
     };
     apply_existing(connection, attempt, &title)
@@ -381,7 +381,7 @@ pub fn apply_existing(
     attempt: &TitleAttempt,
     raw: &str,
 ) -> Result<Option<sage_acp_protocol::contract::ProjectionRevision>, StoreError> {
-    let Some(title) = crate::chat_title::harness_title(raw) else {
+    let Some(title) = sage_acp_core::chat_title::harness_title(raw) else {
         return Ok(None);
     };
     let transaction =
@@ -394,7 +394,7 @@ pub fn apply_existing(
         &transaction,
         attempt.owner.project_id.as_str(),
         attempt.owner.chat_id.as_str(),
-        crate::chat_title::chat_display_title(&title),
+        sage_acp_core::chat_title::chat_display_title(&title),
         now,
     )?;
     let revision = facts::next_projection_revision(

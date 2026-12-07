@@ -1,11 +1,11 @@
-use crate::runtime::SessionCoordinatorError;
+use sage_acp_runtime::SessionCoordinatorError;
 
 use super::CodexLaunchSetupError;
 
 #[derive(Debug, thiserror::Error)]
 pub enum CodexSessionError {
     #[error("the exact Codex binding is unavailable")]
-    Binding(crate::bindings::codex::CodexAdmissionUnavailable),
+    Binding(sage_binding_codex::CodexAdmissionUnavailable),
     #[error("the Codex session intent is stale or foreign")]
     Intent,
     #[error("The pending undo could not be applied; the rewind remains pending.")]
@@ -15,7 +15,7 @@ pub enum CodexSessionError {
     #[error("Codex runtime capacity is occupied")]
     Capacity,
     #[error("{0}")]
-    RepositoryBusy(crate::store::repository_pause::RepositoryPause),
+    RepositoryBusy(sage_acp_store::store::repository_pause::RepositoryPause),
     #[error("runtime capacity is occupied while an idle runtime answers a session control")]
     CapacityAnswering,
     #[error("the harness requires sign-in before it can continue")]
@@ -33,8 +33,8 @@ pub enum CodexSessionError {
 }
 
 impl CodexSessionError {
-    pub fn from_launch_preparation(error: crate::bindings::adapter::AdapterRuntimeError) -> Self {
-        use crate::bindings::adapter::AdapterRuntimeError;
+    pub fn from_launch_preparation(error: sage_acp_core::adapter::AdapterRuntimeError) -> Self {
+        use sage_acp_core::adapter::AdapterRuntimeError;
         match error {
             AdapterRuntimeError::SignInRequired => Self::SignInRequired,
             AdapterRuntimeError::RewindUnavailable => Self::RewindUnavailable,

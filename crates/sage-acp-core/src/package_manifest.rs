@@ -1,4 +1,4 @@
-use std::{fs::File, io::Read, path::Path};
+use std::{fs::File, path::Path};
 
 use serde_json::Value;
 
@@ -26,13 +26,11 @@ pub fn read_bounded_package_manifest(path: &Path) -> Result<Option<Value>, Packa
     if metadata.len() > MAX_MANIFEST_BYTES {
         return Ok(None);
     }
-    let mut bytes = Vec::with_capacity(metadata.len() as usize);
-    file.take(MAX_MANIFEST_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| PackageManifestError::Read)?;
-    if bytes.len() as u64 > MAX_MANIFEST_BYTES {
+    let Some(bytes) = sage_core::bounded_read::read_capped(file, MAX_MANIFEST_BYTES)
+        .map_err(|_| PackageManifestError::Read)?
+    else {
         return Ok(None);
-    }
+    };
     serde_json::from_slice(&bytes)
         .map(Some)
         .map_err(|_| PackageManifestError::Malformed)

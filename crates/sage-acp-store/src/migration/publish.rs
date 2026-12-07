@@ -21,85 +21,14 @@ pub(super) fn recover_or_publish(paths: &MigrationPaths) -> AppResult<bool> {
     match live_class {
         SchemaClass::CurrentV5 => {
             verify_replacement_for(&paths.live, &manifest, SchemaClass::CurrentV5)?;
-            if paths.replacement_stage.exists() {
-                return invalid("published v5 coexists with a replacement stage");
-            }
-            cleanup_retired(paths, &manifest)?;
-            Ok(true)
+            finish_published(paths, &manifest, SchemaClass::CurrentV5)
         }
-        SchemaClass::CurrentV6 => {
+        class
+            if class.has_reached(SchemaClass::CurrentV6)
+                && class != SchemaClass::CurrentV10LegacySessionEvents =>
+        {
             verify_replacement(&paths.live, &manifest)?;
-            if paths.replacement_stage.exists() {
-                return invalid("published v5 coexists with a replacement stage");
-            }
-            cleanup_retired(paths, &manifest)?;
-            Ok(true)
-        }
-        SchemaClass::CurrentV7 => {
-            verify_replacement(&paths.live, &manifest)?;
-            if paths.replacement_stage.exists() {
-                return invalid("published v7 coexists with a replacement stage");
-            }
-            cleanup_retired(paths, &manifest)?;
-            Ok(true)
-        }
-        SchemaClass::CurrentV8 => {
-            verify_replacement(&paths.live, &manifest)?;
-            if paths.replacement_stage.exists() {
-                return invalid("published v8 coexists with a replacement stage");
-            }
-            cleanup_retired(paths, &manifest)?;
-            Ok(true)
-        }
-        SchemaClass::CurrentV9 => {
-            verify_replacement(&paths.live, &manifest)?;
-            if paths.replacement_stage.exists() {
-                return invalid("published v9 coexists with a replacement stage");
-            }
-            cleanup_retired(paths, &manifest)?;
-            Ok(true)
-        }
-        SchemaClass::CurrentV10 => {
-            verify_replacement(&paths.live, &manifest)?;
-            if paths.replacement_stage.exists() {
-                return invalid("published v10 coexists with a replacement stage");
-            }
-            cleanup_retired(paths, &manifest)?;
-            Ok(true)
-        }
-        SchemaClass::CurrentV11
-        | SchemaClass::CurrentV12
-        | SchemaClass::CurrentV13
-        | SchemaClass::CurrentV14
-        | SchemaClass::CurrentV15
-        | SchemaClass::CurrentV16
-        | SchemaClass::CurrentV17
-        | SchemaClass::CurrentV18
-        | SchemaClass::CurrentV19
-        | SchemaClass::CurrentV20
-        | SchemaClass::CurrentV21
-        | SchemaClass::CurrentV22
-        | SchemaClass::CurrentV23
-        | SchemaClass::CurrentResumeLink
-        | SchemaClass::CurrentTitleSource
-        | SchemaClass::CurrentSessionFactsTurnIndex
-        | SchemaClass::CurrentOperationTerminalIndex
-        | SchemaClass::CurrentTurnUndoIntentIndexes
-        | SchemaClass::CurrentImportedHistory
-        | SchemaClass::CurrentSessionCapabilities
-        | SchemaClass::CurrentChildThreadStates
-        | SchemaClass::CurrentPrivateProjects
-        | SchemaClass::CurrentSignInEvidenceIndexes
-        | SchemaClass::CurrentAgentFileWrites
-        | SchemaClass::CurrentCatalogCapabilities
-        | SchemaClass::CurrentTurnUsageLimitReset
-        | SchemaClass::CurrentDelegationAndLimits => {
-            verify_replacement(&paths.live, &manifest)?;
-            if paths.replacement_stage.exists() {
-                return invalid("published current schema coexists with a replacement stage");
-            }
-            cleanup_retired(paths, &manifest)?;
-            Ok(true)
+            finish_published(paths, &manifest, class)
         }
         class if class.is_legacy() => {
             if !paths.replacement_stage.exists() && !paths.retired_live.exists() {
@@ -127,6 +56,27 @@ pub(super) fn recover_or_publish(paths: &MigrationPaths) -> AppResult<bool> {
         }
         _ => invalid("unlisted replacement recovery state"),
     }
+}
+
+fn finish_published(
+    paths: &MigrationPaths,
+    manifest: &ReplacementManifest,
+    live_class: SchemaClass,
+) -> AppResult<bool> {
+    if paths.replacement_stage.exists() {
+        return invalid(match live_class {
+            SchemaClass::CurrentV5 | SchemaClass::CurrentV6 => {
+                "published v5 coexists with a replacement stage"
+            }
+            SchemaClass::CurrentV7 => "published v7 coexists with a replacement stage",
+            SchemaClass::CurrentV8 => "published v8 coexists with a replacement stage",
+            SchemaClass::CurrentV9 => "published v9 coexists with a replacement stage",
+            SchemaClass::CurrentV10 => "published v10 coexists with a replacement stage",
+            _ => "published current schema coexists with a replacement stage",
+        });
+    }
+    cleanup_retired(paths, manifest)?;
+    Ok(true)
 }
 
 fn verify_legacy_prefix(paths: &MigrationPaths, manifest: &ReplacementManifest) -> AppResult<()> {

@@ -1,5 +1,5 @@
 use super::{FixtureError, WireState};
-use crate::fixture::interpreter::field_u64;
+use crate::fixture::step_spec::field_u64;
 use serde_json::Value;
 use std::io::Write;
 

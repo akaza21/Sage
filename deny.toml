@@ -44,6 +44,12 @@ ignore = true
 multiple-versions = "warn"
 deny = [
     { crate = "tauri", wrappers = ["sage", "tauri-plugin-dialog", "tauri-plugin-fs"], reason = "Only the app shell may depend on Tauri" },
+    { crate = "tauri-plugin-dialog", wrappers = ["sage"], reason = "Only the app shell may depend on Tauri plugins" },
+    { crate = "tauri-plugin-fs", wrappers = ["tauri-plugin-dialog"], reason = "Only the app shell or Tauri plugins may depend on tauri-plugin-fs" },
+    { crate = "tauri-runtime", wrappers = ["tauri", "tauri-runtime-wry"], reason = "Only Tauri itself may depend on tauri-runtime" },
+    { crate = "tauri-runtime-wry", wrappers = ["tauri"], reason = "Only Tauri itself may depend on tauri-runtime-wry" },
+    { crate = "wry", wrappers = ["tauri-runtime-wry"], reason = "Only tauri-runtime-wry may depend on wry" },
+    { crate = "tao", wrappers = ["tauri-runtime-wry"], reason = "Only tauri-runtime-wry may depend on tao" },
 ]
 
 [sources]

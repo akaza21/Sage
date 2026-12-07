@@ -103,6 +103,14 @@ pub const PROMPT_INTENT_BYTES: usize = PROMPT_IMAGE_TOTAL_BYTES
     + DISPATCH_BYTES
     + PROMPT_INTENT_OVERHEAD_BYTES;
 
+pub fn byte_size(bytes: usize) -> String {
+    if bytes.is_multiple_of(1024 * 1024) {
+        format!("{} MiB", bytes / (1024 * 1024))
+    } else {
+        format!("{} KiB", bytes / 1024)
+    }
+}
+
 const _: () = assert!(
     PROMPT_FRAME_BYTES > LIMITS.wire.frame_bytes as usize
         && PROMPT_IMAGE_PNG_BYTES <= PROMPT_IMAGE_TOTAL_BYTES

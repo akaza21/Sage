@@ -1,17 +1,18 @@
 use std::time::Instant;
 
-use crate::{
-    process::{LaunchSpec, PlatformSupervisor, TreeCapacityPool, TreeExit},
-    runtime::{RunnerControl, RunnerProcessControl, SessionTreeLease},
-    store::{ActivateSessionCommand, ActivationAbortCategory},
-};
+use sage_acp_core::process::{LaunchSpec, PlatformSupervisor, TreeCapacityPool, TreeExit};
+use sage_acp_runtime::{RunnerControl, RunnerProcessControl, SessionTreeLease};
+use sage_acp_store::store::{ActivateSessionCommand, ActivationAbortCategory};
 
 use super::super::super::{
     CodexLaunchSetupError, CodexSessionError,
     codex_operation::{ActiveCodexOperation, PreparedCodexOperation},
     live_lanes::Lane,
 };
-use super::super::{ActivationAbortIntent, PendingCodexRecovery};
+use super::super::{
+    helpers::{after_launch, map_gate_error},
+    types::{ActivationAbortIntent, PendingCodexRecovery},
+};
 use super::{CodexSharedHostPool, CodexStdin, CodexStdout, transport::RunnerCancellation};
 
 pub(crate) struct AcquiredCodexPipes {
@@ -37,7 +38,7 @@ impl Lane<'_> {
             Ok(gate) => gate,
             Err(error) => {
                 let _ = self.runtime.abandon_start(&abort.owner);
-                return Err(super::super::map_gate_error(error));
+                return Err(map_gate_error(error));
             }
         };
         let lease_epoch = abort.owner.runtime_epoch.get();
@@ -134,7 +135,7 @@ impl Lane<'_> {
                     .unwrap_err());
             }
         };
-        let (operation_deadline, cleanup_deadline) = super::super::after_launch(
+        let (operation_deadline, cleanup_deadline) = after_launch(
             (operation_deadline, cleanup_deadline),
             launch_started.elapsed(),
         );

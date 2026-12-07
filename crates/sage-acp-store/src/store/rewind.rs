@@ -6,8 +6,7 @@ use super::{AdapterStoreOwner, StoreError, facts};
 
 pub mod prompt;
 
-/// Why a turn without a durable native identity can't be a rewind target.
-pub const OLDER_MESSAGES: &str = "Older messages can't be rewound.";
+use sage_acp_core::rewind::OLDER_MESSAGES;
 
 pub fn record_native_turn(
     tx: &Transaction<'_>,

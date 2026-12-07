@@ -204,6 +204,7 @@ fn has_single_hard_link(path: &Path, _metadata: &std::fs::Metadata) -> bool {
         return false;
     };
     let mut information = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: `file` owns a live handle and `information` is a valid, writable out-pointer.
     if unsafe { GetFileInformationByHandle(file.as_raw_handle().cast(), &mut information) } == 0 {
         return false;
     }

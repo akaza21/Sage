@@ -4,20 +4,30 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use crate::{
+use sage_acp_core::{
     process::{TreeExit, ZeroProcessToken},
     redaction::{SafeDiagnostic, SafeStderrDiagnostic},
-    runtime::{ProcessTreeControl, RunnerProcessControl, shared_host::LeaseSlot},
     transport::{FrameWriteOutcome, OutboundFrame},
 };
+use sage_acp_runtime::{ProcessTreeControl, RunnerProcessControl, shared_host::LeaseSlot};
 use sage_process::error::LaunchError;
 
-use super::host::CodexSharedHost;
+use super::host::{AdmittedLease, CodexSharedHost};
 
 pub(super) struct LeasePipes {
     pub(super) stdin: SharedCodexStdin,
     pub(super) stdout: SharedCodexStdout,
     pub(super) control: SharedCodexControl,
+}
+
+impl LeasePipes {
+    pub(super) fn from_admitted(admitted: AdmittedLease) -> Self {
+        Self {
+            stdin: SharedCodexStdin::new(admitted.slot, Arc::clone(&admitted.host), admitted.tx),
+            stdout: SharedCodexStdout::new(admitted.rx),
+            control: SharedCodexControl::new(admitted.slot, admitted.lease_epoch, admitted.host),
+        }
+    }
 }
 
 pub(in crate::service) struct SharedCodexStdin {
@@ -144,7 +154,7 @@ impl ProcessTreeControl for SharedCodexControl {
         self.host.begin_lease_teardown(
             self.slot,
             reason,
-            Some(crate::process::graceful_exit::EXIT_GRACE),
+            Some(sage_acp_core::process::graceful_exit::EXIT_GRACE),
         )
     }
 
@@ -168,7 +178,7 @@ impl ProcessTreeControl for SharedCodexControl {
             self.lease_epoch,
             None,
             None,
-            Instant::now() + crate::process::graceful_exit::close_budget(),
+            Instant::now() + sage_acp_core::process::graceful_exit::close_budget(),
         )
     }
 
@@ -225,7 +235,7 @@ impl RunnerProcessControl for SharedCodexControl {
     }
 
     #[cfg(any(debug_assertions, feature = "diagnostics"))]
-    fn real_tree_control(&self) -> Option<crate::process::TreeControl> {
+    fn real_tree_control(&self) -> Option<sage_acp_core::process::TreeControl> {
         Some(self.host.os_control().clone())
     }
 }

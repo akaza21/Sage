@@ -1,16 +1,14 @@
 use super::fixture::Fixture;
-use crate::store::turn_undo::UndoneThread;
-use crate::{
-    store::{
-        MutationDisposition, PrepareTurnCommand, RestartSessionCommand, StoreError,
-        TurnMutationCommand, harness_turn::open_harness_turn, load_chat_page, prepare_turn,
-        restart_undone_session, unstarted_continuation,
-    },
-    transcript_quote::Prompt,
-};
+use crate::transcript_quote::Prompt;
 use sage_acp_protocol::contract::{
     ClientIntentId, EntityRevision, ProjectGeneration, ProjectionRevision, RuntimeEpoch,
     SageAgentSessionId, SageTurnId,
+};
+use sage_acp_store::store::turn_undo::UndoneThread;
+use sage_acp_store::store::{
+    MutationDisposition, PrepareTurnCommand, RestartSessionCommand, StoreError,
+    TurnMutationCommand, harness_turn::open_harness_turn, load_chat_page, prepare_turn,
+    restart_undone_session, unstarted_continuation,
 };
 
 #[test]
@@ -147,7 +145,7 @@ fn a_session_notice_records_once_on_the_running_epoch_of_a_session_holding_an_un
     fixture.turn("turn-2", 1);
     fixture.undo("turn-2", false);
     let epoch = fixture.epoch() as u64;
-    let notice = |epoch: u64| crate::store::SessionNoticeCommand {
+    let notice = |epoch: u64| sage_acp_store::store::SessionNoticeCommand {
         project_id: fixture.project.clone(),
         chat_id: fixture.chat.clone(),
         session_id: SageAgentSessionId::parse("session-a".to_owned()).unwrap(),
@@ -167,7 +165,7 @@ fn a_session_notice_records_once_on_the_running_epoch_of_a_session_holding_an_un
         now_millis: 61,
     };
     let record = |command| {
-        crate::store::session_notice::record_session_notice(
+        sage_acp_store::store::session_notice::record_session_notice(
             &mut fixture.database.connection(),
             &command,
         )
@@ -225,8 +223,13 @@ fn undo_is_withheld_from_a_turn_the_harness_started_on_its_own() {
 }
 
 fn withheld(fixture: &Fixture, turn: &str) -> bool {
-    crate::store::turn_undo::undo_withheld(&fixture.database.connection(), "session-a", turn, None)
-        .unwrap()
+    sage_acp_store::store::turn_undo::undo_withheld(
+        &fixture.database.connection(),
+        "session-a",
+        turn,
+        None,
+    )
+    .unwrap()
 }
 
 #[test]
@@ -305,10 +308,13 @@ fn a_restart_replaces_the_parked_head_with_a_fresh_one_on_the_same_binding() {
     );
     assert_eq!(row("session-a").0, "closed");
     assert_eq!(
-        crate::store::preceding_session(&fixture.database.connection(), &restarted.session_id)
-            .unwrap()
-            .as_ref()
-            .map(SageAgentSessionId::as_str),
+        sage_acp_store::store::preceding_session(
+            &fixture.database.connection(),
+            &restarted.session_id
+        )
+        .unwrap()
+        .as_ref()
+        .map(SageAgentSessionId::as_str),
         Some("session-a")
     );
     let page = load_chat_page(

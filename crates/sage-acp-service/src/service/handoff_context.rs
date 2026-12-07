@@ -1,10 +1,9 @@
 use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::{
-    attached_context::is_leading_slash_command, projection::TextRole,
-    redaction::text::redact_prose_hiding_paths, store::decode_payload, transcript_quote::Prompt,
-};
+use crate::transcript_quote::Prompt;
+use sage_acp_core::{prompt::is_leading_slash_command, redaction::text::redact_prose_hiding_paths};
 use sage_acp_protocol::intent::NormalizedPayload;
+use sage_acp_store::{projection::TextRole, store::decode_payload};
 
 const MAX_CARRIED_MESSAGES: usize = 12;
 const MAX_ENTRY_BYTES: usize = 1_536;
@@ -77,7 +76,7 @@ fn build_handoff_preamble(
                AND i.origin='primary' AND i.kind IN ('text','userPrompt')
                AND i.payload_bytes <= 262144
                AND ",
-            crate::store::turn_undo::visible_turn!("i.session_id", "i.turn_id"),
+            sage_acp_store::store::turn_undo::visible_turn!("i.session_id", "i.turn_id"),
             " ORDER BY s.ordinal DESC, t.ordinal DESC, i.ordinal DESC LIMIT 24"
         ))
         .ok()?;
@@ -96,7 +95,7 @@ fn build_handoff_preamble(
         if trimmed.is_empty() {
             continue;
         }
-        let clipped = clip_utf8(trimmed, MAX_ENTRY_BYTES);
+        let clipped = sage_core::text::clip_utf8(trimmed, MAX_ENTRY_BYTES);
         let redacted = redact_prose_hiding_paths("handoffContext", clipped, MAX_ENTRY_BYTES)
             .unwrap_or_else(|_| clipped.to_owned());
         entries.push((role, redacted));
@@ -120,7 +119,7 @@ fn build_handoff_preamble(
         let extra = line.len() + if kept.is_empty() { 0 } else { 2 };
         if used + extra > budget {
             if kept.is_empty() {
-                let slice = clip_utf8(&line, budget);
+                let slice = sage_core::text::clip_utf8(&line, budget);
                 kept.push(slice.to_owned());
             }
             break;
@@ -147,15 +146,4 @@ fn extract_text_entry(kind: &str, payload_json: &str) -> Option<(&'static str, S
         }
         _ => None,
     }
-}
-
-fn clip_utf8(text: &str, max_bytes: usize) -> &str {
-    if text.len() <= max_bytes {
-        return text;
-    }
-    let mut end = max_bytes;
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    &text[..end]
 }

@@ -7,7 +7,7 @@ pub mod session_activity;
 pub use browser_operation::BrowserOperationProjection;
 pub use item_roles::{ItemOrigin, TextRole};
 pub use permission_source::PermissionRequestSource;
-pub use sage_acp_core::host::ActivityRole;
+use sage_acp_core::host::ActivityRole;
 pub use session_activity::TurnSessionActivityProjection;
 
 use sage_acp_protocol::{
@@ -192,7 +192,7 @@ pub enum ItemContent {
         summary: SafeText<262144>,
     },
     Plan {
-        entries: BoundedVec<PlanEntry, 128>,
+        entries: BoundedVec<PlanEntry, { sage_acp_protocol::intent::MAX_PLAN_ENTRIES }>,
     },
     CompactionNotice {},
     ToolCall {

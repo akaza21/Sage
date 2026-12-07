@@ -6,7 +6,7 @@ use super::*;
 use crate::project_registry::ProjectRegistryStore;
 use crate::project_registry::create::ProjectCreateStore;
 use crate::state::AppState;
-use crate::workbench_persistence::store::WorkbenchStore;
+use crate::workbench::persistence::store::WorkbenchStore;
 use sage_domain::{
     chat::{ProjectLayoutRequest, WorkbenchTab},
     file_operations::{ResourceTrashOutcome, TrashProjectResourceRequest, TrashResourceKind},

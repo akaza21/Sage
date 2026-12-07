@@ -1,24 +1,29 @@
-use super::*;
+use rusqlite::Connection;
+use sage_core::error::AppResult;
+
+use super::{
+    fingerprint::SchemaClass,
+    step::{InPlaceStep, apply_in_place},
+};
 
 pub(super) const V21: &str = include_str!("../../migrations/021_acp_session_scope.sql");
 
 pub(super) fn apply(connection: &mut Connection) -> AppResult<()> {
-    match fingerprint::classify_connection(connection)? {
-        schema if schema.has_reached(SchemaClass::CurrentV21) => {
-            return Ok(());
-        }
-        SchemaClass::CurrentV20 => {}
-        _ => return invalid("session surfaces require exact schema v20"),
-    }
-    apply_step(connection, 21, V21)?;
-    if fingerprint::classify_connection(connection)? != SchemaClass::CurrentV21 {
-        return invalid("database did not reach exact schema v21");
-    }
-    Ok(())
+    apply_in_place(
+        connection,
+        &InPlaceStep {
+            target: SchemaClass::CurrentV21,
+            version: 21,
+            sql: V21,
+            requires: "session surfaces require exact schema v20",
+            reached: "database did not reach exact schema v21",
+        },
+    )
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::*;
     use super::*;
 
     #[test]

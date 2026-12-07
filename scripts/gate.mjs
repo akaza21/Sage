@@ -58,11 +58,13 @@ console.log(
 
 for (const { name, command, env } of plan) {
   const [cmd, ...cmdArgs] = command;
-  // npx and npm are .cmd shims on Windows, which only a shell starts.
+  // npx and npm are .cmd shims on Windows, which only a shell starts. Avoid
+  // routing cargo through cmd.exe so nextest filter expressions with `|` are
+  // passed verbatim.
   const t0 = Date.now();
   const result = spawnSync(cmd, cmdArgs, {
     cwd: repo,
-    shell: shell && cmd !== "node",
+    shell: shell && (cmd === "npm" || cmd === "npx"),
     encoding: "utf8",
     maxBuffer: 256 * 1024 * 1024,
     env,

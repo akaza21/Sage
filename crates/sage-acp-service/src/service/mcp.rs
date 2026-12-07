@@ -1,5 +1,5 @@
 use super::*;
-use crate::{
+use sage_acp_core::{
     goal::NativeRpcReply,
     mcp::inventory::{McpAuthUrl, McpInventory},
 };
@@ -78,7 +78,7 @@ impl AcpService {
         }
     }
 
-    pub fn set_mcp_notice_sink(&self, sink: crate::mcp::McpNoticeSink) {
+    pub fn set_mcp_notice_sink(&self, sink: sage_acp_core::mcp::McpNoticeSink) {
         for lane in self.lanes() {
             lane.runtime.mcp.set_sink(sink.clone());
         }

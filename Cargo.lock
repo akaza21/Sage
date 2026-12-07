@@ -3235,6 +3235,7 @@ dependencies = [
  "rustls",
  "sage-acp-core",
  "sage-acp-protocol",
+ "sage-acp-runtime",
  "sage-acp-service",
  "sage-acp-store",
  "sage-binding-acp",
@@ -3280,7 +3281,7 @@ dependencies = [
 
 [[package]]
 name = "sage-acp-core"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "libc",
@@ -3289,7 +3290,6 @@ dependencies = [
  "sage-core",
  "sage-db",
  "sage-domain",
- "sage-images",
  "sage-process",
  "sage-project",
  "sage-test-support",
@@ -3309,7 +3309,7 @@ dependencies = [
 
 [[package]]
 name = "sage-acp-protocol"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "sage-core",
  "serde",
@@ -3317,6 +3317,37 @@ dependencies = [
  "sha2",
  "thiserror 2.0.19",
  "uuid",
+]
+
+[[package]]
+name = "sage-acp-runtime"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "rusqlite",
+ "sage-acp-core",
+ "sage-acp-protocol",
+ "sage-acp-store",
+ "sage-binding-acp",
+ "sage-binding-codex",
+ "sage-binding-pi",
+ "sage-core",
+ "sage-db",
+ "sage-domain",
+ "sage-git",
+ "sage-process",
+ "sage-project",
+ "sage-test-fixtures",
+ "sage-test-support",
+ "sage-workspace",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.19",
+ "tokio",
+ "tracing",
+ "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3329,11 +3360,13 @@ dependencies = [
  "rusqlite",
  "sage-acp-core",
  "sage-acp-protocol",
+ "sage-acp-runtime",
  "sage-acp-store",
  "sage-binding-acp",
  "sage-binding-claude",
  "sage-binding-codex",
  "sage-binding-pi",
+ "sage-browser",
  "sage-core",
  "sage-db",
  "sage-domain",
@@ -3358,7 +3391,7 @@ dependencies = [
 
 [[package]]
 name = "sage-acp-store"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "libc",
@@ -3377,7 +3410,6 @@ dependencies = [
  "sha2",
  "thiserror 2.0.19",
  "tracing",
- "unicode-segmentation",
  "uuid",
  "windows-sys 0.61.2",
 ]
@@ -3408,7 +3440,7 @@ dependencies = [
 
 [[package]]
 name = "sage-binding-claude"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "sage-acp-core",
@@ -3459,7 +3491,7 @@ dependencies = [
 
 [[package]]
 name = "sage-binding-pi"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "libc",
  "rusqlite",
@@ -3493,9 +3525,10 @@ dependencies = [
  "csv-core",
  "getrandom 0.3.4",
  "libc",
+ "regex",
  "rusqlite",
+ "sage-acp-core",
  "sage-acp-protocol",
- "sage-acp-service",
  "sage-core",
  "sage-test-support",
  "serde",
@@ -3514,7 +3547,7 @@ dependencies = [
 
 [[package]]
 name = "sage-core"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3524,7 +3557,7 @@ dependencies = [
 
 [[package]]
 name = "sage-db"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "rusqlite",
  "sage-core",
@@ -3533,7 +3566,7 @@ dependencies = [
 
 [[package]]
 name = "sage-dev-bridge"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "futures-util",
@@ -3543,6 +3576,7 @@ dependencies = [
  "serde",
  "serde_json",
  "subtle",
+ "thiserror 2.0.19",
  "tokio",
  "tokio-tungstenite",
  "tracing",
@@ -3550,7 +3584,7 @@ dependencies = [
 
 [[package]]
 name = "sage-domain"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "sage-acp-protocol",
  "serde",
@@ -3558,7 +3592,7 @@ dependencies = [
 
 [[package]]
 name = "sage-git"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "libc",
  "sage-core",
@@ -3576,7 +3610,7 @@ dependencies = [
 
 [[package]]
 name = "sage-images"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "jpeg-decoder",
  "jpeg-encoder",
@@ -3594,7 +3628,7 @@ dependencies = [
 
 [[package]]
 name = "sage-process"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "libc",
  "tokio",
@@ -3603,7 +3637,7 @@ dependencies = [
 
 [[package]]
 name = "sage-project"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "sage-acp-protocol",
  "sage-core",
@@ -3623,23 +3657,31 @@ dependencies = [
 
 [[package]]
 name = "sage-test-fixtures"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "sage-acp-core",
  "sage-acp-protocol",
+ "sage-acp-runtime",
+ "sage-acp-service",
+ "sage-acp-store",
+ "sage-binding-acp",
+ "sage-binding-codex",
+ "sage-binding-pi",
  "sage-core",
  "sage-project",
+ "sage-workspace",
  "serde",
  "serde_json",
  "sha2",
+ "tokio",
  "uuid",
  "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "sage-test-support"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "tokio",
  "tracing",
@@ -3650,7 +3692,7 @@ dependencies = [
 
 [[package]]
 name = "sage-voice"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cpal",
  "earshot",
@@ -3659,12 +3701,13 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "thiserror 2.0.19",
  "tracing",
 ]
 
 [[package]]
 name = "sage-workspace"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "ignore",
  "libc",
@@ -3688,7 +3731,7 @@ dependencies = [
 
 [[package]]
 name = "sage-workspace-notify"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "libc",
  "sage-core",

@@ -6,19 +6,24 @@ use std::{
     time::Duration,
 };
 
-use super::live_recovery::{LiveHostRecovery, LiveHostRecoveryPhase};
+use std::sync::Arc;
+
+use super::super::types::{
+    ActivationAbortIntent, LiveHostRecovery, LiveHostRecoveryPhase, PendingCodexRecovery,
+};
 use super::*;
+use crate::service::{AcpService, CodexSessionError};
 use crate::test_support::ProjectCreateStore;
 use crate::test_support::WorkbenchStore;
 use crate::test_support::runtime::*;
-use crate::{
-    runtime::{DriverMailbox, LiveRunnerHandle},
-    store::{ActivateSessionCommand, StartSessionCommand},
-};
 use sage_acp_protocol::{
     contract::{ClientIntentId, RuntimeEpoch, SageChatId, SageProjectId},
     intent::BindingId,
 };
+use sage_acp_runtime::{
+    CoordinatorActivationJournal, DriverMailbox, LiveRunnerHandle, RuntimeHost,
+};
+use sage_acp_store::store::{ActivateSessionCommand, StartSessionCommand};
 
 #[test]
 fn shutdown_failure_reinserts_exact_recovery_and_retry_releases_capacity() {
@@ -159,7 +164,7 @@ fn releasing_the_chat_completes_a_retained_start_and_leaves_it_sendable() {
 
 async fn activating_session_fixture(
     label: &str,
-) -> (AcpService, RuntimeOwner, crate::runtime::SessionTreeLease) {
+) -> (AcpService, RuntimeOwner, sage_acp_runtime::SessionTreeLease) {
     let database = crate::test_support::open_database(std::path::Path::new(":memory:")).unwrap();
     let root = std::env::current_dir().unwrap().canonicalize().unwrap();
     let project = database.create_project_with_chat(&root).unwrap();
@@ -216,10 +221,10 @@ fn cancel_after_runner_failure_recovers_durable_runtime_then_releases_slot() {
     crate::test_support::block_on(async {
         let (service, owner) = ready_runtime_fixture("observer").await;
 
-        let running = crate::process::launch_fixture_for_test(owner.runtime_epoch.get());
+        let running = sage_acp_core::process::launch_fixture_for_test(owner.runtime_epoch.get());
         let (_, _, control) = running.into_parts();
         let runner = LiveRunnerHandle::new(Arc::new(DriverMailbox::new().unwrap()), control);
-        let host = Arc::new(crate::runtime::RuntimeHost::start(TestRuntime::default()).unwrap());
+        let host = Arc::new(sage_acp_runtime::RuntimeHost::start(TestRuntime::default()).unwrap());
         host.activate(owner.clone()).unwrap();
         service.install_runtime_for_test(owner.clone(), host);
         let prepared = service.codex_gate.prepare_live().unwrap();
@@ -239,7 +244,7 @@ fn cancel_after_runner_failure_recovers_durable_runtime_then_releases_slot() {
         assert!(service.lane_at(0).scheduler.active().is_some());
         assert!(service.lane_at(0).codex_recovery.lock().unwrap().is_some());
         assert!(matches!(
-            service.cancel_codex_turn(crate::runtime::HostCancelIntent {
+            service.cancel_codex_turn(sage_acp_runtime::HostCancelIntent {
                 owner: owner.clone(),
                 turn_id: sage_acp_protocol::contract::SageTurnId::parse("turn-runner-recovery")
                     .unwrap(),
@@ -278,13 +283,13 @@ fn cancel_after_runner_failure_recovers_durable_runtime_then_releases_slot() {
 fn zero_process_runner_failure_is_reclaimed_before_another_live_admission() {
     crate::test_support::block_on(async {
         let (service, owner) = ready_runtime_fixture("zero-process-reclaim").await;
-        let running = crate::process::launch_fixture_for_test(owner.runtime_epoch.get());
+        let running = sage_acp_core::process::launch_fixture_for_test(owner.runtime_epoch.get());
         let (_, _, control) = running.into_parts();
         control
-            .terminate_zero(crate::process::TreeExit::ProtocolFailure)
+            .terminate_zero(sage_acp_core::process::TreeExit::ProtocolFailure)
             .expect("fixture tree reaches zero");
         let runner = LiveRunnerHandle::new(Arc::new(DriverMailbox::new().unwrap()), control);
-        let host = Arc::new(crate::runtime::RuntimeHost::start(TestRuntime::default()).unwrap());
+        let host = Arc::new(sage_acp_runtime::RuntimeHost::start(TestRuntime::default()).unwrap());
         host.activate(owner.clone()).unwrap();
         service.install_runtime_for_test(owner.clone(), host);
         let prepared = service.codex_gate.prepare_live().unwrap();
@@ -317,10 +322,10 @@ fn zero_process_runner_failure_is_reclaimed_before_another_live_admission() {
 fn live_process_runner_failure_remains_capacity_blocked() {
     crate::test_support::block_on(async {
         let (service, owner) = ready_runtime_fixture("live-process-retain").await;
-        let running = crate::process::launch_fixture_for_test(owner.runtime_epoch.get());
+        let running = sage_acp_core::process::launch_fixture_for_test(owner.runtime_epoch.get());
         let (_, _, control) = running.into_parts();
         let runner = LiveRunnerHandle::new(Arc::new(DriverMailbox::new().unwrap()), control);
-        let host = Arc::new(crate::runtime::RuntimeHost::start(TestRuntime::default()).unwrap());
+        let host = Arc::new(sage_acp_runtime::RuntimeHost::start(TestRuntime::default()).unwrap());
         host.activate(owner.clone()).unwrap();
         service.install_runtime_for_test(owner.clone(), host);
         let prepared = service.codex_gate.prepare_live().unwrap();
@@ -337,7 +342,7 @@ fn live_process_runner_failure_remains_capacity_blocked() {
             service
                 .lane_at(0)
                 .reclaim_zero_process_runner_capacity(Instant::now() + Duration::from_millis(50)),
-            Err(crate::runtime::HostError::RecoveryRequired)
+            Err(sage_acp_runtime::HostError::RecoveryRequired)
         ));
         assert!(service.lane_at(0).codex_recovery.lock().unwrap().is_some());
         assert!(service.lane_at(0).scheduler.active().is_some());
@@ -417,7 +422,7 @@ fn effect_unknown_send_retains_the_exact_host_until_bounded_shutdown_without_rep
 fn native_end_proves_zero_process_and_terminalizes_the_exact_runtime() {
     let (service, owner) = crate::test_support::block_on(ready_runtime_fixture("native-end"));
     let host = Arc::new(
-        crate::runtime::RuntimeHost::start_with_shutdown_recovery(
+        sage_acp_runtime::RuntimeHost::start_with_shutdown_recovery(
             TestRuntime::default(),
             Arc::new(SuccessfulShutdownRecovery(owner.runtime_epoch.get())),
         )
@@ -438,7 +443,7 @@ fn native_end_proves_zero_process_and_terminalizes_the_exact_runtime() {
 fn native_end_without_native_proof_refuses_without_mutating_the_runtime() {
     let (service, owner) =
         crate::test_support::block_on(ready_runtime_fixture("native-end-no-proof"));
-    let host = Arc::new(crate::runtime::RuntimeHost::start(TestRuntime::default()).unwrap());
+    let host = Arc::new(sage_acp_runtime::RuntimeHost::start(TestRuntime::default()).unwrap());
     host.activate(owner.clone()).unwrap();
     service.install_runtime_for_test(owner.clone(), Arc::clone(&host));
 
@@ -458,7 +463,7 @@ fn native_end_retries_its_exact_retained_recovery() {
     let (service, owner) = crate::test_support::block_on(ready_runtime_fixture("native-end-retry"));
     let attempts = Arc::new(AtomicUsize::new(0));
     let host = Arc::new(
-        crate::runtime::RuntimeHost::start_with_shutdown_recovery(
+        sage_acp_runtime::RuntimeHost::start_with_shutdown_recovery(
             TestRuntime::default(),
             Arc::new(RetryingShutdownRecovery {
                 attempts: Arc::clone(&attempts),
@@ -491,7 +496,7 @@ fn native_end_preserves_its_terminal_outcome_against_inflight_and_late_config_re
     let (entered_sender, entered_receiver) = std::sync::mpsc::sync_channel(1);
     let (release_sender, release_receiver) = std::sync::mpsc::sync_channel(1);
     let host = Arc::new(
-        crate::runtime::RuntimeHost::start_with_shutdown_recovery(
+        sage_acp_runtime::RuntimeHost::start_with_shutdown_recovery(
             TestRuntime::default(),
             Arc::new(BlockingShutdownRecovery {
                 entered: entered_sender,
@@ -515,7 +520,7 @@ fn native_end_preserves_its_terminal_outcome_against_inflight_and_late_config_re
         service.lane_at(0).forget_stale_owner_recovery(&owner);
         assert!(matches!(
             service.reclaim_zero_process_capacity(Instant::now() + Duration::from_millis(50)),
-            Err(crate::runtime::HostError::RecoveryRequired)
+            Err(sage_acp_runtime::HostError::RecoveryRequired)
         ));
         assert_native_end_in_flight(&service, &owner, &host);
         assert!(service.lane_at(0).scheduler.active().is_some());
@@ -540,7 +545,7 @@ fn shutdown_retry_keeps_native_end_inflight_when_a_runner_fails() {
     let (entered_sender, entered_receiver) = std::sync::mpsc::sync_channel(1);
     let (release_sender, release_receiver) = std::sync::mpsc::sync_channel(1);
     let host = Arc::new(
-        crate::runtime::RuntimeHost::start_with_shutdown_recovery(
+        sage_acp_runtime::RuntimeHost::start_with_shutdown_recovery(
             TestRuntime::default(),
             Arc::new(BlockingShutdownRecovery {
                 entered: entered_sender,
@@ -560,10 +565,10 @@ fn shutdown_retry_keeps_native_end_inflight_when_a_runner_fails() {
             host: Arc::clone(&host),
             phase: LiveHostRecoveryPhase::NativeEnd,
         }));
-    let running = crate::process::launch_fixture_for_test(owner.runtime_epoch.get());
+    let running = sage_acp_core::process::launch_fixture_for_test(owner.runtime_epoch.get());
     let (_, _, control) = running.into_parts();
     control
-        .terminate_zero(crate::process::TreeExit::ProtocolFailure)
+        .terminate_zero(sage_acp_core::process::TreeExit::ProtocolFailure)
         .unwrap();
     let runner = LiveRunnerHandle::new(Arc::new(DriverMailbox::new().unwrap()), control);
 
@@ -599,7 +604,7 @@ fn close_recovery_keeps_live_authority_inflight_when_a_runner_fails() {
     let (entered_sender, entered_receiver) = std::sync::mpsc::sync_channel(1);
     let (release_sender, release_receiver) = std::sync::mpsc::sync_channel(1);
     let host = Arc::new(
-        crate::runtime::RuntimeHost::start(TestRuntime::blocking_close(
+        sage_acp_runtime::RuntimeHost::start(TestRuntime::blocking_close(
             entered_sender,
             release_receiver,
         ))
@@ -612,10 +617,10 @@ fn close_recovery_keeps_live_authority_inflight_when_a_runner_fails() {
         service.close_codex_session(command.clone()),
         Err(CodexSessionError::Recovery)
     ));
-    let running = crate::process::launch_fixture_for_test(owner.runtime_epoch.get());
+    let running = sage_acp_core::process::launch_fixture_for_test(owner.runtime_epoch.get());
     let (_, _, control) = running.into_parts();
     control
-        .terminate_zero(crate::process::TreeExit::ProtocolFailure)
+        .terminate_zero(sage_acp_core::process::TreeExit::ProtocolFailure)
         .unwrap();
     let runner = LiveRunnerHandle::new(Arc::new(DriverMailbox::new().unwrap()), control);
 
@@ -641,7 +646,7 @@ fn close_recovery_keeps_live_authority_inflight_when_a_runner_fails() {
         worker.join().unwrap()
     });
 
-    assert!(matches!(result, Ok(crate::runtime::HostOutcome::Closed)));
+    assert!(matches!(result, Ok(sage_acp_runtime::HostOutcome::Closed)));
     assert!(service.lane_at(0).codex_recovery.lock().unwrap().is_none());
     assert!(service.lane_at(0).runtime.active().is_none());
     service.shutdown_blocking().unwrap();
@@ -672,7 +677,7 @@ fn public_close_retries_managed_shutdown_without_replaying_the_uncertain_effect(
     let trace = Arc::new(std::sync::Mutex::new(OperationTrace::default()));
     let attempts = Arc::new(AtomicUsize::new(0));
     let host = Arc::new(
-        crate::runtime::RuntimeHost::start_with_shutdown_recovery(
+        sage_acp_runtime::RuntimeHost::start_with_shutdown_recovery(
             TestRuntime::scripted(OperationFailure::Send, Arc::clone(&trace)),
             Arc::new(RetryingShutdownRecovery {
                 attempts: Arc::clone(&attempts),
@@ -750,7 +755,7 @@ fn replacement_park_after_host_timeout_uses_zero_token_recovery() {
 
     let timed_out = {
         let host = Arc::clone(&host);
-        let intent = crate::runtime::HostPromptIntent {
+        let intent = sage_acp_runtime::HostPromptIntent {
             command: prepare_turn(&owner),
             access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
         };
@@ -761,7 +766,7 @@ fn replacement_park_after_host_timeout_uses_zero_token_recovery() {
         .unwrap();
     assert!(matches!(
         timed_out.join().unwrap(),
-        Err(crate::runtime::HostError::Deadline)
+        Err(sage_acp_runtime::HostError::Deadline)
     ));
     assert!(host.is_awaiting_exit());
     release_sender.send(()).unwrap();
@@ -854,16 +859,16 @@ fn steer_ack_timeout_keeps_runtime_live_for_an_explicit_retry() {
     );
     host.without_timeout_override(|| {
         host.activate(owner.clone())?;
-        host.send(crate::runtime::HostPromptIntent {
+        host.send(sage_acp_runtime::HostPromptIntent {
             command: prepare_turn(&owner),
             access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
         })
         .map_err(|failure| failure.error)?;
-        Ok::<(), crate::runtime::HostError>(())
+        Ok::<(), sage_acp_runtime::HostError>(())
     })
     .unwrap();
     service.install_runtime_for_test(owner.clone(), Arc::clone(&host));
-    let intent = crate::runtime::HostSteerIntent {
+    let intent = sage_acp_runtime::HostSteerIntent {
         owner: owner.clone(),
         turn_id: sage_acp_protocol::contract::SageTurnId::parse("turn-operation-recovery").unwrap(),
         prompt: crate::transcript_quote::Prompt::new("prompt", "Please steer").unwrap(),
@@ -885,7 +890,7 @@ fn steer_ack_timeout_keeps_runtime_live_for_an_explicit_retry() {
     assert!(service.lane_at(0).codex_recovery.lock().unwrap().is_none());
     assert_eq!(
         host.steer(intent),
-        Ok(crate::runtime::HostOutcome::SteerQueued)
+        Ok(sage_acp_runtime::HostOutcome::SteerQueued)
     );
     assert_eq!(attempts.load(Ordering::SeqCst), 2);
     drop(pending.lock().unwrap().take());
@@ -901,7 +906,7 @@ fn projection_journal_conversion_failure_retains_the_exact_handoff() {
             service.lane_at(0).recover_projection_authorities(
                 &abort,
                 journal,
-                crate::process::ZeroProcessToken::for_test(1),
+                sage_acp_core::process::ZeroProcessToken::for_test(1),
                 host,
                 None,
             ),
@@ -924,7 +929,7 @@ fn projection_zero_proof_conversion_failure_retains_lease_token_and_host() {
             service.lane_at(0).recover_projection_authorities(
                 &abort,
                 journal,
-                crate::process::ZeroProcessToken::for_test(2),
+                sage_acp_core::process::ZeroProcessToken::for_test(2),
                 host,
                 None,
             ),
@@ -1015,7 +1020,7 @@ async fn projection_start_fixture(
 fn effect_unknown_cancel_retains_its_exact_host_without_redispatch() {
     let (service, owner, trace) = service_with_operation_recovery(OperationFailure::Cancel);
     assert!(service.send_codex_turn(prepare_turn(&owner)).is_ok());
-    let intent = crate::runtime::HostCancelIntent {
+    let intent = sage_acp_runtime::HostCancelIntent {
         owner: owner.clone(),
         turn_id: sage_acp_protocol::contract::SageTurnId::parse("turn-operation-recovery").unwrap(),
         client_intent_id: ClientIntentId::new(),
@@ -1077,7 +1082,7 @@ fn shutdown_failure_after_close_retries_shutdown_without_closing_twice() {
     ));
     assert!(matches!(
         service.close_codex_session(command),
-        Ok(crate::runtime::HostOutcome::Closed)
+        Ok(sage_acp_runtime::HostOutcome::Closed)
     ));
     let trace = trace.lock().unwrap();
     assert_eq!(trace.close, 1, "close was repeated after it completed");
@@ -1098,7 +1103,7 @@ fn service_with_operation_recovery(
     let (service, owner) = crate::test_support::block_on(ready_runtime_fixture("operation"));
     let trace = Arc::new(std::sync::Mutex::new(OperationTrace::default()));
     let host = Arc::new(
-        crate::runtime::RuntimeHost::start_with_shutdown_recovery(
+        sage_acp_runtime::RuntimeHost::start_with_shutdown_recovery(
             TestRuntime::scripted(failure, Arc::clone(&trace)),
             Arc::new(SuccessfulShutdownRecovery(owner.runtime_epoch.get())),
         )
@@ -1109,8 +1114,8 @@ fn service_with_operation_recovery(
     (service, owner, trace)
 }
 
-fn close_session(owner: &RuntimeOwner) -> crate::store::CloseSessionCommand {
-    crate::store::CloseSessionCommand {
+fn close_session(owner: &RuntimeOwner) -> sage_acp_store::store::CloseSessionCommand {
+    sage_acp_store::store::CloseSessionCommand {
         project_id: owner.project_id.clone(),
         chat_id: owner.chat_id.clone(),
         expected_projection_revision: sage_acp_protocol::contract::ProjectionRevision::ZERO,
@@ -1126,7 +1131,7 @@ fn native_end_refuses_to_replace_an_existing_recovery() {
     let (service, owner) =
         crate::test_support::block_on(ready_runtime_fixture("native-end-existing"));
     let host = Arc::new(
-        crate::runtime::RuntimeHost::start_with_shutdown_recovery(
+        sage_acp_runtime::RuntimeHost::start_with_shutdown_recovery(
             TestRuntime::default(),
             Arc::new(SuccessfulShutdownRecovery(owner.runtime_epoch.get())),
         )
@@ -1190,7 +1195,7 @@ fn a_refused_sign_in_prompt_settles_its_turn_and_frees_the_lane() {
     let (service, owner, trace) = service_with_operation_recovery(OperationFailure::SignIn);
     insert_sending_turn(&service, &owner);
     let failure = service
-        .send_session_turn(crate::runtime::HostPromptIntent {
+        .send_session_turn(sage_acp_runtime::HostPromptIntent {
             command: prepare_turn(&owner),
             access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
         })
@@ -1202,7 +1207,7 @@ fn a_refused_sign_in_prompt_settles_its_turn_and_frees_the_lane() {
     assert_recovered_runtime_is_cold(&service, &owner);
     assert!(matches!(
         service.cancel_codex_turn(cancel_intent(&owner)),
-        Ok(crate::runtime::HostOutcome::CancelQueued)
+        Ok(sage_acp_runtime::HostOutcome::CancelQueued)
     ));
     service.shutdown_blocking().unwrap();
 }
@@ -1213,29 +1218,29 @@ fn cancel_settles_a_turn_whose_host_failed_closed() {
     insert_sending_turn(&service, &owner);
     let host = service.host_for(&owner).unwrap();
     assert_eq!(
-        host.send(crate::runtime::HostPromptIntent {
+        host.send(sage_acp_runtime::HostPromptIntent {
             command: prepare_turn(&owner),
             access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
         }),
-        Err(crate::prompt_send::PromptSendError::unknown(
-            crate::runtime::HostError::SignInRequired
+        Err(sage_acp_core::prompt_send::PromptSendError::unknown(
+            sage_acp_runtime::HostError::SignInRequired
         ))
     );
     assert!(matches!(
         host.cancel(cancel_intent(&owner)),
-        Err(crate::runtime::HostError::Intent)
+        Err(sage_acp_runtime::HostError::Intent)
     ));
     assert!(matches!(
         service.cancel_codex_turn(cancel_intent(&owner)),
-        Ok(crate::runtime::HostOutcome::CancelQueued)
+        Ok(sage_acp_runtime::HostOutcome::CancelQueued)
     ));
     assert!(turn_state(&service, &owner).is_terminal());
     assert!(service.lane_for(&owner).is_none());
     service.shutdown_blocking().unwrap();
 }
 
-fn cancel_intent(owner: &RuntimeOwner) -> crate::runtime::HostCancelIntent {
-    crate::runtime::HostCancelIntent {
+fn cancel_intent(owner: &RuntimeOwner) -> sage_acp_runtime::HostCancelIntent {
+    sage_acp_runtime::HostCancelIntent {
         owner: owner.clone(),
         turn_id: sage_acp_protocol::contract::SageTurnId::parse("turn-operation-recovery").unwrap(),
         client_intent_id: ClientIntentId::new(),
@@ -1250,7 +1255,7 @@ async fn refused_prompt_recovery_allows_other_async_work_to_progress() {
     let (entered, waiting) = std::sync::mpsc::sync_channel(1);
     let (release, released) = std::sync::mpsc::sync_channel(1);
     let host = Arc::new(
-        crate::runtime::RuntimeHost::start_with_shutdown_recovery(
+        sage_acp_runtime::RuntimeHost::start_with_shutdown_recovery(
             TestRuntime::scripted(OperationFailure::SignIn, trace),
             Arc::new(BlockingShutdownRecovery {
                 entered,
@@ -1273,7 +1278,7 @@ async fn refused_prompt_recovery_allows_other_async_work_to_progress() {
         release.send(()).unwrap();
     });
     let failure = service
-        .send_session_turn(crate::runtime::HostPromptIntent {
+        .send_session_turn(sage_acp_runtime::HostPromptIntent {
             command: prepare_turn(&owner),
             access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
         })
@@ -1346,7 +1351,7 @@ fn idle_runtime_fixture_with(
         complete_a_turn(&service, &owner);
     }
     let host = Arc::new(
-        crate::runtime::RuntimeHost::start_with_shutdown_recovery(
+        sage_acp_runtime::RuntimeHost::start_with_shutdown_recovery(
             runtime,
             Arc::new(SuccessfulShutdownRecovery(owner.runtime_epoch.get())),
         )
@@ -1443,9 +1448,9 @@ fn an_idle_chat_whose_harness_is_answering_a_control_keeps_its_runtime() {
     let fork = {
         let owner = owner.clone();
         std::thread::spawn(move || {
-            host.native_rpc(crate::goal::NativeRpcIntent {
+            host.native_rpc(sage_acp_core::goal::NativeRpcIntent {
                 owner,
-                request: crate::goal::NativeRpcRequest::ForkSession,
+                request: sage_acp_core::goal::NativeRpcRequest::ForkSession,
             })
         })
     };
@@ -1457,10 +1462,10 @@ fn an_idle_chat_whose_harness_is_answering_a_control_keeps_its_runtime() {
     assert_eq!(service.release_idle_runtimes(start + 20 * MINUTE), Some(0));
     assert!(service.lane_for(&owner).is_some());
     let answer = pending.lock().unwrap().take().unwrap();
-    answer.complete(Ok(crate::goal::NativeRpcReply::Rejected));
+    answer.complete(Ok(sage_acp_core::goal::NativeRpcReply::Rejected));
     assert_eq!(
         fork.join().unwrap(),
-        Ok(crate::goal::NativeRpcReply::Rejected),
+        Ok(sage_acp_core::goal::NativeRpcReply::Rejected),
         "the control was answered, not cut off"
     );
     assert_eq!(service.release_idle_runtimes(start + 20 * MINUTE), Some(1));
@@ -1547,8 +1552,8 @@ fn a_chat_shown_again_while_a_sweep_runs_is_kept() {
 #[test]
 fn a_running_background_terminal_keeps_an_idle_runtime_until_it_ends() {
     let terminals = Arc::new(Mutex::new(Ok(
-        crate::goal::NativeRpcReply::BackgroundTerminals(vec![
-            crate::background_terminals::BackgroundTerminal {
+        sage_acp_core::goal::NativeRpcReply::BackgroundTerminals(vec![
+            sage_acp_core::background_terminals::BackgroundTerminal {
                 handle: "7".into(),
                 command: "npm run dev".into(),
                 cwd: None,
@@ -1571,7 +1576,9 @@ fn a_running_background_terminal_keeps_an_idle_runtime_until_it_ends() {
         assert!(service.lane_for(&owner).is_some());
         assert!(runtime_epoch_is_live(&service, &owner));
     }
-    *terminals.lock().unwrap() = Ok(crate::goal::NativeRpcReply::BackgroundTerminals(Vec::new()));
+    *terminals.lock().unwrap() = Ok(sage_acp_core::goal::NativeRpcReply::BackgroundTerminals(
+        Vec::new(),
+    ));
     assert_eq!(service.release_idle_runtimes(start + 31 * MINUTE), Some(1));
     assert!(service.lane_for(&owner).is_none());
     assert!(!runtime_epoch_is_live(&service, &owner));
@@ -1629,7 +1636,8 @@ fn a_running_background_task_on_the_surface_keeps_an_idle_runtime_until_it_ends(
 
 #[test]
 fn a_refused_or_gone_terminal_listing_never_keeps_an_idle_runtime_but_an_unknown_one_does() {
-    use crate::{goal::NativeRpcReply, runtime::HostError};
+    use sage_acp_core::goal::NativeRpcReply;
+    use sage_acp_runtime::HostError;
     for (label, answer, kept) in [
         ("idle-list-refused", Ok(NativeRpcReply::Rejected), false),
         ("idle-list-invalid", Err(HostError::Intent), false),

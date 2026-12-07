@@ -130,3 +130,180 @@ test("measureAreas counts files in a workspace tree and formats delta report", a
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("evaluateRatchet caps growth per area even when the total stays within budget", () => {
+  const baseline = {
+    areas: {
+      "rust-app": { production: 1000, test: 0 },
+      scripts: { production: 1000, test: 0 },
+    },
+    totalProduction: 2000,
+    totalTest: 0,
+  };
+  const shifted = {
+    areas: {
+      "rust-app": { production: 1201, test: 0 },
+      scripts: { production: 799, test: 0 },
+    },
+    totalProduction: 2000,
+    totalTest: 0,
+  };
+  const errors = evaluateRatchet(shifted, baseline).errors;
+  assert.equal(errors.length, 2);
+  assert.match(errors[0], /^rust-app production lines grew by \+201 /u);
+  assert.match(errors[1], /^scripts production lines shrank by -201 /u);
+  // The opt-in admits growth but never a stale (shrunken) area baseline.
+  const allowed = evaluateRatchet(shifted, baseline, { allowIncrease: true });
+  assert.equal(allowed.errors.length, 1);
+  assert.match(allowed.errors[0], /^scripts production lines shrank/u);
+  // Moving Rust lines between rust-app and rust-crates without net Rust growth stays within budget.
+  assert.deepEqual(
+    evaluateRatchet(
+      {
+        areas: {
+          "rust-app": { production: 500, test: 0 },
+          "rust-crates": { production: 2500, test: 0 },
+        },
+        totalProduction: 3000,
+        totalTest: 0,
+      },
+      {
+        areas: {
+          "rust-app": { production: 1000, test: 0 },
+          "rust-crates": { production: 2000, test: 0 },
+        },
+        totalProduction: 3000,
+        totalTest: 0,
+      },
+    ).errors,
+    [],
+  );
+  // Exactly -200 stays within the tolerance.
+  assert.deepEqual(
+    evaluateRatchet(
+      {
+        areas: {
+          "rust-app": { production: 1000, test: 0 },
+          scripts: { production: 800, test: 0 },
+        },
+        totalProduction: 1800,
+        totalTest: 0,
+      },
+      baseline,
+    ).errors,
+    [],
+  );
+  const spread = {
+    areas: {
+      "rust-app": { production: 1150, test: 0 },
+      scripts: { production: 1150, test: 0 },
+    },
+    totalProduction: 2300,
+    totalTest: 0,
+  };
+  const spreadErrors = evaluateRatchet(spread, baseline).errors;
+  assert.equal(spreadErrors.length, 1);
+  assert.match(spreadErrors[0], /^Total production lines grew by \+300/u);
+});
+
+test("splitRustInlineTests moves individually cfg(test)-gated items to test lines", () => {
+  const source = [
+    "pub fn production() {}",
+    "#[cfg(test)]",
+    "use std::fmt;",
+    "#[cfg(test)]",
+    "pub(crate) fn only_for_tests() -> [u8; 2] {",
+    "    [1, 2]",
+    "}",
+    '#[cfg(all(test, feature = "fixture"))]',
+    "static TABLE: Table = Table { rows: &[] };",
+    '#[cfg(any(test, feature = "test-support"))]',
+    "pub fn shared_with_feature() {}",
+    "pub struct After;",
+  ].join("\n");
+  const { production, test: testPart } = splitRustInlineTests(source);
+  assert.match(production, /pub fn production/u);
+  assert.match(production, /shared_with_feature/u);
+  assert.match(production, /pub struct After;/u);
+  assert.doesNotMatch(production, /only_for_tests|TABLE|use std::fmt/u);
+  assert.match(testPart, /only_for_tests/u);
+  assert.match(testPart, /static TABLE: Table = Table \{ rows: &\[\] \};/u);
+});
+
+test("classifyFile counts Rust fixture, test-support, and wire replay trees as test", () => {
+  for (const file of [
+    "crates/sage-acp-service/src/fixture/host/store_bounds.rs",
+    "crates/sage-acp-service/src/test_support/runtime.rs",
+    "crates/sage-binding-pi/src/test_support.rs",
+    "crates/sage-acp-service/src/wire_replay/cases.rs",
+    "crates/sage-acp-service/src/wire_contract_cases.rs",
+    "crates/sage-acp-store/src/store_fixtures.rs",
+    "crates/sage-test-support/src/lib.rs",
+  ]) {
+    assert.deepEqual(
+      classifyFile(file),
+      { area: "rust-crates", kind: "test" },
+      file,
+    );
+  }
+  assert.deepEqual(classifyFile("crates/sage-acp-service/src/fixtureless.rs"), {
+    area: "rust-crates",
+    kind: "production",
+  });
+});
+
+test("measureAreas skips generated files and counts cfg(test)-declared Rust modules as test", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "sage-loc-ratchet-"));
+  try {
+    const crate = path.join(dir, "crates/sage-demo/src");
+    mkdirSync(path.join(crate, "store"), { recursive: true });
+    mkdirSync(path.join(dir, "src"), { recursive: true });
+    writeFileSync(
+      path.join(crate, "lib.rs"),
+      ["pub mod store;", "#[cfg(test)]", "mod fake;", "pub fn run() {}"].join(
+        "\n",
+      ),
+    );
+    writeFileSync(
+      path.join(crate, "store.rs"),
+      [
+        "pub fn open() {}",
+        "#[cfg(test)]",
+        '#[path = "store/cases.rs"]',
+        "mod cases;",
+      ].join("\n"),
+    );
+    // Declared below a cfg(test) module: test-only too.
+    writeFileSync(
+      path.join(crate, "fake.rs"),
+      "mod nested;\npub struct FakeStore;\n",
+    );
+    mkdirSync(path.join(crate, "fake"), { recursive: true });
+    writeFileSync(path.join(crate, "fake/nested.rs"), "pub fn helper() {}\n");
+    writeFileSync(
+      path.join(crate, "store/cases.rs"),
+      "pub fn case_one() {}\npub fn case_two() {}\n",
+    );
+    // Every item is cfg(test): no production code remains.
+    writeFileSync(
+      path.join(crate, "gated.rs"),
+      "#[cfg(test)]\nuse super::run;\n\n#[cfg(test)]\npub fn only() { run(); }\n",
+    );
+    writeFileSync(
+      path.join(crate, "wire.rs"),
+      "// @generated by scripts/harness-wire/codegen.mjs\npub const A: u8 = 1;\npub const B: u8 = 2;\n",
+    );
+    writeFileSync(
+      path.join(dir, "src/table.ts"),
+      "// @generated by a codegen script\nexport const a = 1;\n",
+    );
+    const measured = await measureAreas(dir);
+    // lib.rs: `pub mod store;` + `pub fn run() {}`; store.rs: `pub fn open() {}`.
+    assert.equal(measured.areas["rust-crates"].production, 3);
+    // lib.rs 2 + store.rs 3 + fake.rs 2 + nested 1 + cases 2 + gated 4.
+    assert.equal(measured.areas["rust-crates"].test, 14);
+    assert.equal(measured.areas["frontend-src"].production, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -1,6 +1,6 @@
 use rusqlite::Transaction;
 
-use crate::projection::ActivityRole;
+use sage_acp_core::host::ActivityRole;
 use sage_acp_protocol::{
     contract::{
         EntityRevision, ProjectionRevision, RequiredText, RuntimeEpoch, SageAgentSessionId,

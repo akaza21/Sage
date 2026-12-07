@@ -1,24 +1,22 @@
 use std::{path::PathBuf, sync::Arc};
 
-use crate::{
-    fixture::adapter::FixtureAdapter,
-    ipc::IntentSnapshot,
-    process::{StdinEndpoint, StdoutEndpoint, TreeCapacityPool, TreeControl, TreeExit},
-    runtime::{
-        ActivatedSession, ActivationJournal, BlockingStdoutReader, BoundedThread,
-        CompletedActivationDriverParts, CoordinatorActivationJournal, DriverClock, DriverMailbox,
-        HostPromptIntent, IdleActivationParts, JournalHandle, PreparedProcessWrite,
-        SendCoordinator, SqliteAdapterBatchJournal, SystemDriverClock,
-    },
-    store::{
-        ActivateSessionCommand, CompleteActivationCommand, PrepareTurnCommand, SessionMutation,
-    },
-    transcript_quote::Prompt,
+use crate::{fixture::adapter::FixtureAdapter, ipc::IntentSnapshot, transcript_quote::Prompt};
+use sage_acp_core::process::{
+    StdinEndpoint, StdoutEndpoint, TreeCapacityPool, TreeControl, TreeExit,
 };
 use sage_acp_protocol::{
     contract::{ClientIntentId, ProjectGeneration, RuntimeEpoch, SageChatId, SageProjectId},
     intent::ExternalId,
     scheduler::{RuntimeOwner, Scheduler},
+};
+use sage_acp_runtime::{
+    ActivatedSession, ActivationJournal, BlockingStdoutReader, BoundedThread,
+    CompletedActivationDriverParts, CoordinatorActivationJournal, DriverClock, DriverMailbox,
+    HostPromptIntent, IdleActivationParts, JournalHandle, PreparedProcessWrite, SendCoordinator,
+    SqliteAdapterBatchJournal, SystemDriverClock,
+};
+use sage_acp_store::store::{
+    ActivateSessionCommand, CompleteActivationCommand, PrepareTurnCommand, SessionMutation,
 };
 use sage_db::database::Database;
 
@@ -191,7 +189,7 @@ pub(super) async fn prepare_external_case(
         control,
         owner,
         clock: Arc::new(SystemDriverClock) as Arc<dyn DriverClock>,
-        idle_decoder: crate::transport::IncrementalFrameDecoder::new(),
+        idle_decoder: sage_acp_core::transport::IncrementalFrameDecoder::new(),
     };
     let sends = SendCoordinator::new(
         Arc::new(Authority(IntentSnapshot {

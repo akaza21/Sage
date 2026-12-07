@@ -3,11 +3,13 @@ use super::*;
 use std::{ffi::OsStr, fs};
 
 #[cfg(windows)]
-use crate::{bindings::standard_acp::OpenCodeBindingRegistration, process::RequiredContainment};
+use sage_acp_core::process::RequiredContainment;
 #[cfg(windows)]
 use sage_acp_protocol::contract::{
     ProjectGeneration, RuntimeEpoch, SageAgentSessionId, SageProjectId, SageRootId,
 };
+#[cfg(windows)]
+use sage_binding_acp::OpenCodeBindingRegistration;
 #[cfg(windows)]
 use sage_project::ProjectRootAuthority;
 
@@ -15,15 +17,15 @@ use sage_project::ProjectRootAuthority;
 fn registry_resolves_claude_sdk_and_aliases_legacy_claude_binding() {
     let registry = BindingRegistry::default();
     assert!(matches!(
-        registry.route(crate::bindings::claude::sdk::CLAUDE_SDK_BINDING_ID),
+        registry.route(sage_binding_claude::sdk::CLAUDE_SDK_BINDING_ID),
         Ok(record) if record.harness_id() == "claude-code"
     ));
     assert!(matches!(
-        registry.route(crate::bindings::claude::LEGACY_CLAUDE_BINDING_ID),
+        registry.route(sage_binding_claude::LEGACY_CLAUDE_BINDING_ID),
         Ok(record)
             if record.harness_id() == "claude-code"
                 && record.binding_id()
-                    == crate::bindings::claude::sdk::CLAUDE_SDK_BINDING_ID
+                    == sage_binding_claude::sdk::CLAUDE_SDK_BINDING_ID
     ));
 }
 
@@ -80,7 +82,7 @@ fn opencode_registry_resolution_constructs_an_exact_direct_native_launch() {
             BindingProjectRoot::StandardAcp(super::record_root::StandardAcpProjectRoots::single(
                 project_root,
             )),
-            crate::mcp::McpAdmission::default(),
+            sage_acp_core::mcp::McpAdmission::default(),
         )
         .construct(
             RuntimeEpoch::new(17).expect("epoch"),
@@ -188,7 +190,7 @@ fn opencode_factory_refuses_runtime_drift_immediately_before_launch() {
             BindingProjectRoot::StandardAcp(super::record_root::StandardAcpProjectRoots::single(
                 project_root,
             )),
-            crate::mcp::McpAdmission::default(),
+            sage_acp_core::mcp::McpAdmission::default(),
         )
         .construct(
             RuntimeEpoch::new(18).expect("epoch"),
@@ -199,7 +201,7 @@ fn opencode_factory_refuses_runtime_drift_immediately_before_launch() {
 
     assert!(matches!(
         runtime.launch_spec(),
-        Err(crate::bindings::adapter::AdapterRuntimeError::LaunchUnavailable)
+        Err(sage_acp_core::adapter::AdapterRuntimeError::LaunchUnavailable)
     ));
     fs::remove_dir_all(root).expect("remove root");
 }
@@ -257,12 +259,12 @@ fn admitted_opencode_offers_the_observed_mandatory_session_core() {
 
 #[test]
 fn antigravity_registry_resolution_builds_direct_launch_spec_and_maps_thought_level_effort() {
-    use crate::bindings::standard_acp::{
-        ANTIGRAVITY_BINDING_ID, AntigravityBindingRegistration,
-        custom_executable::write_test_executable,
-    };
     use sage_acp_protocol::contract::{
         ProjectGeneration, RuntimeEpoch, SageAgentSessionId, SageProjectId, SageRootId,
+    };
+    use sage_binding_acp::{
+        ANTIGRAVITY_BINDING_ID, AntigravityBindingRegistration,
+        custom_executable::write_test_executable,
     };
     use sage_domain::harness::ModelOption;
     use sage_project::ProjectRootAuthority;
@@ -328,7 +330,7 @@ fn antigravity_registry_resolution_builds_direct_launch_spec_and_maps_thought_le
             BindingProjectRoot::StandardAcp(super::record_root::StandardAcpProjectRoots::single(
                 project_root,
             )),
-            crate::mcp::McpAdmission::default(),
+            sage_acp_core::mcp::McpAdmission::default(),
         )
         .construct(
             RuntimeEpoch::new(1).expect("epoch"),

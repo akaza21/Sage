@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sage_acp_service::browser::{
+use crate::{
     BrowserAction, BrowserCapability, BrowserCommand, BrowserFailure, BrowserRequest,
     BrowserResult, BrowserScope, ElementHandle, SnapshotNode, ViewportRegion, WaitCondition,
     validate_request,
@@ -221,11 +221,9 @@ impl<P: DevtoolsPort> BrowserCapability for DevtoolsCapability<P> {
                 let (projected_text, nodes) = project(page.nodes)?;
                 let text_cap = sage_core::limits::BROWSER_LIMITS.snapshot_text_bytes;
                 let main_text = match page.fallback_text {
-                    Some(fallback) => sage_acp_service::browser::safe_page_text(
-                        &sage_acp_service::browser::redact_console(&fallback),
-                        text_cap,
-                        true,
-                    ),
+                    Some(fallback) => {
+                        crate::safe_page_text(&crate::redact_console(&fallback), text_cap, true)
+                    }
                     None => projected_text,
                 };
                 let text = combine_snapshot_text(main_text, &page.embedded_text, text_cap);
@@ -292,9 +290,9 @@ impl<P: DevtoolsPort> BrowserCapability for DevtoolsCapability<P> {
                     params.insert("returnByValue".into(), false.into());
                     params.insert(
                         "objectGroup".into(),
-                        sage_acp_service::browser::developer::DEVELOPER_OBJECT_GROUP.into(),
+                        crate::developer::DEVELOPER_OBJECT_GROUP.into(),
                     );
-                    let limit = sage_acp_service::browser::developer::EVALUATE_TIMEOUT_MS;
+                    let limit = crate::developer::EVALUATE_TIMEOUT_MS;
                     let timeout = params
                         .get("timeout")
                         .and_then(serde_json::Value::as_u64)

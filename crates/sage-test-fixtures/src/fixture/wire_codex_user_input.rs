@@ -3,7 +3,7 @@ use std::io::{Read, Write};
 use serde_json::{Value, json};
 
 use super::super::FixtureError;
-use super::{WireState, acp, codex};
+use super::{WireState, acp, wire_io};
 
 const FIRST_REQUEST_ID: u64 = 900;
 const USER_NOTE: &str = "user_note:";
@@ -31,7 +31,7 @@ pub(super) fn emit_request(
         .ok_or(FixtureError::ExpandedLimit)?;
     state.server_requests_sent += 1;
     state.pending_user_input = Some(request_id);
-    codex::emit_json(
+    wire_io::emit_json(
         output,
         state,
         &json!({"jsonrpc":"2.0","id":request_id,"method":"item/tool/requestUserInput","params":{
@@ -46,7 +46,7 @@ pub(super) fn await_answer(
     state: &mut WireState,
 ) -> Result<(), FixtureError> {
     for _ in 0..32 {
-        let frame = codex::read_json_line(input, state)?.ok_or(FixtureError::Io)?;
+        let frame = wire_io::read_json_line(input, state)?.ok_or(FixtureError::Io)?;
         if frame.get("id").is_none() {
             continue;
         }
@@ -79,7 +79,7 @@ pub(super) fn emit_echo(
         .current_turn_id
         .clone()
         .ok_or(FixtureError::InvalidArguments)?;
-    codex::emit_json(
+    wire_io::emit_json(
         output,
         state,
         &json!({"jsonrpc":"2.0","method":"item/agentMessage/delta","params":{

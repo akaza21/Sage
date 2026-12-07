@@ -1,16 +1,22 @@
-use super::*;
+use std::sync::Arc;
+
+use crate::service::{CodexSessionError, codex_operation::ActiveCodexOperation, live_lanes::Lane};
+use sage_acp_runtime::{CoordinatorActivationJournal, RuntimeHost, ZeroProcessProof};
+use sage_acp_store::store::ActivationAbortCategory;
+
+use super::types::{ActivationAbortIntent, PendingCodexRecovery};
 
 impl Lane<'_> {
     pub(super) fn recover_projection_authorities(
         &self,
         abort: &ActivationAbortIntent,
         journal: CoordinatorActivationJournal,
-        token: crate::process::ZeroProcessToken,
+        token: sage_acp_core::process::ZeroProcessToken,
         host: Arc<RuntimeHost>,
         active: Option<ActiveCodexOperation>,
     ) -> Result<(), CodexSessionError> {
         if let Some(active) = active {
-            active.settle(Err(crate::bindings::codex::CodexDiscoveryRunError::Cleanup));
+            active.settle(Err(sage_binding_codex::CodexDiscoveryRunError::Cleanup));
         }
         let _ = self.runtime.mark_recovery(&abort.owner);
         let lease = match journal.into_recovery_lease() {

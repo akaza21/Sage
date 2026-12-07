@@ -1,27 +1,29 @@
-use super::*;
+use rusqlite::Connection;
+use sage_core::error::AppResult;
 
-/// The schema version that records each chat title's source. The migration's
-/// file name carries the same number; nothing else names it.
+use super::{
+    fingerprint::SchemaClass,
+    step::{InPlaceStep, apply_in_place},
+};
 pub(super) const VERSION: u32 = 25;
 pub(super) const SQL: &str = include_str!("../../migrations/025_chat_title_source.sql");
 
 pub(super) fn apply(connection: &mut Connection) -> AppResult<()> {
-    match fingerprint::classify_connection(connection)? {
-        schema if schema.has_reached(SchemaClass::CurrentTitleSource) => {
-            return Ok(());
-        }
-        SchemaClass::CurrentResumeLink => {}
-        _ => return invalid("chat title sources require the exact session resume link schema"),
-    }
-    apply_step(connection, VERSION, SQL)?;
-    if fingerprint::classify_connection(connection)? != SchemaClass::CurrentTitleSource {
-        return invalid("database did not reach the exact chat title source schema");
-    }
-    Ok(())
+    apply_in_place(
+        connection,
+        &InPlaceStep {
+            target: SchemaClass::CurrentTitleSource,
+            version: VERSION,
+            sql: SQL,
+            requires: "chat title sources require the exact session resume link schema",
+            reached: "database did not reach the exact chat title source schema",
+        },
+    )
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::*;
     use super::*;
 
     fn resume_link_with_chats() -> Connection {

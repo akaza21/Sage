@@ -1,8 +1,10 @@
 [package]
 name = "sage-git"
 description = "Sage's Git: the contained Git CLI runner, repository config admission, and Source Control reads and mutations."
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [lib]

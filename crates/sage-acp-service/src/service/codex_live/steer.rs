@@ -1,10 +1,8 @@
-use crate::runtime::{HostOutcome, HostSteerIntent};
 use sage_acp_protocol::intent::BindingId;
+use sage_acp_runtime::{HostOutcome, HostSteerIntent};
 
-use super::live_recovery::LiveHostRecoveryPhase;
-use super::{CodexSessionError, map_slot_error};
-use crate::service::SessionDispatchError;
-use crate::service::{AcpService, live_lanes::Lane};
+use super::{helpers::map_slot_error, types::LiveHostRecoveryPhase};
+use crate::service::{AcpService, CodexSessionError, SessionDispatchError, live_lanes::Lane};
 
 impl AcpService {
     pub fn dispatch_session_steer(

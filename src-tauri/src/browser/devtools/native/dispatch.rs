@@ -54,7 +54,7 @@ pub(crate) fn dispatch_developer(
     capability: &mut NativeDevtools,
     request: &BrowserRequest,
     permit: BrowserDispatchPermit,
-    scope: sage_acp_service::browser::attachment::DeveloperScope,
+    scope: sage_browser::attachment::DeveloperScope,
 ) -> Result<PendingBrowserResult, BrowserFailure> {
     let work = super::super::developer_session::Session::acquire(
         &capability.port_mut().transport.webview,

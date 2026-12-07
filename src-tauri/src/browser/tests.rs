@@ -1,8 +1,8 @@
 use super::*;
 use crate::project_registry::ProjectRegistryStore;
 use crate::project_registry::create::ProjectCreateStore;
-use crate::workbench_persistence::bootstrap::BrowserTabNumberStore;
-use crate::workbench_persistence::store::WorkbenchStore;
+use crate::workbench::persistence::bootstrap::BrowserTabNumberStore;
+use crate::workbench::persistence::store::WorkbenchStore;
 
 use sage_domain::chat::ProjectLayoutRequest;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -401,7 +401,7 @@ fn failed_history_retry_stops_loading_without_publishing_wrong_origin() {
     assert!(snapshot.error.is_some());
     assert!(tabs.take_fallback("browser-1").is_none());
     assert_eq!(
-        tabs.entries["browser-1"].committed_url.as_deref(),
+        tabs.entries["browser-1"].nav.committed_url.as_deref(),
         Some("https://c.example/")
     );
     assert!(tabs.openable_url("browser-1").is_err());
@@ -462,7 +462,8 @@ fn committed_tab(urls: &[&str]) -> BrowserTabs<usize> {
 fn navigation_that_became_a_download_keeps_the_previous_page() {
     let mut tabs = committed_tab(&["https://a.example/", "https://a.example/files"]);
     assert!(tabs.set_document_title("browser-1", "https://a.example/files", "Files"));
-    tabs.entries.get_mut("browser-1").unwrap().favicon = Some("data:image/png;base64,AA".into());
+    tabs.entries.get_mut("browser-1").unwrap().nav.favicon =
+        Some("data:image/png;base64,AA".into());
     let before = tabs.snapshot("browser-1").unwrap();
     assert!(tabs.start_navigation("browser-1", 3, "https://a.example/report.pdf"));
     assert!(tabs.start_navigation("browser-1", 4, "https://a.example/report.pdf"));
@@ -945,7 +946,7 @@ fn assert_moved_with_error(tabs: &BrowserTabs<usize>, reason: &str) {
     assert_eq!(after.error, Some(reason));
     assert_ne!(after.title.as_deref(), Some("Bank"));
     assert_eq!(
-        tabs.entries["browser-1"].committed_url.as_deref(),
+        tabs.entries["browser-1"].nav.committed_url.as_deref(),
         Some("https://evil.example/")
     );
     assert!(tabs.openable_url("browser-1").is_err());

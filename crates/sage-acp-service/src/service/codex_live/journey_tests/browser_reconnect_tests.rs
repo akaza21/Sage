@@ -1,19 +1,17 @@
 use super::*;
-use crate::{
-    browser::{
-        BrowserCapability, BrowserCommand, BrowserFailure, BrowserRequest, BrowserScope,
-        FakeBrowserCapability,
-        mcp::{
-            BrowserMcpError, BrowserMcpServer, BrowserMcpToken,
-            transport::{self, BrowserMcpSessionState, MessagePipe},
-        },
-        permission::{
-            BrowserAuthority, BrowserCapabilityDispatch, BrowserDispatchPermit,
-            BrowserPermissionChoice, BrowserPermissionDecider, BrowserPermissionGate,
-            BrowserPermissionPrompt, PendingBrowserResult,
-        },
+use sage_acp_store::store::{AcpStore, DatabaseAcpStore, StoreCommit, StoreError, StoreMutation};
+use sage_browser::{
+    BrowserCapability, BrowserCommand, BrowserFailure, BrowserRequest, BrowserScope,
+    FakeBrowserCapability,
+    mcp::{
+        BrowserMcpError, BrowserMcpServer, BrowserMcpToken,
+        transport::{self, BrowserMcpSessionState, MessagePipe},
     },
-    store::{AcpStore, DatabaseAcpStore, StoreCommit, StoreError, StoreMutation},
+    permission::{
+        BrowserAuthority, BrowserCapabilityDispatch, BrowserDispatchPermit,
+        BrowserPermissionChoice, BrowserPermissionDecider, BrowserPermissionGate,
+        BrowserPermissionPrompt, PendingBrowserResult,
+    },
 };
 use std::sync::{
     Arc,

@@ -1,8 +1,3 @@
-#![allow(
-    clippy::print_stderr,
-    reason = "tests print skip notices into captured test output"
-)]
-
 use super::*;
 
 #[cfg(windows)]
@@ -35,7 +30,6 @@ fn stored_root_rejects_case_sensitive_junction_substitution() {
         .arg("enable")
         .output()
         .expect("run fsutil to measure case-sensitivity support");
-    // fsutil can return success even when setting the flag was denied.
     use std::{
         mem::size_of,
         os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
@@ -64,7 +58,6 @@ fn stored_root_rejects_case_sensitive_junction_substitution() {
         std::io::Error::last_os_error()
     );
     drop(directory);
-    // FILE_CS_FLAG_CASE_SENSITIVE_DIR is not exported by windows-sys.
     const CASE_SENSITIVE_DIR: u32 = 1;
     if info.Flags & CASE_SENSITIVE_DIR == 0 {
         eprintln!(

@@ -120,7 +120,7 @@ mod browser_mcp {
         state::AppState,
     };
     use sage_acp_core::mcp::McpAdmission;
-    use sage_acp_service::browser::mcp::{
+    use sage_browser::mcp::{
         BrowserMcpServer,
         transport::{BrowserMcpPipeHost, BrowserMcpSessionState},
     };

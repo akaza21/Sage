@@ -1,7 +1,7 @@
 use std::time::Instant;
 
 use crate::project_registry::create::ProjectCreateStore;
-use crate::workbench_persistence::store::WorkbenchStore;
+use crate::workbench::persistence::store::WorkbenchStore;
 use crate::{
     commands::acp::{
         activate_acp_session_inner, cancel_acp_turn_inner, close_acp_session_inner,
@@ -16,12 +16,12 @@ use sage_acp_protocol::{
     lifecycle::TurnState,
     scheduler::RuntimeOwner,
 };
+use sage_acp_runtime::HostState;
 use sage_acp_service::{
     ipc::{
         ActivateAcpSessionRequest, CancelAcpTurnRequest, CloseAcpSessionRequest,
         GetAcpChatPageRequest, SendAcpTurnRequest, StartAcpSessionRequest,
     },
-    runtime::HostState,
     service::{
         CHARACTERIZATION_BINDING_ID, CharacterizationArtifact, CharacterizationBinding,
         CharacterizationCase, CharacterizationError,

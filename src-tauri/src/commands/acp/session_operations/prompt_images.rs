@@ -1,19 +1,20 @@
-//! Composer images on a native prompt. A session that advertises the standard
-//! ACP image prompt capability receives them as image content blocks read from
-//! the owner-bound image artifact store; every other send refuses them before
-//! anything is prepared or dispatched.
 use std::sync::Arc;
 
-use super::*;
-use sage_acp_protocol::{contract::SageAgentSessionId, intent::ImageMediaType};
+use crate::state::AppState;
+use sage_acp_core::prompt_images::{
+    ImagePreview, ImageRefusal, PromptImage, PromptImages, admit_sizes,
+};
+use sage_acp_protocol::{
+    contract::{SageAgentSessionId, SageChatId, SageProjectId},
+    intent::ImageMediaType,
+};
 use sage_acp_service::{
-    attached_context::{
-        AttachedContext,
-        files::images::{ImagePreview, ImageRefusal, PromptImage, PromptImages, admit_sizes},
-    },
-    ipc::AcpUnavailableReason,
+    attached_context::{AttachedContext, AttachedContexts},
+    ipc::{AcpIpcError, AcpUnavailableReason},
     transcript_quote::Prompt,
 };
+
+use super::super::errors::{internal_error, safe_message, store_error};
 use sage_core::limits::{
     ECHOED_PROMPT_IMAGE_TOTAL_BYTES, IMAGE_PREVIEW_BYTES, PROMPT_IMAGE_COUNT,
     PROMPT_IMAGE_TOTAL_BYTES,
@@ -38,7 +39,6 @@ fn unsupported() -> AcpIpcError {
     }
 }
 
-/// Page elements must pass admission on every send target.
 pub(super) fn admit_elements(contexts: &AttachedContexts) -> Result<(), AcpIpcError> {
     sage_acp_service::attached_context::admit_browser_elements(contexts).map_err(|refusal| {
         AcpIpcError::InvalidRequest {
@@ -47,7 +47,6 @@ pub(super) fn admit_elements(contexts: &AttachedContexts) -> Result<(), AcpIpcEr
     })
 }
 
-/// A send that has no started session to ask, or a Steer, cannot carry images.
 pub(super) fn image_input_block(contexts: &AttachedContexts) -> Result<(), AcpIpcError> {
     if !requested(contexts).is_empty() {
         return Err(unsupported());
@@ -55,9 +54,6 @@ pub(super) fn image_input_block(contexts: &AttachedContexts) -> Result<(), AcpIp
     admit_elements(contexts)
 }
 
-/// Admits the prompt's images against the session's negotiated capability and
-/// the `limits.rs` bounds, then reads their verified bytes into the prompt.
-/// Returns the artifact ids to retire once the prompt is handed over.
 pub(super) async fn attach(
     state: &AppState,
     prompt: &mut Prompt,
@@ -92,8 +88,6 @@ pub(super) async fn attach(
         chat_id.as_str(),
         &images,
     )?;
-    // Decoding and re-encoding take a blocking thread, not the async runtime,
-    // and an image-work permit shared with uploads (`IMAGE_WORK_PERMITS`).
     let permit = sage_images::image_work_permit().await;
     let normalized = tauri::async_runtime::spawn_blocking(move || normalize(stored, bounds))
         .await
@@ -111,8 +105,6 @@ pub(super) async fn attach(
         .collect())
 }
 
-/// Codex and Pi repeat each prompt image in their own events, so their
-/// images are normalised to, and admitted against, the echoed bound.
 fn prompt_bounds(binding_id: &str) -> (sage_images::Bounds, usize) {
     use sage_binding_codex::CODEX_BINDING_ID;
     use sage_binding_pi::native_admission::PI_BINDING_ID;
@@ -126,7 +118,6 @@ fn prompt_bounds(binding_id: &str) -> (sage_images::Bounds, usize) {
     }
 }
 
-/// A refusal built from the `limits.rs` numbers.
 fn text(message: String) -> sage_acp_protocol::contract::SafeText<8192> {
     sage_acp_protocol::contract::SafeText::new("message", message)
         .unwrap_or_else(|_| safe_message("The attached images cannot be sent."))
@@ -146,7 +137,6 @@ fn gone() -> AcpIpcError {
     }
 }
 
-/// The verified, owner-bound stored bytes of each image.
 fn load(
     database: &sage_db::database::Database,
     project_id: &str,
@@ -165,8 +155,6 @@ fn load(
         .collect()
 }
 
-/// Each image as the prompt sends it: at most `PROMPT_IMAGE_EDGE_PX` on the
-/// long edge and the harness's image bound, with a transcript preview.
 fn normalize(
     stored: Vec<(ImageMediaType, Vec<u8>)>,
     bounds: sage_images::Bounds,
@@ -225,7 +213,6 @@ fn read(
     )
 }
 
-/// Best effort: a failed retirement only delays cleanup to the next start.
 pub(super) fn retire(
     state: &AppState,
     project_id: &SageProjectId,

@@ -8,23 +8,16 @@ use uuid::Uuid;
 
 use crate::test_support::ProjectCreateStore;
 use crate::{
-    bindings::adapter::{AdapterCommand, EgressResolution, HarnessAdapter},
     fixture::{
         adapter::FixtureAdapter,
         generated_cases::FrozenCase,
         test_support::{FixtureDeadline, JournalCleanup},
     },
     ipc::{IntentSnapshot, ProjectionChangedV1},
-    recovery::recover_after_restart,
-    runtime::{
-        JournalHandle, PrepareDispatch, ProjectIntentAuthority, ProjectionPublishError,
-        ProjectionPublishStatus, ProjectionPublisher, SendCoordinator, SessionCoordinator,
-    },
-    store::{
-        ActivateSessionCommand, CompleteActivationCommand, DatabaseAcpStore, PrepareTurnCommand,
-        SendObservation, StartSessionCommand, load_chat_page,
-    },
     transcript_quote::Prompt,
+};
+use sage_acp_core::{
+    adapter::{AdapterCommand, EgressResolution, HarnessAdapter},
     transport::FrameWriteOutcome,
 };
 use sage_acp_protocol::{
@@ -35,6 +28,17 @@ use sage_acp_protocol::{
     intent::{CapabilitySnapshotV1, ExternalId},
     lifecycle::DeliveryState,
     scheduler::Scheduler,
+};
+use sage_acp_runtime::{
+    JournalHandle, PrepareDispatch, ProjectIntentAuthority, ProjectionPublishError,
+    ProjectionPublishStatus, ProjectionPublisher, SendCoordinator, SessionCoordinator,
+};
+use sage_acp_store::{
+    recovery::recover_after_restart,
+    store::{
+        ActivateSessionCommand, CompleteActivationCommand, DatabaseAcpStore, PrepareTurnCommand,
+        SendObservation, StartSessionCommand, load_chat_page,
+    },
 };
 use sage_db::database::Database;
 
@@ -257,7 +261,7 @@ fn observe_partial_write(case: &FrozenCase) -> Value {
 
 fn write_fixture_frame(
     output: &mut InjectedFailureWriter,
-    frame: &crate::transport::OutboundFrame,
+    frame: &sage_acp_core::transport::OutboundFrame,
 ) -> FrameWriteOutcome {
     let mut written = 0usize;
     for bytes in [frame.payload(), b"\n".as_slice()] {

@@ -1,6 +1,6 @@
 use super::*;
-use crate::runtime::EgressTransport;
 use sage_acp_protocol::lifecycle::ItemLifecycle;
+use sage_acp_runtime::EgressTransport;
 
 pub(super) fn dialog(id: &str, method: &str) -> Value {
     json!({"type":"extension_ui_request","id":id,"method":method,"options":[]})
@@ -183,12 +183,12 @@ struct FailedIdleWrite(bool);
 impl EgressTransport for FailedIdleWrite {
     fn write(
         &mut self,
-        _: &crate::transport::OutboundFrame,
-    ) -> crate::transport::FrameWriteOutcome {
+        _: &sage_acp_core::transport::OutboundFrame,
+    ) -> sage_acp_core::transport::FrameWriteOutcome {
         if self.0 {
-            crate::transport::FrameWriteOutcome::DeliveryUnknown { bytes_written: 1 }
+            sage_acp_core::transport::FrameWriteOutcome::DeliveryUnknown { bytes_written: 1 }
         } else {
-            crate::transport::FrameWriteOutcome::ZeroByteFailure
+            sage_acp_core::transport::FrameWriteOutcome::ZeroByteFailure
         }
     }
 }
@@ -205,7 +205,7 @@ async fn idle_dialog_cancellation_write_failures_require_teardown_before_and_bet
             activation
                 .parts
                 .accept_idle_batch(batch, &mut FailedIdleWrite(unknown)),
-            Err(crate::runtime::AdapterPumpError::TeardownRequired)
+            Err(sage_acp_runtime::AdapterPumpError::TeardownRequired)
         ));
         assert!(
             activation
@@ -227,7 +227,7 @@ async fn idle_dialog_cancellation_write_failures_require_teardown_before_and_bet
                 &mut FailedIdleWrite(unknown)
             )
             .await,
-            Err(crate::runtime::AdapterPumpError::TeardownRequired)
+            Err(sage_acp_runtime::AdapterPumpError::TeardownRequired)
         ));
         assert_eq!(fixture.item_count(), 0);
         let mut transport = Capture::default();

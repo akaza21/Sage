@@ -1,12 +1,12 @@
 use std::sync::Arc;
 
-use crate::bindings::{
-    claude::sdk::{CLAUDE_SDK_BINDING_ID, ClaudeSdkBindingRegistration, ClaudeSdkRuntimeFactory},
-    runtime::RuntimeFactory,
-};
+use sage_acp_core::runtime::RuntimeFactory;
 use sage_acp_protocol::{
     contract::{RequiredText, SchemaVersionV1},
     intent::CapabilitySnapshotV1,
+};
+use sage_binding_claude::sdk::{
+    CLAUDE_SDK_BINDING_ID, ClaudeSdkBindingRegistration, ClaudeSdkRuntimeFactory,
 };
 
 use super::{
@@ -27,7 +27,7 @@ pub(super) fn record(registration: Arc<ClaudeSdkBindingRegistration>) -> Binding
         turn_dispatch: crate::service::AcpService::send_session_turn,
         cancel_dispatch: crate::service::AcpService::cancel_session_turn,
         close_dispatch: crate::service::AcpService::close_session,
-        launch_effort: Some(crate::bindings::claude::sdk::launch_effort_option),
+        launch_effort: Some(sage_binding_claude::sdk::launch_effort_option),
         model_provider: ModelProvider::ClaudeAdapter,
         auth_provider: AuthProvider::Claude,
     }
@@ -35,8 +35,8 @@ pub(super) fn record(registration: Arc<ClaudeSdkBindingRegistration>) -> Binding
 
 #[cfg(all(windows, feature = "fixture", debug_assertions))]
 pub(super) fn fixture_record(
-    selection: crate::core::fixture_selection::FixtureSelection,
-) -> Result<BindingRecord, crate::bindings::adapter::AdapterRuntimeError> {
+    selection: sage_acp_core::fixture_selection::FixtureSelection,
+) -> Result<BindingRecord, sage_acp_core::adapter::AdapterRuntimeError> {
     let registration = ClaudeSdkBindingRegistration::desktop_fixture(selection)?;
     let mut record = record(Arc::new(registration));
     record.auth_provider = AuthProvider::None;
@@ -46,7 +46,7 @@ pub(super) fn fixture_record(
 fn launch_factory(
     binding: AdmittedBinding,
     root: BindingProjectRoot,
-    mcp: crate::mcp::McpAdmission,
+    mcp: sage_acp_core::mcp::McpAdmission,
 ) -> Box<dyn RuntimeFactory> {
     let (AdmittedBinding::ClaudeSdk(binding), BindingProjectRoot::Claude(root)) = (binding, root)
     else {
@@ -78,7 +78,7 @@ fn ceiling(version: &str) -> Result<CapabilitySnapshotV1, RegistryAdmissionUnava
         close_session: false,
         prompt: true,
         cancel: true,
-        rewind: crate::bindings::claude::sdk::rewind_capability(version),
+        rewind: sage_binding_claude::sdk::rewind_capability(version),
         native_session_compact: true,
         native_session_import: false,
         native_review: false,
@@ -107,7 +107,7 @@ pub(super) fn launch_models(
     registration: &ClaudeSdkBindingRegistration,
     probe: bool,
 ) -> Option<Vec<sage_domain::harness::ModelOption>> {
-    use crate::bindings::claude::sdk;
+    use sage_binding_claude::sdk;
     let binding = registration.admitted()?;
     if probe {
         sdk::probed_models(&binding)

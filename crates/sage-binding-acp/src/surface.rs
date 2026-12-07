@@ -1,5 +1,3 @@
-pub use command_list::surface::update_commands;
-pub use sage_acp_core::command_list;
 #[cfg(test)]
 use serde_json::Value;
 

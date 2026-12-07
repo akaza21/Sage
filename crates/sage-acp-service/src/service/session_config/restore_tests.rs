@@ -3,21 +3,18 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Value, json};
 
 use super::*;
-use crate::{
-    bindings::adapter::AdapterRuntimeError,
-    runtime::{
-        ConfigCompletionSink, HostCancelIntent, HostCloseIntent, HostError, HostPromptIntent,
-        PromptWrite, RuntimeEngine, RuntimeHost,
-    },
-    session_config::{ConfigChannel, choices},
-    store::AdapterTurnCursor,
-};
+use sage_acp_core::{adapter::AdapterRuntimeError, config_channel::ConfigChannel};
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId},
     session_config::{
         ConfigId, ConfigKind, ConfigMutation, ConfigRevision, ConfigValue, SessionConfig,
     },
 };
+use sage_acp_runtime::{
+    ConfigCompletionSink, HostCancelIntent, HostCloseIntent, HostError, HostPromptIntent,
+    PromptWrite, RuntimeEngine, RuntimeHost,
+};
+use sage_acp_store::{session_config::choices, store::AdapterTurnCursor};
 
 struct InMemoryConfigRuntime {
     owner: RuntimeOwner,
@@ -818,7 +815,7 @@ fn a_change_that_needs_recovery_is_reported_instead_of_the_prompt_being_sent() {
     agent.lock().unwrap().fail = Some(HostError::RecoveryRequired);
     let failure = service
         .send_session_turn(HostPromptIntent {
-            command: crate::store::PrepareTurnCommand {
+            command: sage_acp_store::store::PrepareTurnCommand {
                 project_id: resumed.project_id.clone(),
                 project_generation: sage_acp_protocol::contract::ProjectGeneration::new(1).unwrap(),
                 chat_id: resumed.chat_id.clone(),
@@ -927,7 +924,7 @@ fn a_change_whose_time_ran_out_before_it_was_sent_is_restored_later_on_a_healthy
     );
     assert!(!matches!(
         host.state(),
-        Ok(crate::runtime::HostState::Recovery) | Err(_)
+        Ok(sage_acp_runtime::HostState::Recovery) | Err(_)
     ));
     service.restore_session_config(&resumed).unwrap();
     assert_eq!(agent.lock().unwrap().requests.len(), 1);

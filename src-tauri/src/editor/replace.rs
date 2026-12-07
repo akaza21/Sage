@@ -7,14 +7,14 @@ use super::{
     },
     normalized_resource,
 };
-use crate::editor_persistence::replace_record::ReplaceRecordStore;
-use crate::editor_persistence::store::EditorBufferStore;
+use crate::editor_runtime::persistence::replace_record::ReplaceRecordStore;
+use crate::editor_runtime::persistence::store::EditorBufferStore;
 use crate::{
-    editor_content::{
+    editor_runtime::content::{
         detect_line_ending, fingerprint, materialize_content, reject_oversized_materialized,
         reject_unsupported_content,
     },
-    editor_persistence::{PersistedEditorBuffer, ReplaceRecord},
+    editor_runtime::persistence::{PersistedEditorBuffer, ReplaceRecord},
 };
 use sage_db::database::Database;
 use sage_domain::resource::ResourceRef;

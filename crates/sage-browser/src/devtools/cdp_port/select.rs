@@ -2,9 +2,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::BrowserFailure;
 use crate::annotate::Frame;
-use sage_acp_service::browser::BrowserFailure;
-use sage_acp_service::browser::element::PageElement;
+use crate::element::PageElement;
 
 use super::{CdpPort, CdpTransport, inspect::HIDE_OUTLINE, world::left};
 

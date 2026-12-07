@@ -1,5 +1,4 @@
 use base64::Engine as _;
-use std::io::Read as _;
 use tauri::{AppHandle, Manager};
 
 use crate::project_registry::ProjectRegistryStore;
@@ -61,14 +60,12 @@ pub async fn read_workspace_image_preview(
                 "image exceeds the 10 MiB preview limit".into(),
             ));
         }
-        let mut bytes = Vec::new();
-        file.take(MAX_IMAGE_PREVIEW_BYTES + 1)
-            .read_to_end(&mut bytes)?;
-        if bytes.len() as u64 > MAX_IMAGE_PREVIEW_BYTES {
+        let Some(bytes) = sage_core::bounded_read::read_capped(file, MAX_IMAGE_PREVIEW_BYTES)?
+        else {
             return Err(sage_core::error::AppError::ResourceLimit(
                 "image exceeds the 10 MiB preview limit".into(),
             ));
-        }
+        };
         let mime_type = sniff_image_mime(&bytes).ok_or_else(|| {
             sage_core::error::AppError::InvalidRequest(
                 "file is not a supported image format".into(),

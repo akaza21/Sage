@@ -1,6 +1,6 @@
 use sage_core::encoded_len::encoded_len;
 
-use crate::{ipc::AcpChatPage, store::StoreError};
+use sage_acp_store::{projection::AcpChatPage, store::StoreError};
 
 const EMPTY_TURNS: usize = "[]".len();
 

@@ -46,7 +46,8 @@ crates/
   sage-binding-codex/     Codex harness binding
   sage-binding-pi/        Pi harness binding
   sage-binding-acp/       Standard / custom ACP harness binding
-  sage-acp-service/       ACP runtime, service, IPC DTOs, chat queue, turn workspace
+  sage-acp-runtime/       ACP session runtime: pumps, journal, process driver, runtime host, turn workspace
+  sage-acp-service/       ACP service, harness registry, IPC DTOs, chat queue, attached context
   sage-browser/           In-app browser state: downloads, history, passwords, permissions, devtools
   sage-test-support/      Test-only helpers (dev-dependencies only)
   sage-test-fixtures/     Adversarial ACP fixture engine (fixture feature only)
@@ -86,7 +87,7 @@ docs/                     Architecture notes, render contracts, engineering spec
 
 ## 7. Target Crate Layers & Dependency Direction
 
-Sage's Rust workspace is a one-way layered graph of 23 library crates under `crates/` plus the thin `sage` app shell (24 members), so edits rebuild and re-test only what they touch. The shell imports crate items directly from their owning crate; it keeps no re-export or alias shims for extracted modules:
+Sage's Rust workspace is a one-way layered graph of 24 library crates under `crates/` plus the thin `sage` app shell (25 members), so edits rebuild and re-test only what they touch. The shell imports crate items directly from their owning crate; it keeps no re-export or alias shims for extracted modules:
 
 ```text
 Layer 0 (Foundations):      sage-core, sage-process
@@ -98,17 +99,19 @@ Layer 2 (Engine Core):      sage-acp-core (adapter contract, host intents, leaf 
 Layer 3 (Store & Bindings): sage-acp-store,
                             sage-binding-claude, sage-binding-pi,
                             sage-binding-acp, sage-binding-codex
-Layer 4 (Service & Domain): sage-acp-service, sage-browser, sage-dev-bridge (feature-gated)
-Layer 5 (Tauri Shell):      sage (src-tauri: Tauri commands, AppState, windows, wiring)
-Dev-Only Fixtures:          sage-test-support, sage-test-fixtures ([dev-dependencies] only)
+Layer 4 (Session Runtime):  sage-acp-runtime (pumps, journal, process driver, runtime host)
+Layer 5 (Service & Domain): sage-acp-service, sage-browser, sage-dev-bridge (feature-gated)
+Layer 6 (Tauri Shell):      sage (src-tauri: Tauri commands, AppState, windows, wiring)
+Dev / Feature-Gated:        sage-test-support ([dev-dependencies] / optional test-support),
+                            sage-test-fixtures ([dev-dependencies] / optional fixture feature)
 ```
 
 ### Rust Layering Invariants
 
-1. **Only the shell imports Tauri:** `deny.toml` `[bans]` restricts `tauri` to the app shell (`sage`) and Tauri plugins. Crates below the shell depend on narrow traits (event sink, settings reader, project root authority) instead of `&AppState` or `tauri::*`.
-2. **One-way crate graph, no new module cycles:** Bindings depend down on `sage-acp-core` and `sage-acp-protocol`, never upward into `store`, `runtime`, or `service`. Module-level two-way cycles are ratcheted and must never increase.
-3. **Test fixtures stay out of production:** `sage-test-support`, `sage-test-fixtures`, and `test-support` features are reachable only from `[dev-dependencies]` (enforced by `scripts/cargo-test-support-policy.mjs`).
-4. **Curated crate APIs and error ownership:** Every newly extracted crate keeps internals `pub(crate)`, enables `unreachable_pub`, owns its own `thiserror` error enum, and sets `doctest = false`.
+1. **Only the shell imports Tauri, `wry`, or `tao`:** `deny.toml` `[bans]` restricts `tauri`, `tauri-plugin-dialog`, `tauri-plugin-fs`, `tauri-runtime`, `tauri-runtime-wry`, `wry`, and `tao` to the app shell (`sage`) and Tauri's own internal wrappers, and `scripts/cargo-layering-policy.mjs` rejects any direct or transitive normal dependency on `tauri*`, `wry`, or `tao` from any workspace member other than `sage`. Crates below the shell depend on narrow traits (event sink, settings reader, project root authority) instead of `&AppState` or `tauri::*`.
+2. **One-way crate graph, no new module cycles:** No crate below `sage` depends on `sage`, no binding crate (`sage-binding-*`) depends on another binding crate, bindings never depend upward into `sage-acp-store`, `sage-acp-runtime`, `sage-acp-service`, `sage-browser`, or `sage-dev-bridge`, `sage-acp-runtime` never depends on `sage-binding-*`, `sage-acp-service`, `sage-browser`, or `sage-dev-bridge`, and `sage-browser` never depends on `sage-acp-service` (`sage-acp-service` depends on `sage-browser`). Module-level two-way cycles are ratcheted per crate across every workspace library target (`scripts/rust-module-cycles.mjs`) and must never increase.
+3. **Test fixtures stay out of production:** `sage-test-support` and `test-support` features are reachable only from `[dev-dependencies]` (plus the reviewed optional `test-support` feature on `sage-git`, enforced by `scripts/cargo-test-support-policy.mjs`). `sage-test-fixtures` is never a non-optional normal dependency anywhere in the workspace (enforced by `scripts/cargo-layering-policy.mjs` and `scripts/cargo-feature-policy.mjs`); `sage` enables it only behind the opt-in `acp-fixture` feature.
+4. **Workspace lints and `doctest = false` hygiene:** Every workspace member manifest (`src-tauri/Cargo.toml` and `crates/*/Cargo.toml`) inherits `[lints] workspace = true` and sets `[lib] doctest = false` so `cargo nextest` covers every test target (enforced by `scripts/cargo-layering-policy.mjs`). Newly extracted crates keep internals `pub(crate)` and own their own error types.
 5. **Diagnostics target parity:** Log filtering accepts every `sage_*` workspace crate, not only `sage_lib`.
 
 ## 8. Frontend Layering Rules
@@ -129,3 +132,33 @@ src/domain/, src/ui/, src/ports/, src/services/, src/styles/
 - **No circular module dependencies:** Circular import chains across `src/**` are ratcheted to decrease toward zero.
 - **Public feature boundaries:** Cross-feature imports go through a feature's barrel/contract boundary rather than deep internal files.
 
+
+## 9. Policy Ratchets & Tooling
+
+### Bidirectional ratchets
+
+Every debt baseline is a ratchet in both directions: new debt fails, and so does a baseline entry the code no longer produces, because a stale entry would let the same debt return unnoticed. Tighten a stale baseline by rerunning its script with `--update` (then `npx prettier --write` on the JSON); never hand-edit one.
+
+| Ratchet                    | Script                                                 | Baseline                                                                      |
+| -------------------------- | ------------------------------------------------------ | ----------------------------------------------------------------------------- |
+| Production lines per area  | `scripts/line-count-ratchet.mjs` (via `check-policy`)  | `scripts/line-count-baseline.json`                                            |
+| Frontend boundaries/cycles | `scripts/depcruise-ratchet.mjs` (`check:boundaries`)   | `.dependency-cruiser-known-violations.json`                                   |
+| Dead code, full and prod   | `scripts/knip-ratchet.mjs` (`check:knip`)              | `scripts/knip-baseline.json` (`knip.json`), `scripts/knip-prod-baseline.json` |
+| Rust module two-way cycles | `scripts/rust-module-cycles.mjs` (`check:rust-cycles`) | `scripts/rust-module-cycles-baseline.json`                                    |
+
+- **Line counts:** production lines may grow by at most 200 per area and in total; `SAGE_ALLOW_LOC_INCREASE=1` (the `loc-increase` pull request label) admits more. Files headed `// @generated` are not counted. Rust modules that compile only for tests count as test lines: test paths, the `fixture/`, `test_support/`, `wire_replay`, `wire_contract`, and `store_fixtures` trees, the `sage-test-support` and `sage-test-fixtures` crates, modules declared behind `#[cfg(test)]` (and everything below them), and files with no production items left once `cfg(test)` items are removed. Individually `cfg(test)`-gated items count as test lines too.
+- **Knip:** the full pass (`knip.json`) treats tests as entries; the production pass (`knip.prod.json`) starts only from `src/main.tsx` and leaves tests and test fixtures out of the project, so exports kept alive only by tests are reported there.
+- **Pull request base comparison:** `scripts/baseline-diff-check.mjs --base <sha>` runs on every pull request (`ci.yml`, Frontend and policy) and fails when any baselined count is higher than at the pull request base, so regenerating a baseline upward is never how a change admits debt. Line counts opt in with `loc-increase`; the knip, dependency-cruiser, and module-cycle baselines opt in with `baseline-increase` (`SAGE_ALLOW_BASELINE_INCREASE=1`).
+
+### Source rules in `scripts/check-policy.mjs`
+
+- **400-line cap exemption for pure data tables:** a `.ts` module whose top level holds only imports, re-exports, type aliases, interfaces, and `const` data, with no function, arrow function, method, accessor, class, or JSX anywhere (checked on the TypeScript AST), is exempt from the production line cap; its length is data, not logic.
+- **No test doubles in production Rust:** `struct Fake*`, `Mock*`, or `Stub*` outside `cfg(test)` items, test files, `cfg(test)`-declared modules, and the fixture and test-support trees fails the policy.
+
+### CSS policy scripts
+
+The five `scripts/css-*-policy.mjs` checks share comment/string masking, line lookup, and file reading through `scripts/lib/css-source.mjs`. The generic rules (comment-safe declaration scans, type scale, breakpoints, custom-property definitions) stay hand-written beside the custom cross-file rules (token authority, selector and z-index inventories, focus-ring parity, inline-control geometry) on purpose: the cross-file rules need the whole stylesheet inventory at once, which a per-file linter rule set cannot express, and splitting the generic half into Stylelint would add a dependency tree and a second configuration for a few dozen lines of shared, already-tested scanning code.
+
+### Development-only tooling dependencies
+
+`@eslint-community/eslint-plugin-eslint-comments`, `dependency-cruiser`, and `knip` are `devDependencies` used only by lint and policy gates. They add **96** packages to `package-lock.json` that nothing else reaches (55 through `knip`, 39 through `dependency-cruiser`, 2 through the ESLint plugin; 39 of the 96 are platform-specific optional binaries that install only on their own OS), about 13.6 MB installed on Windows. None of them is imported by `src/`, so the shipped web bundle and the desktop app carry **zero** bytes of them and no runtime cost; they only lengthen `npm ci` and the policy gates.

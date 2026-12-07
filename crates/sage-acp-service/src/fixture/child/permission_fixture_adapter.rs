@@ -1,9 +1,9 @@
-use crate::{
-    bindings::adapter::{
+use sage_acp_core::semantic_ingress::{SemanticIngressError, validate_permission_payload};
+use sage_acp_core::{
+    adapter::{
         AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, AdapterIdentity,
         AdapterRuntimeError, EgressResolution, EgressToken, HarnessAdapter, ResourceMapper,
     },
-    semantic_ingress::{SemanticIngressError, validate_permission_payload},
     transport::{Frame, OutboundFrame, request_payload_digest},
 };
 use sage_acp_protocol::{
@@ -229,7 +229,7 @@ impl HarnessAdapter for PermissionFixtureAdapter {
     }
     fn unfinished_replies(
         &mut self,
-    ) -> Result<Vec<crate::bindings::adapter::AdapterEvent>, AdapterRuntimeError> {
+    ) -> Result<Vec<sage_acp_core::adapter::AdapterEvent>, AdapterRuntimeError> {
         Ok(Vec::new())
     }
     fn held_batch(&mut self) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {

@@ -8,8 +8,8 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use crate::{
-    core::characterization_observation::{
+use sage_acp_core::{
+    characterization_observation::{
         CharacterizationObservation, CharacterizationObservationEvent,
         CharacterizationObservationSink,
     },

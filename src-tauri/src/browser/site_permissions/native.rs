@@ -255,7 +255,7 @@ fn committed_origin_matches(app: &AppHandle, tab_id: &str, id: u64) -> bool {
         .and_then(|tabs| {
             tabs.entries
                 .get(tab_id)
-                .and_then(|tab| tab.committed_url.as_deref().map(str::to_owned))
+                .and_then(|tab| tab.nav.committed_url.as_deref().map(str::to_owned))
         })
         .and_then(|url| admit_url(&url).ok())
         .map(|url| url.origin().ascii_serialization());

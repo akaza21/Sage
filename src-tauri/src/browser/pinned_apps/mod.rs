@@ -12,11 +12,12 @@ use super::{BrowserTabs, residency::ResidencyTier};
 pub(crate) mod commands;
 use sage_browser::pinned_apps::{store, types};
 
+pub(crate) use sage_core::time::now_millis;
 pub(crate) use store::PinnedAppStore;
 pub(crate) use types::{
     FILE_NAME, MAX_PINNED_APPS, PinnedAppAccess, PinnedAppIconKind, PinnedAppPatch,
-    PinnedAppRecord, PinnedAppScope, canonical_origin, default_access_for_url, now_millis,
-    sanitize_title, validate_icon,
+    PinnedAppRecord, PinnedAppScope, canonical_origin, default_access_for_url, sanitize_title,
+    validate_icon,
 };
 
 #[derive(Debug, Default)]

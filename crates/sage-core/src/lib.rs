@@ -6,10 +6,13 @@
 //! a webview. `rt` holds the app's shared Tokio runtime, which the app hands to
 //! Tauri at startup.
 
+pub mod artifacts;
 pub mod blocking;
+pub mod bounded_read;
 pub mod encoded_len;
 pub mod error;
 pub mod limits;
 pub mod rt;
+pub mod text;
 pub mod time;
 pub mod win32_path;

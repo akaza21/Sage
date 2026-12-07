@@ -24,11 +24,9 @@ pub(crate) mod annotate;
 pub(crate) mod bounds;
 pub(crate) mod browsing_history;
 pub(crate) mod clear_data;
-mod commit;
 pub(crate) mod device;
 pub(crate) mod devtools;
 pub(crate) mod downloads;
-mod favicon;
 pub(crate) mod ipc_guard;
 pub(crate) mod lifecycle;
 mod memory_target;
@@ -49,8 +47,6 @@ mod shortcuts;
 pub(crate) mod site_permissions;
 mod state_init;
 pub(crate) mod state_query;
-mod tab_title;
-mod teardown;
 pub(crate) mod user_screenshot;
 pub(crate) mod virtual_pool;
 mod visibility;
@@ -58,9 +54,10 @@ mod visibility;
 #[cfg(test)]
 use sage_browser::admission::MAX_BROWSER_URL_BYTES;
 use sage_browser::admission::admit_url;
-use sage_browser::history::BrowserHistory;
 #[cfg(test)]
 use sage_browser::history::MAX_BROWSER_HISTORY;
+use sage_browser::navigation::TabNavigation;
+use sage_browser::teardown::{MAX_BROWSER_TABS, TeardownQuarantine};
 #[cfg(test)]
 mod clear_conformance_tests;
 #[cfg(test)]
@@ -71,7 +68,6 @@ use popups::popup_target;
 #[cfg(test)]
 use profile::browser_profile_dir;
 
-const MAX_BROWSER_TABS: usize = 64;
 pub(crate) const LIVE_WEBVIEW_SOFT_CAP: usize = 4;
 
 pub(crate) struct BrowserState {
@@ -133,20 +129,9 @@ struct BrowserTab<T> {
     #[cfg(windows)]
     developer: devtools::developer_session::Slot,
     visibility: Arc<sage_browser::visibility::PageVisibility>,
-    loading: bool,
-    title: Option<String>,
-    favicon: Option<String>,
     zoom_percent: u16,
     device: device::TabDevice,
-    navigation_id: Option<u64>,
-    revision: u64,
-    document_revision: u64,
-    committed_url: Option<String>,
-    visited_url: Option<String>,
-    history: BrowserHistory,
-    fallback_url: Option<String>,
-    last_error: Option<&'static str>,
-    evidence: navigation::NavigationEvidence,
+    nav: TabNavigation,
     residency: residency::ResidencyTier,
     last_active_at: std::time::Instant,
     keep_alive: bool,
@@ -177,7 +162,7 @@ struct BrowserTabs<T> {
     opening: BTreeSet<String>,
     closing: BTreeSet<String>,
     hibernating: BTreeSet<String>,
-    teardown: lifecycle::TeardownQuarantine,
+    teardown: TeardownQuarantine,
     browsing_history: sage_browser::browsing_history::BrowsingHistory,
 }
 
@@ -190,7 +175,7 @@ impl<T> BrowserTabs<T> {
             opening: BTreeSet::new(),
             closing: BTreeSet::new(),
             hibernating: BTreeSet::new(),
-            teardown: lifecycle::TeardownQuarantine::default(),
+            teardown: TeardownQuarantine::default(),
             browsing_history: sage_browser::browsing_history::BrowsingHistory::default(),
         }
     }
@@ -244,20 +229,9 @@ impl<T> BrowserTabs<T> {
                 #[cfg(windows)]
                 developer: devtools::developer_session::Slot::default(),
                 visibility: Arc::default(),
-                loading,
-                title: None,
-                favicon: None,
                 zoom_percent: 100,
                 device: device::TabDevice::default(),
-                navigation_id: None,
-                revision: 0,
-                document_revision: 0,
-                committed_url: None,
-                visited_url: None,
-                history: BrowserHistory::default(),
-                fallback_url: None,
-                last_error: None,
-                evidence: navigation::NavigationEvidence::default(),
+                nav: TabNavigation::new(loading),
                 residency: residency::ResidencyTier::Active,
                 last_active_at: std::time::Instant::now(),
                 keep_alive: false,
@@ -288,57 +262,30 @@ impl<T> BrowserTabs<T> {
 
     fn snapshot(&self, label: &str) -> Option<BrowserSnapshot> {
         self.entries.get(label).map(|tab| BrowserSnapshot {
-            loading: tab.loading,
-            title: tab.title.clone(),
-            favicon: tab.favicon.clone(),
+            loading: tab.nav.loading,
+            title: tab.nav.title.clone(),
+            favicon: tab.nav.favicon.clone(),
             zoom_percent: tab.zoom_percent,
             device: tab.device.held(),
-            navigation_id: tab.navigation_id,
-            revision: tab.revision,
-            committed_url: if tab.last_error.is_none() {
-                tab.committed_url.clone()
+            navigation_id: tab.nav.navigation_id,
+            revision: tab.nav.revision,
+            committed_url: if tab.nav.last_error.is_none() {
+                tab.nav.committed_url.clone()
             } else {
                 None
             },
-            error: tab.last_error,
-            can_go_back: tab.history.bounds().0,
-            can_go_forward: tab.history.bounds().1,
+            error: tab.nav.last_error,
+            can_go_back: tab.nav.history.bounds().0,
+            can_go_forward: tab.nav.history.bounds().1,
         })
     }
 
     fn openable_url(&self, label: &str) -> Result<String, String> {
-        let tab = self.entries.get(label).ok_or("browser tab unavailable")?;
-        if tab.loading {
-            return Err("browser page is still loading".into());
-        }
-        if tab.last_error.is_some() {
-            return Err("browser page navigation failed".into());
-        }
-        tab.committed_url
-            .clone()
-            .ok_or_else(|| "browser page has no committed URL".into())
-    }
-
-    fn start_navigation(&mut self, label: &str, navigation_id: u64, url: &str) -> bool {
-        if self.entries.get(label).is_none_or(|tab| {
-            tab.navigation_id
-                .is_some_and(|current| navigation_id <= current)
-        }) {
-            return false;
-        }
-        self.begin_evidence(label, navigation_id);
-        let Some(tab) = self.entries.get_mut(label) else {
-            return false;
-        };
-        tab.navigation_id = Some(navigation_id);
-        tab.history.start(navigation_id, url);
-        tab.loading = true;
-        tab.title = None;
-        tab.favicon = None;
-        tab.last_error = None;
-        tab.revision = tab.revision.wrapping_add(1);
-        tab.document_revision = tab.document_revision.wrapping_add(1);
-        true
+        self.entries
+            .get(label)
+            .ok_or("browser tab unavailable")?
+            .nav
+            .openable_url()
     }
 
     fn set_zoom_percent(&mut self, label: &str, percent: u16) -> bool {
@@ -347,7 +294,7 @@ impl<T> BrowserTabs<T> {
         };
         tab.zoom_percent = percent;
         tab.cover_snapshot = None;
-        tab.revision = tab.revision.wrapping_add(1);
+        tab.nav.bump_revision();
         true
     }
 
@@ -355,50 +302,7 @@ impl<T> BrowserTabs<T> {
     fn history_len(&self, label: &str) -> Option<usize> {
         self.entries
             .get(label)
-            .map(|tab| tab.history.recent().count())
-    }
-
-    fn traverse(&mut self, label: &str, direction: i8) -> Result<String, String> {
-        let tab = self
-            .entries
-            .get_mut(label)
-            .ok_or("browser tab unavailable")?;
-        if tab.loading {
-            return Err("browser navigation is busy".into());
-        }
-        tab.history.traverse(direction)
-    }
-
-    fn cancel_traversal(&mut self, label: &str) {
-        if let Some(tab) = self.entries.get_mut(label) {
-            tab.history.cancel_traversal();
-        }
-    }
-
-    fn native_history_aligned(&self, label: &str) -> bool {
-        self.entries
-            .get(label)
-            .is_some_and(|tab| tab.history.native_aligned())
-    }
-
-    fn mark_native_history_diverged(&mut self, label: &str) {
-        if let Some(tab) = self.entries.get_mut(label) {
-            tab.history.mark_native_diverged();
-        }
-    }
-
-    fn take_fallback(&mut self, label: &str) -> Option<String> {
-        self.entries.get_mut(label)?.fallback_url.take()
-    }
-
-    fn abort_fallback(&mut self, label: &str) {
-        if let Some(tab) = self.entries.get_mut(label) {
-            tab.history.cancel_traversal();
-            tab.loading = false;
-            tab.last_error = Some("Back or Forward could not reach the saved page");
-            tab.revision = tab.revision.wrapping_add(1);
-            tab.document_revision = tab.document_revision.wrapping_add(1);
-        }
+            .map(|tab| tab.nav.history.recent().count())
     }
 
     #[cfg(test)]

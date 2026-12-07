@@ -1,6 +1,6 @@
 use super::*;
-use crate::{projection::ItemContent, store::load_chat_page};
 use sage_acp_protocol::lifecycle::{ItemLifecycle, TurnState};
+use sage_acp_store::{projection::ItemContent, store::load_chat_page};
 
 struct TempRoot(std::path::PathBuf);
 impl TempRoot {

@@ -12,7 +12,7 @@
 use std::{
     ffi::OsStr,
     fs::{File, OpenOptions},
-    io::{ErrorKind, Read},
+    io::ErrorKind,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -329,14 +329,11 @@ fn read_regular(file: File, path: &Path) -> Result<Vec<u8>, Skipped> {
     if !metadata.is_file() || metadata.file_type().is_symlink() {
         return Err(skipped(path, "not a regular file"));
     }
-    let mut bytes = Vec::new();
-    if let Err(error) = file.take(MAX_RULES_FILE_BYTES + 1).read_to_end(&mut bytes) {
-        return Err(skipped(path, &error.to_string()));
+    match sage_core::bounded_read::read_capped(file, MAX_RULES_FILE_BYTES) {
+        Ok(Some(bytes)) => Ok(bytes),
+        Ok(None) => Err(skipped(path, "larger than 256 KiB")),
+        Err(error) => Err(skipped(path, &error.to_string())),
     }
-    if bytes.len() as u64 > MAX_RULES_FILE_BYTES {
-        return Err(skipped(path, "larger than 256 KiB"));
-    }
-    Ok(bytes)
 }
 
 fn skipped(path: &Path, reason: &str) -> Skipped {

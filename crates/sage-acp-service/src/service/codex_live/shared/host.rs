@@ -1,25 +1,33 @@
 use std::collections::HashMap;
-use std::sync::mpsc::{self, SyncSender};
+use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::{
-    bindings::codex::{self, CodexScope},
+use sage_acp_core::{
     process::{StdinEndpoint, StdoutEndpoint, TreeControl, TreeExit, ZeroProcessToken},
-    runtime::{
-        BoundedThread,
-        shared_host::{HostRouter, LeaseSlot, Outbound},
-    },
     transport::{FrameWriteOutcome, OutboundFrame, OutboundFrameClass},
 };
+use sage_acp_runtime::{
+    BoundedThread,
+    shared_host::{HostRouter, LeaseSlot, Outbound},
+};
+use sage_binding_codex as codex;
+use sage_binding_codex::CodexScope;
 use sage_process::error::LaunchError;
 
-use super::lease::{LeasePipes, SharedCodexControl, SharedCodexStdin, SharedCodexStdout};
-use super::pool::{CodexSharedHostPool, SharedHostKey};
+use super::types::{HostPoolRemoval, SharedHostKey};
 
 const MAX_LEASE_QUEUE: usize = 256;
+
+pub(super) struct AdmittedLease {
+    pub(super) slot: LeaseSlot,
+    pub(super) lease_epoch: u64,
+    pub(super) host: Arc<CodexSharedHost>,
+    pub(super) tx: SyncSender<Vec<u8>>,
+    pub(super) rx: Receiver<Vec<u8>>,
+}
 
 pub(super) struct LeaseChannel {
     pub(super) tx: Option<SyncSender<Vec<u8>>>,
@@ -50,7 +58,7 @@ pub(super) struct HostInner {
 pub(super) struct CodexSharedHost {
     pub(super) host_id: u64,
     pub(super) key: SharedHostKey,
-    pub(super) pool: Weak<CodexSharedHostPool>,
+    pub(super) pool: Weak<dyn HostPoolRemoval>,
     pub(super) os_control: TreeControl,
     pub(super) stdin: Mutex<Option<StdinEndpoint>>,
     pub(super) inner: Mutex<HostInner>,
@@ -63,7 +71,7 @@ impl CodexSharedHost {
     pub(super) fn spawn(
         host_id: u64,
         key: SharedHostKey,
-        pool: Weak<CodexSharedHostPool>,
+        pool: Weak<dyn HostPoolRemoval>,
         stdin: StdinEndpoint,
         stdout: StdoutEndpoint,
         os_control: TreeControl,
@@ -145,7 +153,7 @@ impl CodexSharedHost {
         self: &Arc<Self>,
         lease_epoch: u64,
         deadline: Instant,
-    ) -> Option<(LeasePipes, bool)> {
+    ) -> Option<(AdmittedLease, bool)> {
         let host_req_id = {
             let mut inner = self
                 .inner
@@ -232,16 +240,18 @@ impl CodexSharedHost {
         let poolable = inner.poolable;
         drop(inner);
         Some((
-            LeasePipes {
-                stdin: SharedCodexStdin::new(slot, Arc::clone(self), tx),
-                stdout: SharedCodexStdout::new(rx),
-                control: SharedCodexControl::new(slot, lease_epoch, Arc::clone(self)),
+            AdmittedLease {
+                slot,
+                lease_epoch,
+                host: Arc::clone(self),
+                tx,
+                rx,
             },
             poolable,
         ))
     }
 
-    pub(super) fn try_admit(self: &Arc<Self>, lease_epoch: u64) -> Option<LeasePipes> {
+    pub(super) fn try_admit(self: &Arc<Self>, lease_epoch: u64) -> Option<AdmittedLease> {
         let mut inner = self
             .inner
             .lock()
@@ -259,10 +269,12 @@ impl CodexSharedHost {
             },
         );
         drop(inner);
-        Some(LeasePipes {
-            stdin: SharedCodexStdin::new(slot, Arc::clone(self), tx),
-            stdout: SharedCodexStdout::new(rx),
-            control: SharedCodexControl::new(slot, lease_epoch, Arc::clone(self)),
+        Some(AdmittedLease {
+            slot,
+            lease_epoch,
+            host: Arc::clone(self),
+            tx,
+            rx,
         })
     }
 

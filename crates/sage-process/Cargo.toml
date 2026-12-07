@@ -1,8 +1,10 @@
 [package]
 name = "sage-process"
 description = "Child process containment shared by Sage's harness, terminal and Git launches."
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [lib]

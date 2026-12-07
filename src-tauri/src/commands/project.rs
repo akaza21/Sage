@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use sage_core::error::{AppError, AppResult};
 
 use crate::project_registry::ProjectRegistryStore;
-use crate::workbench_persistence::store::WorkbenchStore;
+use crate::workbench::persistence::store::WorkbenchStore;
 use crate::{
     browser::BrowserState, commands::editor::resource::build_bootstrap_snapshot,
     preview_lifecycle::on_committed_project_transition_epoch, state::AppState,
@@ -344,7 +344,7 @@ fn apply_add_root_selection(
 mod tests {
     use crate::project_registry::ProjectRegistryStore;
     use crate::project_registry::create::ProjectCreateStore;
-    use crate::workbench_persistence::store::WorkbenchStore;
+    use crate::workbench::persistence::store::WorkbenchStore;
     use std::{
         path::Path,
         sync::{Arc, mpsc},

@@ -1,13 +1,11 @@
 use super::*;
-use crate::session_config::{
-    NoticeSink,
-    choices::{Awaiting, RestoredSessionConfig},
-};
+use sage_acp_core::config_channel::NoticeSink;
 use sage_acp_protocol::{
     contract::BoundedVec,
     scheduler::RuntimeOwner,
     session_config::{ConfigIntent, SessionConfig},
 };
+use sage_acp_store::session_config::choices::{Awaiting, RestoredSessionConfig};
 
 #[cfg(test)]
 mod codex_restore_tests;
@@ -32,14 +30,17 @@ impl AcpService {
             lane.runtime.config.set_sink(sink.clone());
         }
     }
-    pub fn configure_session(&self, intent: ConfigIntent) -> Result<(), crate::runtime::HostError> {
+    pub fn configure_session(
+        &self,
+        intent: ConfigIntent,
+    ) -> Result<(), sage_acp_runtime::HostError> {
         self.configure_session_until(intent, None)
     }
     pub(super) fn configure_session_until(
         &self,
         intent: ConfigIntent,
         deadline: Option<std::time::Instant>,
-    ) -> Result<(), crate::runtime::HostError> {
+    ) -> Result<(), sage_acp_runtime::HostError> {
         self.send_config(intent, deadline, false)
     }
     pub(super) fn send_config(
@@ -47,18 +48,18 @@ impl AcpService {
         intent: ConfigIntent,
         deadline: Option<std::time::Instant>,
         restoring: bool,
-    ) -> Result<(), crate::runtime::HostError> {
+    ) -> Result<(), sage_acp_runtime::HostError> {
         let lane = self
             .lane_for(&intent.owner)
-            .ok_or(crate::runtime::HostError::Intent)?;
+            .ok_or(sage_acp_runtime::HostError::Intent)?;
         let host = lane
             .runtime
             .for_owner(&intent.owner)
-            .map_err(|_| crate::runtime::HostError::Intent)?;
+            .map_err(|_| sage_acp_runtime::HostError::Intent)?;
         lane.runtime
             .config
             .validate(&intent)
-            .map_err(|_| crate::runtime::HostError::Intent)?;
+            .map_err(|_| sage_acp_runtime::HostError::Intent)?;
         let next_turn = !restoring && self.model_change_waits_for_turn(&lane, &intent);
         let result = match deadline {
             Some(deadline) => host.configure_session_until(intent.clone(), deadline),
@@ -72,11 +73,11 @@ impl AcpService {
         }
         if matches!(
             result,
-            Err(crate::runtime::HostError::Unavailable
-                | crate::runtime::HostError::Closed
-                | crate::runtime::HostError::Deadline
-                | crate::runtime::HostError::DeliveryUnknown
-                | crate::runtime::HostError::RecoveryRequired)
+            Err(sage_acp_runtime::HostError::Unavailable
+                | sage_acp_runtime::HostError::Closed
+                | sage_acp_runtime::HostError::Deadline
+                | sage_acp_runtime::HostError::DeliveryUnknown
+                | sage_acp_runtime::HostError::RecoveryRequired)
         ) {
             self.retain_config_effect_recovery(intent.owner.clone(), host);
         }
@@ -233,9 +234,9 @@ impl AcpService {
 }
 
 fn next_send_target<'a>(
-    sessions: &'a [crate::projection::SessionProjection],
+    sessions: &'a [sage_acp_store::projection::SessionProjection],
     head: Option<&sage_acp_protocol::contract::SageAgentSessionId>,
-) -> Option<(&'a crate::projection::SessionProjection, Awaiting)> {
+) -> Option<(&'a sage_acp_store::projection::SessionProjection, Awaiting)> {
     let Some(head) = head else {
         return sessions
             .iter()

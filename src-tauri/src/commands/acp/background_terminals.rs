@@ -1,7 +1,14 @@
-use super::*;
+use tauri::State;
+
+use crate::state::AppState;
 use sage_acp_core::background_terminals::{BackgroundTerminal, TerminalAction, valid_handle};
-use sage_acp_service::service::background_terminals::{TerminalsError, absent_runtime};
-use usage::{AcpUsageRequest, current_owner};
+use sage_acp_service::{
+    ipc::{AcpIpcError, IntentError},
+    service::background_terminals::{TerminalsError, absent_runtime},
+};
+
+use super::errors::{intent_error, internal_error, safe_message};
+use super::usage::{AcpUsageRequest, current_owner};
 
 #[tauri::command]
 pub(crate) async fn get_background_terminals(
@@ -16,7 +23,6 @@ pub(crate) async fn get_background_terminals(
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct StopTerminalsRequest {
     runtime: AcpUsageRequest,
-    /// `None` stops every listed terminal.
     handle: Option<String>,
 }
 
@@ -73,6 +79,7 @@ mod tests {
     use super::*;
     use crate::commands::acp::goal::integration_tests::fixture;
     use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId};
+    use sage_acp_protocol::scheduler::RuntimeOwner;
     use std::sync::atomic::Ordering;
 
     #[tokio::test]

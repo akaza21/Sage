@@ -326,7 +326,7 @@ pub(crate) async fn delete_artifact_annotation(
 #[cfg(test)]
 mod tests {
     use crate::project_registry::create::ProjectCreateStore;
-    use crate::workbench_persistence::store::WorkbenchStore;
+    use crate::workbench::persistence::store::WorkbenchStore;
     use sage_db::artifacts::{ArtifactKind, CreateArtifactInput, UpdateArtifactInput};
 
     #[test]

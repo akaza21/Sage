@@ -1,4 +1,3 @@
-use crate::store::*;
 use sage_acp_core::prompt::Prompt;
 use sage_acp_protocol::contract::{
     ClientIntentId, ProjectGeneration, RuntimeEpoch, SageAgentSessionId, SageTurnId,
@@ -9,6 +8,7 @@ use sage_acp_protocol::{
     lifecycle::{ItemLifecycle, TurnState},
     session_control::ConversationTarget,
 };
+use sage_acp_store::store::*;
 
 pub struct History {
     pub fixture: super::turn_undo_fixture::Fixture,

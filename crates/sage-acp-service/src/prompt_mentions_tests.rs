@@ -1,5 +1,5 @@
 use super::*;
-use crate::core::prompt::{Prompt, Resource, Resources, prompt_blocks};
+use sage_acp_core::prompt::{Prompt, Resource, Resources, prompt_blocks};
 use std::{fs, sync::Arc};
 
 struct Root(sage_test_support::temp_dir::TestTempDir);

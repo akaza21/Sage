@@ -165,8 +165,9 @@ fn idle_receive_command_update_persists_catalog_capabilities_to_sqlite() {
         ))
         .unwrap();
 
-    let notices = Arc::new(crate::runtime::ProjectionMailbox::default());
-    fix.runtime.attach_catalog_capabilities(
+    let notices = Arc::new(sage_acp_runtime::ProjectionMailbox::default());
+    let mut runtime: crate::bindings::runtime::NativeRuntime = fix.runtime.into_lanes();
+    runtime.attach_catalog_capabilities(
         crate::service::catalog_capabilities::CatalogCapabilities::new(
             sage_acp_protocol::scheduler::RuntimeOwner {
                 project_id,
@@ -180,7 +181,7 @@ fn idle_receive_command_update_persists_catalog_capabilities_to_sqlite() {
         ),
     );
 
-    fix.runtime
+    runtime
         .receive_command_update(&frame(json!({
             "jsonrpc": "2.0",
             "method": "session/update",
@@ -213,15 +214,15 @@ fn idle_receive_command_update_persists_catalog_capabilities_to_sqlite() {
 
 #[test]
 fn oversized_title_pages_through_the_idle_pump_leave_foreground_prompts_usable() {
-    use crate::runtime::{
-        ActivatedSession, CompletedActivationDriverParts, EgressTransport, IdleActivationParts,
-        StdinTransport, SystemDriverClock,
-    };
     use sage_acp_core::transport::{FrameWriteOutcome, OutboundFrame};
     use sage_acp_protocol::{
         contract::{SageAgentSessionId, SageChatId},
         intent::ExternalId,
         scheduler::RuntimeOwner,
+    };
+    use sage_acp_runtime::{
+        ActivatedSession, CompletedActivationDriverParts, EgressTransport, IdleActivationParts,
+        StdinTransport, SystemDriverClock,
     };
     struct Transport;
     impl EgressTransport for Transport {
@@ -273,8 +274,8 @@ fn oversized_title_pages_through_the_idle_pump_leave_foreground_prompts_usable()
             models: Vec::new(),
             next_model_cursor: None,
         };
-        let replacement = NativeRuntime::new(crate::bindings::codex::CodexRuntime::fixture(
-            crate::bindings::codex::Platform::WindowsX86_64,
+        let replacement = NativeRuntime::new(sage_binding_codex::CodexRuntime::fixture(
+            sage_binding_codex::Platform::WindowsX86_64,
         ));
         let runtime = std::mem::replace(&mut fixture.runtime, replacement);
         let mut pump = CompletedActivationDriverParts {

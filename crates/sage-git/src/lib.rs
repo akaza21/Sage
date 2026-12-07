@@ -31,6 +31,7 @@ mod in_progress;
 pub mod index_status;
 mod merge_commit;
 pub mod mutation;
+mod oid;
 mod parse;
 pub mod process;
 pub mod public_error;
@@ -337,10 +338,6 @@ mod tests {
 
     #[test]
     #[ignore = "manual release-mode multi-root Git performance evidence"]
-    #[allow(
-        clippy::print_stdout,
-        reason = "performance test prints its timing evidence"
-    )]
     fn benchmarks_twenty_multi_root_git_refreshes() {
         let base = std::env::temp_dir().join(format!("sage-git-bench-{}", Uuid::new_v4()));
         let repo_a = base.join("repo-a");

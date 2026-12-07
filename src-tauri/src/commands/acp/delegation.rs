@@ -5,14 +5,12 @@ use serde::{Deserialize, Serialize};
 use tauri::{Emitter, State};
 
 use crate::{
-    acp::delegation::{
-        DELEGATED_SUBTHREADS_CHANGED_EVENT, DelegatedSubthreadSummary,
-        DelegatedSubthreadsChangedV1,
-        host::cancel_child_chat_inner,
-        store::{ensure_subthread_tab_open, list_delegated_subthreads},
-    },
-    chat_lifecycle::validate_chat_identifier,
+    acp::delegation::host::cancel_child_chat_inner, chat::lifecycle::validate_chat_identifier,
     state::AppState,
+};
+use sage_acp_service::delegation::{
+    DELEGATED_SUBTHREADS_CHANGED_EVENT, DelegatedSubthreadSummary, DelegatedSubthreadsChangedV1,
+    store::{ensure_subthread_tab_open, list_delegated_subthreads},
 };
 
 #[derive(Deserialize)]

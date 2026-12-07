@@ -1,5 +1,11 @@
-use super::*;
-use sage_acp_service::attached_context::files::{Resources, Selection, attachment, retry_origin};
+use crate::state::AppState;
+use sage_acp_protocol::contract::{SageChatId, SageProjectId};
+use sage_acp_service::{
+    attached_context::files::{Resources, Selection, attachment, retry_origin},
+    ipc::AcpIpcError,
+};
+
+use super::super::errors::{internal_error, safe_message};
 
 pub(super) fn resolve(
     state: &AppState,
@@ -67,9 +73,6 @@ pub(super) fn record_sent(
         .file_stages
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    // The prompt was dispatched, so whatever happens to the record, the
-    // batch it carried leaves the stage and is never sent twice. A tab that
-    // closed meanwhile keeps nothing, and neither does an unreadable one.
     let attached_at = match attached_at {
         Ok(Some(attached_at)) => attached_at,
         Ok(None) => return stages.unstage_sent(project.as_str(), chat.as_str(), files),
@@ -91,7 +94,7 @@ pub(super) fn record_sent(
 mod tests {
     use super::*;
     use crate::project_registry::create::ProjectCreateStore;
-    use crate::workbench_persistence::store::WorkbenchStore;
+    use crate::workbench::persistence::store::WorkbenchStore;
     use sage_acp_protocol::contract::ClientIntentId;
 
     fn sent_batch() -> (

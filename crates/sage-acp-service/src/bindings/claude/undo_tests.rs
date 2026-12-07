@@ -1,9 +1,4 @@
-use super::sdk::{
-    TranscriptError, resolve_undo,
-    test_support::{self, session_args},
-};
 use crate::{
-    store::{self, StoreError, TurnUndoneCommand},
     tests::store::turn_undo::fixture::{self, Fixture},
     transcript_quote::Prompt,
 };
@@ -14,6 +9,11 @@ use sage_acp_protocol::{
     },
     intent::ExternalId,
     lifecycle::TurnState,
+};
+use sage_acp_store::store::{self, StoreError, TurnUndoneCommand};
+use sage_binding_claude::sdk::{
+    TranscriptError, resolve_undo,
+    test_support::{self, session_args},
 };
 use std::{io::Write, path::PathBuf};
 
@@ -77,8 +77,11 @@ struct Chat {
 impl Chat {
     fn new(two_turns: bool) -> Self {
         let capabilities = fixture::CAPABILITIES.replace("pending", "fixture");
-        let fixture =
-            Fixture::with_thread(super::sdk::CLAUDE_SDK_BINDING_ID, SESSION, &capabilities);
+        let fixture = Fixture::with_thread(
+            sage_binding_claude::sdk::CLAUDE_SDK_BINDING_ID,
+            SESSION,
+            &capabilities,
+        );
         fixture.run();
         fixture.turn(FIRST, 0);
         if two_turns {
@@ -118,7 +121,9 @@ impl Chat {
             || resolve_undo(&self.config, SESSION, turn),
         )
         .map_err(|error| match error {
-            crate::errors::SessionControlError::Refused(Some(reason)) => reason.as_str().to_owned(),
+            sage_acp_core::errors::SessionControlError::Refused(Some(reason)) => {
+                reason.as_str().to_owned()
+            }
             error => error.to_string(),
         })
     }

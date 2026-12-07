@@ -10,8 +10,11 @@ fn a_prompt_that_may_have_been_delivered_after_an_undo_relaunch_retires_the_sess
         let chat = Chat::new(true);
         let command = chat.stage(LAST).unwrap();
         store::record_turn_undone(&mut chat.fixture.database.connection(), &command).unwrap();
-        crate::recovery::recover_after_restart(&mut chat.fixture.database.connection(), 70)
-            .unwrap();
+        sage_acp_store::recovery::recover_after_restart(
+            &mut chat.fixture.database.connection(),
+            70,
+        )
+        .unwrap();
         let session = SageAgentSessionId::parse("session-a").unwrap();
         chat.activate(&session, 3, SESSION);
         let prepared = chat.send(session.clone(), 3).unwrap();
@@ -38,7 +41,7 @@ fn a_prompt_that_may_have_been_delivered_after_an_undo_relaunch_retires_the_sess
         assert!(chat.fixture.pending().is_some());
         let reopened =
             crate::test_support::open_database(&chat.fixture.root.join("sage.db")).unwrap();
-        crate::recovery::recover_after_restart(&mut reopened.connection(), 120).unwrap();
+        sage_acp_store::recovery::recover_after_restart(&mut reopened.connection(), 120).unwrap();
         let page = store::load_chat_page(
             &reopened.connection(),
             chat.fixture.project.clone(),
@@ -65,7 +68,7 @@ fn a_prompt_that_may_have_been_delivered_after_an_undo_relaunch_retires_the_sess
             })
         ));
         assert_eq!(
-            crate::recovery::recover_after_restart(&mut reopened.connection(), 130)
+            sage_acp_store::recovery::recover_after_restart(&mut reopened.connection(), 130)
                 .unwrap()
                 .recovered_sessions,
             0
@@ -100,7 +103,7 @@ fn a_crash_before_undo_dispatch_keeps_the_turns_files_and_transcript() {
         }
         let reopened =
             crate::test_support::open_database(&chat.fixture.root.join("sage.db")).unwrap();
-        crate::recovery::recover_after_restart(&mut reopened.connection(), 70).unwrap();
+        sage_acp_store::recovery::recover_after_restart(&mut reopened.connection(), 70).unwrap();
         assert_eq!(chat.fixture.page_turns(), [LAST, FIRST]);
         assert_eq!(
             std::fs::read_to_string(edited).unwrap(),
@@ -168,7 +171,7 @@ fn undo_interrupted_after_persisting_the_intent_recovers_on_restart() {
         }
         let reopened =
             crate::test_support::open_database(&chat.fixture.root.join("sage.db")).unwrap();
-        crate::recovery::recover_after_restart(&mut reopened.connection(), 70).unwrap();
+        sage_acp_store::recovery::recover_after_restart(&mut reopened.connection(), 70).unwrap();
         if !confirmed {
             assert_eq!(chat.fixture.page_turns(), visible);
             let pending = earlier_cut.then(|| (LAST.to_owned(), store::UndoneThread::Cut));
@@ -227,7 +230,7 @@ fn undo_interrupted_after_persisting_the_intent_recovers_on_restart() {
         );
     }
     for parked in [false, true] {
-        let fixture = Fixture::on(crate::bindings::codex::CODEX_BINDING_ID);
+        let fixture = Fixture::on(sage_binding_codex::CODEX_BINDING_ID);
         fixture.run();
         fixture.turn(FIRST, 0);
         let owner = sage_acp_protocol::scheduler::RuntimeOwner {
@@ -242,7 +245,7 @@ fn undo_interrupted_after_persisting_the_intent_recovers_on_restart() {
             SageTurnId::parse(FIRST).unwrap(),
             true,
             false,
-            || Ok::<_, crate::bindings::claude::sdk::TranscriptError>(None),
+            || Ok::<_, sage_binding_claude::sdk::TranscriptError>(None),
         )
         .unwrap();
         if parked {
@@ -260,7 +263,7 @@ fn undo_interrupted_after_persisting_the_intent_recovers_on_restart() {
             .unwrap();
         }
         let reopened = crate::test_support::open_database(&fixture.root.join("sage.db")).unwrap();
-        crate::recovery::recover_after_restart(&mut reopened.connection(), 70).unwrap();
+        sage_acp_store::recovery::recover_after_restart(&mut reopened.connection(), 70).unwrap();
         assert_eq!(fixture.page_turns(), [FIRST]);
         store::turn_undo::intent::ensure_settled(
             &reopened.connection(),

@@ -3,8 +3,8 @@ use std::time::Instant;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use sage_acp_service::browser::BrowserFailure;
-use sage_acp_service::browser::element::{PageElement, Viewport};
+use crate::BrowserFailure;
+use crate::element::{PageElement, Viewport};
 
 use super::{
     CdpPort, CdpTransport,

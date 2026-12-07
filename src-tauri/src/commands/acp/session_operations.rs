@@ -1,6 +1,24 @@
-pub(crate) use super::sign_in_evidence::send_acp_turn_inner;
-use super::*;
-use sage_acp_service::attached_context::effective_prompt;
+use crate::state::AppState;
+use sage_acp_protocol::scheduler::RuntimeOwner;
+use sage_acp_runtime::HostCancelIntent;
+use sage_acp_service::{
+    attached_context::effective_prompt,
+    ipc::{
+        AcpIpcError, AcpMutationResponse, CancelAcpTurnRequest, PromptDispatch, SendAcpTurnFailure,
+        SendAcpTurnRequest, validate_cancel_intent,
+    },
+};
+use sage_acp_store::store::PrepareTurnCommand;
+
+#[cfg(all(windows, feature = "acp-fixture"))]
+use super::characterization;
+use super::errors::{
+    binding_unavailable, dispatch_error, intent_error, internal_error, safe_message, store_error,
+};
+use super::helpers::{
+    durable_binding_id, mutation_response, refuse_archived_chat, send_owner, session_capabilities,
+    snapshot_for, validate_send,
+};
 
 mod lifecycle;
 mod prompt_images;
@@ -18,10 +36,8 @@ pub(super) async fn send_acp_turn(
         snapshot_for(state, project_id.clone(), generation, chat_id.clone())
             .await
             .map_err(prompt_not_dispatched)?;
-    session_routes::refuse_archived_chat(state, project_id, chat_id)
-        .map_err(prompt_not_dispatched)?;
+    refuse_archived_chat(state, project_id, chat_id).map_err(prompt_not_dispatched)?;
     validate_send(state, &request, &snapshot).map_err(prompt_not_dispatched)?;
-    // A batch staged in a tab that has since closed must never be sent.
     sage_acp_service::attached_context::files::release_detached(
         &state.acp.file_stages,
         &state.database,
@@ -44,7 +60,7 @@ pub(super) async fn send_acp_turn(
         ..
     } = &request
     {
-        let binding_id = session_routes::durable_binding_id(state, session_id)
+        let binding_id = durable_binding_id(state, session_id)
             .map_err(store_error)
             .map_err(prompt_not_dispatched)?;
         if state.acp.accepts_characterization(&binding_id) {
@@ -139,9 +155,8 @@ pub(super) async fn send_acp_turn(
             staged,
         ),
     };
-    // Only the person's own text names files, never attached context.
     let mentioned = mentions::tokens(&prompt);
-    let binding_id = session_routes::durable_binding_id(state, &session_id)
+    let binding_id = durable_binding_id(state, &session_id)
         .map_err(store_error)
         .map_err(prompt_not_dispatched)?;
     let staged = staged::resolve(state, &project_id, &chat_id, staged, &prompt)
@@ -180,10 +195,9 @@ pub(super) async fn send_acp_turn(
             })
         })?;
     if !files.0.is_empty() || prompt.action.is_some() {
-        let capabilities =
-            session_routes::session_capabilities(state, &project_id, &chat_id, &session_id)
-                .map_err(store_error)
-                .map_err(prompt_not_dispatched)?;
+        let capabilities = session_capabilities(state, &project_id, &chat_id, &session_id)
+            .map_err(store_error)
+            .map_err(prompt_not_dispatched)?;
         if !files.0.is_empty() && !capabilities.as_ref().is_some_and(|c| c.prompt_resources) {
             return Err(prompt_not_dispatched(AcpIpcError::InvalidRequest {
                 message: safe_message(
@@ -213,8 +227,6 @@ pub(super) async fn send_acp_turn(
         )
         .await;
     }
-    // Mentioned files are read after the transition guard is released, so a
-    // slow disk cannot hold it; authority is reacquired below before dispatch.
     let budget = prompt.mention_budget(&files);
     let owner = (&binding_id, &session_id);
     let mentioned =
@@ -255,8 +267,6 @@ pub(super) async fn send_acp_turn(
             ),
         }));
     }
-    // Read the access only now, under the reacquired authority, so a
-    // choice made while the prompt was being prepared is the one it runs in.
     let owner = RuntimeOwner {
         project_id: project_id.clone(),
         chat_id: chat_id.clone(),
@@ -287,7 +297,7 @@ pub(super) async fn send_acp_turn(
         .acp
         .dispatch_session_turn(
             &binding_id,
-            sage_acp_service::runtime::HostPromptIntent {
+            sage_acp_runtime::HostPromptIntent {
                 command: PrepareTurnCommand {
                     project_id: project_id.clone(),
                     project_generation,
@@ -346,8 +356,7 @@ pub(crate) async fn cancel_acp_turn_inner(
     )
     .await?;
     validate_cancel_intent(&request, &snapshot).map_err(intent_error)?;
-    let binding_id =
-        session_routes::durable_binding_id(state, &request.session_id).map_err(store_error)?;
+    let binding_id = durable_binding_id(state, &request.session_id).map_err(store_error)?;
     #[cfg(all(windows, feature = "acp-fixture"))]
     if state.acp.accepts_characterization(&binding_id) {
         return characterization::cancel(state, request);

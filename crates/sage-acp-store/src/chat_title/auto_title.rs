@@ -1,17 +1,5 @@
 use rusqlite::{Transaction, params};
-
-use super::ChatTitleSource;
-
-pub mod generated;
-pub mod prompt;
-pub use generated::generated_title;
-pub(super) use prompt::prompt_title;
-
-use sage_acp_core::session_title::{is_line_break, title_line};
-
-pub(super) fn first_line_title(text: &str) -> Option<String> {
-    super::canonical_chat_title(&title_line(text, super::MAX_CHAT_TITLE_BYTES)?).ok()
-}
+use sage_acp_core::chat_title::{ChatTitleSource, prompt_title};
 
 pub fn auto_title_first_prompt_in(
     transaction: &Transaction<'_>,
@@ -53,34 +41,6 @@ pub fn auto_title_first_prompt_in(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn first_line_is_utf8_bounded_and_does_not_use_later_lines() {
-        assert_eq!(
-            first_line_title("  Fix the sidebar\nIgnore this  "),
-            Some("Chat: Fix the sidebar".into())
-        );
-        let title = first_line_title(&"🙂".repeat(100)).unwrap();
-        assert_eq!(title.strip_prefix("Chat: ").unwrap().len(), 128);
-        assert_eq!(first_line_title("\nsecond line"), None);
-        assert_eq!(first_line_title("\u{feff}"), None);
-        assert_eq!(
-            first_line_title("\u{feff}Fix sidebar\u{feff}"),
-            Some("Chat: Fix sidebar".into())
-        );
-        assert_eq!(
-            first_line_title("hello\tworld"),
-            Some("Chat: hello world".into())
-        );
-        assert_eq!(
-            first_line_title("hello \t\tworld"),
-            Some("Chat: hello world".into())
-        );
-        assert_eq!(
-            first_line_title("line one\rHow many lines"),
-            Some("Chat: line one".into())
-        );
-    }
 
     #[test]
     fn renames_only_an_untitled_first_prompt_and_rolls_back_with_the_turn() {

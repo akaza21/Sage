@@ -91,7 +91,7 @@ rl.on("line", (line) => {{
 rl.on("close", () => process.exit(0));
 "#,
             log_path = serde_json::to_string(&log_path.to_string_lossy().into_owned()).unwrap(),
-            user_agent = serde_json::to_string(&crate::bindings::codex::test_identity::user_agent(
+            user_agent = serde_json::to_string(&sage_binding_codex::test_identity::user_agent(
                 "sage", "unknown"
             ))
             .unwrap(),
@@ -125,7 +125,7 @@ rl.on("close", () => process.exit(0));
         registration
             .authenticate_observed_with_node_for_test(
                 self.launcher.clone(),
-                crate::bindings::codex::test_identity::version_line("codex"),
+                sage_binding_codex::test_identity::version_line("codex"),
                 self.node_dir.clone(),
             )
             .unwrap();
@@ -150,7 +150,7 @@ impl Drop for TempLiveAppServer {
 }
 
 fn live_trees() -> u32 {
-    crate::process::TreeCapacityPool::global()
+    sage_acp_core::process::TreeCapacityPool::global()
         .observation_usage()
         .0
 }

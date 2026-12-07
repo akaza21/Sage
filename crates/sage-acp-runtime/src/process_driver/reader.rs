@@ -1,0 +1,83 @@
+use sage_acp_core::process::StdoutEndpoint;
+use sage_process::error::LaunchError;
+
+use super::{DriverMailbox, ProcessTreeControl, ReaderTerminal};
+
+const READ_CHUNK_BYTES: usize = 8 * 1024;
+
+pub trait BlockingStdout {
+    fn read_chunk(&mut self, target: &mut [u8]) -> Result<usize, LaunchError>;
+}
+
+impl BlockingStdout for StdoutEndpoint {
+    fn read_chunk(&mut self, target: &mut [u8]) -> Result<usize, LaunchError> {
+        self.read(target)
+    }
+}
+
+pub struct BlockingStdoutReader<R> {
+    stdout: R,
+}
+
+pub(crate) struct ProcessExitWatcher<C> {
+    control: C,
+}
+
+impl<C: ProcessTreeControl> ProcessExitWatcher<C> {
+    pub(crate) fn new(control: C) -> Self {
+        Self { control }
+    }
+
+    pub(crate) fn run(self, mailbox: &DriverMailbox) {
+        self.control
+            .log_wait_handle_observation("acp.process_exit_watcher.attached");
+        match self.control.observe_root_exit() {
+            Ok(exit) => {
+                tracing::warn!(
+                    root_exit = ?exit,
+                    sage_requested_termination = !matches!(exit, sage_acp_core::process::TreeExit::Exited { .. }),
+                    "ACP child root exit observed"
+                );
+                let _ = mailbox.signal_process_exit(exit);
+            }
+            Err(_) => {
+                let _ = mailbox.signal_reader_terminal(ReaderTerminal::Io);
+            }
+        }
+    }
+}
+
+impl<R: BlockingStdout> BlockingStdoutReader<R> {
+    pub fn new(stdout: R) -> Self {
+        Self { stdout }
+    }
+
+    pub fn run(mut self, mailbox: &DriverMailbox) {
+        let mut target = [0_u8; READ_CHUNK_BYTES];
+        loop {
+            match self.stdout.read_chunk(&mut target) {
+                Ok(0) => {
+                    tracing::warn!("ACP stdout EOF observed");
+                    let _ = mailbox.signal_reader_terminal(ReaderTerminal::Eof);
+                    return;
+                }
+                Ok(read) => {
+                    if read > target.len() {
+                        let _ = mailbox.signal_reader_terminal(ReaderTerminal::Io);
+                        return;
+                    }
+                    if mailbox
+                        .push_chunk_blocking(target[..read].to_vec())
+                        .is_err()
+                    {
+                        return;
+                    }
+                }
+                Err(_) => {
+                    let _ = mailbox.signal_reader_terminal(ReaderTerminal::Io);
+                    return;
+                }
+            }
+        }
+    }
+}

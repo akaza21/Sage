@@ -19,11 +19,15 @@ pub struct ManifestExpectation {
 impl ManifestExpectation {
     #[cfg(windows)]
     pub fn record(canonical_absolute_path: PathBuf) -> Result<Self, LaunchError> {
-        let mut bytes = Vec::new();
-        open_denying_writers(&canonical_absolute_path)?
-            .take(MANIFEST_BYTES_MAX + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| LaunchError::Io)?;
+        let Some(bytes) = sage_core::bounded_read::read_capped(
+            open_denying_writers(&canonical_absolute_path)?,
+            MANIFEST_BYTES_MAX,
+        )
+        .map_err(|_| LaunchError::Io)?
+        else {
+            validate_absolute_normalized(&canonical_absolute_path)?;
+            return Err(LaunchError::IdentityMismatch);
+        };
         Self::new(
             canonical_absolute_path,
             Sha256::digest(&bytes).into(),

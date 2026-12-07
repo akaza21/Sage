@@ -7,7 +7,7 @@ use std::{
 };
 
 use super::{CdpPort, CdpTransport, world::left};
-use sage_acp_service::browser::BrowserFailure;
+use crate::BrowserFailure;
 use sage_core::limits::BROWSER_LIMITS;
 
 const SCRIPT: &str = include_str!("evaluate.js");
@@ -76,7 +76,7 @@ impl<T: CdpTransport> CdpPort<T> {
         for _ in 0..128 {
             let params = json!({
                 "objectId": serializer,
-                "objectGroup": sage_acp_service::browser::developer::DEVELOPER_OBJECT_GROUP,
+                "objectGroup": crate::developer::DEVELOPER_OBJECT_GROUP,
                 "functionDeclaration": "function(root,limit,entries,resume,kinds){return this(root,limit,entries,resume,kinds);}",
                 "arguments": [
                     {"objectId": receiver},

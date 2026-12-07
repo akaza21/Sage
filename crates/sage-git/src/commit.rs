@@ -1,12 +1,12 @@
 use sage_core::error::{AppError, AppResult};
 
+use crate::oid::{MAX_GIT_OID_BYTES, bounded_oid};
 use crate::{RepositoryBoundary, budget};
 use sage_workspace::Workspace;
 
 pub(crate) const MAX_GIT_COMMIT_MESSAGE_BYTES: usize = 8 * 1024;
 const MAX_GIT_IDENTITY_BYTES: usize = 512;
 const MAX_GIT_CONNECTIVITY_BYTES: usize = 4 * 1024 * 1024;
-const MAX_GIT_OID_BYTES: usize = 128;
 const MAX_GIT_REF_BYTES: usize = 4 * 1024;
 struct PreparedCommit {
     head_ref: String,
@@ -256,25 +256,6 @@ async fn prepare_index(
         parent_oid,
         tree_oid,
     })
-}
-
-fn bounded_oid(output: &crate::GitOutput, label: &str) -> AppResult<String> {
-    if output.stdout_truncated {
-        return Err(AppError::ResourceLimit(format!(
-            "Git {label} object identity exceeds its bounded contract"
-        )));
-    }
-    let oid = std::str::from_utf8(&output.stdout)
-        .map_err(|_| AppError::Git(format!("Git returned a non-UTF-8 {label} object identity")))?
-        .trim_end_matches(['\r', '\n']);
-    if !(40..=MAX_GIT_OID_BYTES).contains(&oid.len())
-        || !oid.bytes().all(|byte| byte.is_ascii_hexdigit())
-    {
-        return Err(AppError::Git(format!(
-            "Git returned an invalid {label} object identity"
-        )));
-    }
-    Ok(oid.into())
 }
 
 pub fn normalize_message(message: &str) -> AppResult<String> {

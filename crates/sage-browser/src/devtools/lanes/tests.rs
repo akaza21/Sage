@@ -3,11 +3,11 @@ use crate::devtools::{
     capability::{DevtoolsCapability, DevtoolsPort},
     snapshot::{DocumentStamp, NativeNode},
 };
-use sage_acp_protocol::contract::{SageChatId, SageProjectId};
-use sage_acp_service::browser::{
+use crate::{
     BrowserAction, BrowserCapability, BrowserCommand, BrowserRequest, BrowserResult,
     ViewportRegion, WaitCondition, attachment::BrowserAttachments,
 };
+use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 
 #[derive(Clone)]
 struct Page(u64);

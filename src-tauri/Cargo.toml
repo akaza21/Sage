@@ -1,13 +1,13 @@
 [package]
 name = "sage"
-version = "0.1.0"
 description = "A small, persistent, ACP-native agent development environment."
 authors = ["Sage contributors"]
-license.workspace = true
+default-run = "sage"
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
-default-run = "sage"
 
 [lib]
 name = "sage_lib"
@@ -26,6 +26,7 @@ flate2.workspace = true
 rusqlite.workspace = true
 sage-acp-core.workspace = true
 sage-acp-protocol.workspace = true
+sage-acp-runtime.workspace = true
 sage-acp-service.workspace = true
 sage-acp-store.workspace = true
 sage-binding-acp.workspace = true
@@ -65,6 +66,7 @@ jpeg-decoder.workspace = true
 png.workspace = true
 sage-acp-core = { workspace = true, features = ["test-support"] }
 sage-acp-protocol = { workspace = true, features = ["test-support"] }
+sage-acp-runtime = { workspace = true, features = ["test-support"] }
 sage-acp-service = { workspace = true, features = ["test-support"] }
 sage-acp-store = { workspace = true, features = ["test-support"] }
 sage-binding-acp = { workspace = true, features = ["test-support"] }
@@ -126,12 +128,12 @@ required-features = ["native-lane"]
 [features]
 default = []
 browser-bridge = ["dep:sage-dev-bridge", "tokio/net"]
-acp-fixture = ["dep:sage-test-fixtures", "sage-acp-core/fixture", "sage-acp-protocol/fixture", "sage-acp-service/fixture", "sage-acp-store/fixture", "sage-binding-claude/fixture", "sage-binding-codex/fixture", "sage-binding-pi/fixture", "sage-db/fixture", "sage-test-fixtures/fixture"]
+acp-fixture = ["dep:sage-test-fixtures", "sage-acp-core/fixture", "sage-acp-protocol/fixture", "sage-acp-runtime/fixture", "sage-acp-service/fixture", "sage-acp-store/fixture", "sage-binding-claude/fixture", "sage-binding-codex/fixture", "sage-binding-pi/fixture", "sage-db/fixture", "sage-test-fixtures/fixture"]
 # Runs browser::devtools tests against a real headless Chromium (unix only).
 cdp-lane = []
 custom-protocol = ["tauri/custom-protocol"]
-diagnostics = ["sage-acp-core/diagnostics", "sage-acp-service/diagnostics"]
+diagnostics = ["sage-acp-core/diagnostics", "sage-acp-runtime/diagnostics", "sage-acp-service/diagnostics"]
 # Tests that drive installed, signed-in harnesses (`npm run test:e2e`).
-e2e = ["sage-acp-core/e2e", "sage-acp-service/e2e", "sage-binding-acp/e2e", "sage-binding-pi/e2e"]
+e2e = ["sage-acp-core/e2e", "sage-acp-runtime/e2e", "sage-acp-service/e2e", "sage-binding-acp/e2e", "sage-binding-pi/e2e"]
 # The WebView2 native test lane: a test-only seam plus its TLS fixture deps.
 native-lane = ["dep:log", "dep:rcgen", "dep:rustls"]

@@ -1,23 +1,29 @@
-use super::*;
+use rusqlite::Connection;
+use sage_core::error::AppResult;
+
+use super::{
+    fingerprint::SchemaClass,
+    step::{InPlaceStep, apply_in_place},
+};
 
 pub(super) const V19: &str = include_str!("../../migrations/019_turn_workspace_changes.sql");
 
 pub(super) fn apply(connection: &mut Connection) -> AppResult<()> {
-    if fingerprint::classify_connection(connection)?.has_reached(SchemaClass::CurrentV19) {
-        return Ok(());
-    }
-    if fingerprint::classify_connection(connection)? != SchemaClass::CurrentV18 {
-        return invalid("workspace summaries require exact schema v18");
-    }
-    apply_step(connection, 19, V19)?;
-    if fingerprint::classify_connection(connection)? != SchemaClass::CurrentV19 {
-        return invalid("database did not reach exact schema v19");
-    }
-    Ok(())
+    apply_in_place(
+        connection,
+        &InPlaceStep {
+            target: SchemaClass::CurrentV19,
+            version: 19,
+            sql: V19,
+            requires: "workspace summaries require exact schema v18",
+            reached: "database did not reach exact schema v19",
+        },
+    )
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::*;
     use super::*;
 
     #[test]

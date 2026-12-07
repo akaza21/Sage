@@ -1,5 +1,10 @@
-use super::live_recovery::LiveHostRecoveryPhase;
-use super::*;
+use std::{sync::Arc, time::Instant};
+
+use crate::service::{CodexSessionError, live_lanes::Lane};
+use sage_acp_protocol::scheduler::RuntimeOwner;
+use sage_acp_runtime::RuntimeHost;
+
+use super::types::LiveHostRecoveryPhase;
 
 impl Lane<'_> {
     pub(super) fn settle_refused_prompt(&self, owner: RuntimeOwner, host: Arc<RuntimeHost>) {
@@ -16,7 +21,7 @@ impl Lane<'_> {
     }
 
     pub(super) fn host_failed_closed(&self, host: &Arc<RuntimeHost>) -> bool {
-        matches!(host.state(), Ok(crate::runtime::HostState::Recovery))
+        matches!(host.state(), Ok(sage_acp_runtime::HostState::Recovery))
     }
 
     pub(super) fn settle_cancel_on_failed_host(
@@ -24,7 +29,7 @@ impl Lane<'_> {
         owner: RuntimeOwner,
         turn_id: sage_acp_protocol::contract::SageTurnId,
         host: Arc<RuntimeHost>,
-    ) -> Result<crate::runtime::HostOutcome, CodexSessionError> {
+    ) -> Result<sage_acp_runtime::HostOutcome, CodexSessionError> {
         self.retain_live_failure_recovery(owner.clone(), host, LiveHostRecoveryPhase::CancelEffect);
         let _ = self.shutdown_codex_recovery(close_deadline());
         self.settled_cancel_outcome(&owner, &turn_id)
@@ -34,9 +39,9 @@ impl Lane<'_> {
         &self,
         owner: &RuntimeOwner,
         turn_id: &sage_acp_protocol::contract::SageTurnId,
-    ) -> Result<crate::runtime::HostOutcome, CodexSessionError> {
+    ) -> Result<sage_acp_runtime::HostOutcome, CodexSessionError> {
         if self.turn_is_terminal(owner, turn_id) {
-            Ok(crate::runtime::HostOutcome::CancelQueued)
+            Ok(sage_acp_runtime::HostOutcome::CancelQueued)
         } else {
             Err(CodexSessionError::Recovery)
         }
@@ -44,5 +49,5 @@ impl Lane<'_> {
 }
 
 fn close_deadline() -> Instant {
-    Instant::now() + crate::process::graceful_exit::close_budget()
+    Instant::now() + sage_acp_core::process::graceful_exit::close_budget()
 }

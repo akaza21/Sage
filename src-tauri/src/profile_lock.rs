@@ -107,7 +107,9 @@ mod platform {
     }
 
     pub(super) fn is_single_plain_file(file: &File) -> io::Result<bool> {
+        // SAFETY: BY_HANDLE_FILE_INFORMATION is plain data for which all-zero bytes are valid.
         let mut information: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: `file` owns a live handle and `information` is a valid, writable out-pointer.
         if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut information) } == 0 {
             return Err(io::Error::last_os_error());
         }

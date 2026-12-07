@@ -7,7 +7,7 @@ use sage_core::error::{AppError, AppResult};
 
 use super::{
     identity::legacy_binding_digest,
-    legacy_events::convert_session_events,
+    legacy_events::{LegacySession, convert_session_events},
     limits::{BYTES_PER_PAGE, ROWS_PER_PAGE},
 };
 
@@ -22,20 +22,6 @@ struct LegacyTab {
     position: i64,
     created_at: i64,
     updated_at: i64,
-}
-
-#[derive(Debug)]
-pub(super) struct LegacySession {
-    pub(super) id: String,
-    pub(super) project_id: String,
-    pub(super) chat_tab_id: String,
-    pub(super) binding_id: String,
-    pub(super) harness_version: Option<String>,
-    pub(super) model_id: Option<String>,
-    pub(super) external_session_id: Option<String>,
-    pub(super) last_sequence: i64,
-    pub(super) created_at: i64,
-    pub(super) updated_at: i64,
 }
 
 pub(super) fn convert(transaction: &Transaction<'_>, applied_at: i64) -> AppResult<()> {

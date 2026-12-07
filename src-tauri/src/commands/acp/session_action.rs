@@ -1,7 +1,20 @@
-use super::*;
-use sage_acp_core::session_action::SessionAction;
-use sage_acp_service::transcript_quote::Prompt;
 use serde::Deserialize;
+use tauri::State;
+
+use crate::state::AppState;
+use sage_acp_core::session_action::SessionAction;
+use sage_acp_service::{
+    attached_context::AttachedContexts,
+    ipc::{
+        AcpIpcError, AcpMutationResponse, ActivateAcpSessionRequest, SendAcpTurnFailure,
+        SendAcpTurnRequest,
+    },
+    transcript_quote::Prompt,
+};
+
+use super::errors::safe_message;
+use super::session_operations;
+use super::sign_in_evidence;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -23,7 +36,7 @@ pub(crate) async fn run_session_action(
         })
     })?;
     prompt.action = Some(action);
-    session_operations::send_acp_turn_inner(
+    sign_in_evidence::send_acp_turn_inner(
         &state,
         SendAcpTurnRequest::Session {
             project_id: session.project_id,

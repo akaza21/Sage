@@ -7,13 +7,13 @@ use base64::Engine as _;
 use serde_json::{Value, json};
 
 use super::{ROOT, Record, frame, projection};
-use crate::{
-    attached_context::files::images::{ImagePreview, PromptImage, PromptImages},
-    bindings::adapter::{
+use crate::transcript_quote::Prompt;
+use sage_acp_core::{
+    adapter::{
         AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, AdapterRuntimeError,
         EgressResolution, HarnessAdapter, ResourceMapper,
     },
-    transcript_quote::Prompt,
+    prompt_images::{ImagePreview, PromptImage, PromptImages},
 };
 use sage_acp_protocol::{
     access_mode::SessionAccessMode, contract::RequiredText, permissions::PermissionDecision,

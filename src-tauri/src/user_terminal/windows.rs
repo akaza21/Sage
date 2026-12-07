@@ -71,6 +71,7 @@ impl TerminalFactory for ConPtyFactory {
             X: columns as i16,
             Y: rows as i16,
         };
+        // SAFETY: both pipe handles are live and `pseudo` is a valid out-pointer for the console.
         if unsafe { CreatePseudoConsole(size, input_read.0, output_write.0, 0, &mut pseudo) } < 0 {
             return Err(TerminalError::Backend.into());
         }
@@ -87,6 +88,7 @@ impl TerminalFactory for ConPtyFactory {
         startup.StartupInfo.hStdError = INVALID_HANDLE_VALUE;
         startup.lpAttributeList = attributes.pointer;
         let mut created = PROCESS_INFORMATION::default();
+        // SAFETY: every pointer targets a live NUL-terminated buffer or struct here.
         let launched = unsafe {
             CreateProcessW(
                 shell_wide.as_ptr(),
@@ -162,12 +164,14 @@ fn contain_and_resume(
 ) -> Result<(), TerminalError> {
     assign(&running.job, running.process.0)?;
     let mut member = 0;
+    // SAFETY: the process and job handles are live and `member` is a valid out-pointer.
     if unsafe { IsProcessInJob(running.process.0, running.job.raw(), &mut member) } == 0
         || member == 0
     {
         return Err(TerminalError::Backend);
     }
     running.assigned = true;
+    // SAFETY: `running.thread` is the live primary thread handle of the suspended child.
     if unsafe { ResumeThread(running.thread.0) } == u32::MAX {
         return Err(TerminalError::Backend);
     }
@@ -176,6 +180,7 @@ fn contain_and_resume(
 
 impl ConPtyProcess {
     fn exited(&self) -> Result<bool, TerminalError> {
+        // SAFETY: `self.process` is a live process handle owned by this value.
         match unsafe { WaitForSingleObject(self.process.0, 0) } {
             WAIT_OBJECT_0 => Ok(true),
             WAIT_TIMEOUT => Ok(false),
@@ -184,7 +189,9 @@ impl ConPtyProcess {
     }
 
     fn abort_launch(&mut self) -> Result<(), TerminalError> {
+        // SAFETY: `self.process` is a live process handle owned by this value.
         let _ = unsafe { TerminateProcess(self.process.0, 1) };
+        // SAFETY: `self.process` is a live process handle owned by this value.
         if unsafe { WaitForSingleObject(self.process.0, SETTLE_DEADLINE.as_millis() as u32) }
             != WAIT_OBJECT_0
         {
@@ -232,6 +239,7 @@ impl TerminalProcess for ConPtyProcess {
             X: columns as i16,
             Y: rows as i16,
         };
+        // SAFETY: `pseudo` is a live pseudoconsole owned by this process record.
         if unsafe { ResizePseudoConsole(pseudo.0, size) } < 0 {
             Err(TerminalError::Backend)
         } else {
@@ -265,12 +273,14 @@ impl Drop for ConPtyProcess {
 
 struct Handle(HANDLE);
 
+// SAFETY: kernel handles may be used and closed from any thread; this wrapper owns one.
 unsafe impl Send for Handle {}
 
 impl Handle {
     fn into_file(mut self) -> File {
         let raw = self.0;
         self.0 = null_mut();
+        // SAFETY: the live handle moves into the `File`; nulling it skips Drop.
         unsafe { File::from_raw_handle(raw) }
     }
 }
@@ -278,6 +288,7 @@ impl Handle {
 impl Drop for Handle {
     fn drop(&mut self) {
         if !self.0.is_null() && self.0 != INVALID_HANDLE_VALUE {
+            // SAFETY: the handle is valid and solely owned, so it is closed once.
             unsafe { CloseHandle(self.0) };
         }
     }
@@ -285,11 +296,13 @@ impl Drop for Handle {
 
 struct PseudoConsole(HPCON);
 
+// SAFETY: a pseudoconsole handle may be resized and closed from any thread; this owns one.
 unsafe impl Send for PseudoConsole {}
 
 impl Drop for PseudoConsole {
     fn drop(&mut self) {
         if self.0 != 0 {
+            // SAFETY: the pseudoconsole is valid and solely owned, so it is closed once.
             unsafe { ClosePseudoConsole(self.0) };
         }
     }
@@ -303,15 +316,18 @@ struct AttributeList {
 impl AttributeList {
     fn new(pseudo: HPCON) -> Result<Self, TerminalError> {
         let mut bytes = 0_usize;
+        // SAFETY: a null list with a valid `bytes` out-pointer only queries the required size.
         unsafe { InitializeProcThreadAttributeList(null_mut(), 1, 0, &mut bytes) };
         if bytes == 0 {
             return Err(TerminalError::Backend);
         }
         let mut storage = vec![0_usize; bytes.div_ceil(size_of::<usize>())];
         let pointer = storage.as_mut_ptr().cast();
+        // SAFETY: `pointer` addresses `storage`, sized from the queried `bytes`.
         if unsafe { InitializeProcThreadAttributeList(pointer, 1, 0, &mut bytes) } == 0 {
             return Err(TerminalError::Backend);
         }
+        // SAFETY: `pointer` is an initialized list and `pseudo` stays alive while the list is used.
         if unsafe {
             UpdateProcThreadAttribute(
                 pointer,
@@ -324,6 +340,7 @@ impl AttributeList {
             )
         } == 0
         {
+            // SAFETY: `pointer` was initialized above and is not used again after deletion.
             unsafe { DeleteProcThreadAttributeList(pointer) };
             return Err(TerminalError::Backend);
         }
@@ -336,6 +353,7 @@ impl AttributeList {
 
 impl Drop for AttributeList {
     fn drop(&mut self) {
+        // SAFETY: `pointer` was initialized in `new` and its storage is still owned by this value.
         unsafe { DeleteProcThreadAttributeList(self.pointer) };
     }
 }
@@ -343,6 +361,7 @@ impl Drop for AttributeList {
 fn pipe() -> Result<(Handle, Handle), TerminalError> {
     let mut read = null_mut();
     let mut write = null_mut();
+    // SAFETY: `read` and `write` are valid out-pointers and default security is requested.
     if unsafe { CreatePipe(&mut read, &mut write, null(), 0) } == 0 {
         return Err(TerminalError::Backend);
     }

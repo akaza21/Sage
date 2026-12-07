@@ -1,13 +1,11 @@
 use std::sync::Arc;
 
-use crate::{
-    goal::{NativeRead, NativeRpcIntent, NativeRpcReply, NativeRpcRequest},
-    runtime::{HostError, RuntimeHost},
-};
+use sage_acp_core::goal::{NativeRead, NativeRpcIntent, NativeRpcReply, NativeRpcRequest};
 use sage_acp_protocol::{
     codex_protocol::{ChildTurn, MAX_ITEMS, MAX_TURNS},
     scheduler::RuntimeOwner,
 };
+use sage_acp_runtime::{HostError, RuntimeHost};
 
 use super::AcpService;
 
@@ -139,7 +137,7 @@ fn page_reply(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::goal::NativeTurnsPage;
+    use sage_acp_core::goal::NativeTurnsPage;
     use sage_acp_protocol::{codex_protocol::ChildItem, lifecycle::ItemLifecycle};
 
     fn turn(id: usize, items: usize) -> ChildTurn {

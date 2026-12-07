@@ -1,14 +1,11 @@
 use serde_json::{Value, json};
 
-use crate::{
-    bindings::adapter::{
-        AdapterEvent, AdapterModel, AdapterRuntimeError, HarnessAdapter, ResourceMapper,
-    },
-    fixture::adapter::FixtureAdapter,
-    semantic_ingress::{
-        SemanticIngressError, decode_capability_token, validate_metadata, validate_models,
-    },
-    store::{CompleteActivationCommand, complete_activation},
+use crate::fixture::adapter::FixtureAdapter;
+use sage_acp_core::semantic_ingress::{
+    SemanticIngressError, decode_capability_token, validate_metadata, validate_models,
+};
+use sage_acp_core::{
+    adapter::{AdapterEvent, AdapterModel, AdapterRuntimeError, HarnessAdapter, ResourceMapper},
     transport::{Frame, IncrementalFrameDecoder, validate_structure},
 };
 use sage_acp_protocol::{
@@ -17,6 +14,7 @@ use sage_acp_protocol::{
         CapabilitySnapshotV1, ExternalId, ModelId, SafeResourceRef, UnavailableResourceReason,
     },
 };
+use sage_acp_store::store::{CompleteActivationCommand, complete_activation};
 use sage_core::limits::LIMITS;
 
 use super::super::{generated_cases::FrozenCase, wire};

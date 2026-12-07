@@ -6,20 +6,12 @@ use std::sync::{
 use serde_json::{Value, json};
 
 use crate::{
-    bindings::adapter::{
-        AdapterCommand, AdapterEvent, EgressResolution, HarnessAdapter, ResourceMapper,
-    },
     fixture::{adapter::FixtureAdapter, generated_cases::FrozenCase, wire},
     ipc::ProjectionChangedV1,
-    runtime::{
-        NotificationError, NotificationSink, NotificationSinkFuture, ProjectionNotifier,
-        PublishOutcome,
-    },
-    store::{
-        AdapterInboundBatchCommand, AdapterInboundEvent, AdapterStoreOwner,
-        apply_adapter_inbound_batch,
-    },
     transcript_quote::Prompt,
+};
+use sage_acp_core::{
+    adapter::{AdapterCommand, AdapterEvent, EgressResolution, HarnessAdapter, ResourceMapper},
     transport::{Frame, IncrementalFrameDecoder, validate_structure},
 };
 use sage_acp_protocol::{
@@ -28,6 +20,12 @@ use sage_acp_protocol::{
     },
     intent::{ExternalId, SafeResourceRef, UnavailableResourceReason},
     lifecycle::TurnState,
+};
+use sage_acp_runtime::{
+    NotificationError, NotificationSink, NotificationSinkFuture, ProjectionNotifier, PublishOutcome,
+};
+use sage_acp_store::store::{
+    AdapterInboundBatchCommand, AdapterInboundEvent, AdapterStoreOwner, apply_adapter_inbound_batch,
 };
 
 pub(crate) const CASE_IDS: &[&str] = &["stale-project-generation-completion"];

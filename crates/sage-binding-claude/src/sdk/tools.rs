@@ -263,7 +263,7 @@ pub(super) fn plan_entries(name: &str, input: &Value) -> Option<Vec<NormalizedPl
             let label = normalized_label_text::<512>("planEntry", content).ok()?;
             Some(NormalizedPlanEntry { label, state })
         })
-        .take(128)
+        .take(sage_acp_protocol::intent::MAX_PLAN_ENTRIES)
         .collect::<Vec<_>>();
     Some(entries)
 }

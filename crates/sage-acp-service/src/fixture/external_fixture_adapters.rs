@@ -8,22 +8,21 @@ use std::{
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::{
-    bindings::adapter::ResourceMapper,
-    ipc::{IntentSnapshot, ProjectionChangedV1},
+use crate::ipc::{IntentSnapshot, ProjectionChangedV1};
+use sage_acp_core::{
+    adapter::ResourceMapper,
     process::{
         ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec, RequiredContainment,
     },
-    runtime::{
-        ProjectIntentAuthority, ProjectionPublishError, ProjectionPublishStatus,
-        ProjectionPublisher,
-    },
-    store::PrepareTurnCommand,
 };
 use sage_acp_protocol::{
     contract::{ProjectGeneration, RuntimeEpoch, SageAgentSessionId, SageProjectId, SageRootId},
     intent::{SafeResourceRef, UnavailableResourceReason},
 };
+use sage_acp_runtime::{
+    ProjectIntentAuthority, ProjectionPublishError, ProjectionPublishStatus, ProjectionPublisher,
+};
+use sage_acp_store::store::PrepareTurnCommand;
 use sage_db::database::Database;
 use sage_project::ProjectRootAuthority;
 

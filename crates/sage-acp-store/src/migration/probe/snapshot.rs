@@ -1,12 +1,20 @@
 use std::{fs, path::PathBuf};
 
+use rusqlite::Connection;
+use sage_core::error::AppResult;
+use sage_db::files::{reject_path_alias, remove_synced};
 use sha2::{Digest, Sha256};
 
-use super::*;
+use super::super::{
+    backup::verify_sqlite,
+    fingerprint::{FileFingerprint, SchemaClass, database_fingerprint, file_fingerprint},
+    invalid,
+    limits::{LIVE_SQLITE_BYTES, SIDE_FILES_BYTES, WAL_HARD_BYTES},
+    paths::MigrationPaths,
+    platform::{copy_bounded_create_new, require_free_bytes},
+};
+use super::{inspect_snapshot, verify_copy, verify_source};
 
-/// A disposable WAL snapshot, isolated from durable recovery artifacts. Only
-/// fixed, bounded files in one owned temporary directory per profile belong to
-/// it, including across crashes. The profile's migration lock serializes reuse.
 pub(in super::super) struct LiveSnapshot {
     directory: PathBuf,
     paths: MigrationPaths,
@@ -32,7 +40,6 @@ impl LiveSnapshot {
             paths: paths.clone(),
             source: [main, wal, shm],
         };
-        // Reclaim the old owned slot before measuring space for its replacement.
         require_free_bytes(
             &temporary,
             snapshot.source[0]
@@ -101,13 +108,9 @@ fn claim_directory(directory: &std::path::Path) -> AppResult<()> {
             reject_path_alias(&owner)?;
             match fs::metadata(&owner) {
                 Ok(metadata) if metadata.is_dir() => {
-                    // This disposable scratch is outside the profile: reclaiming
-                    // it cannot change artifacts requiring version admission.
                     return cleanup_files(directory);
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    // Interrupted claim/cleanup may leave an empty directory.
-                    // remove_dir refuses any unowned contents without a walk.
                     fs::remove_dir(directory)?;
                     create_private_directory(directory)?;
                 }
@@ -117,7 +120,6 @@ fn claim_directory(directory: &std::path::Path) -> AppResult<()> {
         }
         Err(error) => return Err(error.into()),
     }
-    // An atomic directory marker cannot be left as a partially written manifest.
     fs::create_dir(&owner)?;
     sage_db::files::sync_parent(&owner)?;
     Ok(())
@@ -151,7 +153,6 @@ fn verify_private_directory(directory: &std::path::Path) -> AppResult<()> {
 }
 
 fn cleanup_files(directory: &std::path::Path) -> AppResult<()> {
-    // Never enumerate or recursively delete a directory of unknown files.
     for name in [
         "sage.migration-probe.db-shm",
         "sage.migration-probe.db-wal",

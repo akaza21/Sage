@@ -105,6 +105,7 @@ fn show_native(message: &str) {
     };
 
     // A modal box runs its own message loop and returns when dismissed.
+    // SAFETY: MessageBoxW receives no owner window and HSTRINGs that outlive the modal call.
     unsafe {
         MessageBoxW(
             None,

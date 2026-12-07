@@ -1,27 +1,29 @@
-use super::*;
+use rusqlite::Connection;
+use sage_core::error::AppResult;
 
-/// The schema version that indexes session facts by Turn. The migration's
-/// file name carries the same number; nothing else names it.
+use super::{
+    fingerprint::SchemaClass,
+    step::{InPlaceStep, apply_in_place},
+};
 pub(super) const VERSION: u32 = 26;
 pub(super) const SQL: &str = include_str!("../../migrations/026_session_facts_turn_index.sql");
 
 pub(super) fn apply(connection: &mut Connection) -> AppResult<()> {
-    match fingerprint::classify_connection(connection)? {
-        schema if schema.has_reached(SchemaClass::CurrentSessionFactsTurnIndex) => {
-            return Ok(());
-        }
-        SchemaClass::CurrentTitleSource => {}
-        _ => return invalid("the session facts Turn index requires the exact title source schema"),
-    }
-    apply_step(connection, VERSION, SQL)?;
-    if fingerprint::classify_connection(connection)? != SchemaClass::CurrentSessionFactsTurnIndex {
-        return invalid("database did not reach the exact session facts Turn index schema");
-    }
-    Ok(())
+    apply_in_place(
+        connection,
+        &InPlaceStep {
+            target: SchemaClass::CurrentSessionFactsTurnIndex,
+            version: VERSION,
+            sql: SQL,
+            requires: "the session facts Turn index requires the exact title source schema",
+            reached: "database did not reach the exact session facts Turn index schema",
+        },
+    )
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::*;
     use super::*;
 
     fn title_source_schema() -> Connection {

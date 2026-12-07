@@ -7,9 +7,9 @@ use super::{
 
 impl BindingRegistry {
     pub fn desktop_pi_fixture(
-        selection: crate::core::fixture_selection::FixtureSelection,
-    ) -> Result<Self, crate::bindings::adapter::AdapterRuntimeError> {
-        let binding = crate::bindings::pi::fixture_admission::PiFixtureBinding::admit(selection)?;
+        selection: sage_acp_core::fixture_selection::FixtureSelection,
+    ) -> Result<Self, sage_acp_core::adapter::AdapterRuntimeError> {
+        let binding = sage_binding_pi::fixture_admission::PiFixtureBinding::admit(selection)?;
         let mut registry = Self::new(CodexBindingRegistration::fixture_disabled());
         registry.isolate_fixture_records("pi");
         registry.pi = Some(pi::record(binding));
@@ -17,7 +17,7 @@ impl BindingRegistry {
     }
 
     pub fn desktop_codex_fixture(
-        selection: crate::core::fixture_selection::CodexFixtureSelection,
+        selection: sage_acp_core::fixture_selection::CodexFixtureSelection,
     ) -> Result<Self, CodexAdmissionUnavailable> {
         let offers_models =
             sage_acp_protocol::native_cases::native_case_offers_models(&selection.case);
@@ -34,8 +34,8 @@ impl BindingRegistry {
     }
 
     pub fn desktop_claude_fixture(
-        selection: crate::core::fixture_selection::FixtureSelection,
-    ) -> Result<Self, crate::bindings::adapter::AdapterRuntimeError> {
+        selection: sage_acp_core::fixture_selection::FixtureSelection,
+    ) -> Result<Self, sage_acp_core::adapter::AdapterRuntimeError> {
         let sdk = claude_sdk::fixture_record(selection)?;
         let mut registry = Self::new(CodexBindingRegistration::fixture_disabled());
         registry.isolate_fixture_records(sdk.harness_id);
@@ -45,7 +45,7 @@ impl BindingRegistry {
 
     fn isolate_fixture_records(&mut self, active_harness: &str) {
         self.claude_sdk = claude_sdk::record(Arc::new(
-            crate::bindings::claude::sdk::ClaudeSdkBindingRegistration::fixture_disabled(),
+            sage_binding_claude::sdk::ClaudeSdkBindingRegistration::fixture_disabled(),
         ));
         for record in [
             &mut self.codex,

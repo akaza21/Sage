@@ -6,7 +6,7 @@ fn value(egress: &AdapterEgress) -> Value {
 
 #[test]
 fn shared_refresh_intents_coalesce_until_the_harness_answers() {
-    let mut runtime = NativeRuntime::new(ready());
+    let mut runtime: NativeRuntime = NativeRuntime::new(ready());
     let commands = runtime.available_commands();
     let revision = commands.snapshot().revision;
     let channel = Arc::new(sage_acp_core::command_list::CommandChannel::default());
@@ -51,7 +51,7 @@ fn shared_refresh_intents_coalesce_until_the_harness_answers() {
 
 #[test]
 fn a_refused_catalog_read_revokes_the_list_and_allows_another_refresh() {
-    let mut runtime = NativeRuntime::new(ready());
+    let mut runtime: NativeRuntime = NativeRuntime::new(ready());
     let commands = runtime.available_commands();
     let selected = commands.snapshot().revision;
     commands.request_refresh();
@@ -79,7 +79,7 @@ fn a_refused_catalog_read_revokes_the_list_and_allows_another_refresh() {
 
 #[test]
 fn completed_reload_placement_requests_a_new_claude_catalog() {
-    let mut runtime = NativeRuntime::new(ready());
+    let mut runtime: NativeRuntime = NativeRuntime::new(ready());
     runtime.ingest(&frame(json!({"type":"system","subtype":"commands_changed","commands":[{"name":"reload-skills","builtin":true}]})), &Mapper).unwrap();
     let list = runtime.available_commands().snapshot();
     let mut prompt = Prompt::new("command", "/reload-skills").unwrap();
@@ -141,7 +141,7 @@ fn identical_claude_refresh_preserves_a_selected_command_for_send() {
 
 #[test]
 fn a_new_session_sends_exactly_one_catalog_read() {
-    let mut runtime = NativeRuntime::new(super::runtime());
+    let mut runtime: NativeRuntime = NativeRuntime::new(super::runtime());
     let mut reads = 0;
     let mut written = |runtime: &mut NativeRuntime, egress: AdapterEgress| {
         let sdk = value(&egress);

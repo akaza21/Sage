@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use sage_acp_protocol::contract::{ContractError, RequiredText};
 use serde::{Deserialize, Serialize};
+use thiserror::Error;
 
 mod dispatch;
 
@@ -151,10 +152,26 @@ impl Prompt {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum PromptBlocksError {
+    #[error(
+        "This harness does not advertise embedded-resource prompt support. Remove the file attachments or choose another harness."
+    )]
+    ResourcesUnsupported,
+    #[error("{}", .0.message())]
+    Image(crate::prompt_images::ImageRefusal),
+}
+
+impl From<crate::prompt_images::ImageRefusal> for PromptBlocksError {
+    fn from(error: crate::prompt_images::ImageRefusal) -> Self {
+        Self::Image(error)
+    }
+}
+
 pub fn prompt_blocks(
     prompt: &Prompt,
     capabilities: Option<&sage_acp_protocol::intent::CapabilitySnapshotV1>,
-) -> Result<Vec<serde_json::Value>, String> {
+) -> Result<Vec<serde_json::Value>, PromptBlocksError> {
     prompt_blocks_with_text(prompt, prompt.as_str(), capabilities)
 }
 
@@ -162,16 +179,10 @@ pub fn prompt_blocks_with_text(
     prompt: &Prompt,
     text: &str,
     capabilities: Option<&sage_acp_protocol::intent::CapabilitySnapshotV1>,
-) -> Result<Vec<serde_json::Value>, String> {
+) -> Result<Vec<serde_json::Value>, PromptBlocksError> {
     let embedded = capabilities.is_some_and(|value| value.prompt_resources);
-    let mut blocks = prompt
-        .resources
-        .wire(text, embedded)
-        .map_err(str::to_owned)?;
-    let images = prompt
-        .images
-        .wire(capabilities)
-        .map_err(crate::prompt_images::ImageRefusal::message)?;
+    let mut blocks = prompt.resources.wire(text, embedded)?;
+    let images = prompt.images.wire(capabilities)?;
     blocks.splice(1..1, images);
     blocks.extend(prompt.mentions.blocks(embedded));
     Ok(blocks)

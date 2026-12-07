@@ -20,7 +20,7 @@ use super::{
 };
 use crate::project_registry::create::ProjectCreateStore;
 use crate::session_events::SessionEventStore;
-use crate::workbench_persistence::store::WorkbenchStore;
+use crate::workbench::persistence::store::WorkbenchStore;
 use sage_acp_protocol::{
     contract::{ClientIntentId, ProjectGeneration, SageChatId, SageProjectId},
     intent::BindingId,
@@ -48,14 +48,15 @@ use sage_acp_protocol::{
     scheduler::RuntimeOwner,
 };
 #[cfg(windows)]
+use sage_acp_runtime::{
+    HostCancelIntent, HostCloseIntent, HostError, HostPromptIntent, PromptWrite, RuntimeEngine,
+    RuntimeHost, RuntimeShutdownRecovery,
+};
+#[cfg(windows)]
 use sage_acp_service::{
     ipc::{
         ActivateAcpSessionRequest, CancelAcpTurnRequest, CloseAcpSessionRequest, PromptDispatch,
         SendAcpTurnFailure, SendAcpTurnRequest,
-    },
-    runtime::{
-        HostCancelIntent, HostCloseIntent, HostError, HostPromptIntent, PromptWrite, RuntimeEngine,
-        RuntimeHost, RuntimeShutdownRecovery,
     },
     transcript_quote::Prompt,
 };
@@ -116,7 +117,8 @@ fn state_with_unavailable_codex_project() -> (AppState, String, String, std::pat
         acp,
         harnesses: crate::harnesses::HarnessCatalog::with_codex_registration(codex),
         harness_version_cache: sage_acp_core::harness_discovery::DisplayVersionCache::default(),
-        editor_operations: crate::editor_coordination::EditorOperationCoordinator::default(),
+        editor_operations: crate::editor_runtime::coordination::EditorOperationCoordinator::default(
+        ),
         project_transitions: crate::state::ProjectTransitionLock::new(0),
         startup_recovery_notice: None,
         terminals: crate::user_terminal::TerminalSessionPort::desktop(),
@@ -170,7 +172,8 @@ pub(crate) fn state_with_internal_opencode_registry()
         acp,
         harnesses: crate::harnesses::HarnessCatalog::with_registry(registry),
         harness_version_cache: sage_acp_core::harness_discovery::DisplayVersionCache::default(),
-        editor_operations: crate::editor_coordination::EditorOperationCoordinator::default(),
+        editor_operations: crate::editor_runtime::coordination::EditorOperationCoordinator::default(
+        ),
         project_transitions: crate::state::ProjectTransitionLock::new(0),
         startup_recovery_notice: None,
         terminals: crate::user_terminal::TerminalSessionPort::desktop(),
@@ -245,7 +248,8 @@ fn state_with_admitted_codex_project() -> (AppState, String, String, std::path::
         acp,
         harnesses: crate::harnesses::HarnessCatalog::with_codex_registration(codex),
         harness_version_cache: sage_acp_core::harness_discovery::DisplayVersionCache::default(),
-        editor_operations: crate::editor_coordination::EditorOperationCoordinator::default(),
+        editor_operations: crate::editor_runtime::coordination::EditorOperationCoordinator::default(
+        ),
         project_transitions: crate::state::ProjectTransitionLock::new(0),
         startup_recovery_notice: None,
         terminals: crate::user_terminal::TerminalSessionPort::desktop(),
@@ -284,7 +288,8 @@ fn state_with_registry_test_binding_project() -> (AppState, String, String, std:
         acp,
         harnesses: crate::harnesses::HarnessCatalog::with_registry(registry),
         harness_version_cache: sage_acp_core::harness_discovery::DisplayVersionCache::default(),
-        editor_operations: crate::editor_coordination::EditorOperationCoordinator::default(),
+        editor_operations: crate::editor_runtime::coordination::EditorOperationCoordinator::default(
+        ),
         project_transitions: crate::state::ProjectTransitionLock::new(0),
         startup_recovery_notice: None,
         terminals: crate::user_terminal::TerminalSessionPort::desktop(),
@@ -1490,7 +1495,7 @@ fn an_admitted_opencode_session_routes_the_mandatory_core_through_its_own_bindin
         );
         assert!(matches!(
             turn,
-            Err(sage_acp_service::prompt_send::PromptSendError { error, .. })
+            Err(sage_acp_core::prompt_send::PromptSendError { error, .. })
                 if !matches!(error, sage_acp_service::service::SessionDispatchError::Binding)
         ));
 

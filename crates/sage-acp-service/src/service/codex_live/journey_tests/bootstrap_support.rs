@@ -1,17 +1,17 @@
 use super::*;
-use crate::test_support::BrowserDocumentFixture;
-use crate::{
-    browser::{
-        BrowserCapability, BrowserFailure, BrowserRequest, BrowserResult, FakeBrowserCapability,
-        attached::{AttachedSessionCapability, AttachedTabFactory, BrowserSessionContext},
-        permission::{BrowserCapabilityDispatch, BrowserDispatchPermit, PendingBrowserResult},
-    },
-    runtime::{BoundedThread, JournalHandle, SessionCoordinator},
-    store::{
-        AcpStore, DatabaseAcpStore, StoreCommit, StoreError, StoreMutation, StoreMutationResult,
-    },
+use crate::service::browser_attached::{
+    AttachedSessionCapability, AttachedTabFactory, BrowserSessionContext,
 };
+use crate::test_support::BrowserDocumentFixture;
 use sage_acp_protocol::contract::SageServerRequestId;
+use sage_acp_runtime::{BoundedThread, JournalHandle, SessionCoordinator};
+use sage_acp_store::store::{
+    AcpStore, DatabaseAcpStore, StoreCommit, StoreError, StoreMutation, StoreMutationResult,
+};
+use sage_browser::{
+    BrowserCapability, BrowserFailure, BrowserRequest, BrowserResult, FakeBrowserCapability,
+    permission::{BrowserCapabilityDispatch, BrowserDispatchPermit, PendingBrowserResult},
+};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
@@ -84,7 +84,7 @@ impl AcpStore for CausalStore {
                 .unwrap();
         }
         if matches!(batch, [StoreMutation::AdapterInboundBatch(_)]) {
-            let page = crate::store::load_chat_page(
+            let page = sage_acp_store::store::load_chat_page(
                 &self.database.connection(),
                 self.project.clone(),
                 self.chat.clone(),
@@ -173,7 +173,7 @@ impl AttachedTabFactory<Context> for Factory {
     fn port<'a>(
         &'a mut self,
         context: &'a Context,
-        _: crate::browser::attachment::AttachmentLease,
+        _: sage_browser::attachment::AttachmentLease,
     ) -> Port {
         Port {
             trace: self.0.clone(),

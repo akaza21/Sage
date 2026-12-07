@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use crate::redaction::StderrRing;
+use sage_acp_core::redaction::StderrRing;
 use sage_core::limits::LIMITS;
 
 use super::super::{generated_cases::FrozenCase, wire};

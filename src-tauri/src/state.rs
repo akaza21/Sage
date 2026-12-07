@@ -4,13 +4,13 @@ use sage_core::error::AppResult;
 
 use crate::project_registry::ProjectRegistryStore;
 use crate::{
-    editor_coordination::EditorOperationCoordinator, harnesses::HarnessCatalog,
+    editor_runtime::coordination::EditorOperationCoordinator, harnesses::HarnessCatalog,
     settings_store::SettingsStore,
 };
 use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId};
+use sage_acp_runtime::{NotificationError, NotificationSink, NotificationSinkFuture};
 use sage_acp_service::{
     ipc::{ACP_PROJECTION_CHANGED_EVENT, ProjectionChangedV1},
-    runtime::{NotificationError, NotificationSink, NotificationSinkFuture},
     service::{AcpService, registry::BindingRegistry},
 };
 use sage_db::database::Database;

@@ -1,18 +1,27 @@
-use super::*;
+use rusqlite::{Connection, OptionalExtension, Transaction};
+use sage_core::{error::AppResult, time::now_millis};
 use sage_db::error::SqliteResultExt;
+
+use crate::project_migration;
+
+use super::{
+    INITIAL, V2, V3, V6, V7, V8, V9, V10, V11, V12, V13, V14,
+    fingerprint::{self, SchemaClass},
+    invalid, legacy,
+    step::{apply_step_with, immediate, record_version},
+    tool_result_fold,
+};
 
 pub mod child_thread;
 pub mod item_kind;
 #[cfg(test)]
-pub(super) use child_thread::apply_through_v16;
+pub(super) use child_thread::{apply_through_v16, build_fresh_v16};
 #[cfg(test)]
-pub(super) use child_thread::apply_through_v17;
-#[cfg(test)]
-pub(super) use child_thread::build_fresh_v16;
-pub(super) use child_thread::upgrade_current_through_v9;
-#[cfg(test)]
-pub(super) use item_kind::apply_v18;
-pub(super) use item_kind::{apply_through_v18, apply_v17_steps, apply_v18_steps, build_fresh_v18};
+pub(super) use item_kind::{apply_through_v17, apply_v18};
+pub(super) use item_kind::{
+    apply_through_v18, apply_v17_steps, apply_v18_steps, build_fresh_v18,
+    upgrade_current_through_v9,
+};
 
 pub(super) fn apply_through_v11(connection: &mut Connection) -> AppResult<()> {
     let versions = connection
@@ -84,19 +93,10 @@ pub(super) fn apply_through_v13(connection: &mut Connection) -> AppResult<()> {
 }
 
 pub(super) fn apply_v5(connection: &mut Connection) -> AppResult<()> {
-    let transaction = connection
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .db()?;
-    legacy::convert(&transaction, now_millis())?;
-    let foreign_key_error = transaction
-        .query_row("PRAGMA foreign_key_check", [], |_| Ok(true))
-        .optional()
-        .db()?
-        .unwrap_or(false);
-    if foreign_key_error {
-        return invalid("ACP migration failed its foreign-key check");
-    }
-    transaction.commit().db()?;
+    immediate(connection, |transaction| {
+        legacy::convert(transaction, now_millis())?;
+        verify_foreign_keys(transaction, "ACP migration failed its foreign-key check")
+    })?;
     if fingerprint::classify_connection(connection)? != SchemaClass::CurrentV5 {
         return invalid("database did not reach exact schema v5");
     }
@@ -105,11 +105,7 @@ pub(super) fn apply_v5(connection: &mut Connection) -> AppResult<()> {
 
 #[cfg(test)]
 pub(super) fn apply_v6(connection: &mut Connection) -> AppResult<()> {
-    let transaction = connection
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .db()?;
-    apply_v6_steps(&transaction)?;
-    transaction.commit().db()?;
+    immediate(connection, apply_v6_steps)?;
     if fingerprint::classify_connection(connection)? != SchemaClass::CurrentV6 {
         return invalid("database did not reach exact schema v6");
     }
@@ -118,163 +114,81 @@ pub(super) fn apply_v6(connection: &mut Connection) -> AppResult<()> {
 
 pub(super) fn apply_v7(connection: &mut Connection) -> AppResult<()> {
     with_foreign_keys_disabled(connection, |connection| {
-        let transaction = connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .db()?;
-        apply_v7_steps(&transaction)?;
-        verify_v7_foreign_keys(&transaction)?;
-        transaction.commit().db()?;
-        Ok(())
+        immediate(connection, |transaction| {
+            apply_v7_steps(transaction)?;
+            verify_v7_foreign_keys(transaction)
+        })
     })?;
-    verify_reached(connection, SchemaClass::CurrentV7)
+    verify_reached(connection, 7)
 }
 
 pub(super) fn apply_v6_and_v7_atomically(connection: &mut Connection) -> AppResult<()> {
     with_foreign_keys_disabled(connection, |connection| {
-        let transaction = connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .db()?;
-        apply_v6_steps(&transaction)?;
-        #[cfg(any(test, feature = "test-support"))]
-        super::test_failpoint::hit("v5-to-v7-after-v6")?;
-        apply_v7_steps(&transaction)?;
-        verify_v7_foreign_keys(&transaction)?;
-        transaction.commit().db()?;
-        Ok(())
+        immediate(connection, |transaction| {
+            apply_v6_steps(transaction)?;
+            #[cfg(any(test, feature = "test-support"))]
+            super::test_failpoint::hit("v5-to-v7-after-v6")?;
+            apply_v7_steps(transaction)?;
+            verify_v7_foreign_keys(transaction)
+        })
     })?;
-    verify_reached(connection, SchemaClass::CurrentV7)
+    verify_reached(connection, 7)
 }
 
 pub(super) fn apply_v8(connection: &mut Connection) -> AppResult<()> {
     with_foreign_keys_disabled(connection, |connection| {
-        let transaction = connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .db()?;
-        apply_v8_steps(&transaction)?;
-        verify_v8_foreign_keys(&transaction)?;
-        transaction.commit().db()?;
-        Ok(())
+        apply_step_with(connection, 8, V8, verify_v8_foreign_keys)
     })?;
-    verify_reached(connection, SchemaClass::CurrentV8)
+    verify_reached(connection, 8)
 }
 
 pub(super) fn apply_v9(connection: &mut Connection) -> AppResult<()> {
     with_foreign_keys_disabled(connection, |connection| {
-        let transaction = connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .db()?;
-        transaction.execute_batch(V9).db()?;
-        #[cfg(any(test, feature = "test-support"))]
-        super::test_failpoint::hit("v8-to-v9-after-schema")?;
-        transaction
-            .execute(
-                "INSERT INTO schema_migrations(version, applied_at) VALUES (9, ?1)",
-                [now_millis()],
-            )
-            .db()?;
-        transaction.pragma_update(None, "user_version", 9).db()?;
-        verify_v8_foreign_keys(&transaction)?;
-        transaction.commit().db()?;
-        Ok(())
+        apply_step_with(connection, 9, V9, |transaction| {
+            #[cfg(any(test, feature = "test-support"))]
+            super::test_failpoint::hit("v8-to-v9-after-schema")?;
+            verify_v8_foreign_keys(transaction)
+        })
     })?;
-    verify_reached(connection, SchemaClass::CurrentV9)
+    verify_reached(connection, 9)
 }
 
 pub(super) fn apply_v10(connection: &mut Connection) -> AppResult<()> {
     with_foreign_keys_disabled(connection, |connection| {
-        let transaction = connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .db()?;
-        transaction.execute_batch(V10).db()?;
-        transaction
-            .execute(
-                "INSERT INTO schema_migrations(version, applied_at) VALUES (10, ?1)",
-                [now_millis()],
-            )
-            .db()?;
-        transaction.pragma_update(None, "user_version", 10).db()?;
-        verify_v8_foreign_keys(&transaction)?;
-        transaction.commit().db()?;
-        Ok(())
+        apply_step_with(connection, 10, V10, verify_v8_foreign_keys)
     })?;
-    verify_reached(connection, SchemaClass::CurrentV10)
+    verify_reached(connection, 10)
 }
 
 pub(super) fn apply_v11(connection: &mut Connection) -> AppResult<()> {
     with_foreign_keys_disabled(connection, |connection| {
-        let transaction = connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .db()?;
-        transaction.execute_batch(V11).db()?;
-        tool_result_fold::apply(&transaction)?;
-        transaction
-            .execute(
-                "INSERT INTO schema_migrations(version, applied_at) VALUES (11, ?1)",
-                [now_millis()],
-            )
-            .db()?;
-        transaction.pragma_update(None, "user_version", 11).db()?;
-        verify_v8_foreign_keys(&transaction)?;
-        transaction.commit().db()?;
-        Ok(())
+        apply_step_with(connection, 11, V11, |transaction| {
+            tool_result_fold::apply(transaction)?;
+            verify_v8_foreign_keys(transaction)
+        })
     })?;
-    verify_reached(connection, SchemaClass::CurrentV11)
+    verify_reached(connection, 11)
 }
 
 pub(super) fn apply_v12(connection: &mut Connection) -> AppResult<()> {
     with_foreign_keys_disabled(connection, |connection| {
-        let transaction = connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .db()?;
-        transaction.execute_batch(V12).db()?;
-        transaction
-            .execute(
-                "INSERT INTO schema_migrations(version, applied_at) VALUES (12, ?1)",
-                [now_millis()],
-            )
-            .db()?;
-        transaction.pragma_update(None, "user_version", 12).db()?;
-        verify_v8_foreign_keys(&transaction)?;
-        transaction.commit().db()?;
-        Ok(())
+        apply_step_with(connection, 12, V12, verify_v8_foreign_keys)
     })?;
-    verify_reached(connection, SchemaClass::CurrentV12)
+    verify_reached(connection, 12)
 }
 
 pub(super) fn apply_v13(connection: &mut Connection) -> AppResult<()> {
-    let transaction = connection
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .db()?;
-    transaction.execute_batch(V13).db()?;
-    transaction
-        .execute(
-            "INSERT INTO schema_migrations(version, applied_at) VALUES (13, ?1)",
-            [now_millis()],
-        )
-        .db()?;
-    transaction.pragma_update(None, "user_version", 13).db()?;
-    verify_v8_foreign_keys(&transaction)?;
-    transaction.commit().db()?;
-    verify_reached(connection, SchemaClass::CurrentV13)
+    apply_step_with(connection, 13, V13, verify_v8_foreign_keys)?;
+    verify_reached(connection, 13)
 }
 
 pub(super) fn apply_v14(connection: &mut Connection) -> AppResult<()> {
-    let transaction = connection
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .db()?;
-    transaction.execute_batch(V14).db()?;
-    #[cfg(any(test, feature = "test-support"))]
-    super::test_failpoint::hit("v13-to-v14-after-schema")?;
-    transaction
-        .execute(
-            "INSERT INTO schema_migrations(version, applied_at) VALUES (14, ?1)",
-            [now_millis()],
-        )
-        .db()?;
-    transaction.pragma_update(None, "user_version", 14).db()?;
-    verify_v8_foreign_keys(&transaction)?;
-    transaction.commit().db()?;
-    verify_reached(connection, SchemaClass::CurrentV14)
+    apply_step_with(connection, 14, V14, |transaction| {
+        #[cfg(any(test, feature = "test-support"))]
+        super::test_failpoint::hit("v13-to-v14-after-schema")?;
+        verify_v8_foreign_keys(transaction)
+    })?;
+    verify_reached(connection, 14)
 }
 
 fn with_foreign_keys_disabled(
@@ -294,69 +208,45 @@ fn with_foreign_keys_disabled(
     result
 }
 
-fn apply_v6_steps(transaction: &rusqlite::Transaction<'_>) -> AppResult<()> {
+fn apply_v6_steps(transaction: &Transaction<'_>) -> AppResult<()> {
     transaction.execute_batch(V6).db()?;
-    transaction
-        .execute(
-            "INSERT INTO schema_migrations(version, applied_at) VALUES (6, ?1)",
-            [now_millis()],
-        )
-        .db()?;
-    transaction.pragma_update(None, "user_version", 6).db()?;
-    Ok(())
+    record_version(transaction, 6)
 }
 
-fn apply_v7_steps(transaction: &rusqlite::Transaction<'_>) -> AppResult<()> {
+fn apply_v7_steps(transaction: &Transaction<'_>) -> AppResult<()> {
     transaction.execute_batch(V7).db()?;
-    transaction
-        .execute(
-            "INSERT INTO schema_migrations(version, applied_at) VALUES (7, ?1)",
-            [now_millis()],
-        )
-        .db()?;
-    transaction.pragma_update(None, "user_version", 7).db()?;
-    Ok(())
+    record_version(transaction, 7)
 }
 
-fn apply_v8_steps(transaction: &rusqlite::Transaction<'_>) -> AppResult<()> {
-    transaction.execute_batch(V8).db()?;
-    transaction
-        .execute(
-            "INSERT INTO schema_migrations(version, applied_at) VALUES (8, ?1)",
-            [now_millis()],
-        )
-        .db()?;
-    transaction.pragma_update(None, "user_version", 8).db()?;
-    Ok(())
-}
-
-fn verify_reached(connection: &Connection, class: SchemaClass) -> AppResult<()> {
-    if fingerprint::classify_connection(connection)? != class {
+fn verify_reached(connection: &Connection, version: u32) -> AppResult<()> {
+    if Some(fingerprint::classify_connection(connection)?) != SchemaClass::at_version(version) {
         return invalid("database did not reach the expected schema version");
     }
     Ok(())
 }
 
-fn verify_v8_foreign_keys(transaction: &rusqlite::Transaction<'_>) -> AppResult<()> {
-    let foreign_key_error = transaction
-        .query_row("PRAGMA foreign_key_check", [], |_| Ok(true))
-        .optional()
-        .db()?
-        .unwrap_or(false);
-    if foreign_key_error {
-        return invalid("ACP permission-decision migration failed its foreign-key check");
-    }
-    Ok(())
+fn verify_v8_foreign_keys(transaction: &Transaction<'_>) -> AppResult<()> {
+    verify_foreign_keys(
+        transaction,
+        "ACP permission-decision migration failed its foreign-key check",
+    )
 }
 
-fn verify_v7_foreign_keys(transaction: &rusqlite::Transaction<'_>) -> AppResult<()> {
-    let foreign_key_error = transaction
+fn verify_v7_foreign_keys(transaction: &Transaction<'_>) -> AppResult<()> {
+    verify_foreign_keys(
+        transaction,
+        "ACP activation-abort migration failed its foreign-key check",
+    )
+}
+
+fn verify_foreign_keys(connection: &Connection, failure: &str) -> AppResult<()> {
+    let foreign_key_error = connection
         .query_row("PRAGMA foreign_key_check", [], |_| Ok(true))
         .optional()
         .db()?
         .unwrap_or(false);
     if foreign_key_error {
-        return invalid("ACP activation-abort migration failed its foreign-key check");
+        return invalid(failure);
     }
     Ok(())
 }

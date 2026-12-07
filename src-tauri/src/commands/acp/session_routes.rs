@@ -1,6 +1,21 @@
-use super::*;
 #[cfg(all(windows, feature = "acp-fixture"))]
 use crate::project_registry::ProjectRegistryStore;
+use crate::state::AppState;
+use sage_acp_service::ipc::{
+    AcpIpcError, AcpMutationResponse, ActivateAcpSessionRequest, StartAcpSessionRequest,
+    validate_base_intent, validate_session_intent,
+};
+use sage_acp_store::store::{ActivateSessionCommand, StartSessionCommand};
+
+#[cfg(all(windows, feature = "acp-fixture"))]
+use super::characterization;
+use super::errors::{
+    self, binding_unavailable, intent_error, safe_message, session_error, store_error,
+};
+use super::helpers::{
+    durable_binding_id, mutation_response, project_root_error, refuse_archived_chat, snapshot_for,
+};
+use super::session_access;
 
 pub(crate) async fn start_acp_session_inner(
     state: &AppState,
@@ -33,11 +48,6 @@ pub(crate) async fn start_acp_session_inner(
     let project_root = admitted
         .project_root(&state.database, &transition)
         .map_err(|error| project_root_error(error, root_unavailable))?;
-    // A thinking level chosen before the session existed starts the session
-    // only when this binding lists it for the chosen model; no `effort` is
-    // the harness's default. A level the binding does not list, or one it
-    // cannot be checked against (account discovery for another root, or one
-    // that went stale), starts nothing, rather than being dropped unseen.
     let effort_choice = match &request.effort {
         Some(effort) => {
             let model = state
@@ -141,10 +151,6 @@ pub(crate) async fn activate_acp_session_inner(
     let project_root = admitted
         .project_root(&state.database, &transition)
         .map_err(|error| project_root_error(error, binding_unavailable))?;
-    // The session takes over the chat's access before it runs; one the
-    // activation goes on in instead (a resume on a later harness release
-    // links a new session) takes it once activated. A read of either's
-    // access takes it over first too, should either copy not be made.
     session_access::carry_chat_access(state, &request.session_id)?;
     let project_id = request.project_id.clone();
     let chat_id = request.chat_id.clone();
@@ -200,24 +206,6 @@ fn effort_not_offered() -> AcpIpcError {
     }
 }
 
-/// A missing, moved or changed project folder is a launch step the chat
-/// names; any other refusal keeps the route's own error.
-pub(super) fn project_root_error(
-    error: sage_project::ProjectRootAcquisitionError,
-    otherwise: fn() -> AcpIpcError,
-) -> AcpIpcError {
-    use sage_acp_service::service::{CodexLaunchSetupError, CodexSessionError};
-    use sage_project::ProjectRootAcquisitionError;
-
-    tracing::warn!(?error, "ACP project root acquisition failed");
-    match error {
-        ProjectRootAcquisitionError::Folder(_) => session_error(CodexSessionError::LaunchSetup(
-            CodexLaunchSetupError::ProjectRoot,
-        )),
-        ProjectRootAcquisitionError::Intent(_) => otherwise(),
-    }
-}
-
 fn root_unavailable() -> AcpIpcError {
     AcpIpcError::Unavailable {
         reason: sage_acp_service::ipc::AcpUnavailableReason::CapabilityUnavailable,
@@ -225,74 +213,12 @@ fn root_unavailable() -> AcpIpcError {
     }
 }
 
-pub(super) fn durable_binding_id(
-    state: &AppState,
-    session_id: &sage_acp_protocol::contract::SageAgentSessionId,
-) -> Result<sage_acp_protocol::intent::BindingId, sage_acp_store::store::StoreError> {
-    let binding_id: String = state
-        .database
-        .connection()
-        .query_row(
-            "SELECT binding_id FROM agent_sessions WHERE id=?1",
-            [session_id.as_str()],
-            |row| row.get(0),
-        )
-        .map_err(sage_acp_store::store::StoreError::Database)?;
-    sage_acp_protocol::intent::BindingId::new("bindingId", binding_id)
-        .map_err(|_| sage_acp_store::store::StoreError::Corrupt("session binding identity"))
-}
-
-/// Runs while holding the project transition lock, which archive also takes.
-/// Archive advances the transition epoch, so a send that releases the lock
-/// for its workspace capture fails its relock in `lock_active_project` as
-/// stale rather than dispatching.
-pub(super) fn refuse_archived_chat(
-    state: &AppState,
-    project_id: &SageProjectId,
-    chat_id: &SageChatId,
-) -> Result<(), AcpIpcError> {
-    match crate::chat_archive::is_archived_chat(
-        &state.database.connection(),
-        project_id.as_str(),
-        chat_id.as_str(),
-    ) {
-        Ok(false) => Ok(()),
-        Ok(true) => Err(archived_chat()),
-        Err(_) => Err(internal_error()),
-    }
-}
-
-pub(super) fn session_capabilities(
-    state: &AppState,
-    project_id: &sage_acp_protocol::contract::SageProjectId,
-    chat_id: &sage_acp_protocol::contract::SageChatId,
-    session_id: &sage_acp_protocol::contract::SageAgentSessionId,
-) -> Result<
-    Option<sage_acp_protocol::intent::CapabilitySnapshotV1>,
-    sage_acp_store::store::StoreError,
-> {
-    use rusqlite::OptionalExtension;
-    let capabilities: Option<String> = state
-        .database
-        .connection()
-        .query_row(
-            "SELECT capabilities_json FROM agent_sessions WHERE id=?1 AND project_id=?2 AND chat_id=?3",
-            [session_id.as_str(), project_id.as_str(), chat_id.as_str()],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(sage_acp_store::store::StoreError::Database)?;
-    capabilities
-        .map(|capabilities| serde_json::from_str(&capabilities))
-        .transpose()
-        .map_err(|_| sage_acp_store::store::StoreError::Corrupt("capabilities"))
-}
-
 #[cfg(test)]
 mod tests {
+    use super::super::helpers::session_capabilities;
     use super::*;
     use crate::project_registry::create::ProjectCreateStore;
-    use crate::workbench_persistence::store::WorkbenchStore;
+    use crate::workbench::persistence::store::WorkbenchStore;
     use sage_acp_protocol::{
         contract::{ClientIntentId, RequiredText, RuntimeEpoch, SageChatId, SageProjectId},
         intent::{BindingId, CapabilitySnapshotV1, ExternalId},

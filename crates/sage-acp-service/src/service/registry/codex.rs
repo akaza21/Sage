@@ -1,18 +1,19 @@
 #[cfg(all(any(test, feature = "test-support"), windows))]
 use std::sync::Arc;
 
-use crate::bindings::{codex::CodexRuntimeFactory, runtime::RuntimeFactory};
+use sage_acp_core::runtime::RuntimeFactory;
 use sage_acp_protocol::intent::CapabilitySnapshotV1;
+use sage_binding_codex::CodexRuntimeFactory;
 
 use super::{AdmittedBinding, BindingProjectRoot, RegistryAdmissionUnavailable};
 
 #[cfg(all(any(test, feature = "test-support"), windows))]
-use crate::bindings::codex::AdmittedCodexBinding;
+use sage_binding_codex::AdmittedCodexBinding;
 
 pub(super) fn launch_factory(
     binding: AdmittedBinding,
     root: BindingProjectRoot,
-    mcp: crate::mcp::McpAdmission,
+    mcp: sage_acp_core::mcp::McpAdmission,
 ) -> Box<dyn RuntimeFactory> {
     let (AdmittedBinding::Codex(binding), BindingProjectRoot::Codex(root)) = (binding, root) else {
         unreachable!("curated Codex record receives only Codex admission and root authority")
@@ -46,13 +47,11 @@ pub(super) fn binding(binding: &AdmittedBinding) -> Option<&Arc<AdmittedCodexBin
 #[cfg(all(test, windows))]
 mod browser_mcp_tests {
     use super::*;
-    use crate::{
-        bindings::codex::{CodexBindingRegistration, CodexProjectRootAuthority},
-        mcp::McpAdmission,
-    };
+    use sage_acp_core::mcp::McpAdmission;
     use sage_acp_protocol::contract::{
         ProjectGeneration, RuntimeEpoch, SageAgentSessionId, SageProjectId, SageRootId,
     };
+    use sage_binding_codex::{CodexBindingRegistration, CodexProjectRootAuthority};
     use sage_project::ProjectRootAuthority;
 
     #[test]

@@ -1,17 +1,11 @@
 use serde_json::{Value, json};
 
-use crate::{
-    ipc::{
-        AcpIpcError, ActivateAcpSessionRequest, CancelAcpTurnRequest, CloseAcpSessionRequest,
-        GetAcpChatPageRequest, IntentError, IntentSnapshot, ProjectionChangedV1, PromptDispatch,
-        SendAcpTurnFailure, SendAcpTurnRequest, StagedSelection, StartAcpSessionRequest,
-        SteerAcpTurnRequest, validate_base_intent, validate_cancel_intent, validate_session_intent,
-        validate_steer_intent,
-    },
-    projection::{
-        AcpChatPage, ItemContent, ItemOrigin, ItemProjection, SessionProjection, TextRole,
-        TurnProjection,
-    },
+use crate::ipc::{
+    AcpIpcError, ActivateAcpSessionRequest, CancelAcpTurnRequest, CloseAcpSessionRequest,
+    GetAcpChatPageRequest, IntentError, IntentSnapshot, ProjectionChangedV1, PromptDispatch,
+    SendAcpTurnFailure, SendAcpTurnRequest, StagedSelection, StartAcpSessionRequest,
+    SteerAcpTurnRequest, validate_base_intent, validate_cancel_intent, validate_session_intent,
+    validate_steer_intent,
 };
 use sage_acp_protocol::{
     contract::{
@@ -24,6 +18,10 @@ use sage_acp_protocol::{
         ActivityLifecycle, ItemLifecycle, Residency, RuntimeEpochState, ServerRequestState,
         SessionState, TerminalUpdate, ToolState, TurnState, classify_terminal,
     },
+};
+use sage_acp_store::projection::{
+    AcpChatPage, ItemContent, ItemOrigin, ItemProjection, SessionProjection, TextRole,
+    TurnProjection,
 };
 use sage_core::limits::LIMITS;
 
@@ -885,7 +883,7 @@ fn native_chat_page_serializes_the_typescript_wire_shape() {
         session_config: None,
         restored_session_config: None,
         session_config_notice: None,
-        goal: crate::goal::GoalState::Unsupported,
+        goal: sage_acp_core::goal::GoalState::Unsupported,
         usage: false,
         session_surface: None,
         project_id,

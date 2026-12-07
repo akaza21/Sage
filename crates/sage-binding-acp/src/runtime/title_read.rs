@@ -208,8 +208,8 @@ fn select_title(value: &Value, session: &str, bytes: usize) -> Selection {
     if default_title(title) {
         return Selection::Default;
     }
-    sage_acp_store::chat_title::harness_title(title).map_or(Selection::Rejected, |title| {
-        Selection::Title(sage_acp_store::chat_title::chat_display_title(&title).to_owned())
+    sage_acp_core::chat_title::harness_title(title).map_or(Selection::Rejected, |title| {
+        Selection::Title(sage_acp_core::chat_title::chat_display_title(&title).to_owned())
     })
 }
 

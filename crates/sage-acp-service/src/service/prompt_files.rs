@@ -4,7 +4,6 @@ use std::{collections::BTreeMap, sync::Arc};
 
 pub mod attachment;
 pub mod draft;
-pub use crate::core::prompt_images as images;
 pub mod limits;
 pub mod picked_images;
 pub mod read;
@@ -19,7 +18,7 @@ const OWNER_COUNT: usize = 16;
 const STORE_BYTES: usize = 1024 * 1024;
 pub use attachment::{attachment, release_detached, retry_origin};
 
-pub use crate::core::prompt::{Resource, Resources};
+pub use sage_acp_core::prompt::{Resource, Resources};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]

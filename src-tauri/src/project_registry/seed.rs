@@ -21,7 +21,7 @@ pub(crate) fn seed_project(
     now: i64,
 ) -> AppResult<()> {
     seed_empty_project(transaction, project_id, root_id, now)?;
-    crate::chat_lifecycle::create::insert_chat_with_identity(
+    crate::chat::lifecycle::create::insert_chat_with_identity(
         transaction,
         project_id,
         false,

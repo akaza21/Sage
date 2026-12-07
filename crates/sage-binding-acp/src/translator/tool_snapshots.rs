@@ -8,9 +8,9 @@ use sage_acp_protocol::{
 use sage_core::limits::COMMAND_RESOURCE_LIMIT;
 use sage_core::limits::LIMITS;
 
-use super::super::sanitize::{sanitized_command_output, sanitized_content_output};
 use super::super::surface::ToolCallContentKind;
 use super::{ResourceMapper, StandardAcpTranslator, TranslationError};
+use sage_acp_core::sanitize::{sanitized_command_output, sanitized_content_output};
 
 type CommandSnapshot = (
     Option<SafeText<65536>>,

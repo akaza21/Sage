@@ -5,7 +5,7 @@ use std::{
 
 use super::MainWindowRendererReload;
 use crate::state::AppState;
-use crate::workbench_persistence::store::WorkbenchStore;
+use crate::workbench::persistence::store::WorkbenchStore;
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 use sage_acp_service::service::{
     RendererRecreationUsage,

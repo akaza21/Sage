@@ -61,6 +61,7 @@ pub fn volume_flags(directory: &std::path::Path) -> u32 {
         .unwrap();
     let mut flags = 0;
     assert_ne!(
+        // SAFETY: `directory` owns a live handle, `flags` is writable and other outputs are null.
         unsafe {
             GetVolumeInformationByHandleW(
                 directory.as_raw_handle().cast(),

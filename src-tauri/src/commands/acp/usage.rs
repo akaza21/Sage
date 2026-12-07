@@ -1,12 +1,17 @@
-use super::*;
+use serde::Deserialize;
+use tauri::State;
+
+use crate::state::AppState;
 use sage_acp_protocol::{
-    contract::{RuntimeEpoch, SageAgentSessionId},
+    contract::{ProjectGeneration, RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId},
+    scheduler::RuntimeOwner,
     usage::UsageState,
 };
-use sage_acp_service::service::usage::ProviderUsageSummaryDto;
-use serde::Deserialize;
+use sage_acp_service::{ipc::AcpIpcError, service::usage::ProviderUsageSummaryDto};
 
-/// A read needs no projection revision: usage is harness state, not Chat state.
+use super::errors::internal_error;
+use super::helpers::snapshot_for;
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct AcpUsageRequest {

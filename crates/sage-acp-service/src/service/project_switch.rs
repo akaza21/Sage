@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
-use crate::runtime::HostError;
 use sage_acp_protocol::contract::SageProjectId;
+use sage_acp_runtime::HostError;
 
 use super::{AcpService, shutdown::map_discovery_shutdown};
 
@@ -41,7 +41,7 @@ impl AcpService {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clear_chats();
         self.revoke_browser_other_projects(active_project);
-        let deadline = Instant::now() + crate::process::graceful_exit::close_budget();
+        let deadline = Instant::now() + sage_acp_core::process::graceful_exit::close_budget();
         coordinate_project_switch(
             deadline,
             Instant::now,

@@ -1,8 +1,11 @@
 use serde_json::Value;
 
-use sage_acp_core::adapter::{
-    AdapterBatch, AdapterBatchBuilder, AdapterEvent as SharedEvent, AdapterIdentity,
-    AdapterRuntimeError, ResourceMapper as SharedResourceMapper,
+use sage_acp_core::{
+    adapter::{
+        AdapterBatch, AdapterBatchBuilder, AdapterEvent as SharedEvent, AdapterIdentity,
+        AdapterRuntimeError, ResourceMapper as SharedResourceMapper,
+    },
+    sanitize::normalized_text,
 };
 use sage_acp_protocol::{
     contract::RequiredText,
@@ -12,7 +15,6 @@ use sage_acp_protocol::{
 
 use super::super::{
     StandardAcpHandshakeError,
-    sanitize::normalized_text,
     translator::{
         AdapterEvent as StandardEvent, PromptTerminal, ResourceMapper as StandardResourceMapper,
     },

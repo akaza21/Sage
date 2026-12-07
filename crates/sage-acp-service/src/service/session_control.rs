@@ -1,13 +1,11 @@
 use super::*;
-use crate::{
-    goal::{NativeRpcIntent, NativeRpcReply, NativeRpcRequest},
-    runtime::HostError,
-};
+use sage_acp_core::goal::{NativeRpcIntent, NativeRpcReply, NativeRpcRequest};
 use sage_acp_protocol::{
     contract::{RequiredText, SafeText},
     scheduler::RuntimeOwner,
     session_control::SessionControl,
 };
+use sage_acp_runtime::HostError;
 
 impl AcpService {
     pub fn control_session(
@@ -126,7 +124,7 @@ impl AcpService {
             .ok()?;
         RequiredText::new(
             "sessionTitle",
-            sage_acp_store::chat_title::chat_display_title(&stored),
+            sage_acp_core::chat_title::chat_display_title(&stored),
         )
         .ok()
     }

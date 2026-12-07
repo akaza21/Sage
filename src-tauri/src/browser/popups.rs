@@ -16,7 +16,6 @@ pub(super) use native::register_native;
 mod agent;
 pub(super) mod cleanup;
 mod opener;
-mod settle;
 #[cfg(all(windows, feature = "native-lane"))]
 pub(super) use opener::ABANDONED;
 #[cfg(windows)]

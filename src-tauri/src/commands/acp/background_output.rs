@@ -1,17 +1,15 @@
-//! Reads one background task's output for the current runtime, a bounded
-//! tail at a time from a cursor. The WebView names the task; where its output
-//! is comes only from what the runtime's harness reported (see
-//! `acp::background_output`).
-
 use rusqlite::{Connection, OptionalExtension, params};
+use tauri::State;
 
-use super::*;
+use crate::state::AppState;
 use sage_acp_core::background_output::{
     OutputChunk, OutputReadError, OutputSource, read_file, read_text, source,
 };
 use sage_acp_protocol::{intent::NormalizedPayload, scheduler::RuntimeOwner};
-use sage_acp_service::ipc::AcpUnavailableReason;
-use usage::{AcpUsageRequest, current_owner};
+use sage_acp_service::ipc::{AcpIpcError, AcpUnavailableReason};
+
+use super::errors::{internal_error, safe_message};
+use super::usage::{AcpUsageRequest, current_owner};
 
 const TASK_ID_BYTES: usize = 512;
 
@@ -19,8 +17,6 @@ const TASK_ID_BYTES: usize = 512;
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct BackgroundOutputRequest {
     runtime: AcpUsageRequest,
-    /// The task as the transcript names it: a Claude Code activity id or a
-    /// Codex terminal handle.
     task_id: String,
     cursor: u64,
 }
@@ -67,7 +63,6 @@ fn unavailable() -> AcpIpcError {
     }
 }
 
-/// The session must have negotiated the read; its native id keys the task.
 pub(crate) fn read_output(
     connection: &Connection,
     owner: &RuntimeOwner,
@@ -101,8 +96,6 @@ pub(crate) fn read_output(
     if !negotiated {
         return Err(OutputReadError::Unknown);
     }
-    // The WebView names a Claude Code task by its activity's view key, as it
-    // does to stop one, and a Codex terminal by its listed handle.
     let activity = sage_acp_store::store::session_surface::activity_id(
         connection,
         owner.project_id.as_str(),
@@ -122,7 +115,6 @@ pub(crate) fn read_output(
     }
 }
 
-/// What the command row Sage stored for this runtime's item printed.
 fn command_output(
     connection: &Connection,
     owner: &RuntimeOwner,

@@ -1,5 +1,5 @@
 use super::{extended_tests::*, *};
-use crate::projection::ActivityRole;
+use sage_acp_core::host::ActivityRole;
 use sage_acp_protocol::{
     contract::{ClientIntentId, RequiredText, SchemaVersionV1},
     intent::{ActivityProvenanceV1, ActivitySourceKind, ExternalId, NormalizedPayload},

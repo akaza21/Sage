@@ -4,7 +4,7 @@ use tauri::{Manager, Webview};
 
 use super::{InspectOverlay, NativeOverlay, selection::Selection};
 use crate::browser::devtools;
-use sage_acp_service::browser::element;
+use sage_browser::element;
 
 impl NativeOverlay<'_> {
     fn webview(&self, label: &str) -> Result<Webview, String> {

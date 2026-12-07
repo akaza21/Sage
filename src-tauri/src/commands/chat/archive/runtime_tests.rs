@@ -6,13 +6,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::chat_archive::ChatArchiveStore;
-use crate::chat_archive::delete::ArchivedChatDeleteStore;
-use crate::chat_lifecycle::create::ChatCreateStore;
+use crate::chat::archive::ChatArchiveStore;
+use crate::chat::archive::delete::ArchivedChatDeleteStore;
+use crate::chat::lifecycle::create::ChatCreateStore;
 use crate::project_registry::ProjectRegistryStore;
 use crate::project_registry::create::ProjectCreateStore;
 use crate::side_chat_storage::SideChatStore;
-use crate::workbench_persistence::store::WorkbenchStore;
+use crate::workbench::persistence::store::WorkbenchStore;
 use sage_acp_protocol::{
     contract::{ClientIntentId, RuntimeEpoch, SageChatId, SageProjectId},
     intent::BindingId,
@@ -57,12 +57,12 @@ fn app_with_engine(
     ));
     let host = Arc::new(
         if parkable {
-            sage_acp_service::runtime::RuntimeHost::start_with_shutdown_recovery(
+            sage_acp_runtime::RuntimeHost::start_with_shutdown_recovery(
                 engine,
                 Arc::new(SuccessfulShutdownRecovery(owner.runtime_epoch.get())),
             )
         } else {
-            sage_acp_service::runtime::RuntimeHost::start(engine)
+            sage_acp_runtime::RuntimeHost::start(engine)
         }
         .unwrap(),
     );
@@ -428,7 +428,7 @@ fn temporary_disposal_retries_supervisor_shutdown_without_protocol_close() {
     let (service, owner) = tauri::async_runtime::block_on(ready_runtime_fixture("side-disposal"));
     let attempts = Arc::new(AtomicUsize::new(0));
     let host = Arc::new(
-        sage_acp_service::runtime::RuntimeHost::start_with_shutdown_recovery(
+        sage_acp_runtime::RuntimeHost::start_with_shutdown_recovery(
             TestRuntime::default(),
             Arc::new(RetryingShutdownRecovery {
                 attempts: Arc::clone(&attempts),
@@ -493,7 +493,7 @@ fn temporary_disposal_retries_supervisor_shutdown_without_protocol_close() {
 fn releasing_a_chat_parks_only_its_idle_runtime_and_frees_the_lane() {
     let (service, owner) = tauri::async_runtime::block_on(ready_runtime_fixture("release-chat"));
     let host = Arc::new(
-        sage_acp_service::runtime::RuntimeHost::start_with_shutdown_recovery(
+        sage_acp_runtime::RuntimeHost::start_with_shutdown_recovery(
             TestRuntime::default(),
             Arc::new(SuccessfulShutdownRecovery(owner.runtime_epoch.get())),
         )

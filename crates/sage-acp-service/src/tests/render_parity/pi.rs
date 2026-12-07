@@ -1,18 +1,16 @@
 use serde_json::{Value, json};
 
 use super::{FILE, Fact, Mapper, NEW_TEXT, OLD_TEXT, ROOT, Scenario, frame};
-use crate::{
-    bindings::{
-        adapter::{AdapterBatch, AdapterCommand, AdapterEgress, EgressResolution, HarnessAdapter},
-        pi::PiRuntime,
-    },
-    transcript_quote::Prompt,
+use crate::transcript_quote::Prompt;
+use sage_acp_core::adapter::{
+    AdapterBatch, AdapterCommand, AdapterEgress, EgressResolution, HarnessAdapter,
 };
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::{
     contract::{RequiredText, RuntimeEpoch, SageAgentSessionId, SageServerRequestId},
     permissions::PermissionDecision,
 };
+use sage_binding_pi::PiRuntime;
 
 struct Turn {
     runtime: PiRuntime,
@@ -33,7 +31,7 @@ impl Turn {
                 .ingest(
                     &frame(&json!({"type":"extension_ui_request","method":"setStatus",
                 "statusKey":"sage.pi.ready.v1","statusText":json!({"version":1,
-                "digest":crate::bindings::pi::bridge::install::digest()}).to_string()})),
+                "digest":sage_binding_pi::bridge::install::digest()}).to_string()})),
                     &mapper,
                 )
                 .unwrap();

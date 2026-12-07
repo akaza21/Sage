@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use crate::{
     CodexAuthError, CodexAuthMode, CodexAuthNotification, CodexAuthProtocol, NativeApiKey,
     NativeAuthUrl, NativeLoginId,
-    discovery::{CodexDiscoveryRunError, DiscoveryZeroProcess},
+    discovery::{CodexDiscoveryDeadline, CodexDiscoveryRunError, DiscoveryZeroProcess},
 };
 use sage_acp_core::transport::{Frame, FrameWriteOutcome, OutboundFrame};
 use sage_core::limits::LIMITS;
@@ -41,15 +41,10 @@ impl CodexAuthDeadline {
         operation: Duration,
         cleanup: Duration,
     ) -> Result<Self, CodexDiscoveryRunError> {
-        let operation_end = admitted
-            .checked_add(operation)
-            .ok_or(CodexDiscoveryRunError::Timeout)?;
-        let cleanup_end = operation_end
-            .checked_add(cleanup)
-            .ok_or(CodexDiscoveryRunError::Timeout)?;
+        let deadline = CodexDiscoveryDeadline::from_budgets(admitted, operation, cleanup)?;
         Ok(Self {
-            operation_end,
-            cleanup_end,
+            operation_end: deadline.operation_end(),
+            cleanup_end: deadline.cleanup_end(),
         })
     }
 

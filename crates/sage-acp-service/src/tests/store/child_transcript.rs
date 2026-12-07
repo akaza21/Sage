@@ -1,17 +1,15 @@
-use crate::{
-    bindings::codex::test_transcript::child_read as child_read_for_test,
-    store::{
-        adapter_batch::apply_adapter_inbound_batch,
-        child_transcript::{
-            ChildTranscriptScope, load_earlier_snapshot, load_snapshot, persist_snapshot,
-        },
-        test_fixtures::{batch, binding, child_item, migrated_fixture},
-    },
-};
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId},
     scheduler::RuntimeOwner,
 };
+use sage_acp_store::store::{
+    adapter_batch::apply_adapter_inbound_batch,
+    child_transcript::{
+        ChildTranscriptScope, load_earlier_snapshot, load_snapshot, persist_snapshot,
+    },
+    test_fixtures::{batch, binding, child_item, migrated_fixture},
+};
+use sage_binding_codex::test_transcript::child_read as child_read_for_test;
 
 #[test]
 fn child_transcript_write_rechecks_binding_and_current_epoch() {

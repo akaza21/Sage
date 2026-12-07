@@ -1,18 +1,13 @@
 use std::sync::Mutex;
 
-use crate::{
-    bindings::codex::{
-        CodexAccountSnapshot, CodexDiscoveryContent, CodexDiscoveryRunError,
-        CodexProjectRootAuthority,
-    },
-    ipc::{
-        CodexDiscoveryAccount, CodexDiscoveryModel, CodexDiscoveryResponse,
-        GetCodexDiscoveryRequest,
-    },
-};
+use crate::ipc::{CodexDiscoveryAccount, CodexDiscoveryResponse, GetCodexDiscoveryRequest};
 use sage_acp_protocol::{
     contract::{ProjectGeneration, RuntimeEpoch, SageProjectId, SageRootId},
     intent::{BindingId, ModelId},
+};
+use sage_binding_codex::{
+    CodexAccountSnapshot, CodexDiscoveryContent, CodexDiscoveryModel, CodexDiscoveryRunError,
+    CodexProjectRootAuthority,
 };
 
 #[derive(Clone, PartialEq, Eq)]
@@ -139,8 +134,9 @@ impl DiscoveryCache {
         model: Option<ModelId>,
         effort_levels: &[&str],
     ) {
-        use crate::ipc::{CodexDiscoveryAccount, CodexDiscoveryModel};
+        use crate::ipc::CodexDiscoveryAccount;
         use sage_acp_protocol::contract::{RequiredText, RuntimeEpoch};
+        use sage_binding_codex::CodexDiscoveryModel;
 
         let scope = CacheScope {
             project_id: project_root.project_id().clone(),

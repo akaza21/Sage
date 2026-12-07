@@ -2,17 +2,15 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    bindings::codex::NativeSessionsPage,
-    goal::{NativeRead, NativeRpcReply},
-    runtime::RuntimeHost,
-    store::native_import::{held_threads, import_lister, imported_threads},
-};
+use sage_acp_core::goal::{NativeRead, NativeRpcReply};
 use sage_acp_protocol::{
     codex_protocol::{ChildTurn, MAX_SNAPSHOT_BYTES},
     contract::{RuntimeEpoch, SageAgentSessionId, SageProjectId},
     scheduler::RuntimeOwner,
 };
+use sage_acp_runtime::RuntimeHost;
+use sage_acp_store::store::native_import::{held_threads, import_lister, imported_threads};
+use sage_binding_codex::NativeSessionsPage;
 
 use super::{AcpService, native_read::NativeReadError};
 

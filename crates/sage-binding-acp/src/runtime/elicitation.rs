@@ -8,8 +8,8 @@ use sage_acp_protocol::{
     permissions::PermissionDecision,
 };
 
-use super::super::elicitation::{self as codec, Elicitation};
 use super::{StandardAcpRuntime, outbound, permission_identity, scoped_permission_id};
+use sage_acp_core::elicitation::{self as codec, Elicitation};
 
 const MAX_ELICITATIONS: usize = 8;
 

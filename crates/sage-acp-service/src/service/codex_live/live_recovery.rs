@@ -1,33 +1,13 @@
-use super::*;
+use std::{sync::Arc, time::Instant};
 
-pub(in crate::service) struct LiveHostRecovery {
-    pub(in crate::service) owner: RuntimeOwner,
-    pub(in crate::service) host: Arc<RuntimeHost>,
-    pub(in crate::service) phase: LiveHostRecoveryPhase,
-}
+use crate::service::{CodexSessionError, live_lanes::Lane};
+use sage_acp_protocol::scheduler::RuntimeOwner;
+use sage_acp_runtime::RuntimeHost;
 
-pub(in crate::service) enum LiveHostRecoveryPhase {
-    SendEffect,
-    CancelEffect,
-    ConfigEffect,
-    ReplacementPark,
-    NativeEnd,
-    NativeEndInFlight,
-    CloseEffect {
-        intent: crate::runtime::HostCloseIntent,
-    },
-    Closed {
-        intent: crate::runtime::HostCloseIntent,
-        outcome: crate::runtime::HostOutcome,
-        authority: ClosedShutdownAuthority,
-    },
-}
-
-pub(in crate::service) enum ClosedShutdownAuthority {
-    Host,
-    Token(crate::process::ZeroProcessToken),
-    Release(Option<ZeroProcessProof>),
-}
+use super::{
+    helpers::map_host_error,
+    types::{LiveHostRecovery, LiveHostRecoveryPhase, PendingCodexRecovery},
+};
 
 impl Lane<'_> {
     pub(in crate::service) fn has_replacement_park_recovery(&self) -> bool {
@@ -129,7 +109,7 @@ impl Lane<'_> {
         owner: RuntimeOwner,
         host: Arc<RuntimeHost>,
         phase: LiveHostRecoveryPhase,
-        error: crate::runtime::HostError,
+        error: sage_acp_runtime::HostError,
     ) -> CodexSessionError {
         tracing::warn!(
             recovery_checkpoint = "codex_live.send_or_cancel.host_operation",
@@ -173,7 +153,7 @@ impl Lane<'_> {
     pub(super) fn shutdown_retained_live_host_recovery(
         &self,
         deadline: Instant,
-    ) -> Result<Option<bool>, crate::runtime::HostError> {
+    ) -> Result<Option<bool>, sage_acp_runtime::HostError> {
         let recovery = {
             let mut retained = self
                 .codex_recovery
@@ -191,7 +171,7 @@ impl Lane<'_> {
                 LiveHostRecoveryPhase::NativeEnd | LiveHostRecoveryPhase::NativeEndInFlight
             ) {
                 *retained = Some(PendingCodexRecovery::LiveHost(recovery));
-                return Err(crate::runtime::HostError::RecoveryRequired);
+                return Err(sage_acp_runtime::HostError::RecoveryRequired);
             }
             *retained = Some(PendingCodexRecovery::LiveHostInFlight {
                 owner: recovery.owner.clone(),
@@ -213,11 +193,11 @@ impl Lane<'_> {
                 host: current_host,
             }) if current_owner == &owner && Arc::ptr_eq(current_host, &host)
         ) {
-            return Err(crate::runtime::HostError::RecoveryRequired);
+            return Err(sage_acp_runtime::HostError::RecoveryRequired);
         }
         *retained = replacement;
         if retained.is_some() {
-            return Err(crate::runtime::HostError::RecoveryRequired);
+            return Err(sage_acp_runtime::HostError::RecoveryRequired);
         }
         Ok(Some(true))
     }
@@ -300,14 +280,14 @@ impl Lane<'_> {
     }
 }
 
-fn requires_live_recovery(error: &crate::runtime::HostError) -> bool {
+fn requires_live_recovery(error: &sage_acp_runtime::HostError) -> bool {
     matches!(
         error,
-        crate::runtime::HostError::Unavailable
-            | crate::runtime::HostError::DeliveryUnknown
-            | crate::runtime::HostError::RetryExhausted
-            | crate::runtime::HostError::RecoveryRequired
-            | crate::runtime::HostError::Deadline
-            | crate::runtime::HostError::Closed
+        sage_acp_runtime::HostError::Unavailable
+            | sage_acp_runtime::HostError::DeliveryUnknown
+            | sage_acp_runtime::HostError::RetryExhausted
+            | sage_acp_runtime::HostError::RecoveryRequired
+            | sage_acp_runtime::HostError::Deadline
+            | sage_acp_runtime::HostError::Closed
     )
 }

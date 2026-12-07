@@ -48,15 +48,15 @@ async fn pi_pump_unsupported_dialogs_cancel_and_settle() {
 }
 
 struct FailedWrite(bool);
-impl crate::runtime::EgressTransport for FailedWrite {
+impl sage_acp_runtime::EgressTransport for FailedWrite {
     fn write(
         &mut self,
-        _: &crate::transport::OutboundFrame,
-    ) -> crate::transport::FrameWriteOutcome {
+        _: &sage_acp_core::transport::OutboundFrame,
+    ) -> sage_acp_core::transport::FrameWriteOutcome {
         if self.0 {
-            crate::transport::FrameWriteOutcome::DeliveryUnknown { bytes_written: 1 }
+            sage_acp_core::transport::FrameWriteOutcome::DeliveryUnknown { bytes_written: 1 }
         } else {
-            crate::transport::FrameWriteOutcome::ZeroByteFailure
+            sage_acp_core::transport::FrameWriteOutcome::ZeroByteFailure
         }
     }
 }

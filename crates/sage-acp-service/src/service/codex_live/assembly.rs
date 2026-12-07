@@ -1,4 +1,22 @@
-use super::*;
+use std::{
+    sync::{Arc, atomic::AtomicU64},
+    time::Instant,
+};
+
+use crate::service::{CodexSessionError, live_lanes::Lane};
+use sage_acp_core::resource_mapper::NativeResourceMapper;
+use sage_acp_runtime::{
+    ActivationProcessDriver, ActivationPump, CoordinatorActivationJournal, DriverClock,
+    DriverMailbox, FirstTurnWorkerContext, LiveRunnerHandle, LiveRuntimeEngine, ProcessLivePort,
+    RuntimeHost, SendCoordinator, SystemDriverClock,
+};
+use sage_acp_store::store::{ActivateSessionCommand, ActivationAbortCategory};
+
+use super::{
+    helpers::{LAUNCH_ALLOWANCE, map_slot_error, observe_runner},
+    shared::AcquiredCodexPipes,
+    types::{ActivationAbortIntent, DatabaseAuthority, PendingCodexRecovery},
+};
 
 impl Lane<'_> {
     pub(crate) async fn activate_session(
@@ -24,7 +42,7 @@ impl Lane<'_> {
             .map_err(map_slot_error)?;
         if matches!(
             prepared.intent.mode,
-            crate::runtime::ActivationMode::New { .. }
+            sage_acp_runtime::ActivationMode::New { .. }
         ) {
             self.runtime.config.mark_new_session(&prepared.owner);
             prepared
@@ -39,7 +57,7 @@ impl Lane<'_> {
                 return Err(CodexSessionError::from_launch_preparation(error));
             }
         };
-        if binding_id == crate::bindings::claude::sdk::CLAUDE_SDK_BINDING_ID
+        if binding_id == sage_binding_claude::sdk::CLAUDE_SDK_BINDING_ID
             && let Some(config_dir) = self.binding_registry().config_dir("claude-code")
         {
             let mut env: Vec<(std::ffi::OsString, std::ffi::OsString)> = spec
@@ -53,19 +71,19 @@ impl Lane<'_> {
                 std::ffi::OsString::from("CLAUDE_CONFIG_DIR"),
                 std::ffi::OsString::from(config_dir),
             ));
-            spec.environment = match crate::process::BoundedEnvironment::new(env) {
+            spec.environment = match sage_acp_core::process::BoundedEnvironment::new(env) {
                 Ok(environment) => environment,
                 Err(_) => {
                     let _ = self.runtime.abandon_start(&prepared.owner);
                     return Err(CodexSessionError::from_launch_preparation(
-                        crate::bindings::adapter::AdapterRuntimeError::LaunchUnavailable,
+                        sage_acp_core::adapter::AdapterRuntimeError::LaunchUnavailable,
                     ));
                 }
             };
         }
-        spec.absolute_cleanup_deadline = Some(cleanup_deadline + super::LAUNCH_ALLOWANCE);
+        spec.absolute_cleanup_deadline = Some(cleanup_deadline + LAUNCH_ALLOWANCE);
         prepared.runtime.capture_title_environment(&spec);
-        let shared::AcquiredCodexPipes {
+        let AcquiredCodexPipes {
             session_lease,
             mut stdin,
             stdout,
@@ -130,7 +148,7 @@ impl Lane<'_> {
                 Arc::clone(&self.publisher),
             ),
         );
-        let titles = super::super::chat_title::TitleScheduler::new(
+        let titles = sage_acp_runtime::chat_title::TitleScheduler::new(
             self.database.clone(),
             Arc::clone(&self.publisher),
             title_capability,

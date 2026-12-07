@@ -819,14 +819,15 @@ fn codex_thinking_change_is_local_and_reaches_the_next_turn_start() {
             },
         },
     };
-    let channel = std::sync::Arc::new(sage_acp_store::session_config::ConfigChannel::default());
+    let channel = std::sync::Arc::new(sage_acp_core::config_channel::ConfigChannel::default());
     channel.reserve(intent.owner.clone());
     channel
         .update(&intent.owner, runtime.session_config().unwrap())
         .unwrap();
     channel.publish(&intent.owner);
     let owner = intent.owner.clone();
-    let mut runtime = sage_acp_core::runtime::NativeRuntime::new(runtime);
+    let mut runtime: sage_acp_core::runtime::NativeRuntime =
+        sage_acp_core::runtime::NativeRuntime::new(runtime);
     runtime.attach_config(owner.clone(), std::sync::Arc::clone(&channel));
     assert!(runtime.configure(&intent).unwrap().is_none());
     assert_eq!(

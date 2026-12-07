@@ -24,9 +24,9 @@ pub enum CodexLaunchSetupError {
     RunnerStartUnexpected,
 }
 
-impl From<crate::runtime::RunnerStartSubstep> for CodexLaunchSetupError {
-    fn from(value: crate::runtime::RunnerStartSubstep) -> Self {
-        use crate::runtime::RunnerStartSubstep;
+impl From<sage_acp_runtime::RunnerStartSubstep> for CodexLaunchSetupError {
+    fn from(value: sage_acp_runtime::RunnerStartSubstep) -> Self {
+        use sage_acp_runtime::RunnerStartSubstep;
 
         match value {
             RunnerStartSubstep::Spawn => Self::RunnerStartSpawn,

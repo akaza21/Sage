@@ -9,20 +9,20 @@ use std::{
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::pool::SharedHostKey;
+use super::types::SharedHostKey;
 use super::*;
-use crate::{
-    bindings::codex::{CodexBindingRegistration, CodexProjectRootAuthority, CodexRuntime},
+use sage_acp_core::{
     process::{
         BoundedEnvironment, BoundedOsArgs, LaunchSpec, PlatformSupervisor, TreeCapacityPool,
         TreeExit,
     },
-    runtime::RunnerProcessControl,
     transport::OutboundFrame,
 };
 use sage_acp_protocol::contract::{
     ProjectGeneration, RuntimeEpoch, SageAgentSessionId, SageProjectId, SageRootId,
 };
+use sage_acp_runtime::RunnerProcessControl;
+use sage_binding_codex::{CodexBindingRegistration, CodexProjectRootAuthority, CodexRuntime};
 use sage_project::ProjectRootAuthority;
 
 struct TempAppServer {
@@ -78,7 +78,7 @@ rl.on("line", (line) => {{
 rl.on("close", () => process.exit(0));
 "#,
             log_path = serde_json::to_string(&log_path.to_string_lossy().into_owned()).unwrap(),
-            user_agent = serde_json::to_string(&crate::bindings::codex::test_identity::user_agent(
+            user_agent = serde_json::to_string(&sage_binding_codex::test_identity::user_agent(
                 "sage", "unknown"
             ))
             .unwrap(),
@@ -109,7 +109,7 @@ rl.on("close", () => process.exit(0));
         registration
             .authenticate_observed_with_node_for_test(
                 self.launcher.clone(),
-                crate::bindings::codex::test_identity::version_line("codex"),
+                sage_binding_codex::test_identity::version_line("codex"),
                 self.node_dir.clone(),
             )
             .unwrap();
@@ -289,7 +289,7 @@ fn shared_host_pool_multiplexes_four_leases_spills_on_fifth_and_reuses_freed_slo
             &OutboundFrame::new(b"{\"id\":99,\"method\":\"initialize\",\"params\":{}}".to_vec())
                 .unwrap()
         ),
-        crate::transport::FrameWriteOutcome::Complete
+        sage_acp_core::transport::FrameWriteOutcome::Complete
     );
     let mut buf = [0u8; 4096];
     let n = lease6

@@ -1,8 +1,26 @@
-//! Stepping down from Full access or Auto while a turn runs cancels that
-//! turn, so nothing keeps running with access the person just took away.
+use serde::Serialize;
+use tauri::State;
 
+use crate::state::AppState;
+use sage_acp_protocol::{
+    contract::{ProjectGeneration, SageAgentSessionId},
+    scheduler::RuntimeOwner,
+    session_config::{ConfigIntent, SessionConfigOverlay},
+};
+use sage_acp_runtime::HostError;
+use sage_acp_service::{
+    ipc::AcpIpcError,
+    service::registry::access::{offers_mode, session_mode_for_binding},
+};
+
+use super::super::errors::{dispatch_error, safe_message, store_error};
+use super::super::helpers::durable_binding_id;
 use super::native_confirm::{self, ConfirmDialog, ConfirmGate, Refusal, Timing};
-use super::*;
+use super::{
+    AccessConfirmation, ChatAccessRequest, ChooseChatAccessRequest, GrantChatAccessRequest,
+    SessionAccessMode, SessionModeHost, access_unreadable, apply_session_mode, session_chat_access,
+    turn_access_mode,
+};
 use crate::project_registry::ProjectRegistryStore;
 use sage_acp_protocol::contract::ClientIntentId;
 use sage_acp_service::service::registry::access::lists_mode;
@@ -14,9 +32,6 @@ pub(crate) struct ChatAccessChange {
     pub turn_cancelled: bool,
 }
 
-/// A mode that needs a confirmation must be offered by the bound build; any
-/// other only has to be in the binding's own table, so a chat can always step
-/// down from Full access, even while its harness is unavailable.
 pub(super) fn carries_mode(
     registry: &sage_acp_service::service::registry::BindingRegistry,
     binding_id: &str,
@@ -29,8 +44,6 @@ pub(super) fn carries_mode(
     }
 }
 
-/// The mode a turn in the chat runs under before a new choice: its own choice or the default it
-/// follows, or its saved choice alone when the default cannot be read.
 pub(super) fn running_mode(
     state: &AppState,
     binding_id: &str,
@@ -47,7 +60,6 @@ pub(super) fn running_mode(
         })
 }
 
-/// Leaving a mode that runs actions unasked for another mode stops the running turn.
 pub(super) fn steps_down(running: Option<SessionAccessMode>, chosen: SessionAccessMode) -> bool {
     running.is_some_and(SessionAccessMode::runs_unasked) && running != Some(chosen)
 }
@@ -57,7 +69,7 @@ fn chat_binding(
     session_id: &SageAgentSessionId,
     mode: SessionAccessMode,
 ) -> Result<String, AcpIpcError> {
-    let binding_id = session_routes::durable_binding_id(state, session_id)
+    let binding_id = durable_binding_id(state, session_id)
         .map_err(|_| AcpIpcError::InvalidRequest {
             message: safe_message("This session no longer exists."),
         })?
@@ -71,8 +83,6 @@ fn chat_binding(
     Ok(binding_id)
 }
 
-/// The chat's own access mode, if it has one, with what its session
-/// inherits, as a prompt in it would run.
 #[tauri::command]
 pub(crate) async fn get_chat_access(
     app: tauri::AppHandle,
@@ -85,8 +95,6 @@ pub(crate) async fn get_chat_access(
     .map_err(|_| access_unreadable())?
 }
 
-/// Reaches the live session under the project transition lock `configure`
-/// takes, off the async runtime.
 #[tauri::command]
 pub(crate) async fn set_chat_access(
     app: tauri::AppHandle,
@@ -137,7 +145,6 @@ pub(crate) async fn set_chat_access(
 }
 
 pub(super) trait LiveChatHost: SessionModeHost {
-    /// Cancels the session's running turn; false when none is running.
     fn cancel_running_turn(&self, owner: &RuntimeOwner) -> Result<bool, AcpIpcError>;
 }
 
@@ -165,13 +172,12 @@ impl LiveChatHost for LiveChat<'_> {
         else {
             return Ok(false);
         };
-        let binding_id = session_routes::durable_binding_id(self.state, &owner.session_id)
-            .map_err(store_error)?;
+        let binding_id = durable_binding_id(self.state, &owner.session_id).map_err(store_error)?;
         self.state
             .acp
             .dispatch_session_cancel(
                 &binding_id,
-                sage_acp_service::runtime::HostCancelIntent {
+                sage_acp_runtime::HostCancelIntent {
                     owner: owner.clone(),
                     turn_id,
                     client_intent_id: ClientIntentId::new(),
@@ -183,8 +189,6 @@ impl LiveChatHost for LiveChat<'_> {
     }
 }
 
-/// After a step-down from a permissive mode a running turn is cancelled
-/// first; the next prompt then selects the new mode, as it always does.
 pub(super) fn apply_live_chat_access(
     host: &impl LiveChatHost,
     owner: RuntimeOwner,
@@ -213,7 +217,6 @@ pub(super) fn apply_live_chat_access(
         }
     }
     if let Err(error) = apply_session_mode(host, owner, binding_id, mode, native) {
-        // A running turn keeps its mode; the next prompt selects this one.
         tracing::debug!(?error, "Chat access applies from the next prompt");
     }
     ChatAccessChange::default()
@@ -249,8 +252,6 @@ pub(crate) async fn prepare_chat_access(
     .map_err(|_| access_unreadable())?
 }
 
-/// Spends a confirmation to give the chat a permissive mode, once the person
-/// has also allowed it in a native dialog.
 #[tauri::command]
 pub(crate) async fn grant_chat_access(
     app: tauri::AppHandle,
@@ -276,8 +277,6 @@ fn confirmation_missing() -> AcpIpcError {
     }
 }
 
-/// The grant, asking through `dialog`: only for a token that is still
-/// pending, and only when the person allows it there.
 pub(super) async fn grant_confirmed(
     state: &AppState,
     dialog: &impl ConfirmDialog,

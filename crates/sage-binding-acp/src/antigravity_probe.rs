@@ -11,7 +11,7 @@ use std::{
 use sage_acp_protocol::usage::UsageSnapshot;
 use sage_domain::harness::ModelOption;
 
-use sage_acp_core::native_probe::lock;
+use sage_acp_core::native_probe::{cache_entry, lock};
 #[cfg(unix)]
 use sage_process::process_group::ProcessGroup;
 #[cfg(windows)]
@@ -47,33 +47,9 @@ static PROBING: Mutex<()> = Mutex::new(());
 static PROBED_USAGE: Mutex<Vec<([u8; 32], ProbedUsage)>> = Mutex::new(Vec::new());
 static PROBING_USAGE: Mutex<()> = Mutex::new(());
 
-fn cache_entry(digest: [u8; 32], entry: Probed) {
-    let mut cache = lock(&PROBED);
-    if let Some((_, existing)) = cache.iter_mut().find(|(key, _)| *key == digest) {
-        *existing = entry;
-        return;
-    }
-    if cache.len() >= MAX_CACHED_BINDINGS {
-        cache.remove(0);
-    }
-    cache.push((digest, entry));
-}
-
 pub fn invalidate_models_cache(digest: [u8; 32]) {
     lock(&PROBED).retain(|(key, _)| *key != digest);
     lock(&PROBED_USAGE).retain(|(key, _)| *key != digest);
-}
-
-fn cache_usage_entry(digest: [u8; 32], entry: ProbedUsage) {
-    let mut cache = lock(&PROBED_USAGE);
-    if let Some((_, existing)) = cache.iter_mut().find(|(key, _)| *key == digest) {
-        *existing = entry;
-        return;
-    }
-    if cache.len() >= MAX_CACHED_BINDINGS {
-        cache.remove(0);
-    }
-    cache.push((digest, entry));
 }
 
 pub fn usage(binding: &AdmittedStandardAcpBinding) -> Option<UsageSnapshot> {
@@ -132,7 +108,9 @@ pub fn usage(binding: &AdmittedStandardAcpBinding) -> Option<UsageSnapshot> {
     }
 
     let now = Instant::now();
-    cache_usage_entry(
+    cache_entry(
+        &PROBED_USAGE,
+        MAX_CACHED_BINDINGS,
         digest,
         probed.clone().map_or_else(
             || ProbedUsage::Failed(now),
@@ -180,6 +158,8 @@ pub fn models(binding: &AdmittedStandardAcpBinding) -> Option<Vec<ModelOption>> 
         .map(|bytes| parse_models_output(&bytes))
         .filter(|list| !list.is_empty());
     cache_entry(
+        &PROBED,
+        MAX_CACHED_BINDINGS,
         digest,
         probed.clone().map_or_else(
             || Probed::Failed(Instant::now(), was_started),

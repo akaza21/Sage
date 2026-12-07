@@ -1,8 +1,6 @@
 use std::collections::VecDeque;
 
-use sage_acp_service::browser::{
-    BrowserFailure, ConsoleEntry, NetworkEntry, redact_console, redact_url,
-};
+use crate::{BrowserFailure, ConsoleEntry, NetworkEntry, redact_console, redact_url};
 use sage_core::limits::BROWSER_LIMITS;
 
 #[derive(Debug, Default)]

@@ -1,11 +1,13 @@
-//! A runtime that still holds a turn the user undid takes no prompt (the
-//! store refuses to prepare one), so the send relaunches the session without
-//! the turn first and goes to the new runtime.
+use crate::state::AppState;
+use sage_acp_protocol::scheduler::RuntimeOwner;
+use sage_acp_service::{
+    ipc::{AcpConflictResource, AcpIpcError, SendAcpTurnRequest},
+    service::UndoneRelaunchError,
+};
 
-use super::*;
-use sage_acp_service::{ipc::AcpConflictResource, service::UndoneRelaunchError};
+use super::super::errors::{binding_unavailable, safe_message, session_error, store_error};
+use super::super::helpers::{durable_binding_id, project_root_error};
 
-/// Runs under the project transition lock `transition`, as an activation does.
 pub(super) async fn relaunch_undone(
     state: &AppState,
     transition: &crate::state::ActiveProjectContext<'_>,
@@ -32,14 +34,14 @@ pub(super) async fn relaunch_undone(
     if !state.acp.holds_undone_turn(&owner).map_err(store_error)? {
         return Ok(());
     }
-    let binding_id = session_routes::durable_binding_id(state, session_id).map_err(store_error)?;
+    let binding_id = durable_binding_id(state, session_id).map_err(store_error)?;
     let admitted = state
         .acp
         .resolve_session_binding(&binding_id)
         .map_err(|_| binding_unavailable())?;
     let project_root = admitted
         .project_root(&state.database, transition)
-        .map_err(|error| session_routes::project_root_error(error, binding_unavailable))?;
+        .map_err(|error| project_root_error(error, binding_unavailable))?;
     let relaunched = state
         .acp
         .relaunch_without_undone_turn(admitted, &owner, *project_generation, project_root)
@@ -57,8 +59,6 @@ pub(super) async fn relaunch_undone(
             UndoneRelaunchError::Activation(error) => session_error(error),
         })?;
     super::super::session_access::carry_chat_access(state, &relaunched.session_id)?;
-    // The park and the activation moved the page on; the prompt was
-    // validated against the page the user saw just before them.
     let snapshot = state
         .acp
         .intent_snapshot(project_id.clone(), *project_generation, chat_id.clone())

@@ -64,7 +64,7 @@ pub(crate) async fn evict_lru_excess(app: &AppHandle, state: &BrowserState, excl
                 pending_permissions: permissions
                     .as_ref()
                     .map_or(0, |perms| perms.pending(label).len()),
-                loading: tab.loading,
+                loading: tab.nav.loading,
                 covered: tab.covered,
                 keep_alive: tab.keep_alive,
             });

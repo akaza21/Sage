@@ -24,7 +24,7 @@ fn shutdown_running_codex_turn_converges_within_close_budget() {
             .unwrap();
         setup.wait_for_running_turn(&owner);
         let host = setup.service.lane_at(0).runtime.active().unwrap();
-        assert_eq!(host.state().unwrap(), crate::runtime::HostState::Running);
+        assert_eq!(host.state().unwrap(), sage_acp_runtime::HostState::Running);
         let started = Instant::now();
         let outcome = setup.service.shutdown_blocking();
         let elapsed = started.elapsed();
@@ -72,7 +72,7 @@ fn shutdown_running_codex_turn_preserves_partial_chat_after_reopen() {
                         matches!(
                             &item.content,
                             ItemContent::Text {
-                                role: crate::projection::TextRole::Assistant,
+                                role: sage_acp_store::projection::TextRole::Assistant,
                                 ..
                             }
                         )
@@ -114,10 +114,10 @@ fn shutdown_running_codex_turn_preserves_partial_chat_after_reopen() {
             TurnState::Failed | TurnState::Interrupted
         ));
         assert!(turn.items.as_slice().iter().any(|item| {
-            matches!(&item.content, ItemContent::Text { role: crate::projection::TextRole::User, text } if text.as_str() == "Complete this short test turn.")
+            matches!(&item.content, ItemContent::Text { role: sage_acp_store::projection::TextRole::User, text } if text.as_str() == "Complete this short test turn.")
         }));
         assert!(turn.items.as_slice().iter().any(|item| {
-            matches!(&item.content, ItemContent::Text { role: crate::projection::TextRole::Assistant, text } if text.as_str() == "ok")
+            matches!(&item.content, ItemContent::Text { role: sage_acp_store::projection::TextRole::Assistant, text } if text.as_str() == "ok")
         }));
         reopened.shutdown_blocking().unwrap();
         drop(reopened);

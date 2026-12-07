@@ -4,7 +4,7 @@ use tauri::Manager;
 use tauri::{AppHandle, State};
 
 use super::{BrowserState, BrowserTabs};
-use sage_acp_service::browser::valid_page_context_tab_id;
+use sage_browser::valid_page_context_tab_id;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]

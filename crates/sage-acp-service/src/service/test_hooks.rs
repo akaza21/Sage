@@ -6,7 +6,7 @@ use super::{
     AcpService,
     live_lanes::{ActivationClaim, LiveLane},
 };
-use crate::runtime::RuntimeHost;
+use sage_acp_runtime::RuntimeHost;
 
 impl AcpService {
     pub fn install_runtime_for_test(&self, owner: RuntimeOwner, runtime: Arc<RuntimeHost>) {
@@ -86,7 +86,7 @@ impl AcpService {
 impl AcpService {
     pub fn seed_codex_discovery_for_test(
         &self,
-        project_root: &crate::bindings::codex::CodexProjectRootAuthority,
+        project_root: &sage_binding_codex::CodexProjectRootAuthority,
         model: Option<sage_acp_protocol::intent::ModelId>,
     ) {
         let binding = self.codex_registration().refresh().unwrap();
@@ -98,7 +98,7 @@ impl AcpService {
 pub struct PreparedActivationProbe(super::session::PreparedActivation);
 
 impl PreparedActivationProbe {
-    pub fn mode(&self) -> &crate::runtime::ActivationMode {
+    pub fn mode(&self) -> &sage_acp_runtime::ActivationMode {
         &self.0.intent.mode
     }
 }
@@ -107,7 +107,7 @@ impl AcpService {
     pub fn prepare_session_activation_for_test(
         &self,
         admitted: super::registry::AdmittedBindingRecord<'_>,
-        command: crate::store::ActivateSessionCommand,
+        command: sage_acp_store::store::ActivateSessionCommand,
         project_root: super::registry::BindingProjectRoot,
     ) -> Result<PreparedActivationProbe, super::CodexSessionError> {
         self.prepare_session_activation(admitted, command, project_root)

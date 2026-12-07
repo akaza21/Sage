@@ -1,17 +1,31 @@
-use super::live_recovery::{ClosedShutdownAuthority, LiveHostRecovery, LiveHostRecoveryPhase};
-use super::*;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use crate::service::{CodexSessionError, live_lanes::Lane};
+use sage_acp_protocol::scheduler::RuntimeOwner;
+use sage_acp_runtime::{RuntimeHost, ZeroProcessProof};
+
+use super::{
+    helpers::{map_host_error, map_slot_error},
+    types::{
+        ClosedShutdownAuthority, LiveHostRecovery, LiveHostRecoveryPhase, PendingCodexRecovery,
+    },
+};
 
 impl Lane<'_> {
     pub(crate) fn cancel_session_turn(
         &self,
-        intent: crate::runtime::HostCancelIntent,
-    ) -> Result<crate::runtime::HostOutcome, CodexSessionError> {
+        intent: sage_acp_runtime::HostCancelIntent,
+    ) -> Result<sage_acp_runtime::HostOutcome, CodexSessionError> {
         let owner = intent.owner.clone();
         let turn_id = intent.turn_id.clone();
         let host = match self.runtime.for_owner(&owner) {
             Ok(host) => host,
             Err(super::super::runtime_slot::RuntimeSlotError::Recovery) => {
-                let deadline = Instant::now() + crate::process::graceful_exit::close_budget();
+                let deadline =
+                    Instant::now() + sage_acp_core::process::graceful_exit::close_budget();
                 let _ = self.shutdown_codex_recovery(deadline);
                 return self.settled_cancel_outcome(&owner, &turn_id);
             }
@@ -19,7 +33,7 @@ impl Lane<'_> {
         };
         match host.cancel(intent) {
             Ok(outcome) => self.finish_cancelled_shutdown(owner, turn_id, host, outcome),
-            Err(crate::runtime::HostError::Intent | crate::runtime::HostError::State)
+            Err(sage_acp_runtime::HostError::Intent | sage_acp_runtime::HostError::State)
                 if self.host_failed_closed(&host) =>
             {
                 self.settle_cancel_on_failed_host(owner, turn_id, host)
@@ -38,9 +52,9 @@ impl Lane<'_> {
         owner: RuntimeOwner,
         turn_id: sage_acp_protocol::contract::SageTurnId,
         host: Arc<RuntimeHost>,
-        outcome: crate::runtime::HostOutcome,
-    ) -> Result<crate::runtime::HostOutcome, CodexSessionError> {
-        let deadline = Instant::now() + crate::process::graceful_exit::close_budget();
+        outcome: sage_acp_runtime::HostOutcome,
+    ) -> Result<sage_acp_runtime::HostOutcome, CodexSessionError> {
+        let deadline = Instant::now() + sage_acp_core::process::graceful_exit::close_budget();
         #[cfg(all(test, windows))]
         self.record_cancel_stage("durable-wait");
         while !self.cancel_is_durable(&owner, &turn_id) {
@@ -80,15 +94,15 @@ impl Lane<'_> {
 
     pub(crate) fn close_session(
         &self,
-        command: crate::store::CloseSessionCommand,
-    ) -> Result<crate::runtime::HostOutcome, CodexSessionError> {
+        command: sage_acp_store::store::CloseSessionCommand,
+    ) -> Result<sage_acp_runtime::HostOutcome, CodexSessionError> {
         let owner = RuntimeOwner {
             project_id: command.project_id.clone(),
             chat_id: command.chat_id.clone(),
             session_id: command.session_id.clone(),
             runtime_epoch: command.runtime_epoch,
         };
-        let intent = crate::runtime::HostCloseIntent { command };
+        let intent = sage_acp_runtime::HostCloseIntent { command };
         let host = match self.runtime.for_owner(&owner) {
             Ok(host) => host,
             Err(crate::service::runtime_slot::RuntimeSlotError::Recovery) => {
@@ -113,11 +127,12 @@ impl Lane<'_> {
     fn recover_live_close(
         &self,
         owner: RuntimeOwner,
-        intent: crate::runtime::HostCloseIntent,
-    ) -> Result<crate::runtime::HostOutcome, CodexSessionError> {
+        intent: sage_acp_runtime::HostCloseIntent,
+    ) -> Result<sage_acp_runtime::HostOutcome, CodexSessionError> {
         let Some(recovery) = self.take_live_host_recovery(&owner) else {
             if self.has_runtime_recovery_for(&owner) {
-                let deadline = Instant::now() + crate::process::graceful_exit::close_budget();
+                let deadline =
+                    Instant::now() + sage_acp_core::process::graceful_exit::close_budget();
                 let _ = self.shutdown_codex_recovery(deadline);
             }
             return Err(CodexSessionError::Recovery);
@@ -139,7 +154,8 @@ impl Lane<'_> {
             phase @ (LiveHostRecoveryPhase::SendEffect
             | LiveHostRecoveryPhase::CancelEffect
             | LiveHostRecoveryPhase::ConfigEffect) => {
-                let deadline = Instant::now() + crate::process::graceful_exit::close_budget();
+                let deadline =
+                    Instant::now() + sage_acp_core::process::graceful_exit::close_budget();
                 if let Some(recovery) = self.shutdown_live_host_recovery(
                     LiveHostRecovery {
                         owner: owner.clone(),
@@ -229,11 +245,11 @@ impl Lane<'_> {
         &self,
         owner: RuntimeOwner,
         host: Arc<RuntimeHost>,
-        intent: crate::runtime::HostCloseIntent,
-        outcome: crate::runtime::HostOutcome,
+        intent: sage_acp_runtime::HostCloseIntent,
+        outcome: sage_acp_runtime::HostOutcome,
         authority: ClosedShutdownAuthority,
-    ) -> Result<crate::runtime::HostOutcome, CodexSessionError> {
-        let deadline = Instant::now() + crate::process::graceful_exit::close_budget();
+    ) -> Result<sage_acp_runtime::HostOutcome, CodexSessionError> {
+        let deadline = Instant::now() + sage_acp_core::process::graceful_exit::close_budget();
         match self.converge_closed_shutdown(&owner, &host, authority, true, deadline) {
             Ok(()) => {
                 let result = super::super::host::retire_preview(self.app_host(), &owner)
@@ -265,10 +281,10 @@ impl Lane<'_> {
         &self,
         owner: RuntimeOwner,
         host: Arc<RuntimeHost>,
-        intent: crate::runtime::HostCloseIntent,
-        outcome: crate::runtime::HostOutcome,
+        intent: sage_acp_runtime::HostCloseIntent,
+        outcome: sage_acp_runtime::HostOutcome,
         recovering: bool,
-    ) -> Result<crate::runtime::HostOutcome, CodexSessionError> {
+    ) -> Result<sage_acp_runtime::HostOutcome, CodexSessionError> {
         self.finish_closed_authority(
             owner,
             host,
@@ -283,12 +299,12 @@ impl Lane<'_> {
         &self,
         owner: RuntimeOwner,
         host: Arc<RuntimeHost>,
-        intent: crate::runtime::HostCloseIntent,
-        outcome: crate::runtime::HostOutcome,
+        intent: sage_acp_runtime::HostCloseIntent,
+        outcome: sage_acp_runtime::HostOutcome,
         authority: ClosedShutdownAuthority,
         recovering: bool,
-    ) -> Result<crate::runtime::HostOutcome, CodexSessionError> {
-        let deadline = Instant::now() + crate::process::graceful_exit::close_budget();
+    ) -> Result<sage_acp_runtime::HostOutcome, CodexSessionError> {
+        let deadline = Instant::now() + sage_acp_core::process::graceful_exit::close_budget();
         match self.converge_closed_shutdown(&owner, &host, authority, recovering, deadline) {
             Ok(()) => super::super::host::retire_preview(self.app_host(), &owner)
                 .then_some(outcome)

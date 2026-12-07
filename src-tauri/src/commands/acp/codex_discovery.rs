@@ -1,9 +1,14 @@
-use super::*;
+use tauri::State;
+
+use crate::state::AppState;
 use sage_acp_service::ipc::{
-    AcpUnavailableReason, CodexDiscoveryResponse, GetCodexDiscoveryRequest,
+    AcpIpcError, AcpUnavailableReason, CodexDiscoveryResponse, GetCodexDiscoveryRequest,
 };
 use sage_acp_service::service::registry::CodexRootAuthorityStore;
 use sage_binding_codex::{CodexDiscoveryDeadline, CodexDiscoveryRunError};
+
+use super::errors::{codex_discovery_error, internal_error, safe_message};
+use super::helpers::lock_acp_context;
 
 #[tauri::command]
 pub async fn get_codex_discovery(

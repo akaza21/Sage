@@ -1,10 +1,18 @@
-use super::live_recovery::{LiveHostRecovery, LiveHostRecoveryPhase};
-use super::*;
+use std::{sync::Arc, time::Instant};
+
+use crate::service::{CodexSessionError, live_lanes::Lane};
+use sage_acp_protocol::scheduler::RuntimeOwner;
+use sage_acp_runtime::RuntimeHost;
+
+use super::{
+    helpers::map_slot_error,
+    types::{LiveHostRecovery, LiveHostRecoveryPhase, PendingCodexRecovery},
+};
 
 impl Lane<'_> {
     pub(super) fn native_end_recovery_owner(
         &self,
-    ) -> Result<Option<RuntimeOwner>, crate::runtime::HostError> {
+    ) -> Result<Option<RuntimeOwner>, sage_acp_runtime::HostError> {
         let retained = self
             .codex_recovery
             .lock()
@@ -21,7 +29,7 @@ impl Lane<'_> {
                     ..
                 })
                 | PendingCodexRecovery::LiveHostInFlight { .. },
-            ) => Err(crate::runtime::HostError::RecoveryRequired),
+            ) => Err(sage_acp_runtime::HostError::RecoveryRequired),
             None | Some(_) => Ok(None),
         }
     }
@@ -31,7 +39,7 @@ impl Lane<'_> {
         owner: RuntimeOwner,
     ) -> Result<(), CodexSessionError> {
         let host = self.arm_native_end(&owner)?;
-        let deadline = Instant::now() + crate::process::graceful_exit::close_budget();
+        let deadline = Instant::now() + sage_acp_core::process::graceful_exit::close_budget();
         match host.shutdown_recovery_before(deadline) {
             Ok(Some(token)) => match self.shutdown_runtime_after_token(owner.clone(), token) {
                 Ok(()) => self.finish_native_end(&owner, &host),

@@ -166,7 +166,7 @@ pub(crate) fn read(workspace: &Workspace, relative: &str) -> Result<Option<Strin
     let file =
         open_workspace_text_file(workspace.root(), workspace.root_identity(), relative, None)
             .map_err(|_| Refusal::Unreadable)?;
-    let bytes = sage_acp_core::bounded_read::read_capped(file, MAX_BYTES as u64)
+    let bytes = sage_core::bounded_read::read_capped(file, MAX_BYTES as u64)
         .map_err(|_| Refusal::Unreadable)?
         .ok_or(Refusal::TooLarge)?;
     String::from_utf8(bytes)

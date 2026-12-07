@@ -1,15 +1,8 @@
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::{
-    fixture::generated_cases::FrozenCase,
-    projection::ActivityRole,
-    runtime::{NormalizerInput, normalize},
-    store::{
-        ActivityIngressCommand, ItemIngressCommand, StoreError, apply_activity_ingress,
-        apply_item_ingress, load_chat_page,
-    },
-};
+use crate::fixture::generated_cases::FrozenCase;
+use sage_acp_core::host::ActivityRole;
 use sage_acp_protocol::{
     contract::{
         RequiredText, RuntimeEpoch, SafeText, SageChatId, SageItemId, SageProjectId,
@@ -17,6 +10,11 @@ use sage_acp_protocol::{
     },
     intent::{ActivityProvenanceV1, ActivitySourceKind, ExternalId, NormalizedPayload},
     lifecycle::{ActivityLifecycle, ItemLifecycle},
+};
+use sage_acp_runtime::{NormalizerInput, normalize};
+use sage_acp_store::store::{
+    ActivityIngressCommand, ItemIngressCommand, StoreError, apply_activity_ingress,
+    apply_item_ingress, load_chat_page,
 };
 
 use super::schema_seed::{
@@ -86,7 +84,7 @@ fn item_fixture_for_activity() -> SchemaFixture {
     fixture
 }
 
-fn activity_page(fixture: &SchemaFixture) -> crate::projection::AcpChatPage {
+fn activity_page(fixture: &SchemaFixture) -> sage_acp_store::projection::AcpChatPage {
     load_chat_page(
         &fixture.database.connection(),
         SageProjectId::parse("project-a").unwrap(),

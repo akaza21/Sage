@@ -3,8 +3,8 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use super::AcpService;
-use crate::store::StoreError;
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
+use sage_acp_store::store::StoreError;
 
 const MAX_TABLE_ROWS: u64 = 200_000;
 const TABLES: [&str; 14] = [
@@ -48,7 +48,7 @@ impl AcpService {
 
     pub fn renderer_recreation_usage(&self) -> RendererRecreationUsage {
         let (live_trees, live_descendants) =
-            crate::process::TreeCapacityPool::global().observation_usage();
+            sage_acp_core::process::TreeCapacityPool::global().observation_usage();
         RendererRecreationUsage {
             runtime_slot_active: u8::try_from(self.live_runtime_count()).unwrap_or(u8::MAX),
             live_trees,

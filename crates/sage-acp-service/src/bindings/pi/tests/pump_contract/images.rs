@@ -1,7 +1,7 @@
 use super::turn_failures::Reopened;
 use super::*;
-use crate::{projection::ItemContent, store::load_chat_page};
 use sage_acp_protocol::lifecycle::{ItemLifecycle, TurnState};
+use sage_acp_store::{projection::ItemContent, store::load_chat_page};
 
 #[tokio::test]
 async fn pi_read_image_bytes_and_identity_survive_live_pump_and_sqlite_reopen() {

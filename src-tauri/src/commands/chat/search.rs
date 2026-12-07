@@ -3,7 +3,7 @@ use sage_db::error::SqliteResultExt;
 use tauri::State;
 
 use crate::{
-    chat_search::{
+    chat::search::{
         ProjectChatSearchRequest, ProjectChatSearchResponse,
         search_project_chats as execute_project_chat_search, validate_chat_search_request,
     },

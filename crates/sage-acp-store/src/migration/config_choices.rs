@@ -1,22 +1,29 @@
-use super::*;
+use rusqlite::Connection;
+use sage_core::error::AppResult;
+
+use super::{
+    fingerprint::SchemaClass,
+    step::{InPlaceStep, apply_in_place},
+};
 
 pub(super) const V23: &str = include_str!("../../migrations/023_session_config_choices.sql");
 
 pub(super) fn apply(connection: &mut Connection) -> AppResult<()> {
-    match fingerprint::classify_connection(connection)? {
-        schema if schema.has_reached(SchemaClass::CurrentV23) => return Ok(()),
-        SchemaClass::CurrentV22 => {}
-        _ => return invalid("session config choices require exact schema v22"),
-    }
-    apply_step(connection, 23, V23)?;
-    if fingerprint::classify_connection(connection)? != SchemaClass::CurrentV23 {
-        return invalid("database did not reach exact schema v23");
-    }
-    Ok(())
+    apply_in_place(
+        connection,
+        &InPlaceStep {
+            target: SchemaClass::CurrentV23,
+            version: 23,
+            sql: V23,
+            requires: "session config choices require exact schema v22",
+            reached: "database did not reach exact schema v23",
+        },
+    )
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::*;
     use super::*;
 
     fn v22() -> Connection {

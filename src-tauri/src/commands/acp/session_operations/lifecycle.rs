@@ -1,4 +1,14 @@
-use super::*;
+use crate::state::AppState;
+use sage_acp_protocol::scheduler::RuntimeOwner;
+use sage_acp_service::ipc::{
+    AcpIpcError, AcpMutationResponse, CloseAcpSessionRequest, IntentError, validate_base_intent,
+};
+use sage_acp_store::store::CloseSessionCommand;
+
+#[cfg(all(windows, feature = "acp-fixture"))]
+use super::super::characterization;
+use super::super::errors::{dispatch_error, intent_error, safe_message, store_error};
+use super::super::helpers::{durable_binding_id, mutation_response, snapshot_for};
 
 pub(crate) async fn close_acp_session_inner(
     state: &AppState,
@@ -25,8 +35,7 @@ pub(crate) async fn close_acp_session_inner(
     if snapshot.runtime_epoch != Some(request.runtime_epoch) {
         return Err(intent_error(IntentError::StaleRuntimeEpoch));
     }
-    let binding_id =
-        session_routes::durable_binding_id(state, &request.session_id).map_err(store_error)?;
+    let binding_id = durable_binding_id(state, &request.session_id).map_err(store_error)?;
     #[cfg(all(windows, feature = "acp-fixture"))]
     if state.acp.accepts_characterization(&binding_id) {
         return characterization::close(state, request);
@@ -83,8 +92,7 @@ pub(crate) async fn end_acp_session_inner(
     }
     #[cfg(all(windows, feature = "acp-fixture"))]
     {
-        let binding_id =
-            session_routes::durable_binding_id(state, &request.session_id).map_err(store_error)?;
+        let binding_id = durable_binding_id(state, &request.session_id).map_err(store_error)?;
         if state.acp.accepts_characterization(&binding_id) {
             return Err(AcpIpcError::InvalidRequest {
                 message: safe_message(
@@ -103,9 +111,6 @@ pub(crate) async fn end_acp_session_inner(
         .iter()
         .find(|session| session.id == request.session_id)
         .ok_or_else(|| intent_error(IntentError::ForeignSession))?;
-    // A session still starting under an open epoch is a start that ended
-    // needing recovery; ending it drives that recovery, which leaves a
-    // session the next send starts again.
     if session.state == sage_acp_protocol::lifecycle::SessionState::Starting
         && state
             .acp

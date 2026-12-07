@@ -87,23 +87,6 @@ pub(super) fn preflight_original_schema(
 ) -> AppResult<()> {
     if schema.is_legacy() {
         preflight(connection, live)?;
-    } else if matches!(
-        schema,
-        SchemaClass::CurrentV5
-            | SchemaClass::CurrentV6
-            | SchemaClass::CurrentV7
-            | SchemaClass::CurrentV8
-            | SchemaClass::CurrentV9
-            | SchemaClass::CurrentV10
-            | SchemaClass::CurrentV11
-            | SchemaClass::CurrentV12
-            | SchemaClass::CurrentV13
-            | SchemaClass::CurrentV14
-            | SchemaClass::CurrentV15
-            | SchemaClass::CurrentV16
-            | SchemaClass::CurrentV17
-    ) {
-        verify_file_envelope(live)?;
     } else if schema == SchemaClass::CurrentV10LegacySessionEvents {
         verify_file_envelope(live)?;
         let has_events: bool = connection
@@ -118,6 +101,8 @@ pub(super) fn preflight_original_schema(
                 "historical v10 session events must be empty before migration".into(),
             ));
         }
+    } else if schema.has_reached(SchemaClass::CurrentV5) && !schema.is_v18_or_later() {
+        verify_file_envelope(live)?;
     } else {
         return Err(AppError::InvalidRequest(
             "backup source does not require an original-schema backup".into(),

@@ -10,8 +10,8 @@ use sage_acp_protocol::{
     session_config::{ConfigIntent, SessionConfig},
 };
 
-use super::super::wire::decode_frame;
 use super::StandardAcpRuntime;
+use sage_acp_core::wire::decode_frame;
 
 impl HarnessAdapter for StandardAcpRuntime {
     fn child_read_pending(&self) -> bool {
@@ -108,7 +108,7 @@ impl HarnessAdapter for StandardAcpRuntime {
         let value =
             serde_json::from_slice(frame.as_bytes()).map_err(|_| AdapterRuntimeError::Frame)?;
         let active = self.active.as_mut().ok_or(AdapterRuntimeError::Frame)?;
-        super::super::surface::update_commands(
+        sage_acp_core::command_list::surface::update_commands(
             &value,
             active.external_id.as_str(),
             &mut active.commands,

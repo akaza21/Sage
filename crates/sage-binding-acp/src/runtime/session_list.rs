@@ -7,8 +7,8 @@ use sage_acp_core::{
     goal::{NativeRead, NativeRpcReply, NativeSessionSummary, NativeSessionsPage},
 };
 
-use super::super::sanitize::normalized_label_text;
 use super::{StandardAcpRuntime, ingress::path_norm, outbound};
+use sage_acp_core::sanitize::normalized_label_text;
 
 pub(super) const MAX_LISTED_SESSIONS: usize = 200;
 const MAX_CURSOR_BYTES: usize = 1024;

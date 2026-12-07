@@ -1,29 +1,30 @@
-use super::*;
+use rusqlite::Connection;
+use sage_core::error::AppResult;
+
+use super::{
+    fingerprint::SchemaClass,
+    step::{InPlaceStep, apply_in_place},
+};
 
 pub(super) const VERSION: u32 = 36;
 pub(super) const SQL: &str = include_str!("../../migrations/036_turn_usage_limit_reset.sql");
 
 pub(super) fn apply(connection: &mut Connection) -> AppResult<()> {
-    match fingerprint::classify_connection(connection)? {
-        schema if schema.has_reached(SchemaClass::CurrentTurnUsageLimitReset) => {
-            return Ok(());
-        }
-        SchemaClass::CurrentCatalogCapabilities => {}
-        _ => {
-            return invalid(
-                "turn usage limit reset requires the exact catalog capabilities schema",
-            );
-        }
-    }
-    apply_step(connection, VERSION, SQL)?;
-    if fingerprint::classify_connection(connection)? != SchemaClass::CurrentTurnUsageLimitReset {
-        return invalid("database did not reach the exact turn usage limit reset schema");
-    }
-    Ok(())
+    apply_in_place(
+        connection,
+        &InPlaceStep {
+            target: SchemaClass::CurrentTurnUsageLimitReset,
+            version: VERSION,
+            sql: SQL,
+            requires: "turn usage limit reset requires the exact catalog capabilities schema",
+            reached: "database did not reach the exact turn usage limit reset schema",
+        },
+    )
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::*;
     use super::*;
     use crate::migration::test_schema::rollback_to_version;
 
@@ -57,7 +58,6 @@ mod tests {
             ))
             .unwrap();
 
-        // v35 rejects 'usageLimit' before migration 036 runs.
         assert!(
             connection
                 .execute(
@@ -69,7 +69,6 @@ mod tests {
         );
 
         apply(&mut connection).unwrap();
-        // Idempotent second call.
         apply(&mut connection).unwrap();
 
         let existing: (String, Option<String>, Option<i64>) = connection
@@ -81,7 +80,6 @@ mod tests {
             .unwrap();
         assert_eq!(existing, ("timeout".into(), Some("timed out".into()), None));
 
-        // v36 accepts 'usageLimit' with positive resets_at_ms.
         connection
             .execute(
                 "INSERT INTO acp_turn_terminal_reasons(project_id,chat_id,session_id,turn_id,runtime_epoch,kind,message,remediation,resets_at_ms,created_at)
@@ -98,7 +96,6 @@ mod tests {
             .unwrap();
         assert_eq!(inserted, ("usageLimit".into(), Some(1_796_292_000_000)));
 
-        // Non-positive resets_at_ms is rejected by CHECK constraint.
         assert!(
             connection
                 .execute(

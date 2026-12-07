@@ -10,10 +10,10 @@ use sage_acp_protocol::{
 };
 use sage_core::limits::LIMITS;
 
-use super::super::sanitize::{normalized_label_text, normalized_text};
 use super::decode::{lifecycle_for_tool, parse_tool_state, transition_tool};
 use super::events::{extract_collaboration_output, is_async_launch_ack};
 use super::{AdapterEvent, MAX_TRACKED_TOOLS, StandardAcpTranslator, TranslationError};
+use sage_acp_core::sanitize::{normalized_label_text, normalized_text};
 use sage_acp_protocol::contract::RequiredText;
 
 #[derive(Debug, Default)]

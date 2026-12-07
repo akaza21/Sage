@@ -1,21 +1,9 @@
 use std::{path::Path, sync::Arc};
 
-use super::DatabaseAuthority;
+use super::types::DatabaseAuthority;
 use crate::test_support::ProjectCreateStore;
 use crate::test_support::WorkbenchStore;
-use crate::{
-    runtime::{
-        ActiveDispatch, CoordinatorError, JournalHandle, PrepareDispatch, ProjectionMailbox,
-        SendCoordinator,
-    },
-    store::{
-        ActivateSessionCommand, AdapterInboundBatchCommand, AdapterInboundEvent, AdapterStoreOwner,
-        CompleteActivationCommand, DatabaseAcpStore, PrepareTurnCommand, SessionEventCommand,
-        StartSessionCommand, TurnMutationCommand, activate_session, apply_adapter_inbound_batch,
-        begin_send, complete_activation, prepare_turn, start_session,
-    },
-    transcript_quote::Prompt,
-};
+use crate::transcript_quote::Prompt;
 use sage_acp_protocol::{
     contract::{
         ClientIntentId, ProjectGeneration, ProjectionRevision, RequiredText, RuntimeEpoch,
@@ -30,6 +18,16 @@ use sage_acp_protocol::{
     },
     lifecycle::TurnState,
     scheduler::{RuntimeOwner, Scheduler},
+};
+use sage_acp_runtime::{
+    ActiveDispatch, CoordinatorError, JournalHandle, PrepareDispatch, ProjectionMailbox,
+    SendCoordinator,
+};
+use sage_acp_store::store::{
+    ActivateSessionCommand, AdapterInboundBatchCommand, AdapterInboundEvent, AdapterStoreOwner,
+    CompleteActivationCommand, DatabaseAcpStore, PrepareTurnCommand, SessionEventCommand,
+    StartSessionCommand, TurnMutationCommand, activate_session, apply_adapter_inbound_batch,
+    begin_send, complete_activation, prepare_turn, start_session,
 };
 use sage_db::database::Database;
 

@@ -1,58 +1,14 @@
 use std::collections::HashMap;
-use std::ffi::OsString;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId, SageRootId};
-
-use crate::process::{
-    LaunchSpec, RequiredContainment, StdinEndpoint, StdoutEndpoint, TreeControl, ZeroProcessToken,
+use sage_acp_core::process::{
+    LaunchSpec, StdinEndpoint, StdoutEndpoint, TreeControl, ZeroProcessToken,
 };
 
 use super::host::CodexSharedHost;
 use super::lease::LeasePipes;
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(in crate::service) struct SharedHostKey {
-    binding_digest: String,
-    executable: PathBuf,
-    executable_sha256: [u8; 32],
-    executable_bytes: u64,
-    fixed_args: Vec<OsString>,
-    environment: Vec<(OsString, OsString)>,
-    project_id: SageProjectId,
-    project_generation: ProjectGeneration,
-    root_id: SageRootId,
-    project_path: PathBuf,
-    root_identity: [u8; 24],
-    containment: u8,
-}
-
-impl SharedHostKey {
-    pub(super) fn from_spec(binding_digest: &str, spec: &LaunchSpec) -> Self {
-        let mut environment = spec.environment.as_slice().to_vec();
-        environment.sort();
-        let (project_id, project_generation, root_id) = spec.project_root.scope();
-        Self {
-            binding_digest: binding_digest.to_owned(),
-            executable: spec.artifact.canonical_absolute_path.clone(),
-            executable_sha256: spec.artifact.sha256,
-            executable_bytes: spec.artifact.byte_len,
-            fixed_args: spec.fixed_args.as_slice().to_vec(),
-            environment,
-            project_id: project_id.clone(),
-            project_generation,
-            root_id: root_id.clone(),
-            project_path: spec.project_root.as_path().to_path_buf(),
-            root_identity: spec.project_root.identity_bytes(),
-            containment: match spec.required_guarantee {
-                RequiredContainment::EnforcedTree => 0,
-                RequiredContainment::TrustedCooperativeTree => 1,
-            },
-        }
-    }
-}
+use super::types::{HostPoolRemoval, SharedHostKey};
 
 #[derive(Default)]
 struct PoolState {
@@ -89,8 +45,8 @@ impl CodexSharedHostPool {
             guard.buckets.get(&key).cloned().unwrap_or_default()
         };
         for host in candidates {
-            if let Some(pipes) = host.try_admit(lease_epoch) {
-                return Some(pipes);
+            if let Some(admitted) = host.try_admit(lease_epoch) {
+                return Some(LeasePipes::from_admitted(admitted));
             }
         }
         None
@@ -115,21 +71,23 @@ impl CodexSharedHostPool {
             guard.next_id = guard.next_id.wrapping_add(1);
             guard.next_id
         };
+        let pool_ref: Arc<dyn HostPoolRemoval> = self.clone();
         let host = CodexSharedHost::spawn(
             host_id,
             key.clone(),
-            Arc::downgrade(self),
+            Arc::downgrade(&pool_ref),
             stdin,
             stdout,
             control,
             cleanup_deadline,
         )?;
-        let Some((pipes, poolable)) =
+        let Some((admitted, poolable)) =
             host.perform_handshake_and_admit_first(lease_epoch, handshake_deadline)
         else {
             host.force_shutdown(cleanup_deadline);
             return Err(None);
         };
+        let pipes = LeasePipes::from_admitted(admitted);
         if poolable {
             let mut guard = self
                 .0
@@ -172,5 +130,11 @@ impl CodexSharedHostPool {
         for host in hosts {
             host.force_shutdown(deadline);
         }
+    }
+}
+
+impl HostPoolRemoval for CodexSharedHostPool {
+    fn remove_host(&self, key: &SharedHostKey, host_id: u64) {
+        CodexSharedHostPool::remove_host(self, key, host_id);
     }
 }

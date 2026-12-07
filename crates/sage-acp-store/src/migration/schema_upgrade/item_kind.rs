@@ -1,73 +1,142 @@
-use super::*;
+use rusqlite::Connection;
+use sage_core::error::AppResult;
 use sage_db::error::SqliteResultExt;
 
+use super::super::{
+    backup::ensure,
+    fingerprint::{SchemaClass, database_fingerprint},
+    invalid,
+    opened::OpenedDatabase,
+    opened_database,
+    paths::MigrationPaths,
+    platform, probe,
+    step::{immediate, record_version},
+};
+use super::{
+    apply_v6_and_v7_atomically, apply_v7, apply_v8, apply_v9, apply_v10, apply_v11, apply_v12,
+    apply_v13,
+    child_thread::{apply_through_v16, build_fresh_v16, upgrade_v14_through_v16},
+    verify_reached, verify_v8_foreign_keys, with_foreign_keys_disabled,
+};
+
 pub(in crate::migration) fn apply_v17(connection: &mut Connection) -> AppResult<()> {
-    apply_item_kind_version(connection, 17, SchemaClass::CurrentV17, apply_v17_steps)
+    apply_item_kind_version(connection, 17, apply_v17_steps)
+}
+
+pub(in crate::migration) fn apply_through_v17(connection: &mut Connection) -> AppResult<()> {
+    apply_through_v16(connection)?;
+    apply_v17(connection)
+}
+
+pub(in crate::migration) fn build_fresh_v17(connection: &mut Connection) -> AppResult<()> {
+    build_fresh_v16(connection)?;
+    apply_v17(connection)
 }
 
 pub fn apply_through_v18(connection: &mut Connection) -> AppResult<()> {
-    super::child_thread::apply_through_v17(connection)?;
+    apply_through_v17(connection)?;
     apply_v18(connection)
 }
 
 pub(in crate::migration) fn build_fresh_v18(connection: &mut Connection) -> AppResult<()> {
-    super::child_thread::build_fresh_v17(connection)?;
+    build_fresh_v17(connection)?;
     apply_v18(connection)
 }
 
 pub(in crate::migration) fn apply_v18(connection: &mut Connection) -> AppResult<()> {
-    apply_item_kind_version(connection, 18, SchemaClass::CurrentV18, apply_v18_steps)
+    apply_item_kind_version(connection, 18, apply_v18_steps)
+}
+
+pub(in crate::migration) fn upgrade_current_through_v9(
+    paths: &MigrationPaths,
+    source_schema: SchemaClass,
+) -> AppResult<OpenedDatabase> {
+    let verified_backup = if matches!(
+        source_schema,
+        SchemaClass::CurrentV16 | SchemaClass::CurrentV17
+    ) {
+        super::super::v18_backup::ensure_for_v18_source(paths, source_schema)?
+    } else {
+        ensure(paths)?
+    };
+    let anchor = platform::anchor_existing_sqlite(&paths.live, true)?;
+    if probe::classify_live(paths)? != source_schema {
+        return invalid("current SQLite path changed before its anchored upgrade");
+    }
+    let mut connection = Connection::open(&paths.live).db()?;
+    if database_fingerprint(&connection)? != verified_backup.source.database {
+        return invalid("current source changed after original-schema backup publication");
+    }
+    if !source_schema.has_reached(SchemaClass::CurrentV5) || source_schema.is_v18_or_later() {
+        return invalid("in-place upgrade source is not admitted");
+    }
+    if !source_schema.has_reached(SchemaClass::CurrentV6) {
+        apply_v6_and_v7_atomically(&mut connection)?;
+    } else if !source_schema.has_reached(SchemaClass::CurrentV7) {
+        apply_v7(&mut connection)?;
+    }
+    if !source_schema.has_reached(SchemaClass::CurrentV8) {
+        apply_v8(&mut connection)?;
+    }
+    if !source_schema.has_reached(SchemaClass::CurrentV9) {
+        apply_v9(&mut connection)?;
+    }
+    if !source_schema.has_reached(SchemaClass::CurrentV10) {
+        apply_v10(&mut connection)?;
+    }
+    if !source_schema.has_reached(SchemaClass::CurrentV11) {
+        apply_v11(&mut connection)?;
+    }
+    if !source_schema.has_reached(SchemaClass::CurrentV12) {
+        apply_v12(&mut connection)?;
+    }
+    if !source_schema.has_reached(SchemaClass::CurrentV13) {
+        apply_v13(&mut connection)?;
+    }
+    upgrade_v14_through_v16(&mut connection, source_schema)?;
+    if source_schema == SchemaClass::CurrentV16 {
+        apply_v17_and_v18_atomically(&mut connection)?;
+    } else {
+        if !source_schema.has_reached(SchemaClass::CurrentV17) {
+            apply_v17(&mut connection)?;
+        }
+        apply_v18(&mut connection)?;
+    }
+    anchor.verify_path(&paths.live)?;
+    Ok(opened_database(connection, anchor))
 }
 
 pub(in crate::migration) fn apply_v17_and_v18_atomically(
     connection: &mut Connection,
 ) -> AppResult<()> {
-    apply_item_kind_version(connection, 18, SchemaClass::CurrentV18, |connection| {
+    apply_item_kind_version(connection, 18, |connection| {
         apply_v17_steps(connection)?;
-        connection
-            .execute(
-                "INSERT INTO schema_migrations(version, applied_at) VALUES (17, ?1)",
-                [now_millis()],
-            )
-            .db()?;
-        connection.pragma_update(None, "user_version", 17).db()?;
+        record_version(connection, 17)?;
         apply_v18_steps(connection)
     })
 }
 
 fn apply_item_kind_version(
     connection: &mut Connection,
-    version: i64,
-    schema: SchemaClass,
+    version: u32,
     steps: fn(&Connection) -> AppResult<()>,
 ) -> AppResult<()> {
     with_foreign_keys_disabled(connection, |connection| {
-        let transaction = connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .db()?;
-        steps(&transaction)?;
-        #[cfg(any(test, feature = "test-support"))]
-        if version == 18 {
-            super::super::test_failpoint::hit("v17-to-v18-after-schema")?;
-        }
-        transaction
-            .execute(
-                "INSERT INTO schema_migrations(version, applied_at) VALUES (?1, ?2)",
-                [version, now_millis()],
-            )
-            .db()?;
-        transaction
-            .pragma_update(None, "user_version", version)
-            .db()?;
-        #[cfg(any(test, feature = "test-support"))]
-        if version == 18 {
-            super::super::test_failpoint::hit("v17-to-v18-after-markers")?;
-        }
-        verify_v8_foreign_keys(&transaction)?;
-        transaction.commit().db()?;
-        Ok(())
+        immediate(connection, |transaction| {
+            steps(transaction)?;
+            #[cfg(any(test, feature = "test-support"))]
+            if version == 18 {
+                super::super::test_failpoint::hit("v17-to-v18-after-schema")?;
+            }
+            record_version(transaction, version)?;
+            #[cfg(any(test, feature = "test-support"))]
+            if version == 18 {
+                super::super::test_failpoint::hit("v17-to-v18-after-markers")?;
+            }
+            verify_v8_foreign_keys(transaction)
+        })
     })?;
-    verify_reached(connection, schema)
+    verify_reached(connection, version)
 }
 
 pub(in crate::migration) fn apply_v17_steps(connection: &Connection) -> AppResult<()> {

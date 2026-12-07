@@ -1,6 +1,6 @@
 use super::*;
 use crate::project_registry::create::ProjectCreateStore;
-use crate::workbench_persistence::store::WorkbenchStore;
+use crate::workbench::persistence::store::WorkbenchStore;
 use sage_acp_protocol::codex_protocol::OBSERVED_PROTOCOL_IDENTITY;
 #[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
 use sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION;
@@ -22,7 +22,7 @@ use sage_acp_protocol::{
     contract::{ClientIntentId, RequiredText, SafeText, SageTurnId, SchemaVersionV1},
     intent::{BindingId, CapabilitySnapshotV1},
 };
-use sage_acp_service::runtime::{
+use sage_acp_runtime::{
     HostCancelIntent, HostCloseIntent, HostError, HostPromptIntent, NativeRpcCompletionSink,
     PromptWrite, RuntimeEngine, RuntimeHost,
 };
@@ -329,7 +329,7 @@ async fn child_ipc_journey(
             .unwrap();
     }
     let wire = include_bytes!(
-        "../../../../crates/sage-acp-service/src/runtime/adapter_pump/fixtures/cp18d_child_read.json"
+        "../../../../crates/sage-acp-runtime/src/adapter_pump/fixtures/cp18d_child_read.json"
     );
     let mapper = sage_acp_core::resource_mapper::NativeResourceMapper::new([]).unwrap();
     let snapshot = child_read(wire, 17, "child-one", "adapter-session", &mapper).unwrap();

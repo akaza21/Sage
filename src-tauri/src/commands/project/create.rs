@@ -174,7 +174,7 @@ mod tests {
     #[test]
     fn new_project_checks_the_source_chat_before_creation_or_switching() {
         use crate::session_events::SessionEventStore;
-        use crate::workbench_persistence::store::WorkbenchStore;
+        use crate::workbench::persistence::store::WorkbenchStore;
         let root = std::env::current_dir()
             .unwrap()
             .join("work")

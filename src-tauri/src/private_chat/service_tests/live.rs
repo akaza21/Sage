@@ -1,10 +1,7 @@
 use super::*;
 use sage_acp_protocol::lifecycle::{SessionState, TurnState};
-use sage_acp_service::{
-    ipc::ProjectionChangedV1,
-    runtime::{HostPromptIntent, NotificationSink, NotificationSinkFuture},
-    transcript_quote::Prompt,
-};
+use sage_acp_runtime::{HostPromptIntent, NotificationSink, NotificationSinkFuture};
+use sage_acp_service::{ipc::ProjectionChangedV1, transcript_quote::Prompt};
 use sage_acp_store::store::PrepareTurnCommand;
 use sage_binding_codex::CodexProjectRootAuthority;
 use std::sync::Mutex;

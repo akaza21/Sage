@@ -1,7 +1,8 @@
 name: CI
 
-# The lanes every pull request and every push to main runs. Pushes to main and
-# schedules run every lane. Pull requests skip lanes their changes cannot
+# The lanes every pull request and every push to main runs. Pushes to main run
+# every lane; the nightly schedule runs only the security job (dependency
+# audits and source policy). Pull requests skip lanes their changes cannot
 # affect (the `changes` job): Vitest reads Rust sources across the language
 # boundary, so a Rust change still runs the frontend lanes, while a
 # frontend-only change skips the Rust lanes. Shared manifests, tooling,
@@ -9,8 +10,9 @@ name: CI
 # runs everything too. macOS, the native lanes and the desktop packages run
 # after merge (main.yml); a failure there opens an issue.
 #
-# Labels are read from the event that started the run, so add `loc-increase`
-# or `perf` before the push that needs it (or push again after adding it).
+# Labels are read from the event that started the run. Adding a label
+# (`loc-increase`, `baseline-increase`, `perf`) starts a new run that
+# supersedes the one in flight, so the label takes effect without a push.
 
 on:
   schedule:
@@ -21,6 +23,7 @@ on:
       - synchronize
       - reopened
       - ready_for_review
+      - labeled
   push:
     branches:
       - main
@@ -79,7 +82,7 @@ jobs:
                 src/* | tests/ui/* | public/* | index.html | vite.config*.ts | \
                   playwright.config.ts | tsconfig*.json)
                   frontend=true ui=true ;;
-                eslint.config.js | knip.json | .dependency-cruiser* | \
+                eslint.config.js | knip.json | knip.prod.json | .dependency-cruiser* | \
                   .prettierignore | .editorconfig | .gitattributes)
                   frontend=true ;;
                 *.md | LICENSE | NOTICE | .vscode/* | .gitignore)
@@ -109,6 +112,9 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22.13.0"
+          cache: npm
+      # The source policy parses TypeScript with the `typescript` compiler.
+      - run: npm ci
       - name: Install the pinned Rust toolchain
         run: |
           rustup toolchain install
@@ -139,6 +145,7 @@ jobs:
     timeout-minutes: 30
     env:
       SAGE_ALLOW_LOC_INCREASE: ${{ contains(github.event.pull_request.labels.*.name, 'loc-increase') && '1' || '0' }}
+      SAGE_ALLOW_BASELINE_INCREASE: ${{ contains(github.event.pull_request.labels.*.name, 'baseline-increase') && '1' || '0' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -161,6 +168,20 @@ jobs:
           # rust.yml's lint lane installs cargo-modules and enforces the
           # module-cycle ratchet; this Node lane does not build the crate.
           SAGE_RUST_CYCLES_ENFORCED_ELSEWHERE: "1"
+      # Each ratchet tolerates its own baseline, so no baseline count may
+      # rise above the pull request base without the opt-in label.
+      - name: Ratchet baselines never grow against the pull request base
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "Not a pull request: main's baselines are the base."
+            exit 0
+          fi
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          node scripts/baseline-diff-check.mjs --base "$BASE_SHA"
 
   vitest:
     name: Vitest (${{ matrix.shard }}/3)
@@ -226,6 +247,8 @@ jobs:
       runners: '["ubuntu-latest"]'
       # Pull requests skip `cargo check --release`; main keeps it.
       check_release: ${{ github.event_name == 'push' }}
+      # Pull requests restore these Linux caches, so main saves them.
+      save_cache: true
 
   # Catches Windows-only compile breaks (cfg(windows) code, windows-sys
   # features) before merge. It also runs on main so the Windows cache it
@@ -246,7 +269,19 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/rust-setup
-      - run: cargo check -p sage --all-targets
+        with:
+          save-cache: "true"
+      - name: Choose Windows lint features
+        id: features
+        shell: bash
+        run: |
+          echo "lint-features=$(node --input-type=module -e '
+            import { runnerFeatures } from "./scripts/cargo-features.mjs";
+            console.log(runnerFeatures("windows-latest")["lint-features"]);
+          ')" >> "$GITHUB_OUTPUT"
+      - name: Check workspace with Windows lint features
+        shell: bash
+        run: cargo check --workspace --all-targets --features "${{ steps.features.outputs.lint-features }}"
 
   # The browser-backed Windows budget lane, on request: label the pull
   # request `perf`. After merge runs it on every push to main.

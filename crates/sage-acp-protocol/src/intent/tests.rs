@@ -1,4 +1,4 @@
-use super::{ErrorKind, NormalizedPayload};
+use super::{ErrorKind, MAX_PLAN_ENTRIES, NormalizedPayload};
 
 #[test]
 fn durable_error_rows_decode_future_kinds_as_none() {
@@ -100,4 +100,19 @@ fn always_allow_scopes_round_trip_and_stay_bounded() {
     row["payload"]["alwaysAllowScopes"] =
         serde_json::json!([{"id": "a", "label": "x".repeat(129)}]);
     assert!(serde_json::from_value::<NormalizedPayload>(row).is_err());
+}
+
+#[test]
+fn the_desktop_plan_entry_cap_matches_the_native_bound() {
+    let source = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../src/services/acpDesktopResponseItems.ts"
+    ))
+    .expect("read desktop response items");
+    let declared = source
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("const MAX_PLAN_ENTRIES = "))
+        .and_then(|rest| rest.strip_suffix(';'))
+        .expect("desktop MAX_PLAN_ENTRIES declaration");
+    assert_eq!(declared.parse::<usize>(), Ok(MAX_PLAN_ENTRIES));
 }

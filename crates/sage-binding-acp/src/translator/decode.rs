@@ -3,7 +3,7 @@ use serde_json::{Map, Value};
 use sage_acp_protocol::{
     contract::{BoundedVec, RequiredText, SafeText},
     intent::{
-        ExternalId, NormalizedPayload, NormalizedPlanEntry, NormalizedPlanState,
+        ExternalId, MAX_PLAN_ENTRIES, NormalizedPayload, NormalizedPlanEntry, NormalizedPlanState,
         PermissionOptionKind, ToolCategory,
     },
     lifecycle::{ItemLifecycle, ToolState},
@@ -11,10 +11,9 @@ use sage_acp_protocol::{
 use sage_core::limits::LIMITS;
 
 use super::super::profile::StandardAcpProfile;
-use super::super::sanitize::normalized_text;
 use super::{AdapterEvent, TranslationError};
+use sage_acp_core::sanitize::normalized_text;
 
-const MAX_PLAN_ENTRIES: usize = 128;
 const PERMISSION_ENVELOPE_BYTES: usize = 512;
 
 pub(super) fn structural_subagent(update: &Map<String, Value>) -> bool {

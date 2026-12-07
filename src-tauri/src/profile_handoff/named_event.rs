@@ -11,12 +11,13 @@ const WAIT_OBJECT_0: u32 = 0;
 
 struct Event(HANDLE);
 
-// The handle is a kernel object reference; the waiting thread is its only
+// SAFETY: the handle is a kernel object reference; the waiting thread is its only
 // user once it is moved there.
 unsafe impl Send for Event {}
 
 impl Drop for Event {
     fn drop(&mut self) {
+        // SAFETY: `Event` exclusively owns a non-null handle and closes it exactly once.
         unsafe { CloseHandle(self.0) };
     }
 }
@@ -40,10 +41,12 @@ pub(super) fn listen(name: &str, on_ring: impl Fn() + Send + 'static) -> io::Res
     let name = wide(name);
     // Null attributes: the token's default security and a handle no child
     // process inherits. Auto-reset, so a ring wakes the waiter once.
+    // SAFETY: null attributes are allowed and `name` is NUL-terminated UTF-16 for the call.
     let event = checked(unsafe { CreateEventW(std::ptr::null(), 0, 0, name.as_ptr()) })?;
     // The owner creates the doorbell after taking the profile lock, so an
     // existing one belongs to someone else; sharing it would let them decide
     // when this Sage is raised.
+    // SAFETY: GetLastError only reads this thread's last-error value.
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         return Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
@@ -54,6 +57,7 @@ pub(super) fn listen(name: &str, on_ring: impl Fn() + Send + 'static) -> io::Res
         .name("sage-profile-doorbell".into())
         .spawn(move || {
             let event = event;
+            // SAFETY: the moved `event` keeps its handle open for the whole wait.
             while unsafe { WaitForSingleObject(event.0, INFINITE) } == WAIT_OBJECT_0 {
                 on_ring();
             }
@@ -65,9 +69,12 @@ pub(super) fn ring(name: &str) -> io::Result<()> {
     use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
 
     let name = wide(name);
+    // SAFETY: `name` is NUL-terminated UTF-16 that outlives the call.
     let event = checked(unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, name.as_ptr()) })?;
     // This launch holds the foreground; lend it to the owner it is ringing.
+    // SAFETY: AllowSetForegroundWindow takes a plain process id and touches no memory.
     let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+    // SAFETY: `event` owns a live handle opened with EVENT_MODIFY_STATE.
     if unsafe { SetEvent(event.0) } == 0 {
         return Err(io::Error::last_os_error());
     }

@@ -2,7 +2,7 @@ pub(crate) mod support;
 
 use std::sync::{Arc, Mutex};
 
-use crate::bindings::adapter::AdapterCommand;
+use sage_acp_core::adapter::AdapterCommand;
 use sage_acp_protocol::{
     contract::{
         RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageServerRequestId,
@@ -342,7 +342,7 @@ fn an_answer_keeps_only_its_non_secret_fields_with_the_request() {
         .map(Result::unwrap)
         .collect();
     assert!(stored.iter().all(|fact| !fact.contains("s3cret")));
-    let kept = crate::store::kept_answers_for_tests(
+    let kept = sage_acp_store::store::kept_answers_for_tests(
         &connection,
         "session-permission",
         &SageServerRequestId::parse("request-question").unwrap(),

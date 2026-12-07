@@ -4,15 +4,8 @@ use sage_acp_core::{adapter::HarnessAdapter, prompt::Prompt};
 use sage_binding_claude::sdk::test_support::{Mapper, ready};
 use serde_json::json;
 
-use crate::{
-    runtime::{
-        ActiveTurnIntent, AdapterPump, EgressTransport, JournalHandle, ProjectionMailbox,
-        SessionPumpIntent, SqliteAdapterBatchJournal,
-    },
-    service::{AcpService, ChildTranscriptRead},
-    store::{DatabaseAcpStore, child_transcript::ChildTranscriptScope},
-    transport::FrameWriteOutcome,
-};
+use crate::service::{AcpService, ChildTranscriptRead};
+use sage_acp_core::transport::FrameWriteOutcome;
 use sage_acp_protocol::{
     codex_protocol::ChildTextRole,
     contract::{
@@ -21,13 +14,18 @@ use sage_acp_protocol::{
     intent::{ExternalId, NormalizedPayload},
     scheduler::RuntimeOwner,
 };
+use sage_acp_runtime::{
+    ActiveTurnIntent, AdapterPump, EgressTransport, JournalHandle, ProjectionMailbox,
+    SessionPumpIntent, SqliteAdapterBatchJournal,
+};
+use sage_acp_store::store::{DatabaseAcpStore, child_transcript::ChildTranscriptScope};
 
 const SAGE_SESSION: &str = "session-claude-sdk";
 
 struct Sink;
 
 impl EgressTransport for Sink {
-    fn write(&mut self, _: &crate::transport::OutboundFrame) -> FrameWriteOutcome {
+    fn write(&mut self, _: &sage_acp_core::transport::OutboundFrame) -> FrameWriteOutcome {
         FrameWriteOutcome::Complete
     }
 }
@@ -48,7 +46,7 @@ fn seeded(external: &str, capabilities: &str) -> (sage_db::database::Database, A
              INSERT INTO acp_project_usage VALUES('project-one',1,1,1,0,0,0,0);
              INSERT INTO acp_session_usage VALUES('project-one','chat-one','{SAGE_SESSION}',1,0,0,0,0,0,0);
              UPDATE acp_store_usage SET chat_count=1,session_count=1,turn_count=1 WHERE singleton=1;",
-            binding = super::sdk::CLAUDE_SDK_BINDING_ID,
+            binding = sage_binding_claude::sdk::CLAUDE_SDK_BINDING_ID,
             digest = "07".repeat(32),
             artifact = "d".repeat(64),
         ))

@@ -8,7 +8,7 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
 };
 use windows_core::Interface;
 
-use sage_acp_service::browser::BrowserFailure;
+use sage_browser::BrowserFailure;
 
 pub(super) fn read(webview: &Webview, timeout: Duration) -> Result<f64, BrowserFailure> {
     let (sender, receiver) = mpsc::sync_channel(1);

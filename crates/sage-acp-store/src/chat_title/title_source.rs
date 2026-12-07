@@ -1,64 +1,16 @@
 use rusqlite::{OptionalExtension, Transaction, params};
+use sage_acp_core::chat_title::{
+    ChatTitleSource, harness_title, placeholder_chat_title, prompt_title,
+};
 
-/// Stored in `chats.title_source`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ChatTitleSource {
-    Default,
-    Prompt,
-    Harness,
-    User,
-    Fork,
-}
-
-impl ChatTitleSource {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Default => "default",
-            Self::Prompt => "prompt",
-            Self::Harness => "harness",
-            Self::User => "user",
-            Self::Fork => "fork",
-        }
-    }
-}
-
-pub(super) fn is_placeholder(display: &str) -> bool {
-    [
-        "new chat",
-        "untitled",
-        "new session",
-        "untitled chat",
-        "untitled session",
-        "chat",
-        "new conversation",
-    ]
-    .iter()
-    .any(|placeholder| {
-        display
-            .trim_end_matches(['.', '!', '?', '…'])
-            .eq_ignore_ascii_case(placeholder)
-    })
-}
-
-/// Ordinary harness metadata permits short phrases, punctuation and any language.
-pub fn harness_title(raw: &str) -> Option<String> {
-    let title = super::auto_title::first_line_title(raw)?;
-    let display = super::chat_display_title(&title)
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    (!is_placeholder(&display)).then_some(title)
-}
-
-/// Leaves user and fork titles alone; empty and placeholder titles are ignored.
 pub fn apply_harness_title_in(
     transaction: &Transaction<'_>,
     project_id: &str,
     chat_id: &str,
-    harness_title: &str,
+    raw_harness_title: &str,
     now: i64,
 ) -> rusqlite::Result<()> {
-    let Some(title) = self::harness_title(harness_title) else {
+    let Some(title) = harness_title(raw_harness_title) else {
         return Ok(());
     };
     let changed = transaction.execute(
@@ -81,18 +33,6 @@ pub fn apply_harness_title_in(
     retitle_attached_tab_in(transaction, project_id, chat_id, &title, now)
 }
 
-pub const SIDE_CHAT_ID_PREFIX: &str = "side-";
-
-pub fn placeholder_chat_title(chat_id: &str) -> &'static str {
-    if chat_id.starts_with(SIDE_CHAT_ID_PREFIX) {
-        "Chat: Side chat"
-    } else {
-        "Chat: Chat"
-    }
-}
-
-/// Only a harness-titled chat changes, back to its first-prompt title or the
-/// placeholder.
 pub fn clear_harness_title_in(
     transaction: &Transaction<'_>,
     project_id: &str,
@@ -153,9 +93,7 @@ fn first_prompt_title(
     if item["kind"] != "text" {
         return Ok(None);
     }
-    Ok(item["payload"]["text"]
-        .as_str()
-        .and_then(super::auto_title::prompt_title))
+    Ok(item["payload"]["text"].as_str().and_then(prompt_title))
 }
 
 pub(super) fn retitle_attached_tab_in(

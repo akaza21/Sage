@@ -39,6 +39,9 @@ jobs:
     with:
       runners: '["windows-latest","macos-latest"]'
       check_release: true
+      # No pull request restores these caches; saving them would evict the
+      # ones ci.yml saves for pull requests from the 10 GB quota.
+      save_cache: false
 
   # The browser-backed Node budget tests (`npm run test:budgets:windows`),
   # including the Chat performance envelope in a real Chromium.
@@ -73,6 +76,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/rust-setup
+        with:
+          save-cache: "false"
       - name: Run the WebView2 native lane
         run: npm run test:native-lane
 
@@ -85,6 +90,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/rust-setup
+        with:
+          save-cache: "false"
       # Ubuntu 24.04 blocks the unprivileged user namespaces that Chrome's
       # sandbox needs; the lane keeps the sandbox on.
       - name: Allow Chrome's sandbox

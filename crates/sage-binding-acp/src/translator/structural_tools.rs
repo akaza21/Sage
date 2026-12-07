@@ -5,21 +5,19 @@ use serde_json::{Map, Value};
 use sage_acp_protocol::{
     contract::{BoundedVec, SafeText},
     intent::{
-        ExternalId, FileChangeOperation, NormalizedPayload, NormalizedPlanEntry,
+        ExternalId, FileChangeOperation, MAX_PLAN_ENTRIES, NormalizedPayload, NormalizedPlanEntry,
         NormalizedPlanState, SafeResourceLocation, ToolCategory,
     },
     lifecycle::ItemLifecycle,
 };
 use sage_core::limits::COMMAND_RESOURCE_LIMIT;
 
-use super::super::sanitize::normalized_label_text;
 use super::collaboration::CollaborationState;
 use super::diff_records::DiffObservation;
 use super::{
     AdapterEvent, MAX_TRACKED_TOOLS, ResourceMapper, StandardAcpTranslator, TranslationError,
 };
-
-const MAX_PLAN_ENTRIES: usize = 128;
+use sage_acp_core::sanitize::normalized_label_text;
 
 #[derive(Debug, Default)]
 pub(super) struct StructuralToolState {

@@ -59,13 +59,8 @@ use sage_db::files::sync_parent;
 
 use std::{fs, path::Path, time::Duration};
 
-use rusqlite::{Connection, TransactionBehavior, backup::Backup};
-use sage_core::{
-    error::{AppError, AppResult},
-    time::now_millis,
-};
-
-use crate::project_migration;
+use rusqlite::{Connection, backup::Backup};
+use sage_core::error::{AppError, AppResult};
 
 use self::{
     backup::{VerifiedBackup, ensure, load_retained_pair, verify_sqlite},
@@ -78,8 +73,12 @@ use self::{
     platform::{MigrationLock, sync_file},
     publish::recover_or_publish,
     schema_upgrade::{apply_through_v18, build_fresh_v18, upgrade_current_through_v9},
-    step::apply_step,
 };
+
+#[cfg(test)]
+use crate::project_migration;
+#[cfg(test)]
+use rusqlite::OptionalExtension;
 
 #[cfg(test)]
 use self::schema_upgrade::{apply_v7, apply_v8};
@@ -139,7 +138,6 @@ fn open_through_v18(path: &Path) -> AppResult<OpenedDatabase> {
     v18_backup::admit_recovery(&paths)?;
 
     if admitted_snapshot.is_some() && paths.has_replacement_artifact() {
-        // Publication can replace the source admitted by preflight.
         admitted_snapshot = None;
     }
     if paths.replacement_manifest.exists() {
@@ -196,22 +194,9 @@ fn open_through_v18(path: &Path) -> AppResult<OpenedDatabase> {
             anchor.verify_path(path)?;
             Ok(opened_database(connection, anchor))
         }
-        SchemaClass::CurrentV17 => upgrade_current_through_v9(&paths, SchemaClass::CurrentV17),
-        SchemaClass::CurrentV16 => upgrade_current_through_v9(&paths, SchemaClass::CurrentV16),
-        SchemaClass::CurrentV15 => upgrade_current_through_v9(&paths, SchemaClass::CurrentV15),
-        SchemaClass::CurrentV14 => upgrade_current_through_v9(&paths, SchemaClass::CurrentV14),
-        SchemaClass::CurrentV13 => upgrade_current_through_v9(&paths, SchemaClass::CurrentV13),
-        SchemaClass::CurrentV12 => upgrade_current_through_v9(&paths, SchemaClass::CurrentV12),
-        SchemaClass::CurrentV11 => upgrade_current_through_v9(&paths, SchemaClass::CurrentV11),
-        SchemaClass::CurrentV10 => upgrade_current_through_v9(&paths, SchemaClass::CurrentV10),
-        SchemaClass::CurrentV10LegacySessionEvents => {
-            upgrade_current_through_v9(&paths, SchemaClass::CurrentV10LegacySessionEvents)
+        class if class.has_reached(SchemaClass::CurrentV5) => {
+            upgrade_current_through_v9(&paths, class)
         }
-        SchemaClass::CurrentV9 => upgrade_current_through_v9(&paths, SchemaClass::CurrentV9),
-        SchemaClass::CurrentV8 => upgrade_current_through_v9(&paths, SchemaClass::CurrentV8),
-        SchemaClass::CurrentV7 => upgrade_current_through_v9(&paths, SchemaClass::CurrentV7),
-        SchemaClass::CurrentV6 => upgrade_current_through_v9(&paths, SchemaClass::CurrentV6),
-        SchemaClass::CurrentV5 => upgrade_current_through_v9(&paths, SchemaClass::CurrentV5),
         class if class.is_legacy() => migrate_replacement(&paths),
         _ => Err(AppError::InvalidRequest(
             "database schema is not admitted for migration".into(),
@@ -421,8 +406,6 @@ fn reject_partial_backup_publication(paths: &MigrationPaths) -> AppResult<Option
 fn invalid<T>(message: &str) -> AppResult<T> {
     Err(AppError::InvalidRequest(message.into()))
 }
-
-use rusqlite::OptionalExtension;
 
 #[cfg(test)]
 pub(crate) mod tests;

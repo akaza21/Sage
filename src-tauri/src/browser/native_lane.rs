@@ -26,7 +26,7 @@ use crate::{
     launch_profile::resolve_launch_profile, settings_store::SettingsStore, state::AppState,
 };
 use sage_acp_core::fixture_selection::{PROFILE_MARKER_BYTES, PROFILE_MARKER_NAME};
-use sage_acp_service::browser::{
+use sage_browser::{
     BrowserCommand, BrowserFailure, BrowserRequest, BrowserResult, BrowserScope, dispatch,
 };
 
@@ -70,7 +70,7 @@ pub fn run(root: &Path, lane: impl FnOnce(&Lane) -> i32 + Send + 'static) -> Res
     std::fs::write(root.join(PROFILE_MARKER_NAME), PROFILE_MARKER_BYTES)
         .map_err(|error| format!("profile marker: {error}"))?;
     diagnostics::install_logger();
-    crate::share_async_runtime();
+    crate::startup::share_async_runtime();
     let root = root.to_owned();
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())

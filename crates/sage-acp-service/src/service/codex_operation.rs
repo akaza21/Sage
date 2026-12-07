@@ -4,11 +4,9 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
-use crate::{
-    bindings::codex::CodexDiscoveryRunError,
-    process::{TreeControl, TreeExit},
-};
+use sage_acp_core::process::{TreeControl, TreeExit};
 use sage_acp_protocol::contract::RuntimeEpoch;
+use sage_binding_codex::CodexDiscoveryRunError;
 
 const LIVE_OPERATIONS: usize = super::LIVE_RUNTIME_LANES;
 

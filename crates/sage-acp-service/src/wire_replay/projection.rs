@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use serde_json::{Value, json};
 
-use crate::core::adapter::{AdapterEvent, HarnessAdapter};
+use sage_acp_core::adapter::{AdapterEvent, HarnessAdapter};
 
 const IDS: [&str; 15] = [
     "id",

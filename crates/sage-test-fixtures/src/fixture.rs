@@ -4,6 +4,7 @@ mod discovery;
 mod generated_cases;
 mod interpreter;
 mod process_ops;
+mod step_spec;
 mod wire;
 mod wire_payload;
 

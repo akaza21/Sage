@@ -3,9 +3,15 @@ import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 
+import ts from "typescript";
+
 import { acpTransportParityErrors } from "./acp-transport-parity.mjs";
 import { browserTestPolicyErrors } from "./browser-test-policy.mjs";
 import { cargoFeaturePolicyErrors } from "./cargo-feature-policy.mjs";
+import {
+  crateManifestHygieneErrors,
+  workspaceLayeringErrors,
+} from "./cargo-layering-policy.mjs";
 import { testSupportGraphErrors } from "./cargo-test-support-policy.mjs";
 import { cssHygienePolicyErrors } from "./css-hygiene-policy.mjs";
 import { cssInlineControlPolicyErrors } from "./css-inline-control-policy.mjs";
@@ -18,6 +24,11 @@ import {
 import { workbenchTransportParityErrors } from "./workbench-transport-parity.mjs";
 import { packageResourcePolicyErrors } from "./package-resource-policy.mjs";
 import { lineCountRatchetErrors } from "./line-count-ratchet.mjs";
+import {
+  isRustTestPath,
+  rustProductionCode,
+  rustTestOnlyFiles,
+} from "./lib/rust-source.mjs";
 
 const reviewedSpawnModules = new Map([
   ["crates/sage-git/src/process.rs", "Git CLI execution boundary"],
@@ -215,6 +226,123 @@ export function sourceSecurityErrors(file, source) {
   return [];
 }
 
+// Test doubles (`struct FakeX`, `MockX`, `StubX`) belong in tests: cfg(test)
+// items, test files, cfg(test)-declared modules, and the fixture and
+// test-support trees. `testOnlyFiles` holds the cfg(test)-declared modules.
+const testDoubleStruct = /\bstruct\s+((?:Fake|Mock|Stub)\w*)/gu;
+
+export function testDoubleStructErrors(
+  file,
+  source,
+  testOnlyFiles = new Set(),
+) {
+  const relative = canonicalRelative(file);
+  if (
+    !rustSourcePath.test(relative) ||
+    testSourcePath.test(relative) ||
+    isRustTestPath(relative) ||
+    testOnlyFiles.has(relative)
+  ) {
+    return [];
+  }
+  return [...rustProductionCode(source).matchAll(testDoubleStruct)].map(
+    (match) =>
+      `${relative} declares test double struct ${match[1]} in production code; gate it behind cfg(test) or move it to test_support or a fixture module.`,
+  );
+}
+
+// A pure data/table TypeScript module holds only imports, re-exports, type
+// aliases, interfaces, and `const` data: no function, arrow function, method,
+// accessor, class, or JSX anywhere. Such tables are exempt from the
+// production line cap because their length is data, not logic.
+const pureDataStatementKinds = new Set([
+  ts.SyntaxKind.ImportDeclaration,
+  ts.SyntaxKind.ExportDeclaration,
+  ts.SyntaxKind.TypeAliasDeclaration,
+  ts.SyntaxKind.InterfaceDeclaration,
+  ts.SyntaxKind.VariableStatement,
+]);
+const logicNodeKinds = new Set([
+  ts.SyntaxKind.FunctionDeclaration,
+  ts.SyntaxKind.FunctionExpression,
+  ts.SyntaxKind.ArrowFunction,
+  ts.SyntaxKind.MethodDeclaration,
+  ts.SyntaxKind.GetAccessor,
+  ts.SyntaxKind.SetAccessor,
+  ts.SyntaxKind.Constructor,
+  ts.SyntaxKind.ClassDeclaration,
+  ts.SyntaxKind.ClassExpression,
+  ts.SyntaxKind.JsxElement,
+  ts.SyntaxKind.JsxSelfClosingElement,
+  ts.SyntaxKind.JsxFragment,
+  ts.SyntaxKind.ConditionalExpression,
+  ts.SyntaxKind.TaggedTemplateExpression,
+  ts.SyntaxKind.AwaitExpression,
+  ts.SyntaxKind.YieldExpression,
+  ts.SyntaxKind.DeleteExpression,
+  ts.SyntaxKind.VoidExpression,
+  ts.SyntaxKind.MetaProperty,
+]);
+const assignmentOperators = new Set([
+  ts.SyntaxKind.EqualsToken,
+  ts.SyntaxKind.PlusEqualsToken,
+  ts.SyntaxKind.MinusEqualsToken,
+  ts.SyntaxKind.AsteriskEqualsToken,
+  ts.SyntaxKind.AsteriskAsteriskEqualsToken,
+  ts.SyntaxKind.SlashEqualsToken,
+  ts.SyntaxKind.PercentEqualsToken,
+  ts.SyntaxKind.LessThanLessThanEqualsToken,
+  ts.SyntaxKind.GreaterThanGreaterThanEqualsToken,
+  ts.SyntaxKind.GreaterThanGreaterThanGreaterThanEqualsToken,
+  ts.SyntaxKind.AmpersandEqualsToken,
+  ts.SyntaxKind.BarEqualsToken,
+  ts.SyntaxKind.CaretEqualsToken,
+  ts.SyntaxKind.BarBarEqualsToken,
+  ts.SyntaxKind.AmpersandAmpersandEqualsToken,
+  ts.SyntaxKind.QuestionQuestionEqualsToken,
+]);
+
+export function isPureDataModule(file, source) {
+  const relative = canonicalRelative(file);
+  if (!relative.endsWith(".ts") || relative.endsWith(".d.ts")) return false;
+  const sourceFile = ts.createSourceFile(
+    relative,
+    source,
+    ts.ScriptTarget.Latest,
+    false,
+    ts.ScriptKind.TS,
+  );
+  if (sourceFile.parseDiagnostics?.length > 0) return false;
+  for (const statement of sourceFile.statements) {
+    if (!pureDataStatementKinds.has(statement.kind)) return false;
+    if (
+      statement.kind === ts.SyntaxKind.VariableStatement &&
+      (statement.declarationList.flags & ts.NodeFlags.Const) === 0
+    ) {
+      return false;
+    }
+  }
+  let pure = true;
+  const visit = (node) => {
+    if (!pure) return;
+    if (
+      logicNodeKinds.has(node.kind) ||
+      (node.kind === ts.SyntaxKind.BinaryExpression &&
+        assignmentOperators.has(node.operatorToken.kind)) ||
+      ((node.kind === ts.SyntaxKind.PrefixUnaryExpression ||
+        node.kind === ts.SyntaxKind.PostfixUnaryExpression) &&
+        (node.operator === ts.SyntaxKind.PlusPlusToken ||
+          node.operator === ts.SyntaxKind.MinusMinusToken))
+    ) {
+      pure = false;
+      return;
+    }
+    ts.forEachChild(node, visit);
+  };
+  ts.forEachChild(sourceFile, visit);
+  return pure;
+}
+
 const root = process.cwd();
 const failures = [];
 
@@ -383,6 +511,7 @@ for (const [file, manifest] of [
   ...crateManifestPaths.map((file, index) => [file, crateManifests[index]]),
 ]) {
   for (const error of memberDependencyErrors(file, manifest)) fail(error);
+  for (const error of crateManifestHygieneErrors(file, manifest)) fail(error);
 }
 const cargoMetadata = JSON.parse(
   execFileSync(
@@ -396,6 +525,7 @@ const cargoMetadata = JSON.parse(
   ),
 );
 for (const error of testSupportGraphErrors(cargoMetadata)) fail(error);
+for (const error of workspaceLayeringErrors(cargoMetadata)) fail(error);
 const nativeLibrary = await readFile(
   path.join(root, "src-tauri/src/lib.rs"),
   "utf8",
@@ -549,11 +679,21 @@ const securityFiles = [
   ...(await filesBelow("src-tauri/src")),
   ...(await filesBelow("crates")),
 ];
+const scannedSources = new Map();
 for (const file of securityFiles.filter((file) =>
   /\.(?:[cm]?[jt]sx?|rs)$/.test(file),
 )) {
   const source = await readFile(path.join(root, file), "utf8");
+  scannedSources.set(canonicalRelative(file), source);
   for (const error of sourceSecurityErrors(file, source)) fail(error);
+}
+const rustTestOnly = rustTestOnlyFiles(
+  [...scannedSources].filter(([file]) => file.endsWith(".rs")),
+);
+for (const [file, source] of scannedSources) {
+  for (const error of testDoubleStructErrors(file, source, rustTestOnly)) {
+    fail(error);
+  }
 }
 const productionFiles = securityFiles.filter(
   (file) =>
@@ -590,22 +730,9 @@ for (const error of await cssInlineControlPolicyErrors(
   fail(error);
 }
 
-const productionLineExceptions = new Map([
-  [
-    "src-tauri/src/editor_persistence.rs",
-    {
-      limit: 500,
-      reason: "existing durable editor transaction boundary",
-    },
-  ],
-  [
-    "crates/sage-acp-service/src/fixture/host/store_bounds.rs",
-    {
-      limit: 475,
-      reason: "closed bounded adversarial fixture dispatch table",
-    },
-  ],
-]);
+// Reviewed per-file exceptions to the 400-line production cap, as
+// [path, { limit, reason }]. Delete an entry once its module fits the cap.
+const productionLineExceptions = new Map();
 
 function productionLineCount(source) {
   // Preserve newlines while removing block comments, then ignore blank and
@@ -651,7 +778,7 @@ for (const file of productionFiles) {
   const normalizedFile = file.split(path.sep).join("/");
   const exception = productionLineExceptions.get(normalizedFile);
   const lineLimit = exception?.limit ?? 400;
-  if (lineCount > lineLimit) {
+  if (lineCount > lineLimit && !isPureDataModule(normalizedFile, source)) {
     const exceptionContext = exception
       ? `; reviewed exception: ${exception.reason}`
       : "";
@@ -701,8 +828,12 @@ function memberDependencyErrors(file, manifest) {
         /^[A-Za-z0-9_-]+\s*=\s*\{\s*workspace\s*=\s*true\s*,\s*features\s*=\s*\["test-support"\]\s*\}\s*$/u.test(
           line,
         );
+      const fixtureDevDep =
+        /^sage-test-fixtures\s*=\s*\{\s*workspace\s*=\s*true\s*,\s*features\s*=\s*\["fixture"\]\s*\}\s*$/u.test(
+          line,
+        );
       if (
-        !(kind === "dev-" && testSupport) &&
+        !(kind === "dev-" && (testSupport || fixtureDevDep)) &&
         !/^[A-Za-z0-9_-]+(?:\.workspace\s*=\s*true|\s*=\s*\{\s*workspace\s*=\s*true\s*,\s*optional\s*=\s*true\s*\})\s*$/u.test(
           line,
         )

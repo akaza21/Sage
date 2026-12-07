@@ -3,7 +3,7 @@ use crate::{
     acp::browser::session_capability::LeaseDeveloperPolicy, settings_store::SettingsStore,
 };
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
-use sage_acp_service::browser::{
+use sage_browser::{
     BrowserCapability, BrowserCommand, BrowserRequest, BrowserResult, BrowserScope,
     attachment::{AttachmentLease, BrowserAttachments},
     permission::{

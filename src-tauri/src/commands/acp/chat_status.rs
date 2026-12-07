@@ -1,9 +1,16 @@
-//! Bounded rail metadata; never loads transcript pages or item payloads.
 use rusqlite::{Connection, OptionalExtension, params};
+use tauri::State;
 
-use super::*;
-use sage_acp_protocol::{contract::SafeText, lifecycle::TurnState};
+use crate::state::AppState;
+use sage_acp_protocol::{
+    contract::{ProjectGeneration, SafeText, SageChatId, SageProjectId},
+    lifecycle::TurnState,
+};
+use sage_acp_service::ipc::AcpIpcError;
 use sage_acp_store::store::StoreError;
+
+use super::errors::{page_admission_error, safe_message, store_error};
+use super::helpers::lock_acp_context;
 
 const MAX_BATCH_CHAT_STATUS_IDS: usize = 64;
 
@@ -39,10 +46,8 @@ struct TurnStatus {
     updated_at: i64,
     created_at: i64,
     terminal_at: Option<i64>,
-    /// The turn failed because the harness needs a sign-in.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     sign_in: bool,
-    /// The turn has settled while its session still runs background work.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     background: bool,
 }
@@ -160,8 +165,6 @@ fn load(
             let session = row.6.as_deref().unwrap_or_default();
             Ok::<_, StoreError>(TurnStatus {
                 sign_in: state == TurnState::Failed && signed_out(connection, turn, session)?,
-                // Display decoration: a surface that cannot be read means
-                // no background work.
                 background: row.4.is_some()
                     && sage_acp_store::store::session_surface::runs_background_work(
                         connection,
@@ -280,18 +283,15 @@ mod tests {
         let running = SessionActivityState::Running;
         assert_eq!(surface("backgroundTask", running, false), Some(true.into()));
         assert_eq!(surface("subagent", running, true), Some(true.into()));
-        // A foreground subagent or a finished task is not background work.
         assert_eq!(surface("subagent", running, false), None);
         assert_eq!(
             surface("backgroundTask", SessionActivityState::Completed, false),
             None
         );
-        // A turn that has not settled reports its own state instead.
         surface("backgroundTask", running, false);
         db.execute("UPDATE turns SET terminal_at=NULL", []).unwrap();
         assert_eq!(turn_json(&db).get("background"), None);
         db.execute("UPDATE turns SET terminal_at=2", []).unwrap();
-        // Nor is a task whose runtime has ended.
         db.execute("UPDATE session_runtime_epochs SET state='exited'", [])
             .unwrap();
         assert_eq!(turn_json(&db).get("background"), None);
@@ -406,8 +406,6 @@ mod tests {
                 .latest_turn
                 .is_none()
             );
-            // Batched rail-status IPC returns valid chats, omits missing chats,
-            // deduplicates IDs, and rejects batches > 64.
             let batched = get_acp_chat_statuses_inner(
                 &state,
                 ChatStatusesRequest {

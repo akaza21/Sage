@@ -1,12 +1,18 @@
-use super::live_recovery::LiveHostRecoveryPhase;
-use super::*;
+use std::time::Instant;
+
+use crate::service::{CodexSessionError, live_lanes::Lane};
+use sage_acp_protocol::scheduler::RuntimeOwner;
+
+use super::{helpers::map_slot_error, types::LiveHostRecoveryPhase};
 
 impl Lane<'_> {
     pub(crate) fn send_session_turn(
         &self,
-        intent: crate::runtime::HostPromptIntent,
-    ) -> Result<crate::runtime::HostOutcome, crate::prompt_send::PromptSendError<CodexSessionError>>
-    {
+        intent: sage_acp_runtime::HostPromptIntent,
+    ) -> Result<
+        sage_acp_runtime::HostOutcome,
+        sage_acp_core::prompt_send::PromptSendError<CodexSessionError>,
+    > {
         let started = Instant::now();
         let owner = RuntimeOwner {
             project_id: intent.command.project_id.clone(),
@@ -18,7 +24,7 @@ impl Lane<'_> {
             .runtime
             .for_owner(&owner)
             .inspect_err(|error| {
-                crate::runtime::prompt_diagnostics::failed(
+                sage_acp_runtime::prompt_diagnostics::failed(
                     "service.runtime_owner",
                     started,
                     error,
@@ -26,17 +32,17 @@ impl Lane<'_> {
                 );
             })
             .map_err(map_slot_error)
-            .map_err(crate::prompt_send::PromptSendError::not_started)?;
+            .map_err(sage_acp_core::prompt_send::PromptSendError::not_started)?;
         match host.send(intent) {
             Ok(outcome) => Ok(outcome),
-            Err(failure) if failure.error == crate::runtime::HostError::SignInRequired => {
+            Err(failure) if failure.error == sage_acp_runtime::HostError::SignInRequired => {
                 self.settle_refused_prompt(owner, host);
-                Err(crate::prompt_send::PromptSendError::unknown(
+                Err(sage_acp_core::prompt_send::PromptSendError::unknown(
                     CodexSessionError::SignInRequired,
                 ))
             }
             Err(failure) => {
-                crate::runtime::prompt_diagnostics::failed(
+                sage_acp_runtime::prompt_diagnostics::failed(
                     "service.host_send",
                     started,
                     &failure.error,

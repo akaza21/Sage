@@ -21,8 +21,8 @@ use webview2_com::{
 use windows_core::{Interface, PWSTR};
 
 use super::super::{BrowserState, lifecycle};
-use super::settle::{NewWindowRequest, Settlement, settle};
 use super::{INITIAL_BLANK, MAX_PENDING_POPUPS, emit_popup_intent, enqueue_intent};
+use sage_browser::popup_settle::{NewWindowRequest, Settlement, settle};
 
 struct PendingPopup {
     args: ICoreWebView2NewWindowRequestedEventArgs,

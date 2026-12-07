@@ -56,7 +56,7 @@ impl StandardAcpHandshake {
         });
         if self.profile.elicitation {
             capabilities["terminal"] = Value::Bool(false);
-            capabilities["elicitation"] = super::elicitation::client_capability();
+            capabilities["elicitation"] = sage_acp_core::elicitation::client_capability();
         }
         Ok(json!({
             "jsonrpc": "2.0",

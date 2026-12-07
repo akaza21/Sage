@@ -11,10 +11,10 @@ use sage_db::error::SqliteResultExt;
 use uuid::Uuid;
 
 use super::*;
-use crate::chat_lifecycle::create::ChatCreateStore;
+use crate::chat::lifecycle::create::ChatCreateStore;
 use crate::project_registry::create::ProjectCreateStore;
-use crate::workbench_persistence::store::WorkbenchStore;
-use crate::{editor_coordination::EditorOperationKind, state::AppState};
+use crate::workbench::persistence::store::WorkbenchStore;
+use crate::{editor_runtime::coordination::EditorOperationKind, state::AppState};
 use sage_domain::{
     chat::{ProjectLayoutRequest, WorkbenchTab},
     file_operations::RenameProjectFileRequest,

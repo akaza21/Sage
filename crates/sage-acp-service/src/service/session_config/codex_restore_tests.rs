@@ -4,28 +4,25 @@ use serde_json::{Value, json};
 
 use super::restore_tests::{option, owner, seed};
 use super::*;
-use crate::{
-    bindings::{
-        adapter::{AdapterCommand, EgressResolution, HarnessAdapter, ResourceMapper},
-        codex::{
-            CodexRuntime, Platform,
-            test_identity::{MANAGED_CODEX_HOME, user_agent},
-        },
-        runtime::NativeRuntime,
-    },
-    runtime::{
-        ConfigCompletionSink, HostCancelIntent, HostCloseIntent, HostError, HostPromptIntent,
-        PromptWrite, RuntimeEngine, RuntimeHost,
-    },
-    session_config::{ConfigChannel, choices},
-    store::AdapterTurnCursor,
-    transcript_quote::Prompt,
+use crate::{bindings::runtime::NativeRuntime, transcript_quote::Prompt};
+use sage_acp_core::{
+    adapter::{AdapterCommand, EgressResolution, HarnessAdapter, ResourceMapper},
+    config_channel::ConfigChannel,
     transport::{Frame, IncrementalFrameDecoder},
 };
 use sage_acp_protocol::{
     contract::{RequiredText, SageTurnId},
     intent::{ExternalId, SafeResourceRef, UnavailableResourceReason},
     session_config::ConfigMutation,
+};
+use sage_acp_runtime::{
+    ConfigCompletionSink, HostCancelIntent, HostCloseIntent, HostError, HostPromptIntent,
+    PromptWrite, RuntimeEngine, RuntimeHost,
+};
+use sage_acp_store::{session_config::choices, store::AdapterTurnCursor};
+use sage_binding_codex::{
+    CodexRuntime, Platform,
+    test_identity::{MANAGED_CODEX_HOME, user_agent},
 };
 
 struct Mapper;

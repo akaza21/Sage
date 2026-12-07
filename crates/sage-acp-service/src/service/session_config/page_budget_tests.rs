@@ -4,8 +4,8 @@ use sha2::{Digest, Sha256};
 use super::restore_tests::{option, owner, start};
 use super::stored_tests::seed_chat;
 use super::*;
-use crate::session_config::notices::{self, NoticeReason, SessionConfigNotice};
 use sage_acp_protocol::session_config::ConfigId;
+use sage_acp_store::session_config::notices::{self, NoticeReason, SessionConfigNotice};
 
 const ITEMS: usize = 9;
 const ITEM_TEXT: usize = 220_000;
@@ -32,7 +32,7 @@ fn write_item(connection: &rusqlite::Connection, index: usize, text_len: usize) 
 
 fn bare_page(service: &AcpService) -> AcpChatPage {
     let first = owner(1);
-    crate::store::load_chat_page(
+    sage_acp_store::store::load_chat_page(
         &service.database.connection(),
         first.project_id,
         first.chat_id,
@@ -70,7 +70,7 @@ fn parked_chat(last_len: usize) -> AcpService {
     );
     service.shutdown_blocking().unwrap();
     let connection = service.database.connection();
-    crate::session_config::choices::record(
+    sage_acp_store::session_config::choices::record(
         &connection,
         &first.session_id,
         &option("model", "a"),

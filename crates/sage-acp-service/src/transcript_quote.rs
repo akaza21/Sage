@@ -4,9 +4,9 @@ use super::attached_context::AttachedContexts;
 use sage_acp_protocol::contract::{ContractError, RequiredText, has_unsafe_display_character};
 
 pub fn assistant_text(payload_json: &str) -> Option<String> {
-    use super::projection::TextRole;
     use sage_acp_protocol::intent::NormalizedPayload;
-    match super::store::decode_payload(payload_json).ok()? {
+    use sage_acp_store::projection::TextRole;
+    match sage_acp_store::store::decode_payload(payload_json).ok()? {
         (NormalizedPayload::Text { text }, None | Some(TextRole::Assistant)) => {
             Some(text.as_str().to_owned())
         }
@@ -56,7 +56,7 @@ pub fn validate_quote_source(
             concat!(
                 "SELECT i.payload_json FROM items i
                  WHERE i.project_id=?1 AND i.turn_id=?2 AND i.id=?3 AND i.kind='text' AND ",
-                crate::store::turn_undo::visible_turn!("i.session_id", "i.turn_id")
+                sage_acp_store::store::turn_undo::visible_turn!("i.session_id", "i.turn_id")
             ),
             rusqlite::params![project_id, quote.source_turn_id, quote.source_item_id],
             |row| row.get(0),
@@ -144,8 +144,8 @@ impl<'de> Deserialize<'de> for TranscriptQuoteContext {
     }
 }
 
-pub use crate::core::prompt::Prompt;
-use crate::core::prompt::PromptContext;
+pub use sage_acp_core::prompt::Prompt;
+use sage_acp_core::prompt::PromptContext;
 
 fn prompt_context(display: String, attached: &AttachedContexts) -> Box<PromptContext> {
     Box::new(PromptContext {
@@ -244,7 +244,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(
-            crate::store::prompt_metadata::load_prompt_metadata(&connection, "turn")
+            sage_acp_store::store::prompt_metadata::load_prompt_metadata(&connection, "turn")
                 .unwrap()
                 .attached_context,
             vec![serde_json::to_value(&quote).unwrap()]

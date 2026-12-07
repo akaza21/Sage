@@ -1,6 +1,5 @@
-pub(super) use super::teardown::TeardownQuarantine;
-use super::teardown::UNCERTAIN_CLOSE_PREFIX;
 use super::*;
+use sage_browser::teardown::{TeardownQuarantine, UNCERTAIN_CLOSE_PREFIX};
 use std::future::Future;
 
 mod close_wait;

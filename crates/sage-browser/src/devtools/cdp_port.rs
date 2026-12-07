@@ -1,9 +1,7 @@
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
-use sage_acp_service::browser::{
-    BrowserAction, BrowserFailure, BrowserResult, ViewportRegion, WaitCondition,
-};
+use crate::{BrowserAction, BrowserFailure, BrowserResult, ViewportRegion, WaitCondition};
 use sage_core::limits::BROWSER_LIMITS;
 
 use super::{
@@ -119,11 +117,8 @@ impl<T: CdpTransport> CdpPort<T> {
         } else {
             (0, 0, viewport_width, viewport_height)
         };
-        let (scaled_width, scaled_height) = sage_acp_service::browser::admit_capture_pixels(
-            f64::from(width),
-            f64::from(height),
-            scale,
-        )?;
+        let (scaled_width, scaled_height) =
+            crate::admit_capture_pixels(f64::from(width), f64::from(height), scale)?;
         if scaled_width > f64::from(BROWSER_LIMITS.screenshot_width)
             || scaled_height > f64::from(BROWSER_LIMITS.screenshot_height)
         {
@@ -195,7 +190,7 @@ impl<T: CdpTransport> CdpPort<T> {
 pub fn release_developer_objects<T: CdpTransport>(transport: &T) {
     let _ = transport.observe(
         "Runtime.releaseObjectGroup",
-        &sage_acp_service::browser::developer::release_params(),
+        &crate::developer::release_params(),
         4096,
         Duration::from_secs(2),
     );

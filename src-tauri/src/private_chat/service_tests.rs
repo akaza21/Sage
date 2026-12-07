@@ -1,12 +1,12 @@
 use crate::{
     project_registry::{ProjectRegistryStore, create::ProjectCreateStore},
-    workbench_persistence::store::WorkbenchStore,
+    workbench::persistence::store::WorkbenchStore,
 };
 use sage_acp_protocol::{
     contract::{ClientIntentId, ProjectGeneration, RuntimeEpoch, SageChatId, SageProjectId},
     intent::BindingId,
 };
-use sage_acp_service::runtime::ActivationMode;
+use sage_acp_runtime::ActivationMode;
 use sage_acp_service::service::registry::{BindingProjectRoot, BindingRegistry};
 use sage_acp_service::service::*;
 use sage_acp_store::store::{ActivateSessionCommand, StartSessionCommand};

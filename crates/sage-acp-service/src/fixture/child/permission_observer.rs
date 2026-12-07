@@ -2,17 +2,17 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 
-use crate::{
-    fixture::{generated_cases::FrozenCase, wire},
+use crate::fixture::{generated_cases::FrozenCase, wire};
+use sage_acp_core::{
     process::TreeExit,
-    runtime::{
-        AdapterPump, DriverError, DriverMailbox, EgressTransport, JournalHandle,
-        ProcessAdapterDriver, ProcessTreeControl, ProjectionMailbox, SqliteAdapterBatchJournal,
-        StdinTransport, TeardownCause, TreeLeaseOwner,
-    },
     transport::{FrameWriteOutcome, OutboundFrame},
 };
 use sage_acp_protocol::{permissions::PermissionDecision, scheduler::RuntimeOwner};
+use sage_acp_runtime::{
+    AdapterPump, DriverError, DriverMailbox, EgressTransport, JournalHandle, ProcessAdapterDriver,
+    ProcessTreeControl, ProjectionMailbox, SqliteAdapterBatchJournal, StdinTransport,
+    TeardownCause, TreeLeaseOwner,
+};
 use sage_process::error::LaunchError;
 
 use super::{
@@ -71,7 +71,7 @@ async fn observe(case: &FrozenCase) -> Value {
     )
     .unwrap();
     let clock = Arc::new(FixtureClock::new(10));
-    let driver_clock: Arc<dyn crate::runtime::DriverClock> = clock.clone();
+    let driver_clock: Arc<dyn sage_acp_runtime::DriverClock> = clock.clone();
     let mut driver = ProcessAdapterDriver::new(
         pump,
         transport,
@@ -96,7 +96,7 @@ async fn observe(case: &FrozenCase) -> Value {
     .expect("permission fixture driver timed out");
     if case.id == "permission-old-epoch-after-restart" && failure.is_none() {
         mailbox
-            .signal_process_exit(crate::process::TreeExit::Exited { code: Some(17) })
+            .signal_process_exit(sage_acp_core::process::TreeExit::Exited { code: Some(17) })
             .unwrap();
         tokio::time::timeout(
             deadline.operation_before_cleanup(),

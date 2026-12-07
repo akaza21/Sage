@@ -6,23 +6,23 @@ mod types;
 
 use std::sync::{Arc, atomic::AtomicU64};
 
-use crate::{
-    core::characterization_observation::CharacterizationObservationEvent,
-    fixture::FixtureAdapter,
+use crate::fixture::FixtureAdapter;
+use sage_acp_core::{
+    characterization_observation::CharacterizationObservationEvent,
     process::{PlatformSupervisor, TreeCapacityPool, monotonic_tick},
     resource_mapper::NativeResourceMapper,
-    runtime::{
-        ActivationIntent, ActivationMode, ActivationProcessDriver, ActivationPump,
-        CoordinatorActivationJournal, DriverClock, DriverMailbox, FirstTurnWorkerContext,
-        HostCancelIntent, HostCloseIntent, HostOutcome, HostPromptIntent, LiveRunnerHandle,
-        LiveRuntimeEngine, ProcessLivePort, RuntimeHost, SendCoordinator, SystemDriverClock,
-    },
-    store::{
-        ActivateSessionCommand, CloseSessionCommand, PrepareTurnCommand, SessionMutation,
-        StartSessionCommand,
-    },
 };
 use sage_acp_protocol::{intent::ExternalId, scheduler::RuntimeOwner};
+use sage_acp_runtime::{
+    ActivationIntent, ActivationMode, ActivationProcessDriver, ActivationPump,
+    CoordinatorActivationJournal, DriverClock, DriverMailbox, FirstTurnWorkerContext,
+    HostCancelIntent, HostCloseIntent, HostOutcome, HostPromptIntent, LiveRunnerHandle,
+    LiveRuntimeEngine, ProcessLivePort, RuntimeHost, SendCoordinator, SystemDriverClock,
+};
+use sage_acp_store::store::{
+    ActivateSessionCommand, CloseSessionCommand, PrepareTurnCommand, SessionMutation,
+    StartSessionCommand,
+};
 
 use super::AcpService;
 use observation::ObservedStdin;
@@ -310,13 +310,14 @@ impl AcpService {
     pub fn send_characterization(
         &self,
         command: PrepareTurnCommand,
-    ) -> Result<HostOutcome, crate::prompt_send::PromptSendError<CharacterizationError>> {
+    ) -> Result<HostOutcome, sage_acp_core::prompt_send::PromptSendError<CharacterizationError>>
+    {
         let owner = command_owner(&command);
         self.lane_at(0)
             .runtime
             .for_owner(&owner)
             .map_err(map_slot)
-            .map_err(crate::prompt_send::PromptSendError::not_started)?
+            .map_err(sage_acp_core::prompt_send::PromptSendError::not_started)?
             .send(HostPromptIntent {
                 command,
                 access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
@@ -350,7 +351,7 @@ impl AcpService {
     pub fn characterization_state(
         &self,
         owner: &RuntimeOwner,
-    ) -> Result<crate::runtime::HostState, CharacterizationError> {
+    ) -> Result<sage_acp_runtime::HostState, CharacterizationError> {
         self.lane_at(0)
             .runtime
             .for_owner(owner)

@@ -1,9 +1,7 @@
 use std::sync::Arc;
 
-use sage_acp_core::{
-    adapter::{EgressResolution, HarnessAdapter},
-    runtime::NativeRuntime,
-};
+use crate::bindings::runtime::NativeRuntime;
+use sage_acp_core::adapter::{EgressResolution, HarnessAdapter};
 use sage_acp_protocol::intent::CapabilitySnapshotV1;
 use sage_binding_claude::sdk::test_support::{Mapper, frame, ready};
 use serde_json::{Value, json};
@@ -11,7 +9,7 @@ use serde_json::{Value, json};
 struct Tracked {
     runtime: NativeRuntime,
     database: sage_db::database::Database,
-    notices: Arc<crate::runtime::ProjectionMailbox>,
+    notices: Arc<sage_acp_runtime::ProjectionMailbox>,
     session: String,
 }
 
@@ -24,7 +22,7 @@ fn tracked() -> Tracked {
     ceiling.goal.set = true;
     ceiling.goal.clear = true;
     let negotiated =
-        crate::runtime::intersect_capabilities(&ceiling, &advertised, &ceiling).unwrap();
+        sage_acp_runtime::intersect_capabilities(&ceiling, &advertised, &ceiling).unwrap();
     database
         .connection()
         .execute(
@@ -35,7 +33,7 @@ fn tracked() -> Tracked {
             ],
         )
         .unwrap();
-    let notices = Arc::new(crate::runtime::ProjectionMailbox::default());
+    let notices = Arc::new(sage_acp_runtime::ProjectionMailbox::default());
     let mut runtime = NativeRuntime::new(claude);
     runtime.attach_catalog_capabilities(
         crate::service::catalog_capabilities::CatalogCapabilities::new(
@@ -142,7 +140,7 @@ fn a_removed_goal_command_withdraws_goal_support_and_a_repeated_catalog_changes_
     assert!(session.notices.take().is_none());
     assert!(!matches!(
         session.runtime.goal_state(),
-        Some(crate::goal::GoalState::Unsupported)
+        Some(sage_acp_core::goal::GoalState::Unsupported)
     ));
     let unchanged = json!([{"name":"goal","source":"skill"}]);
     session.catalog(unchanged.clone());

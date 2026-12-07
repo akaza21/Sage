@@ -1,6 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::bindings::{codex::CodexRuntimeFactory, runtime::RuntimeFactory};
+use sage_acp_core::runtime::RuntimeFactory;
+use sage_binding_codex::CodexRuntimeFactory;
 
 use super::*;
 
@@ -27,7 +28,7 @@ pub fn take_test_close_dispatch_for_test() -> bool {
 pub(super) fn launch_factory(
     binding: AdmittedBinding,
     root: BindingProjectRoot,
-    _mcp: crate::mcp::McpAdmission,
+    _mcp: sage_acp_core::mcp::McpAdmission,
 ) -> Box<dyn RuntimeFactory> {
     let (AdmittedBinding::Codex(binding), BindingProjectRoot::Codex(root)) = (binding, root) else {
         unreachable!("test binding uses Codex authority")
@@ -39,29 +40,29 @@ pub(super) fn launch_factory(
 
 pub(super) fn turn_dispatch(
     _: &crate::service::AcpService,
-    _: crate::runtime::HostPromptIntent,
+    _: sage_acp_runtime::HostPromptIntent,
 ) -> Result<
-    crate::runtime::HostOutcome,
-    crate::prompt_send::PromptSendError<crate::service::CodexSessionError>,
+    sage_acp_runtime::HostOutcome,
+    sage_acp_core::prompt_send::PromptSendError<crate::service::CodexSessionError>,
 > {
     TEST_TURN_DISPATCHED.store(true, Ordering::Release);
-    Err(crate::prompt_send::PromptSendError::unknown(
+    Err(sage_acp_core::prompt_send::PromptSendError::unknown(
         crate::service::CodexSessionError::Intent,
     ))
 }
 
 pub(super) fn cancel_dispatch(
     _: &crate::service::AcpService,
-    _: crate::runtime::HostCancelIntent,
-) -> Result<crate::runtime::HostOutcome, crate::service::CodexSessionError> {
+    _: sage_acp_runtime::HostCancelIntent,
+) -> Result<sage_acp_runtime::HostOutcome, crate::service::CodexSessionError> {
     TEST_CANCEL_DISPATCHED.store(true, Ordering::Release);
     Err(crate::service::CodexSessionError::Intent)
 }
 
 pub(super) fn close_dispatch(
     _: &crate::service::AcpService,
-    _: crate::store::CloseSessionCommand,
-) -> Result<crate::runtime::HostOutcome, crate::service::CodexSessionError> {
+    _: sage_acp_store::store::CloseSessionCommand,
+) -> Result<sage_acp_runtime::HostOutcome, crate::service::CodexSessionError> {
     TEST_CLOSE_DISPATCHED.store(true, Ordering::Release);
     Err(crate::service::CodexSessionError::Intent)
 }
@@ -73,10 +74,8 @@ impl RuntimeFactory for TestRuntimeFactory {
         self: Box<Self>,
         runtime_epoch: sage_acp_protocol::contract::RuntimeEpoch,
         session_id: sage_acp_protocol::contract::SageAgentSessionId,
-    ) -> Result<
-        crate::bindings::runtime::NativeRuntime,
-        crate::bindings::adapter::AdapterRuntimeError,
-    > {
+    ) -> Result<sage_acp_core::runtime::NativeRuntime, sage_acp_core::adapter::AdapterRuntimeError>
+    {
         TEST_FACTORY_CONSTRUCTED.store(true, Ordering::Release);
         Box::new(self.0).construct(runtime_epoch, session_id)
     }

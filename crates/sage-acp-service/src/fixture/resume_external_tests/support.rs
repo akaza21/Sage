@@ -3,11 +3,11 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-use crate::{
+use sage_acp_core::{
     process::StdinEndpoint,
-    runtime::{ActivationTransport, EgressTransport, StdinTransport},
     transport::{FrameWriteOutcome, OutboundFrame},
 };
+use sage_acp_runtime::{ActivationTransport, EgressTransport, StdinTransport};
 
 #[derive(Clone, Copy)]
 pub(super) enum ResumeCase {

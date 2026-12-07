@@ -112,7 +112,7 @@ pub(crate) fn kinded(transcript: &[(bool, Value)]) -> Vec<(bool, String)> {
 }
 
 pub(crate) fn contract_for(harness: &str, version: &str) -> Option<Value> {
-    use super::core::release_version::ReleaseVersion;
+    use sage_acp_core::release_version::ReleaseVersion;
     let release = version
         .split_ascii_whitespace()
         .find_map(ReleaseVersion::parse)?;

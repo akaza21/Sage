@@ -107,8 +107,8 @@ fn an_unknown_owner_routes_to_no_lane() {
 
 #[test]
 fn durable_activation_admits_at_most_the_live_tree_limit() {
-    use crate::store::{ActivateSessionCommand, StartSessionCommand, StoreError};
     use sage_acp_protocol::contract::ClientIntentId;
+    use sage_acp_store::store::{ActivateSessionCommand, StartSessionCommand, StoreError};
     crate::test_support::block_on(async {
         let database =
             crate::test_support::open_database(std::path::Path::new(":memory:")).unwrap();
@@ -190,8 +190,8 @@ fn durable_activation_admits_at_most_the_live_tree_limit() {
                     .expect_err("the store refuses a live tree beyond the limit");
                 assert!(matches!(
                     failure.error,
-                    crate::runtime::SessionCoordinatorError::Journal(
-                        crate::runtime::JournalError::Store(StoreError::Conflict {
+                    sage_acp_runtime::SessionCoordinatorError::Journal(
+                        sage_acp_runtime::JournalError::Store(StoreError::Conflict {
                             resource: "runtimeEpoch"
                         })
                     )
@@ -253,7 +253,7 @@ fn occupied_lane_with(
     }
     drop(connection);
     let host = Arc::new(
-        crate::runtime::RuntimeHost::start_with_shutdown_recovery(
+        sage_acp_runtime::RuntimeHost::start_with_shutdown_recovery(
             engine,
             Arc::new(engine::Shutdown),
         )
@@ -349,14 +349,15 @@ fn releasing_a_chat_with_a_reserved_turn_is_refused_and_keeps_its_runtime() {
 fn answering_control(
     service: &AcpService,
     index: usize,
-    pending: &Arc<Mutex<Option<crate::runtime::NativeRpcCompletionSink>>>,
-) -> std::thread::JoinHandle<Result<crate::goal::NativeRpcReply, crate::runtime::HostError>> {
+    pending: &Arc<Mutex<Option<sage_acp_runtime::NativeRpcCompletionSink>>>,
+) -> std::thread::JoinHandle<Result<sage_acp_core::goal::NativeRpcReply, sage_acp_runtime::HostError>>
+{
     let owner = owner(&format!("idle-{index}"), 1);
     let host = service.lanes[index].runtime.for_owner(&owner).unwrap();
     let control = std::thread::spawn(move || {
-        host.native_rpc(crate::goal::NativeRpcIntent {
+        host.native_rpc(sage_acp_core::goal::NativeRpcIntent {
             owner,
-            request: crate::goal::NativeRpcRequest::UsageRead,
+            request: sage_acp_core::goal::NativeRpcRequest::UsageRead,
         })
     });
     let started = Instant::now();
@@ -391,10 +392,10 @@ fn an_idle_runtime_answering_a_control_is_passed_over_for_eviction() {
         .unwrap()
         .take()
         .unwrap()
-        .complete(Ok(crate::goal::NativeRpcReply::UsageRead));
+        .complete(Ok(sage_acp_core::goal::NativeRpcReply::UsageRead));
     assert_eq!(
         control.join().unwrap(),
-        Ok(crate::goal::NativeRpcReply::UsageRead),
+        Ok(sage_acp_core::goal::NativeRpcReply::UsageRead),
         "the passed-over runtime answered its control"
     );
     drop(lane);
@@ -423,7 +424,7 @@ fn a_full_house_of_runtimes_answering_controls_says_so() {
     ));
     for (control, pending) in answers {
         let answer = pending.lock().unwrap().take().unwrap();
-        answer.complete(Ok(crate::goal::NativeRpcReply::UsageRead));
+        answer.complete(Ok(sage_acp_core::goal::NativeRpcReply::UsageRead));
         assert!(control.join().unwrap().is_ok());
     }
     let (lane, _claim) = service
@@ -459,7 +460,7 @@ fn archiving_a_chat_whose_harness_is_answering_a_control_says_so() {
         .unwrap()
         .take()
         .unwrap()
-        .complete(Ok(crate::goal::NativeRpcReply::UsageRead));
+        .complete(Ok(sage_acp_core::goal::NativeRpcReply::UsageRead));
     assert!(control.join().unwrap().is_ok());
 }
 
@@ -477,12 +478,12 @@ fn never_used_or_unavailable_idle_hosts_do_not_block_parkable_capacity() {
     assert!(Arc::ptr_eq(&lane.runtime, &service.lanes[2].runtime));
 }
 
-impl crate::runtime::ProjectionPublisher for AlwaysPublished {
+impl sage_acp_runtime::ProjectionPublisher for AlwaysPublished {
     fn publish_committed(
         &self,
         _: crate::ipc::ProjectionChangedV1,
-    ) -> Result<crate::runtime::ProjectionPublishStatus, crate::runtime::ProjectionPublishError>
+    ) -> Result<sage_acp_runtime::ProjectionPublishStatus, sage_acp_runtime::ProjectionPublishError>
     {
-        Ok(crate::runtime::ProjectionPublishStatus::Published)
+        Ok(sage_acp_runtime::ProjectionPublishStatus::Published)
     }
 }

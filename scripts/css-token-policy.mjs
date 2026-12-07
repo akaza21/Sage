@@ -1,25 +1,8 @@
-import { readFile } from "node:fs/promises";
-import path from "node:path";
-
-/** Blanks comments and quoted strings so neither can define or read a
- * custom property, keeping offsets and newlines for line numbers. */
-function maskCss(source) {
-  return source
-    .replace(/\/\*[\s\S]*?(?:\*\/|$)/gu, (match) =>
-      match.replace(/[^\n]/gu, " "),
-    )
-    .replace(/(["'])(?:\\[\s\S]|(?!\1)[^\\\n])*\1/gu, (match) =>
-      match.replace(/[^\n]/gu, " "),
-    );
-}
-
-function lineAt(source, offset) {
-  let line = 1;
-  for (let index = 0; index < offset; index += 1) {
-    if (source[index] === "\n") line += 1;
-  }
-  return line;
-}
+import {
+  lineAt,
+  maskCssCommentsAndStrings,
+  readSourceFiles,
+} from "./lib/css-source.mjs";
 
 const DEFINITION = /(?:^|[{;\s])(--[a-z0-9_-]+)\s*:/giu;
 // A read with a fallback (`var(--x, …)`) is allowed to stay undefined.
@@ -38,7 +21,8 @@ export function undefinedCustomProperties(cssFiles, scriptFiles) {
   const defined = new Set();
   const reads = [];
   for (const { relativePath, source } of cssFiles) {
-    const masked = maskCss(source);
+    // Comments and quoted strings can neither define nor read a property.
+    const { masked } = maskCssCommentsAndStrings(source);
     for (const match of masked.matchAll(DEFINITION)) defined.add(match[1]);
     for (const match of masked.matchAll(READ_WITHOUT_FALLBACK)) {
       reads.push({
@@ -60,19 +44,10 @@ export function undefinedCustomProperties(cssFiles, scriptFiles) {
     );
 }
 
-async function readAll(root, relativeFiles) {
-  return Promise.all(
-    relativeFiles.map(async (relativePath) => ({
-      relativePath: relativePath.split(path.sep).join("/"),
-      source: await readFile(path.join(root, relativePath), "utf8"),
-    })),
-  );
-}
-
 export async function cssTokenPolicyErrors(root, cssFiles, scriptFiles) {
   const undefinedReads = undefinedCustomProperties(
-    await readAll(root, cssFiles),
-    await readAll(root, scriptFiles),
+    await readSourceFiles(root, cssFiles),
+    await readSourceFiles(root, scriptFiles),
   );
   return undefinedReads.map(
     ({ line, name, relativePath }) =>

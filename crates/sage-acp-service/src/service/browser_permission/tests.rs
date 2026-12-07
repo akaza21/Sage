@@ -1,6 +1,6 @@
 use super::*;
-use crate::browser::BrowserScope;
-use crate::browser::permission::BrowserPermissionDecider;
+use sage_browser::BrowserScope;
+use sage_browser::permission::BrowserPermissionDecider;
 use std::sync::{Arc, Mutex};
 
 #[path = "journey_tests.rs"]

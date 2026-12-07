@@ -10,7 +10,7 @@ use sage_acp_protocol::{
     },
 };
 
-use super::super::sanitize::normalized_label_text;
+use sage_acp_core::sanitize::normalized_label_text;
 
 pub(super) const MAX_STANDARD_ACP_CONFIG_OPTIONS: usize = 16;
 pub(super) const MAX_STANDARD_ACP_CHOICES: usize = 96;

@@ -1,8 +1,10 @@
 [package]
 name = "sage-acp-store"
 description = "Durable ACP store: SQLite schema migrations, transcript projection, session config and restart recovery."
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [lib]
@@ -27,7 +29,6 @@ serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
-unicode-segmentation.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]

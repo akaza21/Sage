@@ -1,6 +1,9 @@
 use super::{ConfigId, ConfigValue, SessionConfig};
 use crate::{
-    contract::{ProjectionRevision, RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId},
+    contract::{
+        ContractError, ProjectionRevision, RuntimeEpoch, SageAgentSessionId, SageChatId,
+        SageProjectId,
+    },
     scheduler::RuntimeOwner,
 };
 use serde::{Deserialize, Serialize};
@@ -16,8 +19,8 @@ impl ConfigRevision {
     pub fn first() -> Self {
         Self(ProjectionRevision::new(1).expect("one"))
     }
-    pub fn next(self) -> Result<Self, String> {
-        self.0.next().map(Self).map_err(|e| e.to_string())
+    pub fn next(self) -> Result<Self, ContractError> {
+        self.0.next().map(Self)
     }
 }
 impl<'de> Deserialize<'de> for ConfigRevision {

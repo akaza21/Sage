@@ -1,18 +1,18 @@
 use super::attached_context::files::file_is_excluded;
-use crate::prompt_files::secrets::path_is_secret;
+use sage_acp_core::prompt_secrets::path_is_secret;
 use sage_core::limits::prompt_files::FILE_BYTES;
 use sage_workspace::{
     RootIdentity, Workspace, decode_text_bytes, leaf_identity, open_workspace_text_file,
     search::handle_contract_relative, validate_contract_path,
 };
-use std::{fs::File, io::Read, path::Path};
+use std::{fs::File, path::Path};
 
 pub const MENTION_COUNT: usize = 16;
 const PROBE_COUNT: usize = 4 * MENTION_COUNT;
 const TOKEN_BYTES: usize = 4096;
 const TRAILING: &[char] = &['.', ',', ';', ':', '!', '?', ')', ']', '}', '\'', '"'];
 
-pub use crate::core::prompt::{Mention, Mentions};
+pub use sage_acp_core::prompt::{Mention, Mentions};
 
 pub fn mention_tokens(text: &str) -> Vec<&str> {
     let mut tokens: Vec<&str> = Vec::new();
@@ -142,11 +142,7 @@ fn mention(
 }
 
 fn read_text(file: File, cap: usize) -> Option<String> {
-    let mut bytes = Vec::new();
-    file.take(cap as u64 + 1).read_to_end(&mut bytes).ok()?;
-    if bytes.len() > cap {
-        return None;
-    }
+    let bytes = sage_core::bounded_read::read_capped(file, cap as u64).ok()??;
     decode_text_bytes(bytes).ok()
 }
 

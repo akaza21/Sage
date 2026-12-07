@@ -33,10 +33,7 @@ impl BrowserCapabilityDispatch for AttachedTabPort<'_> {
             return Err(permit.revoked_failure());
         }
         let generation = self.lease.resource_generation();
-        let cdp = matches!(
-            request.command,
-            sage_acp_service::browser::BrowserCommand::Cdp { .. }
-        );
+        let cdp = matches!(request.command, sage_browser::BrowserCommand::Cdp { .. });
         let operation = if cdp {
             None
         } else {

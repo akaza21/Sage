@@ -6,7 +6,7 @@ use sage_db::database::Database;
 #[cfg(windows)]
 use crate::project_registry::ProjectRegistryStore;
 use crate::session_events::SessionEventStore;
-use crate::workbench_persistence::store::WorkbenchStore;
+use crate::workbench::persistence::store::WorkbenchStore;
 use sage_acp_store::migration::{
     schema_upgrade::item_kind::apply_through_v18, test_schema::create_v4,
 };
