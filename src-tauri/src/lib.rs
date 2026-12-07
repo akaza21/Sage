@@ -1,4 +1,4 @@
-pub mod acp;
+mod acp;
 mod app_run_events;
 #[cfg_attr(
     not(windows),

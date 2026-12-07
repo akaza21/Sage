@@ -48,7 +48,6 @@ impl CodexAdapter {
         self.running_mcp_tools.calls.clear();
     }
 
-    #[cfg(any(test, feature = "test-support"))]
     #[cfg(test)]
     pub(crate) fn running_mcp_tool_count(&self) -> usize {
         self.running_mcp_tools.calls.len()

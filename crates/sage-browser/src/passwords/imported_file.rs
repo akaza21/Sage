@@ -3,7 +3,7 @@ use std::{fs::File, path::PathBuf};
 use super::{VaultError, VaultResult, file_identity::FileIdentity};
 
 #[cfg(unix)]
-pub mod unix;
+pub(crate) mod unix;
 #[cfg(unix)]
 use unix::delete_if_same;
 #[cfg(windows)]

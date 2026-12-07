@@ -59,9 +59,7 @@ pub use journal::JournalRunner;
 pub use journal::{JournalError, JournalHandle, JournalLane};
 pub use live_engine::{LiveRuntimeEngine, LiveRuntimePort, LiveWrite};
 #[cfg(any(test, feature = "test-support", feature = "fixture"))]
-pub(crate) use mailbox::PublishDisposition;
-#[cfg(any(test, feature = "test-support", feature = "fixture"))]
-pub use mailbox::{MailboxError, ProjectionMailbox};
+pub use mailbox::{MailboxError, ProjectionMailbox, PublishDisposition};
 pub use notice_routes::{ProjectionNoticeRoutes, route_projection_notice};
 pub use notifier::{
     NotificationError, NotificationSink, NotificationSinkFuture, ProjectionNotifier, PublishOutcome,

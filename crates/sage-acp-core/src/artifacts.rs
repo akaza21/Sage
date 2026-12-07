@@ -4,7 +4,7 @@ pub mod schema;
 pub mod stream;
 #[cfg(test)]
 mod tests;
-pub use crate::artifact_types as types;
+pub(crate) use crate::artifact_types as types;
 
 pub use mcp_tools::{
     ARTIFACT_MCP_FRAME_BYTES, ARTIFACT_STREAM_EVENT, ARTIFACT_UPDATED_EVENT, ArtifactCapability,

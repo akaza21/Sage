@@ -1,6 +1,6 @@
 pub mod access_policy;
 pub mod adapter;
-pub mod artifact_types;
+pub(crate) mod artifact_types;
 pub mod artifacts;
 pub mod background_output;
 pub mod background_terminals;

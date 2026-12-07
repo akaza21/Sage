@@ -318,7 +318,6 @@ impl PiBindingRegistration {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    #[cfg(any(test, feature = "test-support"))]
     #[cfg(test)]
     pub(crate) fn from_discovery_for_test(discovery: PiLaunchDiscovery) -> Self {
         let registration = Self::startup();

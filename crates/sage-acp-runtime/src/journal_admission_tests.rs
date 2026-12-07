@@ -10,9 +10,10 @@ use sage_acp_protocol::{
     permissions::PermissionIntent,
 };
 use sage_acp_store::store::{
-    AcpStore, ActivateSessionCommand, CloseSessionCommand, CompleteActivationCommand,
-    FailActivationCommand, FinalizeCloseCommand, RequestStateCommand, StartSessionCommand,
-    StoreCommit, StoreError, StoreMutation, TurnMutationCommand,
+    AcpStore, ActivateSessionCommand, AdapterInboundBatchCommand, AdapterInboundEvent,
+    AdapterStoreOwner, CloseSessionCommand, CompleteActivationCommand, FailActivationCommand,
+    FinalizeCloseCommand, RequestStateCommand, StartSessionCommand, StoreCommit, StoreError,
+    StoreMutation, TurnMutationCommand,
 };
 
 use super::{JournalHandle, JournalLane};
@@ -59,6 +60,7 @@ fn every_standalone_durable_family_crosses_the_single_journal_actor() {
                 "finalizeClose",
                 "receivePermission",
                 "requestState",
+                "adapterInboundBatch",
                 "recoverAfterRestart",
             ]
         );
@@ -147,6 +149,27 @@ fn admitted_mutations() -> Vec<StoreMutation> {
             kept_answers: None,
             now_millis: 1,
         }),
+        StoreMutation::AdapterInboundBatch(
+            AdapterInboundBatchCommand::new(
+                AdapterStoreOwner {
+                    project_id: project.clone(),
+                    chat_id: chat.clone(),
+                    session_id: session.clone(),
+                    runtime_epoch: epoch,
+                    turn_id: turn.clone(),
+                    binding_digest: "a".repeat(64),
+                    external_session_id: ExternalId::new("external", "external-session").unwrap(),
+                },
+                1,
+                1,
+                vec![AdapterInboundEvent::Turn {
+                    state: TurnState::Running,
+                    native_turn_id: None,
+                    now_millis: 1,
+                }],
+            )
+            .unwrap(),
+        ),
         StoreMutation::RecoverAfterRestart { now_millis: 1 },
     ]
 }

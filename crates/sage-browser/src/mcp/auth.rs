@@ -80,6 +80,7 @@ impl<P: BrowserCapability> BrowserMcpServer<P> {
         Ok(())
     }
 
+    #[cfg(windows)]
     pub(crate) fn supports_reconnect(&self) -> bool {
         self.reconnect_digest.is_some()
     }
