@@ -1193,3 +1193,17 @@ fn an_opencode_prompt_response_before_the_close_acknowledgement_settles_both() {
     assert!(has_turn(settled.events(), TurnState::Completed));
     assert!(acknowledged(&acknowledgement));
 }
+
+#[test]
+fn opencode_runtime_relative_uses_platform_native_separators() {
+    let profile = crate::profile_for("opencode").expect("opencode profile");
+    let requirement = profile.package_manifest.expect("opencode manifest");
+    let relative = super::runtime_relative(requirement).expect("runtime relative path");
+    let expected = std::path::PathBuf::from("node_modules")
+        .join(requirement.package_dir)
+        .join("bin")
+        .join("opencode.exe");
+    assert_eq!(relative.as_os_str(), expected.as_os_str());
+    #[cfg(windows)]
+    assert!(!relative.to_string_lossy().contains('/'));
+}

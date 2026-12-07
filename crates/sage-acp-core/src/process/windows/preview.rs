@@ -33,7 +33,8 @@ impl PreviewJobBoundary {
                     .process
                     .windows_job_active_process_limit,
             )
-            .map_err(|_| LaunchError::ContainmentFailure)?,
+            .map_err(|_| LaunchError::ContainmentFailure)?
+            .saturating_add(CONSOLE_HOST_PROCESSES),
             deadline,
         )
     }
@@ -91,7 +92,8 @@ impl PreviewLaunchRecovery {
             self.assigned,
             sage_core::limits::LIMITS
                 .process
-                .windows_job_active_process_limit,
+                .windows_job_active_process_limit
+                .saturating_add(u64::from(CONSOLE_HOST_PROCESSES)),
             Instant::now()
                 + Duration::from_millis(
                     sage_core::limits::PREVIEW_LIMITS.process_termination_deadline_ms,

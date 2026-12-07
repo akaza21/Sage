@@ -1,3 +1,5 @@
+use std::io::{ErrorKind, Write};
+
 use sage_core::limits::LIMITS;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +61,49 @@ impl OutboundFrame {
     }
 }
 
+pub(crate) fn write_json_line_blocking<W: Write>(
+    output: &mut W,
+    frame: &OutboundFrame,
+) -> FrameWriteOutcome {
+    let mut written = 0_usize;
+    for bytes in [frame.payload(), b"\n".as_slice()] {
+        let mut offset = 0_usize;
+        while offset < bytes.len() {
+            match output.write(&bytes[offset..]) {
+                Ok(0) => {
+                    return if written == 0 {
+                        FrameWriteOutcome::ZeroByteFailure
+                    } else {
+                        FrameWriteOutcome::DeliveryUnknown {
+                            bytes_written: written,
+                        }
+                    };
+                }
+                Ok(count) => {
+                    written += count;
+                    offset += count;
+                }
+                Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+                Err(_) => {
+                    return if written == 0 {
+                        FrameWriteOutcome::ZeroByteFailure
+                    } else {
+                        FrameWriteOutcome::DeliveryUnknown {
+                            bytes_written: written,
+                        }
+                    };
+                }
+            }
+        }
+    }
+    if output.flush().is_err() {
+        return FrameWriteOutcome::DeliveryUnknown {
+            bytes_written: written,
+        };
+    }
+    FrameWriteOutcome::Complete
+}
+
 fn validate_payload(payload: &[u8], class: OutboundFrameClass) -> Result<(), FrameWriteError> {
     if payload.is_empty() {
         return Err(FrameWriteError::Empty);
@@ -99,5 +144,85 @@ mod tests {
             OutboundFrame::new(b"{}\n".to_vec()).err(),
             Some(FrameWriteError::InvalidDelimiter)
         );
+    }
+
+    struct ScriptedWriter {
+        bytes: Vec<u8>,
+        fail_after: usize,
+        interrupt_once: bool,
+        fail_flush: bool,
+    }
+
+    impl Write for ScriptedWriter {
+        fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
+            if self.interrupt_once {
+                self.interrupt_once = false;
+                return Err(std::io::Error::new(ErrorKind::Interrupted, "interrupted"));
+            }
+            if self.bytes.len() >= self.fail_after {
+                return Err(std::io::Error::new(ErrorKind::BrokenPipe, "broken pipe"));
+            }
+            let count = buffer.len().min(self.fail_after - self.bytes.len());
+            self.bytes.extend_from_slice(&buffer[..count]);
+            Ok(count)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            if self.fail_flush {
+                return Err(std::io::Error::new(ErrorKind::BrokenPipe, "flush failed"));
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn blocking_writer_distinguishes_zero_byte_partial_flush_and_complete_writes() {
+        let frame = OutboundFrame::new(br#"{"id":1}"#.to_vec()).unwrap();
+        let mut zero = ScriptedWriter {
+            bytes: Vec::new(),
+            fail_after: 0,
+            interrupt_once: true,
+            fail_flush: false,
+        };
+        assert_eq!(
+            write_json_line_blocking(&mut zero, &frame),
+            FrameWriteOutcome::ZeroByteFailure
+        );
+
+        let mut partial = ScriptedWriter {
+            bytes: Vec::new(),
+            fail_after: 4,
+            interrupt_once: false,
+            fail_flush: false,
+        };
+        assert_eq!(
+            write_json_line_blocking(&mut partial, &frame),
+            FrameWriteOutcome::DeliveryUnknown { bytes_written: 4 }
+        );
+
+        let mut flush_fail = ScriptedWriter {
+            bytes: Vec::new(),
+            fail_after: usize::MAX,
+            interrupt_once: false,
+            fail_flush: true,
+        };
+        assert_eq!(
+            write_json_line_blocking(&mut flush_fail, &frame),
+            FrameWriteOutcome::DeliveryUnknown {
+                bytes_written: frame.wire_len(),
+            }
+        );
+
+        let mut complete = ScriptedWriter {
+            bytes: Vec::new(),
+            fail_after: usize::MAX,
+            interrupt_once: true,
+            fail_flush: false,
+        };
+        assert_eq!(
+            write_json_line_blocking(&mut complete, &frame),
+            FrameWriteOutcome::Complete
+        );
+        assert_eq!(complete.bytes, b"{\"id\":1}\n");
     }
 }

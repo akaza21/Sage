@@ -354,7 +354,7 @@ async fn observe_complete_exit(prepared: ExternalPrepared, deadline: FixtureDead
         )
         .unwrap();
     let expected = if correlated {
-        ("interrupted", "correlated")
+        ("failed", "correlated")
     } else {
         ("deliveryUnknown", "completeBytes")
     };
@@ -366,9 +366,9 @@ async fn observe_complete_exit(prepared: ExternalPrepared, deadline: FixtureDead
     super::oracle::assert_literal(
         fixture_case,
         if correlated {
-            serde_json::json!({"turn":"interrupted","deliveryUnknown":false})
+            serde_json::json!({"turn":state,"deliveryUnknown":state == "deliveryUnknown"})
         } else {
-            serde_json::json!({"turn":"deliveryUnknown","automaticReplay":after > before})
+            serde_json::json!({"turn":state,"automaticReplay":after > before})
         },
     );
     drop(reopened);

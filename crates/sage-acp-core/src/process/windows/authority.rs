@@ -83,7 +83,7 @@ impl TreeControl {
         Ok(WaitHandleObservation {
             process_id,
             image: process_image_path(process)?,
-            job_active_processes: self.0.job.active_processes(self.0.active_process_limit)?,
+            job_active_processes: self.0.job.active_processes(self.0.accounting_capacity())?,
             job_total_processes: self.0.job.total_processes()?,
         })
     }
@@ -249,7 +249,7 @@ impl TreeControl {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn active_processes(&self) -> Result<u32, LaunchError> {
-        self.0.job.active_processes(self.0.active_process_limit)
+        self.0.job.active_processes(self.0.accounting_capacity())
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -332,17 +332,22 @@ pub(super) struct CharacterizationObservationState {
 }
 
 impl TreeAuthority {
+    fn accounting_capacity(&self) -> u32 {
+        self.active_process_limit
+            .saturating_add(super::CONSOLE_HOST_PROCESSES)
+    }
+
     pub(super) fn converge_until(&self, deadline: Instant) -> Result<(), LaunchError> {
         let mut converged = locked(&self.convergence)?;
         if *converged {
             return Ok(());
         }
         wait_until(self.process.raw(), deadline)?;
-        if self.job.active_processes(self.active_process_limit)? != 0 {
+        let capacity = self.accounting_capacity();
+        if self.job.active_processes(capacity)? != 0 {
             self.job.terminate()?;
         }
-        self.job
-            .wait_for_zero(self.active_process_limit, deadline)?;
+        self.job.wait_for_zero(capacity, deadline)?;
         #[cfg(feature = "fixture")]
         {
             let observation = {

@@ -22,6 +22,7 @@ pub use ingress::StructuralError;
 pub use ingress::validate_structure;
 pub(crate) use ingress::validate_structure_with_catalog;
 pub use request_digest::{request_payload_digest, request_value_digest};
+pub(crate) use writer::write_json_line_blocking;
 pub use writer::{FrameWriteOutcome, OutboundFrame, OutboundFrameClass};
 
 #[cfg(test)]

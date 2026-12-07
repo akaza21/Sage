@@ -76,6 +76,8 @@ type ActivityDriver = ProcessAdapterDriver<
     FixtureTreeLease,
 >;
 
+const ROOT_JOB_PROCESSES: u32 = 2;
+
 enum ActivityOutcome {
     Child { new_tree: bool },
     Foreign { protocol_violation: bool },
@@ -165,7 +167,10 @@ async fn run_path_bound_activity(case_id: &'static str) -> serde_json::Value {
             "fixture child activity",
         ));
         assert_eq!(fixture.activity_count(), 1);
-        assert_eq!(retained_control.active_processes().unwrap(), 1);
+        assert_eq!(
+            retained_control.active_processes().unwrap(),
+            ROOT_JOB_PROCESSES
+        );
         let new_tree = scheduler
             .active()
             .is_none_or(|allocation| allocation.tree != owner);
@@ -187,7 +192,10 @@ async fn run_path_bound_activity(case_id: &'static str) -> serde_json::Value {
         .await
         .expect("foreign-parent fixture frame timed out")
         .unwrap();
-        assert_eq!(retained_control.active_processes().unwrap(), 1);
+        assert_eq!(
+            retained_control.active_processes().unwrap(),
+            ROOT_JOB_PROCESSES
+        );
         clock.set(100);
         let zero_started = Instant::now();
         let error = tokio::time::timeout(

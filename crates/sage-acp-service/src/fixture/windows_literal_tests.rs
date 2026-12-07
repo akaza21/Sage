@@ -29,6 +29,8 @@ use super::{
     test_support::{FixtureDeadline, launch_with_deadline},
 };
 
+const CONSOLE_HOST_PROCESSES: u32 = 1;
+
 #[test]
 #[cfg_attr(
     not(feature = "e2e"),
@@ -37,7 +39,7 @@ use super::{
 fn windows_descendant_exact_literal_observer() {
     let (_pool, tree, deadline) = launch_case("descendants-exact-32", 1);
     let (mut stdin, _stdout, control) = tree.into_parts();
-    wait_for_active_processes(&control, 33, deadline);
+    wait_for_active_processes(&control, 33 + CONSOLE_HOST_PROCESSES, deadline);
     let cancel = OutboundFrame::new(br#"{"jsonrpc":"2.0","method":"cancel"}"#.to_vec()).unwrap();
     assert_eq!(stdin.write_frame(&cancel), FrameWriteOutcome::Complete);
     stdin.close();
@@ -61,8 +63,12 @@ fn windows_descendant_exact_literal_observer() {
 fn windows_job_exact_literal_observer() {
     let (pool, tree, deadline) = launch_case("windows-job-processes-33", 2);
     let (_stdin, _stdout, control) = tree.into_parts();
-    wait_for_active_processes(&control, 129, deadline);
-    let active = control.active_processes().unwrap();
+    wait_for_active_processes(&control, 129 + CONSOLE_HOST_PROCESSES, deadline);
+    let active = control
+        .active_processes()
+        .unwrap()
+        .checked_sub(CONSOLE_HOST_PROCESSES)
+        .unwrap();
     let descendant_ledger = pool.usage().1;
     let (_, _zero) = control
         .terminate_zero(TreeExit::Cancelled)
@@ -110,7 +116,11 @@ fn windows_job_overflow_literal_observer() {
     let (_stdin, _stdout, control) = tree.into_parts();
     let descendant_maximum = pool.usage().1;
     let (exit, _zero) = control.wait_zero_within(deadline.tree()).unwrap();
-    let job_maximum = control.total_processes().unwrap();
+    let job_maximum = control
+        .total_processes()
+        .unwrap()
+        .checked_sub(CONSOLE_HOST_PROCESSES)
+        .unwrap();
     let accepted = matches!(exit, TreeExit::Exited { code: Some(0) });
     let tree_must_exit = control.active_processes().unwrap() == 0;
 
