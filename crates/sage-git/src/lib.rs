@@ -1,14 +1,3 @@
-//! Git for a Project's roots: the bounded, contained Git CLI runner and its
-//! budgets, the repository config admission that refuses programs a
-//! repository's own config names, and the Source Control reads and mutations
-//! built on it (status, diffs, history, branches, remotes, commits, conflicts
-//! and sequences).
-//!
-//! Invariant: this crate never imports Tauri, never takes `AppState` and
-//! holds no `#[tauri::command]`. The `repository_*_commands` modules in the
-//! app read the active Project and call the functions here with explicit
-//! arguments. Every Git process starts in `process`, inside its containment.
-
 pub mod batch;
 pub mod branch_create;
 pub mod branch_delete;
@@ -40,6 +29,7 @@ pub mod remote_transport;
 mod remotes;
 pub mod revert;
 pub mod sequence_abort;
+mod sequence_continue;
 mod status;
 mod status_cache;
 pub mod summary;
@@ -132,7 +122,6 @@ mod tests {
             ],
         );
 
-        // Plain Git runs the driver: the sentinel is a live execution witness.
         git(&root, &["diff", "--", "notes.txt"]);
         assert!(sentinel.exists());
         fs::remove_file(&sentinel).unwrap();

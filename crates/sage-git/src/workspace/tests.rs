@@ -1,6 +1,5 @@
 use std::{
     fs,
-    path::Path,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -12,20 +11,7 @@ use uuid::Uuid;
 
 use super::*;
 
-fn git(root: &Path, args: &[&str]) -> String {
-    let output = crate::process::fixture_git()
-        .arg("-C")
-        .arg(root)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout).unwrap()
-}
+use crate::test_fixture::{git, git_stdout};
 
 #[test]
 fn pre_spawn_root_rebind_never_redirects_child_path_resolution() {
@@ -38,11 +24,13 @@ fn pre_spawn_root_rebind_never_redirects_child_path_resolution() {
     fs::write(root.join("tracked.txt"), "first\n").unwrap();
     git(&root, &["add", "--", "tracked.txt"]);
     git(&root, &["commit", "-q", "-m", "first"]);
-    let first = git(&root, &["rev-parse", "HEAD"]).trim().to_owned();
-    let branch = git(&root, &["symbolic-ref", "HEAD"]).trim().to_owned();
+    let first = git_stdout(&root, &["rev-parse", "HEAD"]).trim().to_owned();
+    let branch = git_stdout(&root, &["symbolic-ref", "HEAD"])
+        .trim()
+        .to_owned();
     fs::write(root.join("tracked.txt"), "second\n").unwrap();
     git(&root, &["commit", "-qam", "second"]);
-    let second = git(&root, &["rev-parse", "HEAD"]).trim().to_owned();
+    let second = git_stdout(&root, &["rev-parse", "HEAD"]).trim().to_owned();
     git(&root, &["update-ref", &branch, &first, &second]);
     let workspace = Workspace::open("project-a", "root-a", &root).unwrap();
     let moved = base.join("original");
@@ -83,11 +71,14 @@ fn pre_spawn_root_rebind_never_redirects_child_path_resolution() {
 
     if swapped.load(Ordering::SeqCst) {
         assert!(matches!(result, Err(AppError::GitEffectUnknown(_))));
-        assert_eq!(git(&moved, &["rev-parse", "HEAD"]).trim(), second);
-        assert_eq!(git(&root, &["log", "-1", "--format=%s"]), "replacement\n");
+        assert_eq!(git_stdout(&moved, &["rev-parse", "HEAD"]).trim(), second);
+        assert_eq!(
+            git_stdout(&root, &["log", "-1", "--format=%s"]),
+            "replacement\n"
+        );
     } else {
         crate::ensure_success(&result.unwrap()).unwrap();
-        assert_eq!(git(&root, &["rev-parse", "HEAD"]).trim(), second);
+        assert_eq!(git_stdout(&root, &["rev-parse", "HEAD"]).trim(), second);
     }
     fs::remove_dir_all(base).unwrap();
 }
@@ -124,7 +115,6 @@ fn pre_spawn_root_rebind_never_runs_the_replacement_repository_config() {
             git(&hook_root, &["add", "--", ".gitattributes", "a.txt"]);
             git(&hook_root, &["commit", "-q", "-m", "replacement"]);
             git(&hook_root, &["config", "filter.sentinel.clean", &filter]);
-            // Same size as the committed content, so status has to hash it.
             fs::write(hook_root.join("a.txt"), "b\n").unwrap();
         }
     });
@@ -188,11 +178,6 @@ fn moving_a_linked_worktree_never_reaches_a_neighbouring_git_dir() {
     );
 
     let workspace = Workspace::open("project-a", "root-a", &linked).unwrap();
-    // Same size, newer mtime: any status must read the file through the clean
-    // filter. Without this, Windows (no inode in the index stat) can find the
-    // checkout clean and never run the neighbouring repository's filter, so
-    // neither assert below would mean anything. A different size would not
-    // do: Git reports a size change as modified without filtering.
     fs::write(linked.join("a.txt"), "b\n").unwrap();
     fs::File::options()
         .write(true)
@@ -204,7 +189,6 @@ fn moving_a_linked_worktree_never_reaches_a_neighbouring_git_dir() {
     let swapped = Arc::new(AtomicBool::new(false));
     let (hook_from, hook_to, hook_swapped) = (linked.clone(), moved.clone(), Arc::clone(&swapped));
     let policy = GitProcessPolicy::read(Duration::from_secs(3)).with_before_spawn_hook(move || {
-        // On Windows the retained root handles make the move fail.
         hook_swapped.store(fs::rename(&hook_from, &hook_to).is_ok(), Ordering::SeqCst);
     });
 
@@ -217,9 +201,6 @@ fn moving_a_linked_worktree_never_reaches_a_neighbouring_git_dir() {
             policy,
         ));
 
-    // Admission pins Git to the worktree's `.git` file, whose absolute target
-    // names the safe repository's git dir, so a moved worktree never reaches
-    // the neighbouring one.
     assert!(!sentinel.exists(), "the neighbouring git dir's filter ran");
     if !swapped.load(Ordering::SeqCst) {
         fs::rename(&linked, &moved).unwrap();
@@ -328,11 +309,13 @@ fn post_update_ref_rebind_remains_effect_unknown_and_never_targets_replacement()
     fs::write(root.join("tracked.txt"), "first\n").unwrap();
     git(&root, &["add", "--", "tracked.txt"]);
     git(&root, &["commit", "-q", "-m", "first"]);
-    let first = git(&root, &["rev-parse", "HEAD"]).trim().to_owned();
-    let branch = git(&root, &["symbolic-ref", "HEAD"]).trim().to_owned();
+    let first = git_stdout(&root, &["rev-parse", "HEAD"]).trim().to_owned();
+    let branch = git_stdout(&root, &["symbolic-ref", "HEAD"])
+        .trim()
+        .to_owned();
     fs::write(root.join("tracked.txt"), "second\n").unwrap();
     git(&root, &["commit", "-qam", "second"]);
-    let second = git(&root, &["rev-parse", "HEAD"]).trim().to_owned();
+    let second = git_stdout(&root, &["rev-parse", "HEAD"]).trim().to_owned();
     git(&root, &["update-ref", &branch, &first, &second]);
     let workspace = Workspace::open("project-a", "root-a", &root).unwrap();
     let moved = base.join("original");
@@ -369,8 +352,11 @@ fn post_update_ref_rebind_remains_effect_unknown_and_never_targets_replacement()
     };
 
     assert!(matches!(error, AppError::GitEffectUnknown(_)));
-    assert_eq!(git(&moved, &["rev-parse", "HEAD"]).trim(), second);
-    assert_eq!(git(&root, &["log", "-1", "--format=%s"]), "replacement\n");
+    assert_eq!(git_stdout(&moved, &["rev-parse", "HEAD"]).trim(), second);
+    assert_eq!(
+        git_stdout(&root, &["log", "-1", "--format=%s"]),
+        "replacement\n"
+    );
     fs::remove_dir_all(base).unwrap();
 }
 

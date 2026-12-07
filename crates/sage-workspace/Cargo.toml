@@ -49,3 +49,7 @@ default = []
 # Test-only helpers the app's tests use. Enabled only from
 # `[dev-dependencies]`, never from `[dependencies]`.
 test-support = []
+
+[[test]]
+name = "search_budget"
+harness = false

@@ -4,9 +4,7 @@ use std::time::Duration;
 use sage_core::error::{AppError, AppResult};
 use tauri::State;
 
-use crate::repository_mutation_common::{
-    GitCommandLabels, admit_root, check_root_identity, command_error, effect_unknown_error,
-};
+use super::repository_mutation_common::{GitCommandLabels, command_error, run_on_admitted_root};
 use crate::state::AppState;
 use sage_domain::file_operations::{
     GitFileMutationCommandError, GitRepositoryCommitRequest, GitRepositoryCommitResult,
@@ -71,31 +69,28 @@ async fn commit_git_repository_inner_with_policy_override(
     expected_transition_epoch: u64,
     process_policy: Option<sage_git::process::GitProcessPolicy>,
 ) -> AppResult<GitRepositoryCommitResult> {
-    check_root_identity(&request.project_id, &request.root_id, &LABELS)?;
-    let message = sage_git::commit::normalize_message(&request.message)?;
-    let admitted = admit_root(
-        state,
+    super::repository_mutation_common::check_root_identity(
         &request.project_id,
         &request.root_id,
+        &LABELS,
+    )?;
+    let message = sage_git::commit::normalize_message(&request.message)?;
+    run_on_admitted_root(
+        state,
+        request.project_id,
+        request.root_id,
         expected_transition_epoch,
         &LABELS,
+        |workspace| async move {
+            match process_policy {
+                Some(policy) => {
+                    sage_git::commit::commit_staged_with_policy(&workspace, &message, policy).await
+                }
+                None => sage_git::commit::commit_staged(&workspace, &message).await,
+            }
+        },
     )
-    .await?;
-    let workspace = &admitted.workspace;
-    let commit_result = match process_policy {
-        Some(policy) => {
-            sage_git::commit::commit_staged_with_policy(workspace, &message, policy).await
-        }
-        None => sage_git::commit::commit_staged(workspace, &message).await,
-    };
-    let error = effect_unknown_error(commit_result, &LABELS)?;
-    Ok(GitRepositoryCommitResult {
-        project_id: request.project_id,
-        root_id: request.root_id,
-        transition_epoch: *admitted.transition_epoch,
-        repositories: sage_git::index_status::index_project_status(admitted.repository_roots).await,
-        error,
-    })
+    .await
 }
 
 #[cfg(test)]

@@ -1,9 +1,10 @@
-use sage_core::error::{AppError, AppResult};
+use sage_core::error::AppResult;
 
-use crate::{budget, conflict};
+use crate::{
+    budget,
+    sequence_continue::{Sequence, continue_sequence},
+};
 use sage_workspace::Workspace;
-
-const MAX_GIT_MUTATION_OUTPUT_BYTES: usize = 64 * 1024;
 
 pub async fn continue_revert(workspace: &Workspace) -> AppResult<()> {
     continue_revert_with_policy(
@@ -17,55 +18,7 @@ pub(crate) async fn continue_revert_with_policy(
     workspace: &Workspace,
     process_policy: crate::GitProcessPolicy,
 ) -> AppResult<()> {
-    if !matches!(
-        crate::workspace::repository_boundary(workspace).await?,
-        crate::RepositoryBoundary::Exact
-    ) {
-        return Err(AppError::InvalidRequest(
-            "Continue revert requires a Project root that equals the repository top level".into(),
-        ));
-    }
-    if !conflict::revert_in_progress(workspace).await? {
-        return Err(AppError::InvalidRequest(
-            "Continue revert requires an in-progress revert".into(),
-        ));
-    }
-    if conflict::merge_in_progress(workspace).await?
-        || conflict::rebase_in_progress(workspace).await?
-        || conflict::cherry_pick_in_progress(workspace).await?
-    {
-        return Err(AppError::InvalidRequest(
-            "Continue revert cannot run during an in-progress merge, rebase, or cherry-pick".into(),
-        ));
-    }
-    let unmerged =
-        crate::workspace::run_git(workspace, &["ls-files", "--unmerged", "-z"], 1).await?;
-    crate::ensure_success(&unmerged)?;
-    if !unmerged.stdout.is_empty() || unmerged.stdout_truncated {
-        return Err(AppError::InvalidRequest(
-            "Continue revert requires resolved conflicts".into(),
-        ));
-    }
-    let editor_command = conflict::NOOP_GIT_EDITOR;
-    let editor = format!("core.editor={editor_command}");
-    let sequence = format!("sequence.editor={editor_command}");
-    let output = crate::cli::run_git_with_policy(
-        workspace.root(),
-        &[
-            "-c",
-            editor.as_str(),
-            "-c",
-            sequence.as_str(),
-            "-c",
-            "commit.gpgSign=false",
-            "revert",
-            "--continue",
-        ],
-        MAX_GIT_MUTATION_OUTPUT_BYTES,
-        process_policy,
-    )
-    .await?;
-    crate::ensure_success(&output)
+    continue_sequence(workspace, Sequence::Revert, process_policy).await
 }
 
 #[cfg(test)]
@@ -80,7 +33,7 @@ mod tests {
     };
     use sage_workspace::Workspace;
 
-    use crate::test_fixture::git;
+    use crate::{conflict, test_fixture::git};
 
     fn conflicted(path: &str) -> FileChange {
         FileChange {

@@ -28,6 +28,7 @@ import {
   isRustTestPath,
   rustProductionCode,
   rustTestOnlyFiles,
+  splitRustTestItems,
 } from "./lib/rust-source.mjs";
 
 const reviewedSpawnModules = new Map([
@@ -768,12 +769,17 @@ for (const file of productionFiles) {
       fail(`${file} contains forbidden ${description}.`);
     }
   }
-  // Rust commonly keeps unit tests in a cfg-gated child module. Those lines
-  // are not linked into production and should not mask an oversized runtime
-  // module; the runtime portion remains subject to the same budget.
   const productionSource = file.endsWith(".rs")
-    ? source.split(/\r?\n#\[cfg\(test\)\]\r?\nmod tests \{/u, 1)[0]
+    ? splitRustTestItems(source).production
     : source;
+  if (
+    file.endsWith(".rs") &&
+    /\bmpsc::channel\s*\(\s*\)/u.test(rustProductionCode(source))
+  ) {
+    fail(
+      `${file} contains forbidden unbounded std MPSC channel (use mpsc::sync_channel).`,
+    );
+  }
   const lineCount = productionLineCount(productionSource);
   const normalizedFile = file.split(path.sep).join("/");
   const exception = productionLineExceptions.get(normalizedFile);

@@ -1,24 +1,9 @@
-use std::{fs, path::Path, time::Duration};
+use std::{fs, time::Duration};
 
 use sage_process::process_tree::MAX_PARALLEL_JOBS;
 
 use super::{GitProcessPolicy, repository_config, run};
-
-fn git(root: &Path, args: &[&str]) {
-    let status = crate::process::fixture_git()
-        .arg("-C")
-        .arg(root)
-        .args([
-            "-c",
-            "user.name=Sage Test",
-            "-c",
-            "user.email=sage@example.invalid",
-        ])
-        .args(args)
-        .status()
-        .unwrap();
-    assert!(status.success(), "git {args:?} failed");
-}
+use crate::test_fixture::git;
 
 const FILES: usize = 160;
 
@@ -27,6 +12,8 @@ fn wide_switch(workers: Option<&str>) -> Vec<String> {
     fs::create_dir(&root).unwrap();
     git(&root, &["init", "-q", "-b", "main"]);
     git(&root, &["config", "core.autocrlf", "false"]);
+    git(&root, &["config", "user.name", "Sage Test"]);
+    git(&root, &["config", "user.email", "sage@example.invalid"]);
     for index in 0..FILES {
         fs::write(root.join(format!("f{index:03}.txt")), b"main\n").unwrap();
     }
@@ -41,7 +28,6 @@ fn wide_switch(workers: Option<&str>) -> Vec<String> {
     if let Some(workers) = workers {
         git(&root, &["config", "checkout.workers", workers]);
     }
-    // Parallel checkout applies from the first changed file.
     git(&root, &["config", "checkout.thresholdForParallelism", "1"]);
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -74,9 +60,6 @@ fn wide_switch(workers: Option<&str>) -> Vec<String> {
     cached
 }
 
-/// `checkout.workers=32` starts one worker per slot as soon as enough files
-/// change. Under the job, Sage's cap must win, or the tree's process limit
-/// makes Git abort the switch.
 #[test]
 fn a_wide_parallel_checkout_succeeds_inside_the_job() {
     assert!(wide_switch(Some("32")).contains(&format!("checkout.workers={MAX_PARALLEL_JOBS}")));

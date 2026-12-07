@@ -2,6 +2,7 @@ use sage_core::error::{AppError, AppResult};
 use serde::Deserialize;
 use tauri::State;
 
+use super::repository_mutation_common::{GitCommandLabels, admit_project as admit_active_project};
 use crate::project_registry::ProjectRegistryStore;
 use crate::state::AppState;
 use sage_domain::{
@@ -11,6 +12,12 @@ use sage_domain::{
 };
 use sage_git::discovery::{self, MAX_REPOSITORIES_PER_PROJECT};
 use sage_workspace::Workspace;
+
+const LABELS: GitCommandLabels<'static> = GitCommandLabels {
+    subject: "repository command",
+    requested: "repository command",
+    outcome: "repository command",
+};
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -261,22 +268,7 @@ async fn admit_project(
     project_id: &str,
     expected_transition_epoch: u64,
 ) -> AppResult<u64> {
-    let transition_epoch = state.project_transitions.lock().await;
-    if *transition_epoch != expected_transition_epoch {
-        return Err(AppError::InvalidRequest(
-            "Project changed before the requested repository command".into(),
-        ));
-    }
-    let active = state
-        .database
-        .active_project_id()?
-        .ok_or_else(|| AppError::InvalidRequest("no Project is active".into()))?;
-    if active != project_id {
-        return Err(AppError::InvalidRequest(
-            "repository command does not belong to the active Project".into(),
-        ));
-    }
-    Ok(*transition_epoch)
+    Ok(*admit_active_project(state, project_id, expected_transition_epoch, &LABELS).await?)
 }
 
 fn nested_workspace(
@@ -376,23 +368,12 @@ mod tests {
     use super::*;
     use crate::project_registry::create::ProjectCreateStore;
     use crate::workbench::persistence::store::WorkbenchStore;
-    use std::{fs, path::Path};
+    use std::fs;
 
     use uuid::Uuid;
 
     use crate::state::AppState;
-
-    fn git(root: &Path, args: &[&str]) {
-        assert!(
-            sage_git::process::fixture_git()
-                .arg("-C")
-                .arg(root)
-                .args(args)
-                .status()
-                .unwrap()
-                .success()
-        );
-    }
+    use sage_git::test_fixture::git;
 
     fn fixture() -> (AppState, String, String, std::path::PathBuf) {
         let base = std::env::temp_dir().join(format!("sage-nested-ref-{}", Uuid::new_v4()));
