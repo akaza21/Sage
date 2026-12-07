@@ -167,7 +167,7 @@ mod tests {
     fn set_ui_appearance_accepts_multi_webview_hosts() {
         let source = include_str!("settings.rs");
         let signature = source
-            .split_once("pub async fn set_ui_appearance(")
+            .split_once("pub(crate) async fn set_ui_appearance(")
             .unwrap()
             .1
             .split_once(')')
