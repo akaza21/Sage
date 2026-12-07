@@ -64,7 +64,7 @@ for (const width of [1888, 720, 480]) {
       await page.evaluate(async (profile) => {
         const { useWorkbenchStore } = await import("/src/app/store.ts");
         const { acpProjectionStoreFor } =
-          await import("/src/app/acpProjectionRegistry.ts");
+          await import("/src/app/acp/acpProjectionRegistry.ts");
         const state = useWorkbenchStore.getState();
         const chat = state.tabs.find((tab) => tab.kind === "chat")!;
         const harnessId =
@@ -318,7 +318,7 @@ const toolbarStates = {
     install: async () => {
       const { useWorkbenchStore } = await import("/src/app/store.ts");
       const { acpProjectionStoreFor } =
-        await import("/src/app/acpProjectionRegistry.ts");
+        await import("/src/app/acp/acpProjectionRegistry.ts");
       const chat = useWorkbenchStore
         .getState()
         .tabs.find((tab) => tab.kind === "chat")!;

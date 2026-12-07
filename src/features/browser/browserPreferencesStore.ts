@@ -101,3 +101,7 @@ export function useShowFullUrl(): boolean {
   useEffect(ensureBrowserPreferences, []);
   return useBrowserPreferencesStore((state) => state.preferences.showFullUrl);
 }
+
+/** The downloads panel, loaded only when a settings row or popover opens it. */
+export const loadBrowserDownloadsPanel = () =>
+  import("./BrowserDownloadsPanel");

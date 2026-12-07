@@ -1,5 +1,5 @@
 import type { TabKind } from "../../domain/chat";
-import type { ResourceRef } from "../../domain/workbench";
+import type { ResourceRef } from "../../domain/resource";
 
 export const WORKBENCH_WINDOW_MODES = ["agent", "editor"] as const;
 

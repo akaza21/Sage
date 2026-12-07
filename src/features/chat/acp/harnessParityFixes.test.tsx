@@ -6,11 +6,11 @@ import type {
   AcpItem,
   ToolPresentation,
 } from "../../../domain/acp";
-import { projectRecentAgents } from "../../../workbench/agentArtifactTabPresentation";
+import { projectRecentAgents } from "../../../shell/artifacts/agentArtifactTabPresentation";
 import { AcpChatPresentation } from "./AcpChatPresentation";
 import { page, textItem } from "./acpProjection.fixture";
-import { ToolItem } from "./ToolItem";
-import { TurnActivityItem } from "./TurnActivityItem";
+import { ToolItem } from "./activity/ToolItem";
+import { TurnActivityItem } from "./activity/TurnActivityItem";
 
 function makeTool(
   id: string,

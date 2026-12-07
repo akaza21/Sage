@@ -1,5 +1,5 @@
 import { isConflictedChange } from "./gitMutation";
-import type { RootRepositoryStatus } from "./workbench";
+import type { RootRepositoryStatus } from "./repository";
 
 export const MAX_GIT_COMMIT_MESSAGE_BYTES = 8_192;
 

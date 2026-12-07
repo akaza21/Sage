@@ -3,16 +3,18 @@ import type {
   ChatLifecycleRequest,
   MoveChatRequest,
   PinChatRequest,
-  CreateProjectFileRequest,
-  CreateProjectFolderRequest,
-  FileDiff,
   ProjectLayoutRequest,
   RenameChatRequest,
+  SimulatorTurnResult,
+} from "../../../src/domain/chat";
+import type { FileDiff } from "../../../src/domain/editor";
+import type {
+  CreateProjectFileRequest,
+  CreateProjectFolderRequest,
   ProjectSwitchRequest,
   ProjectTransitionResult,
-  ResourceRef,
-  SimulatorTurnResult,
-} from "../../../src/domain/workbench";
+} from "../../../src/domain/project";
+import type { ResourceRef } from "../../../src/domain/resource";
 import {
   archiveChatLayout,
   restoreChatLayout,

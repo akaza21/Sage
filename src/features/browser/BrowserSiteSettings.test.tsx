@@ -26,9 +26,10 @@ vi.mock("../../ports/nativeBrowserPort", () => ({
   browserSiteSettingReset: (origin: string, kind: string) =>
     reset(origin, kind),
 }));
-vi.mock("@tauri-apps/api/event", () => ({
-  listen: vi.fn(async () => () => undefined),
-}));
+vi.mock("@tauri-apps/api/event", async () => {
+  const { createNativeEventMock } = await import("../../test/__tests__/tauri");
+  return { listen: createNativeEventMock().listen };
+});
 
 import { BrowserSiteSettings } from "./BrowserSiteSettings";
 import {

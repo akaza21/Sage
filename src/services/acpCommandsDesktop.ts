@@ -11,12 +11,12 @@ import {
   isCommandSource,
   type AcpCommandPanel,
   type AcpCommandSource,
-} from "../domain/acpCommand";
+} from "../domain/acp/acpCommand";
 import { safeAcpMutationResponse } from "./acpDesktopResponses";
 import {
   isCommandPlacement,
   type AcpCommandPlacement,
-} from "../domain/acpCommandPlacement";
+} from "../domain/acp/acpCommandPlacement";
 
 export type { AcpCommandSource };
 

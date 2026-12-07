@@ -241,7 +241,7 @@ test("a prompt that ran a listed command shows the command beside what was typed
   await settleChatProjections(page);
   await page.evaluate(async () => {
     const [{ acpProjectionStoreFor }, ids] = await Promise.all([
-      import("/src/app/acpProjectionRegistry.ts"),
+      import("/src/app/acp/acpProjectionRegistry.ts"),
       import("/tests/ui/fixtures/visualFixtureIds.ts"),
     ]);
     const chatId = document.querySelector<HTMLElement>(
@@ -300,7 +300,7 @@ test("a /review that named its target shows the command and the target", async (
   await settleChatProjections(page);
   await page.evaluate(async () => {
     const [{ acpProjectionStoreFor }, ids] = await Promise.all([
-      import("/src/app/acpProjectionRegistry.ts"),
+      import("/src/app/acp/acpProjectionRegistry.ts"),
       import("/tests/ui/fixtures/visualFixtureIds.ts"),
     ]);
     const chatId = document.querySelector<HTMLElement>(
@@ -399,7 +399,7 @@ test("a typed terminal-only command offers copy, text and a focused terminal wit
     ] = await Promise.all([
       import("/src/services/acpCommandsDesktop.ts"),
       import("/src/services/acpDesktop.ts"),
-      import("/src/app/sessionAccessModeStore.ts"),
+      import("/src/app/chat/sessionAccessModeStore.ts"),
     ]);
     useSessionAccessModeStore.setState({ ready: true });
     const sent: string[] = [];

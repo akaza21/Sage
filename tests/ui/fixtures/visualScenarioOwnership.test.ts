@@ -11,16 +11,17 @@ import { createElement, StrictMode } from "react";
 import {
   acpProjectionStoreFor,
   clearAcpProjectionRegistry,
-} from "../../../src/app/acpProjectionRegistry";
+} from "../../../src/app/acp/acpProjectionRegistry";
 import { useWorkbenchStore } from "../../../src/app/store";
 import { getWorkbenchPorts } from "../simulator/workbenchRuntime";
 import { acpDesktop } from "../../../src/services/acpDesktop";
-import { ActiveEditorCanvas } from "../../../src/workbench/ActiveEditorCanvas";
-import { AgentArtifactPane } from "../../../src/workbench/AgentArtifactPane";
-import { AgentChatPanes } from "../../../src/workbench/AgentChatPanes";
-import { AcpChatProjection } from "../../../src/features/chat/acp/AcpChatProjection";
-import { Workbench } from "../../../src/workbench/Workbench";
+import { ActiveEditorCanvas } from "../../../src/shell/ActiveEditorCanvas";
+import { AgentArtifactPane } from "../../../src/shell/artifacts/AgentArtifactPane";
+import { AgentChatPanes } from "../../../src/shell/agent/AgentChatPanes";
+import { AcpChatProjection } from "../../../src/features/chat/acp/projection/AcpChatProjection";
+import { Workbench } from "../../../src/shell/Workbench";
 import {
+  activeBrowseSessionCount,
   applyBrowseIntent,
   browseSessionForOwner,
   clearBrowseSessions,
@@ -59,7 +60,7 @@ import {
 import { fixtureTabs, visualSnapshotDiffRef } from "./visualDocumentFixtures";
 import { applyVisualWorkbenchState } from "./visualWorkbenchState";
 import { VISUAL_PREVIEW_URL } from "./visualPreviewFixture";
-import { useAcpChatProjection } from "../../../src/features/chat/acp/useAcpChatProjection";
+import { useAcpChatProjection } from "../../../src/features/chat/acp/projection/useAcpChatProjection";
 import { settleLazyModules } from "../../../src/test/settleLazyModules";
 
 const initialState = useWorkbenchStore.getState();
@@ -593,6 +594,7 @@ describe("visual scenario surface ownership", () => {
     const owner = harnessBrowseOwner();
     if (!owner) throw new Error("Preview fixture browse owner was absent.");
     expect(browseSessionForOwner(owner)?.href).toBe(VISUAL_PREVIEW_URL);
+    expect(activeBrowseSessionCount()).toBe(1);
   });
 
   it("keeps Preview selected when a late Chat subscription replays its StrictMode cleanup (R3-13)", async () => {

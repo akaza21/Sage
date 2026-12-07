@@ -12,11 +12,11 @@ import {
   preferredAvailableHarness,
   preferredModelId,
 } from "../../../domain/harness";
-import type { HarnessDefinition } from "../../../domain/workbench";
+import type { HarnessDefinition } from "../../../domain/harness";
 import { safeFailure } from "../../../services/acpDesktopCommand";
 import { acpHarnessDesktop } from "../../../services/acpHarnessDesktop";
 import { desktop } from "../../../services/desktop";
-import { accountChange } from "../../../app/harnessAuth";
+import { accountChange } from "./harnessAuth";
 import {
   cachedHarnessModels,
   harnessModelIdentity,
@@ -25,7 +25,7 @@ import {
 import {
   matchesProjectIntent,
   nextProjectGeneration,
-} from "../../../app/projectIntent";
+} from "../../../app/project/projectIntent";
 import type { WorkbenchState } from "../../../app/storeTypes";
 import type { HarnessSlice } from "./types";
 

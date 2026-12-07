@@ -1,25 +1,23 @@
 import { useEffect, useState } from "react";
 
-import { useFilesSlice, useWorkbenchStore } from "../../app/store";
+import { useFilesSlice } from "../../app/store";
+import { useFilesWorkbench } from "./state/selectors";
 import { errorMessage } from "../../domain/errors";
 import {
   parentResource,
   resourceKey,
   sameResource,
 } from "../../domain/resourceIdentity";
-import {
-  ABSENT_FINGERPRINT,
-  type EditorDocument,
-  type ResourceRef,
-} from "../../domain/workbench";
+import { ABSENT_FINGERPRINT, type EditorDocument } from "../../domain/editor";
+import type { ResourceRef } from "../../domain/resource";
 import { Notice } from "../../ui/Notice";
 import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";
-import { contentText } from "./editorContent";
-import { requestEditorFocus } from "./editorFocusRequest";
+import { contentText } from "./editor/editorContent";
+import { requestEditorFocus } from "./editor/editorFocusRequest";
 import "./editor-conflict-notice.css";
 
 // Prefetched once the banner is up, so a press rarely waits for it.
-const loadActions = () => import("../../app/editorConflictActions");
+const loadActions = () => import("./state/editorConflictActions");
 type ConflictAction = (
   actions: Awaited<ReturnType<typeof loadActions>>,
 ) => Promise<unknown>;
@@ -39,7 +37,7 @@ function useConflictAction() {
           if (resolved === true && focus) requestEditorFocus(focus);
         },
         (error: unknown) =>
-          useWorkbenchStore.setState({ error: errorMessage(error) }),
+          useFilesWorkbench.setState({ error: errorMessage(error) }),
       )
       .finally(() => setPending(false));
   };
@@ -73,7 +71,7 @@ export default function FileConflictNotice({
   editable: boolean;
 }) {
   const editor = useFilesSlice((state) => state.activeEditor);
-  const busy = useWorkbenchStore(
+  const busy = useFilesWorkbench(
     (state) =>
       state.projectTransitioning ||
       (state.activeEditor?.phase === "ready" && state.activeEditor.saving),
@@ -86,7 +84,7 @@ export default function FileConflictNotice({
   const deletedKey = conflict?.kind === "deleted" ? key : null;
   useEffect(() => {
     if (!deletedKey) return;
-    const state = useWorkbenchStore.getState();
+    const state = useFilesWorkbench.getState();
     void state.loadDirectory(parentResource(document.resource), true);
     void state.refreshRepository();
     // Once per deletion of this File.
@@ -142,7 +140,7 @@ export default function FileConflictNotice({
                 disabled={off}
                 title="Revert file: drop your changes and load the file from disk"
                 onClick={() => {
-                  useWorkbenchStore.setState({ editorCompareKey: null });
+                  useFilesWorkbench.setState({ editorCompareKey: null });
                   run(
                     (a) => a.reloadActiveEditor(ready.resource),
                     ready.resource,
@@ -162,7 +160,7 @@ export default function FileConflictNotice({
                   : "Keep your version; saving writes it over the file on disk"
               }
               onClick={() => {
-                useWorkbenchStore.setState({ editorCompareKey: null });
+                useFilesWorkbench.setState({ editorCompareKey: null });
                 run(
                   (a) => a.keepActiveEditorBuffer(ready.resource),
                   ready.resource,
@@ -180,7 +178,7 @@ export default function FileConflictNotice({
                 aria-pressed={comparing}
                 title="Compare the file on disk with your version"
                 onClick={() =>
-                  useWorkbenchStore.setState({
+                  useFilesWorkbench.setState({
                     editorCompareKey: comparing ? null : compare,
                   })
                 }
@@ -222,7 +220,7 @@ function CloseButton({
       disabled={busy}
       title="Close the file without saving"
       onClick={() => {
-        const tabId = useWorkbenchStore.getState().activeTabId;
+        const tabId = useFilesWorkbench.getState().activeTabId;
         if (tabId) {
           run((a) => a.closeEditorWithoutSaving(tabId));
         }

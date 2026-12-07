@@ -2,14 +2,14 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
 
-const workbench = "src/workbench/Workbench.tsx";
+const workbench = "src/shell/Workbench.tsx";
 // Every Editor view loads these with it: the tab strip, and Explorer with its
 // glob matcher, which registeredSurfaces starts loading as the Editor opens.
 const editorBase = [
   "index.html",
   workbench,
-  "src/workbench/TabStrip.tsx",
-  "src/features/files/ExplorerSurface.tsx",
+  "src/shell/tabs/TabStrip.tsx",
+  "src/features/files/explorer/ExplorerSurface.tsx",
   "src/domain/pathGlobMatcher.ts",
 ];
 const MAX_MANIFEST_RECORDS = 4096;
@@ -19,7 +19,7 @@ export const WEB_BUNDLE_PATH_ROOTS = {
   agentOneChat: [
     "index.html",
     workbench,
-    "src/workbench/AgentWorkbenchBody.tsx",
+    "src/shell/agent/AgentWorkbenchBody.tsx",
     "src/features/chat/ChatSurface.tsx",
     "src/features/chat/acp/AcpChatPresentation.tsx",
   ],
@@ -29,7 +29,7 @@ export const WEB_BUNDLE_PATH_ROOTS = {
   editorFile: [
     ...editorBase,
     "src/features/files/FileSurface.tsx",
-    "src/features/files/CodeMirrorEditorRuntime.ts",
+    "src/features/files/editor/CodeMirrorEditorRuntime.ts",
   ],
 };
 
@@ -89,13 +89,13 @@ export function measureWebBundlePaths(
     const names =
       key === workbench
         ? ["workbench-deps"]
-        : key === "src/workbench/AgentWorkbenchBody.tsx"
+        : key === "src/shell/agent/AgentWorkbenchBody.tsx"
           ? ["agent-workbench", "workbench-deps"]
           : key === "src/features/chat/ChatSurface.tsx"
             ? ["agent-workbench", "workbench-deps"]
             : key === "src/features/chat/acp/AcpChatPresentation.tsx"
               ? ["chat-ui", "agent-workbench"]
-              : key === "src/features/files/CodeMirrorEditorRuntime.ts"
+              : key === "src/features/files/editor/CodeMirrorEditorRuntime.ts"
                 ? ["codemirror-deps"]
                 : [];
     for (const name of names) {

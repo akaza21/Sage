@@ -11,12 +11,21 @@ import {
   baselineIncreases,
   evaluateBaselineDiff,
 } from "./baseline-diff-check.mjs";
+import {
+  budgetCapIncreases,
+  countEslintDisablesInSource,
+  depcruiseRuleRegressions,
+  eslintRuleRegressions,
+  productionLineExceptionAdditions,
+} from "./lib/guardrail-diff.mjs";
 
 const spec = (file) => BASELINES.find((baseline) => baseline.file === file);
 const lineCount = spec("scripts/line-count-baseline.json");
 const knip = spec("scripts/knip-baseline.json");
 const cycles = spec("scripts/rust-module-cycles-baseline.json");
 const depcruise = spec(".dependency-cruiser-known-violations.json");
+const eslintDisables = spec("scripts/eslint-disable-baseline.json");
+const smallTsFiles = spec("scripts/small-ts-files-baseline.json");
 
 function loc(areas) {
   return {
@@ -34,10 +43,12 @@ function loc(areas) {
 test("every ratchet baseline is compared", () => {
   assert.deepEqual(BASELINES.map((baseline) => baseline.file).sort(), [
     ".dependency-cruiser-known-violations.json",
+    "scripts/eslint-disable-baseline.json",
     "scripts/knip-baseline.json",
     "scripts/knip-prod-baseline.json",
     "scripts/line-count-baseline.json",
     "scripts/rust-module-cycles-baseline.json",
+    "scripts/small-ts-files-baseline.json",
   ]);
 });
 
@@ -110,6 +121,18 @@ test("baselineIncreases reports grown counts per area, crate, and list", () => {
   assert.equal(
     baselineIncreases(depcruise, [{}], [{}, {}])[0].name,
     "known dependency violations",
+  );
+  assert.equal(
+    baselineIncreases(eslintDisables, { count: 31 }, { count: 32 })[0].name,
+    "eslint-disable comments",
+  );
+  assert.equal(
+    baselineIncreases(
+      smallTsFiles,
+      { threshold: 40, count: 138 },
+      { threshold: 40, count: 139 },
+    )[0].name,
+    "small production TS files (<40 lines)",
   );
   // A baseline introduced at head has nothing to grow from.
   assert.deepEqual(baselineIncreases(knip, null, { entries: ["x"] }), []);
@@ -196,6 +219,171 @@ test("baselineDiffCheck reads the base copy from git and the head copy from disk
       baselineDiffCheck(dir, "no-such-ref", {}),
       /base ref no-such-ref is not a commit/u,
     );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("guardrail diff helpers catch budget increases, rule downgrades, line exceptions, and eslint-disable growth", () => {
+  const baseBudgets = {
+    bundle: {
+      webTotalJsGzipBytes: 470000,
+      webPathJsGzipBytes: { initial: 99200, agentOneChat: 213500 },
+      lazyFeatureChunks: [
+        { entry: "src/a.tsx", maxGzipBytes: 1000, maxCssGzipBytes: 300 },
+      ],
+    },
+    runtime: { warmWindowP95Ms: 1500 },
+  };
+  const headBudgets = {
+    bundle: {
+      webTotalJsGzipBytes: 471000,
+      webPathJsGzipBytes: { initial: 99200, agentOneChat: 214000 },
+      lazyFeatureChunks: [
+        { entry: "src/a.tsx", maxGzipBytes: 1200, maxCssGzipBytes: 250 },
+        { entry: "src/new-lazy.tsx", maxGzipBytes: 900 },
+      ],
+    },
+    runtime: { warmWindowP95Ms: 1600 },
+  };
+  assert.deepEqual(budgetCapIncreases(baseBudgets, headBudgets), [
+    "docs/performance/budgets.json: bundle.webTotalJsGzipBytes grew 470000 -> 471000 (+1000)",
+    "docs/performance/budgets.json: bundle.webPathJsGzipBytes.agentOneChat grew 213500 -> 214000 (+500)",
+    "docs/performance/budgets.json: bundle.lazyFeatureChunks[src/a.tsx].maxGzipBytes grew 1000 -> 1200 (+200)",
+    "docs/performance/budgets.json: runtime.warmWindowP95Ms grew 1500 -> 1600 (+100)",
+  ]);
+
+  const baseDepcruise = `module.exports = { forbidden: [
+    { name: "domain-is-leaf", severity: "error" },
+    { name: "no-circular", severity: "error" },
+    { name: "advisory-only", severity: "warn" },
+  ] };`;
+  const headDepcruise = `module.exports = { forbidden: [
+    { name: "domain-is-leaf", severity: "warn" },
+  ] };`;
+  assert.deepEqual(depcruiseRuleRegressions(baseDepcruise, headDepcruise), [
+    '.dependency-cruiser.cjs: error rule "domain-is-leaf" was downgraded ("error" -> "warn")',
+    '.dependency-cruiser.cjs: error rule "no-circular" was removed',
+  ]);
+
+  const baseEslint = `export default [{ rules: {
+    "@typescript-eslint/no-floating-promises": "error",
+    "no-restricted-globals": ["error", { name: "alert" }],
+    "react-refresh/only-export-components": ["warn"],
+  } }];`;
+  const headEslint = `export default [{ rules: {
+    "@typescript-eslint/no-floating-promises": "warn",
+    "react-refresh/only-export-components": ["off"],
+  } }];`;
+  assert.deepEqual(eslintRuleRegressions(baseEslint, headEslint), [
+    'eslint.config.js: error rule "@typescript-eslint/no-floating-promises" was removed or downgraded',
+    'eslint.config.js: error rule "no-restricted-globals" was removed or downgraded',
+  ]);
+
+  const basePolicy = `const productionLineExceptions = new Map();`;
+  const headPolicy = `const productionLineExceptions = new Map([["src/big.ts", { limit: 500, reason: "temp" }]]);`;
+  assert.deepEqual(productionLineExceptionAdditions(basePolicy, headPolicy), [
+    'scripts/check-policy.mjs: added productionLineExceptions entry "src/big.ts"',
+  ]);
+
+  assert.equal(
+    countEslintDisablesInSource(`
+      /** doc comment */
+      const s = "// eslint-disable-next-line";
+      // eslint-disable-next-line no-control-regex -- valid
+      // eslint-disable-next-line react-refresh/only-export-components -- valid
+      /** trailing doc */
+      /* eslint-disable @typescript-eslint/no-explicit-any -- valid */
+    `),
+    3,
+  );
+});
+
+test("baselineDiffCheck enforces guardrail diffs end-to-end against a git base", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "sage-guardrail-diff-"));
+  const git = (...args) =>
+    execFileSync("git", args, { cwd: dir, encoding: "utf8" });
+  const writeText = (file, text) => {
+    mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    writeFileSync(path.join(dir, file), text);
+  };
+  try {
+    git("init", "--quiet");
+    git("config", "user.email", "ratchet@example.invalid");
+    git("config", "user.name", "Ratchet Test");
+    git("config", "commit.gpgsign", "false");
+    writeText(
+      "docs/performance/budgets.json",
+      JSON.stringify({
+        bundle: { webPathJsGzipBytes: { initial: 1000 } },
+      }),
+    );
+    writeText(
+      ".dependency-cruiser.cjs",
+      `module.exports = { forbidden: [{ name: "domain-is-leaf", severity: "error" }] };\n`,
+    );
+    writeText(
+      "eslint.config.js",
+      `export default [{ rules: { "no-eval": "error" } }];\n`,
+    );
+    writeText(
+      "scripts/check-policy.mjs",
+      `const productionLineExceptions = new Map();\n`,
+    );
+    writeText(
+      "src/example.ts",
+      `// eslint-disable-next-line no-control-regex -- ok\nexport const x = 1;\n`,
+    );
+    git("add", ".");
+    git("commit", "--quiet", "-m", "base");
+    const base = git("rev-parse", "HEAD").trim();
+
+    // Unchanged state passes cleanly.
+    assert.deepEqual((await baselineDiffCheck(dir, base, {})).errors, []);
+
+    // Introduce one regression of each guardrail kind.
+    writeText(
+      "docs/performance/budgets.json",
+      JSON.stringify({
+        bundle: { webPathJsGzipBytes: { initial: 1100 } },
+      }),
+    );
+    writeText(
+      ".dependency-cruiser.cjs",
+      `module.exports = { forbidden: [{ name: "domain-is-leaf", severity: "warn" }] };\n`,
+    );
+    writeText(
+      "eslint.config.js",
+      `export default [{ rules: { "no-eval": "warn" } }];\n`,
+    );
+    writeText(
+      "scripts/check-policy.mjs",
+      `const productionLineExceptions = new Map([["src/huge.ts", { limit: 450, reason: "x" }]]);\n`,
+    );
+    writeText(
+      "src/example.ts",
+      `// eslint-disable-next-line no-control-regex -- ok\n// eslint-disable-next-line no-console -- added\nexport const x = 1;\n`,
+    );
+
+    const strict = await baselineDiffCheck(dir, base, {});
+    assert.equal(strict.errors.length, 5);
+    assert.match(
+      strict.errors[0],
+      /budgets\.json: bundle\.webPathJsGzipBytes\.initial grew 1000 -> 1100/u,
+    );
+    assert.match(strict.errors[1], /domain-is-leaf/u);
+    assert.match(strict.errors[2], /no-eval/u);
+    assert.match(
+      strict.errors[3],
+      /productionLineExceptions entry "src\/huge\.ts"/u,
+    );
+    assert.match(strict.errors[4], /eslint-disable comments grew 1 -> 2/u);
+
+    const optedIn = await baselineDiffCheck(dir, base, {
+      SAGE_ALLOW_BASELINE_INCREASE: "1",
+    });
+    assert.deepEqual(optedIn.errors, []);
+    assert.equal(optedIn.allowed.length, 5);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

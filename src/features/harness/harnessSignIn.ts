@@ -3,7 +3,7 @@ import {
   signInProvider,
   subscribeAccountSignIn,
 } from "./harnessSignInProvider";
-import { useWorkbenchStore } from "../../app/store";
+import { useHarnessWorkbench } from "./state/selectors";
 import {
   harnessSignInFailures,
   harnessSignInEvidence,
@@ -157,7 +157,7 @@ export async function refreshHarnessSignIn(
   if (!provider) return "unsupported";
   if (provider.refreshRequirement) return "unavailable";
   const nativeTransitionEpoch =
-    useWorkbenchStore.getState().nativeTransitionEpoch;
+    useHarnessWorkbench.getState().nativeTransitionEpoch;
   prune();
   identities.set(harnessId, provider.key);
   const request = Symbol();
@@ -181,7 +181,8 @@ export async function refreshHarnessSignIn(
   }
   if (
     signInProvider(harnessId)?.key === provider.key &&
-    useWorkbenchStore.getState().nativeTransitionEpoch === nativeTransitionEpoch
+    useHarnessWorkbench.getState().nativeTransitionEpoch ===
+      nativeTransitionEpoch
   ) {
     publish(harnessId, {
       state: read.state,

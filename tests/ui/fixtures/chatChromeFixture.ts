@@ -1,15 +1,15 @@
-import { acpProjectionStoreFor } from "../../../src/app/acpProjectionRegistry";
+import { acpProjectionStoreFor } from "../../../src/app/acp/acpProjectionRegistry";
 import { useWorkbenchStore } from "../../../src/app/store";
-import { useSessionAccessModeStore } from "../../../src/app/sessionAccessModeStore";
+import { useSessionAccessModeStore } from "../../../src/app/chat/sessionAccessModeStore";
 import type {
   CuratedBindingId,
   CuratedModelId,
   SageItemId,
   TurnState,
 } from "../../../src/domain/acp";
-import { capabilitySetFixture } from "../../../src/domain/acpProjection.fixture";
+import { capabilitySetFixture } from "../../../src/domain/acp/acpProjection.fixture";
 import { acpDesktop } from "../../../src/services/acpDesktop";
-import { mirrorAgentRailStatus } from "../../../src/workbench/useAgentRailProjection";
+import { mirrorAgentRailStatus } from "../../../src/shell/navigation/useAgentRailProjection";
 import { popoverProfiles } from "./popoverProfiles";
 
 export const chatChromePrompt =

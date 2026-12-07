@@ -1,7 +1,4 @@
-import type * as BrowserDownloadsPanelModule from "./BrowserDownloadsPanel";
-
 export { BrowserClearData } from "./BrowserClearData";
-export type BrowserDownloadsPanelChunk = typeof BrowserDownloadsPanelModule;
 export {
   BrowserElementChipsSlot,
   SentBrowserContext,
@@ -11,6 +8,7 @@ export { BrowserSitePermissionsGroup } from "./BrowserSiteSettings";
 export {
   DEFAULT_BROWSER_PREFERENCES,
   ensureBrowserPreferences,
+  loadBrowserDownloadsPanel,
   useBrowserPreferencesStore,
 } from "./browserPreferencesStore";
 export {
@@ -18,3 +16,4 @@ export {
   type BrowserShortcut,
 } from "./browserShortcutRegistry";
 export { useBrowserDownloads } from "./useBrowserDownloads";
+export { usePinnedAppsStore } from "./state/pinnedAppsStore";

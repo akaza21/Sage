@@ -5,7 +5,7 @@ import {
   validateChatHandoffDraft,
   type ChatHandoffIntent,
 } from "../../../domain/chatHandoff";
-import { matchesProjectIntent } from "../../../app/projectIntent";
+import { matchesProjectIntent } from "../../../app/project/projectIntent";
 import type { WorkbenchState } from "../../../app/storeTypes";
 
 function matchesHandoffSource(

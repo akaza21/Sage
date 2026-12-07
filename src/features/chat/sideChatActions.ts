@@ -1,20 +1,25 @@
-import { useWorkbenchStore } from "../../app/store";
-import { createChatTransitionContext } from "../../app/chatTransitions";
-import { currentProjectLayout } from "../../app/projectProjection";
-import { acpProjectionStoreFor } from "../../app/acpProjectionRegistry";
+import { useChatWorkbench, chatTransitionStore } from "./state/selectors";
+import { createChatTransitionContext } from "../../app/chat/chatTransitions";
+import { currentProjectLayout } from "../../app/project/projectProjection";
+import { acpProjectionStoreFor } from "../../app/acp/acpProjectionRegistry";
 import {
   nextProjectGeneration,
   validateTransitionIntent,
-} from "../../app/projectIntent";
+} from "../../app/project/projectIntent";
 import type { TranscriptQuote } from "../../domain/transcriptQuote";
-import type { ProjectTransitionResult } from "../../domain/workbench";
-import { quoteContext } from "./transcriptSelection";
+import type { ProjectTransitionResult } from "../../domain/project";
+import { quoteContext } from "./transcript/transcriptSelection";
 import {
   confirmedComposerModel,
   inheritComposerModel,
-} from "./inheritedComposerModel";
+} from "./harness-controls/inheritedComposerModel";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
-import { invokeNative, isTauriRuntime } from "../../ports/nativeInvoke";
+import { isTauriRuntime } from "../../ports/nativeInvoke";
+import {
+  invokeChatTransition,
+  getConfirmCloseSideChat,
+  type SideChatTransitionCommand,
+} from "./api/chatApi";
 import {
   MAX_SIDE_CHATS,
   SIDE_CHAT_SPLIT,
@@ -52,13 +57,13 @@ async function applyTransition(
   if (!result.committed)
     throw new Error(result.recoveryError ?? "Side chat change did not commit");
   const context = createChatTransitionContext(
-    useWorkbenchStore.setState,
-    useWorkbenchStore.getState,
+    chatTransitionStore.setState,
+    chatTransitionStore.getState,
   );
   const generation = nextProjectGeneration(
-    useWorkbenchStore.getState().projectGeneration,
+    useChatWorkbench.getState().projectGeneration,
   );
-  useWorkbenchStore.setState({ projectGeneration: generation });
+  useChatWorkbench.setState({ projectGeneration: generation });
   const snapshot =
     result.snapshot ??
     (await getWorkbenchPorts().project.getBootstrapSnapshot());
@@ -70,13 +75,13 @@ async function applyTransition(
 
 /** Failed IPC may commit: adopt only an authoritative snapshot with exactly one expected tab transition. */
 async function nativeTransition(
-  command: string,
+  command: SideChatTransitionCommand,
   args: Record<string, unknown>,
   expected: number,
   committed: (tabs: readonly { id: string }[]) => boolean,
 ): Promise<ProjectTransitionResult> {
   try {
-    return await invokeNative<ProjectTransitionResult>(command, args);
+    return await invokeChatTransition(command, args);
   } catch (error) {
     const snapshot = await getWorkbenchPorts().project.getBootstrapSnapshot();
     if (snapshot.transitionEpoch !== expected + 1 || !committed(snapshot.tabs))
@@ -91,15 +96,15 @@ async function nativeTransition(
 }
 
 async function exclusive<T>(work: () => Promise<T>): Promise<T> {
-  if (pending || useWorkbenchStore.getState().projectTransitioning)
+  if (pending || useChatWorkbench.getState().projectTransitioning)
     throw new Error("Wait for the current project operation");
   pending = true;
-  useWorkbenchStore.setState({ projectTransitioning: true });
+  useChatWorkbench.setState({ projectTransitioning: true });
   try {
     return await work();
   } finally {
     pending = false;
-    useWorkbenchStore.setState({ projectTransitioning: false });
+    useChatWorkbench.setState({ projectTransitioning: false });
   }
 }
 
@@ -107,7 +112,7 @@ export async function openSideChat(
   parentChatId: string,
   quote: TranscriptQuote,
 ) {
-  const state = useWorkbenchStore.getState();
+  const state = useChatWorkbench.getState();
   const layout = currentProjectLayout(state);
   if (!layout) throw new Error("Open a project before starting a side chat");
   const existing = useSideChatState
@@ -165,7 +170,7 @@ export async function openSideChat(
             ),
         )
       : await getWorkbenchPorts().chat.createChat(layout, expected);
-    if (useWorkbenchStore.getState().chatOwnershipEpoch !== ownershipEpoch)
+    if (useChatWorkbench.getState().chatOwnershipEpoch !== ownershipEpoch)
       throw new Error("Project changed while opening side chat");
     const snapshot = await applyTransition(result, expected);
     const created = snapshot.activeTabId;
@@ -181,7 +186,7 @@ export async function openSideChat(
     });
     return created;
   });
-  const current = useWorkbenchStore.getState();
+  const current = useChatWorkbench.getState();
   const intent = current.captureChatOwnership(id);
   if (
     !intent ||
@@ -193,7 +198,7 @@ export async function openSideChat(
 
 export async function requestCloseSideChat(id: string) {
   const confirm = isTauriRuntime()
-    ? await invokeNative<boolean>("get_confirm_close_side_chat")
+    ? await getConfirmCloseSideChat()
     : confirmInBrowser;
   if (confirm) useSideChatState.setState({ pendingClose: id });
   else await closeSideChat(id, false);
@@ -207,7 +212,7 @@ export function cancelCloseSideChat() {
 export async function closeSideChat(id: string, dontAskAgain: boolean) {
   const next = replacement;
   replacement = null;
-  const state = useWorkbenchStore.getState();
+  const state = useChatWorkbench.getState();
   const side = useSideChatState
     .getState()
     .sides.find((entry) => entry.id === id);
@@ -241,7 +246,7 @@ export async function closeSideChat(id: string, dontAskAgain: boolean) {
         },
         expected,
       );
-      useWorkbenchStore.setState({
+      useChatWorkbench.setState({
         tabs: state.tabs.filter((tab) => tab.id !== id),
         activeTabId: side.parentChatId,
       });

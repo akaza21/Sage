@@ -22,18 +22,20 @@ import {
   browserShowDownloadInFolder,
 } from "../../ports/nativeBrowserDownloadsPort";
 import { findWarning } from "../../test/notice";
-import { tab } from "../../test/factories";
+import { tab } from "../../test/__tests__/factories";
 
 vi.mock("../../ports/nativeBrowserPreferencesPort", () => ({
   browserPreferences: vi.fn(async () => ({ showFullUrl: false })),
   browserSetPreferences: vi.fn(async () => undefined),
 }));
-vi.mock("../../ports/nativeInvoke", () => ({
-  isTauriRuntime: vi.fn(() => true),
-}));
-vi.mock("@tauri-apps/api/event", () => ({
-  listen: vi.fn(async () => vi.fn()),
-}));
+vi.mock("../../ports/nativeInvoke", async () => {
+  const { createNativeInvokeMock } = await import("../../test/__tests__/tauri");
+  return { isTauriRuntime: createNativeInvokeMock().isTauriRuntime };
+});
+vi.mock("@tauri-apps/api/event", async () => {
+  const { createNativeEventMock } = await import("../../test/__tests__/tauri");
+  return { listen: createNativeEventMock().listen };
+});
 vi.mock("../../ports/nativeBrowserHistoryPort", () => ({
   browserHistory: vi.fn(async () => ["https://example.com/visited"]),
 }));

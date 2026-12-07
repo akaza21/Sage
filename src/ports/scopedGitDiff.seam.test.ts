@@ -1,10 +1,13 @@
 import { beforeEach, expect, it, vi } from "vitest";
 
-const invokeNative = vi.fn();
+const { invokeNative, isTauriRuntime } = await vi.hoisted(async () =>
+  (await import("../test/__tests__/tauri")).createNativeInvokeMock(undefined, {
+    runtime: false,
+  }),
+);
 vi.mock("./nativeInvoke", () => ({
-  invokeNative: (command: string, args?: Record<string, unknown>) =>
-    invokeNative(command, args),
-  isTauriRuntime: () => false,
+  invokeNative,
+  isTauriRuntime,
 }));
 
 beforeEach(() => {

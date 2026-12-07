@@ -6,7 +6,7 @@ import type { CodexAuthPhase, CodexAuthScope } from "../../domain/acp";
 import type * as AcpHarnessDesktop from "../../services/acpHarnessDesktop";
 import { loginCodexApiKey } from "../../services/acpHarnessDesktop";
 import { CodexAccountSettings } from "./CodexAccountSettings";
-import { harness } from "../../test/factories";
+import { harness } from "../../test/__tests__/factories";
 
 vi.mock("../../services/acpHarnessDesktop", async (importOriginal) => ({
   ...(await importOriginal<typeof AcpHarnessDesktop>()),

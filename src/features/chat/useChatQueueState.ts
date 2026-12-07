@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo } from "react";
 import {
   changeQueuedChatPrompt,
   persistQueuedChatPrompt,
-} from "../../app/chatQueueActions";
-import { useWorkbenchStore } from "../../app/store";
+} from "./state/chatQueueActions";
+import { useChatWorkbench, chatTransitionStore } from "./state/selectors";
 import type { AcpChatPage, ClientIntentId } from "../../domain/acp";
 import type { AttachedContext } from "../../domain/attachedContext";
 import type {
@@ -43,7 +43,7 @@ export function useChatQueueState(
   chatId?: string,
   page: AcpChatPage | null = null,
 ) {
-  const queuedPrompts = useWorkbenchStore((state) => {
+  const queuedPrompts = useChatWorkbench((state) => {
     const ownerId = chatId ?? state.activeTabId;
     return ownerId
       ? (state.chatUiById[ownerId]?.queuedPrompts ?? EMPTY_QUEUED_PROMPTS)
@@ -51,7 +51,7 @@ export function useChatQueueState(
   });
   function queuePrompt(bindingId: string, modelId: string | null) {
     return persistQueuedChatPrompt(
-      useWorkbenchStore,
+      chatTransitionStore,
       chatId,
       bindingId,
       modelId,
@@ -62,7 +62,7 @@ export function useChatQueueState(
     id: string,
     status: QueuedChatPrompt["status"] | "deleted",
   ) {
-    changeQueuedChatPrompt(useWorkbenchStore, chatId, id, status);
+    changeQueuedChatPrompt(chatTransitionStore, chatId, id, status);
   }
 
   function steerQueuedPrompt(
@@ -96,11 +96,11 @@ export function useChatQueueState(
         Pick<ChatOwnershipEntry, "queuedTurnBarrier" | "knownTurnOrder">
       >,
     ) => {
-      const state = useWorkbenchStore.getState();
+      const state = useChatWorkbench.getState();
       const ownerId = chatId ?? state.activeTabId;
       const intent = ownerId ? state.captureChatOwnership(ownerId) : null;
       if (!intent) return;
-      useWorkbenchStore.setState((current) => {
+      useChatWorkbench.setState((current) => {
         if (
           current.project?.id !== intent.projectId ||
           current.chatOwnershipEpoch !== intent.ownershipEpoch

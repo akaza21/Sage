@@ -53,7 +53,7 @@ async function installAnswer(page: Page, text: string, streaming = false) {
       const [{ buildVisualScenario }, { acpProjectionStoreFor }, ids] =
         await Promise.all([
           import("/tests/ui/fixtures/visualScenarioShell.ts"),
-          import("/src/app/acpProjectionRegistry.ts"),
+          import("/src/app/acp/acpProjectionRegistry.ts"),
           import("/tests/ui/fixtures/visualFixtureIds.ts"),
         ]);
       const chatPage = buildVisualScenario("rich").pages[0];

@@ -2,24 +2,27 @@ import { Fragment, memo, useCallback, useMemo, useRef } from "react";
 
 import type { AcpChatPage, TurnProjection } from "../../../domain/acp";
 import { isTauriRuntime } from "../../../ports/desktopRuntime";
-import type { TurnListHost } from "../chatScroll";
+import type { TurnListHost } from "../transcript/chatScroll";
 import { EditSummaryPart } from "../lazy/editSummaryPart";
 import { NavigationPart } from "../lazy/navigationPart";
-import { TurnDaySeparator } from "./AcpTurnDates";
-import { turnPropsUnchanged } from "./acpTurnState";
-import { projectRootLabelKey, projectRootLabels } from "./turnOwnerHelpers";
-import { VirtualTurnList } from "./VirtualTurnList";
+import { TurnDaySeparator } from "./turns/AcpTurnDates";
+import { turnPropsUnchanged } from "./turns/acpTurnState";
+import {
+  projectRootLabelKey,
+  projectRootLabels,
+} from "./turns/turnOwnerHelpers";
+import { VirtualTurnList } from "./turns/VirtualTurnList";
 import {
   createTurnBlocksCache,
   estimateTurnBlockCount,
   projectTurnBlocks,
   type TurnBlocksCache,
-} from "./turnPresentationBlocks";
-import { buildTurnParts, renderTurnShell } from "./turnViewModel";
+} from "./turns/turnPresentationBlocks";
+import { buildTurnParts, renderTurnShell } from "./turns/turnViewModel";
 import { PromptPageContext } from "./acpChatPresentationTypes";
-import { useTurnWorkspaceChanges } from "./turnWorkspaceBridge";
-import type { TurnWorkspaceChange } from "./turnWorkspaceChanges";
-import { useTurnDayTimestamps } from "./useTurnDayTimestamps";
+import { useTurnWorkspaceChanges } from "./turns/turnWorkspaceBridge";
+import type { TurnWorkspaceChange } from "./turns/turnWorkspaceChanges";
+import { useTurnDayTimestamps } from "./turns/useTurnDayTimestamps";
 
 import type { AcpChatPresentationProps } from "./acpChatPresentationTypes";
 export type { AcpChatPresentationProps } from "./acpChatPresentationTypes";

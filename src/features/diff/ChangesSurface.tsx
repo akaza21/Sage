@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useChangesPage } from "./changesFileDiffCache";
-import { useWorkbenchStore } from "../../app/store";
-import type { AcpChatPage } from "../../domain/acpProjection";
+import { useDiffWorkbench } from "./state/selectors";
+import type { AcpChatPage } from "../../domain/acp/acpProjection";
 import { resourceKey } from "../../domain/resourceIdentity";
 import { isTauriRuntime } from "../../ports/desktopRuntime";
 import { useAgentChangesState } from "../../shared/state/agentChangesState";
@@ -27,6 +27,8 @@ import {
 } from "./ChangesToolbar";
 import { StackedChangesList } from "./StackedChangesList";
 import "./changes.css";
+import { useGitStatus } from "../git";
+import { useOpenProject } from "../../app/workbenchReads";
 
 const SPLIT_MIN_WIDTH = 620;
 const RAIL_SIDE_MIN_WIDTH = 640;
@@ -52,9 +54,9 @@ export const ChangesSurface = memo(function ChangesSurface({
     suppliedPage,
     storeChatId,
   );
-  const repositories = useWorkbenchStore((s) => s.repositories);
-  const project = useWorkbenchStore((s) => s.project);
-  const refreshRepository = useWorkbenchStore((s) => s.refreshRepository);
+  const repositories = useGitStatus();
+  const project = useOpenProject();
+  const refreshRepository = useDiffWorkbench((s) => s.refreshRepository);
   const requestedScope = paneState.options?.scope ?? null;
   const focusResourceKey = paneState.options?.focusResourceKey ?? null;
   const requestedTurnId = stateMatchesChat
@@ -279,14 +281,15 @@ export const ChangesSurface = memo(function ChangesSurface({
     }
 
     if (effectiveChatId) {
-      void import("../../app/openAgentInEditor").then(({ openAgentInEditor }) =>
-        openAgentInEditor({ kind: "changes", payload }),
+      void import("../../app/chat/openAgentInEditor").then(
+        ({ openAgentInEditor }) =>
+          openAgentInEditor({ kind: "changes", payload }),
       );
       return;
     }
 
     if (activeEntry) {
-      void useWorkbenchStore
+      void useDiffWorkbench
         .getState()
         .openDiff(activeEntry.resource, undefined, activeEntry.diffRef);
     }

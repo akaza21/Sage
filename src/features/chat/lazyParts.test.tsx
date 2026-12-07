@@ -1,7 +1,7 @@
 import { act, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 
-vi.mock("./TranscriptInteractions", () => ({
+vi.mock("./transcript/TranscriptInteractions", () => ({
   TranscriptInteractions: () => <p>first part</p>,
   ComposerAnnotations: () => <p>1 annotation</p>,
 }));

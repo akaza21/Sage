@@ -4,7 +4,7 @@
 import { errorMessage } from "../domain/errors";
 import { invokeNative, isTauriRuntime } from "../ports/nativeInvoke";
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
-import { currentProjectLayout } from "./projectProjection";
+import { currentProjectLayout } from "./project/projectProjection";
 import type { WorkbenchState } from "./storeTypes";
 
 type CloseStage =

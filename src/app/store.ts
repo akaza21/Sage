@@ -3,21 +3,26 @@ import { createNewChatDraftSlice } from "../features/chat/state/newChatDraftSlic
 
 import { diffCacheKey } from "../domain/diffIdentity";
 import { childResource } from "../domain/resourceIdentity";
-import type { ProjectRepositoryStatus } from "../domain/workbench";
+import type { ProjectRepositoryStatus } from "../domain/repository";
 import { desktop } from "../services/desktop";
 import { createEditorSlice } from "../features/files/state/editorSlice";
-import { createEditorConflictSlice } from "../features/files/state/fileRenameSlice";
-import { createFileCreateSlice } from "../features/files/state/fileCreateSlice";
-import { createFileRenameSlice } from "../features/files/state/fileRenameSlice";
+import {
+  createEditorConflictSlice,
+  createFileCreateSlice,
+  createFileRenameSlice,
+} from "../features/files/state/fileRenameSlice";
 import { createHarnessSlice } from "../features/harness/state/harnessSlice";
 import { createResourceTrashSlice } from "../features/files/state/resourceTrashSlice";
 import { createChatSlice } from "../features/chat/state/chatSlice";
 import { createChatArchiveSlice } from "../features/chat/state/chatArchiveSlice";
 import { createChatHandoffSlice } from "../features/chat/state/chatHandoffSlice";
 import { createChatOwnershipSlice } from "../features/chat/state/chatOwnershipSlice";
-import { matchesProjectIntent, nextProjectGeneration } from "./projectIntent";
-import { hasFileMoveOrTransition } from "./projectProjection";
-import { createProjectSlice } from "./projectSlice";
+import {
+  matchesProjectIntent,
+  nextProjectGeneration,
+} from "./project/projectIntent";
+import { hasFileMoveOrTransition } from "./project/projectProjection";
+import { createProjectSlice } from "./project/projectSlice";
 import { createResourceSlice } from "../features/files/state/resourceSlice";
 import { createRepositoryCommitSlice } from "../features/git/state/repositoryCommitSlice";
 import { createRepositoryCheckoutSlice } from "../features/git/state/repositoryCheckoutSlice";
@@ -26,7 +31,7 @@ import { createRepositoryMutationSlice } from "../features/git/state/repositoryM
 import { createRepositoryInventorySlice } from "../features/git/state/repositoryInventorySlice";
 import { createFileNavigationSlice } from "../features/files/state/fileNavigationSlice";
 import { closeWorkbenchTab } from "./tabClosing";
-import { shareRepositoryStatus } from "./shareRepositoryStatus";
+import { shareRepositoryStatus } from "./project/shareRepositoryStatus";
 import { loadOpenEditorSettings } from "../features/settings";
 import { createBrowserSlice } from "../features/browser/state/browserSlice";
 import { registerFeatureAdapters } from "../shared/state/featureAdapters";
@@ -45,7 +50,7 @@ export type { SidebarView, TerminalHandoff, WorkbenchState };
 
 registerFeatureAdapters({
   notify: () =>
-    import("../features/files/workspaceNotifyCompose").then(
+    import("../features/files/explorer/workspaceNotifyCompose").then(
       (m) =>
         [
           m.WORKSPACE_NOTIFY_EVENT,

@@ -1,8 +1,9 @@
 // Kept out of the initial Search chunk; loaded or preloaded with the Replace parts.
 
-import { useWorkbenchStore } from "../../app/store";
-import { resourceKey, sameResource } from "../../domain/resourceIdentity";
-import type { EditorDocument, ResourceRef } from "../../domain/workbench";
+import { selectUnsavedEdits, useSearchWorkbench } from "./state/selectors";
+import { resourceKey } from "../../domain/resourceIdentity";
+import type { EditorDocument } from "../../domain/editor";
+import type { ResourceRef } from "../../domain/resource";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { contentText } from "../files";
 import type {
@@ -15,19 +16,22 @@ import type {
   WorkspaceReplaceGateway,
 } from "./workspaceReplace";
 
+/**
+ * Drops the cached diffs of files a Replace rewrote on disk and refreshes
+ * Git, so open diffs and decorations re-read the new contents.
+ */
+export function forgetReplacedFiles(files: readonly ResourceRef[]): void {
+  if (files.length === 0) return;
+  useSearchWorkbench.setState((state) => {
+    const diffs = { ...state.diffs };
+    for (const file of files) delete diffs[resourceKey(file)];
+    return { diffs };
+  });
+  void useSearchWorkbench.getState().refreshRepository();
+}
+
 export function unsavedEdits(file: ResourceRef): "editor" | "buffer" | null {
-  const state = useWorkbenchStore.getState();
-  const tab = state.tabs.find(
-    (candidate) =>
-      candidate.kind === "file" &&
-      !!candidate.resource &&
-      sameResource(candidate.resource, file),
-  );
-  if (!tab?.dirty) return null;
-  const editor = state.activeEditor;
-  return editor?.phase === "ready" && sameResource(editor.resource, file)
-    ? "editor"
-    : "buffer";
+  return selectUnsavedEdits(useSearchWorkbench.getState(), file);
 }
 
 export function problemFrom(
@@ -84,7 +88,7 @@ export async function planReplace({
       let source: string;
       let document: EditorDocument | null = null;
       if (edits === "editor") {
-        const editor = useWorkbenchStore.getState().activeEditor;
+        const editor = useSearchWorkbench.getState().activeEditor;
         if (editor?.phase !== "ready") throw new Error("the editor closed");
         source = contentText(editor.content);
       } else {

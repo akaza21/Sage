@@ -8,7 +8,7 @@ import {
   togglePerfDiagnosticsOverlay,
 } from "./perfDiagnostics";
 import type { PerfDiagnosticsSnapshot } from "./perfDiagnosticsStore";
-import { shareRepositoryStatus } from "./shareRepositoryStatus";
+import { shareRepositoryStatus } from "./project/shareRepositoryStatus";
 
 function repoStatus(elapsedMs: number): ProjectRepositoryStatus {
   return {

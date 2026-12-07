@@ -4,5 +4,5 @@ export type {
   ArtifactLiveState,
 } from "./artifactSync";
 export { setArtifactOpenPreference } from "./artifactStoreActions";
-export { artifactsDesktop } from "./artifactsDesktop";
+export { artifactsDesktop } from "./api/artifactsDesktop";
 export type { ArtifactKind, ArtifactSummary } from "./types";

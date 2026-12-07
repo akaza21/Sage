@@ -1,4 +1,4 @@
-import type { AcpUsageRequest } from "../domain/acpUsage";
+import type { AcpUsageRequest } from "../domain/acp/acpUsage";
 import { AcpDesktopError, invokeAcp } from "./acpDesktopCommand";
 import { isRecord } from "./acpDesktopGuards";
 

@@ -1,10 +1,10 @@
 import { useEffect, useReducer, useRef, useState } from "react";
 import { Link2, MessageSquare } from "../../ui/leanIcons";
 import { MessageCircleQuestion, Unlink2 } from "../../ui/leanIconNodesLazy";
-import { usePinnedAgentChatOwner } from "../../app/agentChatOwner";
-import { useWorkbenchStore } from "../../app/store";
+import { usePinnedAgentChatOwner } from "../../app/chat/agentChatOwner";
+import { useBrowserWorkbench } from "./state/selectors";
 import type { BrowserOperationProjection } from "../../domain/browserOperation";
-import { clearBrowserAgentPresence } from "../../app/browserAgentActivityStore";
+import { clearBrowserAgentPresence } from "../../app/browser/browserAgentActivityStore";
 import { BrowserAgentPresence } from "./BrowserAgentPresence";
 import { browserErrorMessage, subscribeBrowserTab } from "./browserTabEvents";
 import { isTauriRuntime } from "../../ports/desktopRuntime";
@@ -304,7 +304,7 @@ function BrowserAskPageButton({
   const focusedChatId = usePinnedAgentChatOwner();
 
   async function attach() {
-    const state = useWorkbenchStore.getState();
+    const state = useBrowserWorkbench.getState();
     const intent = focusedChatId
       ? state.captureChatOwnership(focusedChatId)
       : null;

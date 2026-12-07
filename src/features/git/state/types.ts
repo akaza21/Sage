@@ -3,9 +3,9 @@ import type {
   GitProcessState,
   RepositoryRef,
   RepositorySummary,
-  ResourceRef,
   RootRepositoryStatus,
-} from "../../../domain/workbench";
+} from "../../../domain/repository";
+import type { ResourceRef } from "../../../domain/resource";
 
 interface RepositoryCheckout {
   rootId: string;

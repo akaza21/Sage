@@ -5,7 +5,7 @@ import {
 } from "../../../../src/domain/resourceIdentity";
 import { useWorkbenchStore } from "../../../../src/app/store";
 import { getWorkbenchPorts } from "../../simulator/workbenchRuntime";
-import { workspaceSearchDesktop } from "../../../../src/features/search/workspaceSearchDesktop";
+import { workspaceSearchDesktop } from "../../../../src/features/search/api/workspaceSearchDesktop";
 
 import { standardPage } from "../visualChatPages";
 import { fileResource, visualFileGitBase } from "../visualDocumentFixtures";

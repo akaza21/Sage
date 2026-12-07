@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, type FormEvent } from "react";
 
 import type { HarnessDiscoveryPhase } from "../harness";
-import { openAgentArtifact } from "../../app/openAgentArtifact";
-import { useSessionAccessSelection } from "../../app/chatAccessDraftPort";
+import { openAgentArtifact } from "../../app/chat/openAgentArtifact";
+import { useSessionAccessSelection } from "../../app/chat/chatAccessDraftPort";
 import type {
   AcpChatPage,
   AcpCommandFailure,
@@ -13,19 +13,19 @@ import type {
 import type { AgentDiffRef } from "../../domain/agentDiff";
 import type { AttachedContext } from "../../domain/attachedContext";
 import { MAX_QUEUED_CHAT_PROMPTS } from "../../domain/chatOwnership";
-import type { ResourceRef } from "../../domain/workbench";
+import type { ResourceRef } from "../../domain/resource";
 import { terminalTurnStates, type OpenResourceTarget } from "./acp";
-import { currentChatUsage } from "./acp/chatUsage";
-import { currentNonterminalTurn } from "./acp/currentNonterminalTurn";
-import { currentSession, liveTurnStates } from "./acp/acpTurnState";
+import { currentChatUsage } from "./acp/projection/chatUsage";
+import { currentNonterminalTurn } from "./acp/turns/currentNonterminalTurn";
+import { currentSession, liveTurnStates } from "./acp/turns/acpTurnState";
 import {
   resolveChatHarnessModel,
   SESSION_PROMPT_REFUSAL,
   composerDisabledReason,
   sizeReason,
   type SurfaceHarness,
-} from "./composerDisabledReason";
-import { composerImageAvailability } from "./useComposerImageInput";
+} from "./composer/composerDisabledReason";
+import { composerImageAvailability } from "./composer/useComposerImageInput";
 
 export function useChatSurfaceModel({
   harnesses,
@@ -315,14 +315,15 @@ export function useChatSurfaceModel({
       diffRef?: AgentDiffRef,
     ) => {
       if (!matchesOrigin(origin)) return;
-      void import("../../app/openAgentInEditor").then(({ openAgentInEditor }) =>
-        openAgentInEditor({
-          kind: "artifact",
-          owner: origin,
-          target,
-          resource,
-          ...(diffRef ? { diffRef } : {}),
-        }),
+      void import("../../app/chat/openAgentInEditor").then(
+        ({ openAgentInEditor }) =>
+          openAgentInEditor({
+            kind: "artifact",
+            owner: origin,
+            target,
+            resource,
+            ...(diffRef ? { diffRef } : {}),
+          }),
       );
     },
     [],

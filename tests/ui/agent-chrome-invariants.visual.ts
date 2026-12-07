@@ -309,7 +309,7 @@ for (const [only, role, other] of [
     await page.evaluate(async (only) => {
       const [fixture, { acpProjectionStoreFor }] = await Promise.all([
         import("/tests/ui/fixtures/cp30cEditFixture.ts"),
-        import("/src/app/acpProjectionRegistry.ts"),
+        import("/src/app/acp/acpProjectionRegistry.ts"),
       ]);
       // The partial fixture knows deletions only; flip it for additions.
       fixture.installCp30cDisclosure("partial");
@@ -352,7 +352,7 @@ async function openCodeBlock(page: Page) {
     const [{ buildVisualScenario }, { acpProjectionStoreFor }, ids] =
       await Promise.all([
         import("/tests/ui/fixtures/visualScenarioShell.ts"),
-        import("/src/app/acpProjectionRegistry.ts"),
+        import("/src/app/acp/acpProjectionRegistry.ts"),
         import("/tests/ui/fixtures/visualFixtureIds.ts"),
       ]);
     const chatPage = buildVisualScenario("rich").pages[0];

@@ -24,7 +24,7 @@ async function applyTools(page: Page, spec: Spec) {
     const [{ buildVisualScenario }, { acpProjectionStoreFor }, ids] =
       await Promise.all([
         import("/tests/ui/fixtures/visualScenarioShell.ts"),
-        import("/src/app/acpProjectionRegistry.ts"),
+        import("/src/app/acp/acpProjectionRegistry.ts"),
         import("/tests/ui/fixtures/visualFixtureIds.ts"),
       ]);
     const scenario = buildVisualScenario("waiting");

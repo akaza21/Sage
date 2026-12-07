@@ -1,4 +1,4 @@
-import type { AcpGoalChangedV1 } from "../domain/acpGoal";
+import type { AcpGoalChangedV1 } from "../domain/acp/acpGoal";
 import { isRecord, safeCounter, safeIdentifier } from "./acpDesktopGuards";
 
 export function decodeAcpGoalNotice(value: unknown): AcpGoalChangedV1 | null {

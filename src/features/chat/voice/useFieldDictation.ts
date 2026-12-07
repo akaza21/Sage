@@ -3,7 +3,7 @@ import type {
   FieldDictationHandle,
   FieldDictationOpts,
   FieldDictationUiState,
-} from "../composerDictationRuntime";
+} from "../composer/composerDictationRuntime";
 import { whenIdle } from "../../../ui/useRetainedElement";
 import { useVoiceStatusStore } from "./voiceStatusStore";
 
@@ -62,4 +62,5 @@ export function useFieldDictation(options: FieldDictationOpts) {
   };
 }
 
-export const loadVoiceRuntime = () => import("../composerDictationRuntime");
+export const loadVoiceRuntime = () =>
+  import("../composer/composerDictationRuntime");

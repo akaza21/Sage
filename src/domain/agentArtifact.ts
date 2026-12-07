@@ -1,5 +1,5 @@
 import type { SageAgentSessionId, SageChatId, SageProjectId } from "./acp";
-import type { ResourceRef } from "./workbench";
+import type { ResourceRef } from "./resource";
 import type { AgentDiffRef } from "./agentDiff";
 import { isShortId } from "./guards";
 

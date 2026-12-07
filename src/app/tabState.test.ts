@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import type { WorkbenchTab } from "../domain/workbench";
+import type { WorkbenchTab } from "../domain/chat";
 import { closeTab, orderedTabs } from "./tabState";
-import { chatTab, tab as makeTab } from "../test/factories";
+import { chatTab, tab as makeTab } from "../test/__tests__/factories";
 
 const tabs: WorkbenchTab[] = [
   chatTab("chat", { position: 1 }),

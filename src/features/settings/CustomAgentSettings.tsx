@@ -1,16 +1,12 @@
 import { useEffect, useId, useState, type FormEvent } from "react";
 import { errorMessage } from "../../domain/errors";
-import { invokeNative, isTauriRuntime } from "../../ports/nativeInvoke";
+import { isTauriRuntime } from "../../ports/nativeInvoke";
+import {
+  changeCustomAcpAgents,
+  listCustomAcpAgents,
+  type CustomAcpAgent,
+} from "./api/settingsApi";
 import { SettingsRow } from "./SettingsRow";
-
-/** A user-defined ACP agent as Rust stores it (names only, never values). */
-export interface CustomAcpAgent {
-  id: string;
-  name: string;
-  executable: string;
-  args: string[];
-  env: string[];
-}
 
 /** Rust admits at most this many; the form stops offering more. */
 export const MAX_CUSTOM_AGENTS = 4;
@@ -51,7 +47,7 @@ export default function CustomAgentSettings() {
   useEffect(() => {
     if (!native) return;
     let active = true;
-    invokeNative<CustomAcpAgent[]>("custom_acp_agents").then(
+    listCustomAcpAgents().then(
       (saved) => active && setAgents(saved.slice(0, MAX_CUSTOM_AGENTS)),
       (cause) => active && setError(errorMessage(cause)),
     );
@@ -60,11 +56,14 @@ export default function CustomAgentSettings() {
     };
   }, [native]);
 
-  async function run(command: string, args: Record<string, unknown>) {
+  async function run(
+    command: Parameters<typeof changeCustomAcpAgents>[0],
+    args: Record<string, unknown>,
+  ) {
     setBusy(true);
     setError(null);
     try {
-      const saved = await invokeNative<CustomAcpAgent[]>(command, args);
+      const saved = await changeCustomAcpAgents(command, args);
       setAgents(saved.slice(0, MAX_CUSTOM_AGENTS));
       setDraft(null);
     } catch (cause) {

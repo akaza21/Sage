@@ -3,15 +3,14 @@ import {
   canGoForward,
   goBack,
   goForward,
-} from "../../app/editorHistory";
+} from "../../app/editor/editorHistory";
 import {
   closeActiveEditor,
   isEditorTabKind,
-} from "../../app/agentReturnAnchor";
-import type * as ConflictActions from "../../app/editorConflictActions";
+} from "../../app/chat/agentReturnAnchor";
 import { requestSettingsPage } from "../../app/workbenchSelectors";
-import { useEditorSettingsStore } from "../../app/editorSettingsStore";
-import { useWorkbenchStore } from "../../app/store";
+import { useEditorSettingsStore } from "../../app/editor/editorSettingsStore";
+import { useQuickOpenWorkbench } from "./state/selectors";
 import type { SidebarView } from "../../app/store";
 import { formatKeymapChords, keymapBinding } from "../../domain/keymapRegistry";
 import { errorMessage } from "../../domain/errors";
@@ -21,20 +20,23 @@ import {
 } from "../chatSearch";
 import { useAgentSettingsState } from "../../shared/state/agentSettingsState";
 import type { WorkbenchWindowMode } from "../../shared/state/workbenchWindowMode";
-import { isDeletedOnDisk } from "../files";
 import {
   fileSurfaceCommandAvailable,
+  isDeletedOnDisk,
+  loadEditorConflictActions,
   runFileSurfaceCommand,
   type FileSurfaceCommand,
 } from "../files";
 
+type ConflictActions = Awaited<ReturnType<typeof loadEditorConflictActions>>;
+
 const runConflictAction = (
-  action: (actions: typeof ConflictActions) => Promise<unknown>,
+  action: (actions: ConflictActions) => Promise<unknown>,
 ) =>
-  void import("../../app/editorConflictActions")
+  void loadEditorConflictActions()
     .then(action)
     .catch((error: unknown) =>
-      useWorkbenchStore.setState({ error: errorMessage(error) }),
+      useQuickOpenWorkbench.setState({ error: errorMessage(error) }),
     );
 
 export interface PaletteCommand {
@@ -87,7 +89,7 @@ export function paletteCommands(
   apple: boolean,
   mode: WorkbenchWindowMode = "editor",
 ): PaletteCommand[] {
-  const store = useWorkbenchStore.getState();
+  const store = useQuickOpenWorkbench.getState();
   const activeTab = store.tabs.find((tab) => tab.id === store.activeTabId);
   const commands: PaletteCommand[] = [];
   const add = (

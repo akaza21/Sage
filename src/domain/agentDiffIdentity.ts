@@ -5,7 +5,7 @@ import type {
   SageItemId,
   SageProjectId,
   SageTurnId,
-} from "./acpPrimitives";
+} from "./acp/acpPrimitives";
 
 export const AGENT_DIFF_SIDE_BYTES = 262_144;
 export const MAX_AGENT_DIFFS_PER_TURN = 32;

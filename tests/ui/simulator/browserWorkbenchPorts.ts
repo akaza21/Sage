@@ -5,13 +5,15 @@ import type {
   ChatLifecycleRequest,
   MoveChatRequest,
   PinChatRequest,
-  EditorWatchSubscription,
   ProjectLayoutRequest,
+  RenameChatRequest,
+} from "../../../src/domain/chat";
+import type { EditorWatchSubscription } from "../../../src/domain/editorWatch";
+import type {
   ProjectSwitchRequest,
   ProjectTransitionResult,
-  RenameChatRequest,
-  ResourceRef,
-} from "../../../src/domain/workbench";
+} from "../../../src/domain/project";
+import type { ResourceRef } from "../../../src/domain/resource";
 import type {
   AgentPort,
   ChatPort,

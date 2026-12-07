@@ -7,7 +7,7 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from "react";
-import { useEditorSettingsStore } from "../../app/editorSettingsStore";
+import { useEditorSettingsStore } from "../../app/editor/editorSettingsStore";
 import {
   SETTINGS_KEYMAP_SCOPES,
   SETTINGS_PAGES,

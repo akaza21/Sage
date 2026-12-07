@@ -3,9 +3,9 @@ import {
   canonicalChatName,
   canonicalChatTitle,
 } from "../../../domain/chatTitle";
-import type { BootstrapSnapshot } from "../../../domain/workbench";
+import type { BootstrapSnapshot } from "../../../domain/project";
 import { getWorkbenchPorts } from "../../../ports/workbenchRuntime";
-import { currentProjectLayout } from "../../../app/projectProjection";
+import { currentProjectLayout } from "../../../app/project/projectProjection";
 import type { WorkbenchState } from "../../../app/storeTypes";
 import {
   commitIdentityChatResult,
@@ -15,7 +15,7 @@ import {
   matchesLayout,
   matchesRenameProjection,
   type ProjectionOutcome,
-} from "../../../app/chatTransitions";
+} from "../../../app/chat/chatTransitions";
 import type { ChatSlice } from "./types";
 
 const validId = (id: unknown): id is string =>
@@ -47,8 +47,7 @@ export const createChatSlice: StateCreator<
     setChatProject: async (targetProjectId, sourceLayout, sourceComposer) => {
       const source = get();
       try {
-        const { runSetChatProject } =
-          await import("../../../app/runSetChatProject");
+        const { runSetChatProject } = await import("./runSetChatProject");
         if (
           get().project?.id !== source.project?.id ||
           get().chatOwnershipEpoch !== source.chatOwnershipEpoch ||
@@ -245,7 +244,7 @@ export const createChatSlice: StateCreator<
 
     createChat: async (projectId, chatId) => {
       const source = get();
-      const { runCreateChat } = await import("../../../app/runCreateChat");
+      const { runCreateChat } = await import("./runCreateChat");
       if (
         get().project?.id !== source.project?.id ||
         get().chatOwnershipEpoch !== source.chatOwnershipEpoch

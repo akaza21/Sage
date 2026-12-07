@@ -7,7 +7,7 @@ import {
   useState,
 } from "react";
 
-import { useEditorSettingsStore } from "../../app/editorSettingsStore";
+import { useEditorSettingsStore } from "../../app/editor/editorSettingsStore";
 import { utf8ByteLength } from "../../domain/text";
 import { subscribeWorkspaceNotifySearch } from "../../shared/state/workspaceNotifyBus";
 import {
@@ -18,7 +18,7 @@ import type {
   WorkspaceSearchGateway,
   WorkspaceSearchResponse,
 } from "./workspaceSearchDomain";
-import { loadWorkspaceSearchChecks } from "./workspaceSearchDesktop";
+import { loadWorkspaceSearchChecks } from "./api/workspaceSearchDesktop";
 import { WORKSPACE_SEARCH_LIMITS } from "./workspaceSearchLimits";
 
 type WorkspaceSearchPhase = "idle" | "searching" | "results" | "error";

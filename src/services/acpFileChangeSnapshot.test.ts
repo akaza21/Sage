@@ -59,3 +59,12 @@ it("accepts legacy unavailable summaries and truthful summary-only overflow", ()
     expect(safeFileChange({ ...base, ...metadata, oldBytes: 1 })).toBeNull();
   }
 });
+
+it("admits only created, updated, and deleted operations and fails closed on removed variants", () => {
+  for (const operation of ["created", "updated", "deleted"] as const) {
+    expect(safeFileChange({ ...base, operation })).toMatchObject({ operation });
+  }
+  for (const operation of ["renamed", "unknown", ""]) {
+    expect(safeFileChange({ ...base, operation })).toBeNull();
+  }
+});

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
-import { ChatTranscript } from "../../../src/features/chat/ChatTranscript";
-import { SessionNoticeStrip } from "../../../src/features/chat/acp/SessionNoticeStrip";
+import { ChatTranscript } from "../../../src/features/chat/transcript/ChatTranscript";
+import { SessionNoticeStrip } from "../../../src/features/chat/acp/controls/SessionNoticeStrip";
 import {
   page,
   textItem,

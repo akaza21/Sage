@@ -16,16 +16,16 @@ module.exports = {
       },
     },
     {
-      name: "no-features-to-workbench",
+      name: "no-features-to-shell",
       severity: "error",
       comment:
-        "Features must not import upward into src/workbench/ (shell). Pass shared state via domain/shared modules or props.",
+        "Features must not import upward into src/shell/. Pass shared state via domain/shared modules or props.",
       from: {
         path: "^src/features/",
         pathNot: "\\.(?:test|spec|fixture)\\.[cm]?[jt]sx?$",
       },
       to: {
-        path: "^src/workbench/",
+        path: "^src/shell/",
         pathNot: "\\.(?:test|spec|fixture)\\.[cm]?[jt]sx?$",
       },
     },
@@ -70,16 +70,30 @@ module.exports = {
       },
     },
     {
-      name: "shared-not-to-workbench",
+      name: "shared-not-to-shell",
       severity: "error",
       comment:
-        "src/shared/ sits below src/workbench/; workbench registers into shared seams instead of shared importing it.",
+        "src/shared/ sits below src/shell/; shell registers into shared seams instead of shared importing it.",
       from: {
         path: "^src/shared/",
         pathNot: "\\.(?:test|spec|fixture)\\.[cm]?[jt]sx?$",
       },
       to: {
-        path: "^src/workbench/",
+        path: "^src/shell/",
+        pathNot: "\\.(?:test|spec|fixture)\\.[cm]?[jt]sx?$",
+      },
+    },
+    {
+      name: "lower-layers-not-up",
+      severity: "error",
+      comment:
+        "Lower layers (src/ui, src/ports, src/services, src/styles) must never import upward into src/features, src/app, or src/shell.",
+      from: {
+        path: "^src/(?:ui|ports|services|styles)/",
+        pathNot: "\\.(?:test|spec|fixture)\\.[cm]?[jt]sx?$",
+      },
+      to: {
+        path: "^src/(?:features|app|shell)/",
         pathNot: "\\.(?:test|spec|fixture)\\.[cm]?[jt]sx?$",
       },
     },
@@ -96,6 +110,22 @@ module.exports = {
         path: "^src/features/[^/]+/",
         pathNot:
           "^src/features/$1/|^src/features/[^/]+/index\\.tsx?$|\\.(?:test|spec|fixture)\\.[cm]?[jt]sx?$",
+      },
+    },
+    {
+      name: "no-shell-app-feature-deep",
+      severity: "error",
+      comment:
+        "Static imports from src/shell/ and src/app/ into features must stay at a feature's top-level public surface (src/features/<F>/*.ts(x)), never deep internal subdirectories (root store/style composition and lazy dynamic chunk facades are exempted).",
+      from: {
+        path: "^src/(?:shell|app)/",
+        pathNot:
+          "^src/app/(?:store\\.ts|storeTypes\\.ts|mountApp\\.tsx)$|\\.(?:test|spec|fixture)\\.[cm]?[jt]sx?$",
+      },
+      to: {
+        path: "^src/features/[^/]+/.+/",
+        pathNot: "\\.(?:test|spec|fixture)\\.[cm]?[jt]sx?$",
+        dependencyTypesNot: ["dynamic-import"],
       },
     },
     {

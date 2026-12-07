@@ -548,11 +548,6 @@
   outline: none;
 }
 
-.rail-popover.rail-host-popover {
-  min-width: 220px;
-  padding: var(--space-2);
-}
-
 .rail-host-popover__card {
   display: flex;
   align-items: center;

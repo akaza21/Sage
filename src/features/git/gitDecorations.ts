@@ -3,7 +3,7 @@ import type {
   ProjectRepositoryStatus,
   RootRepositoryStatus,
 } from "../../domain/repository";
-import type { ResourceRef } from "../../domain/workbench";
+import type { ResourceRef } from "../../domain/resource";
 import { markedGitState, type MarkedGitState } from "../../domain/gitMutation";
 
 type GitDecorationTone =

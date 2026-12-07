@@ -1,6 +1,6 @@
 import { lazyParts } from "../../../ui/lazyPartsFactory";
-import type * as EditSummaryChunk from "../acp/TurnEditSummary";
+import type * as EditSummaryChunk from "../acp/turns/TurnEditSummary";
 
 export const EditSummaryPart = lazyParts<typeof EditSummaryChunk>(
-  () => import("../acp/TurnEditSummary"),
+  () => import("../acp/turns/TurnEditSummary"),
 );

@@ -1,0 +1,956 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { win32 } from "node:path";
+
+import type { AcpItem, SafeResourceLocation } from "../../../../domain/acp";
+import { PrimaryActivities } from "./PrimaryActivities";
+import type { ComponentProps } from "react";
+import type { ToolRollup } from "./toolActivityRollup";
+import { terminalToolStates } from "../turns/statusSemantics";
+function ToolActivityRollup({
+  rollup,
+  ...props
+}: Pick<
+  ComponentProps<typeof PrimaryActivities>,
+  "interactive" | "onOpenResource"
+> & { rollup: ToolRollup }) {
+  return (
+    <PrimaryActivities
+      {...props}
+      items={rollup.items}
+      renderItem={() => null}
+    />
+  );
+}
+import { ChatTranscriptTurnSummary } from "../../transcript/ChatTranscriptFooter";
+import type { TurnProjection } from "../../../../domain/acp";
+import { groupPrimaryActivities, toolRollupLabel } from "./toolActivityRollup";
+
+it.each([
+  [
+    '[path] -NoProfile -Command "Get-Content -LiteralPath README.md"',
+    "Get-Content -LiteralPath README.md",
+  ],
+  [
+    `"${win32.resolve("/Program Files/PowerShell/7/pwsh.exe").replaceAll("\\", "\\\\")}" -NoLogo -NonInteractive -Command "Add-Content README.md [redacted]"`,
+    "Add-Content README.md [redacted]",
+  ],
+  [
+    "/bin/bash -lc 'npm test -- --token [redacted]'",
+    "npm test -- --token [redacted]",
+  ],
+  ["Get-Content README.md", "Get-Content README.md"],
+])(
+  "names the actual command, not its shell wrapper: %s",
+  (command, expected) => {
+    const item = tool("shell-label", "execute");
+    if (item.payload.presentation.kind !== "execute")
+      throw new Error("Expected command");
+    item.payload.presentation.summary = command;
+    item.payload.outputSummary = "PowerShell profile failed to load";
+    const { container } = render(
+      <ToolActivityRollup
+        rollup={{ kind: "execute", commandActivity: "ordinary", items: [item] }}
+        interactive
+      />,
+    );
+    expect(container.querySelector("summary")).toHaveTextContent(
+      `Ran ${expected}`,
+    );
+    expect(container.querySelector("summary")).not.toHaveTextContent(
+      /NoProfile|NoLogo|NonInteractive|profile failed/,
+    );
+  },
+);
+
+type ToolItem = Extract<AcpItem, { kind: "toolCall" }>;
+
+it("keeps redacted command labels stable across output-only item replacements and updates changed commands", () => {
+  const item = tool("replacement", "execute");
+  if (item.payload.presentation.kind !== "execute")
+    throw new Error("Expected command");
+  item.payload.presentation.summary =
+    '[path] -NoProfile -Command "Get-Content [redacted]"';
+  expect(toolRollupLabel("execute", [item])).toBe("Ran Get-Content [redacted]");
+  const refreshed = {
+    ...item,
+    revision: "2" as never,
+    payload: { ...item.payload, outputSummary: "new output" },
+  };
+  expect(toolRollupLabel("execute", [refreshed])).toBe(
+    "Ran Get-Content [redacted]",
+  );
+  const changed = {
+    ...refreshed,
+    payload: {
+      ...refreshed.payload,
+      presentation: {
+        ...item.payload.presentation,
+        summary: '[path] -NoProfile -Command "npm test"',
+      },
+    },
+  };
+  expect(toolRollupLabel("execute", [changed])).toBe("Ran npm test");
+});
+
+function tool(
+  id: string,
+  kind: ToolItem["payload"]["presentation"]["kind"],
+  resources: readonly SafeResourceLocation[] = [],
+  commandActivity: ToolRollup["commandActivity"] = "ordinary",
+): ToolItem {
+  const presentation =
+    kind === "read" ||
+    kind === "edit" ||
+    kind === "delete" ||
+    kind === "imageView"
+      ? { kind, label: `${kind} activity`, resources }
+      : kind === "move"
+        ? {
+            kind,
+            label: "Move activity",
+            resources,
+            originalResources: [],
+          }
+        : kind === "execute"
+          ? {
+              kind,
+              label: "Command activity",
+              summary: null,
+              cwd: null,
+              exitCode: null,
+              outputTail: null,
+              outputTruncated: false,
+              resources: [],
+              activity: commandActivity,
+            }
+          : kind === "search"
+            ? {
+                kind,
+                label: "Search activity",
+                querySummary: "needle",
+                resources: [],
+                matchCount: null,
+                truncated: false,
+              }
+            : kind === "mcp"
+              ? {
+                  kind,
+                  label: "MCP activity",
+                  serverLabel: "server",
+                  toolLabel: "tool",
+                  argumentsSummary: null,
+                  resultSummary: null,
+                }
+              : kind === "subagent"
+                ? {
+                    kind,
+                    label: "Subagent activity",
+                    activityId: null,
+                    taskLifecycle: true,
+                  }
+                : kind === "fetch"
+                  ? { kind, label: "Web activity", url: null, summary: null }
+                  : kind === "switchMode"
+                    ? {
+                        kind,
+                        label: "Mode activity",
+                        modeId: null,
+                        modeLabel: null,
+                      }
+                    : kind === "think"
+                      ? { kind, label: "Thinking", summary: null }
+                      : {
+                          kind,
+                          label: `${kind} activity`,
+                          rawKind: null,
+                          summary: null,
+                        };
+  return {
+    id,
+    projectId: "project-1",
+    chatId: "chat-1",
+    sessionId: "session-1",
+    turnId: "turn-1",
+    runtimeEpoch: "1",
+    ordinal: 1,
+    origin: "primary",
+    activityId: null,
+    lifecycle: "completed",
+    revision: "1",
+    createdAt: 1,
+    updatedAt: 1,
+    terminalAt: 1,
+    kind: "toolCall",
+    toolState: "completed",
+    payload: { presentation, inputSummary: null },
+  } as ToolItem;
+}
+
+const mainFile: SafeResourceLocation = {
+  kind: "resource",
+  resource: { rootId: "root-a", relativePath: "src/main.ts" },
+};
+
+const otherFile: SafeResourceLocation = {
+  kind: "resource",
+  resource: { rootId: "root-a", relativePath: "src/other.ts" },
+};
+
+const unavailableFile: SafeResourceLocation = {
+  kind: "unavailable",
+  reason: "foreign",
+  label: "Outside the project",
+};
+
+describe("ToolActivityRollup", () => {
+  it("opens Shell through both Worked disclosures and reopens Worked with the row closed", async () => {
+    const command = tool("shell", "execute");
+    command.payload.inputSummary = "npm run check";
+    const turn: TurnProjection = {
+      id: command.turnId,
+      sessionId: command.sessionId,
+      runtimeEpoch: command.runtimeEpoch,
+      ordinal: 1,
+      revision: command.revision,
+      state: "completed",
+      createdAt: 1,
+      updatedAt: 1001,
+      terminalAt: 1001,
+      items: [command],
+      activities: [],
+      browserOperations: [],
+      browserOperationsCollapsed: 0,
+    };
+    render(
+      <ChatTranscriptTurnSummary turn={turn} hasActivities>
+        <ToolActivityRollup
+          rollup={{
+            kind: "execute",
+            commandActivity: "ordinary",
+            items: [command],
+          }}
+          interactive={false}
+        />
+      </ChatTranscriptTurnSummary>,
+    );
+    const worked = screen.getByRole("button", { name: /^Worked for/ });
+    expect(worked).toHaveAttribute("aria-expanded", "false");
+    expect(document.querySelector(".acp-tool-rollup")).toBeNull();
+    expect(screen.queryByLabelText("Command line")).toBeNull();
+    fireEvent.click(worked);
+    expect(worked).toHaveAttribute("aria-expanded", "true");
+    let row = document.querySelector<HTMLDetailsElement>(".acp-tool-rollup")!;
+    expect(row.open).toBe(false);
+    expect(row.querySelector(".acp-tool-rollup__chevron")).not.toBeNull();
+    fireEvent.click(row.querySelector("summary")!);
+    fireEvent(row, new Event("toggle"));
+    expect(screen.queryByText("Shell")).toBeNull();
+    expect(
+      row.querySelector(".acp-tool-rollup__items .acp-tool-rollup"),
+    ).toBeNull();
+    expect(screen.getByLabelText("Command line").textContent).toBe(
+      "$ npm run check",
+    );
+    fireEvent.click(worked);
+    expect(screen.queryByLabelText("Command line")).toBeNull();
+    fireEvent.click(worked);
+    row = document.querySelector<HTMLDetailsElement>(".acp-tool-rollup")!;
+    expect(row.open).toBe(false);
+    expect(screen.queryByLabelText("Command line")).toBeNull();
+  });
+
+  it("never double-nests a single command rollup and reveals Output behind its own toggle", () => {
+    const running = tool("cmd-run", "execute");
+    running.toolState = "inProgress";
+    running.payload.inputSummary = "npm run check";
+    running.payload.outputSummary = "compiling...\n";
+    render(
+      <ToolActivityRollup
+        rollup={{
+          kind: "execute",
+          commandActivity: "ordinary",
+          items: [running],
+        }}
+        interactive
+      />,
+    );
+    const rollup =
+      document.querySelector<HTMLDetailsElement>(".acp-tool-rollup")!;
+    expect(rollup.querySelector("summary")).toHaveTextContent(
+      "Running npm run check",
+    );
+    rollup.open = true;
+    fireEvent(rollup, new Event("toggle"));
+    expect(
+      rollup.querySelectorAll(".acp-tool-rollup__items .acp-tool-rollup"),
+    ).toHaveLength(0);
+    expect(screen.queryByText("Shell")).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("In progress");
+    expect(screen.getByLabelText("Command line").textContent).toBe(
+      "$ npm run check",
+    );
+    const outputDisclosure =
+      rollup.querySelector<HTMLDetailsElement>(".acp-cmd > details")!;
+    expect(outputDisclosure.open).toBe(false);
+    outputDisclosure.open = true;
+    fireEvent(outputDisclosure, new Event("toggle"));
+    expect(screen.getByLabelText("Command output")).toBeVisible();
+  });
+
+  it.each(["execute", "read", "edit", "search", "other"] as const)(
+    "shows a live %s row as a shimmering label with no spinner, chip or duration",
+    (kind) => {
+      const item = {
+        ...tool("live", kind),
+        toolState: "inProgress" as const,
+        terminalAt: null,
+      };
+      const rollup = {
+        kind,
+        commandActivity: "ordinary" as const,
+        items: [item],
+      };
+      const { rerender } = render(
+        <ToolActivityRollup rollup={rollup} interactive />,
+      );
+      const summary = document.querySelector(".acp-tool-rollup > summary")!;
+      expect(summary.querySelector(".acp-live-shimmer")).not.toBeNull();
+      expect(summary.querySelector(".acp-tool-running")).toBeNull();
+      expect(summary.querySelector(".acp-state")).toBeNull();
+      expect(summary.querySelector(".acp-tool-rollup__duration")).toBeNull();
+      expect(summary.getAttribute("aria-label")).toMatch(/, In progress$/);
+      for (const state of ["completed", "failed", "cancelled"] as const) {
+        rerender(
+          <ToolActivityRollup
+            rollup={{
+              ...rollup,
+              items: [{ ...item, toolState: state, terminalAt: 1001 }],
+            }}
+            interactive
+          />,
+        );
+        expect(summary.querySelector(".acp-live-shimmer")).toBeNull();
+        expect(summary.getAttribute("aria-label")).toMatch(/, 1s$/);
+      }
+    },
+  );
+
+  it("leaves generic subagent tool wording unchanged without a binding-supplied Task lifecycle", () => {
+    const generic = tool("generic", "subagent");
+    generic.payload.presentation = {
+      kind: "subagent",
+      label: "Subagent activity",
+      activityId: null,
+    };
+    const task = tool("task", "subagent");
+    task.payload.presentation = {
+      kind: "subagent",
+      label: "Reviewer",
+      activityId: null,
+      taskLifecycle: true,
+    } as ToolItem["payload"]["presentation"];
+    expect(toolRollupLabel("subagent", [generic])).toBe("Subagent activity");
+    expect(toolRollupLabel("subagent", [generic, generic])).toBe(
+      "Ran 2 subagents",
+    );
+    expect(groupPrimaryActivities([task, generic])).toHaveLength(2);
+  });
+  it("summarizes all 64 admitted Task tools including a failure in the final slot", () => {
+    const items = Array.from({ length: 65 }, (_, index) =>
+      tool(`task-${index}`, "subagent"),
+    );
+    items[63].toolState = "failed";
+    const groups = groupPrimaryActivities(items);
+    expect(groups).toHaveLength(2);
+    const first = groups[0];
+    if (first.kind !== "toolRollup") throw new Error("Expected Task rollup");
+    expect(first.rollup.items).toHaveLength(64);
+    expect(toolRollupLabel("subagent", first.rollup.items)).toBe(
+      "63 subagents finished · Subagent failed",
+    );
+  });
+  it("uses supplied Task labels and each tool's state without claiming child reads", async () => {
+    const completed = tool("task-a", "subagent");
+    completed.payload.presentation.label = "Review accessibility";
+    const working = tool("task-b", "subagent");
+    working.payload.presentation.label = "Check build";
+    working.toolState = "inProgress";
+    working.terminalAt = null;
+    render(
+      <ToolActivityRollup
+        interactive
+        rollup={{
+          kind: "subagent",
+          commandActivity: "ordinary",
+          items: [completed, working],
+        }}
+      />,
+    );
+    expect(
+      screen.getByText(
+        "Review accessibility finished · Check build started working",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Open Subagent/ })).toBeNull();
+    expect(screen.queryByRole("tab", { name: /Subagent/ })).toBeNull();
+    fireEvent.click(
+      screen.getByText(
+        "Review accessibility finished · Check build started working",
+      ),
+    );
+    expect(await screen.findByText("Review accessibility")).toBeVisible();
+    expect(screen.getByText("Check build")).toBeVisible();
+  });
+
+  it("names an observed pending Task as started and preserves approval and terminal outcomes", () => {
+    for (const [state, wording] of [
+      ["pending", "started working"],
+      ["waitingForApproval", "waiting for approval"],
+      ["declined", "declined"],
+      ["cancelled", "stopped"],
+      ["failed", "failed"],
+    ] as const) {
+      const task = tool("task", "subagent");
+      task.payload.presentation.label = "Reviewer";
+      task.toolState = state;
+      expect(toolRollupLabel("subagent", [task])).toBe(`Reviewer ${wording}`);
+    }
+  });
+  it("groups adjacent tools of one kind family in order and bounds a group", () => {
+    const items = [
+      tool("file-1", "read"),
+      tool("search", "search"),
+      tool("command", "execute"),
+      tool("edit", "edit"),
+      tool("delete", "delete"),
+    ];
+    const grouped = groupPrimaryActivities(items);
+
+    expect(
+      grouped.map((row) =>
+        row.kind === "toolRollup"
+          ? [row.rollup.kind, row.rollup.items.map((item) => item.id)]
+          : null,
+      ),
+    ).toEqual([
+      ["mixed", ["file-1", "search"]],
+      ["execute", ["command"]],
+      ["mixed", ["edit", "delete"]],
+    ]);
+    const bounded = groupPrimaryActivities(
+      Array.from({ length: 65 }, (_, index) => tool(`file-${index}`, "read")),
+    );
+    expect(bounded).toHaveLength(2);
+    expect(
+      bounded[0].kind === "toolRollup" && bounded[0].rollup.items,
+    ).toHaveLength(64);
+    expect(bounded[1]).toMatchObject({
+      kind: "toolRollup",
+      rollup: { items: [{ id: "file-64" }] },
+    });
+  });
+
+  it("gives singleton edit, command, and read activity compact disclosures", () => {
+    for (const [kind, item] of [
+      ["edit", tool("edit-one", "edit", [mainFile])],
+      ["execute", tool("command-one", "execute")],
+      ["read", tool("read-one", "read", [otherFile])],
+    ] as const) {
+      expect(groupPrimaryActivities([item])).toMatchObject([
+        { kind: "toolRollup", rollup: { kind, items: [{ id: item.id }] } },
+      ]);
+    }
+  });
+
+  it("keeps a single MCP call in a collapsed row named for its tool", () => {
+    const mcp = tool("mcp-one", "mcp");
+    expect(groupPrimaryActivities([mcp])).toMatchObject([
+      {
+        kind: "toolRollup",
+        rollup: { kind: "mcp", items: [{ id: "mcp-one" }] },
+      },
+    ]);
+    render(
+      <ToolActivityRollup
+        rollup={{ kind: "mcp", commandActivity: "ordinary", items: [mcp] }}
+        interactive
+      />,
+    );
+    const row = document.querySelector<HTMLDetailsElement>(".acp-tool-rollup");
+    expect(row).not.toHaveAttribute("open");
+    expect(row?.querySelector("summary")).toHaveTextContent("tool");
+    expect(row?.querySelector("summary")).not.toHaveTextContent("server");
+    expect(screen.queryByRole("group", { name: "MCP activity" })).toBeNull();
+  });
+
+  it.each([
+    ["edit", "Edited files", "Editing files"],
+    ["delete", "Edited files", "Editing files"],
+    ["move", "Edited files", "Editing files"],
+    ["read", "Explored files", "Exploring files"],
+    ["search", "Explored files", "Exploring files"],
+    ["fetch", "Searched the web", "Searching the web"],
+    ["webSearch", "Searched the web", "Searching the web"],
+    ["execute", "Ran a command", "Running a command"],
+    ["mcp", "tool", "tool"],
+    ["other", "other activity", "other activity"],
+  ] as const)(
+    "labels a %s row from its reported tool kind",
+    (kind, settled, live) => {
+      const item = tool(`${kind}-1`, kind, [mainFile]);
+      expect(toolRollupLabel(kind, [item])).toBe(settled);
+      expect(
+        toolRollupLabel(kind, [{ ...item, toolState: "inProgress" }]),
+      ).toBe(live);
+    },
+  );
+
+  it("opens a file row to one line per file, without leading icons", () => {
+    render(
+      <ToolActivityRollup
+        rollup={{
+          kind: "read",
+          commandActivity: "ordinary",
+          items: [
+            tool("file-1", "read", [mainFile]),
+            tool("file-2", "search", [unavailableFile]),
+          ],
+        }}
+        interactive
+      />,
+    );
+    const row = document.querySelector<HTMLDetailsElement>(".acp-tool-rollup")!;
+    expect(row.querySelector("summary")).toHaveTextContent("Explored files");
+    expect(row.querySelectorAll("summary svg")).toHaveLength(1);
+    row.open = true;
+    fireEvent(row, new Event("toggle"));
+    expect(
+      [
+        ...row.querySelectorAll(
+          ".acp-tool-rollup__items .acp-tool-rollup__label",
+        ),
+      ].map((label) => label.textContent),
+    ).toEqual(["Read main.ts", "Search activity"]);
+  });
+
+  it.each([
+    [1, "Ran a command"],
+    [2, "Ran commands"],
+    [3, "Ran commands"],
+  ])("counts %s ordinary commands", (count, expected) => {
+    expect(
+      toolRollupLabel(
+        "execute",
+        Array.from({ length: count }, (_, index) =>
+          tool(`command-${index}`, "execute"),
+        ),
+      ),
+    ).toBe(expected);
+  });
+
+  it.each([
+    ["completed", "Ran commands", "Ran tests"],
+    ["inProgress", "Running a command", "Running tests"],
+    ["pending", "Running a command", "Running tests"],
+    [
+      "waitingForApproval",
+      "Awaiting approval to run a command",
+      "Awaiting approval to run tests",
+    ],
+    ["failed", "Ran commands", "Ran tests"],
+    ["cancelled", "Ran commands", "Cancelled tests"],
+    ["declined", "Ran commands", "Rejected tests"],
+  ] as const)(
+    "names %s commands live or settled, keeping the state in the row",
+    (toolState, ordinary, declaredSingleton) => {
+      const items = [
+        { ...tool("command-1", "execute"), toolState },
+        { ...tool("command-2", "execute"), toolState },
+      ];
+      const live = !ordinary.startsWith("Ran");
+      expect(toolRollupLabel("execute", items)).toBe(ordinary);
+      expect(toolRollupLabel("execute", items, "declaredTest")).toBe(
+        live ? declaredSingleton : "Ran tests · 2 commands",
+      );
+      expect(toolRollupLabel("execute", items, "ordinary", true)).toBe(
+        "Ran commands",
+      );
+      expect(toolRollupLabel("execute", [items[0]], "declaredTest")).toBe(
+        declaredSingleton,
+      );
+    },
+  );
+
+  it("keeps empty activity and input-less unknown tools out of command groups", () => {
+    expect(groupPrimaryActivities([])).toEqual([]);
+    expect(groupPrimaryActivities([tool("other", "other")])).toMatchObject([
+      { kind: "toolRollup", rollup: { kind: "other" } },
+    ]);
+  });
+
+  it("keeps chronological command groups separate across prose and expands in order", () => {
+    const prose = {
+      ...tool("prose", "think"),
+      kind: "text" as const,
+      toolState: null,
+      payload: { role: "assistant" as const, text: "Next step" },
+    };
+    const grouped = groupPrimaryActivities([
+      tool("one", "execute"),
+      tool("two", "execute"),
+      prose,
+      tool("three", "execute"),
+    ]);
+    expect(
+      grouped.map((row) =>
+        row.kind === "item"
+          ? row.item.id
+          : row.kind === "toolRollup"
+            ? row.rollup.items.map((item) => item.id)
+            : row.items.map((item) => item.id),
+      ),
+    ).toEqual([["one", "two"], "prose", ["three"]]);
+    const first = grouped[0];
+    if (first.kind !== "toolRollup")
+      throw new Error("Expected a command rollup");
+    render(<ToolActivityRollup rollup={first.rollup} interactive />);
+    const row = document.querySelector<HTMLDetailsElement>(".acp-tool-rollup")!;
+    row.open = true;
+    fireEvent(row, new Event("toggle"));
+    expect(
+      row.querySelectorAll(
+        ".acp-tool-rollup__items > .acp-tool-rollup__row > .acp-tool-rollup",
+      ),
+    ).toHaveLength(0);
+    expect(
+      [...row.querySelectorAll("[data-acp-item-id]")].map((card) =>
+        card.getAttribute("data-acp-item-id"),
+      ),
+    ).toEqual(["one", "two"]);
+  });
+
+  it("caps 65 command calls in groups of 64 and one", () => {
+    const grouped = groupPrimaryActivities(
+      Array.from({ length: 65 }, (_, index) =>
+        tool(`command-${index}`, "execute"),
+      ),
+    );
+    expect(grouped).toMatchObject([
+      {
+        kind: "toolRollup",
+        rollup: {
+          items: Array.from({ length: 64 }, (_, index) => ({
+            id: `command-${index}`,
+          })),
+        },
+      },
+      { kind: "toolRollup", rollup: { items: [{ id: "command-64" }] } },
+    ]);
+    const first = grouped[0];
+    if (first.kind !== "toolRollup")
+      throw new Error("Expected a command rollup");
+    expect(first.rollup.items).toHaveLength(64);
+    expect(toolRollupLabel("execute", first.rollup.items)).toBe("Ran commands");
+  });
+
+  describe.each([
+    ["ordinary", "Ran commands"],
+    ["declaredTest", "Ran tests · 2 commands"],
+  ] as const)("mixed-state %s commands", (commandActivity, settled) => {
+    it.each([
+      ["failed", "failed"],
+      ["cancelled", "cancelled"],
+      ["declined", "declined"],
+      ["inProgress", "inProgress"],
+      ["pending", "pending"],
+      ["waitingForApproval", "waitingForApproval"],
+    ] as const)(
+      "names the live %s command and keeps the state in the row",
+      (toolState, rowState) => {
+        const verb =
+          toolState === "waitingForApproval"
+            ? "Awaiting approval to run"
+            : "Running";
+        const count =
+          toolState === "inProgress" ||
+          toolState === "pending" ||
+          toolState === "waitingForApproval"
+            ? commandActivity === "declaredTest"
+              ? `${verb} tests`
+              : `${verb} a command`
+            : settled;
+        const completed = tool("completed", "execute", [], commandActivity);
+        const unsettled = {
+          ...tool("unsettled", "execute", [], commandActivity),
+          toolState,
+        };
+        const { rerender } = render(
+          <ToolActivityRollup
+            rollup={{
+              kind: "execute",
+              commandActivity,
+              items: [completed, unsettled],
+            }}
+            interactive
+          />,
+        );
+        expect(
+          document.querySelector(".acp-tool-rollup__label")?.textContent,
+        ).toBe(count);
+        expect(document.querySelector(".acp-tool-rollup")).toHaveAttribute(
+          "data-activity-state",
+          rowState,
+        );
+        rerender(
+          <ToolActivityRollup
+            rollup={{
+              kind: "execute",
+              commandActivity,
+              items: [unsettled, completed],
+            }}
+            interactive
+          />,
+        );
+        expect(
+          document.querySelector(".acp-tool-rollup__label")?.textContent,
+        ).toBe(count);
+        expect(document.querySelector(".acp-tool-rollup")).toHaveAttribute(
+          "data-activity-state",
+          rowState,
+        );
+      },
+    );
+  });
+
+  it.each([
+    ["inProgress", "Running"],
+    ["completed", "Ran"],
+    ["pending", "Running"],
+    ["waitingForApproval", "Awaiting approval to run"],
+    ["failed", "Ran"],
+    ["cancelled", "Cancelled"],
+    ["declined", "Rejected"],
+  ] as const)(
+    "shows native input in one collapsed %s row and the same expanded command",
+    (toolState, action) => {
+      const base = tool("native-command", "execute");
+      const command: ToolItem = {
+        ...base,
+        toolState,
+        lifecycle:
+          toolState === "pending"
+            ? "started"
+            : toolState === "inProgress" || toolState === "waitingForApproval"
+              ? "streaming"
+              : toolState === "failed"
+                ? "failed"
+                : toolState === "completed"
+                  ? "completed"
+                  : "cancelled",
+        terminalAt:
+          toolState === "pending" ||
+          toolState === "inProgress" ||
+          toolState === "waitingForApproval"
+            ? null
+            : 1,
+        payload: { ...base.payload, inputSummary: "npm run check" },
+      };
+      render(
+        <ToolActivityRollup
+          rollup={{
+            kind: "execute",
+            commandActivity: "ordinary",
+            items: [command],
+          }}
+          interactive
+        />,
+      );
+      const row =
+        document.querySelector<HTMLDetailsElement>(".acp-tool-rollup")!;
+      const summary = row.querySelector("summary")!;
+      expect(row).not.toHaveAttribute("open");
+      expect(row).toHaveAttribute("data-activity-state", toolState);
+      expect(
+        summary.querySelector(".acp-tool-rollup__label"),
+      ).toHaveTextContent(`${action} npm run check`);
+      expect(Boolean(summary.querySelector(".acp-live-shimmer"))).toBe(
+        terminalToolStates.has(toolState) === false,
+      );
+      expect(summary.querySelector(".acp-state")).toBeNull();
+      expect(screen.queryByLabelText("Command line")).toBeNull();
+      row.open = true;
+      fireEvent(row, new Event("toggle"));
+      expect(screen.getByLabelText("Command line")).toHaveTextContent(
+        "npm run check",
+      );
+    },
+  );
+
+  it("refreshes a mounted collapsed row when its input arrives later", () => {
+    const command = {
+      ...tool("late-command", "execute"),
+      toolState: "inProgress" as const,
+    };
+    const rollup = {
+      kind: "execute" as const,
+      commandActivity: "ordinary" as const,
+      items: [command],
+    };
+    const { rerender } = render(
+      <ToolActivityRollup rollup={rollup} interactive />,
+    );
+    const row = document.querySelector(".acp-tool-rollup");
+    expect(row).toHaveTextContent("Running a command");
+    command.payload.inputSummary = "npm run lint";
+    rerender(<ToolActivityRollup rollup={rollup} interactive />);
+    expect(document.querySelectorAll(".acp-tool-rollup")).toHaveLength(1);
+    expect(document.querySelector(".acp-tool-rollup")).toBe(row);
+    expect(row).toHaveTextContent("Running npm run lint");
+    expect(row).not.toHaveAttribute("open");
+  });
+
+  it("ellipsizes only the collapsed heredoc and keeps its full retained input on expansion", () => {
+    const base = tool("heredoc", "execute");
+    const inputSummary = "cat <<'EOF'\n" + "x".repeat(1_000) + "\nEOF";
+    const command = {
+      ...base,
+      toolState: "inProgress" as const,
+      payload: { ...base.payload, inputSummary },
+    };
+    render(
+      <ToolActivityRollup
+        rollup={{
+          kind: "execute",
+          commandActivity: "ordinary",
+          items: [command],
+        }}
+        interactive
+      />,
+    );
+    const row = document.querySelector<HTMLDetailsElement>(".acp-tool-rollup")!;
+    const label = row.querySelector(".acp-tool-rollup__label")!;
+    expect(label.textContent?.length).toBeLessThanOrEqual(520);
+    expect(label.textContent).not.toContain("\n");
+    expect(label.textContent).toMatch(/\u2026$/);
+    row.open = true;
+    fireEvent(row, new Event("toggle"));
+    expect(screen.getByLabelText("Command line").textContent).toBe(
+      `$ ${inputSummary}`,
+    );
+  });
+
+  it("shows Codex-shaped input that equals its label inside expanded Shell detail", () => {
+    const base = tool("codex-command", "execute");
+    const command = {
+      ...base,
+      toolState: "inProgress" as const,
+      payload: {
+        inputSummary: "npm run check",
+        presentation: { ...base.payload.presentation, label: "npm run check" },
+      },
+    };
+    const { rerender } = render(
+      <ToolActivityRollup
+        rollup={{
+          kind: "execute",
+          commandActivity: "ordinary",
+          items: [command],
+        }}
+        interactive
+      />,
+    );
+    const row = document.querySelector<HTMLDetailsElement>(".acp-tool-rollup")!;
+    expect(row.querySelector("summary")).toHaveTextContent(
+      "Running npm run check",
+    );
+    row.open = true;
+    fireEvent(row, new Event("toggle"));
+    expect(screen.getByRole("group", { name: "npm run check" })).toBeVisible();
+    expect(screen.getByLabelText("Command line").textContent).toBe(
+      "$ npm run check",
+    );
+    rerender(
+      <ToolActivityRollup
+        rollup={{
+          kind: "execute",
+          commandActivity: "ordinary",
+          items: [{ ...command, toolState: "completed" }],
+        }}
+        interactive
+      />,
+    );
+    expect(row.querySelector("summary")).toHaveTextContent("Ran npm run check");
+    expect(screen.getByLabelText("Command line").textContent).toBe(
+      "$ npm run check",
+    );
+  });
+
+  it("preserves literal quoted spaces in a collapsed retained command", () => {
+    const base = tool("quoted-command", "execute");
+    const command = {
+      ...base,
+      toolState: "inProgress" as const,
+      payload: { ...base.payload, inputSummary: "printf 'two  spaces'" },
+    };
+    render(
+      <ToolActivityRollup
+        rollup={{
+          kind: "execute",
+          commandActivity: "ordinary",
+          items: [command],
+        }}
+        interactive
+      />,
+    );
+    expect(document.querySelector(".acp-tool-rollup__label")?.textContent).toBe(
+      "Running printf 'two  spaces'",
+    );
+  });
+
+  it("shows one live command row with its command before expansion", () => {
+    const command: ToolItem = {
+      ...tool("live-command", "execute"),
+      lifecycle: "streaming",
+      toolState: "inProgress",
+      terminalAt: null,
+      payload: {
+        presentation: {
+          kind: "execute",
+          label: "Run command",
+          summary: "powershell -NoProfile -File build.ps1",
+          cwd: null,
+          exitCode: null,
+          outputTail: null,
+          outputTruncated: false,
+          resources: [],
+          activity: "ordinary",
+        },
+        inputSummary: null,
+      },
+    };
+    render(
+      <ToolActivityRollup
+        rollup={{
+          kind: "execute",
+          commandActivity: "ordinary",
+          items: [command],
+        }}
+        interactive
+      />,
+    );
+
+    const row = document.querySelector<HTMLDetailsElement>(".acp-tool-rollup");
+    const summary = row?.querySelector("summary");
+    expect(row).not.toHaveAttribute("open");
+    expect(summary).toHaveTextContent(
+      "Running powershell -NoProfile -File build.ps1",
+    );
+    expect(summary?.querySelector(".acp-tool-running")).toBeNull();
+    expect(summary?.querySelector(".acp-live-shimmer")).not.toBeNull();
+    expect(summary?.querySelector(".acp-tool-rollup__working")).toBeNull();
+    expect(screen.queryByText("In progress")).toBeNull();
+    fireEvent.click(summary!);
+    expect(row).toHaveAttribute("open");
+  });
+});

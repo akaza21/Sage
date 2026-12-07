@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { canCommitRepository } from "../../domain/gitCommit";
-import type { RootRepositoryStatus } from "../../domain/workbench";
+import type { RootRepositoryStatus } from "../../domain/repository";
 import { repositoryTransportAction } from "./primaryAction";
 
 function repository(

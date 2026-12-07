@@ -9,10 +9,18 @@
 //   node scripts/baseline-diff-check.mjs --base <sha>
 
 import { execFileSync } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+
+import {
+  budgetCapIncreases,
+  countEslintDisablesInSource,
+  depcruiseRuleRegressions,
+  eslintRuleRegressions,
+  productionLineExceptionAdditions,
+} from "./lib/guardrail-diff.mjs";
 
 const LOC_OPT_IN = "SAGE_ALLOW_LOC_INCREASE";
 const BASELINE_OPT_IN = "SAGE_ALLOW_BASELINE_INCREASE";
@@ -104,6 +112,22 @@ export const BASELINES = [
     items: (json) => (Array.isArray(json) ? json.map(depcruiseKey) : []),
     itemLabel: "known dependency violations",
   },
+  {
+    file: "scripts/eslint-disable-baseline.json",
+    optIn: BASELINE_OPT_IN,
+    counts: (json) => ({
+      "eslint-disable comments":
+        typeof json?.count === "number" ? json.count : 0,
+    }),
+  },
+  {
+    file: "scripts/small-ts-files-baseline.json",
+    optIn: BASELINE_OPT_IN,
+    counts: (json) => ({
+      "small production TS files (<40 lines)":
+        typeof json?.count === "number" ? json.count : 0,
+    }),
+  },
 ];
 
 // Returns the grown counts (or newly added set entries) of one baseline. A
@@ -163,23 +187,114 @@ function git(rootDir, args) {
   });
 }
 
-export function readBaseJson(rootDir, baseRef, file) {
-  let raw;
+export function readBaseText(rootDir, baseRef, file) {
   try {
-    raw = git(rootDir, ["show", `${baseRef}:${file}`]);
+    return git(rootDir, ["show", `${baseRef}:${file}`]);
   } catch {
     return null;
   }
-  return JSON.parse(raw);
 }
 
-async function readHeadJson(rootDir, file) {
+export function readBaseJson(rootDir, baseRef, file) {
+  const raw = readBaseText(rootDir, baseRef, file);
+  return raw === null ? null : JSON.parse(raw);
+}
+
+async function readHeadText(rootDir, file) {
   try {
-    return JSON.parse(await readFile(path.join(rootDir, file), "utf8"));
+    return await readFile(path.join(rootDir, file), "utf8");
   } catch (error) {
     if (error?.code === "ENOENT") return null;
     throw error;
   }
+}
+
+async function readHeadJson(rootDir, file) {
+  const raw = await readHeadText(rootDir, file);
+  return raw === null ? null : JSON.parse(raw);
+}
+
+const SOURCE_FILE_RE = /\.[cm]?[jt]sx?$/u;
+
+function countBaseSrcEslintDisables(rootDir, baseRef) {
+  let listed;
+  try {
+    listed = git(rootDir, ["ls-tree", "-r", "--name-only", baseRef, "src"]);
+  } catch {
+    return null;
+  }
+  const files = listed
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter((file) => file && SOURCE_FILE_RE.test(file));
+  if (files.length === 0) return null;
+  let grepOut;
+  try {
+    grepOut = git(rootDir, [
+      "grep",
+      "-l",
+      "eslint-disable",
+      baseRef,
+      "--",
+      "src",
+    ]);
+  } catch (error) {
+    if (error?.status === 1) return 0;
+    throw error;
+  }
+  let total = 0;
+  for (const line of grepOut.split(/\r?\n/u)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const colon = trimmed.indexOf(":");
+    const file = colon >= 0 ? trimmed.slice(colon + 1) : trimmed;
+    if (!SOURCE_FILE_RE.test(file)) continue;
+    const text = readBaseText(rootDir, baseRef, file);
+    if (text !== null) total += countEslintDisablesInSource(text);
+  }
+  return total;
+}
+
+async function countHeadSrcEslintDisables(rootDir) {
+  const srcDir = path.join(rootDir, "src");
+  let entries;
+  try {
+    entries = await readdir(srcDir, { withFileTypes: true });
+  } catch (error) {
+    if (error?.code === "ENOENT") return null;
+    throw error;
+  }
+  let total = 0;
+  const stack = entries.map((entry) => ({ dir: srcDir, entry }));
+  while (stack.length > 0) {
+    const { dir, entry } = stack.pop();
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      const children = await readdir(full, { withFileTypes: true });
+      for (const child of children) stack.push({ dir: full, entry: child });
+    } else if (entry.isFile() && SOURCE_FILE_RE.test(entry.name)) {
+      const text = await readFile(full, "utf8");
+      if (text.includes("eslint-disable")) {
+        total += countEslintDisablesInSource(text);
+      }
+    }
+  }
+  return total;
+}
+
+export function evaluateGuardrailDiff(issues, env = process.env) {
+  const errors = [];
+  const allowed = [];
+  for (const message of issues) {
+    if (env[BASELINE_OPT_IN] === "1") {
+      allowed.push(message);
+    } else {
+      errors.push(
+        `${message}. Remove the regression, or opt in with ${BASELINE_OPT_IN}=1 (the baseline-increase label).`,
+      );
+    }
+  }
+  return { errors, allowed };
 }
 
 export async function baselineDiffCheck(rootDir, baseRef, env = process.env) {
@@ -201,7 +316,45 @@ export async function baselineDiffCheck(rootDir, baseRef, env = process.env) {
   const introduced = pairs
     .filter(({ baseJson, headJson }) => baseJson === null && headJson !== null)
     .map(({ spec }) => spec.file);
-  return { ...evaluateBaselineDiff(pairs, env), introduced };
+  const baselineResult = evaluateBaselineDiff(pairs, env);
+
+  const guardrailIssues = [
+    ...budgetCapIncreases(
+      readBaseJson(rootDir, baseRef, "docs/performance/budgets.json"),
+      await readHeadJson(rootDir, "docs/performance/budgets.json"),
+    ),
+    ...depcruiseRuleRegressions(
+      readBaseText(rootDir, baseRef, ".dependency-cruiser.cjs"),
+      await readHeadText(rootDir, ".dependency-cruiser.cjs"),
+    ),
+    ...eslintRuleRegressions(
+      readBaseText(rootDir, baseRef, "eslint.config.js"),
+      await readHeadText(rootDir, "eslint.config.js"),
+    ),
+    ...productionLineExceptionAdditions(
+      readBaseText(rootDir, baseRef, "scripts/check-policy.mjs"),
+      await readHeadText(rootDir, "scripts/check-policy.mjs"),
+    ),
+  ];
+
+  const baseDisables = countBaseSrcEslintDisables(rootDir, baseRef);
+  const headDisables = await countHeadSrcEslintDisables(rootDir);
+  if (
+    baseDisables !== null &&
+    headDisables !== null &&
+    headDisables > baseDisables
+  ) {
+    guardrailIssues.push(
+      `src/: eslint-disable comments grew ${baseDisables} -> ${headDisables} (+${headDisables - baseDisables})`,
+    );
+  }
+
+  const guardrailResult = evaluateGuardrailDiff(guardrailIssues, env);
+  return {
+    errors: [...baselineResult.errors, ...guardrailResult.errors],
+    allowed: [...baselineResult.allowed, ...guardrailResult.allowed],
+    introduced,
+  };
 }
 
 function parseBase(argv) {

@@ -16,7 +16,10 @@ import type {
   AcpMutationResult,
   AgentSessionProjection,
 } from "../domain/acp";
-import { decodeGoalCapabilities, type AcpGoalState } from "../domain/acpGoal";
+import {
+  decodeGoalCapabilities,
+  type AcpGoalState,
+} from "../domain/acp/acpGoal";
 import { safeTurn } from "./acpDesktopResponseTurns";
 import { safeSessionNotices } from "./acpSessionNotices";
 
@@ -113,11 +116,11 @@ function safeRewind(
   } as AgentSessionProjection["capabilities"]["rewind"];
 }
 
-import { decodeSessionConfig } from "../domain/acpSessionConfig";
+import { decodeSessionConfig } from "../domain/acp/acpSessionConfig";
 import {
   decodeRestoredSessionConfig,
   decodeSavedChoiceNotice,
-} from "../domain/acpRestoredSessionConfig";
+} from "../domain/acp/acpRestoredSessionConfig";
 
 function safeSession(value: unknown): AgentSessionProjection | null {
   if (!isRecord(value)) return null;

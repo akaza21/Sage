@@ -1,14 +1,12 @@
 import type { AgentArtifactOwner } from "../../../src/domain/agentArtifact";
 import type { ChatHandoffIntent } from "../../../src/domain/chatHandoff";
 import type { HarnessBrowseOwner } from "../../../src/features/preview/harnessBrowse";
-import type {
-  RootRepositoryStatus,
-  WorkbenchTab,
-} from "../../../src/domain/workbench";
+import type { WorkbenchTab } from "../../../src/domain/chat";
+import type { RootRepositoryStatus } from "../../../src/domain/repository";
 import { diffCacheKey } from "../../../src/domain/diffIdentity";
 import { resourceKey } from "../../../src/domain/resourceIdentity";
 import { useWorkbenchStore } from "../../../src/app/store";
-import { useAgentArtifactAdmissionStore } from "../../../src/app/agentArtifactAdmissionStore";
+import { useAgentArtifactAdmissionStore } from "../../../src/app/chat/agentArtifactAdmissionStore";
 import {
   applyBrowseIntent,
   setHarnessBrowseOwner,

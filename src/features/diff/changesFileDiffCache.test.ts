@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { FileDiff } from "../../domain/workbench";
+import type { FileDiff } from "../../domain/editor";
 import {
   clearChangesFileDiffCacheForTest,
   readCachedDiff,

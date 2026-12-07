@@ -1,14 +1,16 @@
-import { useWorkbenchStore } from "../../app/store";
+import { useOutlineWorkbench } from "./state/selectors";
 import { resourceKey } from "../../domain/resourceIdentity";
 import { outlineSummaryTitle } from "./OutlineTree";
 import { OutlineTree } from "./OutlineTree";
 import { useSyntaxOutline } from "./useSyntaxOutline";
+import {
+  useNativeTransitionEpoch,
+  useOpenProjectId,
+} from "../../app/workbenchReads";
 
 export function OutlineSurface() {
-  const projectId = useWorkbenchStore((state) => state.project?.id ?? null);
-  const transitionEpoch = useWorkbenchStore(
-    (state) => state.nativeTransitionEpoch,
-  );
+  const projectId = useOpenProjectId();
+  const transitionEpoch = useNativeTransitionEpoch();
   const active = useSyntaxOutline();
   const outline = active?.status === "ready" ? active.outline : null;
   const symbols = outline?.symbols ?? [];
@@ -26,7 +28,7 @@ export function OutlineSurface() {
           symbols={symbols}
           onOpen={(symbol) => {
             if (!projectId) return;
-            void useWorkbenchStore.getState().openFileLocation({
+            void useOutlineWorkbench.getState().openFileLocation({
               projectId,
               transitionEpoch,
               resource,

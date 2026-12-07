@@ -1,11 +1,7 @@
 import { AGENT_DIFF_SIDE_BYTES } from "../../domain/agentDiffIdentity";
 import { utf8ByteLength } from "../../domain/text";
-import type {
-  DiffHunk,
-  DiffLine,
-  FileDiff,
-  ResourceRef,
-} from "../../domain/workbench";
+import type { DiffHunk, DiffLine, FileDiff } from "../../domain/editor";
+import type { ResourceRef } from "../../domain/resource";
 
 export const MAX_SNAPSHOT_DISPLAY_LINES = 1200;
 const MAX_ALIGNMENT_CELLS = 250_000;

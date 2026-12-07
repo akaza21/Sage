@@ -3,12 +3,14 @@ import { beforeEach, expect, it, vi } from "vitest";
 import type { HarnessDefinition } from "../../domain/harness";
 import HarnessConfigDrawer from "./HarnessConfigDrawer";
 
-const ipcMock = vi.hoisted(() => ({
-  invokeNative: vi.fn(),
-  isTauriRuntime: () => true,
-}));
+const ipcMock = await vi.hoisted(async () =>
+  (await import("../../test/__tests__/tauri")).createNativeInvokeMock(),
+);
 
-vi.mock("../../ports/nativeInvoke", () => ipcMock);
+vi.mock("../../ports/nativeInvoke", () => ({
+  invokeNative: ipcMock.invokeNative,
+  isTauriRuntime: ipcMock.isTauriRuntime,
+}));
 
 const baseHarness: HarnessDefinition = harness({
   id: "claude-code",
@@ -69,8 +71,8 @@ it("verifies binary override path and renders live version or error feedback", a
 });
 
 import { useState } from "react";
-import type { HarnessOverride } from "./harnessOverrides";
-import { harness } from "../../test/factories";
+import type { HarnessOverride } from "./api/harnessOverrides";
+import { harness } from "../../test/__tests__/factories";
 
 function StatefulDrawer({
   harness,

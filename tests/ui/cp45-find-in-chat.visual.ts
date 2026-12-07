@@ -139,7 +139,7 @@ test("CP-45 finds unmounted retained turns and truthfully reports partial histor
       { appendTurn, updateLatestTurn, JOURNEY_IDS },
       { publishJourneyPage },
     ] = await Promise.all([
-      import("/src/app/acpProjectionRegistry.ts"),
+      import("/src/app/acp/acpProjectionRegistry.ts"),
       import("/tests/ui/fixtures/agentTurnJourneyModel.ts"),
       import("/tests/ui/fixtures/agentTurnJourneyFixture.ts"),
     ]);

@@ -1,7 +1,7 @@
-import { useScopedAcpPage } from "../../app/acpProjectionRegistry";
-import { useAgentChatFocus } from "../../app/agentChatOwner";
+import { useScopedAcpPage } from "../../app/acp/acpProjectionRegistry";
+import { useAgentChatFocus } from "../../app/chat/agentChatOwner";
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { useWorkbenchStore } from "../../app/store";
+import { useSettingsWorkbench } from "./state/selectors";
 import { isTauriRuntime } from "../../ports/desktopRuntime";
 import { errorMessage } from "../../domain/errors";
 import { harnessAvailability } from "../../domain/harnessAvailability";
@@ -11,6 +11,9 @@ import {
   harnessSignInRevision,
   harnessSignInStatus,
   subscribeHarnessSignIn,
+  useHarnesses,
+  useSelectedHarnessId,
+  useHarnessDiscoveryPhase,
 } from "../harness";
 import {
   hydrateHarnessOnboardingDetails,
@@ -20,8 +23,16 @@ import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";
 import { RefreshCw } from "../../ui/leanIcons";
 import { HarnessCard } from "./HarnessCard";
 import { harnessCardStatus, harnessGroupRank } from "./harnessCardStatus";
-import { getHarnessOverrides, type HarnessOverride } from "./harnessOverrides";
+import {
+  getHarnessOverrides,
+  type HarnessOverride,
+} from "./api/harnessOverrides";
 import { HarnessUpdateCheckSetting } from "./HarnessUpdateCheckSetting";
+import {
+  useProjectTransitioning,
+  useProjectGeneration,
+  useOpenProjectId,
+} from "../../app/workbenchReads";
 
 const GROUPS = [
   "Available harnesses",
@@ -38,13 +49,11 @@ export function AgentHarnessSettings({
 }: {
   presentation: HarnessNoticePresentation;
 }) {
-  const harnesses = useWorkbenchStore((state) => state.harnesses);
-  const selectedId = useWorkbenchStore((state) => state.selectedHarnessId);
-  const phase = useWorkbenchStore((state) => state.harnessDiscoveryPhase);
-  const transitioning = useWorkbenchStore(
-    (state) => state.projectTransitioning,
-  );
-  const projectId = useWorkbenchStore((state) => state.project?.id);
+  const harnesses = useHarnesses();
+  const selectedId = useSelectedHarnessId();
+  const phase = useHarnessDiscoveryPhase();
+  const transitioning = useProjectTransitioning();
+  const projectId = useSettingsWorkbench((state) => state.project?.id);
   const [overrides, setOverrides] = useState<HarnessOverride[]>([]);
   useSyncExternalStore(subscribeHarnessSignIn, harnessSignInRevision);
 
@@ -167,7 +176,7 @@ export function AgentHarnessSettings({
                 selected={harness.id === selectedId}
                 disabled={disabled || !projectId}
                 onSelect={() =>
-                  void useWorkbenchStore.getState().selectHarness(harness.id)
+                  void useSettingsWorkbench.getState().selectHarness(harness.id)
                 }
                 onOverridesChange={setOverrides}
               />
@@ -190,10 +199,10 @@ export function AgentHarnessSettings({
 
 function HarnessDiagnostics() {
   const chatId = useAgentChatFocus();
-  const projectId = useWorkbenchStore((s) => s.project?.id ?? null);
-  const projectGeneration = useWorkbenchStore((s) => s.projectGeneration);
-  const transitioning = useWorkbenchStore((s) => s.projectTransitioning);
-  const harnesses = useWorkbenchStore((s) => s.harnesses);
+  const projectId = useOpenProjectId();
+  const projectGeneration = useProjectGeneration();
+  const transitioning = useProjectTransitioning();
+  const harnesses = useHarnesses();
   const page = useScopedAcpPage(chatId, projectId, projectGeneration);
   if (transitioning || !page || page.chatId !== chatId) return null;
   const session = page.sessions.find((e) => e.id === page.currentSessionId);

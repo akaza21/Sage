@@ -2,9 +2,9 @@ import {
   acpProjectionStoreFor,
   clearAcpProjectionRegistry,
   pinAcpProjectionIds,
-} from "../../../src/app/acpProjectionRegistry";
-import { useAgentArtifactAdmissionStore } from "../../../src/app/agentArtifactAdmissionStore";
-import { useAgentArtifactFollowStore } from "../../../src/app/agentArtifactFollowStore";
+} from "../../../src/app/acp/acpProjectionRegistry";
+import { useAgentArtifactAdmissionStore } from "../../../src/app/chat/agentArtifactAdmissionStore";
+import { useAgentArtifactFollowStore } from "../../../src/app/chat/agentArtifactFollowStore";
 import { clearBrowseSessions } from "../../../src/features/preview/harnessBrowse";
 import { acpDesktop } from "../../../src/services/acpDesktop";
 

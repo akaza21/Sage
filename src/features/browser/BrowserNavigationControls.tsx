@@ -18,7 +18,7 @@ import type {
   BrowserControlAction,
   BrowserNavigation,
 } from "../../ports/nativeBrowserPort";
-import type { WorkbenchTab } from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
 import { WorkbenchBrowserMenuPinControl } from "../../shared/state/workbenchSlots";
 import { BrowserAnnotateControl } from "./BrowserAnnotateControl";
 import { BrowserZoomMenuRow } from "./BrowserZoomControl";

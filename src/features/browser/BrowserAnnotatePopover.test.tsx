@@ -7,11 +7,11 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type * as NativeInvoke from "../../ports/nativeInvoke";
-import { createNativeInvokeMock } from "../../test/tauri";
+import { createNativeInvokeMock } from "../../test/__tests__/tauri";
 import {
   registerBrowserElementSink,
   type BrowserElementContext,
-} from "../../app/browserAnnotations";
+} from "./state/browserAnnotations";
 import type { BrowserAnnotateSelection } from "../../ports/nativeBrowserPort";
 import BrowserAnnotateComment, {
   BrowserAnnotatePopover,

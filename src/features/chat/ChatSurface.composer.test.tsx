@@ -21,22 +21,22 @@ import { preloadSearchablePicker } from "../../ui/searchablePickerLoad";
 import {
   acpProjectionStoreFor,
   clearAcpProjectionRegistry,
-} from "../../app/acpProjectionRegistry";
+} from "../../app/acp/acpProjectionRegistry";
 import {
   clearAgentChatOwner,
   pinAgentChatOwner,
-} from "../../app/agentChatOwner";
-import { useAcpProjectionStore } from "../../app/acpProjectionStore";
-import { useSessionAccessModeStore } from "../../app/sessionAccessModeStore";
+} from "../../app/chat/agentChatOwner";
+import { useAcpProjectionStore } from "../../app/acp/acpProjectionStore";
+import { useSessionAccessModeStore } from "../../app/chat/sessionAccessModeStore";
 import { useWorkbenchStore } from "../../app/store";
 import type { AcpChatPage, AcpItem } from "../../domain/acp";
-import type { ResourceRef } from "../../domain/workbench";
+import type { ResourceRef } from "../../domain/resource";
 import { desktop } from "../../services/desktop";
 import { settleLazyModules } from "../../test/settleLazyModules";
 import { resetHarnessSignInForTest } from "../harness/harnessSignIn";
 import { useAgentSettingsState } from "../../shared/state/agentSettingsState";
 import type * as AcpModule from "./acp";
-import type * as ChatSignInRecovery from "./chatSignInRecovery";
+import type * as ChatSignInRecovery from "./harness-controls/chatSignInRecovery";
 
 beforeAll(() => preloadSearchablePicker());
 const hooks = vi.hoisted(() => ({
@@ -68,7 +68,7 @@ vi.mock("./acp", async () => {
   };
 });
 
-vi.mock("./chatSignInRecovery", async (importOriginal) => {
+vi.mock("./harness-controls/chatSignInRecovery", async (importOriginal) => {
   const actual = await importOriginal<typeof ChatSignInRecovery>();
   return {
     clearChatSignInError: (
@@ -86,16 +86,16 @@ import { ChatQueueOwner } from "./ChatQueueOwner";
 // lazily, transformed and evaluated with the file so that a cold import
 // does not run inside a test's one-second query or its timeout.
 import "./acp/AcpChatPresentation";
-import "./acp/PermissionPrompt";
-import "./acp/TurnEditSummary";
-import "./ChatNavigation";
-import "./ChatHandoffDialog";
-import "../../workbench/AgentWorkbenchBody";
-import "../../workbench/LeftSidebar";
-import "../../workbench/AgentRailSections";
-import "../../workbench/ProjectChatNavigation";
-import "../../workbench/AgentProjectMenu";
-import "../../workbench/AgentChangesViews";
+import "./acp/controls/PermissionPrompt";
+import "./acp/turns/TurnEditSummary";
+import "./transcript/ChatNavigation";
+import "./conversation/ChatHandoffDialog";
+import "../../shell/agent/AgentWorkbenchBody";
+import "../../shell/navigation/LeftSidebar";
+import "../../shell/navigation/AgentRailSections";
+import "../../shell/navigation/ProjectChatNavigation";
+import "../../shell/navigation/AgentProjectMenu";
+import "../../shell/artifacts/AgentChangesViews";
 import "../settings/AgentSettingsSurface";
 import "../settings/AgentAppearanceSettings";
 import "../settings/AgentArchivedSettings";
@@ -105,7 +105,7 @@ import {
   harness as makeHarness,
   chatTab,
   tab as makeTab,
-} from "../../test/factories";
+} from "../../test/__tests__/factories";
 
 function ChatSurface(props: { chatId?: string }) {
   const pending = useWorkbenchStore((state) => {

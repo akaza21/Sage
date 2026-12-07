@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { TOOL_PROGRESS_BYTES } from "../domain/acpProjection";
+import { TOOL_PROGRESS_BYTES } from "../domain/acp/acpProjection";
 import { safeToolPresentation } from "./acpDesktopResponsePayloads";
 import { safeItem } from "./acpDesktopResponseItems";
 

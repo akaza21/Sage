@@ -7,7 +7,7 @@ import type { StateCreator } from "zustand";
 import {
   matchesActiveTabIntent,
   matchesResourceIntent,
-} from "../../../app/projectIntent";
+} from "../../../app/project/projectIntent";
 import type { WorkbenchState } from "../../../app/storeTypes";
 
 const MAX_NAVIGATION_IDENTIFIER_BYTES = 512;

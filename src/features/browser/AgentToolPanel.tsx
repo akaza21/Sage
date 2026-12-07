@@ -2,14 +2,14 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { hideBrowser } from "../../ports/nativeBrowserPort";
 import { isTauriRuntime } from "../../ports/nativeInvoke";
 import { useStore } from "zustand";
-import { acpProjectionStoreFor } from "../../app/acpProjectionRegistry";
-import { useAgentArtifactAdmissionStore } from "../../app/agentArtifactAdmissionStore";
-import { useAgentArtifactFollowStore } from "../../app/agentArtifactFollowStore";
+import { acpProjectionStoreFor } from "../../app/acp/acpProjectionRegistry";
+import { useAgentArtifactAdmissionStore } from "../../app/chat/agentArtifactAdmissionStore";
+import { useAgentArtifactFollowStore } from "../../app/chat/agentArtifactFollowStore";
 import {
   agentArtifactOwnerIsCurrent,
   openAgentArtifact,
-} from "../../app/openAgentArtifact";
-import { useWorkbenchStore } from "../../app/store";
+} from "../../app/chat/openAgentArtifact";
+import { projectLaunchStale, useBrowserWorkbench } from "./state/selectors";
 import {
   ownerFromFocusedPage,
   validFocusedSubagentPage,
@@ -20,7 +20,7 @@ import {
   pinAgentChatOwner,
   pinnedAgentChatOwner,
   usePinnedAgentChatOwner,
-} from "../../app/agentChatOwner";
+} from "../../app/chat/agentChatOwner";
 import { useSideChatState } from "../../shared/state/sideChatState";
 import type {
   AgentLaunch,
@@ -28,7 +28,6 @@ import type {
   AgentToolRequest,
 } from "../../shared/state/chatArtifactsStore";
 import { lazyParts } from "../../ui/lazyPartsFactory";
-import type { ImportedHistoryChunk } from "../chat";
 import { featureLoaders } from "../../shared/state/featureAdapters";
 import "./agent-tool-panel.css";
 import { useAgentChangesState } from "../../shared/state/agentChangesState";
@@ -38,17 +37,22 @@ import {
   agentToolResources,
   type AgentToolResource,
 } from "./agentToolResources";
+import {
+  useProjectGeneration,
+  useProjectTransitioning,
+  useWorkbenchTabs,
+  useActiveTabId,
+  useOpenProject,
+} from "../../app/workbenchReads";
 
 function staleLaunchOwner(
-  state: ReturnType<typeof useWorkbenchStore.getState>,
+  state: ReturnType<typeof useBrowserWorkbench.getState>,
   chatId: string,
   projectId: string,
   generation: number,
 ) {
   return (
-    state.project?.id !== projectId ||
-    state.projectGeneration !== generation ||
-    state.projectTransitioning ||
+    projectLaunchStale(state, projectId, generation) ||
     pinnedAgentChatOwner() !== chatId
   );
 }
@@ -58,7 +62,7 @@ export async function launchSideChat(
   projectId: string,
   generation: number,
 ) {
-  const state = useWorkbenchStore.getState();
+  const state = useBrowserWorkbench.getState();
   if (staleLaunchOwner(state, chatId, projectId, generation)) return;
   const existing = useSideChatState
     .getState()
@@ -76,7 +80,7 @@ export async function launchSideChat(
     await featureLoaders.transcript();
   if (
     staleLaunchOwner(
-      useWorkbenchStore.getState(),
+      useBrowserWorkbench.getState(),
       chatId,
       projectId,
       generation,
@@ -94,7 +98,7 @@ export async function launchSideChat(
 }
 
 function launchRequest(launch: AgentToolLaunch): AgentToolRequest | null {
-  const state = useWorkbenchStore.getState();
+  const state = useBrowserWorkbench.getState();
   return launch.tool === "sideChat" || !state.project
     ? null
     : {
@@ -105,9 +109,7 @@ function launchRequest(launch: AgentToolLaunch): AgentToolRequest | null {
       };
 }
 
-const ImportPart = lazyParts<ImportedHistoryChunk>(
-  () => featureLoaders.history() as Promise<ImportedHistoryChunk>,
-);
+const ImportPart = lazyParts(() => featureLoaders.history());
 
 export function AgentToolHost({ launch }: { launch: AgentLaunch }) {
   return launch.tool === "sessionImport" ? (
@@ -118,11 +120,9 @@ export function AgentToolHost({ launch }: { launch: AgentLaunch }) {
 }
 
 function ToolHost({ launch }: { launch: AgentToolLaunch }) {
-  const projectId = useWorkbenchStore((state) => state.project?.id);
-  const generation = useWorkbenchStore((state) => state.projectGeneration);
-  const transitioning = useWorkbenchStore(
-    (state) => state.projectTransitioning,
-  );
+  const projectId = useBrowserWorkbench((state) => state.project?.id);
+  const generation = useProjectGeneration();
+  const transitioning = useProjectTransitioning();
   const chatId = usePinnedAgentChatOwner();
   const [request, setRequest] = useState(() =>
     launch.chatId === pinnedAgentChatOwner() ? launchRequest(launch) : null,
@@ -134,13 +134,13 @@ function ToolHost({ launch }: { launch: AgentToolLaunch }) {
   } | null>(null);
   useEffect(() => {
     const owner = launch.chatId;
-    const state = useWorkbenchStore.getState();
+    const state = useBrowserWorkbench.getState();
     if (!state.project) return;
     const project = state.project.id;
     const epoch = state.projectGeneration;
     if (launch.tool === "sideChat") {
       launchSideChat(owner, project, epoch).catch((cause: unknown) => {
-        const current = useWorkbenchStore.getState();
+        const current = useBrowserWorkbench.getState();
         if (
           current.project?.id === project &&
           current.projectGeneration === epoch
@@ -158,7 +158,7 @@ function ToolHost({ launch }: { launch: AgentToolLaunch }) {
     void state
       .activateTab(owner)
       .then(() => {
-        const current = useWorkbenchStore.getState();
+        const current = useBrowserWorkbench.getState();
         if (
           !next ||
           current.project?.id !== next.projectId ||
@@ -245,13 +245,11 @@ export function AgentToolPanel({
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [error, setError] = useState("");
-  const tabs = useWorkbenchStore((value) => value.tabs);
-  const activeTabId = useWorkbenchStore((value) => value.activeTabId);
-  const project = useWorkbenchStore((value) => value.project);
-  const projectTransitioning = useWorkbenchStore(
-    (value) => value.projectTransitioning,
-  );
-  const activateTab = useWorkbenchStore((value) => value.activateTab);
+  const tabs = useWorkbenchTabs();
+  const activeTabId = useActiveTabId();
+  const project = useOpenProject();
+  const projectTransitioning = useProjectTransitioning();
+  const activateTab = useBrowserWorkbench((value) => value.activateTab);
   const browserId = tabs.find(
     (tab) => tab.id === activeTabId && tab.kind === "browser",
   )?.id;

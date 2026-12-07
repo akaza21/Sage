@@ -1,0 +1,224 @@
+import type { StoreApi } from "zustand";
+
+import type { ProjectLayoutRequest } from "../../../domain/chat";
+import type { BootstrapSnapshot } from "../../../domain/project";
+import type { ChatPort } from "../../../ports/workbenchPorts";
+import {
+  commitIdentityChatResult,
+  type ProjectionOutcome,
+} from "../../../app/chat/chatTransitions";
+import { UNCONFIRMED_CHAT_ERROR } from "./newChatDraftNavigation";
+import {
+  nextProjectGeneration,
+  validateTransitionIntent,
+} from "../../../app/project/projectIntent";
+import { currentProjectLayout } from "../../../app/project/projectProjection";
+import type { CreateChatResult } from "../../../app/storeTypes";
+import type { WorkbenchState } from "../../../app/storeTypes";
+
+export type { CreateChatResult };
+
+const CREATE_CHAT_FAILED = "Could not create the chat. Try again.";
+const NO_PROJECT_ERROR = "Open a project before starting a new chat.";
+
+function failCreate(
+  set: StoreApi<WorkbenchState>["setState"],
+  error = CREATE_CHAT_FAILED,
+): CreateChatResult {
+  set({ projectTransitioning: false, error });
+  return { status: "not-created" };
+}
+
+export async function runCreateChat(
+  input: {
+    set: StoreApi<WorkbenchState>["setState"];
+    get: StoreApi<WorkbenchState>["getState"];
+    applyProjection: (
+      snapshot: BootstrapSnapshot,
+      generation: number,
+    ) => Promise<void>;
+    loadAuthoritativeProjection: (
+      generation: number,
+      classify: (snapshot: BootstrapSnapshot) => ProjectionOutcome | null,
+    ) => Promise<ProjectionOutcome>;
+    chat: ChatPort;
+  },
+  projectId?: string | null,
+  chatId?: string,
+): Promise<CreateChatResult> {
+  const { set, get, applyProjection, loadAuthoritativeProjection, chat } =
+    input;
+  if (get().projectTransitioning) return { status: "not-created" };
+  const initial = currentProjectLayout(get());
+  const sourceProjectId =
+    projectId === null || (projectId === undefined && get().project?.isInternal)
+      ? null
+      : (projectId ?? initial?.projectId);
+  const foreign =
+    typeof sourceProjectId === "string" &&
+    sourceProjectId !== initial?.projectId;
+  if (!initial && projectId !== null) {
+    if (foreign) return { status: "not-created" };
+    await get().ensureLocalProject();
+    return { status: "not-created" };
+  }
+
+  const quietCreate = Boolean(initial && !foreign && projectId !== null);
+  set(
+    quietCreate ? { error: null } : { projectTransitioning: true, error: null },
+  );
+  const expectedTransitionEpoch = get().nativeTransitionEpoch;
+  try {
+    await get().flushActiveEditor();
+  } catch {
+    return failCreate(set, "Could not save the editor. Try again.");
+  }
+  const current = currentProjectLayout(get());
+  if (!current && projectId !== null) {
+    return failCreate(set, NO_PROJECT_ERROR);
+  }
+  if (foreign && current && !chatId) {
+    const confirmed = await commitIdentityChatResult({
+      set,
+      get,
+      applyProjection,
+      loadAuthoritativeProjection,
+      failedMessage: CREATE_CHAT_FAILED,
+      failureMessage:
+        "Chat creation is unconfirmed. Reopen the project before retrying.",
+      invoke: () =>
+        chat.createChat(current, expectedTransitionEpoch, sourceProjectId),
+    });
+    return confirmed
+      ? { status: "confirmed-in-other-project" }
+      : { status: "unconfirmed" };
+  }
+  return createOnActiveProject({
+    set,
+    get,
+    applyProjection,
+    loadAuthoritativeProjection,
+    chat,
+    current,
+    expectedTransitionEpoch,
+    chatId: chatId ?? crypto.randomUUID(),
+    targetProjectId: sourceProjectId ?? null,
+  });
+}
+
+async function createOnActiveProject(input: {
+  set: StoreApi<WorkbenchState>["setState"];
+  get: StoreApi<WorkbenchState>["getState"];
+  applyProjection: (
+    snapshot: BootstrapSnapshot,
+    generation: number,
+  ) => Promise<void>;
+  loadAuthoritativeProjection: (
+    generation: number,
+    classify: (snapshot: BootstrapSnapshot) => ProjectionOutcome | null,
+  ) => Promise<ProjectionOutcome>;
+  chat: ChatPort;
+  current: ProjectLayoutRequest | null;
+  targetProjectId: string | null;
+  expectedTransitionEpoch: number;
+  chatId: string;
+}): Promise<CreateChatResult> {
+  const { set, get, applyProjection, loadAuthoritativeProjection, chat } =
+    input;
+  // Native persists this identity as the Chat primary key in the creation
+  // transaction. Recovery must never infer ownership from resource layout.
+  const { chatId } = input;
+  let committed = false;
+  let mutationInvoked = false;
+  const classify = (snapshot: BootstrapSnapshot) => {
+    const archived = snapshot.archivedChats.some((chat) => chat.id === chatId);
+    if (
+      snapshot.transitionEpoch === input.expectedTransitionEpoch &&
+      snapshot.project?.id === input.current?.projectId &&
+      !snapshot.tabs.some((tab) => tab.id === chatId) &&
+      !archived
+    )
+      return "unchanged" as const;
+    if (
+      input.targetProjectId
+        ? snapshot.project?.id !== input.targetProjectId
+        : !snapshot.project?.isInternal
+    )
+      return null;
+    if (
+      snapshot.tabs.some((tab) => tab.kind === "chat" && tab.id === chatId) ||
+      archived
+    ) {
+      return "committed" as const;
+    }
+    if (!committed) {
+      return "unchanged" as const;
+    }
+    return null;
+  };
+  const confirm = async (): Promise<CreateChatResult> => {
+    // A later layout edit may have detached the Chat before recovery. Its
+    // durable identity still belongs to this creation; reattach that Chat.
+    if (get().archivedChats.some((chat) => chat.id === chatId)) {
+      if (!(await get().restoreChat(chatId)))
+        return { status: "unconfirmed", reconcile };
+    }
+    return { status: "confirmed", chatId };
+  };
+  const reconcile = async (): Promise<CreateChatResult> => {
+    const generation = nextProjectGeneration(get().projectGeneration);
+    set({
+      projectGeneration: generation,
+      projectTransitioning: true,
+      repositoryRefreshing: false,
+    });
+    try {
+      const outcome = await loadAuthoritativeProjection(generation, classify);
+      if (outcome === "committed") return await confirm();
+      if (outcome === "unchanged") {
+        set({ error: CREATE_CHAT_FAILED });
+        return { status: "not-created" };
+      }
+    } catch {
+      set({
+        projectTransitioning: false,
+        repositoryRefreshing: false,
+        error: UNCONFIRMED_CHAT_ERROR,
+      });
+    }
+    return { status: "unconfirmed", reconcile };
+  };
+  try {
+    const latest = currentProjectLayout(get());
+    if (!latest && input.targetProjectId) throw new Error(NO_PROJECT_ERROR);
+    mutationInvoked = true;
+    const result = await chat.createChat(
+      latest,
+      input.expectedTransitionEpoch,
+      input.targetProjectId,
+      chatId,
+    );
+    committed = result.committed;
+    validateTransitionIntent(result, input.expectedTransitionEpoch);
+    if (!result.committed) return failCreate(set);
+    const generation = nextProjectGeneration(get().projectGeneration);
+    set({ projectGeneration: generation, repositoryRefreshing: false });
+    if (result.snapshot) {
+      if (
+        result.snapshot.transitionEpoch !== result.transitionEpoch ||
+        classify(result.snapshot) !== "committed"
+      ) {
+        throw new Error();
+      }
+      await applyProjection(result.snapshot, generation);
+    } else if (
+      (await loadAuthoritativeProjection(generation, classify)) !== "committed"
+    ) {
+      throw new Error();
+    }
+    return await confirm();
+  } catch {
+    if (mutationInvoked) return reconcile();
+    return failCreate(set);
+  }
+}

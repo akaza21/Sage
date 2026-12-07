@@ -110,8 +110,8 @@ Dev / Feature-Gated:        sage-test-support ([dev-dependencies] / optional tes
 ### Rust Layering Invariants
 
 1. **Only the shell imports Tauri, `wry`, or `tao`:** `deny.toml` `[bans]` restricts `tauri`, `tauri-plugin-dialog`, `tauri-plugin-fs`, `tauri-runtime`, `tauri-runtime-wry`, `wry`, and `tao` to the app shell (`sage`) and Tauri's own internal wrappers, and `scripts/cargo-layering-policy.mjs` rejects any direct or transitive normal dependency on `tauri*`, `wry`, or `tao` from any workspace member other than `sage`. Crates below the shell depend on narrow traits (event sink, settings reader, project root authority) instead of `&AppState` or `tauri::*`.
-2. **One-way crate graph, binding isolation, and no new module cycles:** `scripts/cargo-layering-policy.mjs` encodes the layer table above (`CRATE_LAYERS`) and rejects every normal dependency from a lower layer to a higher one, plus a workspace member missing from the table, so a new crate must declare its layer. On top of the layer order it rejects these same-layer and downward edges: `sage` on any `sage-binding-*` (binding internals route through `sage-acp-service` and `sage-acp-core`), a binding on a sibling binding or on either store, either store (`sage-acp-store`, `sage-workbench-store`) on a binding, `sage-acp-store` on `sage-workbench-store`, `sage-acp-runtime` on a binding, and `sage-browser` on any binding, `sage-acp-runtime`, `sage-acp-store`, or `sage-acp-service` (`sage-acp-service` depends on `sage-browser`). The dev crates sit outside the stack: `sage-test-fixtures` may reach at most Layer 2 and is only ever an optional dependency; `sage-test-support` takes no workspace crate and is a normal dependency only of `sage-git`'s optional `test-support` feature. Module-level two-way cycles are ratcheted per crate across every workspace library target (`scripts/rust-module-cycles.mjs`), unioned over the `x86_64-unknown-linux-gnu` and `x86_64-pc-windows-msvc` targets so `cfg(windows)` and `cfg(unix)` modules are both covered, and must never increase.
-3. **Test fixtures stay out of production:** `sage-test-support` and `test-support` features are reachable only from `[dev-dependencies]` (plus the reviewed optional `test-support` feature on `sage-git`, enforced by `scripts/cargo-test-support-policy.mjs`). `sage-test-fixtures` is never a non-optional normal dependency anywhere in the workspace (enforced by `scripts/cargo-layering-policy.mjs` and `scripts/cargo-feature-policy.mjs`); `sage` enables it only behind the opt-in `acp-fixture` feature.
+2. **One-way crate graph, binding isolation, and no new module cycles:** `scripts/cargo-layering-policy.mjs` encodes the layer table above (`CRATE_LAYERS`) and rejects every normal dependency from a lower layer to a higher one, plus a workspace member missing from the table, so a new crate must declare its layer. On top of the layer order it rejects these same-layer and downward edges: `sage` on any `sage-binding-*` (binding internals route through `sage-acp-service` and `sage-acp-core`), a binding on a sibling binding or on either store, either store (`sage-acp-store`, `sage-workbench-store`) on a binding, `sage-acp-store` on `sage-workbench-store`, `sage-acp-runtime` on a binding, and `sage-browser` on any binding, `sage-acp-runtime`, `sage-acp-store`, or `sage-acp-service` (`sage-acp-service` depends on `sage-browser`). The dev crates sit outside the stack: `sage-test-fixtures` may reach at most Layer 2 and is only ever an optional dependency; `sage-test-support` takes no workspace crate and is an optional normal dependency only of `sage-git` and `sage-binding-codex`'s optional `test-support` features. Module-level two-way cycles are ratcheted per crate across every workspace library target (`scripts/rust-module-cycles.mjs`), unioned over the `x86_64-unknown-linux-gnu` and `x86_64-pc-windows-msvc` targets so `cfg(windows)` and `cfg(unix)` modules are both covered, and must never increase.
+3. **Test fixtures stay out of production:** `sage-test-support` and `test-support` features are reachable only from `[dev-dependencies]` (plus the reviewed optional `test-support` features on `sage-git` and `sage-binding-codex`, enforced by `scripts/cargo-test-support-policy.mjs`). `sage-test-fixtures` is never a non-optional normal dependency anywhere in the workspace (enforced by `scripts/cargo-layering-policy.mjs` and `scripts/cargo-feature-policy.mjs`); `sage` enables it only behind the opt-in `acp-fixture` feature.
 4. **Workspace lints and `doctest = false` hygiene:** Every workspace member manifest (`src-tauri/Cargo.toml` and `crates/*/Cargo.toml`) inherits `[lints] workspace = true` and sets `[lib] doctest = false` so `cargo nextest` covers every test target (enforced by `scripts/cargo-layering-policy.mjs`). Newly extracted crates keep internals `pub(crate)` and own their own error types.
 5. **Diagnostics target parity:** Log filtering accepts every `sage_*` workspace crate, not only `sage_lib`.
 6. **Private root modules behind explicit facades:** `sage-acp-core`, `sage-acp-store`, `sage-workbench-store`, `sage-browser`, `sage-acp-service`, `sage-binding-codex`, and `sage-binding-acp` declare every root module private and publish their API only through explicit `pub use` items in `lib.rs`, so the workspace `unreachable_pub` lint flags any `pub` item no caller outside the crate can reach. A facade re-exports only items its own crate owns: callers import types such as `sage_acp_core::Prompt`, `sage_acp_store::RepositoryPause`, or `sage_core::artifacts::ArtifactRecord` from the owning crate, never through a pass-through path. `sage-acp-service` maps binding-owned values at its boundary (`CodexRunError`, `CodexDiscoveryWindow`, `CodexAuthWindow`, `CodexApiKey`, `CodexAdmissionRefusal`, `CustomExecutableRefusal`), so the shell names no `sage-binding-*` type.
@@ -128,28 +128,48 @@ Frontend modules follow a strict downward dependency flow enforced by `dependenc
 
 ```text
 src/app/         Bootstrap (App.tsx, mountApp.tsx), root store composition
-                 (store.ts, storeTypes.ts), and cross-feature coordination
+                 (store.ts, storeTypes.ts), and domain-grouped coordinators
+                 (acp/, browser/, chat/, editor/, project/)
+   ↓             (features also read/subscribe to the root Zustand store in src/app/store.ts
+                  and app coordinators; src/app/ outside bootstrap/store never imports features)
+src/shell/       Shell frame, layout, slot/surface registration, and grouped chrome
+                 (agent/, artifacts/, chrome/, navigation/, sourceControl/, tabs/, terminal/)
+   ↓             (static feature imports route through feature index.ts / chunk-isolated shell.ts;
+                  lazy surfaces use direct dynamic import() facades)
+src/features/*   Feature slices & surfaces (public index.ts barrel; no deep cross-feature imports;
+                 chat/ grouped into acp/{activity,controls,projection,turns}, commands/, composer/,
+                 conversation/, harness-controls/, home/, lazy/, state/, transcript/, voice/;
+                 files/ grouped into editor/, explorer/, gitGutter/, markdown/, state/)
    ↓
-src/workbench/   Shell frame, layout, panes, title bar, Agent/Editor mode routing,
-                 and workbench slot/adapter registration
+src/shared/      Typed cross-layer seams (featureAdapters.ts: 12 typed lazy adapter keys;
+                 workbenchSlots.ts; disposable shared UI state)
+src/ui/, src/ports/, src/services/, src/styles/
+                 Lower layers — never import upward into features, app, or shell
    ↓
-src/features/*   Feature slices & surfaces (public index.ts barrel; no deep cross-feature imports)
-   ↓
-src/shared/, src/ui/, src/ports/, src/services/, src/styles/
-   ↓
-src/domain/      Pure dependency leaf (imports only src/domain/)
+src/domain/      Pure dependency leaf (imports only src/domain/, including src/domain/acp/)
 ```
 
-All eight `.dependency-cruiser.cjs` rules run at `severity: "error"` with zero baselined violations:
+### Enforced `.dependency-cruiser.cjs` Rules
 
-- **`domain-is-leaf`:** `src/domain/**` imports only other `src/domain/**` modules.
-- **`shared-not-to-app`:** `src/shared/**` must not import from `src/app/**`. App stores bind their reads into shared seams instead.
-- **`shared-not-to-features`:** `src/shared/**` must not import from `src/features/**`. Features register into shared seams instead.
-- **`shared-not-to-workbench`:** `src/shared/**` must not import from `src/workbench/**`. Workbench registers into shared seams instead.
-- **`no-features-to-workbench`:** `src/features/**` must not import upward into `src/workbench/**`. Shared shell state and slots pass through `src/domain/`, `src/shared/`, or props.
-- **`no-cross-feature-deep`:** Imports from `src/features/<A>/**` into another feature `src/features/<B>/**` must go through `src/features/<B>/index.ts`, never deep internal modules.
-- **`app-not-to-features`:** `src/app/**` must not import from `src/features/**` outside root bootstrap and store composition (`App.tsx`, `mountApp.tsx`, `store.ts`, `storeTypes.ts`). Feature slices and slice types live under `src/features/<feature>/state/`.
-- **`no-circular`:** Circular module import chains anywhere inside `src/**` are forbidden.
+All ten `.dependency-cruiser.cjs` rules run at `severity: "error"` with zero baselined violations:
+
+| Rule                        | From                                                                 | Forbidden Target                                                                            | Rationale                                                                                                                    |
+| --------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `domain-is-leaf`            | `src/domain/**`                                                      | `src/**` outside `src/domain/**`                                                            | `src/domain/` is a pure dependency leaf (types, decoders, invariants).                                                       |
+| `lower-layers-not-up`       | `src/(ui\|ports\|services\|styles)/**`                               | `src/(features\|app\|shell)/**`                                                             | Lower infrastructure and UI primitive layers never depend upward on features, app, or shell.                                 |
+| `shared-not-to-features`    | `src/shared/**`                                                      | `src/features/**`                                                                           | Features register lazy adapters into typed shared seams (`src/shared/state/featureAdapters.ts`, 12 keys) instead.            |
+| `shared-not-to-app`         | `src/shared/**`                                                      | `src/app/**`                                                                                | App stores bind narrow reads into shared seams (`agentPaneStores`, `featureAdapters`) instead of `shared` importing `app`.   |
+| `shared-not-to-shell`       | `src/shared/**`                                                      | `src/shell/**`                                                                              | Shell registers slots into `src/shared/state/workbenchSlots.ts` instead of `shared` importing `shell`.                       |
+| `no-features-to-shell`      | `src/features/**`                                                    | `src/shell/**`                                                                              | Features must not import upward into `src/shell/`. Shared state and UI slots pass via `src/domain/`, `src/shared/`, or props.|
+| `no-cross-feature-deep`     | `src/features/<A>/**`                                                | `src/features/<B>/**` except `index.ts(x)`                                                  | Cross-feature imports go through the target feature's public `index.ts` barrel, never deep internal modules.                 |
+| `no-shell-app-feature-deep` | `src/(shell\|app)/**` (excl. `store.ts`, `storeTypes.ts`, `mountApp.tsx`) | Static imports into deep feature subdirectories (`src/features/<F>/<subpath>/**`) | Shell and app static imports stay at each feature's top-level public surface (`index.ts`, `shell.ts`, `agent.ts`, or top-level facades); dynamic lazy chunk facades (`import(...)`) and root slice wiring stay direct. |
+| `app-not-to-features`       | `src/app/**` (excl. `App.tsx`, `mountApp.tsx`, `store.ts`, `storeTypes.ts`) | `src/features/**`                                                                           | App coordinators stay feature-agnostic; feature slices live under `src/features/<feature>/state/` and register in `store.ts`. |
+| `no-circular`               | `src/**`                                                             | Any circular import chain in `src/**`                                                       | Cuts cycles with leaf modules or owner-registered typed seams.                                                               |
+
+**Typed seam & store notes:**
+
+- **`src/shared/state/featureAdapters.ts`:** Declares the 12-key `FeatureAdapters` contract (`notify`, `diff`, `chatEdit`, `admission`, `chatRuntime`, `history`, `transcript`, `codeMirror`, `textReplace`, `signIn`, `mermaid`, `fieldMic`), compile-time exhaustiveness-checked via `FEATURE_ADAPTER_KEYS` and verified at startup by `assertFeatureAdaptersRegistered()`.
+- **`features -> app/store`:** Feature modules intentionally read and dispatch against the composed Zustand workbench store (`src/app/store.ts`) and app-owned lifecycle registries (`src/app/acp/`, `src/app/chat/`, `src/app/editor/`), while `app-not-to-features` keeps `src/app/` coordinators decoupled from `src/features/` in the reverse direction (preventing cycles and preserving `no-circular`).
 
 
 ## 9. Policy Ratchets & Tooling
@@ -164,6 +184,9 @@ Every debt baseline is a ratchet in both directions: new debt fails, and so does
 | Frontend boundaries/cycles | `scripts/depcruise-ratchet.mjs` (`check:boundaries`)   | `.dependency-cruiser-known-violations.json`                                   |
 | Dead code, full and prod   | `scripts/knip-ratchet.mjs` (`check:knip`)              | `scripts/knip-baseline.json` (`knip.json`), `scripts/knip-prod-baseline.json` |
 | Rust module two-way cycles | `scripts/rust-module-cycles.mjs` (`check:rust-cycles`) | `scripts/rust-module-cycles-baseline.json`                                    |
+| Small TS production files  | `scripts/small-ts-files-ratchet.mjs` (via `check-policy`) | `scripts/small-ts-files-baseline.json`                                     |
+| ESLint disable comments    | `scripts/eslint-disable-ratchet.mjs` (via `check-policy`) | `scripts/eslint-disable-baseline.json`                                     |
+| Feature store & IPC seam   | `scripts/fe-store-api-ratchet.mjs` (`check:fe-store-api`) | Zero baseline (`0` direct `useWorkbenchStore`/`invokeNative` in features)  |
 
 - **Line counts:** production lines may grow by at most 200 per area and in total; `SAGE_ALLOW_LOC_INCREASE=1` (the `loc-increase` pull request label) admits more. Files headed `// @generated` are not counted. Rust modules that compile only for tests count as test lines: test paths, the `fixture/`, `test_support/`, `wire_replay`, `wire_contract`, and `store_fixtures` trees, the `sage-test-support` and `sage-test-fixtures` crates, modules declared behind a test-only `cfg` (and everything below them), and files with no production items left once test-only items are removed. Individually gated items count as test lines too. A `cfg` is test-only when it cannot hold with `test` and the `test-support`, `fixture`, and `acp-fixture` features all off (for example `cfg(any(test, feature = "test-support"))` or `cfg(all(windows, feature = "fixture"))`, but not `cfg(any(test, debug_assertions))`); release builds never enable those features.
 - **Knip:** the full pass (`knip.json`) treats tests as entries; the production pass (`knip.prod.json`) starts only from `src/main.tsx` and leaves tests and test fixtures out of the project, so exports kept alive only by tests are reported there.

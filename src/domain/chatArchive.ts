@@ -2,7 +2,7 @@ import type {
   ArchivedChatSummary,
   ProjectLayoutRequest,
   WorkbenchTab,
-} from "./workbench";
+} from "./chat";
 
 export function archiveChatLayout(
   current: ProjectLayoutRequest,

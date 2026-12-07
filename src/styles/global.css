@@ -1164,8 +1164,7 @@ textarea:disabled,
   background: var(--surface-hover);
 }
 
-/* Shared single-line truncation utilities. */
-.truncate,
+/* Shared single-line truncation rules. */
 .browser-history__title,
 .acp-session-activity > span,
 .acp-permission__label,
@@ -1208,7 +1207,6 @@ textarea:disabled,
   white-space: nowrap;
 }
 
-.truncate--flex,
 .agent-overview__row > span:first-of-type,
 .chat-goal-strip__objective,
 .composer__harness-missing > span,
@@ -1270,7 +1268,6 @@ textarea:disabled,
 }
 
 /* Shared compact and small square icon buttons. */
-.icon-button--compact,
 .create-project-dialog__close,
 .create-project-dialog__remove,
 .agent-rail-section__actions > button,
@@ -1288,7 +1285,6 @@ textarea:disabled,
   cursor: pointer;
 }
 
-.icon-button--sm,
 .project-entry__new-chat,
 .archived-chat-row button,
 .sidebar__heading-actions button {

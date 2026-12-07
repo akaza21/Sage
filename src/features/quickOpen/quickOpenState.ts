@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-import type { ResourceRef } from "../../domain/workbench";
+import type { ResourceRef } from "../../domain/resource";
 
 export const useQuickOpenStore = create<{
   open: boolean;

@@ -10,10 +10,13 @@ const native = vi.hoisted(() => ({
   reveal: vi.fn(),
 }));
 
-vi.mock("../../ports/nativeInvoke", async (importOriginal) => ({
-  ...(await importOriginal<typeof NativeInvoke>()),
-  isTauriRuntime: () => true,
-}));
+vi.mock("../../ports/nativeInvoke", async (importOriginal) => {
+  const { createNativeInvokeMock } = await import("../../test/__tests__/tauri");
+  return {
+    ...(await importOriginal<typeof NativeInvoke>()),
+    isTauriRuntime: createNativeInvokeMock().isTauriRuntime,
+  };
+});
 vi.mock("../../ports/nativePasswordsPort", async (importOriginal) => ({
   ...(await importOriginal<typeof NativePasswordsPort>()),
   passwordsOverview: (query: string) => native.overview(query),

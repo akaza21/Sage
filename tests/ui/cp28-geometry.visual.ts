@@ -23,7 +23,7 @@ async function installAnswers(page: Page, text: string, queued = false) {
         ids,
         { buildVisualScenario },
       ] = await Promise.all([
-        import("/src/app/acpProjectionRegistry.ts"),
+        import("/src/app/acp/acpProjectionRegistry.ts"),
         import("/src/app/store.ts"),
         import("/tests/ui/fixtures/visualFixtureIds.ts"),
         import("/tests/ui/fixtures/visualScenarioShell.ts"),

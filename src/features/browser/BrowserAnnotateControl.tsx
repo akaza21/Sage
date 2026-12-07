@@ -6,8 +6,8 @@ import {
   type BrowserControlAction,
   type BrowserNavigation,
 } from "../../ports/nativeBrowserPort";
-import { registerBrowserElementSink } from "../../app/browserAnnotations";
-import { browserElementChatSink } from "../../app/browserElementChatSink";
+import { registerBrowserElementSink } from "./state/browserAnnotations";
+import { browserElementChatSink } from "./state/browserElementChatSink";
 import { consumeEscape } from "./browserPopover";
 import { subscribeBrowserTab } from "./browserTabEvents";
 const BrowserAnnotateComment = lazy(() => import("./BrowserAnnotatePopover"));

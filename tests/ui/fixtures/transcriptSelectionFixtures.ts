@@ -1,4 +1,4 @@
-import { acpProjectionStoreFor } from "../../../src/app/acpProjectionRegistry";
+import { acpProjectionStoreFor } from "../../../src/app/acp/acpProjectionRegistry";
 import { useWorkbenchStore } from "../../../src/app/store";
 import type {
   AcpChatPage,
@@ -8,7 +8,7 @@ import type {
   ProjectionRevision,
   AcpProjectionChangedEvent,
 } from "../../../src/domain/acp";
-import type { BootstrapSnapshot } from "../../../src/domain/workbench";
+import type { BootstrapSnapshot } from "../../../src/domain/project";
 import { getWorkbenchPorts } from "../simulator/workbenchRuntime";
 import { acpDesktop } from "../../../src/services/acpDesktop";
 import { buildVisualScenario } from "./visualScenarioShell";

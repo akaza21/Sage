@@ -3,7 +3,7 @@
 
 import { isRecord } from "../../domain/guards";
 import { truncateUtf8 } from "../../domain/text";
-import type { ResourceRef } from "../../domain/workbench";
+import type { ResourceRef } from "../../domain/resource";
 
 export const QUICK_OPEN_LIMIT = 50;
 /** The native command takes at most this many query bytes. */

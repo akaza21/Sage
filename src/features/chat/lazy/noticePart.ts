@@ -1,6 +1,6 @@
 import { lazyParts } from "../../../ui/lazyPartsFactory";
-import type * as SessionNoticeChunk from "../acp/SessionNoticeStrip";
+import type * as SessionNoticeChunk from "../acp/controls/SessionNoticeStrip";
 
 export const NoticePart = lazyParts<typeof SessionNoticeChunk>(
-  () => import("../acp/SessionNoticeStrip"),
+  () => import("../acp/controls/SessionNoticeStrip"),
 );

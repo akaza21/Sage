@@ -5,7 +5,8 @@ import type {
   AgentArtifactOwner,
 } from "../../domain/agentArtifact";
 import { sameAgentArtifactOwner } from "../../domain/agentArtifact";
-import type { ResourceRef, WorkbenchTab } from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
+import type { ResourceRef } from "../../domain/resource";
 import { resourceKey } from "../../domain/resourceIdentity";
 import { projectAgentEditSummary } from "../chat";
 

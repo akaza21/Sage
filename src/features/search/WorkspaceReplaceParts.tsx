@@ -4,7 +4,7 @@
 import type { Dispatch, SetStateAction } from "react";
 
 import { utf8ByteLength } from "../../domain/text";
-import type { ResourceRef } from "../../domain/workbench";
+import type { ResourceRef } from "../../domain/resource";
 import { LoaderCircle, Replace, ReplaceAll } from "../../ui/leanIcons";
 import type { WorkspaceSearchState } from "./useWorkspaceSearch";
 import type {
@@ -14,8 +14,8 @@ import type {
   WorkspaceReplaceGateway,
 } from "./workspaceReplace";
 import type * as ApplyParts from "./workspaceReplaceApply";
-import { planReplace } from "./workspaceReplacePlan";
-import { workspaceReplaceDesktop } from "./workspaceReplaceDesktop";
+import { forgetReplacedFiles, planReplace } from "./workspaceReplacePlan";
+import { workspaceReplaceDesktop } from "./api/workspaceReplaceDesktop";
 import type { WorkspaceSearchMatch } from "./workspaceSearchDomain";
 import { WORKSPACE_SEARCH_LIMITS } from "./workspaceSearchLimits";
 import "./workspace-replace.css";
@@ -169,6 +169,7 @@ async function confirm(context: ReplaceContext, plan: ReplacePlan) {
     report = { message: `Couldn't replace: ${errorText(error)}`, problems: [] };
   }
   update(context, { step: { kind: "idle" }, report });
+  forgetReplacedFiles(diskReplaced);
   context.onReplaced(diskReplaced);
 }
 

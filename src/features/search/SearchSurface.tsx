@@ -1,7 +1,12 @@
 import { useCallback, useMemo } from "react";
-import { useWorkbenchStore } from "../../app/store";
 import type { WorkspaceSearchState } from "./useWorkspaceSearch";
 import { WorkspaceSearchView } from "./WorkspaceSearchView";
+import {
+  useNativeTransitionEpoch,
+  useProjectGeneration,
+  useOpenProjectId,
+} from "../../app/workbenchReads";
+import { useSearchWorkbench } from "./state/selectors";
 
 let retainedSearchSession: {
   key: string;
@@ -9,14 +14,12 @@ let retainedSearchSession: {
 } | null = null;
 
 export default function SearchSurface() {
-  const projectId = useWorkbenchStore((state) => state.project?.id ?? null);
-  const transitionEpoch = useWorkbenchStore(
-    (state) => state.nativeTransitionEpoch,
+  const projectId = useOpenProjectId();
+  const transitionEpoch = useNativeTransitionEpoch();
+  const projectGeneration = useProjectGeneration();
+  const openFileLocation = useSearchWorkbench(
+    (state) => state.openFileLocation,
   );
-  const projectGeneration = useWorkbenchStore(
-    (state) => state.projectGeneration,
-  );
-  const openFileLocation = useWorkbenchStore((state) => state.openFileLocation);
   const sessionKey = `${projectId ?? ""}\0${transitionEpoch}\0${projectGeneration}`;
   const restoredState = useMemo(() => {
     if (!projectId || retainedSearchSession?.key !== sessionKey)

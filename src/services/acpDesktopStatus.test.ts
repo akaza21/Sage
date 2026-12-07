@@ -3,7 +3,10 @@ import type { GetAcpChatPageRequest } from "../domain/acp";
 import { invokeNative } from "../ports/nativeInvoke";
 import { getChatStatus, safeChatStatus } from "./acpDesktopProjection";
 
-vi.mock("../ports/nativeInvoke", () => ({ invokeNative: vi.fn() }));
+vi.mock("../ports/nativeInvoke", async () => {
+  const { createNativeInvokeMock } = await import("../test/__tests__/tauri");
+  return { invokeNative: createNativeInvokeMock().invokeNative };
+});
 const response = {
   projectId: "p",
   chatId: "c",

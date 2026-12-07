@@ -4,7 +4,7 @@ import {
   type EditorWatchSubscription,
 } from "../domain/editorWatch";
 import { createInjectedEditorWatchDelivery } from "../domain/editorWatchDelivery";
-import type { ResourceRef } from "../domain/workbench";
+import type { ResourceRef } from "../domain/resource";
 import { EDITOR_EXTERNAL_WATCH_EVENT } from "../domain/editorWatch";
 import { listenNative } from "./desktopRuntime";
 import { invokeNative, isTauriRuntime } from "./nativeInvoke";

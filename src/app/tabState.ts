@@ -1,6 +1,6 @@
 import { sameResource } from "../domain/resourceIdentity";
-import type { ResourceRef } from "../domain/workbench";
-import type { WorkbenchTab } from "../domain/workbench";
+import type { ResourceRef } from "../domain/resource";
+import type { WorkbenchTab } from "../domain/chat";
 
 export function positionTab(tab: WorkbenchTab, position: number): WorkbenchTab {
   return { ...tab, position };

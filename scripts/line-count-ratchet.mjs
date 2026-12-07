@@ -49,6 +49,8 @@ const GENERATED_FILES = new Set([
   "scripts/knip-baseline.json",
   "scripts/knip-prod-baseline.json",
   "scripts/rust-module-cycles-baseline.json",
+  "scripts/eslint-disable-baseline.json",
+  "scripts/small-ts-files-baseline.json",
   ".dependency-cruiser-known-violations.json",
 ]);
 

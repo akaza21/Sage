@@ -7,22 +7,28 @@ import {
 } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 
+const nativeEvents = await vi.hoisted(async () =>
+  (await import("../../test/__tests__/tauri")).createNativeEventMock(),
+);
 const port = vi.hoisted(() => ({
   get: vi.fn(),
   choose: vi.fn(),
   reset: vi.fn(),
-  emit: null as ((payload: unknown) => void) | null,
-  unlisten: vi.fn(),
+  get emit(): ((payload: unknown) => void) | null {
+    return nativeEvents.listeners.size > 0
+      ? (payload: unknown) => {
+          for (const name of nativeEvents.listeners.keys()) {
+            nativeEvents.emit(name, payload);
+          }
+        }
+      : null;
+  },
+  unlisten: nativeEvents.unlisten,
 }));
 
 vi.mock("@tauri-apps/api/event", () => ({
-  listen: async (
-    _name: string,
-    handler: (event: { payload: unknown }) => void,
-  ) => {
-    port.emit = (payload) => handler({ payload });
-    return port.unlisten;
-  },
+  listen: (...args: Parameters<typeof nativeEvents.listen>) =>
+    nativeEvents.listen(...args),
 }));
 
 vi.mock("../../ports/nativeBrowserDownloadFolderPort", async (actual) => ({
@@ -38,7 +44,7 @@ import { BrowserDownloadFolder } from "./BrowserDownloadFolder";
 const FOLDER = "/downloads/remembered";
 
 beforeEach(() => {
-  port.emit = null;
+  nativeEvents.reset();
   port.get.mockResolvedValue({ path: null, available: false });
   port.reset.mockResolvedValue({ path: null, available: false });
 });

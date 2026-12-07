@@ -1,5 +1,5 @@
 import { lazyParts } from "../../../ui/lazyPartsFactory";
-import type * as ComposerOptionsChunk from "../ComposerAddActions";
+import type * as ComposerOptionsChunk from "../composer/ComposerAddActions";
 
 export const ComposerOptionsPart = lazyParts<
   Pick<
@@ -9,4 +9,4 @@ export const ComposerOptionsPart = lazyParts<
     | "ComposerNoticeSurface"
     | "HarnessAccountMenu"
   >
->(() => import("../ComposerAddActions"));
+>(() => import("../composer/ComposerAddActions"));

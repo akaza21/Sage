@@ -10,8 +10,8 @@ import {
   stopPreviewTarget,
   type PreviewDiscoveryRequest,
   type PreviewTargetRef,
-} from "./previewDesktop";
-import { installTauriInternals } from "../../test/tauri";
+} from "./api/previewDesktop";
+import { installTauriInternals } from "../../test/__tests__/tauri";
 
 const request = {
   projectId: "project-preview",

@@ -1,12 +1,13 @@
 import type { ComponentType, RefObject } from "react";
-import { invokeNative, isTauriRuntime } from "../../../ports/nativeInvoke";
+import { isTauriRuntime } from "../../../ports/nativeInvoke";
+import { voiceNativeInvoke, type VoiceNativeInvoke } from "../api/chatApi";
 import { registerDictationElement } from "./dictationRegistry";
 import { useVoiceStatusStore } from "./voiceStatusStore";
 import VoiceUnreadyPopover from "./VoiceUnreadyPopover";
 
 export interface FieldDictationDeps {
   createDictation: (options: DictationOptions) => DictationController;
-  refreshVoiceStatus: (invoke: typeof invokeNative) => Promise<unknown>;
+  refreshVoiceStatus: (invoke: VoiceNativeInvoke) => Promise<unknown>;
 }
 
 export interface FieldDictationOpts {
@@ -82,7 +83,7 @@ export function createFieldDictationHandle(
     const store = useVoiceStatusStore.getState();
     if (!store.supported || opts.suspended || disposed) return;
     if (!store.ready) {
-      void refreshVoiceStatus(invokeNative);
+      void refreshVoiceStatus(voiceNativeInvoke);
       onUi({
         unreadyOpen: true,
         Popover: VoiceUnreadyPopover,
@@ -101,7 +102,7 @@ export function createFieldDictationHandle(
         getText: () => opts.inputRef.current?.value ?? opts.text,
         maxBytes: opts.maxBytes,
         singleLine: opts.singleLine,
-        invoke: invokeNative,
+        invoke: voiceNativeInvoke,
         onText: (v) => opts.onTextChange(v),
         onError: (m) => {
           rec = null;
@@ -137,7 +138,7 @@ export function createFieldDictationHandle(
     unregister = undefined;
     if (!opts.suspended && !disposed) {
       if (!useVoiceStatusStore.getState().loaded && isTauriRuntime()) {
-        void refreshVoiceStatus(invokeNative);
+        void refreshVoiceStatus(voiceNativeInvoke);
       }
       unregister = registerDictationElement(opts.inputRef.current, {
         isListening: () => Boolean(rec),
@@ -184,7 +185,7 @@ export interface DictationOptions {
   getText: () => string;
   maxBytes?: number;
   singleLine?: boolean;
-  invoke: typeof invokeNative;
+  invoke: VoiceNativeInvoke;
   onText: (text: string) => void;
   onError: (message: string) => void;
   onEnded: () => void;

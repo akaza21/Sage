@@ -2,9 +2,9 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { settleLazyModules } from "../../test/settleLazyModules";
 import { useWorkbenchStore } from "../../app/store";
-import { ChatHarnessControls } from "../chat/ChatHarnessControls";
-import { ChatModelPicker } from "../chat/ComposerModelPickerParts";
-import { harness } from "../../test/factories";
+import { ChatHarnessControls } from "../chat/harness-controls/ChatHarnessControls";
+import { ChatModelPicker } from "../chat/harness-controls/ComposerModelPickerParts";
+import { harness } from "../../test/__tests__/factories";
 
 vi.mock("../../ports/desktopRuntime", () => ({ isTauriRuntime: () => true }));
 vi.mock("../../services/acpDesktop", () => ({

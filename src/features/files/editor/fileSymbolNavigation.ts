@@ -1,0 +1,39 @@
+import { getFilesSlice } from "../../../app/store";
+import { sameResource } from "../../../domain/resourceIdentity";
+import type { ResourceRef } from "../../../domain/resource";
+import {
+  findLocalSymbol,
+  type OutlineNavigationSelection,
+} from "../../outline";
+import type { EditorAdapterHandle } from "./EditorAdapter";
+import { contentText, sameContent } from "./editorContent";
+import type { ActiveEditorState } from "./fileEditorController";
+
+export async function navigateFileSymbol(
+  input: EditorAdapterHandle | null,
+  resource: ResourceRef | undefined,
+  editor: ActiveEditorState | null,
+  selection: OutlineNavigationSelection | undefined,
+): Promise<string | null> {
+  if (!input || !resource || !selection || editor?.phase !== "ready") {
+    return "Local symbol navigation is unavailable.";
+  }
+  const { content } = editor;
+  const target = await findLocalSymbol(
+    resource.relativePath,
+    contentText(content),
+    selection,
+  );
+  const current = getFilesSlice().activeEditor;
+  if (
+    current?.phase !== "ready" ||
+    !sameResource(current.resource, resource) ||
+    !sameContent(current.content, content)
+  ) {
+    return null;
+  }
+  if (!target) return "No declaration in this file for that name.";
+  input.focus();
+  input.setSelection(target.start, target.end);
+  return "Moved to local symbol.";
+}

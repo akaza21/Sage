@@ -2,7 +2,7 @@ import { expect, type Page, type TestInfo } from "@playwright/test";
 
 import type { JourneyEvent } from "./agentTurnJourneyFixture";
 import type { TurnState } from "../../../src/domain/acp";
-import { turnStateLabels } from "../../../src/features/chat/acp/statusSemantics";
+import { turnStateLabels } from "../../../src/features/chat/acp/turns/statusSemantics";
 
 const FIXED_TIME = "2026-09-04T12:00:00.000Z";
 const MAX_SCREENSHOT_ATTACHMENTS = 12;

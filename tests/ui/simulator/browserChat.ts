@@ -4,7 +4,7 @@ import type {
   ProjectLayoutRequest,
   RenameChatRequest,
   WorkbenchTab,
-} from "../../../src/domain/workbench";
+} from "../../../src/domain/chat";
 import { canonicalChatTitle } from "../../../src/domain/chatTitle";
 
 const MAX_BROWSER_MESSAGES = 500;

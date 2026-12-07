@@ -1,5 +1,5 @@
 import { act, renderHook } from "@testing-library/react";
-import { useSessionAccessModeStore } from "../../app/sessionAccessModeStore";
+import { useSessionAccessModeStore } from "../../app/chat/sessionAccessModeStore";
 import type { FormEvent } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -7,17 +7,20 @@ import type { AcpChatPage, TurnProjection } from "../../domain/acp";
 import { MAX_ATTACHED_CONTEXTS_PER_TURN } from "../../domain/attachedContext";
 import { MAX_CHAT_COMPOSER_BYTES } from "../../domain/chatOwnership";
 import { MAX_TRANSCRIPT_QUOTE_BYTES } from "../../domain/transcriptQuote";
-import { MAX_EFFECTIVE_PROMPT_BYTES } from "./composerDisabledReason";
+import { MAX_EFFECTIVE_PROMPT_BYTES } from "./composer/composerDisabledReason";
 
 const { currentNonterminalTurn } = vi.hoisted(() => ({
   currentNonterminalTurn: vi.fn<
     (page: AcpChatPage | null) => TurnProjection | null
   >(() => null),
 }));
-vi.mock(import("./acp/currentNonterminalTurn"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  currentNonterminalTurn,
-}));
+vi.mock(
+  import("./acp/turns/currentNonterminalTurn"),
+  async (importOriginal) => ({
+    ...(await importOriginal()),
+    currentNonterminalTurn,
+  }),
+);
 
 import { useChatSurfaceModel } from "./useChatSurfaceModel";
 

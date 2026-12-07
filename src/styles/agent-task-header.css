@@ -106,7 +106,7 @@
   height: var(--icon-size-md);
   flex: none;
   background: currentColor;
-  mask: url("../features/chat/chat-folder.svg") center / contain no-repeat;
+  mask: url("../features/chat/home/chat-folder.svg") center / contain no-repeat;
   color: color-mix(
     in srgb,
     var(--color-text-emphasis) 50%,
@@ -118,7 +118,8 @@
   width: var(--icon-size-md);
   height: var(--icon-size-md);
   background: currentColor;
-  mask: url("../features/chat/chat-resources.svg") center / contain no-repeat;
+  mask: url("../features/chat/home/chat-resources.svg") center / contain
+    no-repeat;
   content: "";
 }
 

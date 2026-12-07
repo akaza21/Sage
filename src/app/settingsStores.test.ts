@@ -1,4 +1,4 @@
-import { deferred } from "../test/factories";
+import { deferred } from "../test/__tests__/factories";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -10,7 +10,7 @@ import {
   getWorkbenchPorts,
   resetWorkbenchPortsForTests,
 } from "../ports/workbenchRuntime";
-import { useSessionAccessModeStore } from "./sessionAccessModeStore";
+import { useSessionAccessModeStore } from "./chat/sessionAccessModeStore";
 import { useUiAppearanceStore } from "./uiAppearanceStore";
 
 beforeEach(async () => {

@@ -1,4 +1,4 @@
-@import "./chat-markdown.css";
+@import "./turns/chat-markdown.css";
 
 .acp-chat-projection {
   --chat-font-family-mono: ui-monospace, Consolas, var(--font-family-mono);

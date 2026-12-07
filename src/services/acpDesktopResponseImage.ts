@@ -1,7 +1,7 @@
 import type {
   AcpImageMediaType,
   AcpImagePayload,
-} from "../domain/acpSessionAction";
+} from "../domain/acp/acpSessionAction";
 import { isBase64, utf8ByteLength } from "../domain/text";
 
 const ADMITTED_MEDIA_TYPES = ["image/png", "image/jpeg", "image/webp"] as const;

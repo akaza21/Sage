@@ -1,5 +1,5 @@
 import { useWorkbenchStore } from "../../../../src/app/store";
-import { useSessionAccessModeStore } from "../../../../src/app/sessionAccessModeStore";
+import { useSessionAccessModeStore } from "../../../../src/app/chat/sessionAccessModeStore";
 import type { SessionAccessModeCapability } from "../../../../src/domain/sessionAccessMode";
 
 export function installVisualComposerAccessFixture(

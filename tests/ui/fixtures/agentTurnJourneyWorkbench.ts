@@ -2,14 +2,14 @@ import {
   acpProjectionStoreFor,
   clearAcpProjectionRegistry,
   pinAcpProjectionIds,
-} from "../../../src/app/acpProjectionRegistry";
-import { useAgentArtifactAdmissionStore } from "../../../src/app/agentArtifactAdmissionStore";
-import { useAgentArtifactFollowStore } from "../../../src/app/agentArtifactFollowStore";
-import { pinAgentChatOwner } from "../../../src/app/agentChatOwner";
+} from "../../../src/app/acp/acpProjectionRegistry";
+import { useAgentArtifactAdmissionStore } from "../../../src/app/chat/agentArtifactAdmissionStore";
+import { useAgentArtifactFollowStore } from "../../../src/app/chat/agentArtifactFollowStore";
+import { pinAgentChatOwner } from "../../../src/app/chat/agentChatOwner";
 import { useWorkbenchStore } from "../../../src/app/store";
 import type { ProjectGeneration } from "../../../src/domain/acp";
-import { clearUnreadAcks } from "../../../src/features/chat/acp/chatUnread";
-import { resetChatReadMarks } from "../../../src/features/chat/acp/chatReadMarks";
+import { clearUnreadAcks } from "../../../src/features/chat/acp/projection/chatUnread";
+import { resetChatReadMarks } from "../../../src/features/chat/acp/projection/chatReadMarks";
 import {
   initialPage,
   JOURNEY_IDS,

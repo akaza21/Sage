@@ -1,14 +1,16 @@
 // Disposable browser fixture scopes; production ownership lives in SQLite.
 import type {
-  BootstrapSnapshot,
   ProjectLayoutRequest,
-  ProjectSummary,
   ChatLifecycleRequest,
   ChatDeleteRequest,
+} from "../../../src/domain/chat";
+import type {
+  BootstrapSnapshot,
+  ProjectSummary,
   ProjectSwitchRequest,
   ProjectTransitionResult,
   CreateProjectRequest,
-} from "../../../src/domain/workbench";
+} from "../../../src/domain/project";
 import { createBrowserChatTab } from "./browserChat";
 import { browserDirectories } from "./browserWorkspaceFixture";
 import { resourceKey } from "../../../src/domain/resourceIdentity";

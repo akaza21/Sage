@@ -1,8 +1,8 @@
 import { markedGitState } from "../../domain/gitMutation";
 import type { ProjectRepositoryStatus } from "../../domain/repository";
-import type { ResourceRef } from "../../domain/workbench";
-import { useEditorSettingsStore } from "../../app/editorSettingsStore";
-import { useWorkbenchStore } from "../../app/store";
+import type { ResourceRef } from "../../domain/resource";
+import { useEditorSettingsStore } from "../../app/editor/editorSettingsStore";
+import { useRepositoryRoot } from "./state/selectors";
 import type { RootGitDecorations } from "./gitDecorations";
 import { useEffect, useState } from "react";
 import type * as GitDecorationsUi from "./GitDecorationsView";
@@ -48,13 +48,7 @@ export function useRootGitDecorations(
   const enabled = useEditorSettingsStore(
     (store) => store.settings["git.decorations"],
   );
-  const root = useWorkbenchStore((state) =>
-    enabled
-      ? state.repositories.roots.find(
-          (item) => item.rootId === rootId && item.state === "repository",
-        )
-      : undefined,
-  );
+  const root = useRepositoryRoot(rootId, enabled);
   const ui = useGitDecorationsUi(root !== undefined);
   return root && ui ? { decorations: ui.rootGitDecorations(root), ui } : null;
 }

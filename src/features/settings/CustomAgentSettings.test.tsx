@@ -1,16 +1,16 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { invokeNative, isTauriRuntime } from "../../ports/nativeInvoke";
+import type { CustomAcpAgent } from "./api/settingsApi";
 import CustomAgentSettings, {
   draftArguments,
   draftEnvironmentNames,
-  type CustomAcpAgent,
 } from "./CustomAgentSettings";
 
-vi.mock("../../ports/nativeInvoke", () => ({
-  isTauriRuntime: vi.fn(() => true),
-  invokeNative: vi.fn(),
-}));
+vi.mock("../../ports/nativeInvoke", async () => {
+  const { createNativeInvokeMock } = await import("../../test/__tests__/tauri");
+  return createNativeInvokeMock();
+});
 
 const invoke = vi.mocked(invokeNative);
 

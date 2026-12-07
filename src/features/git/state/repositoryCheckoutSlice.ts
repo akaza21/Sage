@@ -1,9 +1,9 @@
 import type { RepositoryCheckoutSlice } from "./types";
 import type { StateCreator } from "zustand";
 
-import type { GitRepositoryCheckoutResult } from "../../../domain/workbench";
+import type { GitRepositoryCheckoutResult } from "../../../domain/repository";
 import { desktop } from "../../../services/desktop";
-import { runRepositoryCommand } from "../../../app/runRepositoryCommand";
+import { runRepositoryCommand } from "../../../app/project/runRepositoryCommand";
 import type { WorkbenchState } from "../../../app/storeTypes";
 
 async function runLocalBranchCommand(

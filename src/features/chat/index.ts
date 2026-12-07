@@ -1,29 +1,31 @@
-import type * as ImportedHistoryModule from "./ImportedHistory";
-
 export {
   projectAgentEditSummary,
+  projectChangeResource,
   type AgentEditSummaryChange,
-} from "./acp/agentEditSummary";
+} from "./acp/turns/agentEditSummary";
 export {
   projectChatEditSummary,
   projectTurnEditSummary,
-} from "./acp/chatEditSummary";
-export { useTurnWorkspaceChanges } from "./acp/turnWorkspaceBridge";
-export type { TurnWorkspaceChange } from "./acp/turnWorkspaceChanges";
+} from "./acp/turns/chatEditSummary";
+export { MermaidFigureBoundary } from "./acp/turns/MermaidFigureBoundary";
+export { currentOrLatestTurn } from "./acp/turns/statusSemantics";
+export { useTurnWorkspaceChanges } from "./acp/turns/turnWorkspaceBridge";
+export type { TurnWorkspaceChange } from "./acp/turns/turnWorkspaceChanges";
 export type {
   HarnessNoticePresentation,
   HarnessNoticePresentationProps,
-} from "./useBoundGoalDetails";
-export { LazyHarnessNotice } from "./ComposerMenuLoading";
-export type ImportedHistoryChunk = typeof ImportedHistoryModule;
+} from "./conversation/useBoundGoalDetails";
+export { LazyHarnessNotice } from "./commands/ComposerMenuLoading";
+export { DictationMicButton } from "./voice/DictationMicButton";
 export {
   cancelVoiceModelDownload,
   ensureVoiceDownloadListener,
   formatBytesCompact,
   startVoiceModelDownload,
 } from "./voice/voiceDownloadActions";
-export { loadVoiceRuntime } from "./voice/useFieldDictation";
+export { loadVoiceRuntime, useFieldDictation } from "./voice/useFieldDictation";
 export {
   useVoiceStatusStore,
   type VoicePreferences,
 } from "./voice/voiceStatusStore";
+export { loadChatArchiveActions } from "./conversation/conversationActionAvailability";

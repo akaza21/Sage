@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { useWorkbenchStore } from "../../app/store";
 import type { StartAcpSessionRequest } from "../../domain/acp";
-import { agentSessionFixture } from "../../domain/acpProjection.fixture";
+import { agentSessionFixture } from "../../domain/acp/acpProjection.fixture";
 import { acpDesktop } from "../../services/acpDesktop";
 import {
   acpHarnessDesktop,
@@ -15,14 +15,14 @@ import {
   HarnessSignInRecovery,
   HarnessAccountMenu,
 } from "./HarnessSignInStatus";
-import { HarnessDiscoveryNotice } from "../chat/HarnessDiscoveryNotice";
-import { composerDisabledReason } from "../chat/composerDisabledReason";
+import { HarnessDiscoveryNotice } from "../chat/harness-controls/HarnessDiscoveryNotice";
+import { composerDisabledReason } from "../chat/composer/composerDisabledReason";
 import {
   refreshHarnessSignIn,
   harnessSignInStatus,
   resetHarnessSignInForTest,
 } from "./harnessSignIn";
-import { harness } from "../../test/factories";
+import { harness } from "../../test/__tests__/factories";
 
 let nativeTime = 100;
 

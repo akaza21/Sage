@@ -5,7 +5,7 @@ import { getWorkbenchPorts } from "../ports/workbenchRuntime";
 import {
   useEditorSettingsStore,
   flushEditorSettingsPersistence,
-} from "./editorSettingsStore";
+} from "./editor/editorSettingsStore";
 import { installWorkbenchNavigationGuard } from "./installWorkbenchNavigationGuard";
 import { useWorkbenchStore } from "./store";
 

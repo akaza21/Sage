@@ -186,7 +186,7 @@ for (const width of [1280, 720]) {
       const { getWorkbenchPorts } =
         await import("/tests/ui/simulator/workbenchRuntime.ts");
       const { EDITOR_WATCH_LIMIT_ERROR } =
-        await import("/src/features/files/editorExternalWatch.ts");
+        await import("/src/features/files/editor/editorExternalWatch.ts");
       getWorkbenchPorts().editor.watchEditorDocument = async () => {
         throw EDITOR_WATCH_LIMIT_ERROR;
       };

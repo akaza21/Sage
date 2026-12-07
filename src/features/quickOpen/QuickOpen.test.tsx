@@ -9,9 +9,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useWorkbenchStore } from "../../app/store";
 import QuickOpen from "./QuickOpen";
-import { setQuickOpenInvoke } from "./quickOpenGateway";
+import { setQuickOpenInvoke } from "./api/quickOpenGateway";
 import { noteRecentFile } from "./quickOpenState";
-import { tab } from "../../test/factories";
+import { tab } from "../../test/__tests__/factories";
 
 const initialState = useWorkbenchStore.getState();
 const FILES = ["src/app.ts", "src/apple/core.ts", "docs/api.md", "README.md"];

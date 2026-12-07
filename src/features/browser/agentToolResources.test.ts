@@ -4,7 +4,7 @@ import type {
   AgentArtifactAdmission,
   AgentArtifactOwner,
 } from "../../domain/agentArtifact";
-import type { WorkbenchTab } from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
 import { agentToolResources } from "./agentToolResources";
 
 const owner = {

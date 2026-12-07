@@ -100,7 +100,7 @@ test.describe("Editor change markers", () => {
     await openFile(page);
     await page.evaluate(async () => {
       const { useEditorSettingsStore } =
-        await import("/src/app/editorSettingsStore.ts");
+        await import("/src/app/editor/editorSettingsStore.ts");
       useEditorSettingsStore.setState((state) => ({
         settings: { ...state.settings, "editor.gitGutter": false },
       }));

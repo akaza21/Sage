@@ -13,7 +13,7 @@ async function applyApproval(page: Page, state: "received" | "declinePending") {
     const [{ useWorkbenchStore }, { acpProjectionStoreFor }] =
       await Promise.all([
         import("/src/app/store.ts"),
-        import("/src/app/acpProjectionRegistry.ts"),
+        import("/src/app/acp/acpProjectionRegistry.ts"),
       ]);
     const store = acpProjectionStoreFor(
       useWorkbenchStore.getState().activeTabId,
@@ -92,7 +92,7 @@ test("extension approval shows its tool name and bounded arguments with the usua
     const [{ useWorkbenchStore }, { acpProjectionStoreFor }] =
       await Promise.all([
         import("/src/app/store.ts"),
-        import("/src/app/acpProjectionRegistry.ts"),
+        import("/src/app/acp/acpProjectionRegistry.ts"),
       ]);
     const store = acpProjectionStoreFor(
       useWorkbenchStore.getState().activeTabId,
@@ -130,7 +130,7 @@ for (const width of [480, 1280]) {
   }) => {
     await page.setViewportSize({ width, height: 560 });
     await page.route(
-      "**/src/features/chat/acp/PermissionPrompt.tsx*",
+      "**/src/features/chat/acp/controls/PermissionPrompt.tsx*",
       (route) => route.abort("failed"),
     );
     await openScenario(page, "diff", "agent");
@@ -436,7 +436,7 @@ async function applyQuestion(
     const [{ useWorkbenchStore }, { acpProjectionStoreFor }] =
       await Promise.all([
         import("/src/app/store.ts"),
-        import("/src/app/acpProjectionRegistry.ts"),
+        import("/src/app/acp/acpProjectionRegistry.ts"),
       ]);
     const store = acpProjectionStoreFor(
       useWorkbenchStore.getState().activeTabId,

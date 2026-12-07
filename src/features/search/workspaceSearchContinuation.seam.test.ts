@@ -7,7 +7,7 @@ import {
   validateWorkspaceSearchRequest,
   type WorkspaceSearchResponse,
 } from "./workspaceSearchDomain";
-import { createWorkspaceSearchAdapter } from "./workspaceSearchDesktop";
+import { createWorkspaceSearchAdapter } from "./api/workspaceSearchDesktop";
 import { useWorkspaceSearch } from "./useWorkspaceSearch";
 
 function page(

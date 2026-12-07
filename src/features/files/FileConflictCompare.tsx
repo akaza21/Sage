@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 
 import { errorMessage } from "../../domain/errors";
 import { resourceKey } from "../../domain/resourceIdentity";
-import type { FileDiff, ResourceRef } from "../../domain/workbench";
+import type { FileDiff } from "../../domain/editor";
+import type { ResourceRef } from "../../domain/resource";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { Notice } from "../../ui/Notice";
 import { ResourceStateNotice } from "../../ui/ResourceStateNotice";

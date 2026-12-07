@@ -12,8 +12,8 @@ import { EditorView } from "@codemirror/view";
 
 import { useWorkbenchStore } from "../../app/store";
 import { resourceKey } from "../../domain/resourceIdentity";
-import type { ResourceRef } from "../../domain/workbench";
-import { registerReplaceEditor } from "../files/editorTextReplace";
+import type { ResourceRef } from "../../domain/resource";
+import { registerReplaceEditor } from "../files/editor/editorTextReplace";
 import type { WorkspaceReplaceGateway } from "./workspaceReplace";
 import type { WorkspaceSearchGateway } from "./workspaceSearchDomain";
 import { WorkspaceSearchView } from "./WorkspaceSearchView";

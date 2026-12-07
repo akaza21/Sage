@@ -1,4 +1,4 @@
-import type { DiffLine, FileDiff } from "../../domain/workbench";
+import type { DiffLine, FileDiff } from "../../domain/editor";
 
 export type SplitDiffRow =
   | { kind: "header"; header: string }

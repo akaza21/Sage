@@ -340,7 +340,7 @@ for (const [control, organize] of [
     });
     await page.evaluate(async (mode) => {
       const { setAgentRailOrganize } =
-        await import("/src/workbench/agentRailViewPrefs.ts");
+        await import("/src/shell/navigation/agentRailViewPrefs.ts");
       setAgentRailOrganize(mode);
     }, organize);
     await page.getByRole("button", { name: "Hide projects and chats" }).click();

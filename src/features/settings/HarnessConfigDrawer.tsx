@@ -9,7 +9,7 @@ import {
   validateHarnessBinaryPath,
   type BinaryPathValidationResult,
   type HarnessOverride,
-} from "./harnessOverrides";
+} from "./api/harnessOverrides";
 import { keepsSettingsEscape } from "./settingsEscapeLayer";
 
 export interface HarnessConfigDrawerProps {

@@ -125,3 +125,5 @@ export function clearBrowseSession(browseOwner: HarnessBrowseOwner): void {
   const h = browseHistories.delete(key);
   if (browseSessions.delete(key) || h) emitBrowseSessions();
 }
+
+export const activeBrowseSessionCount = () => browseSessions.size;

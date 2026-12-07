@@ -4,8 +4,8 @@ import { cleanup } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, vi } from "vitest";
 
 import { resetHarnessModelCache } from "../app/harnessModelCache";
-import { registerAgentWorkbenchSlots } from "../workbench/registerAgentWorkbenchSlots";
-import { registerShellWorkbenchSlots } from "../workbench/registerShellWorkbenchSlots";
+import { registerAgentWorkbenchSlots } from "../shell/registerAgentWorkbenchSlots";
+import { registerShellWorkbenchSlots } from "../shell/registerShellWorkbenchSlots";
 
 registerShellWorkbenchSlots();
 registerAgentWorkbenchSlots();

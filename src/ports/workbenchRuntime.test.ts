@@ -2,14 +2,14 @@ import { mockIPC } from "@tauri-apps/api/mocks";
 import type { InvokeArgs } from "@tauri-apps/api/core";
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { ResourceRef } from "../domain/workbench";
+import type { ResourceRef } from "../domain/resource";
 // Vite's simulator resolver leaves this file on the production module.
 import {
   getWorkbenchPorts,
   hasWorkbenchBackend,
   resetWorkbenchPortsForTests,
 } from "./workbenchRuntime";
-import { clearTauriInternals } from "../test/tauri";
+import { clearTauriInternals } from "../test/__tests__/tauri";
 
 const resource: ResourceRef = { rootId: "root-a", relativePath: "src/a.ts" };
 

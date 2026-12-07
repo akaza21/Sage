@@ -8,26 +8,31 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { listen } from "@tauri-apps/api/event";
-import type { WorkbenchTab } from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
 import type { BrowserDevice } from "../../ports/nativeBrowserPort";
 import { BrowserSurface } from "./BrowserSurface";
 import { findWarning } from "../../test/notice";
-import { tab as makeTab } from "../../test/factories";
+import { tab as makeTab } from "../../test/__tests__/factories";
 
 const browserStatus = vi.fn();
-const setDeviceInvoke = vi.fn(
-  async (_tabId: string, _device: BrowserDevice | null) => undefined,
+const setDeviceInvoke = vi.hoisted(() =>
+  vi.fn(async (_tabId: string, _device: BrowserDevice | null) => undefined),
+);
+const nativeInvokeMock = await vi.hoisted(async () =>
+  (await import("../../test/__tests__/tauri")).createNativeInvokeMock(
+    async (
+      command: string,
+      args: { tabId: string; device: BrowserDevice | null },
+    ) => {
+      if (command === "browser_set_device")
+        return setDeviceInvoke(args.tabId, args.device);
+      throw new Error(`Unexpected native command: ${command}`);
+    },
+  ),
 );
 vi.mock("../../ports/nativeInvoke", () => ({
-  isTauriRuntime: () => true,
-  invokeNative: async (
-    command: string,
-    args: { tabId: string; device: BrowserDevice | null },
-  ) => {
-    if (command === "browser_set_device")
-      return setDeviceInvoke(args.tabId, args.device);
-    throw new Error(`Unexpected native command: ${command}`);
-  },
+  isTauriRuntime: nativeInvokeMock.isTauriRuntime,
+  invokeNative: nativeInvokeMock.invokeNative,
 }));
 vi.mock("../../ports/nativeBrowserPort", () => ({
   openBrowser: vi.fn(async () => "browser-new"),

@@ -27,7 +27,19 @@ import {
 } from "./css-highlight-policy.mjs";
 import { workbenchTransportParityErrors } from "./workbench-transport-parity.mjs";
 import { packageResourcePolicyErrors } from "./package-resource-policy.mjs";
+import { eslintDisableRatchetErrors } from "./eslint-disable-ratchet.mjs";
 import { lineCountRatchetErrors } from "./line-count-ratchet.mjs";
+import {
+  SMALL_TS_FILE_LINE_THRESHOLD,
+  isSmallTsRatchetFile,
+  productionLineCount,
+  smallTsFileRatchetErrors,
+} from "./small-ts-files-ratchet.mjs";
+export {
+  SMALL_TS_FILE_LINE_THRESHOLD,
+  isSmallTsRatchetFile,
+  smallTsFileRatchetErrors,
+};
 import {
   PENDING_DIRECT_SQLITE_FILES,
   PENDING_STRING_ERROR_NEWTYPE_FILES,
@@ -864,46 +876,9 @@ for (const error of await cssInlineControlPolicyErrors(
   fail(error);
 }
 
-export const SMALL_TS_FILE_LINE_THRESHOLD = 40;
-export const SMALL_TS_FILE_MAX_COUNT = 141;
-const smallTsExcluded = /^src\/test\/|\.(?:test|fixture)\.tsx?$|\.d\.ts$/u;
-export const isSmallTsRatchetFile = (file) => {
-  const rel = canonicalRelative(file);
-  return (
-    rel.startsWith("src/") && /\.tsx?$/u.test(rel) && !smallTsExcluded.test(rel)
-  );
-};
-export function smallTsFileRatchetErrors(
-  fileLineCounts,
-  maxCount = SMALL_TS_FILE_MAX_COUNT,
-  threshold = SMALL_TS_FILE_LINE_THRESHOLD,
-) {
-  let count = 0;
-  for (const [file, lines] of fileLineCounts) {
-    if (isSmallTsRatchetFile(file) && lines < threshold) count += 1;
-  }
-  return count <= maxCount
-    ? []
-    : [
-        `Found ${count} production TypeScript files with fewer than ${threshold} non-comment lines (ratchet limit ${maxCount}); fold tiny glue modules into their caller or sibling module.`,
-      ];
-}
-
 // Reviewed per-file exceptions to the 400-line production cap, as
 // [path, { limit, reason }]. Delete an entry once its module fits the cap.
 const productionLineExceptions = new Map();
-
-function productionLineCount(source) {
-  // Preserve newlines while removing block comments, then ignore blank and
-  // line-comment-only rows. Inline comments still count as production code.
-  const withoutBlockComments = source.replace(/\/\*[\s\S]*?\*\//gu, (comment) =>
-    comment.replace(/[^\r\n]/gu, ""),
-  );
-  return withoutBlockComments.split(/\r?\n/u).filter((line) => {
-    const trimmed = line.trim();
-    return trimmed.length > 0 && !trimmed.startsWith("//");
-  }).length;
-}
 
 const tsProductionLineCounts = new Map();
 
@@ -950,7 +925,13 @@ for (const file of productionFiles) {
   }
 }
 
-for (const error of smallTsFileRatchetErrors(tsProductionLineCounts)) {
+for (const error of await smallTsFileRatchetErrors(
+  root,
+  tsProductionLineCounts,
+)) {
+  fail(error);
+}
+for (const error of await eslintDisableRatchetErrors(root)) {
   fail(error);
 }
 for (const error of await workbenchTransportParityErrors(root)) {

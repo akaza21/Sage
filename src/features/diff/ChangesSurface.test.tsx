@@ -3,12 +3,12 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   acpProjectionStoreFor,
   clearAcpProjectionRegistry,
-} from "../../app/acpProjectionRegistry";
+} from "../../app/acp/acpProjectionRegistry";
 import {
   seedSnapshotOwner,
   snapshotPage,
   snapshotRef,
-} from "../../app/agentDiff.fixture";
+} from "../../app/chat/agentDiff.fixture";
 import { useWorkbenchStore } from "../../app/store";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { acpDesktop } from "../../services/acpDesktop";
@@ -18,7 +18,7 @@ import {
   type OpenReviewInEditorPayload,
 } from "./agentChanges";
 import { ChangesSurface } from "./ChangesSurface";
-import { chatTab } from "../../test/factories";
+import { chatTab } from "../../test/__tests__/factories";
 
 const initial = useWorkbenchStore.getState();
 

@@ -1,6 +1,8 @@
 import { createContext, type ComponentType, type ReactNode } from "react";
 import type { AcpItem } from "../../domain/acp";
-import type { RootRepositoryStatus } from "../../domain/workbench";
+import type { RootRepositoryStatus } from "../../domain/repository";
+import type { ResourceRef } from "../../domain/resource";
+import { sameResource } from "../../domain/resourceIdentity";
 import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";
 
 export type MermaidFigureSlotProps = {
@@ -120,4 +122,34 @@ export function WorkbenchMermaidFigure(props: MermaidFigureSlotProps) {
       render={(MermaidFigure) => <MermaidFigure {...props} />}
     />
   );
+}
+
+// A request no editor takes soon (the File failed to open) expires, so it
+// cannot steal focus later.
+const EDITOR_FOCUS_LIFETIME_MS = 5_000;
+let editorFocusRequest: { resource: ResourceRef; at: number } | null = null;
+const editorFocusListeners = new Set<() => void>();
+
+export function requestEditorFocus(resource: ResourceRef): void {
+  editorFocusRequest = { resource, at: Date.now() };
+  for (const listener of editorFocusListeners) listener();
+}
+
+export function takeEditorFocusRequest(resource: ResourceRef): boolean {
+  if (
+    !editorFocusRequest ||
+    !sameResource(editorFocusRequest.resource, resource)
+  ) {
+    return false;
+  }
+  const taken = Date.now() - editorFocusRequest.at < EDITOR_FOCUS_LIFETIME_MS;
+  editorFocusRequest = null;
+  return taken;
+}
+
+export function subscribeEditorFocusRequest(listener: () => void) {
+  editorFocusListeners.add(listener);
+  return () => {
+    editorFocusListeners.delete(listener);
+  };
 }

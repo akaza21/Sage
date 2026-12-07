@@ -1,10 +1,10 @@
 import type { ComponentProps } from "react";
 import { lazyParts } from "../../../ui/lazyPartsFactory";
 import { ArrowRightLeft } from "../../../ui/leanIcons";
-import type * as HandoffControlChunk from "../ChatHandoffControl";
+import type * as HandoffControlChunk from "../conversation/ChatHandoffControl";
 
 const HandoffControlPart = lazyParts<typeof HandoffControlChunk>(
-  () => import("../ChatHandoffControl"),
+  () => import("../conversation/ChatHandoffControl"),
 );
 export const preloadChatHandoffControl = HandoffControlPart.preload;
 // Until it loads, an invisible copy holds its place so the controls beside it

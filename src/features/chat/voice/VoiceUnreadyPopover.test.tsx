@@ -1,15 +1,15 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ComposerTurnControl } from "../ComposerTurnControl";
-import { useComposerDictation } from "../composerChrome";
+import { ComposerTurnControl } from "../composer/ComposerTurnControl";
+import { useComposerDictation } from "../composer/composerChrome";
 import { DictationMicButton } from "./DictationMicButton";
 import { useFieldDictation } from "./useFieldDictation";
 import { useVoiceStatusStore } from "./voiceStatusStore";
 import {
   clearTauriInternals,
   installTauriInternals,
-} from "../../../test/tauri";
+} from "../../../test/__tests__/tauri";
 
 const tauriInvoke = vi.fn(async () => undefined);
 

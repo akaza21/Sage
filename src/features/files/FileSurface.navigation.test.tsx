@@ -10,22 +10,23 @@ import { undo } from "@codemirror/commands";
 import { EditorView } from "@codemirror/view";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { useEditorCaretStore } from "../../app/editorCaretStore";
+import { useEditorCaretStore } from "../../app/editor/editorCaretStore";
 import { useWorkbenchStore } from "../../app/store";
-import type { EditorDocument, WorkbenchTab } from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
+import type { EditorDocument } from "../../domain/editor";
 import { FIND_BAR_BINDINGS } from "../../domain/editorKeymapBindings";
 import { settleLazyModules } from "../../test/settleLazyModules";
-import { contentText } from "./editorContent";
+import { contentText } from "./editor/editorContent";
 import { FileSurface } from "./FileSurface";
-import { findMatches, type FindRequest } from "./inFileFind";
+import { findMatches, type FindRequest } from "./editor/inFileFind";
 // Preload the lazy modules, so a first open does not race its cold import
 // against a one-second query.
-import "./CodeMirrorEditorRuntime";
-import "./FileFindBar";
-import "./fileSymbolNavigation";
+import "./editor/CodeMirrorEditorRuntime";
+import "./editor/FileFindBar";
+import "./editor/fileSymbolNavigation";
 import "../outline/syntaxOutline";
-import "./editorLanguageJavaScript";
-import { tab as makeTab } from "../../test/factories";
+import "./editor/editorLanguageJavaScript";
+import { tab as makeTab } from "../../test/__tests__/factories";
 
 const path = "debounce.txt";
 const resource = { rootId: "root-a", relativePath: path };

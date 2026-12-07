@@ -1,16 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useWorkbenchStore } from "../../app/store";
-import type {
-  EditorDocument,
-  ResourceRef,
-  WorkbenchTab,
-} from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
+import type { EditorDocument } from "../../domain/editor";
+import type { ResourceRef } from "../../domain/resource";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import type { ReplaceSpec, WorkspaceReplaceGateway } from "./workspaceReplace";
 import { applyReplacePlan } from "./workspaceReplaceApply";
 import { planReplace, sameLine } from "./workspaceReplacePlan";
-import { tab as makeTab } from "../../test/factories";
+import { tab as makeTab } from "../../test/__tests__/factories";
 
 type StoreState = ReturnType<typeof useWorkbenchStore.getState>;
 

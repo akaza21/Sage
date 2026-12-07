@@ -9,9 +9,9 @@ import {
   type ComponentType,
 } from "react";
 import { AgentToolsContext } from "../../shared/state/chatArtifactsStore";
-import { useWorkbenchStore } from "../../app/store";
-import { useBrowserAgentPresence } from "../../app/browserAgentActivityStore";
-import type { WorkbenchTab } from "../../domain/workbench";
+import { useBrowserWorkbench } from "./state/selectors";
+import { useBrowserAgentPresence } from "../../app/browser/browserAgentActivityStore";
+import type { WorkbenchTab } from "../../domain/chat";
 import {
   browserControl,
   browserFind,
@@ -45,6 +45,7 @@ import { useBrowserDeviceTrigger } from "./useBrowserScreenshot";
 import { useBrowserPlacement } from "./useBrowserPlacement";
 import { useBrowserScreenshot } from "./useBrowserScreenshot";
 import "./browser.css";
+import { useWorkbenchTabs, useOpenProjectId } from "../../app/workbenchReads";
 
 const lazyComponent = <P,>(load: () => Promise<ComponentType<P>>) =>
   lazy(() => load().then((defaultExport) => ({ default: defaultExport })));
@@ -78,8 +79,8 @@ export function BrowserSurface({ tab }: { tab: WorkbenchTab }) {
 function LiveBrowserSurface({ tab }: { tab: WorkbenchTab }) {
   const tabId = tab.id;
   const tools = useContext(AgentToolsContext);
-  const projectId = useWorkbenchStore((state) => state.project?.id ?? null);
-  const tabs = useWorkbenchStore((state) => state.tabs);
+  const projectId = useOpenProjectId();
+  const tabs = useWorkbenchTabs();
   const chats = tabs.filter((candidate) => candidate.kind === "chat");
   const frame = useRef<HTMLDivElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
@@ -201,7 +202,7 @@ function LiveBrowserSurface({ tab }: { tab: WorkbenchTab }) {
   };
 
   const openNewTab = () =>
-    void useWorkbenchStore
+    void useBrowserWorkbench
       .getState()
       .openBrowser(undefined, tab.ownerChatId)
       .then((message) => {
@@ -219,7 +220,7 @@ function LiveBrowserSurface({ tab }: { tab: WorkbenchTab }) {
       zoom: changeZoom,
       zoomPercent,
       newTab: openNewTab,
-      closeTab: () => useWorkbenchStore.getState().closeTab(tabId),
+      closeTab: () => useBrowserWorkbench.getState().closeTab(tabId),
     }),
   );
 

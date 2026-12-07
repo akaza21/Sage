@@ -2,20 +2,22 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type * as NativeInvoke from "../../ports/nativeInvoke";
 
-const native = vi.hoisted(() => ({
-  invoke: vi.fn(),
-}));
+const nativeInvokeMock = await vi.hoisted(async () =>
+  (await import("../../test/__tests__/tauri")).createNativeInvokeMock(),
+);
+const native = { invoke: nativeInvokeMock.invokeNative };
 vi.mock("../../ports/nativeInvoke", async (importOriginal) => {
   const actual = await importOriginal<typeof NativeInvoke>();
   return {
     ...actual,
-    isTauriRuntime: () => true,
-    invokeNative: native.invoke,
+    isTauriRuntime: nativeInvokeMock.isTauriRuntime,
+    invokeNative: nativeInvokeMock.invokeNative,
   };
 });
-vi.mock("@tauri-apps/api/event", () => ({
-  listen: async () => () => {},
-}));
+vi.mock("@tauri-apps/api/event", async () => {
+  const { createNativeEventMock } = await import("../../test/__tests__/tauri");
+  return { listen: createNativeEventMock().listen };
+});
 
 import AgentVoiceSettings from "./AgentVoiceSettings";
 import {

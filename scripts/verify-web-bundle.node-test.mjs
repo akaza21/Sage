@@ -27,8 +27,8 @@ const pathLimits = Object.fromEntries(
   Object.keys(WEB_BUNDLE_PATH_ROOTS).map((name) => [name, 1000]),
 );
 
-test("lazy feature catalog admits 139 distinct entries and rejects 140", () => {
-  const features = Array.from({ length: 139 }, (_, index) => ({
+test("lazy feature catalog admits 141 distinct entries and rejects 142", () => {
+  const features = Array.from({ length: 141 }, (_, index) => ({
     entry: `src/features/Deferred${index}.tsx`,
     maxGzipBytes: 1000,
     reason: "Explicitly opened deferred surface.",
@@ -47,13 +47,13 @@ test("lazy feature catalog admits 139 distinct entries and rejects 140", () => {
 test("named TerminalDock budget isolates xterm from the core bundle", async () => {
   const root = await candidate({ dynamic: "ordinary dynamic" });
   try {
-    await mkdir(path.join(root, "src/workbench"), { recursive: true });
+    await mkdir(path.join(root, "src/shell/terminal"), { recursive: true });
     await writeFile(
-      path.join(root, "src/workbench/TerminalDock.tsx"),
+      path.join(root, "src/shell/terminal/TerminalDock.tsx"),
       'import "@xterm/xterm";\n',
     );
     await writeFile(
-      path.join(root, "src/workbench/TerminalDockShell.tsx"),
+      path.join(root, "src/shell/terminal/TerminalDockShell.tsx"),
       'import("./TerminalDock");\n',
     );
     await writeFile(
@@ -77,18 +77,18 @@ test("named TerminalDock budget isolates xterm from the core bundle", async () =
       await readFile(path.join(root, "dist/.vite/manifest.json"), "utf8"),
     );
     manifest["index.html"].dynamicImports.push(
-      "src/workbench/TerminalDockShell.tsx",
+      "src/shell/terminal/TerminalDockShell.tsx",
     );
-    manifest["src/workbench/TerminalDockShell.tsx"] = {
+    manifest["src/shell/terminal/TerminalDockShell.tsx"] = {
       file: "assets/terminal-shell.js",
-      src: "src/workbench/TerminalDockShell.tsx",
+      src: "src/shell/terminal/TerminalDockShell.tsx",
       isDynamicEntry: true,
       imports: ["_terminal-port.js"],
-      dynamicImports: ["src/workbench/TerminalDock.tsx"],
+      dynamicImports: ["src/shell/terminal/TerminalDock.tsx"],
     };
-    manifest["src/workbench/TerminalDock.tsx"] = {
+    manifest["src/shell/terminal/TerminalDock.tsx"] = {
       file: "assets/terminal.js",
-      src: "src/workbench/TerminalDock.tsx",
+      src: "src/shell/terminal/TerminalDock.tsx",
       isDynamicEntry: true,
       imports: ["index.html", "_terminal-port.js"],
       css: ["assets/terminal.css"],
@@ -130,7 +130,7 @@ test("named TerminalDock budget isolates xterm from the core bundle", async () =
       result.totalGzipBytes - result.terminalLazyGzipBytes,
     );
     assert.ok(result.coreTotalGzipBytes < result.totalGzipBytes);
-    const terminalKey = "src/workbench/TerminalDock.tsx";
+    const terminalKey = "src/shell/terminal/TerminalDock.tsx";
     manifest["index.html"].dynamicImports = ["_dynamic.js"];
     manifest._orphan = {
       file: "assets/dynamic.js",
@@ -143,7 +143,7 @@ test("named TerminalDock budget isolates xterm from the core bundle", async () =
     assert.throws(() => verifyWebBundle(root), /reachable lazy/i);
     delete manifest._orphan;
     manifest["index.html"].dynamicImports.push(
-      "src/workbench/TerminalDockShell.tsx",
+      "src/shell/terminal/TerminalDockShell.tsx",
     );
     manifest._other = { file: "assets/terminal.js" };
     await writeFile(
@@ -159,7 +159,9 @@ test("named TerminalDock budget isolates xterm from the core bundle", async () =
     );
     assert.throws(() => verifyWebBundle(root), /initial static closure/i);
     manifest["index.html"].imports.pop();
-    manifest["index.html"].imports.push("src/workbench/TerminalDockShell.tsx");
+    manifest["index.html"].imports.push(
+      "src/shell/terminal/TerminalDockShell.tsx",
+    );
     await writeFile(
       path.join(root, "dist/.vite/manifest.json"),
       JSON.stringify(manifest),
@@ -209,13 +211,13 @@ test("named TerminalDock budget isolates xterm from the core bundle", async () =
 
 async function terminalCandidate(terminalLimit = 100000) {
   const root = await candidate({ dynamic: "ordinary dynamic" });
-  await mkdir(path.join(root, "src/workbench"), { recursive: true });
+  await mkdir(path.join(root, "src/shell/terminal"), { recursive: true });
   await writeFile(
-    path.join(root, "src/workbench/TerminalDock.tsx"),
+    path.join(root, "src/shell/terminal/TerminalDock.tsx"),
     'import "@xterm/xterm";\n',
   );
   await writeFile(
-    path.join(root, "src/workbench/TerminalDockShell.tsx"),
+    path.join(root, "src/shell/terminal/TerminalDockShell.tsx"),
     'import("./TerminalDock");\n',
   );
   await writeFile(
@@ -226,18 +228,18 @@ async function terminalCandidate(terminalLimit = 100000) {
   const manifestPath = path.join(root, "dist/.vite/manifest.json");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
   manifest["index.html"].dynamicImports.push(
-    "src/workbench/TerminalDockShell.tsx",
+    "src/shell/terminal/TerminalDockShell.tsx",
   );
-  manifest["src/workbench/TerminalDockShell.tsx"] = {
+  manifest["src/shell/terminal/TerminalDockShell.tsx"] = {
     file: "assets/terminal-shell.js",
-    src: "src/workbench/TerminalDockShell.tsx",
+    src: "src/shell/terminal/TerminalDockShell.tsx",
     isDynamicEntry: true,
     imports: ["_terminal-port.js"],
-    dynamicImports: ["src/workbench/TerminalDock.tsx"],
+    dynamicImports: ["src/shell/terminal/TerminalDock.tsx"],
   };
-  manifest["src/workbench/TerminalDock.tsx"] = {
+  manifest["src/shell/terminal/TerminalDock.tsx"] = {
     file: "assets/terminal.js",
-    src: "src/workbench/TerminalDock.tsx",
+    src: "src/shell/terminal/TerminalDock.tsx",
     isDynamicEntry: true,
     imports: ["index.html", "_terminal-port.js"],
     css: ["assets/terminal.css"],
@@ -365,7 +367,7 @@ test("named SubagentSurface budget keeps child decoding out of the core", async 
   try {
     const manifestPath = path.join(root, "dist/.vite/manifest.json");
     const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
-    const key = "src/workbench/SubagentSurface.tsx";
+    const key = "src/shell/agent/SubagentSurface.tsx";
     manifest["index.html"].dynamicImports.push(key);
     manifest[key] = { file: "assets/subagent.js", isDynamicEntry: true };
     await writeFile(
@@ -1173,7 +1175,7 @@ test("lazy feature budgets reject malformed, duplicate and reserved entries", as
       [{ entry: valid.entry, maxGzipBytes: 1000 }],
       [{ ...valid, entry: "src/../outside.ts" }],
       [valid, valid],
-      [{ ...valid, entry: "src/workbench/SubagentSurface.tsx" }],
+      [{ ...valid, entry: "src/shell/agent/SubagentSurface.tsx" }],
     ]) {
       budgets.bundle.lazyFeatureChunks = lazyFeatureChunks;
       await write();

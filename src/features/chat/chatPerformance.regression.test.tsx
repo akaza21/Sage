@@ -2,8 +2,8 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { Profiler } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { clearAcpProjectionRegistry } from "../../app/acpProjectionRegistry";
-import { useAcpProjectionStore } from "../../app/acpProjectionStore";
+import { clearAcpProjectionRegistry } from "../../app/acp/acpProjectionRegistry";
+import { useAcpProjectionStore } from "../../app/acp/acpProjectionStore";
 import { useWorkbenchStore } from "../../app/store";
 import type {
   AcpChatPage,
@@ -21,31 +21,39 @@ import type { AgentArtifactOwner } from "../../domain/agentArtifact";
 import {
   agentSessionFixture,
   capabilitySetFixture,
-} from "../../domain/acpProjection.fixture";
+} from "../../domain/acp/acpProjection.fixture";
 import { ChatSurface } from "./ChatSurface";
-import { useBoundChatComposerMeta } from "./useBoundChatComposer";
+import { useBoundChatComposerMeta } from "./composer/useBoundChatComposer";
 import { AcpChatPresentation } from "./acp/AcpChatPresentation";
-import { ChatMarkdown } from "./acp/ChatMarkdown";
+import { ChatMarkdown } from "./acp/turns/ChatMarkdown";
 import {
   MAX_CHAT_FILE_REF_CACHE_ENTRIES,
   clearChatFileRefCache,
   resolveChatFileRefCached,
-} from "./acp/ChatMarkdownFileRefCache";
+} from "./acp/turns/ChatMarkdownFileRefCache";
 import {
   createTurnBlocksCache,
   projectTurnBlocks,
-} from "./acp/turnPresentationBlocks";
-import { clearTauriInternals, installTauriInternals } from "../../test/tauri";
+} from "./acp/turns/turnPresentationBlocks";
+import {
+  clearTauriInternals,
+  installTauriInternals,
+} from "../../test/__tests__/tauri";
 
+const nativeInvokeMock = await vi.hoisted(async () =>
+  (await import("../../test/__tests__/tauri")).createNativeInvokeMock(),
+);
 const ipc = vi.hoisted(() => ({
-  invoke:
-    vi.fn<(cmd: string, args?: Record<string, unknown>) => Promise<unknown>>(),
+  invoke: nativeInvokeMock.invokeNative as ReturnType<
+    typeof vi.fn<
+      (cmd: string, args?: Record<string, unknown>) => Promise<unknown>
+    >
+  >,
 }));
 
 vi.mock("../../ports/nativeInvoke", () => ({
-  isTauriRuntime: () => true,
-  invokeNative: (cmd: string, args?: Record<string, unknown>) =>
-    ipc.invoke(cmd, args),
+  isTauriRuntime: nativeInvokeMock.isTauriRuntime,
+  invokeNative: nativeInvokeMock.invokeNative,
 }));
 
 vi.mock("../../ports/desktopRuntime", () => ({

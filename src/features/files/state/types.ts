@@ -1,15 +1,15 @@
 import type { AgentDiffRef } from "../../../domain/agentDiff";
 import type { ResourceState } from "../../../domain/resourceIdentity";
+import type { FileDiff } from "../../../domain/editor";
 import type {
   DirectoryListing,
-  FileDiff,
-  RepositoryRef,
-  ResourceRef,
   TrashResourceKind,
-} from "../../../domain/workbench";
-import type { EditorContent, EditorContentBase } from "../editorContent";
-import type { ActiveEditorState } from "../fileEditorController";
-import type { FileNavigationSelectionIntent } from "../fileNavigation";
+} from "../../../domain/project";
+import type { RepositoryRef } from "../../../domain/repository";
+import type { ResourceRef } from "../../../domain/resource";
+import type { EditorContent, EditorContentBase } from "../editor/editorContent";
+import type { ActiveEditorState } from "../editor/fileEditorController";
+import type { FileNavigationSelectionIntent } from "../editor/fileNavigation";
 
 export interface SaveAllFailure {
   resource: ResourceRef;

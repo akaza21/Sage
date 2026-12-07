@@ -1,14 +1,16 @@
 import {
   indexGitChanges,
   latestCurrentSessionTurn,
-} from "../../app/openAgentInEditor";
-import type { AcpChatPage, TurnProjection } from "../../domain/acpProjection";
+} from "../../app/chat/openAgentInEditor";
+import type {
+  AcpChatPage,
+  FileOperation,
+  TurnProjection,
+} from "../../domain/acp/acpProjection";
 import type { AgentDiffRef } from "../../domain/agentDiff";
 import { resourceKey } from "../../domain/resourceIdentity";
-import type {
-  ProjectRepositoryStatus,
-  ResourceRef,
-} from "../../domain/workbench";
+import type { ProjectRepositoryStatus } from "../../domain/repository";
+import type { ResourceRef } from "../../domain/resource";
 import type {
   OpenReviewInEditorFile,
   OpenReviewInEditorPayload,
@@ -33,7 +35,7 @@ export type ChangesEntry = {
   resource: ResourceRef;
   additions: number | null;
   deletions: number | null;
-  operation?: "created" | "updated" | "deleted" | "renamed" | "unknown";
+  operation?: FileOperation;
   statusBadge?: ChangeStatusBadge;
   source?: ChangesEntrySource;
   diffRef?: AgentDiffRef;
@@ -66,7 +68,7 @@ export const toEditorReviewFile = (
 
 const OP_BADGE: Partial<
   Record<AgentEditSummaryChange["operation"], ChangeStatusBadge>
-> = { created: "A", deleted: "D", renamed: "R" };
+> = { created: "A", deleted: "D" };
 
 const GIT_BADGE: Partial<Record<GitChangeStatus, ChangeStatusBadge>> = {
   added: "A",
@@ -81,8 +83,6 @@ const GIT_OP: Partial<Record<GitChangeStatus, ChangesEntry["operation"]>> = {
   added: "created",
   untracked: "created",
   deleted: "deleted",
-  renamed: "renamed",
-  copied: "renamed",
 };
 
 function projectSummaryEntries(

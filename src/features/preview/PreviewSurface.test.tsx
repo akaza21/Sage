@@ -14,7 +14,7 @@ const previewBridge = vi.hoisted(() => ({
   subscribe: vi.fn(),
 }));
 
-vi.mock("./previewDesktop", () => ({
+vi.mock("./api/previewDesktop", () => ({
   discoverPreviewTargets: previewBridge.discover,
   startPreviewTarget: previewBridge.start,
   stopPreviewTarget: previewBridge.stop,
@@ -27,7 +27,7 @@ vi.mock("../../services/acpDesktop", () => ({
 import {
   acpProjectionStoreFor,
   clearAcpProjectionRegistry,
-} from "../../app/acpProjectionRegistry";
+} from "../../app/acp/acpProjectionRegistry";
 import { useWorkbenchStore } from "../../app/store";
 import type {
   PreviewProjectionChangedEvent,
@@ -35,7 +35,7 @@ import type {
   PreviewTargetRef,
 } from "../../domain/previewProjection";
 import { browseSessionForOwner, setHarnessBrowseOwner } from "./harnessBrowse";
-import { deferred } from "../../test/factories";
+import { deferred } from "../../test/__tests__/factories";
 import { PreviewSurface } from "./PreviewSurface";
 import { getWarning, queryWarning } from "../../test/notice";
 

@@ -9,7 +9,7 @@ async function installRailBrowseFixture(page: Page) {
   await page.evaluate(async () => {
     const { useWorkbenchStore } = await import("/src/app/store.ts");
     const { projectChatSearchDesktop } =
-      await import("/src/features/chatSearch/chatSearchDesktop.ts");
+      await import("/src/features/chatSearch/api/chatSearchDesktop.ts");
     const state = useWorkbenchStore.getState();
     const chats = Array.from({ length: 10 }, (_, position) => ({
       id: `rail-fixture-${position}`,
@@ -60,7 +60,7 @@ test("All folders includes private chats without listing their internal projects
   await page.evaluate(async () => {
     const { useWorkbenchStore } = await import("/src/app/store.ts");
     const { projectChatSearchDesktop } =
-      await import("/src/features/chatSearch/chatSearchDesktop.ts");
+      await import("/src/features/chatSearch/api/chatSearchDesktop.ts");
     useWorkbenchStore.setState({
       unscopedChats: [
         {
@@ -248,7 +248,7 @@ test("Search chats can be dismissed with Escape when a pending search fails", as
   await openScenario(page, "agent-composer-narrow", "agent");
   const pending = await page.evaluateHandle(async () => {
     const { projectChatSearchDesktop } =
-      await import("/src/features/chatSearch/chatSearchDesktop.ts");
+      await import("/src/features/chatSearch/api/chatSearchDesktop.ts");
     let reject!: (reason: Error) => void;
     projectChatSearchDesktop.search = () =>
       new Promise<never>((_, fail) => {
@@ -643,7 +643,7 @@ test("AP-C chat rows keep one box in both organize modes, with the dot where Arc
 
   await page.mouse.move(900, 900);
   await page.evaluate(async () => {
-    const prefs = await import("/src/workbench/agentRailViewPrefs.ts");
+    const prefs = await import("/src/shell/navigation/agentRailViewPrefs.ts");
     prefs.setAgentRailOrganize("list");
   });
   await page.getByRole("region", { name: "Recents" }).waitFor();

@@ -9,23 +9,23 @@ import {
   useState,
 } from "react";
 
-import { useEditorCaretPublisher } from "../../app/editorCaretStore";
-import { watchEditorHistory } from "../../app/editorHistory";
-import { useWorkbenchStore } from "../../app/store";
+import { useEditorCaretPublisher } from "../../app/editor/editorCaretStore";
+import { watchEditorHistory } from "../../app/editor/editorHistory";
+import { useFilesWorkbench } from "./state/selectors";
 import {
   keymapBinding,
   matchesPlatformChord,
 } from "../../domain/keymapRegistry";
-import type { WorkbenchTab } from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
 import { usesMetaModifier } from "../../ui/shortcutLabel";
-import type { EditorAdapterHandle } from "./EditorAdapter";
-import { MAX_EDITABLE_CONTENT_MIB } from "./editorContent";
+import type { EditorAdapterHandle } from "./editor/EditorAdapter";
+import { MAX_EDITABLE_CONTENT_MIB } from "./editor/editorContent";
 import { isLargeFileContent } from "./fileSurfaceCommandBus";
 import {
   subscribeEditorFocusRequest,
   takeEditorFocusRequest,
-} from "./editorFocusRequest";
-import { registerReplaceEditor } from "./editorTextReplace";
+} from "./editor/editorFocusRequest";
+import { registerReplaceEditor } from "./editor/editorTextReplace";
 import {
   registerFileSurfaceCommands,
   type FileSurfaceCommands,
@@ -36,8 +36,8 @@ import {
   FileSurfaceResourceState,
 } from "./FileSurfaceContent";
 import { canPreviewBinaryImage, canPreviewMarkdown } from "./filePreviewKind";
-import { useFileSurfaceModel } from "./useFileSurfaceModel";
-import { useGitGutter, type GitGutterEditor } from "./useGitGutter";
+import { useFileSurfaceModel } from "./editor/useFileSurfaceModel";
+import { useGitGutter, type GitGutterEditor } from "./editor/useGitGutter";
 
 const MixedEolFileView = lazy(() =>
   import("./MixedEolFileView").then((module) => ({
@@ -56,7 +56,7 @@ const noop = () => undefined;
 const LIMIT_EXCEEDED_STATUS = `That edit was not applied: it would make this file larger than ${MAX_EDITABLE_CONTENT_MIB} MiB, the editor's limit.`;
 
 function selectBreadcrumbFolder(rootId: string, dir: string) {
-  const s = useWorkbenchStore.getState();
+  const s = useFilesWorkbench.getState();
   s.setSidebarView("explorer");
   if (!dir) return s.selectRoot(rootId);
   s.selectDirectory({ rootId, relativePath: dir });
@@ -101,7 +101,7 @@ function TextFileSurface({
   hostHeader?: boolean;
 }) {
   const editorInputRef = useRef<EditorAdapterHandle>(null);
-  const projectName = useWorkbenchStore((state) => state.project?.name);
+  const projectName = useFilesWorkbench((state) => state.project?.name);
   const findInputRef = useRef<HTMLInputElement>(null);
   const {
     resource,
@@ -247,7 +247,8 @@ function TextFileSurface({
   async function goToLocalSymbol() {
     const input = editorInputRef.current;
     const selection = input?.selection();
-    const { navigateFileSymbol } = await import("./fileSymbolNavigation");
+    const { navigateFileSymbol } =
+      await import("./editor/fileSymbolNavigation");
     const message = await navigateFileSymbol(
       input,
       resource,
@@ -286,7 +287,7 @@ function TextFileSurface({
             <button
               type="button"
               className="button button--primary button--compact"
-              onClick={() => useWorkbenchStore.getState().closeTab(tab.id)}
+              onClick={() => useFilesWorkbench.getState().closeTab(tab.id)}
             >
               Close tab
             </button>
@@ -295,7 +296,7 @@ function TextFileSurface({
             type="button"
             className="button button--compact"
             onClick={() =>
-              void useWorkbenchStore.getState().loadEditor(resource)
+              void useFilesWorkbench.getState().loadEditor(resource)
             }
           >
             Retry

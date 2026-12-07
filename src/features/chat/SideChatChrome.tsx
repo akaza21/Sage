@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useStore } from "zustand";
-import { acpProjectionStoreFor } from "../../app/acpProjectionRegistry";
-import { useWorkbenchStore } from "../../app/store";
+import { acpProjectionStoreFor } from "../../app/acp/acpProjectionRegistry";
+import { useChatWorkbench } from "./state/selectors";
 import { ModalDialog } from "../../ui/ModalDialog";
 import { lucideIcon } from "../../ui/leanIconCore";
 import { X } from "../../ui/leanIcons";
@@ -14,11 +14,12 @@ import {
 import {
   MAX_SIDE_CHATS,
   useSideChatState,
-  type SideChatEntry,
 } from "../../shared/state/sideChatState";
-import { useAcpChatLiveSnapshot } from "./acp/useAcpChatLiveSnapshot";
-import { invokeNative, isTauriRuntime } from "../../ports/nativeInvoke";
-import "./transcript-interactions.css";
+import { useAcpChatLiveSnapshot } from "./acp/projection/useAcpChatLiveSnapshot";
+import { isTauriRuntime } from "../../ports/nativeInvoke";
+import { listSideChats } from "./api/chatApi";
+import "./transcript/transcript-interactions.css";
+import { useNativeTransitionEpoch } from "../../app/workbenchReads";
 
 const MessageCirclePlus = lucideIcon("message-circle-plus", [
   "M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719",
@@ -115,7 +116,7 @@ export function SideChatHeader({
 export function SideChatDialogs() {
   useSideChatRegistry();
   const pending = useSideChatState((state) => state.pendingClose);
-  const projectId = useWorkbenchStore((state) => state.project?.id);
+  const projectId = useChatWorkbench((state) => state.project?.id);
   const side = useSideChatState((state) =>
     state.sides.find((entry) => entry.id === pending),
   );
@@ -244,7 +245,7 @@ export function CloseSideChatDialog({
 }
 
 function useSideChatRegistry() {
-  const epoch = useWorkbenchStore((state) => state.nativeTransitionEpoch);
+  const epoch = useNativeTransitionEpoch();
   useEffect(() => {
     if (!isTauriRuntime()) return;
     let disposed = false;
@@ -260,7 +261,7 @@ function useSideChatRegistry() {
       }
       pending = true;
       try {
-        const rows = await invokeNative<SideChatEntry[]>("list_side_chats");
+        const rows = await listSideChats();
         if (
           !disposed &&
           Array.isArray(rows) &&

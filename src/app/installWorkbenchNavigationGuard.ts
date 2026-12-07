@@ -1,6 +1,6 @@
 import { errorMessage } from "../domain/errors";
-import { useEditorSettingsStore } from "./editorSettingsStore";
-import { currentProjectLayout } from "./projectProjection";
+import { useEditorSettingsStore } from "./editor/editorSettingsStore";
+import { currentProjectLayout } from "./project/projectProjection";
 import { useWorkbenchStore } from "./store";
 import { flushLiveWorkbench } from "./workbenchClose";
 

@@ -1,6 +1,6 @@
-import { acpProjectionStoreFor } from "../../../src/app/acpProjectionRegistry";
+import { acpProjectionStoreFor } from "../../../src/app/acp/acpProjectionRegistry";
 import { useWorkbenchStore } from "../../../src/app/store";
-import { useSessionAccessModeStore } from "../../../src/app/sessionAccessModeStore";
+import { useSessionAccessModeStore } from "../../../src/app/chat/sessionAccessModeStore";
 import type { AcpChatPage } from "../../../src/domain/acp";
 
 export interface ChatContainmentProfile {

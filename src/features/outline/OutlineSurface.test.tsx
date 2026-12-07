@@ -14,8 +14,8 @@ import { MAX_OUTLINE_SOURCE_CHARS } from "./syntaxOutline";
 import { MAX_OUTLINE_SYMBOLS } from "./syntaxOutline";
 // The Outline loads the TypeScript parser lazily. Load it with the file, so
 // the first test's findByText does not race its cold import.
-import "../files/editorLanguageJavaScript";
-import { tab } from "../../test/factories";
+import "../files/editor/editorLanguageJavaScript";
+import { tab } from "../../test/__tests__/factories";
 const OUTLINE_SETTLE_MS = 200;
 
 const resource = { rootId: "root-a", relativePath: "src/example.ts" };

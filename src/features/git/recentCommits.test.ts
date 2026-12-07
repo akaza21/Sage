@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { SourceCommitList } from "../../workbench/SourceCommitList";
+import { SourceCommitList } from "../../shell/sourceControl/SourceCommitList";
 const FIRST = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 describe("recent commits through Source Control", () => {
   it("admits only a 40-character hexadecimal SHA", () => {

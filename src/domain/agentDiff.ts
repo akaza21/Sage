@@ -1,4 +1,7 @@
-import type { ProjectGeneration, ProjectionRevision } from "./acpPrimitives";
+import type {
+  ProjectGeneration,
+  ProjectionRevision,
+} from "./acp/acpPrimitives";
 import type { AgentDiffRef } from "./agentDiffIdentity";
 import { boundedIdentifier, decimalU64Counter, isRecord } from "./guards";
 import { utf8ByteLength } from "./text";

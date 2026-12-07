@@ -1,4 +1,4 @@
-import type { ResourceRef } from "../../domain/workbench";
+import type { ResourceRef } from "../../domain/resource";
 import { isRecord } from "../../domain/guards";
 import { MAX_GLOBS } from "../../domain/editorSettingsCatalogue";
 import { validPathGlob } from "../../domain/editorSettingsCatalogue";

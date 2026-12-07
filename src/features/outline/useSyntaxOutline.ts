@@ -1,6 +1,6 @@
 import { editorLanguageForPath } from "../files";
 import { useEffect, useState } from "react";
-import { useWorkbenchStore } from "../../app/store";
+import { useOutlineWorkbench } from "./state/selectors";
 import { type ResourceRef } from "../../domain/resourceIdentity";
 import { contentText, type EditorContent } from "../files";
 import type { OutlineSymbolKind, SyntaxOutline } from "./syntaxOutline";
@@ -22,7 +22,7 @@ export function useSyntaxOutline(): ActiveOutline | null {
     let seenContent: EditorContent | null = null;
 
     const schedule = () => {
-      const state = useWorkbenchStore.getState();
+      const state = useOutlineWorkbench.getState();
       const editor =
         state.activeEditor?.phase === "ready" ? state.activeEditor : null;
       const diffTab = !editor
@@ -82,7 +82,7 @@ export function useSyntaxOutline(): ActiveOutline | null {
     };
 
     schedule();
-    const unsubscribe = useWorkbenchStore.subscribe(schedule);
+    const unsubscribe = useOutlineWorkbench.subscribe(schedule);
     return () => {
       request += 1;
       clearTimeout(timer);

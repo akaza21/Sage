@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
-import type { ModelOption } from "../domain/workbench";
+import type { ModelOption } from "../domain/harness";
 import {
   cachedHarnessModels,
   HARNESS_MODEL_CACHE_LIMIT,

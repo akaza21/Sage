@@ -1,16 +1,14 @@
-import type { CreateProjectRequest } from "../domain/workbench";
+import type { CreateProjectRequest } from "../domain/project";
 import type { ResourceState } from "../domain/resourceIdentity";
 import type { SettingsPageId } from "../domain/settingsNavigation";
 import type {
   ArchivedChatSummary,
   ChatMessage,
-  FileChange,
-  ProjectListItem,
-  ProjectRepositoryStatus,
-  ProjectSummary,
-  ResourceRef,
   WorkbenchTab,
-} from "../domain/workbench";
+} from "../domain/chat";
+import type { ProjectListItem, ProjectSummary } from "../domain/project";
+import type { FileChange, ProjectRepositoryStatus } from "../domain/repository";
+import type { ResourceRef } from "../domain/resource";
 import type { BrowserSlice } from "../features/browser/state/types";
 import type {
   ChatActionReport,
@@ -164,4 +162,30 @@ export interface ProjectSlice {
   ensureLocalProject: () => Promise<void>;
   addProjectRoot: () => Promise<void>;
   switchProject: (projectId: string) => Promise<void>;
+}
+
+/**
+ * A feature-scoped view of the one workbench store. Each feature's
+ * `state/selectors.ts` binds the Zustand hook to the keys it declares, so a
+ * feature can only read, write or subscribe to the workbench fields its
+ * selector module lists. Same store, same subscriptions; narrower surface.
+ */
+export type ScopedWorkbenchView<K extends keyof WorkbenchState> = Pick<
+  WorkbenchState,
+  K
+>;
+export interface ScopedWorkbenchStore<K extends keyof WorkbenchState> {
+  <T>(selector: (state: ScopedWorkbenchView<K>) => T): T;
+  getState(): ScopedWorkbenchView<K>;
+  setState(
+    partial:
+      | Partial<ScopedWorkbenchView<K>>
+      | ((state: ScopedWorkbenchView<K>) => Partial<ScopedWorkbenchView<K>>),
+  ): void;
+  subscribe(
+    listener: (
+      state: ScopedWorkbenchView<K>,
+      previous: ScopedWorkbenchView<K>,
+    ) => void,
+  ): () => void;
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
-import type { FileGitBase, ResourceRef } from "../../../domain/workbench";
+import type { FileGitBase } from "../../../domain/editor";
+import type { ResourceRef } from "../../../domain/resource";
 import { createGutterBaseCache } from "./gitGutterBase";
 
 const file = (relativePath: string): ResourceRef => ({

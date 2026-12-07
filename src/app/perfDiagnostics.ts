@@ -5,6 +5,7 @@ import {
   type LongTaskSample,
   type PerfDiagnosticsSnapshot,
 } from "./perfDiagnosticsStore";
+import { mountPerfDiagnosticsPanel } from "./PerfDiagnosticsOverlay";
 
 const STORAGE_FLAG = "sage:perf-overlay";
 
@@ -106,9 +107,6 @@ export async function togglePerfDiagnosticsOverlay(
   }
   overlayMounted = true;
   ensureLongTaskObserver();
-  const { mountPerfDiagnosticsPanel } =
-    await import("./PerfDiagnosticsOverlay");
-  if (!overlayMounted) return false;
   unmountOverlay = mountPerfDiagnosticsPanel(
     () => {
       void togglePerfDiagnosticsOverlay(false);

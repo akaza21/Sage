@@ -3,21 +3,17 @@ import {
   chatTab as makeChatTab,
   harness as makeHarness,
   tab as makeTab,
-} from "../test/factories";
+} from "../test/__tests__/factories";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { CodexDiscoveryResponse } from "../domain/acp";
 import { resourceKey } from "../domain/resourceIdentity";
-import type {
-  BootstrapSnapshot,
-  DirectoryListing,
-  EditorDocument,
-  FileDiff,
-  ModelOption,
-  ProjectRepositoryStatus,
-  ResourceRef,
-  WorkbenchTab,
-} from "../domain/workbench";
+import type { WorkbenchTab } from "../domain/chat";
+import type { EditorDocument, FileDiff } from "../domain/editor";
+import type { ModelOption } from "../domain/harness";
+import type { BootstrapSnapshot, DirectoryListing } from "../domain/project";
+import type { ProjectRepositoryStatus } from "../domain/repository";
+import type { ResourceRef } from "../domain/resource";
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
 import { desktop } from "../services/desktop";
 import { acpHarnessDesktop } from "../services/acpHarnessDesktop";

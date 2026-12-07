@@ -1,7 +1,7 @@
 import { expect, expectTypeOf, it } from "vitest";
 import { harnessUnavailableReason, preferredAvailableHarness } from "./harness";
 import type { HarnessDefinition, ModelOption } from "./harness";
-import { harness as makeHarness } from "../test/factories";
+import { harness as makeHarness } from "../test/__tests__/factories";
 
 it("keeps native executable paths out of the WebView harness DTO", () => {
   expectTypeOf<"executablePath">().not.toExtend<keyof HarnessDefinition>();

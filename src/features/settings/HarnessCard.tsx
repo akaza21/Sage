@@ -5,7 +5,7 @@ import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";
 import { PickerLogo } from "../../ui/PickerLogo";
 import { HarnessLoginAction } from "../harness";
 import { signInProvider } from "../harness";
-import type { HarnessOverride } from "./harnessOverrides";
+import type { HarnessOverride } from "./api/harnessOverrides";
 import {
   HARNESS_BADGE_LABEL,
   type HarnessCardStatus,

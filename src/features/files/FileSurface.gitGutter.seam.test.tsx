@@ -1,22 +1,19 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { useEditorSettingsStore } from "../../app/editorSettingsStore";
+import { useEditorSettingsStore } from "../../app/editor/editorSettingsStore";
 import { useWorkbenchStore } from "../../app/store";
-import type {
-  EditorDocument,
-  FileGitBase,
-  RootRepositoryStatus,
-  WorkbenchTab,
-} from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
+import type { EditorDocument, FileGitBase } from "../../domain/editor";
+import type { RootRepositoryStatus } from "../../domain/repository";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { FileSurface } from "./FileSurface";
 // Preload the lazy modules, so their cold import is not paid inside the first
 // test's wait.
-import "./CodeMirrorEditorRuntime";
-import "./editorEditing";
+import "./editor/CodeMirrorEditorRuntime";
+import "./editor/editorEditing";
 import "./gitGutter";
-import { tab as makeTab } from "../../test/factories";
+import { tab as makeTab } from "../../test/__tests__/factories";
 
 // jsdom has no Worker: the shared pool runs the worker's core in-process.
 vi.mock("./gitGutter/gutterWorkerClient", async () => {

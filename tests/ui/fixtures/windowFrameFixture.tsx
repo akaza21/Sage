@@ -1,6 +1,6 @@
 import { StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { TitleBar } from "../../../src/workbench/TitleBar";
+import { TitleBar } from "../../../src/shell/chrome/TitleBar";
 import "../../../src/styles/global.css";
 
 export function WindowFrameFixture() {

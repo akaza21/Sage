@@ -10,22 +10,25 @@ import type { EditorView } from "@codemirror/view";
 import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";
 import { Notice } from "../../ui/Notice";
 import { ResourceStateNotice } from "../../ui/ResourceStateNotice";
-import { EditorAdapter, type EditorAdapterHandle } from "./EditorAdapter";
-import { ABSENT_FINGERPRINT } from "../../domain/workbench";
+import {
+  EditorAdapter,
+  type EditorAdapterHandle,
+} from "./editor/EditorAdapter";
+import { ABSENT_FINGERPRINT } from "../../domain/editor";
 import {
   MAX_EDITABLE_CONTENT_BYTES,
   contentText,
   type EditorContent,
   type EditorContentBase,
-} from "./editorContent";
-import { type ActiveEditorState } from "./fileEditorController";
-import { FileEditorHeader } from "./FileEditorHeader";
-import { FileEditorNotices } from "./FileEditorNotices";
-import { type FindControl, type FindOpenRequest } from "./FileFindBar";
-import { FileGoToLine, type FileGoToLineProps } from "./FileGoToLine";
+} from "./editor/editorContent";
+import { type ActiveEditorState } from "./editor/fileEditorController";
+import { FileEditorHeader } from "./editor/FileEditorHeader";
+import { FileEditorNotices } from "./editor/FileEditorNotices";
+import { type FindControl, type FindOpenRequest } from "./editor/FileFindBar";
+import { FileGoToLine, type FileGoToLineProps } from "./editor/FileGoToLine";
 import { canPreviewDiagram, canPreviewMarkdown } from "./filePreviewKind";
 
-const loadMarkdownPreview = () => import("./FileMarkdownPreview");
+const loadMarkdownPreview = () => import("./markdown/FileMarkdownPreview");
 
 type ReadyEditorState = Extract<ActiveEditorState, { phase: "ready" }>;
 
@@ -86,7 +89,9 @@ interface FileSurfaceFindView {
 }
 
 const loadFindBar = () =>
-  import("./FileFindBar").then((module) => ({ default: module.FileFindBar }));
+  import("./editor/FileFindBar").then((module) => ({
+    default: module.FileFindBar,
+  }));
 
 type FileSurfaceGoToView = Omit<FileGoToLineProps, "content">;
 

@@ -3,8 +3,8 @@ import type {
   SafeResourceLocation,
   ToolPresentation,
 } from "../domain/acp";
-import type { ResourceRef } from "../domain/workbench";
-import { TOOL_PROGRESS_BYTES } from "../domain/acpProjection";
+import type { ResourceRef } from "../domain/resource";
+import { TOOL_PROGRESS_BYTES } from "../domain/acp/acpProjection";
 import type { FilePairMetadata } from "../domain/agentDiff";
 import { utf8ByteLength } from "../domain/text";
 import {
@@ -119,13 +119,7 @@ export function safeFileChange(value: unknown): FileChangeProjection | null {
     summary === null ||
     additions === undefined ||
     deletions === undefined ||
-    !isOneOf(value.operation, [
-      "created",
-      "updated",
-      "deleted",
-      "renamed",
-      "unknown",
-    ] as const)
+    !isOneOf(value.operation, ["created", "updated", "deleted"] as const)
   ) {
     return null;
   }

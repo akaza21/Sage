@@ -10,10 +10,7 @@ import type {
   ChatOwnershipIntent,
 } from "../../../domain/chatOwnership";
 import type { SessionAccessMode } from "../../../domain/sessionAccessMode";
-import type {
-  ProjectLayoutRequest,
-  WorkbenchTab,
-} from "../../../domain/workbench";
+import type { ProjectLayoutRequest, WorkbenchTab } from "../../../domain/chat";
 
 export type CreateChatResult =
   | { status: "confirmed"; chatId: string }

@@ -1,12 +1,12 @@
 import { useRef } from "react";
 
-import { acpProjectionStoreFor } from "../../app/acpProjectionRegistry";
+import { acpProjectionStoreFor } from "../../app/acp/acpProjectionRegistry";
 import { useWorkbenchStore } from "../../app/store";
 import type { AcpChatPage, ProjectGeneration } from "../../domain/acp";
 import type { AgentArtifactOwner } from "../../domain/agentArtifact";
 import type { WorkbenchTab } from "../../domain/chat";
 import type { ResourceRef } from "../../domain/resource";
-import { useRendererRecreationFocus } from "../../features/chat/acp/useRendererRecreationFocus";
+import { useRendererRecreationFocus } from "../../features/chat/acp/projection/useRendererRecreationFocus";
 
 export function seedRepository(
   store = useWorkbenchStore,

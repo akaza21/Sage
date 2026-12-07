@@ -1,4 +1,4 @@
-import { deferred, chatTab } from "../../test/factories";
+import { deferred, chatTab } from "../../test/__tests__/factories";
 import {
   act,
   fireEvent,
@@ -23,9 +23,9 @@ import { closeProjectCreation } from "../../app/workbenchSelectors";
 import { settleLazyModules } from "../../test/settleLazyModules";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { resetBrowserDesktopForTests } from "../../../tests/ui/simulator/browserDesktop";
-import type { ProjectTransitionResult } from "../../domain/workbench";
+import type { ProjectTransitionResult } from "../../domain/project";
 import type { ProjectChatSearchResponse } from "./chatSearchDomain";
-import { projectChatSearchDesktop } from "./chatSearchDesktop";
+import { projectChatSearchDesktop } from "./api/chatSearchDesktop";
 import { ChatSearchControl } from "./ChatSearchControl";
 import { preloadSearchablePicker } from "../../ui/searchablePickerLoad";
 import {
