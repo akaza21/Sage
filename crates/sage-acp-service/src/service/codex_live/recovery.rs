@@ -338,7 +338,7 @@ impl Lane<'_> {
         Ok(true)
     }
 
-    #[allow(clippy::result_large_err, reason = "Err returns owned recovery state")]
+    #[expect(clippy::result_large_err, reason = "Err returns owned recovery state")]
     pub(super) fn shutdown_runtime_after_token(
         &self,
         owner: RuntimeOwner,
@@ -360,7 +360,7 @@ impl Lane<'_> {
         self.release_runtime_slot(owner, proof)
     }
 
-    #[allow(clippy::result_large_err, reason = "Err returns owned recovery state")]
+    #[expect(clippy::result_large_err, reason = "Err returns owned recovery state")]
     pub(super) fn shutdown_activation_after_token(
         &self,
         abort: ActivationAbortIntent,

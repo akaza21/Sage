@@ -44,7 +44,7 @@ fn dev_page(app: &tauri::AppHandle, page: &str) -> io::Result<url::Url> {
 /// Starts the bridge. With `run_directory` (a disposable profile) the run is
 /// published there for the dev server, and a pairing link is printed only
 /// with `SAGE_BRIDGE_PRINT_LINK=1`; without one, the link opens a browser.
-#[allow(
+#[expect(
     clippy::print_stdout,
     reason = "the developer bridge prints its pairing link to the launching terminal"
 )]

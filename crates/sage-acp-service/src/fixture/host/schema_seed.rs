@@ -100,7 +100,7 @@ pub(super) fn insert_chat(connection: &Connection, project_id: &str, id: &str, o
         .unwrap();
 }
 
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "fixture seed takes one argument per seeded column"
 )]
@@ -210,7 +210,7 @@ pub(super) fn insert_item(
         .unwrap();
 }
 
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "fixture seed takes one argument per seeded column"
 )]

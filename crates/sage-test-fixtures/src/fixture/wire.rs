@@ -344,6 +344,8 @@ fn close_native_stdin(state: &mut WireState) -> Result<(), FixtureError> {
     use std::os::windows::io::AsRawHandle;
 
     let stdin = io::stdin();
+    // SAFETY: adversarial fixture child intentionally closes its own standard input
+    // handle once before setting `stdin_open = false` so no further stdin reads occur.
     let result =
         unsafe { windows_sys::Win32::Foundation::CloseHandle(stdin.as_raw_handle().cast()) };
     if result == 0 {
@@ -358,6 +360,8 @@ fn close_native_stdin(state: &mut WireState) -> Result<(), FixtureError> {
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 
     let stdin = io::stdin();
+    // SAFETY: adversarial fixture child intentionally closes its own standard input
+    // descriptor once before setting `stdin_open = false` so no further stdin reads occur.
     drop(unsafe { OwnedFd::from_raw_fd(stdin.as_raw_fd()) });
     state.stdin_open = false;
     Ok(())

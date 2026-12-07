@@ -19,7 +19,7 @@ use super::{
 };
 
 impl Lane<'_> {
-    #[allow(clippy::result_large_err, reason = "Err returns owned recovery state")]
+    #[expect(clippy::result_large_err, reason = "Err returns owned recovery state")]
     pub(super) fn shutdown_journal_after_startup_host(
         &self,
         abort: ActivationAbortIntent,
@@ -52,7 +52,7 @@ impl Lane<'_> {
         }
     }
 
-    #[allow(clippy::result_large_err, reason = "Err returns owned recovery state")]
+    #[expect(clippy::result_large_err, reason = "Err returns owned recovery state")]
     pub(super) fn release_runtime_slot(
         &self,
         owner: RuntimeOwner,
@@ -138,7 +138,7 @@ impl Lane<'_> {
         }
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "explicit ownership-bearing cleanup inputs"
     )]
@@ -219,7 +219,7 @@ impl Lane<'_> {
         Err(CodexSessionError::LaunchSetup(launch_setup))
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "explicit ownership-bearing cleanup inputs"
     )]

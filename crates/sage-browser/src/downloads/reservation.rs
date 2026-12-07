@@ -314,6 +314,7 @@ mod tests {
         let size = unsafe { GetShortPathNameW(wide.as_ptr(), std::ptr::null_mut(), 0) };
         assert_ne!(size, 0, "the real temp directory must resolve");
         let mut buffer = vec![0; size as usize];
+        // SAFETY: `wide` is NUL-terminated and live; `buffer` has the exact length returned above.
         let length = unsafe { GetShortPathNameW(wide.as_ptr(), buffer.as_mut_ptr(), size) };
         assert!(length > 0 && length < size);
         let short = PathBuf::from(std::ffi::OsString::from_wide(&buffer[..length as usize]));

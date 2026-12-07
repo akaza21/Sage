@@ -27,6 +27,7 @@ fn launch_suspended_conpty_with(
     let (output_read, output_write) = pipe().unwrap();
     let mut pseudo = 0;
     assert!(
+        // SAFETY: `input_read` and `output_write` own live pipe handles and `&mut pseudo` is a valid out-parameter.
         unsafe {
             CreatePseudoConsole(
                 COORD { X: 80, Y: 24 },
@@ -55,6 +56,9 @@ fn launch_suspended_conpty_with(
         Some(block) => (CREATE_UNICODE_ENVIRONMENT, block.as_ptr().cast()),
         None => (0, null()),
     };
+    // SAFETY: `application` and `command` are NUL-terminated UTF-16 buffers, `block` is null or
+    // a double-NUL UTF-16 environment block, `startup.StartupInfo` begins an initialized
+    // `STARTUPINFOEXW` whose `lpAttributeList` stays alive in `attributes`, and `&mut info` is valid.
     let created = unsafe {
         CreateProcessW(
             application.as_ptr(),
@@ -81,6 +85,7 @@ fn shell() -> (PathBuf, Vec<u16>) {
 fn member(job: &JobBoundary, process: HANDLE) -> bool {
     let mut member = 0;
     assert_ne!(
+        // SAFETY: `process` and `job.raw()` are live Win32 handles owned by the test and `&mut member` is valid.
         unsafe { IsProcessInJob(process, job.raw(), &mut member) },
         0
     );
@@ -97,13 +102,16 @@ fn shell_is_job_member_before_first_resume() {
     // SAFETY: the suspended child's handle is live and owned by this test.
     unsafe { job.assign(info.hProcess) }.unwrap();
     assert!(member(&job, info.hProcess));
+    // SAFETY: `info.hProcess` is a live process handle owned by this test.
     let _ = unsafe { TerminateProcess(info.hProcess, 1) };
     assert_eq!(
+        // SAFETY: `info.hProcess` is a live process handle owned by this test.
         unsafe { WaitForSingleObject(info.hProcess, 3_000) },
         WAIT_OBJECT_0
     );
     job.wait_for_zero(DESCENDANT_LIMIT, Instant::now() + SETTLE_DEADLINE)
         .unwrap();
+    // SAFETY: `info.hThread` and `info.hProcess` were returned by `CreateProcessW` and are closed once here.
     unsafe {
         CloseHandle(info.hThread);
         CloseHandle(info.hProcess);
@@ -132,16 +140,23 @@ fn contained_conpty_echo_and_zero_members_after_close() {
     // SAFETY: the suspended child's handle is live and owned by this test.
     unsafe { job.assign(info.hProcess) }.unwrap();
     assert!(member(&job, info.hProcess));
-    assert_ne!(unsafe { ResumeThread(info.hThread) }, u32::MAX);
+    assert_ne!(
+        // SAFETY: `info.hThread` is the suspended child's primary thread handle owned by this test.
+        unsafe { ResumeThread(info.hThread) },
+        u32::MAX
+    );
     assert_eq!(
+        // SAFETY: `info.hProcess` is a live process handle owned by this test.
         unsafe { WaitForSingleObject(info.hProcess, 3_000) },
         WAIT_OBJECT_0
     );
     let mut exit_code = 0;
     assert_ne!(
+        // SAFETY: `info.hProcess` is a live process handle and `&mut exit_code` is a valid out-parameter.
         unsafe { GetExitCodeProcess(info.hProcess, &mut exit_code) },
         0
     );
+    // SAFETY: `info.hThread` and `info.hProcess` were returned by `CreateProcessW` and are closed once here.
     unsafe {
         CloseHandle(info.hThread);
         CloseHandle(info.hProcess);
@@ -166,8 +181,13 @@ fn writing_after_shell_exit_reports_session_ended() {
     // SAFETY: the suspended child's handle is live and owned by this test.
     unsafe { job.assign(info.hProcess) }.unwrap();
     assert!(member(&job, info.hProcess));
-    assert_ne!(unsafe { ResumeThread(info.hThread) }, u32::MAX);
+    assert_ne!(
+        // SAFETY: `info.hThread` is the suspended child's primary thread handle owned by this test.
+        unsafe { ResumeThread(info.hThread) },
+        u32::MAX
+    );
     assert_eq!(
+        // SAFETY: `info.hProcess` is a live process handle owned by this test.
         unsafe { WaitForSingleObject(info.hProcess, 3_000) },
         WAIT_OBJECT_0
     );
@@ -206,6 +226,7 @@ fn assignment_failure_never_resumes_shell_and_settles_exact_process() {
     assert!(!member(&running.job, running.process.0));
     running.abort_launch().unwrap();
     assert_eq!(
+        // SAFETY: `running.process.0` is a live process handle owned by `running`.
         unsafe { WaitForSingleObject(running.process.0, 0) },
         WAIT_OBJECT_0
     );
@@ -532,16 +553,23 @@ fn a_process_on_the_conpty_receives_exactly_the_allowlisted_environment() {
     });
     // SAFETY: the suspended child's handle is live and owned by this test.
     unsafe { job.assign(info.hProcess) }.unwrap();
-    assert_ne!(unsafe { ResumeThread(info.hThread) }, u32::MAX);
+    assert_ne!(
+        // SAFETY: `info.hThread` is the suspended child's primary thread handle owned by this test.
+        unsafe { ResumeThread(info.hThread) },
+        u32::MAX
+    );
     assert_eq!(
+        // SAFETY: `info.hProcess` is a live process handle owned by this test.
         unsafe { WaitForSingleObject(info.hProcess, DEADLINE.as_millis() as u32) },
         WAIT_OBJECT_0
     );
     let mut exit_code = 1;
     assert_ne!(
+        // SAFETY: `info.hProcess` is a live process handle and `&mut exit_code` is a valid out-parameter.
         unsafe { GetExitCodeProcess(info.hProcess, &mut exit_code) },
         0
     );
+    // SAFETY: `info.hThread` and `info.hProcess` were returned by `CreateProcessW` and are closed once here.
     unsafe {
         CloseHandle(info.hThread);
         CloseHandle(info.hProcess);

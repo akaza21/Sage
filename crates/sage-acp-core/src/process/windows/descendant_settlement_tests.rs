@@ -43,8 +43,8 @@ pub(super) fn membership_snapshot(job: HANDLE) -> (u32, u32) {
         returned: 0,
         ids: [0; 33],
     };
-    // SAFETY: repr(C) header and bounded 33-entry storage match the variable-length API structure.
     assert_ne!(
+        // SAFETY: repr(C) header and bounded 33-entry storage match the variable-length API structure.
         unsafe {
             QueryInformationJobObject(
                 job,
@@ -66,8 +66,8 @@ fn creation_identity(handle: HANDLE) -> u64 {
         FILETIME::default(),
         FILETIME::default(),
     );
-    // SAFETY: callers retain query-capable handles; all outputs are writable.
     assert_ne!(
+        // SAFETY: callers retain query-capable handles; all outputs are writable.
         unsafe { GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user) },
         0
     );
@@ -201,6 +201,7 @@ fn non_app_server_token_proves_root_exit_and_job_zero_not_descendant_settlement(
         "child must be in this exact Job"
     );
     assert_eq!(
+        // SAFETY: `descendant` owns a live handle opened with `PROCESS_SYNCHRONIZE`.
         unsafe { WaitForSingleObject(descendant.raw(), 0) },
         WAIT_TIMEOUT
     );
@@ -220,8 +221,10 @@ fn non_app_server_token_proves_root_exit_and_job_zero_not_descendant_settlement(
     let (exit, token) = control.wait_zero().unwrap();
     let convergence = started.elapsed();
     assert_eq!(token.runtime_epoch(), spec.runtime_epoch);
+    // SAFETY: `descendant` owns a live handle opened with `PROCESS_SYNCHRONIZE`.
     let wait_at_token = unsafe { WaitForSingleObject(descendant.raw(), 0) };
     let membership = control.settled_root_and_stderr_membership_snapshot();
+    // SAFETY: `descendant` owns a live handle opened with `PROCESS_SYNCHRONIZE`.
     let wait_after_membership = unsafe { WaitForSingleObject(descendant.raw(), 0) };
     eprintln!(
         "SETTLEMENT membership: assigned={} returned={} descendant_wait_after_membership={wait_after_membership}",
@@ -236,6 +239,7 @@ fn non_app_server_token_proves_root_exit_and_job_zero_not_descendant_settlement(
         token.runtime_epoch(),
         convergence.as_micros()
     );
+    // SAFETY: `descendant` owns a live handle opened with `PROCESS_SYNCHRONIZE`.
     let cleanup_wait = unsafe { WaitForSingleObject(descendant.raw(), INFINITE) };
     assert_eq!(cleanup_wait, WAIT_OBJECT_0);
     eprintln!(

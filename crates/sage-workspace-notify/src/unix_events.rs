@@ -12,7 +12,7 @@ use super::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(
     not(any(target_os = "linux", test, feature = "test-support")),
-    allow(dead_code, reason = "only inotify reports creates and renames")
+    expect(dead_code, reason = "only inotify reports creates and renames")
 )]
 pub enum UnixWatchKind {
     Created,

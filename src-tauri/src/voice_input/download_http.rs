@@ -100,7 +100,7 @@ fn validate_download_url(raw: &str) -> Result<(), String> {
     Ok(())
 }
 
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "distinct required inputs; a parameter struct would only rename them"
 )]

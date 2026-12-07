@@ -36,10 +36,6 @@ impl CaptureClip {
     }
 }
 
-#[cfg_attr(
-    not(any(windows, test)),
-    allow(dead_code, reason = "only the Windows build and tests use it")
-)]
 pub struct ScreenshotCapture {
     pub clip: Option<CaptureClip>,
     pub beyond_viewport: bool,

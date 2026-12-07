@@ -131,8 +131,12 @@ fn timeout_and_cancellation_kill_the_whole_process_tree() {
             assert_eq!(finish_outcome(&mut request), TitleOutcome::Preempted);
         }
         drop(request);
-        // SAFETY: this test owns the live handle until CloseHandle.
-        assert_eq!(unsafe { WaitForSingleObject(child, 2000) }, WAIT_OBJECT_0);
+        assert_eq!(
+            // SAFETY: this test owns the live handle until CloseHandle.
+            unsafe { WaitForSingleObject(child, 2000) },
+            WAIT_OBJECT_0
+        );
+        // SAFETY: `child` is an owned Win32 handle opened by `OpenProcess` and closed once here.
         unsafe {
             CloseHandle(child);
         }

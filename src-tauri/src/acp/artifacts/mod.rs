@@ -1,6 +1,6 @@
 #![cfg_attr(
     not(windows),
-    allow(
+    expect(
         dead_code,
         reason = "some artifact helpers are used only by the Windows build"
     )

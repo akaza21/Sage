@@ -1,8 +1,3 @@
-#![cfg_attr(
-    not(windows),
-    allow(dead_code, reason = "the in-app browser runtime is WebView2-only")
-)]
-
 use crate::ipc::ProjectionChangedV1;
 use sage_acp_protocol::{
     contract::{

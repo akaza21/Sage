@@ -147,6 +147,7 @@ pub(super) fn call_with_permit(
     webview
         .with_webview(move |platform| {
             let result = (|| {
+                // SAFETY: `with_webview` executes on the WebView2 UI STA thread with a live controller.
                 let core = unsafe { platform.controller().CoreWebView2() }
                     .map_err(|_| BrowserFailure::Unavailable)?;
                 let completed_sender = sender.clone();
@@ -190,6 +191,7 @@ pub(super) fn call_with_permit(
                     if let Some(session) = &dispatch.session {
                         return session.with_id(|id| {
                             let session = wide(id);
+                            // SAFETY: `core` is live on the UI STA thread; UTF-16 buffers are NUL-terminated and live for the call.
                             unsafe {
                                 core.cast::<ICoreWebView2_11>().and_then(|core| {
                                     core.CallDevToolsProtocolMethodForSession(
@@ -205,6 +207,7 @@ pub(super) fn call_with_permit(
                     }
                     if let Some(session_id) = &dispatch.raw_session_id {
                         let session = wide(session_id);
+                        // SAFETY: `core` is live on the UI STA thread; UTF-16 buffers are NUL-terminated and live for the call.
                         return unsafe {
                             core.cast::<ICoreWebView2_11>().and_then(|core| {
                                 core.CallDevToolsProtocolMethodForSession(
@@ -217,6 +220,7 @@ pub(super) fn call_with_permit(
                         }
                         .map_err(|_| BrowserFailure::Unavailable);
                     }
+                    // SAFETY: `core` is live on the UI STA thread; UTF-16 buffers are NUL-terminated and live for the call.
                     unsafe {
                         core.CallDevToolsProtocolMethod(
                             PCWSTR(method.as_ptr()),
@@ -317,6 +321,7 @@ pub(super) fn notify(
 ) {
     let method = wide(method);
     let params = wide(params);
+    // SAFETY: `core` is live on the UI STA thread; `method` and `params` are NUL-terminated UTF-16 buffers.
     let _ = unsafe {
         core.CallDevToolsProtocolMethod(
             PCWSTR(method.as_ptr()),
@@ -339,6 +344,7 @@ pub(super) fn notify_session(
     let method = wide(method);
     let params = wide(params);
     if let Ok(core) = core.cast::<ICoreWebView2_11>() {
+        // SAFETY: `core` is live on the UI STA thread; UTF-16 buffers are NUL-terminated and live for the call.
         let _ = unsafe {
             core.CallDevToolsProtocolMethodForSession(
                 PCWSTR(session.as_ptr()),

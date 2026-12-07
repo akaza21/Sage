@@ -61,6 +61,7 @@ pub(crate) async fn register_native(app: AppHandle, webview: Webview) -> Result<
     webview
         .with_webview(move |platform| {
             let result: Result<(), String> = (|| {
+                // SAFETY: `with_webview` runs on the WebView2 UI STA thread with a live controller.
                 let core = unsafe { platform.controller().CoreWebView2() }
                     .map_err(|error| error.to_string())?;
                 let start_app = app.clone();
@@ -71,12 +72,14 @@ pub(crate) async fn register_native(app: AppHandle, webview: Webview) -> Result<
                         if let Some(args) = args {
                             let mut id = 0;
                             let mut uri = PWSTR::null();
+                            // SAFETY: `args` is a live COM event-args object on the UI STA thread; `CoTaskMemPWSTR` frees `uri`.
                             unsafe {
                                 args.NavigationId(&mut id)?;
                                 args.Uri(&mut uri)?;
                             }
                             let uri = webview2_com::CoTaskMemPWSTR::from(uri).to_string();
                             if !navigation_admitted(&start_app, &start_label, &uri) {
+                                // SAFETY: `args` is live on the UI STA thread during `NavigationStarting`.
                                 unsafe {
                                     args.SetCancel(true)?;
                                 }
@@ -136,6 +139,7 @@ pub(crate) async fn register_native(app: AppHandle, webview: Webview) -> Result<
                             let mut success = BOOL(0);
                             let mut web_error = COREWEBVIEW2_WEB_ERROR_STATUS::default();
                             let mut source = PWSTR::null();
+                            // SAFETY: `core` and `args` are live COM objects on the UI STA thread; `CoTaskMemPWSTR` frees `source`.
                             unsafe {
                                 args.NavigationId(&mut id)?;
                                 args.IsSuccess(&mut success)?;
@@ -218,11 +222,13 @@ pub(crate) async fn register_native(app: AppHandle, webview: Webview) -> Result<
                     SourceChangedEventHandler::create(Box::new(move |core, args| {
                         if let (Some(core), Some(args)) = (core, args) {
                             let mut new_document = BOOL(0);
+                            // SAFETY: `args` is a live COM event-args object on the UI STA thread.
                             unsafe {
                                 args.IsNewDocument(&mut new_document)?;
                             }
                             if !new_document.as_bool() {
                                 let mut source = PWSTR::null();
+                                // SAFETY: `core` is a live COM interface on the UI STA thread; `CoTaskMemPWSTR` frees `source`.
                                 unsafe {
                                     core.Source(&mut source)?;
                                 }
@@ -252,39 +258,52 @@ pub(crate) async fn register_native(app: AppHandle, webview: Webview) -> Result<
                         Ok(())
                     }));
                 let mut start_token = 0;
+                // SAFETY: `core` is a live COM interface on the UI STA thread and `&mut start_token` receives the event token.
                 unsafe { core.add_NavigationStarting(&starting, &mut start_token) }
                     .map_err(|error| error.to_string())?;
                 let mut complete_token = 0;
-                if let Err(error) =
-                    unsafe { core.add_NavigationCompleted(&completed, &mut complete_token) }
-                {
+                // SAFETY: `core` is live on the UI STA thread and `&mut complete_token` receives the event token.
+                let completed_reg =
+                    unsafe { core.add_NavigationCompleted(&completed, &mut complete_token) };
+                if let Err(error) = completed_reg {
+                    // SAFETY: `start_token` was registered on `core` on this UI STA thread.
                     let _ = unsafe { core.remove_NavigationStarting(start_token) };
                     return Err(error.to_string());
                 }
                 let mut source_token = 0;
-                if let Err(error) =
-                    unsafe { core.add_SourceChanged(&source_changed, &mut source_token) }
-                {
-                    let _ = unsafe { core.remove_NavigationCompleted(complete_token) };
-                    let _ = unsafe { core.remove_NavigationStarting(start_token) };
+                // SAFETY: `core` is live on the UI STA thread and `&mut source_token` receives the event token.
+                let source_reg =
+                    unsafe { core.add_SourceChanged(&source_changed, &mut source_token) };
+                if let Err(error) = source_reg {
+                    // SAFETY: tokens were registered on `core` on this UI STA thread.
+                    unsafe {
+                        let _ = core.remove_NavigationCompleted(complete_token);
+                        let _ = core.remove_NavigationStarting(start_token);
+                    }
                     return Err(error.to_string());
                 }
                 let content_token = match commit::register(app.clone(), label.clone(), &core) {
                     Ok(token) => token,
                     Err(error) => {
-                        let _ = unsafe { core.remove_SourceChanged(source_token) };
-                        let _ = unsafe { core.remove_NavigationCompleted(complete_token) };
-                        let _ = unsafe { core.remove_NavigationStarting(start_token) };
+                        // SAFETY: tokens were registered on `core` on this UI STA thread.
+                        unsafe {
+                            let _ = core.remove_SourceChanged(source_token);
+                            let _ = core.remove_NavigationCompleted(complete_token);
+                            let _ = core.remove_NavigationStarting(start_token);
+                        }
                         return Err(error);
                     }
                 };
                 if let Err(error) =
                     title::register(app.clone(), event_webview.clone(), label.clone(), &core)
                 {
-                    let _ = unsafe { core.remove_ContentLoading(content_token) };
-                    let _ = unsafe { core.remove_SourceChanged(source_token) };
-                    let _ = unsafe { core.remove_NavigationCompleted(complete_token) };
-                    let _ = unsafe { core.remove_NavigationStarting(start_token) };
+                    // SAFETY: tokens were registered on `core` on this UI STA thread.
+                    unsafe {
+                        let _ = core.remove_ContentLoading(content_token);
+                        let _ = core.remove_SourceChanged(source_token);
+                        let _ = core.remove_NavigationCompleted(complete_token);
+                        let _ = core.remove_NavigationStarting(start_token);
+                    }
                     return Err(error.to_string());
                 }
                 favicon::register(app.clone(), event_webview.clone(), label.clone(), &core);

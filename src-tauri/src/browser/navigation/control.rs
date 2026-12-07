@@ -152,9 +152,11 @@ async fn native_history_action(webview: Webview, action: String) -> Result<bool,
     webview
         .with_webview(move |platform| {
             let result: Result<bool, String> = (|| {
+                // SAFETY: `with_webview` runs on the WebView2 UI STA thread with a live controller.
                 let core = unsafe { platform.controller().CoreWebView2() }
                     .map_err(|error| error.to_string())?;
                 let mut available = BOOL(0);
+                // SAFETY: `core` is a live COM interface on the UI STA thread and `&mut available` is a valid out-parameter.
                 unsafe {
                     if action == "back" {
                         core.CanGoBack(&mut available)
@@ -164,6 +166,7 @@ async fn native_history_action(webview: Webview, action: String) -> Result<bool,
                 }
                 .map_err(|error| error.to_string())?;
                 if available.as_bool() {
+                    // SAFETY: `core` is a live COM interface on the UI STA thread.
                     unsafe {
                         if action == "back" {
                             core.GoBack()
@@ -197,6 +200,7 @@ pub(in crate::browser) async fn native_stop(webview: Webview) -> Result<(), Stri
     let (sender, receiver) = mpsc::sync_channel(1);
     webview
         .with_webview(move |platform| {
+            // SAFETY: `with_webview` runs on the WebView2 UI STA thread with a live controller.
             let result = unsafe {
                 platform
                     .controller()

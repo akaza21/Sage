@@ -64,6 +64,7 @@ impl Lane {
         webview
             .with_webview(move |platform| {
                 let mut visible = Default::default();
+                // SAFETY: `with_webview` runs on the WebView2 UI STA thread with a live controller and `&mut visible` is a valid out-parameter.
                 let result = unsafe { platform.controller().IsVisible(&mut visible) }
                     .map(|()| visible.as_bool())
                     .map_err(|error| error.to_string());

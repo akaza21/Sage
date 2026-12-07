@@ -94,7 +94,7 @@ fn stat_at(parent: &File, name: &CStr) -> std::io::Result<libc::stat> {
     Ok(stat)
 }
 
-#[allow(
+#[expect(
     clippy::unnecessary_cast,
     reason = "st_dev is a signed 32-bit value on macOS"
 )]

@@ -13,6 +13,7 @@ pub(super) fn register(app: AppHandle, label: String, core: &ICoreWebView2) -> R
         if let Some(args) = args {
             let mut id = 0;
             let mut error_page = BOOL(0);
+            // SAFETY: `args` is a live COM event-args object on the UI STA thread.
             unsafe {
                 args.NavigationId(&mut id)?;
                 args.IsErrorPage(&mut error_page)?;
@@ -26,6 +27,7 @@ pub(super) fn register(app: AppHandle, label: String, core: &ICoreWebView2) -> R
         Ok(())
     }));
     let mut token = 0;
+    // SAFETY: `core` is a live COM interface on the UI STA thread and `&mut token` receives the event token.
     unsafe { core.add_ContentLoading(&handler, &mut token) }.map_err(|error| error.to_string())?;
     Ok(token)
 }

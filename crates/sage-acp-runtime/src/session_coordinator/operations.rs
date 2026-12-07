@@ -26,7 +26,7 @@ impl SessionCoordinator {
         Ok(mutation)
     }
 
-    #[allow(clippy::result_large_err, reason = "Err returns owned recovery state")]
+    #[expect(clippy::result_large_err, reason = "Err returns owned recovery state")]
     pub fn recover_runtime_after_zero_process_retained(
         &self,
         owner: RuntimeOwner,

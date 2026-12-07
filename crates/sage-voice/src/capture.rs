@@ -123,7 +123,7 @@ impl AudioCapture {
     }
 }
 
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "distinct required inputs; a parameter struct would only rename them"
 )]

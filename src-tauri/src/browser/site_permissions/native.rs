@@ -42,11 +42,16 @@ fn kind_from_native(kind: COREWEBVIEW2_PERMISSION_KIND) -> Option<PermissionKind
 
 fn deny(args: &ICoreWebView2PermissionRequestedEventArgs) {
     if let Ok(version) = args.cast::<ICoreWebView2PermissionRequestedEventArgs3>() {
-        let _ = unsafe { version.SetSavesInProfile(false) };
-        let _ = unsafe { version.SetHandled(true) };
+        // SAFETY: `version` is a live COM event-args interface on the UI STA thread.
+        unsafe {
+            let _ = version.SetSavesInProfile(false);
+            let _ = version.SetHandled(true);
+        }
     } else if let Ok(version) = args.cast::<ICoreWebView2PermissionRequestedEventArgs2>() {
+        // SAFETY: `version` is a live COM event-args interface on the UI STA thread.
         let _ = unsafe { version.SetHandled(true) };
     }
+    // SAFETY: `args` is a live COM event-args interface on the UI STA thread.
     let _ = unsafe { args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY) };
 }
 
@@ -63,9 +68,11 @@ pub(crate) async fn register_native(app: AppHandle, webview: Webview) -> Result<
     webview
         .with_webview(move |platform| {
             let result = (|| {
+                // SAFETY: `with_webview` runs on the WebView2 UI STA thread with a live controller.
                 let core = unsafe { platform.controller().CoreWebView2() }
                     .map_err(|error| error.to_string())?;
                 let mut token = 0;
+                // SAFETY: `core` is a live COM interface on the UI STA thread and `&mut token` receives the event token.
                 unsafe {
                     core.add_PermissionRequested(
                         &PermissionRequestedEventHandler::create(Box::new(move |_, args| {
@@ -95,9 +102,11 @@ fn handle_request(
 ) {
     let prepared = (|| {
         let mut uri = PWSTR::null();
+        // SAFETY: `args` is a live COM event-args interface on the UI STA thread; `CoTaskMemPWSTR` frees `uri`.
         unsafe { args.Uri(&mut uri)? };
         let uri = CoTaskMemPWSTR::from(uri).to_string();
         let mut native_kind = COREWEBVIEW2_PERMISSION_KIND::default();
+        // SAFETY: `args` is live on the UI STA thread and `&mut native_kind` is a valid out-parameter.
         unsafe { args.PermissionKind(&mut native_kind)? };
         Ok::<_, windows_core::Error>((uri, native_kind))
     })();
@@ -113,9 +122,10 @@ fn handle_request(
         deny(&args);
         return;
     };
-    if unsafe { version.SetSavesInProfile(false) }.is_err()
-        || unsafe { version.SetHandled(true) }.is_err()
-    {
+    // SAFETY: `version` is a live COM event-args interface on the UI STA thread during `PermissionRequested`.
+    let failed =
+        unsafe { version.SetSavesInProfile(false).is_err() || version.SetHandled(true).is_err() };
+    if failed {
         deny(&args);
         return;
     }
@@ -133,12 +143,14 @@ fn handle_request(
         .unwrap_or(RequestOutcome::Deny);
     match outcome {
         RequestOutcome::Allow => {
+            // SAFETY: `version` is live on the UI STA thread during `PermissionRequested`.
             if unsafe { version.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW) }.is_err() {
                 deny(&args);
             }
         }
         RequestOutcome::Deny => deny(&args),
         RequestOutcome::Prompt(prompt) => {
+            // SAFETY: `version` is live on the UI STA thread and the returned deferral is stored in thread-local `PENDING`.
             let Ok(deferral) = (unsafe { version.GetDeferral() }) else {
                 if let Ok(mut permissions) = app.state::<BrowserState>().permissions.lock() {
                     permissions.remove_waiter(prompt.id);
@@ -146,6 +158,7 @@ fn handle_request(
                 deny(&args);
                 return;
             };
+            // SAFETY: `version` is live on the UI STA thread before deferral completion.
             let _ = unsafe { version.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY) };
             let first = PENDING.with_borrow_mut(|pending| {
                 let attached = pending.entry(prompt.id).or_default();
@@ -186,10 +199,15 @@ fn finish(app: &AppHandle, tab_id: &str, id: u64, decision: Decision, save: bool
         Decision::Deny => COREWEBVIEW2_PERMISSION_STATE_DENY,
     };
     let configured = pending.iter().all(|entry| {
-        unsafe { entry.args.SetSavesInProfile(false) }
-            .and_then(|()| unsafe { entry.args.SetHandled(true) })
-            .and_then(|()| unsafe { entry.args.SetState(state) })
-            .is_ok()
+        // SAFETY: `entry.args` is live in thread-local `PENDING` on the UI STA thread before deferral completion.
+        unsafe {
+            entry
+                .args
+                .SetSavesInProfile(false)
+                .and_then(|()| entry.args.SetHandled(true))
+                .and_then(|()| entry.args.SetState(state))
+        }
+        .is_ok()
     });
     let mut settled = Vec::new();
     let recorded = app
@@ -215,6 +233,7 @@ fn finish(app: &AppHandle, tab_id: &str, id: u64, decision: Decision, save: bool
         }
     }
     for entry in pending {
+        // SAFETY: `pending` was removed from thread-local `PENDING`, so each deferral is completed once on the UI STA thread.
         let _ = unsafe { entry.deferral.Complete() };
     }
     if save && configured && recorded && origin_matches {
@@ -329,6 +348,7 @@ pub(crate) async fn cancel_tab_native(webview: &Webview, ids: Vec<u64>) -> Resul
             for entries in pending {
                 for entry in entries {
                     deny(&entry.args);
+                    // SAFETY: `entries` were removed from thread-local `PENDING`, so each deferral is completed once on the UI STA thread.
                     let _ = unsafe { entry.deferral.Complete() };
                 }
             }

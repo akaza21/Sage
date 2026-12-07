@@ -514,17 +514,25 @@ mod tests {
         assert_ne!(console, 0);
         assert_ne!(
             console,
+            // SAFETY: `GetConsoleWindow` takes no arguments and only reads process console state.
             unsafe { windows_sys::Win32::System::Console::GetConsoleWindow() } as usize
         );
         use windows_sys::Win32::{
             Foundation::{CloseHandle, ERROR_INVALID_PARAMETER, GetLastError, WAIT_OBJECT_0},
             System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject},
         };
+        // SAFETY: `process_id` is the fixture child's PID; `OpenProcess` with `PROCESS_SYNCHRONIZE` has no memory preconditions.
         let process = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, process_id) };
         if process.is_null() {
-            assert_eq!(unsafe { GetLastError() }, ERROR_INVALID_PARAMETER);
+            assert_eq!(
+                // SAFETY: `GetLastError` reads this thread's last Win32 error code with no preconditions.
+                unsafe { GetLastError() },
+                ERROR_INVALID_PARAMETER
+            );
         } else {
+            // SAFETY: `process` is a non-null handle opened with `PROCESS_SYNCHRONIZE` and owned by this test.
             let exited = unsafe { WaitForSingleObject(process, 3_000) };
+            // SAFETY: `process` was returned by `OpenProcess` above and is closed once here.
             unsafe { CloseHandle(process) };
             assert_eq!(exited, WAIT_OBJECT_0);
         }

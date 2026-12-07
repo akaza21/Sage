@@ -13,7 +13,7 @@ impl BrowserAttachments {
         self.attach_agent_tab(project, chat, session, tab_label, url, revision, None)
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "distinct required inputs; a parameter struct would only rename them"
     )]

@@ -50,7 +50,6 @@ impl PrepareRecovery {
     }
 
     #[cfg(test)]
-    #[allow(clippy::result_large_err, reason = "Err returns owned recovery state")]
     pub(crate) fn committed_dispatch(self) -> Result<ActiveDispatch, Self> {
         match self {
             Self::Committed(dispatch) => Ok(*dispatch),
@@ -147,7 +146,7 @@ pub(super) fn released(
     }
 }
 
-#[allow(clippy::result_large_err, reason = "Err returns owned recovery state")]
+#[expect(clippy::result_large_err, reason = "Err returns owned recovery state")]
 pub(super) fn build_active_dispatch(
     reservation: TurnReservation,
     journal: &JournalHandle,

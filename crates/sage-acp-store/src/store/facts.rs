@@ -32,7 +32,7 @@ pub fn append_fact(
     )
 }
 
-#[allow(clippy::too_many_arguments, reason = "one input per fact column")]
+#[expect(clippy::too_many_arguments, reason = "one input per fact column")]
 pub fn append_fact_payload(
     transaction: &Transaction<'_>,
     project_id: &str,

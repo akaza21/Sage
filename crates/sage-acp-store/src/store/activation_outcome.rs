@@ -378,7 +378,7 @@ fn duplicate(
 fn parse_session(value: &str) -> Result<SessionState, StoreError> {
     super::state::parse_session_state(value)
 }
-#[allow(clippy::too_many_arguments, reason = "one input per fact column")]
+#[expect(clippy::too_many_arguments, reason = "one input per fact column")]
 fn append_activation_fact(
     transaction: &rusqlite::Transaction<'_>,
     project: &SageProjectId,

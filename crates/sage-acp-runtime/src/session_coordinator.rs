@@ -116,7 +116,7 @@ impl ActivationRecovery {
     }
 
     #[cfg(test)]
-    #[allow(clippy::result_large_err, reason = "Err returns owned recovery state")]
+    #[expect(clippy::result_large_err, reason = "Err returns owned recovery state")]
     pub(crate) fn into_committed_lease(self) -> Result<SessionTreeLease, Self> {
         if self.committed.is_none() {
             return Err(self);
@@ -212,7 +212,7 @@ impl ActivationRecovery {
         })
     }
 
-    #[allow(clippy::result_large_err, reason = "Err returns owned recovery state")]
+    #[expect(clippy::result_large_err, reason = "Err returns owned recovery state")]
     pub fn shutdown_before_process_launch(self) -> Result<(), Self> {
         let Self {
             coordinator,
