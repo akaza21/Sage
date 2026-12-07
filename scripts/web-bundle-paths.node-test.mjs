@@ -342,12 +342,12 @@ test("committed path caps keep their headroom over hash-masked measurements", as
     ),
   );
   assert.deepEqual(budgets.bundle.webPathJsGzipBytes, {
-    initial: 99200,
-    agentOneChat: 213500,
-    editorShell: 150000,
-    editorDiff: 155000,
-    editorSearch: 156500,
-    editorFile: 266000,
+    initial: 97800,
+    agentOneChat: 212600,
+    editorShell: 148000,
+    editorDiff: 152500,
+    editorSearch: 154500,
+    editorFile: 265000,
   });
   assert.equal(
     budgets.measurement.webBundlePaths.integrationAdjustment,
@@ -356,13 +356,13 @@ test("committed path caps keep their headroom over hash-masked measurements", as
   const browserSurface = budgets.bundle.lazyFeatureChunks.find(
     (feature) => feature.entry === "src/features/browser/BrowserSurface.tsx",
   );
-  // Core total (measured 471,257 B after PF-4/PF-12/PF-15/PF-16 fixes and
-  // editor path cap tightening) plus BrowserSurface (cap 8,980 B JS).
-  assert.equal(budgets.bundle.webTotalJsGzipBytes, 473500);
+  // Core total (measured 469,883 B after PF-19 tightening and NEW-PF-1/5/7)
+  // plus BrowserSurface (cap 8,980 B JS).
+  assert.equal(budgets.bundle.webTotalJsGzipBytes, 471000);
   assert.equal(browserSurface.maxGzipBytes, 8980);
   assert.equal(
     budgets.bundle.webTotalJsGzipBytes + browserSurface.maxGzipBytes,
-    482480,
+    479980,
   );
   // Codex §7 Subagents (w8sub): measured 5,101 B + 10%, less the 32 B that
   // hashed import names added to the emitted chunk.

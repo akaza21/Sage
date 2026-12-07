@@ -116,4 +116,60 @@ describe("CodeMirrorEditorRuntime 6,000-line scroll performance (PF-6)", () => {
     expect(EditorView.findFromDOM(runtime.view.contentDOM)).toBe(runtime.view);
     runtime.destroy();
   });
+
+  it("restores selection and scroll across tab switches for files exceeding the 32 MiB full-state cache cap", () => {
+    const parent = document.createElement("div");
+    document.body.append(parent);
+    const onChange = vi.fn();
+    // 9M chars with string base -> (9M + 9M) * 2 = ~36 MiB UTF-16 estimate > 32 MiB cap.
+    const oversizedContent = "0123456789abcdef\n".repeat(560_000);
+    const runtime = createCodeMirrorEditorRuntime({
+      parent,
+      ariaLabel: "Edit huge.log",
+      stateKey: "tab:huge",
+      documentIdentity: "tab:huge\0r1\0fp1",
+      path: "huge.log",
+      content: oversizedContent,
+      disabled: false,
+      maxContentLength: 50 * 1024 * 1024,
+      onChange,
+    });
+    const originalState = runtime.view.state;
+    runtime.setSelection(12_345, 12_380);
+    runtime.view.scrollDOM.scrollTop = 18_500;
+    runtime.view.scrollDOM.scrollLeft = 44;
+
+    runtime.update({
+      ariaLabel: "Edit small.ts",
+      stateKey: "tab:small",
+      documentIdentity: "tab:small\0r1\0fp2",
+      path: "small.ts",
+      content: "export const ok = true;\n",
+      disabled: false,
+      maxContentLength: 50 * 1024 * 1024,
+      onChange,
+    });
+
+    const measureSpy = vi.spyOn(runtime.view, "requestMeasure");
+    runtime.update({
+      ariaLabel: "Edit huge.log",
+      stateKey: "tab:huge",
+      documentIdentity: "tab:huge\0r1\0fp1",
+      path: "huge.log",
+      content: oversizedContent,
+      disabled: false,
+      maxContentLength: 50 * 1024 * 1024,
+      onChange,
+    });
+
+    // Oversized full EditorState was NOT retained, yet selection & scroll are restored.
+    expect(runtime.view.state).not.toBe(originalState);
+    expect(runtime.selection()).toEqual({ start: 12_345, end: 12_380 });
+    expect(runtime.view.scrollDOM.scrollTop).toBe(18_500);
+    expect(runtime.view.scrollDOM.scrollLeft).toBe(44);
+    expect(measureSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ write: expect.any(Function) }),
+    );
+    runtime.destroy();
+  });
 });

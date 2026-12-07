@@ -2,16 +2,16 @@
   "schemaVersion": 1,
   "bundle": {
     "webEntryJsGzipBytes": 130000,
-    "webInitialStaticClosureGzipBytes": 99200,
+    "webInitialStaticClosureGzipBytes": 97800,
     "webPathJsGzipBytes": {
-      "initial": 99200,
-      "agentOneChat": 213500,
-      "editorShell": 150000,
-      "editorDiff": 155000,
-      "editorSearch": 156500,
-      "editorFile": 266000
+      "initial": 97800,
+      "agentOneChat": 212600,
+      "editorShell": 148000,
+      "editorDiff": 152500,
+      "editorSearch": 154500,
+      "editorFile": 265000
     },
-    "webTotalJsGzipBytes": 473500,
+    "webTotalJsGzipBytes": 471000,
     "webTerminalLazyJsGzipBytes": 89900,
     "webSubagentLazyJsGzipBytes": 5580,
     "lazyFeatureChunks": [
@@ -764,6 +764,17 @@
         "maxGzipBytes": 1600,
         "maxCssGzipBytes": 250,
         "reason": "Sandboxed HTML artifact iframe preview; loads only when an HTML artifact opens."
+      },
+      {
+        "entry": "src/app/perfDiagnostics.ts",
+        "maxGzipBytes": 1850,
+        "reason": "Developer performance diagnostics overlay (Git status p50/p95 and Long Task observer); loads lazily only on Ctrl+Shift+Alt+D or opt-in localStorage flag."
+      },
+      {
+        "entry": "src/features/files/FileConflictNotice.tsx",
+        "maxGzipBytes": 1550,
+        "maxCssGzipBytes": 300,
+        "reason": "External disk-change conflict notice banner and compare trigger; loads lazily only when an open file conflicts with disk."
       }
     ],
     "windowsInstallerMb": 45,
@@ -839,15 +850,15 @@
       "pf19Audit": {
         "date": "2026-12-07",
         "measuredGzipBytes": {
-          "initial": 98909,
-          "agentOneChat": 212722,
-          "editorShell": 146862,
-          "editorDiff": 151842,
-          "editorSearch": 153324,
-          "editorFile": 261021,
-          "coreTotal": 471280
+          "initial": 96832,
+          "agentOneChat": 210765,
+          "editorShell": 144961,
+          "editorDiff": 149404,
+          "editorSearch": 151519,
+          "editorFile": 260046,
+          "coreTotal": 469883
         },
-        "reason": "Re-tightened Editor path caps (editorShell -37377 B, editorDiff -35521 B, editorSearch -36612 B, editorFile -23989 B) to ~2% over measured gzip. Kept initial at 99200 B (98909 B measured, +291 B / 0.29% margin). Raised agentOneChat to 213500 B (+778 B / 0.37% margin over 212722 B) and webTotalJsGzipBytes to 473500 B (+2220 B / 0.47% margin over 471280 B) to cover PF-4 rAF resize coalescing, PF-12 byte-bounded LRU caches (editorStateCache + changesFileDiffCache), PF-15 explicit-send scroll discrimination, and PF-16 getter-backed session chrome isolation."
+        "reason": "Deferred eager file-editor controller (fileEditorController.ts) and Explorer create/trash action bodies (fileCreateSlice, resourceTrashSlice) off the initial closure (-2,304 B vs 99,136 B pre-audit HEAD, recovering the +1,748 B growth from 6d68dcf0's perfDiagnosticsStore/mountApp/projection edits), consolidated editor-file-shared + diff-rendering micro-chunks, and moved lazy perfDiagnostics.ts (1,716 B, with PerfDiagnosticsOverlay folded) and FileConflictNotice.tsx (1,340 B JS / 245 B CSS) under explicit lazyFeatureChunks caps. Tightened initial to 97,800 B (+968 B / 1.00% headroom), agentOneChat to 212,600 B (+1,835 B / 0.87% headroom), webTotalJsGzipBytes to 471,000 B (+1,117 B / 0.24% headroom), and Editor path caps to ~2% over measured gzip."
       }
     },
     "excludeHarnessProcesses": true,

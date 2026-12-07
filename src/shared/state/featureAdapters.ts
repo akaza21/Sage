@@ -80,14 +80,14 @@ type SummaryOut = { changes: readonly ChatEditSummaryChangeLike[] };
 type Span = { from: number; to: number; className: string };
 
 export interface FeatureAdapters {
-  editorCtrl: () => {
+  editorCtrl: Load<{
     ready: (d: Doc) => unknown;
     discard: (
       b: unknown,
       ok: (r: Ref) => boolean,
       force?: boolean,
     ) => Promise<Doc | null>;
-  };
+  }>;
   notify: Load<WorkspaceNotifyTuple>;
   diff: Load<{ snapshotFileDiff: (r: Ref, o: string, n: string) => FileDiff }>;
   chatEdit: Load<{

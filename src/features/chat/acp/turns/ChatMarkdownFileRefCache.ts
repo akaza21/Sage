@@ -20,63 +20,209 @@ export const NEGATIVE_CHAT_FILE_REF_TTL_MS = 5_000;
 interface CacheEntry {
   value: ResolvedChatFileRef | null;
   cachedAt: number;
+  projectId: string;
+  projectEpoch: number;
+  normalizedDest: string;
+  absNeg: boolean;
+  indexKeys: string[];
+}
+
+interface InFlightEntry {
+  promise: Promise<ResolvedChatFileRef | null>;
+  projectId: string;
+  projectEpoch: number;
+  globalEpoch: number;
+  normalizedDest: string;
+  invalidated: boolean;
 }
 
 const cache = new Map<string, CacheEntry>();
-const inFlight = new Map<string, Promise<ResolvedChatFileRef | null>>();
+const inFlight = new Map<string, InFlightEntry>();
+const projectEpochs = new Map<string, number>();
+const pendingSweeps = new Set<string>();
+const byPath = new Map<string, Set<string>>();
+const negAbsByProject = new Map<string, Set<string>>();
 let activeResolver = acpDesktop.resolveChatFileReference;
-let invalidationEpoch = 0;
+let globalEpoch = 0;
 let unsubscribeNotify: (() => void) | null = null;
+
+const projectEpochFor = (projectId: string) =>
+  projectEpochs.get(projectId) ?? 0;
+
+function resetAllState(): void {
+  globalEpoch += 1;
+  cache.clear();
+  inFlight.clear();
+  projectEpochs.clear();
+  pendingSweeps.clear();
+  byPath.clear();
+  negAbsByProject.clear();
+}
 
 function syncResolver(): void {
   if (acpDesktop.resolveChatFileReference !== activeResolver) {
     activeResolver = acpDesktop.resolveChatFileReference;
-    invalidationEpoch += 1;
-    cache.clear();
-    inFlight.clear();
+    resetAllState();
   }
 }
 
-function cacheKey(projectId: string, rootKey: string, dest: string): string {
-  return `${projectId}\0${rootKey}\0${dest}`;
+const cacheKey = (projectId: string, rootKey: string, dest: string) =>
+  `${projectId}\0${rootKey}\0${dest}`;
+
+const normalizeNoticePath = (p: string) =>
+  p.replaceAll("\\", "/").replace(/^\/+|\/+$/g, "");
+
+function normalizeDestPath(dest: string): string {
+  const hash = dest.indexOf("#");
+  const base = (hash >= 0 ? dest.slice(0, hash) : dest)
+    .replaceAll("\\", "/")
+    .replace(/(?::\d+){1,2}$/, "");
+  return base.replace(/^(?:\.\/)+/, "").replace(/\/+$/, "");
 }
 
-function writeCache(key: string, value: ResolvedChatFileRef | null): void {
+const isAbsoluteLike = (p: string) =>
+  p.startsWith("/") || p.startsWith("~/") || /^[A-Za-z]:\//.test(p);
+
+function destMatchesNoticePath(dest: string, rel: string): boolean {
+  if (!rel || dest === rel || dest.startsWith(`${rel}/`)) return true;
+  if (!isAbsoluteLike(dest)) return false;
+  return dest.endsWith(`/${rel}`) || dest.includes(`/${rel}/`);
+}
+
+function indexAdd(map: Map<string, Set<string>>, k: string, v: string): void {
+  let set = map.get(k);
+  if (!set) map.set(k, (set = new Set()));
+  set.add(v);
+}
+
+function indexDel(map: Map<string, Set<string>>, k: string, v: string): void {
+  const set = map.get(k);
+  if (!set) return;
+  set.delete(v);
+  if (set.size === 0) map.delete(k);
+}
+
+function prefixKeys(prefix: string, rel: string): string[] {
+  const keys: string[] = [];
+  for (let cur = rel; cur;) {
+    keys.push(`${prefix}${cur}`);
+    const slash = cur.lastIndexOf("/");
+    if (slash <= 0) break;
+    cur = cur.slice(0, slash);
+  }
+  return keys;
+}
+
+function deleteCacheKey(key: string): void {
+  const entry = cache.get(key);
+  if (!entry) return;
   cache.delete(key);
-  cache.set(key, { value, cachedAt: Date.now() });
+  if (entry.absNeg) indexDel(negAbsByProject, entry.projectId, key);
+  for (const idx of entry.indexKeys) indexDel(byPath, idx, key);
+}
+
+function writeCache(
+  key: string,
+  projectId: string,
+  projectEpoch: number,
+  normalizedDest: string,
+  value: ResolvedChatFileRef | null,
+): void {
+  deleteCacheKey(key);
+  let absNeg = false;
+  let indexKeys: string[] = [];
+  if (value === null) {
+    if (isAbsoluteLike(normalizedDest)) {
+      absNeg = true;
+      indexAdd(negAbsByProject, projectId, key);
+    } else if (normalizedDest) {
+      indexKeys = prefixKeys(`n\0${projectId}\0`, normalizedDest);
+    }
+  } else {
+    const rel = normalizeNoticePath(value.resource.relativePath);
+    if (rel) {
+      indexKeys = prefixKeys(
+        `p\0${projectId}\0${value.resource.rootId}\0`,
+        rel,
+      );
+    }
+  }
+  for (const idx of indexKeys) indexAdd(byPath, idx, key);
+  cache.set(key, {
+    value,
+    cachedAt: Date.now(),
+    projectId,
+    projectEpoch,
+    normalizedDest,
+    absNeg,
+    indexKeys,
+  });
   if (cache.size > MAX_CHAT_FILE_REF_CACHE_ENTRIES) {
     const oldest = cache.keys().next().value;
-    if (oldest !== undefined) cache.delete(oldest);
+    if (oldest !== undefined) deleteCacheKey(oldest);
   }
+}
+
+function invalidateProjectBroad(projectId: string): void {
+  projectEpochs.set(projectId, projectEpochFor(projectId) + 1);
+  if (pendingSweeps.has(projectId)) return;
+  pendingSweeps.add(projectId);
+  const sweepGlobal = globalEpoch;
+  queueMicrotask(() => {
+    pendingSweeps.delete(projectId);
+    if (globalEpoch !== sweepGlobal) return;
+    const epoch = projectEpochFor(projectId);
+    for (const [key, entry] of [...cache]) {
+      if (entry.projectId === projectId && entry.projectEpoch !== epoch)
+        deleteCacheKey(key);
+    }
+    for (const [key, entry] of inFlight) {
+      if (entry.projectId === projectId && entry.projectEpoch !== epoch) {
+        entry.invalidated = true;
+        inFlight.delete(key);
+      }
+    }
+  });
 }
 
 function invalidateForNotice(notice: WorkspaceNotifyNotice): void {
   const { kind, projectId, rootId, relativePath } = notice;
-  if (
-    kind !== "created" &&
-    kind !== "deleted" &&
-    kind !== "resync" &&
-    kind !== "ignored"
-  )
+  if (kind === "resync" || kind === "ignored") {
+    invalidateProjectBroad(projectId);
     return;
-  const prefix = `${projectId}\0`;
-  invalidationEpoch += 1;
-  for (const key of inFlight.keys()) {
-    if (key.startsWith(prefix)) inFlight.delete(key);
   }
-  const dir = `${relativePath}/`;
-  for (const [key, { value }] of cache) {
-    if (!key.startsWith(prefix)) continue;
-    const drop =
-      kind === "created"
-        ? value === null
-        : kind === "deleted"
-          ? value !== null &&
-            value.resource.rootId === rootId &&
-            (value.resource.relativePath === relativePath ||
-              value.resource.relativePath.startsWith(dir))
-          : true;
-    if (drop) cache.delete(key);
+  if (kind !== "created" && kind !== "deleted") return;
+  const rel = normalizeNoticePath(relativePath);
+  if (!rel) {
+    invalidateProjectBroad(projectId);
+    return;
+  }
+  for (const [key, entry] of inFlight) {
+    if (
+      entry.projectId === projectId &&
+      destMatchesNoticePath(entry.normalizedDest, rel)
+    ) {
+      entry.invalidated = true;
+      inFlight.delete(key);
+    }
+  }
+  const bucket = byPath.get(
+    kind === "created"
+      ? `n\0${projectId}\0${rel}`
+      : `p\0${projectId}\0${rootId}\0${rel}`,
+  );
+  if (bucket) {
+    for (const key of [...bucket]) deleteCacheKey(key);
+  }
+  if (kind === "created") {
+    const absBucket = negAbsByProject.get(projectId);
+    if (absBucket) {
+      for (const key of [...absBucket]) {
+        const entry = cache.get(key);
+        if (entry && destMatchesNoticePath(entry.normalizedDest, rel))
+          deleteCacheKey(key);
+      }
+    }
   }
 }
 
@@ -89,11 +235,15 @@ export function peekChatFileRefCache(
   const key = cacheKey(projectId, rootKey, dest);
   const hit = cache.get(key);
   if (!hit) return undefined;
+  if (hit.projectEpoch !== projectEpochFor(projectId)) {
+    deleteCacheKey(key);
+    return undefined;
+  }
   if (
     hit.value === null &&
     Date.now() - hit.cachedAt >= NEGATIVE_CHAT_FILE_REF_TTL_MS
   ) {
-    cache.delete(key);
+    deleteCacheKey(key);
     return undefined;
   }
   cache.delete(key);
@@ -110,29 +260,56 @@ export function resolveChatFileRefCached(
   if (cached !== undefined) return Promise.resolve(cached);
   unsubscribeNotify ??= subscribeWorkspaceNotifySearch(invalidateForNotice);
   const key = cacheKey(projectId, rootKey, dest);
+  const currentProjectEpoch = projectEpochFor(projectId);
   const pending = inFlight.get(key);
-  if (pending) return pending;
-  const epoch = invalidationEpoch;
+  if (
+    pending &&
+    !pending.invalidated &&
+    pending.projectEpoch === currentProjectEpoch &&
+    pending.globalEpoch === globalEpoch
+  ) {
+    return pending.promise;
+  }
+  const normalizedDest = normalizeDestPath(dest);
+  const entry: InFlightEntry = {
+    promise: Promise.resolve(null),
+    projectId,
+    projectEpoch: currentProjectEpoch,
+    globalEpoch,
+    normalizedDest,
+    invalidated: false,
+  };
   const request = acpDesktop
     .resolveChatFileReference(projectId, dest)
     .then(
       (result) => {
-        if (invalidationEpoch === epoch) writeCache(key, result);
+        if (
+          !entry.invalidated &&
+          entry.globalEpoch === globalEpoch &&
+          entry.projectEpoch === projectEpochFor(projectId)
+        ) {
+          writeCache(
+            key,
+            projectId,
+            entry.projectEpoch,
+            normalizedDest,
+            result,
+          );
+        }
         return result;
       },
       () => null,
     )
     .finally(() => {
-      if (inFlight.get(key) === request) inFlight.delete(key);
+      if (inFlight.get(key) === entry) inFlight.delete(key);
     });
-  inFlight.set(key, request);
+  entry.promise = request;
+  inFlight.set(key, entry);
   return request;
 }
 
 export function clearChatFileRefCache(): void {
-  invalidationEpoch += 1;
-  cache.clear();
-  inFlight.clear();
+  resetAllState();
   unsubscribeNotify?.();
   unsubscribeNotify = null;
 }

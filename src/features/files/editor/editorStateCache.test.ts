@@ -10,12 +10,26 @@ function entry(
   path: string,
   text: string,
   withBase = false,
+  options?: {
+    anchor?: number;
+    head?: number;
+    scrollTop?: number;
+    scrollLeft?: number;
+    documentIdentity?: string;
+  },
 ): CachedEditorTabState {
-  const state = EditorState.create({ doc: text });
+  const state = EditorState.create({
+    doc: text,
+    selection:
+      options?.anchor !== undefined || options?.head !== undefined
+        ? { anchor: options.anchor ?? 0, head: options.head ?? 0 }
+        : undefined,
+  });
   return {
     state,
-    scrollTop: 0,
-    scrollLeft: 0,
+    scrollTop: options?.scrollTop ?? 0,
+    scrollLeft: options?.scrollLeft ?? 0,
+    documentIdentity: options?.documentIdentity,
     path,
     base: withBase ? { content: text, document: state.doc } : null,
   };
@@ -78,6 +92,73 @@ describe("EditorStateCache", () => {
 
     cache.clear();
     expect(cache.size).toBe(0);
+    expect(cache.viewportSize).toBe(0);
     expect(cache.totalBytes).toBe(0);
+  });
+
+  it("preserves lightweight viewport selection and scroll for oversized entries outside the full-state byte budget", () => {
+    const small = entry("small.ts", "x".repeat(50));
+    const huge = entry("huge.ts", "y".repeat(500), true, {
+      anchor: 120,
+      head: 145,
+      scrollTop: 4200,
+      scrollLeft: 32,
+      documentIdentity: "tab:huge\0r1\0fp1",
+    });
+    const probe = new EditorStateCache(24, 1_000_000, 1_000_000);
+    probe.set("small", small);
+    const smallBytes = probe.totalBytes;
+
+    const cache = new EditorStateCache(24, smallBytes * 10, smallBytes * 3);
+    cache.set("small", small);
+    cache.set("huge", huge);
+
+    expect(cache.size).toBe(1);
+    expect(cache.totalBytes).toBe(smallBytes);
+    expect(cache.get("huge")).toBeUndefined();
+    expect(cache.viewportSize).toBe(1);
+    expect(cache.getViewport("huge")).toEqual({
+      anchor: 120,
+      head: 145,
+      scrollTop: 4200,
+      scrollLeft: 32,
+      documentIdentity: "tab:huge\0r1\0fp1",
+      path: "huge.ts",
+    });
+
+    // If the same key later shrinks within maxEntryBytes, the viewport-only slot is cleared.
+    cache.set("huge", entry("huge.ts", "tiny"));
+    expect(cache.viewportSize).toBe(0);
+    expect(cache.getViewport("huge")).toBeUndefined();
+    expect(cache.get("huge")).toBeDefined();
+  });
+
+  it("bounds viewport-only entries with LRU eviction", () => {
+    const defaultCapCache = new EditorStateCache(24, 1_000, 100);
+    for (let i = 0; i < 36; i += 1) {
+      defaultCapCache.set(`d${i}`, entry(`${i}.ts`, "z".repeat(200)));
+    }
+    expect(defaultCapCache.viewportSize).toBe(32);
+
+    const cache = new EditorStateCache(24, 1_000, 100, 2);
+    const oversized = (name: string, scrollTop: number) =>
+      entry(name, "z".repeat(200), false, { scrollTop });
+
+    cache.set("k1", oversized("1.ts", 100));
+    cache.set("k2", oversized("2.ts", 200));
+    expect(cache.viewportSize).toBe(2);
+    expect(cache.totalBytes).toBe(0);
+
+    // Promote k1 so k2 becomes oldest.
+    expect(cache.getViewport("k1")?.scrollTop).toBe(100);
+    cache.set("k3", oversized("3.ts", 300));
+
+    expect(cache.viewportSize).toBe(2);
+    expect(cache.getViewport("k2")).toBeUndefined();
+    expect(cache.getViewport("k1")?.scrollTop).toBe(100);
+    expect(cache.getViewport("k3")?.scrollTop).toBe(300);
+
+    cache.clear();
+    expect(cache.viewportSize).toBe(0);
   });
 });

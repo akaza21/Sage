@@ -62,6 +62,21 @@
       ]
     },
     {
+      "name": "editor-file-shared",
+      "priority": 2,
+      "includeDependenciesRecursively": false,
+      "comment": "Off-startup File-editor-only controller and buffer helpers shared by FileSurface and editorSlice.",
+      "modules": [
+        "src/app/editor/editorCaretStore.ts",
+        "src/app/editor/editorHistory.ts",
+        "src/domain/editorWatch.ts",
+        "src/features/files/editor/editorContent.ts",
+        "src/features/files/editor/editorDisk.ts",
+        "src/features/files/editor/fileEditorController.ts",
+        "src/features/files/fileSurfaceCommandBus.ts"
+      ]
+    },
+    {
       "name": "agent-workbench",
       "priority": 1,
       "modules": [
@@ -319,7 +334,11 @@
       "name": "diff-rendering",
       "priority": 2,
       "includeDependenciesRecursively": false,
-      "modules": ["src/features/diff/DiffHunks.tsx"]
+      "modules": [
+        "src/features/diff/DiffHunks.tsx",
+        "src/features/diff/DiffLineCommentComposer.tsx",
+        "src/ui/LazyFieldMic.tsx"
+      ]
     },
     {
       "name": "snapshotDiff",
@@ -420,6 +439,7 @@
         "src/features/chat/harness-controls/useActiveHarnessBrand.ts",
         "src/features/chat/voice/voiceDownloadActions.ts",
         "src/features/files/FileConflictCompare.tsx",
+        "src/features/files/SaveAllNotice.tsx",
         "src/features/files/editor/editorNoticeState.ts",
         "src/features/files/explorer/fileRenameResult.ts",
         "src/features/files/explorer/newFileResult.ts",
@@ -428,6 +448,7 @@
         "src/features/files/explorer/workspaceNotifyRefreshes.ts",
         "src/features/files/markdown/FileMarkdownPreview.tsx",
         "src/features/files/markdown/markdownTable.ts",
+        "src/features/git/localBranches.ts",
         "src/features/git/sourceControlActions.ts",
         "src/features/harness/HarnessSignInAction.tsx",
         "src/features/harness/harnessSignIn.ts",
@@ -458,6 +479,7 @@
         "src/services/terminalHandoff.ts",
         "src/shared/state/agentPaneViewOpen.ts",
         "src/shell/agent/agentChatSplitStore.ts",
+        "src/shell/artifacts/AgentPaneViewCanvas.tsx",
         "src/shell/artifacts/agentArtifactTabPresentation.ts",
         "src/shell/navigation/AgentRecentChats.tsx",
         "src/shell/navigation/ArchivedChatList.tsx",
@@ -535,9 +557,7 @@
     "unbudgeted": [
       "node_modules/@tauri-apps/api/core.js",
       "node_modules/@tauri-apps/api/event.js",
-      "src/app/PerfDiagnosticsOverlay.tsx",
       "src/app/editor/openFileRelease.ts",
-      "src/app/perfDiagnostics.ts",
       "src/app/project/workspaceNotifyLifecycle.ts",
       "src/domain/pathGlobMatcher.ts",
       "src/features/artifacts/mermaidEngine.ts",
@@ -591,6 +611,7 @@
       "src/features/browser/browserClipboard.ts",
       "src/features/chat/ChatQueueRuntime.tsx",
       "src/features/files/FileConflictCompare.tsx",
+      "src/features/files/SaveAllNotice.tsx",
       "src/features/files/editor/editorNoticeState.ts",
       "src/features/files/explorer/fileRenameResult.ts",
       "src/features/files/explorer/newFileResult.ts",

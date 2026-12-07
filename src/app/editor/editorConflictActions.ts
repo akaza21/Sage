@@ -61,12 +61,12 @@ async function runActiveConflictAction(
   resource: ResourceRef,
   action: "keep" | "reload",
   work: (
-    controller: ReturnType<FeatureAdapters["editorCtrl"]>,
+    controller: Awaited<ReturnType<FeatureAdapters["editorCtrl"]>>,
     bridge: ReturnType<typeof storeEditorBridge>,
     canCommit: (other: ResourceRef) => boolean,
   ) => Promise<boolean>,
 ): Promise<boolean> {
-  const controller = featureLoaders.editorCtrl();
+  const controller = await featureLoaders.editorCtrl();
   const bridge = storeEditorBridge(set, get);
   const generation = get().projectGeneration;
   const projectId = get().project?.id;
@@ -87,7 +87,7 @@ async function runActiveConflictAction(
 }
 
 function commitReadyEditor(
-  controller: ReturnType<FeatureAdapters["editorCtrl"]>,
+  controller: Awaited<ReturnType<FeatureAdapters["editorCtrl"]>>,
   bridge: ReturnType<typeof storeEditorBridge>,
   document: EditorDocument,
 ) {
