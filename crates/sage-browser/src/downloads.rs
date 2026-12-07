@@ -3,6 +3,7 @@ use std::{collections::BTreeMap, path::PathBuf};
 use serde::Serialize;
 
 use crate::admission::admit_url;
+pub use crate::error::DownloadError;
 
 mod close;
 pub mod folder;
@@ -120,26 +121,25 @@ impl DownloadRegistry {
         self.pending_user_navigation.remove(tab_id);
     }
 
-    pub fn begin(&mut self, tab_id: &str, source: &str, file_name: &str) -> Result<u64, String> {
+    pub fn begin(
+        &mut self,
+        tab_id: &str,
+        source: &str,
+        file_name: &str,
+    ) -> Result<u64, DownloadError> {
+        use DownloadError::Rejected as R;
         if self.provenance.get(tab_id) != Some(&NavigationProvenance::User) {
-            return Err("agent download denied".into());
+            return Err(R("agent download denied"));
         }
-        let source = admit_url(source)
-            .map_err(str::to_owned)?
-            .origin()
-            .ascii_serialization();
-        let file_name = admitted_file_name(file_name).ok_or("invalid download name")?;
-        if self
-            .entries
-            .values()
-            .filter(|entry| is_active(entry.state))
-            .count()
-            >= MAX_ACTIVE_DOWNLOADS
-        {
-            return Err("browser download limit reached".into());
+        let source = admit_url(source).map_err(R)?.origin().ascii_serialization();
+        let file_name = admitted_file_name(file_name).ok_or(R("invalid download name"))?;
+        if self.entries.values().filter(|e| is_active(e.state)).count() >= MAX_ACTIVE_DOWNLOADS {
+            return Err(R("browser download limit reached"));
         }
         let id = self.next_id;
-        self.next_id = id.checked_add(1).ok_or("browser download IDs exhausted")?;
+        self.next_id = id
+            .checked_add(1)
+            .ok_or(R("browser download IDs exhausted"))?;
         self.entries.insert(
             id,
             DownloadView {

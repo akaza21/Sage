@@ -202,7 +202,7 @@ pub(crate) async fn browser_clear_data(
         history_error = tauri::async_runtime::spawn_blocking(move || history.clear())
             .await
             .map_err(|error| error.to_string())
-            .and_then(|outcome| outcome)
+            .and_then(|outcome| outcome.map_err(|error| error.to_string()))
             .err()
             .map(|error| format!("Browsing history was not cleared: {error}"));
     }

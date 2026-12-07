@@ -23,7 +23,8 @@ use sage_acp_service::delegation::{
     DelegatedSubthreadSummary, DelegatedSubthreadsChangedV1, MAX_DELEGATION_DEPTH, WorkspaceMode,
     access_mode_wire, clamp_access_mode,
     mcp::{
-        AgentsMcpServer, AgentsOrchestrationPort, HarnessListing, MessageArgs, SpawnArgs, WaitArgs,
+        AgentsMcpServer, AgentsOrchestrationPort, DelegationPortError, HarnessListing, MessageArgs,
+        SpawnArgs, WaitArgs,
     },
     mcp_transport::AgentsMcpTcpHost,
     parse_access_mode,
@@ -63,8 +64,12 @@ impl ServiceAgentsPort {
     }
 }
 
+fn port_err(e: impl std::fmt::Display) -> DelegationPortError {
+    DelegationPortError::Unavailable(e.to_string())
+}
+
 impl AgentsOrchestrationPort for ServiceAgentsPort {
-    fn list_harnesses(&self) -> Result<Vec<HarnessListing>, String> {
+    fn list_harnesses(&self) -> Result<Vec<HarnessListing>, DelegationPortError> {
         let state = self.app.state::<AppState>();
         let mut out = Vec::new();
         for def in state.harnesses.definitions() {
@@ -78,7 +83,7 @@ impl AgentsOrchestrationPort for ServiceAgentsPort {
                 .acp
                 .resolve_session_binding(
                     &BindingId::new("bindingId", binding_id.clone())
-                        .map_err(|_| "invalid binding")?,
+                        .map_err(|_| DelegationPortError::Rejected("invalid binding"))?,
                 )
                 .ok()
                 .and_then(|admitted| admitted.launch_models(false))
@@ -98,7 +103,10 @@ impl AgentsOrchestrationPort for ServiceAgentsPort {
         Ok(out)
     }
 
-    fn spawn_subthread(&self, args: SpawnArgs) -> Result<DelegatedSubthreadSummary, String> {
+    fn spawn_subthread(
+        &self,
+        args: SpawnArgs,
+    ) -> Result<DelegatedSubthreadSummary, DelegationPortError> {
         let state = self.app.state::<AppState>();
         let parent_mode = self.parent_access_mode(&state);
         let requested_mode = args.access_mode.as_deref().and_then(parse_access_mode);
@@ -115,33 +123,31 @@ impl AgentsOrchestrationPort for ServiceAgentsPort {
         )
         .ok()
         .flatten();
+        use DelegationPortError::Rejected as R;
         let binding_str = args
             .harness_id
             .clone()
             .or(fallback_binding)
-            .ok_or_else(|| "No admitted harness available for sub-thread".to_owned())?;
+            .ok_or(R("No admitted harness available for sub-thread"))?;
         let binding_id =
-            BindingId::new("bindingId", binding_str.clone()).map_err(|_| "Invalid harnessId")?;
+            BindingId::new("bindingId", binding_str.clone()).map_err(|_| R("Invalid harnessId"))?;
         let model_id = args
             .model_id
             .clone()
             .map(|m| ModelId::new("modelId", m))
             .transpose()
-            .map_err(|_| "Invalid modelId")?;
+            .map_err(|_| R("Invalid modelId"))?;
         let effort = args
             .effort
             .clone()
             .map(|e| RequiredText::new("effort", e))
             .transpose()
-            .map_err(|_| "Invalid effort")?;
+            .map_err(|_| R("Invalid effort"))?;
         let prompt =
-            Prompt::new("prompt", args.prompt).map_err(|_| "Prompt is empty or too large")?;
+            Prompt::new("prompt", args.prompt).map_err(|_| R("Prompt is empty or too large"))?;
 
         let created = {
-            let mut conn = state
-                .database
-                .write_connection()
-                .map_err(|e| e.to_string())?;
+            let mut conn = state.database.write_connection().map_err(port_err)?;
             create_delegated_subthread(
                 &mut conn,
                 CreateSubthreadInput {
@@ -156,7 +162,7 @@ impl AgentsOrchestrationPort for ServiceAgentsPort {
                     workspace_mode,
                 },
             )
-            .map_err(|e| e.to_string())?
+            .map_err(port_err)?
         };
         if !effective_mode.needs_confirmation() {
             let _ = state.settings.set_chat_access(
@@ -209,13 +215,16 @@ impl AgentsOrchestrationPort for ServiceAgentsPort {
             self.owner.project_id.as_str(),
             Some(self.owner.chat_id.as_str()),
         )
-        .map_err(|e| e.to_string())?;
+        .map_err(port_err)?;
         list.into_iter()
             .find(|item| item.child_chat_id == created.child_chat_id)
-            .ok_or_else(|| "Sub-thread disappeared after creation".to_owned())
+            .ok_or(R("Sub-thread disappeared after creation"))
     }
 
-    fn message_subthread(&self, args: MessageArgs) -> Result<DelegatedSubthreadSummary, String> {
+    fn message_subthread(
+        &self,
+        args: MessageArgs,
+    ) -> Result<DelegatedSubthreadSummary, DelegationPortError> {
         let state = self.app.state::<AppState>();
         let owned = verify_parent_owns_child(
             &state.database.connection(),
@@ -223,11 +232,12 @@ impl AgentsOrchestrationPort for ServiceAgentsPort {
             self.owner.chat_id.as_str(),
             &args.subthread_id,
         )
-        .map_err(|e| e.to_string())?;
+        .map_err(port_err)?;
+        use DelegationPortError::Rejected as R;
         if !owned {
-            return Err("Sub-thread does not belong to this parent Chat".to_owned());
+            return Err(R("Sub-thread does not belong to this parent Chat"));
         }
-        let prompt = Prompt::new("prompt", args.prompt).map_err(|_| "Invalid prompt")?;
+        let prompt = Prompt::new("prompt", args.prompt).map_err(|_| R("Invalid prompt"))?;
         let app = self.app.clone();
         let project_id = self.owner.project_id.clone();
         let child_id = args.subthread_id.clone();
@@ -238,20 +248,23 @@ impl AgentsOrchestrationPort for ServiceAgentsPort {
         let list = self.list_subthreads()?;
         list.into_iter()
             .find(|item| item.child_chat_id == args.subthread_id)
-            .ok_or_else(|| "Sub-thread not found".to_owned())
+            .ok_or(R("Sub-thread not found"))
     }
 
-    fn list_subthreads(&self) -> Result<Vec<DelegatedSubthreadSummary>, String> {
+    fn list_subthreads(&self) -> Result<Vec<DelegatedSubthreadSummary>, DelegationPortError> {
         let state = self.app.state::<AppState>();
         list_delegated_subthreads(
             &state.database.connection(),
             self.owner.project_id.as_str(),
             Some(self.owner.chat_id.as_str()),
         )
-        .map_err(|e| e.to_string())
+        .map_err(port_err)
     }
 
-    fn read_subthread(&self, subthread_id: &str) -> Result<DelegatedSubthreadRead, String> {
+    fn read_subthread(
+        &self,
+        subthread_id: &str,
+    ) -> Result<DelegatedSubthreadRead, DelegationPortError> {
         let state = self.app.state::<AppState>();
         let artifacts = state
             .database
@@ -266,10 +279,13 @@ impl AgentsOrchestrationPort for ServiceAgentsPort {
             subthread_id,
             artifacts,
         )
-        .map_err(|e| e.to_string())
+        .map_err(port_err)
     }
 
-    fn wait_subthread(&self, args: WaitArgs) -> Result<Vec<DelegatedSubthreadSummary>, String> {
+    fn wait_subthread(
+        &self,
+        args: WaitArgs,
+    ) -> Result<Vec<DelegatedSubthreadSummary>, DelegationPortError> {
         let secs = args.timeout_secs.unwrap_or(15).clamp(1, 30);
         let wait_all = args.wait_for.as_deref() == Some("all");
         let deadline = Instant::now() + Duration::from_secs(secs);
@@ -295,7 +311,10 @@ impl AgentsOrchestrationPort for ServiceAgentsPort {
         }
     }
 
-    fn cancel_subthread(&self, subthread_id: &str) -> Result<DelegatedSubthreadSummary, String> {
+    fn cancel_subthread(
+        &self,
+        subthread_id: &str,
+    ) -> Result<DelegatedSubthreadSummary, DelegationPortError> {
         let state = self.app.state::<AppState>();
         let owned = verify_parent_owns_child(
             &state.database.connection(),
@@ -303,16 +322,17 @@ impl AgentsOrchestrationPort for ServiceAgentsPort {
             self.owner.chat_id.as_str(),
             subthread_id,
         )
-        .map_err(|e| e.to_string())?;
+        .map_err(port_err)?;
+        use DelegationPortError::Rejected as R;
         if !owned {
-            return Err("Sub-thread does not belong to this parent Chat".to_owned());
+            return Err(R("Sub-thread does not belong to this parent Chat"));
         }
         cancel_child_chat_inner(&state, self.owner.project_id.as_str(), subthread_id);
         self.emit_changed(self.owner.chat_id.as_str(), subthread_id);
         let list = self.list_subthreads()?;
         list.into_iter()
             .find(|item| item.child_chat_id == subthread_id)
-            .ok_or_else(|| "Sub-thread not found".to_owned())
+            .ok_or(R("Sub-thread not found"))
     }
 }
 

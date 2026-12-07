@@ -1,4 +1,5 @@
 use super::{Batch, FileStages, StagedFiles, summary};
+pub use crate::error::PromptDraftError;
 use serde::Deserialize;
 
 const DRAFT_PROJECT: &str = "";
@@ -11,7 +12,7 @@ pub struct DraftOwner {
 }
 
 impl DraftOwner {
-    pub fn key(&self) -> Result<(String, String, i64), String> {
+    pub fn key(&self) -> Result<(String, String, i64), PromptDraftError> {
         uuid::Uuid::parse_str(&self.draft_token)
             .map(|token| {
                 (
@@ -20,7 +21,7 @@ impl DraftOwner {
                     DRAFT_ATTACHMENT,
                 )
             })
-            .map_err(|_| "Attachment draft is invalid.".to_owned())
+            .map_err(|_| PromptDraftError::InvalidDraft)
     }
 }
 

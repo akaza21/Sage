@@ -177,7 +177,7 @@ fn failed_native_cancellation_keeps_download_visible_as_active() {
         .unwrap();
     let downloads = Mutex::new(downloads);
     let result = cancel_after_native(&downloads, "browser-1", id, || {
-        Err("native dispatch unavailable".into())
+        Err::<(), _>("native dispatch unavailable")
     });
     assert!(result.is_err());
     assert_eq!(

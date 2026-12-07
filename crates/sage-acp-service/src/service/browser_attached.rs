@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use sage_acp_protocol::contract::{SageAgentSessionId, SageChatId, SageProjectId};
 
+pub use crate::error::BrowserTabQueryError;
 use crate::service::{
     AcpService,
     browser_permission::{BrowserPermissionOwner, ServiceBrowserPermissionDecider},
@@ -16,7 +17,7 @@ use sage_browser::{
 
 pub trait BrowserSessionContext: Clone + Send + Sync + 'static {
     fn service(&self) -> &AcpService;
-    fn settled_tab(&self, label: &str) -> Result<(String, u64), String>;
+    fn settled_tab(&self, label: &str) -> Result<(String, u64), BrowserTabQueryError>;
     fn sleep_hidden_lane(&self, _lease: &AttachmentLease, _generation: u64) {}
     fn developer_policy(&self, _lease: &AttachmentLease) -> Option<Arc<dyn DeveloperModePolicy>> {
         None

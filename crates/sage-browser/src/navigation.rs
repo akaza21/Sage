@@ -2,6 +2,7 @@ pub mod commit;
 pub mod outcome;
 pub mod settle;
 
+pub use crate::error::NavigationError;
 use crate::history::BrowserHistory;
 pub use settle::NavigationEvidence;
 
@@ -63,16 +64,17 @@ impl TabNavigation {
         }
     }
 
-    pub fn openable_url(&self) -> Result<String, String> {
+    pub fn openable_url(&self) -> Result<String, NavigationError> {
+        use NavigationError::Unavailable as U;
         if self.loading {
-            return Err("browser page is still loading".into());
+            return Err(U("browser page is still loading"));
         }
         if self.last_error.is_some() {
-            return Err("browser page navigation failed".into());
+            return Err(U("browser page navigation failed"));
         }
         self.committed_url
             .clone()
-            .ok_or_else(|| "browser page has no committed URL".into())
+            .ok_or(U("browser page has no committed URL"))
     }
 
     pub fn start(&mut self, navigation_id: u64, url: &str) -> bool {
@@ -94,9 +96,9 @@ impl TabNavigation {
         true
     }
 
-    pub fn traverse(&mut self, direction: i8) -> Result<String, String> {
+    pub fn traverse(&mut self, direction: i8) -> Result<String, NavigationError> {
         if self.loading {
-            return Err("browser navigation is busy".into());
+            return Err(NavigationError::Busy);
         }
         self.history.traverse(direction)
     }

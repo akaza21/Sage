@@ -1,38 +1,44 @@
-use std::sync::Mutex;
+use std::{
+    fmt::Display,
+    sync::{Mutex, MutexGuard},
+};
+
+use crate::error::DownloadError;
 
 use super::{DownloadRegistry, DownloadView, is_cancelable};
 
-pub fn cancel_after_native(
+fn lock(d: &Mutex<DownloadRegistry>) -> Result<MutexGuard<'_, DownloadRegistry>, DownloadError> {
+    d.lock()
+        .map_err(|e| DownloadError::LockPoisoned(e.to_string()))
+}
+
+pub fn cancel_after_native<E: Display>(
     downloads: &Mutex<DownloadRegistry>,
     tab_id: &str,
     id: u64,
-    native: impl FnOnce() -> Result<(), String>,
-) -> Result<Vec<DownloadView>, String> {
-    let cancelable = downloads
-        .lock()
-        .map_err(|error| error.to_string())?
+    native: impl FnOnce() -> Result<(), E>,
+) -> Result<Vec<DownloadView>, DownloadError> {
+    let cancelable = lock(downloads)?
         .entries
         .get(&id)
         .is_some_and(|entry| entry.tab_id == tab_id && is_cancelable(entry.state));
     if !cancelable {
-        return Err("browser download unavailable".into());
+        return Err(DownloadError::Rejected("browser download unavailable"));
     }
-    native()?;
-    let mut registry = downloads.lock().map_err(|error| error.to_string())?;
+    native().map_err(|error| DownloadError::Native(error.to_string()))?;
+    let mut registry = lock(downloads)?;
     if !registry.cancel(tab_id, id) {
-        return Err("browser download unavailable".into());
+        return Err(DownloadError::Rejected("browser download unavailable"));
     }
     Ok(registry.views(tab_id))
 }
 
-pub fn cancel_tab_after_native(
+pub fn cancel_tab_after_native<E: Display>(
     downloads: &Mutex<DownloadRegistry>,
     tab_id: &str,
-    native: impl FnOnce(Vec<u64>) -> Result<(), String>,
-) -> Result<(), String> {
-    let ids = downloads
-        .lock()
-        .map_err(|error| error.to_string())?
+    native: impl FnOnce(Vec<u64>) -> Result<(), E>,
+) -> Result<(), DownloadError> {
+    let ids = lock(downloads)?
         .entries
         .iter()
         .filter_map(|(id, entry)| {
@@ -42,9 +48,9 @@ pub fn cancel_tab_after_native(
     let result = if ids.is_empty() {
         Ok(())
     } else {
-        native(ids.clone())
+        native(ids.clone()).map_err(|error| DownloadError::Native(error.to_string()))
     };
-    let mut registry = downloads.lock().map_err(|error| error.to_string())?;
+    let mut registry = lock(downloads)?;
     if result.is_ok() {
         registry.cancel_tab(tab_id);
     } else {
@@ -77,9 +83,12 @@ mod tests {
         let downloads = Mutex::new(registry);
         let result = cancel_tab_after_native(&downloads, "browser-1", |ids| {
             assert_eq!(ids, vec![id]);
-            Err("native dispatch failed".into())
+            Err::<(), _>("native dispatch failed")
         });
-        assert_eq!(result, Err("native dispatch failed".into()));
+        assert_eq!(
+            result,
+            Err(DownloadError::Native("native dispatch failed".into()))
+        );
         assert_eq!(
             downloads.lock().unwrap().views("browser-1")[0].state,
             "error"

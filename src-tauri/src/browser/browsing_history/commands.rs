@@ -36,13 +36,14 @@ fn admit_ids(ids: Vec<i64>) -> Result<Vec<i64>, String> {
     Ok(ids)
 }
 
-async fn off_ui<T: Send + 'static>(
+async fn off_ui<T: Send + 'static, E: std::fmt::Display + Send + 'static>(
     history: BrowsingHistory,
-    work: impl FnOnce(&BrowsingHistory) -> Result<T, String> + Send + 'static,
+    work: impl FnOnce(&BrowsingHistory) -> Result<T, E> + Send + 'static,
 ) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(move || work(&history))
         .await
         .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]

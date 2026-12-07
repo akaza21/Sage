@@ -2,6 +2,7 @@ use std::sync::Mutex;
 
 use serde::Serialize;
 
+pub use crate::error::RuntimeIdentityError;
 use sage_acp_core::process::{EntryPointKind, ProcessIdentityReceipt, TreeControl};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 
@@ -74,35 +75,34 @@ impl CodexRuntimeIdentityLedger {
         Self(Mutex::new(LedgerEntry::Empty))
     }
 
-    #[expect(
-        clippy::result_unit_err,
-        reason = "callers only need to know the request was refused"
-    )]
     pub fn publish(
         &self,
         owner: &RuntimeOwner,
         entrypoint: AdmittedEntrypointInput<'_>,
         control: &TreeControl,
-    ) -> Result<(), ()> {
-        let receipt = control.process_identity_receipt().map_err(|_| ())?;
-        let observation = build_observation(owner, entrypoint, &receipt)?;
-        self.commit_observation(observation)
+    ) -> Result<(), RuntimeIdentityError> {
+        use RuntimeIdentityError as E;
+        let receipt = control
+            .process_identity_receipt()
+            .map_err(|_| E::ReceiptUnavailable)?;
+        self.commit_observation(build_observation(owner, entrypoint, &receipt)?)
     }
 
-    fn commit_observation(&self, observation: CodexRuntimeIdentityDiagnostics) -> Result<(), ()> {
-        let mut retained = self.0.lock().map_err(|_| ())?;
+    fn commit_observation(
+        &self,
+        observation: CodexRuntimeIdentityDiagnostics,
+    ) -> Result<(), RuntimeIdentityError> {
+        use RuntimeIdentityError as E;
+        let mut retained = self.0.lock().map_err(|_| E::LedgerUnavailable)?;
         match &*retained {
             LedgerEntry::Empty | LedgerEntry::Tombstone(_) => {
-                if matches!(
-                    &*retained,
-                    LedgerEntry::Tombstone(owner) if owner == &observation.owner
-                ) {
-                    return Err(());
+                if matches!(&*retained, LedgerEntry::Tombstone(o) if o == &observation.owner) {
+                    return Err(E::OwnerRejected);
                 }
                 *retained = LedgerEntry::Live(Box::new(observation));
                 Ok(())
             }
-            LedgerEntry::Live(_) => Err(()),
+            LedgerEntry::Live(_) => Err(E::OwnerRejected),
         }
     }
 
@@ -137,12 +137,12 @@ fn build_observation(
     owner: &RuntimeOwner,
     entrypoint: AdmittedEntrypointInput<'_>,
     root: &ProcessIdentityReceipt,
-) -> Result<CodexRuntimeIdentityDiagnostics, ()> {
+) -> Result<CodexRuntimeIdentityDiagnostics, RuntimeIdentityError> {
     if root.runtime_epoch() != owner.runtime_epoch.get() || root.process_id() == 0 {
-        return Err(());
+        return Err(RuntimeIdentityError::InvalidField);
     }
     Ok(CodexRuntimeIdentityDiagnostics {
-        owner: owner_identity(owner).ok_or(())?,
+        owner: owner_identity(owner).ok_or(RuntimeIdentityError::InvalidField)?,
         admitted_entrypoint: AdmittedEntrypointIdentity {
             canonical_path: bounded_path(entrypoint.path)?,
             sha256: hex(entrypoint.sha256),
@@ -180,24 +180,29 @@ fn owner_matches(observation: &CodexRuntimeIdentityOwner, owner: &RuntimeOwner) 
         && observation.runtime_epoch == owner.runtime_epoch.get().to_string()
 }
 
-fn bounded_path(path: &std::path::Path) -> Result<String, ()> {
-    bounded(path.to_str().ok_or(())?, MAX_PATH_BYTES)
+fn bounded_path(path: &std::path::Path) -> Result<String, RuntimeIdentityError> {
+    bounded(
+        path.to_str().ok_or(RuntimeIdentityError::InvalidField)?,
+        MAX_PATH_BYTES,
+    )
 }
 
-fn bounded(value: &str, maximum: usize) -> Result<String, ()> {
+fn bounded(value: &str, maximum: usize) -> Result<String, RuntimeIdentityError> {
     (!value.is_empty() && value.len() <= maximum && !value.chars().any(char::is_control))
         .then(|| value.to_owned())
-        .ok_or(())
+        .ok_or(RuntimeIdentityError::InvalidField)
 }
 
-fn bounded_digest(value: &str) -> Result<String, ()> {
+fn bounded_digest(value: &str) -> Result<String, RuntimeIdentityError> {
     (value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
         .then(|| value.to_ascii_lowercase())
-        .ok_or(())
+        .ok_or(RuntimeIdentityError::InvalidField)
 }
 
-fn canonical_decimal(value: u64) -> Result<String, ()> {
-    (value != 0).then(|| value.to_string()).ok_or(())
+fn canonical_decimal(value: u64) -> Result<String, RuntimeIdentityError> {
+    (value != 0)
+        .then(|| value.to_string())
+        .ok_or(RuntimeIdentityError::InvalidField)
 }
 
 fn hex(bytes: [u8; 32]) -> String {

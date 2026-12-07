@@ -1,6 +1,6 @@
 use super::*;
 use crate::service::browser_attached::{
-    AttachedSessionCapability, AttachedTabFactory, BrowserSessionContext,
+    AttachedSessionCapability, AttachedTabFactory, BrowserSessionContext, BrowserTabQueryError,
 };
 use crate::test_support::BrowserDocumentFixture;
 use sage_acp_protocol::contract::SageServerRequestId;
@@ -150,8 +150,10 @@ impl BrowserSessionContext for Context {
     fn service(&self) -> &AcpService {
         &self.setup.service
     }
-    fn settled_tab(&self, label: &str) -> Result<(String, u64), String> {
-        self.document.settled_tab(label)
+    fn settled_tab(&self, label: &str) -> Result<(String, u64), BrowserTabQueryError> {
+        self.document
+            .settled_tab(label)
+            .map_err(BrowserTabQueryError)
     }
 }
 

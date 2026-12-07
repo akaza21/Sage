@@ -3,7 +3,6 @@ use sage_core::error::{AppError, AppResult};
 use sage_db::error::SqliteResultExt;
 
 use super::SettingsStore;
-
 pub const MAX_SITE_PERMISSIONS: usize = 256;
 pub const MAX_SITE_ORIGIN_BYTES: usize = 512;
 

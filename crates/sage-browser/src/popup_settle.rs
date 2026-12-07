@@ -1,7 +1,9 @@
+pub use crate::error::PopupSettleError;
+
 pub trait NewWindowRequest {
-    fn set_new_window(&mut self) -> Result<(), String>;
-    fn set_handled(&mut self) -> Result<(), String>;
-    fn complete(&mut self) -> Result<(), String>;
+    fn set_new_window(&mut self) -> Result<(), PopupSettleError>;
+    fn set_handled(&mut self) -> Result<(), PopupSettleError>;
+    fn complete(&mut self) -> Result<(), PopupSettleError>;
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -11,10 +13,15 @@ pub enum Settlement {
     Abandoned(String),
 }
 
-pub fn settle(request: &mut impl NewWindowRequest, prepared: Result<(), String>) -> Settlement {
-    let attached = prepared.and_then(|()| request.set_new_window());
+pub fn settle<E: std::fmt::Display>(
+    request: &mut impl NewWindowRequest,
+    prepared: Result<(), E>,
+) -> Settlement {
+    let attached = prepared
+        .map_err(|error| PopupSettleError(error.to_string()))
+        .and_then(|()| request.set_new_window());
     if let Err(error) = attached {
-        let mut reason = error;
+        let mut reason = error.to_string();
         if let Err(error) = request.set_handled() {
             reason = format!("{reason}; SetHandled failed: {error}");
         }
@@ -49,10 +56,10 @@ mod tests {
                 fail: fail.to_vec(),
             }
         }
-        fn call(&mut self, name: &'static str) -> Result<(), String> {
+        fn call(&mut self, name: &'static str) -> Result<(), PopupSettleError> {
             self.calls.push(name);
             if self.fail.contains(&name) {
-                Err(format!("{name} E_FAIL"))
+                Err(PopupSettleError(format!("{name} E_FAIL")))
             } else {
                 Ok(())
             }
@@ -60,13 +67,13 @@ mod tests {
     }
 
     impl NewWindowRequest for Recorder {
-        fn set_new_window(&mut self) -> Result<(), String> {
+        fn set_new_window(&mut self) -> Result<(), PopupSettleError> {
             self.call("SetNewWindow")
         }
-        fn set_handled(&mut self) -> Result<(), String> {
+        fn set_handled(&mut self) -> Result<(), PopupSettleError> {
             self.call("SetHandled")
         }
-        fn complete(&mut self) -> Result<(), String> {
+        fn complete(&mut self) -> Result<(), PopupSettleError> {
             self.call("Complete")
         }
     }
@@ -74,7 +81,10 @@ mod tests {
     #[test]
     fn attaches_with_set_new_window_last_and_completes_once() {
         let mut request = Recorder::default();
-        assert_eq!(settle(&mut request, Ok(())), Settlement::Attached);
+        assert_eq!(
+            settle(&mut request, Ok::<(), PopupSettleError>(())),
+            Settlement::Attached
+        );
         assert_eq!(request.calls, ["SetNewWindow", "SetHandled", "Complete"]);
     }
 
@@ -82,7 +92,7 @@ mod tests {
     fn preparation_failure_denies_without_set_new_window_and_falls_back() {
         let mut request = Recorder::default();
         assert_eq!(
-            settle(&mut request, Err("hooks failed".into())),
+            settle(&mut request, Err(PopupSettleError("hooks failed".into()))),
             Settlement::FallBack("hooks failed".into())
         );
         assert_eq!(request.calls, ["SetHandled", "Complete"]);
@@ -92,7 +102,7 @@ mod tests {
     fn set_new_window_failure_denies_and_falls_back() {
         let mut request = Recorder::failing(&["SetNewWindow", "SetHandled"]);
         assert_eq!(
-            settle(&mut request, Ok(())),
+            settle(&mut request, Ok::<(), PopupSettleError>(())),
             Settlement::FallBack(
                 "SetNewWindow E_FAIL; SetHandled failed: SetHandled E_FAIL".into()
             )
@@ -103,7 +113,10 @@ mod tests {
     #[test]
     fn set_handled_failure_after_set_new_window_still_completes_and_attaches() {
         let mut request = Recorder::failing(&["SetHandled"]);
-        assert_eq!(settle(&mut request, Ok(())), Settlement::Attached);
+        assert_eq!(
+            settle(&mut request, Ok::<(), PopupSettleError>(())),
+            Settlement::Attached
+        );
         assert_eq!(request.calls, ["SetNewWindow", "SetHandled", "Complete"]);
     }
 
@@ -111,7 +124,7 @@ mod tests {
     fn complete_failure_after_set_new_window_abandons_without_a_duplicate_intent() {
         let mut request = Recorder::failing(&["SetHandled", "Complete"]);
         assert_eq!(
-            settle(&mut request, Ok(())),
+            settle(&mut request, Ok::<(), PopupSettleError>(())),
             Settlement::Abandoned("Complete failed: Complete E_FAIL".into())
         );
         assert_eq!(request.calls, ["SetNewWindow", "SetHandled", "Complete"]);

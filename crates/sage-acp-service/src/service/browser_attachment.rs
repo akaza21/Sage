@@ -3,7 +3,10 @@
     allow(dead_code, reason = "the in-app browser runtime is WebView2-only")
 )]
 
-use crate::service::browser_permission::BrowserPermissionOwner;
+use crate::{
+    error::{AcpHostError, BrowserAttachmentError},
+    service::browser_permission::BrowserPermissionOwner,
+};
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 use sage_browser::{BrowserFailure, attachment::AttachmentLease};
 
@@ -22,14 +25,15 @@ async fn sweep_agent_tab<F, Future, Tracked>(
 ) -> SweepResult
 where
     F: FnMut() -> Future,
-    Future: std::future::Future<Output = Result<(), String>>,
+    Future: std::future::Future<Output = Result<(), AcpHostError>>,
     Tracked: Fn() -> bool,
 {
     for attempt in 1..=max_attempts {
         match close().await {
             Ok(()) => return SweepResult::Closed,
             Err(_) if !tracked() => return SweepResult::Closed,
-            Err(error)
+            Err(AcpHostError::TabUnavailable) => return SweepResult::LifecycleOwned,
+            Err(AcpHostError::Failed(error))
                 if error == "browser tab unavailable"
                     || error.starts_with(
                         "Browser is still closing; restart Sage before browsing again",
@@ -76,10 +80,6 @@ impl super::AcpService {
         )
     }
 
-    #[expect(
-        clippy::result_unit_err,
-        reason = "callers only need to know the request was refused"
-    )]
     pub fn attach_browser_tab(
         &self,
         project: SageProjectId,
@@ -87,9 +87,9 @@ impl super::AcpService {
         label: &str,
         url: &str,
         revision: u64,
-    ) -> Result<(), ()> {
+    ) -> Result<(), BrowserAttachmentError> {
         if !self.browser_chat_is_live(&project, &chat) {
-            return Err(());
+            return Err(BrowserAttachmentError::ChatNotLive);
         }
         let previous = self
             .browser_attachments
@@ -103,11 +103,11 @@ impl super::AcpService {
         Ok(())
     }
 
-    #[expect(
-        clippy::result_unit_err,
-        reason = "callers only need to know the request was refused"
-    )]
-    pub fn detach_browser_tab(&self, project: &SageProjectId, chat: &SageChatId) -> Result<(), ()> {
+    pub fn detach_browser_tab(
+        &self,
+        project: &SageProjectId,
+        chat: &SageChatId,
+    ) -> Result<(), BrowserAttachmentError> {
         if let Some(label) = self.browser_attachments.detach(project, chat) {
             self.clear_browser_highlight(&label);
         }
@@ -167,28 +167,26 @@ impl super::AcpService {
             && self.browser_owner_precheck_matches(owner)
     }
 
-    #[expect(
-        clippy::result_unit_err,
-        reason = "callers only need to know the request was refused"
-    )]
     pub fn attach_agent_browser_tab(
         &self,
         owner: &BrowserPermissionOwner,
         label: &str,
         url: &str,
         revision: u64,
-    ) -> Result<(), ()> {
+    ) -> Result<(), BrowserAttachmentError> {
         if !self.browser_owner_is_live(owner) {
-            return Err(());
+            return Err(BrowserAttachmentError::OwnerNotLive);
         }
-        self.browser_attachments.attach_agent(
-            owner.project_id.clone(),
-            owner.chat_id.clone(),
-            owner.session_id.as_str(),
-            label,
-            url,
-            revision,
-        )
+        self.browser_attachments
+            .attach_agent(
+                owner.project_id.clone(),
+                owner.chat_id.clone(),
+                owner.session_id.as_str(),
+                label,
+                url,
+                revision,
+            )
+            .map_err(Into::into)
     }
 
     pub fn acquire_pinned_app_lease(
@@ -457,7 +455,7 @@ mod tests {
             || async {
                 attempts.set(attempts.get() + 1);
                 if attempts.get() == 1 {
-                    return Err("native close failed".to_owned());
+                    return Err(AcpHostError::Failed("native close failed".to_owned()));
                 }
                 tab_live.set(false);
                 tracked.set(false);
@@ -482,7 +480,9 @@ mod tests {
             sweep_agent_tab(
                 || async {
                     attempts.set(attempts.get() + 1);
-                    Err("Browser is still closing; restart Sage before browsing again".into())
+                    Err(AcpHostError::Failed(
+                        "Browser is still closing; restart Sage before browsing again".into(),
+                    ))
                 },
                 || true,
                 std::time::Duration::ZERO,
@@ -502,7 +502,7 @@ mod tests {
             sweep_agent_tab(
                 || async {
                     attempts.set(attempts.get() + 1);
-                    Err("native close failed".into())
+                    Err(AcpHostError::Failed("native close failed".into()))
                 },
                 || true,
                 std::time::Duration::ZERO,
@@ -537,7 +537,7 @@ mod tests {
                 || async {
                     attempts.set(attempts.get() + 1);
                     if attempts.get() == 1 {
-                        Err("definite close failure".into())
+                        Err(AcpHostError::Failed("definite close failure".into()))
                     } else {
                         Ok(())
                     }
@@ -594,7 +594,7 @@ mod tests {
         registry.agent_retire(&project, &chat, "session-1", 8);
         let quarantined = Cell::new(false);
         complete_shutdown_close(
-            || Err("native close failed".to_owned()),
+            || Err(AcpHostError::Failed("native close failed".to_owned())),
             || quarantined.set(true),
             || registry.revoke_tab("browser-8"),
         );

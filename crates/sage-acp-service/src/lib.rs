@@ -6,6 +6,7 @@ pub mod attached_context_render;
 pub mod bindings;
 pub mod chat_queue;
 pub mod delegation;
+pub mod error;
 #[cfg(feature = "fixture")]
 pub(crate) mod fixture;
 pub mod ipc;

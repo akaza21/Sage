@@ -106,7 +106,7 @@ pub mod standard_auth;
 mod test_hooks;
 #[cfg(windows)]
 pub use browser_mcp::session_state as browser_mcp_session_state;
-pub use host::{AcpHost, HostFuture, McpListenerGuard};
+pub use host::{AcpHost, AcpHostError, HostFuture, McpListenerGuard};
 #[cfg(any(test, feature = "test-support"))]
 pub use test_hooks::PreparedActivationProbe;
 

@@ -5,6 +5,8 @@
 
 use std::time::Instant;
 
+use crate::error::AcpHostError;
+
 #[cfg(test)]
 #[path = "browser_shutdown_tests.rs"]
 mod tests;
@@ -32,7 +34,7 @@ pub(super) fn close_agent_tabs_once_for_shutdown<I, Claim, Close, Guard>(
 }
 
 pub(super) fn complete_shutdown_close(
-    close: impl FnOnce() -> Result<(), String>,
+    close: impl FnOnce() -> Result<(), AcpHostError>,
     quarantine: impl FnOnce(),
     revoke: impl FnOnce(),
 ) {

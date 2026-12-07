@@ -22,7 +22,7 @@ use windows_core::{Interface, PWSTR};
 
 use super::super::{BrowserState, lifecycle};
 use super::{INITIAL_BLANK, MAX_PENDING_POPUPS, emit_popup_intent, enqueue_intent};
-use sage_browser::popup_settle::{NewWindowRequest, Settlement, settle};
+use sage_browser::popup_settle::{NewWindowRequest, PopupSettleError, Settlement, settle};
 
 struct PendingPopup {
     args: ICoreWebView2NewWindowRequestedEventArgs,
@@ -245,36 +245,45 @@ fn pending_args(id: u64) -> Result<ICoreWebView2NewWindowRequestedEventArgs, Str
         .ok_or_else(|| "popup request expired".to_owned())
 }
 
+fn popup_err(error: impl std::fmt::Display) -> PopupSettleError {
+    PopupSettleError(error.to_string())
+}
+
 impl NewWindowRequest for NativeRequest {
-    fn set_new_window(&mut self) -> Result<(), String> {
-        let webview = self.webview.as_ref().ok_or("popup tab unavailable")?;
+    fn set_new_window(&mut self) -> Result<(), PopupSettleError> {
+        let webview = self
+            .webview
+            .as_ref()
+            .ok_or_else(|| popup_err("popup tab unavailable"))?;
         let (sender, receiver) = mpsc::sync_channel(1);
         let id = self.id;
         webview
             .with_webview(move |platform| {
                 let result = (|| {
                     let core = unsafe { platform.controller().CoreWebView2() }
-                        .map_err(|error| format!("CoreWebView2 failed: {error}"))?;
-                    unsafe { pending_args(id)?.SetNewWindow(&core) }
-                        .map_err(|error| format!("SetNewWindow failed: {error}"))
+                        .map_err(|e| popup_err(format!("CoreWebView2 failed: {e}")))?;
+                    let args = pending_args(id).map_err(PopupSettleError)?;
+                    unsafe { args.SetNewWindow(&core) }
+                        .map_err(|e| popup_err(format!("SetNewWindow failed: {e}")))
                 })();
                 let _ = sender.send(result);
             })
-            .map_err(|error| error.to_string())?;
+            .map_err(popup_err)?;
         receiver
             .try_recv()
-            .map_err(|_| "popup attach did not run on the main thread".to_owned())?
+            .map_err(|_| popup_err("popup attach did not run on the main thread"))?
     }
 
-    fn set_handled(&mut self) -> Result<(), String> {
-        unsafe { pending_args(self.id)?.SetHandled(true) }.map_err(|error| error.to_string())
+    fn set_handled(&mut self) -> Result<(), PopupSettleError> {
+        let args = pending_args(self.id).map_err(PopupSettleError)?;
+        unsafe { args.SetHandled(true) }.map_err(popup_err)
     }
 
-    fn complete(&mut self) -> Result<(), String> {
+    fn complete(&mut self) -> Result<(), PopupSettleError> {
         let popup = PENDING
             .with_borrow_mut(|pending| pending.remove(&self.id))
-            .ok_or("deferral already completed")?;
-        unsafe { popup.deferral.Complete() }.map_err(|error| error.to_string())
+            .ok_or_else(|| popup_err("deferral already completed"))?;
+        unsafe { popup.deferral.Complete() }.map_err(popup_err)
     }
 }
 

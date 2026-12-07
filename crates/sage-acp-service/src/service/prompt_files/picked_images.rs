@@ -7,6 +7,7 @@ use sage_db::database::Database;
 use sage_images::{attachment::ImageAttachedContext, remove_pending_image};
 use serde::Serialize;
 
+pub use crate::error::PickedImageError;
 use sage_core::error::{AppError, AppResult};
 use sage_images::{ingest_image, normalize_upload};
 
@@ -29,25 +30,27 @@ impl PickedImage {
         }
     }
 
-    fn read(self) -> Result<PreparedImage, String> {
+    fn read(self) -> Result<PreparedImage, PickedImageError> {
         let Some(bytes) =
             sage_core::bounded_read::read_capped(&self.file, IMAGE_UPLOAD_BYTES as u64)
-                .map_err(|_| "Cannot read attachment.")?
+                .map_err(|_| PickedImageError::ReadFailed)?
         else {
-            return Err(super::limits::IMAGE_OVER.clone());
+            return Err(PickedImageError::TooLarge(
+                super::limits::IMAGE_OVER.clone(),
+            ));
         };
         drop(self.file);
-        prepare_image(self.media_type, bytes, self.label).map_err(|error| error.to_string())
+        Ok(prepare_image(self.media_type, bytes, self.label)?)
     }
 }
 
-pub async fn prepare(images: Vec<PickedImage>) -> Result<Vec<PreparedImage>, String> {
+pub async fn prepare(images: Vec<PickedImage>) -> Result<Vec<PreparedImage>, PickedImageError> {
     let mut prepared = Vec::with_capacity(images.len());
     for image in images {
         let permit = sage_images::image_work_permit().await;
         let image = sage_core::rt::spawn_blocking(move || image.read())
             .await
-            .map_err(|_| "Attachment reader failed.")??;
+            .map_err(|_| PickedImageError::ReaderFailed)??;
         drop(permit);
         prepared.push(image);
     }
@@ -59,14 +62,14 @@ pub fn store(
     project: &str,
     chat: &str,
     images: &[PreparedImage],
-) -> Result<Vec<ImageAttachedContext>, String> {
+) -> Result<Vec<ImageAttachedContext>, PickedImageError> {
     let mut stored = Vec::with_capacity(images.len());
     for image in images {
         match store_image(database, project, chat, image) {
             Ok(context) => stored.push(context),
             Err(error) => {
                 unstore(database, project, chat, &stored);
-                return Err(error.to_string());
+                return Err(error.into());
             }
         }
     }

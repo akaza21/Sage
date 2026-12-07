@@ -11,6 +11,7 @@ pub mod device;
 pub mod devtools;
 pub mod downloads;
 pub mod element;
+pub mod error;
 pub mod favicon;
 pub mod history;
 pub mod mcp;
@@ -30,6 +31,7 @@ pub mod visibility;
 
 pub use bounds::{admit_capture_pixels, admit_screenshot};
 pub use contract::*;
+pub use error::*;
 pub use pinned_error::PinnedAppCallError;
 pub use redact::{redact_console, redact_url, safe_page_text};
 #[cfg(any(test, feature = "test-support"))]

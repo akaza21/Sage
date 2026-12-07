@@ -40,7 +40,7 @@ impl PageVisibility {
         self.1.store(true, Ordering::Release);
     }
 
-    pub fn reveal(&self, show: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    pub fn reveal<E>(&self, show: impl FnOnce() -> Result<(), E>) -> Result<(), E> {
         if self.0.load(Ordering::Acquire) {
             show()
         } else {

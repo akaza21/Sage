@@ -1,10 +1,6 @@
 use super::*;
 
 impl BrowserAttachments {
-    #[expect(
-        clippy::result_unit_err,
-        reason = "callers only need to know the request was refused"
-    )]
     pub fn attach_agent(
         &self,
         project: SageProjectId,
@@ -13,7 +9,7 @@ impl BrowserAttachments {
         tab_label: &str,
         url: &str,
         revision: u64,
-    ) -> Result<(), ()> {
+    ) -> Result<(), AttachmentError> {
         self.attach_agent_tab(project, chat, session, tab_label, url, revision, None)
     }
 
@@ -30,25 +26,26 @@ impl BrowserAttachments {
         url: &str,
         revision: u64,
         opener: Option<(&str, &AttachmentLease)>,
-    ) -> Result<(), ()> {
+    ) -> Result<(), AttachmentError> {
         let cap = if opener.is_some() {
             MAX_POPUP_TABS_PER_SESSION
         } else {
             MAX_AGENT_TABS_PER_SESSION
         };
+        use AttachmentError as E;
         let number = tab_label
             .strip_prefix("browser-")
             .and_then(|value| value.parse::<u64>().ok())
             .filter(|number| *number > 0)
-            .ok_or(())?;
-        let parsed = url::Url::parse(url).map_err(|_| ())?;
+            .ok_or(E::InvalidTarget)?;
+        let parsed = url::Url::parse(url).map_err(|_| E::InvalidTarget)?;
         if !matches!(parsed.scheme(), "http" | "https")
             || !parsed.username().is_empty()
             || parsed.password().is_some()
         {
-            return Err(());
+            return Err(E::InvalidTarget);
         }
-        let mut entries = self.agent_entries.lock().map_err(|_| ())?;
+        let mut entries = self.agent_entries.lock().map_err(|_| E::Unavailable)?;
         if entries
             .iter()
             .filter(|((p, c, s, _), lease)| {
@@ -59,10 +56,14 @@ impl BrowserAttachments {
             })
             .count()
             >= cap
-            || opener.is_some_and(|(_, lease)| !lease.is_live())
-            || entries.keys().any(|(_, _, _, id)| *id == number)
         {
-            return Err(());
+            return Err(E::CapacityReached);
+        }
+        if opener.is_some_and(|(_, lease)| !lease.is_live()) {
+            return Err(E::Unavailable);
+        }
+        if entries.keys().any(|(_, _, _, id)| *id == number) {
+            return Err(E::AlreadyAttached);
         }
         entries.insert(
             (project, chat, session.to_owned(), number),

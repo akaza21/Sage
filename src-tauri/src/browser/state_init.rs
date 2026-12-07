@@ -63,6 +63,7 @@ impl BrowserState {
             .lock()
             .map_err(|error| error.to_string())?
             .attach_store(crate::settings_store::SettingsSitePermissions(settings))
+            .map_err(|error| error.to_string())
     }
 
     pub(crate) fn validate_project_roots(&self, roots: &[PathBuf]) -> Result<(), String> {

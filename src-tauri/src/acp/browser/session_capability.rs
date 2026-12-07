@@ -335,7 +335,10 @@ impl attached::BrowserSessionContext for AppSessionContext {
         developer::audit_refused(&self.0.state::<AppState>().settings, request, failure);
     }
 
-    fn settled_tab(&self, label: &str) -> Result<(String, u64), String> {
-        self.0.state::<BrowserState>().settled_tab(label)
+    fn settled_tab(&self, label: &str) -> Result<(String, u64), attached::BrowserTabQueryError> {
+        self.0
+            .state::<BrowserState>()
+            .settled_tab(label)
+            .map_err(attached::BrowserTabQueryError)
     }
 }

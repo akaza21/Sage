@@ -252,6 +252,88 @@ export function testDoubleStructErrors(
   );
 }
 
+const crateRustSourcePath = /^crates\/[^/]+\/src\/.+\.rs$/u;
+const rustFnDecl =
+  /\b(?:pub(?:\s*\([^)]*\))?\s+)?(?:default\s+)?(?:const\s+)?(?:async\s+)?(?:unsafe\s+)?(?:extern(?:\s+[^\s{;]+)?\s+)?fn\s+(?:r#)?(\w+)/gu;
+const untypedErrs = new Set(["String", "std::string::String", "()"]);
+
+function findUntypedResultError(ret) {
+  for (const m of ret.matchAll(/\bResult\s*</gu)) {
+    let i = m.index + m[0].length;
+    let depth = 1;
+    let comma = -1;
+    for (; i < ret.length && depth > 0; i += 1) {
+      if ("<([".includes(ret[i])) depth += 1;
+      else if (">)]".includes(ret[i])) depth -= 1;
+      else if (ret[i] === "," && depth === 1 && comma < 0) comma = i;
+    }
+    const err =
+      depth === 0 && comma >= 0
+        ? ret.slice(comma + 1, i - 1).replace(/\s+/gu, "")
+        : "";
+    if (untypedErrs.has(err)) return err;
+  }
+  return null;
+}
+
+function isInsidePubTrait(prod, pos) {
+  let depth = 0;
+  for (let i = pos - 1; i >= 0; i -= 1) {
+    if (prod[i] === "}") depth += 1;
+    else if (prod[i] === "{" && depth-- === 0) {
+      let s = i;
+      while (s > 0 && !";{}".includes(prod[s - 1])) s -= 1;
+      return /\bpub\s+(?:unsafe\s+)?trait\b/u.test(prod.slice(s, i));
+    }
+  }
+  return false;
+}
+
+export function crateUntypedResultErrors(file, source, testOnly = new Set()) {
+  const rel = canonicalRelative(file);
+  if (!crateRustSourcePath.test(rel) || testSourcePath.test(rel)) return [];
+  if (isRustTestPath(rel) || testOnly.has(rel)) return [];
+  const prod = rustProductionCode(source);
+  const errors = [];
+  for (const m of prod.matchAll(rustFnDecl)) {
+    let i = m.index + m[0].length;
+    let angle = 0;
+    let paren = 0;
+    let bracket = 0;
+    let arrow = -1;
+    let done = false;
+    for (; i < prod.length; i += 1) {
+      const ch = prod[i];
+      if (ch === "(") paren += 1;
+      else if (ch === ")") {
+        paren -= 1;
+        if (!paren && !angle && !bracket) done = true;
+      } else if (ch === "[") bracket += 1;
+      else if (ch === "]") bracket -= 1;
+      else if (ch === "<") angle += 1;
+      else if (ch === ">" && prod[i - 1] !== "-")
+        angle = Math.max(0, angle - 1);
+      else if (!paren && !bracket && !angle) {
+        if (done && arrow < 0 && ch === "-" && prod[i + 1] === ">") arrow = i;
+        else if (ch === "{" || ch === ";") break;
+      }
+    }
+    if (arrow < 0) continue;
+    const isPub = /^pub(?!\s*\()\b/u.test(prod.slice(m.index, i));
+    if (!isPub && !isInsidePubTrait(prod, m.index)) continue;
+    const err = findUntypedResultError(
+      prod.slice(arrow + 2, i).replace(/\bwhere\b[\s\S]*$/u, ""),
+    );
+    if (err) {
+      const kind = isPub ? "pub fn" : "pub trait fn";
+      errors.push(
+        `${rel} exposes untyped Result<_, ${err}> on ${kind} ${m[1]}; return a typed crate error instead.`,
+      );
+    }
+  }
+  return errors;
+}
+
 // A pure data/table TypeScript module holds only imports, re-exports, type
 // aliases, interfaces, and `const` data: no function, arrow function, method,
 // accessor, class, or JSX anywhere. Such tables are exempt from the
@@ -693,6 +775,9 @@ const rustTestOnly = rustTestOnlyFiles(
 );
 for (const [file, source] of scannedSources) {
   for (const error of testDoubleStructErrors(file, source, rustTestOnly)) {
+    fail(error);
+  }
+  for (const error of crateUntypedResultErrors(file, source, rustTestOnly)) {
     fail(error);
   }
 }

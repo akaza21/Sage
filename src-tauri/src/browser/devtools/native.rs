@@ -45,6 +45,7 @@ pub(crate) fn capture_user_png(
         issued: Arc::new(AtomicBool::new(false)),
     })
     .capture_user_png(expected_revision)
+    .map_err(|error| error.to_string())
 }
 
 pub(crate) fn capture_page_context(
@@ -70,6 +71,7 @@ pub(crate) fn capture_page_context(
         tabs.openable_url(tab_id)
             .map_err(|_| "browser page unavailable".to_owned())
     })
+    .map_err(|error| error.to_string())
 }
 
 pub(crate) fn clear_agent_highlight(webview: &Webview) {

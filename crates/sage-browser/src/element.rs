@@ -4,6 +4,7 @@ use regex::Regex;
 use serde::{Deserialize, Deserializer, Serialize, de};
 
 use super::{redact_console, redact_url, safe_page_text, valid_page_context_tab_id};
+pub use crate::error::ElementError;
 use sage_acp_protocol::contract::has_unsafe_display_character;
 use sage_core::limits::{ATTACHED_CONTEXT_LIMIT, ATTACHED_CONTEXT_NOTE_BYTES, BROWSER_LIMITS};
 
@@ -172,14 +173,14 @@ pub fn pick(
     name: &str,
     tab_id: &str,
     url: &str,
-) -> Result<Picked, String> {
+) -> Result<Picked, ElementError> {
     let mut picked = Picked {
         tab_id: tab_id.to_owned(),
         url: redact_url(url),
         title: settled(&page.title, TITLE_BYTES, false),
         selector: selector(&page.selector)
             .or_else(|| selector(&page.positional))
-            .ok_or("browser element selector unavailable")?,
+            .ok_or(ElementError::SelectorUnavailable)?,
         role: if valid_role(role) { role } else { "generic" }.to_owned(),
         name: if page.sensitive || page.controls {
             String::new()
@@ -190,7 +191,7 @@ pub fn pick(
         bounds: element_box(page.rect)?,
         outline: outline(page.rect)?,
     };
-    while confirm(&picked, 1, "") == Err("browser element entry rejected".into())
+    while confirm(&picked, 1, "") == Err(ElementError::FieldRejected("entry"))
         && !picked.text.is_empty()
     {
         let next_limit = picked.text.len() / 2;
@@ -200,7 +201,11 @@ pub fn pick(
     Ok(picked)
 }
 
-pub fn confirm(picked: &Picked, ordinal: u8, comment: &str) -> Result<BrowserElement, String> {
+pub fn confirm(
+    picked: &Picked,
+    ordinal: u8,
+    comment: &str,
+) -> Result<BrowserElement, ElementError> {
     let element = BrowserElement {
         kind: Kind::BrowserElement,
         target: Target::Element,
@@ -219,14 +224,14 @@ pub fn confirm(picked: &Picked, ordinal: u8, comment: &str) -> Result<BrowserEle
     Ok(element)
 }
 
-pub fn validate(element: &BrowserElement) -> Result<(), String> {
+pub fn validate(element: &BrowserElement) -> Result<(), ElementError> {
     validate_bounds(element)?;
     redacted(element)
 }
 
-pub fn redacted(element: &BrowserElement) -> Result<(), String> {
+pub fn redacted(element: &BrowserElement) -> Result<(), ElementError> {
     if redact_url(&element.url) != element.url {
-        return Err("browser element url rejected".into());
+        return Err(ElementError::FieldRejected("url"));
     }
     for (field, value) in [
         ("title", &element.title),
@@ -235,14 +240,14 @@ pub fn redacted(element: &BrowserElement) -> Result<(), String> {
         ("text", &element.text),
     ] {
         if redact_console(value) != *value {
-            return Err(format!("browser element {field} rejected"));
+            return Err(ElementError::FieldRejected(field));
         }
     }
     Ok(())
 }
 
-pub fn validate_bounds(element: &BrowserElement) -> Result<(), String> {
-    let reject = |field: &str| Err(format!("browser element {field} rejected"));
+pub fn validate_bounds(element: &BrowserElement) -> Result<(), ElementError> {
+    let reject = |field: &'static str| Err(ElementError::FieldRejected(field));
     if !(1..=ATTACHED_CONTEXT_LIMIT).contains(&usize::from(element.ordinal)) {
         return reject("ordinal");
     }
@@ -383,7 +388,7 @@ fn selector(candidate: &str) -> Option<String> {
         .then_some(selector)
 }
 
-fn element_box(rect: Rect) -> Result<ElementBox, String> {
+fn element_box(rect: Rect) -> Result<ElementBox, ElementError> {
     let whole = outline(rect)?;
     let inside = |start: i64, extent: i64| {
         let from = start.clamp(0, COORDINATE_MAX);
@@ -399,7 +404,7 @@ fn element_box(rect: Rect) -> Result<ElementBox, String> {
     })
 }
 
-fn outline(rect: Rect) -> Result<ElementBox, String> {
+fn outline(rect: Rect) -> Result<ElementBox, ElementError> {
     let Rect {
         x,
         y,
@@ -407,7 +412,7 @@ fn outline(rect: Rect) -> Result<ElementBox, String> {
         height,
     } = rect;
     if ![x, y, width, height].iter().all(|value| value.is_finite()) {
-        return Err("browser element box unavailable".into());
+        return Err(ElementError::BoxUnavailable);
     }
     let round = |value: f64, low: i64, high: i64| (value.round() as i64).clamp(low, high);
     Ok(ElementBox {
