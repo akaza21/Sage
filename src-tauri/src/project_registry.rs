@@ -4,12 +4,7 @@ use sage_core::error::AppResult;
 use sage_db::database::Database;
 use sage_project::{ProjectRootAcquisitionError, ProjectRootAuthority};
 
-pub(crate) use sage_workbench_store::project_registry::ProjectRegistryStore;
-
-#[cfg(test)]
-pub(crate) mod create {
-    pub(crate) use sage_workbench_store::project_registry::create::ProjectCreateStore;
-}
+use sage_workbench_store::project_registry::ProjectRegistryStore;
 
 pub(crate) trait ProjectRootAuthorityStore {
     fn selected_project_root_authority(

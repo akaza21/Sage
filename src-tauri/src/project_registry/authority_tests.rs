@@ -24,8 +24,8 @@ fn authority_identity_preserves_case_while_accepting_equivalent_prefixes() {
 #[cfg(windows)]
 #[test]
 fn stored_root_rejects_case_sensitive_junction_substitution() {
-    use super::create::ProjectCreateStore;
     use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId, SageRootId};
+    use sage_workbench_store::project_registry::create::ProjectCreateStore;
     use std::{fs, process::Command};
 
     let base = std::env::temp_dir().join(format!("sage-case-{}", Uuid::new_v4()));
@@ -116,8 +116,8 @@ fn stored_root_rejects_case_sensitive_junction_substitution() {
 #[cfg(windows)]
 #[test]
 fn stored_workspace_rejects_junction_substitution_without_case_sensitivity() {
-    use super::create::ProjectCreateStore;
     use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId};
+    use sage_workbench_store::project_registry::create::ProjectCreateStore;
     use std::{fs, process::Command};
     let base = std::env::temp_dir().join(format!("sage-junction-{}", Uuid::new_v4()));
     let root = base.join("Repo");

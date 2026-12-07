@@ -207,13 +207,6 @@ fn place_above_parent(
     Ok(())
 }
 
-pub fn stale(epoch: u64, expected: u64, action: &str) -> Result<(), String> {
-    if epoch != expected || epoch >= 9_007_199_254_740_991 {
-        return Err(format!("Project changed before {action}"));
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 #[path = "fork_tests.rs"]
 mod tests;

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::SettingsStore;
 
-pub const MAX_HARNESS_OVERRIDES: usize = 32;
+pub(super) const MAX_HARNESS_OVERRIDES: usize = 32;
 const MAX_HARNESS_ID_BYTES: usize = 64;
 const MAX_PATH_BYTES: usize = 1024;
 

@@ -53,7 +53,8 @@ pub(crate) fn save(
     let (_, executable, _, _) =
         sage_workbench_store::settings_store::validate_custom_acp_agent(draft)
             .map_err(|error| error.to_string())?;
-    check_custom_acp_executable(std::path::Path::new(&executable))?;
+    check_custom_acp_executable(std::path::Path::new(&executable))
+        .map_err(|refusal| refusal.message())?;
     state
         .settings
         .save_custom_acp_agent(draft)

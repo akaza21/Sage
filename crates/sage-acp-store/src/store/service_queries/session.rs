@@ -200,6 +200,29 @@ pub fn session_latest_runtime_epoch(
     )?)
 }
 
+pub fn session_max_runtime_epoch(
+    connection: &Connection,
+    session_id: &str,
+) -> Result<i64, StoreError> {
+    Ok(connection.query_row(
+        "SELECT COALESCE(MAX(runtime_epoch),0) FROM session_runtime_epochs WHERE session_id=?1",
+        [session_id],
+        |row| row.get(0),
+    )?)
+}
+
+pub fn session_runtime_has_completed_turn(
+    connection: &Connection,
+    session_id: &str,
+    runtime_epoch: i64,
+) -> Result<bool, StoreError> {
+    Ok(connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM turns WHERE session_id=?1 AND runtime_epoch=?2 AND state='completed')",
+        params![session_id, runtime_epoch],
+        |row| row.get::<_, i64>(0),
+    )? != 0)
+}
+
 pub fn retry_origin_row(
     connection: &Connection,
     project_id: &str,

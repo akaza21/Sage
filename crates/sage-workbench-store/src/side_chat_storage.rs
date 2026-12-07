@@ -10,7 +10,7 @@ pub fn validate_parent(
     project: &str,
     parent: &str,
 ) -> AppResult<()> {
-    crate::chat::lifecycle::validate_chat_identifier("Parent Chat ID", parent)?;
+    crate::chat::id::validate_chat_identifier("Parent Chat ID", parent)?;
     let count: i64 = transaction.query_row(
         "SELECT COUNT(*) FROM chats WHERE id IN (SELECT id FROM workbench_tabs WHERE json_extract(metadata_json,'$.ephemeral')=1)",
         [],

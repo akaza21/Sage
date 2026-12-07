@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 
 use super::SettingsStore;
 
-pub const DEFAULT_IDLE_UNLOAD_SECS: Option<u32> = Some(300);
-pub const MAX_DEVICE_ID_CHARS: usize = 256;
+pub(super) const DEFAULT_IDLE_UNLOAD_SECS: Option<u32> = Some(300);
+pub(super) const MAX_DEVICE_ID_CHARS: usize = 256;
 
 fn is_allowed_idle_unload(secs: Option<u32>) -> bool {
     matches!(secs, None | Some(0) | Some(60) | Some(300) | Some(900))

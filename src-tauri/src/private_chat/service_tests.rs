@@ -1,8 +1,5 @@
 use crate::project_registry::ProjectRootAuthorityStore;
-use crate::{
-    project_registry::{ProjectRegistryStore, create::ProjectCreateStore},
-    workbench::persistence::store::WorkbenchStore,
-};
+use crate::workbench::persistence::store::WorkbenchStore;
 use sage_acp_protocol::{
     contract::{ClientIntentId, ProjectGeneration, RuntimeEpoch, SageChatId, SageProjectId},
     intent::BindingId,
@@ -12,6 +9,7 @@ use sage_acp_service::service::registry::{BindingProjectRoot, BindingRegistry};
 use sage_acp_service::service::*;
 use sage_acp_store::store::{ActivateSessionCommand, StartSessionCommand};
 use sage_binding_codex::CodexBindingRegistration;
+use sage_workbench_store::project_registry::{ProjectRegistryStore, create::ProjectCreateStore};
 use std::{fs, sync::Arc};
 
 #[cfg(all(windows, feature = "acp-fixture"))]

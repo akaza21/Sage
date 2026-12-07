@@ -1,9 +1,9 @@
 use sage_browser::developer::{CdpAuditEntry, CdpAuditOutcome};
-use sage_browser::site_permissions::{Decision, PermissionKind, SitePermissionStore};
+use sage_browser::site_permissions::{
+    Decision, PermissionKind, SitePermissionStore, SitePermissionStoreError,
+};
 use sage_core::error::AppResult;
-use sage_workbench_store::settings_store::CdpAuditRecord;
-
-pub(crate) use sage_workbench_store::settings_store::SettingsStore;
+use sage_workbench_store::settings_store::{CdpAuditRecord, SettingsStore};
 
 pub(crate) trait BrowserDeveloperSettings {
     #[cfg_attr(
@@ -119,29 +119,28 @@ impl BrowserSitePermissionsStore for SettingsStore {
 }
 
 impl SitePermissionStore for SettingsSitePermissions {
-    fn saved(&self) -> Result<Vec<(String, PermissionKind, Decision)>, String> {
-        self.0
-            .browser_site_permissions()
-            .map_err(|error| error.to_string())
+    fn saved(&self) -> Result<Vec<(String, PermissionKind, Decision)>, SitePermissionStoreError> {
+        Ok(self.0.browser_site_permissions()?)
     }
 
-    fn put(&self, origin: &str, kind: PermissionKind, decision: Decision) -> Result<(), String> {
-        self.0
-            .put_browser_site_permission(origin, kind, decision)
-            .map_err(|error| error.to_string())
+    fn put(
+        &self,
+        origin: &str,
+        kind: PermissionKind,
+        decision: Decision,
+    ) -> Result<(), SitePermissionStoreError> {
+        Ok(self.0.put_browser_site_permission(origin, kind, decision)?)
     }
 
-    fn delete(&self, origin: &str, kind: PermissionKind) -> Result<(), String> {
+    fn delete(&self, origin: &str, kind: PermissionKind) -> Result<(), SitePermissionStoreError> {
         self.0
             .delete_browser_site_permission_raw(origin, kind_text(kind))
-            .map(drop)
-            .map_err(|error| error.to_string())
+            .map(drop)?;
+        Ok(())
     }
 
-    fn clear(&self) -> Result<(), String> {
-        self.0
-            .clear_browser_site_permissions()
-            .map_err(|error| error.to_string())
+    fn clear(&self) -> Result<(), SitePermissionStoreError> {
+        Ok(self.0.clear_browser_site_permissions()?)
     }
 }
 

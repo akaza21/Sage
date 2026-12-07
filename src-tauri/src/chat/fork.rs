@@ -4,10 +4,17 @@ use sage_acp_protocol::{
 };
 use sage_acp_store::store::chat_fork::{ForkSource, fork_source};
 use sage_domain::{chat::ProjectLayoutRequest, project::ProjectTransitionResult};
-use sage_workbench_store::chat::fork::{ChatForkStore, FORK_UNFINISHED, ForkChatError, stale};
+use sage_workbench_store::chat::fork::{ChatForkStore, FORK_UNFINISHED, ForkChatError};
 use tauri::{Manager, State};
 
 use crate::state::AppState;
+
+pub(crate) fn stale(epoch: u64, expected: u64, action: &str) -> Result<(), String> {
+    if epoch != expected || epoch >= 9_007_199_254_740_991 {
+        return Err(format!("Project changed before {action}"));
+    }
+    Ok(())
+}
 
 pub(crate) async fn committed_transition(
     state: &AppState,

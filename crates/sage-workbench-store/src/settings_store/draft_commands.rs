@@ -4,9 +4,9 @@ use sage_db::error::SqliteResultExt;
 
 use super::SettingsStore;
 
-pub const MAX_DRAFT_CATALOGS: usize = 32;
+pub(super) const MAX_DRAFT_CATALOGS: usize = 32;
 
-pub const MAX_DRAFT_CATALOG_BYTES: usize = 384 * 1024;
+pub(super) const MAX_DRAFT_CATALOG_BYTES: usize = 384 * 1024;
 const MAX_KEY_BYTES: usize = 512;
 
 pub(super) fn migrate(connection: &Connection) -> AppResult<()> {

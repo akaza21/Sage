@@ -5,7 +5,6 @@ use std::{
 
 use super::MainWindowRendererReload;
 use crate::state::AppState;
-use crate::workbench::persistence::store::WorkbenchStore;
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 use sage_acp_service::service::{
     RendererRecreationUsage,
@@ -14,6 +13,7 @@ use sage_acp_service::service::{
         RendererRecreationPairError, pair_renderer_recreation_after_observed_reload,
     },
 };
+use sage_workbench_store::workbench::persistence::store::WorkbenchStore;
 
 const START_CAPTURE_WAIT: Duration = Duration::from_secs(30);
 

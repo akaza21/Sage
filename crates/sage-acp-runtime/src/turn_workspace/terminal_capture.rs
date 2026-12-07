@@ -136,8 +136,7 @@ fn pending(connection: &Connection, session: &str) -> Result<Vec<CaptureJob>, St
     Ok(rows
         .into_iter()
         .map(|row| {
-            let baseline_failed =
-                row.baseline_json.as_deref() == Some(super::FAILED_BASELINE_JSON);
+            let baseline_failed = row.baseline_json.as_deref() == Some(super::FAILED_BASELINE_JSON);
             let baseline_pending =
                 row.baseline_json.as_deref() == Some(super::PENDING_BASELINE_JSON);
             CaptureJob {

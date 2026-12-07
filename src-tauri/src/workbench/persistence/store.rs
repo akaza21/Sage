@@ -1,14 +1,6 @@
 use crate::harnesses::HarnessCatalog;
-use sage_core::error::AppResult;
-use sage_db::database::Database;
-use sage_domain::{
-    chat::ProjectLayoutRequest,
-    harness::HarnessDefinition,
-    project::{BootstrapSnapshot, ProjectSwitchRequest},
-};
-use sage_workbench_store::workbench::persistence::store::{
-    HarnessCatalogRestore, WorkbenchStore as StoreWorkbenchStore,
-};
+use sage_domain::harness::HarnessDefinition;
+use sage_workbench_store::workbench::persistence::store::HarnessCatalogRestore;
 
 impl HarnessCatalogRestore for HarnessCatalog {
     fn definitions(&self) -> Vec<HarnessDefinition> {
@@ -32,38 +24,64 @@ impl HarnessCatalogRestore for HarnessCatalog {
     }
 }
 
+#[cfg(test)]
 pub(crate) trait WorkbenchStore {
-    #[cfg(test)]
-    fn bootstrap_snapshot(&self) -> AppResult<BootstrapSnapshot>;
+    fn bootstrap_snapshot(
+        &self,
+    ) -> sage_core::error::AppResult<sage_domain::project::BootstrapSnapshot>;
 
     fn bootstrap_snapshot_with_catalog(
         &self,
         harnesses: &HarnessCatalog,
-    ) -> AppResult<BootstrapSnapshot>;
+    ) -> sage_core::error::AppResult<sage_domain::project::BootstrapSnapshot>;
 
-    fn persist_project_layout(&self, request: &ProjectLayoutRequest) -> AppResult<()>;
+    fn persist_project_layout(
+        &self,
+        request: &sage_domain::chat::ProjectLayoutRequest,
+    ) -> sage_core::error::AppResult<()>;
 
-    fn switch_project(&self, request: &ProjectSwitchRequest) -> AppResult<()>;
+    fn switch_project(
+        &self,
+        request: &sage_domain::project::ProjectSwitchRequest,
+    ) -> sage_core::error::AppResult<()>;
 }
 
-impl WorkbenchStore for Database {
-    #[cfg(test)]
-    fn bootstrap_snapshot(&self) -> AppResult<BootstrapSnapshot> {
-        StoreWorkbenchStore::bootstrap_snapshot_with_catalog(self, &HarnessCatalog::default())
+#[cfg(test)]
+impl WorkbenchStore for sage_db::database::Database {
+    fn bootstrap_snapshot(
+        &self,
+    ) -> sage_core::error::AppResult<sage_domain::project::BootstrapSnapshot> {
+        sage_workbench_store::workbench::persistence::store::WorkbenchStore::bootstrap_snapshot_with_catalog(
+            self,
+            &HarnessCatalog::default(),
+        )
     }
 
     fn bootstrap_snapshot_with_catalog(
         &self,
         harnesses: &HarnessCatalog,
-    ) -> AppResult<BootstrapSnapshot> {
-        StoreWorkbenchStore::bootstrap_snapshot_with_catalog(self, harnesses)
+    ) -> sage_core::error::AppResult<sage_domain::project::BootstrapSnapshot> {
+        sage_workbench_store::workbench::persistence::store::WorkbenchStore::bootstrap_snapshot_with_catalog(
+            self,
+            harnesses,
+        )
     }
 
-    fn persist_project_layout(&self, request: &ProjectLayoutRequest) -> AppResult<()> {
-        StoreWorkbenchStore::persist_project_layout(self, request)
+    fn persist_project_layout(
+        &self,
+        request: &sage_domain::chat::ProjectLayoutRequest,
+    ) -> sage_core::error::AppResult<()> {
+        sage_workbench_store::workbench::persistence::store::WorkbenchStore::persist_project_layout(
+            self, request,
+        )
     }
 
-    fn switch_project(&self, request: &ProjectSwitchRequest) -> AppResult<()> {
-        StoreWorkbenchStore::switch_project(self, request)
+    fn switch_project(
+        &self,
+        request: &sage_domain::project::ProjectSwitchRequest,
+    ) -> sage_core::error::AppResult<()> {
+        sage_workbench_store::workbench::persistence::store::WorkbenchStore::switch_project(
+            self, request,
+        )
     }
 }

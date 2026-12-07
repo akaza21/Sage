@@ -19,10 +19,10 @@ pub(crate) mod title_preferences;
 pub(crate) mod voice;
 
 use crate::state::AppState;
-use crate::workbench::persistence::store::WorkbenchStore;
 use sage_workbench_store::settings_store::{
     EditorSettings, SessionAccessModes, SettingsStore, UiAppearance,
 };
+use sage_workbench_store::workbench::persistence::store::WorkbenchStore;
 
 pub(crate) async fn run_settings<T, E>(
     settings: SettingsStore,

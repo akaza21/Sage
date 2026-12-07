@@ -2,7 +2,7 @@ use sage_workspace::path_glob::DEFAULT_FILES_EXCLUDE;
 
 use super::{SettingKind, SettingSpec, SettingValue};
 
-pub const EDITOR_SETTINGS: &[SettingSpec] = &[
+pub(crate) const EDITOR_SETTINGS: &[SettingSpec] = &[
     SettingSpec {
         key: "editor.fontSize",
         kind: SettingKind::Int {

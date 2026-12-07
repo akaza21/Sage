@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use super::SettingsStore;
 
-pub const MAX_NEW_CHAT_DEFAULT_BYTES: usize = 256;
+pub(super) const MAX_NEW_CHAT_DEFAULT_BYTES: usize = 256;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -51,7 +51,7 @@ fn admitted_value(field: &str, value: Option<&str>) -> AppResult<()> {
     Ok(())
 }
 
-pub fn admitted_new_chat_defaults(value: &NewChatDefaults) -> AppResult<()> {
+pub(super) fn admitted_new_chat_defaults(value: &NewChatDefaults) -> AppResult<()> {
     admitted_value("harness", value.harness_id.as_deref())?;
     admitted_value("model", value.model_id.as_deref())?;
     admitted_value("effort", value.effort.as_deref())?;

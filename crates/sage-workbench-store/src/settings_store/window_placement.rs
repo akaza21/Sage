@@ -5,9 +5,9 @@ use serde::{Deserialize, Serialize};
 
 use super::SettingsStore;
 
-pub const MIN_WINDOW_WIDTH: u32 = 320;
-pub const MIN_WINDOW_HEIGHT: u32 = 240;
-pub const MAX_WINDOW_DIM: u32 = 16_384;
+pub(super) const MIN_WINDOW_WIDTH: u32 = 320;
+pub(super) const MIN_WINDOW_HEIGHT: u32 = 240;
+pub(super) const MAX_WINDOW_DIM: u32 = 16_384;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

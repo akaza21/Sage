@@ -320,7 +320,7 @@ pub fn list(database: &Database) -> AppResult<Vec<ProjectListItem>> {
         JOIN {} owned ON owned.project_id=p.id AND owned.id=c.id
         LEFT JOIN workbench_tabs w ON w.id=c.id
         ORDER BY (p.id IS (SELECT active_project_id FROM app_state WHERE singleton=1)) DESC,c.updated_at DESC,c.id
-        LIMIT ?1", crate::project_registry::CHAT_FINISHED_AT, visible_chat_set())).db()?;
+        LIMIT ?1", crate::chat_queries::CHAT_FINISHED_AT, visible_chat_set())).db()?;
     let rows = select
         .query_map([MAX_UNSCOPED_CHATS], |row| {
             let chat_id: String = row.get(2)?;

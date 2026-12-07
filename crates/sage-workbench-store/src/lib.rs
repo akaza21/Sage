@@ -1,3 +1,5 @@
+#![warn(unreachable_pub)]
+
 pub mod chat;
 pub mod chat_queries;
 pub mod chat_queue;

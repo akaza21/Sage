@@ -146,6 +146,20 @@ pub fn child_thread_parent_id(
         .optional()?)
 }
 
+pub fn turn_client_intent_id(
+    connection: &Connection,
+    session_id: &str,
+    turn_id: &str,
+) -> Result<Option<String>, StoreError> {
+    Ok(connection
+        .query_row(
+            "SELECT client_intent_id FROM turns WHERE session_id=?1 AND id=?2",
+            params![session_id, turn_id],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
 pub fn terminal_visible_turn_intent(
     connection: &Connection,
     project_id: &str,

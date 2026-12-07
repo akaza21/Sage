@@ -255,7 +255,12 @@ export function testDoubleStructErrors(
 const crateRustSourcePath = /^crates\/[^/]+\/src\/.+\.rs$/u;
 const rustFnDecl =
   /\b(?:pub(?:\s*\([^)]*\))?\s+)?(?:default\s+)?(?:const\s+)?(?:async\s+)?(?:unsafe\s+)?(?:extern(?:\s+[^\s{;]+)?\s+)?fn\s+(?:r#)?(\w+)/gu;
-const untypedErrs = new Set(["String", "std::string::String", "()"]);
+const untypedErrs = new Set([
+  "String",
+  "std::string::String",
+  "alloc::string::String",
+  "()",
+]);
 
 function findUntypedResultError(ret) {
   for (const m of ret.matchAll(/\bResult\s*</gu)) {
@@ -263,13 +268,19 @@ function findUntypedResultError(ret) {
     let depth = 1;
     let comma = -1;
     for (; i < ret.length && depth > 0; i += 1) {
-      if ("<([".includes(ret[i])) depth += 1;
-      else if (">)]".includes(ret[i])) depth -= 1;
-      else if (ret[i] === "," && depth === 1 && comma < 0) comma = i;
+      const ch = ret[i];
+      if ("<([".includes(ch)) depth += 1;
+      else if (ch === ")" || ch === "]" || (ch === ">" && ret[i - 1] !== "-"))
+        depth -= 1;
+      else if (ch === "," && depth === 1 && comma < 0) comma = i;
     }
     const err =
       depth === 0 && comma >= 0
-        ? ret.slice(comma + 1, i - 1).replace(/\s+/gu, "")
+        ? ret
+            .slice(comma + 1, i - 1)
+            .replace(/\s+/gu, "")
+            .replace(/,$/u, "")
+            .replace(/^::/u, "")
         : "";
     if (untypedErrs.has(err)) return err;
   }

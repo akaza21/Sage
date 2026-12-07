@@ -198,11 +198,12 @@ impl HarnessCatalog {
 #[cfg(test)]
 mod tests {
     use super::super::test_support::by_id;
-    use crate::{harnesses::HarnessCatalog, project_registry::create::ProjectCreateStore};
+    use crate::harnesses::HarnessCatalog;
     use sage_acp_core::harness_discovery::InstalledHarness;
     use sage_acp_store::store::legacy_welcome::SIMULATOR_ID;
     use sage_binding_codex::{CodexBindingRegistration, CodexHostPresence};
     use sage_domain::harness::{HarnessInstallState, HarnessTransport};
+    use sage_workbench_store::project_registry::create::ProjectCreateStore;
 
     #[test]
     fn curated_harnesses_carry_their_brand_and_others_have_none() {

@@ -261,7 +261,7 @@ mod tests {
 
     #[test]
     fn sync_queries_use_indexed_range_scans_instead_of_full_item_scans() {
-        let database = crate::database::open_database(Path::new(":memory:")).unwrap();
+        let database = crate::test_db::open_database(Path::new(":memory:")).unwrap();
         let connection = database.connection();
         let cold = plan(&connection, COLD_START_ITEMS_SQL, 1);
         let edited = plan(&connection, EDITED_ITEMS_SQL, 3);
@@ -293,7 +293,7 @@ mod tests {
     fn incremental_sync_indexes_items_edited_after_the_watermark() {
         let root = std::env::temp_dir().join(format!("sage-fts-edit-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
-        let database = crate::database::open_database(Path::new(":memory:")).unwrap();
+        let database = crate::test_db::open_database(Path::new(":memory:")).unwrap();
         let project = database.create_project_with_chat(&root).unwrap();
         let chat_id = database
             .bootstrap_snapshot()

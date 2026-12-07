@@ -13,7 +13,7 @@ use super::SettingsStore;
 use sage_workspace::path_glob::{MAX_GLOBS, valid_path_glob};
 
 mod specs;
-pub use specs::EDITOR_SETTINGS;
+pub(super) use specs::EDITOR_SETTINGS;
 
 const ROW_VERSION: i64 = 1;
 
@@ -60,7 +60,7 @@ impl PartialEq<SettingValue> for EditorValue {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub enum SettingKind {
+pub(super) enum SettingKind {
     Bool,
 
     Int {
@@ -76,7 +76,7 @@ pub enum SettingKind {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub struct SettingSpec {
+pub(super) struct SettingSpec {
     pub key: &'static str,
     pub kind: SettingKind,
     pub default: SettingValue,

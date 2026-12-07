@@ -5,7 +5,7 @@ use sage_db::error::SqliteResultExt;
 use super::SettingsStore;
 use sage_acp_protocol::access_mode::SessionAccessMode;
 
-pub const MAX_CHAT_ACCESS_CHOICES: usize = 256;
+pub(super) const MAX_CHAT_ACCESS_CHOICES: usize = 256;
 
 pub const ACCESS_CONFIRMATION_MILLIS: i64 = 120_000;
 

@@ -1,7 +1,7 @@
 pub mod create;
 mod local;
 mod rail;
-pub use rail::{CHAT_FINISHED_AT, MAX_RAIL_CHATS, rail_chat_ids};
+pub use rail::{MAX_RAIL_CHATS, rail_chat_ids};
 use sage_db::error::SqliteResultExt;
 pub mod seed;
 

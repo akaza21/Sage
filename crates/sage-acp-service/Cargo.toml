@@ -15,7 +15,7 @@ workspace = true
 
 [dependencies]
 base64.workspace = true
-rusqlite.workspace = true
+rusqlite = { workspace = true, optional = true }
 sage-acp-core.workspace = true
 sage-acp-protocol.workspace = true
 sage-acp-runtime.workspace = true
@@ -49,6 +49,7 @@ uuid.workspace = true
 windows-sys.workspace = true
 
 [dev-dependencies]
+rusqlite.workspace = true
 sage-acp-core = { workspace = true, features = ["test-support"] }
 sage-acp-protocol = { workspace = true, features = ["test-support"] }
 sage-acp-runtime = { workspace = true, features = ["test-support"] }
@@ -74,6 +75,7 @@ e2e = [
     "sage-binding-pi/e2e",
 ]
 fixture = [
+    "dep:rusqlite",
     "dep:sage-test-fixtures",
     "sage-acp-core/fixture",
     "sage-acp-protocol/fixture",
@@ -90,4 +92,5 @@ test-support = [
     "sage-acp-runtime/test-support",
     "sage-acp-store/test-support",
     "sage-binding-codex/test-support",
+    "sage-db/test-support",
 ]

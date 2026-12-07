@@ -7,6 +7,11 @@ const SHELL_CRATE = "sage";
 const TEST_FIXTURES_CRATE = "sage-test-fixtures";
 const RUNTIME_CRATE = "sage-acp-runtime";
 const WORKBENCH_STORE_CRATE = "sage-workbench-store";
+const NO_DIRECT_SQL_CRATES = new Set([
+  SHELL_CRATE,
+  RUNTIME_CRATE,
+  "sage-acp-service",
+]);
 const BINDING_PREFIX = "sage-binding-";
 const BINDING_FORBIDDEN_UPWARD = new Set([
   "sage-acp-store",
@@ -104,6 +109,16 @@ export function workspaceLayeringErrors(
       if (dep.name === TEST_FIXTURES_CRATE && !dep.optional) {
         errors.push(
           `${pkg.name} may not take a non-optional normal dependency on ${TEST_FIXTURES_CRATE}.`,
+        );
+      }
+
+      if (
+        NO_DIRECT_SQL_CRATES.has(pkg.name) &&
+        dep.name === "rusqlite" &&
+        !dep.optional
+      ) {
+        errors.push(
+          `${pkg.name} may not take a non-optional normal dependency on rusqlite (route SQL through sage-acp-store or sage-workbench-store).`,
         );
       }
 

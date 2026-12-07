@@ -6,7 +6,7 @@ use sage_db::error::SqliteResultExt;
 
 use super::SettingsStore;
 
-pub const MAX_STARRED_MODELS_PER_BINDING: i64 = 50;
+pub(super) const MAX_STARRED_MODELS_PER_BINDING: i64 = 50;
 const MAX_BINDING_ID_BYTES: usize = 256;
 const MAX_MODEL_ID_BYTES: usize = 512;
 const MAX_TOTAL_ROWS: i64 = 500;

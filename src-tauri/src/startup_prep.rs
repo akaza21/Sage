@@ -3,7 +3,8 @@ use std::{fs, path::PathBuf, time::Instant};
 use sage_core::error::{AppError, AppResult};
 use sage_db::database::Database;
 
-use crate::{launch_profile::LaunchProfile, launch_trace, settings_store::SettingsStore};
+use crate::{launch_profile::LaunchProfile, launch_trace};
+use sage_workbench_store::settings_store::SettingsStore;
 
 pub(crate) struct ParallelStores {
     pub database: AppResult<Database>,

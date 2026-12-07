@@ -6,7 +6,6 @@ pub(crate) mod search;
 use sage_core::error::{AppError, AppResult};
 use tauri::State;
 
-use crate::workbench::persistence::store::WorkbenchStore;
 use crate::{
     commands::editor::resource::build_lightweight_bootstrap_snapshot,
     preview_lifecycle::on_committed_project_transition_epoch, state::AppState,
@@ -21,6 +20,7 @@ use sage_workbench_store::chat::lifecycle::create::ChatCreateStore;
 use sage_workbench_store::chat::move_chat::ChatMoveStore;
 use sage_workbench_store::chat::pin::ChatPinStore;
 use sage_workbench_store::project_registry::ProjectRegistryStore;
+use sage_workbench_store::workbench::persistence::store::WorkbenchStore;
 
 const MAX_TRANSITION_EPOCH: u64 = 9_007_199_254_740_991;
 

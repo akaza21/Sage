@@ -10,6 +10,7 @@ use sage_core::limits::{ECHOED_PROMPT_IMAGE_TOTAL_BYTES, PROMPT_IMAGE_TOTAL_BYTE
 
 use super::BindingRegistry;
 
+pub use sage_binding_acp::custom_executable::ExecutableRefusal;
 pub use sage_binding_codex::CodexAdmissionUnavailable;
 
 pub fn canonical_access_binding_key(binding_id: &str) -> &str {
@@ -38,10 +39,8 @@ pub fn requires_prompt_image_echo_fit(binding_id: &str) -> bool {
     binding_id == sage_binding_codex::CODEX_BINDING_ID
 }
 
-pub fn check_custom_acp_executable(path: &Path) -> Result<(), String> {
-    sage_binding_acp::custom_executable::check_custom_executable(path)
-        .map(drop)
-        .map_err(|refusal| refusal.message())
+pub fn check_custom_acp_executable(path: &Path) -> Result<(), ExecutableRefusal> {
+    sage_binding_acp::custom_executable::check_custom_executable(path).map(drop)
 }
 
 pub fn known_commands(id: &str) -> Option<fn() -> &'static KnownCommandTable> {

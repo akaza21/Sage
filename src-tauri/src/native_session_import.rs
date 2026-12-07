@@ -1,6 +1,9 @@
 use tauri::{Manager, State};
 
-use crate::{chat::fork::committed_transition, state::AppState};
+use crate::{
+    chat::fork::{committed_transition, stale},
+    state::AppState,
+};
 use sage_acp_protocol::{
     contract::{SageChatId, SageProjectId},
     intent::ExternalId,
@@ -8,7 +11,7 @@ use sage_acp_protocol::{
 use sage_acp_service::service::{ImportLister, ImportedHistory, ListedSessions};
 use sage_acp_store::store::native_import::imported_session;
 use sage_domain::{chat::ProjectLayoutRequest, project::ProjectTransitionResult};
-use sage_workbench_store::{chat::fork::stale, native_session_import::ImportChatStore};
+use sage_workbench_store::native_session_import::ImportChatStore;
 
 const MAX_CURSOR_BYTES: usize = 1024;
 const IMPORT_UNFINISHED: &str = "The session did not open; try again";

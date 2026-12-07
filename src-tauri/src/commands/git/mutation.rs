@@ -113,11 +113,11 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
-    use crate::project_registry::create::ProjectCreateStore;
     use crate::state::AppState;
     use crate::workbench::persistence::store::WorkbenchStore;
     use sage_domain::file_operations::{GitFileMutationAction, GitFileMutationRequest};
     use sage_git::test_fixture::git;
+    use sage_workbench_store::project_registry::create::ProjectCreateStore;
     use sage_workspace::Workspace;
 
     fn hold_staging_of_new_file(root: &Path) {

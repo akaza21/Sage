@@ -12,7 +12,8 @@ pub use session::{
     ChatIntentSnapshotRow, DurableSessionRow, chat_intent_snapshot_row, chat_projection_revision,
     durable_session_row, external_session_capabilities_json, pending_permission_payload_json,
     retry_origin_row, session_binding_and_external, session_capabilities_by_id,
-    session_latest_runtime_epoch, session_rewind_meta,
+    session_latest_runtime_epoch, session_max_runtime_epoch, session_rewind_meta,
+    session_runtime_has_completed_turn,
 };
 
 pub fn visible_text_item_payload(

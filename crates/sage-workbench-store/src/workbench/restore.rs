@@ -188,7 +188,7 @@ fn load_tabs(
          LEFT JOIN chats c ON c.project_id = ct.project_id AND c.id = ct.chat_id
          WHERE w.project_id = ?1
          ORDER BY w.position LIMIT ?2",
-        crate::project_registry::CHAT_FINISHED_AT
+        crate::chat_queries::CHAT_FINISHED_AT
     ))
         .db()?;
     let rows = statement

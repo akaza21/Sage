@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::SettingsStore;
 
-pub const MAX_AGENT_CHAT_SPLITS: usize = 32;
+pub(super) const MAX_AGENT_CHAT_SPLITS: usize = 32;
 const MIN_SPLIT_PERCENT: u8 = 30;
 const MAX_SPLIT_PERCENT: u8 = 70;
 const MAX_ID_BYTES: usize = 512;

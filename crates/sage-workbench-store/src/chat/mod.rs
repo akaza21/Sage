@@ -1,5 +1,6 @@
 pub mod archive;
 pub mod fork;
+pub mod id;
 pub mod lifecycle;
 pub mod move_chat;
 pub mod pin;

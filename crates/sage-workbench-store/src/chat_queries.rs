@@ -2,6 +2,27 @@ use rusqlite::{OptionalExtension, params};
 use sage_core::error::AppResult;
 use sage_db::{database::Database, error::SqliteResultExt};
 
+macro_rules! chat_latest_turn {
+    ($column:literal) => {
+        concat!(
+            "(SELECT t.",
+            $column,
+            " FROM turns t
+           WHERE t.session_id = (SELECT s.id FROM agent_sessions s
+             WHERE s.project_id = c.project_id AND s.chat_id = c.id
+               AND EXISTS(SELECT 1 FROM turns present WHERE present.session_id = s.id AND ",
+            sage_acp_store::store::turn_undo::visible_turn!("present.session_id", "present.id"),
+            ")
+             ORDER BY s.ordinal DESC, s.id DESC LIMIT 1) AND ",
+            sage_acp_store::store::turn_undo::visible_turn!("t.session_id", "t.id"),
+            "
+           ORDER BY t.ordinal DESC, t.id DESC LIMIT 1)"
+        )
+    };
+}
+
+pub const CHAT_FINISHED_AT: &str = chat_latest_turn!("terminal_at");
+
 pub fn chat_exists(database: &Database, project_id: &str, chat_id: &str) -> AppResult<bool> {
     database
         .connection()
@@ -139,6 +160,22 @@ pub fn chat_is_live_in_active_project(
             |row| row.get::<_, bool>(0),
         )
         .unwrap_or(false)
+}
+
+pub fn chat_title(
+    database: &Database,
+    project_id: &str,
+    chat_id: &str,
+) -> AppResult<Option<String>> {
+    database
+        .connection()
+        .query_row(
+            "SELECT title FROM chats WHERE project_id=?1 AND id=?2",
+            params![project_id, chat_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .db()
 }
 
 pub fn chat_tab_attached_at(

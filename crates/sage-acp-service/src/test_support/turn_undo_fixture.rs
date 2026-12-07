@@ -1,8 +1,8 @@
-use rusqlite::params;
 use sage_acp_protocol::contract::{
     RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId,
 };
 use sage_acp_store::store::StoreError;
+use sage_db::rusqlite::params;
 
 use super::ProjectCreateStore;
 use super::WorkbenchStore;

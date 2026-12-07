@@ -1,8 +1,8 @@
 use std::path::Path;
 
-use rusqlite::{OptionalExtension, params};
 use sage_acp_store::project_seed;
 use sage_core::{error::AppResult, time::now_millis};
+use sage_db::rusqlite::{OptionalExtension, params};
 use sage_db::{database::Database, error::SqliteResultExt};
 use sage_domain::{
     chat::{ProjectLayoutRequest, WorkbenchTab},

@@ -6,7 +6,6 @@ use std::path::PathBuf;
 
 use sage_core::error::{AppError, AppResult};
 
-use crate::workbench::persistence::store::WorkbenchStore;
 use crate::{
     browser::BrowserState, commands::editor::resource::build_bootstrap_snapshot,
     preview_lifecycle::on_committed_project_transition_epoch, state::AppState,
@@ -19,6 +18,7 @@ use sage_domain::{
     project::{ProjectSwitchRequest, ProjectTransitionResult},
 };
 use sage_workbench_store::project_registry::ProjectRegistryStore;
+use sage_workbench_store::workbench::persistence::store::WorkbenchStore;
 use tauri::{AppHandle, State, Window};
 use tauri_plugin_dialog::DialogExt;
 use tracing::info;

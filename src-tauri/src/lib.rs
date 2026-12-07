@@ -34,7 +34,6 @@ use sage_acp_store::project_migration;
 #[cfg(test)]
 mod project_migration_tests;
 mod project_registry;
-mod session_events;
 mod settings_store;
 mod side_chat;
 mod startup;

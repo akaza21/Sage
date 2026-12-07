@@ -34,17 +34,13 @@ pub(super) fn cancel_for_turn(
     session: &SageAgentSessionId,
     turn_id: &sage_acp_protocol::contract::SageTurnId,
 ) {
-    let intent: Option<String> = state
-        .database
-        .connection()
-        .query_row(
-            "SELECT client_intent_id FROM turns WHERE session_id=?1 AND id=?2",
-            rusqlite::params![session.as_str(), turn_id.as_str()],
-            |row| row.get(0),
-        )
-        .optional()
-        .ok()
-        .flatten();
+    let intent = sage_acp_store::store::queries::turn_client_intent_id(
+        &state.database.connection(),
+        session.as_str(),
+        turn_id.as_str(),
+    )
+    .ok()
+    .flatten();
     if let Some(intent) = intent {
         turn_workspace::cancel_background_capture(session.as_str(), &intent);
     }

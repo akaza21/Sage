@@ -6,7 +6,7 @@ use sage_domain::project::{AgentRailChat, ProjectListItem};
 
 use sage_project::MAX_PROJECTS;
 
-pub const MAX_AGENT_RAIL_CHATS_PER_PROJECT: i64 = 8;
+pub(super) const MAX_AGENT_RAIL_CHATS_PER_PROJECT: i64 = 8;
 
 const RAIL_RECENCY_ORDER: &str =
     "w.pinned DESC, COALESCE(c.updated_at, w.updated_at, 0) DESC, w.position, w.id";
@@ -101,31 +101,11 @@ type RailChatRow = (
     Option<i64>,
 );
 
-macro_rules! chat_latest_turn {
-    ($column:literal) => {
-        concat!(
-            "(SELECT t.",
-            $column,
-            " FROM turns t
-           WHERE t.session_id = (SELECT s.id FROM agent_sessions s
-             WHERE s.project_id = c.project_id AND s.chat_id = c.id
-               AND EXISTS(SELECT 1 FROM turns present WHERE present.session_id = s.id AND ",
-            sage_acp_store::store::turn_undo::visible_turn!("present.session_id", "present.id"),
-            ")
-             ORDER BY s.ordinal DESC, s.id DESC LIMIT 1) AND ",
-            sage_acp_store::store::turn_undo::visible_turn!("t.session_id", "t.id"),
-            "
-           ORDER BY t.ordinal DESC, t.id DESC LIMIT 1)"
-        )
-    };
-}
-
-pub const CHAT_FINISHED_AT: &str = chat_latest_turn!("terminal_at");
-
 fn rail_chat_columns() -> String {
+    let finished_at = crate::chat_queries::CHAT_FINISHED_AT;
     format!(
         "SELECT w.id, w.title, w.pinned, w.position, w.status,
-                COALESCE(c.updated_at, w.updated_at), {CHAT_FINISHED_AT}
+                COALESCE(c.updated_at, w.updated_at), {finished_at}
          {RAIL_CHAT_TABS} AND w.project_id = ?1"
     )
 }

@@ -1,10 +1,10 @@
 use serde_json::{Value, json};
 
 use super::HarnessCatalog;
-use crate::settings_store::SettingsStore;
 use sage_acp_core::command_list::{
     AvailableCommand, CommandDispatch, placement::KnownCommandTable,
 };
+use sage_workbench_store::settings_store::SettingsStore;
 
 const NO_PROJECT: &str = "";
 

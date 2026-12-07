@@ -219,13 +219,12 @@ impl AcpService {
     }
 
     pub fn session_binding_id(&self, owner: &RuntimeOwner) -> Option<String> {
-        let conn = self.database.connection();
-        conn.query_row(
-            "SELECT binding_id FROM agent_sessions WHERE id = ?1",
-            [owner.session_id.as_str()],
-            |row| row.get::<_, String>(0),
+        sage_acp_store::store::queries::session_binding_id(
+            &self.database.connection(),
+            owner.session_id.as_str(),
         )
         .ok()
+        .flatten()
     }
 
     pub fn update_session_usage(
@@ -311,11 +310,9 @@ impl AcpService {
             if !matches!(cell.state(), UsageState::Usage { .. }) {
                 continue;
             }
-            if let Ok(binding_id) = conn.query_row(
-                "SELECT binding_id FROM agent_sessions WHERE id = ?1",
-                [owner.session_id.as_str()],
-                |row| row.get::<_, String>(0),
-            ) {
+            if let Ok(Some(binding_id)) =
+                sage_acp_store::store::queries::session_binding_id(&conn, owner.session_id.as_str())
+            {
                 refreshed.insert(binding_id);
             }
         }

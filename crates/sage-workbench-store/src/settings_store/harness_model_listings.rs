@@ -5,7 +5,7 @@ use sage_domain::harness::ModelOption;
 
 use super::SettingsStore;
 
-pub const MAX_REMEMBERED_LISTINGS: i64 = 16;
+pub(super) const MAX_REMEMBERED_LISTINGS: i64 = 16;
 const MAX_LISTING_BYTES: usize = 64 * 1024;
 const MAX_HARNESS_ID_BYTES: usize = 256;
 
