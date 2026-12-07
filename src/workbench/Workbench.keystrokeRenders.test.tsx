@@ -64,7 +64,7 @@ vi.mock("./TitleBar", async (original) => {
 });
 vi.mock("./StatusBar", async (original) => {
   const module = await original<typeof StatusBarModule>();
-  return { StatusBar: profiled("StatusBar", module.StatusBar) };
+  return { ...module, StatusBar: profiled("StatusBar", module.StatusBar) };
 });
 vi.mock("./RightSidebar", async (original) => {
   const module = await original<typeof RightSidebarModule>();

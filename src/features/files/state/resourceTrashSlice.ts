@@ -3,15 +3,16 @@ import { sameOrDescendantResource } from "../../../domain/resourceIdentity";
 import type { ResourceRef, TrashResourceKind } from "../../../domain/workbench";
 import type { validateResourceTrashResult } from "../resourceTrashContract";
 import { getWorkbenchPorts } from "../../../ports/workbenchRuntime";
+import { nextProjectGeneration } from "../../../app/projectIntent";
+import { withoutResourceHierarchy } from "../../../app/resourceStateHelpers";
+import type { WorkbenchState } from "../../../app/storeTypes";
+import type { ResourceTrashSlice } from "./types";
+
 export function trashName(): "Recycle Bin" | "Trash" {
   if (typeof navigator === "undefined") return "Trash";
   const platform = navigator.platform || navigator.userAgent;
   return /^win|windows/i.test(platform) ? "Recycle Bin" : "Trash";
 }
-import { nextProjectGeneration } from "../../../app/projectIntent";
-import { withoutResourceHierarchy } from "../../../app/resourceStateHelpers";
-import type { WorkbenchState } from "../../../app/storeTypes";
-import type { ResourceTrashSlice } from "./types";
 
 const hasOpenResource = (s: WorkbenchState, source: ResourceRef) =>
   s.tabs.some(

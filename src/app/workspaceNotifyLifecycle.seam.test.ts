@@ -860,8 +860,7 @@ describe("live Project workspace notify bind", () => {
       },
       { rootId: "root-a", relativePath: "" },
     );
-    await Promise.resolve();
-    await Promise.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(listDirectory).toHaveBeenCalledTimes(8);
     expect(maxInFlight).toBe(8);
     const firstBatch = finishers.splice(0);
@@ -958,10 +957,8 @@ describe("live Project workspace notify bind", () => {
         ),
       ),
     );
-    // All rebound invalidations have reached admission, with no free slot.
-    // This makes the following absence assertion independent of microtasks.
-    await Promise.resolve();
-    await Promise.resolve();
+    // Flush queued rebound invalidations past microtasks while all 8 slots are held.
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(listDirectory).toHaveBeenCalledTimes(8);
     expect(maxInFlight).toBe(8);
     const firstBatch = finishers.splice(0);

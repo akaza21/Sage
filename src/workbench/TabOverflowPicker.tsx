@@ -43,17 +43,21 @@ export function TabOverflowPicker({
         const folder = path.includes("/")
           ? path.slice(0, path.lastIndexOf("/"))
           : "";
-        const subtitle = [
-          tab.kind === "diff" ? "Diff" : "",
-          folder,
-          tab.dirty ? "Unsaved changes" : "",
-        ]
-          .filter(Boolean)
-          .join(" · ");
         return {
           id: tab.id,
           label: tab.title,
-          subtitle: subtitle || undefined,
+          labelNode: (
+            <span className="tab-overflow-picker__title">
+              {tab.title}
+              {tab.dirty ? (
+                <span className="tab__dirty" title="Unsaved changes" />
+              ) : null}
+              {tab.kind === "diff" ? (
+                <span className="tab__kind-tag">Diff</span>
+              ) : null}
+            </span>
+          ),
+          subtitle: folder || undefined,
           searchText: `${tab.title} ${path} ${tab.kind}`,
           leadingNode: tabIcon(tab, path),
           trailingAction: tab.pinned
@@ -79,10 +83,18 @@ export function TabOverflowPicker({
     allTabs,
   );
 
+  const dismiss = () => {
+    setDraft("");
+    setQuery("");
+    onDismiss();
+  };
+
   return (
     <SearchablePickerPopover
       id={pickerId}
+      activeFallback="first"
       ariaLabel="Open tabs"
+      dismissOnTab={false}
       popoverRole="dialog"
       popoverClassName="tab-overflow-picker popup-material"
       candidates={candidates}
@@ -92,7 +104,7 @@ export function TabOverflowPicker({
       setDraft={setDraft}
       query={query}
       onQueryChange={setQuery}
-      close={onDismiss}
+      close={dismiss}
       focusMoved={() => false}
       keyboardOpen={false}
       menuAppearance

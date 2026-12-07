@@ -6,6 +6,7 @@ import { PickerLogo } from "./PickerLogo";
 export interface SearchablePickerOption {
   id: string;
   label: string;
+  labelNode?: ReactNode;
   subtitle?: string;
   /** Optional haystack used for filtering; defaults to `label`. */
   searchText?: string;
@@ -83,7 +84,7 @@ export const PickerOption = memo(function PickerOption({
         </span>
       ) : null}
       <span className="searchable-picker__option-copy">
-        <span>{candidate.label}</span>
+        <span>{candidate.labelNode ?? candidate.label}</span>
         {candidate.subtitle ? (
           <span className="searchable-picker__subtitle">
             {candidate.subtitle}

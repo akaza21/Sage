@@ -191,58 +191,19 @@
   white-space: nowrap;
 }
 
+.tab-overflow-picker.searchable-picker__popover.searchable-picker__popover--menu,
 .tab-overflow-picker.menu-popover {
   display: flex;
   flex-direction: column;
   width: min(340px, calc(100vw - 24px));
+  max-width: min(340px, calc(100vw - 24px));
   max-height: min(420px, calc(100vh - 96px));
   padding: var(--space-2);
   gap: var(--space-2);
 }
 
-.tab-overflow-picker__search .input {
-  width: 100%;
-  min-height: var(--control-height-compact);
-  font-size: var(--font-size-xs);
-}
-
-.tab-overflow-picker__list {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  min-height: 0;
-  overflow: auto;
-  gap: 2px;
-}
-
-.tab-overflow-picker__row {
-  display: flex;
-  align-items: center;
-  border-radius: var(--radius-sm);
-}
-
-.tab-overflow-picker__row--highlighted,
-.tab-overflow-picker__row:hover {
-  background: var(--color-fill-hover);
-}
-
-.tab-overflow-picker__row--active {
-  background: var(--color-row-selected);
-}
-
-.tab-overflow-picker__select {
-  display: flex;
-  flex: 1 1 auto;
-  min-width: 0;
-  align-items: center;
-  gap: var(--space-2);
-  padding: 5px var(--space-2);
-  border: 0;
-  background: transparent;
-  color: var(--color-text-primary);
-  font-size: var(--font-size-xs);
-  text-align: left;
-  cursor: pointer;
+.tab-overflow-picker.searchable-picker__popover > [role="listbox"] {
+  max-height: min(320px, calc(100vh - 180px));
 }
 
 .tab-overflow-picker__title {
@@ -252,24 +213,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.tab-overflow-picker__close {
-  display: inline-grid;
-  width: 24px;
-  height: 24px;
-  flex: none;
-  place-items: center;
-  border: 0;
-  border-radius: var(--radius-sm);
-  color: var(--color-text-muted);
-  background: transparent;
-  cursor: pointer;
-}
-
-.tab-overflow-picker__close:hover {
-  color: var(--color-text-primary);
-  background: var(--color-fill-soft);
 }
 
 .tab-overflow-picker__footer {

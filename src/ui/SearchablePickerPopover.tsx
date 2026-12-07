@@ -26,12 +26,14 @@ function optionId(prefix: string, id: string) {
 }
 
 export function SearchablePickerPopover({
+  activeFallback = "none",
   ariaLabel,
   children,
   trailing,
   popoverRole = "none",
   candidates,
   close,
+  dismissOnTab = true,
   draft,
   query,
   onQueryChange,
@@ -57,12 +59,14 @@ export function SearchablePickerPopover({
   stateTitle,
   triggerRef,
 }: {
+  activeFallback?: "first" | "none";
   ariaLabel: string;
   children?: ReactNode;
   trailing?: ReactNode;
   popoverRole?: "dialog" | "none";
   candidates: readonly SearchablePickerOption[];
   close: (reason?: MenuDismissReason) => void;
+  dismissOnTab?: boolean;
   draft: string;
   query: string;
   onQueryChange: (query: string) => void;
@@ -115,7 +119,7 @@ export function SearchablePickerPopover({
         .map((candidate) => candidate.id),
     [rendered],
   );
-  const option = useActiveOption(selectableIds, "none");
+  const option = useActiveOption(selectableIds, activeFallback);
   const setActiveId = option.setActiveId;
   const activateFromPointer = useCallback(
     (id: string) => {
@@ -176,7 +180,8 @@ export function SearchablePickerPopover({
       event.preventDefault();
       event.stopPropagation();
       close("escape");
-    } else if (key === "Tab") {
+      triggerRef.current?.focus();
+    } else if (key === "Tab" && dismissOnTab) {
       if (portalTarget !== "document") {
         flushSync(() => close("tab"));
         triggerRef.current?.focus();
@@ -287,11 +292,11 @@ export function SearchablePickerPopover({
           );
           if (!candidate.trailingAction) return optionNode;
           return (
-            <div key={candidate.id} className="tab-overflow-picker__row">
+            <div key={candidate.id} className="searchable-picker__row">
               {optionNode}
               <button
                 type="button"
-                className="tab-overflow-picker__close"
+                className="searchable-picker__row-action"
                 aria-label={candidate.trailingAction.label}
                 onClick={candidate.trailingAction.onAction}
               >
