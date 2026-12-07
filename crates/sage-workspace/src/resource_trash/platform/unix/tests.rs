@@ -446,7 +446,7 @@ fn the_workspace_moves_a_file_to_the_trash_and_confirms_it_from_the_listing() {
 #[test]
 fn a_file_goes_to_the_system_trash_and_arrives_as_the_held_source() {
     let fixture = Fixture::new();
-    let name = format!("sage-trash-test-{}.txt", Uuid::new_v4());
+    let name = format!("sage-trash-test-{}.txt", uuid::Uuid::new_v4());
     fs::write(fixture.root.join("src").join(&name), "preserve\n").unwrap();
 
     let (result, started) = fixture.recycle(&name, TrashResourceKind::File);

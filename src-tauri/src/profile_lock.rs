@@ -147,7 +147,8 @@ mod tests {
 
     impl TestDir {
         fn new() -> Self {
-            Self(sage_test_support::temp_dir::TestTempDir::new(
+            Self(sage_test_support::temp_dir::TestTempDir::new_in(
+                &sage_test_support::test_paths::temp_dir(),
                 "sage-profile-lock",
             ))
         }

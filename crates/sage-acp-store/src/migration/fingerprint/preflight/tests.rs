@@ -27,7 +27,8 @@ fn a_checkpointed_newer_profile_is_refused_before_recovery_beside_a_nonempty_wal
 }
 
 fn refuses_newer_profile_untouched(with_wal: bool) {
-    let directory = TestDir(sage_test_support::temp_dir::TestTempDir::new(
+    let directory = TestDir(sage_test_support::temp_dir::TestTempDir::new_in(
+        &sage_test_support::test_paths::temp_dir(),
         "sage-newer-profile",
     ));
     let path = directory.0.join("sage.db");
@@ -326,7 +327,8 @@ fn wal_startup_reuses_one_bounded_snapshot_and_reads_committed_data() {
 }
 
 fn test_directory() -> TestDir {
-    let directory = TestDir(sage_test_support::temp_dir::TestTempDir::new(
+    let directory = TestDir(sage_test_support::temp_dir::TestTempDir::new_in(
+        &sage_test_support::test_paths::temp_dir(),
         "sage-preflight",
     ));
     // Startup always owns this lock; create it before byte-for-byte snapshots.

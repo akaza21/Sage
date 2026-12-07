@@ -15,7 +15,10 @@ struct TwoRootProject {
 
 impl TwoRootProject {
     fn new() -> Self {
-        let base = sage_test_support::temp_dir::TestTempDir::new("sage-git-command");
+        let base = sage_test_support::temp_dir::TestTempDir::new_in(
+            &sage_test_support::test_paths::temp_dir(),
+            "sage-git-command",
+        );
         let root_a = base.join("repo-a");
         let root_b = base.join("repo-b");
         for root in [&root_a, &root_b] {

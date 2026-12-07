@@ -21,7 +21,10 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let base = sage_test_support::temp_dir::TestTempDir::new("sage-checkout");
+        let base = sage_test_support::temp_dir::TestTempDir::new_in(
+            &sage_test_support::test_paths::temp_dir(),
+            "sage-checkout",
+        );
         let root = base.join("repository");
         fs::create_dir_all(&root).unwrap();
         git(&root, &["init", "-q", "-b", "main"]);

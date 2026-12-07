@@ -18,9 +18,10 @@ fn manifest_bytes(version: &str) -> String {
 }
 
 fn npm_tree(label: &str) -> (TempTree, PathBuf, PathBuf) {
-    let root = TempTree(sage_test_support::temp_dir::TestTempDir::new(&format!(
-        "sage-acp-manifest-{label}"
-    )));
+    let root = TempTree(sage_test_support::temp_dir::TestTempDir::new_in(
+        &sage_test_support::test_paths::temp_dir(),
+        &format!("sage-acp-manifest-{label}"),
+    ));
     let npm = root.0.join("npm");
     let package = npm.join("node_modules").join("opencode-ai");
     let runtime = package.join("bin").join("opencode.exe");
