@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useWorkbenchStore } from "../../app/store";
-import type { WorkbenchTab } from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
 import { closeBrowser, openBrowser } from "../../ports/nativeBrowserPort";
 import { isTauriRuntime } from "../../ports/nativeInvoke";
 

@@ -1,12 +1,13 @@
 import { create } from "zustand";
+import type { FileOperation } from "../../domain/acp/acpProjection";
 import type { AgentDiffRef } from "../../domain/agentDiff";
-import type { ResourceRef } from "../../domain/workbench";
+import type { ResourceRef } from "../../domain/resource";
 
 export interface OpenReviewInEditorFile {
   resource: ResourceRef;
   additions: number | null;
   deletions: number | null;
-  operation?: "created" | "updated" | "deleted" | "renamed" | "unknown";
+  operation?: FileOperation;
   diffRef?: AgentDiffRef;
   gitScope?: "staged" | "unstaged";
 }

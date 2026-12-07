@@ -8,7 +8,7 @@ import {
   formatEffortDisplayName,
   formatModelDisplayName,
 } from "../../domain/modelDisplayName";
-import { formatDuration } from "../../features/chat/transcript/transcriptSummary";
+import { formatDuration } from "../../features/chat/agent";
 import type { ChildTranscript } from "../../services/acpChildTranscript";
 import {
   liveAgent,

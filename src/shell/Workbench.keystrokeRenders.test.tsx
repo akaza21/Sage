@@ -4,11 +4,8 @@ import { Profiler, type ComponentType, type ReactNode } from "react";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 
 import { useWorkbenchStore } from "../app/store";
-import type {
-  BufferSnapshotRequest,
-  EditorDocument,
-  WorkbenchTab,
-} from "../domain/workbench";
+import type { WorkbenchTab } from "../domain/chat";
+import type { BufferSnapshotRequest, EditorDocument } from "../domain/editor";
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
 import { settleLazyModules } from "../test/settleLazyModules";
 import type * as DirtyTabDialogModule from "./tabs/DirtyTabDialog";

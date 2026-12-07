@@ -1,6 +1,6 @@
 import { useWorkbenchStore } from "../../app/store";
 import { lazyParts } from "../../ui/lazyPartsFactory";
-import { MermaidFigureBoundary } from "../../features/chat/acp/turns/MermaidFigureBoundary";
+import { MermaidFigureBoundary } from "../../features/chat";
 import type { AgentPaneView } from "../../shared/state/agentPaneViews";
 
 /** The one dynamic entry for the lazy SubagentSurface chunk. */

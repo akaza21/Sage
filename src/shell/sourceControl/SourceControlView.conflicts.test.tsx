@@ -12,7 +12,7 @@ import { useWorkbenchStore } from "../../app/store";
 import type {
   RepositoryRef,
   RootRepositoryStatus,
-} from "../../domain/workbench";
+} from "../../domain/repository";
 import { preloadSearchablePicker } from "../../ui/searchablePickerLoad";
 import { SourceControlView } from "./SourceControlView";
 

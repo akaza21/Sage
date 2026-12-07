@@ -3,12 +3,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { useEditorSettingsStore } from "../../app/editor/editorSettingsStore";
 import { useWorkbenchStore } from "../../app/store";
-import type {
-  EditorDocument,
-  FileGitBase,
-  RootRepositoryStatus,
-  WorkbenchTab,
-} from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
+import type { EditorDocument, FileGitBase } from "../../domain/editor";
+import type { RootRepositoryStatus } from "../../domain/repository";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { FileSurface } from "./FileSurface";
 // Preload the lazy modules, so their cold import is not paid inside the first

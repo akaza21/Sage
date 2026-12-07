@@ -12,10 +12,8 @@ import type {
   AgentArtifactOpenHandler,
   AgentArtifactOwner,
 } from "../../../../domain/agentArtifact";
-import type {
-  ProjectRootSummary,
-  ResourceRef,
-} from "../../../../domain/workbench";
+import type { ProjectRootSummary } from "../../../../domain/project";
+import type { ResourceRef } from "../../../../domain/resource";
 import type { AcpChatPresentationProps } from "../acpChatPresentationTypes";
 import { currentSession } from "./acpTurnState";
 import { terminalItemLifecycles, terminalTurnStates } from "./statusSemantics";

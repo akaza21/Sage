@@ -16,7 +16,7 @@ import {
   keymapBinding,
   matchesPlatformChord,
 } from "../../domain/keymapRegistry";
-import type { WorkbenchTab } from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
 import { usesMetaModifier } from "../../ui/shortcutLabel";
 import type { EditorAdapterHandle } from "./editor/EditorAdapter";
 import { MAX_EDITABLE_CONTENT_MIB } from "./editor/editorContent";

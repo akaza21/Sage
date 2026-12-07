@@ -2,7 +2,7 @@ import { SageMark } from "../ui/leanIconCore";
 import { useEffect, useState } from "react";
 
 import { LazyModuleBoundary } from "../ui/LazyModuleBoundary";
-import type { HarnessDefinition } from "../domain/workbench";
+import type { HarnessDefinition } from "../domain/harness";
 import { isTauriRuntime, listenNative } from "../ports/desktopRuntime";
 import { invokeNative } from "../ports/nativeInvoke";
 import { desktop } from "../services/desktop";

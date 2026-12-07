@@ -19,7 +19,8 @@ import {
   sameOrDescendantResource,
   sameResource,
 } from "../../../domain/resourceIdentity";
-import type { ResourceRef, TrashResourceKind } from "../../../domain/workbench";
+import type { TrashResourceKind } from "../../../domain/project";
+import type { ResourceRef } from "../../../domain/resource";
 import { ExplorerReleasesOpenFiles } from "../../../shared/state/workbenchSlots";
 import type { PopoverPoint } from "../../../ui/pointerPopoverPosition";
 

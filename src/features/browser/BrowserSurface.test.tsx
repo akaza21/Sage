@@ -10,7 +10,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { listen } from "@tauri-apps/api/event";
 import { Activity } from "react";
 
-import type { WorkbenchTab } from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
 import { BrowserSurface } from "./BrowserSurface";
 import { browserOperationFixture } from "../../domain/browserOperation.fixture";
 import { recordBrowserAgentOperation } from "../../app/browser/browserAgentActivityStore";

@@ -1,7 +1,9 @@
 import { useEffect, useRef } from "react";
 import { useWorkbenchStore } from "../app/store";
-import { admitsFocusedCodexRendererRecreation } from "../features/chat/acp/projection/rendererRecreationCollectorAdmission";
-import { mountRendererRecreationPacketCollector } from "../features/chat/acp/projection/rendererRecreationPacket";
+import {
+  admitsFocusedCodexRendererRecreation,
+  mountRendererRecreationPacketCollector,
+} from "../features/chat/shell";
 import "./agent/harness-browser-mode.css";
 import "./workbench-window-mode.css";
 import {

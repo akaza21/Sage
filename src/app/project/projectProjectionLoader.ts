@@ -2,7 +2,7 @@ import { projectNewChatDraft } from "../chat/newChatDraftState";
 import type { StoreApi } from "zustand";
 
 import { childResource } from "../../domain/resourceIdentity";
-import type { BootstrapSnapshot } from "../../domain/workbench";
+import type { BootstrapSnapshot } from "../../domain/project";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { projectChatOwnership } from "../chat/chatOwnershipProjection";
 import { matchesProjectIntent, nextProjectGeneration } from "./projectIntent";

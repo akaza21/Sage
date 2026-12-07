@@ -1,7 +1,7 @@
 import { deferred } from "../../../test/factories";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { ProjectRepositoryStatus } from "../../../domain/workbench";
+import type { ProjectRepositoryStatus } from "../../../domain/repository";
 import { desktop } from "../../../services/desktop";
 import { useWorkbenchStore } from "../../../app/store";
 

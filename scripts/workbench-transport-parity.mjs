@@ -144,12 +144,7 @@ export async function workbenchTransportParityErrors(root) {
   const rustSource = [
     await readSources(root, "crates/sage-domain/src", [".rs"]),
   ].join("\n");
-  const tsSource = [
-    await readFile(path.join(root, "src/domain/workbench.ts"), "utf8").catch(
-      () => "",
-    ),
-    await readSources(root, "src/domain", [".ts"]),
-  ].join("\n");
+  const tsSource = await readSources(root, "src/domain", [".ts"]);
 
   const errors = [];
   for (const [typeName, expected] of Object.entries(

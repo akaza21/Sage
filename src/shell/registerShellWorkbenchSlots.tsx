@@ -1,5 +1,5 @@
 import { snapshotProjectionRevision } from "../app/snapshotProjection";
-import { FileKindIcon } from "../features/files/explorer/FileKindIcon";
+import { FileKindIcon } from "../features/files/shell";
 import { lazyParts } from "../ui/lazyPartsFactory";
 import { registerFeatureAdapters } from "../shared/state/featureAdapters";
 import {

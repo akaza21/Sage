@@ -1,5 +1,5 @@
 import { useLayoutEffect, type KeyboardEvent, type RefObject } from "react";
-import type { WorkbenchTab } from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
 
 import {
   handleTabListKeyDown,

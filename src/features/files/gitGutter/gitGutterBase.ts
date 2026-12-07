@@ -1,5 +1,6 @@
 import { resourceKey } from "../../../domain/resourceIdentity";
-import type { FileGitBase, ResourceRef } from "../../../domain/workbench";
+import type { FileGitBase } from "../../../domain/editor";
+import type { ResourceRef } from "../../../domain/resource";
 
 const MAX_GUTTER_BASE_BYTES = 16 * 1024 * 1024;
 const MAX_REMEMBERED_FILES = 512;

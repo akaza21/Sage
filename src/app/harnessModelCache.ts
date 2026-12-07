@@ -1,4 +1,4 @@
-import type { HarnessDefinition, ModelOption } from "../domain/workbench";
+import type { HarnessDefinition, ModelOption } from "../domain/harness";
 import { createStore } from "zustand/vanilla";
 
 export const HARNESS_MODEL_CACHE_LIMIT = 16;

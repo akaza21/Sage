@@ -5,7 +5,8 @@ import {
 import { describe, expect, it } from "vitest";
 
 import { resourceKey } from "../../../domain/resourceIdentity";
-import type { ProjectSummary, WorkbenchTab } from "../../../domain/workbench";
+import type { WorkbenchTab } from "../../../domain/chat";
+import type { ProjectSummary } from "../../../domain/project";
 import {
   explorerCreateParent,
   MAX_NEW_FILE_NAME_BYTES,

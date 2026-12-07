@@ -2,8 +2,8 @@
 import type {
   ArchivedChatSummary,
   ChatMessage,
-  ProjectTransitionResult,
-} from "../../../src/domain/workbench";
+} from "../../../src/domain/chat";
+import type { ProjectTransitionResult } from "../../../src/domain/project";
 import {
   browserSnapshot as snapshot,
   resetBrowserDirectories,

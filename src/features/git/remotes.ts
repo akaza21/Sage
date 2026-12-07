@@ -1,5 +1,5 @@
 import { isConflictedChange } from "../../domain/gitMutation";
-import type { RootRepositoryStatus } from "../../domain/workbench";
+import type { RootRepositoryStatus } from "../../domain/repository";
 import { currentLocalBranchName } from "./localBranches";
 
 const MAX_REMOTES = 16;

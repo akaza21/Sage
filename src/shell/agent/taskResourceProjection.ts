@@ -1,12 +1,16 @@
-import type { AcpChatPage, AcpItem } from "../../domain/acp/acpProjection";
+import type {
+  AcpChatPage,
+  AcpItem,
+  FileOperation,
+} from "../../domain/acp/acpProjection";
 import type { AgentArtifactOwner } from "../../domain/agentArtifact";
 import type { AgentDiffRef } from "../../domain/agentDiff";
-import type { ResourceRef } from "../../domain/workbench";
+import type { ResourceRef } from "../../domain/resource";
 import { resourceKey } from "../../domain/resourceIdentity";
 import {
   projectAgentEditSummary,
   projectChangeResource,
-} from "../../features/chat/acp/turns/agentEditSummary";
+} from "../../features/chat";
 import {
   MAX_RECENT_RESOURCE_ITEMS,
   MAX_RESOURCE_ENTRIES,
@@ -22,7 +26,7 @@ type TaskOutput = {
 };
 
 export type TaskChange = TaskOutput & {
-  operation: "created" | "updated" | "deleted" | "renamed" | "unknown";
+  operation: FileOperation;
   additions: number | null;
   deletions: number | null;
 };

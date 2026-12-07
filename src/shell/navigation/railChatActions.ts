@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePinnedAgentChatOwner } from "../../app/chat/agentChatOwner";
 import { useWorkbenchStore } from "../../app/store";
-import { markChatUnread } from "../../features/chat/acp/projection/chatReadMarks";
+import { markChatUnread } from "../../features/chat/agent";
 import {
   getActiveSplitSnapshot,
   loadAgentChatSplitStore,

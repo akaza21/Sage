@@ -5,7 +5,7 @@ import {
 } from "../../domain/editorWatch";
 import { resourceKey } from "../../domain/resourceIdentity";
 import { truncateUtf8, utf8ByteLength } from "../../domain/text";
-import type { ResourceRef } from "../../domain/workbench";
+import type { ResourceRef } from "../../domain/resource";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { Notice } from "../../ui/Notice";
 import { ResourceStateNotice } from "../../ui/ResourceStateNotice";

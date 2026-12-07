@@ -1,6 +1,7 @@
 import { errorMessage } from "../../domain/errors";
 import { resourceKey } from "../../domain/resourceIdentity";
-import type { DirectoryListing, ResourceRef } from "../../domain/workbench";
+import type { DirectoryListing } from "../../domain/project";
+import type { ResourceRef } from "../../domain/resource";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import {
   issueRequestIntent,

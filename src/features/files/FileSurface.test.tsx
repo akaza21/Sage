@@ -10,7 +10,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { useEditorCaretStore } from "../../app/editor/editorCaretStore";
 import { useWorkbenchStore } from "../../app/store";
-import type { EditorDocument, WorkbenchTab } from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
+import type { EditorDocument } from "../../domain/editor";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { contentText } from "./editor/editorContent";
 import { FileSurface } from "./FileSurface";

@@ -9,10 +9,8 @@ import {
 } from "react";
 import { type AcpChatPage } from "../../../domain/acp";
 import { type ChatMessage } from "../../../domain/chat";
-import {
-  type ProjectRootSummary,
-  type ResourceRef,
-} from "../../../domain/workbench";
+import type { ProjectRootSummary } from "../../../domain/project";
+import type { ResourceRef } from "../../../domain/resource";
 import { ArrowDown } from "../../../ui/leanIcons";
 import { Notice } from "../../../ui/Notice";
 import { isSideChatId } from "../../../shared/state/sideChatState";

@@ -10,7 +10,7 @@ import { admitHttpWebUrl, renderMarkdownPreview } from "../../../files";
 import { renderMarkdownStream, type MarkdownStream } from "../../../files";
 import { markdownListMarkerWidth } from "../../../files";
 import { MarkdownBlocks } from "../../../files";
-import type { ResourceRef } from "../../../../domain/workbench";
+import type { ResourceRef } from "../../../../domain/resource";
 import type { AgentArtifactOwner } from "../../../../domain/agentArtifact";
 import {
   resolveMarkdownRefs,

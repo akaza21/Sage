@@ -6,7 +6,7 @@ import {
   MAX_PROJECT_NAME_CHARS,
   MAX_PROJECT_SOURCE_FOLDERS,
   type ProjectSourceFolder,
-} from "../../../domain/workbench";
+} from "../../../domain/project";
 import { getWorkbenchPorts } from "../../../ports/workbenchRuntime";
 import { ModalDialog } from "../../../ui/ModalDialog";
 import { MenuPopover } from "../../../ui/MenuPopover";

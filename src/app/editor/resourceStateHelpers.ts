@@ -3,7 +3,7 @@ import {
   resourceKey,
   resourceKeyIsSameOrDescendant,
 } from "../../domain/resourceIdentity";
-import type { ResourceRef } from "../../domain/workbench";
+import type { ResourceRef } from "../../domain/resource";
 
 import type { ResourceState } from "../storeTypes";
 

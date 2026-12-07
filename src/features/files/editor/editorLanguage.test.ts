@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
+import { editorLanguageStatusLabel } from "../../../domain/editorLanguage";
 import {
   editorLanguageForPath,
-  editorLanguageStatusLabel,
   MAX_EDITOR_LANGUAGE_PATH_LENGTH,
 } from "./editorLanguage";
 

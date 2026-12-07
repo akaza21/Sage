@@ -6,7 +6,7 @@ import {
   pinAgentChatOwner,
 } from "../../app/chat/agentChatOwner";
 import { useWorkbenchStore } from "../../app/store";
-import type { WorkbenchTab } from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
 import { resetAgentChatHistory } from "./agentChatHistory";
 import { TitleBar } from "../chrome/TitleBar";
 import { useHistoryKeys } from "../chrome/useHistoryKeys";

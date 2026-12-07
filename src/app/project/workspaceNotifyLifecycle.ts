@@ -1,5 +1,5 @@
 import { resourceKey } from "../../domain/resourceIdentity";
-import type { ResourceRef } from "../../domain/workbench";
+import type { ResourceRef } from "../../domain/resource";
 import {
   isIgnoreRuleFile,
   type LiveProjectNotifyStamp,

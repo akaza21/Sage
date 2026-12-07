@@ -11,13 +11,13 @@ import {
 } from "react";
 
 import { useWorkbenchStore } from "../../app/store";
-import { lazyParts, ChatSearchPart } from "../../features/chat/lazyParts";
+import { lazyParts, ChatSearchPart } from "../../features/chat/agent";
 import {
   CHAT_SEARCH_ALL_FOLDERS_ID,
   hasChatSearchFolderRequest,
   requestChatSearchInFolder,
   subscribeChatSearchFolderRequest,
-} from "../../features/chatSearch/chatSearchScope";
+} from "../../features/chatSearch";
 import { usesMetaModifier } from "../../ui/shortcutLabel";
 import {
   deriveAgentRailSections,
@@ -36,11 +36,10 @@ import {
   useAgentRailViewPrefs,
   useRailChatId,
 } from "./agentRailViewPrefs";
-import type * as CreateProjectChunk from "../../features/chat/home/CreateProjectDialog";
 const ArchiveNoticePart = lazyParts<typeof ArchiveNoticeChunk>(
   () => import("./AgentRailArchiveNotice"),
 );
-const CreateProjectPart = lazyParts<typeof CreateProjectChunk>(
+const CreateProjectPart = lazyParts(
   () => import("../../features/chat/home/CreateProjectDialog"),
 );
 

@@ -7,7 +7,7 @@ import {
   pointerPopoverPosition,
   type PopoverPoint,
 } from "../../ui/pointerPopoverPosition";
-import { usePinnedAppsStore } from "../../features/browser/state/pinnedAppsStore";
+import { usePinnedAppsStore } from "../../features/browser";
 import { useWorkbenchStore } from "../../app/store";
 import { BrowserFavicon } from "../../ui/browserFavicon";
 import type {

@@ -3,11 +3,9 @@ import { useEffect } from "react";
 import type { SaveAllFailure } from "./state/fileRenameSlice";
 import { useWorkbenchStore } from "../../app/store";
 import { resourceKey, sameResource } from "../../domain/resourceIdentity";
-import type {
-  ProjectRootSummary,
-  ResourceRef,
-  WorkbenchTab,
-} from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
+import type { ProjectRootSummary } from "../../domain/project";
+import type { ResourceRef } from "../../domain/resource";
 import { Notice } from "../../ui/Notice";
 
 /** Files named in the sentence; Details lists each, bounded by open resource tabs. */

@@ -22,7 +22,7 @@ import {
   type AttachedContext,
   type BrowserElementContext,
 } from "../../domain/attachedContext";
-import type { WorkbenchTab } from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
 import { SentAnnotations } from "../chat/transcript/AnnotationChip";
 import { ComposerAttachments } from "../chat/composer/ComposerAttachments";
 import { browserElementLabel } from "./BrowserElementChips";

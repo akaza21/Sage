@@ -2,7 +2,7 @@ import { ChevronRight } from "../../../ui/leanIcons";
 import { forwardRef, memo, type CSSProperties } from "react";
 
 import { resourceKey } from "../../../domain/resourceIdentity";
-import type { ResourceRef } from "../../../domain/workbench";
+import type { ResourceRef } from "../../../domain/resource";
 import type { PopoverPoint } from "../../../ui/pointerPopoverPosition";
 import type { GitDecorationBadge } from "../../git";
 import type { GitDecoration } from "../../git";

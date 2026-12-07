@@ -19,10 +19,8 @@ import {
   sameResource,
 } from "../../../domain/resourceIdentity";
 import type * as MatcherModule from "../../../domain/pathGlobMatcher";
-import type {
-  ProjectRootSummary,
-  ResourceRef,
-} from "../../../domain/workbench";
+import type { ProjectRootSummary } from "../../../domain/project";
+import type { ResourceRef } from "../../../domain/resource";
 import type { PopoverPoint } from "../../../ui/pointerPopoverPosition";
 import { useRootGitDecorations } from "../../git";
 import { ExplorerActions } from "./ExplorerActions";

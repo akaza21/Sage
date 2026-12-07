@@ -4,7 +4,8 @@ import {
   resourceTitle,
   sameResource,
 } from "../../domain/resourceIdentity";
-import type { RepositoryRef, ResourceRef } from "../../domain/workbench";
+import type { RepositoryRef } from "../../domain/repository";
+import type { ResourceRef } from "../../domain/resource";
 import type { WorkbenchState } from "../storeTypes";
 import type { AgentDiffRef } from "../../domain/agentDiff";
 import {

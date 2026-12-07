@@ -5,10 +5,8 @@ import {
   attachedContextKey,
   MAX_ATTACHED_CONTEXTS_PER_TURN,
 } from "../../../domain/attachedContext";
-import type {
-  BootstrapSnapshot,
-  WorkbenchTab,
-} from "../../../domain/workbench";
+import type { WorkbenchTab } from "../../../domain/chat";
+import type { BootstrapSnapshot } from "../../../domain/project";
 import {
   MAX_ARCHIVED_CHAT_OWNERSHIP_ENTRIES,
   MAX_ATTACHED_CHAT_OWNERSHIP_ENTRIES,

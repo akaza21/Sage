@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { createElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-import type { WorkbenchTab } from "../domain/workbench";
+import type { WorkbenchTab } from "../domain/chat";
 import { settleLazyModules } from "../test/settleLazyModules";
 import {
   renderFileOrDiffCanvas,

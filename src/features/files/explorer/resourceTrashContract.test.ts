@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import type {
   BootstrapSnapshot,
-  ResourceRef,
   TrashProjectResourceResult,
-} from "../../../domain/workbench";
+} from "../../../domain/project";
+import type { ResourceRef } from "../../../domain/resource";
 import { validateResourceTrashResult } from "./resourceTrashContract";
 import { tab } from "../../../test/factories";
 

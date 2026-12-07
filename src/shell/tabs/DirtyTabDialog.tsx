@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 
 import { useWorkbenchStore } from "../../app/store";
 import { sameResource } from "../../domain/resourceIdentity";
-import { requestEditorFocus } from "../../features/files/editor/editorFocusRequest";
+import { requestEditorFocus } from "../../shared/state/workbenchSlots";
 import { ModalDialog } from "../../ui/ModalDialog";
 
 type PendingCloseAction = "discard" | "save";

@@ -1,11 +1,11 @@
 import type { AcpChatPage } from "../../../src/domain/acp";
+import type { WorkbenchTab } from "../../../src/domain/chat";
 import type {
   EditorDocument,
   FileDiff,
   FileGitBase,
-  ResourceRef,
-  WorkbenchTab,
-} from "../../../src/domain/workbench";
+} from "../../../src/domain/editor";
+import type { ResourceRef } from "../../../src/domain/resource";
 import type { AgentDiffRef } from "../../../src/domain/agentDiff";
 import type {
   SageChatId,

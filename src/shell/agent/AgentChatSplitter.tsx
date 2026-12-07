@@ -11,6 +11,12 @@ import {
 import { useAgentChatSplitStore } from "./agentChatSplitStore";
 import { useSideChatState } from "../../shared/state/sideChatState";
 
+function readLatestAgentSplit(persistentProjectId: string | null): number {
+  return persistentProjectId
+    ? (useAgentChatSplitStore.getState().persistentPair?.splitPercent ?? 50)
+    : useSideChatState.getState().split;
+}
+
 export function AgentChatSplitter({
   panesRef,
   persistentProjectId = null,
@@ -25,19 +31,17 @@ export function AgentChatSplitter({
     (state) => state.persistentPair?.splitPercent ?? 50,
   );
   const split = persistentProjectId ? persistentSplit : sideSplit;
-  const readSplit = () =>
-    persistentProjectId
-      ? (useAgentChatSplitStore.getState().persistentPair?.splitPercent ?? 50)
-      : useSideChatState.getState().split;
 
   useEffect(() => {
     const panes = panesRef.current;
     return () => {
       if (draft.current === null) return;
       draft.current = null;
-      clearAgentChatSplitPreview(panes, readSplit());
+      clearAgentChatSplitPreview(
+        panes,
+        readLatestAgentSplit(persistentProjectId),
+      );
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- unmount cleanup reads latest split directly from stores
   }, [panesRef, persistentProjectId]);
 
   const setSplit = (value: number) => {
@@ -50,7 +54,7 @@ export function AgentChatSplitter({
         .getState()
         .setSplitPercent(persistentProjectId, clamped);
     else useSideChatState.setState({ split: clamped });
-    return readSplit();
+    return readLatestAgentSplit(persistentProjectId);
   };
   return (
     <Splitter

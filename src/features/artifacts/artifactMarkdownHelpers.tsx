@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useWorkbenchStore } from "../../app/store";
-import type { ResourceRef } from "../../domain/workbench";
+import type { ResourceRef } from "../../domain/resource";
 import { acpDesktop } from "../../services/acpDesktop";
 import { AlertTriangle, Info, ShieldCheck, Sparkles } from "../../ui/leanIcons";
 import { openPaneBrowser } from "../../app/chat/openAgentInEditor";

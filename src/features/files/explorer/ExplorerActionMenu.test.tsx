@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { useWorkbenchStore } from "../../../app/store";
 import { childResource, resourceKey } from "../../../domain/resourceIdentity";
-import type { ResourceRef } from "../../../domain/workbench";
+import type { ResourceRef } from "../../../domain/resource";
 import { ExplorerReleasesOpenFiles } from "../../../shared/state/workbenchSlots";
 import { ExplorerSurface } from "./ExplorerSurface";
 import { tab as makeTab } from "../../../test/factories";

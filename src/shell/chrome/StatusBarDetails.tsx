@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useWorkbenchStore } from "../../app/store";
 import { GitBranch } from "../../ui/leanIcons";
-import type { ProjectRepositoryStatus } from "../../domain/workbench";
+import type { ProjectRepositoryStatus } from "../../domain/repository";
 import { SourceBranchList } from "../sourceControl/SourceBranchList";
 export { SourceBranchList } from "../sourceControl/SourceBranchList";
 export { SourceCommitList } from "../sourceControl/SourceCommitList";

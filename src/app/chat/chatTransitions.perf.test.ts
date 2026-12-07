@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { BootstrapSnapshot, WorkbenchTab } from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
+import type { BootstrapSnapshot } from "../../domain/project";
 import {
   resetWorkspaceNotifyComposeForTests,
   syncLiveProjectWorkspaceNotify,

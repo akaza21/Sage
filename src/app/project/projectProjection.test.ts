@@ -1,9 +1,6 @@
 import { expect, it } from "vitest";
-import type {
-  BootstrapSnapshot,
-  HarnessDefinition,
-  ModelOption,
-} from "../../domain/workbench";
+import type { HarnessDefinition, ModelOption } from "../../domain/harness";
+import type { BootstrapSnapshot } from "../../domain/project";
 import { currentProjectLayout, snapshotProjection } from "./projectProjection";
 import { useWorkbenchStore } from "../store";
 import {

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { AgentSessionChrome } from "../../app/chat/agentChatOwner";
 import { useWorkbenchStore } from "../../app/store";
 import { settleLazyModules } from "../../test/settleLazyModules";
-import type { WorkbenchTab } from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
 import type { ChatLiveSnapshot } from "../../features/chat/acp/projection/chatLiveSnapshot";
 import { AgentChatCenterHeader } from "./AgentChatCenterHeader";
 import { chatTab } from "../../test/factories";

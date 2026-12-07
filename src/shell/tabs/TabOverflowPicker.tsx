@@ -1,7 +1,7 @@
 import { useId, useMemo, useState, type RefObject } from "react";
 import { useWorkbenchStore } from "../../app/store";
-import type { WorkbenchTab } from "../../domain/workbench";
-import { FileKindIcon } from "../../features/files/explorer/FileKindIcon";
+import type { WorkbenchTab } from "../../domain/chat";
+import { FileKindIcon } from "../../features/files/shell";
 import { GitCompareArrows, Globe2, Settings, X } from "../../ui/leanIcons";
 import { SearchablePickerPopover } from "../../ui/SearchablePickerPopover";
 import type { SearchablePickerOption } from "../../ui/PickerOption";

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Pin } from "../../ui/leanIconNodesLazy";
 import type { PopoverPoint } from "../../ui/pointerPopoverPosition";
-import type { WorkbenchTab } from "../../domain/workbench";
-import { usePinnedAppsStore } from "../../features/browser/state/pinnedAppsStore";
+import type { WorkbenchTab } from "../../domain/chat";
+import { usePinnedAppsStore } from "../../features/browser";
 import { useWorkbenchStore } from "../../app/store";
 import { BrowserTabContextMenu } from "./BrowserTabContextMenu";
 import {

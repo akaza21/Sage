@@ -2,17 +2,16 @@ import type { ComponentType, ReactNode, RefObject } from "react";
 import type { AcpItem, ProjectionRevision } from "../../domain/acp";
 import type {
   AcpChatPage,
+  FileOperation,
   TurnProjection,
 } from "../../domain/acp/acpProjection";
 import type { AgentDiffRef } from "../../domain/agentDiff";
 import type { EditorLanguage } from "../../domain/editorLanguage";
 import type { HarnessDefinition } from "../../domain/harness";
 import type { TranscriptQuote } from "../../domain/transcriptQuote";
-import type {
-  FileDiff,
-  ProjectSummary,
-  ResourceRef as Ref,
-} from "../../domain/workbench";
+import type { FileDiff } from "../../domain/editor";
+import type { ProjectSummary } from "../../domain/project";
+import type { ResourceRef as Ref } from "../../domain/resource";
 import type {
   LiveProjectNotifyStamp as NotifyStamp,
   WorkspaceNotifyHooks as NotifyHooks,
@@ -31,7 +30,7 @@ export interface ChatEditSummaryChangeLike {
   resource:
     | { kind: "resource"; resource: Ref }
     | { kind: "unavailable"; reason: string; displayResource?: Ref | null };
-  operation: "created" | "updated" | "deleted" | "renamed" | "unknown";
+  operation: FileOperation;
   additions: number | null;
   deletions: number | null;
   diffRef?: AgentDiffRef;

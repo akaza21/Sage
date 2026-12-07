@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { useWorkbenchStore } from "../../../app/store";
 import { resourceKey } from "../../../domain/resourceIdentity";
-import type { ResourceRef } from "../../../domain/workbench";
+import type { ResourceRef } from "../../../domain/resource";
 import { ModalDialog } from "../../../ui/ModalDialog";
 import { useExplorerActionDialog } from "./explorerActionDialogController";
 import { tab } from "../../../test/factories";

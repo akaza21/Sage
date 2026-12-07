@@ -16,15 +16,13 @@ import { orderedTabs } from "../../app/tabState";
 import type { AcpChatPage } from "../../domain/acp/acpProjection";
 import type { AgentArtifactOwner } from "../../domain/agentArtifact";
 import { resourceKey } from "../../domain/resourceIdentity";
-import type { WorkbenchTab } from "../../domain/workbench";
-import { currentOrLatestTurn } from "../../features/chat/acp/turns/statusSemantics";
-import { itemOwnershipMatches } from "../../features/chat/acp/turns/turnOwnerHelpers";
+import type { WorkbenchTab } from "../../domain/chat";
+import { currentOrLatestTurn } from "../../features/chat/agent";
+import { itemOwnershipMatches } from "../../features/chat/agent";
 import { agentArtifactVisible } from "./agentArtifactAdmission";
 import { useChatArtifacts } from "../../features/artifacts/chatArtifactsStore";
-import {
-  setHarnessBrowseOwner,
-  type HarnessBrowseOwner,
-} from "../../features/preview/harnessBrowseStore";
+import type { HarnessBrowseOwner } from "../../features/preview/harnessBrowse";
+import { setHarnessBrowseOwner } from "../../features/preview/harnessBrowseStore";
 
 function useArtifactSync(
   projectId: string | null | undefined,

@@ -18,7 +18,7 @@ import {
 import { usePinnedAppsStore } from "../../features/browser/state/pinnedAppsStore";
 import { useWorkbenchStore } from "../../app/store";
 import type { AgentArtifactOwner } from "../../domain/agentArtifact";
-import type { WorkbenchTab } from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
 import type {
   PinnedAppAccess,
   PinnedAppScope,

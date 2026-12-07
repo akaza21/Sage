@@ -18,7 +18,7 @@ import {
   agentArtifactOwnerKey,
   type AgentArtifactOwner,
 } from "../../domain/agentArtifact";
-import type { WorkbenchTab } from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
 import type {
   HarnessBrowseOwner,
   HarnessBrowseSession,

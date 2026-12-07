@@ -2,11 +2,11 @@ import { projectNewChatDraft } from "./newChatDraftState";
 import type { StoreApi } from "zustand";
 
 import { childResource } from "../../domain/resourceIdentity";
+import type { ProjectLayoutRequest } from "../../domain/chat";
 import type {
   BootstrapSnapshot,
-  ProjectLayoutRequest,
   ProjectTransitionResult,
-} from "../../domain/workbench";
+} from "../../domain/project";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import {
   matchesProjectIntent,

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { HarnessDefinition } from "../../../../domain/harness";
-import { admitsFocusedCodexRendererRecreation } from "./rendererRecreationCollectorAdmission";
+import { admitsFocusedCodexRendererRecreation } from "./rendererRecreationPacket";
 import { harness } from "../../../../test/factories";
 
 const codex: HarnessDefinition = harness({

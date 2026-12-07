@@ -14,10 +14,10 @@ import { useWorkbenchStore } from "../../app/store";
 import { resourceKey, sameResource } from "../../domain/resourceIdentity";
 import type {
   RepositoryRef,
-  ResourceRef,
   RootRepositoryStatus,
-} from "../../domain/workbench";
-import { FileKindIcon } from "../../features/files/explorer/FileKindIcon";
+} from "../../domain/repository";
+import type { ResourceRef } from "../../domain/resource";
+import { FileKindIcon } from "../../features/files/shell";
 
 export interface ScopedSourceControlState {
   active: boolean;

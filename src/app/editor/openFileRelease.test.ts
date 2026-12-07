@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resourceKey } from "../../domain/resourceIdentity";
+import type { WorkbenchTab } from "../../domain/chat";
 import type {
   BootstrapSnapshot,
   RenameProjectFileResult,
   TrashProjectResourceResult,
-  WorkbenchTab,
-} from "../../domain/workbench";
+} from "../../domain/project";
 import { explorerSelectionAction } from "../../features/files/explorer/explorerActionDialogController";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { UNSAVED_FILE_REASON } from "../tabState";

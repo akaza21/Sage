@@ -7,7 +7,8 @@ import {
   resourceKey,
   sameResource,
 } from "../../../domain/resourceIdentity";
-import type { RepositoryRef, ResourceRef } from "../../../domain/workbench";
+import type { RepositoryRef } from "../../../domain/repository";
+import type { ResourceRef } from "../../../domain/resource";
 import { runLoadDiff } from "../../../app/editor/diffLoad";
 import {
   MAX_CACHED_DIRECTORIES,

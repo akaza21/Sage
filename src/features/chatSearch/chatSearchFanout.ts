@@ -1,5 +1,5 @@
 import type { ProjectChatSearchResult } from "./chatSearchDomain";
-import type { ProjectSummary } from "../../domain/workbench";
+import type { ProjectSummary } from "../../domain/project";
 import { MAX_AGENT_RAIL_PROJECTS } from "../../domain/projectNameOption";
 import { projectLabel } from "../../domain/project";
 import {

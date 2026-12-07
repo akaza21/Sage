@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../../app/store";
-import type { WorkbenchTab } from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
 import { AgentTaskHeader } from "./AgentTaskHeader";
 import type * as ResourcesChunk from "./AgentTaskResources";
 // Only the resources chunk is held cold here. The rename menu's chunk loads

@@ -7,13 +7,10 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { CodexDiscoveryResponse } from "../domain/acp";
-import type {
-  BootstrapSnapshot,
-  ChatMessage,
-  EditorDocument,
-  ResourceRef,
-  WorkbenchTab,
-} from "../domain/workbench";
+import type { ChatMessage, WorkbenchTab } from "../domain/chat";
+import type { EditorDocument } from "../domain/editor";
+import type { BootstrapSnapshot } from "../domain/project";
+import type { ResourceRef } from "../domain/resource";
 import {
   chatReadThrough,
   markChatRead,

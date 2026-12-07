@@ -1,8 +1,6 @@
 import { sameResource } from "../../../domain/resourceIdentity";
-import type {
-  CreateProjectFileResult,
-  ResourceRef,
-} from "../../../domain/workbench";
+import type { CreateProjectFileResult } from "../../../domain/project";
+import type { ResourceRef } from "../../../domain/resource";
 const MAX_FILE_CREATE_WARNING_UNITS = 2_048;
 
 export function validateCreateProjectFileResult(

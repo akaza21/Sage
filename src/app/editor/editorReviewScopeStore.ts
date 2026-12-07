@@ -2,7 +2,8 @@ import { create } from "zustand";
 
 import type { AgentDiffRef } from "../../domain/agentDiff";
 import { resourceKey, sameResource } from "../../domain/resourceIdentity";
-import type { RepositoryRef, ResourceRef } from "../../domain/workbench";
+import type { RepositoryRef } from "../../domain/repository";
+import type { ResourceRef } from "../../domain/resource";
 import { enterEditorModeFromChat } from "../chat/agentReturnAnchor";
 import { registerEditorReviewReturnBridge } from "../../shared/state/workbenchWindowMode";
 import { pinAgentChatOwner } from "../chat/agentChatOwner";

@@ -1,6 +1,6 @@
 import { useId } from "react";
 import { useWorkbenchStore } from "../../app/store";
-import type { RootRepositoryStatus } from "../../domain/workbench";
+import type { RootRepositoryStatus } from "../../domain/repository";
 import { repositoryTransportAction } from "../../features/git/primaryAction";
 import { canPushRemote, visibleRemotes } from "../../features/git/remotes";
 import { SearchablePicker } from "../../ui/SearchablePicker";

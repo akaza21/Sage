@@ -10,7 +10,7 @@ import {
 } from "../../../domain/chatHandoff";
 import { chatDisplayTitle } from "../../../domain/chatTitle";
 import { errorMessage } from "../../../domain/errors";
-import type { ChatMessage } from "../../../domain/workbench";
+import type { ChatMessage } from "../../../domain/chat";
 import { HandoffPart } from "../lazyParts";
 
 interface ChatHandoffControlProps {

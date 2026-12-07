@@ -1,8 +1,8 @@
 import { usePinnedAgentChatOwner } from "../../app/chat/agentChatOwner";
 import { useWorkbenchStore } from "../../app/store";
-import type { AgentRailChat } from "../../domain/workbench";
-import { useChatReadMarks } from "../../features/chat/acp/projection/chatReadMarks";
-import { sessionRailUnreadVisible } from "../../features/chat/acp/controls/sessionRail";
+import type { AgentRailChat } from "../../domain/project";
+import { useChatReadMarks } from "../../features/chat/agent";
+import { sessionRailUnreadVisible } from "../../features/chat/agent";
 import { useAgentRailInteractions } from "./agentRailInteractions";
 import { ProjectChatRailGlyph } from "./ProjectChatRailGlyph";
 import { useParentChatStatus } from "../../shared/state/sideChatState";

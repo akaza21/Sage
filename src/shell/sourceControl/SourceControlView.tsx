@@ -1,4 +1,4 @@
-import type { RepositoryMutationError } from "../../features/git/state/repositoryMutationSlice";
+import type { RepositoryMutationError } from "../../features/git";
 import { resourceKey } from "../../domain/resourceIdentity";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { RefreshCw } from "../../ui/leanIcons";
@@ -15,7 +15,7 @@ import { SourceRepositoryList } from "./SourceRepositoryList";
 import type {
   RepositoryRef,
   RootRepositoryStatus,
-} from "../../domain/workbench";
+} from "../../domain/repository";
 import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";
 import { SearchablePicker } from "../../ui/SearchablePicker";
 import {

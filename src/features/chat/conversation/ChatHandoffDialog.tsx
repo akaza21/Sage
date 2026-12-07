@@ -8,7 +8,7 @@ import {
 } from "../../../domain/chatHandoff";
 import { chatDisplayTitle } from "../../../domain/chatTitle";
 import { errorMessage } from "../../../domain/errors";
-import type { WorkbenchTab } from "../../../domain/workbench";
+import type { WorkbenchTab } from "../../../domain/chat";
 import { ModalDialog } from "../../../ui/ModalDialog";
 import { SearchablePicker } from "../../../ui/SearchablePicker";
 

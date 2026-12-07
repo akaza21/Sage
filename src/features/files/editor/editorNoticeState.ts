@@ -9,7 +9,7 @@ import {
   type DocumentVersion,
   type EditorConflict,
   type EditorDocument,
-} from "../../../domain/workbench";
+} from "../../../domain/editor";
 import { isDeletedOnDisk } from "./editorDisk";
 import {
   getFileEditorController,

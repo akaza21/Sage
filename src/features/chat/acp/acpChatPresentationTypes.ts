@@ -1,7 +1,7 @@
 import { createContext } from "react";
 import type { AcpChatPage } from "../../../domain/acp";
 import type { AgentArtifactOpenHandler } from "../../../domain/agentArtifact";
-import type { ProjectRootSummary } from "../../../domain/workbench";
+import type { ProjectRootSummary } from "../../../domain/project";
 
 export type AcpChatPresentationProps = {
   page: AcpChatPage;

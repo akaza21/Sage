@@ -11,8 +11,9 @@ import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resourceKey, sameResource } from "../../../domain/resourceIdentity";
-import type { ResourceRef, WorkbenchTab } from "../../../domain/workbench";
-import type { EditorDocument } from "../../../domain/workbench";
+import type { WorkbenchTab } from "../../../domain/chat";
+import type { ResourceRef } from "../../../domain/resource";
+import type { EditorDocument } from "../../../domain/editor";
 import { FileEditorNotices } from "../editor/FileEditorNotices";
 import { SaveAllNotice } from "../SaveAllNotice";
 import { applyEditorExternalWatchNotice } from "../editor/editorExternalWatch";

@@ -4,3 +4,7 @@ export {
 } from "./chatSearchScope";
 
 export const loadChatSearchControl = () => import("./ChatSearchControl");
+export {
+  hasChatSearchFolderRequest,
+  subscribeChatSearchFolderRequest,
+} from "./chatSearchScope";

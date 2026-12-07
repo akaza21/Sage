@@ -9,8 +9,8 @@ import type {
   FileChange,
   GitFileMutationAction,
   ProjectRepositoryStatus,
-  ResourceRef,
-} from "../../../domain/workbench";
+} from "../../../domain/repository";
+import type { ResourceRef } from "../../../domain/resource";
 import { desktop } from "../../../services/desktop";
 import { runRepositoryCommand } from "../../../app/project/runRepositoryCommand";
 import type { WorkbenchState } from "../../../app/storeTypes";

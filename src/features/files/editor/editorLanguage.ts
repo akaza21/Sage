@@ -1,14 +1,12 @@
 import type { Extension } from "@codemirror/state";
 import {
   editorLanguageForPath,
-  editorLanguageStatusLabel,
   MAX_EDITOR_LANGUAGE_PATH_LENGTH,
   type EditorLanguage,
 } from "../../../domain/editorLanguage";
 
 export {
   editorLanguageForPath,
-  editorLanguageStatusLabel,
   MAX_EDITOR_LANGUAGE_PATH_LENGTH,
   type EditorLanguage,
 };

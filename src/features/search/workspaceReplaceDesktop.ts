@@ -1,5 +1,5 @@
 import { isRecord } from "../../domain/guards";
-import type { ResourceRef } from "../../domain/workbench";
+import type { ResourceRef } from "../../domain/resource";
 import { invokeNative } from "../../ports/nativeInvoke";
 import type {
   ReplaceFileProblem,

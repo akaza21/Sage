@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import type {
-  RenameProjectFolderResult,
-  ResourceRef,
-} from "../../../domain/workbench";
+import type { RenameProjectFolderResult } from "../../../domain/project";
+import type { ResourceRef } from "../../../domain/resource";
 import { validateFolderRenameResult } from "./fileRenameResult";
 import { renameFolderTargetResource } from "../../../domain/filePathContract";
 

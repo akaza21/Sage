@@ -15,11 +15,9 @@ import { useWorkbenchStore } from "../store";
 import type { AcpChatPage } from "../../domain/acp/acpProjection";
 import type { AgentDiffRef } from "../../domain/agentDiff";
 import { resourceKey, sameResource } from "../../domain/resourceIdentity";
-import type {
-  ProjectRepositoryStatus,
-  ResourceRef,
-  WorkbenchTab,
-} from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
+import type { ProjectRepositoryStatus } from "../../domain/repository";
+import type { ResourceRef } from "../../domain/resource";
 import type { OpenReviewInEditorPayload } from "../../shared/state/agentChangesState";
 import {
   featureLoaders,

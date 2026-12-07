@@ -7,7 +7,8 @@ import {
 import { matchesProjectIntent } from "../../app/project/projectIntent";
 import { useWorkbenchStore } from "../../app/store";
 import { resourceKey, sameResource } from "../../domain/resourceIdentity";
-import type { EditorDocument, ResourceRef } from "../../domain/workbench";
+import type { EditorDocument } from "../../domain/editor";
+import type { ResourceRef } from "../../domain/resource";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { getFileEditorController, type EditorStateBridge } from "../files";
 import { featureLoaders } from "../../shared/state/featureAdapters";

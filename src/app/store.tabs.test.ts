@@ -7,14 +7,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AcpChatPage } from "../domain/acp";
 import { resourceKey } from "../domain/resourceIdentity";
-import type {
-  BootstrapSnapshot,
-  BufferSnapshotAck,
-  ChatMessage,
-  EditorDocument,
-  ResourceRef,
-  WorkbenchTab,
-} from "../domain/workbench";
+import type { ChatMessage, WorkbenchTab } from "../domain/chat";
+import type { BufferSnapshotAck, EditorDocument } from "../domain/editor";
+import type { BootstrapSnapshot } from "../domain/project";
+import type { ResourceRef } from "../domain/resource";
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
 import { desktop } from "../services/desktop";
 import { useWorkbenchStore } from "./store";

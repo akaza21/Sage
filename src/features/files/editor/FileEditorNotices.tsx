@@ -1,4 +1,4 @@
-import { ABSENT_FINGERPRINT } from "../../../domain/workbench";
+import { ABSENT_FINGERPRINT } from "../../../domain/editor";
 import { resourceKey } from "../../../domain/resourceIdentity";
 import { Notice } from "../../../ui/Notice";
 import { LazyModuleBoundary } from "../../../ui/LazyModuleBoundary";

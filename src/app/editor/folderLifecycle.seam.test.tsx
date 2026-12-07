@@ -5,7 +5,7 @@ import { childResource, resourceKey } from "../../domain/resourceIdentity";
 import type {
   BootstrapSnapshot,
   RenameProjectFolderResult,
-} from "../../domain/workbench";
+} from "../../domain/project";
 import { ExplorerSurface } from "../../features/files/explorer/ExplorerSurface";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { useWorkbenchStore } from "../store";

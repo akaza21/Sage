@@ -1,4 +1,4 @@
-import type { ResourceRef } from "../../domain/workbench";
+import type { ResourceRef } from "../../domain/resource";
 import { sameResource } from "../../domain/resourceIdentity";
 import { useEditorCaretStore } from "./editorCaretStore";
 import type { FileNavigationTarget } from "../storeTypes";

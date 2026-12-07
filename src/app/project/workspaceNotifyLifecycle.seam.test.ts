@@ -1,11 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { childResource, resourceKey } from "../../domain/resourceIdentity";
-import type {
-  BootstrapSnapshot,
-  DirectoryListing,
-  ProjectRepositoryStatus,
-} from "../../domain/workbench";
+import type { BootstrapSnapshot, DirectoryListing } from "../../domain/project";
+import type { ProjectRepositoryStatus } from "../../domain/repository";
 import type { WorkspaceNotifyNotice } from "../../domain/workspaceNotify";
 import { syncLiveProjectWorkspaceNotify } from "../../features/files/explorer/workspaceNotifyCompose";
 import {

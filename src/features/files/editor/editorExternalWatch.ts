@@ -8,7 +8,7 @@ import {
 } from "../../../domain/editorWatch";
 import { errorMessage } from "../../../domain/errors";
 import { sameResource } from "../../../domain/resourceIdentity";
-import type { ResourceRef } from "../../../domain/workbench";
+import type { ResourceRef } from "../../../domain/resource";
 import type { EditorPort } from "../../../ports/workbenchPorts";
 import { isDeletedOnDisk } from "./editorDisk";
 import type { EditorStateBridge } from "./fileEditorController";

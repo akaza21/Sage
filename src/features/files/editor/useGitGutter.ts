@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 
 import { useEditorSettingsStore } from "../../../app/editor/editorSettingsStore";
 import { useWorkbenchStore } from "../../../app/store";
-import type { ResourceRef } from "../../../domain/workbench";
+import type { ResourceRef } from "../../../domain/resource";
 import type * as GitGutterModule from "../gitGutter";
 
 export interface GitGutterEditor {

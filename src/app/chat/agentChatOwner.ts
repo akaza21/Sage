@@ -2,7 +2,7 @@ import { createContext, useContext } from "react";
 import { create } from "zustand";
 
 import type { AcpChatPage } from "../../domain/acp";
-import type { ChatMessage } from "../../domain/workbench";
+import type { ChatMessage } from "../../domain/chat";
 
 export interface AgentSessionChrome {
   chatId: string;

@@ -30,7 +30,7 @@ import { useAcpProjectionStore } from "../../app/acp/acpProjectionStore";
 import { useSessionAccessModeStore } from "../../app/chat/sessionAccessModeStore";
 import { useWorkbenchStore } from "../../app/store";
 import type { AcpChatPage, AcpItem } from "../../domain/acp";
-import type { ResourceRef } from "../../domain/workbench";
+import type { ResourceRef } from "../../domain/resource";
 import { desktop } from "../../services/desktop";
 import { settleLazyModules } from "../../test/settleLazyModules";
 import { resetHarnessSignInForTest } from "../harness/harnessSignIn";

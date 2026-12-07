@@ -4,7 +4,7 @@ import {
   isConflictedChange,
   isSafeDiscardChange,
 } from "../../domain/gitMutation";
-import type { FileChange, RootRepositoryStatus } from "../../domain/workbench";
+import type { FileChange, RootRepositoryStatus } from "../../domain/repository";
 
 export type SourceGroupAction = "stage" | "unstage" | "discard";
 

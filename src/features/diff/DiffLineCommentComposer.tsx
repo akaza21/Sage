@@ -9,7 +9,7 @@ import {
   type DiffLineSide,
 } from "../../domain/attachedContext";
 import { utf8ByteLength } from "../../domain/text";
-import type { ResourceRef } from "../../domain/workbench";
+import type { ResourceRef } from "../../domain/resource";
 import { LazyFieldMic } from "../../ui/LazyFieldMic";
 
 export interface WorkingTreeLineNote {

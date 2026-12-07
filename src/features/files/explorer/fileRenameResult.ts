@@ -6,8 +6,8 @@ import {
 import type {
   RenameProjectFileResult,
   RenameProjectFolderResult,
-  ResourceRef,
-} from "../../../domain/workbench";
+} from "../../../domain/project";
+import type { ResourceRef } from "../../../domain/resource";
 
 const MAX_RENAME_WARNING_UNITS = 2_048;
 

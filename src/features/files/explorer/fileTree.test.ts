@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import { pathGlobMatcher } from "../../../domain/pathGlobMatcher";
 import { resourceKey } from "../../../domain/resourceIdentity";
-import type { DirectoryListing, ResourceRef } from "../../../domain/workbench";
+import type { DirectoryListing } from "../../../domain/project";
+import type { ResourceRef } from "../../../domain/resource";
 import { EXPLORER_ROW_LIMIT, flattenFileTree } from "./fileTree";
 
 const root: ResourceRef = { rootId: "root-a", relativePath: "" };

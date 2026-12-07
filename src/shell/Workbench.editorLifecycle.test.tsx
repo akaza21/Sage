@@ -3,7 +3,8 @@ import { act, render, screen } from "@testing-library/react";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 
 import { useWorkbenchStore } from "../app/store";
-import type { EditorDocument, WorkbenchTab } from "../domain/workbench";
+import type { WorkbenchTab } from "../domain/chat";
+import type { EditorDocument } from "../domain/editor";
 import { settleLazyModules } from "../test/settleLazyModules";
 import { Workbench } from "./Workbench";
 import { writeWorkbenchLayout } from "./workbenchLayoutStorage";

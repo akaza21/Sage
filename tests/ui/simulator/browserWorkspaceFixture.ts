@@ -2,10 +2,12 @@ import { resourceKey } from "../../../src/domain/resourceIdentity";
 import type {
   BootstrapSnapshot,
   DirectoryListing,
+} from "../../../src/domain/project";
+import type {
   FileChange,
   ProjectRepositoryStatus,
-  ResourceRef,
-} from "../../../src/domain/workbench";
+} from "../../../src/domain/repository";
+import type { ResourceRef } from "../../../src/domain/resource";
 
 export const browserRootId = "browser-root";
 /** This data exists solely to exercise the browser renderer; it is never Git state. */

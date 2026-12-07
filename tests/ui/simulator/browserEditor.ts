@@ -6,10 +6,10 @@ import {
   type EditorDocument,
   type EditorSaveResult,
   type FileGitBase,
-  type ResourceRef,
   type TextFile,
-  type WorkspaceEntry,
-} from "../../../src/domain/workbench";
+} from "../../../src/domain/editor";
+import type { WorkspaceEntry } from "../../../src/domain/project";
+import type { ResourceRef } from "../../../src/domain/resource";
 import { createInjectedEditorWatchDelivery } from "../../../src/domain/editorWatchDelivery";
 import {
   type EditorExternalWatchNotice,

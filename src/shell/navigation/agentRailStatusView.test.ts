@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { AgentRailChat } from "../../domain/workbench";
+import type { AgentRailChat } from "../../domain/project";
 import {
   agentRailTrailingState,
   compareAgentRailViewChats,

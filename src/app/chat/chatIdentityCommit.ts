@@ -4,7 +4,7 @@ import { errorMessage } from "../../domain/errors";
 import type {
   BootstrapSnapshot,
   ProjectTransitionResult,
-} from "../../domain/workbench";
+} from "../../domain/project";
 import {
   nextProjectGeneration,
   validateTransitionIntent,

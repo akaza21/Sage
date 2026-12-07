@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { RootRepositoryStatus } from "../../domain/workbench";
+import type { RootRepositoryStatus } from "../../domain/repository";
 import {
   admitRemoteName,
   canFetchRemote,

@@ -1,4 +1,4 @@
-import type { SessionStatus } from "../../../../domain/workbench";
+import type { SessionStatus } from "../../../../domain/chat";
 
 /** What a chat's latest turn waits on the user for. */
 export type RailAttention = "approval" | "input" | "signIn";

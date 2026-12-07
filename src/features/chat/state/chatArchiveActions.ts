@@ -4,10 +4,8 @@ import {
   archiveChatLayout,
   restoreChatLayout,
 } from "../../../domain/chatArchive";
-import type {
-  BootstrapSnapshot,
-  ProjectLayoutRequest,
-} from "../../../domain/workbench";
+import type { ProjectLayoutRequest } from "../../../domain/chat";
+import type { BootstrapSnapshot } from "../../../domain/project";
 import type { ProjectTransitionResult } from "../../../domain/project";
 import { invokeNative } from "../../../ports/nativeInvoke";
 import { getWorkbenchPorts } from "../../../ports/workbenchRuntime";

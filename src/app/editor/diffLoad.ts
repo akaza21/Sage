@@ -1,11 +1,9 @@
 import { diffCacheKey, isNestedRepository } from "../../domain/diffIdentity";
 import { errorMessage } from "../../domain/errors";
 import { sameResource } from "../../domain/resourceIdentity";
-import type {
-  FileDiff,
-  RepositoryRef,
-  ResourceRef,
-} from "../../domain/workbench";
+import type { FileDiff } from "../../domain/editor";
+import type { RepositoryRef } from "../../domain/repository";
+import type { ResourceRef } from "../../domain/resource";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import {
   hasTabResourceIntent,

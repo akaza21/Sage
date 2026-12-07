@@ -3,7 +3,7 @@ import type {
   CreateProjectFileRequest,
   CreateProjectFileResult,
   CreateProjectFolderRequest,
-} from "../../../src/domain/workbench";
+} from "../../../src/domain/project";
 import {
   newFileResource,
   validateNewFilePath,

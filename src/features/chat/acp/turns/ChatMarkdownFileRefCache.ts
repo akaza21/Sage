@@ -1,6 +1,6 @@
 import { useWorkbenchStore } from "../../../../app/store";
 import { resourceKey } from "../../../../domain/resourceIdentity";
-import type { ResourceRef } from "../../../../domain/workbench";
+import type { ResourceRef } from "../../../../domain/resource";
 import { acpDesktop } from "../../../../services/acpDesktop";
 import { subscribeWorkspaceNotifySearch } from "../../../../shared/state/workspaceNotifyBus";
 import type { WorkspaceNotifyNotice } from "../../../../domain/workspaceNotify";

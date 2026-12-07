@@ -18,11 +18,11 @@ import {
   EDITOR_EXTERNAL_WATCH_EVENT,
   type EditorExternalWatchNotice,
 } from "../../../domain/editorWatch";
+import type { WorkbenchTab } from "../../../domain/chat";
 import {
   ABSENT_FINGERPRINT,
   type EditorDocument,
-  type WorkbenchTab,
-} from "../../../domain/workbench";
+} from "../../../domain/editor";
 import type { EditorPort } from "../../../ports/workbenchPorts";
 import {
   getWorkbenchPorts,

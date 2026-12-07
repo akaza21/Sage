@@ -11,7 +11,7 @@ import {
 import { AgentToolsContext } from "../../shared/state/chatArtifactsStore";
 import { useWorkbenchStore } from "../../app/store";
 import { useBrowserAgentPresence } from "../../app/browser/browserAgentActivityStore";
-import type { WorkbenchTab } from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
 import {
   browserControl,
   browserFind,

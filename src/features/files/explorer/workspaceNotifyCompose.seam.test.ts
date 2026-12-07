@@ -28,7 +28,7 @@ import {
   syncLiveProjectWorkspaceNotify,
   workspaceNotifyBatchNotices,
 } from "./workspaceNotifyCompose";
-import type { ResourceRef } from "../../../domain/workbench";
+import type { ResourceRef } from "../../../domain/resource";
 
 const live: LiveProjectNotifyStamp = {
   projectId: "project-a",

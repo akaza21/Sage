@@ -5,7 +5,7 @@ import { resourceKey } from "../../../domain/resourceIdentity";
 import type {
   BootstrapSnapshot,
   RenameProjectFileResult,
-} from "../../../domain/workbench";
+} from "../../../domain/project";
 import { desktop } from "../../../services/desktop";
 import { getWorkbenchPorts } from "../../../ports/workbenchRuntime";
 import { useWorkbenchStore } from "../../../app/store";

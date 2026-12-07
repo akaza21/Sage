@@ -18,7 +18,8 @@ import {
 } from "../../shared/state/agentPaneViews";
 import { useSubagentPaneStore } from "../subagentPaneStore";
 import { agentArtifactOwnerIsCurrent } from "./agentArtifactOwnerCurrent";
-import type { RepositoryRef, ResourceRef } from "../../domain/workbench";
+import type { RepositoryRef } from "../../domain/repository";
+import type { ResourceRef } from "../../domain/resource";
 import {
   currentWorkbenchWindowMode,
   notifyEditorReviewActiveResource,

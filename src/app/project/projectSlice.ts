@@ -4,7 +4,7 @@ import type { StateCreator } from "zustand";
 import type {
   BootstrapSnapshot,
   ProjectTransitionResult,
-} from "../../domain/workbench";
+} from "../../domain/project";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import {
   nextProjectGeneration,

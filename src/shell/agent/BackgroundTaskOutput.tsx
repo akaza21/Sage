@@ -4,7 +4,7 @@ import { useWorkbenchStore } from "../../app/store";
 import { acpProjectionStoreFor } from "../../app/acp/acpProjectionRegistry";
 import { readBackgroundTaskOutput } from "../../services/acpBackgroundTaskOutput";
 import { controlAcpSession } from "../../services/acpSessionSurface";
-import { useUsageRequest } from "../../features/chat/acp/projection/useUsageRequest";
+import { useUsageRequest } from "../../features/chat/agent";
 import { useAgentPaneViews } from "../../shared/state/agentPaneViews";
 
 /** Characters the view keeps; older output scrolls out of it. */

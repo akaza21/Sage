@@ -1,8 +1,8 @@
 import { useEffect } from "react";
 
 import { useWorkbenchStore } from "../../app/store";
-import { markChatRead } from "../../features/chat/acp/projection/chatReadMarks";
-import { sessionRailFinished } from "../../features/chat/acp/controls/sessionRail";
+import { markChatRead } from "../../features/chat/agent";
+import { sessionRailFinished } from "../../features/chat/agent";
 import {
   isSideChatId,
   useSideChatState,

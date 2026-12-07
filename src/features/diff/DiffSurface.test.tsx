@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { useWorkbenchStore } from "../../app/store";
 import { diffCacheKey } from "../../domain/diffIdentity";
-import type { WorkbenchTab } from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
 import { DiffSurface } from "./DiffSurface";
 import { tab as makeTab } from "../../test/factories";
 

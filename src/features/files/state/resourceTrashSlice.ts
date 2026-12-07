@@ -1,6 +1,7 @@
 import type { StateCreator, StoreApi } from "zustand";
 import { sameOrDescendantResource } from "../../../domain/resourceIdentity";
-import type { ResourceRef, TrashResourceKind } from "../../../domain/workbench";
+import type { TrashResourceKind } from "../../../domain/project";
+import type { ResourceRef } from "../../../domain/resource";
 import type { validateResourceTrashResult } from "../explorer/resourceTrashContract";
 import { getWorkbenchPorts } from "../../../ports/workbenchRuntime";
 import { nextProjectGeneration } from "../../../app/project/projectIntent";

@@ -2,7 +2,7 @@ import { deferred } from "../../../test/factories";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resourceKey } from "../../../domain/resourceIdentity";
-import type { CreateProjectFolderResult } from "../../../domain/workbench";
+import type { CreateProjectFolderResult } from "../../../domain/project";
 import { getWorkbenchPorts } from "../../../ports/workbenchRuntime";
 import { useWorkbenchStore } from "../../../app/store";
 

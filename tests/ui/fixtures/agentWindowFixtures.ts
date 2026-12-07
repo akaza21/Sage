@@ -6,7 +6,7 @@ import type {
   SageProjectId,
   ProjectionRevision,
 } from "../../../src/domain/acp";
-import type { BootstrapSnapshot } from "../../../src/domain/workbench";
+import type { BootstrapSnapshot } from "../../../src/domain/project";
 import { getWorkbenchPorts } from "../simulator/workbenchRuntime";
 import { acpDesktop } from "../../../src/services/acpDesktop";
 import { FIXED_NOW } from "./visualFixtureIds";

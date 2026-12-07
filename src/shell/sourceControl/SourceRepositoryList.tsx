@@ -1,7 +1,7 @@
 import { memo } from "react";
 
 import { repositoryKey } from "../../domain/repository";
-import type { RepositoryRef, RepositorySummary } from "../../domain/workbench";
+import type { RepositoryRef, RepositorySummary } from "../../domain/repository";
 
 /**
  * The repositories found directly inside a folder that is not itself a Git

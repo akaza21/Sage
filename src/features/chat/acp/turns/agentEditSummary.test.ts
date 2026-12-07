@@ -327,19 +327,19 @@ describe("agent edit summary projection", () => {
     expect(result.rejectedUnsafeOrStale).toBe(false);
   });
 
-  it("uses code-unit item ordering and treats a rename destination as the changed-file identity", () => {
+  it("uses code-unit item ordering and retains originalResource on the changed-file identity", () => {
     const first = fileItem(
       "item-z",
       4,
       "root-a",
-      "src/renamed.ts",
+      "src/moved.ts",
       "code-unit later",
     );
     const second = fileItem(
       "item-A",
       4,
       "root-a",
-      "src/renamed.ts",
+      "src/moved.ts",
       "code-unit earlier",
     );
     for (const [item, originalPath] of [
@@ -352,7 +352,7 @@ describe("agent edit summary projection", () => {
           changes: [
             {
               ...item.payload.changes[0],
-              operation: "renamed",
+              operation: "updated",
               originalResource: {
                 kind: "resource",
                 resource: { rootId: "root-a", relativePath: originalPath },
@@ -371,6 +371,27 @@ describe("agent edit summary projection", () => {
       kind: "resource",
       resource: { rootId: "root-a", relativePath: "src/before-z.ts" },
     });
+  });
+
+  it("rejects removed renamed and unknown operations fail-closed", () => {
+    for (const removedOp of ["renamed", "unknown"]) {
+      const item = fileItem("item-bad", 1, "root-a", "src/a.ts", "bad op");
+      if (item.kind === "fileChangeDiff") {
+        item.payload = {
+          ...item.payload,
+          changes: [
+            {
+              ...item.payload.changes[0],
+              operation: removedOp as unknown as "updated",
+            },
+          ],
+        };
+      }
+      const projection = page([item]);
+      const result = projectAgentEditSummary(projection, projection.turns[0]);
+      expect(result.changes).toEqual([]);
+      expect(result.rejectedUnsafeOrStale).toBe(true);
+    }
   });
 
   it("retains duplicate paths in different roots without aliasing", () => {

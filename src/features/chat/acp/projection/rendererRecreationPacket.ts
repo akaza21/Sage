@@ -2,12 +2,37 @@ import {
   MAX_VISIBLE_ACP_PROJECTION_SLOTS,
   occupiedAcpProjectionSlotCount,
 } from "../../../../app/acp/acpProjectionRegistry";
+import type { HarnessDefinition } from "../../../../domain/harness";
+import type { WorkbenchWindowMode } from "../../../../shared/state/workbenchWindowMode";
 import {
   RENDERER_RECREATION_FOCUS_OUTCOMES,
   lastRendererRecreationFocusOutcome,
   rendererRecreationPagehideListenerCount,
   type RendererRecreationFocusOutcome,
 } from "./useRendererRecreationFocus";
+
+export interface RendererRecreationCollectorCandidate {
+  windowMode: WorkbenchWindowMode;
+  activeTabId: string | null;
+  focusedChatId: string | null;
+  harness: HarnessDefinition | undefined;
+}
+
+export function admitsFocusedCodexRendererRecreation(
+  candidate: RendererRecreationCollectorCandidate,
+): boolean {
+  const { harness } = candidate;
+  return Boolean(
+    candidate.windowMode === "agent" &&
+    candidate.activeTabId &&
+    candidate.activeTabId === candidate.focusedChatId &&
+    harness?.id === "codex" &&
+    harness.transport === "acp" &&
+    harness.source !== "development" &&
+    harness.installState === "available" &&
+    harness.bindingId === "codex-app-server",
+  );
+}
 
 const RENDERER_RECREATION_PACKET_SCHEMA_VERSION = 1;
 export const RENDERER_RECREATION_PACKET_EVAL_SCRIPT =

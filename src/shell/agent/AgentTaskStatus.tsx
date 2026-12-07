@@ -1,11 +1,11 @@
 import { Info } from "../../ui/leanIcons";
-import type { ChatLiveSnapshot } from "../../features/chat/acp/projection/chatLiveSnapshot";
-import { useChatsAwaitingApproval } from "../../features/chat/acp/controls/awaitingApproval";
-import type { SessionStatus } from "../../domain/workbench";
+import type { ChatLiveSnapshot } from "../../features/chat/agent";
+import { useChatsAwaitingApproval } from "../../features/chat/agent";
+import type { SessionStatus } from "../../domain/chat";
 import {
   sessionRailPill,
   sessionRailStatusLabel,
-} from "../../features/chat/acp/controls/sessionRail";
+} from "../../features/chat/agent";
 import { useAgentRailInteractions } from "../navigation/agentRailInteractions";
 import { useParentChatStatus } from "../../shared/state/sideChatState";
 

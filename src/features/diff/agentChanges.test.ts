@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { snapshotPage } from "../../app/chat/agentDiff.fixture";
-import type { ProjectRepositoryStatus } from "../../domain/workbench";
+import type { ProjectRepositoryStatus } from "../../domain/repository";
 import { projectChanges } from "./agentChanges";
 
 const repositories: ProjectRepositoryStatus = {

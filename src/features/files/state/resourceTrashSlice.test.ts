@@ -4,7 +4,7 @@ import { resourceKey } from "../../../domain/resourceIdentity";
 import type {
   BootstrapSnapshot,
   TrashProjectResourceResult,
-} from "../../../domain/workbench";
+} from "../../../domain/project";
 import { getWorkbenchPorts } from "../../../ports/workbenchRuntime";
 import { useWorkbenchStore } from "../../../app/store";
 import { tab } from "../../../test/factories";

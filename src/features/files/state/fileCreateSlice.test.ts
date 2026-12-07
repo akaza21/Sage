@@ -2,11 +2,9 @@ import { deferred, tab as makeTab } from "../../../test/factories";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resourceKey } from "../../../domain/resourceIdentity";
-import type {
-  CreateProjectFileResult,
-  EditorDocument,
-  ResourceRef,
-} from "../../../domain/workbench";
+import type { EditorDocument } from "../../../domain/editor";
+import type { CreateProjectFileResult } from "../../../domain/project";
+import type { ResourceRef } from "../../../domain/resource";
 import { getWorkbenchPorts } from "../../../ports/workbenchRuntime";
 import { useWorkbenchStore } from "../../../app/store";
 

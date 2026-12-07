@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useEditorSettingsStore } from "../app/editor/editorSettingsStore";
 import { useWorkbenchStore, type WorkbenchState } from "../app/store";
 import { DEFAULT_EDITOR_SETTINGS } from "../domain/editorSettingsCatalogue";
-import type { ProjectRepositoryStatus } from "../domain/workbench";
+import type { ProjectRepositoryStatus } from "../domain/repository";
 import { desktop } from "../services/desktop";
 import { useRepositoryAutoRefresh } from "./useRepositoryAutoRefresh";
 

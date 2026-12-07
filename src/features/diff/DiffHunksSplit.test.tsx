@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
-import type { FileDiff } from "../../domain/workbench";
+import type { FileDiff } from "../../domain/editor";
 import { DiffHunksSplit } from "./DiffHunksSplit";
 
 const sampleDiff: FileDiff = {

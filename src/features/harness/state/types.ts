@@ -3,7 +3,7 @@ import type {
   CodexAuthResponse,
   CodexAuthScope,
 } from "../../../domain/acp";
-import type { HarnessDefinition, ModelOption } from "../../../domain/workbench";
+import type { HarnessDefinition, ModelOption } from "../../../domain/harness";
 
 export type HarnessDiscoveryPhase =
   "idle" | "checking" | "signInRequired" | "waiting" | "ready" | "error";

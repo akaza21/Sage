@@ -7,8 +7,8 @@ import {
 import type {
   BootstrapSnapshot,
   DirectoryListing,
-  ResourceRef,
-} from "../../../domain/workbench";
+} from "../../../domain/project";
+import type { ResourceRef } from "../../../domain/resource";
 import { getWorkbenchPorts } from "../../../ports/workbenchRuntime";
 import {
   matchesProjectIntent,

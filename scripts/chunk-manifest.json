@@ -605,5 +605,167 @@
       "src/shell/tabs/DirtyTabDialog.tsx",
       "src/shell/terminal/terminalDockCommands.tsx"
     ]
+  },
+  "topology": {
+    "facades": {
+      "workbench": "src/shell/Workbench.tsx",
+      "agent": "src/shell/agent/AgentWorkbenchBody.tsx",
+      "chat": "src/features/chat/ChatSurface.tsx",
+      "chatPresentation": "src/features/chat/acp/AcpChatPresentation.tsx",
+      "file": "src/features/files/FileSurface.tsx",
+      "diff": "src/features/diff/DiffSurface.tsx",
+      "search": "src/features/search/SearchSurface.tsx",
+      "editorRuntime": "src/features/files/editor/CodeMirrorEditorRuntime.ts",
+      "browser": "src/features/browser/BrowserSurface.tsx",
+      "subagent": "src/shell/agent/SubagentSurface.tsx",
+      "taskResources": "src/shell/agent/AgentTaskResources.tsx",
+      "commandPanel": "src/features/chat/commands/ComposerCommandPanel.tsx",
+      "commandRuntime": "src/features/chat/commands/ComposerCommandRuntime.tsx",
+      "mcpServers": "src/features/chat/commands/ComposerMcpServers.tsx",
+      "chatSearch": "src/features/chatSearch/ChatSearchControl.tsx",
+      "conversationActions": "src/features/chat/conversation/ConversationActions.tsx",
+      "messageActionsTrigger": "src/features/chat/conversation/MessageActionsTrigger.tsx"
+    },
+    "editorSurfaceFacades": [
+      "src/shell/Workbench.tsx",
+      "src/features/files/FileSurface.tsx",
+      "src/features/diff/DiffSurface.tsx",
+      "src/features/search/SearchSurface.tsx",
+      "src/features/files/editor/CodeMirrorEditorRuntime.ts"
+    ],
+    "consolidatedAgentModules": [
+      "src/app/subagentPaneStore.ts",
+      "src/features/chat/acp/projection/chatLiveSnapshot.ts",
+      "src/features/chat/acp/projection/useAcpChatLiveSnapshot.ts",
+      "src/features/chat/composer/composerChrome.ts",
+      "src/features/preview/harnessBrowseStore.ts",
+      "src/shell/agent/AgentChatPanes.tsx",
+      "src/shell/agent/AgentTaskHeader.tsx",
+      "src/shell/agent/AgentWorkbenchBody.tsx",
+      "src/shell/agent/agentTaskHeaderLazy.ts",
+      "src/shell/artifacts/AgentArtifactCollapsedPane.tsx",
+      "src/shell/artifacts/AgentArtifactPane.tsx",
+      "src/shell/artifacts/useAgentArtifactFollowLifecycle.ts",
+      "src/shell/navigation/AgentRailOptionsMenu.tsx",
+      "src/shell/navigation/AgentRailSections.tsx",
+      "src/shell/navigation/LeftSidebar.tsx",
+      "src/shell/navigation/agentChatRail.ts",
+      "src/shell/navigation/agentRailStatusView.ts",
+      "src/shell/navigation/agentRailViewPrefs.ts"
+    ],
+    "transcriptDecoders": [
+      "src/services/acpDesktopResponseTurns.ts",
+      "src/services/acpDesktopResponseItems.ts",
+      "src/services/acpDesktopResponsePayloads.ts",
+      "src/services/acpDesktopPreview.ts",
+      "src/services/acpDesktopPermission.ts"
+    ],
+    "agentOnlyExcludedFromEditor": [
+      "src/features/chat/composer/composerChrome.ts",
+      "src/shell/navigation/agentChatRail.ts",
+      "src/shell/navigation/agentRailStatusView.ts"
+    ],
+    "editorTabAndGitExcludedFromAgent": [
+      "src/features/git/gitDecorations.ts",
+      "src/features/git/GitDecorationsView.tsx",
+      "src/shell/tabs/TabStrip.tsx",
+      "src/features/git/git-decorations.css"
+    ],
+    "chatOnlyExcludedFromEditor": [
+      "src/features/chat/ChatSurface.tsx",
+      "src/features/chat/composer/ComposerQueuedPrompts.tsx",
+      "src/features/chat/acp/projection/AcpAnnouncementRegions.tsx",
+      "src/features/chat/acp/turns/agentEditSummary.ts",
+      "src/features/chat/acp/turns/chatEditSummary.ts",
+      "src/features/chat/acp/turns/turnWorkspaceBridge.ts"
+    ],
+    "conversationDetailModules": [
+      "src/features/chat/conversation/ForkChat.tsx",
+      "src/features/chat/conversation/RewindChatDialog.tsx",
+      "src/features/chat/conversation/ForkHistory.tsx"
+    ],
+    "conversationEligibilityModule": "src/features/chat/conversation/conversationActionAvailability.ts",
+    "chatHelperModules": [
+      "src/features/chat/acp/activity/TurnActivityItem.tsx",
+      "src/features/chat/acp/activity/PrimaryActivities.tsx",
+      "src/features/chat/acp/turns/ChatCodeBlock.tsx"
+    ],
+    "offPaintDeferredModules": [
+      "src/shell/agent/AgentTaskResources.tsx",
+      "src/shell/agent/AgentResourcesPopover.tsx",
+      "src/features/chat/home/ChatProjectCreationSurface.tsx",
+      "src/features/chatSearch/chatSearchExecution.ts",
+      "src/features/chatSearch/ChatSearchResults.tsx",
+      "src/features/settings/AgentArchivedSettings.tsx",
+      "src/features/chat/acp/controls/ComposerChrome.tsx",
+      "src/shell/navigation/ProjectChatHoverCard.tsx"
+    ],
+    "colocatedPairs": [
+      [
+        "src/features/chat/home/draftImages.ts",
+        "src/features/chat/commands/ComposerSectionMenu.tsx"
+      ],
+      [
+        "src/features/chat/home/draftCommands.ts",
+        "src/features/chat/commands/ComposerCommandRuntime.tsx"
+      ],
+      [
+        "src/features/chat/home/draftFileHandoff.ts",
+        "src/features/chat/composer/ComposerPaste.tsx"
+      ],
+      [
+        "src/features/chatSearch/chatSearchDesktop.ts",
+        "src/features/chatSearch/ChatSearchControl.tsx"
+      ]
+    ],
+    "chatSearchIncluded": [
+      "src/features/chatSearch/chatSearchDomain.ts",
+      "src/features/chatSearch/chatSearchFanout.ts"
+    ],
+    "chatSearchExcluded": [
+      "src/features/chatSearch/chatSearchExecution.ts",
+      "src/features/chatSearch/ChatSearchResults.tsx"
+    ],
+    "isolatedDeferredModules": [
+      "src/shell/artifacts/AgentArtifactTabStrip.tsx",
+      "src/shell/artifacts/artifactChipStats.ts",
+      "src/features/chat/conversation/ChatHandoffDialog.tsx",
+      "src/features/chat/conversation/ChatHandoffControl.tsx"
+    ],
+    "commandRuntimeModules": [
+      "src/features/chat/commands/slashCommandTurn.ts",
+      "src/services/acpCommandsDesktop.ts",
+      "src/domain/acp/acpCommandPlacement.ts"
+    ],
+    "offInitialGraphModules": [
+      "src/features/files/markdown/markdownPreview.ts",
+      "src/features/files/markdown/markdownTokens.ts",
+      "src/domain/agentDiff.ts",
+      "src/services/acpFileSnapshot.ts",
+      "src/app/chat/agentDiffAdmission.ts",
+      "src/app/chat/agentDiffLoad.ts",
+      "src/features/diff/snapshotDiff.ts",
+      "src/shell/agent/AgentWorkbenchBody.tsx",
+      "src/shell/agent/AgentTaskResources.tsx",
+      "src/shell/agent/AgentResourcesPopover.tsx",
+      "src/shell/SettingsSurface.tsx",
+      "src/shell/sourceControl/SourceControlView.tsx",
+      "src/shell/Workbench.tsx"
+    ],
+    "spotModules": {
+      "shellPageLayers": "src/ui/nativePageLayers.ts",
+      "snapshotProjection": "src/app/snapshotProjection.ts",
+      "toolItemDetails": "src/features/chat/acp/activity/ToolItemDetails.tsx",
+      "turnWorkspaceBridge": "src/features/chat/acp/turns/turnWorkspaceBridge.ts",
+      "agentEditSummary": "src/features/chat/acp/turns/agentEditSummary.ts",
+      "snapshotDiff": "src/features/diff/snapshotDiff.ts",
+      "agentSettingsState": "src/shared/state/agentSettingsState.ts",
+      "mermaidEngine": "src/features/artifacts/mermaidEngine.ts"
+    },
+    "fileClosureExcludedMarkdown": [
+      "src/features/files/markdown/markdownPreview.ts",
+      "src/features/files/markdown/markdownTokens.ts",
+      "src/features/files/markdown/MarkdownBlocks.tsx"
+    ]
   }
 }

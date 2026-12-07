@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
-import type { WorkbenchTab } from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
 import { openNotifiedChat } from "./openChat";
 import { useWorkbenchStore } from "../store";
 import { chatTab as makeChatTab } from "../../test/factories";

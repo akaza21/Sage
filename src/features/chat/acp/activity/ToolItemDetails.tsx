@@ -10,7 +10,7 @@ import { chatFileChipBasename } from "./FileChip";
 import { ChatCodeBlock } from "../turns/ChatCodeBlock";
 import { readableErrorText } from "../turns/statusSemantics";
 import type { AgentArtifactOpenIntent } from "../../../../domain/agentArtifact";
-import type { ResourceRef } from "../../../../domain/workbench";
+import type { ResourceRef } from "../../../../domain/resource";
 
 function ToolResult({
   item,

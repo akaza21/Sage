@@ -1,6 +1,6 @@
 import type { SettingsPageId } from "../domain/settingsNavigation";
 import { create } from "zustand";
-import type { ProjectSummary } from "../domain/workbench";
+import type { ProjectSummary } from "../domain/project";
 import type { WorkbenchState } from "./storeTypes";
 
 export function selectOpenProject(

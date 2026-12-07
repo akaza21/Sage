@@ -1,7 +1,7 @@
 import type { AcpChatPage } from "../../../../src/domain/acp";
 import type { AgentArtifactOwner } from "../../../../src/domain/agentArtifact";
 import type { HarnessBrowseOwner } from "../../../../src/features/preview/harnessBrowse";
-import type { WorkbenchTab } from "../../../../src/domain/workbench";
+import type { WorkbenchTab } from "../../../../src/domain/chat";
 import { diffCacheKey } from "../../../../src/domain/diffIdentity";
 import { acpProjectionStoreFor } from "../../../../src/app/acp/acpProjectionRegistry";
 import { openAgentArtifact } from "../../../../src/app/chat/openAgentArtifact";

@@ -15,7 +15,7 @@ import type {
   FileChangeProjection,
   TurnProjection,
 } from "../../../../domain/acp";
-import type { ProjectRootSummary } from "../../../../domain/workbench";
+import type { ProjectRootSummary } from "../../../../domain/project";
 
 type SummaryRoot = Pick<ProjectRootSummary, "id" | "name" | "ordinal">;
 
@@ -129,9 +129,7 @@ function safeChange(change: FileChangeProjection): boolean {
     safeLocation(change.resource) &&
     (change.originalResource === null ||
       safeLocation(change.originalResource)) &&
-    ["created", "updated", "deleted", "renamed", "unknown"].includes(
-      change.operation,
-    ) &&
+    ["created", "updated", "deleted"].includes(change.operation) &&
     boundedText(change.summary, MAX_SUMMARY_BYTES) &&
     safeLineCount(change.additions) &&
     safeLineCount(change.deletions)

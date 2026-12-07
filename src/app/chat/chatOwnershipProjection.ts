@@ -5,7 +5,7 @@ import {
   type ChatOwnershipEntry,
   type QueuedChatPrompt,
 } from "../../domain/chatOwnership";
-import type { BootstrapSnapshot } from "../../domain/workbench";
+import type { BootstrapSnapshot } from "../../domain/project";
 import { nextProjectGeneration } from "../project/projectIntent";
 import type { WorkbenchState } from "../storeTypes";
 

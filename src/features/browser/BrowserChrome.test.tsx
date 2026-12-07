@@ -8,7 +8,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { listen } from "@tauri-apps/api/event";
-import type { WorkbenchTab } from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
 import { BrowserSurface } from "./BrowserSurface";
 import { BrowserNewTab } from "./BrowserNewTab";
 import { useWorkbenchStore } from "../../app/store";

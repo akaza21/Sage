@@ -1,5 +1,5 @@
 import { useWorkbenchStore } from "../../app/store";
-import type { ResourceRef } from "../../domain/workbench";
+import type { ResourceRef } from "../../domain/resource";
 import {
   gitDecorationAt,
   resourceGitDecoration,

@@ -8,7 +8,7 @@ import {
 import { afterEach, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../../app/store";
 import { createInjectedEditorWatchDelivery } from "../../domain/editorWatchDelivery";
-import type { TextFile } from "../../domain/workbench";
+import type { TextFile } from "../../domain/editor";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { FileSurface } from "./FileSurface";
 import { MixedEolFileView } from "./MixedEolFileView";

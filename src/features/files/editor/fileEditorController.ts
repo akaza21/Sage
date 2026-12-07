@@ -5,8 +5,8 @@ import type {
   BufferSnapshotRequest,
   EditorDocument,
   EditorSaveResult,
-  ResourceRef,
-} from "../../../domain/workbench";
+} from "../../../domain/editor";
+import type { ResourceRef } from "../../../domain/resource";
 import type { EditorPort } from "../../../ports/workbenchPorts";
 import { getWorkbenchPorts } from "../../../ports/workbenchRuntime";
 import type { EditorContent, EditorContentBase } from "./editorContent";

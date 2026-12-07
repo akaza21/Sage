@@ -34,12 +34,10 @@ import type {
 import type { AgentDiffRef } from "../../domain/agentDiff";
 import { diffLineCommentContext } from "../../domain/attachedContext";
 import { diffCacheKey } from "../../domain/diffIdentity";
-import type {
-  FileChange,
-  ProjectSummary,
-  ResourceRef,
-  WorkbenchTab,
-} from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
+import type { ProjectSummary } from "../../domain/project";
+import type { FileChange } from "../../domain/repository";
+import type { ResourceRef } from "../../domain/resource";
 import { ActiveEditorCanvas } from "../ActiveEditorCanvas";
 import { EditorChatPopover } from "./EditorChatPopover";
 import { registerWorkbenchSurfaces } from "../registeredSurfaces";

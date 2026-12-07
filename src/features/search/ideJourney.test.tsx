@@ -9,7 +9,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { useWorkbenchStore } from "../../app/store";
 import { diffCacheKey } from "../../domain/diffIdentity";
-import type { EditorDocument, ResourceRef } from "../../domain/workbench";
+import type { EditorDocument } from "../../domain/editor";
+import type { ResourceRef } from "../../domain/resource";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { desktop } from "../../services/desktop";
 import { ChatLegacyTranscript } from "../chat/transcript/ChatLegacyTranscript";

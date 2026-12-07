@@ -2,7 +2,7 @@ import { useContext, useState, type FormEvent, type RefObject } from "react";
 import { useWorkbenchStore } from "../../../app/store";
 import { errorMessage } from "../../../domain/errors";
 import { parentResource } from "../../../domain/resourceIdentity";
-import type { ResourceRef } from "../../../domain/workbench";
+import type { ResourceRef } from "../../../domain/resource";
 import { FilePenLine } from "../../../ui/leanIcons";
 import {
   useExplorerActionDialog,

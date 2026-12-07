@@ -1,7 +1,7 @@
 import { lazy, Suspense, type ReactNode } from "react";
 
 import { useWorkbenchStore } from "../../app/store";
-import { editorLanguageStatusLabel } from "../../features/files/editor/editorLanguage";
+import { editorLanguageStatusLabel } from "../../domain/editorLanguage";
 
 const SourceBranchStatus = lazy(() => import("./StatusBarDetails"));
 const EditorStatusItems = lazy(() => import("./EditorStatusItems"));

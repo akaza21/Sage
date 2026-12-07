@@ -1,16 +1,14 @@
-import type { CreateProjectRequest } from "../domain/workbench";
+import type { CreateProjectRequest } from "../domain/project";
 import type { ResourceState } from "../domain/resourceIdentity";
 import type { SettingsPageId } from "../domain/settingsNavigation";
 import type {
   ArchivedChatSummary,
   ChatMessage,
-  FileChange,
-  ProjectListItem,
-  ProjectRepositoryStatus,
-  ProjectSummary,
-  ResourceRef,
   WorkbenchTab,
-} from "../domain/workbench";
+} from "../domain/chat";
+import type { ProjectListItem, ProjectSummary } from "../domain/project";
+import type { FileChange, ProjectRepositoryStatus } from "../domain/repository";
+import type { ResourceRef } from "../domain/resource";
 import type { BrowserSlice } from "../features/browser/state/types";
 import type {
   ChatActionReport,

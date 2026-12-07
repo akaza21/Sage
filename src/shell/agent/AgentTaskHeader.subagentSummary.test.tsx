@@ -15,7 +15,7 @@ import {
 import { useWorkbenchStore } from "../../app/store";
 import { useSubagentPaneStore } from "../../app/subagentPaneStore";
 import type { AcpChatPage, AcpItem, TurnProjection } from "../../domain/acp";
-import type { WorkbenchTab } from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
 import { AgentTaskHeader } from "./AgentTaskHeader";
 import { useAgentChangesState } from "../../shared/state/agentChangesState";
 import { resetSubagentLiveness } from "./subagentLiveness";

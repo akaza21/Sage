@@ -1,5 +1,5 @@
 import type { AgentChatCenterHeaderProps } from "./AgentSplitChatPicker";
-import { useAcpChatLiveSnapshot } from "../../features/chat/acp/projection/useAcpChatLiveSnapshot";
+import { useAcpChatLiveSnapshot } from "../../features/chat/agent";
 import { AgentSplitChatPickerPart, AgentTaskHeader } from "./AgentTaskHeader";
 import { isSideChatId } from "../../shared/state/sideChatState";
 

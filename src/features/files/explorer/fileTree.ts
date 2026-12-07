@@ -1,11 +1,8 @@
 import type { ResourceState } from "../../../domain/resourceIdentity";
 import type { PathGlobMatcher } from "../../../domain/pathGlobMatcher";
 import { resourceKey } from "../../../domain/resourceIdentity";
-import type {
-  DirectoryListing,
-  ResourceRef,
-  WorkspaceEntry,
-} from "../../../domain/workbench";
+import type { DirectoryListing, WorkspaceEntry } from "../../../domain/project";
+import type { ResourceRef } from "../../../domain/resource";
 
 /** High safety ceiling mirroring `sage_workspace::MAX_DIRECTORY_ENTRIES`; DOM stays bounded by virtualization. */
 export const EXPLORER_ROW_LIMIT = 50_000;

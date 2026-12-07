@@ -9,7 +9,7 @@ import { FilePlus2, FolderPlus } from "../../../ui/leanIcons";
 
 import { useWorkbenchStore } from "../../../app/store";
 import { sameResource } from "../../../domain/resourceIdentity";
-import type { ResourceRef } from "../../../domain/workbench";
+import type { ResourceRef } from "../../../domain/resource";
 import {
   isExplorerScopeCurrent,
   type ExplorerActionScope,

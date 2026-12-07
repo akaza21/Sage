@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { useWorkbenchStore } from "../../app/store";
-import type { ResourceRef } from "../../domain/workbench";
+import type { ResourceRef } from "../../domain/resource";
 import { SaveAllNotice } from "./SaveAllNotice";
 import { tab } from "../../test/factories";
 

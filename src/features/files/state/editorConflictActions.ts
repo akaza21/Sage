@@ -10,8 +10,8 @@ import {
 import {
   ABSENT_FINGERPRINT,
   type EditorDocument,
-  type ResourceRef,
-} from "../../../domain/workbench";
+} from "../../../domain/editor";
+import type { ResourceRef } from "../../../domain/resource";
 import { getWorkbenchPorts } from "../../../ports/workbenchRuntime";
 import { getFileEditorController } from "../editor/fileEditorController";
 import {

@@ -1,6 +1,6 @@
 import { parentResource, sameResource } from "./resourceIdentity";
 import { utf8ByteLength } from "./text";
-import type { ResourceRef } from "./workbench";
+import type { ResourceRef } from "./resource";
 
 const MAX_NEW_FILE_NAME_BYTES = 255;
 const MAX_NEW_FILE_PATH_BYTES = 16 * 1024;

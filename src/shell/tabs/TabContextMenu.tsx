@@ -1,6 +1,6 @@
 import type { RefObject } from "react";
 import { useWorkbenchStore } from "../../app/store";
-import type { WorkbenchTab } from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
 import { closableTabs, closeBatch } from "./useResourceTabStrip";
 import { MenuPopover } from "../../ui/MenuPopover";
 import {

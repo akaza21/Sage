@@ -1,4 +1,4 @@
-import type { WorkbenchTab } from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
 
 function parentSegments(relativePath: string): string[] {
   const normalized = relativePath.replace(/\\/gu, "/");

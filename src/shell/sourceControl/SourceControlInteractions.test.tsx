@@ -12,7 +12,7 @@ import type {
   GitFileMutationResult,
   GitPathsMutationRequest,
   RootRepositoryStatus,
-} from "../../domain/workbench";
+} from "../../domain/repository";
 import { desktop } from "../../services/desktop";
 import { SourceControlView } from "./SourceControlView";
 import { StatusBar } from "../chrome/StatusBar";

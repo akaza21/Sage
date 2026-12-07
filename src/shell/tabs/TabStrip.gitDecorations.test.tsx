@@ -4,7 +4,7 @@ import { afterEach, expect, it } from "vitest";
 import { useEditorSettingsStore } from "../../app/editor/editorSettingsStore";
 import { useWorkbenchStore } from "../../app/store";
 import type { GitFileState } from "../../domain/repository";
-import type { WorkbenchTab } from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
 import { settleLazyModules } from "../../test/settleLazyModules";
 import { TabStrip } from "./TabStrip";
 

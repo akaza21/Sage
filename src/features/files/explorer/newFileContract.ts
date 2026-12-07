@@ -9,12 +9,9 @@ import {
   sameResource,
 } from "../../../domain/resourceIdentity";
 import type { ResourceState } from "../../../domain/resourceIdentity";
-import type {
-  DirectoryListing,
-  ProjectSummary,
-  ResourceRef,
-  WorkbenchTab,
-} from "../../../domain/workbench";
+import type { WorkbenchTab } from "../../../domain/chat";
+import type { DirectoryListing, ProjectSummary } from "../../../domain/project";
+import type { ResourceRef } from "../../../domain/resource";
 
 export const MAX_NEW_FILE_NAME_BYTES = 255;
 

@@ -1,6 +1,6 @@
 import { createElement, type ComponentType, type ReactNode } from "react";
 
-import type { WorkbenchTab } from "../domain/workbench";
+import type { WorkbenchTab } from "../domain/chat";
 import type { CanvasSurfaceOptions } from "../shared/state/chatArtifactsStore";
 
 export type { CanvasSurfaceOptions };

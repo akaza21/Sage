@@ -8,7 +8,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../../../app/store";
-import type { RootRepositoryStatus } from "../../../domain/workbench";
+import type { RootRepositoryStatus } from "../../../domain/repository";
 import { desktop } from "../../../services/desktop";
 import { ComposerLocationStrip } from "./ComposerLocationStrip";
 

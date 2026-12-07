@@ -1,4 +1,4 @@
-import type { ResourceRef } from "../../../domain/workbench";
+import type { ResourceRef } from "../../../domain/resource";
 import type {
   WorkspaceNotifyHooks,
   WorkspaceNotifyNotice,

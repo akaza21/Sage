@@ -12,7 +12,7 @@ import {
   MAX_GIT_COMMIT_MESSAGE_BYTES,
   normalizeGitCommitMessage,
 } from "./gitCommit";
-import type { RootRepositoryStatus } from "./workbench";
+import type { RootRepositoryStatus } from "./repository";
 
 function root(
   indexStatus: RootRepositoryStatus["changes"][number]["indexStatus"],

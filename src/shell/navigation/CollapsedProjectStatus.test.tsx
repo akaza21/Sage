@@ -1,7 +1,7 @@
 import { render } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 
-import type { AgentRailChat } from "../../domain/workbench";
+import type { AgentRailChat } from "../../domain/project";
 import { resetChatReadMarks } from "../../features/chat/acp/projection/chatReadMarks";
 import { CollapsedProjectStatus } from "./CollapsedProjectStatus";
 import { chatTab } from "../../test/factories";

@@ -16,7 +16,7 @@ import {
 import {
   CHAT_SEARCH_ALL_FOLDERS_ID,
   requestChatSearchInFolder,
-} from "../../features/chatSearch/chatSearchScope";
+} from "../../features/chatSearch";
 import { useAgentSettingsState } from "../../shared/state/agentSettingsState";
 import {
   ArrowLeft,

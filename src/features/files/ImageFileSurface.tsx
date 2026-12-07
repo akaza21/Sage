@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { errorMessage } from "../../domain/errors";
-import type { ResourceRef } from "../../domain/workbench";
+import type { ResourceRef } from "../../domain/resource";
 import { invokeNative, isTauriRuntime } from "../../ports/nativeInvoke";
 import { ResourceStateNotice } from "../../ui/ResourceStateNotice";
 import { FilePathChips } from "./editor/FilePathChips";

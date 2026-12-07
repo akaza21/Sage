@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { useWorkbenchStore } from "../../app/store";
-import type { WorkbenchTab } from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
 import { DirtyTabDialog } from "./DirtyTabDialog";
 import { TabStrip } from "./TabStrip";
 import { EDITOR_CANVAS_KINDS } from "../../shared/state/workbenchWindowMode";

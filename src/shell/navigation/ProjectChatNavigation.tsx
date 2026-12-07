@@ -7,10 +7,8 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type {
-  AgentRailChat,
-  ArchivedChatSummary,
-} from "../../domain/workbench";
+import type { ArchivedChatSummary } from "../../domain/chat";
+import type { AgentRailChat } from "../../domain/project";
 
 import { useWorkbenchStore } from "../../app/store";
 import { usePinnedAgentChatOwner } from "../../app/chat/agentChatOwner";
@@ -18,12 +16,12 @@ import { chatDisplayTitle } from "../../domain/chatTitle";
 import {
   useChatsAwaitingApproval,
   useChatsAwaitingInput,
-} from "../../features/chat/acp/controls/awaitingApproval";
-import { useChatReadMarks } from "../../features/chat/acp/projection/chatReadMarks";
+} from "../../features/chat/agent";
+import { useChatReadMarks } from "../../features/chat/agent";
 import {
   sessionRailPill,
   sessionRailUnreadVisible,
-} from "../../features/chat/acp/controls/sessionRail";
+} from "../../features/chat/agent";
 import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";
 import type { AgentRailChatItem } from "./agentChatRail";
 import { useAgentRailInteractions } from "./agentRailInteractions";

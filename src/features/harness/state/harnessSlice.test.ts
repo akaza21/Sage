@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { HarnessDefinition } from "../../../domain/harness";
-import type { ModelOption } from "../../../domain/workbench";
+import type { ModelOption } from "../../../domain/harness";
 import type * as AcpHarnessDesktopModule from "../../../services/acpHarnessDesktop";
 import { desktop } from "../../../services/desktop";
 import {

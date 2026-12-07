@@ -11,19 +11,16 @@ import {
 
 import { lazy, Suspense, useCallback, useMemo, useRef, useState } from "react";
 
-import type { TabKind } from "../../domain/workbench";
+import type { TabKind } from "../../domain/chat";
 import { orderedTabs } from "../../app/tabState";
 import { useWorkbenchStore } from "../../app/store";
 import { useEditorSettingsStore } from "../../app/editor/editorSettingsStore";
-import { FileKindIcon } from "../../features/files/explorer/FileKindIcon";
+import { FileKindIcon } from "../../features/files/shell";
 import { useBrowserAgentPresence } from "../../app/browser/browserAgentActivityStore";
-import type { WorkbenchTab } from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
 import { BrowserFavicon } from "../../ui/browserFavicon";
-import {
-  resourceHasGitMark,
-  useGitDecorationsUi,
-} from "../../features/git/gitDecorationsGate";
-import type { ResourceRef } from "../../domain/workbench";
+import { resourceHasGitMark, useGitDecorationsUi } from "../../features/git";
+import type { ResourceRef } from "../../domain/resource";
 import { disambiguateTabFolders } from "./tabDisambiguation";
 import { useResourceTabStrip } from "./useResourceTabStrip";
 

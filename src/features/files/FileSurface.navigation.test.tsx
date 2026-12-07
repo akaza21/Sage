@@ -12,7 +12,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { useEditorCaretStore } from "../../app/editor/editorCaretStore";
 import { useWorkbenchStore } from "../../app/store";
-import type { EditorDocument, WorkbenchTab } from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
+import type { EditorDocument } from "../../domain/editor";
 import { FIND_BAR_BINDINGS } from "../../domain/editorKeymapBindings";
 import { settleLazyModules } from "../../test/settleLazyModules";
 import { contentText } from "./editor/editorContent";

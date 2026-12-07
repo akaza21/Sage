@@ -3,12 +3,11 @@ import type {
   SageChatId,
   SageProjectId,
 } from "../../../src/domain/acp";
+import type { SessionStatus, WorkbenchTab } from "../../../src/domain/chat";
 import type {
   BootstrapSnapshot,
   ProjectListItem,
-  SessionStatus,
-  WorkbenchTab,
-} from "../../../src/domain/workbench";
+} from "../../../src/domain/project";
 import { projectChatLiveSnapshot } from "../../../src/features/chat/acp/projection/chatLiveSnapshot";
 import {
   JOURNEY_IDS,

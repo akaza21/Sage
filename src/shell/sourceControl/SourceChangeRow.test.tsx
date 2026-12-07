@@ -3,7 +3,8 @@ import { expect, it, vi } from "vitest";
 
 import type { ComponentProps } from "react";
 import type * as ConflictPresentation from "../../features/git/conflictPresentation";
-import type { FileChange, ResourceRef } from "../../domain/workbench";
+import type { FileChange } from "../../domain/repository";
+import type { ResourceRef } from "../../domain/resource";
 import { SourceChangeGroups } from "./SourceChangeGroups";
 
 function SourceChangeRow({

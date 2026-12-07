@@ -3,10 +3,8 @@ import {
   sameOrDescendantResource,
   sameResource,
 } from "../../../domain/resourceIdentity";
-import type {
-  ResourceRef,
-  TrashProjectResourceResult,
-} from "../../../domain/workbench";
+import type { TrashProjectResourceResult } from "../../../domain/project";
+import type { ResourceRef } from "../../../domain/resource";
 
 const MAX_RESOURCE_TRASH_WARNING_UNITS = 2_048;
 

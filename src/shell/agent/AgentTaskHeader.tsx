@@ -16,10 +16,10 @@ import {
   countLivePageAgents,
 } from "./agentOverviewCounts";
 import { chatDisplayTitle } from "../../domain/chatTitle";
-import type { WorkbenchTab } from "../../domain/workbench";
-import type { ChatLiveSnapshot } from "../../features/chat/acp/projection/chatLiveSnapshot";
+import type { WorkbenchTab } from "../../domain/chat";
+import type { ChatLiveSnapshot } from "../../features/chat/agent";
 import type { AgentSessionChrome } from "../../app/chat/agentChatOwner";
-import { sessionRailLive } from "../../features/chat/acp/controls/sessionRail";
+import { sessionRailLive } from "../../features/chat/agent";
 import { useDismissLayer } from "../../ui/dismissLayer";
 import { lazyParts } from "../../ui/lazyPartsFactory";
 import type * as SplitPickerChunk from "./AgentSplitChatPicker";

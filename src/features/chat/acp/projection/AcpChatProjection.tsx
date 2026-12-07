@@ -2,7 +2,7 @@ import { useEffect, type ReactNode } from "react";
 
 import type { AcpChatPage } from "../../../../domain/acp";
 import type { AgentArtifactOpenHandler } from "../../../../domain/agentArtifact";
-import type { ProjectRootSummary } from "../../../../domain/workbench";
+import type { ProjectRootSummary } from "../../../../domain/project";
 import { LazyModuleBoundary } from "../../../../ui/LazyModuleBoundary";
 import {
   AcpAnnouncementRegions,

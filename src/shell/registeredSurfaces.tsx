@@ -1,8 +1,7 @@
 import { useState } from "react";
 
-import type { WorkbenchTab } from "../domain/workbench";
+import type { WorkbenchTab } from "../domain/chat";
 import { loadSearchSurface } from "../features/search";
-import type * as ExplorerModule from "../features/files/explorer/ExplorerSurface";
 import { LazyModuleBoundary } from "../ui/LazyModuleBoundary";
 import {
   registerCanvasSurface,
@@ -11,7 +10,7 @@ import {
 } from "./surfaceRegistry";
 
 // Explorer stays out of the startup bundle, which the Agent window shares.
-let explorerModule: typeof ExplorerModule | null = null;
+let explorerModule: { default: React.ComponentType } | null = null;
 const loadExplorerSurface = () =>
   import("../features/files/explorer/ExplorerSurface").then((module) => {
     explorerModule = module;

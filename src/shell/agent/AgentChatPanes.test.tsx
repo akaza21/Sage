@@ -25,7 +25,7 @@ import type {
   ProjectionRevision,
   TurnProjection,
 } from "../../domain/acp";
-import type { WorkbenchTab } from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
 import { harnessBrowseOwner } from "../../shared/state/harnessBrowseOwner";
 import {
   applyBrowseIntent,

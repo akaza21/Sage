@@ -5,7 +5,7 @@ import {
   agentChatFocus,
   useAgentChatFocus,
 } from "../../app/chat/agentChatOwner";
-import { draftShownFor } from "../../features/chat/state/newChatDraftSlice";
+import { draftShownFor } from "../../features/chat/shell";
 import { useWorkbenchStore } from "../../app/store";
 import {
   railChatIdIn,

@@ -14,7 +14,7 @@ import { validFocusedSubagentPage } from "../../app/subagentPaneStore";
 import { useWorkbenchStore } from "../../app/store";
 import { useTerminalDockStore } from "../../app/terminalDockStore";
 import { chatDisplayTitle } from "../../domain/chatTitle";
-import { lazyParts, NoticePart } from "../../features/chat/lazyParts";
+import { lazyParts, NoticePart } from "../../features/chat/agent";
 import {
   countBackgroundActivities,
   projectRecentAgents,

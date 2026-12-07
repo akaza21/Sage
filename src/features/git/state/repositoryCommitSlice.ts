@@ -13,7 +13,7 @@ import {
 import type {
   GitRepositoryCheckoutResult,
   RootRepositoryStatus,
-} from "../../../domain/workbench";
+} from "../../../domain/repository";
 import { desktop } from "../../../services/desktop";
 import { runRepositoryCommand } from "../../../app/project/runRepositoryCommand";
 import type { WorkbenchState } from "../../../app/storeTypes";

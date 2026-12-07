@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
-import type { RailProviderQuotas } from "../../features/chat/AgentRailFooter";
-import { CommandPanelPart } from "../../features/chat/lazy/commandPanelPart";
-import { HarnessNoticePart } from "../../features/chat/lazyParts";
+import type { RailProviderQuotas } from "../../features/chat/agent";
+import { CommandPanelPart } from "../../features/chat/agent";
+import { HarnessNoticePart } from "../../features/chat/agent";
 import { SpacesPart } from "../registerShellWorkbenchSlots";
 import { useAgentSettingsState } from "../../shared/state/agentSettingsState";
 import {

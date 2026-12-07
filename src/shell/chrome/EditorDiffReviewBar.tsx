@@ -13,7 +13,7 @@ import {
 } from "../../app/editor/editorReviewScopeStore";
 import { useWorkbenchStore } from "../../app/store";
 import { sameResource } from "../../domain/resourceIdentity";
-import type { WorkbenchTab } from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
 import { returnToAgentMode } from "../../shared/state/workbenchWindowMode";
 
 export function EditorDiffReviewCanvas({

@@ -12,7 +12,6 @@ import {
 } from "../../shared/state/chatArtifactsStore";
 import { useWorkbenchStore } from "../../app/store";
 import { lazyParts } from "../../ui/lazyPartsFactory";
-import type * as NewTabChunk from "../../features/browser/BrowserNewTab";
 import {
   pinnedAgentChatOwner,
   usePinnedAgentChatOwner,
@@ -26,7 +25,7 @@ import { usesMetaModifier } from "../../ui/shortcutLabel";
 
 export { AgentToolsContext, type AgentLaunch, type AgentTool };
 
-export const AgentToolsPart = lazyParts<typeof NewTabChunk>(
+export const AgentToolsPart = lazyParts(
   () => import("../../features/browser/BrowserNewTab"),
 );
 const KEYBOARD_TOOLS: readonly ("changes" | "files")[] = ["changes", "files"];

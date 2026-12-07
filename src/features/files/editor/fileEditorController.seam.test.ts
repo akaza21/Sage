@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { useEditorSettingsStore } from "../../../app/editor/editorSettingsStore";
 import { DEFAULT_EDITOR_SETTINGS } from "../../../domain/editorSettingsCatalogue";
-import type { EditorDocument } from "../../../domain/workbench";
+import type { EditorDocument } from "../../../domain/editor";
 import { createBrowserWorkbenchPorts } from "../../../../tests/ui/simulator/browserWorkbenchPorts";
 import type { EditorPort } from "../../../ports/workbenchPorts";
 import {

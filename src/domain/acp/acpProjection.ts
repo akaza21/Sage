@@ -35,7 +35,7 @@ import type {
   AcpItemIdentity,
 } from "./acpPrimitives";
 import type { PermissionState } from "./acpPermission";
-import type { ResourceRef } from "../workbench";
+import type { ResourceRef } from "../resource";
 
 export type SafeResourceLocation =
   | { kind: "resource"; resource: ResourceRef }
@@ -123,9 +123,11 @@ export type ToolPresentation =
       summary: string | null;
     };
 
+export type FileOperation = "created" | "updated" | "deleted";
+
 export type FileChangeProjection = FilePairMetadata & {
   resource: SafeResourceLocation;
-  operation: "created" | "updated" | "deleted" | "renamed" | "unknown";
+  operation: FileOperation;
   originalResource: SafeResourceLocation | null;
   summary: string;
   additions: number | null;

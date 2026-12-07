@@ -3,7 +3,7 @@ import { rejectedGitCommand } from "../../domain/gitMutation";
 import type {
   GitFileMutationResult,
   ProjectRepositoryStatus,
-} from "../../domain/workbench";
+} from "../../domain/repository";
 import {
   idleAtEpoch,
   matchesProjectIntent,

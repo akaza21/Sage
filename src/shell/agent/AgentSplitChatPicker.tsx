@@ -15,8 +15,8 @@ import {
 } from "../../ui/leanIcons";
 import { MenuPopover } from "../../ui/MenuPopover";
 import { usesMetaModifier } from "../../ui/shortcutLabel";
-import { useAcpChatLiveSnapshot } from "../../features/chat/acp/projection/useAcpChatLiveSnapshot";
-import { TranscriptPart } from "../../features/chat/transcript/transcriptLazy";
+import { useAcpChatLiveSnapshot } from "../../features/chat/agent";
+import { TranscriptPart } from "../../features/chat/agent";
 import { AgentNavigationPart } from "./agentTaskHeaderLazy";
 import { isSideChatId } from "../../shared/state/sideChatState";
 import {
@@ -25,8 +25,8 @@ import {
   type PersistentChatSplit,
 } from "./agentChatSplitStore";
 import type { AgentSessionChrome } from "../../app/chat/agentChatOwner";
-import type { WorkbenchTab } from "../../domain/workbench";
-import type { ChatLiveSnapshot } from "../../features/chat/acp/projection/chatLiveSnapshot";
+import type { WorkbenchTab } from "../../domain/chat";
+import type { ChatLiveSnapshot } from "../../features/chat/agent";
 
 export function AgentSplitChatPicker({
   menuId,

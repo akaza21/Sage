@@ -3,8 +3,8 @@ import { describe, expect, it } from "vitest";
 import type {
   BootstrapSnapshot,
   RenameProjectFileResult,
-  ResourceRef,
-} from "../../../domain/workbench";
+} from "../../../domain/project";
+import type { ResourceRef } from "../../../domain/resource";
 import { renameTargetResource } from "../../../domain/filePathContract";
 import { validateFileRenameResult } from "./fileRenameResult";
 

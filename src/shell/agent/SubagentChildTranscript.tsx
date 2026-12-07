@@ -1,8 +1,8 @@
 import type { AcpItem } from "../../domain/acp";
-import { PrimaryActivities } from "../../features/chat/acp/activity/PrimaryActivities";
-import { ItemView } from "../../features/chat/acp/activity/TurnActivityItem";
-import { WorkedTurnTerminal } from "../../features/chat/acp/activity/WorkedRows";
-import { AnswerActions } from "../../features/chat/transcript/AnswerActions";
+import { PrimaryActivities } from "../../features/chat/agent";
+import { ItemView } from "../../features/chat/agent";
+import { WorkedTurnTerminal } from "../../features/chat/agent";
+import { AnswerActions } from "../../features/chat/agent";
 import { ChevronDown, ChevronRight } from "../../ui/leanIcons";
 import {
   normalizeChildItem,

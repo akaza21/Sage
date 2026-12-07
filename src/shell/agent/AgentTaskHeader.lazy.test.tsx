@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../../app/store";
 import { clearAcpProjectionRegistry } from "../../app/acp/acpProjectionRegistry";
-import type { WorkbenchTab } from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
 import { NewChatDraftSurface } from "../../features/chat/home/NewChatDraftSurface";
 import { AgentTaskHeader } from "./AgentTaskHeader";
 import { AgentTaskResourcesPart } from "./agentTaskHeaderLazy";

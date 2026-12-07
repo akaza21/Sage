@@ -3,15 +3,15 @@ import { useStore } from "zustand";
 import { pinAgentChatOwner } from "../../app/chat/agentChatOwner";
 import { acpProjectionStoreFor } from "../../app/acp/acpProjectionRegistry";
 import { chatDisplayTitle } from "../../domain/chatTitle";
-import { type WorkbenchTab } from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
 import {
   projectChatLiveSnapshot,
   type ChatLiveSnapshot,
-} from "../../features/chat/acp/projection/chatLiveSnapshot";
+} from "../../features/chat/agent";
 import {
   ackChatUnread,
   chatActivityFingerprint,
-} from "../../features/chat/acp/projection/chatUnread";
+} from "../../features/chat/agent";
 import { renderRegisteredCanvas } from "../surfaceRegistry";
 
 /** Memoized so pane-host state (session chrome, focus memory) does not re-render the transcript. */

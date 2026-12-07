@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { childResource } from "../../../domain/resourceIdentity";
-import type { ResourceRef } from "../../../domain/workbench";
+import type { ResourceRef } from "../../../domain/resource";
 import type { WorkspaceNotifyNotice } from "../../../domain/workspaceNotify";
 import {
   IGNORED_SUBTREE_REFRESH_MS,

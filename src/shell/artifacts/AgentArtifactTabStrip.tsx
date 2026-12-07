@@ -20,8 +20,8 @@ import {
 } from "../../app/chat/agentArtifactFollowStore";
 import type { AcpChatPage } from "../../domain/acp/acpProjection";
 import type { AgentArtifactOwner } from "../../domain/agentArtifact";
-import type { WorkbenchTab } from "../../domain/workbench";
-import { FileKindIcon } from "../../features/files/explorer/FileKindIcon";
+import type { WorkbenchTab } from "../../domain/chat";
+import { FileKindIcon } from "../../features/files/shell";
 import { BrowserFavicon } from "../../ui/browserFavicon";
 import { artifactChipStatsForTab } from "./artifactChipStats";
 import {

@@ -20,7 +20,7 @@ import type {
 } from "../../app/subagentPaneStore";
 import type { AcpChatPage } from "../../domain/acp/acpProjection";
 import type { AgentArtifactOwner } from "../../domain/agentArtifact";
-import type { WorkbenchTab } from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
 import { lazyParts } from "../../ui/lazyPartsFactory";
 import { RetainedActivity } from "../../ui/QuestionBadgeIcon";
 import {

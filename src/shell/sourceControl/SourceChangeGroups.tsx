@@ -1,11 +1,11 @@
 import { useState, type ReactNode } from "react";
 import { resourceKey, sameResource } from "../../domain/resourceIdentity";
-import {
-  type FileChange,
-  type GitFileMutationAction,
-  type RepositoryRef,
-  type ResourceRef,
-} from "../../domain/workbench";
+import type {
+  FileChange,
+  GitFileMutationAction,
+  RepositoryRef,
+} from "../../domain/repository";
+import type { ResourceRef } from "../../domain/resource";
 import {
   conflictGroupLabel,
   partitionSourceChanges,

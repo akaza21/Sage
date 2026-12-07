@@ -13,7 +13,7 @@ import type {
 import type { AgentDiffRef } from "../../domain/agentDiff";
 import type { AttachedContext } from "../../domain/attachedContext";
 import { MAX_QUEUED_CHAT_PROMPTS } from "../../domain/chatOwnership";
-import type { ResourceRef } from "../../domain/workbench";
+import type { ResourceRef } from "../../domain/resource";
 import { terminalTurnStates, type OpenResourceTarget } from "./acp";
 import { currentChatUsage } from "./acp/projection/chatUsage";
 import { currentNonterminalTurn } from "./acp/turns/currentNonterminalTurn";

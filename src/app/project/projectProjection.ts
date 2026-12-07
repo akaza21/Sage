@@ -1,8 +1,6 @@
-import type {
-  BootstrapSnapshot,
-  ModelOption,
-  ProjectLayoutRequest,
-} from "../../domain/workbench";
+import type { ProjectLayoutRequest } from "../../domain/chat";
+import type { ModelOption } from "../../domain/harness";
+import type { BootstrapSnapshot } from "../../domain/project";
 import { browserLiveTabs } from "../../ports/nativeBrowserPort";
 import { preferredAvailableHarness } from "../../domain/harness";
 import type { WorkbenchState } from "../storeTypes";

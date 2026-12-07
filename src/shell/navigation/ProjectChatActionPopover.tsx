@@ -19,7 +19,7 @@ import { MenuPopover } from "../../ui/MenuPopover";
 import { useWorkbenchStore } from "../../app/store";
 import { useSplitMenuState } from "./railChatActions";
 import { agentChatMoveDestinations } from "./agentChatRail";
-import { ChatHandoffControl } from "../../features/chat/lazy/handoffControlPart";
+import { ChatHandoffControl } from "../../features/chat/agent";
 import type { AgentSessionChrome } from "../../app/chat/agentChatOwner";
 export function ProjectChatActionPopover({
   chatId,

@@ -1,11 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useWorkbenchStore } from "../../app/store";
-import type {
-  EditorDocument,
-  ResourceRef,
-  WorkbenchTab,
-} from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
+import type { EditorDocument } from "../../domain/editor";
+import type { ResourceRef } from "../../domain/resource";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import type { ReplaceSpec, WorkspaceReplaceGateway } from "./workspaceReplace";
 import { applyReplacePlan } from "./workspaceReplaceApply";

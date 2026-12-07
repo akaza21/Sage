@@ -10,7 +10,7 @@ import {
 import { tabsWithEditorUpdate } from "../../../app/editor/editorOperations";
 import { useWorkbenchStore } from "../../../app/store";
 import { resourceKey, sameResource } from "../../../domain/resourceIdentity";
-import type { WorkbenchTab } from "../../../domain/workbench";
+import type { WorkbenchTab } from "../../../domain/chat";
 import { MAX_FIND_QUERY_LENGTH, contentText } from "./editorContent";
 import { isLargeFileContent } from "../fileSurfaceCommandBus";
 import { useEditorExternalWatch } from "./editorExternalWatch";

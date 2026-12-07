@@ -2,7 +2,8 @@ import { Trash2 } from "../../../ui/leanIcons";
 import { useContext, type FormEvent, type RefObject } from "react";
 
 import { useWorkbenchStore } from "../../../app/store";
-import type { ResourceRef, TrashResourceKind } from "../../../domain/workbench";
+import type { TrashResourceKind } from "../../../domain/project";
+import type { ResourceRef } from "../../../domain/resource";
 import { trashName } from "../state/resourceTrashSlice";
 import {
   useExplorerActionDialog,

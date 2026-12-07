@@ -1,6 +1,7 @@
 import type { StoreApi } from "zustand";
 import { sameResource } from "../../domain/resourceIdentity";
-import type { ResourceRef, WorkbenchTab } from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
+import type { ResourceRef } from "../../domain/resource";
 import type { WorkbenchState } from "../storeTypes";
 
 const MAX_QUEUED_EDITOR_OPERATIONS = 8;

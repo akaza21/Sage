@@ -8,16 +8,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AcpChatPage } from "../domain/acp";
 import { resourceKey } from "../domain/resourceIdentity";
+import type { WorkbenchTab } from "../domain/chat";
 import type {
-  BootstrapSnapshot,
   BufferSnapshotAck,
-  DirectoryListing,
   EditorDocument,
   FileDiff,
-  ModelOption,
-  ResourceRef,
-  WorkbenchTab,
-} from "../domain/workbench";
+} from "../domain/editor";
+import type { ModelOption } from "../domain/harness";
+import type { BootstrapSnapshot, DirectoryListing } from "../domain/project";
+import type { ResourceRef } from "../domain/resource";
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
 import { desktop } from "../services/desktop";
 import { useWorkbenchStore } from "./store";

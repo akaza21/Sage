@@ -1,8 +1,5 @@
-import type {
-  ProjectLayoutRequest,
-  ResourceRef,
-  TabKind,
-} from "../../../src/domain/workbench";
+import type { ProjectLayoutRequest, TabKind } from "../../../src/domain/chat";
+import type { ResourceRef } from "../../../src/domain/resource";
 import { parseAgentDiffRef } from "../../../src/domain/agentDiff";
 
 const MAX_LAYOUT_TABS = 64;

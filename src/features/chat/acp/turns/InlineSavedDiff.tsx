@@ -5,7 +5,8 @@ import { useWorkbenchStore } from "../../../../app/store";
 import type { AgentDiffRef } from "../../../../domain/agentDiff";
 import { SAVED_EDIT_UNAVAILABLE } from "../../../../domain/agentDiffIdentity";
 import { errorMessage } from "../../../../domain/errors";
-import type { FileDiff, ResourceRef } from "../../../../domain/workbench";
+import type { FileDiff } from "../../../../domain/editor";
+import type { ResourceRef } from "../../../../domain/resource";
 import { sameResource } from "../../../../domain/resourceIdentity";
 import {
   featureLoaders,

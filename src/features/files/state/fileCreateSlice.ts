@@ -1,10 +1,8 @@
 import type { StateCreator } from "zustand";
 import { boundedError } from "../../../domain/errors";
 import { resourceKey } from "../../../domain/resourceIdentity";
-import type {
-  CreateProjectFileResult,
-  ResourceRef,
-} from "../../../domain/workbench";
+import type { CreateProjectFileResult } from "../../../domain/project";
+import type { ResourceRef } from "../../../domain/resource";
 import { getWorkbenchPorts } from "../../../ports/workbenchRuntime";
 import { editorNavigationUpdate } from "../../../app/workbenchSelectors";
 import {

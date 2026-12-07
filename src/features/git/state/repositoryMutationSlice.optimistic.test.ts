@@ -4,7 +4,7 @@ import type {
   FileChange,
   GitFileMutationResult,
   ProjectRepositoryStatus,
-} from "../../../domain/workbench";
+} from "../../../domain/repository";
 import { desktop } from "../../../services/desktop";
 import { useWorkbenchStore } from "../../../app/store";
 

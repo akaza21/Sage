@@ -1,11 +1,8 @@
 import { projectNameOption } from "../../domain/projectNameOption";
 import { MAX_AGENT_RAIL_PROJECTS } from "../../domain/projectNameOption";
 import { projectLabel } from "../../domain/project";
-import type {
-  AgentRailChat,
-  ArchivedChatSummary,
-  ProjectListItem,
-} from "../../domain/workbench";
+import type { ArchivedChatSummary } from "../../domain/chat";
+import type { AgentRailChat, ProjectListItem } from "../../domain/project";
 import {
   compareAgentRailViewChats,
   type AgentRailOrdering,

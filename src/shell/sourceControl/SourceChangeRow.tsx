@@ -4,16 +4,16 @@ import {
   isSafeDiscardChange,
 } from "../../domain/gitMutation";
 import { isRootRepository } from "../../domain/repository";
-import {
-  type FileChange,
-  type GitFileMutationAction,
-  type RepositoryRef,
-  type ResourceRef,
-} from "../../domain/workbench";
+import type {
+  FileChange,
+  GitFileMutationAction,
+  RepositoryRef,
+} from "../../domain/repository";
+import type { ResourceRef } from "../../domain/resource";
 import { sourceChangeStatusChip } from "../../features/git/conflictPresentation";
 import { FileText, Plus, RotateCcw } from "../../ui/leanIcons";
 import { lucideIcon } from "../../ui/leanIconCore";
-import { FileKindIcon } from "../../features/files/explorer/FileKindIcon";
+import { FileKindIcon } from "../../features/files/shell";
 
 export const Minus = /* @__PURE__ */ lucideIcon("minus", ["M5 12h14"]);
 

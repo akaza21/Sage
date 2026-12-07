@@ -1,5 +1,5 @@
 import { isConflictedChange } from "../../domain/gitMutation";
-import type { FileChange, GitFileState } from "../../domain/workbench";
+import type { FileChange, GitFileState } from "../../domain/repository";
 
 const STATUS_CHIPS: Record<GitFileState, string> = {
   unchanged: "",

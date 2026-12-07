@@ -25,7 +25,7 @@ import { agentSessionFixture } from "../../../domain/acp/acpProjection.fixture";
 import type {
   BootstrapSnapshot,
   ProjectTransitionResult,
-} from "../../../domain/workbench";
+} from "../../../domain/project";
 import { getWorkbenchPorts } from "../../../ports/workbenchRuntime";
 import { acpDesktop } from "../../../services/acpDesktop";
 import { AcpDesktopError } from "../../../services/acpDesktopCommand";

@@ -6,7 +6,7 @@ import {
   harnessModelIdentity,
   rememberHarnessModels,
 } from "../../../app/harnessModelCache";
-import type { HarnessDefinition, ModelOption } from "../../../domain/workbench";
+import type { HarnessDefinition, ModelOption } from "../../../domain/harness";
 import { desktop } from "../../../services/desktop";
 
 /** The harness lists nothing new this soon after a failed listing. */

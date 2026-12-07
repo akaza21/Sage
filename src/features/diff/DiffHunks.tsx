@@ -8,7 +8,7 @@ import {
   type RefObject,
 } from "react";
 
-import type { DiffLine, DiffLineKind, FileDiff } from "../../domain/workbench";
+import type { DiffLine, DiffLineKind, FileDiff } from "../../domain/editor";
 import { editorLanguageForPath } from "../../domain/editorLanguage";
 import {
   featureLoaders,

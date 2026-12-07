@@ -3,8 +3,8 @@ import { ChevronLeft, SquareArrowOutUpRight } from "../../ui/leanIconNodesLazy";
 import { useEffect, useState } from "react";
 
 import type { AcpChatPage } from "../../domain/acp/acpProjection";
-import type { WorkbenchTab } from "../../domain/workbench";
-import { FileKindIcon } from "../../features/files/explorer/FileKindIcon";
+import type { WorkbenchTab } from "../../domain/chat";
+import { FileKindIcon } from "../../features/files/shell";
 import { artifactChipStatsForTab } from "./artifactChipStats";
 
 export function AgentArtifactHeader({

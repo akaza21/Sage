@@ -2,8 +2,8 @@ import { useRef, useState, type FormEvent } from "react";
 import { ArrowUp } from "../../ui/leanIcons";
 import { useWorkbenchStore } from "../../app/store";
 import { MAX_CHAT_COMPOSER_BYTES } from "../../domain/chatOwnership";
-import { DictationMicButton } from "../../features/chat/voice/DictationMicButton";
-import { useFieldDictation } from "../../features/chat/voice/useFieldDictation";
+import { DictationMicButton } from "../../features/chat";
+import { useFieldDictation } from "../../features/chat";
 
 export function AgentPaneAskPill({
   chatId,

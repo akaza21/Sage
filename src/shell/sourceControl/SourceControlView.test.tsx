@@ -12,7 +12,7 @@ import { useWorkbenchStore } from "../../app/store";
 import type {
   RepositoryRef,
   RootRepositoryStatus,
-} from "../../domain/workbench";
+} from "../../domain/repository";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { desktop } from "../../services/desktop";
 import { PickerOption } from "../../ui/PickerOption";

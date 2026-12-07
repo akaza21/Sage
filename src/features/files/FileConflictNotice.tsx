@@ -7,11 +7,8 @@ import {
   resourceKey,
   sameResource,
 } from "../../domain/resourceIdentity";
-import {
-  ABSENT_FINGERPRINT,
-  type EditorDocument,
-  type ResourceRef,
-} from "../../domain/workbench";
+import { ABSENT_FINGERPRINT, type EditorDocument } from "../../domain/editor";
+import type { ResourceRef } from "../../domain/resource";
 import { Notice } from "../../ui/Notice";
 import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";
 import { contentText } from "./editor/editorContent";

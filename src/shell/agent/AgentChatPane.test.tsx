@@ -6,7 +6,7 @@ import {
   clearAcpProjectionRegistry,
 } from "../../app/acp/acpProjectionRegistry";
 import type { AcpChatPage } from "../../domain/acp";
-import type { WorkbenchTab } from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
 import { page as projectionPage } from "../../features/chat/acp/acpProjection.fixture";
 import { acpDesktop } from "../../services/acpDesktop";
 import {

@@ -1,7 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { createSettingWriter } from "../../app/settingWriteQueue";
 import { useWorkbenchStore } from "../../app/store";
-import { draftShownFor } from "../../features/chat/state/newChatDraftSlice";
+import { draftShownFor } from "../../features/chat/shell";
 import { invokeNative, isTauriRuntime } from "../../ports/nativeInvoke";
 import {
   railChatIdIn,

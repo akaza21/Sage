@@ -5,7 +5,7 @@ import {
   resourceKey,
   sameResource,
 } from "../../../domain/resourceIdentity";
-import { type ResourceRef } from "../../../domain/workbench";
+import type { ResourceRef } from "../../../domain/resource";
 import { getFileEditorController } from "../editor/fileEditorController";
 import {
   enqueueEditorOperation,

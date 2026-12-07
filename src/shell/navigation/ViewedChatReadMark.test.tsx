@@ -6,7 +6,7 @@ import {
   chatReadThrough,
   resetChatReadMarks,
 } from "../../features/chat/acp/projection/chatReadMarks";
-import type { WorkbenchTab } from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
 import { ViewedChatReadMark } from "./ViewedChatReadMark";
 
 const initial = useWorkbenchStore.getState();

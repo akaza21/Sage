@@ -3,7 +3,7 @@ import { snapshotProjectionRevision } from "../../app/snapshotProjection";
 import { useWorkbenchStore } from "../../app/store";
 import type { DiffLineCommentContext } from "../../domain/attachedContext";
 import { resourceKey } from "../../domain/resourceIdentity";
-import type { DiffLine, FileDiff } from "../../domain/workbench";
+import type { DiffLine, FileDiff } from "../../domain/editor";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { acpDesktop } from "../../services/acpDesktop";
 import { ResourceStateNotice } from "../../ui/ResourceStateNotice";

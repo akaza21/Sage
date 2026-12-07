@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import type { RailAttention } from "../../features/chat/acp/controls/sessionRail";
+import type { RailAttention } from "../../features/chat/agent";
 
 interface ArchiveUndo {
   projectId: string;

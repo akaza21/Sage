@@ -1,9 +1,9 @@
 import type { AcpChatPage, FileChangeProjection } from "../../domain/acp";
 import type { TabKind } from "../../domain/chat";
 import { resourceKey } from "../../domain/resourceIdentity";
-import type { ResourceRef } from "../../domain/workbench";
-import { projectAgentEditSummary } from "../../features/chat/acp/turns/agentEditSummary";
-import { currentOrLatestTurn } from "../../features/chat/acp/turns/statusSemantics";
+import type { ResourceRef } from "../../domain/resource";
+import { projectAgentEditSummary } from "../../features/chat";
+import { currentOrLatestTurn } from "../../features/chat";
 
 const ARTIFACT_CHIP_COUNT_CAP = 999;
 

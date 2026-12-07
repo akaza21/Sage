@@ -1,9 +1,10 @@
-import type { AgentRailChat, SessionStatus } from "../../domain/workbench";
+import type { SessionStatus } from "../../domain/chat";
+import type { AgentRailChat } from "../../domain/project";
 import {
   sessionRailLive,
   sessionRailStatusLabel,
   type RailAttention,
-} from "../../features/chat/acp/controls/sessionRail";
+} from "../../features/chat/agent";
 
 export const AGENT_RAIL_ORGANIZE_MODES = ["project", "status", "list"] as const;
 export type AgentRailOrganizeMode = (typeof AGENT_RAIL_ORGANIZE_MODES)[number];

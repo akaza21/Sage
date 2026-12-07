@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 
 import { useWorkbenchStore } from "../../app/store";
 import { chatDisplayTitle } from "../../domain/chatTitle";
-import type { ArchivedChatSummary } from "../../domain/workbench";
+import type { ArchivedChatSummary } from "../../domain/chat";
 import { ConfirmDialog } from "../../ui/ConfirmDialog";
 import {
   ChevronDown,

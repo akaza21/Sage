@@ -3,7 +3,7 @@ import { createNewChatDraftSlice } from "../features/chat/state/newChatDraftSlic
 
 import { diffCacheKey } from "../domain/diffIdentity";
 import { childResource } from "../domain/resourceIdentity";
-import type { ProjectRepositoryStatus } from "../domain/workbench";
+import type { ProjectRepositoryStatus } from "../domain/repository";
 import { desktop } from "../services/desktop";
 import { createEditorSlice } from "../features/files/state/editorSlice";
 import { createEditorConflictSlice } from "../features/files/state/fileRenameSlice";

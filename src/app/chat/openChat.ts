@@ -1,9 +1,5 @@
-import type {
-  ArchivedChatSummary,
-  ProjectListItem,
-  ProjectSummary,
-  WorkbenchTab,
-} from "../../domain/workbench";
+import type { ArchivedChatSummary, WorkbenchTab } from "../../domain/chat";
+import type { ProjectListItem, ProjectSummary } from "../../domain/project";
 import { useWorkbenchStore } from "../store";
 
 export interface ChatPlacement {

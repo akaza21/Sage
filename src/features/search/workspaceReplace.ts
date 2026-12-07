@@ -1,4 +1,5 @@
-import type { EditorDocument, ResourceRef } from "../../domain/workbench";
+import type { EditorDocument } from "../../domain/editor";
+import type { ResourceRef } from "../../domain/resource";
 
 export interface ReplaceSpec {
   query: string;

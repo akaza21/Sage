@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
@@ -64,7 +65,7 @@ test("Rust and TypeScript workbench contracts match the frozen transport fields"
   assert.deepEqual(errors, []);
 });
 
-test("workbench contracts split into owned modules with compatibility re-exports", async () => {
+test("workbench contracts split into owned modules without the legacy workbench.ts barrel", async () => {
   const required = [
     "src/domain/resource.ts",
     "src/domain/project.ts",
@@ -83,22 +84,9 @@ test("workbench contracts split into owned modules with compatibility re-exports
     const source = await readFile(path.join(root, relative), "utf8");
     assert.match(source, /\S/u, relative);
   }
-  const barrel = await readFile(
-    path.join(root, "src/domain/workbench.ts"),
-    "utf8",
+  assert.equal(
+    existsSync(path.join(root, "src/domain/workbench.ts")),
+    false,
+    "legacy src/domain/workbench.ts barrel must stay deleted",
   );
-  for (const moduleName of [
-    "resource",
-    "project",
-    "editor",
-    "repository",
-    "chat",
-    "harness",
-  ]) {
-    assert.match(
-      barrel,
-      new RegExp(`export \\* from "\\./${moduleName}"`),
-      `workbench.ts re-exports ${moduleName}`,
-    );
-  }
 });

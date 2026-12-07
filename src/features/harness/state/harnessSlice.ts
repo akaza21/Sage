@@ -12,7 +12,7 @@ import {
   preferredAvailableHarness,
   preferredModelId,
 } from "../../../domain/harness";
-import type { HarnessDefinition } from "../../../domain/workbench";
+import type { HarnessDefinition } from "../../../domain/harness";
 import { safeFailure } from "../../../services/acpDesktopCommand";
 import { acpHarnessDesktop } from "../../../services/acpHarnessDesktop";
 import { desktop } from "../../../services/desktop";

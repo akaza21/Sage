@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { useWorkbenchStore } from "../../app/store";
-import type { RootRepositoryStatus } from "../../domain/workbench";
+import type { RootRepositoryStatus } from "../../domain/repository";
 import { workspaceSearchDesktop } from "../../features/search/workspaceSearchDesktop";
 import { RightSidebar } from "./RightSidebar";
 const initialState = useWorkbenchStore.getState();

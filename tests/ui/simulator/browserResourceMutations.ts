@@ -1,7 +1,7 @@
 import type {
   RenameProjectFileRequest,
   TrashProjectResourceRequest,
-} from "../../../src/domain/workbench";
+} from "../../../src/domain/project";
 
 export class BrowserFileRenameUnavailableError extends Error {
   override name = "BrowserFileRenameUnavailableError";

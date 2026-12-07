@@ -3,7 +3,7 @@ import type {
   FileChange,
   GitFileMutationAction,
   GitFileState,
-} from "./workbench";
+} from "./repository";
 
 export type MarkedGitState = Exclude<GitFileState, "unchanged" | "unknown">;
 

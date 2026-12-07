@@ -17,7 +17,8 @@ import { fileTab as makeFileTab } from "../../test/workbench";
 import { useWorkbenchStore } from "../store";
 import type { AcpChatPage, ProjectGeneration } from "../../domain/acp";
 import type { AgentArtifactOwner } from "../../domain/agentArtifact";
-import type { ResourceRef, WorkbenchTab } from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
+import type { ResourceRef } from "../../domain/resource";
 
 const initialState = useWorkbenchStore.getState();
 const resource: ResourceRef = { rootId: "root-a", relativePath: "src/app.ts" };

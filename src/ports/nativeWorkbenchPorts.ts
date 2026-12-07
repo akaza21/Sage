@@ -1,7 +1,5 @@
-import {
-  type ModelOption,
-  type SimulatorTurnResult,
-} from "../domain/workbench";
+import type { SimulatorTurnResult } from "../domain/chat";
+import type { ModelOption } from "../domain/harness";
 import { type AgentPort, type SendPromptRequest } from "./workbenchPorts";
 import { type EditorSettings } from "../domain/editorSettingsCatalogue";
 import {
@@ -24,8 +22,8 @@ import type {
   CreateProjectRequest,
   ProjectSourceFolder,
   ProjectTransitionResult,
-  ResourceRef,
-} from "../domain/workbench";
+} from "../domain/project";
+import type { ResourceRef } from "../domain/resource";
 
 const resourceCommand =
   <Result>(command: string) =>

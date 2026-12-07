@@ -1,9 +1,7 @@
 import { sameResource } from "../../domain/resourceIdentity";
-import type {
-  ProjectTransitionResult,
-  ResourceRef,
-  WorkbenchTab,
-} from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
+import type { ProjectTransitionResult } from "../../domain/project";
+import type { ResourceRef } from "../../domain/resource";
 import { boundedRecordUpdate } from "../editor/resourceStateHelpers";
 
 const MAX_PROJECT_GENERATION = Number.MAX_SAFE_INTEGER;

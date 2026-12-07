@@ -22,7 +22,7 @@ import type {
   GetAgentDiffRequest,
 } from "../domain/agentDiff";
 import type { PreviewProjectionChangedEvent } from "../domain/previewProjection";
-import type { ResourceRef } from "../domain/workbench";
+import type { ResourceRef } from "../domain/resource";
 import { isTauriRuntime, listenNative } from "../ports/desktopRuntime";
 import { invokeNative } from "../ports/nativeInvoke";
 import { resolvePermissionDecision } from "./acpDesktopPermission";

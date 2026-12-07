@@ -21,7 +21,7 @@ import { useAgentSettingsState } from "../shared/state/agentSettingsState";
 import { useSettingsPageRequest } from "../app/workbenchSelectors";
 import { useWorkbenchStore } from "../app/store";
 import type { TabKind } from "../domain/chat";
-import type { EditorDocument } from "../domain/workbench";
+import type { EditorDocument } from "../domain/editor";
 import { contentText } from "../features/files/editor/editorContent";
 import { settleLazyModules } from "../test/settleLazyModules";
 import { Workbench } from "./Workbench";

@@ -2,7 +2,8 @@
 
 import { useWorkbenchStore } from "../../app/store";
 import { resourceKey, sameResource } from "../../domain/resourceIdentity";
-import type { EditorDocument, ResourceRef } from "../../domain/workbench";
+import type { EditorDocument } from "../../domain/editor";
+import type { ResourceRef } from "../../domain/resource";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { contentText } from "../files";
 import type {

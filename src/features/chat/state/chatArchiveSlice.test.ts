@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import type { WorkbenchTab } from "../../../domain/workbench";
+import type { WorkbenchTab } from "../../../domain/chat";
 import { getWorkbenchPorts } from "../../../ports/workbenchRuntime";
 import { useWorkbenchStore } from "../../../app/store";
 import { chatTab } from "../../../test/factories";

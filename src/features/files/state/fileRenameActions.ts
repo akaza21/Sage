@@ -3,10 +3,8 @@ import {
   sameOrDescendantResource,
   sameResource,
 } from "../../../domain/resourceIdentity";
-import type {
-  RenameProjectFolderResult,
-  ResourceRef,
-} from "../../../domain/workbench";
+import type { RenameProjectFolderResult } from "../../../domain/project";
+import type { ResourceRef } from "../../../domain/resource";
 import {
   renameFolderTargetResource,
   renameTargetResource,

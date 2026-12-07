@@ -17,3 +17,4 @@ export {
   type BrowserShortcut,
 } from "./browserShortcutRegistry";
 export { useBrowserDownloads } from "./useBrowserDownloads";
+export { usePinnedAppsStore } from "./state/pinnedAppsStore";

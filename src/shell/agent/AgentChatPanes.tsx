@@ -23,15 +23,15 @@ import {
   releaseAgentChatOwner,
   usePinnedAgentChatOwner,
 } from "../../app/chat/agentChatOwner";
-import { draftShownFor } from "../../features/chat/state/newChatDraftSlice";
+import { draftShownFor } from "../../features/chat/shell";
 import { useWorkbenchStore } from "../../app/store";
 import { whenIdle } from "../../ui/useRetainedElement";
 import { ChatSurface } from "../../features/chat/ChatSurface";
-import { pinUnreadAckIds } from "../../features/chat/acp/projection/chatUnread";
-import { AcpProjectionOwnerContext } from "../../features/chat/acp/acpChatPresentationTypes";
-import { projectChatLiveSnapshot } from "../../features/chat/acp/projection/chatLiveSnapshot";
+import { pinUnreadAckIds } from "../../features/chat/agent";
+import { AcpProjectionOwnerContext } from "../../features/chat/agent";
+import { projectChatLiveSnapshot } from "../../features/chat/agent";
 import { lazyParts } from "../../ui/lazyPartsFactory";
-import { TranscriptPart } from "../../features/chat/transcript/transcriptLazy";
+import { TranscriptPart } from "../../features/chat/agent";
 import { AgentChatCenterHeader as ChatCenterHeader } from "./AgentChatCenterHeader";
 import {
   AgentChatRuntimeContext,
@@ -61,8 +61,7 @@ import {
 const SplitterPart = lazyParts<typeof SplitterChunk>(
   () => import("./AgentChatSplitter"),
 );
-import type * as DraftChunk from "../../features/chat/home/NewChatDraftSurface";
-const DraftPart = lazyParts<typeof DraftChunk>(
+const DraftPart = lazyParts(
   () => import("../../features/chat/home/NewChatDraftSurface"),
 );
 const AgentChatCenterHeader = memo(ChatCenterHeader);

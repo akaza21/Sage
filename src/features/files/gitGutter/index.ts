@@ -9,7 +9,7 @@ import { sharedGutterWorkerPool } from "./gutterWorkerClient";
 import type { EditorView } from "@codemirror/view";
 import { useWorkbenchStore, type WorkbenchState } from "../../../app/store";
 import { sameResource } from "../../../domain/resourceIdentity";
-import type { ResourceRef } from "../../../domain/workbench";
+import type { ResourceRef } from "../../../domain/resource";
 
 let cache: ReturnType<typeof createGutterBaseCache> | null = null;
 

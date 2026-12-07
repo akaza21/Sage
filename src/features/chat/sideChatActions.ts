@@ -7,7 +7,7 @@ import {
   validateTransitionIntent,
 } from "../../app/project/projectIntent";
 import type { TranscriptQuote } from "../../domain/transcriptQuote";
-import type { ProjectTransitionResult } from "../../domain/workbench";
+import type { ProjectTransitionResult } from "../../domain/project";
 import { quoteContext } from "./transcript/transcriptSelection";
 import {
   confirmedComposerModel,

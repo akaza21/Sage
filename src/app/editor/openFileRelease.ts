@@ -6,7 +6,8 @@ import {
   resourceKey,
   sameResource,
 } from "../../domain/resourceIdentity";
-import type { ResourceRef, WorkbenchTab } from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
+import type { ResourceRef } from "../../domain/resource";
 import { useAgentArtifactAdmissionStore } from "../chat/agentArtifactAdmissionStore";
 import { useAgentArtifactFollowStore } from "../chat/agentArtifactFollowStore";
 import { resourceTabUpdate } from "./resourceTabs";

@@ -1,6 +1,6 @@
 import { exclusiveGitSequence } from "../../domain/gitCommit";
 import { isConflictedChange } from "../../domain/gitMutation";
-import type { RootRepositoryStatus } from "../../domain/workbench";
+import type { RootRepositoryStatus } from "../../domain/repository";
 import {
   canPushRemote,
   repositoryHistoryBusy,

@@ -13,7 +13,7 @@ import type {
   RepositoryRef,
   RepositorySummary,
   RootRepositoryStatus,
-} from "../../domain/workbench";
+} from "../../domain/repository";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { SourceControlView } from "./SourceControlView";
 

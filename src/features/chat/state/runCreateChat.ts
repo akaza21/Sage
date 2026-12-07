@@ -1,9 +1,7 @@
 import type { StoreApi } from "zustand";
 
-import type {
-  BootstrapSnapshot,
-  ProjectLayoutRequest,
-} from "../../../domain/workbench";
+import type { ProjectLayoutRequest } from "../../../domain/chat";
+import type { BootstrapSnapshot } from "../../../domain/project";
 import type { ChatPort } from "../../../ports/workbenchPorts";
 import {
   commitIdentityChatResult,

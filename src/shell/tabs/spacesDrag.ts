@@ -1,5 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
-import { usePinnedAppsStore } from "../../features/browser/state/pinnedAppsStore";
+import { usePinnedAppsStore } from "../../features/browser";
 import { useWorkbenchStore } from "../../app/store";
 
 export interface BrowserTabDragState {

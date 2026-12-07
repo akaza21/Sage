@@ -1,11 +1,11 @@
 import { useEffect, type RefObject } from "react";
-import type { WorkbenchTab } from "../../domain/workbench";
+import type { WorkbenchTab } from "../../domain/chat";
 import { MenuPopover } from "../../ui/MenuPopover";
 import {
   pointerPopoverPosition,
   type PopoverPoint,
 } from "../../ui/pointerPopoverPosition";
-import { usePinnedAppsStore } from "../../features/browser/state/pinnedAppsStore";
+import { usePinnedAppsStore } from "../../features/browser";
 import { useWorkbenchStore } from "../../app/store";
 import { canPinBrowserUrl, findSpaceForTab } from "./spacesDrag";
 import "../navigation/pinned-apps.css";

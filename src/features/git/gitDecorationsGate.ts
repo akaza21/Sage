@@ -1,6 +1,6 @@
 import { markedGitState } from "../../domain/gitMutation";
 import type { ProjectRepositoryStatus } from "../../domain/repository";
-import type { ResourceRef } from "../../domain/workbench";
+import type { ResourceRef } from "../../domain/resource";
 import { useEditorSettingsStore } from "../../app/editor/editorSettingsStore";
 import { useWorkbenchStore } from "../../app/store";
 import type { RootGitDecorations } from "./gitDecorations";

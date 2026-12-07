@@ -141,25 +141,12 @@ const DEFERRED_PREVIEW_MODULES = chunkGroupModules("deferred-js")
   )
   .sort();
 
+const TOPOLOGY = CHUNK_MANIFEST.topology;
+const FACADES = TOPOLOGY.facades;
+const SPOT_MODULES = TOPOLOGY.spotModules;
+const EDITOR_SURFACE_FACADES = TOPOLOGY.editorSurfaceFacades;
 const CONSOLIDATED_AGENT_MODULES = [
-  "src/app/subagentPaneStore.ts",
-  "src/features/chat/acp/projection/chatLiveSnapshot.ts",
-  "src/features/chat/acp/projection/useAcpChatLiveSnapshot.ts",
-  "src/features/chat/composer/composerChrome.ts",
-  "src/features/preview/harnessBrowseStore.ts",
-  "src/shell/artifacts/AgentArtifactCollapsedPane.tsx",
-  "src/shell/artifacts/AgentArtifactPane.tsx",
-  "src/shell/agent/AgentChatPanes.tsx",
-  "src/shell/navigation/AgentRailOptionsMenu.tsx",
-  "src/shell/navigation/AgentRailSections.tsx",
-  "src/shell/navigation/agentRailViewPrefs.ts",
-  "src/shell/agent/AgentTaskHeader.tsx",
-  "src/shell/agent/agentTaskHeaderLazy.ts",
-  "src/shell/agent/AgentWorkbenchBody.tsx",
-  "src/shell/navigation/agentChatRail.ts",
-  "src/shell/navigation/agentRailStatusView.ts",
-  "src/shell/navigation/LeftSidebar.tsx",
-  "src/shell/artifacts/useAgentArtifactFollowLifecycle.ts",
+  ...TOPOLOGY.consolidatedAgentModules,
 ].sort();
 
 // `@lezer/lr` is grouped with css/html/javascript in `lezer-shared`, so every
@@ -354,13 +341,9 @@ function closureForModule(
 // The workbench-deps group pins shared page-layer state to the shell chunk,
 // whichever menu or dialog imports it first, so it joins every closure that
 // loads that chunk: the Workbench and the Editors, but not the Agent body.
-const SHELL_PAGE_LAYERS = "src/ui/nativePageLayers.ts";
+const SHELL_PAGE_LAYERS = SPOT_MODULES.shellPageLayers;
 const SHELL_PAGE_LAYER_FACADES = new Set<string>([
-  "src/shell/Workbench.tsx",
-  "src/features/files/editor/CodeMirrorEditorRuntime.ts",
-  "src/features/files/FileSurface.tsx",
-  "src/features/diff/DiffSurface.tsx",
-  "src/features/search/SearchSurface.tsx",
+  ...EDITOR_SURFACE_FACADES,
   ...Object.values(CODEMIRROR_LANGUAGE_DYNAMIC_FACADES),
 ]);
 
@@ -382,7 +365,7 @@ function expectNoNewFeatureModules(
   expect(
     closureForModule(graph, facade).filter(
       (id) =>
-        !allowed.has(id) && !id.endsWith("/src/app/snapshotProjection.ts"),
+        !allowed.has(id) && !id.endsWith(`/${SPOT_MODULES.snapshotProjection}`),
     ),
     facade,
   ).toEqual([]);
@@ -391,22 +374,15 @@ function expectNoNewFeatureModules(
 describe("desktop-native runtime resolver", () => {
   it("loads transcript decoders with Chat rather than harness discovery", async () => {
     const graph = graphInventory(await build(desktopGraphConfig(true)));
-    for (const module of [
-      "/src/services/acpDesktopResponseTurns.ts",
-      "/src/services/acpDesktopResponseItems.ts",
-      "/src/services/acpDesktopResponsePayloads.ts",
-      "/src/services/acpDesktopPreview.ts",
-      "/src/services/acpDesktopPermission.ts",
-    ]) {
+    for (const module of TOPOLOGY.transcriptDecoders) {
       expect(
-        graph.initialModules.some((id) => id.endsWith(module)),
+        graph.initialModules.some((id) => id.endsWith(`/${module}`)),
         module,
       ).toBe(false);
       expect(
-        closureForModule(
-          graph,
-          "src/features/chat/acp/AcpChatPresentation.tsx",
-        ).some((id) => id.endsWith(module)),
+        closureForModule(graph, FACADES.chatPresentation).some((id) =>
+          id.endsWith(`/${module}`),
+        ),
         module,
       ).toBe(true);
     }
@@ -414,22 +390,12 @@ describe("desktop-native runtime resolver", () => {
 
   it("keeps Agent-only rail and composer logic out of Editor closures", async () => {
     const graph = graphInventory(await build(desktopGraphConfig(true)));
-    for (const facade of [
-      "src/shell/Workbench.tsx",
-      "src/features/files/FileSurface.tsx",
-      "src/features/diff/DiffSurface.tsx",
-      "src/features/search/SearchSurface.tsx",
-      "src/features/files/editor/CodeMirrorEditorRuntime.ts",
-    ]) {
-      for (const module of [
-        "/src/features/chat/composer/composerChrome.ts",
-        "/src/shell/navigation/agentChatRail.ts",
-        "/src/shell/navigation/agentRailStatusView.ts",
-        "/src/ui/IconButton.tsx",
-        "/src/ui/RetainedActivity.tsx",
-      ]) {
+    for (const facade of EDITOR_SURFACE_FACADES) {
+      for (const module of TOPOLOGY.agentOnlyExcludedFromEditor) {
         expect(
-          closureForModule(graph, facade).some((id) => id.endsWith(module)),
+          closureForModule(graph, facade).some((id) =>
+            id.endsWith(`/${module}`),
+          ),
           `${facade}: ${module}`,
         ).toBe(false);
       }
@@ -439,21 +405,16 @@ describe("desktop-native runtime resolver", () => {
   it("keeps the Editor tab strip and its Git decorations (EP-13) out of the Agent first-Chat closure", async () => {
     const graph = graphInventory(await build(desktopGraphConfig(true)));
     for (const facade of [
-      "src/shell/Workbench.tsx",
-      "src/shell/agent/AgentWorkbenchBody.tsx",
-      "src/features/chat/ChatSurface.tsx",
-      "src/features/chat/acp/AcpChatPresentation.tsx",
+      FACADES.workbench,
+      FACADES.agent,
+      FACADES.chat,
+      FACADES.chatPresentation,
     ]) {
-      for (const module of [
-        "/src/features/git/gitDecorations.ts",
-        "/src/features/git/GitDecorationBadge.tsx",
-        "/src/features/git/GitTabTitle.tsx",
-        "/src/shell/tabs/TabStrip.tsx",
-        "/src/features/git/useRootGitDecorations.ts",
-        "/src/features/git/git-decorations.css",
-      ]) {
+      for (const module of TOPOLOGY.editorTabAndGitExcludedFromAgent) {
         expect(
-          closureForModule(graph, facade).some((id) => id.endsWith(module)),
+          closureForModule(graph, facade).some((id) =>
+            id.endsWith(`/${module}`),
+          ),
           `${facade}: ${module}`,
         ).toBe(false);
       }
@@ -547,6 +508,25 @@ describe("desktop-native chunk topology", () => {
       ...REQUEST_ONLY_DYNAMIC_FACADES,
       ...UNBUDGETED_DYNAMIC_FACADES,
       ...CHUNK_MANIFEST.dynamicFacades.ordinaryOnly,
+      ...Object.values(FACADES),
+      ...EDITOR_SURFACE_FACADES,
+      ...CONSOLIDATED_AGENT_MODULES,
+      ...TOPOLOGY.transcriptDecoders,
+      ...TOPOLOGY.agentOnlyExcludedFromEditor,
+      ...TOPOLOGY.editorTabAndGitExcludedFromAgent,
+      ...TOPOLOGY.chatOnlyExcludedFromEditor,
+      ...TOPOLOGY.conversationDetailModules,
+      TOPOLOGY.conversationEligibilityModule,
+      ...TOPOLOGY.chatHelperModules,
+      ...TOPOLOGY.offPaintDeferredModules,
+      ...TOPOLOGY.colocatedPairs.flat(),
+      ...TOPOLOGY.chatSearchIncluded,
+      ...TOPOLOGY.chatSearchExcluded,
+      ...TOPOLOGY.isolatedDeferredModules,
+      ...TOPOLOGY.commandRuntimeModules,
+      ...TOPOLOGY.offInitialGraphModules,
+      ...Object.values(SPOT_MODULES),
+      ...TOPOLOGY.fileClosureExcludedMarkdown,
     ]) {
       if (!facade.startsWith("node_modules/")) {
         expect(existsSync(path.join(root, facade)), facade).toBe(true);
@@ -587,21 +567,8 @@ describe("desktop-native chunk topology", () => {
 
   it("keeps chat announcements, edit summaries and queued-tray sizing out of Editor closures", async () => {
     const graph = graphInventory(await build(desktopGraphConfig(true)));
-    const chatOnly = [
-      "src/features/chat/ChatSurface.tsx",
-      "src/features/chat/composer/ComposerQueuedPrompts.tsx",
-      "src/features/chat/acp/projection/AcpAnnouncementRegions.tsx",
-      "src/features/chat/acp/turns/agentEditSummary.ts",
-      "src/features/chat/acp/turns/chatEditSummary.ts",
-      "src/features/chat/acp/turns/turnWorkspaceBridge.ts",
-    ];
-    for (const facade of [
-      "src/shell/Workbench.tsx",
-      "src/features/diff/DiffSurface.tsx",
-      "src/features/search/SearchSurface.tsx",
-      "src/features/files/FileSurface.tsx",
-      "src/features/files/editor/CodeMirrorEditorRuntime.ts",
-    ]) {
+    const chatOnly = TOPOLOGY.chatOnlyExcludedFromEditor;
+    for (const facade of EDITOR_SURFACE_FACADES) {
       const closure = closureForModule(graph, facade);
       for (const module of chatOnly)
         expect(
@@ -609,7 +576,7 @@ describe("desktop-native chunk topology", () => {
           `${facade}: ${module}`,
         ).toBe(false);
     }
-    const chat = closureForModule(graph, "src/features/chat/ChatSurface.tsx");
+    const chat = closureForModule(graph, FACADES.chat);
     for (const module of COMPOSER_MENU_DYNAMIC_FACADES) {
       expect(
         graph.dynamicStaticClosures.some((closure) =>
@@ -626,18 +593,11 @@ describe("desktop-native chunk topology", () => {
         module,
       ).toBe(false);
     }
-    const conversationDetails = [
-      "src/features/chat/conversation/ForkChat.tsx",
-      "src/features/chat/conversation/RewindChatDialog.tsx",
-      "src/features/chat/conversation/ForkHistory.tsx",
-    ];
-    const conversation = closureForModule(
-      graph,
-      "src/features/chat/conversation/ConversationActions.tsx",
-    );
+    const conversationDetails = TOPOLOGY.conversationDetailModules;
+    const conversation = closureForModule(graph, FACADES.conversationActions);
     const messageTrigger = closureForModule(
       graph,
-      "src/features/chat/conversation/MessageActionsTrigger.tsx",
+      FACADES.messageActionsTrigger,
     );
     for (const module of conversationDetails) {
       expect(
@@ -654,8 +614,7 @@ describe("desktop-native chunk topology", () => {
       ).toBe(true);
     }
     // Eligibility is needed before opening a menu; it still stays off startup.
-    const eligibility =
-      "src/features/chat/conversation/conversationActionAvailability.ts";
+    const eligibility = TOPOLOGY.conversationEligibilityModule;
     expect(messageTrigger.some((id) => id.endsWith(eligibility))).toBe(true);
     expect(conversation.some((id) => id.endsWith(eligibility))).toBe(true);
     expect(chat.some((id) => id.endsWith(eligibility))).toBe(false);
@@ -673,11 +632,9 @@ describe("desktop-native chunk topology", () => {
         chat.some((id) => id.endsWith(module)),
         module,
       ).toBe(true);
-    expect(
-      chat.some((id) =>
-        id.endsWith("src/features/chat/acp/turns/agentEditSummary.ts"),
-      ),
-    ).toBe(false);
+    expect(chat.some((id) => id.endsWith(SPOT_MODULES.agentEditSummary))).toBe(
+      false,
+    );
   }, 90_000);
 
   it("keeps the Agent-body reserve separate from the Editor shell", () => {
@@ -720,29 +677,24 @@ describe("desktop-native chunk topology", () => {
     const grouped = await build(desktopGraphConfig(true));
     const baselineGraph = graphInventory(baseline);
     const groupedGraph = graphInventory(grouped);
-    const files = [
-      "src/features/chat/acp/activity/TurnActivityItem.tsx",
-      "src/features/chat/acp/activity/PrimaryActivities.tsx",
-      "src/features/chat/acp/turns/ChatCodeBlock.tsx",
-    ].map((id) => groupedGraph.moduleFiles.get(id));
+    const files = TOPOLOGY.chatHelperModules.map((id) =>
+      groupedGraph.moduleFiles.get(id),
+    );
     expect(files.every((file) => typeof file === "string")).toBe(true);
     expect(new Set(files).size).toBe(1);
     expect(groupedGraph.chunkNames.get(files[0]!)).toBe("agent-workbench");
     for (const facade of [
-      "src/shell/agent/AgentWorkbenchBody.tsx",
-      "src/features/files/editor/CodeMirrorEditorRuntime.ts",
-      "src/features/files/FileSurface.tsx",
-      "src/features/diff/DiffSurface.tsx",
+      FACADES.agent,
+      FACADES.editorRuntime,
+      FACADES.file,
+      FACADES.diff,
     ]) {
       expectNoNewFeatureModules(
         groupedGraph,
         baselineGraph,
         facade,
-        facade === "src/shell/agent/AgentWorkbenchBody.tsx"
-          ? closureForModule(
-              baselineGraph,
-              "src/features/chat/acp/AcpChatPresentation.tsx",
-            )
+        facade === FACADES.agent
+          ? closureForModule(baselineGraph, FACADES.chatPresentation)
           : [],
       );
     }
@@ -754,19 +706,15 @@ describe("desktop-native chunk topology", () => {
     const grouped = await build(desktopGraphConfig(true));
     const baselineGraph = graphInventory(baseline);
     const groupedGraph = graphInventory(grouped);
-    const workbench = "src/shell/Workbench.tsx";
-    const agent = "src/shell/agent/AgentWorkbenchBody.tsx";
+    const workbench = FACADES.workbench;
+    const agent = FACADES.agent;
     const sharedFile = groupedGraph.moduleFiles.get(workbench);
     expect(groupedGraph.chunkNames.get(sharedFile!)).toBe("workbench-deps");
-    expect(groupedGraph.moduleFiles.get("src/ui/nativePageLayers.ts")).toBe(
-      sharedFile,
-    );
+    expect(groupedGraph.moduleFiles.get(SHELL_PAGE_LAYERS)).toBe(sharedFile);
     const agentFile = groupedGraph.moduleFiles.get(agent);
     expect(groupedGraph.chunkNames.get(agentFile!)).toBe("agent-workbench");
     expect(agentFile).not.toBe(sharedFile);
-    expect(
-      groupedGraph.moduleFiles.get("src/features/chat/ChatSurface.tsx"),
-    ).toBe(agentFile);
+    expect(groupedGraph.moduleFiles.get(FACADES.chat)).toBe(agentFile);
     for (const module of CONSOLIDATED_AGENT_MODULES) {
       expect(groupedGraph.moduleFiles.get(module), module).toBe(agentFile);
     }
@@ -779,19 +727,13 @@ describe("desktop-native chunk topology", () => {
     for (const module of DEFERRED_PREVIEW_MODULES) {
       expect(groupedGraph.moduleFiles.get(module), module).toBe(deferredFile);
     }
-    const artifactStrip = groupedGraph.moduleFiles.get(
-      "src/shell/artifacts/AgentArtifactTabStrip.tsx",
-    );
-    expect(artifactStrip).toBeDefined();
-    expect(artifactStrip).not.toBe(agentFile);
-    expect(artifactStrip).not.toBe(sharedFile);
-    const artifactChipStatsFile = groupedGraph.moduleFiles.get(
-      "src/shell/artifacts/artifactChipStats.ts",
-    );
-    expect(artifactChipStatsFile).toBeDefined();
-    expect(artifactChipStatsFile).not.toBe(agentFile);
-    expect(artifactChipStatsFile).not.toBe(sharedFile);
-    const resources = "src/shell/agent/AgentTaskResources.tsx";
+    for (const isolatedModule of TOPOLOGY.isolatedDeferredModules) {
+      const isolatedFile = groupedGraph.moduleFiles.get(isolatedModule);
+      expect(isolatedFile, isolatedModule).toBeDefined();
+      expect(isolatedFile, isolatedModule).not.toBe(agentFile);
+      expect(isolatedFile, isolatedModule).not.toBe(sharedFile);
+    }
+    const resources = FACADES.taskResources;
     const resourcesFile = groupedGraph.moduleFiles.get(resources);
     expect(groupedGraph.chunkNames.get(resourcesFile!)).toBe(
       "AgentTaskResources",
@@ -799,100 +741,38 @@ describe("desktop-native chunk topology", () => {
     expect(resourcesFile).not.toBe(agentFile);
     expect(resourcesFile).not.toBe(sharedFile);
     for (const facade of [workbench, agent]) {
-      for (const module of [
-        resources,
-        "src/shell/agent/AgentResourcesPopover.tsx",
-        "src/features/chat/home/ChatProjectCreationSurface.tsx",
-        "src/features/chatSearch/chatSearchExecution.ts",
-        "src/features/chatSearch/ChatSearchResults.tsx",
-        "src/features/settings/AgentArchivedSettings.tsx",
-        "src/features/chat/acp/controls/ComposerChrome.tsx",
-        "src/shell/navigation/ProjectChatHoverCard.tsx",
-      ]) {
+      for (const module of TOPOLOGY.offPaintDeferredModules) {
         expect(closureForModule(groupedGraph, facade)).not.toContain(
           path.join(root, module).split(path.sep).join("/"),
         );
       }
     }
-    // A new-chat draft's image intake rides in the + menu's section chunk;
-    // its commands ride with the command runtime both of its menus load.
-    expect(
-      groupedGraph.moduleFiles.get("src/features/chat/home/draftImages.ts"),
-    ).toBe(
-      groupedGraph.moduleFiles.get(
-        "src/features/chat/commands/ComposerSectionMenu.tsx",
-      ),
-    );
-    expect(
-      groupedGraph.moduleFiles.get("src/features/chat/home/draftCommands.ts"),
-    ).toBe(
-      groupedGraph.moduleFiles.get(
-        "src/features/chat/commands/ComposerCommandRuntime.tsx",
-      ),
-    );
-    // Its file handoff rides with the composer's staging part, which stages
-    // the draft's files; the send path carries neither.
-    expect(
-      groupedGraph.moduleFiles.get(
-        "src/features/chat/home/draftFileHandoff.ts",
-      ),
-    ).toBe(
-      groupedGraph.moduleFiles.get(
-        "src/features/chat/composer/ComposerPaste.tsx",
-      ),
-    );
-    // Chat search's dialog and native adapter share a lazy chunk.
-    const searchFile = groupedGraph.moduleFiles.get(
-      "src/features/chatSearch/ChatSearchControl.tsx",
-    );
-    expect(
-      groupedGraph.moduleFiles.get(
-        "src/features/chatSearch/chatSearchDesktop.ts",
-      ),
-    ).toBe(searchFile);
+    for (const [moduleA, moduleB] of TOPOLOGY.colocatedPairs) {
+      expect(
+        groupedGraph.moduleFiles.get(moduleA!),
+        `${moduleA} -> ${moduleB}`,
+      ).toBe(groupedGraph.moduleFiles.get(moduleB!));
+    }
+    // Chat search's dialog and native adapter share a lazy chunk outside Agent and Workbench.
+    const searchFile = groupedGraph.moduleFiles.get(FACADES.chatSearch);
     expect(searchFile).not.toBe(agentFile);
     expect(searchFile).not.toBe(sharedFile);
     // Domain and fan-out helpers stay with the dialog; deferred execution
     // imports only types from them.
-    for (const module of [
-      "src/features/chatSearch/chatSearchDomain.ts",
-      "src/features/chatSearch/chatSearchFanout.ts",
-    ]) {
+    for (const module of TOPOLOGY.chatSearchIncluded) {
       expect(
-        closureForModule(
-          groupedGraph,
-          "src/features/chatSearch/ChatSearchControl.tsx",
-        ),
+        closureForModule(groupedGraph, FACADES.chatSearch),
         module,
       ).toContain(path.join(root, module).split(path.sep).join("/"));
     }
-    for (const module of [
-      "src/features/chatSearch/chatSearchExecution.ts",
-      "src/features/chatSearch/ChatSearchResults.tsx",
-    ]) {
+    for (const module of TOPOLOGY.chatSearchExcluded) {
       expect(
-        closureForModule(
-          groupedGraph,
-          "src/features/chatSearch/ChatSearchControl.tsx",
-        ).some((id) => id.endsWith(`/${module}`)),
+        closureForModule(groupedGraph, FACADES.chatSearch).some((id) =>
+          id.endsWith(`/${module}`),
+        ),
         module,
       ).toBe(false);
     }
-    // The Hand off dialog loads on the first Hand off. Its trigger loads
-    // with the Editor chat header or the row menu; Agent chrome renders
-    // neither on a chat's first paint.
-    const handoffFile = groupedGraph.moduleFiles.get(
-      "src/features/chat/conversation/ChatHandoffDialog.tsx",
-    );
-    expect(handoffFile).toBeDefined();
-    expect(handoffFile).not.toBe(agentFile);
-    expect(handoffFile).not.toBe(sharedFile);
-    const handoffControlFile = groupedGraph.moduleFiles.get(
-      "src/features/chat/conversation/ChatHandoffControl.tsx",
-    );
-    expect(handoffControlFile).toBeDefined();
-    expect(handoffControlFile).not.toBe(agentFile);
-    expect(handoffControlFile).not.toBe(sharedFile);
     // The shared menu and the searchable picker list built on it load as
     // one chunk, outside the Agent body and the initial set. The Agent
     // header menu body keeps a chunk of its own.
@@ -912,16 +792,12 @@ describe("desktop-native chunk topology", () => {
     expect(new Set(groupedGraph.allModules).size).toBe(
       groupedGraph.allModules.length,
     );
-    const subagent = "src/shell/agent/SubagentSurface.tsx";
+    const subagent = FACADES.subagent;
     const childFile = groupedGraph.moduleFiles.get(subagent);
     expect(groupedGraph.chunkNames.get(childFile!)).toBe("SubagentSurface");
     expect(childFile).not.toBe(sharedFile);
     // Browser subscriptions load native APIs on demand, outside UI closures.
-    for (const facade of [
-      workbench,
-      agent,
-      "src/features/browser/BrowserSurface.tsx",
-    ]) {
+    for (const facade of [workbench, agent, FACADES.browser]) {
       expect(
         closureForModule(groupedGraph, facade).filter((id) =>
           /node_modules\/@tauri-apps\/api\/(?:core|event)\.js$/.test(id),
@@ -958,16 +834,11 @@ describe("desktop-native chunk topology", () => {
         }
       }
     }
-    const panel = "src/features/chat/commands/ComposerCommandPanel.tsx";
-    const commandRuntime =
-      "src/features/chat/commands/ComposerCommandRuntime.tsx";
+    const panel = FACADES.commandPanel;
+    const commandRuntime = FACADES.commandRuntime;
     const commandRuntimeFile = groupedGraph.moduleFiles.get(commandRuntime);
     expect(commandRuntimeFile).toBeDefined();
-    for (const module of [
-      "src/features/chat/commands/slashCommandTurn.ts",
-      "src/services/acpCommandsDesktop.ts",
-      "src/domain/acp/acpCommandPlacement.ts",
-    ]) {
+    for (const module of TOPOLOGY.commandRuntimeModules) {
       expect(groupedGraph.moduleFiles.get(module), module).toBe(
         commandRuntimeFile,
       );
@@ -980,7 +851,7 @@ describe("desktop-native chunk topology", () => {
         ).toBe(false);
       }
     }
-    const mcp = "src/features/chat/commands/ComposerMcpServers.tsx";
+    const mcp = FACADES.mcpServers;
     expect(
       groupedGraph.chunkNames.get(groupedGraph.moduleFiles.get(mcp)!),
     ).toBe("deferred-js");
@@ -993,31 +864,17 @@ describe("desktop-native chunk topology", () => {
         root,
       ).toBe(false);
     }
-    for (const facade of [
-      workbench,
-      agent,
-      "src/features/files/editor/CodeMirrorEditorRuntime.ts",
-      "src/features/files/FileSurface.tsx",
-      "src/features/diff/DiffSurface.tsx",
-      "src/features/search/SearchSurface.tsx",
-    ]) {
+    for (const facade of [agent, ...EDITOR_SURFACE_FACADES]) {
       expectNoNewFeatureModules(
         groupedGraph,
         baselineGraph,
         facade,
         facade === agent
-          ? closureForModule(
-              baselineGraph,
-              "src/features/chat/acp/AcpChatPresentation.tsx",
-            )
+          ? closureForModule(baselineGraph, FACADES.chatPresentation)
           : [],
       );
     }
-    for (const facade of [
-      workbench,
-      agent,
-      "src/features/chat/acp/AcpChatPresentation.tsx",
-    ]) {
+    for (const facade of [workbench, agent, FACADES.chatPresentation]) {
       expect(
         closureForModule(groupedGraph, facade).some((id) =>
           id.endsWith(subagent),
@@ -1040,23 +897,17 @@ describe("desktop-native chunk topology", () => {
         groupedGraph,
         baselineGraph,
         facade,
-        closureForModule(
-          baselineGraph,
-          "src/features/files/editor/CodeMirrorEditorRuntime.ts",
-        ),
+        closureForModule(baselineGraph, FACADES.editorRuntime),
       );
     }
-    const presentation = "src/features/chat/acp/AcpChatPresentation.tsx";
+    const presentation = FACADES.chatPresentation;
     const presentationFile = groupedGraph.moduleFiles.get(presentation);
     expect(presentationFile).toBe(agentFile);
     expect(groupedGraph.chunkNames.get(presentationFile!)).toBe(
       "agent-workbench",
     );
     expect(closureForModule(groupedGraph, presentation)).toContain(
-      path
-        .join(root, "src/features/chat/acp/activity/ToolItemDetails.tsx")
-        .split(path.sep)
-        .join("/"),
+      path.join(root, SPOT_MODULES.toolItemDetails).split(path.sep).join("/"),
     );
     for (const facade of [workbench, agent, presentation]) {
       expect(
@@ -1069,19 +920,12 @@ describe("desktop-native chunk topology", () => {
       ).toEqual([]);
       expect(
         closureForModule(groupedGraph, facade).some((id) =>
-          id.endsWith("src/features/chat/acp/turns/turnWorkspaceBridge.ts"),
+          id.endsWith(SPOT_MODULES.turnWorkspaceBridge),
         ),
         facade,
       ).toBe(facade !== workbench);
     }
-    for (const facade of [
-      workbench,
-      agent,
-      "src/features/files/FileSurface.tsx",
-      "src/features/diff/DiffSurface.tsx",
-      "src/features/search/SearchSurface.tsx",
-      "src/features/files/editor/CodeMirrorEditorRuntime.ts",
-    ]) {
+    for (const facade of [agent, ...EDITOR_SURFACE_FACADES]) {
       expect(
         closureForModule(groupedGraph, facade).some((id) =>
           id.endsWith(presentation),
@@ -1090,21 +934,14 @@ describe("desktop-native chunk topology", () => {
       ).toBe(facade === agent);
     }
     const snapshotFile = groupedGraph.moduleFiles.get(
-      "src/features/diff/snapshotDiff.ts",
+      SPOT_MODULES.snapshotDiff,
     );
     expect(groupedGraph.chunkNames.get(snapshotFile!)).toBe("snapshotDiff");
     for (const module of chunkGroupModules("snapshotDiff").filter(
-      (entry) => entry !== "src/features/diff/snapshotDiff.ts",
+      (entry) => entry !== SPOT_MODULES.snapshotDiff,
     )) {
       expect(groupedGraph.moduleFiles.get(module), module).toBe(snapshotFile);
-      for (const facade of [
-        workbench,
-        agent,
-        "src/features/diff/DiffSurface.tsx",
-        "src/features/search/SearchSurface.tsx",
-        "src/features/files/FileSurface.tsx",
-        "src/features/files/editor/CodeMirrorEditorRuntime.ts",
-      ]) {
+      for (const facade of [agent, ...EDITOR_SURFACE_FACADES]) {
         expect(
           closureForModule(groupedGraph, facade).some((id) =>
             id.endsWith(module),
@@ -1113,9 +950,7 @@ describe("desktop-native chunk topology", () => {
         ).toBe(false);
       }
     }
-    const runtimeFile = groupedGraph.moduleFiles.get(
-      "src/features/files/editor/CodeMirrorEditorRuntime.ts",
-    );
+    const runtimeFile = groupedGraph.moduleFiles.get(FACADES.editorRuntime);
     expect(groupedGraph.chunkNames.get(runtimeFile!)).toBe("codemirror-deps");
   }, 90_000);
 
@@ -1175,35 +1010,26 @@ describe("desktop-native chunk topology", () => {
       Math.ceil(ordinaryGraph.allModules.length * 0.65),
     );
     for (const snapshotModule of [
-      ...REQUEST_ONLY_DYNAMIC_FACADES.map((file) => `/${file}`),
-      "/src/features/files/markdown/markdownPreview.ts",
-      "/src/features/files/markdown/markdownTokens.ts",
-      "/src/domain/agentDiff.ts",
-      "/src/services/acpFileSnapshot.ts",
-      "/src/app/chat/agentDiffAdmission.ts",
-      "/src/app/chat/agentDiffLoad.ts",
-      "/src/features/diff/snapshotDiff.ts",
-      "/src/shell/agent/AgentWorkbenchBody.tsx",
-      "/src/shell/agent/AgentTaskResources.tsx",
-      "/src/shell/agent/AgentResourcesPopover.tsx",
-      "/src/shell/SettingsSurface.tsx",
-      "/src/shell/sourceControl/SourceControlView.tsx",
-      "/src/shell/Workbench.tsx",
+      ...REQUEST_ONLY_DYNAMIC_FACADES,
+      ...TOPOLOGY.offInitialGraphModules,
     ]) {
       expect(
-        ordinaryGraph.allModules.some((id) => id.endsWith(snapshotModule)),
+        ordinaryGraph.allModules.some((id) =>
+          id.endsWith(`/${snapshotModule}`),
+        ),
       ).toBe(true);
       expect(
-        ordinaryGraph.initialModules.some((id) => id.endsWith(snapshotModule)),
+        ordinaryGraph.initialModules.some((id) =>
+          id.endsWith(`/${snapshotModule}`),
+        ),
       ).toBe(false);
     }
     expect(groupedGraph.allModules).toEqual(ordinaryGraph.allModules);
     expect(groupedGraph.initialModules).toEqual(ordinaryGraph.initialModules);
     expect(
-      closureForModule(
-        ordinaryGraph,
-        "src/shell/agent/AgentWorkbenchBody.tsx",
-      )?.some((id) => id.endsWith("/src/shared/state/agentSettingsState.ts")),
+      closureForModule(ordinaryGraph, FACADES.agent)?.some((id) =>
+        id.endsWith(`/${SPOT_MODULES.agentSettingsState}`),
+      ),
     ).toBe(true);
     expect(
       groupedGraph.allModules.some((id) => id.endsWith(BROWSER_FIXTURE_MODULE)),
@@ -1225,42 +1051,31 @@ describe("desktop-native chunk topology", () => {
       ORDINARY_DYNAMIC_FACADES,
     );
     for (const facade of [
-      "src/shell/Workbench.tsx",
-      "src/shell/agent/AgentWorkbenchBody.tsx",
-      "src/features/files/FileSurface.tsx",
-      "src/features/diff/DiffSurface.tsx",
-      "src/features/search/SearchSurface.tsx",
+      FACADES.workbench,
+      FACADES.agent,
+      FACADES.file,
+      FACADES.diff,
+      FACADES.search,
     ]) {
       expect(
         closureForModule(groupedGraph, facade).some(
           (id) =>
-            id.endsWith("/src/features/artifacts/mermaidEngine.ts") ||
+            id.endsWith(`/${SPOT_MODULES.mermaidEngine}`) ||
             /node_modules\/(?:@mermaid-js\/|mermaid\/|katex\/)/.test(id),
         ),
         facade,
       ).toBe(false);
     }
 
-    const fileClosure = closureForModule(
-      groupedGraph,
-      "src/features/files/FileSurface.tsx",
-    );
+    const fileClosure = closureForModule(groupedGraph, FACADES.file);
     expect(fileClosure).toBeDefined();
-    for (const module of [
-      "markdownPreview.ts",
-      "markdownTokens.ts",
-      "MarkdownBlocks.tsx",
-    ]) {
-      expect(
-        fileClosure!.some((id) =>
-          id.endsWith(`/src/features/files/markdown/${module}`),
-        ),
-      ).toBe(false);
+    for (const module of TOPOLOGY.fileClosureExcludedMarkdown) {
+      expect(fileClosure!.some((id) => id.endsWith(`/${module}`))).toBe(false);
     }
 
     const editorRuntimeClosure = closureForModule(
       groupedGraph,
-      "src/features/files/editor/CodeMirrorEditorRuntime.ts",
+      FACADES.editorRuntime,
     );
     expect(
       editorRuntimeClosure?.some((id) =>

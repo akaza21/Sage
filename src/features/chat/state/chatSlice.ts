@@ -3,7 +3,7 @@ import {
   canonicalChatName,
   canonicalChatTitle,
 } from "../../../domain/chatTitle";
-import type { BootstrapSnapshot } from "../../../domain/workbench";
+import type { BootstrapSnapshot } from "../../../domain/project";
 import { getWorkbenchPorts } from "../../../ports/workbenchRuntime";
 import { currentProjectLayout } from "../../../app/project/projectProjection";
 import type { WorkbenchState } from "../../../app/storeTypes";

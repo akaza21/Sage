@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { FileChange } from "../../domain/workbench";
+import type { FileChange } from "../../domain/repository";
 import { canResolveConflictedChange } from "../../domain/gitMutation";
 
 function change(

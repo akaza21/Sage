@@ -1,4 +1,4 @@
-import { ABSENT_FINGERPRINT } from "../../../domain/workbench";
+import { ABSENT_FINGERPRINT } from "../../../domain/editor";
 import type { ReadyEditorState } from "./fileEditorController";
 
 export function isDeletedOnDisk(editor: ReadyEditorState): boolean {

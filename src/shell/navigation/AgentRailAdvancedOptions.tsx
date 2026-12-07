@@ -1,15 +1,12 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { useWorkbenchStore } from "../../app/store";
-import {
-  markChatRead,
-  useChatReadMarks,
-} from "../../features/chat/acp/projection/chatReadMarks";
+import { markChatRead, useChatReadMarks } from "../../features/chat/agent";
 import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";
 import { Check, Info } from "../../ui/leanIcons";
 import type { MenuSubmenu as MenuSubmenuType } from "../../ui/MenuSubmenu";
 import type { SubmenuGrace } from "../../ui/submenuGrace";
 import type { AgentRailChatItem, AgentRailProjectGroup } from "./agentChatRail";
-import { sessionRailLive } from "../../features/chat/acp/controls/sessionRail";
+import { sessionRailLive } from "../../features/chat/agent";
 import { lazyParts } from "../../ui/lazyPartsFactory";
 import type * as RecentChatsChunk from "./AgentRecentChats";
 import type { AgentRailSection as AgentRailSectionType } from "./AgentRailSection";

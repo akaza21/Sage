@@ -1,11 +1,13 @@
 import type {
-  BootstrapSnapshot,
   ChatMessage,
   MoveChatRequest,
   PinChatRequest,
+} from "../../../src/domain/chat";
+import type {
+  BootstrapSnapshot,
   ProjectSwitchRequest,
   ProjectTransitionResult,
-} from "../../../src/domain/workbench";
+} from "../../../src/domain/project";
 import { pinPrivateBrowserChat } from "./browserChatScopes";
 
 export function ensureBrowserLocalProject(input: {

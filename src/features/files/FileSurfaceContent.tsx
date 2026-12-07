@@ -14,7 +14,7 @@ import {
   EditorAdapter,
   type EditorAdapterHandle,
 } from "./editor/EditorAdapter";
-import { ABSENT_FINGERPRINT } from "../../domain/workbench";
+import { ABSENT_FINGERPRINT } from "../../domain/editor";
 import {
   MAX_EDITABLE_CONTENT_BYTES,
   contentText,

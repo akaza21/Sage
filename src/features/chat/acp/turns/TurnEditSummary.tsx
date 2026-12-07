@@ -252,8 +252,7 @@ export const TurnEditSummary = memo(function TurnEditSummary({
                   ) : (
                     chip
                   )}
-                  {(change.operation === "deleted" ||
-                    change.operation === "renamed") && (
+                  {change.operation === "deleted" && (
                     <span className="acp-change-operation">
                       {change.operation}
                     </span>

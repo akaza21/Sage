@@ -7,7 +7,7 @@ import {
   snapshotResource,
 } from "../../app/chat/agentDiff.fixture";
 import { useWorkbenchStore } from "../../app/store";
-import type { FileDiff } from "../../domain/workbench";
+import type { FileDiff } from "../../domain/editor";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { acpDesktop } from "../../services/acpDesktop";
 import { ChangesFileDiff } from "./ChangesFileDiff";

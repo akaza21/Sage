@@ -2,7 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { useWorkbenchStore } from "../../../app/store";
-import type { EditorDocument } from "../../../domain/workbench";
+import type { EditorDocument } from "../../../domain/editor";
 import { FileEditorNotices } from "./FileEditorNotices";
 
 const resource = { rootId: "root", relativePath: "readme.md" };

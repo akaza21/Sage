@@ -1,6 +1,6 @@
 import { useWorkbenchStore } from "../../app/store";
 import type { AcpChatStatus, TurnState } from "../../domain/acp";
-import type { SessionStatus } from "../../domain/workbench";
+import type { SessionStatus } from "../../domain/chat";
 import { setAgentRailAttention } from "./agentRailInteractions";
 
 export function railStatusForTurn(state?: TurnState): SessionStatus {

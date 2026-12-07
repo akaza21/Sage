@@ -9,7 +9,7 @@ import {
 } from "../../domain/agentDiffIdentity";
 import { errorMessage } from "../../domain/errors";
 import { sameResource } from "../../domain/resourceIdentity";
-import type { ResourceRef } from "../../domain/workbench";
+import type { ResourceRef } from "../../domain/resource";
 import { featureLoaders } from "../../shared/state/featureAdapters";
 import { acpDesktop } from "../../services/acpDesktop";
 import { snapshotProjectionRevision } from "../snapshotProjection";

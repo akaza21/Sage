@@ -1,10 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type {
-  EditorDocument,
-  ResourceRef,
-  WorkbenchTab,
-} from "../../../domain/workbench";
+import type { WorkbenchTab } from "../../../domain/chat";
+import type { EditorDocument } from "../../../domain/editor";
+import type { ResourceRef } from "../../../domain/resource";
 import { getWorkbenchPorts } from "../../../ports/workbenchRuntime";
 import { tabsWithEditorUpdate } from "../../../app/editor/editorOperations";
 import { useWorkbenchStore } from "../../../app/store";

@@ -2,7 +2,7 @@ import { Folder, FolderOpen, Plus, SquarePen } from "../../ui/leanIcons";
 import { memo, useMemo, useState, type ReactNode } from "react";
 
 import { useWorkbenchStore } from "../../app/store";
-import { useChatReadMarks } from "../../features/chat/acp/projection/chatReadMarks";
+import { useChatReadMarks } from "../../features/chat/agent";
 import { lazyParts } from "../../ui/lazyPartsFactory";
 import type { AgentRailChatItem, AgentRailProjectGroup } from "./agentChatRail";
 import {

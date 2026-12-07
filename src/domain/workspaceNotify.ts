@@ -1,4 +1,4 @@
-import type { ResourceRef } from "./workbench";
+import type { ResourceRef } from "./resource";
 
 export interface WorkspaceNotifyNotice {
   projectId: string;
