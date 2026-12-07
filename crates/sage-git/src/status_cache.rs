@@ -41,8 +41,6 @@ struct CachedNumstat {
     truncated: bool,
 }
 
-/// Snapshot of the latest `sage_git::status` result for a root, usable by
-/// turn-workspace baseline capture without spawning Git on Send.
 #[derive(Clone, Debug)]
 pub struct CachedStatusBaseline {
     pub change_stamp: u64,
@@ -197,8 +195,6 @@ pub(crate) fn record_status_baseline(
     });
 }
 
-/// Returns the cached status baseline for `root` if it matches the repository's
-/// current `change_stamp` and `.git` layout without spawning Git.
 pub fn cached_status_baseline(root: &Path) -> Option<CachedStatusBaseline> {
     let current = change_stamp(root);
     let guard = cache().lock().unwrap_or_else(|e| e.into_inner());
@@ -216,47 +212,86 @@ pub(crate) fn hash_bytes(bytes: &[u8]) -> u64 {
     hasher.finish()
 }
 
-/// Computes a fast worktree stat hash for listed changes and enriches each
-/// `FileChange.blob_hash` with its worktree size/mtime so diff views cache by
-/// path + content fingerprint.
-pub(crate) fn enrich_blob_hashes_and_stat_key(root: &Path, changes: &mut [FileChange]) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    for change in changes.iter_mut() {
-        change.resource.relative_path.hash(&mut hasher);
-        let worktree_stat = if change.worktree_status != "unchanged" {
-            let full = root.join(&change.resource.relative_path);
-            match std::fs::symlink_metadata(&full) {
-                Ok(meta) => {
-                    let len = meta.len();
-                    let mtime = meta
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WorktreeStat {
+    Skipped,
+    Missing,
+    Present { len: u64, mtime: u128 },
+}
+
+pub(crate) async fn enrich_blob_hashes_and_stat_key(
+    root: &Path,
+    changes: &mut [FileChange],
+) -> u64 {
+    let paths = changes
+        .iter()
+        .map(|change| {
+            (change.worktree_status != "unchanged")
+                .then(|| root.join(&change.resource.relative_path))
+        })
+        .collect::<Vec<_>>();
+    let stats = if paths.iter().any(Option::is_some) {
+        let had_path = paths.iter().map(Option::is_some).collect::<Vec<_>>();
+        tokio::task::spawn_blocking(move || stat_worktree_paths(&paths))
+            .await
+            .unwrap_or_else(|_| {
+                had_path
+                    .into_iter()
+                    .map(|present| {
+                        if present {
+                            WorktreeStat::Missing
+                        } else {
+                            WorktreeStat::Skipped
+                        }
+                    })
+                    .collect()
+            })
+    } else {
+        vec![WorktreeStat::Skipped; paths.len()]
+    };
+    apply_worktree_stats(changes, &stats)
+}
+
+fn stat_worktree_paths(paths: &[Option<PathBuf>]) -> Vec<WorktreeStat> {
+    paths
+        .iter()
+        .map(|path| {
+            let Some(path) = path else {
+                return WorktreeStat::Skipped;
+            };
+            match std::fs::symlink_metadata(path) {
+                Ok(meta) => WorktreeStat::Present {
+                    len: meta.len(),
+                    mtime: meta
                         .modified()
                         .ok()
                         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                        .map_or(0_u128, |d| d.as_nanos());
-                    len.hash(&mut hasher);
-                    mtime.hash(&mut hasher);
-                    Some((len, mtime))
-                }
-                Err(_) => {
-                    0_u8.hash(&mut hasher);
-                    None
-                }
+                        .map_or(0_u128, |d| d.as_nanos()),
+                },
+                Err(_) => WorktreeStat::Missing,
             }
-        } else {
-            None
-        };
-        if let Some((len, mtime)) = worktree_stat {
-            let base = change.blob_hash.as_deref().unwrap_or("wt");
-            change.blob_hash = Some(format!("{base}:{len}:{mtime}"));
+        })
+        .collect()
+}
+
+fn apply_worktree_stats(changes: &mut [FileChange], stats: &[WorktreeStat]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    for (change, stat) in changes.iter_mut().zip(stats) {
+        change.resource.relative_path.hash(&mut hasher);
+        match *stat {
+            WorktreeStat::Skipped => {}
+            WorktreeStat::Missing => 0_u8.hash(&mut hasher),
+            WorktreeStat::Present { len, mtime } => {
+                len.hash(&mut hasher);
+                mtime.hash(&mut hasher);
+                let base = change.blob_hash.as_deref().unwrap_or("wt");
+                change.blob_hash = Some(format!("{base}:{len}:{mtime}"));
+            }
         }
     }
     hasher.finish()
 }
 
-/// Triggers a non-blocking `git update-index -q --refresh` when `git status`
-/// exceeded 150 ms or the change stamp moved externally on a non-trivial repo,
-/// so `--no-optional-locks` never leaves a stale stat cache hurting subsequent
-/// `git status` calls.
 pub(crate) fn maybe_refresh_index(root: &Path, status_elapsed: Duration, current_stamp: u64) {
     let should_spawn = {
         let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
@@ -314,4 +349,98 @@ fn porcelain_v1_xy(index_status: &str, worktree_status: &str) -> String {
     xy.push(code(index_status));
     xy.push(code(worktree_status));
     xy
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use sage_domain::{repository::FileChange, resource::ResourceRef};
+
+    use super::*;
+
+    fn change(path: &str, worktree_status: &str) -> FileChange {
+        FileChange {
+            resource: ResourceRef {
+                root_id: "root".into(),
+                relative_path: path.into(),
+            },
+            original_resource: None,
+            index_status: "unchanged".into(),
+            worktree_status: worktree_status.into(),
+            additions: None,
+            deletions: None,
+            blob_hash: Some("blob".into()),
+        }
+    }
+
+    #[test]
+    fn only_changed_worktree_entries_are_stat_and_fingerprinted() {
+        let root = std::env::temp_dir().join(format!("sage-status-stat-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("staged.txt"), "staged").unwrap();
+        fs::write(root.join("edited.txt"), "edited!").unwrap();
+        let paths = [
+            change("staged.txt", "unchanged"),
+            change("edited.txt", "modified"),
+            change("gone.txt", "deleted"),
+        ]
+        .map(|change| {
+            (change.worktree_status != "unchanged")
+                .then(|| root.join(&change.resource.relative_path))
+        });
+
+        let stats = stat_worktree_paths(&paths);
+
+        assert_eq!(stats[0], WorktreeStat::Skipped);
+        assert!(matches!(stats[1], WorktreeStat::Present { len: 7, .. }));
+        assert_eq!(stats[2], WorktreeStat::Missing);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn offloaded_stat_key_matches_inline_stat_and_tracks_edits() {
+        let root = std::env::temp_dir().join(format!("sage-status-stat-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("edited.txt"), "one").unwrap();
+        let fresh = || {
+            vec![
+                change("staged.txt", "unchanged"),
+                change("edited.txt", "modified"),
+            ]
+        };
+
+        let mut offloaded = fresh();
+        let key = enrich_blob_hashes_and_stat_key(&root, &mut offloaded).await;
+        let mut inline = fresh();
+        let paths = vec![None, Some(root.join("edited.txt"))];
+        let inline_key = apply_worktree_stats(&mut inline, &stat_worktree_paths(&paths));
+
+        assert_eq!(key, inline_key);
+        let hashes = |changes: &[FileChange]| {
+            changes
+                .iter()
+                .map(|change| change.blob_hash.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(hashes(&offloaded), hashes(&inline));
+        assert_eq!(offloaded[0].blob_hash.as_deref(), Some("blob"));
+        assert!(
+            offloaded[1]
+                .blob_hash
+                .as_deref()
+                .unwrap()
+                .starts_with("blob:3:")
+        );
+        fs::write(root.join("edited.txt"), "longer").unwrap();
+        let mut edited = fresh();
+        assert_ne!(
+            enrich_blob_hashes_and_stat_key(&root, &mut edited).await,
+            key
+        );
+        let mut unchanged = vec![change("staged.txt", "unchanged")];
+        enrich_blob_hashes_and_stat_key(&root, &mut unchanged).await;
+        assert_eq!(hashes(&unchanged), [Some("blob".to_owned())]);
+        fs::remove_dir_all(root).unwrap();
+    }
 }

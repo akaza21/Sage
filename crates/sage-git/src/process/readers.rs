@@ -1,14 +1,15 @@
 use std::time::Duration;
 
-use tokio::{task::JoinHandle, time::timeout};
+use tokio::{
+    io::{AsyncRead, AsyncReadExt},
+    task::JoinHandle,
+    time::timeout,
+};
 
 use super::BoundedBytes;
 
 pub(super) type ReaderTask = JoinHandle<std::io::Result<BoundedBytes>>;
 
-/// A Git proxy can exit while its backend still owns the inherited pipes.
-/// Retain bounded readers through cleanup until their inherited pipes reach
-/// EOF. Redirected or detached children require separate process ownership.
 #[derive(Default)]
 pub(super) struct ReaderTasks {
     pub(super) stdout: Option<ReaderTask>,
@@ -39,4 +40,26 @@ impl Drop for ReaderTasks {
             task.abort();
         }
     }
+}
+
+pub(super) async fn read_bounded<R: AsyncRead + Unpin>(
+    mut reader: R,
+    limit: usize,
+) -> std::io::Result<BoundedBytes> {
+    let mut result = BoundedBytes {
+        bytes: Vec::with_capacity(limit.min(64 * 1024)),
+        truncated: false,
+    };
+    let mut buffer = [0_u8; 8 * 1024];
+    loop {
+        let read = reader.read(&mut buffer).await?;
+        if read == 0 {
+            break;
+        }
+        let remaining = limit.saturating_sub(result.bytes.len());
+        let retained = remaining.min(read);
+        result.bytes.extend_from_slice(&buffer[..retained]);
+        result.truncated |= retained < read;
+    }
+    Ok(result)
 }

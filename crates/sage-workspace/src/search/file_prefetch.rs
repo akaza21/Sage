@@ -28,19 +28,14 @@ use super::{
     types::{MAX_RESOURCE_PATH_BYTES, contract_join},
 };
 
-/// Folders handed out ahead of the walk for each worker. Each worker takes a
-/// whole folder, so handing work over costs once per folder, not once per
-/// File; a few folders each keep the workers busy while the walk catches up.
-/// Measured on 200k small Files: 8 folders in all ran 1.9x, 16 ran 2.2x.
 const FOLDERS_AHEAD_PER_WORKER: u64 = 5;
-/// A larger folder is left to the walk, which bounds what one listing holds.
 const MAX_LISTED_ENTRIES: usize = 4_096;
+const SCANS_AHEAD_PER_FOLDER: usize = 32;
 
 pub(super) struct QueuedFolder {
     pub(super) path: PathBuf,
     pub(super) relative: String,
     pub(super) depth: usize,
-    /// The rules of the folder holding it.
     pub(super) parent_rules: FolderChain,
 }
 
@@ -50,7 +45,6 @@ pub(super) struct Listing {
     pub(super) scans: FolderScans,
 }
 
-/// Scans of one folder's Files, arriving in the walk's order (by name).
 pub(super) struct FolderScans {
     arriving: Option<mpsc::Receiver<(String, FileScan)>>,
     next: Option<(String, FileScan)>,
@@ -64,8 +58,6 @@ impl FolderScans {
         }
     }
 
-    /// `None` if the worker passed the File over or stopped first. The walk asks
-    /// in name order, the order the worker reads in.
     pub(super) fn take(&mut self, name: &str) -> Option<FileScan> {
         loop {
             let (scanned, scan) = match self.next.take() {
@@ -90,7 +82,6 @@ struct Job {
     relative: String,
     parent_rules: FolderChain,
     phase_deadline: Option<Instant>,
-    /// `None` during continuation replay, which reads no Files.
     reads: Option<ReadBudget>,
 }
 
@@ -110,11 +101,8 @@ pub(super) struct WalkContext<'a> {
     pub(super) query: ScanQuery<'a>,
 }
 
-/// The walk still charges every entry and File to the budget in its own
-/// order, so results, counters, limits and continuations are the same as
-/// without read-ahead; only the waiting for the disk overlaps.
 pub(super) struct Prefetch {
-    jobs: Option<mpsc::Sender<Job>>,
+    jobs: Option<mpsc::SyncSender<Job>>,
     results: mpsc::Receiver<(u64, Option<Listing>)>,
     ready: HashMap<u64, Option<Listing>>,
     submitted: u64,
@@ -130,7 +118,6 @@ pub(super) fn search_threads() -> usize {
 }
 
 impl Prefetch {
-    /// `None` on a single core, where the walk does everything itself.
     pub(super) fn start<'scope>(
         scope: &'scope Scope<'scope, '_>,
         context: WalkContext<'scope>,
@@ -139,8 +126,10 @@ impl Prefetch {
         if workers == 0 {
             return None;
         }
-        let (jobs, job_queue) = mpsc::channel::<Job>();
-        let (sender, results) = mpsc::channel();
+        let ahead = workers as u64 * FOLDERS_AHEAD_PER_WORKER;
+        let queue_bound = usize::try_from(ahead).unwrap_or(usize::MAX);
+        let (jobs, job_queue) = mpsc::sync_channel::<Job>(queue_bound);
+        let (sender, results) = mpsc::sync_channel(queue_bound);
         let job_queue = Arc::new(Mutex::new(job_queue));
         let stop = Arc::new(AtomicBool::new(false));
         for _ in 0..workers {
@@ -162,8 +151,6 @@ impl Prefetch {
                         delivered.set(true);
                         sender.send((id, Some(listing))).is_ok()
                     };
-                    // A panic leaves the rest of the folder to the walk, which
-                    // then fails the same way, instead of waiting forever.
                     let _ = catch_unwind(AssertUnwindSafe(|| {
                         read_folder(context, job, &stop, deliver);
                     }));
@@ -178,13 +165,11 @@ impl Prefetch {
             results,
             ready: HashMap::new(),
             submitted: 0,
-            ahead: workers as u64 * FOLDERS_AHEAD_PER_WORKER,
+            ahead,
             stop,
         })
     }
 
-    /// `front` is the number of the folder at the head of `queue`; folders are
-    /// numbered in the order they were queued.
     pub(super) fn submit_ahead(
         &mut self,
         queue: &VecDeque<QueuedFolder>,
@@ -208,14 +193,13 @@ impl Prefetch {
                 phase_deadline,
                 reads,
             };
-            if jobs.send(job).is_err() {
+            if jobs.try_send(job).is_err() {
                 break;
             }
             self.submitted += 1;
         }
     }
 
-    /// `None` if it was never handed out or the worker left it to the walk.
     pub(super) fn take(&mut self, id: u64) -> Option<Listing> {
         if id >= self.submitted {
             return None;
@@ -232,15 +216,11 @@ impl Prefetch {
 
 impl Drop for Prefetch {
     fn drop(&mut self) {
-        // Workers drop what they are doing, and closing the queue lets them
-        // finish, so the scope can end.
         self.stop.store(true, Ordering::Relaxed);
         self.jobs = None;
     }
 }
 
-/// Nothing that may touch the disk per entry runs before delivery, so the
-/// walk is never kept waiting past where it would have read a File.
 fn read_folder(
     context: WalkContext<'_>,
     job: Job,
@@ -291,15 +271,13 @@ fn read_folder(
         });
         return;
     };
-    // In walk order: the walk takes them in turn, and the reads stop where
-    // a page would.
     let mut named = entries
         .iter()
         .filter_map(|entry| entry.as_ref().ok())
         .filter_map(|entry| Some((entry.file_name().into_string().ok()?, entry)))
         .collect::<Vec<_>>();
     named.sort_unstable_by(|left, right| left.0.cmp(&right.0));
-    let (scanned, arriving) = mpsc::channel();
+    let (scanned, arriving) = mpsc::sync_channel(SCANS_AHEAD_PER_FOLDER);
     let listing = Listing {
         entries: Arc::clone(&entries),
         folder_rules: folder_rules.clone(),
@@ -329,8 +307,6 @@ fn read_folder(
         else {
             continue;
         };
-        // Only the whole budget left is safe to pass: the walk may not
-        // charge every byte counted here (an oversized File is skipped).
         let scan = context.engine.scan_file(
             context.workspace,
             &relative,
@@ -341,15 +317,12 @@ fn read_folder(
             bytes = bytes.saturating_add(*byte_len);
             found += body.match_count();
         }
-        // The walk dropping the folder's scans means it needs no more.
         if scanned.send((name, scan)).is_err() {
             return;
         }
     }
 }
 
-/// `None` for anything the walk won't read as a File. Getting this wrong
-/// costs only speed: the walk reads any File that was not read ahead itself.
 fn searchable_file(
     entry: &DirEntry,
     name: &str,

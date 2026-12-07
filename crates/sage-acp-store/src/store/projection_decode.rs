@@ -14,6 +14,7 @@ use sage_acp_protocol::{
 
 use super::StoreError;
 
+mod payload_integrity;
 pub mod resource_locations;
 
 pub(super) struct ItemRow {
@@ -39,10 +40,6 @@ pub(super) struct ItemRow {
     pub terminal_at: Option<i64>,
 }
 
-/// Decodes a stored item payload the one way every reader must: the
-/// normalized form, or a text row written before payloads were normalized,
-/// which also carries its role. Normalized text has no role and is
-/// assistant prose by definition.
 pub fn decode_payload(
     payload_json: &str,
 ) -> Result<(NormalizedPayload, Option<TextRole>), serde_json::Error> {
@@ -61,12 +58,7 @@ pub(super) fn decode_item(
     )>,
     project_roots: &[SageRootId],
 ) -> Result<ItemProjection, StoreError> {
-    if row.payload_bytes < 0
-        || row.payload_bytes as usize != row.payload_json.len()
-        || super::facts::hex_digest(row.payload_json.as_bytes()) != row.payload_digest
-    {
-        return Err(StoreError::Corrupt("item payload integrity"));
-    }
+    payload_integrity::admit_payload(&row)?;
     let (mut normalized, legacy_role) = decode_payload(&row.payload_json)
         .map_err(|_| StoreError::Corrupt("normalized item payload"))?;
     if kind_text(normalized.kind()) != row.kind {
@@ -355,8 +347,6 @@ fn projected_line_count(value: Option<u64>) -> Option<u32> {
         .and_then(|count| u32::try_from(count).ok())
 }
 
-/// Legacy summary-only rows (no pair metadata) decode as unavailable, never
-/// as fabricated empty text. Malformed admitted metadata fails closed.
 pub mod file_pair;
 pub mod legacy_text;
 pub mod tool_presentation;

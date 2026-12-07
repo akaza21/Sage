@@ -1,13 +1,24 @@
-use crate::commands::git::mutation::git_mutation_command_error;
-use crate::project_registry::ProjectRegistryStore;
+use super::mutation::git_mutation_command_error;
+use super::repository_mutation_common::{
+    GitCommandLabels, MAX_GIT_PROJECT_ID_BYTES, admit_root, refreshed_effect_unknown_error,
+};
 use crate::state::AppState;
 use sage_core::error::{AppError, AppResult};
-use sage_domain::file_operations::{
-    GitFileMutationAction, GitFileMutationCommandError, GitFileMutationError,
-    GitFileMutationErrorKind, GitFileMutationResult, GitPathsMutationRequest,
+use sage_domain::{
+    file_operations::{
+        GitFileMutationAction, GitFileMutationCommandError, GitFileMutationResult,
+        GitPathsMutationRequest,
+    },
+    repository::ProjectRepositoryStatus,
 };
 use sage_workspace::Workspace;
 use tauri::State;
+
+const LABELS: GitCommandLabels<'static> = GitCommandLabels {
+    subject: "Git batch",
+    requested: "Git batch",
+    outcome: "batch",
+};
 
 #[tauri::command]
 pub async fn stage_git_paths(
@@ -64,7 +75,7 @@ async fn mutate_git_paths_inner(
     expected_transition_epoch: u64,
 ) -> AppResult<GitFileMutationResult> {
     if request.project_id.is_empty()
-        || request.project_id.len() > 512
+        || request.project_id.len() > MAX_GIT_PROJECT_ID_BYTES
         || request.resources.is_empty()
         || request.resources.len() > sage_git::batch::MAX_BATCH_PATHS
     {
@@ -77,15 +88,6 @@ async fn mutate_git_paths_inner(
             "Git discard requires explicit confirmation".into(),
         ));
     }
-    let transition_epoch = state.project_transitions.lock().await;
-    if *transition_epoch != expected_transition_epoch
-        || state.database.active_project_id()?.as_deref() != Some(&request.project_id)
-    {
-        return Err(AppError::InvalidRequest(
-            "Project changed before the requested Git batch".into(),
-        ));
-    }
-    let roots = state.database.root_records(&request.project_id)?;
     let root_id = &request.resources[0].root_id;
     if request
         .resources
@@ -96,39 +98,35 @@ async fn mutate_git_paths_inner(
             "Git batch paths must belong to one Project root".into(),
         ));
     }
-    let target = roots
-        .iter()
-        .find(|root| root.id == *root_id)
-        .ok_or_else(|| {
-            AppError::InvalidRequest("Git batch root does not belong to the active Project".into())
-        })?;
-    let workspace =
-        Workspace::open_registered_root(&target.project_id, &target.id, &target.absolute_path)?;
-    let error = match sage_git::batch::mutate_paths(&workspace, &request.resources, action).await {
-        Ok(()) => None,
-        Err(AppError::GitEffectUnknown(message)) => Some(GitFileMutationError {
-            kind: GitFileMutationErrorKind::EffectUnknown,
-            message: format!(
-                "{message}. Source Control was refreshed to show authoritative Git state."
-            ),
-        }),
-        Err(error) => return Err(error),
-    };
-    let repository_roots = roots
-        .into_iter()
-        .map(|root| {
-            let workspace =
-                Workspace::open_registered_root(&root.project_id, &root.id, &root.absolute_path)
-                    .map_err(|error| error.to_string());
-            (root.id, workspace)
-        })
-        .collect();
+    let admitted = admit_root(
+        state,
+        &request.project_id,
+        root_id,
+        expected_transition_epoch,
+        &LABELS,
+    )
+    .await?;
+    let error = refreshed_effect_unknown_error(
+        sage_git::batch::mutate_paths(&admitted.workspace, &request.resources, action).await,
+    )?;
     Ok(GitFileMutationResult {
         project_id: request.project_id,
-        transition_epoch: *transition_epoch,
-        repositories: sage_git::project_status(repository_roots).await,
+        transition_epoch: *admitted.transition_epoch,
+        repositories: project_status(admitted.repository_roots).await,
         error,
     })
+}
+
+pub(super) async fn project_status(
+    roots: Vec<(String, AppResult<Workspace>)>,
+) -> ProjectRepositoryStatus {
+    sage_git::project_status(
+        roots
+            .into_iter()
+            .map(|(root_id, workspace)| (root_id, workspace.map_err(|error| error.to_string())))
+            .collect(),
+    )
+    .await
 }
 
 #[cfg(test)]

@@ -57,9 +57,6 @@ pub(crate) async fn push_listed_remote_with_policy(
     crate::ensure_success(&output)
 }
 
-/// Spells the push refspec in full so that a branch name git accepts but
-/// refspec syntax reads specially, such as `+main` (force), is never
-/// reinterpreted: only a leading `+` on the whole refspec forces a push.
 fn exact_branch_refspec(branch: &str) -> String {
     format!("refs/heads/{branch}:refs/heads/{branch}")
 }
@@ -123,18 +120,7 @@ mod tests {
     use super::*;
     use sage_workspace::Workspace;
 
-    use crate::test_fixture::git;
-
-    fn git_stdout(root: &Path, args: &[&str]) -> String {
-        let output = crate::process::fixture_git()
-            .arg("-C")
-            .arg(root)
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(output.status.success());
-        String::from_utf8(output.stdout).unwrap()
-    }
+    use crate::test_fixture::{git, git_stdout};
 
     fn remote_path(path: &Path) -> String {
         path.to_string_lossy().replace('\\', "/")
