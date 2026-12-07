@@ -1,4 +1,9 @@
-use super::*;
+use std::sync::{Arc, Mutex};
+
+use super::{
+    CodexAdmissionUnavailable, CodexBindingRegistration, CodexRegistrationAuthority,
+    CodexRegistrationState, ObservedLaunchInputs, SystemLaunchInputs,
+};
 
 pub fn startup_codex_binding_registration() -> CodexBindingRegistration {
     CodexBindingRegistration {
@@ -50,6 +55,7 @@ mod tests {
         time::{SystemTime, UNIX_EPOCH},
     };
 
+    use super::super::environment_tests;
     use super::*;
     use crate::test_identity::version_line;
     use sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION;

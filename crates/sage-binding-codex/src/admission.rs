@@ -1,9 +1,8 @@
 #[cfg(all(any(test, feature = "test-support"), windows))]
 use std::collections::VecDeque;
-use std::{
-    path::PathBuf,
-    sync::{Arc, Mutex},
-};
+#[cfg(any(test, feature = "test-support"))]
+use std::sync::Mutex;
+use std::{path::PathBuf, sync::Arc};
 
 use sage_domain::harness::HarnessCharacterisation;
 

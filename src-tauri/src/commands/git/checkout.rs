@@ -1,8 +1,8 @@
 use tauri::State;
 
 #[cfg(test)]
-use super::repository_mutation_common::checkout_git_local_branch_with;
-use super::repository_mutation_common::{checkout_command_error, checkout_git_local_branch_inner};
+use super::repository_mutation_ops::checkout_git_local_branch_with;
+use super::repository_mutation_ops::{checkout_command_error, checkout_git_local_branch_inner};
 use crate::state::AppState;
 use sage_domain::file_operations::{
     GitFileMutationCommandError, GitRepositoryCheckoutRequest, GitRepositoryCheckoutResult,

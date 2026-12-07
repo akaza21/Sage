@@ -14,15 +14,6 @@ use sage_domain::{
 use sage_workspace::Workspace;
 use tokio::sync::RwLockWriteGuard;
 
-pub(crate) use super::repository_mutation_ops::{
-    checkout_command_error, checkout_git_local_branch_inner, commit_command_error,
-    commit_git_repository_inner, transport_git_remote_inner,
-};
-#[cfg(test)]
-pub(crate) use super::repository_mutation_ops::{
-    checkout_git_local_branch_with, commit_git_repository_inner_with_policy_override,
-    commit_git_repository_inner_with_timeout,
-};
 use crate::state::AppState;
 use sage_workbench_store::ProjectRegistryStore;
 

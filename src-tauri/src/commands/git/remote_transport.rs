@@ -1,6 +1,6 @@
 use tauri::State;
 
-use super::repository_mutation_common::transport_git_remote_inner;
+use super::repository_mutation_ops::transport_git_remote_inner;
 use crate::state::AppState;
 use sage_domain::file_operations::{
     GitFileMutationCommandError, GitRepositoryRemoteTransportRequest,

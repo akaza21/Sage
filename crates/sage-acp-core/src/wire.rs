@@ -6,8 +6,12 @@ use serde::{
 };
 use serde_json::{Map, Number, Value};
 
-use crate::transport::{CommandWirePath, StructuralError};
+use crate::transport::CommandWirePath;
 use sage_core::limits::LIMITS;
+
+mod structural;
+
+pub use structural::StructuralError;
 
 const TAG_DEPTH: &str = "depth";
 const TAG_NODES: &str = "nodes";

@@ -1,8 +1,8 @@
 use tauri::State;
 
-use super::repository_mutation_common::{commit_command_error, commit_git_repository_inner};
+use super::repository_mutation_ops::{commit_command_error, commit_git_repository_inner};
 #[cfg(test)]
-use super::repository_mutation_common::{
+use super::repository_mutation_ops::{
     commit_git_repository_inner_with_policy_override, commit_git_repository_inner_with_timeout,
 };
 use crate::state::AppState;

@@ -1,8 +1,8 @@
 {
-  "total": 144,
+  "total": 141,
   "crates": {
     "sage": {
-      "count": 23,
+      "count": 22,
       "pairs": [
         "sage_lib::browser::clear_data <-> sage_lib::browser::lifecycle",
         "sage_lib::browser::clear_data <-> sage_lib::browser::lifecycle::close_tab",
@@ -17,7 +17,6 @@
         "sage_lib::browser::popups::native <-> sage_lib::browser::popups::opener",
         "sage_lib::browser::site_permissions::commands <-> sage_lib::browser::site_permissions::native",
         "sage_lib::commands::chat::archive <-> sage_lib::state",
-        "sage_lib::commands::git::repository_mutation_common <-> sage_lib::commands::git::repository_mutation_ops",
         "sage_lib::commands::project::app_preview::runtime::lifecycle <-> sage_lib::commands::project::app_preview::runtime::lifecycle_active",
         "sage_lib::commands::project::app_preview::runtime::lifecycle <-> sage_lib::commands::project::app_preview::runtime::lifecycle_cleanup",
         "sage_lib::commands::project::app_preview::runtime::lifecycle <-> sage_lib::commands::project::app_preview::runtime::lifecycle_slot",
@@ -30,7 +29,7 @@
       ]
     },
     "sage-acp-core": {
-      "count": 11,
+      "count": 10,
       "pairs": [
         "sage_acp_core::adapter::batch_builder <-> sage_acp_core::adapter::held",
         "sage_acp_core::adapter::batch_builder <-> sage_acp_core::adapter::model",
@@ -41,8 +40,7 @@
         "sage_acp_core::process::platform <-> sage_acp_core::process::windows::recovery",
         "sage_acp_core::process::unix::containment <-> sage_acp_core::process::unix::spawn",
         "sage_acp_core::redaction::text::prose <-> sage_acp_core::redaction::text::secrets",
-        "sage_acp_core::resource_mapper::content_digest <-> sage_acp_core::resource_mapper::diff_context",
-        "sage_acp_core::transport::ingress <-> sage_acp_core::wire"
+        "sage_acp_core::resource_mapper::content_digest <-> sage_acp_core::resource_mapper::diff_context"
       ]
     },
     "sage-acp-protocol": {
@@ -166,9 +164,8 @@
       "pairs": []
     },
     "sage-binding-codex": {
-      "count": 5,
+      "count": 4,
       "pairs": [
-        "sage_binding_codex::admission::authenticate_tests <-> sage_binding_codex::admission::startup",
         "sage_binding_codex::discovery::protocol <-> sage_binding_codex::discovery::schema",
         "sage_binding_codex::incoming <-> sage_binding_codex::state",
         "sage_binding_codex::request <-> sage_binding_codex::turn_policy",
