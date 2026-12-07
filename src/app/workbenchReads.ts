@@ -1,5 +1,4 @@
-import type { WorkbenchTab } from "../domain/chat";
-import type { ProjectListItem, ProjectSummary } from "../domain/project";
+import type { WorkbenchState } from "./storeTypes";
 import { useWorkbenchStore } from "./store";
 
 /**
@@ -9,10 +8,13 @@ import { useWorkbenchStore } from "./store";
  * whole workbench store, so each subscription names exactly what it reads.
  */
 
+const readField =
+  <K extends keyof WorkbenchState>(key: K) =>
+  (): WorkbenchState[K] =>
+    useWorkbenchStore((state) => state[key]);
+
 /** The open project, or null before one is open. */
-export function useOpenProject(): ProjectSummary | null {
-  return useWorkbenchStore((state) => state.project);
-}
+export const useOpenProject = readField("project");
 
 /** The open project's id, or null; stable across unrelated project edits. */
 export function useOpenProjectId(): string | null {
@@ -20,31 +22,19 @@ export function useOpenProjectId(): string | null {
 }
 
 /** Bumps when the open project's identity or layout is replaced. */
-export function useProjectGeneration(): number {
-  return useWorkbenchStore((state) => state.projectGeneration);
-}
+export const useProjectGeneration = readField("projectGeneration");
 
 /** The native transition fence the desktop runtime reports. */
-export function useNativeTransitionEpoch(): number {
-  return useWorkbenchStore((state) => state.nativeTransitionEpoch);
-}
+export const useNativeTransitionEpoch = readField("nativeTransitionEpoch");
 
 /** True while a project switch, chat move or other transition is committing. */
-export function useProjectTransitioning(): boolean {
-  return useWorkbenchStore((state) => state.projectTransitioning);
-}
+export const useProjectTransitioning = readField("projectTransitioning");
 
 /** Every project the rail lists. */
-export function useProjectList(): ProjectListItem[] {
-  return useWorkbenchStore((state) => state.projects);
-}
+export const useProjectList = readField("projects");
 
 /** The workbench tab strip, in order. */
-export function useWorkbenchTabs(): WorkbenchTab[] {
-  return useWorkbenchStore((state) => state.tabs);
-}
+export const useWorkbenchTabs = readField("tabs");
 
 /** The active tab's id, or null when nothing is active. */
-export function useActiveTabId(): string | null {
-  return useWorkbenchStore((state) => state.activeTabId);
-}
+export const useActiveTabId = readField("activeTabId");

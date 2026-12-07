@@ -39,7 +39,7 @@ export async function acquireNotifyListingSlot(): Promise<boolean> {
   const start = epoch;
   if (inFlight < MAX_IN_FLIGHT_NOTIFY_INVALIDATIONS) {
     inFlight += 1;
-    return start === epoch;
+    return true;
   }
   if (waiters.length >= MAX_NOTIFY_LISTING_WAITERS) return false;
   await new Promise<void>((resolve) => waiters.push(resolve));

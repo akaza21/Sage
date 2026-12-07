@@ -101,31 +101,28 @@ export function useChatUi(
   );
 }
 
+const readChatField =
+  <K extends ChatWorkbenchKey>(key: K) =>
+  (): ChatWorkbenchView[K] =>
+    useChatWorkbench((state) => state[key]);
+
 /** The new-chat draft's first send while it is being committed, or null. */
-export function usePendingFirstSend(): ChatWorkbenchView["pendingFirstSend"] {
-  return useChatWorkbench((state) => state.pendingFirstSend);
-}
+export const usePendingFirstSend = readChatField("pendingFirstSend");
 
 // Harness reads the chat feature renders. Kept here rather than read through
 // the harness barrel, whose deferred sign-in modules must stay off the
 // Agent chat's static closure.
 
 /** Every installed harness, as discovery last reported them. */
-export function useChatHarnesses(): ChatWorkbenchView["harnesses"] {
-  return useChatWorkbench((state) => state.harnesses);
-}
+export const useChatHarnesses = readChatField("harnesses");
 
 /** The globally selected harness's id. */
-export function useChatSelectedHarnessId(): ChatWorkbenchView["selectedHarnessId"] {
-  return useChatWorkbench((state) => state.selectedHarnessId);
-}
+export const useChatSelectedHarnessId = readChatField("selectedHarnessId");
 
 /** The selected harness's discovered models. */
-export function useChatHarnessModels(): ChatWorkbenchView["models"] {
-  return useChatWorkbench((state) => state.models);
-}
+export const useChatHarnessModels = readChatField("models");
 
 /** Where harness discovery stands for the selected harness. */
-export function useChatHarnessDiscoveryPhase(): ChatWorkbenchView["harnessDiscoveryPhase"] {
-  return useChatWorkbench((state) => state.harnessDiscoveryPhase);
-}
+export const useChatHarnessDiscoveryPhase = readChatField(
+  "harnessDiscoveryPhase",
+);
