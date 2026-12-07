@@ -6,14 +6,12 @@ use std::{
 use super::MainWindowRendererReload;
 use crate::state::AppState;
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
-use sage_acp_service::service::{
-    RendererRecreationUsage,
-    renderer_recreation::RendererRecreationNativeSnapshot,
-    renderer_recreation_orchestrator::{
-        RendererRecreationPairError, pair_renderer_recreation_after_observed_reload,
-    },
+use sage_acp_service::{
+    RendererRecreationPairError, RendererRecreationUsage,
+    pair_renderer_recreation_after_observed_reload,
 };
-use sage_workbench_store::workbench::persistence::store::WorkbenchStore;
+use sage_acp_store::RendererRecreationNativeSnapshot;
+use sage_workbench_store::WorkbenchStore;
 
 const START_CAPTURE_WAIT: Duration = Duration::from_secs(30);
 
@@ -30,7 +28,7 @@ pub(crate) struct StartPoint {
 }
 
 enum Reader {
-    Pinned(sage_db::Connection),
+    Pinned(sage_db::database::PinnedReader),
     Live,
     Unavailable,
 }
@@ -121,21 +119,14 @@ impl RendererRecreationReloadLifecycle {
             return;
         }
         settle.before = admitted_codex_page(state).and_then(|(project_id, chat_id)| {
-            let before = match &start.reader {
-                Reader::Pinned(reader) => state.acp.renderer_recreation_snapshot_on(
-                    reader,
-                    &project_id,
-                    &chat_id,
-                    start.usage,
-                ),
-                Reader::Live | Reader::Unavailable => state.acp.renderer_recreation_snapshot_on(
-                    &state.database.connection(),
-                    &project_id,
-                    &chat_id,
-                    start.usage,
-                ),
-            }
-            .ok()?;
+            let pinned = match &start.reader {
+                Reader::Pinned(reader) => Some(reader),
+                Reader::Live | Reader::Unavailable => None,
+            };
+            let before = state
+                .acp
+                .renderer_recreation_snapshot_on(pinned, &project_id, &chat_id, start.usage)
+                .ok()?;
             Some(PendingReload {
                 project_id,
                 chat_id,
@@ -219,7 +210,7 @@ fn admitted_codex_page(state: &AppState) -> Option<(SageProjectId, SageChatId)> 
 mod tests {
     use super::RendererRecreationReloadLifecycle;
     use sage_acp_protocol::contract::{SageChatId, SageProjectId};
-    use sage_acp_service::service::AcpService;
+    use sage_acp_service::AcpService;
     use sage_db::database::Database;
 
     fn fixture_database() -> Database {

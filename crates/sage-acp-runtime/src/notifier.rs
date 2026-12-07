@@ -11,7 +11,7 @@ const MAX_PENDING_TUPLES: usize = 32;
 use tokio::{sync::Notify, task::JoinHandle};
 
 use super::TurnNotice;
-use sage_acp_core::projection_events::ProjectionChangedV1;
+use sage_acp_core::ProjectionChangedV1;
 use sage_acp_protocol::contract::ProjectionRevision;
 
 pub type NotificationSinkFuture<'a> =

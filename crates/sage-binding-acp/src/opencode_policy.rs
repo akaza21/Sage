@@ -4,7 +4,7 @@ use std::ffi::OsString;
 use serde_json::Value;
 use serde_json::json;
 
-use sage_acp_core::adapter::AdapterRuntimeError;
+use sage_acp_core::AdapterRuntimeError;
 
 use super::profile::StandardAcpProfile;
 

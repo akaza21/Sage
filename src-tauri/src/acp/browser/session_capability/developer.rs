@@ -1,10 +1,10 @@
 use std::sync::{Arc, Mutex};
 
 use sage_browser::{
-    attachment::{AttachmentLease, DeveloperCommand},
-    developer::{self, CdpAuditEntry, DeveloperModePolicy},
+    AttachmentLease, CdpAuditEntry, DeveloperCommand, DeveloperModePolicy, switch_generation,
+    switch_is_current,
 };
-use sage_workbench_store::settings_store::SettingsStore;
+use sage_workbench_store::SettingsStore;
 
 pub(crate) struct LeaseDeveloperPolicy {
     lease: AttachmentLease,
@@ -24,7 +24,7 @@ impl LeaseDeveloperPolicy {
         Arc::new(Self {
             lease,
             settings,
-            generation: developer::switch_generation(),
+            generation: switch_generation(),
             resource_generation,
             grant_generation,
             command: Mutex::new(None),
@@ -36,7 +36,7 @@ impl DeveloperModePolicy for LeaseDeveloperPolicy {
     fn enabled(&self) -> bool {
         // Only WebView2 has CDP, and an unreadable switch is off.
         cfg!(windows)
-            && developer::switch_is_current(self.generation)
+            && switch_is_current(self.generation)
             && self.lease.resource_generation() == self.resource_generation
             && self.lease.grant_generation() == self.grant_generation
             && self.settings.browser_developer_mode().unwrap_or(false)
@@ -131,7 +131,7 @@ pub(crate) fn audit_refused(
             method,
             params: serde_json::to_string(params).unwrap_or_default(),
             result_bytes: None,
-            outcome: sage_browser::developer::CdpAuditOutcome::Failed(failure),
+            outcome: sage_browser::CdpAuditOutcome::Failed(failure),
         },
     );
 }

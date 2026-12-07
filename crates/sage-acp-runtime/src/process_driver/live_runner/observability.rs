@@ -1,4 +1,4 @@
-use sage_acp_core::process::TreeExit;
+use sage_acp_core::TreeExit;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ShutdownObservability {

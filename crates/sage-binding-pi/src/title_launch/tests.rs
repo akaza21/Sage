@@ -1,7 +1,5 @@
 use super::*;
-use sage_acp_core::process::{
-    ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, RequiredContainment,
-};
+use sage_acp_core::{ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, RequiredContainment};
 use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId, SageRootId};
 use std::{
     ffi::OsString,

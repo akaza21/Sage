@@ -14,15 +14,6 @@ impl DevtoolsPort for RecordingPort {
     fn snapshot(&mut self) -> Result<(DocumentStamp, Vec<NativeNode>), BrowserFailure> {
         Err(BrowserFailure::Unavailable)
     }
-    fn act(&mut self, _: DocumentStamp, _: u64, _: &BrowserAction) -> Result<bool, BrowserFailure> {
-        Err(BrowserFailure::Unavailable)
-    }
-    fn capture(&mut self, _: Option<ViewportRegion>) -> Result<BrowserResult, BrowserFailure> {
-        Err(BrowserFailure::Unavailable)
-    }
-    fn matches(&mut self, _: &WaitCondition, _: Duration) -> Result<bool, BrowserFailure> {
-        Ok(false)
-    }
     fn raw(&mut self, method: &str, params: &str) -> Result<String, BrowserFailure> {
         let payload = Arc::new(vec![7; 1024]);
         *self.weak.lock().unwrap() = Arc::downgrade(&payload);

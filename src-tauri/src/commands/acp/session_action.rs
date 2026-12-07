@@ -2,14 +2,11 @@ use serde::Deserialize;
 use tauri::State;
 
 use crate::state::AppState;
-use sage_acp_core::session_action::SessionAction;
+use sage_acp_core::Prompt;
+use sage_acp_core::SessionAction;
 use sage_acp_service::{
-    attached_context::AttachedContexts,
-    ipc::{
-        AcpIpcError, AcpMutationResponse, ActivateAcpSessionRequest, SendAcpTurnFailure,
-        SendAcpTurnRequest,
-    },
-    transcript_quote::Prompt,
+    AcpIpcError, AcpMutationResponse, ActivateAcpSessionRequest, AttachedContexts,
+    SendAcpTurnFailure, SendAcpTurnRequest,
 };
 
 use super::errors::safe_message;

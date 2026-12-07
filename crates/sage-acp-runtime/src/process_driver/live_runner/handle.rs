@@ -9,11 +9,8 @@ use crate::{
     RunnerProcessControl, RuntimeHost, RuntimeShutdownRecovery, ThreadWaitError,
 };
 #[cfg(any(debug_assertions, feature = "diagnostics"))]
-use sage_acp_core::process::TreeControl;
-use sage_acp_core::{
-    adapter::{HarnessAdapter, ResourceMapper},
-    process::TreeExit,
-};
+use sage_acp_core::TreeControl;
+use sage_acp_core::{HarnessAdapter, ResourceMapper, TreeExit};
 
 use super::{RetainedRunnerRecovery, RunOutcome, cleanup_budget, run};
 use crate::process_driver::{
@@ -218,7 +215,7 @@ impl LiveRunnerHandle {
     pub fn shutdown_recovery_before(
         &self,
         deadline: Instant,
-    ) -> Result<sage_acp_core::process::ZeroProcessToken, HostError> {
+    ) -> Result<sage_acp_core::ZeroProcessToken, HostError> {
         self.abort(TreeExit::ParentShutdown);
         self.join_before(deadline)?;
         let (_, token) = self
@@ -235,7 +232,7 @@ impl LiveRunnerHandle {
     pub fn reclaim_if_zero_before(
         &self,
         deadline: Instant,
-    ) -> Result<sage_acp_core::process::ZeroProcessToken, HostError> {
+    ) -> Result<sage_acp_core::ZeroProcessToken, HostError> {
         let (_, token) = self
             .control
             .wait_zero_before(Instant::now())
@@ -354,7 +351,7 @@ impl RuntimeShutdownRecovery for LiveRunnerHandle {
     fn shutdown_recovery_before(
         &self,
         deadline: Instant,
-    ) -> Result<sage_acp_core::process::ZeroProcessToken, HostError> {
+    ) -> Result<sage_acp_core::ZeroProcessToken, HostError> {
         LiveRunnerHandle::shutdown_recovery_before(self, deadline)
     }
 }

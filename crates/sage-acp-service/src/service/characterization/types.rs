@@ -1,9 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use sage_acp_core::{
-    characterization_observation::CharacterizationObservation,
-    process::{ProcessIdentityReceipt, SpawnTimingReceipt},
-};
+use sage_acp_core::{CharacterizationObservation, ProcessIdentityReceipt, SpawnTimingReceipt};
 use sage_acp_protocol::{intent::BindingId, scheduler::RuntimeOwner};
 
 use super::super::AcpService;

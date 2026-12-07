@@ -2,11 +2,11 @@ use super::*;
 
 fn start_first_turn(runtime: &mut CodexRuntime) -> AdapterBatch {
     runtime
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "Continue without browser").unwrap(),
-            client_message_id: RequiredText::new("client", "browser-failed-before-turn").unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        })
+        .command(sage_acp_core::test_support::prompt_command(
+            "Continue without browser",
+            "browser-failed-before-turn",
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        ))
         .unwrap();
     runtime
         .ingest(
@@ -20,7 +20,7 @@ fn start_first_turn(runtime: &mut CodexRuntime) -> AdapterBatch {
 
 #[test]
 fn new_and_resumed_codex_sessions_receive_browser_descriptor_without_token_value() {
-    let mcp = sage_acp_core::mcp::McpAdmission::browser_stdio(
+    let mcp = sage_acp_core::McpAdmission::browser_stdio(
         r"C:\Sage\sage.exe".into(),
         [
             ("SAGE_BROWSER_MCP_PIPE".into(), "pipe".into()),
@@ -166,7 +166,7 @@ fn repeated_browser_helper_failure_is_reported_once_per_session() {
 fn browser_failure_before_first_prompt_is_reported_once_after_turn_bind() {
     let mut runtime = fixture_runtime();
     let token = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-    runtime.mcp = sage_acp_core::mcp::McpAdmission::browser_stdio(
+    runtime.mcp = sage_acp_core::McpAdmission::browser_stdio(
         r"C:\Sage\sage.exe".into(),
         [
             ("SAGE_BROWSER_MCP_PIPE".into(), "pipe".into()),
@@ -213,7 +213,7 @@ fn browser_failure_before_first_prompt_is_reported_once_after_turn_bind() {
 #[test]
 fn browser_startup_warning_is_emitted_once_for_accepted_failure() {
     let mut runtime = fixture_runtime();
-    runtime.mcp = sage_acp_core::mcp::McpAdmission::browser_stdio(
+    runtime.mcp = sage_acp_core::McpAdmission::browser_stdio(
         r"C:\Sage\sage.exe".into(),
         [
             ("SAGE_BROWSER_MCP_PIPE".into(), "pipe".into()),

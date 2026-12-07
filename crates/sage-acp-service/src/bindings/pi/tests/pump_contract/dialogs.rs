@@ -1,6 +1,6 @@
 use super::*;
+use sage_acp_core::EgressTransport;
 use sage_acp_protocol::lifecycle::ItemLifecycle;
-use sage_acp_runtime::EgressTransport;
 
 pub(super) fn dialog(id: &str, method: &str) -> Value {
     json!({"type":"extension_ui_request","id":id,"method":method,"options":[]})
@@ -181,14 +181,11 @@ fn resetting_the_session_allows_an_idle_dialog_id_to_be_reused() {
 
 struct FailedIdleWrite(bool);
 impl EgressTransport for FailedIdleWrite {
-    fn write(
-        &mut self,
-        _: &sage_acp_core::transport::OutboundFrame,
-    ) -> sage_acp_core::transport::FrameWriteOutcome {
+    fn write(&mut self, _: &sage_acp_core::OutboundFrame) -> sage_acp_core::FrameWriteOutcome {
         if self.0 {
-            sage_acp_core::transport::FrameWriteOutcome::DeliveryUnknown { bytes_written: 1 }
+            sage_acp_core::FrameWriteOutcome::DeliveryUnknown { bytes_written: 1 }
         } else {
-            sage_acp_core::transport::FrameWriteOutcome::ZeroByteFailure
+            sage_acp_core::FrameWriteOutcome::ZeroByteFailure
         }
     }
 }

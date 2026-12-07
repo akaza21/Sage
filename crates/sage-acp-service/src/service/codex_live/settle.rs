@@ -49,5 +49,5 @@ impl Lane<'_> {
 }
 
 fn close_deadline() -> Instant {
-    Instant::now() + sage_acp_core::process::graceful_exit::close_budget()
+    Instant::now() + sage_acp_core::close_budget()
 }

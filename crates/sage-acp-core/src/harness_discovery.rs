@@ -4,18 +4,18 @@ use std::{
     time::Duration,
 };
 
-pub mod candidates;
-pub mod claude;
+pub(crate) mod candidates;
+pub(crate) mod claude;
 pub(crate) mod display_versions;
 #[cfg(unix)]
-pub mod native_claude;
+pub(crate) mod native_claude;
 #[cfg(all(test, unix))]
 mod native_claude_tests;
-pub mod npm_package;
+pub(crate) mod npm_package;
 pub(crate) mod parsing;
-pub mod pi;
-pub mod validation;
-pub mod version_probe;
+pub(crate) mod pi;
+pub(crate) mod validation;
+pub(crate) mod version_probe;
 
 #[cfg(all(test, windows))]
 mod hash_tests;
@@ -24,16 +24,14 @@ mod tests;
 
 pub use claude::cached_sha256_file;
 #[cfg(any(test, feature = "test-support"))]
-pub use claude::sha256_file;
-#[cfg(any(test, feature = "test-support"))]
 pub use display_versions::enrich_installed_harness_versions;
 pub use display_versions::{
     DisplayVersionCache, discover_installed_harness_presence_with_overrides,
     enrich_installed_harness_versions_each_with_sources,
 };
-#[cfg(all(any(test, feature = "test-support"), windows))]
+#[cfg(any(test, feature = "test-support"))]
 pub use npm_package::npm_package_bin;
-#[cfg(windows)]
+#[cfg(any(windows, test, feature = "test-support"))]
 pub use npm_package::npm_package_bin_from_manifest;
 use parsing::parse_harness_display_version;
 #[cfg(test)]
@@ -295,6 +293,11 @@ pub fn claude_sdk_executable(launcher: &Path) -> Option<PathBuf> {
 
 pub fn authentic_regular_file(path: &Path) -> bool {
     validation::authentic_regular_file(path)
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn sha256_file(path: &Path) -> Option<String> {
+    claude::sha256_file(path)
 }
 
 pub fn authentic_npm_global_descendant(root: &Path, relative: impl AsRef<Path>) -> bool {

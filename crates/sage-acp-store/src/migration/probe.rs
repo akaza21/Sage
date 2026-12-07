@@ -17,9 +17,9 @@ use super::{
     paths::MigrationPaths,
     platform::{copy_bounded_create_new, file_is_prefix_of, require_free_bytes},
 };
-use sage_db::files::{reject_path_alias, remove_synced};
+use sage_core::files::{reject_path_alias, remove_synced};
 
-pub mod snapshot;
+pub(crate) mod snapshot;
 pub(super) use snapshot::LiveSnapshot;
 
 const PROBE_APP_IDENTITY: &str = "sage-ade-0006a-migration-probe-v1";

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::service::registry::{AuthProvider, ModelProvider};
-use sage_acp_core::runtime::RuntimeFactory;
+use sage_acp_core::RuntimeFactory;
 use sage_acp_protocol::{
     contract::{BoundedVec, RequiredText, SafeText, SchemaVersionV1},
     intent::CapabilitySnapshotV1,
@@ -14,12 +14,12 @@ use super::{
     Admission, AdmittedBinding, BindingProjectRoot, BindingRecord, BindingRegistry,
     RegistryAdmissionUnavailable, RootPolicy,
 };
-use sage_acp_core::custom_agent::CustomAcpAgent;
+use sage_acp_core::CustomAcpAgent;
 
 pub(super) fn launch_factory(
     binding: AdmittedBinding,
     root: BindingProjectRoot,
-    mcp: sage_acp_core::mcp::McpAdmission,
+    mcp: sage_acp_core::McpAdmission,
 ) -> Box<dyn RuntimeFactory> {
     let (AdmittedBinding::StandardAcp { source, binding }, BindingProjectRoot::StandardAcp(roots)) =
         (binding, root)

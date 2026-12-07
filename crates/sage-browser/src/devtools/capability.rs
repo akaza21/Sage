@@ -49,16 +49,23 @@ pub trait DevtoolsPort {
     ) -> Result<bool, BrowserFailure> {
         Err(BrowserFailure::Unavailable)
     }
-    fn capture(&mut self, region: Option<ViewportRegion>) -> Result<BrowserResult, BrowserFailure>;
+    fn capture(
+        &mut self,
+        _region: Option<ViewportRegion>,
+    ) -> Result<BrowserResult, BrowserFailure> {
+        Err(BrowserFailure::Unavailable)
+    }
     fn raw(&mut self, _method: &str, _params: &str) -> Result<String, BrowserFailure> {
         Err(BrowserFailure::Unavailable)
     }
     fn release_developer_objects(&mut self) {}
     fn matches(
         &mut self,
-        condition: &WaitCondition,
-        remaining: Duration,
-    ) -> Result<bool, BrowserFailure>;
+        _condition: &WaitCondition,
+        _remaining: Duration,
+    ) -> Result<bool, BrowserFailure> {
+        Ok(false)
+    }
     fn stopped(&self) -> bool {
         false
     }

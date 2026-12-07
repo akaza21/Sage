@@ -2,11 +2,8 @@ use crate::{
     ActivatedSession, ActiveDispatch, CoordinatorActivationHandoff, CoordinatorActivationJournal,
     IdleActivationParts, SessionTreeLease, ZeroProcessProof,
 };
-use sage_acp_core::{
-    adapter::{HarnessAdapter, ResourceMapper},
-    process::TreeExit,
-};
-use sage_acp_store::store::{CloseSessionCommand, FinalizeCloseCommand, SendObservation};
+use sage_acp_core::{HarnessAdapter, ResourceMapper, TreeExit};
+use sage_acp_store::{CloseSessionCommand, FinalizeCloseCommand, SendObservation};
 
 use super::{
     CompletedActivationDriverParts, CoordinatorZeroToken, PreparedActivationTurn,
@@ -343,7 +340,7 @@ where
 fn rebuild_source<A, R, T, C>(
     parts: CompletedActivationDriverParts<A, CoordinatorActivationJournal, R, T, C>,
     dispatch: Option<ActiveDispatch>,
-    active_turn: Option<crate::ActiveTurnIntent>,
+    active_turn: Option<sage_acp_core::ActiveTurnIntent>,
 ) -> IdleCloseBeginState<A, R, T, C>
 where
     C: ProcessTreeControl,

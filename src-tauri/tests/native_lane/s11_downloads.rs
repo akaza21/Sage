@@ -14,7 +14,7 @@ const CLICK_DOWNLOAD: &str = "(() => { const link = document.createElement('a');
      link.href = '/download.bin'; link.textContent = 'download'; \
      document.body.append(link); link.click(); return true; })()";
 
-pub fn run(lane: &Lane, site: &Site, report: &mut Report) {
+pub(crate) fn run(lane: &Lane, site: &Site, report: &mut Report) {
     report.section("BP-H5b a download keeps the tab on its page");
     let page = site.url("/plain.html");
     let tab = match lane.open_tab(Some(&page), true) {

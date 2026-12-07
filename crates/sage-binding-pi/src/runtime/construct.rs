@@ -1,7 +1,7 @@
 use super::{PiRuntime, support};
 use crate::PiTranslator;
 #[cfg(all(windows, feature = "fixture", debug_assertions))]
-use sage_acp_core::adapter::AdapterRuntimeError;
+use sage_acp_core::AdapterRuntimeError;
 use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId};
 use std::collections::{BTreeMap, VecDeque};
 
@@ -108,7 +108,7 @@ impl PiRuntime {
 
     pub(crate) fn set_artifact_capability(
         &mut self,
-        capability: std::sync::Arc<dyn sage_acp_core::artifacts::ArtifactCapability>,
+        capability: std::sync::Arc<dyn sage_acp_core::ArtifactCapability>,
     ) {
         self.artifact_capability = Some(capability);
     }

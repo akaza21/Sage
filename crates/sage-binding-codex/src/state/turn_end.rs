@@ -1,8 +1,12 @@
-use sage_acp_protocol::{contract::BoundedVec, intent::NormalizedPlanEntry, lifecycle::TurnState};
+use sage_acp_protocol::{
+    contract::BoundedVec,
+    intent::{MAX_PLAN_ENTRIES, NormalizedPlanEntry},
+    lifecycle::TurnState,
+};
 
 use super::CodexAdapter;
 
-pub(crate) type PlanEntries = BoundedVec<NormalizedPlanEntry, 128>;
+pub(crate) type PlanEntries = BoundedVec<NormalizedPlanEntry, MAX_PLAN_ENTRIES>;
 
 impl CodexAdapter {
     pub(crate) fn stopped_by_user(&self, turn: &str) -> bool {

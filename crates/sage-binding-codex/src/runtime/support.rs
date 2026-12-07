@@ -3,11 +3,8 @@ use super::super::{
     state::CodexAdapter,
 };
 use sage_acp_core::{
-    adapter::{
-        AdapterBatch, AdapterEgress, AdapterEvent, AdapterIdentity, AdapterModel,
-        AdapterRuntimeError, EgressToken,
-    },
-    transport::OutboundFrame,
+    AdapterBatch, AdapterEgress, AdapterEvent, AdapterIdentity, AdapterModel, AdapterRuntimeError,
+    EgressToken, OutboundFrame,
 };
 use sage_acp_protocol::intent::ExternalId;
 use sage_core::limits::LIMITS;

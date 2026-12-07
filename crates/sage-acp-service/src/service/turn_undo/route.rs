@@ -1,11 +1,11 @@
 use super::{AcpService, SessionControlError, TurnUndo, file_rewind};
-use sage_acp_core::goal::NativeRpcReply;
+use sage_acp_core::NativeRpcReply;
 use sage_acp_protocol::{
     contract::{SafeText, SageTurnId},
     scheduler::RuntimeOwner,
     session_control::{ConversationTarget, SessionControl},
 };
-use sage_acp_store::store::{StoreError, TurnUndoneCommand};
+use sage_acp_store::{StoreError, TurnUndoneCommand};
 
 pub(super) const FILES_STAY: &str = "Last turn removed; files stay as they are.";
 pub(super) const FILES_NOT_RESTORED: &str = "This turn can't be undone without restoring its files, which Sage can't check. Files were not restored.";
@@ -71,7 +71,7 @@ impl AcpService {
         owner: &RuntimeOwner,
         turn_id: &SageTurnId,
     ) -> Result<Option<ConversationTarget>, SessionControlError> {
-        match sage_acp_store::store::rewind::target(
+        match sage_acp_store::rewind_target(
             &self.database.connection(),
             owner.project_id.as_str(),
             owner.chat_id.as_str(),

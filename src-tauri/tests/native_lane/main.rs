@@ -82,7 +82,7 @@ mod lane {
         ("device", device::run),
     ];
 
-    pub fn run() -> i32 {
+    pub(crate) fn run() -> i32 {
         let root = std::env::temp_dir().join(format!("sage-native-lane-{}", std::process::id()));
         if let Err(error) = fresh_directory(&root) {
             println!(

@@ -9,82 +9,33 @@ use std::{
     time::{Duration, Instant},
 };
 
-use uuid::Uuid;
-
-trait ProjectCreateStore {
-    fn create_project_with_chat(
-        &self,
-        root: &std::path::Path,
-    ) -> sage_core::error::AppResult<sage_domain::project::ProjectSummary>;
-}
-
-impl ProjectCreateStore for sage_db::database::Database {
-    fn create_project_with_chat(
-        &self,
-        root: &std::path::Path,
-    ) -> sage_core::error::AppResult<sage_domain::project::ProjectSummary> {
-        use sage_db::error::SqliteResultExt;
-        let root = sage_core::win32_path::simplified(&root.canonicalize()?);
-        let project_id = uuid::Uuid::new_v4().to_string();
-        let root_id = uuid::Uuid::new_v4().to_string();
-        let name = root.file_name().map_or_else(
-            || "Project".to_owned(),
-            |name| name.to_string_lossy().into_owned(),
-        );
-        let now = sage_core::time::now_millis();
-        let mut connection = self.write_connection()?;
-        let transaction = connection.transaction().db()?;
-        sage_acp_store::project_seed::insert_project_row(&transaction, &project_id, &name, now)?;
-        sage_acp_store::project_seed::insert_root(&transaction, &project_id, &root_id, &root, 0)?;
-        sage_acp_store::project_seed::seed_empty_project(
-            &transaction,
-            &project_id,
-            Some(&root_id),
-            now,
-        )?;
-        sage_acp_store::project_seed::seed_chat_in(&transaction, &project_id, None, now)?;
-        transaction.commit().db()?;
-        Ok(sage_domain::project::ProjectSummary {
-            is_internal: false,
-            id: project_id,
-            name: name.clone(),
-            roots: vec![sage_domain::project::ProjectRootSummary {
-                id: root_id,
-                name,
-                ordinal: 0,
-                availability: "available".into(),
-                message: None,
-            }],
-        })
-    }
-}
+use super::test_support::cancel_dispatch_observation::support::{
+    CancelTransport, JournalCleanup as JournalThreadCleanup, SeededActivatedSession,
+    mailbox_deadline, seed_activated_session,
+};
 use crate::{
-    ActivatedSession, ActivationJournal, BoundedThread, CoordinatorActivationJournal,
-    HostCancelIntent, HostError, HostPromptIntent, IdleActivationParts, JournalHandle,
-    LiveRuntimePort, LiveWrite, ProjectIntentAuthority, ProjectionMailbox, SendCoordinator,
-    SessionCoordinator,
+    ActivatedSession, ActivationReceipt, CoordinatorActivationJournal, HostCancelIntent, HostError,
+    HostPromptIntent, IdleActivationParts, JournalHandle, LiveRuntimePort, LiveWrite,
+    ProjectIntentAuthority, ProjectionMailbox, SendCoordinator, SessionCoordinator,
 };
 use sage_acp_core::{
-    adapter::{
-        AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, AdapterIdentity,
-        AdapterRuntimeError, EgressResolution, EgressToken, HarnessAdapter,
-    },
-    process::TreeExit,
-    transport::{Frame, FrameWriteOutcome, OutboundFrame},
+    AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, AdapterIdentity,
+    AdapterRuntimeError, EgressResolution, EgressToken, Frame, FrameWriteOutcome, HarnessAdapter,
+    OutboundFrame, TreeExit, test_support::default_capabilities as capabilities,
+    test_support::idle_intent_snapshot,
 };
-use sage_acp_core::{intent_validation::IntentSnapshot, prompt::Prompt};
+use sage_acp_core::{IntentSnapshot, Prompt};
 use sage_acp_protocol::{
     contract::{
         ClientIntentId, ProjectGeneration, ProjectionRevision, RequiredText, RuntimeEpoch,
-        SageChatId, SageProjectId, SchemaVersionV1,
+        SageChatId, SageProjectId,
     },
     intent::{CapabilitySnapshotV1, ExternalId},
     lifecycle::{DeliveryState, TurnState},
     scheduler::{RuntimeOwner, Scheduler},
 };
-use sage_acp_store::store::{
-    AcpStore, ActivateSessionCommand, CompleteActivationCommand, DatabaseAcpStore,
-    PrepareTurnCommand, SessionMutation, StartSessionCommand, StoreCommit, StoreError,
+use sage_acp_store::{
+    AcpStore, DatabaseAcpStore, PrepareTurnCommand, SessionMutation, StoreCommit, StoreError,
     StoreMutation,
 };
 use sage_binding_codex::{CodexRuntime, Platform};
@@ -339,7 +290,7 @@ use sage_acp_core::test_support::UnsupportedResources as Mapper;
 
 struct Transport(Mutex<VecDeque<FrameWriteOutcome>>);
 
-impl crate::EgressTransport for Transport {
+impl sage_acp_core::EgressTransport for Transport {
     fn write(&mut self, _: &OutboundFrame) -> FrameWriteOutcome {
         self.0
             .lock()
@@ -682,6 +633,182 @@ struct FirstTurnFixture {
     root: TempRoot,
 }
 
+struct LiveFirstTurnFixture {
+    database: Database,
+    project_id: SageProjectId,
+    chat_id: SageChatId,
+    now_millis: i64,
+    publisher: Arc<ProjectionMailbox>,
+    journal: JournalHandle,
+    journal_task: JournalThreadCleanup,
+    scheduler: Scheduler,
+    sessions: SessionCoordinator,
+    started: SessionMutation,
+    epoch: RuntimeEpoch,
+    external_session: ExternalId,
+    owner: RuntimeOwner,
+    ready_projection_revision: ProjectionRevision,
+    root: TempRoot,
+}
+
+impl FirstTurnFixture {
+    fn into_completed<A, T, C>(
+        self,
+        adapter: A,
+        transport: T,
+        control: C,
+    ) -> (
+        LiveFirstTurnFixture,
+        CompletedActivationDriverParts<A, CoordinatorActivationJournal, Mapper, T, C>,
+    )
+    where
+        A: HarnessAdapter,
+        T: StdinTransport,
+        C: ProcessTreeControl + Send + Sync,
+    {
+        let completed = CompletedActivationDriverParts {
+            parts: IdleActivationParts::new(
+                adapter,
+                self.activation_journal,
+                Mapper,
+                ActivatedSession {
+                    binding_digest: [0x11; 32],
+                    project_id: self.project_id.clone(),
+                    chat_id: self.chat_id.clone(),
+                    session_id: self.started.session_id.clone(),
+                    external_session_id: self.external_session.clone(),
+                    runtime_epoch: self.epoch,
+                    capabilities: self.capabilities,
+                    models: Vec::new(),
+                    next_model_cursor: None,
+                },
+            ),
+            idle_decoder: sage_acp_core::IncrementalFrameDecoder::new(),
+            transport,
+            control,
+            owner: self.owner.clone(),
+            clock: Arc::new(SystemDriverClock),
+        };
+        let live = LiveFirstTurnFixture {
+            database: self.database,
+            project_id: self.project_id,
+            chat_id: self.chat_id,
+            now_millis: self.now_millis,
+            publisher: self.publisher,
+            journal: self.journal,
+            journal_task: self.journal_task,
+            scheduler: self.scheduler,
+            sessions: self.sessions,
+            started: self.started,
+            epoch: self.epoch,
+            external_session: self.external_session,
+            owner: self.owner,
+            ready_projection_revision: self.ready_projection_revision,
+            root: self.root,
+        };
+        (live, completed)
+    }
+}
+
+impl LiveFirstTurnFixture {
+    fn idle_worker_context(&self) -> (Arc<DriverMailbox>, FirstTurnWorkerContext<Authority>) {
+        let mailbox = Arc::new(DriverMailbox::new().unwrap());
+        let concrete: Arc<ProjectionMailbox> = Arc::clone(&self.publisher);
+        let publisher: Arc<dyn crate::ProjectionPublisher> = concrete;
+        let authority = Arc::new(Authority(idle_intent_snapshot(
+            &self.owner,
+            self.ready_projection_revision,
+        )));
+        let context = FirstTurnWorkerContext {
+            owner: self.owner.clone(),
+            coordinator: SendCoordinator::new(
+                authority,
+                self.journal.clone(),
+                Arc::clone(&publisher),
+            ),
+            journal: self.journal.clone(),
+            publisher,
+            clock: Arc::new(SystemDriverClock),
+            mailbox: Arc::clone(&mailbox),
+            session_recovery: None,
+            zero_sequence: std::sync::atomic::AtomicU64::new(0),
+        };
+        (mailbox, context)
+    }
+
+    fn prepare_prompt_cmd(
+        &self,
+        client_intent_id: ClientIntentId,
+        prompt: &str,
+        offset_ms: i64,
+    ) -> WorkerCommand {
+        WorkerCommand::PreparePrompt(HostPromptIntent {
+            command: PrepareTurnCommand {
+                project_id: self.project_id.clone(),
+                project_generation: ProjectGeneration::ZERO,
+                chat_id: self.chat_id.clone(),
+                session_id: self.started.session_id.clone(),
+                runtime_epoch: self.epoch,
+                expected_projection_revision: self.ready_projection_revision,
+                client_intent_id,
+                prompt: Prompt::new("prompt", prompt).unwrap(),
+                now_millis: self.now_millis + offset_ms,
+            },
+            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        })
+    }
+
+    fn finish(self) {
+        drop(self.sessions);
+        drop(self.scheduler);
+        drop(self.journal);
+        self.journal_task.finish();
+        drop(self.database);
+        drop(self.root);
+    }
+}
+
+fn signal_eof_and_expect(mailbox: &DriverMailbox, clock: &dyn DriverClock) {
+    mailbox.signal_reader_terminal(ReaderTerminal::Eof).unwrap();
+    assert!(matches!(
+        mailbox.wait_next_until(None, clock).unwrap(),
+        Some(ControlMessage::ReaderTerminal(ReaderTerminal::Eof))
+    ));
+}
+
+fn default_no_control() -> NoChildProcessControl {
+    NoChildProcessControl {
+        zero_checks: Arc::new(AtomicUsize::new(0)),
+        harness_error: None,
+    }
+}
+
+async fn submit_worker_step<A, T, C>(
+    mailbox: &DriverMailbox,
+    context: &FirstTurnWorkerContext<Authority>,
+    state: FirstTurnWorkerState<A, Mapper, T, C>,
+    command: WorkerCommand,
+) -> (
+    FirstTurnWorkerState<A, Mapper, T, C>,
+    Result<WorkerReply, HostError>,
+)
+where
+    A: HarnessAdapter,
+    T: StdinTransport,
+    C: ProcessTreeControl + Send + Sync,
+    C::ZeroProof: super::types::CoordinatorZeroToken,
+{
+    let response = mailbox.submit_worker(command).unwrap();
+    let Some(ControlMessage::Worker(envelope)) = mailbox
+        .wait_next_until(None, context.clock.as_ref())
+        .unwrap()
+    else {
+        panic!("queued worker command")
+    };
+    let next = state.handle(context, envelope).await;
+    (next, response.recv().unwrap())
+}
+
 struct TempRoot(sage_test_support::temp_dir::TestTempDir);
 
 impl TempRoot {
@@ -694,52 +821,8 @@ impl TempRoot {
     }
 }
 
-struct JournalThreadCleanup {
-    journal: JournalHandle,
-    thread: Option<BoundedThread>,
-}
-
-impl JournalThreadCleanup {
-    fn finish(self) {
-        let deadline = Instant::now()
-            + Duration::from_millis(sage_core::limits::LIMITS.deadlines_ms.wal_convergence);
-        self.finish_before(deadline);
-    }
-
-    fn finish_before(mut self, deadline: Instant) {
-        self.journal.close_when_drained();
-        let wait_limit =
-            Duration::from_millis(sage_core::limits::LIMITS.deadlines_ms.wal_convergence);
-        let remaining = remaining_before(deadline).min(wait_limit);
-        let result = self
-            .thread
-            .as_mut()
-            .expect("journal thread retained")
-            .wait_and_join(remaining);
-        if result.is_ok() {
-            self.thread.take();
-        }
-        result.unwrap();
-    }
-}
-
-impl Drop for JournalThreadCleanup {
-    fn drop(&mut self) {
-        self.journal.shutdown();
-        if let Some(thread) = &mut self.thread {
-            let _ = thread.wait(tree_termination_deadline());
-        }
-    }
-}
-
 fn tree_termination_deadline() -> Duration {
     Duration::from_millis(sage_core::limits::LIMITS.deadlines_ms.tree_termination)
-}
-
-fn mailbox_deadline(clock: &dyn DriverClock, timeout_millis: u64) -> i64 {
-    clock
-        .now_millis()
-        .saturating_add(i64::try_from(timeout_millis).unwrap_or(i64::MAX))
 }
 
 fn remaining_before(deadline: Instant) -> Duration {
@@ -756,90 +839,37 @@ fn mailbox_deadline_before(clock: &dyn DriverClock, deadline: Instant) -> i64 {
 async fn prepare_first_turn_fixture() -> FirstTurnFixture {
     let root = TempRoot::new("sage-first-turn");
     fs::create_dir_all(root.path()).unwrap();
-    let database =
-        sage_acp_store::test_database::open_database(std::path::Path::new(":memory:")).unwrap();
-    let project = database.create_project_with_chat(root.path()).unwrap();
-    let project_id = SageProjectId::parse(project.id).unwrap();
-    let chat_id = SageChatId::parse("chat-first-turn").unwrap();
-    let now_millis = sage_core::time::now_millis();
-    database
-        .connection()
-        .execute(
-            "INSERT INTO chats(id,project_id,ordinal,title,projection_revision,created_at,updated_at)
-             VALUES (?1,?2,1,'First Turn',0,?3,?3)",
-            rusqlite::params![chat_id.as_str(), project_id.as_str(), now_millis],
-        )
-        .unwrap();
-    let publisher = Arc::new(ProjectionMailbox::default());
-    let (journal, runner) = JournalHandle::new(DatabaseAcpStore::new(database.clone()));
-    let journal_thread = BoundedThread::spawn("first-turn-journal", move || runner.run_blocking())
-        .expect("spawn first-turn journal");
-    let journal_task = JournalThreadCleanup {
-        journal: journal.clone(),
-        thread: Some(journal_thread),
-    };
-    let scheduler = Scheduler::new();
-    let sessions = SessionCoordinator::new(journal.clone(), scheduler.clone(), publisher.clone());
-    let initial = sage_acp_store::store::load_chat_page(
-        &database.connection(),
-        project_id.clone(),
-        chat_id.clone(),
-        None,
+    let SeededActivatedSession {
+        database,
+        project_id,
+        chat_id,
+        now_millis,
+        publisher,
+        journal,
+        journal_task,
+        scheduler,
+        sessions,
+        started,
+        epoch,
+        activation_journal,
+        capabilities,
+        external_session,
+        owner,
+        ready_projection_revision,
+    } = seed_activated_session(
+        root.path(),
+        "chat-first-turn",
+        "First Turn",
+        "first-turn-journal",
+        "binding-test",
+        "11",
+        "22",
+        "intent-start",
+        "intent-activate",
+        "external-session",
+        |db| DatabaseAcpStore::new(db.clone()),
     )
-    .unwrap();
-    let binding = "11".repeat(32);
-    let artifact = "22".repeat(32);
-    let started = sessions
-        .start_session(StartSessionCommand {
-            project_id: project_id.clone(),
-            chat_id: chat_id.clone(),
-            expected_projection_revision: initial.projection_revision,
-            client_intent_id: ClientIntentId::parse("intent-start").unwrap(),
-            binding_id: RequiredText::new("binding", "binding-test").unwrap(),
-            binding_digest: binding.clone(),
-            harness_version: None,
-            model_id: None,
-            now_millis,
-        })
-        .await
-        .unwrap();
-    let epoch = RuntimeEpoch::new(1).unwrap();
-    let lease = sessions
-        .activate_session(ActivateSessionCommand {
-            project_id: project_id.clone(),
-            chat_id: chat_id.clone(),
-            expected_projection_revision: started.projection_revision,
-            client_intent_id: ClientIntentId::parse("intent-activate").unwrap(),
-            session_id: started.session_id.clone(),
-            runtime_epoch: epoch,
-            artifact_digest: artifact.clone(),
-            now_millis: now_millis + 1,
-        })
-        .await
-        .unwrap();
-    let capabilities = capabilities();
-    let external_session = ExternalId::new("external", "external-session").unwrap();
-    let mut activation_journal = CoordinatorActivationJournal::new(lease);
-    let ready = activation_journal
-        .commit_ready(CompleteActivationCommand {
-            project_id: project_id.clone(),
-            chat_id: chat_id.clone(),
-            session_id: started.session_id.clone(),
-            runtime_epoch: epoch,
-            binding_digest: binding,
-            artifact_digest: artifact,
-            external_session_id: external_session.clone(),
-            capabilities_json: serde_json::to_string(&capabilities).unwrap(),
-            now_millis: now_millis + 2,
-        })
-        .await
-        .unwrap();
-    let owner = RuntimeOwner {
-        project_id: project_id.clone(),
-        chat_id: chat_id.clone(),
-        session_id: started.session_id.clone(),
-        runtime_epoch: epoch,
-    };
+    .await;
     FirstTurnFixture {
         database,
         project_id,
@@ -856,24 +886,9 @@ async fn prepare_first_turn_fixture() -> FirstTurnFixture {
         capabilities,
         external_session,
         owner,
-        ready_projection_revision: ready.projection_revision,
+        ready_projection_revision,
         root,
     }
-}
-
-struct CancelTransport {
-    writes: Arc<AtomicUsize>,
-}
-
-impl crate::EgressTransport for CancelTransport {
-    fn write(&mut self, _: &OutboundFrame) -> FrameWriteOutcome {
-        self.writes.fetch_add(1, Ordering::SeqCst);
-        FrameWriteOutcome::Complete
-    }
-}
-
-impl StdinTransport for CancelTransport {
-    fn close(&mut self) {}
 }
 
 #[test]
@@ -934,7 +949,7 @@ async fn first_turn_retry_cancel_and_close_recovery_scenario(whole_test_deadline
                 next_model_cursor: None,
             },
         ),
-        idle_decoder: sage_acp_core::transport::IncrementalFrameDecoder::new(),
+        idle_decoder: sage_acp_core::IncrementalFrameDecoder::new(),
         transport: Transport(Mutex::new(VecDeque::from([
             FrameWriteOutcome::ZeroByteFailure,
             FrameWriteOutcome::Complete,
@@ -1007,7 +1022,7 @@ async fn first_turn_retry_cancel_and_close_recovery_scenario(whole_test_deadline
             port.observe_send(
                 &caller_owner,
                 &turn_id,
-                sage_acp_store::store::SendObservation::ZeroBytes,
+                sage_acp_store::SendObservation::ZeroBytes,
             )
             .unwrap();
             let retry = port.dispatch_prompt(&caller_owner, &turn_id).unwrap();
@@ -1015,14 +1030,14 @@ async fn first_turn_retry_cancel_and_close_recovery_scenario(whole_test_deadline
                 port.observe_send(
                     &caller_owner,
                     &turn_id,
-                    sage_acp_store::store::SendObservation::CompleteBytes,
+                    sage_acp_store::SendObservation::CompleteBytes,
                 ),
                 Err(HostError::RecoveryRequired)
             );
             port.observe_send(
                 &caller_owner,
                 &turn_id,
-                sage_acp_store::store::SendObservation::CompleteBytes,
+                sage_acp_store::SendObservation::CompleteBytes,
             )
             .unwrap();
             let cancel = HostCancelIntent {
@@ -1037,7 +1052,7 @@ async fn first_turn_retry_cancel_and_close_recovery_scenario(whole_test_deadline
                 port.dispatch_cancel(&cancel),
                 Err(HostError::RecoveryRequired)
             );
-            let close = sage_acp_store::store::CloseSessionCommand {
+            let close = sage_acp_store::CloseSessionCommand {
                 project_id: caller_owner.project_id.clone(),
                 chat_id: caller_owner.chat_id.clone(),
                 expected_projection_revision: ProjectionRevision::new(9).unwrap(),
@@ -1111,7 +1126,7 @@ async fn first_turn_retry_cancel_and_close_recovery_scenario(whole_test_deadline
         if matches!(command_index, 0 | 4 | 6 | 9 | 11 | 13) {
             while publisher.take().is_some() {}
             publisher
-                .publish_committed(sage_acp_core::projection_events::ProjectionChangedV1 {
+                .publish_committed(sage_acp_core::ProjectionChangedV1 {
                     project_id: project_id.clone(),
                     chat_id: SageChatId::parse("chat-foreign").unwrap(),
                     session_id: started.session_id.clone(),
@@ -1204,85 +1219,41 @@ async fn first_turn_retry_cancel_and_close_recovery_scenario(whole_test_deadline
 #[test]
 fn live_worker_refuses_repository_busy_then_reuses_the_same_session_and_closes() {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
-        let root = std::env::temp_dir().join(format!("sage-two-turns-{}", Uuid::new_v4()));
-        fs::create_dir_all(&root).unwrap();
-        let database = sage_acp_store::test_database::open_database(std::path::Path::new(":memory:")).unwrap();
-        let project = database.create_project_with_chat(&root).unwrap();
-        let project_id = SageProjectId::parse(project.id).unwrap();
-        let chat_id = SageChatId::parse("chat-two-turns").unwrap();
-        let now = sage_core::time::now_millis();
-        database
-            .connection()
-            .execute(
-                "INSERT INTO chats(id,project_id,ordinal,title,projection_revision,created_at,updated_at)
-                 VALUES (?1,?2,1,'Two Turns',0,?3,?3)",
-                rusqlite::params![chat_id.as_str(), project_id.as_str(), now],
-            )
-            .unwrap();
-        let publisher = Arc::new(ProjectionMailbox::default());
-        let (journal, runner) = JournalHandle::new(DatabaseAcpStore::new(database.clone()));
-        let task = runner.spawn();
-        let scheduler = Scheduler::new();
-        let sessions =
-            SessionCoordinator::new(journal.clone(), scheduler.clone(), publisher.clone());
-        let initial = sage_acp_store::store::load_chat_page(
-            &database.connection(),
-            project_id.clone(),
-            chat_id.clone(),
-            None,
+        let root = TempRoot::new("sage-two-turns");
+        fs::create_dir_all(root.path()).unwrap();
+        let SeededActivatedSession {
+            database,
+            project_id,
+            chat_id,
+            now_millis: now,
+            publisher,
+            journal,
+            journal_task,
+            scheduler,
+            sessions: _,
+            started,
+            epoch,
+            activation_journal,
+            capabilities: _,
+            external_session,
+            owner,
+            ready_projection_revision,
+        } = seed_activated_session(
+            root.path(),
+            "chat-two-turns",
+            "Two Turns",
+            "two-turns-journal",
+            "binding-two",
+            "55",
+            "66",
+            "intent-two-start",
+            "intent-two-activate",
+            "external-two",
+            |db| DatabaseAcpStore::new(db.clone()),
         )
-        .unwrap();
-        let binding = "55".repeat(32);
-        let artifact = "66".repeat(32);
-        let started = sessions
-            .start_session(StartSessionCommand {
-                project_id: project_id.clone(),
-                chat_id: chat_id.clone(),
-                expected_projection_revision: initial.projection_revision,
-                client_intent_id: ClientIntentId::parse("intent-two-start").unwrap(),
-                binding_id: RequiredText::new("binding", "binding-two").unwrap(),
-                binding_digest: binding.clone(),
-                harness_version: None,
-                model_id: None,
-                now_millis: now,
-            })
-            .await
-            .unwrap();
-        let epoch = RuntimeEpoch::new(1).unwrap();
-        let lease = sessions
-            .activate_session(ActivateSessionCommand {
-                project_id: project_id.clone(),
-                chat_id: chat_id.clone(),
-                expected_projection_revision: started.projection_revision,
-                client_intent_id: ClientIntentId::parse("intent-two-activate").unwrap(),
-                session_id: started.session_id.clone(),
-                runtime_epoch: epoch,
-                artifact_digest: artifact.clone(),
-                now_millis: now + 1,
-            })
-            .await
-            .unwrap();
-        let external_session = ExternalId::new("external", "external-two").unwrap();
-        let mut activation_journal = CoordinatorActivationJournal::new(lease);
-        let ready = activation_journal
-            .commit_ready(CompleteActivationCommand {
-                project_id: project_id.clone(),
-                chat_id: chat_id.clone(),
-                session_id: started.session_id.clone(),
-                runtime_epoch: epoch,
-                binding_digest: binding,
-                artifact_digest: artifact,
-                external_session_id: external_session.clone(),
-                capabilities_json: serde_json::to_string(&capabilities()).unwrap(),
-                now_millis: now + 2,
-            })
-            .await
-            .unwrap();
-        let owner = RuntimeOwner {
-            project_id: project_id.clone(),
-            chat_id: chat_id.clone(),
-            session_id: started.session_id.clone(),
-            runtime_epoch: epoch,
+        .await;
+        let ready = ActivationReceipt {
+            projection_revision: ready_projection_revision,
         };
         let prompt_ids = Arc::new(Mutex::new(Vec::new()));
         let cancel_count = Arc::new(AtomicUsize::new(0));
@@ -1315,7 +1286,7 @@ fn live_worker_refuses_repository_busy_then_reuses_the_same_session_and_closes()
                     next_model_cursor: None,
                 },
             ),
-            idle_decoder: sage_acp_core::transport::IncrementalFrameDecoder::new(),
+            idle_decoder: sage_acp_core::IncrementalFrameDecoder::new(),
             transport: Transport(Mutex::new(VecDeque::from([
                 FrameWriteOutcome::Complete,
                 FrameWriteOutcome::Complete,
@@ -1406,7 +1377,7 @@ fn live_worker_refuses_repository_busy_then_reuses_the_same_session_and_closes()
         step!(WorkerCommand::ObserveSend {
             owner: owner.clone(),
             turn_id: turn_one.clone(),
-            observation: sage_acp_store::store::SendObservation::CompleteBytes,
+            observation: sage_acp_store::SendObservation::CompleteBytes,
         })
         .unwrap();
         mailbox.try_push_chunk(b"{}\n".to_vec()).unwrap();
@@ -1466,7 +1437,7 @@ fn live_worker_refuses_repository_busy_then_reuses_the_same_session_and_closes()
         .unwrap();
         assert!(matches!(state, FirstTurnWorkerState::Reusable(_)));
 
-        let workspace = sage_workspace::Workspace::open(project_id.as_str(), "root", &root).unwrap();
+        let workspace = sage_workspace::Workspace::open(project_id.as_str(), "root", root.path()).unwrap();
         state = crate::repository_mutation_guard::with_idle_repository(
             &database,
             &workspace,
@@ -1474,7 +1445,7 @@ fn live_worker_refuses_repository_busy_then_reuses_the_same_session_and_closes()
             || async {
                 assert!(matches!(
                     step!(prepare("intent-busy", cursor_one.projection_revision(), now + 4)),
-                    Err(HostError::RepositoryBusy(sage_acp_store::store::repository_pause::RepositoryPause::ChangingFiles))
+                    Err(HostError::RepositoryBusy(sage_acp_store::RepositoryPause::ChangingFiles))
                 ));
                 assert!(matches!(state, FirstTurnWorkerState::Reusable(_)));
                 let turns: i64 = database.connection().query_row(
@@ -1506,7 +1477,7 @@ fn live_worker_refuses_repository_busy_then_reuses_the_same_session_and_closes()
         step!(WorkerCommand::ObserveSend {
             owner: owner.clone(),
             turn_id: turn_two.clone(),
-            observation: sage_acp_store::store::SendObservation::CompleteBytes,
+            observation: sage_acp_store::SendObservation::CompleteBytes,
         })
         .unwrap();
         let terminal_between_cancel = HostCancelIntent {
@@ -1543,7 +1514,7 @@ fn live_worker_refuses_repository_busy_then_reuses_the_same_session_and_closes()
         .unwrap();
         assert!(matches!(state, FirstTurnWorkerState::Reusable(_)));
 
-        let close = sage_acp_store::store::CloseSessionCommand {
+        let close = sage_acp_store::CloseSessionCommand {
             project_id: project_id.clone(),
             chat_id: chat_id.clone(),
             expected_projection_revision: cursor_two.projection_revision(),
@@ -1620,10 +1591,11 @@ fn live_worker_refuses_repository_busy_then_reuses_the_same_session_and_closes()
             assert_eq!(facts, (1, 1));
         }
 
-        journal.close_when_drained();
-        task.await.unwrap();
+        drop(scheduler);
+        drop(journal);
         drop(database);
-        fs::remove_dir_all(root).unwrap();
+        journal_task.finish();
+        drop(root);
     });
 }
 
@@ -1760,98 +1732,50 @@ fn close_before_first_write_on_stack(case: CloseBeforeWriteCase) {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let root = TempRoot::new("sage-idle-close");
         fs::create_dir_all(root.path()).unwrap();
-        let database = sage_acp_store::test_database::open_database(std::path::Path::new(":memory:")).unwrap();
-        let project = database.create_project_with_chat(root.path()).unwrap();
-        let project_id = SageProjectId::parse(project.id).unwrap();
-        let chat_id = SageChatId::parse("chat-idle-close").unwrap();
-        let now = sage_core::time::now_millis();
-        database
-            .connection()
-            .execute(
-                "INSERT INTO chats(id,project_id,ordinal,title,projection_revision,created_at,updated_at)
-                 VALUES (?1,?2,1,'Idle Close',0,?3,?3)",
-                rusqlite::params![chat_id.as_str(), project_id.as_str(), now],
-            )
-            .unwrap();
-        let publisher = Arc::new(ProjectionMailbox::default());
         let begin_send_injection = Arc::new(Mutex::new(None));
         let adapter_inbound_batch_injection = Arc::new(Mutex::new(None));
         let active_turn_lookups = Arc::new(AtomicUsize::new(0));
-        let (journal, runner) = JournalHandle::new(CommitUnknownOnceStore {
-            inner: DatabaseAcpStore::new(database.clone()),
-            begin_send: Arc::clone(&begin_send_injection),
-            adapter_inbound_batch: Arc::clone(&adapter_inbound_batch_injection),
-            active_turn_lookups: Arc::clone(&active_turn_lookups),
-        });
-        let journal_thread = BoundedThread::spawn("idle-close-journal", move || {
-            runner.run_blocking()
-        })
-        .expect("spawn idle-close journal");
-        let journal_task = JournalThreadCleanup {
-            journal: journal.clone(),
-            thread: Some(journal_thread),
-        };
-        let scheduler = Scheduler::new();
-        let sessions =
-            SessionCoordinator::new(journal.clone(), scheduler.clone(), publisher.clone());
-        let initial = sage_acp_store::store::load_chat_page(
-            &database.connection(),
-            project_id.clone(),
-            chat_id.clone(),
-            None,
+        let begin_send_for_store = Arc::clone(&begin_send_injection);
+        let inbound_for_store = Arc::clone(&adapter_inbound_batch_injection);
+        let lookups_for_store = Arc::clone(&active_turn_lookups);
+        let SeededActivatedSession {
+            database,
+            project_id,
+            chat_id,
+            now_millis: now,
+            publisher,
+            journal,
+            journal_task,
+            scheduler,
+            sessions,
+            started,
+            epoch,
+            activation_journal,
+            capabilities: _,
+            external_session,
+            owner,
+            ready_projection_revision,
+        } = seed_activated_session(
+            root.path(),
+            "chat-idle-close",
+            "Idle Close",
+            "idle-close-journal",
+            "binding-idle",
+            "33",
+            "44",
+            "intent-idle-start",
+            "intent-idle-activate",
+            "external-idle",
+            move |db| CommitUnknownOnceStore {
+                inner: DatabaseAcpStore::new(db.clone()),
+                begin_send: begin_send_for_store,
+                adapter_inbound_batch: inbound_for_store,
+                active_turn_lookups: lookups_for_store,
+            },
         )
-        .unwrap();
-        let binding = "33".repeat(32);
-        let artifact = "44".repeat(32);
-        let started = sessions
-            .start_session(StartSessionCommand {
-                project_id: project_id.clone(),
-                chat_id: chat_id.clone(),
-                expected_projection_revision: initial.projection_revision,
-                client_intent_id: ClientIntentId::parse("intent-idle-start").unwrap(),
-                binding_id: RequiredText::new("binding", "binding-idle").unwrap(),
-                binding_digest: binding.clone(),
-                harness_version: None,
-                model_id: None,
-                now_millis: now,
-            })
-            .await
-            .unwrap();
-        let epoch = RuntimeEpoch::new(1).unwrap();
-        let lease = sessions
-            .activate_session(ActivateSessionCommand {
-                project_id: project_id.clone(),
-                chat_id: chat_id.clone(),
-                expected_projection_revision: started.projection_revision,
-                client_intent_id: ClientIntentId::parse("intent-idle-activate").unwrap(),
-                session_id: started.session_id.clone(),
-                runtime_epoch: epoch,
-                artifact_digest: artifact.clone(),
-                now_millis: now + 1,
-            })
-            .await
-            .unwrap();
-        let external_session = ExternalId::new("external", "external-idle").unwrap();
-        let mut activation_journal = CoordinatorActivationJournal::new(lease);
-        let ready = activation_journal
-            .commit_ready(CompleteActivationCommand {
-                project_id: project_id.clone(),
-                chat_id: chat_id.clone(),
-                session_id: started.session_id.clone(),
-                runtime_epoch: epoch,
-                binding_digest: binding,
-                artifact_digest: artifact,
-                external_session_id: external_session.clone(),
-                capabilities_json: serde_json::to_string(&capabilities()).unwrap(),
-                now_millis: now + 2,
-            })
-            .await
-            .unwrap();
-        let owner = RuntimeOwner {
-            project_id: project_id.clone(),
-            chat_id: chat_id.clone(),
-            session_id: started.session_id.clone(),
-            runtime_epoch: epoch,
+        .await;
+        let ready = ActivationReceipt {
+            projection_revision: ready_projection_revision,
         };
         let zero_checks = Arc::new(AtomicUsize::new(0));
         let cancel_count = Arc::new(AtomicUsize::new(0));
@@ -1923,7 +1847,7 @@ fn close_before_first_write_on_stack(case: CloseBeforeWriteCase) {
                     next_model_cursor: None,
                 },
             ),
-            idle_decoder: sage_acp_core::transport::IncrementalFrameDecoder::new(),
+            idle_decoder: sage_acp_core::IncrementalFrameDecoder::new(),
             transport: Transport(Mutex::new(VecDeque::new())),
             control: NoChildProcessControl {
                 zero_checks: Arc::clone(&zero_checks),
@@ -1932,20 +1856,12 @@ fn close_before_first_write_on_stack(case: CloseBeforeWriteCase) {
             owner: owner.clone(),
             clock: Arc::clone(&clock),
         };
-        let authority = Arc::new(Authority(IntentSnapshot {
-            project_id: project_id.clone(),
-            project_generation: ProjectGeneration::ZERO,
-            chat_id: chat_id.clone(),
-            projection_revision: ready.projection_revision,
-            intent_revision: ready.projection_revision,
-            session_id: Some(started.session_id.clone()),
-            runtime_epoch: Some(epoch),
-            turn_id: None,
-            turn_state: None,
-            turn_revision: None,
-        }));
+        let authority = Arc::new(Authority(idle_intent_snapshot(
+            &owner,
+            ready.projection_revision,
+        )));
         let mailbox = Arc::new(DriverMailbox::new().unwrap());
-        let mut context = FirstTurnWorkerContext {
+        let context = FirstTurnWorkerContext {
             owner: owner.clone(),
             coordinator: SendCoordinator::new(authority, journal.clone(), publisher.clone()),
             journal: journal.clone(),
@@ -1955,1087 +1871,937 @@ fn close_before_first_write_on_stack(case: CloseBeforeWriteCase) {
             session_recovery: None,
             zero_sequence: std::sync::atomic::AtomicU64::new(0),
         };
-        let mut state = FirstTurnWorkerState::Idle(Box::new(completed));
-        if case == CloseBeforeWriteCase::IdlePendingConfigReaderEofDeadline {
-            let deadline = now
-                + i64::try_from(sage_core::limits::LIMITS.deadlines_ms.tree_termination)
-                    .unwrap();
-            let reason = configured_runner_reaches_reader_eof_deadline(
-                state,
-                context,
-                Arc::clone(&mailbox),
-                owner.clone(),
-                Arc::clone(&deadline_clock),
-                deadline,
-            );
-            assert_eq!(reason, TreeExit::Exited { code: None });
-            drop(sessions);
-            drop(scheduler);
-            drop(journal);
-            journal_task.finish();
-            drop(database);
-            return;
-        }
-        if matches!(
-            case,
-            CloseBeforeWriteCase::IdleReaderEofThenProcessExitDeadline
-                | CloseBeforeWriteCase::IdleReaderEofDeadline
+        async fn submit_and_handle(
+            mailbox: &DriverMailbox,
+            context: &FirstTurnWorkerContext<Authority>,
+            state: FirstTurnWorkerState<Adapter, Mapper, Transport, NoChildProcessControl>,
+            command: WorkerCommand,
+            label: &str,
+        ) -> (
+            FirstTurnWorkerState<Adapter, Mapper, Transport, NoChildProcessControl>,
+            Result<WorkerReply, HostError>,
         ) {
+            let response = mailbox.submit_worker(command).unwrap();
+            let envelope = mailbox
+                .wait_next_until(None, context.clock.as_ref())
+                .unwrap()
+                .expect(label);
+            let ControlMessage::Worker(envelope) = envelope else {
+                panic!("worker command")
+            };
+            let next = state.handle(context, envelope).await;
+            let reply = response
+                .recv_timeout(tree_termination_deadline())
+                .expect(label);
+            (next, reply)
+        }
+
+        fn prepare_prompt_cmd(
+            owner: &RuntimeOwner,
+            expected_projection_revision: ProjectionRevision,
+            intent_id: &str,
+            prompt_text: &str,
+            now_millis: i64,
+        ) -> WorkerCommand {
+            WorkerCommand::PreparePrompt(HostPromptIntent {
+                command: PrepareTurnCommand {
+                    project_id: owner.project_id.clone(),
+                    project_generation: ProjectGeneration::ZERO,
+                    chat_id: owner.chat_id.clone(),
+                    session_id: owner.session_id.clone(),
+                    runtime_epoch: owner.runtime_epoch,
+                    expected_projection_revision,
+                    client_intent_id: ClientIntentId::parse(intent_id).unwrap(),
+                    prompt: Prompt::new("prompt", prompt_text).unwrap(),
+                    now_millis,
+                },
+                access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+            })
+        }
+
+        async fn drive_eof_deadline(
+            state: FirstTurnWorkerState<Adapter, Mapper, Transport, NoChildProcessControl>,
+            context: &FirstTurnWorkerContext<Authority>,
+            mailbox: &Arc<DriverMailbox>,
+            deadline_clock: &DeadlineClock,
+            now: i64,
+            with_process_exit: bool,
+            label: &str,
+        ) -> FirstTurnWorkerState<Adapter, Mapper, Transport, NoChildProcessControl> {
             let deadline = now
-                + i64::try_from(sage_core::limits::LIMITS.deadlines_ms.tree_termination)
-                    .unwrap();
+                + i64::try_from(sage_core::limits::LIMITS.deadlines_ms.tree_termination).unwrap();
             mailbox
                 .signal_reader_terminal(ReaderTerminal::Eof)
                 .unwrap();
             let reads_before_hook = deadline_clock.read_count();
-            if case == CloseBeforeWriteCase::IdleReaderEofThenProcessExitDeadline {
+            if with_process_exit {
                 deadline_clock
-                    .advance_after_next_read_with_process_exit(Arc::clone(&mailbox), deadline);
+                    .advance_after_next_read_with_process_exit(Arc::clone(mailbox), deadline);
             } else {
                 deadline_clock.advance_after_next_read(deadline);
             }
-            let (_, reason) = tokio::time::timeout(
+            let (next, reason) = tokio::time::timeout(
                 Duration::from_millis(50),
-                super::live_runner::drive_for_test(state, &context),
+                super::live_runner::drive_for_test(state, context),
             )
             .await
-            .expect("idle runner reaches the reader EOF deadline");
+            .expect(label);
             assert_eq!(deadline_clock.hook_read(), reads_before_hook + 1);
             assert_eq!(
                 reason,
-                if case == CloseBeforeWriteCase::IdleReaderEofThenProcessExitDeadline {
+                if with_process_exit {
                     TreeExit::Exited { code: Some(17) }
                 } else {
                     TreeExit::Exited { code: None }
                 }
             );
-            drop(context);
-            drop(sessions);
-            drop(scheduler);
-            drop(journal);
-            journal_task.finish();
-            drop(database);
-            return;
+            next
         }
-        if case == CloseBeforeWriteCase::IdleReaderEofPrompt {
-            let response = mailbox
-                .submit_worker(WorkerCommand::PreparePrompt(HostPromptIntent {
-                    command: PrepareTurnCommand {
-                        project_id: project_id.clone(),
-                        project_generation: ProjectGeneration::ZERO,
-                        chat_id: chat_id.clone(),
-                        session_id: started.session_id.clone(),
-                        runtime_epoch: epoch,
-                        expected_projection_revision: ready.projection_revision,
-                        client_intent_id: ClientIntentId::parse("intent-eof-prompt").unwrap(),
-                        prompt: Prompt::new("prompt", "must-not-write-after-eof").unwrap(),
-                        now_millis: now + 3,
-                    },
-                    access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-                }))
-                .unwrap();
-            let command = mailbox
-                .wait_next_until(None, context.clock.as_ref())
-                .unwrap()
-                .expect("queued prompt");
-            let ControlMessage::Worker(command) = command else {
-                panic!("worker command")
-            };
-            mailbox
-                .signal_reader_terminal(ReaderTerminal::Eof)
-                .unwrap();
-            assert!(matches!(
-                mailbox.wait_next_until(None, context.clock.as_ref()).unwrap(),
-                Some(ControlMessage::ReaderTerminal(ReaderTerminal::Eof))
-            ));
-            state = state.handle(&context, command).await;
-            assert!(matches!(
-                response.recv_timeout(tree_termination_deadline()),
-                Ok(Err(HostError::RecoveryRequired))
-            ));
-            assert!(matches!(state, FirstTurnWorkerState::Idle(_)));
-            let turns: i64 = database
-                .connection()
-                .query_row(
-                    "SELECT COUNT(*) FROM turns WHERE session_id=?1",
-                    [started.session_id.as_str()],
-                    |row| row.get(0),
-                )
-                .unwrap();
-            assert_eq!(turns, 0);
-            drop(context);
-            drop(sessions);
-            drop(scheduler);
-            drop(journal);
-            journal_task.finish();
-            drop(database);
-            return;
-        }
-        if case == CloseBeforeWriteCase::IdleReaderEofClose {
-            let close = sage_acp_store::store::CloseSessionCommand {
-                project_id: project_id.clone(),
-                chat_id: chat_id.clone(),
-                expected_projection_revision: ready.projection_revision,
-                client_intent_id: ClientIntentId::parse("intent-eof-close").unwrap(),
-                session_id: started.session_id.clone(),
-                runtime_epoch: epoch,
-                now_millis: now + 3,
-            };
-            mailbox
-                .signal_reader_terminal(ReaderTerminal::Eof)
-                .unwrap();
-            assert!(matches!(
-                mailbox.wait_next_until(None, context.clock.as_ref()).unwrap(),
-                Some(ControlMessage::ReaderTerminal(ReaderTerminal::Eof))
-            ));
-            let begin = mailbox
-                .submit_worker(WorkerCommand::BeginClose(close.clone()))
-                .unwrap();
-            let begin_command = mailbox
-                .wait_next_until(None, context.clock.as_ref())
-                .unwrap()
-                .expect("queued begin close");
-            let ControlMessage::Worker(begin_command) = begin_command else {
-                panic!("worker command")
-            };
-            state = state.handle(&context, begin_command).await;
-            assert!(matches!(
-                begin.recv_timeout(tree_termination_deadline()),
-                Ok(Ok(WorkerReply::Unit))
-            ));
-            let wait_zero = mailbox
-                .submit_worker(WorkerCommand::WaitZero {
-                    owner: owner.clone(),
-                })
-                .unwrap();
-            let wait_zero_command = mailbox
-                .wait_next_until(None, context.clock.as_ref())
-                .unwrap()
-                .expect("queued wait zero");
-            let ControlMessage::Worker(wait_zero_command) = wait_zero_command else {
-                panic!("worker command")
-            };
-            state = state.handle(&context, wait_zero_command).await;
-            let proof = match wait_zero.recv_timeout(tree_termination_deadline()) {
-                Ok(Ok(WorkerReply::Zero(proof))) => proof,
-                _ => panic!("wait zero reply"),
-            };
-            let finalize = mailbox
-                .submit_worker(WorkerCommand::FinalizeClose {
-                    command: close,
-                    proof,
-                })
-                .unwrap();
-            let finalize_command = mailbox
-                .wait_next_until(None, context.clock.as_ref())
-                .unwrap()
-                .expect("queued finalize close");
-            let ControlMessage::Worker(finalize_command) = finalize_command else {
-                panic!("worker command")
-            };
-            state = state.handle(&context, finalize_command).await;
-            assert!(matches!(
-                finalize.recv_timeout(tree_termination_deadline()),
-                Ok(Ok(WorkerReply::Unit))
-            ));
-            assert!(matches!(state, FirstTurnWorkerState::Closed));
-            drop(context);
-            drop(sessions);
-            drop(scheduler);
-            drop(journal);
-            journal_task.finish();
-            drop(database);
-            return;
-        }
-        if case == CloseBeforeWriteCase::IdleExpiredUsageRead {
-            let host = std::thread::spawn({
-                let mailbox = Arc::clone(&mailbox);
-                let owner = owner.clone();
-                move || {
-                    let read = |deadline: Duration| {
-                        let (sender, completion) = mpsc::sync_channel(1);
-                        let response = mailbox
-                            .submit_worker_until(
-                                WorkerCommand::NativeRpc {
-                                    intent: sage_acp_core::goal::NativeRpcIntent {
-                                        owner: owner.clone(),
-                                        request: sage_acp_core::goal::NativeRpcRequest::UsageRead,
-                                    },
-                                    completion: crate::NativeRpcCompletionSink::new(
-                                        move |result| drop(sender.send(result)),
-                                    ),
-                                },
-                                Instant::now() + deadline,
-                            )
-                            .unwrap();
-                        (response, completion)
-                    };
-                    let (first, expired) = read(Duration::from_millis(250));
-                    assert!(matches!(
-                        first.recv_timeout(tree_termination_deadline()),
-                        Ok(Ok(WorkerReply::Unit))
-                    ));
-                    assert_eq!(
-                        expired.recv_timeout(tree_termination_deadline()),
-                        Ok(Err(HostError::Deadline))
-                    );
-                    let (second, _pending) = read(tree_termination_deadline());
-                    let admitted = second.recv_timeout(tree_termination_deadline());
-                    drop(mailbox.submit_worker(WorkerCommand::Shutdown).unwrap());
-                    admitted
-                }
-            });
-            let (_, reason) = tokio::time::timeout(
-                tree_termination_deadline(),
-                super::live_runner::drive_for_test(state, &context),
-            )
-            .await
-            .expect("idle runner settles the expired read before shutdown");
-            assert!(matches!(host.join().unwrap(), Ok(Ok(WorkerReply::Unit))));
-            assert_eq!(reason, TreeExit::ParentShutdown);
-            drop(context);
-            drop(sessions);
-            drop(scheduler);
-            drop(journal);
-            journal_task.finish();
-            drop(database);
-            return;
-        }
-        if case == CloseBeforeWriteCase::IdleReaderEofConfigure {
-            let completion_observation = Arc::new(Mutex::new(None));
-            let observed_completion = Arc::clone(&completion_observation);
-            let response = mailbox
-                .submit_worker(WorkerCommand::ConfigureSession {
-                    intent: sage_acp_protocol::session_config::ConfigIntent {
-                        owner: owner.clone(),
-                        expected_config_revision:
-                            sage_acp_protocol::session_config::ConfigRevision::first(),
-                        mutation: sage_acp_protocol::session_config::ConfigMutation::Mode(
-                            sage_acp_protocol::session_config::ConfigId::new("mode", "code").unwrap(),
-                        ),
-                    },
-                    completion: crate::ConfigCompletionSink::new(move |result| {
-                        *observed_completion.lock().unwrap() = Some(result);
-                    }),
-                })
-                .unwrap();
-            let command = mailbox
-                .wait_next_until(None, context.clock.as_ref())
-                .unwrap()
-                .expect("queued configuration");
-            let ControlMessage::Worker(command) = command else {
-                panic!("worker command")
-            };
-            mailbox
-                .signal_reader_terminal(ReaderTerminal::Eof)
-                .unwrap();
-            assert!(matches!(
-                mailbox.wait_next_until(None, context.clock.as_ref()).unwrap(),
-                Some(ControlMessage::ReaderTerminal(ReaderTerminal::Eof))
-            ));
-            let (command, responder) = command.into_parts();
-            let WorkerCommand::ConfigureSession { intent, completion } = command else {
-                panic!("configuration command")
-            };
-            let result = state.begin_configure(
-                &context,
-                &intent,
-                Instant::now() + tree_termination_deadline(),
-            );
-            responder.respond(result.clone().map(|()| WorkerReply::Unit));
-            completion.complete(result);
-            assert!(matches!(
-                response.recv_timeout(tree_termination_deadline()),
-                Ok(Err(HostError::RecoveryRequired))
-            ));
-            assert_eq!(
-                completion_observation.lock().unwrap().take(),
-                Some(Err(HostError::RecoveryRequired))
-            );
-            assert!(!state.config_pending());
-            drop(context);
-            drop(sessions);
-            drop(scheduler);
-            drop(journal);
-            journal_task.finish();
-            drop(database);
-            return;
-        }
-        let expected_projection_revision = if case.prepares_turn() {
-            let response = mailbox
-                .submit_worker(WorkerCommand::PreparePrompt(HostPromptIntent {
-                    command: PrepareTurnCommand {
-                        project_id: project_id.clone(),
-                        project_generation: ProjectGeneration::ZERO,
-                        chat_id: chat_id.clone(),
-                        session_id: started.session_id.clone(),
-                        runtime_epoch: epoch,
-                        expected_projection_revision: ready.projection_revision,
-                        client_intent_id: ClientIntentId::parse("intent-prepared-close-turn")
-                            .unwrap(),
-                        prompt: Prompt::new("prompt", "must-not-write").unwrap(),
-                        now_millis: now + 3,
-                    },
-                    access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-                }))
-                .unwrap();
-            let command = mailbox
-                .wait_next_until(None, context.clock.as_ref())
-                .unwrap()
-                .expect("prepared close command");
-            let ControlMessage::Worker(command) = command else {
-                panic!("worker command")
-            };
-            state = state.handle(&context, command).await;
-            assert!(matches!(
-                response
-                    .recv_timeout(tree_termination_deadline())
-                    .expect("prepared close reply before deadline"),
-                Ok(WorkerReply::Prepared(_))
-            ));
-            assert!(matches!(state, FirstTurnWorkerState::Prepared { .. }));
-            sage_acp_store::store::load_chat_page(
-                &database.connection(),
-                project_id.clone(),
-                chat_id.clone(),
-                None,
-            )
-            .unwrap()
-            .projection_revision
-        } else {
-            ready.projection_revision
-        };
-        if matches!(
-            case,
-            CloseBeforeWriteCase::PreparedEarlyStdout
-                | CloseBeforeWriteCase::PreparedEarlyFailedStdout
-                | CloseBeforeWriteCase::PreparedUnexpectedStdout
-        ) {
-            let frame: &[u8] = match case {
-                CloseBeforeWriteCase::PreparedEarlyStdout => br#"{"method":"mcpServer/startupStatus/updated","params":{"name":"sage-browser","threadId":"external-idle","status":"starting","error":null,"failureReason":null}}"#,
-                CloseBeforeWriteCase::PreparedEarlyFailedStdout => br#"{"method":"mcpServer/startupStatus/updated","params":{"name":"sage-browser","threadId":"external-idle","status":"failed","error":"browser helper unavailable","failureReason":null}}"#,
-                CloseBeforeWriteCase::PreparedUnexpectedStdout => br#"{"method":"turn/started","params":{"threadId":"external-idle","turn":{"id":"unexpected","status":"inProgress"}}}"#,
-                _ => unreachable!(),
-            };
-            let mut chunk = frame.to_vec();
-            chunk.push(b'\n');
-            mailbox.try_push_chunk(chunk).unwrap();
-            let shutdown = if case == CloseBeforeWriteCase::PreparedUnexpectedStdout {
-                None
-            } else {
-                let shutdown_mailbox = Arc::clone(&mailbox);
-                let dispatch_owner = owner.clone();
-                let turn_id = match &state {
-                    FirstTurnWorkerState::Prepared { turn, .. } => turn.dispatch.turn_id().clone(),
-                    _ => panic!("prepared state"),
-                };
-                Some(std::thread::spawn(move || {
-                    std::thread::sleep(Duration::from_millis(10));
-                    let dispatch = shutdown_mailbox
-                        .submit_worker(WorkerCommand::DispatchPrompt {
-                            owner: dispatch_owner,
-                            turn_id,
-                        })
-                        .unwrap();
-                    assert!(matches!(
-                        dispatch.recv_timeout(tree_termination_deadline()),
-                        Ok(Ok(WorkerReply::Write(LiveWrite::Complete)))
-                    ));
-                    shutdown_mailbox.submit_worker(WorkerCommand::Shutdown).unwrap()
-                }))
-            };
-            let (next, reason) = tokio::time::timeout(
-                Duration::from_millis(200),
-                super::live_runner::drive_for_test(state, &context),
-            )
-            .await
-            .expect("prepared runner handles early status before shutdown");
-            if let Some(shutdown) = shutdown {
-                drop(shutdown.join().unwrap());
-                assert_eq!(reason, TreeExit::ParentShutdown);
-                assert!(matches!(next, FirstTurnWorkerState::Active(_)));
-            } else {
-                assert_eq!(reason, TreeExit::ProtocolFailure);
-                assert!(matches!(next, FirstTurnWorkerState::Prepared { .. }));
-            }
-            drop(context);
-            drop(sessions);
-            drop(scheduler);
-            drop(journal);
-            journal_task.finish();
-            drop(database);
-            return;
-        }
-        if case == CloseBeforeWriteCase::PreparedReaderEofDispatch {
-            let response = mailbox
-                .submit_worker(WorkerCommand::DispatchPrompt {
-                    owner: owner.clone(),
-                    turn_id: match &state {
-                        FirstTurnWorkerState::Prepared { turn, .. } => {
-                            turn.dispatch.turn_id().clone()
-                        }
-                        _ => panic!("prepared state"),
-                    },
-                })
-                .unwrap();
-            let command = mailbox
-                .wait_next_until(None, context.clock.as_ref())
-                .unwrap()
-                .expect("queued prompt dispatch");
-            let ControlMessage::Worker(command) = command else {
-                panic!("worker command")
-            };
-            mailbox
-                .signal_reader_terminal(ReaderTerminal::Eof)
-                .unwrap();
-            assert!(matches!(
-                mailbox.wait_next_until(None, context.clock.as_ref()).unwrap(),
-                Some(ControlMessage::ReaderTerminal(ReaderTerminal::Eof))
-            ));
-            state = state.handle(&context, command).await;
-            assert!(matches!(
-                response.recv_timeout(tree_termination_deadline()),
-                Ok(Err(HostError::RecoveryRequired))
-            ));
-            assert!(matches!(state, FirstTurnWorkerState::Prepared { .. }));
-            let turn: (String, String) = database
+
+        fn query_turn_state(database: &Database, session_id: &str) -> (String, String) {
+            database
                 .connection()
                 .query_row(
                     "SELECT state,delivery_state FROM turns WHERE session_id=?1",
-                    [started.session_id.as_str()],
+                    [session_id],
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )
-                .unwrap();
-            assert_eq!(turn, ("queued".to_owned(), "notWritten".to_owned()));
-            drop(context);
-            drop(sessions);
-            drop(scheduler);
-            drop(journal);
-            journal_task.finish();
-            drop(database);
-            return;
-        }
-        if case.dispatches_prompt() {
-            if let Some(applied) = case.begin_send_injection() {
-                *begin_send_injection.lock().unwrap() = Some(applied);
-            }
-            let response = mailbox
-                .submit_worker(WorkerCommand::DispatchPrompt {
-                    owner: owner.clone(),
-                    turn_id: match &state {
-                        FirstTurnWorkerState::Prepared { turn, .. } => {
-                            turn.dispatch.turn_id().clone()
-                        }
-                        _ => panic!("prepared state"),
-                    },
-                })
-                .unwrap();
-            let command = mailbox
-                .wait_next_until(None, context.clock.as_ref())
                 .unwrap()
-                .expect("commit-unknown dispatch command");
-            let ControlMessage::Worker(command) = command else {
-                panic!("worker command")
-            };
-            state = state.handle(&context, command).await;
-            if case.begin_send_injection().is_some() {
-                assert!(matches!(
-                    response
-                        .recv_timeout(tree_termination_deadline())
-                        .expect("unknown dispatch reply before deadline"),
-                    Err(HostError::RecoveryRequired)
-                ));
-                assert!(matches!(
-                    &state,
-                    FirstTurnWorkerState::Active(active) if active.durable_mutation_unknown()
-                ));
-            } else {
-                assert!(matches!(
-                    response
-                        .recv_timeout(tree_termination_deadline())
-                        .expect("prompt write reply before deadline"),
-                    Ok(WorkerReply::Write(_))
-                ));
-                assert!(matches!(&state, FirstTurnWorkerState::Active(_)));
-            }
         }
-        if case == CloseBeforeWriteCase::EarlyStdoutBeforeObservation {
-            write_observation_tests::early_stdout_before_observation(state, &mut context, &database).await;
-            drop(context);
-            drop(sessions);
-            drop(scheduler);
-            drop(journal);
-            journal_task.finish();
-            drop(database);
-            return;
-        }
-        if case == CloseBeforeWriteCase::ActiveReadyForWriteProcessExitDeadline {
-            let turn_id = match &state {
-                FirstTurnWorkerState::Active(active) => active.turn.dispatch.turn_id().clone(),
-                _ => panic!("active state"),
-            };
-            let response = mailbox
-                .submit_worker(WorkerCommand::ObserveSend {
-                    owner: owner.clone(),
-                    turn_id,
-                    observation: sage_acp_store::store::SendObservation::ZeroBytes,
-                })
-                .unwrap();
-            let command = mailbox
-                .wait_next_until(None, context.clock.as_ref())
-                .unwrap()
-                .expect("zero-byte observation command");
-            let ControlMessage::Worker(command) = command else {
-                panic!("worker command")
-            };
-            state = state.handle(&context, command).await;
-            assert!(matches!(
-                response.recv_timeout(tree_termination_deadline()),
-                Ok(Ok(WorkerReply::Unit))
-            ));
-            assert!(matches!(
-                &state,
-                FirstTurnWorkerState::Active(active)
-                    if active.ready_for_write() && !active.stdout_allowed()
-            ));
-        }
-        if case == CloseBeforeWriteCase::ActiveProcessExitDeadline {
-            assert!(matches!(
-                &state,
-                FirstTurnWorkerState::Active(active)
-                    if !active.ready_for_write() && !active.stdout_allowed()
-            ));
-        }
-        if matches!(
-            case,
-            CloseBeforeWriteCase::ReusableReaderEofThenProcessExitDeadline
-                | CloseBeforeWriteCase::ReusableReaderEofDeadline
-                | CloseBeforeWriteCase::ReusablePendingConfigReaderEofDeadline
-                | CloseBeforeWriteCase::ReusableDeclinedHarnessStarts
-        ) {
-            let turn_id = match &state {
-                FirstTurnWorkerState::Active(active) => active.turn.dispatch.turn_id().clone(),
-                _ => panic!("active state"),
-            };
-            let response = mailbox
-                .submit_worker(WorkerCommand::ObserveSend {
-                    owner: owner.clone(),
-                    turn_id,
-                    observation: sage_acp_store::store::SendObservation::CompleteBytes,
-                })
-                .unwrap();
-            let command = mailbox
-                .wait_next_until(None, context.clock.as_ref())
-                .unwrap()
-                .expect("complete-byte observation command");
-            let ControlMessage::Worker(command) = command else {
-                panic!("worker command")
-            };
-            state = state.handle(&context, command).await;
-            assert!(matches!(
-                response.recv_timeout(tree_termination_deadline()),
-                Ok(Ok(WorkerReply::Unit))
-            ));
-            mailbox.try_push_chunk(b"{}\n".to_vec()).unwrap();
-            let cursor = match state {
-                FirstTurnWorkerState::Active(mut active) => {
-                    active.turn.driver.run_next(mailbox.as_ref()).await.unwrap();
-                    let cursor = active
-                        .turn
-                        .driver
-                        .latest_durable_turn_cursor()
-                        .cloned()
-                        .expect("durable terminal cursor");
-                    state = FirstTurnWorkerState::Active(active);
-                    cursor
-                }
-                _ => panic!("active state"),
-            };
-            let response = mailbox
-                .submit_worker(WorkerCommand::AcceptTerminal {
-                    owner: owner.clone(),
-                    cursor,
-                })
-                .unwrap();
-            let command = mailbox
-                .wait_next_until(None, context.clock.as_ref())
-                .unwrap()
-                .expect("accept terminal command");
-            let ControlMessage::Worker(command) = command else {
-                panic!("worker command")
-            };
-            state = state.handle(&context, command).await;
-            assert!(matches!(
-                response.recv_timeout(tree_termination_deadline()),
-                Ok(Ok(WorkerReply::Unit))
-            ));
-            assert!(matches!(state, FirstTurnWorkerState::Reusable(_)));
-            if case == CloseBeforeWriteCase::ReusableDeclinedHarnessStarts {
-                let declined_before = cancel_count.load(Ordering::SeqCst);
-                mailbox
-                    .try_push_chunk(
-                        b"{\"method\":\"harness/started\"}\n{\"method\":\"harness/started\"}\n"
-                            .to_vec(),
-                    )
-                    .unwrap();
-                let shutdown = std::thread::spawn({
-                    let mailbox = Arc::clone(&mailbox);
-                    let cancel_count = Arc::clone(&cancel_count);
-                    move || {
-                        let deadline = Instant::now() + tree_termination_deadline();
-                        while cancel_count.load(Ordering::SeqCst) < declined_before + 2
-                            && Instant::now() < deadline
-                        {
-                            std::thread::sleep(Duration::from_millis(5));
-                        }
-                        mailbox.submit_worker(WorkerCommand::Shutdown).unwrap()
-                    }
-                });
-                let (state, reason) = tokio::time::timeout(
-                    tree_termination_deadline() * 2,
-                    super::live_runner::drive_for_test(state, &context),
+
+        fn query_terminal_reason(database: &Database, session_id: &str) -> (String, Option<String>) {
+            database
+                .connection()
+                .query_row(
+                    "SELECT kind,message FROM acp_turn_terminal_reasons WHERE session_id=?1",
+                    [session_id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
                 )
-                .await
-                .expect("the runner shuts down once asked");
-                drop(shutdown.join().unwrap());
-                assert_eq!(
-                    cancel_count.load(Ordering::SeqCst),
-                    declined_before + 2,
-                    "both buffered starts are declined without further input"
-                );
-                assert_eq!(reason, TreeExit::Cancelled);
-                assert!(matches!(state, FirstTurnWorkerState::Reusable(_)));
-                drop(context);
-                drop(sessions);
-                drop(scheduler);
-                drop(journal);
-                journal_task.finish();
-                drop(database);
-                return;
-            }
-            let deadline = now
-                + i64::try_from(sage_core::limits::LIMITS.deadlines_ms.tree_termination)
-                    .unwrap();
-            if case == CloseBeforeWriteCase::ReusablePendingConfigReaderEofDeadline {
+                .unwrap()
+        }
+
+        let mut state = FirstTurnWorkerState::Idle(Box::new(completed));
+        let mut context = Some(context);
+        let run_case = async {
+            if case == CloseBeforeWriteCase::IdlePendingConfigReaderEofDeadline {
+                let deadline = now
+                    + i64::try_from(sage_core::limits::LIMITS.deadlines_ms.tree_termination)
+                        .unwrap();
                 let reason = configured_runner_reaches_reader_eof_deadline(
                     state,
-                    context,
+                    context.take().unwrap(),
                     Arc::clone(&mailbox),
                     owner.clone(),
                     Arc::clone(&deadline_clock),
                     deadline,
                 );
                 assert_eq!(reason, TreeExit::Exited { code: None });
-                drop(sessions);
-                drop(scheduler);
-                drop(journal);
-                journal_task.finish();
-                drop(database);
                 return;
             }
-            mailbox
-                .signal_reader_terminal(ReaderTerminal::Eof)
-                .unwrap();
-            let reads_before_hook = deadline_clock.read_count();
-            if case == CloseBeforeWriteCase::ReusableReaderEofThenProcessExitDeadline {
-                deadline_clock
-                    .advance_after_next_read_with_process_exit(Arc::clone(&mailbox), deadline);
-            } else {
-                deadline_clock.advance_after_next_read(deadline);
+            if matches!(
+                case,
+                CloseBeforeWriteCase::IdleReaderEofThenProcessExitDeadline
+                    | CloseBeforeWriteCase::IdleReaderEofDeadline
+            ) {
+                drive_eof_deadline(
+                    state,
+                    context.as_ref().unwrap(),
+                    &mailbox,
+                    &deadline_clock,
+                    now,
+                    case == CloseBeforeWriteCase::IdleReaderEofThenProcessExitDeadline,
+                    "idle runner reaches the reader EOF deadline",
+                )
+                .await;
+                return;
             }
-            let (state, reason) = tokio::time::timeout(
-                Duration::from_millis(50),
-                super::live_runner::drive_for_test(state, &context),
-            )
-            .await
-            .expect("reusable runner reaches the reader EOF deadline");
-            assert_eq!(deadline_clock.hook_read(), reads_before_hook + 1);
-            assert_eq!(
-                reason,
-                if case == CloseBeforeWriteCase::ReusableReaderEofThenProcessExitDeadline {
-                    TreeExit::Exited { code: Some(17) }
-                } else {
-                    TreeExit::Exited { code: None }
-                }
-            );
-            assert!(matches!(state, FirstTurnWorkerState::Reusable(_)));
-            drop(context);
-            drop(sessions);
-            drop(scheduler);
-            drop(journal);
-            journal_task.finish();
-            drop(database);
-            return;
-        }
-        if case == CloseBeforeWriteCase::ActiveReaderEofThenProcessExitDeadline {
-            assert!(matches!(
-                &state,
-                FirstTurnWorkerState::Active(active)
-                    if !active.ready_for_write() && !active.stdout_allowed()
-            ));
-            let deadline = now
-                + i64::try_from(sage_core::limits::LIMITS.deadlines_ms.tree_termination)
+            if case == CloseBeforeWriteCase::IdleReaderEofPrompt {
+                let ctx = context.as_ref().unwrap();
+                let response = mailbox
+                    .submit_worker(prepare_prompt_cmd(
+                        &owner,
+                        ready.projection_revision,
+                        "intent-eof-prompt",
+                        "must-not-write-after-eof",
+                        now + 3,
+                    ))
                     .unwrap();
-            mailbox
-                .signal_reader_terminal(ReaderTerminal::Eof)
-                .unwrap();
-            let reads_before_hook = deadline_clock.read_count();
-            deadline_clock.advance_after_next_read_with_process_exit(Arc::clone(&mailbox), deadline);
-            let (state, reason) = tokio::time::timeout(
-                Duration::from_millis(50),
-                super::live_runner::drive_for_test(state, &context),
-            )
-            .await
-            .expect("runner exits after the queued process exit is reconciled");
-            assert_eq!(deadline_clock.hook_read(), reads_before_hook + 1);
-            assert_eq!(reason, TreeExit::Exited { code: Some(17) });
-            let FirstTurnWorkerState::Active(active) = state else {
-                panic!("active state")
-            };
-            assert_eq!(
-                active.turn.driver.terminal_outcome().unwrap().reason,
-                sage_acp_protocol::lifecycle::TurnTerminalReason::HarnessExited
-            );
-            let persisted: (String, Option<String>) = database
-                .connection()
-                .query_row(
-                    "SELECT kind,message FROM acp_turn_terminal_reasons WHERE session_id=?1",
-                    [started.session_id.as_str()],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .unwrap();
-            assert_eq!(
-                persisted,
-                (
-                    "harnessExited".to_owned(),
-                    Some("harness process exited with code 17: usage limit reached".to_owned()),
-                )
-            );
-            drop(active);
-            drop(context);
-            drop(sessions);
-            drop(scheduler);
-            drop(journal);
-            journal_task.finish();
-            drop(database);
-            return;
-        }
-        if matches!(
-            case,
-            CloseBeforeWriteCase::ActiveProcessExitDeadline
-                | CloseBeforeWriteCase::ActiveReadyForWriteProcessExitDeadline
-        ) {
-            mailbox
-                .signal_process_exit(TreeExit::Exited { code: Some(17) })
-                .unwrap();
-            let FirstTurnWorkerState::Active(active) = &mut state else {
-                panic!("active state")
-            };
-            active.turn.driver.run_next(mailbox.as_ref()).await.unwrap();
-            let deadline = active
-                .turn
-                .driver
-                .pending_exit_deadline_millis()
-                .expect("pending exit deadline");
-            deadline_clock.set(deadline);
-            let (_, reason) = tokio::time::timeout(
-                Duration::from_millis(50),
-                super::live_runner::drive_for_test(state, &context),
-            )
-            .await
-            .expect("runner exits at the process-exit deadline");
-            assert_eq!(reason, TreeExit::Exited { code: Some(17) });
-            drop(context);
-            drop(sessions);
-            drop(scheduler);
-            drop(journal);
-            journal_task.finish();
-            drop(database);
-            return;
-        }
-        if let Some(applied) = case.final_stdout_injection() {
-            let turn_id = match &state {
-                FirstTurnWorkerState::Active(active) => active.turn.dispatch.turn_id().clone(),
-                _ => panic!("active state"),
-            };
-            let response = mailbox
-                .submit_worker(WorkerCommand::ObserveSend {
-                    owner: owner.clone(),
-                    turn_id,
-                    observation: sage_acp_store::store::SendObservation::CompleteBytes,
-                })
-                .unwrap();
-            let command = mailbox
-                .wait_next_until(None, context.clock.as_ref())
-                .unwrap()
-                .expect("observe send command");
-            let ControlMessage::Worker(command) = command else {
-                panic!("worker command")
-            };
-            state = state.handle(&context, command).await;
-            assert!(matches!(
-                response.recv_timeout(tree_termination_deadline()),
-                Ok(Ok(WorkerReply::Unit))
-            ));
-            assert!(matches!(
-                &state,
-                FirstTurnWorkerState::Active(active) if active.stdout_allowed()
-            ));
-            *adapter_inbound_batch_injection.lock().unwrap() = Some(applied);
-            mailbox
-                .signal_process_exit(TreeExit::Exited { code: Some(17) })
-                .unwrap();
-            let FirstTurnWorkerState::Active(active) = &mut state else {
-                panic!("active state")
-            };
-            active.turn.driver.run_next(mailbox.as_ref()).await.unwrap();
-            assert!(active.turn.driver.teardown_cause().is_none());
-            mailbox.try_push_chunk(b"{}\n".to_vec()).unwrap();
-            let (state, reason) = super::live_runner::drive_for_test(state, &context).await;
-            assert_eq!(reason, TreeExit::Exited { code: Some(17) });
-            assert!(adapter_inbound_batch_injection.lock().unwrap().is_none());
-            let FirstTurnWorkerState::Active(active) = state else {
-                panic!("active state")
-            };
-            assert_eq!(
-                active.turn.driver.terminal_outcome().unwrap().reason,
-                sage_acp_protocol::lifecycle::TurnTerminalReason::HarnessExited
-            );
-            assert!(!active.durable_mutation_unknown());
-            assert_eq!(active_turn_lookups.load(Ordering::SeqCst), 1);
-            let turn: (String, String) = database
-                .connection()
-                .query_row(
-                    "SELECT state,delivery_state FROM turns WHERE session_id=?1",
-                    [started.session_id.as_str()],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .unwrap();
-            let expected = if applied {
-                ("completed".to_owned(), "correlated".to_owned())
-            } else {
-                ("deliveryUnknown".to_owned(), "completeBytes".to_owned())
-            };
-            assert_eq!(turn, expected);
-            if !applied {
-                let persisted: (String, Option<String>) = database
+                let ControlMessage::Worker(command) = mailbox
+                    .wait_next_until(None, ctx.clock.as_ref())
+                    .unwrap()
+                    .expect("queued prompt")
+                else {
+                    panic!("worker command")
+                };
+                signal_eof_and_expect(&mailbox, ctx.clock.as_ref());
+                state = state.handle(ctx, command).await;
+                assert!(matches!(
+                    response.recv_timeout(tree_termination_deadline()),
+                    Ok(Err(HostError::RecoveryRequired))
+                ));
+                assert!(matches!(state, FirstTurnWorkerState::Idle(_)));
+                let turns: i64 = database
                     .connection()
                     .query_row(
-                        "SELECT kind,message FROM acp_turn_terminal_reasons WHERE session_id=?1",
+                        "SELECT COUNT(*) FROM turns WHERE session_id=?1",
                         [started.session_id.as_str()],
-                        |row| Ok((row.get(0)?, row.get(1)?)),
+                        |row| row.get(0),
                     )
                     .unwrap();
-                assert_eq!(
-                    persisted,
-                    (
-                        "harnessExited".to_owned(),
-                        Some("harness process exited with code 17".to_owned()),
-                    )
+                assert_eq!(turns, 0);
+                return;
+            }
+            if case == CloseBeforeWriteCase::IdleReaderEofClose {
+                let ctx = context.as_ref().unwrap();
+                let close = sage_acp_store::CloseSessionCommand {
+                    project_id: project_id.clone(),
+                    chat_id: chat_id.clone(),
+                    expected_projection_revision: ready.projection_revision,
+                    client_intent_id: ClientIntentId::parse("intent-eof-close").unwrap(),
+                    session_id: started.session_id.clone(),
+                    runtime_epoch: epoch,
+                    now_millis: now + 3,
+                };
+                signal_eof_and_expect(&mailbox, ctx.clock.as_ref());
+                let (next, reply) = submit_and_handle(
+                    &mailbox,
+                    ctx,
+                    state,
+                    WorkerCommand::BeginClose(close.clone()),
+                    "queued begin close",
+                )
+                .await;
+                state = next;
+                assert!(matches!(reply, Ok(WorkerReply::Unit)));
+                let (next, reply) = submit_and_handle(
+                    &mailbox,
+                    ctx,
+                    state,
+                    WorkerCommand::WaitZero {
+                        owner: owner.clone(),
+                    },
+                    "queued wait zero",
+                )
+                .await;
+                state = next;
+                let Ok(WorkerReply::Zero(proof)) = reply else {
+                    panic!("wait zero reply")
+                };
+                let (next, reply) = submit_and_handle(
+                    &mailbox,
+                    ctx,
+                    state,
+                    WorkerCommand::FinalizeClose {
+                        command: close,
+                        proof,
+                    },
+                    "queued finalize close",
+                )
+                .await;
+                state = next;
+                assert!(matches!(reply, Ok(WorkerReply::Unit)));
+                assert!(matches!(state, FirstTurnWorkerState::Closed));
+                return;
+            }
+            if case == CloseBeforeWriteCase::IdleExpiredUsageRead {
+                let host = std::thread::spawn({
+                    let mailbox = Arc::clone(&mailbox);
+                    let owner = owner.clone();
+                    move || {
+                        let read = |deadline: Duration| {
+                            let (sender, completion) = mpsc::sync_channel(1);
+                            let response = mailbox
+                                .submit_worker_until(
+                                    WorkerCommand::NativeRpc {
+                                        intent: sage_acp_core::NativeRpcIntent {
+                                            owner: owner.clone(),
+                                            request:
+                                                sage_acp_core::NativeRpcRequest::UsageRead,
+                                        },
+                                        completion: crate::NativeRpcCompletionSink::new(
+                                            move |result| drop(sender.send(result)),
+                                        ),
+                                    },
+                                    Instant::now() + deadline,
+                                )
+                                .unwrap();
+                            (response, completion)
+                        };
+                        let (first, expired) = read(Duration::from_millis(250));
+                        assert!(matches!(
+                            first.recv_timeout(tree_termination_deadline()),
+                            Ok(Ok(WorkerReply::Unit))
+                        ));
+                        assert_eq!(
+                            expired.recv_timeout(tree_termination_deadline()),
+                            Ok(Err(HostError::Deadline))
+                        );
+                        let (second, _pending) = read(tree_termination_deadline());
+                        let admitted = second.recv_timeout(tree_termination_deadline());
+                        drop(mailbox.submit_worker(WorkerCommand::Shutdown).unwrap());
+                        admitted
+                    }
+                });
+                let (_, reason) = tokio::time::timeout(
+                    tree_termination_deadline(),
+                    super::live_runner::drive_for_test(state, context.as_ref().unwrap()),
+                )
+                .await
+                .expect("idle runner settles the expired read before shutdown");
+                assert!(matches!(host.join().unwrap(), Ok(Ok(WorkerReply::Unit))));
+                assert_eq!(reason, TreeExit::ParentShutdown);
+                return;
+            }
+            if case == CloseBeforeWriteCase::IdleReaderEofConfigure {
+                let ctx = context.as_ref().unwrap();
+                let completion_observation = Arc::new(Mutex::new(None));
+                let observed_completion = Arc::clone(&completion_observation);
+                let response = mailbox
+                    .submit_worker(WorkerCommand::ConfigureSession {
+                        intent: sage_acp_protocol::session_config::ConfigIntent {
+                            owner: owner.clone(),
+                            expected_config_revision:
+                                sage_acp_protocol::session_config::ConfigRevision::first(),
+                            mutation: sage_acp_protocol::session_config::ConfigMutation::Mode(
+                                sage_acp_protocol::session_config::ConfigId::new("mode", "code")
+                                    .unwrap(),
+                            ),
+                        },
+                        completion: crate::ConfigCompletionSink::new(move |result| {
+                            *observed_completion.lock().unwrap() = Some(result);
+                        }),
+                    })
+                    .unwrap();
+                let ControlMessage::Worker(command) = mailbox
+                    .wait_next_until(None, ctx.clock.as_ref())
+                    .unwrap()
+                    .expect("queued configuration")
+                else {
+                    panic!("worker command")
+                };
+                signal_eof_and_expect(&mailbox, ctx.clock.as_ref());
+                let (command, responder) = command.into_parts();
+                let WorkerCommand::ConfigureSession { intent, completion } = command else {
+                    panic!("configuration command")
+                };
+                let result = state.begin_configure(
+                    ctx,
+                    &intent,
+                    Instant::now() + tree_termination_deadline(),
                 );
-                let page = sage_acp_store::store::load_chat_page(
+                responder.respond(result.clone().map(|()| WorkerReply::Unit));
+                completion.complete(result);
+                assert!(matches!(
+                    response.recv_timeout(tree_termination_deadline()),
+                    Ok(Err(HostError::RecoveryRequired))
+                ));
+                assert_eq!(
+                    completion_observation.lock().unwrap().take(),
+                    Some(Err(HostError::RecoveryRequired))
+                );
+                assert!(!state.config_pending());
+                return;
+            }
+            let expected_projection_revision = if case.prepares_turn() {
+                let (next, reply) = submit_and_handle(
+                    &mailbox,
+                    context.as_ref().unwrap(),
+                    state,
+                    prepare_prompt_cmd(
+                        &owner,
+                        ready.projection_revision,
+                        "intent-prepared-close-turn",
+                        "must-not-write",
+                        now + 3,
+                    ),
+                    "prepared close command",
+                )
+                .await;
+                state = next;
+                assert!(matches!(reply, Ok(WorkerReply::Prepared(_))));
+                assert!(matches!(state, FirstTurnWorkerState::Prepared { .. }));
+                sage_acp_store::load_chat_page(
                     &database.connection(),
                     project_id.clone(),
                     chat_id.clone(),
                     None,
                 )
-                .unwrap();
-                assert_eq!(
-                    page.turns.as_slice()[0].terminal_reason,
-                    Some(sage_acp_store::projection::TurnTerminalReasonProjection {
-                        kind: sage_acp_protocol::lifecycle::TurnTerminalReason::HarnessExited,
-                        message: Some("harness process exited with code 17".to_owned()),
-                        remediation: None,
-                        resets_at_ms: None,
-                    })
-                );
-            }
-            assert_eq!(cancel_count.load(Ordering::SeqCst), 0);
-            drop(active);
-            drop(context);
-            drop(sessions);
-            drop(scheduler);
-            drop(journal);
-            journal_task.finish();
-            drop(database);
-            return;
-        }
-        let close = sage_acp_store::store::CloseSessionCommand {
-            project_id: project_id.clone(),
-            chat_id: chat_id.clone(),
-            expected_projection_revision,
-            client_intent_id: ClientIntentId::parse("intent-idle-close").unwrap(),
-            session_id: started.session_id.clone(),
-            runtime_epoch: epoch,
-            now_millis: now + 4,
-        };
-        if case == CloseBeforeWriteCase::Prepared {
-            let mut foreign = close.clone();
-            foreign.runtime_epoch = RuntimeEpoch::new(2).unwrap();
-            let response = mailbox
-                .submit_worker(WorkerCommand::BeginClose(foreign))
-                .unwrap();
-            let command = mailbox
-                .wait_next_until(None, context.clock.as_ref())
                 .unwrap()
-                .expect("foreign prepared close command");
-            let ControlMessage::Worker(command) = command else {
-                panic!("worker command")
+                .projection_revision
+            } else {
+                ready.projection_revision
             };
-            state = state.handle(&context, command).await;
-            assert!(matches!(
-                response
-                    .recv_timeout(tree_termination_deadline())
-                    .expect("foreign close reply before deadline"),
-                Err(HostError::Intent)
-            ));
-            assert!(matches!(state, FirstTurnWorkerState::Prepared { .. }));
-        }
-        let response = mailbox
-            .submit_worker(WorkerCommand::BeginClose(close.clone()))
-            .unwrap();
-        let command = mailbox
-            .wait_next_until(None, context.clock.as_ref())
-            .unwrap()
-            .expect("begin close command");
-        let ControlMessage::Worker(command) = command else {
-            panic!("worker command")
-        };
-        state = state.handle(&context, command).await;
-        match response
-            .recv_timeout(tree_termination_deadline())
-            .expect("close reply before deadline")
-        {
-            Ok(WorkerReply::Unit) => {}
-            Err(error) => match &state {
-                FirstTurnWorkerState::Recovery(recovery) => match recovery.as_ref() {
-                    FirstTurnWorkerRecovery::BeginClose(failure) => {
-                        panic!("begin close failed: {error:?}: {:?}", failure.error)
+            if matches!(
+                case,
+                CloseBeforeWriteCase::PreparedEarlyStdout
+                    | CloseBeforeWriteCase::PreparedEarlyFailedStdout
+                    | CloseBeforeWriteCase::PreparedUnexpectedStdout
+            ) {
+                let frame: &[u8] = match case {
+                    CloseBeforeWriteCase::PreparedEarlyStdout => br#"{"method":"mcpServer/startupStatus/updated","params":{"name":"sage-browser","threadId":"external-idle","status":"starting","error":null,"failureReason":null}}"#,
+                    CloseBeforeWriteCase::PreparedEarlyFailedStdout => br#"{"method":"mcpServer/startupStatus/updated","params":{"name":"sage-browser","threadId":"external-idle","status":"failed","error":"browser helper unavailable","failureReason":null}}"#,
+                    CloseBeforeWriteCase::PreparedUnexpectedStdout => br#"{"method":"turn/started","params":{"threadId":"external-idle","turn":{"id":"unexpected","status":"inProgress"}}}"#,
+                    _ => unreachable!(),
+                };
+                let mut chunk = frame.to_vec();
+                chunk.push(b'\n');
+                mailbox.try_push_chunk(chunk).unwrap();
+                let shutdown = if case == CloseBeforeWriteCase::PreparedUnexpectedStdout {
+                    None
+                } else {
+                    let shutdown_mailbox = Arc::clone(&mailbox);
+                    let dispatch_owner = owner.clone();
+                    let turn_id = match &state {
+                        FirstTurnWorkerState::Prepared { turn, .. } => {
+                            turn.dispatch.turn_id().clone()
+                        }
+                        _ => panic!("prepared state"),
+                    };
+                    Some(std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_millis(10));
+                        let dispatch = shutdown_mailbox
+                            .submit_worker(WorkerCommand::DispatchPrompt {
+                                owner: dispatch_owner,
+                                turn_id,
+                            })
+                            .unwrap();
+                        assert!(matches!(
+                            dispatch.recv_timeout(tree_termination_deadline()),
+                            Ok(Ok(WorkerReply::Write(LiveWrite::Complete)))
+                        ));
+                        shutdown_mailbox
+                            .submit_worker(WorkerCommand::Shutdown)
+                            .unwrap()
+                    }))
+                };
+                let (next, reason) = tokio::time::timeout(
+                    Duration::from_millis(200),
+                    super::live_runner::drive_for_test(state, context.as_ref().unwrap()),
+                )
+                .await
+                .expect("prepared runner handles early status before shutdown");
+                if let Some(shutdown) = shutdown {
+                    drop(shutdown.join().unwrap());
+                    assert_eq!(reason, TreeExit::ParentShutdown);
+                    assert!(matches!(next, FirstTurnWorkerState::Active(_)));
+                } else {
+                    assert_eq!(reason, TreeExit::ProtocolFailure);
+                    assert!(matches!(next, FirstTurnWorkerState::Prepared { .. }));
+                }
+                return;
+            }
+            if case == CloseBeforeWriteCase::PreparedReaderEofDispatch {
+                let ctx = context.as_ref().unwrap();
+                let turn_id = match &state {
+                    FirstTurnWorkerState::Prepared { turn, .. } => turn.dispatch.turn_id().clone(),
+                    _ => panic!("prepared state"),
+                };
+                let response = mailbox
+                    .submit_worker(WorkerCommand::DispatchPrompt {
+                        owner: owner.clone(),
+                        turn_id,
+                    })
+                    .unwrap();
+                let ControlMessage::Worker(command) = mailbox
+                    .wait_next_until(None, ctx.clock.as_ref())
+                    .unwrap()
+                    .expect("queued prompt dispatch")
+                else {
+                    panic!("worker command")
+                };
+                signal_eof_and_expect(&mailbox, ctx.clock.as_ref());
+                state = state.handle(ctx, command).await;
+                assert!(matches!(
+                    response.recv_timeout(tree_termination_deadline()),
+                    Ok(Err(HostError::RecoveryRequired))
+                ));
+                assert!(matches!(state, FirstTurnWorkerState::Prepared { .. }));
+                assert_eq!(
+                    query_turn_state(&database, started.session_id.as_str()),
+                    ("queued".to_owned(), "notWritten".to_owned())
+                );
+                return;
+            }
+            if case.dispatches_prompt() {
+                if let Some(applied) = case.begin_send_injection() {
+                    *begin_send_injection.lock().unwrap() = Some(applied);
+                }
+                let turn_id = match &state {
+                    FirstTurnWorkerState::Prepared { turn, .. } => turn.dispatch.turn_id().clone(),
+                    _ => panic!("prepared state"),
+                };
+                let (next, reply) = submit_and_handle(
+                    &mailbox,
+                    context.as_ref().unwrap(),
+                    state,
+                    WorkerCommand::DispatchPrompt {
+                        owner: owner.clone(),
+                        turn_id,
+                    },
+                    "commit-unknown dispatch command",
+                )
+                .await;
+                state = next;
+                if case.begin_send_injection().is_some() {
+                    assert!(matches!(reply, Err(HostError::RecoveryRequired)));
+                    assert!(matches!(
+                        &state,
+                        FirstTurnWorkerState::Active(active) if active.durable_mutation_unknown()
+                    ));
+                } else {
+                    assert!(matches!(reply, Ok(WorkerReply::Write(_))));
+                    assert!(matches!(&state, FirstTurnWorkerState::Active(_)));
+                }
+            }
+            if case == CloseBeforeWriteCase::EarlyStdoutBeforeObservation {
+                write_observation_tests::early_stdout_before_observation(
+                    state,
+                    context.as_mut().unwrap(),
+                    &database,
+                )
+                .await;
+                return;
+            }
+            if case == CloseBeforeWriteCase::ActiveReadyForWriteProcessExitDeadline {
+                let turn_id = match &state {
+                    FirstTurnWorkerState::Active(active) => active.turn.dispatch.turn_id().clone(),
+                    _ => panic!("active state"),
+                };
+                let (next, reply) = submit_and_handle(
+                    &mailbox,
+                    context.as_ref().unwrap(),
+                    state,
+                    WorkerCommand::ObserveSend {
+                        owner: owner.clone(),
+                        turn_id,
+                        observation: sage_acp_store::SendObservation::ZeroBytes,
+                    },
+                    "zero-byte observation command",
+                )
+                .await;
+                state = next;
+                assert!(matches!(reply, Ok(WorkerReply::Unit)));
+                assert!(matches!(
+                    &state,
+                    FirstTurnWorkerState::Active(active)
+                        if active.ready_for_write() && !active.stdout_allowed()
+                ));
+            }
+            if case == CloseBeforeWriteCase::ActiveProcessExitDeadline {
+                assert!(matches!(
+                    &state,
+                    FirstTurnWorkerState::Active(active)
+                        if !active.ready_for_write() && !active.stdout_allowed()
+                ));
+            }
+            if matches!(
+                case,
+                CloseBeforeWriteCase::ReusableReaderEofThenProcessExitDeadline
+                    | CloseBeforeWriteCase::ReusableReaderEofDeadline
+                    | CloseBeforeWriteCase::ReusablePendingConfigReaderEofDeadline
+                    | CloseBeforeWriteCase::ReusableDeclinedHarnessStarts
+            ) {
+                let turn_id = match &state {
+                    FirstTurnWorkerState::Active(active) => active.turn.dispatch.turn_id().clone(),
+                    _ => panic!("active state"),
+                };
+                let (next, reply) = submit_and_handle(
+                    &mailbox,
+                    context.as_ref().unwrap(),
+                    state,
+                    WorkerCommand::ObserveSend {
+                        owner: owner.clone(),
+                        turn_id,
+                        observation: sage_acp_store::SendObservation::CompleteBytes,
+                    },
+                    "complete-byte observation command",
+                )
+                .await;
+                state = next;
+                assert!(matches!(reply, Ok(WorkerReply::Unit)));
+                mailbox.try_push_chunk(b"{}\n".to_vec()).unwrap();
+                let cursor = match state {
+                    FirstTurnWorkerState::Active(mut active) => {
+                        active.turn.driver.run_next(mailbox.as_ref()).await.unwrap();
+                        let cursor = active
+                            .turn
+                            .driver
+                            .latest_durable_turn_cursor()
+                            .cloned()
+                            .expect("durable terminal cursor");
+                        state = FirstTurnWorkerState::Active(active);
+                        cursor
                     }
-                    _ => panic!("begin close failed in another recovery: {error:?}"),
+                    _ => panic!("active state"),
+                };
+                let (next, reply) = submit_and_handle(
+                    &mailbox,
+                    context.as_ref().unwrap(),
+                    state,
+                    WorkerCommand::AcceptTerminal {
+                        owner: owner.clone(),
+                        cursor,
+                    },
+                    "accept terminal command",
+                )
+                .await;
+                state = next;
+                assert!(matches!(reply, Ok(WorkerReply::Unit)));
+                assert!(matches!(state, FirstTurnWorkerState::Reusable(_)));
+                if case == CloseBeforeWriteCase::ReusableDeclinedHarnessStarts {
+                    let declined_before = cancel_count.load(Ordering::SeqCst);
+                    mailbox
+                        .try_push_chunk(
+                            b"{\"method\":\"harness/started\"}\n{\"method\":\"harness/started\"}\n"
+                                .to_vec(),
+                        )
+                        .unwrap();
+                    let shutdown = std::thread::spawn({
+                        let mailbox = Arc::clone(&mailbox);
+                        let cancel_count = Arc::clone(&cancel_count);
+                        move || {
+                            let deadline = Instant::now() + tree_termination_deadline();
+                            while cancel_count.load(Ordering::SeqCst) < declined_before + 2
+                                && Instant::now() < deadline
+                            {
+                                std::thread::sleep(Duration::from_millis(5));
+                            }
+                            mailbox.submit_worker(WorkerCommand::Shutdown).unwrap()
+                        }
+                    });
+                    let (state, reason) = tokio::time::timeout(
+                        tree_termination_deadline() * 2,
+                        super::live_runner::drive_for_test(state, context.as_ref().unwrap()),
+                    )
+                    .await
+                    .expect("the runner shuts down once asked");
+                    drop(shutdown.join().unwrap());
+                    assert_eq!(
+                        cancel_count.load(Ordering::SeqCst),
+                        declined_before + 2,
+                        "both buffered starts are declined without further input"
+                    );
+                    assert_eq!(reason, TreeExit::Cancelled);
+                    assert!(matches!(state, FirstTurnWorkerState::Reusable(_)));
+                    return;
+                }
+                if case == CloseBeforeWriteCase::ReusablePendingConfigReaderEofDeadline {
+                    let deadline = now
+                        + i64::try_from(sage_core::limits::LIMITS.deadlines_ms.tree_termination)
+                            .unwrap();
+                    let reason = configured_runner_reaches_reader_eof_deadline(
+                        state,
+                        context.take().unwrap(),
+                        Arc::clone(&mailbox),
+                        owner.clone(),
+                        Arc::clone(&deadline_clock),
+                        deadline,
+                    );
+                    assert_eq!(reason, TreeExit::Exited { code: None });
+                    return;
+                }
+                let next = drive_eof_deadline(
+                    state,
+                    context.as_ref().unwrap(),
+                    &mailbox,
+                    &deadline_clock,
+                    now,
+                    case == CloseBeforeWriteCase::ReusableReaderEofThenProcessExitDeadline,
+                    "reusable runner reaches the reader EOF deadline",
+                )
+                .await;
+                assert!(matches!(next, FirstTurnWorkerState::Reusable(_)));
+                return;
+            }
+            if case == CloseBeforeWriteCase::ActiveReaderEofThenProcessExitDeadline {
+                assert!(matches!(
+                    &state,
+                    FirstTurnWorkerState::Active(active)
+                        if !active.ready_for_write() && !active.stdout_allowed()
+                ));
+                let next = drive_eof_deadline(
+                    state,
+                    context.as_ref().unwrap(),
+                    &mailbox,
+                    &deadline_clock,
+                    now,
+                    true,
+                    "runner exits after the queued process exit is reconciled",
+                )
+                .await;
+                let FirstTurnWorkerState::Active(active) = next else {
+                    panic!("active state")
+                };
+                assert_eq!(
+                    active.turn.driver.terminal_outcome().unwrap().reason,
+                    sage_acp_protocol::lifecycle::TurnTerminalReason::HarnessExited
+                );
+                assert_eq!(
+                    query_terminal_reason(&database, started.session_id.as_str()),
+                    (
+                        "harnessExited".to_owned(),
+                        Some("harness process exited with code 17: usage limit reached".to_owned()),
+                    )
+                );
+                return;
+            }
+            if matches!(
+                case,
+                CloseBeforeWriteCase::ActiveProcessExitDeadline
+                    | CloseBeforeWriteCase::ActiveReadyForWriteProcessExitDeadline
+            ) {
+                mailbox
+                    .signal_process_exit(TreeExit::Exited { code: Some(17) })
+                    .unwrap();
+                let FirstTurnWorkerState::Active(active) = &mut state else {
+                    panic!("active state")
+                };
+                active.turn.driver.run_next(mailbox.as_ref()).await.unwrap();
+                let deadline = active
+                    .turn
+                    .driver
+                    .pending_exit_deadline_millis()
+                    .expect("pending exit deadline");
+                deadline_clock.set(deadline);
+                let (_, reason) = tokio::time::timeout(
+                    Duration::from_millis(50),
+                    super::live_runner::drive_for_test(state, context.as_ref().unwrap()),
+                )
+                .await
+                .expect("runner exits at the process-exit deadline");
+                assert_eq!(reason, TreeExit::Exited { code: Some(17) });
+                return;
+            }
+            if let Some(applied) = case.final_stdout_injection() {
+                let turn_id = match &state {
+                    FirstTurnWorkerState::Active(active) => active.turn.dispatch.turn_id().clone(),
+                    _ => panic!("active state"),
+                };
+                let (next, reply) = submit_and_handle(
+                    &mailbox,
+                    context.as_ref().unwrap(),
+                    state,
+                    WorkerCommand::ObserveSend {
+                        owner: owner.clone(),
+                        turn_id,
+                        observation: sage_acp_store::SendObservation::CompleteBytes,
+                    },
+                    "observe send command",
+                )
+                .await;
+                state = next;
+                assert!(matches!(reply, Ok(WorkerReply::Unit)));
+                assert!(matches!(
+                    &state,
+                    FirstTurnWorkerState::Active(active) if active.stdout_allowed()
+                ));
+                *adapter_inbound_batch_injection.lock().unwrap() = Some(applied);
+                mailbox
+                    .signal_process_exit(TreeExit::Exited { code: Some(17) })
+                    .unwrap();
+                let FirstTurnWorkerState::Active(active) = &mut state else {
+                    panic!("active state")
+                };
+                active.turn.driver.run_next(mailbox.as_ref()).await.unwrap();
+                assert!(active.turn.driver.teardown_cause().is_none());
+                mailbox.try_push_chunk(b"{}\n".to_vec()).unwrap();
+                let (state, reason) =
+                    super::live_runner::drive_for_test(state, context.as_ref().unwrap()).await;
+                assert_eq!(reason, TreeExit::Exited { code: Some(17) });
+                assert!(adapter_inbound_batch_injection.lock().unwrap().is_none());
+                let FirstTurnWorkerState::Active(active) = state else {
+                    panic!("active state")
+                };
+                assert_eq!(
+                    active.turn.driver.terminal_outcome().unwrap().reason,
+                    sage_acp_protocol::lifecycle::TurnTerminalReason::HarnessExited
+                );
+                assert!(!active.durable_mutation_unknown());
+                assert_eq!(active_turn_lookups.load(Ordering::SeqCst), 1);
+                let expected = if applied {
+                    ("completed".to_owned(), "correlated".to_owned())
+                } else {
+                    ("deliveryUnknown".to_owned(), "completeBytes".to_owned())
+                };
+                assert_eq!(
+                    query_turn_state(&database, started.session_id.as_str()),
+                    expected
+                );
+                if !applied {
+                    assert_eq!(
+                        query_terminal_reason(&database, started.session_id.as_str()),
+                        (
+                            "harnessExited".to_owned(),
+                            Some("harness process exited with code 17".to_owned()),
+                        )
+                    );
+                    let page = sage_acp_store::load_chat_page(
+                        &database.connection(),
+                        project_id.clone(),
+                        chat_id.clone(),
+                        None,
+                    )
+                    .unwrap();
+                    assert_eq!(
+                        page.turns.as_slice()[0].terminal_reason,
+                        Some(sage_acp_store::TurnTerminalReasonProjection {
+                            kind: sage_acp_protocol::lifecycle::TurnTerminalReason::HarnessExited,
+                            message: Some("harness process exited with code 17".to_owned()),
+                            remediation: None,
+                            resets_at_ms: None,
+                        })
+                    );
+                }
+                assert_eq!(cancel_count.load(Ordering::SeqCst), 0);
+                return;
+            }
+            let close = sage_acp_store::CloseSessionCommand {
+                project_id: project_id.clone(),
+                chat_id: chat_id.clone(),
+                expected_projection_revision,
+                client_intent_id: ClientIntentId::parse("intent-idle-close").unwrap(),
+                session_id: started.session_id.clone(),
+                runtime_epoch: epoch,
+                now_millis: now + 4,
+            };
+            let ctx = context.as_ref().unwrap();
+            if case == CloseBeforeWriteCase::Prepared {
+                let mut foreign = close.clone();
+                foreign.runtime_epoch = RuntimeEpoch::new(2).unwrap();
+                let (next, reply) = submit_and_handle(
+                    &mailbox,
+                    ctx,
+                    state,
+                    WorkerCommand::BeginClose(foreign),
+                    "foreign prepared close command",
+                )
+                .await;
+                state = next;
+                assert!(matches!(reply, Err(HostError::Intent)));
+                assert!(matches!(state, FirstTurnWorkerState::Prepared { .. }));
+            }
+            let (next, reply) = submit_and_handle(
+                &mailbox,
+                ctx,
+                state,
+                WorkerCommand::BeginClose(close.clone()),
+                "begin close command",
+            )
+            .await;
+            state = next;
+            match reply {
+                Ok(WorkerReply::Unit) => {}
+                Err(error) => match &state {
+                    FirstTurnWorkerState::Recovery(recovery) => match recovery.as_ref() {
+                        FirstTurnWorkerRecovery::BeginClose(failure) => {
+                            panic!("begin close failed: {error:?}: {:?}", failure.error)
+                        }
+                        _ => panic!("begin close failed in another recovery: {error:?}"),
+                    },
+                    _ => panic!("begin close failed without recovery: {error:?}"),
                 },
-                _ => panic!("begin close failed without recovery: {error:?}"),
-            },
-            _ => panic!("begin close reply"),
-        }
-
-        let response = mailbox
-            .submit_worker(WorkerCommand::WaitZero {
-                owner: owner.clone(),
-            })
-            .unwrap();
-        let command = mailbox
-            .wait_next_until(None, context.clock.as_ref())
-            .unwrap()
-            .expect("wait zero command");
-        let ControlMessage::Worker(command) = command else {
-            panic!("worker command")
-        };
-        state = state.handle(&context, command).await;
-        let Ok(WorkerReply::Zero(proof)) = response
-            .recv_timeout(tree_termination_deadline())
-            .expect("zero proof reply before deadline")
-        else {
-            panic!("zero proof")
-        };
-
-        let response = mailbox
-            .submit_worker(WorkerCommand::FinalizeClose {
-                command: close.clone(),
-                proof,
-            })
-            .unwrap();
-        let command = mailbox
-            .wait_next_until(None, context.clock.as_ref())
-            .unwrap()
-            .expect("finalize close command");
-        let ControlMessage::Worker(command) = command else {
-            panic!("worker command")
-        };
-        state = state.handle(&context, command).await;
-        match response
-            .recv_timeout(tree_termination_deadline())
-            .expect("finalize close reply before deadline")
-        {
-            Ok(WorkerReply::Unit) => {}
-            Err(error) => match &state {
-                FirstTurnWorkerState::Recovery(recovery) => match recovery.as_ref() {
-                    FirstTurnWorkerRecovery::Finalize(failure) => {
-                        panic!("finalize close failed: {error:?}: {:?}", failure.error)
-                    }
-                    _ => panic!("finalize close failed in another recovery: {error:?}"),
+                _ => panic!("begin close reply"),
+            }
+            let (next, reply) = submit_and_handle(
+                &mailbox,
+                ctx,
+                state,
+                WorkerCommand::WaitZero {
+                    owner: owner.clone(),
                 },
-                _ => panic!("finalize close failed without recovery: {error:?}"),
-            },
-            _ => panic!("finalize close reply"),
-        }
-        assert!(matches!(state, FirstTurnWorkerState::Closed));
-        assert_eq!(zero_checks.load(Ordering::SeqCst), 1);
-        assert_eq!(cancel_count.load(Ordering::SeqCst), 0);
-        assert!(scheduler.active().is_none());
-        let session: (String, String) = database
-            .connection()
-            .query_row(
-                "SELECT state,residency FROM agent_sessions WHERE id=?1",
-                [started.session_id.as_str()],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                "wait zero command",
             )
-            .unwrap();
-        assert_eq!(session, ("closed".to_owned(), "cold".to_owned()));
-        let epoch_state: (String, Option<String>) = database
-            .connection()
-            .query_row(
-                "SELECT state,exit_kind FROM session_runtime_epochs WHERE session_id=?1 AND runtime_epoch=?2",
-                rusqlite::params![started.session_id.as_str(), epoch.get() as i64],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+            .await;
+            state = next;
+            let Ok(WorkerReply::Zero(proof)) = reply else {
+                panic!("zero proof")
+            };
+            let (next, reply) = submit_and_handle(
+                &mailbox,
+                ctx,
+                state,
+                WorkerCommand::FinalizeClose {
+                    command: close.clone(),
+                    proof,
+                },
+                "finalize close command",
             )
-            .unwrap();
-        assert_eq!(epoch_state, ("exited".to_owned(), Some("userClose".to_owned())));
-        let counts: (i64, i64, i64, i64) = database
-            .connection()
-            .query_row(
-                "SELECT
-                   (SELECT COUNT(*) FROM turns WHERE session_id=?1),
-                   (SELECT COUNT(*) FROM session_facts WHERE session_id=?1 AND kind='sessionCloseIntent'),
-                   (SELECT COUNT(*) FROM session_facts WHERE session_id=?1 AND kind='closeFinalized'),
-                   (SELECT COUNT(*) FROM session_facts WHERE session_id=?1 AND kind='turnCancelIntent')",
-                [started.session_id.as_str()],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-            )
-            .unwrap();
-        assert_eq!(counts, (i64::from(case.prepares_turn()), 1, 1, 0));
-        if case.prepares_turn() {
-            let turn: (String, String) = database
+            .await;
+            state = next;
+            match reply {
+                Ok(WorkerReply::Unit) => {}
+                Err(error) => match &state {
+                    FirstTurnWorkerState::Recovery(recovery) => match recovery.as_ref() {
+                        FirstTurnWorkerRecovery::Finalize(failure) => {
+                            panic!("finalize close failed: {error:?}: {:?}", failure.error)
+                        }
+                        _ => panic!("finalize close failed in another recovery: {error:?}"),
+                    },
+                    _ => panic!("finalize close failed without recovery: {error:?}"),
+                },
+                _ => panic!("finalize close reply"),
+            }
+            assert!(matches!(state, FirstTurnWorkerState::Closed));
+            assert_eq!(zero_checks.load(Ordering::SeqCst), 1);
+            assert_eq!(cancel_count.load(Ordering::SeqCst), 0);
+            assert!(scheduler.active().is_none());
+            let session: (String, String) = database
                 .connection()
                 .query_row(
-                    "SELECT state,delivery_state FROM turns WHERE session_id=?1",
+                    "SELECT state,residency FROM agent_sessions WHERE id=?1",
                     [started.session_id.as_str()],
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .unwrap();
-            let expected = match case {
-                CloseBeforeWriteCase::BeginSendAppliedUnknown => {
-                    ("deliveryUnknown".to_owned(), "possibleBytes".to_owned())
-                }
-                _ => ("cancelled".to_owned(), "notWritten".to_owned()),
-            };
-            assert_eq!(turn, expected);
-        }
-
-        let send_started: i64 = database
-            .connection()
-            .query_row(
-                "SELECT COUNT(*) FROM session_facts WHERE session_id=?1 AND kind='sendStarted'",
-                [started.session_id.as_str()],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(
-            send_started,
-            i64::from(case == CloseBeforeWriteCase::BeginSendAppliedUnknown)
-        );
-
-        drop(state);
+            assert_eq!(session, ("closed".to_owned(), "cold".to_owned()));
+            let epoch_state: (String, Option<String>) = database
+                .connection()
+                .query_row(
+                    "SELECT state,exit_kind FROM session_runtime_epochs WHERE session_id=?1 AND runtime_epoch=?2",
+                    rusqlite::params![started.session_id.as_str(), epoch.get() as i64],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .unwrap();
+            assert_eq!(epoch_state, ("exited".to_owned(), Some("userClose".to_owned())));
+            let counts: (i64, i64, i64, i64) = database
+                .connection()
+                .query_row(
+                    "SELECT
+                       (SELECT COUNT(*) FROM turns WHERE session_id=?1),
+                       (SELECT COUNT(*) FROM session_facts WHERE session_id=?1 AND kind='sessionCloseIntent'),
+                       (SELECT COUNT(*) FROM session_facts WHERE session_id=?1 AND kind='closeFinalized'),
+                       (SELECT COUNT(*) FROM session_facts WHERE session_id=?1 AND kind='turnCancelIntent')",
+                    [started.session_id.as_str()],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                )
+                .unwrap();
+            assert_eq!(counts, (i64::from(case.prepares_turn()), 1, 1, 0));
+            if case.prepares_turn() {
+                let expected = match case {
+                    CloseBeforeWriteCase::BeginSendAppliedUnknown => {
+                        ("deliveryUnknown".to_owned(), "possibleBytes".to_owned())
+                    }
+                    _ => ("cancelled".to_owned(), "notWritten".to_owned()),
+                };
+                assert_eq!(
+                    query_turn_state(&database, started.session_id.as_str()),
+                    expected
+                );
+            }
+            let send_started: i64 = database
+                .connection()
+                .query_row(
+                    "SELECT COUNT(*) FROM session_facts WHERE session_id=?1 AND kind='sendStarted'",
+                    [started.session_id.as_str()],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(
+                send_started,
+                i64::from(case == CloseBeforeWriteCase::BeginSendAppliedUnknown)
+            );
+        };
+        run_case.await;
         drop(context);
         drop(sessions);
         drop(scheduler);
@@ -3045,47 +2811,36 @@ fn close_before_first_write_on_stack(case: CloseBeforeWriteCase) {
     });
 }
 
+fn with_idle_parts<A: HarnessAdapter>(
+    adapter: A,
+    run: impl FnOnce(
+        &mut CompletedActivationDriverParts<
+            A,
+            CoordinatorActivationJournal,
+            Mapper,
+            Transport,
+            NoChildProcessControl,
+        >,
+        &ExternalId,
+    ),
+) {
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let fixture = prepare_first_turn_fixture().await;
+        let external_session = fixture.external_session.clone();
+        let (live, mut completed) = fixture.into_completed(
+            adapter,
+            Transport(Mutex::new(VecDeque::new())),
+            default_no_control(),
+        );
+        run(&mut completed, &external_session);
+        drop(completed);
+        live.finish();
+    });
+}
+
 #[test]
 fn activation_idle_config_rejection_drains_following_frame_and_stays_promptable() {
-    tokio::runtime::Runtime::new().unwrap().block_on(async {
-        let FirstTurnFixture {
-            project_id,
-            chat_id,
-            started,
-            epoch,
-            activation_journal,
-            capabilities,
-            external_session,
-            owner,
-            ..
-        } = prepare_first_turn_fixture().await;
-        let mut completed = CompletedActivationDriverParts {
-            parts: IdleActivationParts::new(
-                config_then_late_adapter(true),
-                activation_journal,
-                Mapper,
-                ActivatedSession {
-                    binding_digest: [0x11; 32],
-                    project_id,
-                    chat_id,
-                    session_id: started.session_id,
-                    external_session_id: external_session,
-                    runtime_epoch: epoch,
-                    capabilities,
-                    models: Vec::new(),
-                    next_model_cursor: None,
-                },
-            ),
-            idle_decoder: sage_acp_core::transport::IncrementalFrameDecoder::new(),
-            transport: Transport(Mutex::new(VecDeque::new())),
-            control: NoChildProcessControl {
-                zero_checks: Arc::new(AtomicUsize::new(0)),
-                harness_error: None,
-            },
-            owner,
-            clock: Arc::new(SystemDriverClock),
-        };
-
+    with_idle_parts(config_then_late_adapter(true), |completed, _| {
         assert!(matches!(
             completed.accept_idle_stdout_chunk(b"{}\n{}\n"),
             Err(crate::AdapterPumpError::Refused(
@@ -3100,140 +2855,43 @@ fn activation_idle_config_rejection_drains_following_frame_and_stays_promptable(
 
 #[test]
 fn activation_idle_available_commands_update_does_not_reject_the_session() {
-    tokio::runtime::Runtime::new().unwrap().block_on(async {
-        let FirstTurnFixture {
-            project_id,
-            chat_id,
-            started,
-            epoch,
-            activation_journal,
-            capabilities,
-            external_session,
-            owner,
-            ..
-        } = prepare_first_turn_fixture().await;
-        let mut completed = CompletedActivationDriverParts {
-            parts: IdleActivationParts::new(
-                first_turn_adapter(Arc::new(AtomicUsize::new(0)), None, None),
-                activation_journal,
-                Mapper,
-                ActivatedSession {
-                    binding_digest: [0x11; 32],
-                    project_id,
-                    chat_id,
-                    session_id: started.session_id,
-                    external_session_id: external_session.clone(),
-                    runtime_epoch: epoch,
-                    capabilities,
-                    models: Vec::new(),
-                    next_model_cursor: None,
-                },
-            ),
-            idle_decoder: sage_acp_core::transport::IncrementalFrameDecoder::new(),
-            transport: Transport(Mutex::new(VecDeque::new())),
-            control: NoChildProcessControl {
-                zero_checks: Arc::new(AtomicUsize::new(0)),
-                harness_error: None,
-            },
-            owner,
-            clock: Arc::new(SystemDriverClock),
-        };
-
-        let frame = format!(
-            concat!(
-                r#"{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"{}","update":{{"sessionUpdate":"available_commands_update","availableCommands":[{{"name":"deep-research","description":"Deep research harness","input":null}}]}}}}}}"#,
-                "\n"
-            ),
-            external_session.as_str()
-        );
-        assert!(completed.accept_idle_stdout_chunk(frame.as_bytes()).is_ok());
-        assert!(completed.idle_decoder.is_frame_aligned());
-    });
+    with_idle_parts(
+        first_turn_adapter(Arc::new(AtomicUsize::new(0)), None, None),
+        |completed, external_session| {
+            let frame = format!(
+                concat!(
+                    r#"{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"{}","update":{{"sessionUpdate":"available_commands_update","availableCommands":[{{"name":"deep-research","description":"Deep research harness","input":null}}]}}}}}}"#,
+                    "\n"
+                ),
+                external_session.as_str()
+            );
+            assert!(completed.accept_idle_stdout_chunk(frame.as_bytes()).is_ok());
+            assert!(completed.idle_decoder.is_frame_aligned());
+        },
+    );
 }
 
 #[test]
 fn idle_handoff_consumes_validated_late_stdout_before_the_first_turn() {
-    tokio::runtime::Runtime::new().unwrap().block_on(async {
-    let FirstTurnFixture {
-        project_id,
-        chat_id,
-        started,
-        epoch,
-        activation_journal,
-        capabilities,
-        external_session,
-        owner,
-        ..
-    } = prepare_first_turn_fixture().await;
-    let mut completed = CompletedActivationDriverParts {
-        parts: IdleActivationParts::new(
-            CodexRuntime::fixture(Platform::WindowsX86_64),
-            activation_journal,
-            Mapper,
-            ActivatedSession {
-                binding_digest: [0x11; 32],
-                project_id,
-                chat_id,
-                session_id: started.session_id,
-                external_session_id: external_session,
-                runtime_epoch: epoch,
-                capabilities,
-                models: Vec::new(),
-                next_model_cursor: None,
-            },
-        ),
-        idle_decoder: sage_acp_core::transport::IncrementalFrameDecoder::new(),
-        transport: Transport(Mutex::new(VecDeque::new())),
-        control: NoChildProcessControl {
-            zero_checks: Arc::new(AtomicUsize::new(0)),
-            harness_error: None,
+    with_idle_parts(
+        CodexRuntime::fixture(Platform::WindowsX86_64),
+        |completed, _| {
+            assert!(
+                completed
+                    .accept_idle_stdout_chunk(
+                        br#"{"emittedAtMs":1787930996883,"method":"mcpServer/startupStatus/updated","params":{"error":null,"failureReason":null,"name":"developer","status":"ready","threadId":"f12d7062-15e0-4d7b-94a2-8a52382a4611"}}"#,
+                    )
+                    .is_ok()
+            );
+            assert!(completed.accept_idle_stdout_chunk(b"\n").is_ok());
+            assert!(
+                completed
+                    .accept_idle_stdout_chunk(
+                        b"{\"emittedAtMs\":1787930996883,\"method\":\"mcpServer/startupStatus/updated\",\"params\":{\"error\":null,\"failureReason\":null,\"name\":\"developer\",\"status\":\"unknown\",\"threadId\":\"f12d7062-15e0-4d7b-94a2-8a52382a4611\"}}\n",
+                    )
+                    .is_err()
+            );
+            assert!(completed.accept_idle_stdout_chunk(b"[]\n").is_err());
         },
-        owner,
-        clock: Arc::new(SystemDriverClock),
-    };
-
-    assert!(completed
-        .accept_idle_stdout_chunk(
-            br#"{"emittedAtMs":1787930996883,"method":"mcpServer/startupStatus/updated","params":{"error":null,"failureReason":null,"name":"developer","status":"ready","threadId":"f12d7062-15e0-4d7b-94a2-8a52382a4611"}}"#,
-        )
-        .is_ok());
-    assert!(completed.accept_idle_stdout_chunk(b"\n").is_ok());
-    assert!(completed
-        .accept_idle_stdout_chunk(
-            b"{\"emittedAtMs\":1787930996883,\"method\":\"mcpServer/startupStatus/updated\",\"params\":{\"error\":null,\"failureReason\":null,\"name\":\"developer\",\"status\":\"unknown\",\"threadId\":\"f12d7062-15e0-4d7b-94a2-8a52382a4611\"}}\n",
-        )
-        .is_err());
-    assert!(completed.accept_idle_stdout_chunk(b"[]\n").is_err());
-    });
-}
-
-fn capabilities() -> CapabilitySnapshotV1 {
-    CapabilitySnapshotV1 {
-        schema_version: SchemaVersionV1,
-        protocol_version: RequiredText::new("protocol", "1").unwrap(),
-        new_session: true,
-        resume_session: false,
-        load_session: false,
-        close_session: true,
-        prompt: true,
-        cancel: true,
-        rewind: sage_acp_protocol::intent::RewindCapability::latest_fork(false),
-        native_session_compact: false,
-        native_session_import: false,
-        native_review: false,
-        native_background_terminals: false,
-        background_task_output_read: false,
-        goal: Default::default(),
-        active_turn_steer: false,
-        child_conversation_projection: false,
-        child_transcript_read: false,
-        permission_reject_reason: false,
-        model_change_during_turn: false,
-        collaboration_event_projection: false,
-        multi_root_extension_schema_id: None,
-        model_count: 0,
-        prompt_resources: false,
-        prompt_images: false,
-        config_count: 0,
-    }
+    );
 }

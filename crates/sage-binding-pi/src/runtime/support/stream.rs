@@ -1,5 +1,5 @@
-use sage_acp_core::adapter::AdapterRuntimeError;
-use sage_acp_core::redaction::text::ReplyStream;
+use sage_acp_core::AdapterRuntimeError;
+use sage_acp_core::ReplyStream;
 use sage_core::limits::LIMITS;
 
 pub(super) fn append_snapshot(

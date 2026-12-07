@@ -22,8 +22,8 @@ fn texts(events: Vec<SessionScopedEvent>) -> Vec<String> {
 
 struct NoWrites;
 
-impl crate::EgressTransport for NoWrites {
-    fn write(&mut self, _frame: &sage_acp_core::transport::OutboundFrame) -> FrameWriteOutcome {
+impl sage_acp_core::EgressTransport for NoWrites {
+    fn write(&mut self, _frame: &sage_acp_core::OutboundFrame) -> FrameWriteOutcome {
         panic!("session events never write to the harness")
     }
 }
@@ -83,7 +83,7 @@ fn session_events_during_activation_are_buffered_until_the_session_identity_is_k
         let mut pump = ActivationPump::new(
             adapter(advertised, batches),
             journal,
-            NoResources(17),
+            no_resources("17"),
             intent(ActivationMode::New {
                 native_root: r"C:\repo".into(),
                 model: None,
@@ -132,7 +132,7 @@ fn idle_parts_still_reject_turn_scoped_events_before_the_first_turn() {
         next_model_cursor: None,
     };
     let mut idle =
-        IdleActivationParts::new(adapter(advertised, vec![]), (), NoResources(1), session);
+        IdleActivationParts::new(adapter(advertised, vec![]), (), no_resources("1"), session);
     let turn_scoped = AdapterBatch::new(
         vec![AdapterEvent::Usage {
             turn_id: identity("external-1", activation.runtime_epoch),
@@ -152,7 +152,7 @@ fn idle_parts_still_reject_turn_scoped_events_before_the_first_turn() {
 }
 
 fn frame() -> Frame {
-    sage_acp_core::transport::IncrementalFrameDecoder::new()
+    sage_acp_core::IncrementalFrameDecoder::new()
         .push_chunk(b"{}\n")
         .unwrap()
         .unwrap()

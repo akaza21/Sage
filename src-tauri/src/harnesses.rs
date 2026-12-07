@@ -23,7 +23,7 @@ mod version_details;
 use discovery_state::DiscoveryState;
 use published_releases::PublishedReleases;
 
-use sage_acp_service::service::registry::BindingRegistry;
+use sage_acp_service::BindingRegistry;
 #[cfg(test)]
 use sage_binding_codex::CodexHostPresence;
 use sage_domain::harness::HarnessInstallState;

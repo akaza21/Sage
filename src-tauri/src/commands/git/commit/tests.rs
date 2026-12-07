@@ -1,11 +1,11 @@
-use std::{fs, path::Path};
+use std::{fs, path::Path, time::Duration};
 
 use super::*;
 use crate::state::AppState;
-use sage_core::error::GitContainmentState;
+use sage_core::error::{AppError, GitContainmentState};
 use sage_git::test_fixture::git;
-use sage_workbench_store::project_registry::ProjectRegistryStore;
-use sage_workbench_store::project_registry::create::ProjectCreateStore;
+use sage_workbench_store::ProjectCreateStore;
+use sage_workbench_store::ProjectRegistryStore;
 
 struct TwoRootProject {
     base: sage_test_support::temp_dir::TestTempDir,

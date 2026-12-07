@@ -1,6 +1,6 @@
 use super::super::{ANSWER_ID, PendingUiRequest, PiTranslator};
 use crate::{AdapterError, AdapterOutput, decode::external_id};
-use sage_acp_core::elicitation_form;
+use sage_acp_core::{display, plain_options};
 use sage_acp_protocol::{
     contract::{BoundedVec, RequiredText},
     intent::{
@@ -78,7 +78,7 @@ impl PiTranslator {
                 timeout
                     .min(sage_acp_protocol::intent::user_input::USER_INPUT_MAX_AUTO_RESOLUTION_MS)
             }),
-            digest: sage_acp_core::transport::request_value_digest(value),
+            digest: sage_acp_core::request_value_digest(value),
         });
         Ok(vec![AdapterOutput::PermissionRequested { external_id: id }])
     }
@@ -91,44 +91,39 @@ fn question(method: &str, value: &Value) -> Option<UserInputRequest> {
         .filter(|title| !title.trim().is_empty())?;
     let mut question = UserInputQuestion::text(
         RequiredText::new("userInputQuestionId", ANSWER_ID).ok()?,
-        elicitation_form::display("userInputHeader", "Pi extension")?,
-        elicitation_form::display("userInputQuestion", title)?,
+        display("userInputHeader", "Pi extension")?,
+        display("userInputQuestion", title)?,
     );
     match method {
         "input" => {
-            question.question = elicitation_form::display(
+            question.question = display(
                 "userInputQuestion",
                 value
                     .get("placeholder")
                     .and_then(Value::as_str)
                     .unwrap_or(""),
             )?;
-            question.header = elicitation_form::display("userInputHeader", title)?;
+            question.header = display("userInputHeader", title)?;
         }
         "confirm" => {
             question.kind = UserInputKind::Confirm;
-            question.question = elicitation_form::display(
+            question.question = display(
                 "userInputQuestion",
                 value.get("message").and_then(Value::as_str).unwrap_or(""),
             )?;
-            question.header = elicitation_form::display("userInputHeader", title)?;
+            question.header = display("userInputHeader", title)?;
         }
         "editor" => {
             question.kind = UserInputKind::Multiline;
             question.initial_text = match value.get("prefill").and_then(Value::as_str) {
-                Some(text) if !text.is_empty() => {
-                    Some(elicitation_form::display("userInputInitialText", text)?)
-                }
+                Some(text) if !text.is_empty() => Some(display("userInputInitialText", text)?),
                 _ => None,
             };
         }
 
         "select" => {
             question.kind = UserInputKind::Choice;
-            question.options = Some(elicitation_form::plain_options(
-                value.get("options")?,
-                None,
-            )?)
+            question.options = Some(plain_options(value.get("options")?, None)?)
         }
         _ => return None,
     }

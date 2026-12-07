@@ -7,23 +7,19 @@ use sage_acp_protocol::{
     intent::{BindingId, EffortId, ModelId, PageCursor},
     lifecycle::TurnState,
 };
-use sage_acp_store::projection::AcpChatPage;
+use sage_acp_store::AcpChatPage;
 use sage_binding_codex::CodexDiscoveryModel;
 
 mod intent_validation;
 
+pub(crate) use intent_validation::IntentSnapshot;
 pub use intent_validation::{
-    IntentError, IntentSnapshot, validate_base_intent, validate_cancel_intent,
-    validate_session_intent, validate_steer_intent,
+    validate_cancel_intent, validate_session_intent, validate_steer_intent,
 };
-
-pub use sage_acp_runtime::{ProjectionNoticeRoutes, route_projection_notice};
 
 pub const ACP_PROJECTION_CHANGED_EVENT: &str = "acp-projection-changed-v1";
 pub const ACP_PROJECTION_DELTA_EVENT: &str = "acp-projection-delta-v1";
 pub const ACP_CHILD_PROJECTION_CHANGED_EVENT: &str = "acp-child-projection-changed-v1";
-
-pub use sage_acp_core::projection_events::ChildProjectionChangedV1;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -264,8 +260,6 @@ pub struct AcpMutationResponse {
     pub projection: AcpChatPage,
 }
 
-pub use sage_acp_core::projection_events::ProjectionChangedV1;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AcpUnavailableReason {
@@ -341,7 +335,7 @@ pub enum AcpIpcError {
     },
 }
 
-pub use sage_acp_core::prompt_send::PromptDispatch;
+pub(crate) use sage_acp_core::PromptDispatch;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

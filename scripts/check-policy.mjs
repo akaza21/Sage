@@ -12,6 +12,10 @@ import {
   crateManifestHygieneErrors,
   workspaceLayeringErrors,
 } from "./cargo-layering-policy.mjs";
+import {
+  readMemberRustSources,
+  targetDependencyErrors,
+} from "./cargo-target-deps-policy.mjs";
 import { testSupportGraphErrors } from "./cargo-test-support-policy.mjs";
 import { cssHygienePolicyErrors } from "./css-hygiene-policy.mjs";
 import { cssInlineControlPolicyErrors } from "./css-inline-control-policy.mjs";
@@ -24,6 +28,14 @@ import {
 import { workbenchTransportParityErrors } from "./workbench-transport-parity.mjs";
 import { packageResourcePolicyErrors } from "./package-resource-policy.mjs";
 import { lineCountRatchetErrors } from "./line-count-ratchet.mjs";
+import {
+  PENDING_DIRECT_SQLITE_FILES,
+  PENDING_STRING_ERROR_NEWTYPE_FILES,
+  directSqliteErrors,
+  pendingRuleErrors,
+  stringErrorNewtypeErrors,
+  unboundedStdChannelErrors,
+} from "./rust-source-policy.mjs";
 import {
   isRustTestPath,
   rustProductionCode,
@@ -101,10 +113,6 @@ const reviewedSpawnModules = new Map([
     "Feature-gated adversarial process fixture",
   ],
   [
-    "crates/sage-acp-service/src/fixture/host/redaction_observer.rs",
-    "Feature-gated redaction observer",
-  ],
-  [
     "src-tauri/src/browser/devtools/cdp_lane/chromium.rs",
     "Feature-gated Chromium measurement lane",
   ],
@@ -115,6 +123,10 @@ const reviewedSpawnModules = new Map([
   [
     "crates/sage-test-support/src/console_window_fixture.rs",
     "Test-only console window fixture",
+  ],
+  [
+    "crates/sage-test-support/src/factories.rs",
+    "Test-only git fixture repository helper",
   ],
 ]);
 
@@ -620,6 +632,12 @@ const cargoMetadata = JSON.parse(
 );
 for (const error of testSupportGraphErrors(cargoMetadata)) fail(error);
 for (const error of workspaceLayeringErrors(cargoMetadata)) fail(error);
+for (const error of targetDependencyErrors(
+  cargoMetadata,
+  readMemberRustSources,
+)) {
+  fail(error);
+}
 const nativeLibrary = await readFile(
   path.join(root, "src-tauri/src/lib.rs"),
   "utf8",
@@ -781,14 +799,33 @@ for (const file of securityFiles.filter((file) =>
   scannedSources.set(canonicalRelative(file), source);
   for (const error of sourceSecurityErrors(file, source)) fail(error);
 }
-const rustTestOnly = rustTestOnlyFiles(
-  [...scannedSources].filter(([file]) => file.endsWith(".rs")),
+const scannedRustSources = [...scannedSources].filter(([file]) =>
+  file.endsWith(".rs"),
 );
+const rustTestOnly = rustTestOnlyFiles(scannedRustSources);
 for (const [file, source] of scannedSources) {
   for (const error of testDoubleStructErrors(file, source, rustTestOnly)) {
     fail(error);
   }
   for (const error of crateUntypedResultErrors(file, source, rustTestOnly)) {
+    fail(error);
+  }
+}
+for (const [rule, pending, label] of [
+  [
+    stringErrorNewtypeErrors,
+    PENDING_STRING_ERROR_NEWTYPE_FILES,
+    "single-String error newtype",
+  ],
+  [directSqliteErrors, PENDING_DIRECT_SQLITE_FILES, "direct SQLite"],
+]) {
+  for (const error of pendingRuleErrors(
+    scannedRustSources,
+    rule,
+    pending,
+    label,
+    rustTestOnly,
+  )) {
     fail(error);
   }
 }
@@ -895,14 +932,7 @@ for (const file of productionFiles) {
   const productionSource = file.endsWith(".rs")
     ? splitRustTestItems(source).production
     : source;
-  if (
-    file.endsWith(".rs") &&
-    /\bmpsc::channel\s*\(\s*\)/u.test(rustProductionCode(source))
-  ) {
-    fail(
-      `${file} contains forbidden unbounded std MPSC channel (use mpsc::sync_channel).`,
-    );
-  }
+  for (const error of unboundedStdChannelErrors(file, source)) fail(error);
   const lineCount = productionLineCount(productionSource);
   const normalizedFile = file.split(path.sep).join("/");
   if (isSmallTsRatchetFile(normalizedFile)) {

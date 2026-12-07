@@ -1,8 +1,5 @@
 use super::*;
-use sage_acp_core::{
-    goal::NativeRpcReply,
-    mcp::inventory::{McpAuthUrl, McpInventory},
-};
+use sage_acp_core::{McpAuthUrl, McpInventory, NativeRpcReply};
 use sage_acp_protocol::{
     contract::SafeText, scheduler::RuntimeOwner, session_control::SessionControl,
 };
@@ -78,7 +75,7 @@ impl AcpService {
         }
     }
 
-    pub fn set_mcp_notice_sink(&self, sink: sage_acp_core::mcp::McpNoticeSink) {
+    pub fn set_mcp_notice_sink(&self, sink: sage_acp_core::McpNoticeSink) {
         for lane in self.lanes() {
             lane.runtime.mcp.set_sink(sink.clone());
         }

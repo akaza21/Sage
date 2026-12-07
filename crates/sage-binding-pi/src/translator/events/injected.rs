@@ -6,7 +6,7 @@ use crate::{
     decode::redact_structured_text,
     protocol::{AdapterError, AdapterOutput},
 };
-use sage_acp_core::redaction::text::{clip_display, neutralized};
+use sage_acp_core::{clip_display, neutralized};
 use sage_acp_protocol::{contract::SafeText, intent::NormalizedPayload};
 
 const INJECTED_USER_MESSAGES_PER_TURN: usize = 8;

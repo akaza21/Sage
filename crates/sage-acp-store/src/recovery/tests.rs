@@ -334,7 +334,7 @@ fn turn_outcome(connection: &Connection) -> (String, String, Option<String>) {
 
 #[test]
 fn a_harness_that_exits_mid_turn_fails_the_turn_with_its_exit_code_and_error() {
-    use sage_acp_core::{process::TreeExit, terminal_detail::runtime_lost};
+    use sage_acp_core::{TreeExit, runtime_lost};
 
     let mut connection = recovery_connection();
     let command = zero_process_command(runtime_lost(
@@ -355,7 +355,7 @@ fn a_harness_that_exits_mid_turn_fails_the_turn_with_its_exit_code_and_error() {
 
 #[test]
 fn a_protocol_failure_mid_turn_fails_the_turn_as_a_protocol_error() {
-    use sage_acp_core::{process::TreeExit, terminal_detail::runtime_lost};
+    use sage_acp_core::{TreeExit, runtime_lost};
 
     let mut connection = recovery_connection();
     let command = zero_process_command(runtime_lost(TreeExit::ProtocolFailure, None, None));
@@ -439,7 +439,7 @@ fn restart_recovery_says_sage_closed_before_the_turn_finished() {
 
 #[test]
 fn a_queued_message_lost_with_its_runtime_is_cancelled_as_never_sent() {
-    use sage_acp_core::{process::TreeExit, terminal_detail::runtime_lost};
+    use sage_acp_core::{TreeExit, runtime_lost};
 
     let mut connection = recovery_connection();
     connection
@@ -545,7 +545,7 @@ fn an_unrecordable_reason_text_never_aborts_recovery() {
 
 #[test]
 fn a_harness_error_after_its_startup_log_reaches_the_failed_turn() {
-    use sage_acp_core::{process::TreeExit, redaction::StderrRing, terminal_detail::runtime_lost};
+    use sage_acp_core::{StderrRing, TreeExit, runtime_lost};
 
     let mut stderr = StderrRing::new(4096, 1024);
     stderr.ingest(b"INFO codex app-server listening\n");

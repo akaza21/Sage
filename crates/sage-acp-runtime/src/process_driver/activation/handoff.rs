@@ -3,10 +3,7 @@ use std::time::Duration;
 use std::time::Instant;
 
 use crate::{ActivationJournal, ActivationTransport};
-use sage_acp_core::{
-    adapter::{HarnessAdapter, ResourceMapper},
-    process::{TreeExit, ZeroProcessToken},
-};
+use sage_acp_core::{HarnessAdapter, ResourceMapper, TreeExit, ZeroProcessToken};
 use sage_process::error::LaunchError;
 
 use super::{ActivationDriverError, ActivationProcessDriver, State};
@@ -54,7 +51,7 @@ where
         match pump.try_into_idle_parts() {
             Ok(parts) => Ok(CompletedActivationDriverParts {
                 parts,
-                idle_decoder: sage_acp_core::transport::IncrementalFrameDecoder::new(),
+                idle_decoder: sage_acp_core::IncrementalFrameDecoder::new(),
                 transport,
                 control,
                 owner,

@@ -1,11 +1,12 @@
 #[cfg(all(windows, feature = "acp-fixture"))]
 use crate::project_registry::ProjectRootAuthorityStore;
 use crate::state::AppState;
-use sage_acp_service::ipc::{
+use sage_acp_core::validate_base_intent;
+use sage_acp_service::{
     AcpIpcError, AcpMutationResponse, ActivateAcpSessionRequest, StartAcpSessionRequest,
-    validate_base_intent, validate_session_intent,
+    validate_session_intent,
 };
-use sage_acp_store::store::{ActivateSessionCommand, StartSessionCommand};
+use sage_acp_store::{ActivateSessionCommand, StartSessionCommand};
 
 #[cfg(all(windows, feature = "acp-fixture"))]
 use super::characterization;
@@ -95,7 +96,7 @@ pub(crate) async fn start_acp_session_inner(
     let started = started_result.map_err(|error| {
         errors::persisted_sign_in_error(
             state,
-            sage_acp_store::store::commands::sign_in_evidence::RefusalCommand {
+            sage_acp_store::RefusalCommand {
                 project_id: project_id.as_str(),
                 chat_id: chat_id.as_str(),
                 client_intent_id: client_intent_id.as_str(),
@@ -137,7 +138,7 @@ pub(crate) async fn activate_acp_session_inner(
             .database
             .selected_project_root_authority(&transition)
             .map_err(|_| AcpIpcError::Unavailable {
-                reason: sage_acp_service::ipc::AcpUnavailableReason::CapabilityUnavailable,
+                reason: sage_acp_service::AcpUnavailableReason::CapabilityUnavailable,
                 message: safe_message(
                     "The selected project root is unavailable or changed; reselect it and retry.",
                 ),
@@ -175,7 +176,7 @@ pub(crate) async fn activate_acp_session_inner(
         .map_err(|error| {
             errors::persisted_sign_in_error(
                 state,
-                sage_acp_store::store::commands::sign_in_evidence::RefusalCommand {
+                sage_acp_store::RefusalCommand {
                     project_id: project_id.as_str(),
                     chat_id: chat_id.as_str(),
                     client_intent_id: client_intent_id.as_str(),
@@ -190,7 +191,7 @@ pub(crate) async fn activate_acp_session_inner(
 
 fn effort_unconfirmed() -> AcpIpcError {
     AcpIpcError::Unavailable {
-        reason: sage_acp_service::ipc::AcpUnavailableReason::CapabilityUnavailable,
+        reason: sage_acp_service::AcpUnavailableReason::CapabilityUnavailable,
         message: safe_message(
             "The chosen thinking level could not be confirmed. Select the harness again to refresh its models, then send.",
         ),
@@ -199,7 +200,7 @@ fn effort_unconfirmed() -> AcpIpcError {
 
 fn effort_not_offered() -> AcpIpcError {
     AcpIpcError::Unavailable {
-        reason: sage_acp_service::ipc::AcpUnavailableReason::CapabilityUnavailable,
+        reason: sage_acp_service::AcpUnavailableReason::CapabilityUnavailable,
         message: safe_message(
             "The chosen thinking level is not offered for this model any more. Choose another level, then send.",
         ),
@@ -208,7 +209,7 @@ fn effort_not_offered() -> AcpIpcError {
 
 fn root_unavailable() -> AcpIpcError {
     AcpIpcError::Unavailable {
-        reason: sage_acp_service::ipc::AcpUnavailableReason::CapabilityUnavailable,
+        reason: sage_acp_service::AcpUnavailableReason::CapabilityUnavailable,
         message: safe_message("Codex beta requires one unchanged Project root."),
     }
 }
@@ -222,11 +223,11 @@ mod tests {
         contract::{ClientIntentId, RequiredText, RuntimeEpoch, SageChatId, SageProjectId},
         intent::{BindingId, CapabilitySnapshotV1, ExternalId},
     };
-    use sage_acp_store::store::{
+    use sage_acp_store::{
         ActivateSessionCommand, CompleteActivationCommand, StartSessionCommand, activate_session,
         complete_activation, start_session,
     };
-    use sage_workbench_store::project_registry::create::ProjectCreateStore;
+    use sage_workbench_store::ProjectCreateStore;
 
     #[test]
     fn prompt_resources_come_from_the_session_row_of_that_chat() {

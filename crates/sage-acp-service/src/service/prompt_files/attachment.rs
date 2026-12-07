@@ -44,13 +44,8 @@ pub fn retry_origin(
     project: &str,
     chat: &str,
     turn: &str,
-) -> Result<Option<super::RetryOrigin>, sage_acp_store::store::StoreError> {
-    let row = sage_acp_store::store::service_queries::retry_origin_row(
-        &database.connection(),
-        project,
-        chat,
-        turn,
-    )?;
+) -> Result<Option<super::RetryOrigin>, sage_acp_store::StoreError> {
+    let row = sage_acp_store::retry_origin_row(&database.connection(), project, chat, turn)?;
     Ok(row.map(|(client_intent_id, payload)| super::RetryOrigin {
         client_intent_id,
         attachments: payload.as_deref().and_then(attachment_count),
@@ -71,5 +66,5 @@ pub fn attachment(
     project: &str,
     chat: &str,
 ) -> sage_core::error::AppResult<Option<i64>> {
-    sage_workbench_store::chat_queries::chat_tab_attached_at(database, project, chat)
+    sage_workbench_store::chat_tab_attached_at(database, project, chat)
 }

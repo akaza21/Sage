@@ -1,14 +1,9 @@
 use serde_json::Value;
 
 use sage_acp_core::{
-    adapter::{AdapterEgress, AdapterEvent, AdapterRuntimeError},
-    command_list::placement::{NativeControl, place_commands},
-    command_list::{
-        AvailableCommand, CommandDispatch, CommandPanel, CommandSource, CommandSourceInfo,
-        wire_text,
-    },
-    prompt::Prompt,
-    session_action::SessionAction,
+    AdapterEgress, AdapterEvent, AdapterRuntimeError, AvailableCommand, CommandDispatch,
+    CommandPanel, CommandSource, CommandSourceInfo, NativeControl, Prompt, SessionAction,
+    place_commands, wire_text,
 };
 
 use super::super::{PiRuntime, RequestKind};
@@ -107,7 +102,7 @@ impl PiRuntime {
             .launch
             .as_ref()
             .and_then(|launch| launch.harness_version())
-            .and_then(sage_acp_core::release_version::ReleaseVersion::parse);
+            .and_then(sage_acp_core::ReleaseVersion::parse);
         let supports = |control| match control {
             NativeControl::Compact | NativeControl::UsagePanel | NativeControl::McpPanel => {
                 self.initialized

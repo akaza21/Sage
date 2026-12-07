@@ -6,11 +6,11 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::state::AppState;
-use sage_browser::downloads::{
-    folder::admit_folder_before,
-    io::{self, Deadline, Executor},
+use sage_browser::{
+    DownloadDeadline as Deadline, DownloadExecutor as Executor,
+    admit_download_folder_before as admit_folder_before, download_executor,
 };
-use sage_workbench_store::settings_store::{DownloadFolderRecord, SettingsStore};
+use sage_workbench_store::{DownloadFolderRecord, SettingsStore};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -22,7 +22,7 @@ pub(crate) struct DownloadFolderView {
 
 pub(crate) async fn folder_view(store: &SettingsStore) -> AppResult<DownloadFolderView> {
     let stored = store.browser_download_folder_record()?;
-    Ok(view_with_probe(stored, io::executor(), admit_folder_before).await)
+    Ok(view_with_probe(stored, download_executor(), admit_folder_before).await)
 }
 
 async fn view_with_probe(
@@ -43,7 +43,7 @@ async fn view_with_probe(
 }
 
 pub(crate) async fn remember_folder(store: &SettingsStore, chosen: &Path) -> Result<(), String> {
-    remember_with_probe(store, chosen, io::executor(), admit_folder_before).await
+    remember_with_probe(store, chosen, download_executor(), admit_folder_before).await
 }
 
 async fn remember_with_probe(
@@ -83,7 +83,7 @@ pub(crate) async fn remember_first_choice(
     let Some(folder) = chosen.parent() else {
         return false;
     };
-    io::executor()
+    download_executor()
         .probe(folder.to_owned(), admit_folder_before)
         .await
         .is_some_and(|folder| {
@@ -147,7 +147,7 @@ pub(crate) async fn browser_choose_download_folder(
 pub(crate) async fn browser_reset_download_folder(
     state: State<'_, AppState>,
 ) -> Result<DownloadFolderView, String> {
-    reset_folder(&state.settings, io::executor()).map_err(|error| error.to_string())?;
+    reset_folder(&state.settings, download_executor()).map_err(|error| error.to_string())?;
     folder_view(&state.settings)
         .await
         .map_err(|error| error.to_string())

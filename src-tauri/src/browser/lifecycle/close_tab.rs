@@ -58,17 +58,15 @@ pub(crate) async fn close_browser_tab(
         async move {
             #[cfg(windows)]
             devtools::detach(&webview).map_err(|error| format!("{error:?}"))?;
-            if let Err(error) = sage_browser::downloads::cancel_tab_after_native(
-                &state.downloads,
-                &closing_tab_id,
-                |ids| {
+            if let Err(error) =
+                sage_browser::cancel_tab_after_native(&state.downloads, &closing_tab_id, |ids| {
                     #[cfg(windows)]
                     downloads::cancel_native(&webview, ids)?;
                     #[cfg(not(windows))]
                     let _ = ids;
                     Ok::<(), String>(())
-                },
-            ) {
+                })
+            {
                 tracing::warn!(
                     "browser native download cancellation failed during tab close: {error}"
                 );

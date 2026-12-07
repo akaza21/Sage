@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex};
 
-use sage_acp_core::artifacts::{ArtifactCapability, ArtifactStreamEventV1, ArtifactToolError};
+use sage_acp_core::{ArtifactCapability, ArtifactStreamEventV1, ArtifactToolError};
 
 use super::*;
 
@@ -200,11 +200,11 @@ fn codex_mcp_create_and_patch_artifact_emit_live_stream_and_clear_on_turn_end() 
         .expect("turn completed");
 
     let egress = runtime
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "Second turn").expect("prompt"),
-            client_message_id: RequiredText::new("client", "client-2").expect("client"),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        })
+        .command(sage_acp_core::test_support::prompt_command(
+            "Second turn",
+            "client-2",
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        ))
         .expect("second prompt");
     let prompt_id = request_id(&egress);
     runtime

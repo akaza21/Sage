@@ -7,7 +7,7 @@ use std::{
 use serde_json::{Value, json};
 
 use super::*;
-use sage_acp_core::transport::IncrementalFrameDecoder;
+use sage_acp_core::IncrementalFrameDecoder;
 use sage_acp_protocol::contract::RuntimeEpoch;
 
 struct ScriptTransport {

@@ -92,7 +92,7 @@ impl AdmittedStandardAcpBinding {
     }
 }
 
-pub fn admit(
+pub(crate) fn admit(
     profile: &'static StandardAcpProfile,
     candidate: StandardAcpCandidate,
 ) -> Result<Arc<AdmittedStandardAcpBinding>, StandardAcpAdmissionError> {
@@ -226,7 +226,7 @@ fn validate_artifact(artifact: &StandardAcpArtifact) -> Result<(), StandardAcpAd
         .ok()
         .is_none_or(|metadata| metadata.len() != artifact.byte_len)
         || !valid_sha256(&artifact.sha256)
-        || sage_acp_core::harness_discovery::cached_sha256_file(&artifact.path)
+        || sage_acp_core::cached_sha256_file(&artifact.path)
             .is_none_or(|digest| digest != artifact.sha256)
     {
         return Err(StandardAcpAdmissionError::Drift);
@@ -243,12 +243,10 @@ fn validate_artifact_location(
         return Err(StandardAcpAdmissionError::Path);
     }
     match &artifact.provenance {
-        StandardAcpArtifactProvenance::Direct => {
-            sage_acp_core::harness_discovery::authentic_regular_file(path)
-        }
+        StandardAcpArtifactProvenance::Direct => sage_acp_core::authentic_regular_file(path),
         StandardAcpArtifactProvenance::NpmGlobal { root, relative } => {
             path == &root.join(relative)
-                && sage_acp_core::harness_discovery::authentic_npm_global_descendant(root, relative)
+                && sage_acp_core::authentic_npm_global_descendant(root, relative)
         }
     }
     .then_some(())

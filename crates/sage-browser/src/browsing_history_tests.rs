@@ -1,4 +1,5 @@
 use super::*;
+use sage_workbench_store::MAX_PAGE;
 
 fn urls(history: &BrowsingHistory, search: &str) -> Vec<String> {
     history
@@ -131,7 +132,8 @@ fn a_failed_visit_never_retargets_its_later_updates_to_the_previous_visit() {
         std::env::temp_dir().join(format!("sage-history-failure-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir(&directory).unwrap();
     let path = directory.join(FILE_NAME);
-    let control = store::open(path.to_str().unwrap()).unwrap();
+    drop(HistoryDb::open(path.to_str().unwrap()).unwrap());
+    let control = rusqlite::Connection::open(&path).unwrap();
     let history = BrowsingHistory::open(path.clone());
     let (sender, receiver) = sync_channel(QUEUE);
     history.0.as_ref().unwrap().queue.set(sender).ok().unwrap();

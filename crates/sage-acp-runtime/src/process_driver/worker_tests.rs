@@ -1,5 +1,5 @@
 use crate::{HostCancelIntent, HostError, HostPromptIntent, LiveRuntimePort, LiveWrite};
-use sage_acp_core::prompt::Prompt;
+use sage_acp_core::Prompt;
 use sage_acp_protocol::{
     contract::{
         ClientIntentId, ProjectGeneration, ProjectionRevision, RuntimeEpoch, SageAgentSessionId,
@@ -7,7 +7,7 @@ use sage_acp_protocol::{
     },
     scheduler::RuntimeOwner,
 };
-use sage_acp_store::store::SendObservation;
+use sage_acp_store::SendObservation;
 
 use super::write_fence::WriteFence;
 use super::*;
@@ -31,7 +31,7 @@ fn owner() -> RuntimeOwner {
 
 fn prompt(owner: &RuntimeOwner) -> HostPromptIntent {
     HostPromptIntent {
-        command: sage_acp_store::store::PrepareTurnCommand {
+        command: sage_acp_store::PrepareTurnCommand {
             project_id: owner.project_id.clone(),
             project_generation: ProjectGeneration::new(1).unwrap(),
             chat_id: owner.chat_id.clone(),

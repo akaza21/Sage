@@ -6,7 +6,7 @@ use sage_domain::{
     },
     resource::ResourceRef,
 };
-use sage_workbench_store::editor_persistence::PersistedEditorBuffer;
+use sage_workbench_store::PersistedEditorBuffer;
 
 pub(super) fn clean_document(resource: ResourceRef, disk: DiskDocument) -> EditorDocument {
     EditorDocument {

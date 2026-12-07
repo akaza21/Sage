@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-use sage_acp_core::adapter::{
+use sage_acp_core::{
     AdapterBatch, AdapterEvent as SharedEvent, AdapterRuntimeError,
     ResourceMapper as SharedResourceMapper,
 };
@@ -54,11 +54,8 @@ impl StandardAcpRuntime {
         if self.active.is_none()
             && let Some(expected_id) = self.loading_session_id().map(str::to_owned)
         {
-            let _ = sage_acp_core::command_list::surface::update_commands(
-                &value,
-                &expected_id,
-                &mut self.loading_commands,
-            )?;
+            let _ =
+                sage_acp_core::update_commands(&value, &expected_id, &mut self.loading_commands)?;
             return AdapterBatch::new(vec![SharedEvent::Absorbed], Vec::new());
         }
         let update_kind = value["params"]["update"]["sessionUpdate"].as_str();
@@ -75,10 +72,8 @@ impl StandardAcpRuntime {
             }
             let event = match value["params"]["update"].get("title") {
                 None => None,
-                Some(Value::Null) => Some(sage_acp_core::session_title::harness_title_cleared()),
-                Some(Value::String(title)) => {
-                    sage_acp_core::session_title::harness_title_event(title)
-                }
+                Some(Value::Null) => Some(sage_acp_core::harness_title_cleared()),
+                Some(Value::String(title)) => sage_acp_core::harness_title_event(title),
                 Some(_) => return Err(AdapterRuntimeError::Frame),
             };
             return AdapterBatch::new(
@@ -93,7 +88,7 @@ impl StandardAcpRuntime {
             );
         }
         if let Some(active) = self.active.as_mut()
-            && sage_acp_core::command_list::surface::update_commands(
+            && sage_acp_core::update_commands(
                 &value,
                 active.external_id.as_str(),
                 &mut active.commands,

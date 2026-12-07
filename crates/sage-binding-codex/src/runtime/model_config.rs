@@ -2,7 +2,7 @@ use super::{
     CodexRuntime,
     support::{effort_option, model_option, thread_config},
 };
-use sage_acp_core::adapter::{AdapterEgress, AdapterEvent, AdapterRuntimeError};
+use sage_acp_core::{AdapterEgress, AdapterEvent, AdapterRuntimeError};
 use sage_acp_protocol::{
     intent::{ModelId, PageCursor},
     session_config::{ConfigIntent, ConfigMutation, ConfigValue},
@@ -44,10 +44,10 @@ impl CodexRuntime {
     pub(super) fn discard_invalid_model_page(
         &mut self,
         id: u64,
-    ) -> Result<sage_acp_core::adapter::AdapterBatch, AdapterRuntimeError> {
+    ) -> Result<sage_acp_core::AdapterBatch, AdapterRuntimeError> {
         if self.inner.fork_pending() == Some(id) {
             self.inner.complete_fork(id).map_err(super::map_adapter)?;
-            self.native_rpc_reply = Some(sage_acp_core::goal::NativeRpcReply::TooLarge);
+            self.native_rpc_reply = Some(sage_acp_core::NativeRpcReply::TooLarge);
             return super::support::one(AdapterEvent::IgnoredLate);
         }
         if self.inner.pending_kind(id) != Some(super::super::request::RequestKind::Models) {
@@ -289,7 +289,7 @@ impl CodexRuntime {
 
     pub(super) fn prompt_request(
         &mut self,
-        prompt: &sage_acp_core::prompt::Prompt,
+        prompt: &sage_acp_core::Prompt,
         client_message_id: &sage_acp_protocol::contract::RequiredText<512>,
         access_mode: sage_acp_protocol::access_mode::SessionAccessMode,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {

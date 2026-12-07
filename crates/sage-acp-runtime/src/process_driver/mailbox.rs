@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sage_acp_core::transport::{QueueError, ReservedQueue};
+use sage_acp_core::{QueueError, ReservedQueue};
 use sage_acp_protocol::{
     contract::{
         RequiredText, RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId,
@@ -23,7 +23,7 @@ use queue::{ReceiveMode, map_queue, pop_driver_message, reader_chunk_limit};
 
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) struct PromptIntent {
-    pub prompt: sage_acp_core::prompt::Prompt,
+    pub prompt: sage_acp_core::Prompt,
     pub client_message_id: RequiredText<512>,
     pub reply: mpsc::SyncSender<Result<DriverProgress, DriverError>>,
 }
@@ -79,6 +79,13 @@ pub(crate) enum ReaderTerminal {
     Io,
 }
 
+#[cfg_attr(
+    not(any(test, feature = "test-support")),
+    expect(
+        clippy::large_enum_variant,
+        reason = "worker envelopes move through a bounded mailbox once"
+    )
+)]
 pub(crate) enum ControlMessage {
     StdoutChunk(Vec<u8>),
     #[cfg(any(test, feature = "test-support"))]
@@ -87,7 +94,7 @@ pub(crate) enum ControlMessage {
     Cancel(CancelIntent),
     Worker(super::WorkerEnvelope),
     ReaderTerminal(ReaderTerminal),
-    ProcessExit(sage_acp_core::process::TreeExit),
+    ProcessExit(sage_acp_core::TreeExit),
 }
 
 impl ControlMessage {
@@ -208,7 +215,7 @@ impl DriverMailbox {
     #[cfg(any(test, feature = "test-support"))]
     pub fn submit_prompt(
         &self,
-        prompt: sage_acp_core::prompt::Prompt,
+        prompt: sage_acp_core::Prompt,
         client_message_id: RequiredText<512>,
     ) -> Result<mpsc::Receiver<Result<DriverProgress, DriverError>>, MailboxError> {
         let (reply, response) = mpsc::sync_channel(1);
@@ -230,10 +237,7 @@ impl DriverMailbox {
         Ok(response)
     }
 
-    pub fn signal_process_exit(
-        &self,
-        exit: sage_acp_core::process::TreeExit,
-    ) -> Result<(), MailboxError> {
+    pub fn signal_process_exit(&self, exit: sage_acp_core::TreeExit) -> Result<(), MailboxError> {
         self.try_push_control(1, 0, || ControlMessage::ProcessExit(exit))
     }
 

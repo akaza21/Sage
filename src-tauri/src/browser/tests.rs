@@ -1,8 +1,9 @@
 use super::*;
 use crate::workbench::persistence::store::WorkbenchStore;
-use sage_workbench_store::project_registry::ProjectRegistryStore;
-use sage_workbench_store::project_registry::create::ProjectCreateStore;
-use sage_workbench_store::workbench::persistence::bootstrap::BrowserTabNumberStore;
+use sage_browser::{NavigationCompletion, NavigationSettled, WEB_ERROR_OPERATION_CANCELED};
+use sage_workbench_store::BrowserTabNumberStore;
+use sage_workbench_store::ProjectCreateStore;
+use sage_workbench_store::ProjectRegistryStore;
 
 use sage_domain::chat::ProjectLayoutRequest;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -440,8 +441,8 @@ fn only_bounded_http_urls_without_credentials_are_admitted() {
     );
 }
 
-fn failed_completion(web_error: i32, source: &str) -> navigation::outcome::Completion<'_> {
-    navigation::outcome::Completion {
+fn failed_completion(web_error: i32, source: &str) -> NavigationCompletion<'_> {
+    NavigationCompletion {
         success: false,
         web_error,
         source: Some(source),
@@ -508,12 +509,9 @@ fn denied_or_cancelled_navigation_keeps_the_page() {
         tabs.settle_navigation(
             "browser-1",
             3,
-            failed_completion(
-                navigation::outcome::WEB_ERROR_OPERATION_CANCELED,
-                "https://b.example/"
-            )
+            failed_completion(WEB_ERROR_OPERATION_CANCELED, "https://b.example/")
         ),
-        Some(navigation::outcome::Settled::Abandoned)
+        Some(NavigationSettled::Abandoned)
     );
     let after = tabs.snapshot("browser-1").unwrap();
     assert_eq!(after.committed_url.as_deref(), Some("https://b.example/"));
@@ -533,10 +531,7 @@ fn abandoned_back_navigation_keeps_the_cursor_and_allows_another_traversal() {
         tabs.settle_navigation(
             "browser-1",
             3,
-            failed_completion(
-                navigation::outcome::WEB_ERROR_OPERATION_CANCELED,
-                "https://b.example/"
-            )
+            failed_completion(WEB_ERROR_OPERATION_CANCELED, "https://b.example/")
         )
         .is_some()
     );
@@ -562,7 +557,7 @@ fn real_load_failure_is_reported_instead_of_a_blank_new_tab() {
             2,
             failed_completion(13, "https://missing.example/")
         ),
-        Some(navigation::outcome::Settled::Failed)
+        Some(NavigationSettled::Failed)
     );
     let after = tabs.snapshot("browser-1").unwrap();
     assert!(!after.loading);
@@ -573,7 +568,7 @@ fn real_load_failure_is_reported_instead_of_a_blank_new_tab() {
     assert_eq!(tabs.snapshot("browser-1").unwrap().error, None);
 }
 
-const CANCELED: i32 = navigation::outcome::WEB_ERROR_OPERATION_CANCELED;
+const CANCELED: i32 = WEB_ERROR_OPERATION_CANCELED;
 
 #[test]
 fn cancel_after_hash_drift_is_abandoned_and_never_counts_as_a_commit() {
@@ -586,7 +581,7 @@ fn cancel_after_hash_drift_is_abandoned_and_never_counts_as_a_commit() {
             2,
             failed_completion(CANCELED, "https://a.example/page#drift")
         ),
-        Some(navigation::outcome::Settled::Abandoned)
+        Some(NavigationSettled::Abandoned)
     );
     let after = tabs.snapshot("browser-1").unwrap();
     assert!(!after.loading && after.error.is_none());
@@ -617,7 +612,7 @@ fn cancel_after_a_failed_load_keeps_reporting_the_failure() {
             3,
             failed_completion(CANCELED, "https://missing.example/")
         ),
-        Some(navigation::outcome::Settled::Abandoned)
+        Some(NavigationSettled::Abandoned)
     );
     let after = tabs.snapshot("browser-1").unwrap();
     assert_eq!(after.error, Some("The site's address could not be found"));
@@ -633,7 +628,7 @@ fn unrelated_download_does_not_hide_a_failed_reload() {
     tabs.note_content_loading("browser-1", 2, true);
     assert_eq!(
         tabs.settle_navigation("browser-1", 2, failed_completion(11, "https://a.example/")),
-        Some(navigation::outcome::Settled::Failed)
+        Some(NavigationSettled::Failed)
     );
     assert_eq!(
         tabs.snapshot("browser-1").unwrap().error,
@@ -656,7 +651,7 @@ fn download_or_stop_without_any_commit_keeps_the_page_whatever_the_status() {
                 3,
                 failed_completion(web_error, "https://a.example/files")
             ),
-            Some(navigation::outcome::Settled::Abandoned),
+            Some(NavigationSettled::Abandoned),
             "status {web_error}"
         );
         let after = tabs.snapshot("browser-1").unwrap();
@@ -702,7 +697,7 @@ fn committed_error_documents_and_auth_pages_keep_their_url() {
                 2,
                 failed_completion(web_error, "https://b.example/private")
             ),
-            Some(navigation::outcome::Settled::Committed),
+            Some(NavigationSettled::Committed),
             "status {web_error}"
         );
         let after = tabs.snapshot("browser-1").unwrap();
@@ -726,7 +721,7 @@ fn stopped_reload_that_already_committed_does_not_restore_the_old_title() {
             2,
             failed_completion(CANCELED, "https://a.example/")
         ),
-        Some(navigation::outcome::Settled::Committed)
+        Some(NavigationSettled::Committed)
     );
     let after = tabs.snapshot("browser-1").unwrap();
     assert_eq!(after.title, None);
@@ -752,7 +747,7 @@ fn superseded_after_commit(
             3,
             failed_completion(completion_error, "https://evil.example/")
         ),
-        Some(navigation::outcome::Settled::Adopted)
+        Some(NavigationSettled::Adopted)
     );
     tabs
 }
@@ -792,7 +787,7 @@ fn back_fallback_that_becomes_a_download_never_restores_the_old_page() {
     );
     assert!(tabs.start_navigation("browser-1", 3, "https://a.example/"));
     tabs.note_content_loading("browser-1", 3, false);
-    let landed = navigation::outcome::Completion {
+    let landed = NavigationCompletion {
         success: true,
         web_error: 0,
         source: Some("https://unexpected.example/"),
@@ -810,7 +805,7 @@ fn back_fallback_that_becomes_a_download_never_restores_the_old_page() {
             4,
             failed_completion(9, "https://unexpected.example/")
         ),
-        Some(navigation::outcome::Settled::Abandoned)
+        Some(NavigationSettled::Abandoned)
     );
     let after = tabs.snapshot("browser-1").unwrap();
     assert!(!after.loading);
@@ -828,14 +823,14 @@ fn abandon_without_commit_evidence_never_keeps_a_cross_origin_page() {
             2,
             failed_completion(CANCELED, "https://evil.example/")
         ),
-        Some(navigation::outcome::Settled::Adopted)
+        Some(NavigationSettled::Adopted)
     );
     assert_moved_with_error(&tabs, "The page could not be loaded");
     let mut tabs = committed_tab(&["https://bank.example/"]);
     assert!(tabs.start_navigation("browser-1", 2, "https://evil.example/nc"));
     assert_eq!(
         tabs.settle_navigation("browser-1", 2, failed_completion(CANCELED, "about:blank")),
-        Some(navigation::outcome::Settled::Failed)
+        Some(NavigationSettled::Failed)
     );
     assert!(tabs.openable_url("browser-1").is_err());
 }
@@ -844,22 +839,15 @@ fn user_navigation_keeps_agent_provenance(
     tabs: &mut BrowserTabs<usize>,
     id: u64,
     url: &str,
-    completion: navigation::outcome::Completion<'_>,
-) -> (Option<navigation::outcome::Settled>, bool) {
-    let mut downloads = sage_browser::downloads::DownloadRegistry::default();
-    downloads.set_provenance(
-        "browser-1",
-        sage_browser::downloads::NavigationProvenance::Agent,
-    );
+    completion: NavigationCompletion<'_>,
+) -> (Option<NavigationSettled>, bool) {
+    let mut downloads = sage_browser::DownloadRegistry::default();
+    downloads.set_provenance("browser-1", sage_browser::NavigationProvenance::Agent);
     downloads.request_user_navigation("browser-1", url);
     assert!(tabs.start_navigation("browser-1", id, url));
     downloads.start_user_navigation("browser-1", id, url);
     let settled = tabs.settle_navigation("browser-1", id, completion);
-    downloads.finish_user_navigation(
-        "browser-1",
-        id,
-        navigation::outcome::Settled::own_commit(settled),
-    );
+    downloads.finish_user_navigation("browser-1", id, NavigationSettled::own_commit(settled));
     (settled, downloads.is_agent("browser-1"))
 }
 
@@ -874,7 +862,7 @@ fn borrowed_commit_of_a_superseded_navigation_never_grants_user_provenance() {
         "https://user.example/",
         failed_completion(CANCELED, "https://b.example/"),
     );
-    assert_eq!(settled, Some(navigation::outcome::Settled::Adopted));
+    assert_eq!(settled, Some(NavigationSettled::Adopted));
     assert!(agent, "provenance flipped to User on a borrowed commit");
     assert_eq!(
         tabs.snapshot("browser-1").unwrap().committed_url.as_deref(),
@@ -891,7 +879,7 @@ fn invariant_fallback_commit_never_grants_user_provenance() {
         "https://user.example/",
         failed_completion(CANCELED, "https://other.example/"),
     );
-    assert_eq!(settled, Some(navigation::outcome::Settled::Adopted));
+    assert_eq!(settled, Some(NavigationSettled::Adopted));
     assert!(
         agent,
         "provenance flipped to User on the invariant's commit"
@@ -901,14 +889,14 @@ fn invariant_fallback_commit_never_grants_user_provenance() {
 #[test]
 fn own_commit_still_grants_user_provenance() {
     let mut tabs = committed_tab(&["https://a.example/"]);
-    let landed = navigation::outcome::Completion {
+    let landed = NavigationCompletion {
         success: true,
         web_error: 0,
         source: Some("https://user.example/"),
     };
     let (settled, agent) =
         user_navigation_keeps_agent_provenance(&mut tabs, 2, "https://user.example/", landed);
-    assert_eq!(settled, Some(navigation::outcome::Settled::Committed));
+    assert_eq!(settled, Some(NavigationSettled::Committed));
     assert!(!agent);
 }
 
@@ -920,7 +908,7 @@ fn aborted_back_fallback_remembers_the_page_it_shows() {
         "https://a.example/"
     );
     assert!(tabs.start_navigation("browser-1", 3, "https://a.example/"));
-    let landed = navigation::outcome::Completion {
+    let landed = NavigationCompletion {
         success: true,
         web_error: 0,
         source: Some("https://unexpected.example/"),
@@ -935,7 +923,7 @@ fn aborted_back_fallback_remembers_the_page_it_shows() {
         "https://user.example/",
         failed_completion(CANCELED, "https://unexpected.example/"),
     );
-    assert_eq!(settled, Some(navigation::outcome::Settled::Abandoned));
+    assert_eq!(settled, Some(NavigationSettled::Abandoned));
     assert!(agent);
     assert!(tabs.snapshot("browser-1").unwrap().error.is_some());
 }
@@ -963,7 +951,7 @@ fn failed_load_that_moved_cross_origin_without_evidence_reports_the_failure() {
             2,
             failed_completion(12, "https://evil.example/")
         ),
-        Some(navigation::outcome::Settled::Adopted)
+        Some(NavigationSettled::Adopted)
     );
     assert_moved_with_error(&tabs, "The site could not be reached");
     assert!(tabs.start_navigation("browser-1", 3, "https://other.example/"));
@@ -973,7 +961,7 @@ fn failed_load_that_moved_cross_origin_without_evidence_reports_the_failure() {
             3,
             failed_completion(11, "https://evil.example/")
         ),
-        Some(navigation::outcome::Settled::Abandoned)
+        Some(NavigationSettled::Abandoned)
     );
     assert_moved_with_error(&tabs, "The site could not be reached");
 }

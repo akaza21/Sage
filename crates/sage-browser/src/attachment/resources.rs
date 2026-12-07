@@ -1,8 +1,12 @@
-use super::*;
-mod developer;
-pub(super) use developer::DeveloperRelease;
-#[cfg(windows)]
-pub use developer::DeveloperScope;
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
+
+use super::{AttachmentLease, BrowserAttachments};
+use crate::error::AttachmentError;
+
+pub(crate) mod developer;
 
 #[derive(Clone)]
 pub struct DiagnosticScope {

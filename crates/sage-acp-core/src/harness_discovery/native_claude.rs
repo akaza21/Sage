@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use super::validation::{authentic_regular_file, is_local_probe_root};
 
-pub fn launcher(home: &Path) -> Option<PathBuf> {
+pub(crate) fn launcher(home: &Path) -> Option<PathBuf> {
     let launcher = home.join(".local/bin/claude");
     target(&launcher)?;
     Some(launcher)

@@ -10,7 +10,12 @@ use sage_acp_protocol::{
     intent::ExternalId,
     lifecycle::TurnState,
 };
-use sage_acp_store::store::{self, StoreError, TurnUndoneCommand};
+use sage_acp_store::{
+    ActivateSessionCommand, CompleteActivationCommand, ParkSessionCommand, PrepareTurnCommand,
+    PreparedTurn, RestartSessionCommand, StoreError, TurnMutationCommand, TurnUndoneCommand,
+    UndoneThread, activate_session, begin_send, complete_activation,
+    park_session_after_zero_process, prepare_turn, record_turn_undone, restart_undone_session,
+};
 use sage_binding_claude::sdk::{
     TranscriptError, resolve_undo,
     test_support::{self, session_args},
@@ -121,22 +126,16 @@ impl Chat {
             || resolve_undo(&self.config, SESSION, turn),
         )
         .map_err(|error| match error {
-            sage_acp_core::errors::SessionControlError::Refused(Some(reason)) => {
-                reason.as_str().to_owned()
-            }
+            sage_acp_core::SessionControlError::Refused(Some(reason)) => reason.as_str().to_owned(),
             error => error.to_string(),
         })
     }
 
-    fn send(
-        &self,
-        session: SageAgentSessionId,
-        epoch: u64,
-    ) -> Result<store::PreparedTurn, StoreError> {
+    fn send(&self, session: SageAgentSessionId, epoch: u64) -> Result<PreparedTurn, StoreError> {
         let revision = self.fixture.revision();
-        store::prepare_turn(
+        prepare_turn(
             &mut self.fixture.database.connection(),
-            store::PrepareTurnCommand {
+            PrepareTurnCommand {
                 project_id: self.fixture.project.clone(),
                 project_generation: ProjectGeneration::new(1).unwrap(),
                 chat_id: self.fixture.chat.clone(),
@@ -153,9 +152,9 @@ impl Chat {
     fn activate(&self, session: &SageAgentSessionId, epoch: u64, external: &str) {
         let revision = self.fixture.revision();
         let mut connection = self.fixture.database.connection();
-        store::activate_session(
+        activate_session(
             &mut connection,
-            store::ActivateSessionCommand {
+            ActivateSessionCommand {
                 project_id: self.fixture.project.clone(),
                 chat_id: self.fixture.chat.clone(),
                 expected_projection_revision: revision,
@@ -167,9 +166,9 @@ impl Chat {
             },
         )
         .unwrap();
-        store::complete_activation(
+        complete_activation(
             &mut connection,
-            store::CompleteActivationCommand {
+            CompleteActivationCommand {
                 project_id: self.fixture.project.clone(),
                 chat_id: self.fixture.chat.clone(),
                 session_id: session.clone(),
@@ -194,9 +193,8 @@ fn undo_after_duplicated_history_cuts_at_the_previous_reply() {
 
     let command = chat.stage(LAST).unwrap();
     assert_eq!(command.cut_at.as_deref(), Some(REPLY));
-    let recorded =
-        store::record_turn_undone(&mut chat.fixture.database.connection(), &command).unwrap();
-    assert_eq!(recorded.thread, store::UndoneThread::Cut);
+    let recorded = record_turn_undone(&mut chat.fixture.database.connection(), &command).unwrap();
+    assert_eq!(recorded.thread, UndoneThread::Cut);
     assert_eq!(chat.fixture.page_turns(), [FIRST]);
 }
 
@@ -292,13 +290,12 @@ fn undo_on_an_oversized_transcript_fails_and_keeps_the_turn() {
 fn undo_of_the_first_turn_allows_an_immediate_send() {
     let chat = Chat::new(false);
     let command = chat.stage(FIRST).unwrap();
-    let recorded =
-        store::record_turn_undone(&mut chat.fixture.database.connection(), &command).unwrap();
-    assert_eq!(recorded.thread, store::UndoneThread::Restart);
+    let recorded = record_turn_undone(&mut chat.fixture.database.connection(), &command).unwrap();
+    assert_eq!(recorded.thread, UndoneThread::Restart);
     assert!(chat.fixture.page_turns().is_empty());
-    store::park_session_after_zero_process(
+    park_session_after_zero_process(
         &mut chat.fixture.database.connection(),
-        store::ParkSessionCommand {
+        ParkSessionCommand {
             project_id: chat.fixture.project.clone(),
             chat_id: chat.fixture.chat.clone(),
             session_id: command.session_id.clone(),
@@ -309,9 +306,9 @@ fn undo_of_the_first_turn_allows_an_immediate_send() {
     )
     .unwrap();
     let revision = chat.fixture.revision();
-    let restarted = store::restart_undone_session(
+    let restarted = restart_undone_session(
         &mut chat.fixture.database.connection(),
-        store::RestartSessionCommand {
+        RestartSessionCommand {
             project_id: chat.fixture.project.clone(),
             chat_id: chat.fixture.chat.clone(),
             expected_projection_revision: revision,
@@ -323,9 +320,9 @@ fn undo_of_the_first_turn_allows_an_immediate_send() {
     .session_id;
     chat.activate(&restarted, 1, "new-empty-thread");
     let prepared = chat.send(restarted.clone(), 1).unwrap();
-    let sending = store::begin_send(
+    let sending = begin_send(
         &mut chat.fixture.database.connection(),
-        store::TurnMutationCommand {
+        TurnMutationCommand {
             project_id: chat.fixture.project.clone(),
             chat_id: chat.fixture.chat.clone(),
             session_id: restarted,

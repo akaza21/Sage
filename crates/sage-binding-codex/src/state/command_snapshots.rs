@@ -385,7 +385,7 @@ fn location_bytes(location: Option<&SafeResourceLocation>) -> usize {
 mod tests {
     use serde_json::json;
 
-    use sage_acp_core::package_manifest::declared_test_commands_for_project;
+    use sage_acp_core::declared_test_commands_for_project;
     use sage_acp_protocol::{
         contract::SageRootId,
         intent::{SafeResourceRef, UnavailableResourceReason},

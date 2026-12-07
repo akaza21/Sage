@@ -2,9 +2,7 @@ use rusqlite::params;
 use sage_core::error::{AppError, AppResult};
 use sage_db::error::SqliteResultExt;
 
-use sage_acp_store::persisted_limits::{
-    MAX_DIRTY_BUFFERS, MAX_TOTAL_DIRTY_BYTES, MAX_TOTAL_DIRTY_METADATA_BYTES,
-};
+use sage_acp_store::{MAX_DIRTY_BUFFERS, MAX_TOTAL_DIRTY_BYTES, MAX_TOTAL_DIRTY_METADATA_BYTES};
 
 pub(super) fn preflight_dirty_recovery(
     connection: &rusqlite::Connection,

@@ -232,7 +232,7 @@ fn a_started_turn_is_not_bound_while_a_setting_changes() {
 
 #[test]
 fn a_turn_codex_starts_that_sage_refuses_is_shown_before_the_session_fails_closed() {
-    use sage_acp_core::adapter::HarnessTurnAuthority;
+    use sage_acp_core::HarnessTurnAuthority;
     use sage_acp_protocol::access_mode::SessionAccessMode;
     const RACED: &str = "01a210c8-5f47-7bb3-a068-4d11d6174741";
     let line = |value: serde_json::Value| codex_line(value);
@@ -252,7 +252,7 @@ fn a_turn_codex_starts_that_sage_refuses_is_shown_before_the_session_fails_close
     runtime().block_on(async {
         let mut codex = ready_codex();
         let prompt = codex
-            .command(prompt_cmd("Write the fix", RequiredText::new("client", "client-1").unwrap(), SessionAccessMode::WorkspaceWrite))
+            .command(sage_acp_core::test_support::prompt_command("Write the fix", "client-1", SessionAccessMode::WorkspaceWrite))
             .unwrap();
         let prompt_id = codex_request_id(&prompt);
         codex
@@ -363,8 +363,8 @@ fn a_turn_codex_starts_that_sage_refuses_is_shown_before_the_session_fails_close
 
 #[test]
 fn a_narrower_prompt_codex_takes_into_its_own_wider_turn_is_refused() {
-    use sage_acp_core::adapter::{AdapterRuntimeError, HarnessTurnAuthority};
-    use sage_acp_core::session_action::{ReviewTarget, SessionAction};
+    use sage_acp_core::{AdapterRuntimeError, HarnessTurnAuthority};
+    use sage_acp_core::{ReviewTarget, SessionAction};
     use sage_acp_protocol::access_mode::SessionAccessMode;
     const FIRST: &str = "01a2152a-48c9-7ab1-8af4-951391e0316a";
     const GOAL: &str = "01a2152a-5858-7b42-8c45-f03f0fd8f5b6";
@@ -411,9 +411,9 @@ fn a_narrower_prompt_codex_takes_into_its_own_wider_turn_is_refused() {
             let is_review = matches!(action, Some(SessionAction::Review { .. }));
             let mut codex = ready_codex();
             let prompt = codex
-                .command(prompt_cmd(
+                .command(sage_acp_core::test_support::prompt_command(
                     "Reply with exactly the word READY.",
-                    RequiredText::new("client", "client-1").unwrap(),
+                    "client-1",
                     SessionAccessMode::WorkspaceWrite,
                 ))
                 .unwrap();
@@ -441,7 +441,7 @@ fn a_narrower_prompt_codex_takes_into_its_own_wider_turn_is_refused() {
                 assert_eq!(
                     parts.validate_command_prompt(&prompt, read_only),
                     Err(crate::HostError::PromptRefused(
-                        sage_acp_core::session_action::REVIEW_ACCESS_REFUSED
+                        sage_acp_core::REVIEW_ACCESS_REFUSED
                     )),
                     "a read-only chat's review is refused before its Turn is prepared"
                 );

@@ -1,12 +1,9 @@
 use super::dialogs::dialog;
 use super::*;
-use sage_acp_core::{
-    adapter::{AdapterBatch, AdapterEgress, EgressToken},
-    transport::OutboundFrame,
-};
+use sage_acp_core::{AdapterBatch, AdapterEgress, EgressToken, OutboundFrame};
 use sage_acp_protocol::lifecycle::TurnState;
 use sage_acp_runtime::AdapterPumpError;
-use sage_acp_store::store::load_chat_page;
+use sage_acp_store::load_chat_page;
 
 #[tokio::test]
 async fn ninth_unflushed_dialog_fails_closed_at_the_control_queue_cap() {

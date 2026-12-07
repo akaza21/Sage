@@ -1,11 +1,8 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use sage_acp_core::{
-    adapter::{
-        AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, AdapterRuntimeError,
-        EgressResolution, EgressToken, HarnessAdapter, ResourceMapper,
-    },
-    transport::{Frame, request_payload_digest},
+    AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, AdapterRuntimeError,
+    EgressResolution, EgressToken, Frame, HarnessAdapter, ResourceMapper, request_payload_digest,
 };
 use sage_acp_protocol::{
     contract::{RequiredText, RuntimeEpoch, SageAgentSessionId},
@@ -29,11 +26,11 @@ pub(super) struct TurnIntent {
     external_id: ExternalId,
     client_message_id: RequiredText<512>,
     text_id: Option<ExternalId>,
-    text_snapshot: Option<sage_acp_core::redaction::text::ReplyStream>,
+    text_snapshot: Option<sage_acp_core::ReplyStream>,
     compaction_id: Option<ExternalId>,
     dialog_notices: u8,
     thought_id: Option<ExternalId>,
-    thought_snapshot: Option<sage_acp_core::redaction::text::ReplyStream>,
+    thought_snapshot: Option<sage_acp_core::ReplyStream>,
     tools: BTreeMap<String, sage_acp_protocol::intent::NormalizedPayload>,
     tool_snapshot_bytes: usize,
 }
@@ -78,7 +75,7 @@ pub struct PiRuntime {
     pub(super) current_thinking: Option<String>,
     pub(super) available_thinking: Vec<String>,
     pub(super) auto_compaction: Option<bool>,
-    commands: std::sync::Arc<sage_acp_core::command_list::CommandState>,
+    commands: std::sync::Arc<sage_acp_core::CommandState>,
     commands_pending: bool,
     commands_discovered: bool,
     configuration_dirty: bool,
@@ -92,7 +89,7 @@ pub struct PiRuntime {
     pub(super) initialized: bool,
     poisoned: bool,
     pub(super) native_pending: Option<String>,
-    pub(super) native_rpc_reply: Option<sage_acp_core::goal::NativeRpcReply>,
+    pub(super) native_rpc_reply: Option<sage_acp_core::NativeRpcReply>,
     pub(super) usage: std::sync::Arc<sage_acp_protocol::usage::UsageCell>,
     pub(super) chrome: super::chrome::PiChrome,
     fork: Option<support::Fork>,
@@ -102,8 +99,7 @@ pub struct PiRuntime {
     pub(super) title_request: Option<super::title_request::TitleRequest>,
     pub(super) title_result: Option<Option<String>>,
     pub(super) title_model_override: Option<String>,
-    pub(super) artifact_capability:
-        Option<std::sync::Arc<dyn sage_acp_core::artifacts::ArtifactCapability>>,
+    pub(super) artifact_capability: Option<std::sync::Arc<dyn sage_acp_core::ArtifactCapability>>,
     artifact_stream: support::PiArtifactStream,
     #[cfg(any(test, feature = "test-support"))]
     pub(super) remove_file_for_test: fn(&std::path::Path) -> std::io::Result<()>,
@@ -160,7 +156,7 @@ impl HarnessAdapter for PiRuntime {
     fn oversize_frame_skipped(&mut self) {
         self.translator.note_dropped_frame();
     }
-    fn available_commands(&self) -> std::sync::Arc<sage_acp_core::command_list::CommandState> {
+    fn available_commands(&self) -> std::sync::Arc<sage_acp_core::CommandState> {
         self.project_terminal_handoff();
         std::sync::Arc::clone(&self.commands)
     }
@@ -209,7 +205,7 @@ impl HarnessAdapter for PiRuntime {
         self.native_pending.is_some()
     }
 
-    fn take_native_rpc_reply(&mut self) -> Option<sage_acp_core::goal::NativeRpcReply> {
+    fn take_native_rpc_reply(&mut self) -> Option<sage_acp_core::NativeRpcReply> {
         self.native_rpc_reply.take()
     }
 
@@ -233,7 +229,7 @@ impl HarnessAdapter for PiRuntime {
         &mut self,
         fork: &ExternalId,
         committed: bool,
-    ) -> sage_acp_core::adapter::AdapterOptionalEgress {
+    ) -> sage_acp_core::AdapterOptionalEgress {
         self.release_fork_copy(fork, committed)
     }
 
@@ -323,7 +319,7 @@ impl HarnessAdapter for PiRuntime {
     fn recover_structural_frame(
         &mut self,
         frame: &Frame,
-        error: sage_acp_core::transport::StructuralError,
+        error: sage_acp_core::StructuralError,
         resources: &dyn ResourceMapper,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
         if let Ok(batch) = self.discard_invalid_response(frame) {
@@ -396,10 +392,10 @@ impl HarnessAdapter for PiRuntime {
     fn held_batch(&mut self) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
         self.cancelled_questions()
     }
-    fn harness_turn_authority(&self) -> Option<sage_acp_core::adapter::HarnessTurnAuthority> {
+    fn harness_turn_authority(&self) -> Option<sage_acp_core::HarnessTurnAuthority> {
         self.questions
             .starting()
-            .then_some(sage_acp_core::adapter::HarnessTurnAuthority::Questions)
+            .then_some(sage_acp_core::HarnessTurnAuthority::Questions)
     }
     fn adopt_turn(
         &mut self,

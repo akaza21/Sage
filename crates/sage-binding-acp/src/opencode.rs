@@ -7,7 +7,7 @@ use std::{
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-use sage_acp_core::harness_discovery::{
+use sage_acp_core::{
     InstalledHarness, authentic_harness_file, authentic_npm_global_descendant, cached_sha256_file,
 };
 
@@ -199,14 +199,18 @@ fn package_relative(requirement: NpmPackageManifestRequirement) -> PathBuf {
 }
 
 pub(super) fn runtime_relative(requirement: NpmPackageManifestRequirement) -> Option<PathBuf> {
-    Path::new(requirement.bin_path)
-        .strip_prefix("./")
-        .ok()
-        .map(|path| {
-            PathBuf::from("node_modules")
-                .join(requirement.package_dir)
-                .join(path)
-        })
+    let stripped = Path::new(requirement.bin_path).strip_prefix("./").ok()?;
+    let mut relative = PathBuf::from("node_modules");
+    relative.push(requirement.package_dir);
+    let mut has_segment = false;
+    for component in stripped.components() {
+        let std::path::Component::Normal(segment) = component else {
+            return None;
+        };
+        relative.push(segment);
+        has_segment = true;
+    }
+    has_segment.then_some(relative)
 }
 
 fn bounded_file_bytes(path: &Path) -> Option<Vec<u8>> {

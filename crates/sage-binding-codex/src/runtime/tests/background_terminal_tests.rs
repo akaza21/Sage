@@ -1,8 +1,5 @@
 use super::*;
-use sage_acp_core::{
-    background_terminals::{BackgroundTerminal, TerminalAction},
-    goal::NativeRpcReply,
-};
+use sage_acp_core::{BackgroundTerminal, NativeRpcReply, TerminalAction};
 use sage_acp_protocol::intent::SafeResourceLocation;
 
 fn send(runtime: &mut CodexRuntime, action: TerminalAction) -> (u64, Value) {

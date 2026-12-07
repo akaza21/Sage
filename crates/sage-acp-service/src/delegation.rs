@@ -1,13 +1,8 @@
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use serde::Serialize;
 
-pub mod mcp;
-pub mod mcp_transport;
-pub use sage_workbench_store::delegation::{
-    DelegatedSubthreadRead, DelegatedSubthreadSummary, MAX_ACTIVE_CHILDREN_PER_PARENT,
-    MAX_ACTIVE_DELEGATED_GLOBAL, MAX_DELEGATION_DEPTH, MAX_READ_OUTPUT_BYTES,
-    MAX_SUBTHREADS_PER_PARENT, WorkspaceMode, store,
-};
+pub(crate) mod mcp;
+pub(crate) mod mcp_transport;
 
 pub const AGENTS_MCP_BRIDGE_ARG: &str = "--agents-mcp-bridge";
 pub(crate) const AGENTS_MCP_ADDR_ENV: &str = "SAGE_AGENTS_MCP_ADDR";

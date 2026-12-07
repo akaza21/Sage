@@ -2,8 +2,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 use sage_core::error::{AppError, AppResult};
 use sage_db::{database::Database, error::SqliteResultExt};
 
-use crate::{chat::lifecycle::validate_chat_identifier, chat::purge::ChatPurgeStore};
-use sage_acp_core::runtime::ChatRuntimeRelease;
+use crate::{chat::purge::ChatPurgeStore, chat_rows::validate_chat_identifier};
+use sage_acp_core::ChatRuntimeRelease;
 
 const PAGE: i64 = 256;
 

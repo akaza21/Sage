@@ -10,7 +10,7 @@ use sage_core::limits::LIMITS;
 
 use super::super::surface::ToolCallContentKind;
 use super::{ResourceMapper, StandardAcpTranslator, TranslationError};
-use sage_acp_core::sanitize::{sanitized_command_output, sanitized_content_output};
+use sage_acp_core::{sanitized_command_output, sanitized_content_output};
 
 type CommandSnapshot = (
     Option<SafeText<65536>>,
@@ -299,20 +299,8 @@ mod tests {
     use serde_json::json;
 
     use super::super::AdapterEvent;
-    use sage_acp_protocol::intent::{
-        NormalizedPayload, SafeResourceRef, UnavailableResourceReason,
-    };
-
-    struct NoResources;
-
-    impl ResourceMapper for NoResources {
-        fn map_existing(
-            &self,
-            _absolute_path: &str,
-        ) -> Result<SafeResourceRef, UnavailableResourceReason> {
-            Err(UnavailableResourceReason::Foreign)
-        }
-    }
+    use sage_acp_core::test_support::NoResources;
+    use sage_acp_protocol::intent::NormalizedPayload;
 
     fn saturated_translator(session: &str) -> StandardAcpTranslator {
         let profile = super::super::super::profile::profile_for("antigravity").expect("profile");

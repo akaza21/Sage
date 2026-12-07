@@ -8,10 +8,7 @@ use sage_domain::{
     project::{BootstrapSnapshot, DirectoryListing},
     resource::ResourceRef,
 };
-use sage_workbench_store::{
-    project_registry::ProjectRegistryStore,
-    workbench::{persistence::store::WorkbenchStore, restore::validate_tab_projection},
-};
+use sage_workbench_store::{ProjectRegistryStore, WorkbenchStore, validate_tab_projection};
 use sage_workspace::Workspace;
 
 mod bootstrap_reply;
@@ -297,15 +294,13 @@ async fn run_editor_operation<T: Send + 'static>(
 #[cfg(test)]
 mod tests {
     use crate::workbench::persistence::store::WorkbenchStore;
-    use sage_workbench_store::{
-        project_registry::create::ProjectCreateStore, workbench::restore::MAX_RESOURCE_TABS,
-    };
+    use sage_workbench_store::{MAX_RESOURCE_TABS, ProjectCreateStore};
     use std::{fs, path::Path};
 
     use uuid::Uuid;
 
     use super::*;
-    use sage_acp_store::persisted_limits::MAX_RESTORED_TABS;
+    use sage_acp_store::MAX_RESTORED_TABS;
     use sage_domain::{chat::WorkbenchTab, editor::RecoveredEditorBuffer};
 
     fn snapshot() -> (std::path::PathBuf, BootstrapSnapshot, String) {

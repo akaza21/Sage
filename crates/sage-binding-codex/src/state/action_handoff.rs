@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use sage_acp_core::adapter::PROVISIONAL_TURN_HANDOFF_MILLIS;
+use sage_acp_core::PROVISIONAL_TURN_HANDOFF_MILLIS;
 
 use super::{AdapterError, CodexAdapter, RequestKind, TurnStartFailure};
 

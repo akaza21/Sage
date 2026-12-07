@@ -124,11 +124,11 @@ fn not_loaded_unsubscribe_finishes_cleanup_without_a_closed_notification() {
     assert!(!runtime.title_requires_teardown());
     assert!(
         runtime
-            .command(AdapterCommand::Prompt {
-                prompt: Prompt::new("prompt", "Continue").unwrap(),
-                client_message_id: RequiredText::new("client", "foreground").unwrap(),
-                access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-            })
+            .command(sage_acp_core::test_support::prompt_command(
+                "Continue",
+                "foreground",
+                sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly
+            ))
             .is_ok()
     );
 }
@@ -162,11 +162,11 @@ fn unsubscribed_title_reply_finishes_cleanup_without_waiting_for_thread_closed()
     );
     assert!(
         runtime
-            .command(AdapterCommand::Prompt {
-                prompt: Prompt::new("prompt", "Continue").unwrap(),
-                client_message_id: RequiredText::new("client", "foreground").unwrap(),
-                access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-            })
+            .command(sage_acp_core::test_support::prompt_command(
+                "Continue",
+                "foreground",
+                sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly
+            ))
             .is_ok()
     );
 }
@@ -254,11 +254,11 @@ fn definitely_unsent_title_requests_settle_without_tearing_down_the_main_worker(
             assert_eq!(runtime.take_title_result(), Some(None));
             assert!(
                 runtime
-                    .command(AdapterCommand::Prompt {
-                        prompt: Prompt::new("prompt", "Continue the main conversation").unwrap(),
-                        client_message_id: RequiredText::new("client", "foreground").unwrap(),
-                        access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-                    })
+                    .command(sage_acp_core::test_support::prompt_command(
+                        "Continue the main conversation",
+                        "foreground",
+                        sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly
+                    ))
                     .is_ok()
             );
         }
@@ -276,11 +276,11 @@ fn uncertain_title_delivery_immediately_blocks_the_main_connection() {
     assert!(runtime.title_requires_teardown());
     assert!(
         runtime
-            .command(AdapterCommand::Prompt {
-                prompt: Prompt::new("prompt", "Continue").unwrap(),
-                client_message_id: RequiredText::new("client", "foreground").unwrap(),
-                access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-            })
+            .command(sage_acp_core::test_support::prompt_command(
+                "Continue",
+                "foreground",
+                sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly
+            ))
             .is_err()
     );
 }
@@ -304,11 +304,11 @@ fn cancelling_a_sent_config_read_needs_no_remote_cleanup_or_reply() {
     );
     assert!(
         runtime
-            .command(AdapterCommand::Prompt {
-                prompt: Prompt::new("prompt", "Continue").unwrap(),
-                client_message_id: RequiredText::new("client", "foreground").unwrap(),
-                access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-            })
+            .command(sage_acp_core::test_support::prompt_command(
+                "Continue",
+                "foreground",
+                sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly
+            ))
             .is_ok()
     );
 }
@@ -358,11 +358,11 @@ fn title_effort_uses_the_actual_models_capabilities_and_rejection_stays_local() 
         assert!(!runtime.title_requires_teardown());
         assert!(
             runtime
-                .command(AdapterCommand::Prompt {
-                    prompt: Prompt::new("prompt", "Continue").unwrap(),
-                    client_message_id: RequiredText::new("client", "foreground").unwrap(),
-                    access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-                })
+                .command(sage_acp_core::test_support::prompt_command(
+                    "Continue",
+                    "foreground",
+                    sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly
+                ))
                 .is_ok()
         );
     }

@@ -1,7 +1,6 @@
 use super::*;
 use crate::ipc::GetCodexDiscoveryRequest;
 use sage_acp_runtime::HostSteerIntent;
-use sage_binding_codex::CodexDiscoveryDeadline;
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -33,7 +32,7 @@ fn a_timed_out_account_refresh_leaves_a_streaming_chat_running_until_its_turn_co
         });
 
         let manager = setup.service.codex_discovery_manager();
-        let deadline = CodexDiscoveryDeadline::for_test(
+        let deadline = crate::service::CodexDiscoveryWindow::for_test(
             Duration::from_millis(100),
             Duration::from_millis(100),
         );

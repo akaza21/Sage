@@ -1,18 +1,32 @@
-use super::*;
-use sage_domain::harness::HarnessDefinition;
+use rusqlite::{OptionalExtension, params};
+use sage_core::{
+    error::{AppError, AppResult},
+    time::now_millis,
+};
+use sage_db::database::Database;
+use sage_db::error::SqliteResultExt;
+use sage_domain::{
+    chat::ProjectLayoutRequest,
+    harness::HarnessDefinition,
+    project::{BootstrapSnapshot, ProjectSwitchRequest},
+    repository::ProjectRepositoryStatus,
+};
+use sage_project::MAX_PROJECTS;
 
-pub trait HarnessCatalogRestore {
-    fn definitions(&self) -> Vec<HarnessDefinition>;
-    fn restore_binding(&self, binding_id: &str, definitions: &mut Vec<HarnessDefinition>)
-    -> String;
-    fn harness_serving_binding(&self, binding_id: &str) -> Option<String>;
-    fn preferred_available_harness_id(&self, definitions: &[HarnessDefinition]) -> Option<String>;
-}
+use super::bootstrap::{
+    active_project_in, empty_snapshot, load_chat_id, load_session, restore_harnesses,
+};
+use super::harness_catalog::HarnessCatalogRestore;
+use super::persist_layout_in;
+use crate::chat_rows::archived_chats_in;
+use crate::project_registry::ProjectRegistryStore;
+use crate::session_events::SessionEventStore;
+use crate::workbench::restore::restore_layout;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) struct EmptyHarnessCatalog;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl HarnessCatalogRestore for EmptyHarnessCatalog {
     fn definitions(&self) -> Vec<HarnessDefinition> {
         Vec::new()
@@ -36,7 +50,7 @@ impl HarnessCatalogRestore for EmptyHarnessCatalog {
 }
 
 pub trait WorkbenchStore {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn bootstrap_snapshot(&self) -> AppResult<BootstrapSnapshot>;
 
     fn bootstrap_snapshot_with_catalog<C: HarnessCatalogRestore>(
@@ -50,7 +64,7 @@ pub trait WorkbenchStore {
 }
 
 impl WorkbenchStore for Database {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn bootstrap_snapshot(&self) -> AppResult<BootstrapSnapshot> {
         self.bootstrap_snapshot_with_catalog(&EmptyHarnessCatalog)
     }

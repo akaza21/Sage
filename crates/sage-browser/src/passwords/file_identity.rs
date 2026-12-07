@@ -5,7 +5,7 @@ use std::{
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FileIdentity {
+pub(crate) struct FileIdentity {
     volume: u64,
     file_id: u128,
     len: u64,
@@ -13,7 +13,7 @@ pub struct FileIdentity {
 }
 
 impl FileIdentity {
-    pub fn of(file: &File) -> io::Result<Self> {
+    pub(crate) fn of(file: &File) -> io::Result<Self> {
         let metadata = file.metadata()?;
         let (volume, file_id) = volume_and_file_id(file, &metadata)?;
         Ok(Self {

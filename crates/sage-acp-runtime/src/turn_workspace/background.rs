@@ -7,7 +7,7 @@ use std::{
     },
 };
 
-use sage_acp_store::store::workspace_settle::MAX_ACTIVE_BASELINES;
+use sage_acp_store::MAX_ACTIVE_BASELINES;
 use sage_db::database::Database;
 
 use super::BaselineCapture;
@@ -60,18 +60,16 @@ pub fn publish_captured_baseline(
     key: &str,
     captured: BaselineCapture,
 ) {
-    let conn = database.connection();
     let result = match captured {
         BaselineCapture::Captured(mark) => {
-            super::publish_baseline(&conn, session, key, Some(*mark))
+            super::publish_baseline(database, session, key, Some(*mark))
         }
-        BaselineCapture::Unsupported => super::publish_baseline(&conn, session, key, None),
-        BaselineCapture::Failed => super::publish_baseline_failure(&conn, session, key),
+        BaselineCapture::Unsupported => super::publish_baseline(database, session, key, None),
+        BaselineCapture::Failed => super::publish_baseline_failure(database, session, key),
     };
-    drop(conn);
     if let Err(error) = result {
         tracing::warn!(?error, "Workspace baseline was not saved");
-        let _ = super::forget_unprepared(&database.connection(), session, key);
+        let _ = super::forget_unprepared(database, session, key);
     }
 }
 
@@ -107,14 +105,14 @@ where
     let guard = CaptureGuard(map_key.clone(), id);
     let (task_cancelled, db, task_key) = (cancelled.clone(), database.clone(), map_key.clone());
     let handle = runtime.spawn(async move {
-        let _guard = guard;
-        {
-            let db = db;
-            let captured = capture.await;
+        let captured = capture.await;
+        let publish = tokio::task::spawn_blocking(move || {
+            let _guard = guard;
             if !task_cancelled.load(Ordering::Acquire) {
                 publish_captured_baseline(&db, &task_key.0, &task_key.1, captured);
             }
-        }
+        });
+        let _ = publish.await;
     });
     let mut map = background_captures()
         .lock()
@@ -126,5 +124,46 @@ where
     } else if cancelled.load(Ordering::Acquire) {
         drop(map);
         handle.abort();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{path::Path, sync::mpsc, time::Duration};
+
+    use super::*;
+
+    #[test]
+    #[expect(
+        clippy::await_holding_lock,
+        reason = "the test holds the writer lock to prove publishing leaves the runtime worker free"
+    )]
+    fn publishing_a_captured_baseline_never_blocks_the_runtime_worker() {
+        let (done, finished) = mpsc::channel();
+        std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            runtime.block_on(async {
+                let database =
+                    sage_acp_store::test_database::open_database(Path::new(":memory:")).unwrap();
+                let (session, key) = ("session-blocking-publish", "intent-blocking-publish");
+                let writer = database.connection();
+                spawn_background_capture(&database, session, key, async {
+                    BaselineCapture::Unsupported
+                });
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                assert!(is_background_capture_active(session, key));
+                drop(writer);
+                while is_background_capture_active(session, key) {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            });
+            done.send(()).unwrap();
+        });
+        finished
+            .recv_timeout(sage_test_support::test_wait::BUDGET)
+            .expect("the baseline publish must run off the runtime worker and then finish");
     }
 }

@@ -12,7 +12,7 @@ use sage_domain::{
     file_operations::{FileRenameOutcome, RenameProjectFileRequest, RenameProjectFileResult},
     resource::ResourceRef,
 };
-use sage_workbench_store::file_operations::{
+use sage_workbench_store::{
     FileRenameKind, execute_file_rename_blocking, recover_file_rename_effect_unknown,
 };
 use sage_workspace::file_rename::{FileRenameCommit, FileRenameMarker};

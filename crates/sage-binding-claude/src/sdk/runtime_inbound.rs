@@ -7,7 +7,7 @@ use super::super::{
 use super::{
     ActiveSdkSession, ActiveTurn, ClaudeSdkRuntime, SdkBridge, sdk_capabilities, sdk_frame,
 };
-use sage_acp_core::adapter::{
+use sage_acp_core::{
     AdapterBatch, AdapterBatchBuilder, AdapterEgress, AdapterEvent, AdapterRuntimeError,
     EgressToken, ResourceMapper,
 };

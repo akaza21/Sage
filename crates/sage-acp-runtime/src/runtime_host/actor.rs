@@ -1,7 +1,7 @@
 use std::{sync::Arc, time::Instant};
 
 use sage_acp_protocol::scheduler::RuntimeOwner;
-use sage_acp_store::store::AdapterTurnCursor;
+use sage_acp_store::AdapterTurnCursor;
 
 #[path = "actor_close.rs"]
 mod actor_close;
@@ -148,7 +148,7 @@ impl<E: RuntimeEngine> Actor<E> {
         self.settle_pending_steer(HostError::Closed);
         let _ = self
             .engine
-            .shutdown(Instant::now() + sage_acp_core::process::graceful_exit::close_budget());
+            .shutdown(Instant::now() + sage_acp_core::close_budget());
     }
 
     fn dispatch(

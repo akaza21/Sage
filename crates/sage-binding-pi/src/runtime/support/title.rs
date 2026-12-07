@@ -1,5 +1,5 @@
 use super::super::PiRuntime;
-use sage_acp_core::adapter::{AdapterEgress, AdapterRuntimeError};
+use sage_acp_core::{AdapterEgress, AdapterRuntimeError};
 
 impl PiRuntime {
     pub(in crate::runtime) fn begin_title_request(

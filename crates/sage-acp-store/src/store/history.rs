@@ -119,7 +119,7 @@ fn load_page(
         session_config: None,
         restored_session_config: None,
         session_config_notice: None,
-        goal: sage_acp_core::goal::GoalState::Unsupported,
+        goal: sage_acp_core::GoalState::Unsupported,
         // Counted as set: the service sets it after the history is sized.
         usage: true,
         session_surface: None,
@@ -155,7 +155,7 @@ fn load_page(
         session_config: None,
         restored_session_config: None,
         session_config_notice: None,
-        goal: sage_acp_core::goal::GoalState::Unsupported,
+        goal: sage_acp_core::GoalState::Unsupported,
         usage: false,
         session_surface: None,
         project_id,

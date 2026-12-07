@@ -2,7 +2,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use super::StoreError;
 
-pub type ChatIntentSnapshotRow = (
+pub(crate) type ChatIntentSnapshotRow = (
     i64,
     i64,
     Option<String>,

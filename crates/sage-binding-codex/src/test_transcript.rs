@@ -1,6 +1,6 @@
 use super::child_transcript::{ChildTranscriptError, normalize_turns_page};
-use sage_acp_core::adapter::ResourceMapper;
-use sage_acp_core::goal::NativeTurnsPage;
+use sage_acp_core::NativeTurnsPage;
+use sage_acp_core::ResourceMapper;
 use sage_acp_protocol::codex_protocol::ChildTranscriptSnapshot;
 
 pub fn child_snapshot(page: NativeTurnsPage, child: &str, parent: &str) -> ChildTranscriptSnapshot {

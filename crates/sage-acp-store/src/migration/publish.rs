@@ -9,7 +9,7 @@ use super::{
     paths::MigrationPaths,
     platform::rename_synced,
 };
-use sage_db::files::remove_synced;
+use sage_core::files::remove_synced;
 
 pub(super) fn recover_or_publish(paths: &MigrationPaths) -> AppResult<bool> {
     if !paths.replacement_manifest.exists() {

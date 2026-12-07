@@ -5,11 +5,12 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::state::AppState;
 use sage_acp_protocol::scheduler::RuntimeOwner;
-use sage_acp_store::{projection::BrowserOperationProjection, store::browser_operations};
+use sage_acp_store::{
+    BrowserOperationProjection, finish_browser_operation, start_browser_operation,
+};
 use sage_browser::{
-    BrowserAction, BrowserCommand, BrowserFailure, BrowserRequest, BrowserResponse, BrowserResult,
-    mcp::{BrowserMcpError, BrowserOperationObserver},
-    redact_console,
+    BrowserAction, BrowserCommand, BrowserFailure, BrowserMcpError, BrowserOperationObserver,
+    BrowserRequest, BrowserResponse, BrowserResult, redact_console,
 };
 use sage_core::limits::BROWSER_LIMITS;
 
@@ -94,7 +95,7 @@ impl BrowserOperationObserver for ServiceBrowserOperationObserver {
             .database()
             .write_connection()
             .map_err(|_| BrowserMcpError::Unavailable)?;
-        browser_operations::start(&mut connection, self.owner.runtime_epoch, &record)
+        start_browser_operation(&mut connection, self.owner.runtime_epoch, &record)
             .map_err(|_| BrowserMcpError::Unavailable)?;
         drop(connection);
         self.emit(&record);
@@ -124,7 +125,7 @@ impl BrowserOperationObserver for ServiceBrowserOperationObserver {
             .database()
             .write_connection()
             .map_err(|_| BrowserMcpError::OutcomeUnknown)?;
-        browser_operations::finish(&mut connection, &record)
+        finish_browser_operation(&mut connection, &record)
             .map_err(|_| BrowserMcpError::OutcomeUnknown)?;
         drop(connection);
         self.emit(&record);

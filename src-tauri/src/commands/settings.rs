@@ -19,10 +19,8 @@ pub(crate) mod title_preferences;
 pub(crate) mod voice;
 
 use crate::state::AppState;
-use sage_workbench_store::settings_store::{
-    EditorSettings, SessionAccessModes, SettingsStore, UiAppearance,
-};
-use sage_workbench_store::workbench::persistence::store::WorkbenchStore;
+use sage_workbench_store::WorkbenchStore;
+use sage_workbench_store::{EditorSettings, SessionAccessModes, SettingsStore, UiAppearance};
 
 pub(crate) async fn run_settings<T, E>(
     settings: SettingsStore,
@@ -59,8 +57,8 @@ pub(crate) async fn set_terminal_dock_visible(
 #[tauri::command]
 pub(crate) async fn set_workbench_layout(
     state: State<'_, AppState>,
-    layout: sage_workbench_store::settings_store::WorkbenchLayout,
-) -> Result<sage_workbench_store::settings_store::WorkbenchLayout, String> {
+    layout: sage_workbench_store::WorkbenchLayout,
+) -> Result<sage_workbench_store::WorkbenchLayout, String> {
     run_settings(state.settings.clone(), move |settings| {
         settings.set_workbench_layout(layout)
     })
@@ -135,14 +133,11 @@ pub(crate) async fn get_ui_appearance(state: State<'_, AppState>) -> Result<UiAp
     run_settings(state.settings.clone(), |settings| settings.ui_appearance()).await
 }
 
-pub(crate) fn apply_window_theme(
-    window: &tauri::Window,
-    theme: sage_workbench_store::settings_store::UiTheme,
-) {
+pub(crate) fn apply_window_theme(window: &tauri::Window, theme: sage_workbench_store::UiTheme) {
     let native = match theme {
-        sage_workbench_store::settings_store::UiTheme::Dark => Some(tauri::Theme::Dark),
-        sage_workbench_store::settings_store::UiTheme::Light => Some(tauri::Theme::Light),
-        sage_workbench_store::settings_store::UiTheme::System => None,
+        sage_workbench_store::UiTheme::Dark => Some(tauri::Theme::Dark),
+        sage_workbench_store::UiTheme::Light => Some(tauri::Theme::Light),
+        sage_workbench_store::UiTheme::System => None,
     };
     let _ = window.set_theme(native);
 }

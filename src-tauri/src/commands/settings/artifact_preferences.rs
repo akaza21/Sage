@@ -1,7 +1,7 @@
 use tauri::State;
 
 use crate::state::AppState;
-use sage_workbench_store::settings_store::ArtifactPreferences;
+use sage_workbench_store::ArtifactPreferences;
 
 #[tauri::command]
 pub(crate) async fn get_artifact_preferences(

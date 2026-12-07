@@ -1,6 +1,9 @@
-use crate::adapter_pump::{DurableAdapterEvent, PumpIntent, PumpJournalError, TurnScope};
+use crate::{
+    adapter_pump::DurableAdapterEvent, adapter_pump::PumpJournalError, adapter_pump::TurnScope,
+};
+use sage_acp_core::PumpIntent;
 use sage_acp_protocol::intent::NormalizedPayload;
-use sage_acp_store::store::{
+use sage_acp_store::{
     AdapterInboundBatchCommand, AdapterInboundEvent, AdapterStoreOwner, ItemIngressCommand,
 };
 use sage_core::limits::LIMITS;
@@ -13,8 +16,9 @@ mod permission;
 
 use bytes::owner_bytes;
 pub(super) use bytes::scope_heap_bytes;
-use hashing::CountingDigest;
-pub(super) use hashing::{digest, hex};
+#[cfg(test)]
+pub(super) use hashing::verify_count;
+pub(super) use hashing::{digest, hex, verify_payload};
 
 pub(super) fn build_command(
     intent: &PumpIntent,
@@ -90,8 +94,27 @@ fn event_bytes(
         DurableAdapterEvent::Item {
             scope,
             external_item_id,
+            payload_digest,
+            encoded_payload: Some(encoded),
+            ..
+        } => {
+            verify_scope(intent, scope)?;
+            if encoded.digest() != payload_digest
+                || encoded.len() > LIMITS.wire.normalized_item_bytes as usize
+            {
+                return Err(PumpJournalError::Rejected);
+            }
+            Ok(scope_heap_bytes(scope)
+                + external_item_id.as_str().len()
+                + payload_digest.len()
+                + encoded.len())
+        }
+        DurableAdapterEvent::Item {
+            scope,
+            external_item_id,
             payload,
             payload_digest,
+            encoded_payload: None,
             ..
         }
         | DurableAdapterEvent::RuntimePayload {
@@ -234,8 +257,10 @@ fn convert(event: DurableAdapterEvent) -> Result<AdapterInboundEvent, PumpJourna
             tool_state,
             payload,
             payload_digest,
+            encoded_payload,
             now_millis,
         } => AdapterInboundEvent::Item(ItemIngressCommand {
+            encoded_payload,
             project_id: scope.project_id,
             chat_id: scope.chat_id,
             session_id: scope.session_id,
@@ -273,7 +298,7 @@ fn convert(event: DurableAdapterEvent) -> Result<AdapterInboundEvent, PumpJourna
             output_tokens,
             context_window,
             now_millis,
-        } => AdapterInboundEvent::UsageSnapshot(sage_acp_store::store::TurnUsageSnapshotCommand {
+        } => AdapterInboundEvent::UsageSnapshot(sage_acp_store::TurnUsageSnapshotCommand {
             input_tokens,
             output_tokens,
             context_window,
@@ -289,7 +314,7 @@ fn convert(event: DurableAdapterEvent) -> Result<AdapterInboundEvent, PumpJourna
             model_id,
             provider_id,
             now_millis,
-        } => AdapterInboundEvent::TurnSpend(sage_acp_store::store::TurnSpendCommand {
+        } => AdapterInboundEvent::TurnSpend(sage_acp_store::TurnSpendCommand {
             input_tokens,
             output_tokens,
             cache_read_tokens,
@@ -315,7 +340,7 @@ fn convert(event: DurableAdapterEvent) -> Result<AdapterInboundEvent, PumpJourna
             old_text,
             new_text,
             now_millis,
-        } => AdapterInboundEvent::FilePair(sage_acp_store::store::FilePairCommand {
+        } => AdapterInboundEvent::FilePair(sage_acp_store::FilePairCommand {
             project_id: scope.project_id,
             chat_id: scope.chat_id,
             session_id: scope.session_id,
@@ -336,6 +361,7 @@ fn convert(event: DurableAdapterEvent) -> Result<AdapterInboundEvent, PumpJourna
             payload_digest,
             now_millis,
         } => AdapterInboundEvent::Item(ItemIngressCommand {
+            encoded_payload: None,
             project_id: scope.project_id,
             chat_id: scope.chat_id,
             session_id: scope.session_id,
@@ -364,16 +390,6 @@ pub(super) fn verify_scope(intent: &PumpIntent, scope: &TurnScope) -> Result<(),
     } else {
         Err(PumpJournalError::Rejected)
     }
-}
-
-pub(super) fn verify_payload(
-    payload: &NormalizedPayload,
-    expected_digest: &str,
-) -> Result<usize, PumpJournalError> {
-    let mut sink = CountingDigest::default();
-    serde_json::to_writer(&mut sink, payload).map_err(|_| PumpJournalError::Rejected)?;
-    sink.matched(expected_digest)
-        .ok_or(PumpJournalError::Rejected)
 }
 
 fn runtime_lifecycle(

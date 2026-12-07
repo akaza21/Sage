@@ -18,7 +18,7 @@ impl Drop for Pi {
 }
 impl Pi {
     fn start(
-        launch: &sage_acp_core::harness_discovery::DiscoveredPiLaunch,
+        launch: &sage_acp_core::DiscoveredPiLaunch,
         root: &std::path::Path,
         profile: &std::path::Path,
         bridge: PathBuf,
@@ -106,8 +106,7 @@ impl Pi {
 )]
 fn installed_pi_discovers_commands_and_gates_extension_execution_in_both_modes() {
     let _serial = sage_test_support::test_wait::serial_process_guard();
-    let sage_acp_core::harness_discovery::PiLaunchDiscovery::Present(launch) =
-        sage_acp_core::harness_discovery::discover_pi_launch()
+    let sage_acp_core::PiLaunchDiscovery::Present(launch) = sage_acp_core::discover_pi_launch()
     else {
         panic!("Pi must be installed")
     };
@@ -208,15 +207,11 @@ fn installed_pi_discovers_commands_and_gates_extension_execution_in_both_modes()
                 for &prompt_text in prompts {
                     let prompt = j
                         .runtime
-                        .command(AdapterCommand::Prompt {
-                            prompt: Prompt::new("prompt", prompt_text).unwrap(),
-                            client_message_id: RequiredText::new(
-                                "client",
-                                format!("native-{scenario}-{prompt_text}"),
-                            )
-                            .unwrap(),
-                            access_mode: mode,
-                        })
+                        .command(sage_acp_core::test_support::prompt_command(
+                            prompt_text,
+                            format!("native-{scenario}-{prompt_text}"),
+                            mode,
+                        ))
                         .unwrap();
                     pi.send(deliver(&mut j.runtime, prompt));
                     let mut cards = 0;

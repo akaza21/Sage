@@ -1,6 +1,6 @@
 use std::{
     fs,
-    io::{self, Read, Write},
+    io::{self, Write},
     path::PathBuf,
     sync::Arc,
 };
@@ -56,12 +56,8 @@ impl KeyFile {
             return Ok(None);
         };
         let identity = FileIdentity::of(&file)?;
-        let mut wrapped = Vec::new();
-        file.take(MAX_WRAPPED_KEY_BYTES + 1)
-            .read_to_end(&mut wrapped)?;
-        if wrapped.len() as u64 > MAX_WRAPPED_KEY_BYTES {
-            return Err(VaultError::KeyLost);
-        }
+        let wrapped = sage_core::bounded_read::read_capped(file, MAX_WRAPPED_KEY_BYTES)?
+            .ok_or(VaultError::KeyLost)?;
         let key = self.protector.unprotect(&wrapped)?;
         let key = VaultKey::from_bytes(&key).ok_or(VaultError::KeyLost)?;
         Ok(Some(LoadedKey {

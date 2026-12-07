@@ -6,23 +6,23 @@ mod types;
 
 use std::sync::{Arc, atomic::AtomicU64};
 
-use crate::fixture::FixtureAdapter;
+use sage_acp_core::ActivationMode;
 use sage_acp_core::{
-    characterization_observation::CharacterizationObservationEvent,
-    process::{PlatformSupervisor, TreeCapacityPool, monotonic_tick},
-    resource_mapper::NativeResourceMapper,
+    CharacterizationObservationEvent, NativeResourceMapper, PlatformSupervisor, TreeCapacityPool,
+    monotonic_tick,
 };
 use sage_acp_protocol::{intent::ExternalId, scheduler::RuntimeOwner};
 use sage_acp_runtime::{
-    ActivationIntent, ActivationMode, ActivationProcessDriver, ActivationPump,
-    CoordinatorActivationJournal, DriverClock, DriverMailbox, FirstTurnWorkerContext,
-    HostCancelIntent, HostCloseIntent, HostOutcome, HostPromptIntent, LiveRunnerHandle,
-    LiveRuntimeEngine, ProcessLivePort, RuntimeHost, SendCoordinator, SystemDriverClock,
+    ActivationIntent, ActivationProcessDriver, ActivationPump, CoordinatorActivationJournal,
+    DriverClock, DriverMailbox, FirstTurnWorkerContext, HostCancelIntent, HostCloseIntent,
+    HostOutcome, HostPromptIntent, LiveRunnerHandle, LiveRuntimeEngine, ProcessLivePort,
+    RuntimeHost, SendCoordinator, SystemDriverClock,
 };
-use sage_acp_store::store::{
+use sage_acp_store::{
     ActivateSessionCommand, CloseSessionCommand, PrepareTurnCommand, SessionMutation,
     StartSessionCommand,
 };
+use sage_test_fixtures::FixtureAdapter;
 
 use super::AcpService;
 use observation::ObservedStdin;
@@ -310,14 +310,13 @@ impl AcpService {
     pub fn send_characterization(
         &self,
         command: PrepareTurnCommand,
-    ) -> Result<HostOutcome, sage_acp_core::prompt_send::PromptSendError<CharacterizationError>>
-    {
+    ) -> Result<HostOutcome, sage_acp_core::PromptSendError<CharacterizationError>> {
         let owner = command_owner(&command);
         self.lane_at(0)
             .runtime
             .for_owner(&owner)
             .map_err(map_slot)
-            .map_err(sage_acp_core::prompt_send::PromptSendError::not_started)?
+            .map_err(sage_acp_core::PromptSendError::not_started)?
             .send(HostPromptIntent {
                 command,
                 access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,

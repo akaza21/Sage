@@ -689,13 +689,7 @@ fn oversized_message_is_rejected_without_a_partial_turn() {
 }
 
 fn layout(snapshot: &sage_domain::project::BootstrapSnapshot) -> ProjectLayoutRequest {
-    ProjectLayoutRequest {
-        project_id: snapshot.project.as_ref().unwrap().id.clone(),
-        tabs: snapshot.tabs.clone(),
-        active_tab_id: snapshot.active_tab_id.clone(),
-        selected_root_id: snapshot.selected_root_id.clone(),
-        selected_resource: snapshot.selected_resource.clone(),
-    }
+    crate::test_support::layout_request_from_snapshot(snapshot)
 }
 
 fn assert_ledgers_exact(connection: &rusqlite::Connection) {

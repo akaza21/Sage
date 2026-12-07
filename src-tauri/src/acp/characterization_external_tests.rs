@@ -8,7 +8,8 @@ use crate::{
     },
     state::AppState,
 };
-use sage_acp_core::process::TreeCapacityPool;
+use sage_acp_core::Prompt;
+use sage_acp_core::TreeCapacityPool;
 use sage_acp_protocol::{
     contract::{ClientIntentId, ProjectGeneration, RuntimeEpoch, SageChatId, SageProjectId},
     intent::BindingId,
@@ -17,18 +18,12 @@ use sage_acp_protocol::{
 };
 use sage_acp_runtime::HostState;
 use sage_acp_service::{
-    ipc::{
-        ActivateAcpSessionRequest, CancelAcpTurnRequest, CloseAcpSessionRequest,
-        GetAcpChatPageRequest, SendAcpTurnRequest, StartAcpSessionRequest,
-    },
-    service::{
-        CHARACTERIZATION_BINDING_ID, CharacterizationArtifact, CharacterizationBinding,
-        CharacterizationCase, CharacterizationError,
-    },
-    transcript_quote::Prompt,
+    ActivateAcpSessionRequest, CHARACTERIZATION_BINDING_ID, CancelAcpTurnRequest,
+    CharacterizationArtifact, CharacterizationBinding, CharacterizationCase, CharacterizationError,
+    CloseAcpSessionRequest, GetAcpChatPageRequest, SendAcpTurnRequest, StartAcpSessionRequest,
 };
-use sage_acp_store::projection::{ItemContent, TextRole};
-use sage_workbench_store::project_registry::create::ProjectCreateStore;
+use sage_acp_store::{ItemContent, TextRole};
+use sage_workbench_store::ProjectCreateStore;
 
 struct FixtureDeadline(Instant);
 
@@ -101,7 +96,12 @@ fn characterization_cold_cycle_observes_output_then_cancels_and_converges() {
     run(CharacterizationCase::ColdCycle, TurnState::Cancelled);
 }
 
+static GLOBAL_POOL_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn run(case: CharacterizationCase, expected_terminal: TurnState) {
+    let _serial = GLOBAL_POOL_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let deadline = FixtureDeadline::new();
         let temp_root = TempRoot::new("sage-characterization-commands");

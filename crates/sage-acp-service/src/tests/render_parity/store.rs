@@ -3,12 +3,12 @@ use serde_json::{Map, Value, json};
 use super::Fact;
 use sage_acp_protocol::{
     contract::{
-        ClientIntentId, EntityRevision, RequiredText, RuntimeEpoch, SageAgentSessionId, SageChatId,
-        SageProjectId, SageTurnId, SchemaVersionV1,
+        ClientIntentId, EntityRevision, RuntimeEpoch, SageAgentSessionId, SageChatId,
+        SageProjectId, SageTurnId,
     },
-    intent::{CapabilitySnapshotV1, ExternalId},
+    intent::ExternalId,
 };
-use sage_acp_store::store::{
+use sage_acp_store::{
     AdapterInboundBatchCommand, AdapterInboundEvent, AdapterStoreOwner, BeginCancelCommand,
     FilePairCommand, ItemIngressCommand, StoreError, TurnMutationCommand,
     apply_adapter_inbound_batch, begin_cancel, hex_digest, load_chat_page,
@@ -34,39 +34,11 @@ struct Store {
 
 impl Store {
     fn new() -> Self {
-        let (connection, _) =
-            sage_acp_store::migration::open_or_migrate(std::path::Path::new(":memory:"))
-                .expect("migrated store")
-                .into_parts();
-        let capabilities = serde_json::to_string(&CapabilitySnapshotV1 {
-            schema_version: SchemaVersionV1,
-            protocol_version: RequiredText::new("protocol", "1").unwrap(),
-            new_session: true,
-            resume_session: false,
-            load_session: false,
-            close_session: true,
-            prompt: true,
-            cancel: true,
-            rewind: sage_acp_protocol::intent::RewindCapability::latest_fork(false),
-            native_session_compact: false,
-            native_session_import: false,
-            native_review: false,
-            native_background_terminals: false,
-            background_task_output_read: false,
-            goal: Default::default(),
-            active_turn_steer: false,
-            child_conversation_projection: false,
-            child_transcript_read: false,
-            permission_reject_reason: false,
-            model_change_during_turn: false,
-            collaboration_event_projection: false,
-            multi_root_extension_schema_id: None,
-            model_count: 0,
-            prompt_resources: false,
-            prompt_images: false,
-            config_count: 0,
-        })
-        .unwrap();
+        let (connection, _) = sage_acp_store::open_or_migrate(std::path::Path::new(":memory:"))
+            .expect("migrated store")
+            .into_parts();
+        let capabilities =
+            serde_json::to_string(&sage_acp_core::test_support::default_capabilities()).unwrap();
         connection
             .execute_batch(&SETUP.replace("{capabilities}", &capabilities))
             .expect("parity owner");
@@ -103,6 +75,7 @@ impl Store {
         let json = serde_json::to_string(&payload).expect("payload json");
         let owner = &self.owner;
         AdapterInboundEvent::Item(ItemIngressCommand {
+            encoded_payload: None,
             project_id: owner.project_id.clone(),
             chat_id: owner.chat_id.clone(),
             session_id: owner.session_id.clone(),

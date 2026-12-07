@@ -1,10 +1,4 @@
-pub use sage_core::artifacts::{
-    ArtifactAnnotation, ArtifactKind, ArtifactRecord, ArtifactSummary, ArtifactVersionSummary,
-    CreateAnnotationInput, CreateArtifactInput, MAX_ANNOTATION_ANCHOR_BYTES,
-    MAX_ANNOTATION_COMMENT_BYTES, MAX_ANNOTATION_QUOTE_BYTES, MAX_ANNOTATIONS_PER_ARTIFACT,
-    MAX_ARTIFACT_ID_BYTES, MAX_ARTIFACTS_PER_CHAT, MAX_CONTENT_BYTES, MAX_SEGMENT_BYTES,
-    MAX_SUMMARY_BYTES, MAX_TITLE_BYTES, MAX_VERSIONS_PER_ARTIFACT, UpdateArtifactInput,
-};
+use sage_core::artifacts::{MAX_ARTIFACT_ID_BYTES, MAX_CONTENT_BYTES};
 use sage_core::error::{AppError, AppResult};
 
 pub(crate) fn validate_path_segment(label: &str, value: &str, max_bytes: usize) -> AppResult<()> {

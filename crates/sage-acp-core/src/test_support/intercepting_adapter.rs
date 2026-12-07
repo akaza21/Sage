@@ -52,6 +52,9 @@ impl<A: HarnessAdapter> HarnessAdapter for InterceptingAdapter<A> {
     fn command_catalog_path(&self, frame: &Frame) -> CommandWirePath {
         self.inner.command_catalog_path(frame)
     }
+    fn decode_ingress(&self, frame: &Frame) -> Result<serde_json::Value, StructuralError> {
+        self.inner.decode_ingress(frame)
+    }
     fn validate_ingress(&self, frame: &Frame) -> Result<(), StructuralError> {
         self.inner.validate_ingress(frame)
     }

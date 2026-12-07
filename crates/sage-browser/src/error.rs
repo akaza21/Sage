@@ -72,23 +72,25 @@ pub enum NavigationError {
     Unavailable(&'static str),
 }
 
-#[derive(Debug, thiserror::Error)]
-pub enum PinnedAppError {
-    #[error("{0}")]
-    Invalid(&'static str),
-    #[error("pinned app limit ({0}) reached")]
-    LimitReached(usize),
-    #[error("at most {0} pinned apps can stay keep-alive")]
-    KeepAliveLimitReached(usize),
-    #[error("{0}")]
-    Database(#[from] rusqlite::Error),
-    #[error("{0}")]
-    LockPoisoned(String),
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{0}")]
-pub struct PopupSettleError(pub String);
+pub enum PopupSettleError {
+    #[error("{0}")]
+    Prepare(String),
+    #[error("popup tab unavailable")]
+    TabUnavailable,
+    #[error("popup request expired")]
+    RequestExpired,
+    #[error("deferral already completed")]
+    DeferralCompleted,
+    #[error("popup attach did not run on the main thread")]
+    OffMainThread,
+    #[error("CoreWebView2 failed: {0}")]
+    CoreWebView(String),
+    #[error("SetNewWindow failed: {0}")]
+    SetNewWindow(String),
+    #[error("{0}")]
+    Platform(String),
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum SitePermissionStoreError {

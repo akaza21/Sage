@@ -6,7 +6,7 @@ use super::{
     BrowserState, BrowserTabs, page_controls::browser_hide, platform,
     platform::BrowserPlatformBridge,
 };
-use sage_browser::visibility::PageVisibility;
+use sage_browser::PageVisibility;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum PlacementGrid {

@@ -39,7 +39,7 @@ impl Lane<'_> {
         owner: RuntimeOwner,
     ) -> Result<(), CodexSessionError> {
         let host = self.arm_native_end(&owner)?;
-        let deadline = Instant::now() + sage_acp_core::process::graceful_exit::close_budget();
+        let deadline = Instant::now() + sage_acp_core::close_budget();
         match host.shutdown_recovery_before(deadline) {
             Ok(Some(token)) => match self.shutdown_runtime_after_token(owner.clone(), token) {
                 Ok(()) => self.finish_native_end(&owner, &host),

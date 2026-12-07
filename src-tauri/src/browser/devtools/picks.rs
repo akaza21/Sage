@@ -23,13 +23,9 @@ use super::oopif_native::{
     self, call_session_async, enable_session_inspect_async, event_session_id,
     parse_attached_target, parse_detached_session,
 };
-use sage_browser::devtools::cdp_port::{
-    inspect::{
-        HIDE_OUTLINE, box_bounds, box_model_params, hovered_node, quads_bounds,
-        shifted_outline_params,
-    },
-    oopif::{content_origin, oopif_chain},
-    select::inspected_node,
+use sage_browser::{
+    HIDE_OUTLINE, box_bounds, box_model_params, content_origin, hovered_node, inspected_node,
+    oopif_chain, quads_bounds, shifted_outline_params,
 };
 
 const PICK: &str = "Overlay.inspectNodeRequested";

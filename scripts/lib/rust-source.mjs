@@ -54,14 +54,107 @@ export function maskRustLiteralsAndComments(source) {
   return masked;
 }
 
-// `cfg(test)` or `cfg(all(test, ...))`: both compile only under test.
-const CFG_TEST = String.raw`#\s*\[\s*cfg\s*\(\s*(?:test|all\s*\(\s*test\b[^\]]*\))\s*\)\s*\]`;
+// Cargo features that only test and fixture builds enable: release builds
+// never turn them on (scripts/cargo-test-support-policy.mjs and
+// scripts/cargo-feature-policy.mjs keep them out of production defaults).
+const TEST_GATE_FEATURES = new Set(["test-support", "fixture", "acp-fixture"]);
+
+const CFG_TOKEN =
+  /\s*(?:([A-Za-z_][A-Za-z0-9_]*)|"((?:\\.|[^"\\])*)"|([(),=]))/uy;
+
+function tokenizeCfg(text) {
+  const tokens = [];
+  let index = 0;
+  while (index < text.length) {
+    CFG_TOKEN.lastIndex = index;
+    const match = CFG_TOKEN.exec(text);
+    if (!match) {
+      if (/^\s*$/u.test(text.slice(index))) break;
+      return null;
+    }
+    if (match[1] !== undefined) tokens.push({ ident: match[1] });
+    else if (match[2] !== undefined) tokens.push({ string: match[2] });
+    else tokens.push({ punct: match[3] });
+    index = CFG_TOKEN.lastIndex;
+  }
+  return tokens;
+}
+
+const FALSE = 0;
+const UNKNOWN = 1;
+const TRUE = 2;
+
+// Evaluates a cfg predicate in Kleene logic with every test gate (`test` and
+// the TEST_GATE_FEATURES) off and every other option unknown. FALSE means the
+// gated code compiles only in test or fixture builds.
+function evaluateCfgTokens(tokens) {
+  let index = 0;
+  function predicate() {
+    const head = tokens[index];
+    if (!head?.ident) throw new Error("cfg: expected identifier");
+    index += 1;
+    if (tokens[index]?.punct === "=") {
+      index += 1;
+      const value = tokens[index];
+      if (value?.string === undefined) throw new Error("cfg: expected string");
+      index += 1;
+      return head.ident === "feature" && TEST_GATE_FEATURES.has(value.string)
+        ? FALSE
+        : UNKNOWN;
+    }
+    if (tokens[index]?.punct !== "(") {
+      return head.ident === "test" ? FALSE : UNKNOWN;
+    }
+    index += 1;
+    const values = [];
+    while (tokens[index]?.punct !== ")") {
+      values.push(predicate());
+      if (tokens[index]?.punct === ",") index += 1;
+      else if (tokens[index]?.punct !== ")") throw new Error("cfg: bad list");
+    }
+    index += 1;
+    if (head.ident === "all") return Math.min(TRUE, ...values);
+    if (head.ident === "any") return Math.max(FALSE, ...values);
+    if (head.ident === "not" && values.length === 1) return TRUE - values[0];
+    return UNKNOWN;
+  }
+  const result = predicate();
+  if (index !== tokens.length) throw new Error("cfg: trailing tokens");
+  return result;
+}
+
+// True when a cfg predicate (the text inside `cfg(...)`) holds only in test
+// or fixture builds: `test`, `any(test, feature = "test-support")`,
+// `feature = "fixture"`, `all(windows, feature = "fixture")`, and so on.
+export function isTestOnlyCfgPredicate(text) {
+  const tokens = tokenizeCfg(text);
+  if (!tokens || tokens.length === 0) return false;
+  try {
+    return evaluateCfgTokens(tokens) === FALSE;
+  } catch {
+    return false;
+  }
+}
+
+const CFG_ATTRIBUTE = /^#\s*!?\s*\[\s*cfg\s*\(([\s\S]*)\)\s*\]$/u;
+
+// True for a `#[cfg(...)]` or `#![cfg(...)]` attribute whose predicate is
+// test-only. `cfg_attr` and every other attribute return false.
+export function isTestOnlyCfgAttribute(attribute) {
+  const predicate = CFG_ATTRIBUTE.exec(attribute.trim())?.[1];
+  return predicate !== undefined && isTestOnlyCfgPredicate(predicate);
+}
+
 const ATTRIBUTE = String.raw`#\s*\[[^\]]*\]`;
 const VISIBILITY = String.raw`(?:pub(?:\s*\([^)]*\))?\s+)?`;
-const TEST_ITEM = new RegExp(
-  `${CFG_TEST}\\s*(?:${ATTRIBUTE}\\s*)*${VISIBILITY}(?:unsafe\\s+|async\\s+|const\\s+|extern\\s+)*(?:(?:mod|fn|struct|enum|union|impl|trait|type|const|static|use)\\b|macro_rules!)`,
+const ATTRIBUTED_ITEM = new RegExp(
+  `((?:${ATTRIBUTE}\\s*)+)${VISIBILITY}(?:unsafe\\s+|async\\s+|const\\s+|extern\\s+)*(?:(?:mod|fn|struct|enum|union|impl|trait|type|const|static|use)\\b|macro_rules!)`,
   "gu",
 );
+
+function attributesIn(text) {
+  return text.match(/#\s*\[[^\]]*\]/gu) ?? [];
+}
 
 // Returns the end offset of the item starting at `start` in masked source:
 // the first `;` outside brackets, or the close of the first top-level brace
@@ -90,16 +183,22 @@ function itemEnd(masked, start) {
   return masked.length;
 }
 
-// Splits Rust source into production and cfg(test) parts. Inline test
-// modules and individually cfg(test)-gated items both count as test code;
-// production code that follows them stays production.
+// Splits Rust source into production and test-only parts. Inline test
+// modules and items gated by a test-only cfg (see isTestOnlyCfgPredicate)
+// count as test code; production code that follows them stays production.
+// Cfg predicates are read from `source`, so pass unmasked source.
 export function splitRustTestItems(source) {
   const masked = maskRustLiteralsAndComments(source);
   let production = "";
   let test = "";
   let previous = 0;
-  for (const match of masked.matchAll(TEST_ITEM)) {
+  for (const match of masked.matchAll(ATTRIBUTED_ITEM)) {
     if (match.index < previous) continue;
+    const attributeText = source.slice(
+      match.index,
+      match.index + match[1].length,
+    );
+    if (!attributesIn(attributeText).some(isTestOnlyCfgAttribute)) continue;
     const end = itemEnd(masked, match.index + match[0].length);
     production += source.slice(previous, match.index);
     test += `\n${source.slice(match.index, end)}`;
@@ -112,14 +211,13 @@ export function splitRustTestItems(source) {
 // Production source with comments and literals masked and cfg(test) items
 // removed, for pattern rules that must not see test-only code.
 export function rustProductionCode(source) {
-  return splitRustTestItems(maskRustLiteralsAndComments(source)).production;
+  return maskRustLiteralsAndComments(splitRustTestItems(source).production);
 }
 
 const DECLARED_MODULE = new RegExp(
   `((?:${ATTRIBUTE}\\s*)*)${VISIBILITY}mod\\s+(?:r#)?(\\w+)\\s*;`,
   "gu",
 );
-const CFG_TEST_ONLY = new RegExp(`^${CFG_TEST}$`, "u");
 const PATH_ATTRIBUTE = /#\s*\[\s*path\s*=\s*"([^"]+)"\s*\]/u;
 
 function topLevelMask(masked) {
@@ -143,7 +241,7 @@ function topLevelMask(masked) {
 }
 
 // Lists the top-level out-of-line modules a file declares (`mod name;`), with
-// the candidate files each may live in and whether the declaration is cfg(test).
+// the candidate files each may live in and whether its cfg is test-only.
 export function declaredRustModules(file, source) {
   const masked = topLevelMask(maskRustLiteralsAndComments(source));
   const relative = file.split(path.sep).join("/");
@@ -159,7 +257,7 @@ export function declaredRustModules(file, source) {
       match.index,
       match.index + match[1].length,
     );
-    const attributes = attributeText.match(/#\s*\[[^\]]*\]/gu) ?? [];
+    const attributes = attributesIn(attributeText);
     const explicitPath = PATH_ATTRIBUTE.exec(attributeText)?.[1];
     const candidates = explicitPath
       ? [path.posix.normalize(path.posix.join(directory, explicitPath))]
@@ -170,9 +268,7 @@ export function declaredRustModules(file, source) {
     modules.push({
       name: match[2],
       candidates,
-      cfgTest: attributes.some((attribute) =>
-        CFG_TEST_ONLY.test(attribute.trim()),
-      ),
+      cfgTest: attributes.some(isTestOnlyCfgAttribute),
     });
   }
   return modules;
@@ -198,11 +294,21 @@ export function rustProductionIsEmpty(source) {
   return production.trim().length === 0;
 }
 
-// `#![cfg(test)]`: CFG_TEST with the inner-attribute `!` after its `#`.
-const INNER_CFG_TEST = new RegExp(`^\\s*#\\s*!${CFG_TEST.slice(1)}`, "mu");
+const INNER_CFG = /^\s*#\s*!\s*\[\s*cfg\s*\([^\]]*\]/gmu;
+
+// True when the file carries a test-only inner `#![cfg(...)]` attribute.
+function hasInnerTestOnlyCfg(source) {
+  const masked = maskRustLiteralsAndComments(source);
+  for (const match of masked.matchAll(INNER_CFG)) {
+    const start = match.index + match[0].indexOf("#");
+    const text = source.slice(start, match.index + match[0].length);
+    if (isTestOnlyCfgAttribute(text)) return true;
+  }
+  return false;
+}
 
 // Returns the set of Rust files (repo-relative, `/`-separated) that compile
-// only for tests: test paths, `#![cfg(test)]` files, files whose production
+// only for tests: test paths, test-only `#![cfg(...)]` files, files whose production
 // part is empty, files declared behind cfg(test), and every module declared
 // below one of those.
 export function rustTestOnlyFiles(sources) {
@@ -227,7 +333,7 @@ export function rustTestOnlyFiles(sources) {
     }
     if (
       isRustTestPath(file) ||
-      INNER_CFG_TEST.test(maskRustLiteralsAndComments(source)) ||
+      hasInnerTestOnlyCfg(source) ||
       rustProductionIsEmpty(source)
     ) {
       testOnly.add(file);

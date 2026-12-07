@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use sage_acp_core::adapter::{
+use sage_acp_core::{
     AdapterBatch, AdapterEgress, AdapterEvent, AdapterRuntimeError, EgressResolution, EgressToken,
 };
 use sage_acp_protocol::{
@@ -9,7 +9,7 @@ use sage_acp_protocol::{
 };
 
 use super::{StandardAcpRuntime, outbound, permission_identity, scoped_permission_id};
-use sage_acp_core::elicitation::{self as codec, Elicitation};
+use sage_acp_core::{ELICITATION_CREATE, Elicitation, accepted, admit, refused};
 
 const MAX_ELICITATIONS: usize = 8;
 
@@ -51,7 +51,7 @@ impl ElicitationIntent {
 impl StandardAcpRuntime {
     pub(super) fn is_elicitation(&self, value: &Value) -> bool {
         self.profile.elicitation
-            && value.get("method").and_then(Value::as_str) == Some(codec::ELICITATION_CREATE)
+            && value.get("method").and_then(Value::as_str) == Some(ELICITATION_CREATE)
     }
 
     pub(super) fn ingest_elicitation(
@@ -78,7 +78,7 @@ impl StandardAcpRuntime {
             && !self.close_pending
             && !self.safety_alerted;
         let params = value.get("params").cloned().unwrap_or(Value::Null);
-        let admitted = codec::admit(
+        let admitted = admit(
             &params,
             session.as_ref().map_or("", ExternalId::as_str),
             turn_running,
@@ -97,7 +97,7 @@ impl StandardAcpRuntime {
                 Some(key) => {
                     self.elicitations.remove(&key);
                 }
-                None => return reply_now(&wire_id, codec::refused(false)),
+                None => return reply_now(&wire_id, refused(false)),
             }
         }
         let mut events = Vec::new();
@@ -159,9 +159,9 @@ impl StandardAcpRuntime {
                 if intent.form.admit(answers).is_err() {
                     return Some(Err(AdapterRuntimeError::UnsupportedCommand));
                 }
-                (Reply::Accepted, codec::accepted(&intent.form, answers))
+                (Reply::Accepted, accepted(&intent.form, answers))
             }
-            PermissionDecision::Deny(_) => (Reply::Declined, codec::refused(true)),
+            PermissionDecision::Deny(_) => (Reply::Declined, refused(true)),
             PermissionDecision::AllowOnce | PermissionDecision::AllowAlways(_) => {
                 return Some(Err(AdapterRuntimeError::UnsupportedCommand));
             }
@@ -178,12 +178,7 @@ impl StandardAcpRuntime {
         if intent.reply != Reply::Pending {
             return Some(Err(AdapterRuntimeError::PermissionIntent));
         }
-        Some(egress(
-            request_id,
-            intent,
-            Reply::Cancelled,
-            codec::refused(false),
-        ))
+        Some(egress(request_id, intent, Reply::Cancelled, refused(false)))
     }
 
     pub(super) fn settle_elicitation(

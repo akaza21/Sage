@@ -35,18 +35,6 @@ impl DevtoolsPort for MutatingPort {
         self.mutate()?;
         Ok("{}".into())
     }
-
-    fn capture(&mut self, _: Option<ViewportRegion>) -> Result<BrowserResult, BrowserFailure> {
-        Err(BrowserFailure::Unavailable)
-    }
-
-    fn matches(
-        &mut self,
-        _: &WaitCondition,
-        _: std::time::Duration,
-    ) -> Result<bool, BrowserFailure> {
-        Ok(false)
-    }
 }
 
 fn mutations(handle: ElementHandle) -> Vec<BrowserCommand> {

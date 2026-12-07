@@ -111,7 +111,7 @@ pub(super) async fn wait_for_closing<T>(
         }
     })
     .await
-    .map_err(|_| sage_browser::teardown::UNCERTAIN_CLOSE_PREFIX.to_owned())?
+    .map_err(|_| sage_browser::UNCERTAIN_CLOSE_PREFIX.to_owned())?
 }
 
 pub(super) fn confirmed_closed<T>(tabs: &BrowserTabs<T>, label: &str) -> bool {
@@ -127,8 +127,7 @@ async fn close_with_retry<Future: std::future::Future<Output = Result<(), String
         match close().await {
             Ok(()) => return Ok(()),
             Err(error)
-                if attempt == 2
-                    || error.starts_with(sage_browser::teardown::UNCERTAIN_CLOSE_PREFIX) =>
+                if attempt == 2 || error.starts_with(sage_browser::UNCERTAIN_CLOSE_PREFIX) =>
             {
                 return Err(error);
             }
@@ -274,7 +273,7 @@ mod tests {
         let attempts = Cell::new(0);
         let result = close_with_retry(|| async {
             attempts.set(attempts.get() + 1);
-            Err(sage_browser::teardown::UNCERTAIN_CLOSE_PREFIX.into())
+            Err(sage_browser::UNCERTAIN_CLOSE_PREFIX.into())
         })
         .await;
         assert!(result.is_err());

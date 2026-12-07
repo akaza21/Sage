@@ -96,7 +96,7 @@ pub fn record(
 }
 
 /// Runs in the caller's transaction.
-pub fn copy(
+pub(crate) fn copy(
     connection: &Connection,
     from: &SageAgentSessionId,
     to: &SageAgentSessionId,

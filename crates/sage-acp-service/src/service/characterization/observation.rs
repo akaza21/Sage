@@ -1,9 +1,9 @@
+use sage_acp_core::EgressTransport;
 use sage_acp_core::{
-    characterization_observation::{CharacterizationObservation, CharacterizationObservationEvent},
-    process::{StdinEndpoint, monotonic_tick},
-    transport::{FrameWriteOutcome, OutboundFrame},
+    CharacterizationObservation, CharacterizationObservationEvent, FrameWriteOutcome,
+    OutboundFrame, StdinEndpoint, monotonic_tick,
 };
-use sage_acp_runtime::{ActivationTransport, EgressTransport, StdinTransport};
+use sage_acp_runtime::{ActivationTransport, StdinTransport};
 
 use super::types::CharacterizationCase;
 

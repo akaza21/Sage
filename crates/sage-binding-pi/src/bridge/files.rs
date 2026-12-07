@@ -92,15 +92,13 @@ fn shell(request: Request) -> Result<Shell, Refusal> {
         return Err(Refusal::TooLarge);
     }
 
-    if command
-        .chars()
-        .any(sage_acp_core::command_summary::is_hidden_format)
+    if command.chars().any(sage_acp_core::is_hidden_format)
         || command.lines().any(|line| line.trim().is_empty())
     {
         return Err(Refusal::Undisplayable);
     }
-    let shown = sage_acp_core::command_summary::sanitize_command_summary(command)
-        .map_err(|_| Refusal::Undisplayable)?;
+    let shown =
+        sage_acp_core::sanitize_command_summary(command).map_err(|_| Refusal::Undisplayable)?;
     Ok(Shell {
         tool_id: request.tool_call_id,
         shown: shown.as_str().to_owned(),

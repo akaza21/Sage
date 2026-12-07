@@ -1,9 +1,9 @@
-pub mod create;
+pub(crate) mod create;
 mod local;
 mod rail;
 pub(crate) use rail::{MAX_RAIL_CHATS, rail_chat_ids};
 use sage_db::error::SqliteResultExt;
-pub mod seed;
+pub(crate) mod seed;
 
 use std::path::{Path, PathBuf};
 
@@ -24,8 +24,6 @@ use sage_project::{
 };
 use sage_workspace::Workspace;
 use uuid::Uuid;
-
-pub use create::project_name;
 
 use self::rail::load_project_list;
 use self::seed::{active_project_in, insert_root};

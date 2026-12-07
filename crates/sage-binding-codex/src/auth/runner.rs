@@ -5,7 +5,7 @@ use crate::{
     NativeAuthUrl, NativeLoginId,
     discovery::{CodexDiscoveryDeadline, CodexDiscoveryRunError, DiscoveryZeroProcess},
 };
-use sage_acp_core::transport::{Frame, FrameWriteOutcome, OutboundFrame};
+use sage_acp_core::{Frame, FrameWriteOutcome, OutboundFrame};
 use sage_core::limits::LIMITS;
 
 use super::{

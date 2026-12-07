@@ -173,6 +173,7 @@ mod tests {
         catalog_capabilities::apply(&mut connection).unwrap();
         turn_usage_limit_reset::apply(&mut connection).unwrap();
         delegation_and_limits::apply(&mut connection).unwrap();
+        item_updated_index::apply(&mut connection).unwrap();
         assert_eq!(retained_rows(&connection), before);
         let migrated = database_fingerprint(&connection).unwrap();
         post_v18::apply(&mut connection).unwrap();

@@ -1,9 +1,6 @@
 use sage_acp_core::{
-    adapter::{
-        AdapterBatch, AdapterBatchBuilder, AdapterEgress, AdapterEvent, AdapterRuntimeError,
-        EgressToken, HeldOutput,
-    },
-    transport::OutboundFrame,
+    AdapterBatch, AdapterBatchBuilder, AdapterEgress, AdapterEvent, AdapterRuntimeError,
+    EgressToken, HeldOutput, OutboundFrame,
 };
 use sage_acp_protocol::declared_test::DeclaredTestCommands;
 
@@ -39,8 +36,8 @@ pub use factory::CodexRuntimeFactory;
 
 pub struct CodexRuntime {
     launch_authority: RuntimeLaunchAuthority,
-    mcp: sage_acp_core::mcp::McpAdmission,
-    artifact_stream: sage_acp_core::artifacts::ArtifactStreamTracker,
+    mcp: sage_acp_core::McpAdmission,
+    artifact_stream: sage_acp_core::ArtifactStreamTracker,
     declared_test_commands: DeclaredTestCommands,
     inner: CodexAdapter,
     next_request_id: u64,
@@ -49,7 +46,7 @@ pub struct CodexRuntime {
     poisoned: bool,
     pending_browser_failure_details: Vec<(String, String, usize)>,
     browser_failure_warning_logged: bool,
-    native_rpc_reply: Option<sage_acp_core::goal::NativeRpcReply>,
+    native_rpc_reply: Option<sage_acp_core::NativeRpcReply>,
     selected_model_id: Option<sage_acp_protocol::intent::ModelId>,
     reported_model_id: Option<sage_acp_protocol::intent::ModelId>,
     selected_model: Option<super::incoming::ModelDescriptor>,
@@ -68,7 +65,7 @@ pub struct CodexRuntime {
     title: Option<title_request::TitleRequest>,
     title_settings: Option<serde_json::Value>,
     title_model_override: Option<String>,
-    refusal_detail: Option<sage_acp_core::adapter::RefusalDetail>,
+    refusal_detail: Option<sage_acp_core::RefusalDetail>,
     last_rejection_note: Option<&'static str>,
 }
 
@@ -170,7 +167,7 @@ impl CodexRuntime {
                 one(AdapterEvent::IgnoredLate)
             }
             IngressDisposition::GoalMutationApplied => {
-                self.native_rpc_reply = Some(sage_acp_core::goal::NativeRpcReply::GoalApplied);
+                self.native_rpc_reply = Some(sage_acp_core::NativeRpcReply::GoalApplied);
                 one(AdapterEvent::IgnoredLate)
             }
             IngressDisposition::UsageUpdated(bucket) => self.usage_pushed(bucket, request_digest),
@@ -182,7 +179,7 @@ impl CodexRuntime {
             }
             IngressDisposition::Terminals(reply) => {
                 self.native_rpc_reply =
-                    Some(reply.unwrap_or(sage_acp_core::goal::NativeRpcReply::Rejected));
+                    Some(reply.unwrap_or(sage_acp_core::NativeRpcReply::Rejected));
                 one(AdapterEvent::IgnoredLate)
             }
             IngressDisposition::SettingsUpdated { model, effort } => {

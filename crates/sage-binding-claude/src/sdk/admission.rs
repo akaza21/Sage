@@ -6,14 +6,10 @@ use std::{
 
 use sha2::{Digest, Sha256};
 
-use sage_acp_core::harness_discovery::InstalledHarness;
+use sage_acp_core::InstalledHarness;
 use sage_acp_core::{
-    process::{ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec},
-    {
-        adapter::AdapterRuntimeError,
-        native_launch::{contained_launch_spec, digest_identity, hex, present_environment},
-        release_version::ReleaseVersion,
-    },
+    AdapterRuntimeError, ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec,
+    ReleaseVersion, contained_launch_spec, digest_identity, hex, present_environment,
 };
 use sage_domain::harness::{HarnessCharacterisation, HarnessUnavailableReason};
 
@@ -88,7 +84,7 @@ pub struct AdmittedClaudeSdkBinding {
     binding_digest: [u8; 32],
     binding_digest_hex: String,
     #[cfg(all(windows, feature = "fixture", debug_assertions))]
-    fixture: Option<sage_acp_core::fixture_selection::FixtureSelection>,
+    fixture: Option<sage_acp_core::FixtureSelection>,
 }
 
 fn version_characterisation(version: &str) -> HarnessCharacterisation {
@@ -117,16 +113,15 @@ impl AdmittedClaudeSdkBinding {
         if !version_characterisation(&version).runs_tested_features() {
             return Err(ClaudeSdkAdmissionUnavailable::VersionUnsupported);
         }
-        let executable =
-            sage_acp_core::harness_discovery::claude_sdk_executable(&installed.executable)
-                .ok_or(ClaudeSdkAdmissionUnavailable::Unreadable)?;
+        let executable = sage_acp_core::claude_sdk_executable(&installed.executable)
+            .ok_or(ClaudeSdkAdmissionUnavailable::Unreadable)?;
         #[cfg(unix)]
         if executable.file_name() != installed.executable.file_name()
             && executable.file_name().and_then(std::ffi::OsStr::to_str) != Some(version.as_str())
         {
             return Err(ClaudeSdkAdmissionUnavailable::Drift);
         }
-        let sha256_hex = sage_acp_core::harness_discovery::cached_sha256_file(&executable)
+        let sha256_hex = sage_acp_core::cached_sha256_file(&executable)
             .ok_or(ClaudeSdkAdmissionUnavailable::Unreadable)?;
         let mut sha256 = [0_u8; 32];
         for (byte, pair) in sha256.iter_mut().zip(sha256_hex.as_bytes().chunks(2)) {
@@ -209,7 +204,7 @@ impl AdmittedClaudeSdkBinding {
         let current = self.launcher == self.executable
             || std::fs::canonicalize(&self.launcher).is_ok_and(|path| path == self.executable);
         (current
-            && sage_acp_core::harness_discovery::cached_sha256_file(&self.executable).as_deref()
+            && sage_acp_core::cached_sha256_file(&self.executable).as_deref()
                 == Some(self.sha256_hex.as_str()))
         .then_some(())
         .ok_or(ClaudeSdkAdmissionUnavailable::Drift)
@@ -220,7 +215,7 @@ impl AdmittedClaudeSdkBinding {
         epoch: u64,
         root: sage_project::ProjectRootAuthority,
         session: &SessionLaunch,
-        mcp: &sage_acp_core::mcp::McpAdmission,
+        mcp: &sage_acp_core::McpAdmission,
     ) -> Result<LaunchSpec, AdapterRuntimeError> {
         fn unavailable<E>(_: E) -> AdapterRuntimeError {
             AdapterRuntimeError::LaunchUnavailable
@@ -333,10 +328,7 @@ impl ClaudeSdkBindingRegistration {
         if self.fixture_only {
             return Err(drift);
         }
-        let version = sage_acp_core::harness_discovery::revalidate_harness_version(
-            "claude-code",
-            &binding.launcher,
-        );
+        let version = sage_acp_core::revalidate_harness_version("claude-code", &binding.launcher);
         let readmitted = AdmittedClaudeSdkBinding::admit(&InstalledHarness {
             id: "claude-code",
             executable: binding.launcher.clone(),

@@ -9,7 +9,7 @@ use sage_acp_protocol::{
     scheduler::RuntimeOwner,
 };
 use sage_acp_runtime::{HostError, JournalLane};
-use sage_acp_store::store::{RequestStateCommand, StoreMutation};
+use sage_acp_store::{RequestStateCommand, StoreMutation};
 
 use super::AcpService;
 
@@ -93,7 +93,7 @@ impl AcpService {
         request_id: &SageServerRequestId,
     ) -> Result<Option<NormalizedPayload>, HostError> {
         let epoch = i64::try_from(owner.runtime_epoch.get()).map_err(|_| HostError::Intent)?;
-        let payload_json = sage_acp_store::store::service_queries::pending_permission_payload_json(
+        let payload_json = sage_acp_store::pending_permission_payload_json(
             &self.database.connection(),
             request_id.as_str(),
             owner.project_id.as_str(),

@@ -95,7 +95,7 @@ fn archived_chat_with_history(fixture: &Fixture) -> (String, String) {
             )
             .unwrap();
     }
-    let image = sage_images::insert_test_image(
+    let image = crate::image_artifacts::insert_test_image(
         &database.connection(),
         database.image_artifact_root().unwrap(),
         project,
@@ -172,7 +172,7 @@ fn remember_orphan_workspace_change(fixture: &Fixture, chat: &str) -> bool {
         )
         .unwrap();
     let mut connection = fixture.database.write_connection().unwrap();
-    sage_acp_store::store::workspace_settle::remember_serialized(
+    sage_acp_store::remember_serialized(
         &mut connection,
         &session,
         "orphan-intent",

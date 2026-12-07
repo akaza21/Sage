@@ -1,0 +1,60 @@
+use rusqlite::Connection;
+use sage_core::error::{AppError, DatabaseError};
+
+pub(crate) mod store;
+pub(crate) mod writer;
+
+pub use store::{
+    Cursor, FrequentSite, HistoryHighlights, MAX_HIGHLIGHTS, MAX_PAGE, MAX_REMOVE,
+    MAX_SEARCH_CHARS, Visit, VisitPage,
+};
+pub use writer::{Write, Writer};
+
+pub struct HistoryDb(Connection);
+
+impl HistoryDb {
+    pub fn open(path: &str) -> Result<Self, AppError> {
+        store::open(path)
+            .map(Self)
+            .map_err(|error| AppError::Database(DatabaseError::new(error)))
+    }
+
+    pub fn apply(
+        &mut self,
+        writer: &mut Writer,
+        batch: &[Write],
+        now: i64,
+    ) -> Result<(), AppError> {
+        writer
+            .apply(&mut self.0, batch, now)
+            .map_err(|error| AppError::Database(DatabaseError::new(error)))
+    }
+
+    pub fn page(
+        &self,
+        search: &str,
+        before: Option<Cursor>,
+        limit: u32,
+    ) -> Result<VisitPage, AppError> {
+        store::page(&self.0, search, before, limit)
+            .map_err(|error| AppError::Database(DatabaseError::new(error)))
+    }
+
+    pub fn highlights(
+        &self,
+        frequent_limit: u32,
+        recent_limit: u32,
+    ) -> Result<HistoryHighlights, AppError> {
+        store::highlights(&self.0, frequent_limit, recent_limit)
+            .map_err(|error| AppError::Database(DatabaseError::new(error)))
+    }
+
+    pub fn remove(&self, ids: &[i64]) -> Result<usize, AppError> {
+        store::remove(&self.0, ids).map_err(|error| AppError::Database(DatabaseError::new(error)))
+    }
+
+    pub fn remove_range(&self, from: i64, to: i64) -> Result<usize, AppError> {
+        store::remove_range(&self.0, from, to)
+            .map_err(|error| AppError::Database(DatabaseError::new(error)))
+    }
+}

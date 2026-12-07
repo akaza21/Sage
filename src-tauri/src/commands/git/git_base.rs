@@ -3,7 +3,7 @@ use tauri::State;
 
 use crate::state::AppState;
 use sage_domain::resource::ResourceRef;
-use sage_workbench_store::project_registry::ProjectRegistryStore;
+use sage_workbench_store::ProjectRegistryStore;
 
 #[tauri::command]
 pub(crate) async fn get_file_git_base(

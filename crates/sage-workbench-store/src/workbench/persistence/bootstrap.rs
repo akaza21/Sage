@@ -2,9 +2,9 @@ use rusqlite::{OptionalExtension, params};
 use sage_core::error::{AppError, AppResult};
 use sage_db::error::SqliteResultExt;
 
-use super::store::HarnessCatalogRestore;
+use super::harness_catalog::HarnessCatalogRestore;
 use sage_acp_protocol::intent::CapabilitySnapshotV1;
-use sage_acp_store::persisted_limits::MAX_RESTORED_TABS;
+use sage_acp_store::MAX_RESTORED_TABS;
 use sage_db::database::Database;
 use sage_domain::{
     chat::WorkbenchTab,

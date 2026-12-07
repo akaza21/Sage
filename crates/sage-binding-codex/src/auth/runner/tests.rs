@@ -4,7 +4,7 @@ use std::{collections::VecDeque, time::Duration};
 use serde_json::{Value, json};
 
 use super::*;
-use sage_acp_core::transport::IncrementalFrameDecoder;
+use sage_acp_core::IncrementalFrameDecoder;
 use sage_acp_protocol::contract::RuntimeEpoch;
 
 const LOGIN: &str = "7be3f527-7a5a-41e5-9e5f-a1a74b42f86b";

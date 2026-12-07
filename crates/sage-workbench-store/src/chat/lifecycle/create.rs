@@ -3,8 +3,8 @@ use uuid::Uuid;
 
 use super::{require_one, validate_chat_identifier};
 use crate::workbench::persistence::persist_layout_in;
-use sage_acp_core::chat_title::{SIDE_CHAT_ID_PREFIX, placeholder_chat_title};
-use sage_acp_store::persisted_limits::MAX_RESTORED_TABS;
+use sage_acp_core::{SIDE_CHAT_ID_PREFIX, placeholder_chat_title};
+use sage_acp_store::MAX_RESTORED_TABS;
 use sage_core::{
     error::{AppError, AppResult},
     limits::LIMITS,
@@ -210,14 +210,7 @@ pub(crate) fn insert_chat_with_identity(
         || "{}".to_owned(),
         |parent| serde_json::json!({"ephemeral":true,"parentChatId":parent}).to_string(),
     );
-    sage_acp_store::project_seed::insert_chat_records(
-        transaction,
-        project_id,
-        &chat_id,
-        title,
-        &metadata,
-        now,
-    )?;
+    sage_acp_store::insert_chat_records(transaction, project_id, &chat_id, title, &metadata, now)?;
     require_one(
         transaction
             .execute(

@@ -1,6 +1,11 @@
-use super::*;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
-pub(crate) type DeveloperRelease = Arc<dyn Fn(bool) + Send + Sync>;
+use super::Resources;
+use crate::attachment::AttachmentLease;
+use crate::attachment::types::DeveloperRelease;
 
 #[derive(Clone)]
 pub struct DeveloperScope {

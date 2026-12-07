@@ -4,6 +4,7 @@ use std::{
 };
 
 use crate::chat_queue::ChatQueueStore;
+use crate::service::CodexAdmissionRefusal;
 use crate::service::{AcpService, CodexSessionError};
 use crate::test_support::ChatCreateStore;
 use crate::test_support::ProjectCreateStore;
@@ -22,12 +23,10 @@ use sage_acp_runtime::{
     HostCancelIntent, ProjectionPublishError, ProjectionPublishStatus, ProjectionPublisher,
 };
 use sage_acp_store::{
-    projection::{ItemContent, ToolPresentation},
-    store::{ActivateSessionCommand, CloseSessionCommand, PrepareTurnCommand, StartSessionCommand},
+    ActivateSessionCommand, CloseSessionCommand, ItemContent, PrepareTurnCommand,
+    StartSessionCommand, ToolPresentation,
 };
-use sage_binding_codex::{
-    CodexAdmissionUnavailable, CodexBindingRegistration, CodexProjectRootAuthority,
-};
+use sage_binding_codex::{CodexBindingRegistration, CodexProjectRootAuthority};
 use sage_domain::chat::ProjectLayoutRequest;
 use sage_project::ProjectRootAuthority;
 
@@ -455,13 +454,8 @@ fn desktop_codex_fixture_lost_steer_result_survives_file_backed_reopen() {
         std::fs::create_dir(&durable_dir).unwrap();
         let artifact_sha256: [u8; 32] = Sha256::digest(std::fs::read(&artifact).unwrap()).into();
         let artifact_bytes = bytes.parse::<u64>().unwrap();
-        sage_acp_core::fixture_selection::verify_fixture_artifact(
-            &artifact,
-            artifact_sha256,
-            artifact_bytes,
-        )
-        .unwrap();
-        let selection = sage_acp_core::fixture_selection::CodexFixtureSelection {
+        sage_acp_core::verify_fixture_artifact(&artifact, artifact_sha256, artifact_bytes).unwrap();
+        let selection = sage_acp_core::CodexFixtureSelection {
             proof_root: proof_root.canonicalize().unwrap(),
             profile_root: profile_root.canonicalize().unwrap(),
             durable_dir: durable_dir.canonicalize().unwrap(),
@@ -673,7 +667,7 @@ fn unsigned_or_observation_only_cannot_launch() {
                 .start_codex_session(&setup.root(), setup.start_command())
                 .await,
             Err(CodexSessionError::Binding(
-                CodexAdmissionUnavailable::IndependentAdmission
+                CodexAdmissionRefusal::IndependentAdmission
             ))
         ));
         assert_job_zero();
@@ -967,7 +961,7 @@ impl FixtureSetup {
         }
     }
 
-    fn page(&self, owner: &RuntimeOwner) -> sage_acp_store::projection::AcpChatPage {
+    fn page(&self, owner: &RuntimeOwner) -> sage_acp_store::AcpChatPage {
         self.service
             .load_chat_page(owner.project_id.clone(), owner.chat_id.clone(), None)
             .unwrap()
@@ -1038,7 +1032,7 @@ impl FixtureSetup {
 
     fn wait_for_job_zero(&self) {
         self.wait_until(|| {
-            sage_acp_core::process::TreeCapacityPool::global()
+            sage_acp_core::TreeCapacityPool::global()
                 .observation_usage()
                 .0
                 == 0
@@ -1058,7 +1052,7 @@ struct JourneyPublisher;
 impl ProjectionPublisher for JourneyPublisher {
     fn publish_committed(
         &self,
-        event: crate::ipc::ProjectionChangedV1,
+        event: sage_acp_core::ProjectionChangedV1,
     ) -> Result<ProjectionPublishStatus, ProjectionPublishError> {
         if event.projection_revision == ProjectionRevision::ZERO {
             return Err(ProjectionPublishError::InvalidRevision);
@@ -1070,7 +1064,7 @@ impl ProjectionPublisher for JourneyPublisher {
 #[cfg(windows)]
 fn assert_job_zero() {
     assert_eq!(
-        sage_acp_core::process::TreeCapacityPool::global()
+        sage_acp_core::TreeCapacityPool::global()
             .observation_usage()
             .0,
         0

@@ -7,9 +7,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sage_acp_core::prompt_send::PromptSendError;
+use sage_acp_core::PromptSendError;
 use sage_acp_protocol::scheduler::RuntimeOwner;
-use sage_acp_store::store::AdapterTurnCursor;
+use sage_acp_store::AdapterTurnCursor;
 
 use super::super::bounded_thread::{BoundedThread, ThreadWaitError};
 pub(crate) use super::types::{StartNotification, TerminalNotification};
@@ -310,7 +310,7 @@ impl RuntimeHost {
 
     pub fn close(&self, intent: HostCloseIntent) -> Result<HostOutcome, HostError> {
         let started = Instant::now();
-        let budget = sage_acp_core::process::graceful_exit::close_budget();
+        let budget = sage_acp_core::close_budget();
         self.outcome_with_timeout(HostCommand::BeginClose(intent.clone()), budget)?;
         self.outcome_with_timeout(
             HostCommand::FinishClose(intent),
@@ -321,7 +321,7 @@ impl RuntimeHost {
     pub fn shutdown_recovery_before(
         &self,
         deadline: Instant,
-    ) -> Result<Option<sage_acp_core::process::ZeroProcessToken>, HostError> {
+    ) -> Result<Option<sage_acp_core::ZeroProcessToken>, HostError> {
         self.shutdown_before(deadline)?;
         self.shutdown_recovery
             .as_ref()

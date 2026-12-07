@@ -5,16 +5,20 @@ use sage_acp_protocol::{
     intent::SafeResourceLocation,
     lifecycle::TurnState,
 };
-use sage_acp_store::projection::{FileOperation, FilePairState, ItemContent};
+use sage_acp_store::{FileOperation, FilePairState, ItemContent};
 use sage_binding_codex::test_identity::{MANAGED_CODEX_HOME, user_agent};
 use std::fs;
 
 use serde_json::json;
 
 use crate::transcript_quote::Prompt;
-use sage_acp_core::resource_mapper::{ConfiguredResourceRoot, NativeResourceMapper};
+use sage_acp_core::{ConfiguredResourceRoot, NativeResourceMapper};
 use sage_acp_protocol::intent::UnavailableResourceReason;
-use sage_acp_store::store::{test_fixtures::*, *};
+use sage_acp_store::{
+    AdapterInboundBatchCommand, AdapterInboundEvent, AdapterStoreOwner, FilePairCommand,
+    ItemIngressCommand, apply_adapter_inbound_batch, hex_digest, load_chat_page, read_snapshot,
+    test_fixtures::*,
+};
 use sage_binding_codex::{CodexAdapter, IncomingEvent, IngressDisposition};
 
 struct Root(sage_test_support::temp_dir::TestTempDir);
@@ -94,6 +98,7 @@ fn persist_events(fixture: &mut Fixture, events: Vec<IncomingEvent>) {
             } => {
                 let encoded = serde_json::to_string(&payload).unwrap();
                 AdapterInboundEvent::Item(ItemIngressCommand {
+                    encoded_payload: None,
                     project_id: fixture.owner.project_id.clone(),
                     chat_id: fixture.owner.chat_id.clone(),
                     session_id: fixture.owner.session_id.clone(),
@@ -102,7 +107,7 @@ fn persist_events(fixture: &mut Fixture, events: Vec<IncomingEvent>) {
                     external_item_id: id.external_id,
                     activity_id: None,
                     payload,
-                    payload_digest: facts::hex_digest(encoded.as_bytes()),
+                    payload_digest: hex_digest(encoded.as_bytes()),
                     lifecycle,
                     tool_state,
                     now_millis: 6,

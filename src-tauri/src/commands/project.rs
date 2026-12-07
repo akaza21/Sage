@@ -17,8 +17,8 @@ use sage_domain::{
     chat::ProjectLayoutRequest,
     project::{ProjectSwitchRequest, ProjectTransitionResult},
 };
-use sage_workbench_store::project_registry::ProjectRegistryStore;
-use sage_workbench_store::workbench::persistence::store::WorkbenchStore;
+use sage_workbench_store::ProjectRegistryStore;
+use sage_workbench_store::WorkbenchStore;
 use tauri::{AppHandle, State, Window};
 use tauri_plugin_dialog::DialogExt;
 use tracing::info;
@@ -155,10 +155,7 @@ pub(crate) async fn persist_project_layout_inner(
     tauri::async_runtime::spawn_blocking(move || database.persist_project_layout(&request))
         .await
         .map_err(|error| sage_core::error::AppError::InvalidRequest(error.to_string()))??;
-    sage_acp_service::attached_context::files::release_detached(
-        &state.acp.file_stages,
-        &state.database,
-    );
+    sage_acp_service::release_detached(&state.acp.file_stages, &state.database);
     Ok(())
 }
 
@@ -343,8 +340,8 @@ fn apply_add_root_selection(
 #[cfg(test)]
 mod tests {
     use crate::workbench::persistence::store::WorkbenchStore;
-    use sage_workbench_store::project_registry::ProjectRegistryStore;
-    use sage_workbench_store::project_registry::create::ProjectCreateStore;
+    use sage_workbench_store::ProjectCreateStore;
+    use sage_workbench_store::ProjectRegistryStore;
     use std::{
         path::Path,
         sync::{Arc, mpsc},

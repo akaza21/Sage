@@ -4,13 +4,13 @@ use crate::{
     bindings::runtime::NativeRuntime,
     service::{CodexSessionError, codex_operation::ActiveCodexOperation, live_lanes::Lane},
 };
-use sage_acp_core::{process::TreeExit, resource_mapper::NativeResourceMapper};
+use sage_acp_core::{NativeResourceMapper, TreeExit};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_runtime::{
     ActivationStartFailure, ActivationZeroProcessHandoff, CoordinatorActivationJournal,
     CoordinatorShutdownHandoff, LiveRunnerHandle, RunnerControl, RuntimeHost, ZeroProcessProof,
 };
-use sage_acp_store::store::ActivationAbortCategory;
+use sage_acp_store::ActivationAbortCategory;
 
 use super::{
     helpers::map_slot_error,
@@ -25,7 +25,7 @@ impl Lane<'_> {
         abort: ActivationAbortIntent,
         category: ActivationAbortCategory,
         journal: CoordinatorActivationJournal,
-        proof: sage_acp_core::process::ZeroProcessToken,
+        proof: sage_acp_core::ZeroProcessToken,
         _claimed: bool,
     ) -> Result<(), PendingCodexRecovery> {
         match journal.into_shutdown_handoff() {
@@ -79,7 +79,7 @@ impl Lane<'_> {
         &self,
         abort: &ActivationAbortIntent,
         mut session_lease: sage_acp_runtime::SessionTreeLease,
-        failure: sage_acp_core::process::LaunchFailure,
+        failure: sage_acp_core::LaunchFailure,
         category: ActivationAbortCategory,
     ) -> Result<(), CodexSessionError> {
         let launch_error = failure.error();
@@ -260,7 +260,7 @@ impl Lane<'_> {
             NativeRuntime,
             CoordinatorActivationJournal,
             NativeResourceMapper,
-            sage_acp_core::process::ZeroProcessToken,
+            sage_acp_core::ZeroProcessToken,
         >,
         category: ActivationAbortCategory,
         launch_setup: super::super::CodexLaunchSetupError,

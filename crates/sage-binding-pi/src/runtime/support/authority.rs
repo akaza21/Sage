@@ -1,4 +1,4 @@
-use sage_acp_core::adapter::{AdapterEgress, AdapterEvent, AdapterRuntimeError, ResourceMapper};
+use sage_acp_core::{AdapterEgress, AdapterEvent, AdapterRuntimeError, ResourceMapper};
 use sage_acp_protocol::{
     contract::SafeText,
     intent::NormalizedPayload,

@@ -1,10 +1,6 @@
 use sage_acp_core::{
-    adapter::{
-        AdapterCommand, AdapterEgress, AdapterRuntimeError, EgressResolution, HarnessAdapter,
-        ResourceMapper,
-    },
-    host::EgressTransport,
-    transport::{FrameWriteOutcome, ReservedQueue},
+    AdapterCommand, AdapterEgress, AdapterRuntimeError, EgressResolution, EgressTransport,
+    FrameWriteOutcome, HarnessAdapter, ReservedQueue, ResourceMapper,
 };
 use sage_acp_protocol::{
     contract::{RequiredText, SageServerRequestId},
@@ -19,13 +15,18 @@ use super::{
 };
 
 pub(super) fn queue() -> Result<ReservedQueue<AdapterEgress>, AdapterPumpError> {
+    let cancelled_permissions = LIMITS.queues.server_requests_per_session as usize;
     ReservedQueue::new(
-        LIMITS.queues.egress_frames as usize,
+        LIMITS.queues.egress_frames as usize + cancelled_permissions,
         LIMITS.queues.egress_bytes as usize,
-        LIMITS.queues.egress_control_frames_inside_total as usize,
+        LIMITS.queues.egress_control_frames_inside_total as usize + cancelled_permissions,
         LIMITS.queues.egress_control_bytes_inside_total as usize,
     )
-    .map(|queue| queue.with_prompt_reserve(sage_core::limits::PROMPT_EGRESS_RESERVE_BYTES))
+    .map(|queue| {
+        queue
+            .with_prompt_reserve(sage_core::limits::PROMPT_EGRESS_RESERVE_BYTES)
+            .with_control_reserve(cancelled_permissions)
+    })
     .map_err(|_| AdapterPumpError::Backpressure)
 }
 
@@ -36,9 +37,7 @@ pub(crate) fn write_idle_egress(
 ) -> Result<(), AdapterPumpError> {
     if egress.iter().any(|value| !value.token().idle_writable()) {
         return Err(AdapterPumpError::Frame(
-            sage_acp_core::transport::FrameFailure::kind_only(
-                sage_acp_core::transport::FrameFailureKind::IdleEgress,
-            ),
+            sage_acp_core::FrameFailure::kind_only(sage_acp_core::FrameFailureKind::IdleEgress),
         ));
     }
     for value in egress {
@@ -100,7 +99,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             return Err(AdapterPumpError::Intent);
         }
         if decision == sage_acp_protocol::permissions::PermissionDecision::Ask {
-            let None = sage_acp_core::later_permission::resolve_later_permission(
+            let None = sage_acp_core::resolve_later_permission(
                 request_id,
                 &sage_acp_protocol::permissions::PermissionDecision::Ask,
                 None,
@@ -181,7 +180,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
 
     pub fn queue_prompt(
         &mut self,
-        prompt: sage_acp_core::prompt::Prompt,
+        prompt: sage_acp_core::Prompt,
         client_message_id: &RequiredText<512>,
         access_mode: sage_acp_protocol::access_mode::SessionAccessMode,
     ) -> Result<QueueDisposition, AdapterPumpError> {
@@ -200,7 +199,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
 
     pub fn queue_steer(
         &mut self,
-        prompt: sage_acp_core::prompt::Prompt,
+        prompt: sage_acp_core::Prompt,
         client_message_id: RequiredText<512>,
     ) -> Result<(QueueDisposition, u64), AdapterPumpError> {
         self.ensure_live()?;
@@ -344,12 +343,30 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         &mut self,
         value: AdapterEgress,
     ) -> Result<QueueDisposition, AdapterPumpError> {
+        self.enqueue_with(value, false)
+    }
+
+    pub(super) fn enqueue_cancelled_permission(
+        &mut self,
+        value: AdapterEgress,
+    ) -> Result<QueueDisposition, AdapterPumpError> {
+        self.enqueue_with(value, true)
+    }
+
+    fn enqueue_with(
+        &mut self,
+        value: AdapterEgress,
+        reserved: bool,
+    ) -> Result<QueueDisposition, AdapterPumpError> {
         let token = value.token().clone();
         let mandatory = token.is_mandatory();
         let control = token.is_control();
         let bytes = value.frame().wire_len();
-        let prompt = value.frame().class() == sage_acp_core::transport::OutboundFrameClass::Prompt;
-        let result = if control {
+        let prompt = value.frame().class() == sage_acp_core::OutboundFrameClass::Prompt;
+        let result = if control && reserved {
+            self.egress
+                .try_push_reserved_control_with(bytes, 0, || value)
+        } else if control {
             self.egress.try_push_control_with(bytes, 0, || value)
         } else if prompt {
             self.egress.try_push_prompt_with(bytes, || value)

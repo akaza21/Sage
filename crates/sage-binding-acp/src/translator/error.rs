@@ -1,4 +1,4 @@
-use sage_acp_core::wire::WireError;
+use sage_acp_core::WireError;
 use sage_acp_protocol::contract::ContractError;
 
 #[derive(Debug, thiserror::Error)]

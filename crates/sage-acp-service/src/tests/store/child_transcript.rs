@@ -2,12 +2,10 @@ use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId},
     scheduler::RuntimeOwner,
 };
-use sage_acp_store::store::{
-    adapter_batch::apply_adapter_inbound_batch,
-    child_transcript::{
-        ChildTranscriptScope, load_earlier_snapshot, load_snapshot, persist_snapshot,
-    },
-    test_fixtures::{batch, binding, child_item, migrated_fixture},
+use sage_acp_store::{
+    ChildTranscriptScope, apply_adapter_inbound_batch, load_earlier_snapshot, load_snapshot,
+    persist_snapshot, test_fixtures::batch, test_fixtures::binding, test_fixtures::child_item,
+    test_fixtures::migrated_fixture,
 };
 use sage_binding_codex::test_transcript::child_read as child_read_for_test;
 
@@ -35,7 +33,7 @@ fn child_transcript_write_rechecks_binding_and_current_epoch() {
         parent_thread_id: "adapter-session".into(),
     };
     let wire = br#"{"id":17,"result":{"thread":{"id":"child-one","parentThreadId":"adapter-session","turns":[{"id":"native-turn","status":"completed","itemsView":"full","items":[{"id":"answer","type":"agentMessage","text":"Result","phase":null,"memoryCitation":null}]}]}}}"#;
-    let mapper = sage_acp_core::resource_mapper::NativeResourceMapper::new([]).unwrap();
+    let mapper = sage_acp_core::NativeResourceMapper::new([]).unwrap();
     let snapshot = child_read_for_test(wire, 17, "child-one", "adapter-session", &mapper).unwrap();
     assert!(persist_snapshot(&mut fixture.connection, &scope, &snapshot, 10).is_ok());
     assert_eq!(

@@ -1,5 +1,5 @@
 use super::*;
-use sage_acp_core::goal::NativeRpcReply;
+use sage_acp_core::NativeRpcReply;
 use sage_acp_protocol::{contract::SageTurnId, session_control::SessionControl};
 
 const TURN: &str = "turn-6f9619ff-8b86-d011-b42d-00cf4fc964ff";
@@ -13,9 +13,9 @@ fn undo() -> SessionControl {
 fn reverted_codex() -> CodexRuntime {
     let mut codex = ready_codex();
     let prompt = codex
-        .command(prompt_cmd(
+        .command(sage_acp_core::test_support::prompt_command(
             "Inspect only",
-            RequiredText::new("client", TURN).unwrap(),
+            TURN,
             sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
         ))
         .unwrap();

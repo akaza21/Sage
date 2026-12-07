@@ -1,3 +1,4 @@
+use sage_acp_core::ProjectionChangedV1;
 use std::{
     fs,
     sync::{Arc, Condvar, Mutex},
@@ -7,10 +8,8 @@ use std::{
 use crate::service::registry::{BindingProjectRoot, BindingRegistry};
 use crate::test_support::ProjectCreateStore;
 use crate::test_support::WorkbenchStore;
-use crate::{
-    ipc::{IntentSnapshot, ProjectionChangedV1},
-    transcript_quote::Prompt,
-};
+use crate::{ipc::IntentSnapshot, transcript_quote::Prompt};
+use sage_acp_core::{ActivationMode, ActiveTurnIntent};
 use sage_acp_protocol::{
     contract::{
         ClientIntentId, ProjectGeneration, ProjectionRevision, RequiredText, RuntimeEpoch,
@@ -21,18 +20,17 @@ use sage_acp_protocol::{
     scheduler::RuntimeOwner,
 };
 use sage_acp_runtime::{
-    ActivationMode, ActiveTurnIntent, AdapterBatchJournal, DurableAdapterEvent, HostCancelIntent,
-    HostCloseIntent, HostError, HostPromptIntent, HostState, JournalLane, NotificationError,
-    NotificationSink, NotificationSinkFuture, PrepareDispatch, ProjectIntentAuthority, PromptWrite,
-    PublishOutcome, RuntimeEngine, RuntimeHost, SendCoordinator, SessionPumpIntent,
-    SqliteAdapterBatchJournal, TurnScope, ZeroProcessProof,
+    AdapterBatchJournal, DurableAdapterEvent, HostError, HostPromptIntent, HostState, JournalLane,
+    NotificationError, NotificationSink, NotificationSinkFuture, PrepareDispatch,
+    ProjectIntentAuthority, PromptWrite, PublishOutcome, RuntimeHost, SendCoordinator,
+    SessionPumpIntent, SqliteAdapterBatchJournal, StubEngine, StubRuntimeEngine, TurnScope,
+    ZeroProcessProof,
 };
-use sage_acp_store::store::{
-    AbortActivationCommand, ActivateSessionCommand, ActivationAbortCategory, AdapterTurnCursor,
+use sage_acp_store::{
+    AbortActivationCommand, ActivateSessionCommand, ActivationAbortCategory,
     CompleteActivationCommand, ParkSessionCommand, PrepareTurnCommand, StartSessionCommand,
 };
 use sage_binding_codex::CodexBindingRegistration;
-#[cfg(windows)]
 use sage_db::database::Database;
 use sage_domain::{chat::ProjectLayoutRequest, project::ProjectSwitchRequest};
 use sage_project::ProjectRootAuthority;
@@ -67,13 +65,13 @@ fn admitted_claude_session_starts_and_prepares_activation_without_codex_admissio
         )
         .unwrap();
         let registry = BindingRegistry::new(CodexBindingRegistration::unavailable_for_test());
-        registry.claude_sdk_admission().apply_discovery(Some(
-            &sage_acp_core::harness_discovery::InstalledHarness {
+        registry
+            .claude_sdk_admission()
+            .apply_discovery(Some(&sage_acp_core::InstalledHarness {
                 id: "claude-code",
                 executable: launcher,
                 version: Some("2.1.300".into()),
-            },
-        ));
+            }));
         let service = AcpService::new_with_registry_for_test(database, Arc::new(registry)).unwrap();
         let revision = service
             .load_chat_page(project_id.clone(), chat_id.clone(), None)
@@ -198,13 +196,13 @@ fn legacy_claude_acp_sqlite_session_rebinds_cleanly_to_claude_sdk() {
                 .unwrap();
         }
         let registry = BindingRegistry::new(CodexBindingRegistration::unavailable_for_test());
-        registry.claude_sdk_admission().apply_discovery(Some(
-            &sage_acp_core::harness_discovery::InstalledHarness {
+        registry
+            .claude_sdk_admission()
+            .apply_discovery(Some(&sage_acp_core::InstalledHarness {
                 id: "claude-code",
                 executable: launcher,
                 version: Some("2.1.300".into()),
-            },
-        ));
+            }));
         let service =
             AcpService::new_with_registry_for_test(database.clone(), Arc::new(registry)).unwrap();
         let revision = service
@@ -505,7 +503,7 @@ fn codex_start_rejects_drift_before_any_durable_write() {
         assert!(matches!(
             result,
             Err(super::CodexSessionError::Binding(
-                sage_binding_codex::CodexAdmissionUnavailable::Drift
+                super::CodexAdmissionRefusal::Drift
             ))
         ));
         let sessions: i64 = database
@@ -573,6 +571,72 @@ fn codex_activation_intent_uses_new_only_for_an_exact_created_cold_session() {
     });
 }
 
+async fn activate_and_park_for_test(
+    service: &AcpService,
+    owner: &RuntimeOwner,
+    expected_projection_revision: ProjectionRevision,
+    binding_digest: &str,
+    artifact_digest: &str,
+    external_session_id: &str,
+    capabilities_json: String,
+) -> sage_acp_store::SessionMutation {
+    let mut lease = service
+        .lane_at(0)
+        .sessions
+        .activate_session(ActivateSessionCommand {
+            project_id: owner.project_id.clone(),
+            chat_id: owner.chat_id.clone(),
+            expected_projection_revision,
+            client_intent_id: ClientIntentId::new(),
+            session_id: owner.session_id.clone(),
+            runtime_epoch: owner.runtime_epoch,
+            artifact_digest: artifact_digest.to_owned(),
+            now_millis: sage_core::time::now_millis(),
+        })
+        .await
+        .unwrap();
+    let ready = lease
+        .complete_activation(CompleteActivationCommand {
+            project_id: owner.project_id.clone(),
+            chat_id: owner.chat_id.clone(),
+            session_id: owner.session_id.clone(),
+            runtime_epoch: owner.runtime_epoch,
+            binding_digest: binding_digest.to_owned(),
+            artifact_digest: artifact_digest.to_owned(),
+            external_session_id: ExternalId::new("externalSessionId", external_session_id).unwrap(),
+            capabilities_json,
+            now_millis: sage_core::time::now_millis(),
+        })
+        .await
+        .unwrap();
+    lease
+        .park_after_zero_process(
+            ParkSessionCommand {
+                project_id: owner.project_id.clone(),
+                chat_id: owner.chat_id.clone(),
+                session_id: owner.session_id.clone(),
+                runtime_epoch: owner.runtime_epoch,
+                exit_kind: RequiredText::new("exitKind", "testIdle").unwrap(),
+                now_millis: sage_core::time::now_millis(),
+            },
+            ZeroProcessProof::confirmed(owner.clone()),
+        )
+        .await
+        .unwrap();
+    ready
+}
+
+fn memory_service_setup() -> (Database, AcpService, SageProjectId, SageChatId) {
+    let database = crate::test_support::open_database(std::path::Path::new(":memory:")).unwrap();
+    let root = std::env::current_dir().unwrap().canonicalize().unwrap();
+    let project = database.create_project_with_chat(&root).unwrap();
+    let snapshot = database.bootstrap_snapshot().unwrap();
+    let project_id = SageProjectId::parse(project.id).unwrap();
+    let chat_id = SageChatId::parse(snapshot.active_tab_id.unwrap()).unwrap();
+    let service = AcpService::new(database.clone()).unwrap();
+    (database, service, project_id, chat_id)
+}
+
 #[cfg(windows)]
 #[test]
 fn codex_activation_intent_resumes_only_the_exact_durable_external_session() {
@@ -598,51 +662,16 @@ fn codex_activation_intent_resumes_only_the_exact_durable_external_session() {
             session_id: started.session_id.clone(),
             runtime_epoch: RuntimeEpoch::new(1).unwrap(),
         };
-        let mut lease = service
-            .lane_at(0)
-            .sessions
-            .activate_session(ActivateSessionCommand {
-                project_id: project_id.clone(),
-                chat_id: chat_id.clone(),
-                expected_projection_revision: started.projection_revision,
-                client_intent_id: ClientIntentId::new(),
-                session_id: started.session_id.clone(),
-                runtime_epoch: owner.runtime_epoch,
-                artifact_digest: binding.artifact_digest().to_owned(),
-                now_millis: sage_core::time::now_millis(),
-            })
-            .await
-            .unwrap();
-        lease
-            .complete_activation(CompleteActivationCommand {
-                project_id: project_id.clone(),
-                chat_id: chat_id.clone(),
-                session_id: started.session_id.clone(),
-                runtime_epoch: owner.runtime_epoch,
-                binding_digest: binding.binding_digest_hex().to_owned(),
-                artifact_digest: binding.artifact_digest().to_owned(),
-                external_session_id: ExternalId::new("externalSessionId", "thread-durable-1")
-                    .unwrap(),
-                capabilities_json: serde_json::to_string(&binding.capability_ceiling().unwrap())
-                    .unwrap(),
-                now_millis: sage_core::time::now_millis(),
-            })
-            .await
-            .unwrap();
-        lease
-            .park_after_zero_process(
-                ParkSessionCommand {
-                    project_id: project_id.clone(),
-                    chat_id: chat_id.clone(),
-                    session_id: started.session_id.clone(),
-                    runtime_epoch: owner.runtime_epoch,
-                    exit_kind: RequiredText::new("exitKind", "testIdle").unwrap(),
-                    now_millis: sage_core::time::now_millis(),
-                },
-                ZeroProcessProof::confirmed(owner),
-            )
-            .await
-            .unwrap();
+        activate_and_park_for_test(
+            &service,
+            &owner,
+            started.projection_revision,
+            binding.binding_digest_hex(),
+            binding.artifact_digest(),
+            "thread-durable-1",
+            serde_json::to_string(&binding.capability_ceiling().unwrap()).unwrap(),
+        )
+        .await;
         let authority = codex_root(&project_id, &project.roots[0].id, &root);
         let admitted = service
             .binding_registry()
@@ -707,56 +736,22 @@ fn earlier_codex_session_resumes_its_thread_in_a_linked_session() {
             session_id: started.session_id.clone(),
             runtime_epoch: RuntimeEpoch::new(1).unwrap(),
         };
-        let mut lease = service
-            .lane_at(0)
-            .sessions
-            .activate_session(ActivateSessionCommand {
-                project_id: project_id.clone(),
-                chat_id: chat_id.clone(),
-                expected_projection_revision: started.projection_revision,
-                client_intent_id: ClientIntentId::new(),
-                session_id: started.session_id.clone(),
-                runtime_epoch: owner.runtime_epoch,
-                artifact_digest: "44".repeat(32),
-                now_millis: sage_core::time::now_millis(),
-            })
-            .await
-            .unwrap();
         let binding = service.codex_registration().refresh().unwrap();
         let mut old_capabilities = binding.capability_ceiling().unwrap();
         old_capabilities.protocol_version =
             RequiredText::new("protocolVersion", "codex-app-server-0.145.0-7b0ab167").unwrap();
         old_capabilities.active_turn_steer = false;
         old_capabilities.child_transcript_read = false;
-        lease
-            .complete_activation(CompleteActivationCommand {
-                project_id: project_id.clone(),
-                chat_id: chat_id.clone(),
-                session_id: started.session_id.clone(),
-                runtime_epoch: owner.runtime_epoch,
-                binding_digest: "f8c2b995be263fe4bf00974043312673378081734ca8c98155d2a33887444b9e"
-                    .into(),
-                artifact_digest: "44".repeat(32),
-                external_session_id: ExternalId::new("externalSessionId", "old-thread").unwrap(),
-                capabilities_json: serde_json::to_string(&old_capabilities).unwrap(),
-                now_millis: sage_core::time::now_millis(),
-            })
-            .await
-            .unwrap();
-        lease
-            .park_after_zero_process(
-                ParkSessionCommand {
-                    project_id: project_id.clone(),
-                    chat_id: chat_id.clone(),
-                    session_id: started.session_id.clone(),
-                    runtime_epoch: owner.runtime_epoch,
-                    exit_kind: RequiredText::new("exitKind", "testIdle").unwrap(),
-                    now_millis: sage_core::time::now_millis(),
-                },
-                ZeroProcessProof::confirmed(owner),
-            )
-            .await
-            .unwrap();
+        activate_and_park_for_test(
+            &service,
+            &owner,
+            started.projection_revision,
+            "f8c2b995be263fe4bf00974043312673378081734ca8c98155d2a33887444b9e",
+            &"44".repeat(32),
+            "old-thread",
+            serde_json::to_string(&old_capabilities).unwrap(),
+        )
+        .await;
         let old_text = "Readable history from the earlier Codex version";
         let body = serde_json::json!({
             "kind": "text",
@@ -796,7 +791,7 @@ fn earlier_codex_session_resumes_its_thread_in_a_linked_session() {
         assert_eq!(old_turn.items.as_slice().len(), 1);
         assert!(matches!(
             &old_turn.items.as_slice()[0].content,
-            sage_acp_store::projection::ItemContent::Text { text, .. } if text.as_str() == old_text
+            sage_acp_store::ItemContent::Text { text, .. } if text.as_str() == old_text
         ));
         let authority = codex_root(&project_id, &project.roots[0].id, &root);
         let resolve = || {
@@ -871,14 +866,7 @@ fn earlier_codex_session_resumes_its_thread_in_a_linked_session() {
 #[test]
 fn abort_activation_after_zero_restores_created_cold_and_is_idempotent() {
     crate::test_support::block_on(async {
-        let database =
-            crate::test_support::open_database(std::path::Path::new(":memory:")).unwrap();
-        let root = std::env::current_dir().unwrap().canonicalize().unwrap();
-        let project = database.create_project_with_chat(&root).unwrap();
-        let snapshot = database.bootstrap_snapshot().unwrap();
-        let project_id = SageProjectId::parse(project.id).unwrap();
-        let chat_id = SageChatId::parse(snapshot.active_tab_id.unwrap()).unwrap();
-        let service = AcpService::new(database.clone()).unwrap();
+        let (database, service, project_id, chat_id) = memory_service_setup();
         let revision = service
             .load_chat_page(project_id.clone(), chat_id.clone(), None)
             .unwrap()
@@ -964,13 +952,12 @@ fn abort_activation_after_zero_restores_created_cold_and_is_idempotent() {
             .unwrap();
         assert_eq!(row, ("created".into(), "cold".into(), "aborted".into()));
         let duplicate =
-            sage_acp_store::store::abort_activation(&mut database.connection(), abort.clone())
-                .unwrap();
+            sage_acp_store::abort_activation(&mut database.connection(), abort.clone()).unwrap();
         assert_eq!(
             duplicate.disposition,
-            sage_acp_store::store::MutationDisposition::Duplicate
+            sage_acp_store::MutationDisposition::Duplicate
         );
-        let second = sage_acp_store::store::activate_session(
+        let second = sage_acp_store::activate_session(
             &mut database.connection(),
             ActivateSessionCommand {
                 project_id: abort.project_id.clone(),
@@ -985,7 +972,7 @@ fn abort_activation_after_zero_restores_created_cold_and_is_idempotent() {
         )
         .unwrap();
         assert!(
-            sage_acp_store::store::abort_activation(&mut database.connection(), abort).is_err(),
+            sage_acp_store::abort_activation(&mut database.connection(), abort).is_err(),
             "an older aborted epoch must not masquerade as an idempotent retry"
         );
         let current: (String, String, String) = database
@@ -1023,14 +1010,7 @@ fn activation_abort_category_is_a_closed_non_diagnostic_allowlist() {
 #[test]
 fn abort_resume_restores_ready_cold_and_retains_external_identity() {
     crate::test_support::block_on(async {
-        let database =
-            crate::test_support::open_database(std::path::Path::new(":memory:")).unwrap();
-        let root = std::env::current_dir().unwrap().canonicalize().unwrap();
-        let project = database.create_project_with_chat(&root).unwrap();
-        let snapshot = database.bootstrap_snapshot().unwrap();
-        let project_id = SageProjectId::parse(project.id).unwrap();
-        let chat_id = SageChatId::parse(snapshot.active_tab_id.unwrap()).unwrap();
-        let service = AcpService::new(database.clone()).unwrap();
+        let (database, service, project_id, chat_id) = memory_service_setup();
         let started = service
             .lane_at(0)
             .sessions
@@ -1060,50 +1040,17 @@ fn abort_resume_restores_ready_cold_and_retains_external_identity() {
             session_id: started.session_id.clone(),
             runtime_epoch: RuntimeEpoch::new(1).unwrap(),
         };
-        let mut first = service
-            .lane_at(0)
-            .sessions
-            .activate_session(ActivateSessionCommand {
-                project_id: project_id.clone(),
-                chat_id: chat_id.clone(),
-                expected_projection_revision: started.projection_revision,
-                client_intent_id: ClientIntentId::new(),
-                session_id: started.session_id.clone(),
-                runtime_epoch: owner_one.runtime_epoch,
-                artifact_digest: "44".repeat(32),
-                now_millis: sage_core::time::now_millis(),
-            })
-            .await
-            .unwrap();
         let capabilities = serde_json::to_string(&capabilities()).unwrap();
-        let ready = first
-            .complete_activation(CompleteActivationCommand {
-                project_id: project_id.clone(),
-                chat_id: chat_id.clone(),
-                session_id: started.session_id.clone(),
-                runtime_epoch: owner_one.runtime_epoch,
-                binding_digest: "33".repeat(32),
-                artifact_digest: "44".repeat(32),
-                external_session_id: ExternalId::new("external", "durable-external").unwrap(),
-                capabilities_json: capabilities.clone(),
-                now_millis: sage_core::time::now_millis(),
-            })
-            .await
-            .unwrap();
-        first
-            .park_after_zero_process(
-                ParkSessionCommand {
-                    project_id: project_id.clone(),
-                    chat_id: chat_id.clone(),
-                    session_id: started.session_id.clone(),
-                    runtime_epoch: owner_one.runtime_epoch,
-                    exit_kind: RequiredText::new("exitKind", "testIdle").unwrap(),
-                    now_millis: sage_core::time::now_millis(),
-                },
-                ZeroProcessProof::confirmed(owner_one),
-            )
-            .await
-            .unwrap();
+        let ready = activate_and_park_for_test(
+            &service,
+            &owner_one,
+            started.projection_revision,
+            &"33".repeat(32),
+            &"44".repeat(32),
+            "durable-external",
+            capabilities.clone(),
+        )
+        .await;
         let owner_two = RuntimeOwner {
             project_id: project_id.clone(),
             chat_id: chat_id.clone(),
@@ -1326,7 +1273,7 @@ impl NotificationSink for GatedSink {
 
 struct Engine(Arc<Mutex<Vec<&'static str>>>);
 
-impl RuntimeEngine for Engine {
+impl StubRuntimeEngine for Engine {
     fn activate(&mut self, _: &RuntimeOwner) -> Result<(), HostError> {
         self.0.lock().unwrap().push("activate");
         Ok(())
@@ -1350,38 +1297,6 @@ impl RuntimeEngine for Engine {
     ) -> Result<PromptWrite, HostError> {
         Ok(PromptWrite::Complete(turn_id.clone()))
     }
-    fn record_delivery_unknown(
-        &mut self,
-        _: &RuntimeOwner,
-        _: &sage_acp_protocol::contract::SageTurnId,
-    ) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn record_retry_exhausted(
-        &mut self,
-        _: &RuntimeOwner,
-        _: &sage_acp_protocol::contract::SageTurnId,
-    ) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn begin_cancel(&mut self, _: &HostCancelIntent) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn dispatch_cancel(&mut self, _: &HostCancelIntent) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn accept_terminal(&mut self, _: &AdapterTurnCursor) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn begin_close(&mut self, _: &HostCloseIntent) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn converge_zero(&mut self, _: &HostCloseIntent) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn finalize_close(&mut self, _: &HostCloseIntent) -> Result<(), HostError> {
-        Ok(())
-    }
     fn shutdown(&mut self, _deadline: std::time::Instant) -> Result<(), HostError> {
         self.0.lock().unwrap().push("shutdown");
         Ok(())
@@ -1390,55 +1305,7 @@ impl RuntimeEngine for Engine {
 
 struct BlockingShutdownEngine(Arc<(Mutex<bool>, Condvar)>);
 
-impl RuntimeEngine for BlockingShutdownEngine {
-    fn activate(&mut self, _: &RuntimeOwner) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn prepare_prompt(&mut self, _: &HostPromptIntent) -> Result<SageTurnId, HostError> {
-        Err(HostError::State)
-    }
-    fn dispatch_prompt(
-        &mut self,
-        _: &RuntimeOwner,
-        _: &SageTurnId,
-    ) -> Result<PromptWrite, HostError> {
-        Err(HostError::State)
-    }
-    fn retry_prompt(&mut self, _: &RuntimeOwner, _: &SageTurnId) -> Result<PromptWrite, HostError> {
-        Err(HostError::State)
-    }
-    fn record_delivery_unknown(
-        &mut self,
-        _: &RuntimeOwner,
-        _: &SageTurnId,
-    ) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn record_retry_exhausted(
-        &mut self,
-        _: &RuntimeOwner,
-        _: &SageTurnId,
-    ) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn begin_cancel(&mut self, _: &HostCancelIntent) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn dispatch_cancel(&mut self, _: &HostCancelIntent) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn accept_terminal(&mut self, _: &AdapterTurnCursor) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn begin_close(&mut self, _: &HostCloseIntent) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn converge_zero(&mut self, _: &HostCloseIntent) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn finalize_close(&mut self, _: &HostCloseIntent) -> Result<(), HostError> {
-        Ok(())
-    }
+impl StubRuntimeEngine for BlockingShutdownEngine {
     fn shutdown(&mut self, _deadline: std::time::Instant) -> Result<(), HostError> {
         let (released, ready) = &*self.0;
         let mut released = released.lock().unwrap();
@@ -1456,7 +1323,7 @@ fn service_keeps_background_turn_live_and_stops_runtime_before_journal_drop() {
     )
     .unwrap();
     let events = Arc::new(Mutex::new(Vec::new()));
-    let runtime = Arc::new(RuntimeHost::start(Engine(Arc::clone(&events))).unwrap());
+    let runtime = Arc::new(RuntimeHost::start(StubEngine(Engine(Arc::clone(&events)))).unwrap());
     let owner = RuntimeOwner {
         project_id: SageProjectId::parse("project-service").unwrap(),
         chat_id: SageChatId::parse("chat-service").unwrap(),
@@ -1466,7 +1333,7 @@ fn service_keeps_background_turn_live_and_stops_runtime_before_journal_drop() {
     runtime.activate(owner.clone()).unwrap();
     runtime
         .send(HostPromptIntent {
-            command: sage_acp_store::store::PrepareTurnCommand {
+            command: sage_acp_store::PrepareTurnCommand {
                 project_id: owner.project_id.clone(),
                 project_generation: ProjectGeneration::new(1).unwrap(),
                 chat_id: owner.chat_id.clone(),
@@ -1502,7 +1369,7 @@ fn final_window_shutdown_returns_at_deadline_and_retries_the_same_actor() {
     let gate = Arc::new((Mutex::new(false), Condvar::new()));
     let runtime = Arc::new(
         RuntimeHost::start_with_timeout(
-            BlockingShutdownEngine(Arc::clone(&gate)),
+            StubEngine(BlockingShutdownEngine(Arc::clone(&gate))),
             Duration::from_millis(20),
         )
         .unwrap(),
@@ -1655,7 +1522,7 @@ fn running_turn_terminal_after_project_switch_is_durable_but_cannot_touch_active
         let sending = dispatch.begin_send(now + 5).await.unwrap();
         dispatch
             .observe(
-                sage_acp_store::store::SendObservation::CompleteBytes,
+                sage_acp_store::SendObservation::CompleteBytes,
                 None,
                 now + 6,
             )
@@ -1773,32 +1640,5 @@ fn layout(snapshot: &crate::test_support::Bootstrap) -> ProjectLayoutRequest {
 }
 
 fn capabilities() -> CapabilitySnapshotV1 {
-    CapabilitySnapshotV1 {
-        schema_version: sage_acp_protocol::contract::SchemaVersionV1,
-        protocol_version: RequiredText::new("protocol", "1").unwrap(),
-        new_session: true,
-        resume_session: false,
-        load_session: false,
-        close_session: true,
-        prompt: true,
-        cancel: true,
-        rewind: sage_acp_protocol::intent::RewindCapability::latest_fork(false),
-        native_session_compact: false,
-        native_session_import: false,
-        native_review: false,
-        native_background_terminals: false,
-        background_task_output_read: false,
-        goal: Default::default(),
-        active_turn_steer: false,
-        child_conversation_projection: false,
-        child_transcript_read: false,
-        permission_reject_reason: false,
-        model_change_during_turn: false,
-        collaboration_event_projection: false,
-        multi_root_extension_schema_id: None,
-        model_count: 0,
-        prompt_resources: false,
-        prompt_images: false,
-        config_count: 0,
-    }
+    sage_acp_core::test_support::default_capabilities()
 }

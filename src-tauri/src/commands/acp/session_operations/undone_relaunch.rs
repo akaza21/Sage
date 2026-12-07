@@ -1,9 +1,6 @@
 use crate::state::AppState;
 use sage_acp_protocol::scheduler::RuntimeOwner;
-use sage_acp_service::{
-    ipc::{AcpConflictResource, AcpIpcError, SendAcpTurnRequest},
-    service::UndoneRelaunchError,
-};
+use sage_acp_service::{AcpConflictResource, AcpIpcError, SendAcpTurnRequest, UndoneRelaunchError};
 
 use super::super::errors::{binding_unavailable, safe_message, session_error, store_error};
 use super::super::helpers::{durable_binding_id, project_root_error};

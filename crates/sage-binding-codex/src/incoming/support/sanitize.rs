@@ -1,8 +1,7 @@
 use sage_core::limits::{COMMAND_OUTPUT_REDACTION_BYTES, LIMITS};
 
 use super::IngressError;
-use sage_acp_core::redaction::text::{Mode, paths::absolute_path, reply_text};
-use sage_acp_core::sanitize::sanitized_content_output;
+use sage_acp_core::{Mode, redact_token, reply_text, sanitized_content_output};
 
 pub(crate) fn sanitize(value: &str) -> String {
     reply_text(value)
@@ -13,7 +12,7 @@ pub(crate) fn sanitize_tool_text(value: &str) -> String {
 }
 
 pub(crate) fn sanitize_hiding_paths(value: &str) -> String {
-    sanitize_with_limit(value, usize::MAX, false).unwrap_or_default()
+    sanitize_with_limit(value, usize::MAX, Mode::Prose).unwrap_or_default()
 }
 
 pub(crate) fn sanitized_command_output(value: &str) -> Result<String, IngressError> {
@@ -24,7 +23,7 @@ pub(crate) fn sanitized_command_output(value: &str) -> Result<String, IngressErr
     sanitize_with_limit(
         value,
         maximum_input.saturating_mul(COMMAND_OUTPUT_REDACTION_BYTES),
-        true,
+        Mode::CommandOutput,
     )
     .ok_or(IngressError::Content)
 }
@@ -51,7 +50,8 @@ pub(crate) fn sanitized_command_line(value: &str) -> Result<String, IngressError
     Ok(line)
 }
 
-fn sanitize_with_limit(value: &str, maximum: usize, command_output: bool) -> Option<String> {
+fn sanitize_with_limit(value: &str, maximum: usize, mode: Mode) -> Option<String> {
+    let command_output = mode == Mode::CommandOutput;
     let mut output = if command_output {
         String::new()
     } else {
@@ -61,58 +61,29 @@ fn sanitize_with_limit(value: &str, maximum: usize, command_output: bool) -> Opt
     for part in value.split_inclusive(char::is_whitespace) {
         let token = part.trim_end_matches(char::is_whitespace);
         let whitespace = &part[token.len()..];
-        if command_output && token.is_empty() {
-            append_command_output(&mut output, whitespace, maximum)?;
+        if token.is_empty() {
+            if command_output {
+                append_command_output(&mut output, whitespace, maximum)?;
+            } else {
+                output.push_str(whitespace);
+            }
             continue;
         }
+        let (replacement, next) = redact_token(token, redact_next, mode);
         if command_output {
-            let (replacement, command_output_next) = command_output_token(token, redact_next);
             append_command_output(&mut output, replacement, maximum)?;
             append_command_output(&mut output, whitespace, maximum)?;
-            redact_next = command_output_next;
         } else {
-            let bare = token.trim_matches(command_output_trim_character);
-            let embedded_bearer = bare
-                .get(..7)
-                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("bearer:"));
-            let replacement = if redact_next || embedded_bearer || bare.contains("sk-") {
-                "[redacted]"
-            } else if absolute_path(token, Mode::Prose).is_some() {
-                "[path]"
-            } else {
-                token
-            };
             output.push_str(replacement);
             output.push_str(whitespace);
-            redact_next = bare.eq_ignore_ascii_case("bearer");
         }
+        redact_next = next;
     }
     Some(output)
 }
 
 pub(crate) fn command_output_token(token: &str, redact_next: bool) -> (&str, bool) {
-    let bare = token.trim_matches(command_output_trim_character);
-    let embedded_bearer = bare
-        .get(..7)
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("bearer:"));
-    let replacement = if redact_next || embedded_bearer || bare.contains("sk-") {
-        "[redacted]"
-    } else if absolute_path(token, Mode::CommandOutput).is_some() {
-        "[path]"
-    } else {
-        token
-    };
-    (
-        replacement,
-        bare.eq_ignore_ascii_case("bearer") || bare.eq_ignore_ascii_case("bearer:"),
-    )
-}
-
-fn command_output_trim_character(character: char) -> bool {
-    matches!(
-        character,
-        '"' | '\'' | '`' | '(' | ')' | '[' | ']' | '{' | '}' | '<' | '>' | ',' | ';'
-    )
+    redact_token(token, redact_next, Mode::CommandOutput)
 }
 
 fn append_command_output(output: &mut String, value: &str, maximum: usize) -> Option<()> {
@@ -242,9 +213,34 @@ mod tests {
             assert_eq!(streamed(input), expected, "{input}");
             assert_eq!(sanitize_hiding_paths(input), expected, "{input}");
         }
-        assert_eq!(command("bearer: xyz"), "[redacted] [redacted]");
-        assert_eq!(streamed("bearer: xyz"), "[redacted] [redacted]");
-        assert_eq!(sanitize_hiding_paths("bearer: xyz"), "[redacted] xyz");
+        assert_eq!(command("bearer: xyz"), "bearer: [redacted]");
+        assert_eq!(streamed("bearer: xyz"), "bearer: [redacted]");
+        assert_eq!(sanitize_hiding_paths("bearer: xyz"), "bearer: [redacted]");
+    }
+
+    #[test]
+    fn shared_credential_redactor_matches_acp_core_parity() {
+        for sample in [
+            "token sk-abc123",
+            "Bearer abc.def",
+            "Bearer:abc",
+            "bearer: xyz",
+            "ghp_1234567890abcdef",
+            "AKIAIOSFODNN7EXAMPLE",
+            "password=topsecret",
+            "https://alice:hunter2@example.com/repo",
+        ] {
+            let shared_cmd =
+                sage_acp_core::redact("text", sample, 4096, Mode::CommandOutput).unwrap();
+            let shared_prose = sage_acp_core::redact("text", sample, 4096, Mode::Prose).unwrap();
+            assert_eq!(command(sample), shared_cmd, "command parity: {sample}");
+            assert_eq!(streamed(sample), shared_cmd, "streamed parity: {sample}");
+            assert_eq!(
+                sanitize_hiding_paths(sample),
+                shared_prose,
+                "prose parity: {sample}"
+            );
+        }
     }
 
     #[test]
@@ -312,9 +308,9 @@ mod tests {
             sanitized_command_output(&"a".repeat(maximum + 1)),
             Err(IngressError::Content)
         ));
-        assert_eq!(sanitize_with_limit("/x /y", 6, true), None);
+        assert_eq!(sanitize_with_limit("/x /y", 6, Mode::CommandOutput), None);
         assert_eq!(
-            sanitize_with_limit("/x /y", 13, true).as_deref(),
+            sanitize_with_limit("/x /y", 13, Mode::CommandOutput).as_deref(),
             Some("[path] [path]")
         );
     }

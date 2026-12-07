@@ -4,10 +4,7 @@ use crate::{
     attached_context::{AttachedContext, AttachedContexts, effective_prompt},
     service::prompt_files::{Resource, Resources},
 };
-use sage_acp_core::{
-    adapter::HarnessAdapter, mcp::McpAdmission, prompt::Prompt, runtime::NativeRuntime,
-    transport::IncrementalFrameDecoder,
-};
+use sage_acp_core::{HarnessAdapter, IncrementalFrameDecoder, McpAdmission, NativeRuntime, Prompt};
 use sage_acp_protocol::{
     access_mode::SessionAccessMode,
     contract::{RuntimeEpoch, SageAgentSessionId, SageProjectId},
@@ -213,15 +210,16 @@ fn idle_receive_command_update_persists_catalog_capabilities_to_sqlite() {
 
 #[test]
 fn oversized_title_pages_through_the_idle_pump_leave_foreground_prompts_usable() {
-    use sage_acp_core::transport::{FrameWriteOutcome, OutboundFrame};
+    use sage_acp_core::EgressTransport;
+    use sage_acp_core::{FrameWriteOutcome, OutboundFrame};
     use sage_acp_protocol::{
         contract::{SageAgentSessionId, SageChatId},
         intent::ExternalId,
         scheduler::RuntimeOwner,
     };
     use sage_acp_runtime::{
-        ActivatedSession, CompletedActivationDriverParts, EgressTransport, IdleActivationParts,
-        StdinTransport, SystemDriverClock,
+        ActivatedSession, CompletedActivationDriverParts, IdleActivationParts, StdinTransport,
+        SystemDriverClock,
     };
     struct Transport;
     impl EgressTransport for Transport {

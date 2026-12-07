@@ -2,7 +2,7 @@ use crate::test_identity::{MANAGED_CODEX_HOME, user_agent};
 use serde_json::{Value, json};
 
 use super::*;
-use sage_acp_core::transport::IncrementalFrameDecoder;
+use sage_acp_core::IncrementalFrameDecoder;
 
 const LOGIN_ID: &str = "7be3f527-7a5a-41e5-9e5f-a1a74b42f86b";
 

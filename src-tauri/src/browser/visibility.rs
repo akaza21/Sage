@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use super::BrowserState;
-use sage_browser::visibility::PageVisibility;
+use sage_browser::PageVisibility;
 
 impl BrowserState {
     pub(crate) fn tab_is_sleeping(&self, label: &str) -> bool {

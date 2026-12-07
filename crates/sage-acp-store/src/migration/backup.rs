@@ -19,7 +19,7 @@ use super::{
     platform::{anchor_existing_sqlite, rename_synced, require_free_bytes, sync_file},
     stage_owner,
 };
-use sage_db::files::remove_synced;
+use sage_core::files::remove_synced;
 
 pub(super) struct VerifiedBackup {
     pub(super) source: BackupSource,

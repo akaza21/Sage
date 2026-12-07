@@ -19,6 +19,7 @@ pub fn item(owner: &AdapterStoreOwner, external: &str) -> ItemIngressCommand {
     };
     let json = serde_json::to_string(&payload).unwrap();
     ItemIngressCommand {
+        encoded_payload: None,
         project_id: owner.project_id.clone(),
         chat_id: owner.chat_id.clone(),
         session_id: owner.session_id.clone(),

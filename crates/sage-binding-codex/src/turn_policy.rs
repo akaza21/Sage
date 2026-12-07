@@ -1,5 +1,5 @@
-use sage_acp_core::characterisation::Characterisation;
 use sage_acp_protocol::access_mode::SessionAccessMode;
+use sage_domain::harness::HarnessCharacterisation;
 
 use super::request::RequestError;
 use sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION;
@@ -17,7 +17,10 @@ pub(crate) enum TurnPolicySurface {
 }
 
 impl TurnPolicySurface {
-    pub(super) fn from_identity(observed: Option<Characterisation>, runtime_version: &str) -> Self {
+    pub(super) fn from_identity(
+        observed: Option<HarnessCharacterisation>,
+        runtime_version: &str,
+    ) -> Self {
         let supported = match observed {
             Some(characterisation) => {
                 characterisation.runs_tested_features()
@@ -93,13 +96,13 @@ pub(super) fn validate_turn_policy(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sage_acp_core::prompt::Prompt;
+    use sage_acp_core::Prompt;
     use sage_acp_protocol::contract::RequiredText;
     use serde_json::Value;
 
     #[test]
     fn the_turn_policy_requires_proven_wire_or_the_curated_pin() {
-        use Characterisation::{Characterised, NewerThanTested, Uncharacterised};
+        use HarnessCharacterisation::{Characterised, NewerThanTested, Uncharacterised};
         for (observed, runtime_version, expected) in [
             (
                 Some(Characterised),
@@ -129,11 +132,11 @@ mod tests {
 
     #[test]
     fn advertised_codex_policies_emit_the_enforced_sandbox() {
-        for capability in sage_acp_core::access_policy::admitted_modes(
+        for capability in sage_acp_core::admitted_modes(
             "codex-app-server",
             sage_acp_protocol::codex_compatibility::observed_capabilities(PINNED_CODEX_VERSION)
                 .access_policy,
-            Err(sage_acp_core::access_policy::Unavailable::UnsupportedVersion),
+            Err(sage_acp_core::Unavailable::UnsupportedVersion),
         ) {
             let request = super::super::request::OutgoingRequest::turn_start_with_access_mode(
                 2,

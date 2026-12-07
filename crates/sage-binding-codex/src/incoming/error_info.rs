@@ -45,7 +45,7 @@ pub(super) fn failure_reason(
         _ => (None, None),
     };
     let (mut reason, mut remediation) = classify(variant.unwrap_or_default(), http_status);
-    let formatted = sage_acp_core::error_format::format_provider_error(message);
+    let formatted = sage_acp_core::format_provider_error(message);
     if remediation.is_none() {
         reason = formatted.reason;
         remediation = formatted.remediation;
@@ -67,10 +67,8 @@ pub(super) fn fallback_failure_reason(
     id: ScopedExternalId,
     message: &str,
 ) -> Option<FailureReason> {
-    let formatted = sage_acp_core::error_format::format_provider_error(message);
-    if formatted.category == sage_acp_core::error_format::ErrorCategory::Other
-        && !formatted.had_raw_json
-    {
+    let formatted = sage_acp_core::format_provider_error(message);
+    if formatted.category == sage_acp_core::ErrorCategory::Other && !formatted.had_raw_json {
         return None;
     }
     let clean_msg = if formatted.had_raw_json {

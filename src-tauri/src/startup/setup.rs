@@ -17,10 +17,7 @@ use crate::{
     state::AppState,
     voice_input,
 };
-use sage_workbench_store::{
-    project_registry::{ProjectRegistryStore, create::ProjectCreateStore},
-    workbench::persistence::bootstrap::BrowserTabNumberStore,
-};
+use sage_workbench_store::{BrowserTabNumberStore, ProjectCreateStore, ProjectRegistryStore};
 
 pub(super) fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     launch_trace::mark(launch_trace::LaunchMilestone::SetupStart);

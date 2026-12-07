@@ -5,12 +5,8 @@ use std::{
 
 use crate::{AdmittedCodexBinding, CodexProjectRootAuthority, CodexRuntime};
 use sage_acp_core::{
-    adapter::AdapterRuntimeError,
-    process::{
-        LaunchFailure, PlatformSupervisor, StdinEndpoint, TreeCapacityPool, TreeControl, TreeExit,
-        graceful_exit,
-    },
-    transport::{Frame, FrameWriteOutcome, OutboundFrame},
+    AdapterRuntimeError, Frame, FrameWriteOutcome, LaunchFailure, OutboundFrame,
+    PlatformSupervisor, StdinEndpoint, TreeCapacityPool, TreeControl, TreeExit, end_tree_before,
 };
 use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId};
 use sage_process::error::LaunchError;
@@ -295,7 +291,7 @@ impl CodexProcessTransport {
                 .terminate_zero_before(TreeExit::ProtocolFailure, cleanup_end)
         } else {
             self.reader.discard_output();
-            graceful_exit::end_tree_before(&self.control, TreeExit::ParentShutdown, cleanup_end)
+            end_tree_before(&self.control, TreeExit::ParentShutdown, cleanup_end)
         };
         let (_, zero) = ended.map_err(|_| CodexDiscoveryRunError::Cleanup)?;
         self.reader.finish_before(cleanup_end)?;

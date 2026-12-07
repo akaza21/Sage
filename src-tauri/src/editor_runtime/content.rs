@@ -91,21 +91,15 @@ pub(crate) struct SaveFormatOptions {
 }
 
 impl SaveFormatOptions {
-    pub(crate) fn from_settings(
-        settings: &sage_workbench_store::settings_store::EditorSettings,
-    ) -> Self {
+    pub(crate) fn from_settings(settings: &sage_workbench_store::EditorSettings) -> Self {
         Self {
             trim_trailing_whitespace: matches!(
                 settings.get("files.trimTrailingWhitespace"),
-                Some(sage_workbench_store::settings_store::EditorValue::Bool(
-                    true
-                ))
+                Some(sage_workbench_store::EditorValue::Bool(true))
             ),
             insert_final_newline: matches!(
                 settings.get("files.insertFinalNewline"),
-                Some(sage_workbench_store::settings_store::EditorValue::Bool(
-                    true
-                ))
+                Some(sage_workbench_store::EditorValue::Bool(true))
             ),
         }
     }
@@ -128,7 +122,7 @@ pub(crate) fn format_content_for_save(content: &str, options: SaveFormatOptions)
 }
 
 pub(crate) fn apply_save_formatting(
-    buffer: &mut sage_workbench_store::editor_persistence::PersistedEditorBuffer,
+    buffer: &mut sage_workbench_store::PersistedEditorBuffer,
     options: SaveFormatOptions,
 ) -> AppResult<String> {
     let formatted = format_content_for_save(&buffer.content, options);

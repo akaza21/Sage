@@ -1,4 +1,4 @@
-use sage_acp_core::adapter::{HarnessAdapter, PROVISIONAL_TURN_HANDOFF_MILLIS, ResourceMapper};
+use sage_acp_core::{HarnessAdapter, PROVISIONAL_TURN_HANDOFF_MILLIS, ResourceMapper};
 
 use super::{AdapterPump, batch_journal::AdapterBatchJournal, error::AdapterPumpError};
 

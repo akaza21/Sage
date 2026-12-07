@@ -8,16 +8,10 @@ use std::{
     time::Duration,
 };
 
-use rusqlite::Connection;
-
-pub use crate::error::BrowsingHistoryError;
-pub mod store;
-pub mod writer;
-
-pub use store::{
-    Cursor, HistoryHighlights, MAX_HIGHLIGHTS, MAX_PAGE, MAX_REMOVE, MAX_SEARCH_CHARS, VisitPage,
+pub(crate) use crate::error::BrowsingHistoryError;
+use sage_workbench_store::{
+    Cursor, HistoryDb, HistoryHighlights, HistoryWrite as Write, HistoryWriter as Writer, VisitPage,
 };
-use writer::{Write, Writer};
 
 pub const FILE_NAME: &str = "browsing-history.db";
 const QUEUE: usize = 256;
@@ -201,7 +195,7 @@ fn now_ms() -> i64 {
 }
 
 fn run(path: &std::path::Path, receiver: &Receiver<Request>) {
-    let mut connection: Option<Connection> = None;
+    let mut connection: Option<HistoryDb> = None;
     let mut writer = Writer::default();
     let mut writes = Vec::with_capacity(MAX_BATCH);
     loop {
@@ -240,13 +234,13 @@ fn run(path: &std::path::Path, receiver: &Receiver<Request>) {
 
 fn connect<'a>(
     path: &std::path::Path,
-    connection: &'a mut Option<Connection>,
-) -> Result<&'a mut Connection, BrowsingHistoryError> {
+    connection: &'a mut Option<HistoryDb>,
+) -> Result<&'a mut HistoryDb, BrowsingHistoryError> {
     if connection.is_none() {
         let opened = path
             .to_str()
             .ok_or_else(|| "browsing history path is not UTF-8".to_owned())
-            .and_then(|path| store::open(path).map_err(|error| error.to_string()));
+            .and_then(|path| HistoryDb::open(path).map_err(|error| error.to_string()));
         match opened {
             Ok(opened) => *connection = Some(opened),
             Err(error) => {
@@ -260,7 +254,7 @@ fn connect<'a>(
 
 fn flush(
     path: &std::path::Path,
-    connection: &mut Option<Connection>,
+    connection: &mut Option<HistoryDb>,
     writer: &mut Writer,
     writes: &mut Vec<Write>,
 ) {
@@ -268,8 +262,8 @@ fn flush(
         return;
     }
     let result = connect(path, connection).and_then(|connection| {
-        writer
-            .apply(connection, writes, now_ms())
+        connection
+            .apply(writer, writes, now_ms())
             .map_err(|error| BrowsingHistoryError::Database(error.to_string()))
     });
     if let Err(error) = result {
@@ -279,9 +273,10 @@ fn flush(
     writes.clear();
 }
 
-fn answer(path: &std::path::Path, connection: &mut Option<Connection>, read: Read) {
+fn answer(path: &std::path::Path, connection: &mut Option<HistoryDb>, read: Read) {
     let opened = connect(path, connection);
-    let failed = |error: rusqlite::Error| BrowsingHistoryError::Database(error.to_string());
+    let failed =
+        |error: sage_core::error::AppError| BrowsingHistoryError::Database(error.to_string());
     match read {
         Read::Page {
             search,
@@ -289,9 +284,10 @@ fn answer(path: &std::path::Path, connection: &mut Option<Connection>, read: Rea
             limit,
             reply,
         } => {
-            let _ = reply.send(opened.and_then(|connection| {
-                store::page(connection, &search, before, limit).map_err(failed)
-            }));
+            let _ = reply
+                .send(opened.and_then(|connection| {
+                    connection.page(&search, before, limit).map_err(failed)
+                }));
         }
         Read::Highlights {
             frequent_limit,
@@ -299,19 +295,19 @@ fn answer(path: &std::path::Path, connection: &mut Option<Connection>, read: Rea
             reply,
         } => {
             let _ = reply.send(opened.and_then(|connection| {
-                store::highlights(connection, frequent_limit, recent_limit).map_err(failed)
+                connection
+                    .highlights(frequent_limit, recent_limit)
+                    .map_err(failed)
             }));
         }
         Read::Remove { ids, reply } => {
-            let _ = reply.send(
-                opened.and_then(|connection| store::remove(connection, &ids).map_err(failed)),
-            );
+            let _ =
+                reply.send(opened.and_then(|connection| connection.remove(&ids).map_err(failed)));
         }
         Read::RemoveRange { from, to, reply } => {
-            let _ =
-                reply.send(opened.and_then(|connection| {
-                    store::remove_range(connection, from, to).map_err(failed)
-                }));
+            let _ = reply.send(
+                opened.and_then(|connection| connection.remove_range(from, to).map_err(failed)),
+            );
         }
     }
 }

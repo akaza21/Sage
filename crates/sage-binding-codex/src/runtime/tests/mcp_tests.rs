@@ -1,8 +1,5 @@
 use super::*;
-use sage_acp_core::{
-    goal::NativeRpcReply,
-    mcp::inventory::{MAX_LISTED_SERVERS, McpAuth, McpConnection},
-};
+use sage_acp_core::{MAX_LISTED_SERVERS, McpAuth, McpConnection, NativeRpcReply};
 use sage_acp_protocol::session_control::SessionControl;
 
 fn sign_in(name: &str) -> SessionControl {
@@ -211,7 +208,7 @@ fn a_list_past_the_structural_bounds_still_lists_its_servers() {
     ready(&mut runtime);
     let (id, _) = sent(&mut runtime, &SessionControl::ReadMcpServers);
     let bulky = frame(list_with_tools(id, 300));
-    assert!(sage_acp_core::transport::validate_structure(&bulky).is_err());
+    assert!(sage_acp_core::validate_structure(&bulky).is_err());
     let batch = runtime.discard_invalid_response(&bulky).unwrap();
     assert!(matches!(batch.events(), [AdapterEvent::IgnoredLate]));
     let Some(NativeRpcReply::McpServers(listed)) = runtime.take_native_rpc_reply() else {
@@ -239,7 +236,7 @@ fn a_long_compact_list_past_the_structural_bounds_lists_the_first_servers_by_nam
         })
         .collect();
     let compact = frame(json!({"id": id, "result": {"data": entries, "nextCursor": null}}));
-    assert!(sage_acp_core::transport::validate_structure(&compact).is_err());
+    assert!(sage_acp_core::validate_structure(&compact).is_err());
     runtime.discard_invalid_response(&compact).unwrap();
     let Some(NativeRpcReply::McpServers(listed)) = runtime.take_native_rpc_reply() else {
         panic!("the inventory");

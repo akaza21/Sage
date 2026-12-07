@@ -1,7 +1,7 @@
 use super::{Notifications, visibility::VisibilityUpdate};
 use crate::state::AppState;
-use sage_workbench_store::notifications::receipts;
-use sage_workbench_store::settings_store::NotificationPreference;
+use sage_workbench_store::NotificationPreference;
+use sage_workbench_store::{ReceiptOpenChat, receipt_target};
 use std::sync::atomic::Ordering;
 use tauri::{AppHandle, Manager, State};
 
@@ -75,7 +75,7 @@ pub(crate) async fn report_notification_visibility(
 #[tauri::command]
 pub(crate) async fn take_notification_chat(
     app: AppHandle,
-) -> Result<Option<receipts::OpenChat>, String> {
+) -> Result<Option<ReceiptOpenChat>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let notifications = app.state::<Notifications>();
@@ -83,7 +83,7 @@ pub(crate) async fn take_notification_chat(
         if id == 0 {
             return Ok(None);
         }
-        receipts::target(&state.database.connection(), id)
+        receipt_target(&state.database.connection(), id)
             .map_err(|_| "notification chat unavailable".into())
     })
     .await

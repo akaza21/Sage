@@ -1,7 +1,4 @@
-use sage_acp_core::{
-    adapter::AdapterRuntimeError, host::ActivationMode, process::LaunchSpec,
-    runtime::LaunchableRuntime,
-};
+use sage_acp_core::{ActivationMode, AdapterRuntimeError, LaunchSpec, LaunchableRuntime};
 use sage_acp_protocol::contract::RuntimeEpoch;
 
 use super::PiRuntime;

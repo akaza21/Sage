@@ -1,6 +1,6 @@
 use super::*;
 use sage_acp_protocol::lifecycle::{ItemLifecycle, TurnState, TurnTerminalReason};
-use sage_acp_store::{projection::ItemContent, store::load_chat_page};
+use sage_acp_store::{ItemContent, load_chat_page};
 
 pub(super) struct Reopened {
     pub(super) database: sage_db::database::Database,
@@ -159,10 +159,10 @@ async fn retained_retry(
             let mut connection = fixture.database.connection();
             let page =
                 load_chat_page(&connection, owner().project_id, owner().chat_id, None).unwrap();
-            sage_acp_store::store::begin_cancel(
+            sage_acp_store::begin_cancel(
                 &mut connection,
-                sage_acp_store::store::BeginCancelCommand {
-                    turn: sage_acp_store::store::TurnMutationCommand {
+                sage_acp_store::BeginCancelCommand {
+                    turn: sage_acp_store::TurnMutationCommand {
                         project_id: intent.project_id.clone(),
                         chat_id: intent.chat_id.clone(),
                         session_id: intent.session_id.clone(),

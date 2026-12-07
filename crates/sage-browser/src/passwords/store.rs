@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use sage_workbench_store::{CredentialDb, CredentialDbError, CredentialTransaction};
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -10,10 +10,8 @@ use super::{
     secret::Secret,
 };
 
-pub const MAX_LISTED: u32 = 200;
+pub(crate) const MAX_LISTED: u32 = 200;
 pub(crate) const MAX_STORED: u32 = 50_000;
-const SCHEMA_VERSION: i64 = 1;
-const NOW_MS: &str = "CAST(unixepoch('subsec') * 1000 AS INTEGER)";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -32,7 +30,7 @@ pub struct CredentialPage {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub enum Source {
+pub(crate) enum Source {
     Csv,
 }
 
@@ -44,7 +42,7 @@ impl Source {
     }
 }
 
-pub struct NewCredential {
+pub(crate) struct NewCredential {
     pub origin: String,
     pub username: String,
     pub password: Secret,
@@ -58,106 +56,56 @@ pub struct MergeCounts {
     pub unchanged: u32,
 }
 
-pub struct Store(Connection);
+pub(crate) struct Store(CredentialDb);
+
+fn opened(result: Result<CredentialDb, CredentialDbError>) -> VaultResult<Store> {
+    match result {
+        Ok(db) => Ok(Store(db)),
+        Err(CredentialDbError::NewerVersion) => Err(VaultError::Invalid(
+            "Saved passwords were written by a newer version of Sage.",
+        )),
+        Err(error) => Err(error.into()),
+    }
+}
 
 impl Store {
-    pub fn open(path: &Path) -> VaultResult<Self> {
-        Self::migrate(Connection::open(path)?)
+    pub(crate) fn open(path: &Path) -> VaultResult<Self> {
+        opened(CredentialDb::open(path))
     }
 
     #[cfg(test)]
-    pub fn in_memory() -> VaultResult<Self> {
-        Self::migrate(Connection::open_in_memory()?)
+    pub(crate) fn in_memory() -> VaultResult<Self> {
+        opened(CredentialDb::in_memory())
     }
 
-    fn migrate(connection: Connection) -> VaultResult<Self> {
-        connection.pragma_update(None, "secure_delete", true)?;
-        connection.pragma_update(None, "busy_timeout", 5_000)?;
-        let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        if version > SCHEMA_VERSION {
-            return Err(VaultError::Invalid(
-                "Saved passwords were written by a newer version of Sage.",
-            ));
-        }
-        connection.execute_batch(
-            "CREATE TABLE IF NOT EXISTS credentials (
-               id TEXT PRIMARY KEY,
-               origin TEXT NOT NULL CHECK (length(CAST(origin AS BLOB)) BETWEEN 1 AND 4096),
-               username TEXT NOT NULL CHECK (length(CAST(username AS BLOB)) <= 4096),
-               password BLOB NOT NULL,
-               source TEXT NOT NULL,
-               created_at_ms INTEGER NOT NULL,
-               updated_at_ms INTEGER NOT NULL,
-               UNIQUE (origin, username)
-             ) STRICT;
-             PRAGMA user_version = 1;",
-        )?;
-        Ok(Self(connection))
+    pub(crate) fn is_empty(&self) -> VaultResult<bool> {
+        Ok(self.0.is_empty()?)
     }
 
-    pub fn is_empty(&self) -> VaultResult<bool> {
-        Ok(!self
-            .0
-            .query_row("SELECT EXISTS (SELECT 1 FROM credentials)", [], |row| {
-                row.get::<_, bool>(0)
-            })?)
-    }
-
-    pub fn page(&self, query: &str) -> VaultResult<CredentialPage> {
+    pub(crate) fn page(&self, query: &str) -> VaultResult<CredentialPage> {
         let needle = query.trim().to_ascii_lowercase();
-        let filter = "instr(lower(origin), ?1) > 0 OR instr(lower(username), ?1) > 0";
-        let total = self
-            .0
-            .query_row("SELECT count(*) FROM credentials", [], |row| row.get(0))?;
-        let matching = self.0.query_row(
-            &format!("SELECT count(*) FROM credentials WHERE {filter}"),
-            [&needle],
-            |row| row.get(0),
-        )?;
-        let mut statement = self.0.prepare(&format!(
-            "SELECT id, origin, username FROM credentials
-             WHERE {filter} ORDER BY origin, username, id LIMIT ?2"
-        ))?;
-        let entries = statement
-            .query_map(params![needle, MAX_LISTED], |row| {
-                Ok(CredentialSummary {
-                    id: row.get(0)?,
-                    origin: row.get(1)?,
-                    username: row.get(2)?,
-                })
-            })?
-            .collect::<Result<_, _>>()?;
+        let page = self.0.page(&needle, MAX_LISTED)?;
         Ok(CredentialPage {
-            total,
-            matching,
-            entries,
+            total: page.total,
+            matching: page.matching,
+            entries: page
+                .entries
+                .into_iter()
+                .map(|row| CredentialSummary {
+                    id: row.id,
+                    origin: row.origin,
+                    username: row.username,
+                })
+                .collect(),
         })
     }
 
-    pub fn contains(&self, id: &str) -> VaultResult<bool> {
-        Ok(self.0.query_row(
-            "SELECT EXISTS (SELECT 1 FROM credentials WHERE id = ?1)",
-            [id],
-            |row| row.get::<_, bool>(0),
-        )?)
+    pub(crate) fn contains(&self, id: &str) -> VaultResult<bool> {
+        Ok(self.0.contains(id)?)
     }
 
-    pub fn password(&self, key: &VaultKey, id: &str) -> VaultResult<Secret> {
-        let (origin, username, sealed) = self
-            .0
-            .query_row(
-                "SELECT origin, username, password FROM credentials WHERE id = ?1",
-                [id],
-                |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, Vec<u8>>(2)?,
-                    ))
-                },
-            )
-            .optional()?
-            .ok_or(VaultError::NotFound)?;
+    pub(crate) fn password(&self, key: &VaultKey, id: &str) -> VaultResult<Secret> {
+        let (origin, username, sealed) = self.0.sealed(id)?.ok_or(VaultError::NotFound)?;
         key.open(
             &Binding {
                 id,
@@ -168,7 +116,7 @@ impl Store {
         )
     }
 
-    pub fn merge(
+    pub(crate) fn merge(
         &mut self,
         key: &VaultKey,
         source: Source,
@@ -181,13 +129,7 @@ impl Store {
             if cancel.cancelled() {
                 return Err(VaultError::Cancelled);
             }
-            let existing = transaction
-                .query_row(
-                    "SELECT id, password FROM credentials WHERE origin = ?1 AND username = ?2",
-                    params![credential.origin, credential.username],
-                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?)),
-                )
-                .optional()?;
+            let existing = transaction.find(&credential.origin, &credential.username)?;
             match existing {
                 Some((id, sealed)) => {
                     let binding = Binding {
@@ -210,21 +152,18 @@ impl Store {
                         username: &credential.username,
                     };
                     let sealed = key.seal(&binding, &credential.password)?;
-                    transaction.execute(
-                        &format!(
-                            "INSERT INTO credentials
-                               (id, origin, username, password, source, created_at_ms, updated_at_ms)
-                             VALUES (?1, ?2, ?3, ?4, ?5, {NOW_MS}, {NOW_MS})"
-                        ),
-                        params![id, credential.origin, credential.username, sealed, source.as_str()],
+                    transaction.insert(
+                        &id,
+                        &credential.origin,
+                        &credential.username,
+                        &sealed,
+                        source.as_str(),
                     )?;
                     counts.added += 1;
                 }
             }
         }
-        let stored: u32 =
-            transaction.query_row("SELECT count(*) FROM credentials", [], |row| row.get(0))?;
-        if stored > MAX_STORED {
+        if transaction.count()? > MAX_STORED {
             return Err(VaultError::Import(
                 "Sage keeps at most 50,000 saved passwords, and this import would pass that.",
             ));
@@ -236,7 +175,7 @@ impl Store {
         Ok(counts)
     }
 
-    pub fn update(
+    pub(crate) fn update(
         &mut self,
         key: &VaultKey,
         id: &str,
@@ -247,25 +186,12 @@ impl Store {
             Some(_) => None,
             None => Some(self.password(key, id)?),
         };
-        let origin: String = self.0.query_row(
-            "SELECT origin FROM credentials WHERE id = ?1",
-            [id],
-            |row| row.get(0),
-        )?;
+        let origin = self.0.origin(id)?;
         let transaction = self.0.transaction()?;
-        let taken = transaction
-            .query_row(
-                "SELECT EXISTS (SELECT 1 FROM credentials WHERE origin = ?1 AND username = ?2 AND id <> ?3)",
-                params![origin, username, id],
-                |row| row.get::<_, bool>(0),
-            )?;
-        if taken {
+        if transaction.username_taken(&origin, username, id)? {
             return Err(VaultError::Duplicate);
         }
-        transaction.execute(
-            "UPDATE credentials SET username = ?2 WHERE id = ?1",
-            params![id, username],
-        )?;
+        transaction.set_username(id, username)?;
         write_password(
             &transaction,
             key,
@@ -280,32 +206,25 @@ impl Store {
         Ok(())
     }
 
-    pub fn delete(&self, id: &str) -> VaultResult<()> {
-        match self
-            .0
-            .execute("DELETE FROM credentials WHERE id = ?1", [id])?
-        {
-            0 => Err(VaultError::NotFound),
-            _ => Ok(()),
+    pub(crate) fn delete(&self, id: &str) -> VaultResult<()> {
+        if self.0.delete(id)? {
+            Ok(())
+        } else {
+            Err(VaultError::NotFound)
         }
     }
 
-    pub fn delete_all(&self) -> VaultResult<()> {
-        self.0.execute("DELETE FROM credentials", [])?;
-        Ok(())
+    pub(crate) fn delete_all(&self) -> VaultResult<()> {
+        Ok(self.0.delete_all()?)
     }
 }
 
 fn write_password(
-    transaction: &Transaction<'_>,
+    transaction: &CredentialTransaction<'_>,
     key: &VaultKey,
     binding: &Binding<'_>,
     password: &Secret,
 ) -> VaultResult<()> {
     let sealed = key.seal(binding, password)?;
-    transaction.execute(
-        &format!("UPDATE credentials SET password = ?2, updated_at_ms = {NOW_MS} WHERE id = ?1"),
-        params![binding.id, sealed],
-    )?;
-    Ok(())
+    Ok(transaction.set_password(binding.id, &sealed)?)
 }

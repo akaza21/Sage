@@ -1,7 +1,7 @@
 use super::*;
 use sage_acp_protocol::contract::SageTurnId;
 use sage_acp_runtime::*;
-use sage_acp_store::store::AdapterTurnCursor;
+use sage_acp_store::AdapterTurnCursor;
 use std::time::Instant;
 
 #[derive(Default)]
@@ -15,7 +15,7 @@ impl RuntimeEngine for IdleEngine {
     }
     fn begin_native_rpc(
         &mut self,
-        _: &sage_acp_core::goal::NativeRpcIntent,
+        _: &sage_acp_core::NativeRpcIntent,
         _: Instant,
         completion: NativeRpcCompletionSink,
     ) -> Result<(), HostError> {
@@ -83,7 +83,7 @@ impl RuntimeShutdownRecovery for Shutdown {
     fn shutdown_recovery_before(
         &self,
         _: Instant,
-    ) -> Result<sage_acp_core::process::ZeroProcessToken, HostError> {
-        Ok(sage_acp_core::process::ZeroProcessToken::for_test(1))
+    ) -> Result<sage_acp_core::ZeroProcessToken, HostError> {
+        Ok(sage_acp_core::ZeroProcessToken::for_test(1))
     }
 }

@@ -1,10 +1,8 @@
+use sage_acp_core::ProjectionChangedV1;
 use sage_acp_protocol::contract::{ProjectionRevision, SafeText};
 
-use crate::{
-    ipc::ProjectionChangedV1,
-    service::{AcpService, ChatRuntimeRelease, CodexSessionError, explicit_close_deadline},
-};
-use sage_acp_store::store::{
+use crate::service::{AcpService, ChatRuntimeRelease, CodexSessionError, explicit_close_deadline};
+use sage_acp_store::{
     ReplaceSessionHeadCommand, SessionMutation, StartSessionCommand, replace_session_head,
 };
 
@@ -25,9 +23,11 @@ impl AcpService {
         project_root
             .revalidate()
             .map_err(|_| CodexSessionError::Intent)?;
-        let model_discovery = admitted
-            .has_model_discovery()
-            .map_err(|error| CodexSessionError::Binding(error.into()))?;
+        let model_discovery = admitted.has_model_discovery().map_err(|error| {
+            CodexSessionError::Binding(
+                sage_binding_codex::CodexAdmissionUnavailable::from(error).into(),
+            )
+        })?;
         if model_discovery {
             self.codex_discovery
                 .validate_session_model(
@@ -68,7 +68,7 @@ impl AcpService {
             });
         }
 
-        let current_rev = sage_acp_store::store::service_queries::chat_projection_revision(
+        let current_rev = sage_acp_store::chat_projection_revision(
             &self.database.connection(),
             command.project_id.as_str(),
             command.chat_id.as_str(),

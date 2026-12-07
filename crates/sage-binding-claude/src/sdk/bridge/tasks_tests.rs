@@ -1,7 +1,7 @@
 use serde_json::json;
 
 use super::*;
-use sage_acp_core::background_output::{OutputReadError, OutputSource, read_file, source};
+use sage_acp_core::{OutputReadError, OutputSource, read_file, source};
 
 #[test]
 fn a_background_tasks_last_report_names_the_only_file_read_for_its_output() {

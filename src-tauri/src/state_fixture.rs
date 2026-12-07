@@ -6,7 +6,7 @@ impl AppState {
         database: Database,
         settings: SettingsStore,
         app: tauri::AppHandle,
-        selection: sage_acp_core::fixture_selection::FixtureSelection,
+        selection: sage_acp_core::FixtureSelection,
     ) -> AppResult<Self> {
         let registry =
             std::sync::Arc::new(BindingRegistry::desktop_pi_fixture(selection).map_err(|_| {
@@ -20,7 +20,7 @@ impl AppState {
         database: Database,
         settings: SettingsStore,
         app: tauri::AppHandle,
-        selection: sage_acp_core::fixture_selection::CodexFixtureSelection,
+        selection: sage_acp_core::CodexFixtureSelection,
     ) -> AppResult<Self> {
         let registry = std::sync::Arc::new(
             BindingRegistry::desktop_codex_fixture(selection).map_err(|_| {
@@ -37,7 +37,7 @@ impl AppState {
         database: Database,
         settings: SettingsStore,
         app: tauri::AppHandle,
-        selection: sage_acp_core::fixture_selection::FixtureSelection,
+        selection: sage_acp_core::FixtureSelection,
     ) -> AppResult<Self> {
         let registry = std::sync::Arc::new(
             BindingRegistry::desktop_claude_fixture(selection).map_err(|_| {

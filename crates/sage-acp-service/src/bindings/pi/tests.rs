@@ -7,9 +7,8 @@ mod title_retry;
 mod wire_replay_tests;
 
 use sage_acp_core::{
-    adapter::{AdapterCommand, AdapterEvent, AdapterRuntimeError, HarnessAdapter},
-    prompt::Prompt,
-    transport::IncrementalFrameDecoder,
+    AdapterCommand, AdapterEvent, AdapterRuntimeError, HarnessAdapter, IncrementalFrameDecoder,
+    Prompt,
 };
 use sage_acp_protocol::{
     contract::{RequiredText, RuntimeEpoch, SageAgentSessionId, SageServerRequestId},

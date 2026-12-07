@@ -1,4 +1,4 @@
-use sage_acp_core::process::StdoutEndpoint;
+use sage_acp_core::StdoutEndpoint;
 use sage_process::error::LaunchError;
 
 use super::{DriverMailbox, ProcessTreeControl, ReaderTerminal};
@@ -35,7 +35,7 @@ impl<C: ProcessTreeControl> ProcessExitWatcher<C> {
             Ok(exit) => {
                 tracing::warn!(
                     root_exit = ?exit,
-                    sage_requested_termination = !matches!(exit, sage_acp_core::process::TreeExit::Exited { .. }),
+                    sage_requested_termination = !matches!(exit, sage_acp_core::TreeExit::Exited { .. }),
                     "ACP child root exit observed"
                 );
                 let _ = mailbox.signal_process_exit(exit);

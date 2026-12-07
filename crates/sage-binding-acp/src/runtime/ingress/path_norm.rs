@@ -101,14 +101,7 @@ fn canonical_or_clean(path: PathBuf) -> PathBuf {
         if let Some(text) = stripped.to_str()
             && starts_with_windows_drive(text)
         {
-            let mut chars = text.chars();
-            if let Some(drive) = chars.next() {
-                let mut normalized = format!("{}{}", drive.to_ascii_uppercase(), chars.as_str());
-                while normalized.len() > 3 && normalized.ends_with('\\') {
-                    normalized.pop();
-                }
-                return PathBuf::from(normalized);
-            }
+            return clean_drive_path(text);
         }
         stripped
     }
@@ -116,11 +109,7 @@ fn canonical_or_clean(path: PathBuf) -> PathBuf {
     {
         if let Some(text) = resolved.to_str() {
             if starts_with_windows_drive(text) {
-                let mut normalized = text.to_owned();
-                while normalized.len() > 3 && normalized.ends_with('\\') {
-                    normalized.pop();
-                }
-                return PathBuf::from(normalized);
+                return clean_drive_path(text);
             }
             let trimmed = text.trim_end_matches('/');
             if !trimmed.is_empty() {
@@ -129,6 +118,15 @@ fn canonical_or_clean(path: PathBuf) -> PathBuf {
         }
         resolved
     }
+}
+
+fn clean_drive_path(text: &str) -> PathBuf {
+    let mut normalized = text.to_owned();
+    normalized[..1].make_ascii_uppercase();
+    while normalized.len() > 3 && normalized.ends_with('\\') {
+        normalized.pop();
+    }
+    PathBuf::from(normalized)
 }
 
 fn strip_file_scheme(raw: &str) -> Option<String> {
@@ -224,5 +222,61 @@ mod tests {
         assert!(normalize_acp_path("/d%3A/Sage\0evil").is_none());
         assert!(normalize_acp_path("/d%3A/Sage\nevil").is_none());
         assert!(normalize_acp_path("relative/path").is_none());
+    }
+
+    #[test]
+    fn drive_paths_reject_every_parent_spelling_before_resolution() {
+        for raw in [
+            r"D:\Sage\..\other",
+            r"d:\Sage\..",
+            "d:/Sage/../other",
+            "/d%3A/Sage/../other",
+            "file:///d%3a/Sage/%2E%2E/other",
+            r"\\?\D:\Sage\..\other",
+        ] {
+            assert!(
+                normalize_acp_path_lexical(raw).is_none(),
+                "{raw} was admitted"
+            );
+            assert!(normalize_acp_path(raw).is_none(), "{raw} was admitted");
+        }
+        assert_eq!(
+            normalize_acp_path_lexical(r"d:\Sage\..dots\..."),
+            Some(PathBuf::from(r"D:\Sage\..dots\..."))
+        );
+    }
+
+    #[test]
+    fn drive_paths_lose_trailing_separators_but_keep_the_drive_root() {
+        assert_eq!(
+            canonical_or_clean(PathBuf::from(r"D:\nonexistent-sage-norm\repo\\")),
+            PathBuf::from(r"D:\nonexistent-sage-norm\repo")
+        );
+        assert_eq!(
+            normalize_acp_path("d:/nonexistent-sage-norm/repo//"),
+            Some(PathBuf::from(r"D:\nonexistent-sage-norm\repo"))
+        );
+        assert_eq!(
+            canonical_or_clean(PathBuf::from(r"q:\nonexistent-sage-norm\")),
+            PathBuf::from(r"Q:\nonexistent-sage-norm")
+        );
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn posix_hosts_keep_drive_roots_and_trim_posix_trailing_slashes() {
+        assert_eq!(
+            canonical_or_clean(PathBuf::from(r"D:\\\")),
+            PathBuf::from(r"D:\")
+        );
+        assert_eq!(
+            canonical_or_clean(PathBuf::from("/nonexistent-sage-norm/repo//")),
+            PathBuf::from("/nonexistent-sage-norm/repo")
+        );
+        assert_eq!(
+            normalize_acp_path_lexical(r"D:\Sage\..\other"),
+            None,
+            "a backslash parent is not a POSIX component but must still be rejected"
+        );
     }
 }

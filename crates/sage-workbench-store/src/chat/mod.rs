@@ -1,9 +1,8 @@
-pub mod archive;
-pub mod fork;
-pub mod id;
-pub mod lifecycle;
-pub mod move_chat;
-pub mod pin;
-pub mod purge;
-pub mod read_state;
-pub mod search;
+pub(crate) mod archive;
+pub(crate) mod fork;
+pub(crate) mod lifecycle;
+pub(crate) mod move_chat;
+pub(crate) mod pin;
+pub(crate) mod purge;
+pub(crate) mod read_state;
+pub(crate) mod search;

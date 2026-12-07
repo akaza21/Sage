@@ -1,4 +1,4 @@
-use sage_acp_core::projection_events::ProjectionChangedV1;
+use sage_acp_core::ProjectionChangedV1;
 
 #[cfg(any(test, feature = "test-support"))]
 use super::{MailboxError, ProjectionMailbox, PublishDisposition};

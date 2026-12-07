@@ -85,7 +85,10 @@ export function percentile(samples, ratio) {
   return sorted[Math.max(0, Math.min(sorted.length - 1, rank - 1))];
 }
 
-export function loadRuntimeBudgets(budgetPath = defaultBudgetPath) {
+export function loadRuntimeBudgets(
+  budgetPath = defaultBudgetPath,
+  { platform } = {},
+) {
   const parsed = JSON.parse(readFileSync(budgetPath, "utf8"));
   const runtime = parsed?.runtime;
   if (!runtime || typeof runtime !== "object") {
@@ -98,6 +101,33 @@ export function loadRuntimeBudgets(budgetPath = defaultBudgetPath) {
       throw new Error(`missing or invalid runtime.${key} in ${budgetPath}`);
     }
     budgets[key] = value;
+  }
+  if (platform !== undefined && platform !== null && platform !== "") {
+    if (platform !== "windowsWebView2") {
+      throw new Error(`unsupported runtime budget platform: ${platform}`);
+    }
+    const override = parsed?.platformRuntimeOverrides?.windowsWebView2;
+    const supersedes = Array.isArray(override?.supersedes)
+      ? override.supersedes
+      : [];
+    for (const [key, ref, val] of [
+      [
+        "idleWorkbenchRssP95Mb",
+        "runtime.idleWorkbenchRssP95Mb",
+        override?.idle?.absolutePrivateP95Mb,
+      ],
+      [
+        "activeLargeChatRssP95Mb",
+        "runtime.activeLargeChatRssP95Mb",
+        override?.active?.absolutePrivateP95Mb,
+      ],
+    ]) {
+      if (!supersedes.includes(ref)) continue;
+      if (typeof val !== "number" || !Number.isFinite(val) || val <= 0) {
+        throw new Error(`invalid windowsWebView2 override for ${key}`);
+      }
+      budgets[key] = val;
+    }
   }
   return budgets;
 }
@@ -168,9 +198,17 @@ export function evaluateRuntimeBudgets(
 async function runCli() {
   const args = process.argv.slice(2);
   const flag = (name) => {
-    const prefix = `--${name}=`;
-    const match = args.find((a) => a.startsWith(prefix));
-    return match === undefined ? undefined : match.slice(prefix.length);
+    const exact = `--${name}`;
+    const prefix = `${exact}=`;
+    for (let index = 0; index < args.length; index += 1) {
+      const arg = args[index];
+      if (arg.startsWith(prefix)) return arg.slice(prefix.length);
+      if (arg === exact) {
+        const next = args[index + 1];
+        return next !== undefined && !next.startsWith("--") ? next : undefined;
+      }
+    }
+    return undefined;
   };
   const strict = args.includes("--strict");
   const hasMetricsFlag = args.some(
@@ -394,7 +432,12 @@ async function runCli() {
         throw new Error(`metrics file is empty: ${metricsPath}`);
       }
       const metrics = JSON.parse(rawMetrics);
-      const runtimeBudgets = loadRuntimeBudgets(budgetsPath);
+      const metricsPlatform =
+        flag("platform") ??
+        (typeof metrics?.platform === "string" ? metrics.platform : undefined);
+      const runtimeBudgets = loadRuntimeBudgets(budgetsPath, {
+        platform: metricsPlatform,
+      });
       budgetEvaluation = evaluateRuntimeBudgets(metrics, runtimeBudgets, {
         requireAll: true,
       });

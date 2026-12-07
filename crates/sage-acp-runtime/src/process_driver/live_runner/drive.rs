@@ -1,10 +1,7 @@
 use std::sync::Weak;
 
 use crate::{HostError, ProjectIntentAuthority, RuntimeHost};
-use sage_acp_core::{
-    adapter::{HarnessAdapter, ResourceMapper},
-    process::TreeExit,
-};
+use sage_acp_core::{HarnessAdapter, ResourceMapper, TreeExit};
 
 use super::{
     ControlMessage, FirstTurnWorkerContext, FirstTurnWorkerState, RunnerAction, RunnerExit,

@@ -3,7 +3,7 @@ use std::time::Instant;
 use tauri::{AppHandle, Manager, State, Webview};
 
 use super::{BrowserState, BrowserTabs, platform, platform::BrowserPlatformBridge};
-use sage_browser::admission::admit_url;
+use sage_core::browser_url::admit_url;
 
 fn dispatch_user_print<T, R>(
     tabs: &BrowserTabs<T>,

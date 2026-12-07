@@ -124,6 +124,7 @@ impl<T> BoundedQueue<T> {
 
 struct ControlEntry<T> {
     item: T,
+    reserved: bool,
     bytes: usize,
     deadline_ms: u64,
     sequence: u64,
@@ -135,6 +136,8 @@ pub struct ReservedQueue<T> {
     data: BoundedQueue<T>,
     control: VecDeque<ControlEntry<T>>,
     control_count_limit: usize,
+    control_reserve: usize,
+    reserved_in_use: usize,
     control_byte_limit: usize,
     control_bytes: usize,
     next_sequence: u64,
@@ -157,6 +160,8 @@ impl<T> ReservedQueue<T> {
             data: BoundedQueue::new(data_count, data_bytes),
             control: VecDeque::new(),
             control_count_limit: control_count,
+            control_reserve: 0,
+            reserved_in_use: 0,
             control_byte_limit: control_bytes,
             control_bytes: 0,
             next_sequence: 0,
@@ -184,10 +189,38 @@ impl<T> ReservedQueue<T> {
         self.data.try_push_reserved_with(bytes, build)
     }
 
+    pub fn with_control_reserve(mut self, count: usize) -> Self {
+        self.control_reserve = count.min(self.control_count_limit);
+        self
+    }
+
     pub fn try_push_control_with(
         &mut self,
         bytes: usize,
         deadline_ms: u64,
+        build: impl FnOnce() -> T,
+    ) -> Result<(), QueueError> {
+        let ordinary = self.control.len() - self.reserved_in_use;
+        if ordinary >= self.control_count_limit - self.control_reserve {
+            return Err(QueueError::CountCapacity);
+        }
+        self.push_control(bytes, deadline_ms, false, build)
+    }
+
+    pub fn try_push_reserved_control_with(
+        &mut self,
+        bytes: usize,
+        deadline_ms: u64,
+        build: impl FnOnce() -> T,
+    ) -> Result<(), QueueError> {
+        self.push_control(bytes, deadline_ms, true, build)
+    }
+
+    fn push_control(
+        &mut self,
+        bytes: usize,
+        deadline_ms: u64,
+        reserved: bool,
         build: impl FnOnce() -> T,
     ) -> Result<(), QueueError> {
         if bytes > CONTROL_MESSAGE_BYTES {
@@ -214,12 +247,14 @@ impl<T> ReservedQueue<T> {
         let item = build();
         self.control.push_back(ControlEntry {
             item,
+            reserved,
             bytes,
             deadline_ms,
             sequence,
         });
         self.next_sequence = next_sequence;
         self.control_bytes = next_bytes;
+        self.reserved_in_use += usize::from(reserved);
         Ok(())
     }
 
@@ -239,6 +274,7 @@ impl<T> ReservedQueue<T> {
             .map(|(index, _)| index)?;
         let entry = self.control.remove(index)?;
         self.control_bytes -= entry.bytes;
+        self.reserved_in_use -= usize::from(entry.reserved);
         Some(entry.item)
     }
 
@@ -252,6 +288,7 @@ impl<T> ReservedQueue<T> {
             .map(|(index, _)| index)?;
         let entry = self.control.remove(index)?;
         self.control_bytes -= entry.bytes;
+        self.reserved_in_use -= usize::from(entry.reserved);
         Some(entry.item)
     }
 

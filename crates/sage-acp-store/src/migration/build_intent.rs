@@ -9,7 +9,7 @@ use super::{
     paths::MigrationPaths,
     stage_owner,
 };
-use sage_db::files::remove_synced;
+use sage_core::files::remove_synced;
 
 pub(super) fn begin(paths: &MigrationPaths, backup: &VerifiedBackup) -> AppResult<()> {
     if paths.replacement_build_intent.exists()

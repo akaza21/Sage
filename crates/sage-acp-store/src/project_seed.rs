@@ -6,7 +6,7 @@ use sage_db::error::SqliteResultExt;
 use sage_project::{conservative_overlap_key, persisted_path_text};
 use uuid::Uuid;
 
-use sage_acp_core::chat_title::{ChatTitleSource, SIDE_CHAT_ID_PREFIX, placeholder_chat_title};
+use sage_acp_core::{ChatTitleSource, SIDE_CHAT_ID_PREFIX, placeholder_chat_title};
 
 pub fn insert_project_row(
     transaction: &Transaction<'_>,

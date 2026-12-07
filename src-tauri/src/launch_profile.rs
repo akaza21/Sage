@@ -6,15 +6,11 @@ use std::{
 };
 
 #[cfg(test)]
-use sage_acp_core::fixture_selection::PROFILE_MARKER_BYTES;
-use sage_acp_core::fixture_selection::{PROFILE_MARKER_NAME, require_plain_directory};
-use sage_acp_core::fixture_selection::{
-    invalid_profile, is_local_absolute, overlaps, require_marker,
-};
+use sage_acp_core::PROFILE_MARKER_BYTES;
+use sage_acp_core::{PROFILE_MARKER_NAME, require_plain_directory};
+use sage_acp_core::{invalid_profile, is_local_absolute, overlaps, require_marker};
 #[cfg(all(windows, feature = "acp-fixture"))]
-use sage_acp_service::service::{
-    CharacterizationArtifact, CharacterizationBinding, CharacterizationCase,
-};
+use sage_acp_service::{CharacterizationArtifact, CharacterizationBinding, CharacterizationCase};
 
 #[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
 mod desktop_claude_fixture;
@@ -24,7 +20,7 @@ mod desktop_pi_fixture;
 mod fixture_selector;
 pub(crate) use fixture_selector::reject_unavailable_fixture_environment_inputs;
 #[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
-use sage_acp_core::fixture_selection::{CodexFixtureSelection, FixtureSelection};
+use sage_acp_core::{CodexFixtureSelection, FixtureSelection};
 #[cfg(test)]
 mod fixture_selector_tests;
 #[cfg(all(test, windows, feature = "acp-fixture", debug_assertions))]
@@ -277,7 +273,7 @@ mod tests {
     #[cfg(all(windows, feature = "acp-fixture"))]
     use sage_acp_protocol::intent::BindingId;
     #[cfg(all(windows, feature = "acp-fixture"))]
-    use sage_acp_service::service::CHARACTERIZATION_BINDING_ID;
+    use sage_acp_service::CHARACTERIZATION_BINDING_ID;
 
     static NEXT_ROOT: AtomicUsize = AtomicUsize::new(1);
 
@@ -520,13 +516,11 @@ mod tests {
             };
             assert_eq!(Path::new(value).canonicalize().unwrap(), *expected);
         }
-        let registry = sage_acp_service::service::registry::BindingRegistry::desktop_codex_fixture(
-            selection.clone(),
-        )
-        .unwrap();
+        let registry =
+            sage_acp_service::BindingRegistry::desktop_codex_fixture(selection.clone()).unwrap();
         assert!(matches!(
             registry.codex().auth_provider,
-            sage_acp_service::service::registry::AuthProvider::None
+            sage_acp_service::AuthProvider::None
         ));
         assert!(
             !registry
@@ -584,7 +578,7 @@ mod tests {
                 "direct {session_kind} must not consume the fixture"
             );
         }
-        let browser_mcp = sage_acp_core::mcp::McpAdmission::browser_stdio(
+        let browser_mcp = sage_acp_core::McpAdmission::browser_stdio(
             selection.artifact_path.to_string_lossy().into_owned(),
             [
                 ("SAGE_BROWSER_MCP_PIPE".into(), "pipe".into()),

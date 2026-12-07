@@ -1,4 +1,4 @@
-use sage_acp_core::host::ActivityRole;
+use sage_acp_core::ActivityRole;
 use sage_acp_protocol::{
     contract::{
         RequiredText, RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId,
@@ -11,6 +11,7 @@ use sage_acp_protocol::{
     },
     permissions::PermissionIntent,
 };
+use sage_acp_store::EncodedItemPayload;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DurableActivityItem {
@@ -66,6 +67,7 @@ pub enum DurableAdapterEvent {
         tool_state: Option<ToolState>,
         payload: NormalizedPayload,
         payload_digest: String,
+        encoded_payload: Option<EncodedItemPayload>,
         now_millis: i64,
     },
     ChildThreadItem {

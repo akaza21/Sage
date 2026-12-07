@@ -1,14 +1,12 @@
 use super::*;
 use crate::workbench::persistence::store::WorkbenchStore;
 use sage_acp_protocol::{contract::*, intent::BindingId};
-use sage_acp_store::store::{
-    StartSessionCommand, commands::sign_in_evidence::RefusalCommand, start_session,
-};
+use sage_acp_store::{RefusalCommand, StartSessionCommand, start_session};
 use sage_db::{
     database::{Database, DatabaseOptions},
     physical_storage::StorageLimits,
 };
-use sage_workbench_store::project_registry::create::ProjectCreateStore;
+use sage_workbench_store::ProjectCreateStore;
 
 #[test]
 fn storage_gate_blocks_refusal_evidence_without_hiding_the_sign_in_error() {
@@ -44,9 +42,7 @@ fn storage_gate_blocks_refusal_evidence_without_hiding_the_sign_in_error() {
         .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
         .unwrap();
     drop(database);
-    let (connection, anchor) = sage_acp_store::migration::open_or_migrate(&path)
-        .unwrap()
-        .into_parts();
+    let (connection, anchor) = sage_acp_store::open_or_migrate(&path).unwrap().into_parts();
     let database = Database::open(
         &path,
         connection,
@@ -94,7 +90,7 @@ fn storage_gate_blocks_refusal_evidence_without_hiding_the_sign_in_error() {
                 client_intent_id: "config",
                 session_id: Some(session.as_str()),
             },
-            session_error(sage_acp_service::service::CodexSessionError::SignInRequired),
+            session_error(sage_acp_service::CodexSessionError::SignInRequired),
         )
     };
     assert!(matches!(

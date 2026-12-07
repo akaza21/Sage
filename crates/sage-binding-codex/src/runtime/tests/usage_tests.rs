@@ -1,5 +1,5 @@
 use super::*;
-use sage_acp_core::goal::NativeRpcReply;
+use sage_acp_core::NativeRpcReply;
 use sage_acp_protocol::usage::UsageState;
 
 fn update(limit: &str, used: i64) -> Frame {

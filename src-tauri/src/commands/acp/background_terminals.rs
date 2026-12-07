@@ -1,11 +1,9 @@
 use tauri::State;
 
 use crate::state::AppState;
-use sage_acp_core::background_terminals::{BackgroundTerminal, TerminalAction, valid_handle};
-use sage_acp_service::{
-    ipc::{AcpIpcError, IntentError},
-    service::background_terminals::{TerminalsError, absent_runtime},
-};
+use sage_acp_core::IntentError;
+use sage_acp_core::{BackgroundTerminal, TerminalAction, valid_handle};
+use sage_acp_service::{AcpIpcError, TerminalsError, absent_terminal_runtime as absent_runtime};
 
 use super::errors::{intent_error, internal_error, safe_message};
 use super::usage::{AcpUsageRequest, current_owner};

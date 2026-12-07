@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use tauri::{Manager, Webview};
 
 use crate::browser::BrowserState;
-use sage_browser::{BrowserFailure, attachment::DeveloperScope, permission::BrowserDispatchPermit};
+use sage_browser::{BrowserDispatchPermit, BrowserFailure, DeveloperScope};
 
 mod completion;
 mod native;
@@ -19,7 +19,7 @@ pub(in crate::browser) struct Session {
     webview: Webview,
     slot: Weak<SharedSlot>,
     state: Mutex<State>,
-    pub(super) serializer: sage_browser::devtools::cdp_port::evaluate::Serializer,
+    pub(super) serializer: sage_browser::Serializer,
 }
 
 #[derive(Default)]

@@ -1,11 +1,9 @@
 use super::*;
-use crate::{
-    EgressTransport, JournalHandle, JournalLane, ProjectionMailbox, ProjectionPublisher,
-    SendCoordinator,
-};
-use sage_acp_core::terminal_detail;
+use crate::{JournalHandle, JournalLane, ProjectionMailbox, SendCoordinator};
+use sage_acp_core::EgressTransport;
+use sage_acp_core::runtime_lost;
 use sage_acp_protocol::scheduler::{Scheduler, SchedulerError};
-use sage_acp_store::store::{
+use sage_acp_store::{
     AcpStore, RecoverRuntimeCommand, StoreCommit, StoreError, StoreMutation, StoreMutationResult,
 };
 
@@ -68,101 +66,34 @@ impl Harness {
         Self,
         FirstTurnWorkerState<SequencedAdapter, Mapper, T, NoChildProcessControl>,
     ) {
-        let FirstTurnFixture {
-            database,
-            project_id,
-            chat_id,
-            now_millis,
-            publisher,
-            journal,
-            journal_task,
-            scheduler,
-            sessions,
-            started,
-            epoch,
-            activation_journal,
-            capabilities,
-            external_session,
-            owner,
-            ready_projection_revision,
-            root,
-        } = prepare_first_turn_fixture().await;
+        let fixture = prepare_first_turn_fixture().await;
         let adapter = sequenced_adapter(
             [0x11; 32],
-            epoch,
-            started.session_id.clone(),
-            external_session.clone(),
+            fixture.epoch,
+            fixture.started.session_id.clone(),
+            fixture.external_session.clone(),
             Arc::new(Mutex::new(Vec::new())),
             Arc::new(AtomicUsize::new(0)),
             Arc::new(Mutex::new(terminal_states)),
         );
-        let completed = CompletedActivationDriverParts {
-            parts: IdleActivationParts::new(
-                adapter,
-                activation_journal,
-                Mapper,
-                ActivatedSession {
-                    binding_digest: [0x11; 32],
-                    project_id: project_id.clone(),
-                    chat_id: chat_id.clone(),
-                    session_id: started.session_id.clone(),
-                    external_session_id: external_session,
-                    runtime_epoch: epoch,
-                    capabilities,
-                    models: Vec::new(),
-                    next_model_cursor: None,
-                },
-            ),
-            idle_decoder: sage_acp_core::transport::IncrementalFrameDecoder::new(),
-            transport,
-            control: NoChildProcessControl {
-                zero_checks: Arc::new(AtomicUsize::new(0)),
-                harness_error: None,
-            },
-            owner: owner.clone(),
-            clock: Arc::new(SystemDriverClock),
-        };
-        let mailbox = Arc::new(DriverMailbox::new().unwrap());
-        let concrete_publisher: Arc<ProjectionMailbox> = Arc::clone(&publisher);
-        let publisher: Arc<dyn ProjectionPublisher> = concrete_publisher;
-        let authority = Arc::new(Authority(IntentSnapshot {
-            project_id: project_id.clone(),
-            project_generation: ProjectGeneration::ZERO,
-            chat_id: chat_id.clone(),
-            projection_revision: ready_projection_revision,
-            intent_revision: ready_projection_revision,
-            session_id: Some(started.session_id.clone()),
-            runtime_epoch: Some(epoch),
-            turn_id: None,
-            turn_state: None,
-            turn_revision: None,
-        }));
-        let context = FirstTurnWorkerContext {
-            owner: owner.clone(),
-            coordinator: SendCoordinator::new(authority, journal.clone(), Arc::clone(&publisher)),
-            journal: journal.clone(),
-            publisher,
-            clock: Arc::new(SystemDriverClock),
-            mailbox: Arc::clone(&mailbox),
-            session_recovery: None,
-            zero_sequence: std::sync::atomic::AtomicU64::new(0),
-        };
+        let (live, completed) = fixture.into_completed(adapter, transport, default_no_control());
+        let (mailbox, context) = live.idle_worker_context();
         let harness = Self {
-            database,
-            project_id,
-            chat_id,
-            session_id: started.session_id,
-            epoch,
-            ready_projection_revision,
-            now_millis,
-            owner,
-            journal,
-            journal_task,
-            scheduler,
-            sessions,
+            database: live.database,
+            project_id: live.project_id,
+            chat_id: live.chat_id,
+            session_id: live.started.session_id,
+            epoch: live.epoch,
+            ready_projection_revision: live.ready_projection_revision,
+            now_millis: live.now_millis,
+            owner: live.owner,
+            journal: live.journal,
+            journal_task: live.journal_task,
+            scheduler: live.scheduler,
+            sessions: live.sessions,
             mailbox,
             context,
-            root,
+            root: live.root,
         };
         (harness, FirstTurnWorkerState::Idle(Box::new(completed)))
     }
@@ -229,7 +160,7 @@ impl Harness {
             .submit_worker(WorkerCommand::ObserveSend {
                 owner: self.owner.clone(),
                 turn_id,
-                observation: sage_acp_store::store::SendObservation::CompleteBytes,
+                observation: sage_acp_store::SendObservation::CompleteBytes,
             })
             .unwrap();
         state = self.step(state).await;
@@ -467,7 +398,7 @@ fn completed_reusable_zero_park_retains_proof_on_coordinator_rejection() {
                     chat_id: harness.chat_id.clone(),
                     session_id: harness.session_id.clone(),
                     runtime_epoch: harness.epoch,
-                    terminal_reason: terminal_detail::runtime_lost(TreeExit::Cancelled, None, None),
+                    terminal_reason: runtime_lost(TreeExit::Cancelled, None, None),
                     now_millis: harness.now_millis + 50,
                 }),
                 u64::try_from(sage_core::time::now_millis()).unwrap() + 5_000,

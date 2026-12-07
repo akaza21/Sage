@@ -10,9 +10,9 @@ pub(crate) const KEY_LEN: usize = 32;
 const NONCE_LEN: usize = 12;
 const ASSOCIATED_DATA_LABEL: &[u8] = b"sage-browser-password-v1";
 
-pub struct VaultKey(Zeroizing<[u8; KEY_LEN]>);
+pub(crate) struct VaultKey(Zeroizing<[u8; KEY_LEN]>);
 
-pub struct Binding<'a> {
+pub(crate) struct Binding<'a> {
     pub id: &'a str,
     pub origin: &'a str,
     pub username: &'a str,
@@ -34,18 +34,18 @@ impl Binding<'_> {
 }
 
 impl VaultKey {
-    pub fn generate() -> VaultResult<Self> {
+    pub(crate) fn generate() -> VaultResult<Self> {
         let mut key = Zeroizing::new([0; KEY_LEN]);
         getrandom::fill(key.as_mut_slice()).map_err(|_| VaultError::Random)?;
         Ok(Self(key))
     }
 
-    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+    pub(crate) fn from_bytes(bytes: &[u8]) -> Option<Self> {
         let key: [u8; KEY_LEN] = bytes.try_into().ok()?;
         Some(Self(Zeroizing::new(key)))
     }
 
-    pub fn as_bytes(&self) -> &[u8] {
+    pub(crate) fn as_bytes(&self) -> &[u8] {
         self.0.as_slice()
     }
 
@@ -53,7 +53,7 @@ impl VaultKey {
         Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(self.as_bytes()))
     }
 
-    pub fn seal(&self, binding: &Binding<'_>, password: &Secret) -> VaultResult<Vec<u8>> {
+    pub(crate) fn seal(&self, binding: &Binding<'_>, password: &Secret) -> VaultResult<Vec<u8>> {
         let mut nonce = [0; NONCE_LEN];
         getrandom::fill(&mut nonce).map_err(|_| VaultError::Random)?;
         let ciphertext = self
@@ -72,7 +72,7 @@ impl VaultKey {
         Ok(sealed)
     }
 
-    pub fn open(&self, binding: &Binding<'_>, sealed: &[u8]) -> VaultResult<Secret> {
+    pub(crate) fn open(&self, binding: &Binding<'_>, sealed: &[u8]) -> VaultResult<Secret> {
         let (nonce, ciphertext) = sealed
             .split_at_checked(NONCE_LEN)
             .ok_or(VaultError::Corrupt)?;

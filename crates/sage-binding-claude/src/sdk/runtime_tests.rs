@@ -13,9 +13,7 @@ mod plan;
 #[path = "runtime_refresh_tests.rs"]
 mod refresh;
 use sage_acp_core::{
-    prompt::Prompt,
-    runtime::NativeRuntime,
-    test_support::{prompt_command, prompt_command_with},
+    NativeRuntime, Prompt, test_support::prompt_command, test_support::prompt_command_with,
 };
 use sage_acp_protocol::{
     access_mode::SessionAccessMode,
@@ -227,7 +225,7 @@ fn oversized_claude_sdk_catalog_reaches_shared_admission_through_wire_ingress() 
 
 #[test]
 fn sdk_catalog_ceiling_keeps_unrelated_arrays_and_uncorrelated_replies_bounded() {
-    use sage_acp_core::transport::StructuralError;
+    use sage_acp_core::StructuralError;
     let mut runtime = runtime();
     let initialize = send(&mut runtime, AdapterCommand::Initialize);
     let id = &initialize["request_id"];
@@ -294,7 +292,7 @@ fn a_large_managed_policy_in_an_unread_reply_never_fails_a_launch() {
     let foreign = settings(&json!({"request_id":"foreign","request":{"subtype":"get_settings"}}));
     assert_eq!(
         runtime.validate_ingress(&foreign),
-        Err(sage_acp_core::transport::StructuralError::ArrayTooLarge)
+        Err(sage_acp_core::StructuralError::ArrayTooLarge)
     );
     let events = taken(&mut runtime, &settings(&session));
     let session_ready = matches!(events.first(), Some(AdapterEvent::SessionReady { .. }));
@@ -573,7 +571,7 @@ fn an_edit_result_with_a_long_patch_finishes_its_row_instead_of_failing_the_sess
         json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"The file /w/a.rs has been updated."}]},
         "tool_use_result":{"type":"update","structuredPatch":[{"oldStart":1,"oldLines":600,"newStart":1,"newLines":1,"lines":lines}]}}),
     );
-    assert!(sage_acp_core::transport::validate_structure(&result).is_err());
+    assert!(sage_acp_core::validate_structure(&result).is_err());
     let discarded = runtime.discard_invalid_response(&result).unwrap();
     let (events, _) = discarded.into_parts();
     assert!(!absorbed(&events), "{events:?}");
@@ -582,7 +580,7 @@ fn an_edit_result_with_a_long_patch_finishes_its_row_instead_of_failing_the_sess
     let request = frame(
         json!({"type":"control_request","request_id":"r9","request":{"subtype":"can_use_tool","tool_name":"mcp__x__y","input":{"items":tools}}}),
     );
-    assert!(sage_acp_core::transport::validate_structure(&request).is_err());
+    assert!(sage_acp_core::validate_structure(&request).is_err());
     let discarded = runtime.discard_invalid_response(&request).unwrap();
     let (_, egress) = discarded.into_parts();
     assert_eq!(body(&egress[0])["response"]["subtype"], "error");
@@ -639,7 +637,7 @@ fn a_turn_end_too_large_to_read_still_ends_the_turn() {
     let result = frame(
         json!({"type":"result","subtype":"success","is_error":false,"usage":{"input_tokens":1,"output_tokens":2},"permission_denials":denials}),
     );
-    assert!(sage_acp_core::transport::validate_structure(&result).is_err());
+    assert!(sage_acp_core::validate_structure(&result).is_err());
     let discarded = runtime.discard_invalid_response(&result).unwrap();
     assert!(completed(&discarded.into_parts().0));
 }
@@ -990,7 +988,7 @@ fn compact_runs_as_claude_codes_own_command_and_ends_its_turn() {
     let mut runtime = ready();
     assert!(runtime.capabilities().unwrap().native_session_compact);
     let mut prompt = Prompt::new("sessionAction", "/compact").unwrap();
-    prompt.action = Some(sage_acp_core::session_action::SessionAction::Compact {});
+    prompt.action = Some(sage_acp_core::SessionAction::Compact {});
     let command = prompt_command_with(prompt, "client-1", SessionAccessMode::Ask);
     let user = send(&mut runtime, command);
     assert_eq!(user["message"]["content"][0]["text"], "/compact");
@@ -1017,7 +1015,7 @@ fn compact_runs_as_claude_codes_own_command_and_ends_its_turn() {
 
 #[test]
 fn a_session_forks_through_claude_code_and_holds_nothing_to_release() {
-    use sage_acp_core::goal::NativeRpcReply;
+    use sage_acp_core::NativeRpcReply;
     let mut runtime = ready();
     let capabilities = runtime.capabilities().unwrap();
     assert!(capabilities.rewind.fork_at);
@@ -1044,7 +1042,7 @@ fn a_session_forks_through_claude_code_and_holds_nothing_to_release() {
 
 #[test]
 fn mcp_servers_list_through_claude_code_and_an_abandoned_list_frees_the_session() {
-    use sage_acp_core::goal::NativeRpcReply;
+    use sage_acp_core::NativeRpcReply;
     use sage_acp_protocol::session_control::SessionControl;
     let mut runtime = ready();
     let list = |runtime: &mut ClaudeSdkRuntime| {
@@ -1077,7 +1075,7 @@ fn mcp_servers_list_through_claude_code_and_an_abandoned_list_frees_the_session(
 
 #[test]
 fn usage_limits_read_through_claude_code_and_an_api_key_account_reports_none() {
-    use sage_acp_core::goal::NativeRpcReply;
+    use sage_acp_core::NativeRpcReply;
     use sage_acp_protocol::usage::UsageState;
     let mut runtime = ready();
     let usage = runtime.usage().expect("Claude Code reports usage");
@@ -1371,7 +1369,7 @@ fn a_background_subagents_approval_card_row_ends_with_the_answer_not_the_turn() 
 
 #[test]
 fn a_custom_goal_command_does_not_enable_or_dispatch_native_goals() {
-    use sage_acp_core::goal::{GoalAction, GoalState};
+    use sage_acp_core::{GoalAction, GoalState};
     for builtin in [Value::Null, json!(false), json!("true")] {
         let mut sdk = runtime();
         let events = initialize_with(
@@ -1398,7 +1396,7 @@ fn a_custom_goal_command_does_not_enable_or_dispatch_native_goals() {
 
 #[test]
 fn a_native_goal_cannot_dispatch_through_a_custom_catalog_entry() {
-    use sage_acp_core::{command_list::AvailableCommand, goal::GoalAction};
+    use sage_acp_core::{AvailableCommand, GoalAction};
     let mut sdk = runtime();
     let native = json!([{"name":"goal","description":"Native goal","builtin":true}]);
     initialize_with(&mut sdk, catalog(native));
@@ -1424,7 +1422,7 @@ fn goal_prompt(revision: u64, text: String, client: &str) -> AdapterCommand {
 
 #[test]
 fn active_goal_replay_publishes_progress_and_clear_to_the_runtime_owner() {
-    use sage_acp_core::goal::{GoalAction, GoalChannel, GoalState, NativeRpcReply};
+    use sage_acp_core::{GoalAction, GoalChannel, GoalState, NativeRpcReply};
     let mut sdk = runtime();
     let events = initialize_with(
         &mut sdk,
@@ -1568,7 +1566,7 @@ fn initialize_plugin_commands_keep_their_reported_namespace() {
         .iter()
         .find(|command| command.name == "codex:review")
         .unwrap();
-    let plugin_source = sage_acp_core::command_list::CommandSource::Plugin;
+    let plugin_source = sage_acp_core::CommandSource::Plugin;
     assert_eq!(plugin.source, plugin_source);
     assert_eq!(plugin.source_label.as_deref(), Some("codex"));
 }
@@ -1592,7 +1590,7 @@ fn file_rewind_preview_is_declared_only_from_the_release_verified_to_honour_dry_
 
 #[test]
 fn files_claude_code_names_relative_to_its_cwd_resolve_under_it() {
-    use sage_acp_core::goal::NativeRpcReply;
+    use sage_acp_core::NativeRpcReply;
     let mut runtime = runtime();
     let cwd = std::env::temp_dir().join("sage-rewind-cwd");
     let elsewhere = std::env::temp_dir().join("elsewhere").join("b.rs");
@@ -1627,7 +1625,7 @@ fn an_expired_sign_in_is_refused_with_claude_codes_own_words_and_retry_first() {
 
 #[test]
 fn dense_sdk_tool_result_compacts_preserving_tool_outcome_and_live_turn() {
-    use sage_acp_core::transport::StructuralError;
+    use sage_acp_core::StructuralError;
     let mut runtime = prompted();
     let assistant = frame(
         json!({"type": "assistant", "parent_tool_use_id": null, "message": {

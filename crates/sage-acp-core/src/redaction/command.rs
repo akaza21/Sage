@@ -3,7 +3,7 @@ use super::paths::{PathContext, PathMode, absolute_path};
 use super::secrets::{REDACTED, SecretContext, append};
 use sage_acp_protocol::contract::ContractError;
 
-pub fn redact(
+pub(crate) fn redact(
     field: &'static str,
     input: &str,
     maximum: usize,

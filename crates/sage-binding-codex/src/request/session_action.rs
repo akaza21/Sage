@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use sage_acp_core::session_action::{ReviewTarget, SessionAction};
+use sage_acp_core::{ReviewTarget, SessionAction};
 use sage_acp_protocol::contract::RequiredText;
 
 use super::{OutgoingRequest, RequestError, RequestKind};

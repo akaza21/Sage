@@ -531,8 +531,7 @@ assert.deepEqual(
 "#,
     )
     .unwrap();
-    let expected_json =
-        serde_json::to_string(&sage_acp_core::host_tools::ARTIFACT_TOOL_NAMES).unwrap();
+    let expected_json = serde_json::to_string(&sage_acp_core::ARTIFACT_TOOL_NAMES).unwrap();
     let mut cmd = std::process::Command::new("node");
     cmd.arg(&probe)
         .arg(&bridge)

@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn late_repository_busy_refusals_keep_the_operation_and_restart_advice() {
-    use sage_acp_runtime::repository_mutation_guard::RepositoryPause;
+    use sage_acp_store::RepositoryPause;
     for (pause, message) in [
         (
             RepositoryPause::ChangingFiles,
@@ -13,8 +13,7 @@ fn late_repository_busy_refusals_keep_the_operation_and_restart_advice() {
             "Can't start a turn while Sage is changing files in this repository. Agent turns in this repository stay paused until Sage restarts.",
         ),
     ] {
-        let error =
-            session_error(sage_acp_service::service::CodexSessionError::RepositoryBusy(pause));
+        let error = session_error(sage_acp_service::CodexSessionError::RepositoryBusy(pause));
         assert_eq!(
             serde_json::to_value(error).unwrap(),
             serde_json::json!({
@@ -26,7 +25,7 @@ fn late_repository_busy_refusals_keep_the_operation_and_restart_advice() {
 
 #[test]
 fn discovery_transport_failures_preserve_the_safe_native_classification() {
-    let error = codex_discovery_error(CodexDiscoveryRunError::Eof);
+    let error = codex_discovery_error(CodexRunError::Eof);
 
     assert!(matches!(
         error,
@@ -37,7 +36,7 @@ fn discovery_transport_failures_preserve_the_safe_native_classification() {
 
 #[test]
 fn discovery_transport_subtypes_are_visible_without_native_diagnostics() {
-    let error = codex_discovery_error(CodexDiscoveryRunError::LaunchIdentity);
+    let error = codex_discovery_error(CodexRunError::LaunchIdentity);
 
     assert!(matches!(
         error,
@@ -48,7 +47,7 @@ fn discovery_transport_subtypes_are_visible_without_native_diagnostics() {
 
 #[test]
 fn activation_bootstrap_failure_is_a_safe_recovery_subtype() {
-    let error = session_error(sage_acp_service::service::CodexSessionError::Session(
+    let error = session_error(sage_acp_service::CodexSessionError::Session(
         sage_acp_runtime::SessionCoordinatorError::BootstrapRequired,
     ));
 
@@ -62,7 +61,7 @@ fn activation_bootstrap_failure_is_a_safe_recovery_subtype() {
 
 #[test]
 fn sign_in_refusal_has_a_stable_distinct_ipc_kind() {
-    let error = session_error(sage_acp_service::service::CodexSessionError::SignInRequired);
+    let error = session_error(sage_acp_service::CodexSessionError::SignInRequired);
     assert_eq!(
         serde_json::to_value(error).unwrap(),
         serde_json::json!({
@@ -73,7 +72,7 @@ fn sign_in_refusal_has_a_stable_distinct_ipc_kind() {
 
 #[test]
 fn occupied_chat_session_head_is_a_safe_session_conflict_subtype() {
-    let error = session_error(sage_acp_service::service::CodexSessionError::Session(
+    let error = session_error(sage_acp_service::CodexSessionError::Session(
         sage_acp_runtime::SessionCoordinatorError::Journal(sage_acp_runtime::JournalError::Store(
             StoreError::Conflict {
                 resource: "chatSessionHead",
@@ -91,7 +90,7 @@ fn occupied_chat_session_head_is_a_safe_session_conflict_subtype() {
 
 #[test]
 fn launch_identity_mismatch_is_a_safe_launch_subtype() {
-    let error = session_error(sage_acp_service::service::CodexSessionError::LaunchFailure(
+    let error = session_error(sage_acp_service::CodexSessionError::LaunchFailure(
         sage_process::error::LaunchError::IdentityMismatch,
     ));
 
@@ -109,25 +108,25 @@ fn a_failed_launch_names_the_step_that_failed() {
         (
             // Regression: a harness that could not be prepared read as a
             // stale or foreign session identity.
-            sage_acp_service::service::CodexSessionError::from_launch_preparation(
-                sage_acp_core::adapter::AdapterRuntimeError::LaunchUnavailable,
+            sage_acp_service::CodexSessionError::from_launch_preparation(
+                sage_acp_core::AdapterRuntimeError::LaunchUnavailable,
             ),
             "Native launch failed safely while preparing the harness (its installed files or the project folder are missing or changed); retry the session.",
         ),
         (
-            sage_acp_service::service::CodexSessionError::LaunchSetup(
-                sage_acp_service::service::CodexLaunchSetupError::RunnerStartApprovalBridge,
+            sage_acp_service::CodexSessionError::LaunchSetup(
+                sage_acp_service::CodexLaunchSetupError::RunnerStartApprovalBridge,
             ),
             "Native launch failed safely while initializing the approval bridge (missing or mismatched handshake; no prompt sent); retry the session.",
         ),
         (
-            sage_acp_service::service::CodexSessionError::LaunchSetup(
-                sage_acp_service::service::CodexLaunchSetupError::RunnerStartSessionResume,
+            sage_acp_service::CodexSessionError::LaunchSetup(
+                sage_acp_service::CodexLaunchSetupError::RunnerStartSessionResume,
             ),
             "Native launch failed safely while resuming the harness session; retry the session.",
         ),
         (
-            sage_acp_service::service::CodexSessionError::LaunchFailure(
+            sage_acp_service::CodexSessionError::LaunchFailure(
                 sage_process::error::LaunchError::ContainmentFailure,
             ),
             "Native launch failed safely while containing the harness process; retry the session.",
@@ -142,8 +141,8 @@ fn a_failed_launch_names_the_step_that_failed() {
 
 #[test]
 fn active_operation_setup_failure_is_a_safe_launch_subtype() {
-    let error = session_error(sage_acp_service::service::CodexSessionError::LaunchSetup(
-        sage_acp_service::service::CodexLaunchSetupError::ActiveOperation,
+    let error = session_error(sage_acp_service::CodexSessionError::LaunchSetup(
+        sage_acp_service::CodexLaunchSetupError::ActiveOperation,
     ));
 
     assert!(matches!(

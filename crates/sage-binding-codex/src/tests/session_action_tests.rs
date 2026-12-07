@@ -1,5 +1,5 @@
 use super::*;
-use sage_acp_core::session_action::SessionAction;
+use sage_acp_core::SessionAction;
 
 fn arm_action(adapter: &mut CodexAdapter, request_id: u64, action: Value) {
     let mut prompt = Prompt::new("sessionAction", "/action").unwrap();

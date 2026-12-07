@@ -4,7 +4,7 @@ use std::{
 };
 
 use crate::launch_profile::{LaunchProfile, normalize_without_creating};
-use sage_acp_core::fixture_selection::require_plain_directory;
+use sage_acp_core::require_plain_directory;
 
 /// Strips the Windows verbatim disk prefix (`\\?\C:\...`) so WebView2 /
 /// Chromium receives a standard Win32 path. Chromium's `Network\Cookies`

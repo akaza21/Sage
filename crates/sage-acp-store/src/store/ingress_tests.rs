@@ -1,5 +1,5 @@
 use super::{extended_tests::*, *};
-use sage_acp_core::host::ActivityRole;
+use sage_acp_core::ActivityRole;
 use sage_acp_protocol::{
     contract::{ClientIntentId, RequiredText, SchemaVersionV1},
     intent::{ActivityProvenanceV1, ActivitySourceKind, ExternalId, NormalizedPayload},
@@ -45,6 +45,7 @@ fn normalized_item_and_activity_ingress_are_exact_idempotent_and_terminal_safe()
     };
     let payload_json = serde_json::to_string(&payload).unwrap();
     let command = ItemIngressCommand {
+        encoded_payload: None,
         project_id: SageProjectId::parse("project-one").unwrap(),
         chat_id: SageChatId::parse("chat-one").unwrap(),
         session_id: started.session_id.clone(),
@@ -107,6 +108,7 @@ fn normalized_item_and_activity_ingress_are_exact_idempotent_and_terminal_safe()
         MutationDisposition::Duplicate
     );
     let terminal = ItemIngressCommand {
+        encoded_payload: None,
         lifecycle: ItemLifecycle::Completed,
         now_millis: 7,
         ..command
@@ -122,6 +124,7 @@ fn normalized_item_and_activity_ingress_are_exact_idempotent_and_terminal_safe()
         apply_item_ingress(
             &mut connection,
             ItemIngressCommand {
+                encoded_payload: None,
                 lifecycle: ItemLifecycle::Failed,
                 ..terminal
             }

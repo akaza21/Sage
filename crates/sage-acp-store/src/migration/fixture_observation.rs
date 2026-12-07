@@ -16,7 +16,7 @@ use super::{
 use super::{backup, verify_current};
 
 #[cfg(test)]
-pub struct TestDir(
+pub(crate) struct TestDir(
     pub sage_test_support::temp_dir::TestTempDir,
     #[expect(
         dead_code,
@@ -27,11 +27,7 @@ pub struct TestDir(
 
 #[cfg(test)]
 impl TestDir {
-    #[expect(
-        clippy::new_without_default,
-        reason = "each call claims a fresh temporary directory"
-    )]
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let available_bytes = test_failpoint::override_available_bytes(u64::MAX);
         Self(
             sage_test_support::temp_dir::TestTempDir::new("sage-migration-test"),
@@ -39,7 +35,7 @@ impl TestDir {
         )
     }
 
-    pub fn database(&self) -> PathBuf {
+    pub(crate) fn database(&self) -> PathBuf {
         self.0.join("sage.db")
     }
 }

@@ -1,5 +1,5 @@
-use sage_acp_core::adapter::{AdapterEgress, AdapterEvent, AdapterRuntimeError};
-use sage_acp_core::prompt::Prompt;
+use sage_acp_core::Prompt;
+use sage_acp_core::{AdapterEgress, AdapterEvent, AdapterRuntimeError};
 
 use super::super::{PiRuntime, RequestKind};
 use crate::Operation;

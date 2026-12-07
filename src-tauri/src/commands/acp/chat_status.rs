@@ -2,11 +2,8 @@ use tauri::State;
 
 use crate::state::AppState;
 use sage_acp_protocol::contract::{ProjectGeneration, SageChatId, SageProjectId};
-use sage_acp_service::ipc::AcpIpcError;
-use sage_acp_store::store::{
-    StoreError,
-    queries::{ChatStatus, load_chat_status as load},
-};
+use sage_acp_service::AcpIpcError;
+use sage_acp_store::{ChatStatus, StoreError, load_chat_status as load};
 
 use super::errors::{page_admission_error, safe_message, store_error};
 use super::helpers::lock_acp_context;
@@ -57,9 +54,8 @@ async fn get_acp_chat_status_inner(
         lock_acp_context(state, &request.project_id, request.project_generation).await?;
     sage_core::blocking::in_place(|| {
         let connection = state.database.read_connection();
-        let welcome =
-            sage_acp_store::store::legacy_welcome::turn_id(&connection, request.chat_id.as_str())
-                .map_err(|error| store_error(StoreError::Database(error)))?;
+        let welcome = sage_acp_store::legacy_welcome_turn_id(&connection, request.chat_id.as_str())
+            .map_err(|error| store_error(StoreError::Database(error)))?;
         load(
             &connection,
             request.project_id,
@@ -92,9 +88,8 @@ pub(crate) async fn get_acp_chat_statuses_inner(
             if !seen.insert(chat_id.as_str().to_owned()) {
                 continue;
             }
-            let welcome =
-                sage_acp_store::store::legacy_welcome::turn_id(&connection, chat_id.as_str())
-                    .map_err(|error| store_error(StoreError::Database(error)))?;
+            let welcome = sage_acp_store::legacy_welcome_turn_id(&connection, chat_id.as_str())
+                .map_err(|error| store_error(StoreError::Database(error)))?;
             match load(
                 &connection,
                 request.project_id.clone(),
@@ -275,7 +270,7 @@ mod tests {
                         row.get(0)
                     })
                     .unwrap();
-                sage_workbench_store::session_events::seed_legacy_welcome(
+                sage_workbench_store::seed_legacy_welcome(
                     &transaction,
                     &project,
                     &chat,
@@ -287,7 +282,7 @@ mod tests {
                 .unwrap();
                 transaction.commit().unwrap();
                 assert!(
-                    sage_acp_store::store::legacy_welcome::turn_id(&connection, &chat)
+                    sage_acp_store::legacy_welcome_turn_id(&connection, &chat)
                         .unwrap()
                         .is_some()
                 );
@@ -300,7 +295,7 @@ mod tests {
             assert!(matches!(
                 get_acp_chat_status_inner(&state, request.clone()).await,
                 Err(AcpIpcError::Conflict {
-                    resource: sage_acp_service::ipc::AcpConflictResource::ProjectGeneration,
+                    resource: sage_acp_service::AcpConflictResource::ProjectGeneration,
                     ..
                 })
             ));

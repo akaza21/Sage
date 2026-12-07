@@ -4,7 +4,7 @@ use sage_acp_protocol::{contract::SafeText, intent::ToolCategory};
 
 use super::TranslationError;
 use super::decode::fits_permission_payload;
-use sage_acp_core::command_summary::{CommandSummaryError, sanitize_command_summary};
+use sage_acp_core::{CommandSummaryError, sanitize_command_summary};
 
 const SWITCH_TEXT_CHARS: usize = 16_384;
 const COMMAND_TOO_LONG: &str = "command too long to display";

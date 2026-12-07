@@ -96,11 +96,11 @@ fn pi_prompt_delivery_still_requires_queued_resolution() {
     let mut runtime = fixture_runtime(92);
     ready(&mut runtime);
     let egress = runtime
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "Inspect").unwrap(),
-            client_message_id: RequiredText::new("client", "direct-config-only").unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        })
+        .command(sage_acp_core::test_support::prompt_command(
+            "Inspect",
+            "direct-config-only",
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        ))
         .unwrap();
     let token = egress.into_token();
     assert_eq!(

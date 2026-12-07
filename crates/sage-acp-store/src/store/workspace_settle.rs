@@ -6,7 +6,7 @@ use std::path::Path;
 use super::StoreError;
 
 pub const MAX_ACTIVE_BASELINES: i64 = 64;
-pub const MAX_PAYLOAD_BYTES: usize = 128 * 1024;
+pub(crate) const MAX_PAYLOAD_BYTES: usize = 128 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -86,7 +86,7 @@ pub fn settle_terminal(transaction: &Transaction<'_>, session: &str) -> Result<(
     Ok(())
 }
 
-pub fn charge(connection: &Connection, session: &str, delta: i64) -> Result<(), StoreError> {
+pub(crate) fn charge(connection: &Connection, session: &str, delta: i64) -> Result<(), StoreError> {
     if delta > 0 {
         let current: i64 = connection.query_row(
             "SELECT shared_payload_bytes FROM acp_store_usage WHERE singleton=1",

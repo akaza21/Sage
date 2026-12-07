@@ -1,15 +1,21 @@
 use std::{fs, path::Path};
 
 use super::*;
+use sage_acp_core::Prompt;
 use sage_acp_protocol::{
     contract::*,
     intent::{BindingId, CapabilitySnapshotV1, ExternalId},
     lifecycle::{DeliveryState, TurnState},
 };
-use sage_acp_service::transcript_quote::Prompt;
-use sage_acp_store::store::*;
+use sage_acp_store::{
+    AcpStore, ActivateSessionCommand, CompleteActivationCommand, DatabaseAcpStore,
+    PrepareTurnCommand, SendObservation, StartSessionCommand, StoreError, StoreMutation,
+    StoreMutationResult, TurnMutationCommand, activate_session, apply_turn_terminal, begin_send,
+    complete_activation, record_send_observation, start_session,
+};
+use sage_core::error::AppError;
 use sage_git::test_fixture::git;
-use sage_workbench_store::project_registry::{ProjectRegistryStore, create::ProjectCreateStore};
+use sage_workbench_store::{ProjectCreateStore, ProjectRegistryStore};
 use sage_workspace::Workspace;
 
 struct Fixture {
@@ -205,12 +211,9 @@ async fn shared_repository_refuses_queued_and_running_turns_until_terminal() {
 
 impl Fixture {
     fn leased(&self, project_id: &str) -> bool {
-        sage_acp_runtime::repository_mutation_guard::project_pause(
-            &self.state.database.connection(),
-            project_id,
-        )
-        .unwrap()
-        .is_some()
+        sage_acp_store::project_pause(&self.state.database.connection(), project_id)
+            .unwrap()
+            .is_some()
     }
 
     fn harness_turn(&self) -> TurnMutationCommand {
@@ -269,7 +272,7 @@ async fn turn_starts_are_refused_during_the_checkout_lease_without_holding_the_w
                 assert!(matches!(
                     store.commit(&[mutation]),
                     Err(StoreError::RepositoryBusy(
-                        sage_acp_runtime::repository_mutation_guard::RepositoryPause::ChangingFiles
+                        sage_acp_store::RepositoryPause::ChangingFiles
                     ))
                 ));
             }
@@ -305,7 +308,7 @@ async fn turn_starts_are_refused_during_the_checkout_lease_without_holding_the_w
 #[tokio::test]
 async fn a_failed_lease_delete_is_retried_and_a_stuck_one_keeps_the_restart_advice() {
     use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
-    use sage_acp_runtime::repository_mutation_guard::RepositoryPause;
+    use sage_acp_store::RepositoryPause;
     for denials in [1, 2] {
         let fixture = Fixture::new();
         checkout_git_local_branch_with(&fixture.state, fixture.request.clone(), 0, async {
@@ -341,7 +344,7 @@ async fn a_failed_lease_delete_is_retried_and_a_stuck_one_keeps_the_restart_advi
             .unwrap();
         assert_eq!(fixture.branch(), "topic");
         if denials == 2 {
-            let pause = sage_acp_runtime::repository_mutation_guard::project_pause(
+            let pause = sage_acp_store::project_pause(
                 &fixture.state.database.connection(),
                 fixture.command.project_id.as_str(),
             )
@@ -592,13 +595,13 @@ async fn kept_lease_after_potentially_running_git() {
         assert!(matches!(
             DatabaseAcpStore::new(fixture.state.database.clone()).commit(&[mutation]),
             Err(StoreError::RepositoryBusy(
-                sage_acp_runtime::repository_mutation_guard::RepositoryPause::UntilRestart
+                sage_acp_store::RepositoryPause::UntilRestart
             ))
         ));
     }
     let refused = crate::commands::acp::send_acp_turn_inner(
         &fixture.state,
-        sage_acp_service::ipc::SendAcpTurnRequest::Session {
+        sage_acp_service::SendAcpTurnRequest::Session {
             project_id: fixture.command.project_id.clone(),
             project_generation: ProjectGeneration::ZERO,
             chat_id: fixture.command.chat_id.clone(),
@@ -656,7 +659,7 @@ async fn a_prompt_sent_during_the_lease_is_refused_unsent_and_the_session_is_unt
         checkout_git_local_branch_with(&fixture.state, fixture.request.clone(), 0, async {
             let refused = crate::commands::acp::send_acp_turn_inner(
                 &fixture.state,
-                sage_acp_service::ipc::SendAcpTurnRequest::Session {
+                sage_acp_service::SendAcpTurnRequest::Session {
                     project_id: fixture.command.project_id.clone(),
                     project_generation: ProjectGeneration::ZERO,
                     chat_id: fixture.command.chat_id.clone(),
@@ -672,10 +675,10 @@ async fn a_prompt_sent_during_the_lease_is_refused_unsent_and_the_session_is_unt
             .await;
             assert!(matches!(
                 refused,
-                Err(sage_acp_service::ipc::SendAcpTurnFailure {
-                    failure: sage_acp_service::ipc::AcpIpcError::Rejected { message },
-                    prompt_dispatch: sage_acp_service::ipc::PromptDispatch::NotStarted,
-                }) if message.as_str() == sage_acp_runtime::repository_mutation_guard::TURN_BLOCKED
+                Err(sage_acp_service::SendAcpTurnFailure {
+                    failure: sage_acp_service::AcpIpcError::Rejected { message },
+                    prompt_dispatch: sage_acp_core::PromptDispatch::NotStarted,
+                }) if message.as_str() == sage_acp_store::TURN_BLOCKED
             ));
         });
     tokio::time::timeout(TEST_LIMIT, checkout)
@@ -689,10 +692,7 @@ async fn a_prompt_sent_during_the_lease_is_refused_unsent_and_the_session_is_unt
 struct HarnessModeAuthority;
 
 impl sage_acp_runtime::ProjectIntentAuthority for HarnessModeAuthority {
-    fn current_snapshot(
-        &self,
-        _: &PrepareTurnCommand,
-    ) -> Option<sage_acp_service::ipc::IntentSnapshot> {
+    fn current_snapshot(&self, _: &PrepareTurnCommand) -> Option<sage_acp_core::IntentSnapshot> {
         None
     }
 
@@ -714,7 +714,7 @@ impl Drop for ClosesJournal {
 
 #[tokio::test]
 async fn a_harness_started_turn_during_the_lease_is_declined_and_the_session_stays_reusable() {
-    use sage_acp_core::adapter::HarnessTurnAuthority;
+    use sage_acp_core::HarnessTurnAuthority;
     use sage_acp_runtime::{
         CoordinatorError, JournalError, JournalHandle, ProjectionMailbox, SendCoordinator,
     };
@@ -749,7 +749,7 @@ async fn a_harness_started_turn_during_the_lease_is_declined_and_the_session_sta
                 matches!(
                     failure.error,
                     CoordinatorError::Journal(JournalError::Store(StoreError::RepositoryBusy(
-                        sage_acp_runtime::repository_mutation_guard::RepositoryPause::ChangingFiles
+                        sage_acp_store::RepositoryPause::ChangingFiles
                     )))
                 ),
                 "unexpected refusal: {:?}",

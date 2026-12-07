@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Value, json};
 
 use super::*;
-use sage_acp_core::{adapter::AdapterRuntimeError, config_channel::ConfigChannel};
+use sage_acp_core::{AdapterRuntimeError, ConfigChannel};
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId},
     session_config::{
@@ -11,10 +11,9 @@ use sage_acp_protocol::{
     },
 };
 use sage_acp_runtime::{
-    ConfigCompletionSink, HostCancelIntent, HostCloseIntent, HostError, HostPromptIntent,
-    PromptWrite, RuntimeEngine, RuntimeHost,
+    ConfigCompletionSink, HostError, RuntimeHost, StubEngine, StubRuntimeEngine,
 };
-use sage_acp_store::{session_config::choices, store::AdapterTurnCursor};
+use sage_acp_store::{load_session_config_choices, record_session_config_choice};
 
 struct InMemoryConfigRuntime {
     owner: RuntimeOwner,
@@ -213,7 +212,7 @@ impl HarnessEngine {
     }
 }
 
-impl RuntimeEngine for HarnessEngine {
+impl StubRuntimeEngine for HarnessEngine {
     fn begin_configure_session(
         &mut self,
         intent: &ConfigIntent,
@@ -230,64 +229,6 @@ impl RuntimeEngine for HarnessEngine {
         }
         std::thread::sleep(delay);
         completion.complete(self.configure(intent));
-        Ok(())
-    }
-    fn activate(&mut self, _: &RuntimeOwner) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn prepare_prompt(
-        &mut self,
-        _: &HostPromptIntent,
-    ) -> Result<sage_acp_protocol::contract::SageTurnId, HostError> {
-        Err(HostError::State)
-    }
-    fn dispatch_prompt(
-        &mut self,
-        _: &RuntimeOwner,
-        _: &sage_acp_protocol::contract::SageTurnId,
-    ) -> Result<PromptWrite, HostError> {
-        Err(HostError::State)
-    }
-    fn retry_prompt(
-        &mut self,
-        _: &RuntimeOwner,
-        _: &sage_acp_protocol::contract::SageTurnId,
-    ) -> Result<PromptWrite, HostError> {
-        Err(HostError::State)
-    }
-    fn record_delivery_unknown(
-        &mut self,
-        _: &RuntimeOwner,
-        _: &sage_acp_protocol::contract::SageTurnId,
-    ) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn record_retry_exhausted(
-        &mut self,
-        _: &RuntimeOwner,
-        _: &sage_acp_protocol::contract::SageTurnId,
-    ) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn begin_cancel(&mut self, _: &HostCancelIntent) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn dispatch_cancel(&mut self, _: &HostCancelIntent) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn accept_terminal(&mut self, _: &AdapterTurnCursor) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn begin_close(&mut self, _: &HostCloseIntent) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn converge_zero(&mut self, _: &HostCloseIntent) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn finalize_close(&mut self, _: &HostCloseIntent) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn shutdown(&mut self, _: std::time::Instant) -> Result<(), HostError> {
         Ok(())
     }
 }
@@ -314,32 +255,8 @@ fn seed_binding(service: &AcpService, binding: &str) {
 
 fn capabilities() -> String {
     serde_json::to_string(&sage_acp_protocol::intent::CapabilitySnapshotV1 {
-        schema_version: sage_acp_protocol::contract::SchemaVersionV1,
-        protocol_version: sage_acp_protocol::contract::RequiredText::new("protocol", "1").unwrap(),
-        new_session: true,
         resume_session: true,
-        load_session: false,
-        close_session: true,
-        prompt: true,
-        cancel: true,
-        rewind: sage_acp_protocol::intent::RewindCapability::latest_fork(false),
-        native_session_compact: false,
-        native_session_import: false,
-        native_review: false,
-        native_background_terminals: false,
-        background_task_output_read: false,
-        goal: Default::default(),
-        active_turn_steer: false,
-        child_conversation_projection: false,
-        child_transcript_read: false,
-        permission_reject_reason: false,
-        model_change_during_turn: false,
-        collaboration_event_projection: false,
-        multi_root_extension_schema_id: None,
-        model_count: 0,
-        prompt_resources: false,
-        prompt_images: false,
-        config_count: 0,
+        ..sage_acp_core::test_support::default_capabilities()
     })
     .unwrap()
 }
@@ -406,10 +323,10 @@ fn open_reserved(
         on_send: None,
     }));
     let host = Arc::new(
-        RuntimeHost::start(HarnessEngine {
+        RuntimeHost::start(StubEngine(HarnessEngine {
             runtime,
             agent: Arc::clone(&agent),
-        })
+        }))
         .unwrap(),
     );
     host.activate(owner.clone()).unwrap();
@@ -472,7 +389,7 @@ pub(super) fn shown_effort(service: &AcpService, owner: &RuntimeOwner) -> String
 }
 
 pub(super) fn stored(service: &AcpService) -> Vec<ConfigMutation> {
-    choices::load(&service.database.connection(), &owner(1).session_id).unwrap()
+    load_session_config_choices(&service.database.connection(), &owner(1).session_id).unwrap()
 }
 
 #[test]
@@ -529,7 +446,7 @@ fn values_no_longer_offered_or_refused_fall_back_to_the_session_without_retrying
         .iter()
         .enumerate()
         {
-            assert!(choices::record(&connection, session, choice, at as i64).unwrap());
+            assert!(record_session_config_choice(&connection, session, choice, at as i64).unwrap());
         }
     }
     let resumed = owner(2);
@@ -565,8 +482,11 @@ fn a_binding_whose_access_owns_its_mode_never_has_a_stored_mode_reapplied() {
         {
             let connection = service.database.connection();
             let session = &owner(1).session_id;
-            assert!(choices::record(&connection, session, &mode("code"), 1).unwrap());
-            assert!(choices::record(&connection, session, &option("effort", "high"), 2).unwrap());
+            assert!(record_session_config_choice(&connection, session, &mode("code"), 1).unwrap());
+            assert!(
+                record_session_config_choice(&connection, session, &option("effort", "high"), 2)
+                    .unwrap()
+            );
         }
         let resumed = owner(2);
         let agent = start(&service, &resumed, effort("low"));
@@ -648,8 +568,11 @@ fn stored_options_are_kept_while_the_session_has_not_reported_options() {
     {
         let connection = service.database.connection();
         let session = &owner(1).session_id;
-        assert!(choices::record(&connection, session, &mode("code"), 1).unwrap());
-        assert!(choices::record(&connection, session, &option("effort", "high"), 2).unwrap());
+        assert!(record_session_config_choice(&connection, session, &mode("code"), 1).unwrap());
+        assert!(
+            record_session_config_choice(&connection, session, &option("effort", "high"), 2)
+                .unwrap()
+        );
     }
     let resumed = owner(2);
     let agent = start(&service, &resumed, json!([]));
@@ -707,8 +630,13 @@ fn an_effort_the_harness_resets_keeps_its_stored_value_until_it_is_restored() {
     {
         let connection = service.database.connection();
         let session = &owner(1).session_id;
-        assert!(choices::record(&connection, session, &option("effort", "high"), 1).unwrap());
-        assert!(choices::record(&connection, session, &option("model", "b"), 2).unwrap());
+        assert!(
+            record_session_config_choice(&connection, session, &option("effort", "high"), 1)
+                .unwrap()
+        );
+        assert!(
+            record_session_config_choice(&connection, session, &option("model", "b"), 2).unwrap()
+        );
     }
     let options = json!([{
         "id":"model","name":"Model","category":"model","type":"select","currentValue":"a",
@@ -757,7 +685,7 @@ fn a_choice_raced_by_another_change_is_retried_once_against_it() {
     {
         let connection = service.database.connection();
         assert!(
-            choices::record(
+            record_session_config_choice(
                 &connection,
                 &owner(1).session_id,
                 &option("effort", "high"),
@@ -801,7 +729,7 @@ fn a_change_that_needs_recovery_is_reported_instead_of_the_prompt_being_sent() {
     {
         let connection = service.database.connection();
         assert!(
-            choices::record(
+            record_session_config_choice(
                 &connection,
                 &owner(1).session_id,
                 &option("effort", "high"),
@@ -814,8 +742,8 @@ fn a_change_that_needs_recovery_is_reported_instead_of_the_prompt_being_sent() {
     let agent = start(&service, &resumed, effort("low"));
     agent.lock().unwrap().fail = Some(HostError::RecoveryRequired);
     let failure = service
-        .send_session_turn(HostPromptIntent {
-            command: sage_acp_store::store::PrepareTurnCommand {
+        .send_session_turn(sage_acp_runtime::HostPromptIntent {
+            command: sage_acp_store::PrepareTurnCommand {
                 project_id: resumed.project_id.clone(),
                 project_generation: sage_acp_protocol::contract::ProjectGeneration::new(1).unwrap(),
                 chat_id: resumed.chat_id.clone(),
@@ -848,8 +776,11 @@ fn a_choice_the_user_makes_while_the_restore_is_deferred_is_kept() {
     {
         let connection = service.database.connection();
         let session = &owner(1).session_id;
-        assert!(choices::record(&connection, session, &option("effort", "high"), 1).unwrap());
-        assert!(choices::record(&connection, session, &mode("code"), 2).unwrap());
+        assert!(
+            record_session_config_choice(&connection, session, &option("effort", "high"), 1)
+                .unwrap()
+        );
+        assert!(record_session_config_choice(&connection, session, &mode("code"), 2).unwrap());
     }
     let resumed = owner(2);
     let agent = start(
@@ -888,7 +819,7 @@ fn a_change_whose_time_ran_out_before_it_was_sent_is_restored_later_on_a_healthy
     {
         let connection = service.database.connection();
         assert!(
-            choices::record(
+            record_session_config_choice(
                 &connection,
                 &owner(1).session_id,
                 &option("effort", "high"),
@@ -954,7 +885,7 @@ fn a_runtime_killed_without_shutdown_leaves_its_session_unresumable_after_restar
             )
             .unwrap();
         assert!(
-            choices::record(
+            record_session_config_choice(
                 &connection,
                 &owner(1).session_id,
                 &option("effort", "high"),

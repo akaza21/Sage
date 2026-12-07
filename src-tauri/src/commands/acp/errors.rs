@@ -1,23 +1,22 @@
+use sage_acp_core::IntentError;
 use sage_acp_protocol::{contract::SafeText, page_admission::PageAdmissionError};
-use sage_acp_service::ipc::{
-    AcpCapacityResource, AcpConflictResource, AcpIpcError, AcpUnavailableReason, IntentError,
+use sage_acp_service::CodexRunError;
+use sage_acp_service::{
+    AcpCapacityResource, AcpConflictResource, AcpIpcError, AcpUnavailableReason,
 };
-use sage_acp_service::service::CodexDiscoveryRunError;
-use sage_acp_store::store::StoreError;
+use sage_acp_store::StoreError;
 use sage_process::error::LaunchError;
 
-pub(super) fn dispatch_error(
-    error: sage_acp_service::service::SessionDispatchError,
-) -> AcpIpcError {
+pub(super) fn dispatch_error(error: sage_acp_service::SessionDispatchError) -> AcpIpcError {
     match error {
-        sage_acp_service::service::SessionDispatchError::Binding => binding_unavailable(),
-        sage_acp_service::service::SessionDispatchError::Operation(error) => session_error(error),
+        sage_acp_service::SessionDispatchError::Binding => binding_unavailable(),
+        sage_acp_service::SessionDispatchError::Operation(error) => session_error(error),
     }
 }
 
 pub(super) fn persisted_sign_in_error(
     state: &crate::state::AppState,
-    command: sage_acp_store::store::commands::sign_in_evidence::RefusalCommand<'_>,
+    command: sage_acp_store::RefusalCommand<'_>,
     mut failure: AcpIpcError,
 ) -> AcpIpcError {
     if let AcpIpcError::SignInRequired { terminal_at, .. } = &mut failure {
@@ -29,11 +28,7 @@ pub(super) fn persisted_sign_in_error(
                 return failure;
             }
         };
-        match sage_acp_store::store::commands::sign_in_evidence::command_terminal_at(
-            &mut connection,
-            command,
-            refused_at,
-        ) {
+        match sage_acp_store::command_terminal_at(&mut connection, command, refused_at) {
             Ok(stored) => *terminal_at = Some(stored),
             Err(error) => tracing::warn!(?error, "sign-in refusal evidence was not stored"),
         }
@@ -60,75 +55,63 @@ fn launch_step(error: LaunchError) -> &'static str {
     }
 }
 
-pub(super) fn session_error(error: sage_acp_service::service::CodexSessionError) -> AcpIpcError {
+pub(super) fn session_error(error: sage_acp_service::CodexSessionError) -> AcpIpcError {
     tracing::warn!(
         acp_failure = ?error,
         "ACP session request failed"
     );
     match error {
-        sage_acp_service::service::CodexSessionError::Binding(_) => binding_unavailable(),
-        sage_acp_service::service::CodexSessionError::RewindUnavailable => {
-            AcpIpcError::RecoveryRequired {
-                message: safe_message(
-                    "The pending undo could not be applied. The session was not resumed; the rewind remains pending.",
-                ),
-            }
-        }
-        sage_acp_service::service::CodexSessionError::Intent => AcpIpcError::Conflict {
+        sage_acp_service::CodexSessionError::Binding(_) => binding_unavailable(),
+        sage_acp_service::CodexSessionError::RewindUnavailable => AcpIpcError::RecoveryRequired {
+            message: safe_message(
+                "The pending undo could not be applied. The session was not resumed; the rewind remains pending.",
+            ),
+        },
+        sage_acp_service::CodexSessionError::Intent => AcpIpcError::Conflict {
             resource: AcpConflictResource::Session,
             message: safe_message("The native session identity is stale or foreign."),
         },
-        sage_acp_service::service::CodexSessionError::SteerOutcomeUnknown => {
-            AcpIpcError::Conflict {
-                resource: AcpConflictResource::SteerOutcomeUnknown,
-                message: safe_message(
-                    "Steer acknowledgement timed out. The message may have been delivered; the session is still live. Retry the queued message explicitly.",
-                ),
-            }
-        }
-        sage_acp_service::service::CodexSessionError::Capacity => AcpIpcError::Capacity {
+        sage_acp_service::CodexSessionError::SteerOutcomeUnknown => AcpIpcError::Conflict {
+            resource: AcpConflictResource::SteerOutcomeUnknown,
+            message: safe_message(
+                "Steer acknowledgement timed out. The message may have been delivered; the session is still live. Retry the queued message explicitly.",
+            ),
+        },
+        sage_acp_service::CodexSessionError::Capacity => AcpIpcError::Capacity {
             resource: AcpCapacityResource::LiveTree,
             limit: sage_core::limits::LIMITS.process.operational_live_trees,
             message: safe_message("The native live runtime capacity is occupied."),
         },
-        sage_acp_service::service::CodexSessionError::RepositoryBusy(pause) => {
-            AcpIpcError::Rejected {
-                message: safe_message(pause.message()),
-            }
-        }
-        sage_acp_service::service::CodexSessionError::PromptRefused(reason) => {
-            AcpIpcError::Rejected {
-                message: safe_message(reason),
-            }
-        }
-        sage_acp_service::service::CodexSessionError::CapacityAnswering => AcpIpcError::Capacity {
+        sage_acp_service::CodexSessionError::RepositoryBusy(pause) => AcpIpcError::Rejected {
+            message: safe_message(pause.message()),
+        },
+        sage_acp_service::CodexSessionError::PromptRefused(reason) => AcpIpcError::Rejected {
+            message: safe_message(reason),
+        },
+        sage_acp_service::CodexSessionError::CapacityAnswering => AcpIpcError::Capacity {
             resource: AcpCapacityResource::LiveTree,
             limit: sage_core::limits::LIMITS.process.operational_live_trees,
             message: safe_message(
                 "Every live agent is busy, and an idle one is still answering a request; try again in a moment.",
             ),
         },
-        sage_acp_service::service::CodexSessionError::SignInRequired => {
-            AcpIpcError::SignInRequired {
-                terminal_at: None,
-                message: safe_message("The harness requires sign-in before it can continue."),
-            }
-        }
-        sage_acp_service::service::CodexSessionError::Recovery => AcpIpcError::RecoveryRequired {
+        sage_acp_service::CodexSessionError::SignInRequired => AcpIpcError::SignInRequired {
+            terminal_at: None,
+            message: safe_message("The harness requires sign-in before it can continue."),
+        },
+        sage_acp_service::CodexSessionError::Recovery => AcpIpcError::RecoveryRequired {
             message: safe_message("The native runtime requires authoritative recovery."),
         },
-        sage_acp_service::service::CodexSessionError::LaunchFailure(error) => {
+        sage_acp_service::CodexSessionError::LaunchFailure(error) => {
             launch_failed(launch_step(error))
         }
-        sage_acp_service::service::CodexSessionError::LaunchSetup(error) => {
-            launch_failed(error.step())
-        }
-        sage_acp_service::service::CodexSessionError::Session(
+        sage_acp_service::CodexSessionError::LaunchSetup(error) => launch_failed(error.step()),
+        sage_acp_service::CodexSessionError::Session(
             sage_acp_runtime::SessionCoordinatorError::BootstrapRequired,
         ) => AcpIpcError::RecoveryRequired {
             message: safe_message("Native activation requires authoritative projection recovery."),
         },
-        sage_acp_service::service::CodexSessionError::Session(
+        sage_acp_service::CodexSessionError::Session(
             sage_acp_runtime::SessionCoordinatorError::Journal(
                 sage_acp_runtime::JournalError::Store(StoreError::Conflict {
                     resource: "chatSessionHead",
@@ -140,7 +123,7 @@ pub(super) fn session_error(error: sage_acp_service::service::CodexSessionError)
                 "This Chat already belongs to another harness session; start a new Chat.",
             ),
         },
-        sage_acp_service::service::CodexSessionError::Session(_) => AcpIpcError::RecoveryRequired {
+        sage_acp_service::CodexSessionError::Session(_) => AcpIpcError::RecoveryRequired {
             message: safe_message(
                 "Native activation coordination failed safely; reload authoritative history.",
             ),
@@ -148,71 +131,71 @@ pub(super) fn session_error(error: sage_acp_service::service::CodexSessionError)
     }
 }
 
-pub(super) fn codex_discovery_error(error: CodexDiscoveryRunError) -> AcpIpcError {
+pub(super) fn codex_discovery_error(error: CodexRunError) -> AcpIpcError {
     match error {
-        CodexDiscoveryRunError::Unavailable => AcpIpcError::Unavailable {
+        CodexRunError::Unavailable => AcpIpcError::Unavailable {
             reason: AcpUnavailableReason::PlatformUnsupported,
             message: safe_message("Codex discovery is unsupported on this platform."),
         },
-        CodexDiscoveryRunError::BindingUnavailable => binding_unavailable(),
-        CodexDiscoveryRunError::CapabilityProjectionUnavailable => AcpIpcError::Unavailable {
+        CodexRunError::BindingUnavailable => binding_unavailable(),
+        CodexRunError::CapabilityProjectionUnavailable => AcpIpcError::Unavailable {
             reason: AcpUnavailableReason::CapabilityUnavailable,
             message: safe_message(
                 "Codex capabilities could not be safely projected; retry discovery.",
             ),
         },
-        CodexDiscoveryRunError::InvalidScope => AcpIpcError::InvalidRequest {
+        CodexRunError::InvalidScope => AcpIpcError::InvalidRequest {
             message: safe_message("The Codex discovery scope is invalid."),
         },
-        CodexDiscoveryRunError::Busy => AcpIpcError::Capacity {
+        CodexRunError::Busy => AcpIpcError::Capacity {
             resource: AcpCapacityResource::Queue,
             limit: 1,
             message: safe_message("Codex discovery is already running; retry it."),
         },
-        CodexDiscoveryRunError::Drift => AcpIpcError::Unavailable {
+        CodexRunError::Drift => AcpIpcError::Unavailable {
             reason: AcpUnavailableReason::CapabilityUnavailable,
             message: safe_message("Codex or the selected Project root changed; retry discovery."),
         },
-        CodexDiscoveryRunError::Cleanup => AcpIpcError::RecoveryRequired {
+        CodexRunError::Cleanup => AcpIpcError::RecoveryRequired {
             message: safe_message("Codex discovery could not prove process cleanup; restart Sage."),
         },
-        CodexDiscoveryRunError::Protocol => AcpIpcError::Unavailable {
+        CodexRunError::Protocol => AcpIpcError::Unavailable {
             reason: AcpUnavailableReason::CapabilityUnavailable,
             message: safe_message("Codex rejected the discovery protocol; retry it."),
         },
-        CodexDiscoveryRunError::Timeout => AcpIpcError::Unavailable {
+        CodexRunError::Timeout => AcpIpcError::Unavailable {
             reason: AcpUnavailableReason::CapabilityUnavailable,
             message: safe_message("Codex discovery timed out; retry it."),
         },
-        CodexDiscoveryRunError::Eof => AcpIpcError::Unavailable {
+        CodexRunError::Eof => AcpIpcError::Unavailable {
             reason: AcpUnavailableReason::CapabilityUnavailable,
             message: safe_message("Codex ended discovery transport; retry it."),
         },
-        CodexDiscoveryRunError::Transport => AcpIpcError::Unavailable {
+        CodexRunError::Transport => AcpIpcError::Unavailable {
             reason: AcpUnavailableReason::CapabilityUnavailable,
             message: safe_message("Codex discovery transport failed; retry it."),
         },
-        CodexDiscoveryRunError::Framing => AcpIpcError::Unavailable {
+        CodexRunError::Framing => AcpIpcError::Unavailable {
             reason: AcpUnavailableReason::CapabilityUnavailable,
             message: safe_message("Codex discovery transport framing failed; retry it."),
         },
-        CodexDiscoveryRunError::Overflow => AcpIpcError::Unavailable {
+        CodexRunError::Overflow => AcpIpcError::Unavailable {
             reason: AcpUnavailableReason::CapabilityUnavailable,
             message: safe_message("Codex discovery transport overflowed; retry it."),
         },
-        CodexDiscoveryRunError::ReaderDisconnected => AcpIpcError::Unavailable {
+        CodexRunError::ReaderDisconnected => AcpIpcError::Unavailable {
             reason: AcpUnavailableReason::CapabilityUnavailable,
             message: safe_message("Codex discovery transport reader disconnected; retry it."),
         },
-        CodexDiscoveryRunError::Write => AcpIpcError::Unavailable {
+        CodexRunError::Write => AcpIpcError::Unavailable {
             reason: AcpUnavailableReason::CapabilityUnavailable,
             message: safe_message("Codex discovery transport write failed; retry it."),
         },
-        CodexDiscoveryRunError::Launch => AcpIpcError::Unavailable {
+        CodexRunError::Launch => AcpIpcError::Unavailable {
             reason: AcpUnavailableReason::CapabilityUnavailable,
             message: safe_message("Codex discovery process launch failed; retry it."),
         },
-        CodexDiscoveryRunError::LaunchIdentity => AcpIpcError::Unavailable {
+        CodexRunError::LaunchIdentity => AcpIpcError::Unavailable {
             reason: AcpUnavailableReason::CapabilityUnavailable,
             message: safe_message("Codex discovery launch identity check failed; retry it."),
         },

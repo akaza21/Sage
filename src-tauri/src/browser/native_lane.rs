@@ -23,11 +23,11 @@ use tauri::{AppHandle, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilde
 
 use super::{BrowserState, devtools, lifecycle, page_controls, popups};
 use crate::{launch_profile::resolve_launch_profile, state::AppState};
-use sage_acp_core::fixture_selection::{PROFILE_MARKER_BYTES, PROFILE_MARKER_NAME};
+use sage_acp_core::{PROFILE_MARKER_BYTES, PROFILE_MARKER_NAME};
 use sage_browser::{
     BrowserCommand, BrowserFailure, BrowserRequest, BrowserResult, BrowserScope, dispatch,
 };
-use sage_workbench_store::settings_store::SettingsStore;
+use sage_workbench_store::SettingsStore;
 
 pub struct Lane {
     app: AppHandle,

@@ -74,11 +74,9 @@ impl Journey {
     pub fn turn(&mut self, client: &str, mode: SessionAccessMode) {
         let egress = self
             .runtime
-            .command(AdapterCommand::Prompt {
-                prompt: Prompt::new("prompt", "write").unwrap(),
-                client_message_id: RequiredText::new("client", client).unwrap(),
-                access_mode: mode,
-            })
+            .command(sage_acp_core::test_support::prompt_command(
+                "write", client, mode,
+            ))
             .unwrap();
         let sent = deliver(&mut self.runtime, egress);
         self.runtime

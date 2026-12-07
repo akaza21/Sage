@@ -11,11 +11,8 @@ use serde_json::Value;
 use super::types::SharedHostKey;
 use super::*;
 use sage_acp_core::{
-    process::{
-        BoundedEnvironment, BoundedOsArgs, LaunchSpec, PlatformSupervisor, TreeCapacityPool,
-        TreeExit,
-    },
-    transport::OutboundFrame,
+    BoundedEnvironment, BoundedOsArgs, LaunchSpec, OutboundFrame, PlatformSupervisor,
+    TreeCapacityPool, TreeExit,
 };
 use sage_acp_protocol::contract::{
     ProjectGeneration, RuntimeEpoch, SageAgentSessionId, SageProjectId, SageRootId,
@@ -282,7 +279,7 @@ fn shared_host_pool_multiplexes_four_leases_spills_on_fifth_and_reuses_freed_slo
             &OutboundFrame::new(b"{\"id\":99,\"method\":\"initialize\",\"params\":{}}".to_vec())
                 .unwrap()
         ),
-        sage_acp_core::transport::FrameWriteOutcome::Complete
+        sage_acp_core::FrameWriteOutcome::Complete
     );
     let mut buf = [0u8; 4096];
     let n = lease6

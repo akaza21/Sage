@@ -3,7 +3,7 @@ use std::sync::Arc;
 use sage_core::error::AppResult;
 
 use crate::admission::AdmittedCodexBinding;
-use sage_acp_core::adapter::AdapterRuntimeError;
+use sage_acp_core::AdapterRuntimeError;
 use sage_acp_protocol::contract::{SageProjectId, SageRootId};
 use sage_project::ProjectRootAuthority;
 

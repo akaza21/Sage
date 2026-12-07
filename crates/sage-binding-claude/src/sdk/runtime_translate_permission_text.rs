@@ -10,11 +10,10 @@ use super::super::{
     bridge::{PermissionAsk, PermissionChoice, notices_clip},
     tools::ToolSpec,
 };
-use sage_acp_core::redaction::text::{neutralized, redact_reply};
 use sage_acp_core::{
-    adapter::{AdapterRuntimeError, ResourceMapper},
-    command_summary::{CommandSummaryError, sanitize_command_summary},
+    AdapterRuntimeError, CommandSummaryError, ResourceMapper, sanitize_command_summary,
 };
+use sage_acp_core::{neutralized, redact_reply};
 
 const COMMAND_TOO_LONG: &str = "command too long to display";
 const COMMAND_UNDISPLAYABLE: &str = "command cannot be displayed safely";

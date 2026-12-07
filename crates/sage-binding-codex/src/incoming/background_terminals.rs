@@ -5,10 +5,8 @@ use super::{
     support::{command_cwd, sanitized_command_line},
 };
 use sage_acp_core::{
-    background_terminals::{
-        BackgroundTerminal, MAX_BACKGROUND_TERMINALS, TERMINAL_COMMAND_BYTES, valid_handle,
-    },
-    goal::NativeRpcReply,
+    BackgroundTerminal, MAX_BACKGROUND_TERMINALS, NativeRpcReply, TERMINAL_COMMAND_BYTES,
+    valid_handle,
 };
 
 pub(super) fn reply<M: ResourceMapper + ?Sized>(
@@ -60,7 +58,7 @@ fn listed<M: ResourceMapper + ?Sized>(terminal: &Value, mapper: &M) -> Option<Ba
 impl Drop for super::CodexAdapter {
     fn drop(&mut self) {
         if let Some(thread) = self.bound_thread_id() {
-            sage_acp_core::background_output::forget_session(thread);
+            sage_acp_core::forget_session(thread);
         }
     }
 }

@@ -1,6 +1,6 @@
 use std::sync::Mutex;
 
-use sage_acp_core::projection_events::ProjectionChangedV1;
+use sage_acp_core::ProjectionChangedV1;
 use sage_acp_protocol::contract::ProjectionRevision;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]

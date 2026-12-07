@@ -5,7 +5,8 @@ use super::{
     commit::record_same_document,
     outcome::{Commit, Completion, Outcome, Settled, classify, failure_reason},
 };
-use crate::{admission::admit_url, browsing_history::BrowsingHistory};
+use crate::browsing_history::BrowsingHistory;
+use sage_core::browser_url::admit_url;
 
 const MAX_TRACE: usize = 16;
 
@@ -16,7 +17,7 @@ struct PageRestore {
 }
 
 #[derive(Default)]
-pub struct NavigationEvidence {
+pub(crate) struct NavigationEvidence {
     restore: Option<PageRestore>,
     commit: Option<Commit>,
     page_changed: Option<Commit>,

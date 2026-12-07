@@ -1,6 +1,6 @@
 use serde_json::{Map, Value};
 
-use sage_acp_core::characterisation::valid_numeric_version;
+use sage_acp_core::valid_numeric_version;
 use sage_acp_protocol::intent::CapabilitySnapshotV1;
 
 use super::{AdapterError, CodexAdapter, NegotiatedMethods};

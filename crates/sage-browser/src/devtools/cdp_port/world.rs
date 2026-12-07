@@ -25,7 +25,7 @@ struct WorldCache {
     context: Option<(u64, u64)>,
 }
 
-pub fn left(deadline: Instant) -> Result<Duration, BrowserFailure> {
+pub(crate) fn left(deadline: Instant) -> Result<Duration, BrowserFailure> {
     let left = deadline.saturating_duration_since(Instant::now());
     if left.is_zero() {
         return Err(BrowserFailure::Unavailable);

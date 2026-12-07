@@ -25,9 +25,8 @@ const DRAIN_POLL: Duration = Duration::from_millis(100);
 fn installed_opencode_shim() -> (PathBuf, String) {
     let app_data = std::env::var_os("APPDATA").expect("APPDATA");
     let shim = PathBuf::from(app_data).join("npm").join("opencode.cmd");
-    let reported_version =
-        sage_acp_core::harness_discovery::revalidate_harness_version("opencode", &shim)
-            .expect("OpenCode shim version");
+    let reported_version = sage_acp_core::revalidate_harness_version("opencode", &shim)
+        .expect("OpenCode shim version");
     (shim, reported_version)
 }
 
@@ -55,7 +54,7 @@ fn real_opencode_global_npm_shim_resolves_to_the_admitted_native_executable() {
     let spec = super::AcpLaunchAuthority::from_admitted_binding(
         &binding,
         21,
-        sage_acp_core::process::BoundedEnvironment::new(Vec::new()).expect("environment"),
+        sage_acp_core::BoundedEnvironment::new(Vec::new()).expect("environment"),
     )
     .expect("launch authority")
     .into_launch_spec(
@@ -98,7 +97,7 @@ fn real_opencode_global_npm_shim_resolves_to_the_admitted_native_executable() {
 #[test]
 #[cfg_attr(not(feature = "e2e"), ignore = "needs OpenCode installed with npm")]
 fn real_opencode_survives_its_production_launch_spec_environment() {
-    use sage_acp_core::runtime::RuntimeFactory;
+    use sage_acp_core::RuntimeFactory;
 
     let (shim, reported_version) = installed_opencode_shim();
     let root = scratch_root("opencode-production-launch");
@@ -137,11 +136,11 @@ fn real_opencode_survives_its_production_launch_spec_environment() {
             .open_guard()
             .expect("hr8 manifest guard"),
     );
-    let pool = sage_acp_core::process::TreeCapacityPool::isolated_ade_0006a();
+    let pool = sage_acp_core::TreeCapacityPool::isolated_ade_0006a();
     let lease = pool
         .try_acquire(spec.limits.descendants)
         .expect("capacity lease");
-    let tree = match sage_acp_core::process::PlatformSupervisor::launch(&spec, lease) {
+    let tree = match sage_acp_core::PlatformSupervisor::launch(&spec, lease) {
         Ok(tree) => tree,
         Err(failure) => panic!(
             "the production launch spec must spawn the real OpenCode executable: {failure:?} env={:?}",
@@ -152,7 +151,7 @@ fn real_opencode_survives_its_production_launch_spec_environment() {
     thread::sleep(Duration::from_millis(2500));
     let exit = control.native_exit_code_if_exited().expect("exit probe");
     control
-        .terminate_zero(sage_acp_core::process::TreeExit::Cancelled)
+        .terminate_zero(sage_acp_core::TreeExit::Cancelled)
         .expect("proven zero teardown");
     let _ = std::fs::remove_dir_all(&root);
     assert_eq!(

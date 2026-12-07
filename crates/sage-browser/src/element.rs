@@ -4,7 +4,7 @@ use regex::Regex;
 use serde::{Deserialize, Deserializer, Serialize, de};
 
 use super::{redact_console, redact_url, safe_page_text, valid_page_context_tab_id};
-pub use crate::error::ElementError;
+pub(crate) use crate::error::ElementError;
 use sage_acp_protocol::contract::has_unsafe_display_character;
 use sage_core::limits::{ATTACHED_CONTEXT_LIMIT, ATTACHED_CONTEXT_NOTE_BYTES, BROWSER_LIMITS};
 
@@ -224,7 +224,7 @@ pub fn confirm(
     Ok(element)
 }
 
-pub fn validate(element: &BrowserElement) -> Result<(), ElementError> {
+pub(crate) fn validate(element: &BrowserElement) -> Result<(), ElementError> {
     validate_bounds(element)?;
     redacted(element)
 }
@@ -246,7 +246,7 @@ pub fn redacted(element: &BrowserElement) -> Result<(), ElementError> {
     Ok(())
 }
 
-pub fn validate_bounds(element: &BrowserElement) -> Result<(), ElementError> {
+pub(crate) fn validate_bounds(element: &BrowserElement) -> Result<(), ElementError> {
     let reject = |field: &'static str| Err(ElementError::FieldRejected(field));
     if !(1..=ATTACHED_CONTEXT_LIMIT).contains(&usize::from(element.ordinal)) {
         return reject("ordinal");

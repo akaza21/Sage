@@ -7,17 +7,17 @@ use std::{
 };
 
 #[derive(Default)]
-pub struct Report {
+pub(crate) struct Report {
     passed: usize,
     failed: Vec<String>,
 }
 
 impl Report {
-    pub fn section(&mut self, title: &str) {
+    pub(crate) fn section(&mut self, title: &str) {
         println!("\n[native-lane] {title}");
     }
 
-    pub fn check(&mut self, id: &str, pass: bool, evidence: impl AsRef<str>) -> bool {
+    pub(crate) fn check(&mut self, id: &str, pass: bool, evidence: impl AsRef<str>) -> bool {
         let evidence = evidence.as_ref().replace(['\r', '\n'], " ");
         println!("  {} {id}: {evidence}", if pass { "PASS" } else { "FAIL" });
         if pass {
@@ -28,7 +28,7 @@ impl Report {
         pass
     }
 
-    pub fn finish(&self) -> i32 {
+    pub(crate) fn finish(&self) -> i32 {
         println!(
             "\n[native-lane] {} passed, {} failed",
             self.passed,
@@ -45,7 +45,7 @@ impl Report {
     }
 }
 
-pub fn wait_for<T>(timeout: Duration, mut probe: impl FnMut() -> Option<T>) -> Option<T> {
+pub(crate) fn wait_for<T>(timeout: Duration, mut probe: impl FnMut() -> Option<T>) -> Option<T> {
     let deadline = Instant::now() + timeout;
     loop {
         if let Some(value) = probe() {
@@ -59,11 +59,11 @@ pub fn wait_for<T>(timeout: Duration, mut probe: impl FnMut() -> Option<T>) -> O
 }
 
 /// Lets late effects land before asserting that something never happened.
-pub fn quiet_period() {
+pub(crate) fn quiet_period() {
     std::thread::sleep(Duration::from_millis(2_000));
 }
 
-pub fn sage_sources() -> Vec<(PathBuf, String)> {
+pub(crate) fn sage_sources() -> Vec<(PathBuf, String)> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = Vec::new();
     let mut directories = vec![root.join("src"), root.to_owned()];

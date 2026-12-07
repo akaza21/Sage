@@ -1,16 +1,12 @@
-use sage_acp_core::transport::validate_structure;
+use sage_acp_core::validate_structure;
 use sage_binding_codex::test_identity::{MANAGED_CODEX_HOME, user_agent};
 use std::{collections::VecDeque, future::Future, sync::Mutex};
 
 use crate::{ProjectionPublishError, ProjectionPublishStatus, TurnNotice};
-use sage_acp_core::prompt::Prompt;
+use sage_acp_core::Prompt;
 use sage_acp_core::{
-    adapter::{
-        AdapterBatch, AdapterCommand, AdapterEvent, AdapterIdentity, AdapterRuntimeError,
-        EgressResolution, EgressToken,
-    },
-    host::ActivityRole,
-    transport::{Frame, FrameWriteOutcome, OutboundFrame},
+    ActivityRole, AdapterBatch, AdapterCommand, AdapterEvent, AdapterIdentity, AdapterRuntimeError,
+    EgressResolution, EgressToken, Frame, FrameWriteOutcome, OutboundFrame,
 };
 use sage_acp_protocol::{
     contract::{
@@ -26,7 +22,7 @@ use sage_acp_protocol::{
 
 use super::coalescer::{NormalizedFact, PendingIngress};
 use super::*;
-use sage_acp_core::adapter::RefusalDetail;
+use sage_acp_core::RefusalDetail;
 use sage_binding_codex::{CodexRuntime, Platform};
 
 #[test]
@@ -116,9 +112,9 @@ fn goal_active_codex_pump() -> (AdapterPump<CodexRuntime, FakeJournal, Mapper>, 
     let mut codex = ready_codex();
     codex.enable_observed_goal_for_test();
     let prompt = codex
-        .command(prompt_cmd(
+        .command(sage_acp_core::test_support::prompt_command(
             "Inspect only",
-            RequiredText::new("client", "client-1").unwrap(),
+            "client-1",
             sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
         ))
         .unwrap();
@@ -129,12 +125,31 @@ fn goal_active_codex_pump() -> (AdapterPump<CodexRuntime, FakeJournal, Mapper>, 
 
 struct CaptureTransport(Vec<u8>);
 
-fn child_turns_read(child: &str, parent: &str) -> sage_acp_core::goal::NativeRead {
-    sage_acp_core::goal::NativeRead::ChildTurns {
+fn child_turns_read(child: &str, parent: &str) -> sage_acp_core::NativeRead {
+    sage_acp_core::NativeRead::ChildTurns {
         child_thread_id: child.into(),
         parent_thread_id: parent.into(),
         cursor: None,
     }
+}
+
+async fn push_chunked_8k(
+    pump: &mut AdapterPump<CodexRuntime, FakeJournal, Mapper>,
+    bytes: &[u8],
+    at: i64,
+) {
+    for chunk in bytes.chunks(8 * 1024) {
+        pump.push_stdout_chunk(chunk, at).await.unwrap();
+        while pump.has_pending_stdout_input() {
+            pump.drain_stdout(at).await.unwrap();
+        }
+    }
+}
+
+fn start_child_turns_read(
+    pump: &mut AdapterPump<CodexRuntime, FakeJournal, Mapper>,
+) -> serde_json::Value {
+    write_child_request(pump, &child_turns_read("child-1", "thread-1"))
 }
 
 #[test]
@@ -142,10 +157,7 @@ fn correlated_in_frame_child_capacity_settles_without_poisoning_the_parent() {
     runtime().block_on(async {
         let (mut pump, shared, _) = goal_active_codex_pump();
         pump.adapter.learn_child_for_test("child-1");
-        let mut output = CaptureTransport(Vec::new());
-        pump.write_child(&mut output, &child_turns_read("child-1", "thread-1"))
-            .unwrap();
-        let request: serde_json::Value = serde_json::from_slice(&output.0).unwrap();
+        let request = start_child_turns_read(&mut pump);
         let items = (0..1025)
             .map(|index| serde_json::json!({"id":format!("item-{index}"),"type":"agentMessage","text":"text"}))
             .collect::<Vec<_>>();
@@ -153,27 +165,26 @@ fn correlated_in_frame_child_capacity_settles_without_poisoning_the_parent() {
             serde_json::json!({"id":format!("child-turn-{index}"),"status":"completed",
                 "itemsView":"full","items":items})
         }).collect::<Vec<_>>();
-        let reply = serde_json::json!({"id":request["id"],"result":{"data":turns,"nextCursor":null}});
-        let reply = codex_line(reply);
+        let reply = codex_line(
+            serde_json::json!({"id":request["id"],"result":{"data":turns,"nextCursor":null}}),
+        );
         assert!(reply.len() < 1_048_576);
         let mut decoder = IncrementalFrameDecoder::new();
         for chunk in reply.chunks(8 * 1024) {
             if let Some(frame) = decoder.push_chunk(chunk).unwrap() {
-                assert!(validate_structure(&frame).is_ok(),
-                    "capacity fixture must reach the child transcript total-item limit");
-            }
-            pump.push_stdout_chunk(chunk, 11).await.unwrap();
-            while pump.has_pending_stdout_input() {
-                pump.drain_stdout(11).await.unwrap();
+                assert!(
+                    validate_structure(&frame).is_ok(),
+                    "capacity fixture must reach the child transcript total-item limit"
+                );
             }
         }
+        push_chunked_8k(&mut pump, &reply, 11).await;
         assert!(matches!(
             pump.take_native_rpc_reply(),
-            Some(sage_acp_core::goal::NativeRpcReply::TooLarge)
+            Some(sage_acp_core::NativeRpcReply::TooLarge)
         ));
         assert!(!pump.adapter.child_read_pending());
-        pump.write_child(&mut output, &child_turns_read("child-1", "thread-1"))
-            .unwrap();
+        start_child_turns_read(&mut pump);
         assert!(shared.0.lock().unwrap().durable_batches.is_empty());
     });
 }
@@ -183,28 +194,29 @@ fn correlated_child_rejection_is_bounded_and_does_not_poison_the_parent() {
     runtime().block_on(async {
         let (mut pump, shared, _) = goal_active_codex_pump();
         pump.adapter.learn_child_for_test("child-1");
-        let mut output = CaptureTransport(Vec::new());
-        pump.write_child(&mut output, &child_turns_read("child-1", "thread-1"))
-            .unwrap();
-        let request: serde_json::Value = serde_json::from_slice(&output.0).unwrap();
+        let request = start_child_turns_read(&mut pump);
         let reply = codex_line(serde_json::json!({"id":request["id"],"error":{
             "code":-32000,"message":"private rejection details"
         }}));
         assert!(pump.push_stdout_chunk(&reply, 11).await.unwrap());
         assert!(matches!(
             pump.take_native_rpc_reply(),
-            Some(sage_acp_core::goal::NativeRpcReply::Rejected)
+            Some(sage_acp_core::NativeRpcReply::Rejected)
         ));
         assert!(!pump.adapter.child_read_pending());
-        pump.write_child(&mut output, &child_turns_read("child-1", "thread-1"))
-            .unwrap();
-        let next: serde_json::Value = serde_json::from_slice(&output.0).unwrap();
-        let reply =
-            codex_line(serde_json::json!({"id":next["id"],"result":{"data":[],"nextCursor":null}}));
-        assert!(pump.push_stdout_chunk(&reply, 12).await.unwrap());
+        let next = start_child_turns_read(&mut pump);
+        assert!(
+            push_codex(
+                &mut pump,
+                serde_json::json!({"id":next["id"],"result":{"data":[],"nextCursor":null}}),
+                12
+            )
+            .await
+            .unwrap()
+        );
         assert!(matches!(
             pump.take_native_rpc_reply(),
-            Some(sage_acp_core::goal::NativeRpcReply::TurnsPage(_))
+            Some(sage_acp_core::NativeRpcReply::TurnsPage(_))
         ));
         assert!(shared.0.lock().unwrap().durable_batches.is_empty());
     });
@@ -215,19 +227,14 @@ fn late_and_duplicate_same_id_replies_after_rejection_do_not_settle_the_next_chi
     runtime().block_on(async {
         let (mut pump, shared, prompt_id) = goal_active_codex_pump();
         pump.adapter.learn_child_for_test("child-1");
-        let mut output = CaptureTransport(Vec::new());
-        pump.write_child(&mut output, &child_turns_read("child-1", "thread-1"))
-            .unwrap();
-        let rejected_id = serde_json::from_slice::<serde_json::Value>(&output.0).unwrap()["id"]
-            .as_u64()
-            .unwrap();
+        let rejected_id = start_child_turns_read(&mut pump)["id"].as_u64().unwrap();
         let rejection = codex_line(serde_json::json!({"id":rejected_id,"error":{
             "code":-32000,"message":"private rejection details"
         }}));
         assert!(pump.push_stdout_chunk(&rejection, 11).await.unwrap());
         assert_eq!(
             pump.take_native_rpc_reply(),
-            Some(sage_acp_core::goal::NativeRpcReply::Rejected)
+            Some(sage_acp_core::NativeRpcReply::Rejected)
         );
         assert!(!pump.adapter.child_read_pending());
         let late_success = codex_line(
@@ -237,11 +244,7 @@ fn late_and_duplicate_same_id_replies_after_rejection_do_not_settle_the_next_chi
             assert!(pump.push_stdout_chunk(reply, 12).await.unwrap());
             assert!(pump.take_native_rpc_reply().is_none());
         }
-        pump.write_child(&mut output, &child_turns_read("child-1", "thread-1"))
-            .unwrap();
-        let next_id = serde_json::from_slice::<serde_json::Value>(&output.0).unwrap()["id"]
-            .as_u64()
-            .unwrap();
+        let next_id = start_child_turns_read(&mut pump)["id"].as_u64().unwrap();
         assert_ne!(next_id, rejected_id);
         for reply in [&rejection, &late_success] {
             assert!(pump.push_stdout_chunk(reply, 13).await.unwrap());
@@ -249,10 +252,9 @@ fn late_and_duplicate_same_id_replies_after_rejection_do_not_settle_the_next_chi
             assert!(pump.adapter.child_read_pending());
         }
         assert!(
-            pump.push_stdout_chunk(
-                &codex_line(
-                    serde_json::json!({"id":next_id,"result":{"data":[],"nextCursor":null}})
-                ),
+            push_codex(
+                &mut pump,
+                serde_json::json!({"id":next_id,"result":{"data":[],"nextCursor":null}}),
                 14
             )
             .await
@@ -260,14 +262,13 @@ fn late_and_duplicate_same_id_replies_after_rejection_do_not_settle_the_next_chi
         );
         assert!(matches!(
             pump.take_native_rpc_reply(),
-            Some(sage_acp_core::goal::NativeRpcReply::TurnsPage(_))
+            Some(sage_acp_core::NativeRpcReply::TurnsPage(_))
         ));
         assert!(!pump.adapter.child_read_pending());
         assert!(
-            pump.push_stdout_chunk(
-                &codex_line(serde_json::json!({
-                    "id":prompt_id,"result":{"turn":{"id":"turn-A"}}
-                })),
+            push_codex(
+                &mut pump,
+                serde_json::json!({"id":prompt_id,"result":{"turn":{"id":"turn-A"}}}),
                 15
             )
             .await
@@ -290,69 +291,29 @@ fn foreign_oversize_keeps_child_read_pending_until_actual_reply() {
     runtime().block_on(async {
         let (mut pump, shared, prompt_id) = goal_active_codex_pump();
         pump.adapter.learn_child_for_test("child-1");
-        let mut output = CaptureTransport(Vec::new());
-        pump.write_child(&mut output, &child_turns_read("child-1", "thread-1")).unwrap();
-        let request: serde_json::Value = serde_json::from_slice(&output.0).unwrap();
+        let request = start_child_turns_read(&mut pump);
         let child_id = request["id"].as_u64().unwrap();
         assert_eq!(request["method"], "thread/turns/list");
         assert_eq!(request["params"]["itemsView"], "full");
         assert_eq!(request["params"]["sortDirection"], "asc");
         let foreign = format!("{{\"id\":999,\"result\":\"{}\"}}\n", "x".repeat(1_048_576));
-        for chunk in foreign.as_bytes().chunks(8 * 1024) {
-            pump.push_stdout_chunk(chunk, 10).await.unwrap();
-            while pump.has_pending_stdout_input() { pump.drain_stdout(10).await.unwrap(); }
-        }
+        push_chunked_8k(&mut pump, foreign.as_bytes(), 10).await;
         assert!(pump.adapter.child_read_pending());
-        let actual = codex_line(serde_json::json!({"id":child_id,"result":{"data":[],"nextCursor":null}}));
-        assert!(pump.push_stdout_chunk(&actual, 11).await.unwrap());
-        assert!(matches!(pump.take_native_rpc_reply(), Some(sage_acp_core::goal::NativeRpcReply::TurnsPage(page))
-            if page.turns.is_empty() && page.next_cursor.is_none()));
-        assert!(pump.push_stdout_chunk(&codex_line(serde_json::json!({
-            "id":prompt_id,"result":{"turn":{"id":"turn-A"}}
-        })), 12).await.unwrap());
-        assert!(shared.0.lock().unwrap().durable_batches.is_empty());
-    });
-}
-
-#[test]
-fn correlated_oversize_settles_too_large_and_tombstones_late_reply() {
-    runtime().block_on(async {
-        let (mut pump, shared, prompt_id) = goal_active_codex_pump();
-        pump.adapter.learn_child_for_test("child-1");
-        let mut output = CaptureTransport(Vec::new());
-        pump.write_child(&mut output, &child_turns_read("child-1", "thread-1"))
-            .unwrap();
-        let id = serde_json::from_slice::<serde_json::Value>(&output.0).unwrap()["id"]
-            .as_u64()
-            .unwrap();
-        let oversize = format!("{{\"id\":{id},\"result\":\"{}\"}}\n", "x".repeat(1_048_576));
-        for chunk in oversize.as_bytes().chunks(8 * 1024) {
-            pump.push_stdout_chunk(chunk, 10).await.unwrap();
-            while pump.has_pending_stdout_input() {
-                pump.drain_stdout(10).await.unwrap();
-            }
-        }
-        assert!(!pump.adapter.child_read_pending());
-        assert_eq!(
-            pump.take_native_rpc_reply(),
-            Some(sage_acp_core::goal::NativeRpcReply::TooLarge)
-        );
         assert!(
-            pump.push_stdout_chunk(
-                &codex_line(serde_json::json!({
-                    "id":id,"result":{"data":[],"nextCursor":null}
-                })),
+            push_codex(
+                &mut pump,
+                serde_json::json!({"id":child_id,"result":{"data":[],"nextCursor":null}}),
                 11
             )
             .await
             .unwrap()
         );
-        assert!(pump.take_native_rpc_reply().is_none());
+        assert!(matches!(pump.take_native_rpc_reply(), Some(sage_acp_core::NativeRpcReply::TurnsPage(page))
+            if page.turns.is_empty() && page.next_cursor.is_none()));
         assert!(
-            pump.push_stdout_chunk(
-                &codex_line(serde_json::json!({
-                    "id":prompt_id,"result":{"turn":{"id":"turn-A"}}
-                })),
+            push_codex(
+                &mut pump,
+                serde_json::json!({"id":prompt_id,"result":{"turn":{"id":"turn-A"}}}),
                 12
             )
             .await
@@ -363,6 +324,73 @@ fn correlated_oversize_settles_too_large_and_tombstones_late_reply() {
 }
 
 #[test]
+fn correlated_oversize_settles_too_large_and_tombstones_late_reply() {
+    runtime().block_on(async {
+        let (mut pump, shared, prompt_id) = goal_active_codex_pump();
+        pump.adapter.learn_child_for_test("child-1");
+        let id = start_child_turns_read(&mut pump)["id"].as_u64().unwrap();
+        let oversize = format!("{{\"id\":{id},\"result\":\"{}\"}}\n", "x".repeat(1_048_576));
+        push_chunked_8k(&mut pump, oversize.as_bytes(), 10).await;
+        assert!(!pump.adapter.child_read_pending());
+        assert_eq!(
+            pump.take_native_rpc_reply(),
+            Some(sage_acp_core::NativeRpcReply::TooLarge)
+        );
+        assert!(
+            push_codex(
+                &mut pump,
+                serde_json::json!({"id":id,"result":{"data":[],"nextCursor":null}}),
+                11
+            )
+            .await
+            .unwrap()
+        );
+        assert!(pump.take_native_rpc_reply().is_none());
+        assert!(
+            push_codex(
+                &mut pump,
+                serde_json::json!({"id":prompt_id,"result":{"turn":{"id":"turn-A"}}}),
+                12
+            )
+            .await
+            .unwrap()
+        );
+        assert!(shared.0.lock().unwrap().durable_batches.is_empty());
+    });
+}
+
+async fn push_codex(
+    pump: &mut AdapterPump<CodexRuntime, FakeJournal, Mapper>,
+    value: serde_json::Value,
+    now: i64,
+) -> Result<bool, AdapterPumpError> {
+    pump.push_stdout_chunk(&codex_line(value), now).await
+}
+
+async fn provisional_goal_active_codex(
+    start_turn_b: bool,
+) -> (AdapterPump<CodexRuntime, FakeJournal, Mapper>, Shared, u64) {
+    let (mut pump, shared, prompt_id) = goal_active_codex_pump();
+    push_codex(
+        &mut pump,
+        serde_json::json!({"id":prompt_id,"result":{"turn":{"id":"turn-A"}}}),
+        1,
+    )
+    .await
+    .unwrap();
+    if start_turn_b {
+        push_codex(
+            &mut pump,
+            serde_json::json!({"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-B"}}}),
+            2,
+        )
+        .await
+        .unwrap();
+    }
+    (pump, shared, prompt_id)
+}
+
+#[test]
 fn goal_active_mismatch_rejects_unverified_first_item_without_durable_identity() {
     runtime().block_on(async {
         for item in [
@@ -370,16 +398,16 @@ fn goal_active_mismatch_rejects_unverified_first_item_without_durable_identity()
             serde_json::json!({"id":"echo-1","type":"userMessage"}),
             serde_json::json!({"id":"item-1","type":"reasoning","summary":["unverified"]}),
         ] {
-            let (mut pump, shared, prompt_id) = goal_active_codex_pump();
-            pump.push_stdout_chunk(&codex_line(serde_json::json!({
-                "id":prompt_id,"result":{"turn":{"id":"turn-A"}}
-            })), 1).await.unwrap();
-            pump.push_stdout_chunk(&codex_line(serde_json::json!({
-                "method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-B"}}
-            })), 2).await.unwrap();
-            assert!(pump.push_stdout_chunk(&codex_line(serde_json::json!({
-                "method":"item/started","params":{"threadId":"thread-1","turnId":"turn-B","item":item}
-            })), 3).await.is_err());
+            let (mut pump, shared, _) = provisional_goal_active_codex(true).await;
+            assert!(
+                push_codex(
+                    &mut pump,
+                    serde_json::json!({"method":"item/started","params":{"threadId":"thread-1","turnId":"turn-B","item":item}}),
+                    3,
+                )
+                .await
+                .is_err()
+            );
             assert!(pump.teardown_required());
             assert!(shared.0.lock().unwrap().durable_batches.is_empty());
         }
@@ -389,29 +417,12 @@ fn goal_active_mismatch_rejects_unverified_first_item_without_durable_identity()
 #[test]
 fn goal_active_mismatch_rejects_a_second_started_turn_before_verification() {
     runtime().block_on(async {
-        let (mut pump, shared, prompt_id) = goal_active_codex_pump();
-        pump.push_stdout_chunk(
-            &codex_line(serde_json::json!({
-                "id":prompt_id,"result":{"turn":{"id":"turn-A"}}
-            })),
-            1,
-        )
-        .await
-        .unwrap();
-        pump.push_stdout_chunk(
-            &codex_line(serde_json::json!({
-                "method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-B"}}
-            })),
-            2,
-        )
-        .await
-        .unwrap();
+        let (mut pump, shared, _) = provisional_goal_active_codex(true).await;
         assert!(matches!(
-            pump.push_stdout_chunk(
-                &codex_line(serde_json::json!({
-                    "method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-C"}}
-                })),
-                3
+            push_codex(
+                &mut pump,
+                serde_json::json!({"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-C"}}}),
+                3,
             )
             .await,
             Err(AdapterPumpError::Adapter(AdapterRuntimeError::Operation))
@@ -424,15 +435,7 @@ fn goal_active_mismatch_rejects_a_second_started_turn_before_verification() {
 #[test]
 fn goal_active_provisional_turn_expires_without_another_wire_frame() {
     runtime().block_on(async {
-        let (mut pump, shared, prompt_id) = goal_active_codex_pump();
-        pump.push_stdout_chunk(
-            &codex_line(serde_json::json!({
-                "id":prompt_id,"result":{"turn":{"id":"turn-A"}}
-            })),
-            1,
-        )
-        .await
-        .unwrap();
+        let (mut pump, shared, _) = provisional_goal_active_codex(false).await;
         assert_eq!(pump.next_deferred_flush_deadline_millis(), Some(10_001));
         assert!(!pump.flush_deferred_if_needed(10_000).await.unwrap());
         assert!(matches!(
@@ -446,15 +449,7 @@ fn goal_active_provisional_turn_expires_without_another_wire_frame() {
 #[test]
 fn goal_active_provisional_turn_refuses_steer_until_client_verification() {
     runtime().block_on(async {
-        let (mut pump, shared, prompt_id) = goal_active_codex_pump();
-        pump.push_stdout_chunk(
-            &codex_line(serde_json::json!({
-                "id":prompt_id,"result":{"turn":{"id":"turn-A"}}
-            })),
-            1,
-        )
-        .await
-        .unwrap();
+        let (mut pump, shared, _) = provisional_goal_active_codex(false).await;
         assert!(matches!(
             pump.queue_steer(
                 Prompt::new("prompt", "Change direction").unwrap(),
@@ -463,19 +458,17 @@ fn goal_active_provisional_turn_refuses_steer_until_client_verification() {
             Err(AdapterPumpError::Intent)
         ));
         assert!(shared.0.lock().unwrap().durable_batches.is_empty());
-        pump.push_stdout_chunk(
-            &codex_line(serde_json::json!({
-                "method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-B"}}
-            })),
+        push_codex(
+            &mut pump,
+            serde_json::json!({"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-B"}}}),
             2,
         )
         .await
         .unwrap();
-        pump.push_stdout_chunk(
-            &codex_line(serde_json::json!({
-                "method":"item/started","params":{"threadId":"thread-1","turnId":"turn-B",
-                    "item":{"id":"echo-1","type":"userMessage","clientId":"client-1"}}
-            })),
+        push_codex(
+            &mut pump,
+            serde_json::json!({"method":"item/started","params":{"threadId":"thread-1","turnId":"turn-B",
+                "item":{"id":"echo-1","type":"userMessage","clientId":"client-1"}}}),
             3,
         )
         .await
@@ -791,14 +784,14 @@ struct FakePublisher {
 impl ProjectionPublisher for FakePublisher {
     fn publish_committed(
         &self,
-        event: sage_acp_core::projection_events::ProjectionChangedV1,
+        event: sage_acp_core::ProjectionChangedV1,
     ) -> Result<ProjectionPublishStatus, ProjectionPublishError> {
         self.publish_committed_with(event, TurnNotice::None)
     }
 
     fn publish_committed_with(
         &self,
-        _: sage_acp_core::projection_events::ProjectionChangedV1,
+        _: sage_acp_core::ProjectionChangedV1,
         turn_notice: TurnNotice,
     ) -> Result<ProjectionPublishStatus, ProjectionPublishError> {
         let mut state = self.shared.0.lock().unwrap();
@@ -816,7 +809,7 @@ impl ProjectionPublisher for FakePublisher {
 struct Mapper;
 
 thread_local! {
-    static PROBE_ROOTS: std::cell::RefCell<Option<sage_acp_core::resource_mapper::NativeResourceMapper>> =
+    static PROBE_ROOTS: std::cell::RefCell<Option<sage_acp_core::NativeResourceMapper>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -828,10 +821,7 @@ impl ResourceMapper for Mapper {
         Err(sage_acp_protocol::intent::UnavailableResourceReason::Unsupported)
     }
 
-    fn content_probe(
-        &self,
-        resource: &SafeResourceRef,
-    ) -> Option<sage_acp_core::resource_mapper::ContentProbe> {
+    fn content_probe(&self, resource: &SafeResourceRef) -> Option<sage_acp_core::ContentProbe> {
         PROBE_ROOTS.with(|roots| roots.borrow().as_ref()?.probe(resource))
     }
 }
@@ -1225,57 +1215,67 @@ fn codex_reused_wire_permission_id_is_distinct_across_sessions() {
     assert_eq!(second.1.as_str(), "number:0");
 }
 
+async fn assert_mandatory_deny_egress(
+    item_id: &str,
+    request_id: &str,
+    deny_id: &str,
+    at: i64,
+    check_settle_at: Option<i64>,
+) {
+    let event = AdapterEvent::PermissionRequest {
+        turn_id: identity("turn-envelope"),
+        item_id: identity(item_id),
+        external_request_id: ExternalId::new("permissionRequest", request_id).unwrap(),
+        payload: permission(),
+        request_payload_digest: [1; 32],
+    };
+    let make_deny = || {
+        AdapterEgress::new(
+            OutboundFrame::new(br#"{\"result\":{\"decision\":\"decline\"}}"#.to_vec()).unwrap(),
+            EgressToken::mandatory_deny(
+                ExternalId::new("permissionRequest", deny_id).unwrap(),
+                false,
+            ),
+        )
+    };
+    let (mut pump, shared) = build_pump(vec![owned(vec![event], vec![make_deny()])]);
+    pump.push_stdout_chunk(b"{}\n", at).await.unwrap();
+    let (persisted_request, journaled, no_resolutions) = {
+        let state = shared.0.lock().unwrap();
+        (
+            matches!(
+                state.durable_batches[0].as_slice(),
+                [DurableAdapterEvent::PermissionRequest { .. }]
+            ),
+            state.log == ["journal", "publish"],
+            state.resolutions.is_empty(),
+        )
+    };
+    assert!(persisted_request);
+    assert!(journaled);
+    assert!(no_resolutions);
+    pump.enqueue(make_deny()).unwrap();
+    let mut transport = CountingTransport::default();
+    assert_eq!(
+        pump.flush_one(&mut transport).unwrap(),
+        FlushDisposition::Written
+    );
+    assert_eq!(transport.0, 1);
+    assert!(!pump.teardown_required());
+    if let Some(settle_at) = check_settle_at {
+        assert!(!pump.settle_written_permission(settle_at).await.unwrap());
+    }
+}
+
 #[test]
 fn permission_request_ignores_an_unpaired_mandatory_deny_egress() {
-    runtime().block_on(async {
-        let event = AdapterEvent::PermissionRequest {
-            turn_id: identity("turn-envelope"),
-            item_id: identity("permission-item"),
-            external_request_id: ExternalId::new("permissionRequest", "request-external").unwrap(),
-            payload: permission(),
-            request_payload_digest: [1; 32],
-        };
-        let stale_deny = AdapterEgress::new(
-            OutboundFrame::new(br#"{\"result\":{\"decision\":\"decline\"}}"#.to_vec()).unwrap(),
-            EgressToken::mandatory_deny(
-                ExternalId::new("permissionRequest", "leftover-deny").unwrap(),
-                false,
-            ),
-        );
-        let (mut pump, shared) = build_pump(vec![owned(vec![event], vec![stale_deny])]);
-
-        pump.push_stdout_chunk(b"{}\n", 20).await.unwrap();
-
-        let (persisted_request, journaled, no_resolutions) = {
-            let state = shared.0.lock().unwrap();
-            (
-                matches!(
-                    state.durable_batches[0].as_slice(),
-                    [DurableAdapterEvent::PermissionRequest { .. }]
-                ),
-                state.log == ["journal", "publish"],
-                state.resolutions.is_empty(),
-            )
-        };
-        assert!(persisted_request);
-        assert!(journaled);
-        assert!(no_resolutions);
-        pump.enqueue(AdapterEgress::new(
-            OutboundFrame::new(br#"{\"result\":{\"decision\":\"decline\"}}"#.to_vec()).unwrap(),
-            EgressToken::mandatory_deny(
-                ExternalId::new("permissionRequest", "leftover-deny").unwrap(),
-                false,
-            ),
-        ))
-        .unwrap();
-        let mut transport = CountingTransport::default();
-        assert_eq!(
-            pump.flush_one(&mut transport).unwrap(),
-            FlushDisposition::Written
-        );
-        assert_eq!(transport.0, 1);
-        assert!(!pump.teardown_required());
-    });
+    runtime().block_on(assert_mandatory_deny_egress(
+        "permission-item",
+        "request-external",
+        "leftover-deny",
+        20,
+        None,
+    ));
 }
 
 #[test]
@@ -1410,77 +1410,37 @@ fn mandatory_deny_state_failures_block_or_tear_down_at_the_exact_boundary() {
 
 #[test]
 fn paired_deny_ingress_does_not_tear_down_the_common_pump() {
-    runtime().block_on(async {
-        let permission_event = AdapterEvent::PermissionRequest {
-            turn_id: identity("turn-envelope"),
-            item_id: identity("external-request"),
-            external_request_id: ExternalId::new("permissionRequest", "external-request").unwrap(),
-            payload: permission(),
-            request_payload_digest: [1; 32],
-        };
-        let paired_deny = AdapterEgress::new(
-            OutboundFrame::new(br#"{\"result\":{\"decision\":\"decline\"}}"#.to_vec()).unwrap(),
-            EgressToken::mandatory_deny(
-                ExternalId::new("permissionRequest", "external-request").unwrap(),
-                false,
-            ),
-        );
-        let (mut pump, shared) = build_pump(vec![owned(vec![permission_event], vec![paired_deny])]);
-        pump.push_stdout_chunk(b"{}\n", 1).await.unwrap();
-        let (persisted_request, journaled, no_resolutions) = {
-            let state = shared.0.lock().unwrap();
-            (
-                matches!(
-                    state.durable_batches[0].as_slice(),
-                    [DurableAdapterEvent::PermissionRequest { .. }]
-                ),
-                state.log == ["journal", "publish"],
-                state.resolutions.is_empty(),
-            )
-        };
-        assert!(persisted_request);
-        assert!(journaled);
-        assert!(no_resolutions);
-        pump.enqueue(AdapterEgress::new(
-            OutboundFrame::new(br#"{\"result\":{\"decision\":\"decline\"}}"#.to_vec()).unwrap(),
-            EgressToken::mandatory_deny(
-                ExternalId::new("permissionRequest", "external-request").unwrap(),
-                false,
-            ),
-        ))
-        .unwrap();
-        let mut transport = CountingTransport::default();
-        assert_eq!(
-            pump.flush_one(&mut transport).unwrap(),
-            FlushDisposition::Written
-        );
-        assert_eq!(transport.0, 1);
-        assert!(!pump.teardown_required());
-        assert!(!pump.settle_written_permission(2).await.unwrap());
-    });
+    runtime().block_on(assert_mandatory_deny_egress(
+        "external-request",
+        "external-request",
+        "external-request",
+        1,
+        Some(2),
+    ));
+}
+
+fn cancel_turn_one(
+    pump: &mut AdapterPump<FakeAdapter, FakeJournal, Mapper>,
+    session_name: &str,
+) -> Result<QueueDisposition, AdapterPumpError> {
+    pump.queue_cancel_notification(
+        &session(session_name),
+        RuntimeEpoch::new(1).unwrap(),
+        &turn("one"),
+        &message(),
+    )
 }
 
 #[test]
 fn cancellation_requires_the_exact_live_turn_tuple() {
     let (mut pump, shared) = build_pump(Vec::new());
     assert!(matches!(
-        pump.queue_cancel_notification(
-            &session("foreign"),
-            RuntimeEpoch::new(1).unwrap(),
-            &turn("one"),
-            &message()
-        ),
+        cancel_turn_one(&mut pump, "foreign"),
         Err(AdapterPumpError::NoActiveTurn)
     ));
     assert!(shared.0.lock().unwrap().commands.is_empty());
     assert_eq!(
-        pump.queue_cancel_notification(
-            &session("one"),
-            RuntimeEpoch::new(1).unwrap(),
-            &turn("one"),
-            &message()
-        )
-        .unwrap(),
+        cancel_turn_one(&mut pump, "one").unwrap(),
         QueueDisposition::Queued
     );
     assert_eq!(shared.0.lock().unwrap().commands, ["cancel"]);
@@ -1491,13 +1451,7 @@ fn a_cancel_for_a_turn_the_harness_has_not_named_is_held_by_the_adapter() {
     let (mut pump, shared) = build_pump(Vec::new());
     shared.0.lock().unwrap().turn_unnamed = true;
     assert_eq!(
-        pump.queue_cancel_notification(
-            &session("one"),
-            RuntimeEpoch::new(1).unwrap(),
-            &turn("one"),
-            &message()
-        )
-        .unwrap(),
+        cancel_turn_one(&mut pump, "one").unwrap(),
         QueueDisposition::Deferred
     );
     assert!(shared.0.lock().unwrap().commands.is_empty());
@@ -1517,13 +1471,7 @@ fn data_saturation_reserves_the_control_lane_for_cancel() {
         Err(AdapterPumpError::Backpressure)
     ));
     assert_eq!(
-        pump.queue_cancel_notification(
-            &session("one"),
-            RuntimeEpoch::new(1).unwrap(),
-            &turn("one"),
-            &message()
-        )
-        .unwrap(),
+        cancel_turn_one(&mut pump, "one").unwrap(),
         QueueDisposition::Queued
     );
     assert_eq!(
@@ -1541,12 +1489,7 @@ fn cancellation_is_rejected_after_the_durable_terminal() {
         )]);
         pump.push_stdout_chunk(b"{}\n", 1).await.unwrap();
         assert!(matches!(
-            pump.queue_cancel_notification(
-                &session("one"),
-                RuntimeEpoch::new(1).unwrap(),
-                &turn("one"),
-                &message()
-            ),
+            cancel_turn_one(&mut pump, "one"),
             Err(AdapterPumpError::NoActiveTurn)
         ));
         assert!(shared.0.lock().unwrap().commands.is_empty());
@@ -1798,21 +1741,7 @@ fn deferred_snapshots_coalesce_by_identity_and_publish_once() {
 fn cursor_tool_lifecycle_coalesces_into_one_item_under_one_external_id() {
     runtime().block_on(async {
         let external = "call-98fc79df-e1f3-4bef-8df7-b01cec8e0fa4-0\nfc_2f34589c-2f13-9b7d-a509-58a49716544b_0";
-        let started = AdapterEvent::Item {
-            id: identity(external),
-            lifecycle: ItemLifecycle::Started,
-            tool_state: Some(ToolState::Pending),
-            payload: NormalizedPayload::ToolCall {
-                execution: Default::default(),
-                category: ToolCategory::Read,
-                label: SafeText::new("label", "read").unwrap(),
-                input_summary: None,
-                output_summary: None,
-                locations: Default::default(),
-                command_activity: Default::default(),
-            },
-        };
-        let progressed = |lifecycle, tool_state| AdapterEvent::Item {
+        let tool_event = |lifecycle, tool_state| AdapterEvent::Item {
             id: identity(external),
             lifecycle,
             tool_state: Some(tool_state),
@@ -1827,13 +1756,16 @@ fn cursor_tool_lifecycle_coalesces_into_one_item_under_one_external_id() {
             },
         };
         let (mut pump, shared) = build_pump(vec![
-            owned(vec![started], Vec::new()),
             owned(
-                vec![progressed(ItemLifecycle::Streaming, ToolState::InProgress)],
+                vec![tool_event(ItemLifecycle::Started, ToolState::Pending)],
                 Vec::new(),
             ),
             owned(
-                vec![progressed(ItemLifecycle::Completed, ToolState::Completed)],
+                vec![tool_event(ItemLifecycle::Streaming, ToolState::InProgress)],
+                Vec::new(),
+            ),
+            owned(
+                vec![tool_event(ItemLifecycle::Completed, ToolState::Completed)],
                 Vec::new(),
             ),
         ]);
@@ -2089,43 +2021,68 @@ fn completed_turn_handoff_keeps_synthetic_item_identity_unique() {
     });
 }
 
+#[derive(Clone, Copy)]
+enum PreambleExpectation {
+    Skipped,
+    Frame,
+    FrameError,
+}
+
+async fn assert_preamble_sequence(
+    batches: Vec<AdapterBatch>,
+    steps: &[(&[u8], i64, PreambleExpectation)],
+) {
+    let (mut pump, _shared) = build_pump(batches);
+    for (chunk, at, expected) in steps {
+        let result = pump.push_stdout_chunk(chunk, *at).await;
+        match expected {
+            PreambleExpectation::Skipped => assert!(matches!(result, Ok(false))),
+            PreambleExpectation::Frame => assert!(matches!(result, Ok(true))),
+            PreambleExpectation::FrameError => {
+                assert!(matches!(result, Err(AdapterPumpError::Frame(_))))
+            }
+        }
+    }
+}
+
 #[test]
 fn stdout_preamble_is_skipped_only_before_the_first_frame_and_stays_fatal_after_it() {
-    runtime().block_on(async {
-        let (mut pump, _shared) = build_pump(vec![owned(vec![item("item-one")], Vec::new())]);
-        assert!(matches!(
-            pump.push_stdout_chunk(b"Loaded cached credentials.\n", 10)
-                .await,
-            Ok(false)
-        ));
-        assert!(matches!(
-            pump.push_stdout_chunk(b"{}\n", 11).await,
-            Ok(true)
-        ));
-        assert!(matches!(
-            pump.push_stdout_chunk(b"Loaded cached credentials.\n", 12)
-                .await,
-            Err(AdapterPumpError::Frame(_))
-        ));
-    });
+    runtime().block_on(assert_preamble_sequence(
+        vec![owned(vec![item("item-one")], Vec::new())],
+        &[
+            (
+                b"Loaded cached credentials.\n",
+                10,
+                PreambleExpectation::Skipped,
+            ),
+            (b"{}\n", 11, PreambleExpectation::Frame),
+            (
+                b"Loaded cached credentials.\n",
+                12,
+                PreambleExpectation::FrameError,
+            ),
+        ],
+    ));
 }
 
 #[test]
 fn stdout_preamble_stops_being_tolerated_past_its_line_bound() {
     runtime().block_on(async {
-        let (mut pump, _shared) = build_pump(vec![owned(vec![item("item-one")], Vec::new())]);
-        for line in 0..STDOUT_PREAMBLE_MAX_LINES {
-            assert!(matches!(
-                pump.push_stdout_chunk(b"Loaded cached credentials.\n", i64::from(line))
-                    .await,
-                Ok(false)
-            ));
-        }
-        assert!(matches!(
-            pump.push_stdout_chunk(b"Loaded cached credentials.\n", 100)
-                .await,
-            Err(AdapterPumpError::Frame(_))
+        let mut steps: Vec<(&[u8], i64, PreambleExpectation)> = (0..STDOUT_PREAMBLE_MAX_LINES)
+            .map(|line| {
+                (
+                    b"Loaded cached credentials.\n".as_slice(),
+                    i64::from(line),
+                    PreambleExpectation::Skipped,
+                )
+            })
+            .collect();
+        steps.push((
+            b"Loaded cached credentials.\n",
+            100,
+            PreambleExpectation::FrameError,
         ));
+        assert_preamble_sequence(vec![owned(vec![item("item-one")], Vec::new())], &steps).await;
     });
 }
 
@@ -2137,11 +2094,11 @@ fn malformed_json_is_never_mistaken_for_stdout_preamble() {
             b"[}\n".as_slice(),
             b"  {oops}\n".as_slice(),
         ] {
-            let (mut pump, _shared) = build_pump(Vec::new());
-            assert!(matches!(
-                pump.push_stdout_chunk(malformed, 10).await,
-                Err(AdapterPumpError::Frame(_))
-            ));
+            assert_preamble_sequence(
+                Vec::new(),
+                &[(malformed, 10, PreambleExpectation::FrameError)],
+            )
+            .await;
         }
     });
 }
@@ -2149,17 +2106,16 @@ fn malformed_json_is_never_mistaken_for_stdout_preamble() {
 #[test]
 fn stdout_preamble_stops_being_tolerated_past_its_byte_bound() {
     runtime().block_on(async {
-        let (mut pump, _shared) = build_pump(vec![owned(vec![item("item-one")], Vec::new())]);
         let mut line = "x".repeat(STDOUT_PREAMBLE_MAX_BYTES / 2 + 1);
         line.push('\n');
-        assert!(matches!(
-            pump.push_stdout_chunk(line.as_bytes(), 10).await,
-            Ok(false)
-        ));
-        assert!(matches!(
-            pump.push_stdout_chunk(line.as_bytes(), 11).await,
-            Err(AdapterPumpError::Frame(_))
-        ));
+        assert_preamble_sequence(
+            vec![owned(vec![item("item-one")], Vec::new())],
+            &[
+                (line.as_bytes(), 10, PreambleExpectation::Skipped),
+                (line.as_bytes(), 11, PreambleExpectation::FrameError),
+            ],
+        )
+        .await;
     });
 }
 
@@ -2274,7 +2230,7 @@ fn item_with_payload(external: &str, payload: NormalizedPayload) -> AdapterEvent
 }
 
 fn activity_item(parent_item_id: AdapterIdentity) -> AdapterEvent {
-    AdapterEvent::ActivityItem(Box::new(sage_acp_core::adapter::AdapterActivityItem {
+    AdapterEvent::ActivityItem(Box::new(sage_acp_core::AdapterActivityItem {
         activity_id: identity("child-activity"),
         item_id: identity("child-item"),
         parent_activity_id: None,
@@ -2306,6 +2262,7 @@ fn normalized_fact(external: &str, payload: NormalizedPayload) -> NormalizedFact
             tool_state: None,
             payload,
             payload_digest: "digest".into(),
+            encoded_payload: None,
             now_millis: 0,
         },
         1,
@@ -2448,14 +2405,6 @@ fn session(value: &str) -> SageAgentSessionId {
 
 fn turn(value: &str) -> SageTurnId {
     SageTurnId::parse(format!("turn-{value}")).unwrap()
-}
-
-fn prompt_cmd(
-    text: &str,
-    client_message_id: RequiredText<512>,
-    access_mode: sage_acp_protocol::access_mode::SessionAccessMode,
-) -> AdapterCommand {
-    sage_acp_core::test_support::prompt_command(text, client_message_id.as_str(), access_mode)
 }
 
 fn message() -> RequiredText<512> {
@@ -2675,23 +2624,41 @@ fn a_prompt_frame_takes_its_reserve_while_the_data_lane_is_full() {
     );
 }
 
+fn write_child_request(
+    pump: &mut AdapterPump<CodexRuntime, FakeJournal, Mapper>,
+    read: &sage_acp_core::NativeRead,
+) -> serde_json::Value {
+    let mut output = CaptureTransport(Vec::new());
+    pump.write_child(&mut output, read).unwrap();
+    serde_json::from_slice(&output.0).unwrap()
+}
+
+fn import_turns_read(thread: &str) -> sage_acp_core::NativeRead {
+    sage_acp_core::NativeRead::ImportTurns {
+        thread_id: thread.into(),
+        cursor: None,
+    }
+}
+
+fn importable_sessions_read(excluded: Vec<String>) -> sage_acp_core::NativeRead {
+    sage_acp_core::NativeRead::ImportableSessions {
+        cursor: None,
+        excluded,
+    }
+}
+
 #[test]
 fn import_lists_the_project_cli_sessions_and_reads_only_listed_ones() {
-    use sage_acp_core::goal::{NativeRead, NativeRpcReply};
+    use sage_acp_core::NativeRpcReply;
     runtime().block_on(async {
         let (mut pump, shared, _) = goal_active_codex_pump();
-        let import = |thread: &str| NativeRead::ImportTurns {
-            thread_id: thread.into(),
-            cursor: None,
-        };
         let mut output = CaptureTransport(Vec::new());
-        assert!(pump.write_child(&mut output, &import("thread-cli")).is_err());
-        let listing = NativeRead::ImportableSessions {
-            cursor: None,
-            excluded: vec!["thread-imported".into()],
-        };
-        pump.write_child(&mut output, &listing).unwrap();
-        let request: serde_json::Value = serde_json::from_slice(&output.0).unwrap();
+        assert!(
+            pump.write_child(&mut output, &import_turns_read("thread-cli"))
+                .is_err()
+        );
+        let request =
+            write_child_request(&mut pump, &importable_sessions_read(vec!["thread-imported".into()]));
         assert_eq!(request["method"], "thread/list");
         assert_eq!(request["params"]["cwd"], r"C:\repo");
         assert_eq!(request["params"]["sourceKinds"], serde_json::json!(["cli"]));
@@ -2714,10 +2681,11 @@ fn import_lists_the_project_cli_sessions_and_reads_only_listed_ones() {
             serde_json::to_value(&page.sessions).unwrap(),
             serde_json::json!([{"threadId":"thread-cli","title":"Fix the build","updatedAt":1700}])
         );
-        assert!(pump.write_child(&mut output, &import("thread-sub")).is_err());
-        let mut output = CaptureTransport(Vec::new());
-        pump.write_child(&mut output, &import("thread-cli")).unwrap();
-        let request: serde_json::Value = serde_json::from_slice(&output.0).unwrap();
+        assert!(
+            pump.write_child(&mut output, &import_turns_read("thread-sub"))
+                .is_err()
+        );
+        let request = write_child_request(&mut pump, &import_turns_read("thread-cli"));
         assert_eq!(request["method"], "thread/turns/list");
         assert_eq!(request["params"]["threadId"], "thread-cli");
         assert_eq!(request["params"]["sortDirection"], "desc");
@@ -2731,9 +2699,7 @@ fn import_lists_the_project_cli_sessions_and_reads_only_listed_ones() {
             Some(NativeRpcReply::Rejected)
         );
         assert!(!pump.adapter.child_read_pending());
-        let mut output = CaptureTransport(Vec::new());
-        pump.write_child(&mut output, &import("thread-cli")).unwrap();
-        let request: serde_json::Value = serde_json::from_slice(&output.0).unwrap();
+        let request = write_child_request(&mut pump, &import_turns_read("thread-cli"));
         let empty = codex_line(
             serde_json::json!({"id":request["id"],"result":{"data":[],"nextCursor":null}}),
         );
@@ -2748,17 +2714,11 @@ fn import_lists_the_project_cli_sessions_and_reads_only_listed_ones() {
 
 #[test]
 fn an_abandoned_import_read_drops_its_late_answer_and_the_chat_keeps_serving() {
-    use sage_acp_core::goal::{NativeRead, NativeRpcReply};
+    use sage_acp_core::NativeRpcReply;
     runtime().block_on(async {
         let (mut pump, shared, _) = goal_active_codex_pump();
-        let listing = NativeRead::ImportableSessions {
-            cursor: None,
-            excluded: Vec::new(),
-        };
-        let import = NativeRead::ImportTurns {
-            thread_id: "thread-cli".into(),
-            cursor: None,
-        };
+        let listing = importable_sessions_read(Vec::new());
+        let import = import_turns_read("thread-cli");
         let sessions = |id: &serde_json::Value| {
             codex_line(
                 serde_json::json!({"id":id,"result":{"nextCursor":null,"data":[
@@ -2766,9 +2726,7 @@ fn an_abandoned_import_read_drops_its_late_answer_and_the_chat_keeps_serving() {
                 ]}}),
             )
         };
-        let mut output = CaptureTransport(Vec::new());
-        pump.write_child(&mut output, &listing).unwrap();
-        let abandoned: serde_json::Value = serde_json::from_slice(&output.0).unwrap();
+        let abandoned = write_child_request(&mut pump, &listing);
         pump.abandon_passive_read();
         assert!(!pump.native_rpc_pending());
         assert!(pump.adapter.child_read_pending());
@@ -2782,18 +2740,14 @@ fn an_abandoned_import_read_drops_its_late_answer_and_the_chat_keeps_serving() {
         let mut output = CaptureTransport(Vec::new());
         assert!(pump.write_child(&mut output, &import).is_err());
 
-        let mut output = CaptureTransport(Vec::new());
-        pump.write_child(&mut output, &listing).unwrap();
-        let oversized: serde_json::Value = serde_json::from_slice(&output.0).unwrap();
+        let oversized = write_child_request(&mut pump, &listing);
         pump.abandon_passive_read();
         pump.adapter
             .accept_oversized_response(oversized["id"].as_u64().unwrap())
             .unwrap();
         assert_eq!(pump.take_native_rpc_reply(), None);
 
-        let mut output = CaptureTransport(Vec::new());
-        pump.write_child(&mut output, &listing).unwrap();
-        let request: serde_json::Value = serde_json::from_slice(&output.0).unwrap();
+        let request = write_child_request(&mut pump, &listing);
         assert!(
             pump.push_stdout_chunk(&sessions(&request["id"]), 12)
                 .await
@@ -2811,7 +2765,7 @@ fn an_abandoned_import_read_drops_its_late_answer_and_the_chat_keeps_serving() {
 
 #[test]
 fn a_session_listed_again_stays_importable_past_the_retention_of_new_ones() {
-    use sage_acp_core::goal::{NativeRead, NativeRpcReply};
+    use sage_acp_core::NativeRpcReply;
     runtime().block_on(async {
         let (mut pump, _, _) = goal_active_codex_pump();
         let mut chunk = 10;
@@ -2822,13 +2776,7 @@ fn a_session_listed_again_stays_importable_past_the_retention_of_new_ones() {
         };
         let mut list = async |pump: &mut AdapterPump<CodexRuntime, FakeJournal, Mapper>,
                               threads: &[String]| {
-            let mut output = CaptureTransport(Vec::new());
-            let listing = NativeRead::ImportableSessions {
-                cursor: None,
-                excluded: Vec::new(),
-            };
-            pump.write_child(&mut output, &listing).unwrap();
-            let request: serde_json::Value = serde_json::from_slice(&output.0).unwrap();
+            let request = write_child_request(pump, &importable_sessions_read(Vec::new()));
             let data: Vec<_> = threads
                 .iter()
                 .map(|id| serde_json::json!({"id":id,"preview":"Session","updatedAt":1700,"ephemeral":false}))
@@ -2843,10 +2791,6 @@ fn a_session_listed_again_stays_importable_past_the_retention_of_new_ones() {
                 Some(NativeRpcReply::SessionsPage(_))
             ));
         };
-        let import = |thread: &str| NativeRead::ImportTurns {
-            thread_id: thread.into(),
-            cursor: None,
-        };
         for index in 0..10 {
             list(&mut pump, &page("old", index)).await;
         }
@@ -2855,9 +2799,7 @@ fn a_session_listed_again_stays_importable_past_the_retention_of_new_ones() {
         for index in 0..9 {
             list(&mut pump, &page("new", index)).await;
         }
-        let mut output = CaptureTransport(Vec::new());
-        pump.write_child(&mut output, &import(&first[0])).unwrap();
-        let request: serde_json::Value = serde_json::from_slice(&output.0).unwrap();
+        let request = write_child_request(&mut pump, &import_turns_read(&first[0]));
         let empty = codex_line(
             serde_json::json!({"id":request["id"],"result":{"data":[],"nextCursor":null}}),
         );
@@ -2869,7 +2811,7 @@ fn a_session_listed_again_stays_importable_past_the_retention_of_new_ones() {
         ));
         let mut output = CaptureTransport(Vec::new());
         assert!(
-            pump.write_child(&mut output, &import(&page("old", 1)[0]))
+            pump.write_child(&mut output, &import_turns_read(&page("old", 1)[0]))
                 .is_err()
         );
     });
@@ -2894,7 +2836,7 @@ fn streaming_50_coalesced_deltas_hashes_once_per_flush_and_enforces_exact_payloa
         }
         let expected_payload = text(&text_so_far);
         let expected_json = serde_json::to_string(&expected_payload).unwrap();
-        let expected_digest = sage_acp_store::store::facts::hex_digest(expected_json.as_bytes());
+        let expected_digest = sage_acp_store::hex_digest(expected_json.as_bytes());
 
         let (mut pump, shared) = build_pump(batches);
         super::payload::reset_payload_hash_count();

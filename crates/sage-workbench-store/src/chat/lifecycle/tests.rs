@@ -10,13 +10,7 @@ use super::*;
 use sage_domain::chat::{ProjectLayoutRequest, RenameChatRequest, WorkbenchTab};
 
 fn layout(snapshot: &sage_domain::project::BootstrapSnapshot) -> ProjectLayoutRequest {
-    ProjectLayoutRequest {
-        project_id: snapshot.project.as_ref().unwrap().id.clone(),
-        tabs: snapshot.tabs.clone(),
-        active_tab_id: snapshot.active_tab_id.clone(),
-        selected_root_id: snapshot.selected_root_id.clone(),
-        selected_resource: snapshot.selected_resource.clone(),
-    }
+    crate::test_support::layout_request_from_snapshot(snapshot)
 }
 
 #[test]
@@ -133,19 +127,10 @@ fn rename_preserves_chat_activity_in_the_recent_rail() {
 #[test]
 fn the_display_title_is_the_name_the_user_gave_without_the_stored_prefix() {
     let stored = canonical_chat_title("  Fix login  ").unwrap();
-    assert_eq!(
-        sage_acp_core::chat_title::chat_display_title(&stored),
-        "Fix login"
-    );
+    assert_eq!(sage_acp_core::chat_display_title(&stored), "Fix login");
     let doubled = canonical_chat_title("Chat: notes").unwrap();
-    assert_eq!(
-        sage_acp_core::chat_title::chat_display_title(&doubled),
-        "Chat: notes"
-    );
-    assert_eq!(
-        sage_acp_core::chat_title::chat_display_title("Untitled"),
-        "Untitled"
-    );
+    assert_eq!(sage_acp_core::chat_display_title(&doubled), "Chat: notes");
+    assert_eq!(sage_acp_core::chat_display_title("Untitled"), "Untitled");
 }
 
 #[test]
@@ -199,7 +184,7 @@ fn rename_rejects_an_over_limit_layout_before_searching_for_the_target() {
     let snapshot = database.bootstrap_snapshot().unwrap();
     let chat_id = snapshot.active_tab_id.unwrap();
     let template = snapshot.tabs[0].clone();
-    let tabs = (0..=sage_acp_store::persisted_limits::MAX_RESTORED_TABS)
+    let tabs = (0..=sage_acp_store::MAX_RESTORED_TABS)
         .map(|index| WorkbenchTab {
             id: format!("unattached-{index}"),
             position: index as i64,

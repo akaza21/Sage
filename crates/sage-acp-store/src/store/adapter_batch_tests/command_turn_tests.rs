@@ -1,5 +1,5 @@
 use super::*;
-use sage_acp_core::command_list::{CommandMark, CommandSource};
+use sage_acp_core::{CommandMark, CommandSource};
 use serde_json::json;
 
 fn prepare(fixture: &mut Fixture, prompt: Prompt, intent: &str) {

@@ -17,9 +17,9 @@ use std::{
 use serde::Serialize;
 
 /// Bytes one read answers at most.
-pub const READ_BYTES: usize = 64 * 1024;
+pub(crate) const READ_BYTES: usize = 64 * 1024;
 /// A task's output Sage serves: its latest bytes, up to this many.
-pub const TASK_WINDOW_BYTES: u64 = 1024 * 1024;
+pub(crate) const TASK_WINDOW_BYTES: u64 = 1024 * 1024;
 const MAX_SESSIONS: usize = 64;
 const MAX_TASKS_PER_SESSION: usize = 64;
 const KEY_BYTES: usize = 512;

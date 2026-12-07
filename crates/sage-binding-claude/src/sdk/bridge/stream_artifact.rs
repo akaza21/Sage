@@ -14,7 +14,7 @@ impl SdkBridge {
                         block.get("id").and_then(Value::as_str),
                         block.get("name").and_then(Value::as_str),
                     )
-                    && sage_acp_core::artifacts::canonical_artifact_tool_name(name).is_some()
+                    && sage_acp_core::canonical_artifact_tool_name(name).is_some()
                     && self.streaming_artifact_tools.len() < 8
                 {
                     self.streaming_artifact_tools.insert(index, id.to_owned());

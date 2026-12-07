@@ -3,7 +3,7 @@ use std::sync::{
     atomic::{AtomicI64, Ordering},
 };
 
-use sage_acp_core::host::ActivityRole;
+use sage_acp_core::ActivityRole;
 use sage_acp_protocol::{
     contract::{
         RequiredText, RuntimeEpoch, SafeText, SageAgentSessionId, SageChatId, SageProjectId,
@@ -12,13 +12,14 @@ use sage_acp_protocol::{
     intent::{ActivityProvenanceV1, ActivitySourceKind, ExternalId, NormalizedPayload},
     lifecycle::{ActivityLifecycle, ItemLifecycle, ServerRequestState, TurnState},
 };
-use sage_acp_store::store::{
+use sage_acp_store::{
     AcpStore, AdapterActivityItemCommand, AdapterBatchMutation, AdapterTurnCursor, EntityMutation,
     MutationDisposition, RequestStateCommand, StoreCommit, StoreError, StoreMutation,
 };
 
 use super::*;
-use crate::adapter_pump::{ActiveTurnIntent, DurableActivityItem, SessionPumpIntent};
+use crate::{adapter_pump::DurableActivityItem, adapter_pump::SessionPumpIntent};
+use sage_acp_core::ActiveTurnIntent;
 use sage_acp_protocol::permissions::PermissionIntent;
 
 struct RecordingStore(Arc<Mutex<usize>>);
@@ -187,6 +188,68 @@ fn boxed_activity_retained_bytes_charge_the_pointee_and_payload_plus_one() {
         activity::event_bytes(&intent(), &plus_one).unwrap(),
         expected + 1
     );
+}
+
+#[test]
+fn pre_encoded_item_skips_journal_reserialization_and_reaches_the_store_command() {
+    let payload = text_payload("encoded once");
+    let encoded = sage_acp_store::EncodedItemPayload::encode(&payload).unwrap();
+    let event = item_event(payload.clone(), encoded.digest(), Some(encoded.clone()));
+    let before = verify_count();
+    let command = build_command(&intent(), vec![event], 64).unwrap();
+    assert_eq!(verify_count(), before);
+    let [sage_acp_store::AdapterInboundEvent::Item(item)] = command.events() else {
+        panic!("expected one item event");
+    };
+    assert_eq!(item.encoded_payload.as_ref(), Some(&encoded));
+    assert_eq!(item.payload_digest, encoded.digest());
+
+    let tampered = item_event(payload.clone(), &"0".repeat(64), Some(encoded));
+    assert!(matches!(
+        build_command(&intent(), vec![tampered], 64),
+        Err(PumpJournalError::Rejected)
+    ));
+
+    let fallback_digest = digest(&serde_json::to_vec(&payload).unwrap());
+    let fallback = item_event(payload, &fallback_digest, None);
+    let before = verify_count();
+    let command = build_command(&intent(), vec![fallback], 64).unwrap();
+    assert_eq!(verify_count(), before + 1);
+    let [sage_acp_store::AdapterInboundEvent::Item(item)] = command.events() else {
+        panic!("expected one item event");
+    };
+    assert!(item.encoded_payload.is_none());
+}
+
+fn text_payload(text: &str) -> NormalizedPayload {
+    NormalizedPayload::Text {
+        text: SafeText::new("text", text).unwrap(),
+    }
+}
+
+fn item_event(
+    payload: NormalizedPayload,
+    payload_digest: &str,
+    encoded_payload: Option<sage_acp_store::EncodedItemPayload>,
+) -> DurableAdapterEvent {
+    let intent = intent();
+    DurableAdapterEvent::Item {
+        scope: TurnScope {
+            project_id: intent.project_id,
+            chat_id: intent.chat_id,
+            session_id: intent.session_id,
+            runtime_epoch: intent.runtime_epoch,
+            turn_id: intent.active_turn.turn_id,
+            binding_digest: "07".repeat(32),
+        },
+        external_item_id: ExternalId::new("item", "item-encoded").unwrap(),
+        lifecycle: ItemLifecycle::Streaming,
+        tool_state: None,
+        payload,
+        payload_digest: payload_digest.to_owned(),
+        encoded_payload,
+        now_millis: 1,
+    }
 }
 
 fn intent() -> PumpIntent {

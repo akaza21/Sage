@@ -13,7 +13,7 @@ use super::decode::{
 };
 use super::permission_text::{card_summary, permission_command};
 use super::{AdapterEvent, StandardAcpTranslator, TranslationError};
-use sage_acp_core::sanitize::normalized_label_text;
+use sage_acp_core::normalized_label_text;
 
 const MAX_PERMISSION_REQUESTS: usize = 8;
 

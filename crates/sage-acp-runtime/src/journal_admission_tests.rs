@@ -9,7 +9,7 @@ use sage_acp_protocol::{
     lifecycle::{DeliveryState, ServerRequestState, SessionState, TurnState},
     permissions::PermissionIntent,
 };
-use sage_acp_store::store::{
+use sage_acp_store::{
     AcpStore, ActivateSessionCommand, AdapterInboundBatchCommand, AdapterInboundEvent,
     AdapterStoreOwner, CloseSessionCommand, CompleteActivationCommand, FailActivationCommand,
     FinalizeCloseCommand, RequestStateCommand, StartSessionCommand, StoreCommit, StoreError,

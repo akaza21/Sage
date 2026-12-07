@@ -8,7 +8,7 @@ use sage_core::limits::LIMITS;
 
 use super::decode::turn_scoped_key;
 use super::{AdapterEvent, MAX_EVENTS_PER_FRAME, StandardAcpTranslator, TranslationError};
-use sage_acp_core::redaction::text::ReplyStream;
+use sage_acp_core::ReplyStream;
 
 const MAX_PLANS_CLOSED_AT_TURN_END: usize = MAX_EVENTS_PER_FRAME / 4;
 

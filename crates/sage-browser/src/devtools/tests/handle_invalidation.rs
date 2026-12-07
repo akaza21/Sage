@@ -28,18 +28,6 @@ impl DevtoolsPort for CountingPort {
         self.0.fetch_add(1, Ordering::SeqCst);
         Ok(true)
     }
-
-    fn capture(&mut self, _: Option<ViewportRegion>) -> Result<BrowserResult, BrowserFailure> {
-        Err(BrowserFailure::Unavailable)
-    }
-
-    fn matches(
-        &mut self,
-        _: &WaitCondition,
-        _: std::time::Duration,
-    ) -> Result<bool, BrowserFailure> {
-        Ok(false)
-    }
 }
 
 #[test]

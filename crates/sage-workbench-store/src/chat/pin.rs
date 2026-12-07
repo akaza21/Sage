@@ -5,7 +5,7 @@ use sage_core::{
 };
 use sage_db::error::SqliteResultExt;
 
-use crate::chat::lifecycle::validate_chat_identifier;
+use crate::chat_rows::validate_chat_identifier;
 use sage_db::database::Database;
 use sage_domain::chat::PinChatRequest;
 

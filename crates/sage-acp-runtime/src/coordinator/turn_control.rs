@@ -1,6 +1,6 @@
 use crate::TurnNotice;
 use sage_acp_protocol::{contract::ClientIntentId, lifecycle::TurnTerminalOutcome};
-use sage_acp_store::store::{AdapterTurnCursor, BeginCancelCommand, MutationDisposition};
+use sage_acp_store::{AdapterTurnCursor, BeginCancelCommand, MutationDisposition};
 
 use super::*;
 

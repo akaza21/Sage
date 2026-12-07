@@ -26,7 +26,7 @@ fn content(account: CodexAccountSnapshot) -> CodexDiscoveryContent {
 #[test]
 fn a_new_project_generation_joins_running_discovery_and_receives_its_own_scope() {
     let (manager, owner, _joined) =
-        admitted_joined_flight("generation-join", CodexDiscoveryDeadline::new().unwrap());
+        admitted_joined_flight("generation-join", CodexDiscoveryWindow::new().unwrap());
     manager.cache.clear();
     let mut request = owner.request.clone();
     request.project_generation = ProjectGeneration::new(30).unwrap();
@@ -59,7 +59,7 @@ fn a_new_project_generation_joins_running_discovery_and_receives_its_own_scope()
     let next = manager.prepare(
         request.clone(),
         next_root,
-        CodexDiscoveryDeadline::new().unwrap(),
+        CodexDiscoveryWindow::new().unwrap(),
     );
     release_tx.send(()).unwrap();
     let original = worker.join().unwrap().unwrap();
@@ -81,7 +81,7 @@ fn a_new_project_generation_joins_running_discovery_and_receives_its_own_scope()
 fn a_refresh_cancelled_before_control_registration_preserves_the_cached_catalog() {
     let (manager, owner, _joined) = admitted_joined_flight(
         "refresh-cancel-before-control",
-        CodexDiscoveryDeadline::new().unwrap(),
+        CodexDiscoveryWindow::new().unwrap(),
     );
     let root = owner.project_root.as_ref().unwrap().clone_for_test();
     let mut request = owner.request.clone();
@@ -92,7 +92,7 @@ fn a_refresh_cancelled_before_control_registration_preserves_the_cached_catalog(
         .prepare(
             request.clone(),
             root.clone_for_test(),
-            CodexDiscoveryDeadline::new().unwrap(),
+            CodexDiscoveryWindow::new().unwrap(),
         )
         .unwrap();
     let cancel = manager.cancellation(&refresh);
@@ -121,7 +121,7 @@ fn a_refresh_cancelled_before_control_registration_preserves_the_cached_catalog(
 #[test]
 fn refresh_rereads_the_account_through_the_real_cache_and_coalesces() {
     let (manager, mut first, joined) =
-        admitted_joined_flight("account-refresh", CodexDiscoveryDeadline::new().unwrap());
+        admitted_joined_flight("account-refresh", CodexDiscoveryWindow::new().unwrap());
     manager.cache.clear();
     let root = first.project_root.as_ref().unwrap().clone_for_test();
     let mut request = first.request.clone();
@@ -144,7 +144,7 @@ fn refresh_rereads_the_account_through_the_real_cache_and_coalesces() {
         .prepare(
             request.clone(),
             root.clone_for_test(),
-            CodexDiscoveryDeadline::new().unwrap(),
+            CodexDiscoveryWindow::new().unwrap(),
         )
         .unwrap();
     assert_eq!(
@@ -156,14 +156,14 @@ fn refresh_rereads_the_account_through_the_real_cache_and_coalesces() {
         .prepare(
             request.clone(),
             root.clone_for_test(),
-            CodexDiscoveryDeadline::new().unwrap(),
+            CodexDiscoveryWindow::new().unwrap(),
         )
         .unwrap();
     let joined = manager
         .prepare(
             request.clone(),
             root.clone_for_test(),
-            CodexDiscoveryDeadline::new().unwrap(),
+            CodexDiscoveryWindow::new().unwrap(),
         )
         .unwrap();
     let refreshed = manager
@@ -188,7 +188,7 @@ fn refresh_rereads_the_account_through_the_real_cache_and_coalesces() {
         .prepare(
             request.clone(),
             root.clone_for_test(),
-            CodexDiscoveryDeadline::new().unwrap(),
+            CodexDiscoveryWindow::new().unwrap(),
         )
         .unwrap();
     assert_eq!(
@@ -205,16 +205,16 @@ fn refresh_rereads_the_account_through_the_real_cache_and_coalesces() {
         manager.prepare(
             request.clone(),
             root.clone_for_test(),
-            CodexDiscoveryDeadline::new().unwrap()
+            CodexDiscoveryWindow::new().unwrap()
         ),
-        Err(CodexDiscoveryRunError::Busy)
+        Err(CodexRunError::Busy)
     ));
     manager
         .validate_session_model(&root, &request.binding_id, digest, Some(&model))
         .unwrap();
     drop(login);
     let refused = manager
-        .prepare(request, root, CodexDiscoveryDeadline::new().unwrap())
+        .prepare(request, root, CodexDiscoveryWindow::new().unwrap())
         .unwrap();
     assert_eq!(
         manager

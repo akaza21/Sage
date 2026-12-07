@@ -3,7 +3,10 @@ use sage_acp_protocol::{
     lifecycle::TurnState,
 };
 use sage_acp_runtime::{JournalHandle, JournalLane};
-use sage_acp_store::store::{test_fixtures::*, *};
+use sage_acp_store::{
+    AdapterInboundEvent, AdapterStoreOwner, CloseSessionCommand, DatabaseAcpStore,
+    FinalizeCloseCommand, RecoverRuntimeCommand, StoreCommit, StoreMutation, test_fixtures::*,
+};
 use sage_db::database::Database;
 use std::path::PathBuf;
 
@@ -37,7 +40,7 @@ fn register(database: &Database, root: &std::path::Path, key: &str) {
     let baseline =
         sage_core::rt::block_on(sage_acp_runtime::turn_workspace::capture(root)).unwrap();
     sage_acp_runtime::turn_workspace::remember(
-        &mut database.connection(),
+        database,
         "session-one",
         key,
         "root-one",
@@ -74,13 +77,8 @@ fn commit(
 }
 
 fn paths(database: &Database, key: &str) -> Vec<String> {
-    let changes = sage_acp_runtime::turn_workspace::load(
-        &database.connection(),
-        "session-one",
-        key,
-        "root-one",
-    )
-    .unwrap();
+    let changes =
+        sage_acp_runtime::turn_workspace::load(database, "session-one", key, "root-one").unwrap();
     assert!(changes.tracked);
     changes
         .changes

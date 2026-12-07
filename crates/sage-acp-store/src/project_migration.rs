@@ -1,5 +1,5 @@
-pub mod limits;
-pub mod roots;
+pub(crate) mod limits;
+pub(crate) mod roots;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -26,6 +26,16 @@ use self::limits::{
 };
 use self::roots::{MigratedResourceSpellings, canonical_migrated_path, canonical_or_recorded_root};
 
+#[cfg(any(test, feature = "test-support"))]
+pub fn migrate_projects(connection: &mut Connection) -> AppResult<()> {
+    migrate(connection)
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn recorded_root_identity(recorded: &str) -> AppResult<PathBuf> {
+    canonical_or_recorded_root(recorded)
+}
+
 const PROJECT_LIFECYCLE_SCHEMA: &str = include_str!("../migrations/004_project_lifecycle.sql");
 
 struct LegacyRoot {
@@ -49,7 +59,7 @@ struct LegacyBuffer {
     updated_at: i64,
 }
 
-pub fn migrate(connection: &mut Connection) -> AppResult<()> {
+pub(crate) fn migrate(connection: &mut Connection) -> AppResult<()> {
     let applied = connection
         .query_row(
             "SELECT EXISTS(

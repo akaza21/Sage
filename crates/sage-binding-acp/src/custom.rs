@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use sage_acp_core::custom_agent::{CustomAcpAgent, MAX_CUSTOM_ACP_AGENTS, custom_acp_number};
+use sage_acp_core::{CustomAcpAgent, MAX_CUSTOM_ACP_AGENTS, custom_acp_number};
 use sage_domain::harness::HarnessUnavailableReason;
 
 use super::{
@@ -256,7 +256,7 @@ fn admit_agent(
         check_custom_executable(&path).map_err(|_| CustomAcpUnavailable::ExecutableInvalid)?;
     let candidate = StandardAcpCandidate {
         runtime: StandardAcpArtifact {
-            sha256: sage_acp_core::harness_discovery::cached_sha256_file(&path)
+            sha256: sage_acp_core::cached_sha256_file(&path)
                 .ok_or(CustomAcpUnavailable::ExecutableInvalid)?,
             byte_len: metadata.len(),
             path,

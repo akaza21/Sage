@@ -1,9 +1,8 @@
 use super::super::request::{NativeProjectRoot, OutgoingRequest};
 use super::*;
 use sage_acp_core::{
-    background_terminals::TerminalAction,
-    mcp::{McpAdmission, McpEnv, McpServerDescriptor},
-    prompt_images::{ImagePreview, PromptImage, PromptImages},
+    ImagePreview, McpAdmission, McpEnv, McpServerDescriptor, PromptImage, PromptImages,
+    TerminalAction,
 };
 use sage_acp_protocol::{access_mode::SessionAccessMode, intent::ImageMediaType};
 use std::collections::BTreeMap;
@@ -81,7 +80,7 @@ fn outgoing_request_evidence_matches_real_serializers() {
     send(OutgoingRequest::session_action(
         1,
         &thread,
-        &sage_acp_core::session_action::SessionAction::Compact {},
+        &sage_acp_core::SessionAction::Compact {},
     ));
     let browser = McpAdmission::browser_stdio(
         "/bin/sage".into(),
@@ -178,7 +177,7 @@ fn outgoing_request_evidence_matches_real_serializers() {
         capture(request.unwrap().payload());
     }
     let login = auth.login_request().unwrap();
-    let mut decoder = sage_acp_core::transport::IncrementalFrameDecoder::new();
+    let mut decoder = sage_acp_core::IncrementalFrameDecoder::new();
     let bytes = format!(
         "{}\n",
         json!({"id":login.id(),"result":{
@@ -292,9 +291,9 @@ fn outgoing_request_evidence_matches_real_serializers() {
     );
 }
 
-fn reply(value: Value) -> sage_acp_core::transport::Frame {
+fn reply(value: Value) -> sage_acp_core::Frame {
     let bytes = format!("{value}\n");
-    sage_acp_core::transport::IncrementalFrameDecoder::new()
+    sage_acp_core::IncrementalFrameDecoder::new()
         .push_chunk(bytes.as_bytes())
         .unwrap()
         .unwrap()

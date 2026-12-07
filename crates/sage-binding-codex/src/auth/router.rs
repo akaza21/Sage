@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 
 use serde_json::Value;
 
-use sage_acp_core::transport::Frame;
+use sage_acp_core::Frame;
 
 use super::{CodexAuthError, CodexAuthNotification, CodexAuthProtocol};
 
@@ -63,7 +63,7 @@ impl AuthFrameRouter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sage_acp_core::transport::IncrementalFrameDecoder;
+    use sage_acp_core::IncrementalFrameDecoder;
     use sage_acp_protocol::contract::RuntimeEpoch;
     use serde_json::json;
 

@@ -1,13 +1,8 @@
 use std::{ffi::OsString, path::PathBuf};
 
 use sage_acp_core::{
-    process::{
-        ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec, ManifestExpectation,
-    },
-    {
-        adapter::AdapterRuntimeError,
-        native_launch::{contained_launch_spec, digest_identity},
-    },
+    AdapterRuntimeError, ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec,
+    ManifestExpectation, contained_launch_spec, digest_identity,
 };
 use sage_project::ProjectRootAuthority;
 

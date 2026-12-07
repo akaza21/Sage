@@ -4,7 +4,7 @@ use super::{
     BridgeError, Inbound, Pending, SdkBridge,
     notices::{TASK_PREFIX, prose},
 };
-use sage_acp_core::{goal::NativeRpcReply, mcp::inventory::McpInventory};
+use sage_acp_core::{McpInventory, NativeRpcReply};
 use sage_acp_protocol::{contract::SafeText, session_control::SessionControl};
 use sage_core::limits::MAX_REWIND_FILES;
 

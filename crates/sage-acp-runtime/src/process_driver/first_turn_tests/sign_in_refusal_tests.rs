@@ -1,8 +1,8 @@
 use super::*;
 use crate::JournalLane;
-use sage_acp_core::{adapter::RefusalDetail, terminal_detail};
+use sage_acp_core::{RefusalDetail, runtime_lost};
 use sage_acp_protocol::lifecycle::TurnTerminalReason;
-use sage_acp_store::{projection::TurnTerminalReasonProjection, store::RecoverRuntimeCommand};
+use sage_acp_store::{RecoverRuntimeCommand, TurnTerminalReasonProjection};
 
 const NOTICE: &str = "Claude Code is signed out";
 const REMEDIATION: &str = "Run claude auth login, then send again";
@@ -28,7 +28,7 @@ fn terminal_reason(
     chat_id: &SageChatId,
     turn_id: &sage_acp_protocol::contract::SageTurnId,
 ) -> (TurnState, Option<TurnTerminalReasonProjection>) {
-    let page = sage_acp_store::store::load_chat_page(
+    let page = sage_acp_store::load_chat_page(
         &database.connection(),
         project_id.clone(),
         chat_id.clone(),
@@ -47,113 +47,35 @@ fn terminal_reason(
 #[test]
 fn a_prompt_refused_for_sign_in_before_its_write_fails_as_auth_required_through_release() {
     sage_test_support::test_wait::guarded("sign-in refusal before write", async {
-        let FirstTurnFixture {
-            database,
-            project_id,
-            chat_id,
-            now_millis,
-            publisher,
-            journal,
-            journal_task,
-            scheduler,
-            sessions,
-            started,
-            epoch,
-            activation_journal,
-            capabilities,
-            external_session,
-            owner,
-            ready_projection_revision,
-            root,
-        } = prepare_first_turn_fixture().await;
-        let completed = CompletedActivationDriverParts {
-            parts: IdleActivationParts::new(
-                signed_out_adapter(),
-                activation_journal,
-                Mapper,
-                ActivatedSession {
-                    binding_digest: [0x11; 32],
-                    project_id: project_id.clone(),
-                    chat_id: chat_id.clone(),
-                    session_id: started.session_id.clone(),
-                    external_session_id: external_session,
-                    runtime_epoch: epoch,
-                    capabilities,
-                    models: Vec::new(),
-                    next_model_cursor: None,
-                },
-            ),
-            idle_decoder: sage_acp_core::transport::IncrementalFrameDecoder::new(),
-            transport: Transport(Mutex::new(VecDeque::new())),
-            control: NoChildProcessControl {
-                zero_checks: Arc::new(AtomicUsize::new(0)),
-                harness_error: None,
-            },
-            owner: owner.clone(),
-            clock: Arc::new(SystemDriverClock),
-        };
-        let authority = Arc::new(Authority(IntentSnapshot {
-            project_id: project_id.clone(),
-            project_generation: ProjectGeneration::ZERO,
-            chat_id: chat_id.clone(),
-            projection_revision: ready_projection_revision,
-            intent_revision: ready_projection_revision,
-            session_id: Some(started.session_id.clone()),
-            runtime_epoch: Some(epoch),
-            turn_id: None,
-            turn_state: None,
-            turn_revision: None,
-        }));
-        let mailbox = Arc::new(DriverMailbox::new().unwrap());
-        let context = FirstTurnWorkerContext {
-            owner: owner.clone(),
-            coordinator: SendCoordinator::new(authority, journal.clone(), publisher.clone()),
-            journal: journal.clone(),
-            publisher,
-            clock: Arc::new(SystemDriverClock),
-            mailbox: Arc::clone(&mailbox),
-            session_recovery: None,
-            zero_sequence: std::sync::atomic::AtomicU64::new(0),
-        };
-        let mut state = FirstTurnWorkerState::Idle(Box::new(completed));
-        macro_rules! step {
-            ($command:expr) => {{
-                let response = mailbox.submit_worker($command).unwrap();
-                let Some(ControlMessage::Worker(envelope)) = mailbox
-                    .wait_next_until(None, context.clock.as_ref())
-                    .unwrap()
-                else {
-                    panic!("queued worker command")
-                };
-                state = state.handle(&context, envelope).await;
-                response.recv().unwrap()
-            }};
-        }
-        let Ok(WorkerReply::Prepared(turn_id)) =
-            step!(WorkerCommand::PreparePrompt(HostPromptIntent {
-                command: PrepareTurnCommand {
-                    project_id: project_id.clone(),
-                    project_generation: ProjectGeneration::ZERO,
-                    chat_id: chat_id.clone(),
-                    session_id: started.session_id.clone(),
-                    runtime_epoch: epoch,
-                    expected_projection_revision: ready_projection_revision,
-                    client_intent_id: ClientIntentId::new(),
-                    prompt: Prompt::new("prompt", "hello").unwrap(),
-                    now_millis: now_millis + 3,
-                },
-                access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-            }))
-        else {
+        let fixture = prepare_first_turn_fixture().await;
+        let (live, completed) = fixture.into_completed(
+            signed_out_adapter(),
+            Transport(Mutex::new(VecDeque::new())),
+            default_no_control(),
+        );
+        let (mailbox, context) = live.idle_worker_context();
+        let state = FirstTurnWorkerState::Idle(Box::new(completed));
+        let (state, reply) = submit_worker_step(
+            &mailbox,
+            &context,
+            state,
+            live.prepare_prompt_cmd(ClientIntentId::new(), "hello", 3),
+        )
+        .await;
+        let Ok(WorkerReply::Prepared(turn_id)) = reply else {
             panic!("prepared turn")
         };
-        assert!(matches!(
-            step!(WorkerCommand::DispatchPrompt {
-                owner: owner.clone(),
-                turn_id: turn_id.clone()
-            }),
-            Err(HostError::SignInRequired)
-        ));
+        let (state, reply) = submit_worker_step(
+            &mailbox,
+            &context,
+            state,
+            WorkerCommand::DispatchPrompt {
+                owner: live.owner.clone(),
+                turn_id: turn_id.clone(),
+            },
+        )
+        .await;
+        assert!(matches!(reply, Err(HostError::SignInRequired)));
         let auth_required = Some(TurnTerminalReasonProjection {
             kind: TurnTerminalReason::AuthRequired,
             message: Some(NOTICE.to_owned()),
@@ -161,7 +83,7 @@ fn a_prompt_refused_for_sign_in_before_its_write_fails_as_auth_required_through_
             resets_at_ms: None,
         });
         assert_eq!(
-            terminal_reason(&database, &project_id, &chat_id, &turn_id),
+            terminal_reason(&live.database, &live.project_id, &live.chat_id, &turn_id),
             (TurnState::Failed, auth_required.clone()),
             "the refusal settles the turn before Sage releases the runtime"
         );
@@ -175,17 +97,17 @@ fn a_prompt_refused_for_sign_in_before_its_write_fails_as_auth_required_through_
         };
         let teardown = state.teardown_outcome();
         let exit = super::super::live_runner::requested_shutdown(state, envelope);
-        let release = terminal_detail::runtime_lost(exit.reason, teardown, None);
-        journal
+        let release = runtime_lost(exit.reason, teardown, None);
+        live.journal
             .enqueue_one(
                 JournalLane::Control,
                 StoreMutation::RecoverRuntimeAfterZero(RecoverRuntimeCommand {
-                    project_id: project_id.clone(),
-                    chat_id: chat_id.clone(),
-                    session_id: started.session_id.clone(),
-                    runtime_epoch: epoch,
+                    project_id: live.project_id.clone(),
+                    chat_id: live.chat_id.clone(),
+                    session_id: live.started.session_id.clone(),
+                    runtime_epoch: live.epoch,
                     terminal_reason: release,
-                    now_millis: now_millis + 4,
+                    now_millis: live.now_millis + 4,
                 }),
                 u64::try_from(sage_core::time::now_millis()).unwrap() + 5_000,
             )
@@ -194,18 +116,13 @@ fn a_prompt_refused_for_sign_in_before_its_write_fails_as_auth_required_through_
             .await
             .unwrap();
         assert_eq!(
-            terminal_reason(&database, &project_id, &chat_id, &turn_id),
+            terminal_reason(&live.database, &live.project_id, &live.chat_id, &turn_id),
             (TurnState::Failed, auth_required),
             "releasing the runtime never rewrites the refused turn's reason"
         );
 
         drop(exit);
         drop(context);
-        drop(sessions);
-        drop(scheduler);
-        drop(journal);
-        journal_task.finish();
-        drop(database);
-        drop(root);
+        live.finish();
     });
 }

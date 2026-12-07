@@ -9,11 +9,8 @@ use std::{
 };
 
 use sage_acp_core::{
-    characterization_observation::{
-        CharacterizationObservation, CharacterizationObservationEvent,
-        CharacterizationObservationSink,
-    },
-    process::{ProcessIdentityReceipt, SpawnTimingReceipt},
+    CharacterizationObservation, CharacterizationObservationEvent, CharacterizationObservationSink,
+    ProcessIdentityReceipt, SpawnTimingReceipt,
 };
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_db::physical_storage::WalConvergenceReceipt;

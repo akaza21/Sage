@@ -254,7 +254,7 @@ impl Database {
     /// A read-only connection holding an open read transaction, so it keeps
     /// seeing the store as it was at this call while writers go on. Cheap: it
     /// only fixes the WAL snapshot. `None` for an in-memory store.
-    pub fn pinned_reader(&self) -> AppResult<Option<Connection>> {
+    pub fn pinned_reader(&self) -> AppResult<Option<PinnedReader>> {
         let Some(path) = self.physical_storage.path() else {
             return Ok(None);
         };
@@ -269,7 +269,7 @@ impl Database {
         reader
             .execute_batch("BEGIN; SELECT count(*) FROM sqlite_schema;")
             .db()?;
-        Ok(Some(reader))
+        Ok(Some(PinnedReader(reader)))
     }
 
     pub fn connection(&self) -> std::sync::MutexGuard<'_, Connection> {
@@ -394,6 +394,16 @@ impl std::ops::DerefMut for WriteConnection<'_> {
 impl Drop for WriteConnection<'_> {
     fn drop(&mut self) {
         self.physical_storage.observe_after_write(&self.connection);
+    }
+}
+
+pub struct PinnedReader(Connection);
+
+impl std::ops::Deref for PinnedReader {
+    type Target = Connection;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
     }
 }
 

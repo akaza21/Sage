@@ -2,9 +2,7 @@ use std::sync::Arc;
 
 use crate::{AdmittedCodexBinding, CodexProjectRootAuthority};
 use sage_acp_core::{
-    adapter::AdapterRuntimeError,
-    process::LaunchSpec,
-    runtime::{LaunchableRuntime, NativeRuntime, RuntimeFactory},
+    AdapterRuntimeError, LaunchSpec, LaunchableRuntime, NativeRuntime, RuntimeFactory,
 };
 use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId};
 
@@ -13,7 +11,7 @@ use super::CodexRuntime;
 pub struct CodexRuntimeFactory {
     binding: Arc<AdmittedCodexBinding>,
     project_root: CodexProjectRootAuthority,
-    mcp: sage_acp_core::mcp::McpAdmission,
+    mcp: sage_acp_core::McpAdmission,
 }
 
 impl CodexRuntimeFactory {
@@ -28,7 +26,7 @@ impl CodexRuntimeFactory {
     pub fn with_mcp(
         binding: Arc<AdmittedCodexBinding>,
         project_root: CodexProjectRootAuthority,
-        mcp: sage_acp_core::mcp::McpAdmission,
+        mcp: sage_acp_core::McpAdmission,
     ) -> Self {
         Self {
             binding,

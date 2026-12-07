@@ -1,6 +1,6 @@
-pub mod generated;
-pub mod preferences;
-pub mod prompt;
+pub(crate) mod generated;
+pub(crate) mod preferences;
+pub(crate) mod prompt;
 
 use crate::session_title::{is_chat_title_trim_character, title_line};
 use sage_core::error::{AppError, AppResult};

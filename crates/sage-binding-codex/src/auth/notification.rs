@@ -1,10 +1,10 @@
 use serde_json::{Map, Value};
 
 use super::{AUTH_ERROR_BYTES, CodexAuthError, CodexAuthProtocol, NativeLoginId};
-use sage_acp_core::transport::Frame;
+use sage_acp_core::Frame;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CodexAuthNotification {
+pub(crate) enum CodexAuthNotification {
     LoginCompleted {
         login_id: Option<NativeLoginId>,
         success: bool,
@@ -15,7 +15,7 @@ pub enum CodexAuthNotification {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CodexAuthMode {
+pub(crate) enum CodexAuthMode {
     Chatgpt,
     ApiKey,
 }

@@ -94,7 +94,7 @@ pub(super) fn reject_version(stored_version: i64) -> AppResult<()> {
 
 const FIRST_RANKED_VERSION: u32 = 5;
 
-const RANKED_CHAIN: [SchemaClass; 33] = [
+const RANKED_CHAIN: [SchemaClass; 34] = [
     SchemaClass::CurrentV5,
     SchemaClass::CurrentV6,
     SchemaClass::CurrentV7,
@@ -128,6 +128,7 @@ const RANKED_CHAIN: [SchemaClass; 33] = [
     SchemaClass::CurrentCatalogCapabilities,
     SchemaClass::CurrentTurnUsageLimitReset,
     SchemaClass::CurrentDelegationAndLimits,
+    SchemaClass::CurrentItemUpdatedIndex,
 ];
 
 impl SchemaClass {
@@ -174,8 +175,8 @@ mod tests {
     use super::*;
     use crate::migration::{
         agent_file_writes, catalog_capabilities, child_thread_states, delegation_and_limits,
-        fingerprint, imported_history, operation_terminal_index, private_projects,
-        session_capabilities, session_facts_turn_index, session_resume_link,
+        fingerprint, imported_history, item_updated_index, operation_terminal_index,
+        private_projects, session_capabilities, session_facts_turn_index, session_resume_link,
         sign_in_evidence_indexes, title_source, turn_undo_intent_indexes, turn_usage_limit_reset,
     };
 
@@ -305,6 +306,10 @@ mod tests {
             (
                 delegation_and_limits::VERSION,
                 SchemaClass::CurrentDelegationAndLimits,
+            ),
+            (
+                item_updated_index::VERSION,
+                SchemaClass::CurrentItemUpdatedIndex,
             ),
         ];
         assert_eq!(ranked.len(), RANKED_CHAIN.len());

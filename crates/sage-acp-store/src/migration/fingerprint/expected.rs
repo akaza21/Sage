@@ -386,6 +386,10 @@ fn expected_schema_connection(version: u32) -> AppResult<Connection> {
             super::super::delegation_and_limits::VERSION,
             super::super::delegation_and_limits::SQL,
         ),
+        (
+            super::super::item_updated_index::VERSION,
+            super::super::item_updated_index::SQL,
+        ),
     ] {
         if version >= migration_version {
             let needs_legacy_alter =

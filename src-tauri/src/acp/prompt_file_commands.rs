@@ -1,13 +1,11 @@
 use crate::state::AppState;
-use sage_acp_service::service::prompt_files::{
-    StagedFiles, attachment,
-    draft::DraftOwner,
-    picked_images::{self, DraftImage},
-    read::{Picked, read_picked},
-    release_detached,
+use sage_acp_service::{
+    DraftImage, DraftOwner, Picked, StagedFiles, attachment, draft_picked_images,
+    prepare_picked_images, read_picked, release_detached, store_picked_images,
+    unstore_picked_images,
 };
 use sage_images::attachment::ImageAttachedContext;
-use sage_workbench_store::project_registry::ProjectRegistryStore;
+use sage_workbench_store::ProjectRegistryStore;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State, Window};
 use tauri_plugin_dialog::DialogExt;
@@ -153,7 +151,7 @@ where
     let Some(Picked { files, images }) = picked? else {
         return Ok(None);
     };
-    let images = picked_images::prepare(images)
+    let images = prepare_picked_images(images)
         .await
         .map_err(|e| e.to_string())?;
     drop(admission);
@@ -167,13 +165,13 @@ where
             let database = state.database.clone();
             let (project, chat) = (project.clone(), chat.clone());
             let stored = tauri::async_runtime::spawn_blocking(move || {
-                picked_images::store(&database, &project, &chat, &images).map_err(|e| e.to_string())
+                store_picked_images(&database, &project, &chat, &images).map_err(|e| e.to_string())
             })
             .await
             .map_err(|_| "Attachment reader failed.")??;
             (stored, Vec::new())
         }
-        _ => (Vec::new(), picked_images::for_draft(images)),
+        _ => (Vec::new(), draft_picked_images(images)),
     };
     let files = files
         .map(|resources| {
@@ -193,7 +191,7 @@ where
                 .map_err(str::to_owned)
         })
         .transpose()
-        .inspect_err(|_| picked_images::unstore(&state.database, &project, &chat, &stored))?;
+        .inspect_err(|_| unstore_picked_images(&state.database, &project, &chat, &stored))?;
     drop(transition);
     Ok(Some(StagedPick {
         files,

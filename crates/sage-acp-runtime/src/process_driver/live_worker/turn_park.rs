@@ -1,5 +1,5 @@
 use crate::{HostError, SessionTreeLease, SqliteAdapterBatchJournal};
-use sage_acp_core::adapter::{HarnessAdapter, ResourceMapper};
+use sage_acp_core::{HarnessAdapter, ResourceMapper};
 
 use super::super::{
     CompletedDriverParts, CoordinatorZeroToken, PreparedProcessWrite, ProcessTreeControl,
@@ -126,7 +126,7 @@ where
             };
             match lease
                 .park_after_zero_process(
-                    sage_acp_store::store::ParkSessionCommand {
+                    sage_acp_store::ParkSessionCommand {
                         project_id: context.owner.project_id.clone(),
                         chat_id: context.owner.chat_id.clone(),
                         session_id: context.owner.session_id.clone(),

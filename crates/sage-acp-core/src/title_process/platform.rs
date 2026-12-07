@@ -12,27 +12,27 @@ use std::{
 };
 use tokio::process::Child;
 
-pub struct OwnedTree {
+pub(crate) struct OwnedTree {
     tree: TitleTree,
     stopped: AtomicBool,
 }
 impl OwnedTree {
-    pub fn new(tree: TitleTree) -> Self {
+    pub(crate) fn new(tree: TitleTree) -> Self {
         Self {
             tree,
             stopped: AtomicBool::new(false),
         }
     }
-    pub fn terminate(&self) {
+    pub(crate) fn terminate(&self) {
         if !self.stopped.swap(true, Ordering::AcqRel) {
             self.tree.terminate();
         }
     }
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.tree.is_empty()
     }
 }
-pub struct Process {
+pub(crate) struct Process {
     pub child: Child,
     pub tree: Arc<OwnedTree>,
 }
@@ -41,7 +41,7 @@ impl Drop for Process {
         self.tree.terminate();
     }
 }
-pub fn isolate(command: &mut Command) {
+pub(crate) fn isolate(command: &mut Command) {
     #[cfg(unix)]
     sage_process::process_group::isolate(command);
     #[cfg(windows)]
@@ -54,11 +54,11 @@ pub fn isolate(command: &mut Command) {
     }
 }
 #[cfg(windows)]
-pub fn contain(child: &Child) -> std::io::Result<TitleTree> {
+pub(crate) fn contain(child: &Child) -> std::io::Result<TitleTree> {
     TitleTree::contain(child)
 }
 #[cfg(unix)]
-pub fn contain(child: &Child) -> std::io::Result<TitleTree> {
+pub(crate) fn contain(child: &Child) -> std::io::Result<TitleTree> {
     TitleTree::led_by(
         child
             .id()
@@ -66,7 +66,7 @@ pub fn contain(child: &Child) -> std::io::Result<TitleTree> {
     )
 }
 #[cfg(windows)]
-pub fn exit_code(child: &Child) -> Option<i32> {
+pub(crate) fn exit_code(child: &Child) -> Option<i32> {
     use windows_sys::Win32::System::Threading::GetExitCodeProcess;
     let mut code = 259;
     // SAFETY: the unreaped child owns this live process handle.
@@ -74,7 +74,7 @@ pub fn exit_code(child: &Child) -> Option<i32> {
     (read != 0 && code != 259).then_some(code as i32)
 }
 #[cfg(unix)]
-pub fn exit_code(child: &Child) -> Option<i32> {
+pub(crate) fn exit_code(child: &Child) -> Option<i32> {
     // SAFETY: siginfo_t has a valid all-zero representation.
     let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
     // SAFETY: valid output storage; WNOWAIT preserves ownership of our child.

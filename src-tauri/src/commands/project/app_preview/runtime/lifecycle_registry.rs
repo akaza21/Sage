@@ -9,7 +9,7 @@ use super::{
     discovery::PreviewTargetRef, lifecycle_process::ManagedChild, projection::PreviewProjection,
 };
 #[cfg(windows)]
-use sage_acp_core::process::PreviewLaunchRecovery;
+use sage_acp_core::PreviewLaunchRecovery;
 
 pub(super) struct ActivePreview {
     pub(super) target: PreviewTargetRef,

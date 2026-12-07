@@ -1,6 +1,6 @@
 use super::*;
 use sage_acp_protocol::{contract::SageTurnId, permissions::PermissionDecision};
-use sage_acp_store::store::load_chat_page;
+use sage_acp_store::load_chat_page;
 use sage_binding_pi::bridge::Refusal;
 
 fn adapter() -> ObservedPi {
@@ -77,7 +77,7 @@ async fn abandoned_extension_approval_is_cancelled_before_withdrawal_reaches_pi(
                 .any(|item| {
                     matches!(
                         &item.content,
-                        sage_acp_store::projection::ItemContent::PermissionRequest { state, .. }
+                        sage_acp_store::ItemContent::PermissionRequest { state, .. }
                             if *state == sage_acp_protocol::lifecycle::ServerRequestState::Cancelled
                     )
                 })
@@ -168,7 +168,7 @@ async fn extension_hidden_formats_are_visible_after_persistence_and_projection()
             .as_slice()
             .iter()
             .find_map(|item| match &item.content {
-                sage_acp_store::projection::ItemContent::PermissionRequest { summary, .. } => {
+                sage_acp_store::ItemContent::PermissionRequest { summary, .. } => {
                     Some(summary.as_str())
                 }
                 _ => None,
@@ -200,9 +200,9 @@ async fn denied_extension_credentials_are_redacted_in_both_sqlite_records_and_pr
         .query_row("SELECT id FROM server_requests", [], |row| row.get(0))
         .unwrap();
     let request_id = SageServerRequestId::parse(request_id).unwrap();
-    sage_acp_store::store::apply_request_state(
+    sage_acp_store::apply_request_state(
         &mut fixture.database.connection(),
-        sage_acp_store::store::RequestStateCommand {
+        sage_acp_store::RequestStateCommand {
             project_id: owner().project_id,
             chat_id: owner().chat_id,
             session_id: owner().session_id,
@@ -244,7 +244,7 @@ async fn denied_extension_credentials_are_redacted_in_both_sqlite_records_and_pr
                 row.get(0)
             })
             .unwrap();
-        let expected = sage_acp_core::transport::request_payload_digest(&frame(request)).unwrap();
+        let expected = sage_acp_core::request_payload_digest(&frame(request)).unwrap();
         assert_eq!(
             digest,
             expected

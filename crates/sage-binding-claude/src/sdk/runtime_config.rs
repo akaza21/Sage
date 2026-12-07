@@ -1,14 +1,8 @@
 use crate::{known_mode, manifest, mode_change_admitted, option_target_mode, wider_mode};
-use sage_acp_core::command_list::surface::panel;
+use sage_acp_core::panel;
 use sage_acp_core::{
-    command_list::placement::{NativeControl, place_commands},
-    command_list::{AvailableCommand, CommandPanel, CommandSource},
-    {
-        adapter::{
-            AdapterBatchBuilder, AdapterEgress, AdapterEvent, AdapterRuntimeError, EgressToken,
-        },
-        release_version::ReleaseVersion,
-    },
+    AdapterBatchBuilder, AdapterEgress, AdapterEvent, AdapterRuntimeError, AvailableCommand,
+    CommandPanel, CommandSource, EgressToken, NativeControl, ReleaseVersion, place_commands,
 };
 use std::sync::Arc;
 
@@ -23,7 +17,7 @@ use sage_acp_protocol::{
 
 use super::super::{bridge::BridgeCommand, config::SessionSettings};
 use super::{ClaudeSdkRuntime, SdkBridge, Sent, sdk_frame};
-use sage_acp_core::command_list::CommandState;
+use sage_acp_core::CommandState;
 
 pub(in crate::sdk) struct ActiveSdkSession {
     pub(super) external_id: ExternalId,

@@ -135,16 +135,10 @@ impl TerminalMetadata {
 #[macro_export]
 macro_rules! curated_terminal_metadata {
     ($bytes:expr) => {
-        pub(crate) fn terminal_metadata()
-        -> &'static $crate::command_list::placement::TerminalMetadata {
-            static METADATA: ::std::sync::OnceLock<
-                $crate::command_list::placement::TerminalMetadata,
-            > = ::std::sync::OnceLock::new();
-            $crate::command_list::placement::TerminalMetadata::load(
-                &METADATA,
-                $bytes,
-                known_commands(),
-            )
+        pub(crate) fn terminal_metadata() -> &'static $crate::TerminalMetadata {
+            static METADATA: ::std::sync::OnceLock<$crate::TerminalMetadata> =
+                ::std::sync::OnceLock::new();
+            $crate::TerminalMetadata::load(&METADATA, $bytes, known_commands())
         }
     };
 }

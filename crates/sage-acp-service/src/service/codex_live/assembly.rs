@@ -4,13 +4,13 @@ use std::{
 };
 
 use crate::service::{CodexSessionError, live_lanes::Lane};
-use sage_acp_core::resource_mapper::NativeResourceMapper;
+use sage_acp_core::NativeResourceMapper;
 use sage_acp_runtime::{
     ActivationProcessDriver, ActivationPump, CoordinatorActivationJournal, DriverClock,
     DriverMailbox, FirstTurnWorkerContext, LiveRunnerHandle, LiveRuntimeEngine, ProcessLivePort,
     RuntimeHost, SendCoordinator, SystemDriverClock,
 };
-use sage_acp_store::store::{ActivateSessionCommand, ActivationAbortCategory};
+use sage_acp_store::{ActivateSessionCommand, ActivationAbortCategory};
 
 use super::{
     helpers::{LAUNCH_ALLOWANCE, map_slot_error, observe_runner},
@@ -42,7 +42,7 @@ impl Lane<'_> {
             .map_err(map_slot_error)?;
         if matches!(
             prepared.intent.mode,
-            sage_acp_runtime::ActivationMode::New { .. }
+            sage_acp_core::ActivationMode::New { .. }
         ) {
             self.runtime.config.mark_new_session(&prepared.owner);
             prepared
@@ -71,12 +71,12 @@ impl Lane<'_> {
                 std::ffi::OsString::from("CLAUDE_CONFIG_DIR"),
                 std::ffi::OsString::from(config_dir),
             ));
-            spec.environment = match sage_acp_core::process::BoundedEnvironment::new(env) {
+            spec.environment = match sage_acp_core::BoundedEnvironment::new(env) {
                 Ok(environment) => environment,
                 Err(_) => {
                     let _ = self.runtime.abandon_start(&prepared.owner);
                     return Err(CodexSessionError::from_launch_preparation(
-                        sage_acp_core::adapter::AdapterRuntimeError::LaunchUnavailable,
+                        sage_acp_core::AdapterRuntimeError::LaunchUnavailable,
                     ));
                 }
             };

@@ -2,8 +2,8 @@ use serde_json::Value;
 
 use super::SdkBridge;
 use sage_acp_core::{
-    command_list::{AvailableCommand, CommandSource},
-    goal::{GoalProgress, GoalSnapshot, GoalState, GoalStatus, valid_objective},
+    AvailableCommand, CommandSource, GoalProgress, GoalSnapshot, GoalState, GoalStatus,
+    valid_objective,
 };
 use sage_acp_protocol::intent::GoalCapabilities;
 

@@ -1,6 +1,6 @@
-use sage_acp_core::prompt::Prompt;
+use sage_acp_core::Prompt;
 use sage_acp_protocol::{access_mode::SessionAccessMode, contract::SageTurnId};
-use sage_acp_store::store::SendObservation;
+use sage_acp_store::SendObservation;
 
 use super::super::{WriteFence, WriteFenceError};
 
@@ -52,7 +52,7 @@ impl PromptDelivery {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sage_acp_core::prompt::{Resource, Resources};
+    use sage_acp_core::{Resource, Resources};
     use std::sync::{Arc, Weak};
 
     fn prompt_with_attachment() -> (Prompt, Weak<Vec<Resource>>) {

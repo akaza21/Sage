@@ -42,7 +42,7 @@ pub(super) async fn read_title(stdout: impl AsyncRead + Unpin) -> Option<String>
                         text.push_str(part);
                     }
                 }
-                title = sage_acp_core::chat_title::generated_title(&text);
+                title = sage_acp_core::generated_title(&text);
                 tracing::info!(accepted = title.is_some(), "Isolated Pi title reply parsed");
             }
             "agent_settled" => return title,

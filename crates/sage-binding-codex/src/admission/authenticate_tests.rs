@@ -1,21 +1,13 @@
 use super::*;
+use sage_test_support::TestTempDir;
 use sha2::{Digest, Sha256};
 use std::io::Read;
 
 #[derive(Debug)]
-pub(super) struct TestCleanup(Vec<PathBuf>);
-
-impl Drop for TestCleanup {
-    fn drop(&mut self) {
-        for path in &self.0 {
-            let _ = std::fs::remove_dir_all(path);
-        }
-    }
-}
+pub(super) struct TestCleanup(Vec<TestTempDir>);
 
 pub(super) fn admitted_binding_fixture() -> AdmittedCodexBinding {
-    let parent =
-        std::env::temp_dir().join(format!("sage-codex-admission-{}", uuid::Uuid::new_v4()));
+    let parent = TestTempDir::new("sage-codex-admission");
     let package = parent.join("node_modules/@openai/codex");
     std::fs::create_dir_all(&package).unwrap();
     std::fs::write(package.join("package.json"), br#"{"name":"@openai/codex"}"#).unwrap();
@@ -25,7 +17,7 @@ pub(super) fn admitted_binding_fixture() -> AdmittedCodexBinding {
     let mut binding = AdmittedCodexBinding::admit_observed_with_node_for_test(
         executable,
         crate::test_identity::version_line("codex"),
-        parent.clone(),
+        parent.path().to_path_buf(),
     )
     .expect("observed admission fixture");
     binding._cleanup = Some(TestCleanup(vec![parent]));
@@ -83,13 +75,9 @@ fn journey_fixture_source() -> PathBuf {
 }
 
 fn journey_fixture_entrypoint(source: &std::path::Path) -> (EntrypointIdentity, TestCleanup) {
-    let directory = std::env::temp_dir().join(format!(
-        "sage-codex-journey-fixture-{}",
-        uuid::Uuid::new_v4()
-    ));
-    std::fs::create_dir(&directory).expect("journey fixture directory");
-    let cleanup = TestCleanup(vec![directory.clone()]);
+    let directory = TestTempDir::new("sage-codex-journey-fixture");
     let staged = directory.join("acp-adversarial-fixture.exe");
+    let cleanup = TestCleanup(vec![directory]);
     std::fs::copy(source, &staged).expect("stage journey fixture");
     let path = staged.canonicalize().expect("already-built ACP fixture");
     let mut file = std::fs::File::open(&path).expect("fixture artifact");

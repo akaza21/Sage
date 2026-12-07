@@ -156,10 +156,10 @@ pub(super) fn item_event<M: ResourceMapper + ?Sized>(
             item.get("processId").and_then(Value::as_str),
             params.get("threadId").and_then(Value::as_str),
         ) {
-            sage_acp_core::background_output::remember(
+            sage_acp_core::remember(
                 thread,
                 process,
-                sage_acp_core::background_output::OutputSource::CommandItem {
+                sage_acp_core::OutputSource::CommandItem {
                     external_item_id: external.to_owned(),
                 },
             );

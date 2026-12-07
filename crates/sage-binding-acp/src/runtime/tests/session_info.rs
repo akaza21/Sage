@@ -5,7 +5,7 @@ fn session_info(
     fixture: &mut Fixture,
     session: &str,
     mut update: Value,
-) -> Result<sage_acp_core::adapter::AdapterBatch, AdapterRuntimeError> {
+) -> Result<sage_acp_core::AdapterBatch, AdapterRuntimeError> {
     update["sessionUpdate"] = json!("session_info_update");
     fixture.runtime.ingest(
         &frame(json!({"jsonrpc":"2.0","method":"session/update","params":{

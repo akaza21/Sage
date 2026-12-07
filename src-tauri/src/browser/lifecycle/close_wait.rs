@@ -1,4 +1,4 @@
-use sage_browser::teardown::UNCERTAIN_CLOSE_PREFIX;
+use sage_browser::UNCERTAIN_CLOSE_PREFIX;
 
 pub(super) fn uncertain_close(error: impl std::fmt::Display) -> String {
     format!("{UNCERTAIN_CLOSE_PREFIX}: {error}")

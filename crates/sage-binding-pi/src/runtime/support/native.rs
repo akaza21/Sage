@@ -1,10 +1,7 @@
 use serde_json::Value;
 
 use crate::{NativeCommand, NativeRequest, Operation};
-use sage_acp_core::{
-    adapter::{AdapterEgress, AdapterEvent, AdapterRuntimeError},
-    goal::NativeRpcReply,
-};
+use sage_acp_core::{AdapterEgress, AdapterEvent, AdapterRuntimeError, NativeRpcReply};
 use sage_acp_protocol::{
     session_control::SessionControl,
     usage::{SessionSpend, UsageSnapshot},

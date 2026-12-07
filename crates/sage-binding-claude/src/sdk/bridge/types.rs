@@ -142,12 +142,12 @@ pub(in crate::sdk) enum BridgeChildEvent {
 pub(in crate::sdk) enum BridgeEvent {
     Initialized {
         settings: SessionSettings,
-        commands: Vec<sage_acp_core::command_list::AvailableCommand>,
+        commands: Vec<sage_acp_core::AvailableCommand>,
     },
     SessionReady {
-        commands: Vec<sage_acp_core::command_list::AvailableCommand>,
+        commands: Vec<sage_acp_core::AvailableCommand>,
     },
-    CommandsUpdated(Vec<sage_acp_core::command_list::AvailableCommand>),
+    CommandsUpdated(Vec<sage_acp_core::AvailableCommand>),
     ModeUpdated(String),
     ConfigUpdated(SessionSettings),
     PendingFailed {
@@ -221,7 +221,7 @@ pub(in crate::sdk) struct Inbound {
     pub(in crate::sdk) events: Vec<BridgeEvent>,
     pub(in crate::sdk) replies: Vec<Value>,
     pub(in crate::sdk) session: Vec<SessionScopedEvent>,
-    pub(in crate::sdk) native: Option<sage_acp_core::goal::NativeRpcReply>,
+    pub(in crate::sdk) native: Option<sage_acp_core::NativeRpcReply>,
     pub(in crate::sdk) usage: Option<super::usage::UsageReply>,
     pub(in crate::sdk) children: Vec<BridgeChildEvent>,
     pub(in crate::sdk) steers: Vec<(String, bool)>,

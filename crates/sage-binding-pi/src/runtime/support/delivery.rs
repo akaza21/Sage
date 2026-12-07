@@ -1,6 +1,5 @@
 use sage_acp_core::{
-    adapter::{AdapterEgress, AdapterRuntimeError, EgressResolution, EgressToken},
-    transport::OutboundFrame,
+    AdapterEgress, AdapterRuntimeError, EgressResolution, EgressToken, OutboundFrame,
 };
 
 use super::super::{DeliveryPhase, DenyStage, PiRuntime, RequestKind};

@@ -4,7 +4,7 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
-use sage_acp_core::process::{TreeControl, TreeExit};
+use sage_acp_core::{TreeControl, TreeExit};
 use sage_acp_protocol::contract::RuntimeEpoch;
 use sage_binding_codex::CodexDiscoveryRunError;
 
