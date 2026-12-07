@@ -113,7 +113,7 @@ pub fn publish_baseline(
                      OR EXISTS(
                          SELECT 1 FROM session_facts f
                          WHERE f.session_id=t.session_id AND f.turn_id=t.id
-                           AND f.kind IN ('activityIngress','sessionActivity','permissionItem','permissionResolved','browserOperation','editDisposition')
+                           AND f.kind IN ('activityIngress','sessionActivity','permissionItem','requestState','permissionAnswers','browserOperation','browserOperationTerminal','browserOperationsCollapsed','agentEditDisposition')
                      )
                  )
              ) THEN ?4

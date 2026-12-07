@@ -461,36 +461,46 @@ fn publish_baseline_refuses_clean_mark_when_turn_already_recorded_mutating_activ
         TurnWorkspaceChanges::incomplete()
     );
 
-    remember_pending(&mut database, "a", "tainted-fact", "root", &repo).unwrap();
-    database
-        .execute(
-            "INSERT INTO turns(id,session_id,client_intent_id,terminal_at) VALUES('turn-fact','a','tainted-fact',NULL)",
-            [],
-        )
-        .unwrap();
-    database
-        .execute(
-            "INSERT INTO session_facts(session_id,turn_id,kind) VALUES('a','turn-fact','sessionActivity')",
-            [],
-        )
-        .unwrap();
-    publish_baseline(&database, "a", "tainted-fact", Some(baseline(&repo))).unwrap();
-    let saved_fact: Option<String> = database
-        .query_row(
-            "SELECT baseline_json FROM acp_turn_workspace_changes WHERE session_id='a' AND client_intent_id='tainted-fact'",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(
-        saved_fact.as_deref(),
-        Some(super::super::FAILED_BASELINE_JSON)
-    );
-    terminal(&mut database, "a", "tainted-fact");
-    assert_eq!(
-        load(&database, "a", "tainted-fact", "root").unwrap(),
-        TurnWorkspaceChanges::incomplete()
-    );
+    for (key, turn_id, fact_kind) in [
+        ("tainted-fact", "turn-fact", "sessionActivity"),
+        (
+            "tainted-edit-disp",
+            "turn-edit-disp",
+            "agentEditDisposition",
+        ),
+        ("tainted-req-state", "turn-req-state", "requestState"),
+    ] {
+        remember_pending(&mut database, "a", key, "root", &repo).unwrap();
+        database
+            .execute(
+                "INSERT INTO turns(id,session_id,client_intent_id,terminal_at) VALUES(?1,'a',?2,NULL)",
+                rusqlite::params![turn_id, key],
+            )
+            .unwrap();
+        database
+            .execute(
+                "INSERT INTO session_facts(session_id,turn_id,kind) VALUES('a',?1,?2)",
+                rusqlite::params![turn_id, fact_kind],
+            )
+            .unwrap();
+        publish_baseline(&database, "a", key, Some(baseline(&repo))).unwrap();
+        let saved_fact: Option<String> = database
+            .query_row(
+                "SELECT baseline_json FROM acp_turn_workspace_changes WHERE session_id='a' AND client_intent_id=?1",
+                rusqlite::params![key],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            saved_fact.as_deref(),
+            Some(super::super::FAILED_BASELINE_JSON)
+        );
+        terminal(&mut database, "a", key);
+        assert_eq!(
+            load(&database, "a", key, "root").unwrap(),
+            TurnWorkspaceChanges::incomplete()
+        );
+    }
 
     remember_pending(&mut database, "a", "clean-text", "root", &repo).unwrap();
     database
