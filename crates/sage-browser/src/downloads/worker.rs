@@ -32,7 +32,7 @@ pub fn submit(job: impl FnOnce() + Send + 'static) -> bool {
 
 #[cfg(any(test, feature = "test-support"))]
 pub fn flush() {
-    let (sender, receiver) = std::sync::mpsc::channel();
+    let (sender, receiver) = sync_channel(1);
     assert!(submit(move || {
         let _ = sender.send(());
     }));

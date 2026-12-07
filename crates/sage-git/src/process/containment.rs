@@ -17,10 +17,7 @@ use sage_process::process_tree::wait_until_empty;
 
 #[cfg(any(test, feature = "test-support"))]
 use super::test_support::{ForegroundObservation, ReaperTestControl, ReaperWaitMode};
-use super::{
-    GitChild, GitOutput, GitProcessPolicy, GitRootAuthority, PostSpawnFailure, ProcessTree,
-    ReaderTasks,
-};
+use super::{GitChild, GitOutput, GitRootAuthority, PostSpawnFailure, ProcessTree, ReaderTasks};
 
 mod reaper;
 
@@ -146,12 +143,19 @@ impl Drop for ActiveReaper {
     }
 }
 
+pub(super) struct CleanupPolicy {
+    pub(super) reap_timeout: Option<Duration>,
+    pub(super) visible_effect: bool,
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) reaper_control: Option<Arc<ReaperTestControl>>,
+}
+
 pub(super) async fn cleanup_failure(
     git: GitChild,
     mut readers: ReaderTasks,
     reaper_lease: ReaperLease,
     failure: PostSpawnFailure,
-    policy: GitProcessPolicy,
+    policy: CleanupPolicy,
     registry: Arc<ContainmentRegistry>,
     root_authority: Option<GitRootAuthority>,
 ) -> AppResult<GitOutput> {

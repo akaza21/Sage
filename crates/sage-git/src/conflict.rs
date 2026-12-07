@@ -1,5 +1,3 @@
-use std::path::PathBuf;
-
 use sage_core::error::{AppError, AppResult};
 
 use sage_domain::{
@@ -8,8 +6,11 @@ use sage_domain::{
 use sage_workspace::Workspace;
 
 use crate::sequence_continue::{Sequence, continue_sequence};
+pub(crate) use crate::sequence_continue::{
+    admin_marker_exists, cherry_pick_in_progress, merge_in_progress, rebase_in_progress,
+    revert_in_progress,
+};
 
-const MAX_GIT_ADMIN_PATH_BYTES: usize = 32 * 1024;
 const MAX_GIT_MUTATION_OUTPUT_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,82 +106,6 @@ pub(crate) async fn continue_cherry_pick_with_policy(
     continue_sequence(workspace, Sequence::CherryPick, process_policy).await
 }
 
-async fn exclusive_admin_markers(
-    workspace: &Workspace,
-    required: &[&str],
-    forbidden: &[&str],
-) -> AppResult<bool> {
-    let mut any_required = false;
-    for marker in required {
-        if admin_marker_exists(workspace, marker).await? {
-            any_required = true;
-        }
-    }
-    if !any_required {
-        return Ok(false);
-    }
-    for marker in forbidden {
-        if admin_marker_exists(workspace, marker).await? {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-pub(crate) async fn merge_in_progress(workspace: &Workspace) -> AppResult<bool> {
-    exclusive_admin_markers(
-        workspace,
-        &["MERGE_HEAD"],
-        &[
-            "CHERRY_PICK_HEAD",
-            "REVERT_HEAD",
-            "REBASE_HEAD",
-            "rebase-merge",
-            "rebase-apply",
-        ],
-    )
-    .await
-}
-
-pub(crate) async fn rebase_in_progress(workspace: &Workspace) -> AppResult<bool> {
-    exclusive_admin_markers(
-        workspace,
-        &["rebase-merge", "rebase-apply"],
-        &["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"],
-    )
-    .await
-}
-
-pub(crate) async fn cherry_pick_in_progress(workspace: &Workspace) -> AppResult<bool> {
-    exclusive_admin_markers(
-        workspace,
-        &["CHERRY_PICK_HEAD"],
-        &[
-            "MERGE_HEAD",
-            "REVERT_HEAD",
-            "REBASE_HEAD",
-            "rebase-merge",
-            "rebase-apply",
-        ],
-    )
-    .await
-}
-
-pub(crate) async fn revert_in_progress(workspace: &Workspace) -> AppResult<bool> {
-    exclusive_admin_markers(
-        workspace,
-        &["REVERT_HEAD"],
-        &[
-            "MERGE_HEAD",
-            "CHERRY_PICK_HEAD",
-            "REBASE_HEAD",
-            "rebase-merge",
-            "rebase-apply",
-        ],
-    )
-    .await
-}
-
 async fn require_in_progress_merge(workspace: &Workspace) -> AppResult<()> {
     if merge_in_progress(workspace).await?
         || rebase_in_progress(workspace).await?
@@ -193,40 +118,6 @@ async fn require_in_progress_merge(workspace: &Workspace) -> AppResult<()> {
         "Keep ours and Keep theirs require an in-progress merge, rebase, cherry-pick, or revert"
             .into(),
     ))
-}
-
-pub(crate) async fn admin_marker_exists(workspace: &Workspace, marker: &str) -> AppResult<bool> {
-    let output = crate::workspace::run_git(
-        workspace,
-        &["rev-parse", "--path-format=absolute", "--git-path", marker],
-        MAX_GIT_ADMIN_PATH_BYTES + 2,
-    )
-    .await?;
-    crate::ensure_success(&output)?;
-    if output.stdout_truncated {
-        return Err(AppError::ResourceLimit(
-            "Git administrative path exceeds its bounded contract".into(),
-        ));
-    }
-    let path = std::str::from_utf8(&output.stdout)
-        .map_err(|_| AppError::Git("Git administrative path is not UTF-8".into()))?
-        .trim_end_matches(['\r', '\n']);
-    if path.is_empty() || path.contains(['\r', '\n', '\0']) {
-        return Err(AppError::Git(
-            "Git returned an invalid administrative path".into(),
-        ));
-    }
-    let path = PathBuf::from(path);
-    if !path.is_absolute() {
-        return Err(AppError::Git(
-            "Git returned a non-absolute administrative path".into(),
-        ));
-    }
-    match std::fs::symlink_metadata(path) {
-        Ok(_) => Ok(true),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(error.into()),
-    }
 }
 
 #[cfg(test)]

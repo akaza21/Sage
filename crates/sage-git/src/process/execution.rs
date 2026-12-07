@@ -15,6 +15,15 @@ use super::{
 
 const MAX_STDERR_BYTES: usize = 64 * 1024;
 
+fn cleanup_policy(policy: GitProcessPolicy) -> containment::CleanupPolicy {
+    containment::CleanupPolicy {
+        reap_timeout: policy.reap_timeout,
+        visible_effect: policy.visible_effect,
+        #[cfg(any(test, feature = "test-support"))]
+        reaper_control: policy.reaper_control,
+    }
+}
+
 pub(super) async fn run_admitted(
     root: &Path,
     args: &[&str],
@@ -79,7 +88,7 @@ pub(super) async fn run_admitted(
                     message: "Git stdout was not captured".into(),
                     reaped: false,
                 },
-                policy,
+                cleanup_policy(policy),
                 registry,
                 root_authority,
             )
@@ -101,7 +110,7 @@ pub(super) async fn run_admitted(
                     message: "Git stderr was not captured".into(),
                     reaped: false,
                 },
-                policy,
+                cleanup_policy(policy),
                 registry,
                 root_authority,
             )
@@ -123,7 +132,7 @@ pub(super) async fn run_admitted(
                 message: "injected Git failure after spawn and reader setup".into(),
                 reaped: false,
             },
-            policy,
+            cleanup_policy(policy),
             registry,
             root_authority,
         )
@@ -197,7 +206,7 @@ pub(super) async fn run_admitted(
                 readers,
                 reaper_lease,
                 failure,
-                policy,
+                cleanup_policy(policy),
                 registry,
                 root_authority,
             )
