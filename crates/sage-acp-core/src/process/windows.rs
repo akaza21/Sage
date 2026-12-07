@@ -49,6 +49,7 @@ use super::supervisor::{EntryPointKind, LaunchSpec, RequiredContainment};
 use sage_process::{error::LaunchError, handle::NativeHandle, job::JobBoundary};
 
 const MAX_WINDOWS_WIDE: usize = 32_767;
+pub(super) const CONSOLE_HOST_PROCESSES: u32 = 1;
 
 pub(super) fn launch(
     spec: &LaunchSpec,

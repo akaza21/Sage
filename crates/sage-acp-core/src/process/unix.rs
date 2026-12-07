@@ -5,7 +5,7 @@
 //! represented as `TrustedCooperativeTree` in the launch contract.
 
 use std::{
-    io::{Read, Write},
+    io::Read,
     process::{ChildStdin, ChildStdout},
 };
 
@@ -13,6 +13,7 @@ use sage_process::error::LaunchError;
 
 use crate::transport::{
     Frame, FrameError, FrameWriteOutcome, IncrementalFrameDecoder, OutboundFrame,
+    write_json_line_blocking,
 };
 
 mod containment;
@@ -31,16 +32,7 @@ impl StdinEndpoint {
         self.0
             .as_mut()
             .map_or(FrameWriteOutcome::ZeroByteFailure, |stdin| {
-                let payload = frame.payload();
-                match stdin
-                    .write_all(payload)
-                    .and_then(|()| stdin.write_all(b"\n"))
-                    .and_then(|()| stdin.flush())
-                {
-                    Ok(()) => FrameWriteOutcome::Complete,
-                    Err(_) if payload.is_empty() => FrameWriteOutcome::ZeroByteFailure,
-                    Err(_) => FrameWriteOutcome::DeliveryUnknown { bytes_written: 0 },
-                }
+                write_json_line_blocking(stdin, frame)
             })
     }
 
