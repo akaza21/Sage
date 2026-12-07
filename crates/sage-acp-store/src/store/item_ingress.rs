@@ -57,8 +57,6 @@ pub(super) fn apply_item_ingress_in(
     apply_ingress_in(transaction, command, false)
 }
 
-/// Only the atomic snapshot path may replace terminal FileChange metadata;
-/// ownership, active Turn, resource identity and unchanged lifecycle still apply.
 pub(super) fn apply_file_change_ingress_in(
     transaction: &Transaction<'_>,
     command: &ItemIngressCommand,
@@ -75,25 +73,14 @@ fn apply_ingress_in(
     file_revision: bool,
 ) -> Result<ItemIngressMutation, StoreError> {
     validate_lifecycle(command)?;
-    let (payload, bytes) = if let Some(cached) =
-        super::facts::take_encoded_payload_json(&command.payload, &command.payload_digest)
+    let payload = serde_json::to_string(&command.payload)
+        .map_err(|_| StoreError::Corrupt("normalized item serialization"))?;
+    let bytes = i64::try_from(payload.len()).map_err(|_| StoreError::PayloadTooLarge)?;
+    if bytes > LIMITS.wire.normalized_item_bytes as i64
+        || hex_digest(payload.as_bytes()) != command.payload_digest
     {
-        let bytes = i64::try_from(cached.len()).map_err(|_| StoreError::PayloadTooLarge)?;
-        if bytes > LIMITS.wire.normalized_item_bytes as i64 {
-            return Err(StoreError::Corrupt("normalized item digest"));
-        }
-        (cached, bytes)
-    } else {
-        let payload = serde_json::to_string(&command.payload)
-            .map_err(|_| StoreError::Corrupt("normalized item serialization"))?;
-        let bytes = i64::try_from(payload.len()).map_err(|_| StoreError::PayloadTooLarge)?;
-        if bytes > LIMITS.wire.normalized_item_bytes as i64
-            || hex_digest(payload.as_bytes()) != command.payload_digest
-        {
-            return Err(StoreError::Corrupt("normalized item digest"));
-        }
-        (payload, bytes)
-    };
+        return Err(StoreError::Corrupt("normalized item digest"));
+    }
     verify_turn_owner(transaction, command)?;
     if let Some(existing) = existing_item(transaction, command)? {
         return update_existing(

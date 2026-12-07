@@ -13,7 +13,7 @@ use super::{
     coalescer::NormalizedFact,
     error::AdapterPumpError,
     events::DurableAdapterEvent,
-    payload::{hex, payload_measure},
+    payload::{hex, payload_estimate_bytes},
 };
 
 pub fn steered_prompt_item(
@@ -40,7 +40,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             return Ok(None);
         };
         let (external_item_id, payload) = *item;
-        let measured = payload_measure(&payload)?;
+        let payload_bytes = payload_estimate_bytes(&payload)?;
         Ok(Some(NormalizedFact::new(
             DurableAdapterEvent::Item {
                 scope: self.scope(),
@@ -48,10 +48,10 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                 lifecycle: ItemLifecycle::Completed,
                 tool_state: None,
                 payload,
-                payload_digest: measured.digest,
+                payload_digest: String::new(),
                 now_millis,
             },
-            measured.bytes,
+            payload_bytes,
         )))
     }
 }

@@ -5,7 +5,9 @@ use sage_core::limits::LIMITS;
 fn connection(path: &Path) -> Connection {
     let connection = Connection::open(path).unwrap();
     connection.execute_batch("CREATE TABLE IF NOT EXISTS agent_sessions(id TEXT PRIMARY KEY,project_id TEXT);
-        CREATE TABLE IF NOT EXISTS turns(session_id TEXT,client_intent_id TEXT,terminal_at INTEGER);
+        CREATE TABLE IF NOT EXISTS turns(id TEXT,session_id TEXT,client_intent_id TEXT,terminal_at INTEGER);
+        CREATE TABLE IF NOT EXISTS items(session_id TEXT,turn_id TEXT,kind TEXT);
+        CREATE TABLE IF NOT EXISTS session_facts(session_id TEXT,turn_id TEXT,kind TEXT);
         CREATE TABLE IF NOT EXISTS acp_session_usage(session_id TEXT PRIMARY KEY,payload_bytes INTEGER,revision INTEGER);
         CREATE TABLE IF NOT EXISTS acp_project_usage(project_id TEXT PRIMARY KEY,payload_bytes INTEGER,revision INTEGER);
         CREATE TABLE IF NOT EXISTS acp_store_usage(singleton INTEGER PRIMARY KEY,shared_payload_bytes INTEGER,revision INTEGER);
@@ -49,7 +51,7 @@ fn baseline(root: &Path) -> WorkspaceMark {
 }
 
 fn terminal(connection: &mut Connection, session: &str, key: &str) {
-    connection.execute("INSERT INTO turns SELECT ?1,?2,NULL WHERE NOT EXISTS(SELECT 1 FROM turns WHERE session_id=?1 AND client_intent_id=?2)",params![session,key]).unwrap();
+    connection.execute("INSERT INTO turns(id,session_id,client_intent_id,terminal_at) SELECT ?3,?1,?2,NULL WHERE NOT EXISTS(SELECT 1 FROM turns WHERE session_id=?1 AND client_intent_id=?2)",params![session,key,format!("turn-{session}-{key}")]).unwrap();
     freeze_session_for_test(connection, session).unwrap();
     let transaction = connection.transaction().unwrap();
     transaction
@@ -204,7 +206,7 @@ fn restart_invalidates_unfinished_attribution_without_losing_terminal_history() 
     )
     .unwrap();
     database
-        .execute("INSERT INTO turns VALUES('a','unfinished',NULL)", [])
+        .execute("INSERT INTO turns(id,session_id,client_intent_id,terminal_at) VALUES('t-unfinished','a','unfinished',NULL)", [])
         .unwrap();
     drop(database);
     std::fs::write(repo.join("after-restart.txt"), "External edits").unwrap();
@@ -258,7 +260,7 @@ fn active_baseline_capacity_fails_closed_without_discarding_existing_marks() {
         )
         .unwrap();
     assert_eq!(count, MAX_ACTIVE_BASELINES);
-    forget_unprepared(&database, "a", "active-0").unwrap();
+    assert!(forget_unprepared(&database, "a", "active-0").unwrap());
     remember(
         &mut database,
         "b",
@@ -286,7 +288,7 @@ fn registration_preserves_overlap_if_another_chat_finishes_during_baseline_captu
     )
     .unwrap();
     database
-        .execute("INSERT INTO turns VALUES('a','first',NULL)", [])
+        .execute("INSERT INTO turns(id,session_id,client_intent_id,terminal_at) VALUES('t-first','a','first',NULL)", [])
         .unwrap();
     remember(&mut database, "b", "second", "root", &repo, None).unwrap();
     std::fs::write(repo.join("a.txt"), "A changed while B captured").unwrap();
@@ -392,4 +394,140 @@ fn failed_baseline_is_incomplete_but_unsupported_workspace_has_no_notice() {
         load(&connection, "a", "failed", "root").unwrap(),
         TurnWorkspaceChanges::incomplete()
     );
+}
+
+#[test]
+fn pending_baseline_settles_incomplete_and_forget_reports_whether_row_was_deleted() {
+    let mut connection = connection(Path::new(":memory:"));
+    remember_pending(&mut connection, "a", "in-flight", "root", Path::new("repo")).unwrap();
+    connection
+        .execute(
+            "INSERT INTO turns(id,session_id,client_intent_id,terminal_at) VALUES('turn-in-flight','a','in-flight',NULL)",
+            [],
+        )
+        .unwrap();
+    assert!(!forget_unprepared(&connection, "a", "in-flight").unwrap());
+    terminal(&mut connection, "a", "in-flight");
+    assert_eq!(
+        load(&connection, "a", "in-flight", "root").unwrap(),
+        TurnWorkspaceChanges::incomplete()
+    );
+
+    remember_pending(
+        &mut connection,
+        "a",
+        "unprepared",
+        "root",
+        Path::new("repo"),
+    )
+    .unwrap();
+    assert!(forget_unprepared(&connection, "a", "unprepared").unwrap());
+    assert!(!forget_unprepared(&connection, "a", "unprepared").unwrap());
+}
+
+#[test]
+fn publish_baseline_refuses_clean_mark_when_turn_already_recorded_mutating_activity() {
+    let _capture_guard = crate::turn_workspace::capture_test_lock();
+    let root = root();
+    let repo = root.join("repo");
+    let mut database = connection(Path::new(":memory:"));
+
+    remember_pending(&mut database, "a", "tainted-tool", "root", &repo).unwrap();
+    database
+        .execute(
+            "INSERT INTO turns(id,session_id,client_intent_id,terminal_at) VALUES('turn-tool','a','tainted-tool',NULL)",
+            [],
+        )
+        .unwrap();
+    database
+        .execute(
+            "INSERT INTO items(session_id,turn_id,kind) VALUES('a','turn-tool','toolCall')",
+            [],
+        )
+        .unwrap();
+    std::fs::write(repo.join("post-edit.txt"), "edited before baseline").unwrap();
+    publish_baseline(&database, "a", "tainted-tool", Some(baseline(&repo))).unwrap();
+    let saved: Option<String> = database
+        .query_row(
+            "SELECT baseline_json FROM acp_turn_workspace_changes WHERE session_id='a' AND client_intent_id='tainted-tool'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(saved.as_deref(), Some(super::super::FAILED_BASELINE_JSON));
+    terminal(&mut database, "a", "tainted-tool");
+    assert_eq!(
+        load(&database, "a", "tainted-tool", "root").unwrap(),
+        TurnWorkspaceChanges::incomplete()
+    );
+
+    for (key, turn_id, fact_kind) in [
+        ("tainted-fact", "turn-fact", "sessionActivity"),
+        (
+            "tainted-edit-disp",
+            "turn-edit-disp",
+            "agentEditDisposition",
+        ),
+        ("tainted-req-state", "turn-req-state", "requestState"),
+    ] {
+        remember_pending(&mut database, "a", key, "root", &repo).unwrap();
+        database
+            .execute(
+                "INSERT INTO turns(id,session_id,client_intent_id,terminal_at) VALUES(?1,'a',?2,NULL)",
+                rusqlite::params![turn_id, key],
+            )
+            .unwrap();
+        database
+            .execute(
+                "INSERT INTO session_facts(session_id,turn_id,kind) VALUES('a',?1,?2)",
+                rusqlite::params![turn_id, fact_kind],
+            )
+            .unwrap();
+        publish_baseline(&database, "a", key, Some(baseline(&repo))).unwrap();
+        let saved_fact: Option<String> = database
+            .query_row(
+                "SELECT baseline_json FROM acp_turn_workspace_changes WHERE session_id='a' AND client_intent_id=?1",
+                rusqlite::params![key],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            saved_fact.as_deref(),
+            Some(super::super::FAILED_BASELINE_JSON)
+        );
+        terminal(&mut database, "a", key);
+        assert_eq!(
+            load(&database, "a", key, "root").unwrap(),
+            TurnWorkspaceChanges::incomplete()
+        );
+    }
+
+    remember_pending(&mut database, "a", "clean-text", "root", &repo).unwrap();
+    database
+        .execute(
+            "INSERT INTO turns(id,session_id,client_intent_id,terminal_at) VALUES('turn-text','a','clean-text',NULL)",
+            [],
+        )
+        .unwrap();
+    database
+        .execute(
+            "INSERT INTO items(session_id,turn_id,kind) VALUES('a','turn-text','text')",
+            [],
+        )
+        .unwrap();
+    database
+        .execute(
+            "INSERT INTO session_facts(session_id,turn_id,kind) VALUES('a','turn-text','sendIntent')",
+            [],
+        )
+        .unwrap();
+    publish_baseline(&database, "a", "clean-text", Some(baseline(&repo))).unwrap();
+    std::fs::write(repo.join("after-clean-baseline.txt"), "tracked").unwrap();
+    terminal(&mut database, "a", "clean-text");
+    let clean = load(&database, "a", "clean-text", "root").unwrap();
+    assert!(clean.tracked);
+    assert!(!clean.truncated);
+    assert_eq!(clean.changes.len(), 1);
+    assert_eq!(clean.changes[0].relative_path, "after-clean-baseline.txt");
+    std::fs::remove_dir_all(root).unwrap();
 }

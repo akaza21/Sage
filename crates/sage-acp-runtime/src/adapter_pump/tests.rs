@@ -2911,3 +2911,104 @@ fn a_session_listed_again_stays_importable_past_the_retention_of_new_ones() {
         );
     });
 }
+
+#[test]
+fn streaming_50_coalesced_deltas_hashes_once_per_flush_and_enforces_exact_payload_limit() {
+    runtime().block_on(async {
+        let mut batches = Vec::with_capacity(50);
+        let mut text_so_far = String::new();
+        for step in 0..50 {
+            text_so_far.push_str(&format!("delta-{step:02}-payload-chunk-"));
+            batches.push(owned(
+                vec![AdapterEvent::Item {
+                    id: identity("stream-item"),
+                    lifecycle: ItemLifecycle::Streaming,
+                    tool_state: None,
+                    payload: text(&text_so_far),
+                }],
+                Vec::new(),
+            ));
+        }
+        let expected_payload = text(&text_so_far);
+        let expected_json = serde_json::to_string(&expected_payload).unwrap();
+        let expected_digest = sage_acp_store::store::facts::hex_digest(expected_json.as_bytes());
+
+        let (mut pump, shared) = build_pump(batches);
+        super::payload::reset_payload_hash_count();
+        for step in 0..50 {
+            pump.push_stdout_chunk_deferred(b"{}\n", 1_000 + step)
+                .await
+                .unwrap();
+        }
+        assert_eq!(
+            super::payload::payload_hash_count(),
+            0,
+            "coalesced streaming deltas must not SHA-256 hash per token"
+        );
+        assert!(pump.flush_deferred().await.unwrap());
+        let hashes = super::payload::payload_hash_count();
+        assert_eq!(
+            hashes, 1,
+            "flushing 50 coalesced deltas must perform exactly 1 SHA-256 hash"
+        );
+        {
+            let state = shared.0.lock().unwrap();
+            assert_eq!(state.durable_batches.len(), 1);
+            match state.durable_batches[0].as_slice() {
+                [
+                    DurableAdapterEvent::Item {
+                        payload,
+                        payload_digest,
+                        ..
+                    },
+                ] => {
+                    assert_eq!(payload, &expected_payload);
+                    assert_eq!(payload_digest, &expected_digest);
+                }
+                other => panic!("unexpected flushed batch: {other:?}"),
+            }
+        }
+
+        let escaped_oversize = "\"".repeat(140_000);
+        let (mut escaped_pump, escaped_shared) = build_pump(vec![owned(
+            vec![AdapterEvent::Item {
+                id: identity("oversize-escaped"),
+                lifecycle: ItemLifecycle::Streaming,
+                tool_state: None,
+                payload: text(&escaped_oversize),
+            }],
+            Vec::new(),
+        )]);
+        super::payload::reset_payload_hash_count();
+        let escaped_push = escaped_pump
+            .push_stdout_chunk_deferred(b"{}\n", 2_000)
+            .await;
+        let escaped_result = match escaped_push {
+            Ok(_) => escaped_pump.flush_deferred().await,
+            Err(error) => Err(error),
+        };
+        assert!(matches!(
+            escaped_result,
+            Err(AdapterPumpError::BatchCapacity)
+        ));
+        assert!(escaped_shared.0.lock().unwrap().durable_batches.is_empty());
+
+        let raw_oversize = "x".repeat(LIMITS.wire.normalized_item_bytes as usize - 10);
+        let (mut raw_pump, raw_shared) = build_pump(vec![owned(
+            vec![AdapterEvent::Item {
+                id: identity("oversize-raw"),
+                lifecycle: ItemLifecycle::Streaming,
+                tool_state: None,
+                payload: text(&raw_oversize),
+            }],
+            Vec::new(),
+        )]);
+        super::payload::reset_payload_hash_count();
+        assert!(matches!(
+            raw_pump.push_stdout_chunk_deferred(b"{}\n", 3_000).await,
+            Err(AdapterPumpError::BatchCapacity)
+        ));
+        assert_eq!(super::payload::payload_hash_count(), 0);
+        assert!(raw_shared.0.lock().unwrap().durable_batches.is_empty());
+    });
+}
