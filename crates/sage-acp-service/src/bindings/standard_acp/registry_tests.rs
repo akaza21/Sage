@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 
 use sage_acp_core::{
     adapter::{AdapterEvent, HarnessAdapter},
@@ -11,8 +11,16 @@ use sage_binding_acp::{
     test_support::*,
 };
 
+use sage_test_support::temp_dir::TestTempDir;
+
 fn temp_root() -> std::path::PathBuf {
     sage_test_support::test_paths::temp_dir()
+}
+
+fn scratch_dir(prefix: &str) -> TestTempDir {
+    let dir = TestTempDir::unique_in(&temp_root(), prefix);
+    std::fs::create_dir_all(&dir).expect("create root");
+    dir
 }
 
 #[test]
@@ -56,8 +64,8 @@ fn characterisation_distinguishes_tested_newer_and_earlier_admitted_versions() {
     std::fs::remove_dir_all(dir).expect("cleanup");
 }
 
-fn curated_registry_snapshot(root: &TempRoot, version: &str) -> CapabilitySnapshotV1 {
-    let shim = root.0.join("npm").join("opencode.cmd");
+fn curated_registry_snapshot(root: &Path, version: &str) -> CapabilitySnapshotV1 {
+    let shim = root.join("npm").join("opencode.cmd");
     let registry = crate::service::registry::BindingRegistry::new_with_opencode_for_test(
         sage_binding_codex::CodexBindingRegistration::unavailable_for_test(),
         OpenCodeBindingRegistration::admitted_for_test(&shim, version),
@@ -72,9 +80,7 @@ fn curated_registry_snapshot(root: &TempRoot, version: &str) -> CapabilitySnapsh
 
 #[test]
 fn the_negotiated_opencode_surface_matches_the_curated_registry_snapshot() {
-    let characterised =
-        TempRoot(temp_root().join(format!("sage-opencode-agree-{}", uuid::Uuid::new_v4())));
-    std::fs::create_dir_all(&characterised.0).expect("create root");
+    let characterised = scratch_dir("sage-opencode-agree");
     let observed = ready_runtime(
         &characterised,
         7,
@@ -87,9 +93,7 @@ fn the_negotiated_opencode_surface_matches_the_curated_registry_snapshot() {
         curated_registry_snapshot(&characterised, OPENCODE_OBSERVED_VERSION)
     );
 
-    let uncharacterised =
-        TempRoot(temp_root().join(format!("sage-opencode-agree-next-{}", uuid::Uuid::new_v4())));
-    std::fs::create_dir_all(&uncharacterised.0).expect("create root");
+    let uncharacterised = scratch_dir("sage-opencode-agree-next");
     let next = ready_runtime(&uncharacterised, 8, "opencode-agree-next", "1.18.22");
 
     assert_eq!(
@@ -101,12 +105,8 @@ fn the_negotiated_opencode_surface_matches_the_curated_registry_snapshot() {
 #[test]
 fn advertised_access_policies_drive_permission_wire_outcomes() {
     use sage_acp_protocol::access_mode::SessionAccessMode;
-    let root = TempRoot(temp_root().join(format!(
-        "sage-opencode-admitted-policy-{}",
-        uuid::Uuid::new_v4()
-    )));
-    std::fs::create_dir_all(&root.0).unwrap();
-    let target = root.0.join("file.txt");
+    let root = scratch_dir("sage-opencode-admitted-policy");
+    let target = root.join("file.txt");
     std::fs::write(&target, "before").unwrap();
     for capability in crate::service::registry::access::access_modes(
         "opencode-acp",

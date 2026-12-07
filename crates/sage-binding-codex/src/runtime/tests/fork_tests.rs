@@ -97,7 +97,7 @@ fn a_fork_response_replays_into_a_typed_native_session() {
                     {"id":"turn-1","status":"completed","items":[]}
                 ]}),
             ),
-            &Mapper,
+            &MAPPER,
         )
         .expect("fork response");
     assert!(matches!(batch.events(), [AdapterEvent::IgnoredLate]));
@@ -125,7 +125,7 @@ fn an_error_a_foreign_lineage_or_a_self_fork_is_rejected() {
         let (id, _) = fork_request(&mut runtime);
         let mut answer = answer;
         answer["id"] = json!(id);
-        runtime.ingest(&frame(answer), &Mapper).expect("settled");
+        runtime.ingest(&frame(answer), &MAPPER).expect("settled");
         assert_eq!(
             runtime.take_native_rpc_reply(),
             Some(NativeRpcReply::Rejected)
@@ -218,7 +218,7 @@ fn replay_captured_fork(runtime: &mut CodexRuntime) -> Vec<AdapterEvent> {
             frame["id"] = json!(id);
         }
         let batch = runtime
-            .ingest(&super::frame(frame.clone()), &Mapper)
+            .ingest(&super::frame(frame.clone()), &MAPPER)
             .unwrap_or_else(|error| panic!("captured post-fork frame {frame} failed: {error:?}"));
         events.extend(batch.events().iter().cloned());
         assert!(batch.egress().is_empty());
@@ -262,7 +262,7 @@ fn the_captured_post_fork_frames_leave_the_parent_runtime_bound_and_idle() {
             &frame(json!({"method":"thread/status/changed","params":{
                 "threadId":CAPTURED_FORK,"status":{"type":"systemError"}
             }})),
-            &Mapper,
+            &MAPPER,
         )
         .expect("late fork frame");
     assert!(matches!(late.events(), [AdapterEvent::IgnoredLate]));
@@ -297,7 +297,7 @@ fn a_fork_thread_is_released_with_the_captured_unsubscribe_and_never_the_parent(
         .expect("captured unsubscribe answer")
         .1;
     answer["id"] = json!(id);
-    let batch = runtime.ingest(&frame(answer), &Mapper).expect("released");
+    let batch = runtime.ingest(&frame(answer), &MAPPER).expect("released");
     assert!(matches!(batch.events(), [AdapterEvent::IgnoredLate]));
     assert_eq!(
         runtime.take_native_rpc_reply(),
@@ -320,7 +320,7 @@ fn unreleased_forks_are_capped_per_parent_runtime() {
                     id,
                     json!({"id":format!("thread-fork-{index}"),"forkedFromId":"thread-1"}),
                 ),
-                &Mapper,
+                &MAPPER,
             )
             .expect("fork");
         runtime.take_native_rpc_reply();
@@ -335,7 +335,7 @@ fn unreleased_forks_are_capped_per_parent_runtime() {
     runtime
         .ingest(
             &frame(json!({"id":id,"result":{"status":"unsubscribed"}})),
-            &Mapper,
+            &MAPPER,
         )
         .unwrap();
     assert!(
@@ -364,7 +364,7 @@ fn a_release_refused_during_a_turn_is_written_once_the_runtime_is_idle() {
             &frame(json!({"method":"turn/completed","params":{
                 "threadId":"thread-1","turn":{"id":"turn-1","status":"completed","items":[]}
             }})),
-            &Mapper,
+            &MAPPER,
         )
         .expect("turn completes");
     let egress = runtime.deferred_fork_release().unwrap().expect("deferred");
@@ -380,7 +380,7 @@ fn a_release_refused_during_a_turn_is_written_once_the_runtime_is_idle() {
         "a background release never holds the RPC slot of a user command"
     );
     runtime
-        .ingest(&frame(json!({"id":id,"result":{}})), &Mapper)
+        .ingest(&frame(json!({"id":id,"result":{}})), &MAPPER)
         .expect("released");
     assert_eq!(runtime.take_native_rpc_reply(), None);
     assert!(runtime.deferred_fork_release().unwrap().is_none());
@@ -389,7 +389,7 @@ fn a_release_refused_during_a_turn_is_written_once_the_runtime_is_idle() {
         json!({"method":"thread/status/changed","params":{"threadId":CAPTURED_FORK,"status":{"type":"notLoaded"}}}),
         json!({"method":"thread/deleted","params":{"threadId":CAPTURED_FORK}}),
     ] {
-        let batch = runtime.ingest(&frame(late), &Mapper).expect("absorbed");
+        let batch = runtime.ingest(&frame(late), &MAPPER).expect("absorbed");
         assert!(matches!(batch.events(), [AdapterEvent::IgnoredLate]));
     }
 }
@@ -406,7 +406,7 @@ fn a_committed_fork_unsubscribes_and_a_full_ledger_is_a_capacity_refusal() {
                     id,
                     json!({"id":format!("thread-fork-{index}"),"forkedFromId":"thread-1"}),
                 ),
-                &Mapper,
+                &MAPPER,
             )
             .unwrap();
         runtime.take_native_rpc_reply();
@@ -431,7 +431,7 @@ fn forks(runtime: &mut CodexRuntime, count: usize) -> Vec<ExternalId> {
                         id,
                         json!({"id":format!("thread-fork-{index}"),"forkedFromId":"thread-1"}),
                     ),
-                    &Mapper,
+                    &MAPPER,
                 )
                 .expect("fork");
             runtime.take_native_rpc_reply();
@@ -446,7 +446,7 @@ fn complete_turn(runtime: &mut CodexRuntime) {
             &frame(json!({"method":"turn/completed","params":{
                 "threadId":"thread-1","turn":{"id":"turn-1","status":"completed","items":[]}
             }})),
-            &Mapper,
+            &MAPPER,
         )
         .expect("turn completes");
 }
@@ -468,7 +468,7 @@ fn refuse(runtime: &mut CodexRuntime, id: u64) {
     runtime
         .ingest(
             &frame(json!({"id":id,"error":{"code":-32600,"message":"busy"}})),
-            &Mapper,
+            &MAPPER,
         )
         .expect("refused");
 }
@@ -495,7 +495,7 @@ fn a_foreground_release_that_meets_a_background_release_is_wanted_and_answered()
         Some(NativeRpcReply::Released)
     );
     runtime
-        .ingest(&frame(json!({"id":background,"result":{}})), &Mapper)
+        .ingest(&frame(json!({"id":background,"result":{}})), &MAPPER)
         .expect("first released");
     let (_, request) = written_background(&mut runtime);
     assert_eq!(request["method"], "thread/unsubscribe");

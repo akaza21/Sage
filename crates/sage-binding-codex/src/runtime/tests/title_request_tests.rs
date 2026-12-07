@@ -18,7 +18,7 @@ fn request(runtime: &mut CodexRuntime) -> Value {
 }
 
 fn absorb(runtime: &mut CodexRuntime, event: Value) {
-    let batch = runtime.ingest(&frame(event.clone()), &Mapper).unwrap();
+    let batch = runtime.ingest(&frame(event.clone()), &MAPPER).unwrap();
     assert!(
         matches!(batch.events(), [AdapterEvent::Absorbed]),
         "temporary event leaked: {event}"
@@ -327,7 +327,7 @@ fn title_effort_uses_the_actual_models_capabilities_and_rejection_stays_local() 
         runtime.ingest(&frame(json!({"id":id,"result":{"data":[{
             "id":model,"model":model,"displayName":"Title model","isDefault":true,"hidden":false,
             "supportedReasoningEfforts":efforts.iter().map(|e| json!({"reasoningEffort":e,"description":"Supported"})).collect::<Vec<_>>()
-        }],"nextCursor":null}})), &Mapper).unwrap();
+        }],"nextCursor":null}})), &MAPPER).unwrap();
         runtime.start_title("bounded input").unwrap();
         let config = request(&mut runtime);
         absorb(

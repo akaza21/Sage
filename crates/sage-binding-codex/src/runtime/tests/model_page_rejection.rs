@@ -44,7 +44,7 @@ fn invalid_catalog_discard_requires_exact_pending_read_only_response() {
             &frame(json!({
                 "id":prompt_id,"result":{"turn":{"id":"turn-discard"}}
             })),
-            &Mapper,
+            &MAPPER,
         )
         .unwrap();
     assert!(matches!(
@@ -74,7 +74,7 @@ pub(super) fn runtime_waiting_for_effort_page(partial: bool) -> (CodexRuntime, u
                     "defaultReasoningEffort":"high","supportedReasoningEfforts":[
                         {"reasoningEffort":"high","description":"Deep"}]}],"nextCursor":"second"
             }})),
-            &Mapper,
+            &MAPPER,
         )
         .unwrap();
     assert!(matches!(batch.events(), [AdapterEvent::Models { models, .. }] if models.len() == 1));
@@ -99,7 +99,7 @@ pub(super) fn assert_invalid_model_page_is_ignored(
     let config = runtime.session_config();
     let catalog_size = (runtime.model_catalog_entries, runtime.model_catalog_bytes);
     let batch = runtime
-        .ingest(&frame(json!({"id":list_id,"result":result})), &Mapper)
+        .ingest(&frame(json!({"id":list_id,"result":result})), &MAPPER)
         .expect("invalid catalog page is nonfatal");
     assert!(matches!(batch.events(), [AdapterEvent::IgnoredLate]));
     assert!(batch.egress().is_empty());

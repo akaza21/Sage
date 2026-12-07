@@ -29,7 +29,7 @@ fn stopped_turns_persist_cancelled_plans_with_their_entries_intact() {
             ]
         }});
         let IngressDisposition::Events(events) = adapter
-            .ingest(&serde_json::to_vec(&plan).unwrap(), &Mapper)
+            .ingest(&serde_json::to_vec(&plan).unwrap(), &MAPPER)
             .unwrap()
         else {
             panic!("expected the initial plan");
@@ -49,7 +49,7 @@ fn stopped_turns_persist_cancelled_plans_with_their_entries_intact() {
             "threadId":"thread-1","turn":{"id":"turn-1","status":status}
         }});
         let IngressDisposition::Events(events) = adapter
-            .ingest(&serde_json::to_vec(&terminal).unwrap(), &Mapper)
+            .ingest(&serde_json::to_vec(&terminal).unwrap(), &MAPPER)
             .unwrap()
         else {
             panic!("expected the terminal turn");

@@ -26,7 +26,7 @@ fn hydrated() -> CodexRuntime {
     ready_with_reported_config(&mut runtime, Some("fixture-model"), Some("medium"));
     let list_id = request_id(&runtime.model_config_hydration().unwrap().unwrap());
     runtime
-        .ingest(&frame(json!({"id":list_id,"result":catalogue()})), &Mapper)
+        .ingest(&frame(json!({"id":list_id,"result":catalogue()})), &MAPPER)
         .unwrap();
     runtime
 }
@@ -152,7 +152,7 @@ fn a_picked_model_without_the_current_effort_takes_its_own_default() {
     catalogue["data"][1]["supportedReasoningEfforts"] =
         json!([{"reasoningEffort":"low","description":"Quick"}]);
     runtime
-        .ingest(&frame(json!({"id":list_id,"result":catalogue})), &Mapper)
+        .ingest(&frame(json!({"id":list_id,"result":catalogue})), &MAPPER)
         .unwrap();
     runtime
         .configure(&pick("model", "fixture-model-deep"))
@@ -171,7 +171,7 @@ fn a_thread_on_an_unlisted_model_offers_its_own_model_beside_the_listed_ones() {
     ready_with_reported_config(&mut runtime, Some("hidden-model"), Some("medium"));
     let list_id = request_id(&runtime.model_config_hydration().unwrap().unwrap());
     runtime
-        .ingest(&frame(json!({"id":list_id,"result":catalogue()})), &Mapper)
+        .ingest(&frame(json!({"id":list_id,"result":catalogue()})), &MAPPER)
         .unwrap();
     let config = serde_json::to_value(runtime.session_config().unwrap()).unwrap();
     let model = option(&config, "model");
@@ -190,7 +190,7 @@ fn a_thread_on_an_unlisted_model_offers_its_own_model_beside_the_listed_ones() {
     ready_with_reported_config(&mut runtime, Some("hidden-model"), Some("medium"));
     let list_id = request_id(&runtime.model_config_hydration().unwrap().unwrap());
     runtime
-        .ingest(&frame(json!({"id":list_id,"result":catalogue()})), &Mapper)
+        .ingest(&frame(json!({"id":list_id,"result":catalogue()})), &MAPPER)
         .unwrap();
     runtime.configure(&pick("model", "fixture-model")).unwrap();
     let config = serde_json::to_value(runtime.session_config().unwrap()).unwrap();
@@ -218,7 +218,7 @@ fn switching_to_a_model_always_sends_an_effort_that_model_offers() {
             {"reasoningEffort":"high","description":"Deep"}
         ]);
         runtime
-            .ingest(&frame(json!({"id":list_id,"result":catalogue})), &Mapper)
+            .ingest(&frame(json!({"id":list_id,"result":catalogue})), &MAPPER)
             .unwrap();
         runtime
             .configure(&pick("model", "fixture-model-deep"))
@@ -240,7 +240,7 @@ fn a_reported_thread_settings_change_replaces_the_picked_model() {
     runtime
         .ingest(
             &frame(settings_updated("thread-1", "fixture-model", "high")),
-            &Mapper,
+            &MAPPER,
         )
         .unwrap();
     let config = serde_json::to_value(runtime.session_config().unwrap()).unwrap();
@@ -265,7 +265,7 @@ fn the_config_is_hydrating_until_every_listed_page_is_answered() {
     let mut first = catalogue();
     first["nextCursor"] = json!("page-2");
     let batch = runtime
-        .ingest(&frame(json!({"id":list_id,"result":first})), &Mapper)
+        .ingest(&frame(json!({"id":list_id,"result":first})), &MAPPER)
         .unwrap();
     assert!(runtime.config_hydrating());
     assert_eq!(
@@ -281,7 +281,7 @@ fn the_config_is_hydrating_until_every_listed_page_is_answered() {
     runtime
         .ingest(
             &frame(json!({"id":next,"error":{"code":-32601,"message":"Method not found"}})),
-            &Mapper,
+            &MAPPER,
         )
         .unwrap();
     assert!(!runtime.config_hydrating());

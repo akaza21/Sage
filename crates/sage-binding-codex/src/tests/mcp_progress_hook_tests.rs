@@ -29,7 +29,7 @@ fn running_adapter() -> CodexAdapter {
             &frame(json!({"method":"turn/started","params":{
                 "threadId":"thread-1","turn":{"id":"turn-1","status":"inProgress"}
             }})),
-            &Mapper,
+            &MAPPER,
         )
         .unwrap();
     adapter
@@ -89,7 +89,7 @@ fn mcp_progress_restates_the_running_call_with_only_its_latest_line() {
     let started = adapter
         .ingest(
             &mcp_item("item/started", "inProgress", Value::Null),
-            &Mapper,
+            &MAPPER,
         )
         .unwrap();
     assert_eq!(
@@ -107,7 +107,7 @@ fn mcp_progress_restates_the_running_call_with_only_its_latest_line() {
         "Indexed 2 of 3 pages",
         "Indexed 3 of 3 pages",
     ] {
-        let update = adapter.ingest(&progress("mcp-1", line), &Mapper).unwrap();
+        let update = adapter.ingest(&progress("mcp-1", line), &MAPPER).unwrap();
         assert_eq!(
             item_update(update),
             (
@@ -121,7 +121,7 @@ fn mcp_progress_restates_the_running_call_with_only_its_latest_line() {
     }
     assert_eq!(
         adapter
-            .ingest(&progress("mcp-1", "Indexed 3 of 3 pages"), &Mapper)
+            .ingest(&progress("mcp-1", "Indexed 3 of 3 pages"), &MAPPER)
             .unwrap(),
         IngressDisposition::IgnoredLate,
         "an unchanged line has nothing to restate"
@@ -129,7 +129,7 @@ fn mcp_progress_restates_the_running_call_with_only_its_latest_line() {
 
     let result = json!({"content":[{"type":"text","text":"3 matches"}]});
     let completed = adapter
-        .ingest(&mcp_item("item/completed", "completed", result), &Mapper)
+        .ingest(&mcp_item("item/completed", "completed", result), &MAPPER)
         .unwrap();
     assert_eq!(
         item_update(completed),
@@ -149,24 +149,24 @@ fn mcp_progress_after_completion_or_for_an_unknown_call_is_ignored() {
     adapter
         .ingest(
             &mcp_item("item/started", "inProgress", Value::Null),
-            &Mapper,
+            &MAPPER,
         )
         .unwrap();
     adapter
         .ingest(
             &mcp_item("item/completed", "completed", json!({"content":[]})),
-            &Mapper,
+            &MAPPER,
         )
         .unwrap();
     assert_eq!(
         adapter
-            .ingest(&progress("mcp-1", "late line"), &Mapper)
+            .ingest(&progress("mcp-1", "late line"), &MAPPER)
             .unwrap(),
         IngressDisposition::IgnoredLate
     );
     assert_eq!(
         adapter
-            .ingest(&progress("mcp-unknown", "orphan line"), &Mapper)
+            .ingest(&progress("mcp-unknown", "orphan line"), &MAPPER)
             .unwrap(),
         IngressDisposition::IgnoredLate
     );
@@ -178,21 +178,21 @@ fn mcp_progress_of_a_finished_turn_is_ignored_and_a_foreign_or_malformed_one_is_
     adapter
         .ingest(
             &mcp_item("item/started", "inProgress", Value::Null),
-            &Mapper,
+            &MAPPER,
         )
         .unwrap();
     let foreign = frame(json!({"method":"item/mcpToolCall/progress","params":{
         "threadId":"thread-1","turnId":"turn-other","itemId":"mcp-1","message":"x"
     }}));
     assert_eq!(
-        refusal(adapter.ingest(&foreign, &Mapper)),
+        refusal(adapter.ingest(&foreign, &MAPPER)),
         Some(IngressError::Identity)
     );
     let missing_message = frame(json!({"method":"item/mcpToolCall/progress","params":{
         "threadId":"thread-1","turnId":"turn-1","itemId":"mcp-1"
     }}));
     assert_eq!(
-        refusal(adapter.ingest(&missing_message, &Mapper)),
+        refusal(adapter.ingest(&missing_message, &MAPPER)),
         Some(IngressError::Malformed)
     );
 
@@ -201,12 +201,12 @@ fn mcp_progress_of_a_finished_turn_is_ignored_and_a_foreign_or_malformed_one_is_
             &frame(json!({"method":"turn/completed","params":{
                 "threadId":"thread-1","turn":{"id":"turn-1","status":"interrupted"}
             }})),
-            &Mapper,
+            &MAPPER,
         )
         .unwrap();
     assert_eq!(
         adapter
-            .ingest(&progress("mcp-1", "after the turn"), &Mapper)
+            .ingest(&progress("mcp-1", "after the turn"), &MAPPER)
             .unwrap(),
         IngressDisposition::IgnoredLate
     );
@@ -218,11 +218,11 @@ fn mcp_progress_line_is_redacted_and_byte_capped() {
     adapter
         .ingest(
             &mcp_item("item/started", "inProgress", Value::Null),
-            &Mapper,
+            &MAPPER,
         )
         .unwrap();
     let update = adapter
-        .ingest(&progress("mcp-1", "using sk-live-secret\nnow"), &Mapper)
+        .ingest(&progress("mcp-1", "using sk-live-secret\nnow"), &MAPPER)
         .unwrap();
     assert_eq!(
         item_update(update).3.as_deref(),
@@ -230,7 +230,7 @@ fn mcp_progress_line_is_redacted_and_byte_capped() {
     );
 
     let update = adapter
-        .ingest(&progress("mcp-1", &"p".repeat(64 * 1024)), &Mapper)
+        .ingest(&progress("mcp-1", &"p".repeat(64 * 1024)), &MAPPER)
         .unwrap();
     let line = item_update(update).3.unwrap();
     assert!(line.len() <= sage_acp_protocol::intent::TOOL_PROGRESS_BYTES);
@@ -288,7 +288,7 @@ fn a_passing_hook_runs_then_completes_on_one_activity_row() {
     let mut adapter = running_adapter();
     let started = hook_activity(adapter.ingest(
         &hook("hook/started", json!("turn-1"), "running", json!([])),
-        &Mapper,
+        &MAPPER,
     ));
     assert_eq!(started.state, SessionActivityState::Running);
     assert_eq!(
@@ -302,7 +302,7 @@ fn a_passing_hook_runs_then_completes_on_one_activity_row() {
             "completed",
             json!([{"kind":"context","text":"model-only context"}]),
         ),
-        &Mapper,
+        &MAPPER,
     ));
     assert_eq!(completed.id, started.id);
     assert_eq!(completed.state, SessionActivityState::Completed);
@@ -319,7 +319,7 @@ fn a_blocking_hook_completes_with_its_reason_and_a_failed_one_fails() {
             "blocked",
             json!([{"kind":"feedback","text":"rm -rf is not allowed"}]),
         ),
-        &Mapper,
+        &MAPPER,
     ));
     assert_eq!(blocked.state, SessionActivityState::Completed);
     assert_eq!(
@@ -334,7 +334,7 @@ fn a_blocking_hook_completes_with_its_reason_and_a_failed_one_fails() {
             "failed",
             json!([{"kind":"error","text":"hook exited with code 1"}]),
         ),
-        &Mapper,
+        &MAPPER,
     ));
     assert_eq!(failed.state, SessionActivityState::Failed);
     assert_eq!(
@@ -349,12 +349,12 @@ fn a_turnless_hook_is_a_session_activity_without_any_turn() {
     ready(&mut adapter);
     let started = hook_activity(adapter.ingest(
         &hook("hook/started", Value::Null, "running", json!([])),
-        &Mapper,
+        &MAPPER,
     ));
     assert_eq!(started.state, SessionActivityState::Running);
     let completed = hook_activity(adapter.ingest(
         &hook("hook/completed", Value::Null, "stopped", json!([])),
-        &Mapper,
+        &MAPPER,
     ));
     assert_eq!(completed.state, SessionActivityState::Cancelled);
     assert_eq!(
@@ -371,7 +371,7 @@ fn a_hook_with_a_foreign_thread_or_an_invalid_run_is_refused() {
             .unwrap();
     foreign["params"]["threadId"] = json!("thread-other");
     assert_eq!(
-        refusal(adapter.ingest(&frame(foreign), &Mapper)),
+        refusal(adapter.ingest(&frame(foreign), &MAPPER)),
         Some(IngressError::Identity)
     );
 
@@ -387,7 +387,7 @@ fn a_hook_with_a_foreign_thread_or_an_invalid_run_is_refused() {
                 .unwrap();
         invalid["params"]["run"][field] = value;
         assert_eq!(
-            refusal(adapter.ingest(&frame(invalid), &Mapper)),
+            refusal(adapter.ingest(&frame(invalid), &MAPPER)),
             Some(IngressError::Malformed),
             "{field} must be validated"
         );
@@ -395,7 +395,7 @@ fn a_hook_with_a_foreign_thread_or_an_invalid_run_is_refused() {
     assert_eq!(
         refusal(adapter.ingest(
             &hook("hook/started", json!("turn-1"), "completed", json!([])),
-            &Mapper
+            &MAPPER
         )),
         Some(IngressError::Malformed),
         "a started hook must be running"
@@ -403,7 +403,7 @@ fn a_hook_with_a_foreign_thread_or_an_invalid_run_is_refused() {
     assert_eq!(
         refusal(adapter.ingest(
             &hook("hook/completed", json!("turn-1"), "running", json!([])),
-            &Mapper
+            &MAPPER
         )),
         Some(IngressError::Malformed),
         "a completed hook must be terminal"
@@ -421,9 +421,9 @@ fn a_hook_still_running_when_its_turn_ends_is_settled_as_cancelled() {
     let mut adapter = running_adapter();
     let started = hook_activity(adapter.ingest(
         &hook("hook/started", json!("turn-1"), "running", json!([])),
-        &Mapper,
+        &MAPPER,
     ));
-    let IngressDisposition::Events(events) = adapter.ingest(&turn_completed(), &Mapper).unwrap()
+    let IngressDisposition::Events(events) = adapter.ingest(&turn_completed(), &MAPPER).unwrap()
     else {
         panic!("the turn terminal must be projected")
     };
@@ -447,13 +447,13 @@ fn a_hook_that_settles_after_its_turn_ended_names_that_previous_turn() {
     let mut adapter = running_adapter();
     let started = hook_activity(adapter.ingest(
         &hook("hook/started", json!("turn-1"), "running", json!([])),
-        &Mapper,
+        &MAPPER,
     ));
     assert!(!started.in_previous_turn, "a hook of the running Turn");
-    adapter.ingest(&turn_completed(), &Mapper).unwrap();
+    adapter.ingest(&turn_completed(), &MAPPER).unwrap();
     let late = hook_activity(adapter.ingest(
         &hook("hook/completed", json!("turn-1"), "completed", json!([])),
-        &Mapper,
+        &MAPPER,
     ));
     assert_eq!(late.id, started.id);
     assert!(
@@ -462,7 +462,7 @@ fn a_hook_that_settles_after_its_turn_ended_names_that_previous_turn() {
     );
     let turnless = hook_activity(adapter.ingest(
         &hook("hook/started", Value::Null, "running", json!([])),
-        &Mapper,
+        &MAPPER,
     ));
     assert!(!turnless.in_previous_turn);
 }
@@ -473,22 +473,22 @@ fn a_completed_or_turnless_hook_is_not_cancelled_when_the_turn_ends() {
     adapter
         .ingest(
             &hook("hook/started", json!("turn-1"), "running", json!([])),
-            &Mapper,
+            &MAPPER,
         )
         .unwrap();
     adapter
         .ingest(
             &hook("hook/completed", json!("turn-1"), "completed", json!([])),
-            &Mapper,
+            &MAPPER,
         )
         .unwrap();
     adapter
         .ingest(
             &hook("hook/started", Value::Null, "running", json!([])),
-            &Mapper,
+            &MAPPER,
         )
         .unwrap();
-    let IngressDisposition::Events(events) = adapter.ingest(&turn_completed(), &Mapper).unwrap()
+    let IngressDisposition::Events(events) = adapter.ingest(&turn_completed(), &MAPPER).unwrap()
     else {
         panic!("the turn terminal must be projected")
     };
@@ -509,7 +509,7 @@ fn hook_text_is_redacted_before_it_is_shown() {
             json!([{"kind":"error","text":
                 "cannot read /home/someone/.ssh/id_ed25519 using token sk-live-abcdef0123456789"}]),
         ),
-        &Mapper,
+        &MAPPER,
     ));
     let line = failed.progress.expect("the failure says why");
     let line = line.as_str();
@@ -524,11 +524,11 @@ fn running_mcp_calls_are_cleared_when_the_turn_ends() {
     adapter
         .ingest(
             &mcp_item("item/started", "inProgress", Value::Null),
-            &Mapper,
+            &MAPPER,
         )
         .unwrap();
     assert_eq!(adapter.running_mcp_tool_count(), 1);
-    adapter.ingest(&turn_completed(), &Mapper).unwrap();
+    adapter.ingest(&turn_completed(), &MAPPER).unwrap();
     assert_eq!(adapter.running_mcp_tool_count(), 0);
 }
 
@@ -545,14 +545,14 @@ fn the_oldest_running_mcp_call_is_forgotten_beyond_the_cap() {
                         "server":"docs","tool":"search","status":"inProgress",
                         "arguments":{},"result":null,"error":null}
                 }})),
-                &Mapper,
+                &MAPPER,
             )
             .unwrap();
     }
     assert_eq!(adapter.running_mcp_tool_count(), cap);
     assert_eq!(
         adapter
-            .ingest(&progress("mcp-0", "late for the oldest"), &Mapper)
+            .ingest(&progress("mcp-0", "late for the oldest"), &MAPPER)
             .unwrap(),
         IngressDisposition::IgnoredLate,
         "the evicted oldest call is unknown"
@@ -561,7 +561,7 @@ fn the_oldest_running_mcp_call_is_forgotten_beyond_the_cap() {
     assert_eq!(
         item_update(
             adapter
-                .ingest(&progress(&newest, "still tracked"), &Mapper)
+                .ingest(&progress(&newest, "still tracked"), &MAPPER)
                 .unwrap()
         )
         .3,
@@ -585,7 +585,7 @@ fn a_hook_run_from_a_newer_codex_is_still_shown() {
         "entries".into(),
         json!([{"kind":"notice","text":"New entry kind"}]),
     );
-    let Ok(IngressDisposition::Events(events)) = adapter.ingest(&frame(newer), &Mapper) else {
+    let Ok(IngressDisposition::Events(events)) = adapter.ingest(&frame(newer), &MAPPER) else {
         panic!("a newer hook run is shown, not refused")
     };
     let [

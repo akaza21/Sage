@@ -9,7 +9,7 @@ fn non_native_browse_request_aliases_fail_closed() {
             "tool":tool,"arguments":{"url":"http://127.0.0.1:43124/proof"}
         }});
         assert!(matches!(
-            runtime.ingest(&serde_json::to_vec(&request).unwrap(), &Mapper),
+            runtime.ingest(&serde_json::to_vec(&request).unwrap(), &MAPPER),
             Err(AdapterError::Ingress(
                 IngressError::UnsupportedServerRequest
             ))
@@ -28,7 +28,7 @@ fn non_native_browse_item_aliases_fail_closed() {
             }
         }});
         assert!(matches!(
-            runtime.ingest(&serde_json::to_vec(&item).unwrap(), &Mapper),
+            runtime.ingest(&serde_json::to_vec(&item).unwrap(), &MAPPER),
             Err(AdapterError::Ingress(
                 IngressError::UnsupportedServerRequest
             ))
@@ -44,7 +44,7 @@ fn active_runtime(client_id: &str) -> CodexAdapter {
         "threadId":"thread-1","turn":{"id":"turn-1","status":"inProgress"}
     }});
     runtime
-        .ingest(&serde_json::to_vec(&started).unwrap(), &Mapper)
+        .ingest(&serde_json::to_vec(&started).unwrap(), &MAPPER)
         .unwrap();
     runtime
 }

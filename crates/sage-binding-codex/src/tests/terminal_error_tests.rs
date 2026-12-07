@@ -12,7 +12,7 @@ fn running_adapter() -> CodexAdapter {
                 "threadId":"thread-1","turn":{"id":"turn-1","status":"inProgress"}
             }}))
             .unwrap(),
-            &Mapper,
+            &MAPPER,
         )
         .unwrap();
     adapter
@@ -40,13 +40,13 @@ fn full_unretried_error_ledger_keeps_accepting_errors_and_preserves_completion()
         for index in 0..sage_core::limits::LIMITS.wire.items_per_turn {
             let message = format!("Fatal cause {index}");
             assert!(matches!(
-                adapter.ingest(&error_notification(&message, false), &Mapper).unwrap(),
+                adapter.ingest(&error_notification(&message, false), &MAPPER).unwrap(),
                 IngressDisposition::Events(events)
                     if matches!(events.as_slice(), [IncomingEvent::Error(_)])
             ));
         }
         assert!(matches!(
-            adapter.ingest(&error_notification("Overflow fatal cause", false), &Mapper).unwrap(),
+            adapter.ingest(&error_notification("Overflow fatal cause", false), &MAPPER).unwrap(),
             IngressDisposition::Events(events)
                 if matches!(events.as_slice(), [IncomingEvent::Error(_)])
         ));
@@ -56,7 +56,7 @@ fn full_unretried_error_ledger_keeps_accepting_errors_and_preserves_completion()
             "Overflow fatal cause"
         };
         let IngressDisposition::Events(events) = adapter
-            .ingest(&completion(json!({"message":message})), &Mapper)
+            .ingest(&completion(json!({"message":message})), &MAPPER)
             .unwrap()
         else {
             panic!()
@@ -83,7 +83,7 @@ fn unretried_error_notification_suppresses_the_matching_terminal_error() {
     let mut adapter = running_adapter();
     let message = "Failed with sk-private at C:\\private\\file.txt";
     let IngressDisposition::Events(events) = adapter
-        .ingest(&error_notification(message, false), &Mapper)
+        .ingest(&error_notification(message, false), &MAPPER)
         .unwrap()
     else {
         panic!()
@@ -92,7 +92,7 @@ fn unretried_error_notification_suppresses_the_matching_terminal_error() {
         IncomingEvent::Error(NormalizedPayload::Error { message, retryable: false, .. })
     ] if message.as_str() == r"Failed with [redacted] at C:\private\file.txt"));
     let frame = completion(json!({"message":message}));
-    let IngressDisposition::Events(events) = adapter.ingest(&frame, &Mapper).unwrap() else {
+    let IngressDisposition::Events(events) = adapter.ingest(&frame, &MAPPER).unwrap() else {
         panic!()
     };
     assert!(matches!(
@@ -103,7 +103,7 @@ fn unretried_error_notification_suppresses_the_matching_terminal_error() {
         }]
     ));
     assert_eq!(
-        adapter.ingest(&frame, &Mapper).unwrap(),
+        adapter.ingest(&frame, &MAPPER).unwrap(),
         IngressDisposition::DuplicateTerminal
     );
 }
@@ -121,10 +121,10 @@ fn retryable_or_distinct_error_notification_preserves_the_terminal_error() {
     ] {
         let mut adapter = running_adapter();
         adapter
-            .ingest(&error_notification(earlier, will_retry), &Mapper)
+            .ingest(&error_notification(earlier, will_retry), &MAPPER)
             .unwrap();
         let IngressDisposition::Events(events) = adapter
-            .ingest(&completion(json!({"message":terminal})), &Mapper)
+            .ingest(&completion(json!({"message":terminal})), &MAPPER)
             .unwrap()
         else {
             panic!()
@@ -150,11 +150,11 @@ fn terminal_error_matches_any_unretried_error_in_the_turn_not_only_the_last() {
     let mut adapter = running_adapter();
     for message in ["First fatal cause", "Second fatal cause"] {
         adapter
-            .ingest(&error_notification(message, false), &Mapper)
+            .ingest(&error_notification(message, false), &MAPPER)
             .unwrap();
     }
     let IngressDisposition::Events(events) = adapter
-        .ingest(&completion(json!({"message":"First fatal cause"})), &Mapper)
+        .ingest(&completion(json!({"message":"First fatal cause"})), &MAPPER)
         .unwrap()
     else {
         panic!()
@@ -172,19 +172,19 @@ fn terminal_error_matches_any_unretried_error_in_the_turn_not_only_the_last() {
 fn previous_turn_error_does_not_suppress_a_new_turns_terminal_error() {
     let mut adapter = running_adapter();
     adapter
-        .ingest(br#"{"id":2,"result":{"turn":{"id":"turn-1"}}}"#, &Mapper)
+        .ingest(br#"{"id":2,"result":{"turn":{"id":"turn-1"}}}"#, &MAPPER)
         .unwrap();
     adapter
-        .ingest(&error_notification("Fatal cause", false), &Mapper)
+        .ingest(&error_notification("Fatal cause", false), &MAPPER)
         .unwrap();
-    adapter.ingest(&completion(Value::Null), &Mapper).unwrap();
+    adapter.ingest(&completion(Value::Null), &MAPPER).unwrap();
     arm_turn(&mut adapter, 3, "client-next-terminal-error");
     adapter
-        .ingest(br#"{"id":3,"result":{"turn":{"id":"turn-2"}}}"#, &Mapper)
+        .ingest(br#"{"id":3,"result":{"turn":{"id":"turn-2"}}}"#, &MAPPER)
         .unwrap();
     let IngressDisposition::Events(events) = adapter.ingest(
         br#"{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-2","status":"failed","error":{"message":"Fatal cause"}}}}"#,
-        &Mapper,
+        &MAPPER,
     ).unwrap() else {
         panic!()
     };
@@ -207,7 +207,7 @@ fn previous_turn_error_does_not_suppress_a_new_turns_terminal_error() {
 fn terminal_only_error_is_sanitized_before_the_failed_turn_and_duplicate_is_absorbed() {
     let mut adapter = running_adapter();
     let frame = completion(json!({"message":"Failed with sk-private at C:\\private\\file.txt"}));
-    let IngressDisposition::Events(events) = adapter.ingest(&frame, &Mapper).unwrap() else {
+    let IngressDisposition::Events(events) = adapter.ingest(&frame, &MAPPER).unwrap() else {
         panic!()
     };
     assert!(matches!(events.as_slice(), [
@@ -215,7 +215,7 @@ fn terminal_only_error_is_sanitized_before_the_failed_turn_and_duplicate_is_abso
         IncomingEvent::Turn { state: TurnState::Failed, .. }
     ] if code.as_str() == "codex" && message.as_str() == r"Failed with [redacted] at C:\private\file.txt"));
     assert_eq!(
-        adapter.ingest(&frame, &Mapper).unwrap(),
+        adapter.ingest(&frame, &MAPPER).unwrap(),
         IngressDisposition::DuplicateTerminal
     );
 }
@@ -229,9 +229,9 @@ fn malformed_or_oversized_terminal_error_does_not_settle_the_turn() {
         json!({"message":"x".repeat(sage_core::limits::LIMITS.wire.error_bytes as usize + 1)}),
     ] {
         let mut adapter = running_adapter();
-        assert!(adapter.ingest(&completion(error), &Mapper).is_err());
+        assert!(adapter.ingest(&completion(error), &MAPPER).is_err());
         assert!(
-            matches!(adapter.ingest(&completion(Value::Null), &Mapper).unwrap(), IngressDisposition::Events(events) if matches!(events.as_slice(), [IncomingEvent::Turn { state: TurnState::Failed, .. }]))
+            matches!(adapter.ingest(&completion(Value::Null), &MAPPER).unwrap(), IngressDisposition::Events(events) if matches!(events.as_slice(), [IncomingEvent::Turn { state: TurnState::Failed, .. }]))
         );
     }
 }
@@ -250,7 +250,7 @@ fn absent_or_null_terminal_error_does_not_invent_an_error_item() {
             )
             .unwrap();
             assert!(
-                matches!(adapter.ingest(&frame, &Mapper).unwrap(), IngressDisposition::Events(events) if matches!(events.as_slice(), [IncomingEvent::Turn { .. }]))
+                matches!(adapter.ingest(&frame, &MAPPER).unwrap(), IngressDisposition::Events(events) if matches!(events.as_slice(), [IncomingEvent::Turn { .. }]))
             );
         }
     }
@@ -268,7 +268,7 @@ fn an_interrupt_sage_never_wrote_leaves_the_codex_stop_interrupted() {
     let mut adapter = running_adapter();
     adapter.cancel(3).unwrap();
     adapter.reject_before_write(3).unwrap();
-    let IngressDisposition::Events(events) = adapter.ingest(&interrupted(), &Mapper).unwrap()
+    let IngressDisposition::Events(events) = adapter.ingest(&interrupted(), &MAPPER).unwrap()
     else {
         panic!()
     };

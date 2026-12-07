@@ -19,7 +19,7 @@ fn answer(runtime: &mut CodexRuntime, id: u64, body: Value) -> Option<NativeRpcR
         .as_object_mut()
         .unwrap()
         .extend(body.as_object().unwrap().clone());
-    let batch = runtime.ingest(&frame(reply), &Mapper).unwrap();
+    let batch = runtime.ingest(&frame(reply), &MAPPER).unwrap();
     assert!(matches!(batch.events(), [AdapterEvent::IgnoredLate]));
     runtime.take_native_rpc_reply()
 }

@@ -5,14 +5,14 @@ use sage_acp_protocol::intent::session_event::{
 
 fn notify(runtime: &mut CodexRuntime, method: &str, params: Value) -> Vec<AdapterEvent> {
     runtime
-        .ingest(&frame(json!({"method":method,"params":params})), &Mapper)
+        .ingest(&frame(json!({"method":method,"params":params})), &MAPPER)
         .expect("notification")
         .events()
         .to_vec()
 }
 
 fn rejected(runtime: &mut CodexRuntime, method: &str, params: Value) -> AdapterRuntimeError {
-    match runtime.ingest(&frame(json!({"method":method,"params":params})), &Mapper) {
+    match runtime.ingest(&frame(json!({"method":method,"params":params})), &MAPPER) {
         Ok(batch) => panic!("expected a rejection, got {:?}", batch.events()),
         Err(error) => error,
     }
@@ -107,7 +107,7 @@ fn thread_less_notices_before_binding_are_buffered_then_delivered_on_bind() {
     let batch = runtime
         .ingest(
             &frame(json!({"id":request_id(&start),"result":{"thread":{"id":"thread-1"}}})),
-            &Mapper,
+            &MAPPER,
         )
         .unwrap();
     let [AdapterEvent::SessionReady { .. }, notices @ ..] = batch.events() else {

@@ -47,7 +47,7 @@ fn read(runtime: &mut CodexRuntime, opened: Option<&Value>) -> Value {
     .into_iter()
     .find(|frame| frame["id"] == request["id"])
     .expect("the journey answers the read");
-    runtime.ingest(&frame(reply), &Mapper).unwrap();
+    runtime.ingest(&frame(reply), &MAPPER).unwrap();
     request
 }
 
@@ -79,7 +79,7 @@ fn the_skills_journey_lists_enabled_skills_and_reloads_them_after_a_change() {
         .into_iter()
         .find(|frame| frame["method"] == "skills/changed")
         .expect("Codex says the skills changed");
-    runtime.ingest(&frame(changed), &Mapper).unwrap();
+    runtime.ingest(&frame(changed), &MAPPER).unwrap();
     let reload = read(&mut runtime, Some(&first));
     assert_eq!(reload["params"]["forceReload"], true);
     assert_eq!(skills(&runtime), ["pdf", LONG, "changelog"]);

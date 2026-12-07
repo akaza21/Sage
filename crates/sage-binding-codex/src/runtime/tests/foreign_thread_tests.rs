@@ -13,7 +13,7 @@ fn an_elicitation_for_a_foreign_thread_is_refused_and_the_session_stays_alive() 
                     "requestedSchema":{"type":"object","properties":{}}
                 }}),
             ),
-            &Mapper,
+            &MAPPER,
         )
         .expect("a foreign elicitation must not tear the runtime down");
     let [reply] = batch.egress() else {
@@ -35,7 +35,7 @@ fn an_elicitation_for_a_foreign_thread_is_refused_and_the_session_stays_alive() 
             &frame(json!({"method":"turn/completed","params":{
                 "threadId":"thread-1","turn":{"id":"turn-1","status":"completed"}
             }})),
-            &Mapper,
+            &MAPPER,
         )
         .unwrap();
     assert!(matches!(

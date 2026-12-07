@@ -85,7 +85,7 @@ fn review_capacity_suppresses_new_notices_without_evicting_completed_ids() {
     runtime
         .ingest(
             &frame(json!({"id":request_id(&prompt),"result":{"turn":{"id":"turn-2"}}})),
-            &Mapper,
+            &MAPPER,
         )
         .unwrap();
     one_notice(&complete_review(&mut runtime, "turn-2", "review-0"));

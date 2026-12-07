@@ -1,18 +1,11 @@
 use serde_json::{Value, json};
 
-use super::{
-    profile::profile_for,
-    translator::{AdapterEvent, ResourceMapper, StandardAcpTranslator},
+use sage_acp_core::adapter::NoResources;
+use sage_acp_protocol::intent::NormalizedPayload;
+use sage_binding_acp::{
+    profile_for,
+    translator::{AdapterEvent, StandardAcpTranslator},
 };
-use sage_acp_protocol::intent::{NormalizedPayload, SafeResourceRef, UnavailableResourceReason};
-
-struct NoResources;
-
-impl ResourceMapper for NoResources {
-    fn map_existing(&self, _: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
-        Err(UnavailableResourceReason::Foreign)
-    }
-}
 
 fn translator() -> StandardAcpTranslator {
     StandardAcpTranslator::new(profile_for("opencode").unwrap(), "session-1").unwrap()

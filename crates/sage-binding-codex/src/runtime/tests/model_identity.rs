@@ -16,7 +16,7 @@ fn effort_reset_metadata_is_absent_without_an_advertised_catalog_default() {
                 &frame(json!({"id":request_id(&start),"result":{
                     "thread":{"id":"thread-1"},"model":"actual","reasoningEffort":"high"
                 }})),
-                &Mapper,
+                &MAPPER,
             )
             .unwrap();
         let list_id = request_id(&runtime.model_config_hydration().unwrap().unwrap());
@@ -30,7 +30,7 @@ fn effort_reset_metadata_is_absent_without_an_advertised_catalog_default() {
         runtime
             .ingest(
                 &frame(json!({"id":list_id,"result":{"data":[model],"nextCursor":null}})),
-                &Mapper,
+                &MAPPER,
             )
             .unwrap();
         let wire = serde_json::to_value(runtime.session_config().unwrap()).unwrap();
@@ -74,7 +74,7 @@ fn oversized_combined_config_preserves_identity_through_native_config_channel() 
                 &frame(json!({"id":request_id(&start),"result":{
                     "thread":{"id":"thread-1"},"model":"actual","reasoningEffort":"effort-0"
                 }})),
-                &Mapper,
+                &MAPPER,
             )
             .unwrap();
         let list_id = request_id(&runtime.model_config_hydration().unwrap().unwrap());
@@ -91,7 +91,7 @@ fn oversized_combined_config_preserves_identity_through_native_config_channel() 
                 "id":"actual","displayName":name,
                 "supportedReasoningEfforts":efforts
             }],"nextCursor":null}})),
-                &Mapper,
+                &MAPPER,
             )
             .unwrap();
         let snapshot = serde_json::to_value(channel.live_snapshot(&owner).unwrap()).unwrap();
@@ -132,7 +132,7 @@ fn confirmed_effort_survives_failed_or_unusable_catalog_hydration() {
                 &frame(json!({"id":request_id(&start),"result":{
                     "thread":{"id":"thread-1"},"model":"actual","reasoningEffort":"high"
                 }})),
-                &Mapper,
+                &MAPPER,
             )
             .unwrap();
         let before = serde_json::to_value(runtime.session_config().unwrap()).unwrap();
@@ -140,7 +140,7 @@ fn confirmed_effort_survives_failed_or_unusable_catalog_hydration() {
         let list_id = request_id(&runtime.model_config_hydration().unwrap().unwrap());
         let mut response = response;
         response["id"] = json!(list_id);
-        runtime.ingest(&frame(response), &Mapper).unwrap();
+        runtime.ingest(&frame(response), &MAPPER).unwrap();
         let config = serde_json::to_value(runtime.session_config().unwrap()).unwrap();
         assert_eq!(config["confirmedEffort"], "high");
         assert!(
@@ -195,7 +195,7 @@ fn session_identity_uses_reported_model_not_requested_model_or_catalog_default()
             &frame(json!({"id":request_id(&start),"result":{
                 "thread":{"id":"thread-1"},"model":"actual","reasoningEffort":"high"
             }})),
-            &Mapper,
+            &MAPPER,
         )
         .unwrap();
     let before = serde_json::to_value(runtime.session_config().unwrap()).unwrap();
@@ -212,7 +212,7 @@ fn session_identity_uses_reported_model_not_requested_model_or_catalog_default()
                     {"reasoningEffort":"high","description":"Deep"}
                  ]}
             ],"nextCursor":null}})),
-            &Mapper,
+            &MAPPER,
         )
         .unwrap();
     let config = serde_json::to_value(runtime.session_config().unwrap()).unwrap();
@@ -240,7 +240,7 @@ fn unknown_session_model_does_not_become_the_catalog_default() {
     runtime
         .ingest(
             &frame(json!({"id":request_id(&start),"result":{"thread":{"id":"thread-1"}}})),
-            &Mapper,
+            &MAPPER,
         )
         .unwrap();
     let list_id = request_id(&runtime.model_config_hydration().unwrap().unwrap());
@@ -252,7 +252,7 @@ fn unknown_session_model_does_not_become_the_catalog_default() {
                     {"reasoningEffort":"high","description":"Deep"}
                  ]}
             ],"nextCursor":null}})),
-            &Mapper,
+            &MAPPER,
         )
         .unwrap();
     assert!(runtime.session_config().is_none());
@@ -282,7 +282,7 @@ fn missing_reported_effort_never_becomes_catalog_default_effort() {
                 &frame(json!({"id":request_id(&start),"result":{
                     "thread":{"id":"thread-1"},"model":"actual"
                 }})),
-                &Mapper,
+                &MAPPER,
             )
             .unwrap();
         let list_id = request_id(&runtime.model_config_hydration().unwrap().unwrap());
@@ -294,7 +294,7 @@ fn missing_reported_effort_never_becomes_catalog_default_effort() {
                         {"reasoningEffort":"high","description":"Deep"}
                      ]}
                 ],"nextCursor":null}})),
-                &Mapper,
+                &MAPPER,
             )
             .unwrap();
         let config = serde_json::to_value(runtime.session_config().unwrap()).unwrap();
@@ -346,7 +346,7 @@ fn requested_model_without_reported_identity_is_not_confirmed_by_the_catalog() {
                 &frame(json!({"id":request_id(&start),"result":{
                     "thread":{"id":"thread-1"},"reasoningEffort":"high"
                 }})),
-                &Mapper,
+                &MAPPER,
             )
             .unwrap();
         let config = serde_json::to_value(runtime.session_config().unwrap()).unwrap();
@@ -361,7 +361,7 @@ fn requested_model_without_reported_identity_is_not_confirmed_by_the_catalog() {
                         {"reasoningEffort":"high","description":"Deep"}
                      ]}
                 ],"nextCursor":null}})),
-                &Mapper,
+                &MAPPER,
             )
             .unwrap();
         let config = serde_json::to_value(runtime.session_config().unwrap()).unwrap();

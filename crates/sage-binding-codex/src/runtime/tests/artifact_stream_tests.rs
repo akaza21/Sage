@@ -71,7 +71,7 @@ fn codex_mcp_create_and_patch_artifact_emit_live_stream_and_clear_on_turn_end() 
                     }
                 }
             })),
-            &Mapper,
+            &MAPPER,
         )
         .expect("create item started");
 
@@ -111,7 +111,7 @@ fn codex_mcp_create_and_patch_artifact_emit_live_stream_and_clear_on_turn_end() 
                     }
                 }
             })),
-            &Mapper,
+            &MAPPER,
         )
         .expect("create item completed");
     assert!(capability.take_events().is_empty());
@@ -140,7 +140,7 @@ fn codex_mcp_create_and_patch_artifact_emit_live_stream_and_clear_on_turn_end() 
                     }
                 }
             })),
-            &Mapper,
+            &MAPPER,
         )
         .expect("patch item started");
     let patched = capability.take_events();
@@ -180,7 +180,7 @@ fn codex_mcp_create_and_patch_artifact_emit_live_stream_and_clear_on_turn_end() 
                         }
                     }
                 })),
-                &Mapper,
+                &MAPPER,
             )
             .expect("unfinished update started");
     }
@@ -195,7 +195,7 @@ fn codex_mcp_create_and_patch_artifact_emit_live_stream_and_clear_on_turn_end() 
                     "turn": { "id": "turn-1", "status": "completed", "error": null }
                 }
             })),
-            &Mapper,
+            &MAPPER,
         )
         .expect("turn completed");
 
@@ -210,7 +210,7 @@ fn codex_mcp_create_and_patch_artifact_emit_live_stream_and_clear_on_turn_end() 
     runtime
         .ingest(
             &frame(json!({"id": prompt_id, "result": {"turn": {"id": "turn-2"}}})),
-            &Mapper,
+            &MAPPER,
         )
         .expect("second prompt response");
     runtime
@@ -219,7 +219,7 @@ fn codex_mcp_create_and_patch_artifact_emit_live_stream_and_clear_on_turn_end() 
                 "method": "turn/started",
                 "params": { "threadId": "thread-1", "turn": { "id": "turn-2", "status": "inProgress" } }
             })),
-            &Mapper,
+            &MAPPER,
         )
         .expect("second turn started");
     runtime
@@ -247,7 +247,7 @@ fn codex_mcp_create_and_patch_artifact_emit_live_stream_and_clear_on_turn_end() 
                     }
                 }
             })),
-            &Mapper,
+            &MAPPER,
         )
         .expect("second turn artifact started");
     let turn2 = capability.take_events();
@@ -300,7 +300,7 @@ fn codex_ignores_non_artifact_or_foreign_server_mcp_calls_for_artifact_stream() 
                         }
                     }
                 })),
-                &Mapper,
+                &MAPPER,
             )
             .expect("mcp item started");
     }
@@ -325,7 +325,7 @@ fn codex_ignores_non_artifact_or_foreign_server_mcp_calls_for_artifact_stream() 
                         }
                     }
                 })),
-                &Mapper,
+                &MAPPER,
             )
             .is_err()
     );

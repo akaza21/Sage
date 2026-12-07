@@ -28,7 +28,7 @@ fn refuse_read(runtime: &mut CodexRuntime) {
     runtime
         .ingest(
             &frame(json!({"id":id,"error":{"code":-32603,"message":"failed"}})),
-            &Mapper,
+            &MAPPER,
         )
         .unwrap();
 }
@@ -42,7 +42,7 @@ fn read_skills(runtime: &mut CodexRuntime, skills: Value) {
         .unwrap();
     assert!(runtime.discover_commands().unwrap().is_none());
     let batch = runtime
-        .ingest(&skills_reply(wire["id"].as_u64().unwrap(), skills), &Mapper)
+        .ingest(&skills_reply(wire["id"].as_u64().unwrap(), skills), &MAPPER)
         .unwrap();
     assert!(matches!(batch.events(), [AdapterEvent::IgnoredLate]));
 }
@@ -63,7 +63,7 @@ fn oversized_codex_catalog_reaches_shared_admission_through_wire_ingress() {
         .collect();
     let incoming = skills_reply(id, json!(skills));
     runtime.validate_ingress(&incoming).unwrap();
-    let batch = runtime.ingest(&incoming, &Mapper).unwrap();
+    let batch = runtime.ingest(&incoming, &MAPPER).unwrap();
     assert!(matches!(batch.events(), [AdapterEvent::IgnoredLate]));
     let list = runtime.available_commands().snapshot();
     assert_eq!((list.commands.len(), list.omitted), (512, 92));
@@ -91,7 +91,7 @@ fn codex_catalog_ceiling_keeps_unrelated_arrays_and_uncorrelated_replies_bounded
             runtime.validate_ingress(&invalid_method),
             Err(StructuralError::MethodType)
         );
-        assert!(runtime.ingest(&invalid_method, &Mapper).is_err());
+        assert!(runtime.ingest(&invalid_method, &MAPPER).is_err());
         for value in [
             json!({"id":id+1,"result":{"data":[{"skills":oversized}]}}),
             json!({"id":id,"error":{},"result":{"data":[{"skills":oversized}]}}),
@@ -104,14 +104,14 @@ fn codex_catalog_ceiling_keeps_unrelated_arrays_and_uncorrelated_replies_bounded
                 runtime.validate_ingress(&incoming),
                 Err(StructuralError::ArrayTooLarge)
             );
-            assert!(runtime.ingest(&incoming, &Mapper).is_err());
+            assert!(runtime.ingest(&incoming, &MAPPER).is_err());
         }
         let skills: Vec<_> = (0..count)
             .map(|i| skill(&format!("cmd{i:04}"), true))
             .collect();
         let incoming = skills_reply(id, json!(skills));
         assert_eq!(runtime.validate_ingress(&incoming).is_ok(), count == 2048);
-        assert_eq!(runtime.ingest(&incoming, &Mapper).is_ok(), count == 2048);
+        assert_eq!(runtime.ingest(&incoming, &MAPPER).is_ok(), count == 2048);
     }
 }
 
@@ -151,7 +151,7 @@ fn enabled_skills_list_as_commands_and_are_read_again_when_codex_says_they_chang
     runtime
         .ingest(
             &frame(json!({"method":"skills/changed","params":{}})),
-            &Mapper,
+            &MAPPER,
         )
         .unwrap();
     read_skills(&mut runtime, json!([skill("lint", true)]));
@@ -231,7 +231,7 @@ fn skills_changed(runtime: &mut CodexRuntime) {
     runtime
         .ingest(
             &frame(json!({"method":"skills/changed","params":{}})),
-            &Mapper,
+            &MAPPER,
         )
         .unwrap();
 }
@@ -254,7 +254,7 @@ fn an_unchanged_reread_keeps_the_revision_and_a_refused_one_empties_the_list() {
     runtime
         .ingest(
             &frame(json!({"id":id,"error":{"code":-32603,"message":"failed"}})),
-            &Mapper,
+            &MAPPER,
         )
         .unwrap();
     assert!(listed(&runtime).is_empty());
@@ -481,7 +481,7 @@ fn a_change_during_a_read_keeps_the_next_read_off_the_cache() {
         .unwrap();
     skills_changed(&mut runtime);
     runtime
-        .ingest(&skills_reply(id, json!([])), &Mapper)
+        .ingest(&skills_reply(id, json!([])), &MAPPER)
         .unwrap();
     let egress = runtime.discover_commands().unwrap().expect("skills/list");
     let wire: Value = serde_json::from_slice(egress.frame().payload()).unwrap();
@@ -517,7 +517,7 @@ fn explicit_refresh_skips_cache_coalesces_wire_requests_and_keeps_equal_authorit
         .unwrap();
     assert!(runtime.refresh_commands().unwrap().is_none());
     runtime
-        .ingest(&skills_reply(wire["id"].as_u64().unwrap(), skills), &Mapper)
+        .ingest(&skills_reply(wire["id"].as_u64().unwrap(), skills), &MAPPER)
         .unwrap();
     runtime
         .available_commands()
@@ -544,7 +544,7 @@ fn a_new_codex_thread_reads_skills_without_force_reload() {
                 "platformFamily":"windows",
                 "platformOs":"windows"
             }})),
-            &Mapper,
+            &MAPPER,
         )
         .unwrap();
     for egress in batch.egress() {
@@ -562,7 +562,7 @@ fn a_new_codex_thread_reads_skills_without_force_reload() {
     let batch = runtime
         .ingest(
             &frame(json!({"id":id,"result":{"thread":{"id":"thread-1"}}})),
-            &Mapper,
+            &MAPPER,
         )
         .unwrap();
     assert!(

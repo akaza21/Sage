@@ -7,7 +7,7 @@ fn name_update(
 ) -> Result<AdapterBatch, AdapterRuntimeError> {
     runtime.ingest(
         &frame(json!({ "method": "thread/name/updated", "params": params })),
-        &Mapper,
+        &MAPPER,
     )
 }
 

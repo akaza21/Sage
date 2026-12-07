@@ -53,7 +53,7 @@ fn replay(adapter: &mut CodexAdapter, frames: &[(String, Value)]) -> Vec<Incomin
             frame["id"] = json!(ours);
         }
         match adapter
-            .ingest(&serde_json::to_vec(&frame).unwrap(), &Mapper)
+            .ingest(&serde_json::to_vec(&frame).unwrap(), &MAPPER)
             .unwrap_or_else(|error| panic!("captured frame {frame} failed: {error:?}"))
         {
             IngressDisposition::Events(batch) => events.extend(batch),
@@ -214,12 +214,12 @@ fn a_system_error_before_the_compaction_turn_is_named_fails_that_turn() {
     arm_action(&mut adapter, 61, json!({"kind": "compact"}));
     assert_eq!(
         adapter
-            .ingest(br#"{"id":61,"result":{}}"#, &Mapper)
+            .ingest(br#"{"id":61,"result":{}}"#, &MAPPER)
             .unwrap(),
         IngressDisposition::IgnoredLate
     );
     assert!(adapter.has_action_handoff() && !adapter.provisional_expired());
-    let IngressDisposition::Events(events) = adapter.ingest(&system_error(), &Mapper).unwrap()
+    let IngressDisposition::Events(events) = adapter.ingest(&system_error(), &MAPPER).unwrap()
     else {
         panic!("a system error ends the held compaction");
     };
@@ -241,14 +241,14 @@ fn a_cancel_before_the_compaction_turn_is_named_waits_for_that_turn() {
     assert!(!adapter.defer_cancel());
     arm_action(&mut adapter, 61, json!({"kind": "compact"}));
     adapter
-        .ingest(br#"{"id":61,"result":{}}"#, &Mapper)
+        .ingest(br#"{"id":61,"result":{}}"#, &MAPPER)
         .unwrap();
     assert!(adapter.defer_cancel());
     assert!(!adapter.take_deferred_interrupt());
     adapter
         .ingest(
             br#"{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-compact","rootTurnId":"turn-compact","status":"inProgress"}}}"#,
-            &Mapper,
+            &MAPPER,
         )
         .unwrap();
     assert!(adapter.take_deferred_interrupt());
@@ -267,15 +267,15 @@ fn a_held_cancel_is_dropped_when_its_turn_fails_before_it_is_named() {
     ready(&mut adapter);
     arm_action(&mut adapter, 61, json!({"kind": "compact"}));
     adapter
-        .ingest(br#"{"id":61,"result":{}}"#, &Mapper)
+        .ingest(br#"{"id":61,"result":{}}"#, &MAPPER)
         .unwrap();
     assert!(adapter.defer_cancel());
-    adapter.ingest(&system_error(), &Mapper).unwrap();
+    adapter.ingest(&system_error(), &MAPPER).unwrap();
     arm_turn(&mut adapter, 62, "client-next");
     adapter
         .ingest(
             br#"{"id":62,"result":{"turn":{"id":"turn-next","status":"inProgress"}}}"#,
-            &Mapper,
+            &MAPPER,
         )
         .unwrap();
     assert!(!adapter.take_deferred_interrupt());
@@ -283,7 +283,7 @@ fn a_held_cancel_is_dropped_when_its_turn_fails_before_it_is_named() {
 
 fn ingest(adapter: &mut CodexAdapter, frame: Value) -> Vec<String> {
     match adapter
-        .ingest(&serde_json::to_vec(&frame).unwrap(), &Mapper)
+        .ingest(&serde_json::to_vec(&frame).unwrap(), &MAPPER)
         .unwrap()
     {
         IngressDisposition::Events(events) => projected(&events),

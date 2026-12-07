@@ -1,22 +1,11 @@
 use serde_json::{Value, json};
 
-use super::profile::{StandardAcpProfile, profile_for};
-use super::translator::{AdapterEvent, ResourceMapper, StandardAcpTranslator};
-use sage_acp_core::sanitize::normalized_label_text;
-use sage_acp_protocol::intent::{
-    NormalizedPayload, SafeResourceRef, ToolCategory, UnavailableResourceReason,
+use sage_acp_core::{adapter::NoResources as ForeignResources, sanitize::normalized_label_text};
+use sage_acp_protocol::intent::{NormalizedPayload, ToolCategory};
+use sage_binding_acp::{
+    StandardAcpProfile, profile_for,
+    translator::{AdapterEvent, StandardAcpTranslator},
 };
-
-struct ForeignResources;
-
-impl ResourceMapper for ForeignResources {
-    fn map_existing(
-        &self,
-        _absolute_path: &str,
-    ) -> Result<SafeResourceRef, UnavailableResourceReason> {
-        Err(UnavailableResourceReason::Foreign)
-    }
-}
 
 fn curated() -> &'static StandardAcpProfile {
     profile_for("antigravity").expect("profile")
