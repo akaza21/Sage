@@ -45,7 +45,4 @@ mod wire {
 #[cfg(windows)]
 pub(crate) use sage_test_fixtures::FixtureAdapter;
 #[cfg(test)]
-pub(crate) use sage_test_fixtures::{
-    child_opened_wire_for_test, codex_user_input_wire_for_test, pi_journey_steps_for_test,
-    run_pi_step_for_test, title_wire,
-};
+pub(crate) use sage_test_fixtures::{pi_journey_steps_for_test, run_pi_step_for_test};

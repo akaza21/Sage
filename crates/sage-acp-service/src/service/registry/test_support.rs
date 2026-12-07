@@ -43,10 +43,10 @@ pub(super) fn turn_dispatch(
     _: sage_acp_runtime::HostPromptIntent,
 ) -> Result<
     sage_acp_runtime::HostOutcome,
-    crate::prompt_send::PromptSendError<crate::service::CodexSessionError>,
+    sage_acp_core::prompt_send::PromptSendError<crate::service::CodexSessionError>,
 > {
     TEST_TURN_DISPATCHED.store(true, Ordering::Release);
-    Err(crate::prompt_send::PromptSendError::unknown(
+    Err(sage_acp_core::prompt_send::PromptSendError::unknown(
         crate::service::CodexSessionError::Intent,
     ))
 }

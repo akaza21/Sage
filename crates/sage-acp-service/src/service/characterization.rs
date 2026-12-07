@@ -310,13 +310,14 @@ impl AcpService {
     pub fn send_characterization(
         &self,
         command: PrepareTurnCommand,
-    ) -> Result<HostOutcome, crate::prompt_send::PromptSendError<CharacterizationError>> {
+    ) -> Result<HostOutcome, sage_acp_core::prompt_send::PromptSendError<CharacterizationError>>
+    {
         let owner = command_owner(&command);
         self.lane_at(0)
             .runtime
             .for_owner(&owner)
             .map_err(map_slot)
-            .map_err(crate::prompt_send::PromptSendError::not_started)?
+            .map_err(sage_acp_core::prompt_send::PromptSendError::not_started)?
             .send(HostPromptIntent {
                 command,
                 access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,

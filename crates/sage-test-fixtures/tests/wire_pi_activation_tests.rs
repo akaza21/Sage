@@ -17,13 +17,11 @@ use sage_acp_protocol::{
     intent::{CapabilitySnapshotV1, SafeResourceRef, UnavailableResourceReason},
     lifecycle::TurnState,
 };
-use sage_acp_service::{
-    runtime::{
-        ActivationFlush, ActivationIntent, ActivationJournal, ActivationJournalError,
-        ActivationMode, ActivationPump, ActivationReceipt, ActivationTransport,
-    },
-    transcript_quote::Prompt,
+use sage_acp_runtime::{
+    ActivationFlush, ActivationIntent, ActivationJournal, ActivationJournalError, ActivationMode,
+    ActivationPump, ActivationReceipt, ActivationTransport,
 };
+use sage_acp_service::transcript_quote::Prompt;
 use sage_acp_store::store::CompleteActivationCommand;
 use sage_binding_pi::PiRuntime;
 use sage_test_fixtures::{WireState, execute_with_io};

@@ -22,7 +22,7 @@ pub struct ProjectionMailbox {
 }
 
 impl ProjectionMailbox {
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(any(test, feature = "test-support", feature = "fixture"))]
     pub fn publish_committed(
         &self,
         event: ProjectionChangedV1,
@@ -55,7 +55,7 @@ impl ProjectionMailbox {
         }
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(any(test, feature = "test-support", feature = "fixture"))]
     pub fn take(&self) -> Option<ProjectionChangedV1> {
         self.pending
             .lock()

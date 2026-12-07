@@ -7,7 +7,7 @@ use serde_json::Value;
 use sage_core::limits::LIMITS;
 
 use super::FixtureError;
-use super::interpreter::{field_str, field_u64};
+use super::step_spec::{field_str, field_u64};
 
 #[cfg(test)]
 #[path = "pause_tests.rs"]

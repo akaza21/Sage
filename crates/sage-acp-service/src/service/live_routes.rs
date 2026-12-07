@@ -5,7 +5,7 @@ use sage_acp_runtime::{HostCancelIntent, HostError, HostOutcome, HostPromptInten
 use sage_acp_store::store::{ActivateSessionCommand, CloseSessionCommand};
 
 use super::{AcpService, CodexSessionError};
-use crate::prompt_send::PromptSendError;
+use sage_acp_core::prompt_send::PromptSendError;
 
 impl AcpService {
     pub async fn activate_session(

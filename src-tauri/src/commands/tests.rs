@@ -1495,7 +1495,7 @@ fn an_admitted_opencode_session_routes_the_mandatory_core_through_its_own_bindin
         );
         assert!(matches!(
             turn,
-            Err(sage_acp_service::prompt_send::PromptSendError { error, .. })
+            Err(sage_acp_core::prompt_send::PromptSendError { error, .. })
                 if !matches!(error, sage_acp_service::service::SessionDispatchError::Binding)
         ));
 

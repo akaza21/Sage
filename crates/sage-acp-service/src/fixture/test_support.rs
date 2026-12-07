@@ -1,10 +1,10 @@
 use std::time::{Duration, Instant};
 
-use crate::runtime::{BoundedThread, JournalHandle, JournalRunner, ThreadWaitError};
 #[cfg(windows)]
 use sage_acp_core::process::{
     LaunchFailure, LaunchSpec, PlatformSupervisor, RunningTree, TreeCapacityLease, TreeExit,
 };
+use sage_acp_runtime::{BoundedThread, JournalHandle, JournalRunner, ThreadWaitError};
 use sage_acp_store::store::AcpStore;
 use sage_core::limits::LIMITS;
 #[cfg(windows)]

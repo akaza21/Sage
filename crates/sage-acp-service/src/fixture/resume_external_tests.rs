@@ -1,19 +1,17 @@
 use std::{sync::Arc, time::Instant};
 
-use crate::{
-    fixture::adapter::FixtureAdapter,
-    runtime::{
-        ActivationDriverError, ActivationIntent, ActivationMode, ActivationProcessDriver,
-        ActivationPump, BoundedThread, CoordinatorActivationHandoff, CoordinatorActivationJournal,
-        DriverClock, DriverMailbox, SystemDriverClock, ZeroProcessProof,
-    },
-};
+use crate::fixture::adapter::FixtureAdapter;
 use sage_acp_core::process::TreeCapacityPool;
 use sage_acp_protocol::{
     contract::{RequiredText, RuntimeEpoch},
     intent::ExternalId,
     lifecycle::SessionState,
     scheduler::RuntimeOwner,
+};
+use sage_acp_runtime::{
+    ActivationDriverError, ActivationIntent, ActivationMode, ActivationProcessDriver,
+    ActivationPump, BoundedThread, CoordinatorActivationHandoff, CoordinatorActivationJournal,
+    DriverClock, DriverMailbox, SystemDriverClock, ZeroProcessProof,
 };
 use sage_acp_store::store::{FailActivationCommand, ParkSessionCommand};
 
@@ -194,7 +192,7 @@ fn run_resume_case(case: ResumeCase) {
         let reader_mailbox = Arc::clone(&mailbox);
         let mut process_cleanup = ProcessCleanup::new(control.clone(), None, deadline);
         let reader = BoundedThread::spawn("resume-fixture-reader", move || {
-            crate::runtime::BlockingStdoutReader::new(stdout).run(reader_mailbox.as_ref());
+            sage_acp_runtime::BlockingStdoutReader::new(stdout).run(reader_mailbox.as_ref());
         })
         .unwrap();
         process_cleanup.attach_reader(reader);

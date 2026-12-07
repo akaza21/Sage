@@ -30,6 +30,7 @@ windows-sys.workspace = true
 [dev-dependencies]
 sage-acp-core = { workspace = true, features = ["test-support"] }
 sage-acp-protocol = { workspace = true, features = ["test-support"] }
+sage-acp-runtime = { workspace = true, features = ["test-support"] }
 sage-acp-service = { workspace = true, features = ["test-support"] }
 sage-acp-store.workspace = true
 sage-binding-acp.workspace = true

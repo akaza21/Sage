@@ -10,13 +10,9 @@ mod coordinator;
 pub mod host_browse;
 mod journal;
 mod journal_support;
-#[cfg(any(test, feature = "fixture"))]
-mod live_capacity;
 mod live_engine;
 #[cfg(any(test, feature = "test-support", feature = "fixture"))]
 mod mailbox;
-#[cfg(any(test, feature = "fixture"))]
-mod normalizer;
 pub mod notice_routes;
 mod notifier;
 mod process_driver;
@@ -26,6 +22,8 @@ pub mod repository_mutation_guard;
 mod runtime_host;
 mod session_coordinator;
 pub mod shared_host;
+#[cfg(any(test, feature = "fixture"))]
+mod test_support;
 pub mod turn_workspace;
 
 pub use activation_pump::{
@@ -54,13 +52,9 @@ pub use coordinator::{
 #[cfg(any(test, feature = "test-support", feature = "fixture"))]
 pub use journal::JournalRunner;
 pub use journal::{JournalError, JournalHandle, JournalLane};
-#[cfg(any(test, feature = "fixture"))]
-pub use live_capacity::{CapacityScope, LiveCapacityError, LiveCapacityLease, LiveCapacityPool};
 pub use live_engine::{LiveRuntimeEngine, LiveRuntimePort, LiveWrite};
 #[cfg(any(test, feature = "test-support", feature = "fixture"))]
 pub use mailbox::{MailboxError, ProjectionMailbox, PublishDisposition};
-#[cfg(any(test, feature = "fixture"))]
-pub use normalizer::{NormalizerInput, normalize};
 pub use notifier::{
     NotificationError, NotificationRecovery, NotificationSink, NotificationSinkFuture,
     ProjectionNotifier, PublishError, PublishOutcome,
@@ -96,6 +90,12 @@ pub use session_coordinator::{
     ActivationRecovery, SessionCoordinator, SessionCoordinatorError, SessionTreeLease,
     ZeroProcessProof,
 };
+#[cfg(any(test, feature = "fixture"))]
+pub use test_support::live_capacity::{
+    CapacityScope, LiveCapacityError, LiveCapacityLease, LiveCapacityPool,
+};
+#[cfg(any(test, feature = "fixture"))]
+pub use test_support::normalizer::{NormalizerInput, normalize};
 
 #[cfg(test)]
 mod journal_admission_tests;

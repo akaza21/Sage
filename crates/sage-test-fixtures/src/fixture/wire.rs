@@ -5,7 +5,7 @@ use serde_json::Value;
 use sage_core::limits::LIMITS;
 
 use super::FixtureError;
-use super::interpreter::{field_str, field_u64};
+use super::step_spec::{field_str, field_u64};
 
 #[cfg(test)]
 #[path = "wire_acp_tests.rs"]
@@ -49,6 +49,8 @@ mod pi_bridge;
 mod prompt_echo;
 #[path = "wire_codex_user_input.rs"]
 mod user_input;
+#[path = "wire_io.rs"]
+mod wire_io;
 
 pub struct WireState {
     stdin_open: bool,

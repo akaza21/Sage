@@ -3,7 +3,7 @@ use std::io::Write;
 use serde_json::{Value, json};
 
 use super::super::FixtureError;
-use super::codex::emit_json;
+use super::wire_io::emit_json;
 use super::{WireState, acp};
 
 const MAX_SKILLS: usize = 16;

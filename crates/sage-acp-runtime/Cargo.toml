@@ -23,7 +23,6 @@ sage-db.workspace = true
 sage-git.workspace = true
 sage-process.workspace = true
 sage-project.workspace = true
-sage-test-fixtures = { workspace = true, optional = true }
 sage-workspace.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -50,6 +49,7 @@ sage-db = { workspace = true, features = ["test-support"] }
 sage-domain.workspace = true
 sage-git = { workspace = true, features = ["test-support"] }
 sage-project = { workspace = true, features = ["test-support"] }
+sage-test-fixtures = { workspace = true, features = ["fixture"] }
 sage-test-support.workspace = true
 sage-workspace = { workspace = true, features = ["test-support"] }
 
@@ -61,7 +61,6 @@ fixture = [
     "sage-acp-protocol/fixture",
     "sage-acp-store/fixture",
     "sage-db/fixture",
-    "sage-test-fixtures/fixture",
 ]
 test-support = [
     "sage-acp-core/test-support",

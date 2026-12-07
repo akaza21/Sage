@@ -1,7 +1,5 @@
 mod activation;
 mod activation_parts;
-#[cfg(all(any(test, feature = "test-support"), feature = "fixture"))]
-mod cancel_dispatch_observation;
 mod close;
 mod driver;
 mod idle_close;
@@ -14,6 +12,8 @@ mod reusable_close;
 mod reuse;
 mod runner_control;
 mod session_config;
+#[cfg(all(any(test, feature = "test-support"), feature = "fixture"))]
+mod test_support;
 mod types;
 mod worker_command;
 mod write_fence;
@@ -62,7 +62,7 @@ pub fn protocol_failure_requests_tree_exit() -> bool {
 }
 
 #[cfg(all(any(test, feature = "test-support"), feature = "fixture"))]
-pub use cancel_dispatch_observation::{
+pub use test_support::cancel_dispatch_observation::{
     CancelDispatchObservation, observe_process_live_port_cancel_at_capacity,
 };
 

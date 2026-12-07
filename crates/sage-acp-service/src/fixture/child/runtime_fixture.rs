@@ -1,12 +1,12 @@
 use std::sync::atomic::{AtomicI64, Ordering};
 
-use crate::runtime::{ActiveTurnIntent, DriverClock, PumpIntent};
 use sage_acp_core::adapter::ResourceMapper;
 use sage_acp_protocol::{
     contract::RequiredText,
     intent::{ExternalId, SafeResourceRef, UnavailableResourceReason},
     scheduler::RuntimeOwner,
 };
+use sage_acp_runtime::{ActiveTurnIntent, DriverClock, PumpIntent};
 
 use super::permission_store_fixture::{BINDING_DIGEST, PermissionStoreFixture};
 

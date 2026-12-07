@@ -194,7 +194,7 @@ pub(crate) fn cancel_child_chat_inner(state: &AppState, project_id: &str, child_
     {
         let _ = state.acp.dispatch_session_cancel(
             &binding_id,
-            sage_acp_service::runtime::HostCancelIntent {
+            sage_acp_runtime::HostCancelIntent {
                 owner: RuntimeOwner {
                     project_id,
                     chat_id,

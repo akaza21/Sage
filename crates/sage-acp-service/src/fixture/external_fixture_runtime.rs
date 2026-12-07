@@ -1,16 +1,6 @@
 use std::{path::PathBuf, sync::Arc};
 
-use crate::{
-    fixture::adapter::FixtureAdapter,
-    ipc::IntentSnapshot,
-    runtime::{
-        ActivatedSession, ActivationJournal, BlockingStdoutReader, BoundedThread,
-        CompletedActivationDriverParts, CoordinatorActivationJournal, DriverClock, DriverMailbox,
-        HostPromptIntent, IdleActivationParts, JournalHandle, PreparedProcessWrite,
-        SendCoordinator, SqliteAdapterBatchJournal, SystemDriverClock,
-    },
-    transcript_quote::Prompt,
-};
+use crate::{fixture::adapter::FixtureAdapter, ipc::IntentSnapshot, transcript_quote::Prompt};
 use sage_acp_core::process::{
     StdinEndpoint, StdoutEndpoint, TreeCapacityPool, TreeControl, TreeExit,
 };
@@ -18,6 +8,12 @@ use sage_acp_protocol::{
     contract::{ClientIntentId, ProjectGeneration, RuntimeEpoch, SageChatId, SageProjectId},
     intent::ExternalId,
     scheduler::{RuntimeOwner, Scheduler},
+};
+use sage_acp_runtime::{
+    ActivatedSession, ActivationJournal, BlockingStdoutReader, BoundedThread,
+    CompletedActivationDriverParts, CoordinatorActivationJournal, DriverClock, DriverMailbox,
+    HostPromptIntent, IdleActivationParts, JournalHandle, PreparedProcessWrite, SendCoordinator,
+    SqliteAdapterBatchJournal, SystemDriverClock,
 };
 use sage_acp_store::store::{
     ActivateSessionCommand, CompleteActivationCommand, PrepareTurnCommand, SessionMutation,

@@ -1222,7 +1222,7 @@ fn cancel_settles_a_turn_whose_host_failed_closed() {
             command: prepare_turn(&owner),
             access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
         }),
-        Err(crate::prompt_send::PromptSendError::unknown(
+        Err(sage_acp_core::prompt_send::PromptSendError::unknown(
             sage_acp_runtime::HostError::SignInRequired
         ))
     );

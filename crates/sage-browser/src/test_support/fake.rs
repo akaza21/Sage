@@ -1,4 +1,4 @@
-use super::{
+use crate::{
     BrowserCapability, BrowserCommand, BrowserFailure, BrowserRequest, BrowserResult, BrowserScope,
     ElementHandle, WaitCondition,
 };
@@ -109,7 +109,7 @@ impl BrowserCapability for FakeBrowserCapability {
             BrowserCommand::SnapshotPage {} => Ok(BrowserResult::SnapshotPage {
                 navigation_epoch: self.epoch(&request.scope)?,
                 text: String::new(),
-                nodes: vec![super::SnapshotNode {
+                nodes: vec![crate::SnapshotNode {
                     handle: self.issue_handle(&request.scope)?,
                     role: "document".into(),
                     name: String::new(),

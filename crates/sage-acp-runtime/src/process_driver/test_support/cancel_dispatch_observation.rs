@@ -32,7 +32,7 @@ use support::{
     seed_project, wait_for_queued_control,
 };
 
-use super::{
+use super::super::{
     CompletedActivationDriverParts, ControlMessage, DriverClock, DriverMailbox, DriverStep,
     FirstTurnWorkerContext, FirstTurnWorkerState, MailboxError, ProcessLivePort, SystemDriverClock,
     WorkerCommand, worker_command::WorkerDeadlineAbort,

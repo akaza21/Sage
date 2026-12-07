@@ -330,11 +330,13 @@ impl AcpService {
         intent: sage_acp_runtime::HostPromptIntent,
     ) -> Result<
         sage_acp_runtime::HostOutcome,
-        crate::prompt_send::PromptSendError<SessionDispatchError>,
+        sage_acp_core::prompt_send::PromptSendError<SessionDispatchError>,
     > {
         self.resolve_session_binding(binding_id)
             .map_err(|_| {
-                crate::prompt_send::PromptSendError::not_started(SessionDispatchError::Binding)
+                sage_acp_core::prompt_send::PromptSendError::not_started(
+                    SessionDispatchError::Binding,
+                )
             })?
             .dispatch_turn(self, intent)
             .map_err(|failure| failure.map(SessionDispatchError::Operation))

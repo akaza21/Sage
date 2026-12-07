@@ -3662,6 +3662,7 @@ dependencies = [
  "base64 0.22.1",
  "sage-acp-core",
  "sage-acp-protocol",
+ "sage-acp-runtime",
  "sage-acp-service",
  "sage-acp-store",
  "sage-binding-acp",

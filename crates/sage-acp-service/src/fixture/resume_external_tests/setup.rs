@@ -3,15 +3,7 @@ use std::{
     sync::Arc,
 };
 
-use crate::{
-    fixture::adapter::FixtureAdapter,
-    runtime::{
-        ActivationFlush, ActivationIntent, ActivationMode, ActivationPump,
-        CoordinatorActivationHandoff, CoordinatorActivationJournal, SessionCoordinator,
-        SessionTreeLease, ZeroProcessProof,
-    },
-    transcript_quote::Prompt,
-};
+use crate::{fixture::adapter::FixtureAdapter, transcript_quote::Prompt};
 use sage_acp_core::process::{TreeCapacityPool, TreeExit};
 use sage_acp_protocol::{
     contract::{
@@ -21,6 +13,11 @@ use sage_acp_protocol::{
     intent::ExternalId,
     lifecycle::{DeliveryState, TurnState},
     scheduler::RuntimeOwner,
+};
+use sage_acp_runtime::{
+    ActivationFlush, ActivationIntent, ActivationMode, ActivationPump,
+    CoordinatorActivationHandoff, CoordinatorActivationJournal, SessionCoordinator,
+    SessionTreeLease, ZeroProcessProof,
 };
 use sage_acp_store::store::{
     ActivateSessionCommand, PrepareTurnCommand, SendObservation, TurnMutationCommand, begin_send,

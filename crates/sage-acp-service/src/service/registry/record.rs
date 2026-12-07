@@ -35,7 +35,7 @@ type TurnDispatch = fn(
     sage_acp_runtime::HostPromptIntent,
 ) -> Result<
     sage_acp_runtime::HostOutcome,
-    crate::prompt_send::PromptSendError<crate::service::CodexSessionError>,
+    sage_acp_core::prompt_send::PromptSendError<crate::service::CodexSessionError>,
 >;
 type CancelDispatch =
     fn(
@@ -265,7 +265,7 @@ impl AdmittedBindingRecord<'_> {
         intent: sage_acp_runtime::HostPromptIntent,
     ) -> Result<
         sage_acp_runtime::HostOutcome,
-        crate::prompt_send::PromptSendError<crate::service::CodexSessionError>,
+        sage_acp_core::prompt_send::PromptSendError<crate::service::CodexSessionError>,
     > {
         (self.record.turn_dispatch)(service, intent)
     }

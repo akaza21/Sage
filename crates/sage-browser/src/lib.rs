@@ -11,8 +11,6 @@ pub mod device;
 pub mod devtools;
 pub mod downloads;
 pub mod element;
-#[cfg(any(test, feature = "test-support"))]
-pub mod fake;
 pub mod favicon;
 pub mod history;
 pub mod mcp;
@@ -26,14 +24,16 @@ pub mod popup_settle;
 mod redact;
 pub mod site_permissions;
 pub mod teardown;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 pub mod visibility;
 
 pub use bounds::{admit_capture_pixels, admit_screenshot};
 pub use contract::*;
-#[cfg(any(test, feature = "test-support"))]
-pub use fake::FakeBrowserCapability;
 pub use pinned_error::PinnedAppCallError;
 pub use redact::{redact_console, redact_url, safe_page_text};
+#[cfg(any(test, feature = "test-support"))]
+pub use test_support::fake::FakeBrowserCapability;
 
 #[cfg(test)]
 mod tests;
