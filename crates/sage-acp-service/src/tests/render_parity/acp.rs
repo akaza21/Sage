@@ -255,11 +255,11 @@ fn run_antigravity_runtime(scenario: Scenario) -> Vec<Fact> {
         .expect("session ready");
 
     let prompt = runtime
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "Render parity").unwrap(),
-            client_message_id: RequiredText::new("client", "client-1").unwrap(),
-            access_mode: SessionAccessMode::Auto,
-        })
+        .command(sage_acp_core::test_support::prompt_command(
+            "Render parity",
+            "client-1",
+            SessionAccessMode::Auto,
+        ))
         .expect("prompt");
     deliver(&mut runtime, prompt);
 

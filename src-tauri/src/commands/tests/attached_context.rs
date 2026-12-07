@@ -21,15 +21,14 @@ struct Fixture {
     state: AppState,
     owner: RuntimeOwner,
     context: DiffLineCommentContext,
-    root: std::path::PathBuf,
     /// The durable assistant answer (turn id, item id) the fixture ingested.
     answer: (String, String),
+    root: sage_test_support::temp_dir::TestTempDir,
 }
 
 impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = self.state.acp.shutdown_blocking();
-        let _ = fs::remove_dir_all(&self.root);
     }
 }
 
@@ -41,7 +40,8 @@ impl Fixture {
     async fn with_capabilities(
         adjust: impl FnOnce(&mut sage_acp_protocol::intent::CapabilitySnapshotV1),
     ) -> Self {
-        let (state, project, chat, root) = state_with_admitted_codex_project();
+        let root = sage_test_support::temp_dir::TestTempDir::new("sage-acp-command");
+        let (state, project, chat) = state_with_admitted_codex_project_at(root.path());
         let project_id = SageProjectId::parse(project).unwrap();
         let chat_id = SageChatId::parse(chat).unwrap();
         let session_id = start_admitted_command_session(&state, &project_id, &chat_id).await;
@@ -267,8 +267,8 @@ impl Fixture {
             state,
             owner,
             context,
-            root,
             answer,
+            root,
         }
     }
 

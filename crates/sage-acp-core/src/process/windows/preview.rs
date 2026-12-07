@@ -264,28 +264,18 @@ fn launcher_metadata(path: &Path) -> Result<(u64, std::time::SystemTime), Launch
 mod tests {
     use std::process::Command;
 
-    use uuid::Uuid;
+    use sage_test_support::temp_dir::TestTempDir;
 
     use super::*;
 
     const CHILD_TEST: &str = "process::windows::preview::tests::app_preview_system_shell_child";
     const EXPECTED_OUTPUT: &str = "sage-preview-system-shell";
 
-    struct ScratchDir(std::path::PathBuf);
-
-    impl Drop for ScratchDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
     #[test]
     fn app_preview_system_shell_ignores_comspec() {
         let executable = std::env::current_exe().unwrap();
-        let scratch =
-            ScratchDir(std::env::temp_dir().join(format!("sage-preview-shell-{}", Uuid::new_v4())));
-        let missing = &scratch.0;
-        std::fs::create_dir(missing).unwrap();
+        let scratch = TestTempDir::new("sage-preview-shell");
+        let missing = scratch.path();
         for comspec in [
             None,
             Some(missing.join(SYSTEM_CMD_EXE)),

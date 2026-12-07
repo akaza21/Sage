@@ -125,24 +125,18 @@ mod tests {
     const S: &str = "0b7d6c8e-3c1a-4f7e-9a51-2f6d8c1e4b90";
     const A: &str = "1c8e7d9f-4d2b-4a8f-8b62-3a7e9d2f5ca1";
 
-    struct Profile(PathBuf);
+    struct Profile(sage_test_support::temp_dir::TestTempDir);
 
     impl Profile {
         fn path(&self) -> &Path {
-            &self.0
-        }
-    }
-
-    impl Drop for Profile {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
+            self.0.path()
         }
     }
 
     fn profile(entries: &[serde_json::Value]) -> Profile {
-        let config = Profile(
-            std::env::temp_dir().join(format!("sage-claude-fork-{}", uuid::Uuid::new_v4())),
-        );
+        let config = Profile(sage_test_support::temp_dir::TestTempDir::new(
+            "sage-claude-fork",
+        ));
         let project = config.path().join("projects").join("-w");
         std::fs::create_dir_all(&project).unwrap();
         let lines: Vec<String> = entries.iter().map(ToString::to_string).collect();

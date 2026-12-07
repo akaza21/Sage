@@ -82,7 +82,8 @@ fn backup(steps: &[Value]) -> Value {
     assert_eq!(steps[0]["op"], "runMigrationFailpoint");
     assert_eq!(steps[0]["at"], "replacement-build");
     assert_eq!(steps[1]["op"], "restart");
-    let observed = fixture_backup_failpoint_observation();
+    let root = sage_test_support::temp_dir::TestTempDir::new("sage-migration-backup");
+    let observed = fixture_backup_failpoint_observation(root.path());
     json!({
         "oldSchemaReadable": observed.old_schema_readable,
         "newSchemaVisible": observed.new_schema_visible,
@@ -108,7 +109,8 @@ fn retirement(steps: &[Value]) -> Value {
         .map(|value| value.as_str().unwrap())
         .collect::<Vec<_>>();
     assert_eq!(failpoints, FIXTURE_RETIREMENT_FAILPOINTS);
-    let observed = fixture_retirement_observation();
+    let root = sage_test_support::temp_dir::TestTempDir::new("sage-migration-retire");
+    let observed = fixture_retirement_observation(root.path());
     json!({
         "verifiedSourceOrV5": observed.verified_source_or_v5,
         "permanentBlockerForValidPrefix": observed.permanent_blocker_for_valid_prefix,
@@ -123,7 +125,8 @@ fn insufficient_space(steps: &[Value]) -> Value {
     };
     assert_eq!(step["op"], "runMigration");
     let free_bytes = step["freeBytes"].as_u64().unwrap();
-    let observed = fixture_insufficient_space_observation(free_bytes);
+    let root = sage_test_support::temp_dir::TestTempDir::new("sage-migration-space");
+    let observed = fixture_insufficient_space_observation(root.path(), free_bytes);
     json!({
         "accepted": observed.accepted,
         "error": observed.error,

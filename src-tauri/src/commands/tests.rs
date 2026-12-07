@@ -226,11 +226,9 @@ async fn seed_internal_opencode_session(
 }
 
 #[cfg(windows)]
-fn state_with_admitted_codex_project() -> (AppState, String, String, std::path::PathBuf) {
-    let root = std::env::temp_dir().join(format!("sage-acp-command-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).unwrap();
+fn state_with_admitted_codex_project_at(root: &Path) -> (AppState, String, String) {
     let database = crate::database::open_database(Path::new(":memory:")).unwrap();
-    let project = database.create_project_with_chat(&root).unwrap();
+    let project = database.create_project_with_chat(root).unwrap();
     let chat_id = database
         .bootstrap_snapshot()
         .unwrap()
@@ -255,7 +253,15 @@ fn state_with_admitted_codex_project() -> (AppState, String, String, std::path::
         terminals: crate::user_terminal::TerminalSessionPort::desktop(),
         archive_releases: Default::default(),
     };
-    (state, project.id, chat_id, root)
+    (state, project.id, chat_id)
+}
+
+#[cfg(windows)]
+fn state_with_admitted_codex_project() -> (AppState, String, String, std::path::PathBuf) {
+    let root = std::env::temp_dir().join(format!("sage-acp-command-{}", Uuid::new_v4()));
+    fs::create_dir_all(&root).unwrap();
+    let (state, project_id, chat_id) = state_with_admitted_codex_project_at(&root);
+    (state, project_id, chat_id, root)
 }
 
 #[cfg(windows)]

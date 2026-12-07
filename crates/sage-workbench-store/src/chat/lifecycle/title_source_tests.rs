@@ -9,29 +9,27 @@ use sage_acp_store::chat_title::{
 use sage_db::database::Database;
 
 struct Fixture {
-    root: std::path::PathBuf,
     database: Database,
     project: String,
     chat: String,
+    _root: sage_test_support::temp_dir::TestTempDir,
 }
 
 impl Fixture {
     fn new() -> Self {
-        let root =
-            std::env::temp_dir().join(format!("sage-harness-title-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&root).unwrap();
+        let root = sage_test_support::temp_dir::TestTempDir::new("sage-harness-title");
         let database = crate::test_db::open_database(std::path::Path::new(":memory:")).unwrap();
-        let project = database.create_project_with_chat(&root).unwrap().id;
+        let project = database.create_project_with_chat(root.path()).unwrap().id;
         let chat = database
             .bootstrap_snapshot()
             .unwrap()
             .active_tab_id
             .unwrap();
         Self {
-            root,
             database,
             project,
             chat,
+            _root: root,
         }
     }
 
@@ -83,12 +81,6 @@ impl Fixture {
             )
             .unwrap();
         (title, source, tab)
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
     }
 }
 

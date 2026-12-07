@@ -9,15 +9,11 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::ipc::{IntentSnapshot, ProjectionChangedV1};
-use sage_acp_core::{
-    adapter::ResourceMapper,
-    process::{
-        ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec, RequiredContainment,
-    },
+use sage_acp_core::process::{
+    ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec, RequiredContainment,
 };
-use sage_acp_protocol::{
-    contract::{ProjectGeneration, RuntimeEpoch, SageAgentSessionId, SageProjectId, SageRootId},
-    intent::{SafeResourceRef, UnavailableResourceReason},
+use sage_acp_protocol::contract::{
+    ProjectGeneration, RuntimeEpoch, SageAgentSessionId, SageProjectId, SageRootId,
 };
 use sage_acp_runtime::{
     ProjectIntentAuthority, ProjectionPublishError, ProjectionPublishStatus, ProjectionPublisher,
@@ -43,16 +39,7 @@ impl ExternalCase {
     }
 }
 
-pub(super) struct Mapper;
-
-impl ResourceMapper for Mapper {
-    fn map_existing(
-        &self,
-        _absolute_path: &str,
-    ) -> Result<SafeResourceRef, UnavailableResourceReason> {
-        Err(UnavailableResourceReason::Unsupported)
-    }
-}
+pub(super) use sage_acp_core::test_support::UnsupportedResources as Mapper;
 
 pub(super) struct Authority(pub(super) IntentSnapshot);
 

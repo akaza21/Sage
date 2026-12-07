@@ -1,6 +1,5 @@
 use std::{
     fs,
-    path::PathBuf,
     sync::{
         Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -29,16 +28,14 @@ fn generation() -> u64 {
 }
 
 struct Fixture {
-    root: PathBuf,
+    root: sage_test_support::temp_dir::TestTempDir,
     project_id: String,
 }
 
 impl Fixture {
     fn new(files: &[&str]) -> Self {
-        let root = std::env::temp_dir().join(format!("sage-path-index-{}", uuid::Uuid::new_v4()));
-        fs::create_dir_all(&root).unwrap();
         let fixture = Self {
-            root: root.canonicalize().unwrap(),
+            root: sage_test_support::temp_dir::TestTempDir::new_canonical("sage-path-index"),
             project_id: format!("project-{}", uuid::Uuid::new_v4()),
         };
         for file in files {
@@ -56,7 +53,7 @@ impl Fixture {
     fn inputs(&self, files_exclude: &[&str]) -> IndexInputs {
         IndexInputs {
             project_id: self.project_id.clone(),
-            roots: vec![("root-a".into(), self.root.clone())],
+            roots: vec![("root-a".into(), self.root.to_path_buf())],
             use_ignore_files: true,
             files_exclude: files_exclude.iter().map(|glob| (*glob).into()).collect(),
             global_excludes: None,
@@ -67,7 +64,6 @@ impl Fixture {
 impl Drop for Fixture {
     fn drop(&mut self) {
         forget_project(&self.project_id);
-        let _ = fs::remove_dir_all(&self.root);
     }
 }
 
@@ -425,7 +421,9 @@ fn roots_share_the_file_limit() {
     let large = Fixture::new(&["a1.rs", "a2.rs", "a3.rs", "a4.rs", "a5.rs", "a6.rs"]);
     let small = Fixture::new(&["b1.rs", "b2.rs"]);
     let mut inputs = large.inputs(&[]);
-    inputs.roots.push(("root-b".into(), small.root.clone()));
+    inputs
+        .roots
+        .push(("root-b".into(), small.root.to_path_buf()));
     let index = build_index_within(&inputs, 1, None, 5, &AtomicBool::new(false));
     let counts = index
         .roots

@@ -1,6 +1,5 @@
 use std::{
-    fs,
-    path::{Path, PathBuf},
+    path::Path,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -10,19 +9,13 @@ use std::{
 };
 
 use sage_acp_core::{
-    adapter::{
-        AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, AdapterRuntimeError,
-        EgressResolution, EgressToken, HarnessAdapter, ResourceMapper,
-    },
+    adapter::{AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, EgressToken},
     intent_validation::IntentSnapshot,
     process::TreeExit,
-    transport::{Frame, FrameWriteOutcome, OutboundFrame},
+    transport::{FrameWriteOutcome, OutboundFrame},
 };
 use sage_acp_protocol::{
-    access_mode::SessionAccessMode,
-    contract::SageTurnId,
-    intent::{CapabilitySnapshotV1, SafeResourceRef, UnavailableResourceReason},
-    scheduler::RuntimeOwner,
+    access_mode::SessionAccessMode, contract::SageTurnId, scheduler::RuntimeOwner,
 };
 use sage_acp_store::{project_seed, store::PrepareTurnCommand};
 use sage_db::{database::Database, error::SqliteResultExt};
@@ -47,65 +40,27 @@ impl ProjectIntentAuthority for Authority {
     }
 }
 
-pub(super) struct Adapter {
-    pub(super) cancel_count: Arc<AtomicUsize>,
+pub(super) fn cancel_adapter(
+    cancel_count: Arc<AtomicUsize>,
+) -> sage_acp_core::test_support::ScriptedAdapter {
+    sage_acp_core::test_support::ScriptedAdapter::new()
+        .on_command(move |_, command| {
+            let token = match command {
+                AdapterCommand::Cancel => {
+                    cancel_count.fetch_add(1, Ordering::SeqCst);
+                    EgressToken::cancel_request(1)
+                }
+                _ => EgressToken::request(1),
+            };
+            Ok(AdapterEgress::new(
+                OutboundFrame::new(b"{}".to_vec()).unwrap(),
+                token,
+            ))
+        })
+        .on_ingest(|_, _| AdapterBatch::new(vec![AdapterEvent::IgnoredLate], vec![]))
 }
 
-impl HarnessAdapter for Adapter {
-    fn capabilities(&self) -> Option<CapabilitySnapshotV1> {
-        None
-    }
-
-    fn command(&mut self, command: AdapterCommand) -> Result<AdapterEgress, AdapterRuntimeError> {
-        let token = match command {
-            AdapterCommand::Cancel => {
-                self.cancel_count.fetch_add(1, Ordering::SeqCst);
-                EgressToken::cancel_request(1)
-            }
-            _ => EgressToken::request(1),
-        };
-        Ok(AdapterEgress::new(
-            OutboundFrame::new(b"{}".to_vec()).unwrap(),
-            token,
-        ))
-    }
-
-    fn ingest(
-        &mut self,
-        _: &Frame,
-        _: &dyn ResourceMapper,
-    ) -> Result<AdapterBatch, AdapterRuntimeError> {
-        AdapterBatch::new(vec![AdapterEvent::IgnoredLate], vec![])
-    }
-
-    fn commit_mandatory_egress(&mut self, _: &EgressToken) -> Result<(), AdapterRuntimeError> {
-        Ok(())
-    }
-
-    fn resolve_egress(
-        &mut self,
-        _: EgressToken,
-        _: EgressResolution,
-    ) -> Result<(), AdapterRuntimeError> {
-        Ok(())
-    }
-
-    fn unfinished_replies(&mut self) -> Result<Vec<AdapterEvent>, AdapterRuntimeError> {
-        Ok(Vec::new())
-    }
-
-    fn held_batch(&mut self) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
-        Ok(None)
-    }
-}
-
-pub(super) struct Mapper;
-
-impl ResourceMapper for Mapper {
-    fn map_existing(&self, _: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
-        Err(UnavailableResourceReason::Foreign)
-    }
-}
+pub(super) use sage_acp_core::adapter::NoResources as Mapper;
 
 pub(super) struct CancelTransport {
     pub(super) writes: Arc<AtomicUsize>,
@@ -144,22 +99,6 @@ impl ProcessTreeControl for NoChildProcessControl {
 
     fn stderr_watermark(&self) -> Option<u64> {
         Some(0)
-    }
-}
-
-pub(super) struct TempRoot(pub(super) PathBuf);
-
-impl TempRoot {
-    pub(super) fn new() -> Self {
-        let dir = std::env::temp_dir().join(format!("sage-cancel-obs-{}", uuid::Uuid::new_v4()));
-        fs::create_dir_all(&dir).unwrap();
-        Self(dir)
-    }
-}
-
-impl Drop for TempRoot {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

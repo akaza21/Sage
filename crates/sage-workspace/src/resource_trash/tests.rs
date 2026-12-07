@@ -1,32 +1,24 @@
-use std::{fs, path::PathBuf};
-
-use uuid::Uuid;
+use std::fs;
 
 use crate::Workspace;
 use sage_domain::file_operations::TrashResourceKind;
 
 struct Fixture {
-    root: PathBuf,
     workspace: Workspace,
+    root: sage_test_support::temp_dir::TestTempDir,
 }
 
 impl Fixture {
     fn new() -> Self {
-        let root = std::env::temp_dir().join(format!("sage-resource-trash-{}", Uuid::new_v4()));
+        let root = sage_test_support::temp_dir::TestTempDir::new("sage-resource-trash");
         fs::create_dir_all(root.join("src/empty")).unwrap();
         fs::create_dir_all(root.join("src/nonempty")).unwrap();
         fs::create_dir_all(root.join("src/dotgit/.git")).unwrap();
         fs::write(root.join("src/file.rs"), "preserve\n").unwrap();
         fs::write(root.join("src/nonempty/child.rs"), "preserve\n").unwrap();
         fs::write(root.join("src/dotgit/.git/config"), "preserve\n").unwrap();
-        let workspace = Workspace::open("project", "root", &root).unwrap();
-        Self { root, workspace }
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
+        let workspace = Workspace::open("project", "root", root.path()).unwrap();
+        Self { workspace, root }
     }
 }
 

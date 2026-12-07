@@ -1,4 +1,4 @@
-use std::{ffi::OsStr, path::PathBuf, sync::Arc};
+use std::{ffi::OsStr, sync::Arc};
 
 use super::super::StandardAcpRuntimeFactory;
 use super::*;
@@ -8,19 +8,12 @@ use sage_acp_protocol::contract::{
 };
 use sage_project::ProjectRootAuthority;
 
-struct TempRoot(PathBuf);
-
-impl Drop for TempRoot {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+struct TempRoot(sage_test_support::temp_dir::TestTempDir);
 
 fn temp(label: &str) -> TempRoot {
-    let root = sage_test_support::test_paths::temp_dir()
-        .join(format!("sage-custom-acp-{label}-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&root).expect("temp root");
-    TempRoot(root.canonicalize().expect("canonical root"))
+    TempRoot(sage_test_support::temp_dir::TestTempDir::new_canonical(
+        &format!("sage-custom-acp-{label}"),
+    ))
 }
 
 fn agent(executable: &std::path::Path, args: &[&str], env: &[&str]) -> CustomAcpAgent {

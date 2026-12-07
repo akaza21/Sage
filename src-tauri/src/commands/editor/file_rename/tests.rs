@@ -8,7 +8,6 @@ use std::{
 use rusqlite::params;
 use sage_core::time::now_millis;
 use sage_db::error::SqliteResultExt;
-use uuid::Uuid;
 
 use super::*;
 use crate::workbench::persistence::store::WorkbenchStore;
@@ -27,20 +26,20 @@ use crate::commands::project::persist_project_layout_inner;
 use sage_domain::file_operations::FileRenameOutcome;
 
 struct Fixture {
-    root: std::path::PathBuf,
     state: Arc<AppState>,
     project_id: String,
     root_id: String,
     layout: ProjectLayoutRequest,
+    root: sage_test_support::temp_dir::TestTempDir,
 }
 
 impl Fixture {
     fn new() -> Self {
-        let root = std::env::temp_dir().join(format!("sage-rename-command-{}", Uuid::new_v4()));
+        let root = sage_test_support::temp_dir::TestTempDir::new("sage-rename-command");
         fs::create_dir_all(root.join("src")).unwrap();
         fs::write(root.join("src/old.rs"), "preserve\n").unwrap();
         let database = crate::database::open_database(Path::new(":memory:")).unwrap();
-        let project = database.create_project_with_chat(&root).unwrap();
+        let project = database.create_project_with_chat(root.path()).unwrap();
         let snapshot = database.bootstrap_snapshot().unwrap();
         let layout = ProjectLayoutRequest {
             project_id: project.id.clone(),
@@ -54,11 +53,11 @@ impl Fixture {
         };
         database.persist_project_layout(&layout).unwrap();
         Self {
-            root,
             state: Arc::new(AppState::new(database)),
             project_id: project.id,
             root_id: project.roots[0].id.clone(),
             layout,
+            root,
         }
     }
 
@@ -149,12 +148,6 @@ fn durable_source_or_target_tabs_cannot_be_omitted_from_the_request() {
             assert!(!fixture.root.join("src/new.rs").exists());
         }
     });
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
-    }
 }
 
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]

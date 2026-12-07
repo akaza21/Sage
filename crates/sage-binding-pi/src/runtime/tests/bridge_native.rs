@@ -260,7 +260,7 @@ fn installed_pi_discovers_commands_and_gates_extension_execution_in_both_modes()
                         let settled = value["type"] == "agent_settled";
                         let batch = j
                             .runtime
-                            .ingest(&frame(value), &FileMapper(j.root.clone()))
+                            .ingest(&frame(value), &FileMapper(j.root.to_path_buf()))
                             .unwrap();
                         for event in pi.send_batch(&mut j.runtime, batch.into_parts()) {
                             if let AdapterEvent::PermissionRequest {

@@ -2,6 +2,7 @@ use super::*;
 use crate::service::{
     AcpService, PermissionDecisionIntent, admit_permission_request, service_with_pending_requests,
 };
+use sage_acp_core::adapter::AdapterEgress;
 use sage_acp_protocol::{
     access_mode::SessionAccessMode, intent::NormalizedPayload, permissions::PermissionDecision,
 };
@@ -175,7 +176,9 @@ struct Outcome {
 }
 
 fn replay(case: &str, decision: PermissionDecision) -> Outcome {
-    let mut journey = Journey::new(SessionAccessMode::WorkspaceWrite);
+    let root = sage_test_support::temp_dir::TestTempDir::new("sage-pi-journey");
+    let mut journey =
+        Journey::new_in(root.path(), SessionAccessMode::WorkspaceWrite).with_guard(Box::new(root));
     std::fs::create_dir(journey.root.join("src")).unwrap();
     std::fs::write(
         journey.root.join("src").join("example.ts"),

@@ -1,12 +1,10 @@
 use serde_json::{Value, json};
 
 use super::*;
-use sage_acp_protocol::intent::{
-    NormalizedPayload, SafeResourceRef, ToolCategory, UnavailableResourceReason,
-};
+use sage_acp_protocol::intent::{NormalizedPayload, ToolCategory};
 use sage_binding_acp::{
     PROFILES, StandardAcpProfile,
-    translator::{AdapterEvent, ResourceMapper, StandardAcpTranslator},
+    translator::{AdapterEvent, StandardAcpTranslator},
 };
 
 #[test]
@@ -24,13 +22,7 @@ fn curated_host_tools_advertise_browse_without_harness_names() {
     assert!(!is_advertised_host_tool("claude.browse"));
 }
 
-struct NoResources;
-
-impl ResourceMapper for NoResources {
-    fn map_existing(&self, _: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
-        Err(UnavailableResourceReason::Foreign)
-    }
-}
+use sage_acp_core::adapter::NoResources;
 
 fn retained_browse_input(profile: &'static StandardAcpProfile, update: Value) -> Option<String> {
     let mut translator = StandardAcpTranslator::new(profile, "session-1").unwrap();

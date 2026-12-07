@@ -1,7 +1,6 @@
 use std::{fs, path::PathBuf};
 
 use sage_core::error::{AppError, AppResult};
-use uuid::Uuid;
 
 use sage_domain::{file_operations::GitFileMutationAction, resource::ResourceRef};
 use sage_workspace::Workspace;
@@ -9,7 +8,7 @@ use sage_workspace::Workspace;
 const ROOT_ID: &str = "root-a";
 
 struct Fixture {
-    base: PathBuf,
+    _base: sage_test_support::temp_dir::TestTempDir,
     root: PathBuf,
     sentinel: PathBuf,
     tool: String,
@@ -17,12 +16,11 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let base = std::env::temp_dir().join(format!("sage-git-refusal-{}", Uuid::new_v4()));
+        let base = sage_test_support::temp_dir::TestTempDir::new_canonical("sage-git-refusal");
         let remote = base.join("remote.git");
         let root = base.join("repo");
         fs::create_dir_all(&remote).unwrap();
         fs::create_dir_all(&root).unwrap();
-        let base = base.canonicalize().unwrap();
         let root = root.canonicalize().unwrap();
         git(&remote, &["init", "-q", "--bare", "-b", "main"]);
         git(&root, &["init", "-q", "-b", "main"]);
@@ -65,7 +63,7 @@ impl Fixture {
         }
         let tool = format!("\"{}\"", script.to_string_lossy().replace('\\', "/"));
         Self {
-            base,
+            _base: base,
             root,
             sentinel,
             tool,
@@ -89,12 +87,6 @@ impl Fixture {
             Ok(()) => panic!("{key}: expected a config refusal, the operation ran"),
         }
         assert!(!self.sentinel.exists(), "{key}: the configured tool ran");
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.base);
     }
 }
 

@@ -253,19 +253,11 @@ mod tests {
         args.iter().map(|arg| (*arg).to_owned()).collect()
     }
 
-    struct Profile(PathBuf);
-
-    impl Drop for Profile {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
-    fn profile() -> (Profile, PathBuf, PathBuf) {
-        let root = std::env::temp_dir().join(format!("sage-transcript-{}", uuid::Uuid::new_v4()));
+    fn profile() -> (sage_test_support::temp_dir::TestTempDir, PathBuf, PathBuf) {
+        let root = sage_test_support::temp_dir::TestTempDir::new("sage-transcript");
         fs::create_dir_all(root.join("project")).unwrap();
         let (config, cwd) = (root.join("config"), root.join("project"));
-        (Profile(root), config, cwd)
+        (root, config, cwd)
     }
 
     fn assistant(text: &str) -> Value {

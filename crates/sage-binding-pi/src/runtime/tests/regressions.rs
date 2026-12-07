@@ -586,20 +586,14 @@ fn pi_blocking_extension_confirm_allows_once_with_a_real_dialog_response() {
 }
 
 struct TempWorkspace {
-    root: PathBuf,
+    root: sage_test_support::temp_dir::TestTempDir,
 }
 
 impl TempWorkspace {
     fn new() -> Self {
-        let root = std::env::temp_dir().join(format!("sage-pi-reg-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir(&root).unwrap();
-        Self { root }
-    }
-}
-
-impl Drop for TempWorkspace {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
+        Self {
+            root: sage_test_support::temp_dir::TestTempDir::new("sage-pi-reg"),
+        }
     }
 }
 
@@ -770,7 +764,7 @@ fn pi_read_only_search_builtins_and_mcp_tools_project_shared_categories() {
 
     let (mut runtime, ws) = bridged_runtime(69);
     let mapper = RootMapper {
-        root: ws.root.clone(),
+        root: ws.root.to_path_buf(),
         canonical_root: std::fs::canonicalize(&ws.root).unwrap(),
     };
 

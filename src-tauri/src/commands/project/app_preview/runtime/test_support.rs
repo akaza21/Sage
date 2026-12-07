@@ -1,4 +1,4 @@
-use std::{fs, net::TcpStream, path::PathBuf};
+use std::{fs, net::TcpStream};
 
 use super::{
     discovery::{PreviewDiscoveryRequest, PreviewScriptName, PreviewTargetRef},
@@ -14,16 +14,14 @@ server.listen(0, "127.0.0.1", () => console.log(`http://127.0.0.1:${server.addre
 "#;
 
 pub(crate) struct ServingPreview {
-    root: PathBuf,
     target: PreviewTargetRef,
     port: u16,
+    _root: sage_test_support::temp_dir::TestTempDir,
 }
 
 impl ServingPreview {
     pub(crate) fn start(transition_epoch: u64) -> Self {
-        let root =
-            std::env::temp_dir().join(format!("sage-preview-epoch-{}", uuid::Uuid::new_v4()));
-        fs::create_dir_all(&root).unwrap();
+        let root = sage_test_support::temp_dir::TestTempDir::new("sage-preview-epoch");
         fs::write(
             root.join("package.json"),
             r#"{"scripts":{"dev":"node server.js"}}"#,
@@ -49,7 +47,7 @@ impl ServingPreview {
             session_id: target.session_id.clone(),
             runtime_epoch: target.runtime_epoch,
         };
-        lifecycle::replace_discovered(&request, vec![(target.clone(), root.clone())]);
+        lifecycle::replace_discovered(&request, vec![(target.clone(), root.to_path_buf())]);
         lifecycle::begin_start(&target, &|_| Ok(())).unwrap();
         let reservation = lifecycle::reserve_start(target.clone()).unwrap();
         lifecycle::mark_waiting_for_origin(&target, &|_| Ok(())).unwrap();
@@ -60,7 +58,11 @@ impl ServingPreview {
             .next()
             .and_then(|port| port.trim_end_matches('/').parse().ok())
             .expect("Preview origin carries a loopback port");
-        Self { root, target, port }
+        Self {
+            target,
+            port,
+            _root: root,
+        }
     }
 
     pub(crate) fn is_serving(&self) -> bool {
@@ -79,6 +81,5 @@ impl Drop for ServingPreview {
         if lifecycle::test_owned_child_count() != 0 {
             let _ = lifecycle::stop(&self.target);
         }
-        let _ = fs::remove_dir_all(&self.root);
     }
 }

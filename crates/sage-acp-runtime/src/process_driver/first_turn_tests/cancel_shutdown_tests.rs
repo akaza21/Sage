@@ -24,18 +24,15 @@ fn committed_cancellation_is_an_intentional_shutdown_before_terminal_acknowledge
         } = prepare_first_turn_fixture().await;
         let completed = CompletedActivationDriverParts {
             parts: IdleActivationParts::new(
-                SequencedAdapter {
-                    binding_digest: [0x11; 32],
-                    runtime_epoch: epoch,
-                    session_id: started.session_id.clone(),
-                    external_session_id: external_session.clone(),
-                    pending_message: None,
-                    prompt_ids: Arc::new(Mutex::new(Vec::new())),
-                    cancel_count: Arc::new(AtomicUsize::new(0)),
-                    terminal_states: Arc::new(Mutex::new(VecDeque::from([TurnState::Cancelled]))),
-                    next_request: 0,
-                    next_external_turn: 0,
-                },
+                sequenced_adapter(
+                    [0x11; 32],
+                    epoch,
+                    started.session_id.clone(),
+                    external_session.clone(),
+                    Arc::new(Mutex::new(Vec::new())),
+                    Arc::new(AtomicUsize::new(0)),
+                    Arc::new(Mutex::new(VecDeque::from([TurnState::Cancelled]))),
+                ),
                 activation_journal,
                 Mapper,
                 ActivatedSession {

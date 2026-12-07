@@ -1,8 +1,6 @@
 mod agy;
 mod opencode;
 
-use std::{path::PathBuf, sync::Arc};
-
 pub use agy::*;
 pub use opencode::*;
 use sage_acp_core::{
@@ -19,12 +17,13 @@ use sage_acp_protocol::contract::{
 };
 use sage_project::ProjectRootAuthority;
 use serde_json::{Value, json};
+use std::{
+    any::Any,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use crate::{CustomAcpRegistration, StandardAcpRuntimeFactory};
-
-fn temp_dir() -> PathBuf {
-    std::env::temp_dir()
-}
 
 pub const SESSION: &str = "agent-session-1";
 
@@ -32,12 +31,7 @@ pub struct Fixture {
     pub root: PathBuf,
     pub registration: Arc<CustomAcpRegistration>,
     pub runtime: NativeRuntime,
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
-    }
+    _guard: Option<Box<dyn Any + Send + Sync>>,
 }
 
 pub struct Mapper;
@@ -79,13 +73,7 @@ pub fn written(runtime: &mut NativeRuntime, egress: AdapterEgress) -> Value {
     value
 }
 
-pub fn custom_runtime(label: &str) -> Fixture {
-    let root = temp_dir().join(format!(
-        "sage-custom-runtime-{label}-{}",
-        uuid::Uuid::new_v4()
-    ));
-    std::fs::create_dir_all(&root).expect("root");
-    let root = root.canonicalize().expect("canonical root");
+pub fn custom_runtime_in(label: &str, root: &Path) -> Fixture {
     let executable = root.join("agent.exe");
     crate::custom_executable::write_test_executable(&executable, b"scripted agent");
     let registration = Arc::new(CustomAcpRegistration::startup(1).expect("slot"));
@@ -101,7 +89,7 @@ pub fn custom_runtime(label: &str) -> Fixture {
         SageProjectId::parse(format!("project-{label}")).unwrap(),
         ProjectGeneration::ZERO,
         SageRootId::parse(format!("root-{label}")).unwrap(),
-        &root,
+        root,
     )
     .expect("project root");
     let runtime = Box::new(StandardAcpRuntimeFactory::from_admitted_binding(
@@ -115,10 +103,21 @@ pub fn custom_runtime(label: &str) -> Fixture {
     )
     .expect("runtime");
     Fixture {
-        root,
+        root: root.to_path_buf(),
         registration,
         runtime,
+        _guard: None,
     }
+}
+
+#[cfg(test)]
+pub fn custom_runtime(label: &str) -> Fixture {
+    let dir = sage_test_support::temp_dir::TestTempDir::new_canonical(&format!(
+        "sage-custom-runtime-{label}"
+    ));
+    let mut fixture = custom_runtime_in(label, dir.path());
+    fixture._guard = Some(Box::new(dir));
+    fixture
 }
 
 pub fn initialize(fixture: &mut Fixture, agent_capabilities: Value, auth_methods: Value) -> Value {
@@ -167,6 +166,15 @@ pub fn ready(fixture: &mut Fixture, id: u64) {
     ));
 }
 
+pub fn running_in(label: &str, root: &Path) -> Fixture {
+    let mut fixture = custom_runtime_in(label, root);
+    initialize(&mut fixture, json!({}), json!([]));
+    open_session(&mut fixture);
+    ready(&mut fixture, 2);
+    fixture
+}
+
+#[cfg(test)]
 pub fn running(label: &str) -> Fixture {
     let mut fixture = custom_runtime(label);
     initialize(&mut fixture, json!({}), json!([]));

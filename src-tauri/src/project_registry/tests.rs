@@ -3,8 +3,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use uuid::Uuid;
-
 use super::*;
 use crate::{editor, state::AppState, workbench::persistence::store::WorkbenchStore};
 use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId, SageRootId};
@@ -18,26 +16,20 @@ fn runtime() -> tokio::runtime::Runtime {
 }
 
 struct Folders {
-    base: PathBuf,
+    base: sage_test_support::temp_dir::TestTempDir,
 }
 
 impl Folders {
     fn new() -> Self {
-        let base = std::env::temp_dir().join(format!("sage-projects-shell-{}", Uuid::new_v4()));
-        fs::create_dir_all(&base).unwrap();
-        Self { base }
+        Self {
+            base: sage_test_support::temp_dir::TestTempDir::new("sage-projects-shell"),
+        }
     }
 
     fn root(&self, name: &str) -> PathBuf {
         let path = self.base.join(name);
         fs::create_dir_all(&path).unwrap();
         path
-    }
-}
-
-impl Drop for Folders {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.base);
     }
 }
 

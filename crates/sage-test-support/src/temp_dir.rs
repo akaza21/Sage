@@ -22,6 +22,21 @@ impl TestTempDir {
         directory
     }
 
+    pub fn new_canonical(prefix: &str) -> Self {
+        let mut directory = Self::new(prefix);
+        directory.0 = directory
+            .0
+            .canonicalize()
+            .expect("canonicalize test temp directory");
+        directory
+    }
+
+    pub fn new_in(parent: &Path, prefix: &str) -> Self {
+        let directory = Self::unique_in(parent, prefix);
+        std::fs::create_dir_all(&directory.0).expect("create test temp directory");
+        directory
+    }
+
     /// Reserves `<temp>/<prefix>-<unique>` without creating it, for code under
     /// test that must create the directory itself.
     pub fn unique(prefix: &str) -> Self {
@@ -42,6 +57,10 @@ impl TestTempDir {
 
     pub fn path(&self) -> &Path {
         &self.0
+    }
+
+    pub fn remove(self) -> std::io::Result<()> {
+        std::fs::remove_dir_all(&self.0)
     }
 }
 
@@ -96,5 +115,23 @@ mod tests {
         let path = reserved.path().to_path_buf();
         drop(reserved);
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn canonical_and_nested_directories_exist_until_removed_or_dropped() {
+        let parent = TestTempDir::new_canonical("sage-test-support-canonical");
+        assert!(parent.is_dir());
+        assert_eq!(parent.path(), parent.canonicalize().unwrap());
+
+        let child = TestTempDir::new_in(parent.path(), "nested");
+        assert!(child.is_dir());
+        assert!(child.starts_with(parent.path()));
+        let child_path = child.path().to_path_buf();
+        child.remove().unwrap();
+        assert!(!child_path.exists());
+
+        let parent_path = parent.path().to_path_buf();
+        drop(parent);
+        assert!(!parent_path.exists());
     }
 }

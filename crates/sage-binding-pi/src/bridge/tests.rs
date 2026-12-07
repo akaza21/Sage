@@ -1,16 +1,14 @@
 use super::*;
 use serde_json::json;
-use std::path::PathBuf;
 struct Fixture {
-    path: PathBuf,
     workspace: sage_workspace::Workspace,
+    path: sage_test_support::temp_dir::TestTempDir,
 }
 impl Fixture {
     fn new() -> Self {
-        let path = std::env::temp_dir().join(format!("sage-pi-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir(&path).unwrap();
-        let workspace = sage_workspace::Workspace::open("project", "root", &path).unwrap();
-        Self { path, workspace }
+        let path = sage_test_support::temp_dir::TestTempDir::new("sage-pi");
+        let workspace = sage_workspace::Workspace::open("project", "root", path.path()).unwrap();
+        Self { workspace, path }
     }
     fn edit(&self, tool: &str, args: serde_json::Value) -> Result<files::Edit, Refusal> {
         match self.prepare(tool, args)? {
@@ -30,11 +28,6 @@ impl Fixture {
                 label: None,
             },
         )
-    }
-}
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.path);
     }
 }
 #[test]
@@ -251,7 +244,7 @@ fn pi_bridge_without_bundled_resource_loads_an_exact_profile_copy() {
     let lone_binary = Fixture::new();
     let profile = Fixture::new();
     let copies = profile.path.join("pi-bridge");
-    let resources = Some(lone_binary.path.clone());
+    let resources = Some(lone_binary.path.to_path_buf());
     assert_eq!(install::locate(resources.clone(), None), Err(Missing));
 
     let copy = install::locate(resources.clone(), Some(&copies)).unwrap();
@@ -281,12 +274,12 @@ fn pi_bridge_without_bundled_resource_loads_an_exact_profile_copy() {
     std::fs::create_dir_all(bundled.parent().unwrap()).unwrap();
     std::fs::write(&bundled, include_bytes!("extension.mjs")).unwrap();
     assert_eq!(
-        install::locate(Some(lone_binary.path.clone()), Some(&copies)),
+        install::locate(Some(lone_binary.path.to_path_buf()), Some(&copies)),
         Ok(bundled.clone())
     );
     std::fs::write(&bundled, "outdated").unwrap();
     assert_eq!(
-        install::locate(Some(lone_binary.path.clone()), Some(&copies)),
+        install::locate(Some(lone_binary.path.to_path_buf()), Some(&copies)),
         Err(Modified)
     );
 }
@@ -307,7 +300,7 @@ fn pi_bridge_lone_binary_startup_writes_the_copy_launch_finds() {
     std::fs::create_dir_all(&copies).unwrap();
     std::fs::write(copies.join("extension.mjs.4242.0.tmp"), "partial").unwrap();
     std::fs::write(copies.join("extension.mjs.tmp"), "partial").unwrap();
-    let resources = Some(lone_binary.path.clone());
+    let resources = Some(lone_binary.path.to_path_buf());
     assert_eq!(
         install::installed_with(install::BRIDGE_PI_VERSION, resources.clone(), None),
         Err(install::Unavailable::Missing)

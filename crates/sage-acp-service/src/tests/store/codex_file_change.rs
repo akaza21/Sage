@@ -7,10 +7,9 @@ use sage_acp_protocol::{
 };
 use sage_acp_store::projection::{FileOperation, FilePairState, ItemContent};
 use sage_binding_codex::test_identity::{MANAGED_CODEX_HOME, user_agent};
-use std::{fs, path::PathBuf};
+use std::fs;
 
 use serde_json::json;
-use uuid::Uuid;
 
 use crate::transcript_quote::Prompt;
 use sage_acp_core::resource_mapper::{ConfiguredResourceRoot, NativeResourceMapper};
@@ -18,26 +17,20 @@ use sage_acp_protocol::intent::UnavailableResourceReason;
 use sage_acp_store::store::{test_fixtures::*, *};
 use sage_binding_codex::{CodexAdapter, IncomingEvent, IngressDisposition};
 
-struct Root(PathBuf);
+struct Root(sage_test_support::temp_dir::TestTempDir);
 
 impl Root {
     fn new() -> Self {
-        let path = std::env::temp_dir().join(format!("sage-codex-store-{}", Uuid::new_v4()));
-        fs::create_dir(&path).unwrap();
-        Self(path.canonicalize().unwrap())
-    }
-}
-
-impl Drop for Root {
-    fn drop(&mut self) {
-        fs::remove_dir_all(&self.0).unwrap();
+        Self(sage_test_support::temp_dir::TestTempDir::new_canonical(
+            "sage-codex-store",
+        ))
     }
 }
 
 fn mapper(root: &Root) -> NativeResourceMapper {
     NativeResourceMapper::new([ConfiguredResourceRoot {
         root_id: SageRootId::parse("root-one").unwrap(),
-        canonical_native_root: root.0.clone(),
+        canonical_native_root: root.0.to_path_buf(),
     }])
     .unwrap()
 }

@@ -6,24 +6,17 @@ use super::{GitDiffScope, scoped_file_diff};
 use sage_domain::editor::FileDiff;
 use sage_workspace::Workspace;
 
-struct Repository(std::path::PathBuf);
-
-impl Drop for Repository {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+struct Repository(sage_test_support::temp_dir::TestTempDir);
 
 use crate::test_fixture::git;
 
 fn fixture() -> (Repository, Workspace) {
-    let root = std::env::temp_dir().join(format!("sage-scoped-diff-{}", uuid::Uuid::new_v4()));
-    fs::create_dir_all(&root).unwrap();
-    git(&root, &["init", "-q"]);
-    git(&root, &["config", "user.email", "fixture"]);
-    git(&root, &["config", "user.name", "Sage Test"]);
-    git(&root, &["config", "core.autocrlf", "false"]);
-    let workspace = Workspace::open("project-test", "root-test", &root).unwrap();
+    let root = sage_test_support::temp_dir::TestTempDir::new("sage-scoped-diff");
+    git(root.path(), &["init", "-q"]);
+    git(root.path(), &["config", "user.email", "fixture"]);
+    git(root.path(), &["config", "user.name", "Sage Test"]);
+    git(root.path(), &["config", "core.autocrlf", "false"]);
+    let workspace = Workspace::open("project-test", "root-test", root.path()).unwrap();
     (Repository(root), workspace)
 }
 

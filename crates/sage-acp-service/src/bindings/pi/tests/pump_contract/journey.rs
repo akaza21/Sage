@@ -231,11 +231,11 @@ async fn pi_pump_unknown_kind_capacity_suppresses_once_without_teardown() {
 async fn pi_pump_unknown_and_lifecycle_frames_before_prompt_reply_are_nonfatal() {
     let fixture = Fixture::new();
     let mut pump = fixture.pump(ready_adapter());
-    pump.queue_command(AdapterCommand::Prompt {
-        prompt: Prompt::new("prompt", "Inspect").unwrap(),
-        client_message_id: RequiredText::new("client", "turn-pump-0").unwrap(),
-        access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-    })
+    pump.queue_command(sage_acp_core::test_support::prompt_command(
+        "Inspect",
+        "turn-pump-0",
+        sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+    ))
     .unwrap();
     let mut transport = Capture::default();
     pump.flush_one(&mut transport).unwrap();

@@ -40,12 +40,10 @@ fn installed_pi_renders_extension_messages_and_follows_extension_models() {
 }
 
 fn check(launch: &sage_acp_core::harness_discovery::DiscoveredPiLaunch) {
-    let root = std::env::temp_dir().join(format!("sage-pi-render-{}", uuid::Uuid::new_v4()));
+    let root = sage_test_support::temp_dir::TestTempDir::new("sage-pi-render");
     std::fs::create_dir_all(root.join("profile/extensions")).unwrap();
-    let mut j = Journey {
-        runtime: fixture_runtime(73),
-        root,
-    };
+    let mut j =
+        Journey::from_parts(fixture_runtime(73), root.to_path_buf()).with_guard(Box::new(root));
     let profile = j.root.join("profile");
     for (name, source) in [
         (

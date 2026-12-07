@@ -1,7 +1,7 @@
 use std::{
+    any::Any,
     collections::{HashMap, VecDeque},
     io::Read,
-    path::PathBuf,
     process::{Child, ChildStdout},
     sync::{
         Arc, Mutex,
@@ -45,7 +45,7 @@ pub struct Chromium {
     calls: Mutex<HashMap<String, usize>>,
     held_stamp: Mutex<Option<Result<DocumentStamp, BrowserFailure>>>,
     overlay_events: Arc<Mutex<VecDeque<Value>>>,
-    profile: PathBuf,
+    _profile: Box<dyn Any + Send + Sync>,
     wire: Arc<Wire>,
 }
 
@@ -54,7 +54,7 @@ struct Link {
 }
 
 impl Chromium {
-    pub fn from_child(mut child: Child, profile: PathBuf) -> Self {
+    pub fn from_child(mut child: Child, profile: Box<dyn Any + Send + Sync>) -> Self {
         let wire = Arc::new(Wire::default());
         *wire.commands.lock().expect("command pipe") =
             Some(child.stdin.take().expect("Chromium command pipe"));
@@ -74,7 +74,7 @@ impl Chromium {
             calls: Mutex::new(HashMap::new()),
             held_stamp: Mutex::new(None),
             overlay_events,
-            profile,
+            _profile: profile,
             wire,
         };
         let target = chromium.setup(None, "Target.createTarget", json!({"url": "about:blank"}));
@@ -330,7 +330,6 @@ impl Drop for Chromium {
         let _ = self.send(None, "Browser.close", "{}", 4096, Duration::from_secs(2));
         let _ = self.child.kill();
         let _ = self.child.wait();
-        let _ = std::fs::remove_dir_all(&self.profile);
     }
 }
 

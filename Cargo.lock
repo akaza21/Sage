@@ -3561,6 +3561,7 @@ version = "0.1.0"
 dependencies = [
  "rusqlite",
  "sage-core",
+ "sage-test-support",
  "windows-sys 0.61.2",
 ]
 
@@ -3671,6 +3672,7 @@ dependencies = [
  "sage-binding-pi",
  "sage-core",
  "sage-project",
+ "sage-test-support",
  "sage-workspace",
  "serde",
  "serde_json",

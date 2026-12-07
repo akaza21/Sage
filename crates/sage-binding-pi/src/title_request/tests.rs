@@ -73,19 +73,13 @@ fn failures_and_oversize_output_preserve_the_local_fallback() {
     }
 }
 
-struct Directory(std::path::PathBuf);
+struct Directory(sage_test_support::temp_dir::TestTempDir);
 impl Directory {
     fn new() -> Self {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../work")
-            .join(format!("pi-title-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
-}
-impl Drop for Directory {
-    fn drop(&mut self) {
-        std::fs::remove_dir_all(&self.0).unwrap();
+        let parent = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../work");
+        Self(sage_test_support::temp_dir::TestTempDir::new_in(
+            &parent, "pi-title",
+        ))
     }
 }
 

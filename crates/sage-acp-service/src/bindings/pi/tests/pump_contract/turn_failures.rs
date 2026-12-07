@@ -2,21 +2,13 @@ use super::*;
 use sage_acp_protocol::lifecycle::{ItemLifecycle, TurnState, TurnTerminalReason};
 use sage_acp_store::{projection::ItemContent, store::load_chat_page};
 
-struct TempRoot(std::path::PathBuf);
-impl Drop for TempRoot {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 pub(super) struct Reopened {
     pub(super) database: sage_db::database::Database,
-    _root: TempRoot,
+    _root: sage_test_support::temp_dir::TestTempDir,
 }
 impl Reopened {
     pub(super) fn new(fixture: &Fixture) -> Self {
-        let root = std::env::temp_dir().join(format!("sage-pi-turn-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir(&root).unwrap();
+        let root = sage_test_support::temp_dir::TestTempDir::new("sage-pi-turn");
         let path = root.join("sage.db");
         {
             let source = fixture.database.connection();
@@ -28,7 +20,7 @@ impl Reopened {
         }
         Self {
             database: crate::test_support::open_database(&path).unwrap(),
-            _root: TempRoot(root),
+            _root: root,
         }
     }
 }

@@ -9,13 +9,7 @@ use super::{AcpLaunchAuthority, admit, candidate_from_global_npm_shim, profile_f
 
 const MANIFEST_TEST_VERSION: &str = "1.18.21";
 
-struct TempTree(PathBuf);
-
-impl Drop for TempTree {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+struct TempTree(sage_test_support::temp_dir::TestTempDir);
 
 fn manifest_bytes(version: &str) -> String {
     format!(
@@ -24,9 +18,8 @@ fn manifest_bytes(version: &str) -> String {
 }
 
 fn npm_tree(label: &str) -> (TempTree, PathBuf, PathBuf) {
-    let root = TempTree(sage_test_support::test_paths::temp_dir().join(format!(
-        "sage-acp-manifest-{label}-{}",
-        uuid::Uuid::new_v4()
+    let root = TempTree(sage_test_support::temp_dir::TestTempDir::new(&format!(
+        "sage-acp-manifest-{label}"
     )));
     let npm = root.0.join("npm");
     let package = npm.join("node_modules").join("opencode-ai");

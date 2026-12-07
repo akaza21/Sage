@@ -1572,7 +1572,7 @@ fn identity_bound_probe_crash_prefixes_converge() {
         "complete-with-shm",
     ] {
         let (directory, writer, paths) = create_wal_source(prefix);
-        let directory_path = directory.0.clone();
+        let directory_path = directory.0.to_path_buf();
         let _lock = MigrationLock::acquire(paths.parent()).unwrap();
         probe::write_current_identity(&paths).unwrap();
         if prefix != "manifest" {
@@ -1617,7 +1617,7 @@ fn identity_bound_probe_crash_prefixes_converge() {
 #[test]
 fn foreign_probe_identity_is_preserved_and_blocks() {
     let (directory, writer, paths) = create_wal_source("foreign-probe-identity");
-    let directory_path = directory.0.clone();
+    let directory_path = directory.0.to_path_buf();
     let _lock = MigrationLock::acquire(paths.parent()).unwrap();
     probe::write_current_identity(&paths).unwrap();
     let manifest = fs::read_to_string(&paths.probe_manifest).unwrap();
@@ -2163,7 +2163,9 @@ fn injected_replacement_write_failure_preserves_legacy_and_retry_converges() {
 
 #[test]
 fn insufficient_space_preflight_preserves_v4_sqlite_and_creates_no_backup() {
-    let observed = fixture_insufficient_space_observation(limits::MIGRATION_FREE_BYTES - 1);
+    let root = sage_test_support::temp_dir::TestTempDir::new("sage-migration-space");
+    let observed =
+        fixture_insufficient_space_observation(root.path(), limits::MIGRATION_FREE_BYTES - 1);
     assert!(!observed.accepted);
     assert_eq!(observed.error, Some("ResourceLimit"));
     assert_eq!(observed.sqlite_writes, 0);

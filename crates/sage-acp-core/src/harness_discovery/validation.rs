@@ -284,14 +284,13 @@ mod tests {
     use super::*;
     use std::{fs, path::PathBuf};
 
-    struct Fixture(PathBuf);
+    struct Fixture(sage_test_support::temp_dir::TestTempDir);
 
     impl Fixture {
         fn new() -> Self {
-            let root =
-                std::env::temp_dir().join(format!("sage-path-guard-{}", uuid::Uuid::new_v4()));
-            fs::create_dir(&root).expect("create fixture root");
-            Self(root)
+            Self(sage_test_support::temp_dir::TestTempDir::new(
+                "sage-path-guard",
+            ))
         }
 
         fn package(&self) -> PathBuf {
@@ -300,12 +299,6 @@ mod tests {
             fs::create_dir_all(file.parent().unwrap()).expect("create package directory");
             fs::write(file, "{}").expect("write package");
             relative
-        }
-    }
-
-    impl Drop for Fixture {
-        fn drop(&mut self) {
-            fs::remove_dir_all(&self.0).expect("remove fixture root");
         }
     }
 

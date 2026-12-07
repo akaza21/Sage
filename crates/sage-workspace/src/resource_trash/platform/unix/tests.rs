@@ -8,8 +8,6 @@ use std::{
     },
 };
 
-use uuid::Uuid;
-
 use super::*;
 
 thread_local! {
@@ -22,23 +20,22 @@ pub(super) fn home_override() -> Option<PathBuf> {
 }
 
 struct Fixture {
-    base: PathBuf,
+    _base: sage_test_support::temp_dir::TestTempDir,
     root: PathBuf,
     home: PathBuf,
 }
 
 impl Fixture {
     fn new() -> Self {
-        let base = std::env::temp_dir().join(format!("sage-unix-trash-{}", Uuid::new_v4()));
+        let base = sage_test_support::temp_dir::TestTempDir::new_canonical("sage-unix-trash");
         fs::create_dir_all(base.join("project/src/empty")).unwrap();
         fs::create_dir_all(base.join("home")).unwrap();
         fs::write(base.join("project/src/file.rs"), "preserve\n").unwrap();
-        let base = base.canonicalize().unwrap();
         HOME.with(|home| *home.borrow_mut() = Some(base.join("home")));
         Self {
             root: base.join("project"),
             home: base.join("home"),
-            base,
+            _base: base,
         }
     }
 
@@ -83,7 +80,6 @@ impl Fixture {
 impl Drop for Fixture {
     fn drop(&mut self) {
         HOME.with(|home| *home.borrow_mut() = None);
-        let _ = fs::remove_dir_all(&self.base);
     }
 }
 

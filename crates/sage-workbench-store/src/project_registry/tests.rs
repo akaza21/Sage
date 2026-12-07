@@ -85,26 +85,20 @@ fn ordinary_and_legacy_verbatim_roots_share_one_identity_and_cannot_be_added_twi
 }
 
 struct Folders {
-    base: PathBuf,
+    base: sage_test_support::temp_dir::TestTempDir,
 }
 
 impl Folders {
     fn new() -> Self {
-        let base = std::env::temp_dir().join(format!("sage-projects-{}", Uuid::new_v4()));
-        fs::create_dir_all(&base).unwrap();
-        Self { base }
+        Self {
+            base: sage_test_support::temp_dir::TestTempDir::new("sage-projects"),
+        }
     }
 
     fn root(&self, name: &str) -> PathBuf {
         let root = self.base.join(name);
         fs::create_dir_all(&root).unwrap();
         root
-    }
-}
-
-impl Drop for Folders {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.base);
     }
 }
 

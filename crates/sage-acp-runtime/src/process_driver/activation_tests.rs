@@ -13,19 +13,16 @@ use crate::{
     ActivationReceipt, ActivationTransport, EgressTransport,
 };
 use sage_acp_core::{
-    adapter::{
-        AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, AdapterIdentity,
-        AdapterRuntimeError, EgressResolution, EgressToken, HarnessAdapter, ResourceMapper,
-    },
+    adapter::{AdapterBatch, AdapterEgress, AdapterEvent, AdapterIdentity, EgressToken},
     process::TreeExit,
-    transport::{Frame, FrameWriteOutcome, OutboundFrame},
+    transport::{FrameWriteOutcome, OutboundFrame},
 };
 use sage_acp_protocol::{
     contract::{
         ProjectionRevision, RequiredText, RuntimeEpoch, SageAgentSessionId, SageChatId,
         SageProjectId, SchemaVersionV1,
     },
-    intent::{CapabilitySnapshotV1, ExternalId, SafeResourceRef},
+    intent::{CapabilitySnapshotV1, ExternalId},
     scheduler::RuntimeOwner,
 };
 use sage_acp_store::store::CompleteActivationCommand;
@@ -34,60 +31,18 @@ use sage_process::error::LaunchError;
 
 use super::*;
 
-struct Adapter {
-    batches: VecDeque<AdapterBatch>,
-    next: u64,
-}
-
-impl HarnessAdapter for Adapter {
-    fn goal_get(&mut self) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
-        Ok(Some(AdapterEgress::new(
-            OutboundFrame::new(br#"{"id":999,"method":"thread/goal/get"}"#.to_vec()).unwrap(),
-            EgressToken::request(999),
-        )))
-    }
-
-    fn capabilities(&self) -> Option<CapabilitySnapshotV1> {
-        Some(capabilities())
-    }
-
-    fn command(&mut self, _: AdapterCommand) -> Result<AdapterEgress, AdapterRuntimeError> {
-        self.next += 1;
-        Ok(AdapterEgress::new(
-            OutboundFrame::new(format!("{{\"id\":{}}}", self.next).into_bytes()).unwrap(),
-            EgressToken::request(self.next),
-        ))
-    }
-
-    fn ingest(
-        &mut self,
-        _: &Frame,
-        _: &dyn ResourceMapper,
-    ) -> Result<AdapterBatch, AdapterRuntimeError> {
-        self.batches
-            .pop_front()
-            .ok_or(AdapterRuntimeError::Operation)
-    }
-
-    fn commit_mandatory_egress(&mut self, _: &EgressToken) -> Result<(), AdapterRuntimeError> {
-        Ok(())
-    }
-
-    fn resolve_egress(
-        &mut self,
-        _: EgressToken,
-        _: EgressResolution,
-    ) -> Result<(), AdapterRuntimeError> {
-        Ok(())
-    }
-    fn unfinished_replies(
-        &mut self,
-    ) -> Result<Vec<sage_acp_core::adapter::AdapterEvent>, AdapterRuntimeError> {
-        Ok(Vec::new())
-    }
-    fn held_batch(&mut self) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
-        Ok(None)
-    }
+fn activation_adapter(
+    batches: impl Into<VecDeque<AdapterBatch>>,
+) -> sage_acp_core::test_support::ScriptedAdapter {
+    sage_acp_core::test_support::ScriptedAdapter::new()
+        .with_capabilities(capabilities())
+        .with_batches(batches)
+        .on_goal_get(|| {
+            Ok(Some(AdapterEgress::new(
+                OutboundFrame::new(br#"{"id":999,"method":"thread/goal/get"}"#.to_vec()).unwrap(),
+                EgressToken::request(999),
+            )))
+        })
 }
 
 struct Journal(Arc<Mutex<usize>>);
@@ -107,16 +62,7 @@ impl ActivationJournal for Journal {
     }
 }
 
-struct Mapper;
-
-impl ResourceMapper for Mapper {
-    fn map_existing(
-        &self,
-        _: &str,
-    ) -> Result<SafeResourceRef, sage_acp_protocol::intent::UnavailableResourceReason> {
-        Err(sage_acp_protocol::intent::UnavailableResourceReason::Unsupported)
-    }
-}
+use sage_acp_core::test_support::UnsupportedResources as Mapper;
 
 struct Transport {
     outcomes: VecDeque<FrameWriteOutcome>,
@@ -209,26 +155,23 @@ fn activation_driver_hands_off_goal_hydration_only_after_ready_and_quiescent() {
     runtime().block_on(async {
         let commits = Arc::new(Mutex::new(0));
         let pump = ActivationPump::new(
-            Adapter {
-                batches: VecDeque::from([
-                    AdapterBatch::new(
-                        vec![AdapterEvent::Initialized {
-                            capabilities: capabilities(),
-                        }],
-                        vec![],
-                    )
-                    .unwrap(),
-                    AdapterBatch::new(
-                        vec![AdapterEvent::SessionReady {
-                            id: identity(),
-                            loaded: false,
-                        }],
-                        vec![],
-                    )
-                    .unwrap(),
-                ]),
-                next: 0,
-            },
+            activation_adapter([
+                AdapterBatch::new(
+                    vec![AdapterEvent::Initialized {
+                        capabilities: capabilities(),
+                    }],
+                    vec![],
+                )
+                .unwrap(),
+                AdapterBatch::new(
+                    vec![AdapterEvent::SessionReady {
+                        id: identity(),
+                        loaded: false,
+                    }],
+                    vec![],
+                )
+                .unwrap(),
+            ]),
             Journal(Arc::clone(&commits)),
             Mapper,
             intent(),
@@ -276,26 +219,23 @@ fn activation_process_exit_preserves_its_observed_code_after_delayed_stdout() {
     runtime().block_on(async {
         let commits = Arc::new(Mutex::new(0));
         let pump = ActivationPump::new(
-            Adapter {
-                batches: VecDeque::from([
-                    AdapterBatch::new(
-                        vec![AdapterEvent::Initialized {
-                            capabilities: capabilities(),
-                        }],
-                        vec![],
-                    )
-                    .unwrap(),
-                    AdapterBatch::new(
-                        vec![AdapterEvent::SessionReady {
-                            id: identity(),
-                            loaded: false,
-                        }],
-                        vec![],
-                    )
-                    .unwrap(),
-                ]),
-                next: 0,
-            },
+            activation_adapter([
+                AdapterBatch::new(
+                    vec![AdapterEvent::Initialized {
+                        capabilities: capabilities(),
+                    }],
+                    vec![],
+                )
+                .unwrap(),
+                AdapterBatch::new(
+                    vec![AdapterEvent::SessionReady {
+                        id: identity(),
+                        loaded: false,
+                    }],
+                    vec![],
+                )
+                .unwrap(),
+            ]),
             Journal(Arc::clone(&commits)),
             Mapper,
             intent(),
@@ -345,10 +285,7 @@ fn activation_process_exit_preserves_its_observed_code_after_delayed_stdout() {
 fn activation_reader_eof_before_late_process_exit_preserves_the_exit_code() {
     runtime().block_on(async {
         let pump = ActivationPump::new(
-            Adapter {
-                batches: VecDeque::new(),
-                next: 0,
-            },
+            activation_adapter(Vec::new()),
             Journal(Arc::new(Mutex::new(0))),
             Mapper,
             intent(),
@@ -395,10 +332,7 @@ fn activation_reader_eof_before_late_process_exit_preserves_the_exit_code() {
 fn activation_process_exit_without_eof_latches_at_its_deadline() {
     runtime().block_on(async {
         let pump = ActivationPump::new(
-            Adapter {
-                batches: VecDeque::new(),
-                next: 0,
-            },
+            activation_adapter(Vec::new()),
             Journal(Arc::new(Mutex::new(0))),
             Mapper,
             intent(),
@@ -443,8 +377,7 @@ fn activation_driver_hands_off_when_session_ready_and_available_commands_share_a
     runtime().block_on(async {
         let commits = Arc::new(Mutex::new(0));
         let pump = ActivationPump::new(
-            Adapter {
-                batches: VecDeque::from([
+            activation_adapter([
                     AdapterBatch::new(
                         vec![AdapterEvent::Initialized {
                             capabilities: capabilities(),
@@ -461,8 +394,6 @@ fn activation_driver_hands_off_when_session_ready_and_available_commands_share_a
                     )
                     .unwrap(),
                 ]),
-                next: 0,
-            },
             Journal(Arc::clone(&commits)),
             Mapper,
             intent(),
@@ -520,26 +451,23 @@ fn projection_recovery_fail_before_runner_transitions_to_teardown_and_hands_off_
 
     runtime().block_on(async {
         let pump = ActivationPump::new(
-            Adapter {
-                batches: VecDeque::from([
-                    AdapterBatch::new(
-                        vec![AdapterEvent::Initialized {
-                            capabilities: capabilities(),
-                        }],
-                        vec![],
-                    )
-                    .unwrap(),
-                    AdapterBatch::new(
-                        vec![AdapterEvent::SessionReady {
-                            id: identity(),
-                            loaded: false,
-                        }],
-                        vec![],
-                    )
-                    .unwrap(),
-                ]),
-                next: 0,
-            },
+            activation_adapter([
+                AdapterBatch::new(
+                    vec![AdapterEvent::Initialized {
+                        capabilities: capabilities(),
+                    }],
+                    vec![],
+                )
+                .unwrap(),
+                AdapterBatch::new(
+                    vec![AdapterEvent::SessionReady {
+                        id: identity(),
+                        loaded: false,
+                    }],
+                    vec![],
+                )
+                .unwrap(),
+            ]),
             UnknownCommitJournal,
             Mapper,
             intent(),
@@ -584,27 +512,24 @@ fn activation_driver_preserves_ready_handoff_when_a_late_frame_arrives() {
     runtime().block_on(async {
         let commits = Arc::new(Mutex::new(0));
         let pump = ActivationPump::new(
-            Adapter {
-                batches: VecDeque::from([
-                    AdapterBatch::new(
-                        vec![AdapterEvent::Initialized {
-                            capabilities: capabilities(),
-                        }],
-                        vec![],
-                    )
-                    .unwrap(),
-                    AdapterBatch::new(
-                        vec![AdapterEvent::SessionReady {
-                            id: identity(),
-                            loaded: false,
-                        }],
-                        vec![],
-                    )
-                    .unwrap(),
-                    AdapterBatch::new(vec![AdapterEvent::IgnoredLate], vec![]).unwrap(),
-                ]),
-                next: 0,
-            },
+            activation_adapter([
+                AdapterBatch::new(
+                    vec![AdapterEvent::Initialized {
+                        capabilities: capabilities(),
+                    }],
+                    vec![],
+                )
+                .unwrap(),
+                AdapterBatch::new(
+                    vec![AdapterEvent::SessionReady {
+                        id: identity(),
+                        loaded: false,
+                    }],
+                    vec![],
+                )
+                .unwrap(),
+                AdapterBatch::new(vec![AdapterEvent::IgnoredLate], vec![]).unwrap(),
+            ]),
             Journal(commits),
             Mapper,
             intent(),
@@ -646,26 +571,23 @@ fn activation_driver_preserves_ready_handoff_when_a_late_frame_arrives() {
 fn activation_driver_hands_off_a_queued_first_turn_command() {
     runtime().block_on(async {
         let pump = ActivationPump::new(
-            Adapter {
-                batches: VecDeque::from([
-                    AdapterBatch::new(
-                        vec![AdapterEvent::Initialized {
-                            capabilities: capabilities(),
-                        }],
-                        vec![],
-                    )
-                    .unwrap(),
-                    AdapterBatch::new(
-                        vec![AdapterEvent::SessionReady {
-                            id: identity(),
-                            loaded: false,
-                        }],
-                        vec![],
-                    )
-                    .unwrap(),
-                ]),
-                next: 0,
-            },
+            activation_adapter([
+                AdapterBatch::new(
+                    vec![AdapterEvent::Initialized {
+                        capabilities: capabilities(),
+                    }],
+                    vec![],
+                )
+                .unwrap(),
+                AdapterBatch::new(
+                    vec![AdapterEvent::SessionReady {
+                        id: identity(),
+                        loaded: false,
+                    }],
+                    vec![],
+                )
+                .unwrap(),
+            ]),
             Journal(Arc::new(Mutex::new(0))),
             Mapper,
             intent(),
@@ -707,10 +629,7 @@ fn activation_driver_hands_off_a_queued_first_turn_command() {
 #[test]
 fn activation_delivery_unknown_never_replays_and_requires_zero_proof() {
     let pump = ActivationPump::new(
-        Adapter {
-            batches: VecDeque::new(),
-            next: 0,
-        },
+        activation_adapter(Vec::new()),
         Journal(Arc::new(Mutex::new(0))),
         Mapper,
         intent(),
@@ -757,10 +676,7 @@ fn activation_delivery_unknown_never_replays_and_requires_zero_proof() {
 #[test]
 fn constructor_identity_failure_retains_all_activation_parts() {
     let pump = ActivationPump::new(
-        Adapter {
-            batches: VecDeque::new(),
-            next: 0,
-        },
+        activation_adapter(Vec::new()),
         Journal(Arc::new(Mutex::new(0))),
         Mapper,
         intent(),

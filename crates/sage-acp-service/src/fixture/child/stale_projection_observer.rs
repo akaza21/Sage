@@ -8,17 +8,14 @@ use serde_json::{Value, json};
 use crate::{
     fixture::{adapter::FixtureAdapter, generated_cases::FrozenCase, wire},
     ipc::ProjectionChangedV1,
-    transcript_quote::Prompt,
 };
 use sage_acp_core::{
-    adapter::{AdapterCommand, AdapterEvent, EgressResolution, HarnessAdapter, ResourceMapper},
+    adapter::{AdapterEvent, EgressResolution, HarnessAdapter},
     transport::{Frame, IncrementalFrameDecoder, validate_structure},
 };
 use sage_acp_protocol::{
-    contract::{
-        RequiredText, RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId,
-    },
-    intent::{ExternalId, SafeResourceRef, UnavailableResourceReason},
+    contract::{RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId},
+    intent::ExternalId,
     lifecycle::TurnState,
 };
 use sage_acp_runtime::{
@@ -111,11 +108,11 @@ fn ready_adapter() -> FixtureAdapter {
     )
     .unwrap();
     let egress = adapter
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "read only").unwrap(),
-            client_message_id: RequiredText::new("message", "message-1").unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        })
+        .command(sage_acp_core::test_support::prompt_command(
+            "read only",
+            "message-1",
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        ))
         .unwrap();
     adapter
         .resolve_egress(egress.token().clone(), EgressResolution::Queued)
@@ -174,16 +171,7 @@ fn decode_one(bytes: &[u8]) -> Frame {
     frame
 }
 
-struct Mapper;
-
-impl ResourceMapper for Mapper {
-    fn map_existing(
-        &self,
-        _absolute_path: &str,
-    ) -> Result<SafeResourceRef, UnavailableResourceReason> {
-        Err(UnavailableResourceReason::Unsupported)
-    }
-}
+use sage_acp_core::test_support::UnsupportedResources as Mapper;
 
 #[derive(Default)]
 struct CountingSink {

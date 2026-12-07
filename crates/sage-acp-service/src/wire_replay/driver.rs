@@ -152,15 +152,15 @@ impl Replay {
                 }
                 self.turns += 1;
                 let id = format!("replay-turn-{}", self.turns);
-                Some(AdapterCommand::Prompt {
+                Some(sage_acp_core::test_support::prompt_command_with(
                     prompt,
-                    client_message_id: RequiredText::new("client", id).expect("id"),
-                    access_mode: if step["mode"] == "plan" {
+                    &id,
+                    if step["mode"] == "plan" {
                         SessionAccessMode::Plan
                     } else {
                         SessionAccessMode::Ask
                     },
-                })
+                ))
             }
             "permission" => self.permission(step),
             _ => None,
