@@ -10,7 +10,7 @@ import {
   getWorkbenchPorts,
   resetWorkbenchPortsForTests,
 } from "../ports/workbenchRuntime";
-import { useSessionAccessModeStore } from "./sessionAccessModeStore";
+import { useSessionAccessModeStore } from "./chat/sessionAccessModeStore";
 import { useUiAppearanceStore } from "./uiAppearanceStore";
 
 beforeEach(async () => {

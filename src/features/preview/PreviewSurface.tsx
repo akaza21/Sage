@@ -8,7 +8,7 @@ import {
 } from "react";
 import { useStore } from "zustand";
 
-import { acpProjectionStoreFor } from "../../app/acpProjectionRegistry";
+import { acpProjectionStoreFor } from "../../app/acp/acpProjectionRegistry";
 import { useWorkbenchStore } from "../../app/store";
 import type { PreviewProjectionOwner } from "../../domain/previewProjection";
 import { Notice } from "../../ui/Notice";

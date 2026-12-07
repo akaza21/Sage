@@ -90,6 +90,7 @@ export async function acpTransportParityErrors(root) {
     await readFile(path.join(root, "src/domain/acp.ts"), "utf8").catch(
       () => "",
     ),
+    await readSources(root, "src/domain/acp", [".ts"]),
     await readSources(root, "src/domain", [".ts"]),
   ].join("\n");
 

@@ -2,7 +2,7 @@ import { deferred } from "../../test/factories";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { useEditorSettingsStore } from "../../app/editorSettingsStore";
+import { useEditorSettingsStore } from "../../app/editor/editorSettingsStore";
 import { pathGlobMatcher } from "../../domain/pathGlobMatcher";
 import type {
   WorkspaceNotifyHooks,
@@ -11,7 +11,7 @@ import type {
 import {
   resetWorkspaceNotifyComposeForTests,
   syncLiveProjectWorkspaceNotify,
-} from "../files/workspaceNotifyCompose";
+} from "../files/explorer/workspaceNotifyCompose";
 
 import type {
   WorkspaceSearchGateway,

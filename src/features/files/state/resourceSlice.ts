@@ -8,21 +8,21 @@ import {
   sameResource,
 } from "../../../domain/resourceIdentity";
 import type { RepositoryRef, ResourceRef } from "../../../domain/workbench";
-import { runLoadDiff } from "../../../app/diffLoad";
+import { runLoadDiff } from "../../../app/editor/diffLoad";
 import {
   MAX_CACHED_DIRECTORIES,
   runLoadDirectory,
-} from "../../../app/directoryLoad";
+} from "../../../app/editor/directoryLoad";
 import { editorNavigationUpdate } from "../../../app/workbenchSelectors";
-import { matchesResourceIntent } from "../../../app/projectIntent";
+import { matchesResourceIntent } from "../../../app/project/projectIntent";
 import {
   hasCreateMoveOrTransition,
   hasFileMoveOrTransition,
-} from "../../../app/projectProjection";
-import { boundedExpandedUpdate } from "../../../app/resourceStateHelpers";
-import { resourceTabUpdate } from "../../../app/resourceTabs";
-import { useAgentArtifactAdmissionStore } from "../../../app/agentArtifactAdmissionStore";
-import { useAgentArtifactFollowStore } from "../../../app/agentArtifactFollowStore";
+} from "../../../app/project/projectProjection";
+import { boundedExpandedUpdate } from "../../../app/editor/resourceStateHelpers";
+import { resourceTabUpdate } from "../../../app/editor/resourceTabs";
+import { useAgentArtifactAdmissionStore } from "../../../app/chat/agentArtifactAdmissionStore";
+import { useAgentArtifactFollowStore } from "../../../app/chat/agentArtifactFollowStore";
 import type { WorkbenchState } from "../../../app/storeTypes";
 import { featureLoaders } from "../../../shared/state/featureAdapters";
 import type { ResourceSlice } from "./types";

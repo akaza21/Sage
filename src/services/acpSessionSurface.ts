@@ -1,7 +1,7 @@
 import type {
   AcpSessionSurface,
   SessionActivity,
-} from "../domain/acpSessionSurface";
+} from "../domain/acp/acpSessionSurface";
 import { isOneOf, isRecord, safeText } from "./acpDesktopGuards";
 import { invokeAcp } from "./acpDesktopCommand";
 

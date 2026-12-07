@@ -4,9 +4,9 @@ import { useContext, useEffect } from "react";
 import {
   AgentChatOwnerScopeContext,
   usePinnedAgentChatOwner,
-} from "../../app/agentChatOwner";
+} from "../../app/chat/agentChatOwner";
 import { useWorkbenchStore } from "../../app/store";
-import { acpProjectionStoreFor } from "../../app/acpProjectionRegistry";
+import { acpProjectionStoreFor } from "../../app/acp/acpProjectionRegistry";
 import { snapshotProjectionRevision } from "../../app/snapshotProjection";
 import { diffCacheKey } from "../../domain/diffIdentity";
 import {

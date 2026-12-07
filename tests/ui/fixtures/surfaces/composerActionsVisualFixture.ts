@@ -1,6 +1,6 @@
-import { acpProjectionStoreFor } from "../../../../src/app/acpProjectionRegistry";
+import { acpProjectionStoreFor } from "../../../../src/app/acp/acpProjectionRegistry";
 import { useWorkbenchStore } from "../../../../src/app/store";
-import type { AcpSessionMode } from "../../../../src/domain/acpSessionConfig";
+import type { AcpSessionMode } from "../../../../src/domain/acp/acpSessionConfig";
 
 export function installVisualComposerActionsFixture(
   modes: AcpSessionMode[],

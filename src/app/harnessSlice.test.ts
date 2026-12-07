@@ -9,7 +9,7 @@ import {
   rememberHarnessModels,
   resetHarnessModelCache,
 } from "./harnessModelCache";
-import { effectiveDraftChoice } from "./newChatDraftNavigation";
+import { effectiveDraftChoice } from "./chat/newChatDraftNavigation";
 import type { NewChatDraft } from "../features/chat/state/newChatDraftSlice";
 import { useWorkbenchStore } from "./store";
 import { harness } from "../test/factories";

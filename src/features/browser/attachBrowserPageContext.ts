@@ -1,4 +1,4 @@
-import { pinnedAgentChatOwner } from "../../app/agentChatOwner";
+import { pinnedAgentChatOwner } from "../../app/chat/agentChatOwner";
 import { useWorkbenchStore } from "../../app/store";
 import { parseBrowserPageContext } from "../../domain/attachedContext";
 import type { ChatOwnershipIntent } from "../../domain/chatOwnership";

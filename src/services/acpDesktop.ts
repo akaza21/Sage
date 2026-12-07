@@ -16,7 +16,7 @@ import type {
   StartAcpSessionRequest,
   SteerAcpTurnRequest,
 } from "../domain/acp";
-import type { AcpGoalState } from "../domain/acpGoal";
+import type { AcpGoalState } from "../domain/acp/acpGoal";
 import type {
   AgentDiffSnapshot,
   GetAgentDiffRequest,

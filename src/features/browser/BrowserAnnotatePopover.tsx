@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import {
   browserElementSink,
   handOffBrowserElement,
-} from "../../app/browserAnnotations";
+} from "../../app/browser/browserAnnotations";
 import { utf8ByteLength } from "../../domain/text";
 import { invokeNative } from "../../ports/nativeInvoke";
 

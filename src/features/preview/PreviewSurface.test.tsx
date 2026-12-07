@@ -27,7 +27,7 @@ vi.mock("../../services/acpDesktop", () => ({
 import {
   acpProjectionStoreFor,
   clearAcpProjectionRegistry,
-} from "../../app/acpProjectionRegistry";
+} from "../../app/acp/acpProjectionRegistry";
 import { useWorkbenchStore } from "../../app/store";
 import type {
   PreviewProjectionChangedEvent,

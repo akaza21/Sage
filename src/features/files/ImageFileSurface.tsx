@@ -4,7 +4,7 @@ import { errorMessage } from "../../domain/errors";
 import type { ResourceRef } from "../../domain/workbench";
 import { invokeNative, isTauriRuntime } from "../../ports/nativeInvoke";
 import { ResourceStateNotice } from "../../ui/ResourceStateNotice";
-import { FilePathChips } from "./FilePathChips";
+import { FilePathChips } from "./editor/FilePathChips";
 import "./image-file-surface.css";
 
 interface ImagePreviewResponse {

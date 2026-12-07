@@ -8,7 +8,7 @@ import {
   decodeAcpGoal,
   type AcpGoalChangedV1,
   type GoalMutationAction,
-} from "../domain/acpGoal";
+} from "../domain/acp/acpGoal";
 import { isTauriRuntime, listenNative } from "../ports/desktopRuntime";
 import { acpDesktop, invokeAcpMutation } from "./acpDesktop";
 

@@ -27,8 +27,8 @@ async function languageProbe(completions = false, transform = true) {
         load: (id) =>
           id === "\0language-probe"
             ? `
-          export { loadHtmlEditorLanguage } from "/src/features/files/editorLanguageHtml.ts";
-          export { loadMarkdownEditorLanguage } from "/src/features/files/editorLanguageMarkdown.ts";
+          export { loadHtmlEditorLanguage } from "/src/features/files/editor/editorLanguageHtml.ts";
+          export { loadMarkdownEditorLanguage } from "/src/features/files/editor/editorLanguageMarkdown.ts";
           export { EditorState } from "@codemirror/state";
           export { EditorView } from "@codemirror/view";
           export { ensureSyntaxTree } from "@codemirror/language";
@@ -66,7 +66,7 @@ describe("guarded HTML completion schema", () => {
     if (typeof transform !== "function")
       throw new Error("Expected an HTML transform hook");
     for (const id of [
-      "src/features/files/editorLanguageHtml.ts",
+      "src/features/files/editor/editorLanguageHtml.ts",
       "node_modules/@codemirror/lang-html/dist/index.cjs",
       "node_modules/@codemirror/lang-markdown/dist/index.js",
       "node_modules/@codemirror/lang-html/dist/index.js?raw",

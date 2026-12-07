@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useChangesPage } from "./changesFileDiffCache";
 import { useWorkbenchStore } from "../../app/store";
-import type { AcpChatPage } from "../../domain/acpProjection";
+import type { AcpChatPage } from "../../domain/acp/acpProjection";
 import { resourceKey } from "../../domain/resourceIdentity";
 import { isTauriRuntime } from "../../ports/desktopRuntime";
 import { useAgentChangesState } from "../../shared/state/agentChangesState";
@@ -279,8 +279,9 @@ export const ChangesSurface = memo(function ChangesSurface({
     }
 
     if (effectiveChatId) {
-      void import("../../app/openAgentInEditor").then(({ openAgentInEditor }) =>
-        openAgentInEditor({ kind: "changes", payload }),
+      void import("../../app/chat/openAgentInEditor").then(
+        ({ openAgentInEditor }) =>
+          openAgentInEditor({ kind: "changes", payload }),
       );
       return;
     }

@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { useEditorSettingsStore } from "../../app/editorSettingsStore";
+import { useEditorSettingsStore } from "../../app/editor/editorSettingsStore";
 import { useWorkbenchStore } from "../../app/store";
 import type {
   EditorDocument,
@@ -13,8 +13,8 @@ import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { FileSurface } from "./FileSurface";
 // Preload the lazy modules, so their cold import is not paid inside the first
 // test's wait.
-import "./CodeMirrorEditorRuntime";
-import "./editorEditing";
+import "./editor/CodeMirrorEditorRuntime";
+import "./editor/editorEditing";
 import "./gitGutter";
 import { tab as makeTab } from "../../test/factories";
 

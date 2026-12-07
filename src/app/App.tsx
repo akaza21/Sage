@@ -14,9 +14,9 @@ import {
   useProjectCreationState,
 } from "./workbenchSelectors";
 
-const loadWorkbench = () => import("../workbench/Workbench");
+const loadWorkbench = () => import("../shell/Workbench");
 const loadProjectCreation = () =>
-  import("../features/chat/CreateProjectDialog").then((module) => ({
+  import("../features/chat/home/CreateProjectDialog").then((module) => ({
     default: module.CreateProjectDialog,
   }));
 

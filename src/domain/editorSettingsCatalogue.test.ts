@@ -3,8 +3,8 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { editorAppearanceFrom } from "../app/editorSettingsStore";
-import { DEFAULT_EDITOR_APPEARANCE } from "../features/files/editorAppearance";
+import { editorAppearanceFrom } from "../app/editor/editorSettingsStore";
+import { DEFAULT_EDITOR_APPEARANCE } from "../features/files/editor/editorAppearance";
 import {
   admitEditorSetting,
   admitEditorSettings,

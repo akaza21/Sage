@@ -121,16 +121,20 @@ Frontend modules follow a strict downward dependency flow enforced by `dependenc
 
 ```text
 src/app/         Bootstrap (App.tsx, mountApp.tsx), root store composition
-                 (store.ts, storeTypes.ts), and cross-feature coordination
+                 (store.ts, storeTypes.ts), and domain-grouped coordinators
+                 (acp/, browser/, chat/, editor/, project/)
    ↓
-src/workbench/   Shell frame, layout, panes, title bar, Agent/Editor mode routing,
-                 and workbench slot/adapter registration
+src/shell/       Shell frame, layout, slot/surface registration, and grouped chrome
+                 (agent/, artifacts/, chrome/, navigation/, sourceControl/, tabs/, terminal/)
    ↓
-src/features/*   Feature slices & surfaces (public index.ts barrel; no deep cross-feature imports)
+src/features/*   Feature slices & surfaces (public index.ts barrel; no deep cross-feature imports;
+                 chat/ grouped into acp/{activity,controls,projection,turns}, commands/, composer/,
+                 conversation/, harness-controls/, home/, lazy/, state/, transcript/, voice/;
+                 files/ grouped into editor/, explorer/, gitGutter/, markdown/, state/)
    ↓
 src/shared/, src/ui/, src/ports/, src/services/, src/styles/
    ↓
-src/domain/      Pure dependency leaf (imports only src/domain/)
+src/domain/      Pure dependency leaf (imports only src/domain/, including src/domain/acp/)
 ```
 
 All eight `.dependency-cruiser.cjs` rules run at `severity: "error"` with zero baselined violations:
@@ -138,8 +142,8 @@ All eight `.dependency-cruiser.cjs` rules run at `severity: "error"` with zero b
 - **`domain-is-leaf`:** `src/domain/**` imports only other `src/domain/**` modules.
 - **`shared-not-to-app`:** `src/shared/**` must not import from `src/app/**`. App stores bind their reads into shared seams instead.
 - **`shared-not-to-features`:** `src/shared/**` must not import from `src/features/**`. Features register into shared seams instead.
-- **`shared-not-to-workbench`:** `src/shared/**` must not import from `src/workbench/**`. Workbench registers into shared seams instead.
-- **`no-features-to-workbench`:** `src/features/**` must not import upward into `src/workbench/**`. Shared shell state and slots pass through `src/domain/`, `src/shared/`, or props.
+- **`shared-not-to-shell`:** `src/shared/**` must not import from `src/shell/**`. Shell registers into shared seams instead.
+- **`no-features-to-shell`:** `src/features/**` must not import upward into `src/shell/**`. Shared shell state and slots pass through `src/domain/`, `src/shared/`, or props.
 - **`no-cross-feature-deep`:** Imports from `src/features/<A>/**` into another feature `src/features/<B>/**` must go through `src/features/<B>/index.ts`, never deep internal modules.
 - **`app-not-to-features`:** `src/app/**` must not import from `src/features/**` outside root bootstrap and store composition (`App.tsx`, `mountApp.tsx`, `store.ts`, `storeTypes.ts`). Feature slices and slice types live under `src/features/<feature>/state/`.
 - **`no-circular`:** Circular module import chains anywhere inside `src/**` are forbidden.

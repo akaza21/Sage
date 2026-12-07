@@ -9,8 +9,8 @@ import { getWorkbenchPorts } from "../../../ports/workbenchRuntime";
 import {
   matchesProjectIntent,
   nextProjectGeneration,
-} from "../../../app/projectIntent";
-import { hasFileMoveOrTransition } from "../../../app/projectProjection";
+} from "../../../app/project/projectIntent";
+import { hasFileMoveOrTransition } from "../../../app/project/projectProjection";
 import type { WorkbenchState } from "../../../app/storeTypes";
 import type { RepositoryInventorySlice } from "./types";
 

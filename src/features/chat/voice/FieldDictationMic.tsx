@@ -1,5 +1,5 @@
 import { useEffect, type RefObject } from "react";
-import type { DictationInputElement } from "../composerDictationRuntime";
+import type { DictationInputElement } from "../composer/composerDictationRuntime";
 import { DictationMicButton } from "./DictationMicButton";
 import { useFieldDictation } from "./useFieldDictation";
 

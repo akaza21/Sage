@@ -1,4 +1,4 @@
-import { acpProjectionStoreFor } from "../../../src/app/acpProjectionRegistry";
+import { acpProjectionStoreFor } from "../../../src/app/acp/acpProjectionRegistry";
 import type { AcpChatPage, AcpItem, SageChatId } from "../../../src/domain/acp";
 
 function savedEdit(page: AcpChatPage | null | undefined) {

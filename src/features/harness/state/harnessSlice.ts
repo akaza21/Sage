@@ -25,7 +25,7 @@ import {
 import {
   matchesProjectIntent,
   nextProjectGeneration,
-} from "../../../app/projectIntent";
+} from "../../../app/project/projectIntent";
 import type { WorkbenchState } from "../../../app/storeTypes";
 import type { HarnessSlice } from "./types";
 

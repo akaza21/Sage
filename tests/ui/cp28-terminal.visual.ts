@@ -8,7 +8,7 @@ import {
 async function installTurn(page: Page, stopped: boolean) {
   await page.evaluate(async (stopped) => {
     const [{ acpProjectionStoreFor }, ids] = await Promise.all([
-      import("/src/app/acpProjectionRegistry.ts"),
+      import("/src/app/acp/acpProjectionRegistry.ts"),
       import("/tests/ui/fixtures/visualFixtureIds.ts"),
     ]);
     for (const projection of document.querySelectorAll<HTMLElement>(

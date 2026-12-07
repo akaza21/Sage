@@ -3,7 +3,7 @@ import type { StateCreator } from "zustand";
 
 import type { GitRepositoryCheckoutResult } from "../../../domain/workbench";
 import { desktop } from "../../../services/desktop";
-import { runRepositoryCommand } from "../../../app/runRepositoryCommand";
+import { runRepositoryCommand } from "../../../app/project/runRepositoryCommand";
 import type { WorkbenchState } from "../../../app/storeTypes";
 
 async function runLocalBranchCommand(

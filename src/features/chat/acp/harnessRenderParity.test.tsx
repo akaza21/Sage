@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import type { AcpChatPage, AcpItem, TurnProjection } from "../../../domain/acp";
 import { settleLazyModules } from "../../../test/settleLazyModules";
-import { AcpChatProjection } from "./AcpChatProjection";
+import { AcpChatProjection } from "./projection/AcpChatProjection";
 import { page } from "./acpProjection.fixture";
 import parity from "./harnessRenderParity.fixture.json";
 

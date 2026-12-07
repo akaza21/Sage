@@ -12,9 +12,9 @@ import { diffCacheKey } from "../../domain/diffIdentity";
 import type { EditorDocument, ResourceRef } from "../../domain/workbench";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { desktop } from "../../services/desktop";
-import { ChatLegacyTranscript } from "../chat/ChatLegacyTranscript";
-import { ExplorerSurface } from "../files/ExplorerSurface";
-import { FileEditorHeader } from "../files/FileEditorHeader";
+import { ChatLegacyTranscript } from "../chat/transcript/ChatLegacyTranscript";
+import { ExplorerSurface } from "../files/explorer/ExplorerSurface";
+import { FileEditorHeader } from "../files/editor/FileEditorHeader";
 import { OutlineSurface } from "../outline/OutlineSurface";
 import { WorkspaceSearchView } from "./WorkspaceSearchView";
 

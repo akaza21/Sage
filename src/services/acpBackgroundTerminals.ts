@@ -1,5 +1,5 @@
-import type { SafeResourceLocation } from "../domain/acpProjection";
-import type { AcpUsageRequest } from "../domain/acpUsage";
+import type { SafeResourceLocation } from "../domain/acp/acpProjection";
+import type { AcpUsageRequest } from "../domain/acp/acpUsage";
 import { AcpDesktopError, invokeAcp } from "./acpDesktopCommand";
 import { isRecord, safeText } from "./acpDesktopGuards";
 import { safeResourceLocation } from "./acpDesktopResponsePayloads";

@@ -1,4 +1,4 @@
-import type { ProviderUsageSummary } from "../domain/acpUsage";
+import type { ProviderUsageSummary } from "../domain/acp/acpUsage";
 import { invokeAcp } from "./acpDesktopCommand";
 import { isRecord, safeText } from "./acpDesktopGuards";
 

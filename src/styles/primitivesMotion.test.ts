@@ -25,7 +25,7 @@ it("moves menus, tooltips, pill buttons, dialogs and resizers only on motion tok
     "src/styles/shared-controls.css",
     "src/styles/shared-dialogs.css",
     "src/ui/tooltip.css",
-    "src/workbench/workbench-window-mode.css",
+    "src/shell/workbench-window-mode.css",
   ].flatMap((path) =>
     [...read(path).matchAll(/([^{}]+)\{([^{}]*)\}/g)]
       .filter(([, selector]) => PRIMITIVES.test(selector))

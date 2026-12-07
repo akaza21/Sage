@@ -5,7 +5,7 @@
 import type {
   AnswerUserInputRequest,
   AnswerUserInputResponse,
-} from "../domain/acpPermission";
+} from "../domain/acp/acpPermission";
 import { isRecord } from "./acpDesktopGuards";
 import { AcpDesktopError } from "./acpDesktopCommand";
 import { safePermissionIdentity } from "./acpDesktopPermission";

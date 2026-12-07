@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { notePlace, resetEditorHistory } from "../../app/editorHistory";
-import { useEditorSettingsStore } from "../../app/editorSettingsStore";
+import { notePlace, resetEditorHistory } from "../../app/editor/editorHistory";
+import { useEditorSettingsStore } from "../../app/editor/editorSettingsStore";
 import { useWorkbenchStore } from "../../app/store";
 import { registerFileSurfaceCommands } from "../files/fileSurfaceCommandBus";
 import { filterCommands, paletteCommands } from "./paletteCommands";

@@ -6,17 +6,17 @@ import {
   sameResource,
 } from "../../../domain/resourceIdentity";
 import { type ResourceRef } from "../../../domain/workbench";
-import { getFileEditorController } from "../fileEditorController";
+import { getFileEditorController } from "../editor/fileEditorController";
 import {
   enqueueEditorOperation,
   storeEditorBridge,
-} from "../../../app/editorOperations";
+} from "../../../app/editor/editorOperations";
 import {
   issueRequestIntent,
   matchesActiveTabIntent,
   matchesProjectIntent,
   matchesRequestIntent,
-} from "../../../app/projectIntent";
+} from "../../../app/project/projectIntent";
 import { featureLoaders } from "../../../shared/state/featureAdapters";
 import type { WorkbenchState } from "../../../app/storeTypes";
 
@@ -33,7 +33,7 @@ export const createEditorSlice: StateCreator<
     error: unknown,
     action: "save" | "discard" | "keep" | "reload",
   ) => {
-    const { actionFailed } = await import("../editorNoticeState");
+    const { actionFailed } = await import("../editor/editorNoticeState");
     set({ error: actionFailed(editorState, error, action) });
   };
 

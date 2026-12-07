@@ -1,5 +1,5 @@
-import { useScopedAcpPage } from "../../app/acpProjectionRegistry";
-import { useAgentChatFocus } from "../../app/agentChatOwner";
+import { useScopedAcpPage } from "../../app/acp/acpProjectionRegistry";
+import { useAgentChatFocus } from "../../app/chat/agentChatOwner";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useWorkbenchStore } from "../../app/store";
 import { isTauriRuntime } from "../../ports/desktopRuntime";

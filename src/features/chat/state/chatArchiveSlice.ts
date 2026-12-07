@@ -3,7 +3,7 @@ export type { ChatRowAction, ChatRowError };
 import type { StateCreator } from "zustand";
 
 import { errorMessage } from "../../../domain/errors";
-import type * as ArchiveActions from "../../../app/chatArchiveActions";
+import type * as ArchiveActions from "../../../app/chat/chatArchiveActions";
 import type { WorkbenchState } from "../../../app/storeTypes";
 
 /** Loaded with the first action used, outside the initial bundle. */
@@ -17,7 +17,7 @@ export const createChatArchiveSlice: StateCreator<
     ReturnType<typeof ArchiveActions.createChatArchiveActions>
   > | null = null;
   const load = () =>
-    (actions ??= import("../../../app/chatArchiveActions").then((module) =>
+    (actions ??= import("../../../app/chat/chatArchiveActions").then((module) =>
       module.createChatArchiveActions(set, get),
     ));
   const run = (

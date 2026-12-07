@@ -1,18 +1,18 @@
 import { useWorkbenchStore } from "../../app/store";
-import { createChatTransitionContext } from "../../app/chatTransitions";
-import { currentProjectLayout } from "../../app/projectProjection";
-import { acpProjectionStoreFor } from "../../app/acpProjectionRegistry";
+import { createChatTransitionContext } from "../../app/chat/chatTransitions";
+import { currentProjectLayout } from "../../app/project/projectProjection";
+import { acpProjectionStoreFor } from "../../app/acp/acpProjectionRegistry";
 import {
   nextProjectGeneration,
   validateTransitionIntent,
-} from "../../app/projectIntent";
+} from "../../app/project/projectIntent";
 import type { TranscriptQuote } from "../../domain/transcriptQuote";
 import type { ProjectTransitionResult } from "../../domain/workbench";
-import { quoteContext } from "./transcriptSelection";
+import { quoteContext } from "./transcript/transcriptSelection";
 import {
   confirmedComposerModel,
   inheritComposerModel,
-} from "./inheritedComposerModel";
+} from "./harness-controls/inheritedComposerModel";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { invokeNative, isTauriRuntime } from "../../ports/nativeInvoke";
 import {

@@ -6,21 +6,21 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearAcpProjectionRegistry } from "../../app/acpProjectionRegistry";
-import { useAgentArtifactAdmissionStore } from "../../app/agentArtifactAdmissionStore";
-import { useAgentArtifactFollowStore } from "../../app/agentArtifactFollowStore";
+import { clearAcpProjectionRegistry } from "../../app/acp/acpProjectionRegistry";
+import { useAgentArtifactAdmissionStore } from "../../app/chat/agentArtifactAdmissionStore";
+import { useAgentArtifactFollowStore } from "../../app/chat/agentArtifactFollowStore";
 import {
   seedSnapshotOwner,
   snapshotPage,
   snapshotRef as ref,
   snapshotResource as resource,
-} from "../../app/agentDiff.fixture";
-import { pinAgentChatOwner } from "../../app/agentChatOwner";
-import { openAgentArtifact } from "../../app/openAgentArtifact";
+} from "../../app/chat/agentDiff.fixture";
+import { pinAgentChatOwner } from "../../app/chat/agentChatOwner";
+import { openAgentArtifact } from "../../app/chat/openAgentArtifact";
 import { useWorkbenchStore } from "../../app/store";
 import { acpDesktop } from "../../services/acpDesktop";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
-import { TurnEditSummary } from "../chat/acp/TurnEditSummary";
+import { TurnEditSummary } from "../chat/acp/turns/TurnEditSummary";
 import { DiffSurface } from "./DiffSurface";
 import { tab as makeTab, chatTab } from "../../test/factories";
 

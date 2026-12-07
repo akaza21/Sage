@@ -103,7 +103,7 @@ export async function settleChatProjections(page: Page) {
     .poll(() =>
       page.evaluate(async () => {
         const { acpProjectionStoreFor } =
-          await import("/src/app/acpProjectionRegistry.ts");
+          await import("/src/app/acp/acpProjectionRegistry.ts");
         const projections = [
           ...document.querySelectorAll<HTMLElement>(
             ".acp-chat-projection[data-chat-id]",

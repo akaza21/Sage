@@ -4,12 +4,12 @@ import {
   acpProjectionStoreFor,
   clearAcpProjectionRegistry,
   pinAcpProjectionIds,
-} from "../../app/acpProjectionRegistry";
-import { emptyChatOwnershipEntry } from "../../app/chatOwnershipProjection";
-import { useSessionAccessModeStore } from "../../app/sessionAccessModeStore";
+} from "../../app/acp/acpProjectionRegistry";
+import { emptyChatOwnershipEntry } from "../../app/chat/chatOwnershipProjection";
+import { useSessionAccessModeStore } from "../../app/chat/sessionAccessModeStore";
 import { useWorkbenchStore } from "../../app/store";
 import type { AcpChatPage, AcpProjectionChangedEvent } from "../../domain/acp";
-import { agentSessionFixture } from "../../domain/acpProjection.fixture";
+import { agentSessionFixture } from "../../domain/acp/acpProjection.fixture";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { acpDesktop } from "../../services/acpDesktop";
 import AgentSettingsExecution from "./AgentSettingsExecution";

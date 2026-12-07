@@ -1,13 +1,13 @@
 import {
   acpProjectionStoreFor,
   clearAcpProjectionRegistry,
-} from "../../../src/app/acpProjectionRegistry";
-import { useAgentArtifactAdmissionStore } from "../../../src/app/agentArtifactAdmissionStore";
-import { useAgentArtifactFollowStore } from "../../../src/app/agentArtifactFollowStore";
+} from "../../../src/app/acp/acpProjectionRegistry";
+import { useAgentArtifactAdmissionStore } from "../../../src/app/chat/agentArtifactAdmissionStore";
+import { useAgentArtifactFollowStore } from "../../../src/app/chat/agentArtifactFollowStore";
 import {
   pinAgentChatOwner,
   pinnedAgentChatOwner,
-} from "../../../src/app/agentChatOwner";
+} from "../../../src/app/chat/agentChatOwner";
 import { useWorkbenchStore } from "../../../src/app/store";
 import type {
   AcpChatPage,
@@ -17,8 +17,8 @@ import type {
 import {
   clearUnreadAcks,
   seenChatUnreadFingerprint,
-} from "../../../src/features/chat/acp/chatUnread";
-import { resetChatReadMarks } from "../../../src/features/chat/acp/chatReadMarks";
+} from "../../../src/features/chat/acp/projection/chatUnread";
+import { resetChatReadMarks } from "../../../src/features/chat/acp/projection/chatReadMarks";
 import { AcpDesktopError } from "../../../src/services/acpDesktop";
 import {
   appendTurn,

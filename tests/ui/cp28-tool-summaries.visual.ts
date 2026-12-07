@@ -65,7 +65,7 @@ for (const layout of [
     await page.evaluate(async () => {
       const [{ acpProjectionStoreFor }, { buildVisualScenario }] =
         await Promise.all([
-          import("/src/app/acpProjectionRegistry.ts"),
+          import("/src/app/acp/acpProjectionRegistry.ts"),
           import("/tests/ui/fixtures/visualScenarioShell.ts"),
         ]);
       const template = buildVisualScenario(

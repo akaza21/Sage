@@ -1,5 +1,5 @@
 import { useWorkbenchStore } from "../../../src/app/store";
-import { acpProjectionStoreFor } from "../../../src/app/acpProjectionRegistry";
+import { acpProjectionStoreFor } from "../../../src/app/acp/acpProjectionRegistry";
 import type {
   AcpChatPage,
   SageChatId,

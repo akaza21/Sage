@@ -1,7 +1,7 @@
 import {
   SESSION_NOTICES_MAX,
   type SessionNotice,
-} from "../domain/acpProjection";
+} from "../domain/acp/acpProjection";
 import {
   isOneOf,
   isRecord,

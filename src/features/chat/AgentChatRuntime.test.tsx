@@ -10,27 +10,27 @@ import {
   acpProjectionStoreFor,
   clearAcpProjectionRegistry,
   occupiedAcpProjectionSlotCount,
-} from "../../app/acpProjectionRegistry";
+} from "../../app/acp/acpProjectionRegistry";
 import {
   changeQueuedChatPrompt,
   persistQueuedChatPrompt,
-} from "../../app/chatQueueActions";
+} from "../../app/chat/chatQueueActions";
 import {
   clearAgentChatOwner,
   pinAgentChatOwner,
-} from "../../app/agentChatOwner";
+} from "../../app/chat/agentChatOwner";
 import { AgentSettingsSurface } from "../settings/AgentSettingsSurface";
 import { useAgentSettingsState } from "../../shared/state/agentSettingsState";
 import { page as chatPage } from "./acp/acpProjection.fixture";
-import { emptyChatOwnershipEntry } from "../../app/chatOwnershipProjection";
-import { useSessionAccessModeStore } from "../../app/sessionAccessModeStore";
+import { emptyChatOwnershipEntry } from "../../app/chat/chatOwnershipProjection";
+import { useSessionAccessModeStore } from "../../app/chat/sessionAccessModeStore";
 import { useWorkbenchStore } from "../../app/store";
 import type {
   AcpChatPage,
   AcpProjectionChangedEvent,
   AcpProjectionDeltaEvent,
 } from "../../domain/acp";
-import { agentSessionFixture } from "../../domain/acpProjection.fixture";
+import { agentSessionFixture } from "../../domain/acp/acpProjection.fixture";
 import type { QueuedChatPrompt } from "../../domain/chatOwnership";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { acpDesktop } from "../../services/acpDesktop";

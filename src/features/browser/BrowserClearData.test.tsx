@@ -9,7 +9,7 @@ import {
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { useWorkbenchStore } from "../../app/store";
-import { WorkbenchNotices } from "../../workbench/StatusBar";
+import { WorkbenchNotices } from "../../shell/chrome/StatusBar";
 import { BrowserClearData } from "./BrowserClearData";
 import { resetBrowserClearDataForTests } from "./browserClearProgress";
 import { tab as makeTab, chatTab } from "../../test/factories";

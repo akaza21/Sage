@@ -8,7 +8,7 @@ import type {
 import { diffCacheKey } from "../../../src/domain/diffIdentity";
 import { resourceKey } from "../../../src/domain/resourceIdentity";
 import { useWorkbenchStore } from "../../../src/app/store";
-import { useAgentArtifactAdmissionStore } from "../../../src/app/agentArtifactAdmissionStore";
+import { useAgentArtifactAdmissionStore } from "../../../src/app/chat/agentArtifactAdmissionStore";
 import {
   applyBrowseIntent,
   setHarnessBrowseOwner,

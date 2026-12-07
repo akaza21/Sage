@@ -68,9 +68,10 @@ it("flushes browser edits and settings before the shared workbench close persist
   resetWorkbenchPortsForTests();
   const { App } = await import("../app/App");
   const { useWorkbenchStore } = await import("../app/store");
-  const { useEditorSettingsStore } = await import("../app/editorSettingsStore");
+  const { useEditorSettingsStore } =
+    await import("../app/editor/editorSettingsStore");
   const { getFileEditorController } =
-    await import("../features/files/fileEditorController");
+    await import("../features/files/editor/fileEditorController");
   const initial = useWorkbenchStore.getState();
   const resource = { rootId: "root-a", relativePath: "draft.txt" };
   const version = { fingerprint: "base", byteLen: 0, modifiedAt: null };
@@ -187,7 +188,7 @@ it.each([false, true])(
     resetWorkbenchPortsForTests();
     const { useWorkbenchStore } = await import("../app/store");
     const { getFileEditorController } =
-      await import("../features/files/fileEditorController");
+      await import("../features/files/editor/fileEditorController");
     const initial = useWorkbenchStore.getState();
     const resource = { rootId: "root-a", relativePath: "draft.txt" };
     const version = { fingerprint: "base", byteLen: 0, modifiedAt: null };

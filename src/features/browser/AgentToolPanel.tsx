@@ -2,13 +2,13 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { hideBrowser } from "../../ports/nativeBrowserPort";
 import { isTauriRuntime } from "../../ports/nativeInvoke";
 import { useStore } from "zustand";
-import { acpProjectionStoreFor } from "../../app/acpProjectionRegistry";
-import { useAgentArtifactAdmissionStore } from "../../app/agentArtifactAdmissionStore";
-import { useAgentArtifactFollowStore } from "../../app/agentArtifactFollowStore";
+import { acpProjectionStoreFor } from "../../app/acp/acpProjectionRegistry";
+import { useAgentArtifactAdmissionStore } from "../../app/chat/agentArtifactAdmissionStore";
+import { useAgentArtifactFollowStore } from "../../app/chat/agentArtifactFollowStore";
 import {
   agentArtifactOwnerIsCurrent,
   openAgentArtifact,
-} from "../../app/openAgentArtifact";
+} from "../../app/chat/openAgentArtifact";
 import { useWorkbenchStore } from "../../app/store";
 import {
   ownerFromFocusedPage,
@@ -20,7 +20,7 @@ import {
   pinAgentChatOwner,
   pinnedAgentChatOwner,
   usePinnedAgentChatOwner,
-} from "../../app/agentChatOwner";
+} from "../../app/chat/agentChatOwner";
 import { useSideChatState } from "../../shared/state/sideChatState";
 import type {
   AgentLaunch,

@@ -8,7 +8,7 @@ import {
   type UserInputQuestion,
   type UserInputRequest,
   type UserInputUrl,
-} from "../domain/acpPermission";
+} from "../domain/acp/acpPermission";
 import {
   isRecord,
   safeInt,

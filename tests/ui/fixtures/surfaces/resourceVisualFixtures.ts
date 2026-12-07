@@ -3,11 +3,11 @@ import type { AgentArtifactOwner } from "../../../../src/domain/agentArtifact";
 import type { HarnessBrowseOwner } from "../../../../src/features/preview/harnessBrowse";
 import type { WorkbenchTab } from "../../../../src/domain/workbench";
 import { diffCacheKey } from "../../../../src/domain/diffIdentity";
-import { acpProjectionStoreFor } from "../../../../src/app/acpProjectionRegistry";
-import { openAgentArtifact } from "../../../../src/app/openAgentArtifact";
+import { acpProjectionStoreFor } from "../../../../src/app/acp/acpProjectionRegistry";
+import { openAgentArtifact } from "../../../../src/app/chat/openAgentArtifact";
 import { useWorkbenchStore } from "../../../../src/app/store";
-import { useAgentArtifactAdmissionStore } from "../../../../src/app/agentArtifactAdmissionStore";
-import { useAgentArtifactFollowStore } from "../../../../src/app/agentArtifactFollowStore";
+import { useAgentArtifactAdmissionStore } from "../../../../src/app/chat/agentArtifactAdmissionStore";
+import { useAgentArtifactFollowStore } from "../../../../src/app/chat/agentArtifactFollowStore";
 import {
   applyBrowseIntent,
   clearBrowseSessions,

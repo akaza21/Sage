@@ -1,15 +1,15 @@
 import type { StoreApi } from "zustand";
 
 import type { WorkbenchState } from "./storeTypes";
-import { useAgentArtifactAdmissionStore } from "./agentArtifactAdmissionStore";
-import { useAgentArtifactFollowStore } from "./agentArtifactFollowStore";
+import { useAgentArtifactAdmissionStore } from "./chat/agentArtifactAdmissionStore";
+import { useAgentArtifactFollowStore } from "./chat/agentArtifactFollowStore";
 import { closeTab as closeTabState } from "./tabState";
 import { agentDiffKey } from "../domain/agentDiffIdentity";
 import { closeBrowser } from "../ports/nativeBrowserPort";
-import { pinnedAgentChatOwner } from "./agentChatOwner";
-import { useAcpProjectionStore } from "./acpProjectionStore";
-import { isAcpProjectionPinned } from "./acpProjectionRegistry";
-import { hasFileMoveOrTransition } from "./projectProjection";
+import { pinnedAgentChatOwner } from "./chat/agentChatOwner";
+import { useAcpProjectionStore } from "./acp/acpProjectionStore";
+import { isAcpProjectionPinned } from "./acp/acpProjectionRegistry";
+import { hasFileMoveOrTransition } from "./project/projectProjection";
 
 export const BROWSER_CLOSE_ERROR =
   "Could not close the browser tab. Try again.";

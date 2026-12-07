@@ -1,8 +1,11 @@
 import {
   indexGitChanges,
   latestCurrentSessionTurn,
-} from "../../app/openAgentInEditor";
-import type { AcpChatPage, TurnProjection } from "../../domain/acpProjection";
+} from "../../app/chat/openAgentInEditor";
+import type {
+  AcpChatPage,
+  TurnProjection,
+} from "../../domain/acp/acpProjection";
 import type { AgentDiffRef } from "../../domain/agentDiff";
 import { resourceKey } from "../../domain/resourceIdentity";
 import type {

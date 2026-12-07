@@ -643,7 +643,7 @@ test("AP-C chat rows keep one box in both organize modes, with the dot where Arc
 
   await page.mouse.move(900, 900);
   await page.evaluate(async () => {
-    const prefs = await import("/src/workbench/agentRailViewPrefs.ts");
+    const prefs = await import("/src/shell/navigation/agentRailViewPrefs.ts");
     prefs.setAgentRailOrganize("list");
   });
   await page.getByRole("region", { name: "Recents" }).waitFor();

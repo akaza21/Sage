@@ -3,14 +3,14 @@ import {
   canGoForward,
   goBack,
   goForward,
-} from "../../app/editorHistory";
+} from "../../app/editor/editorHistory";
 import {
   closeActiveEditor,
   isEditorTabKind,
-} from "../../app/agentReturnAnchor";
-import type * as ConflictActions from "../../app/editorConflictActions";
+} from "../../app/chat/agentReturnAnchor";
+import type * as ConflictActions from "../../app/editor/editorConflictActions";
 import { requestSettingsPage } from "../../app/workbenchSelectors";
-import { useEditorSettingsStore } from "../../app/editorSettingsStore";
+import { useEditorSettingsStore } from "../../app/editor/editorSettingsStore";
 import { useWorkbenchStore } from "../../app/store";
 import type { SidebarView } from "../../app/store";
 import { formatKeymapChords, keymapBinding } from "../../domain/keymapRegistry";
@@ -31,7 +31,7 @@ import {
 const runConflictAction = (
   action: (actions: typeof ConflictActions) => Promise<unknown>,
 ) =>
-  void import("../../app/editorConflictActions")
+  void import("../../app/editor/editorConflictActions")
     .then(action)
     .catch((error: unknown) =>
       useWorkbenchStore.setState({ error: errorMessage(error) }),

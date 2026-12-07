@@ -719,7 +719,7 @@ for (const deviceScaleFactor of [1, 1.25, 2]) {
 }
 
 test("reports a terminal controller loading failure", async ({ page }) => {
-  await page.route("**/src/workbench/terminalDockCommands.tsx*", (route) =>
+  await page.route("**/src/shell/terminal/terminalDockCommands.tsx*", (route) =>
     route.abort(),
   );
   await page.reload();

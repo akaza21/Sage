@@ -209,9 +209,9 @@ export function verifyWebBundle(root) {
   const lazyFeatures = parseLazyFeatureBudgets(
     budgets.bundle?.lazyFeatureChunks,
     [
-      "src/workbench/TerminalDock.tsx",
-      "src/workbench/TerminalDockShell.tsx",
-      "src/workbench/SubagentSurface.tsx",
+      "src/shell/terminal/TerminalDock.tsx",
+      "src/shell/terminal/TerminalDockShell.tsx",
+      "src/shell/agent/SubagentSurface.tsx",
       "src/features/artifacts/mermaidEngine.ts",
     ],
   );
@@ -410,7 +410,7 @@ export function verifyWebBundle(root) {
     coreTotalGzipBytes -= mermaidLazyEmittedGzipBytes;
   }
   if (terminalLimit !== undefined) {
-    const terminalKey = "src/workbench/TerminalDock.tsx";
+    const terminalKey = "src/shell/terminal/TerminalDock.tsx";
     const terminal = manifest[terminalKey];
     if (
       !terminal?.isDynamicEntry ||
@@ -498,7 +498,7 @@ export function verifyWebBundle(root) {
     ) {
       fail("xterm appears outside the TerminalDock lazy chunk");
     }
-    const shellKey = "src/workbench/TerminalDockShell.tsx";
+    const shellKey = "src/shell/terminal/TerminalDockShell.tsx";
     const shell = manifest[shellKey];
     if (
       !shell?.isDynamicEntry ||
@@ -553,7 +553,7 @@ export function verifyWebBundle(root) {
     coreTotalGzipBytes -= terminalLazyEmittedGzipBytes;
   }
   if (subagentLimit !== undefined) {
-    const subagentKey = "src/workbench/SubagentSurface.tsx";
+    const subagentKey = "src/shell/agent/SubagentSurface.tsx";
     const subagent = manifest[subagentKey];
     if (
       !subagent?.isDynamicEntry ||

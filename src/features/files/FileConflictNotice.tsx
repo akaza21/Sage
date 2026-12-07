@@ -14,12 +14,12 @@ import {
 } from "../../domain/workbench";
 import { Notice } from "../../ui/Notice";
 import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";
-import { contentText } from "./editorContent";
-import { requestEditorFocus } from "./editorFocusRequest";
+import { contentText } from "./editor/editorContent";
+import { requestEditorFocus } from "./editor/editorFocusRequest";
 import "./editor-conflict-notice.css";
 
 // Prefetched once the banner is up, so a press rarely waits for it.
-const loadActions = () => import("../../app/editorConflictActions");
+const loadActions = () => import("../../app/editor/editorConflictActions");
 type ConflictAction = (
   actions: Awaited<ReturnType<typeof loadActions>>,
 ) => Promise<unknown>;

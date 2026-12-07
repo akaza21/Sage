@@ -3,8 +3,8 @@
 import {
   enqueueEditorOperation,
   tabsWithEditorUpdate,
-} from "../../app/editorOperations";
-import { matchesProjectIntent } from "../../app/projectIntent";
+} from "../../app/editor/editorOperations";
+import { matchesProjectIntent } from "../../app/project/projectIntent";
 import { useWorkbenchStore } from "../../app/store";
 import { resourceKey, sameResource } from "../../domain/resourceIdentity";
 import type { EditorDocument, ResourceRef } from "../../domain/workbench";

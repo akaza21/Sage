@@ -16,7 +16,7 @@ test("reserves the collapsed rail column while its controls load", async ({
     release = resolve;
   });
   await page.route(
-    "**/src/workbench/AgentCollapsedNavigation.tsx*",
+    "**/src/shell/navigation/AgentCollapsedNavigation.tsx*",
     async (route) => {
       await ready;
       await route.continue();
@@ -222,7 +222,7 @@ test("keeps title-bar height stable and omits an empty Editor tab row", async ({
   const ready = new Promise<void>((resolve) => {
     release = resolve;
   });
-  await page.route("**/src/workbench/TabStrip.tsx*", async (route) => {
+  await page.route("**/src/shell/tabs/TabStrip.tsx*", async (route) => {
     await ready;
     await route.continue();
   });

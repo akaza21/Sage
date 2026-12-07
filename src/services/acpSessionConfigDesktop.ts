@@ -8,7 +8,7 @@ import { listenNative } from "../ports/desktopRuntime";
 import {
   decodeSessionConfigNotice,
   type AcpSessionConfigChangedV1,
-} from "../domain/acpSessionConfig";
+} from "../domain/acp/acpSessionConfig";
 
 export function sessionConfigDesktop(
   invokeMutation: <Request extends object>(

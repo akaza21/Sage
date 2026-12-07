@@ -8,7 +8,7 @@ import {
   type RefObject,
 } from "react";
 
-import { chatPlacement, openChat } from "../../app/openChat";
+import { chatPlacement, openChat } from "../../app/chat/openChat";
 import { useWorkbenchStore } from "../../app/store";
 import {
   openProjectCreation,

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { snapshotPage } from "../../app/agentDiff.fixture";
+import { snapshotPage } from "../../app/chat/agentDiff.fixture";
 import type { ProjectRepositoryStatus } from "../../domain/workbench";
 import { projectChanges } from "./agentChanges";
 

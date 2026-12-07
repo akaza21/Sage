@@ -1,6 +1,9 @@
 import type { ComponentType, RefObject } from "react";
 import type { ProjectionRevision } from "../../domain/acp";
-import type { AcpChatPage, TurnProjection } from "../../domain/acpProjection";
+import type {
+  AcpChatPage,
+  TurnProjection,
+} from "../../domain/acp/acpProjection";
 import type { AgentDiffRef } from "../../domain/agentDiff";
 import type { EditorLanguage } from "../../domain/editorLanguage";
 import type { TranscriptQuote } from "../../domain/transcriptQuote";

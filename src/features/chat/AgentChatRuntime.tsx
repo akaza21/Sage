@@ -2,8 +2,8 @@ import { useWorkbenchStore } from "../../app/store";
 import { useMemo } from "react";
 import { ChatQueueOwner } from "./ChatQueueOwner";
 import { AcpProjectionOwnerContext } from "./acp/acpChatPresentationTypes";
-import { useAcpChatProjection } from "./acp/useAcpChatProjection";
-import { useAgentChatFocus } from "../../app/agentChatOwner";
+import { useAcpChatProjection } from "./acp/projection/useAcpChatProjection";
+import { useAgentChatFocus } from "../../app/chat/agentChatOwner";
 import { useAgentSettingsState } from "../../shared/state/agentSettingsState";
 import { useDocumentVisible } from "../../ui/useRetainedElement";
 

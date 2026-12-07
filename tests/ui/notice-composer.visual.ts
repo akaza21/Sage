@@ -81,7 +81,7 @@ test("a cold missing binding has one explanation and keyboard recovery", async (
     release = resolve;
   });
   await page.route(
-    "**/src/features/chat/HarnessDiscoveryNotice.tsx*",
+    "**/src/features/chat/harness-controls/HarnessDiscoveryNotice.tsx*",
     async (route) => {
       await loaded;
       await route.continue();

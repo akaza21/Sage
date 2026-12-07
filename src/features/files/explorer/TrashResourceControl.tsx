@@ -1,0 +1,110 @@
+import { Trash2 } from "../../../ui/leanIcons";
+import { useContext, type FormEvent, type RefObject } from "react";
+
+import { useWorkbenchStore } from "../../../app/store";
+import type { ResourceRef, TrashResourceKind } from "../../../domain/workbench";
+import { trashName } from "../state/resourceTrashSlice";
+import {
+  useExplorerActionDialog,
+  useResourceHasOpenTab,
+} from "./explorerActionDialogController";
+import { ExplorerReleasesOpenFiles } from "../../../shared/state/workbenchSlots";
+import { ResourceInlineForm } from "./ResourceInlineForm";
+
+interface TrashResourceControlProps {
+  source: ResourceRef | null;
+  kind: TrashResourceKind | null;
+  rootName: string | null;
+  returnFocusRef: RefObject<HTMLButtonElement | null>;
+  onDialogOpen: () => void;
+}
+
+export function TrashResourceControl({
+  source,
+  kind,
+  rootName,
+  returnFocusRef,
+  onDialogOpen,
+}: TrashResourceControlProps) {
+  const projectTransitioning = useWorkbenchStore(
+    (state) => state.projectTransitioning,
+  );
+  const inFlight = useWorkbenchStore((state) => state.resourceTrashInFlight);
+  const nativeError = useWorkbenchStore((state) => state.resourceTrashError);
+  const clearError = useWorkbenchStore.getState().clearResourceTrashError;
+  const releasesOpenFile =
+    useContext(ExplorerReleasesOpenFiles) && kind === "file";
+  const sourceOpen = useResourceHasOpenTab(
+    source,
+    true,
+    releasesOpenFile,
+    true,
+  );
+  const dialog = useExplorerActionDialog({
+    clearError,
+    inFlight,
+    returnFocusRef,
+  });
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!dialog.target || inFlight) return;
+    await dialog.runWithTarget((target) => {
+      const trash = useWorkbenchStore.getState().trashProjectResource;
+      return releasesOpenFile && target.kind === "file"
+        ? trash(target.source, target.kind, true)
+        : trash(target.source, target.kind);
+    });
+  };
+
+  const moveLabel = `Move to ${trashName()}`;
+  const displayTarget =
+    dialog.target ?? (source && kind ? { source, kind } : null);
+  const resourceLabel =
+    displayTarget?.kind === "emptyFolder" ? "empty folder" : "file";
+  const path = displayTarget
+    ? `${rootName ?? "Root"}/${displayTarget.source.relativePath}`
+    : (rootName ?? "Root");
+  const triggerTitle = sourceOpen
+    ? "Close file and diff tabs for this resource and its descendants"
+    : source && kind
+      ? moveLabel
+      : "Select one visible closed file or empty folder";
+
+  return (
+    <>
+      <button
+        className="menu-item explorer-action-menu__item"
+        type="button"
+        role="menuitem"
+        tabIndex={-1}
+        aria-label={moveLabel}
+        title={triggerTitle}
+        disabled={!source || !kind || sourceOpen || projectTransitioning}
+        onClick={() => {
+          if (!source || !kind || !dialog.openDialog({ kind, source })) return;
+          onDialogOpen();
+        }}
+      >
+        <Trash2 size={14} aria-hidden="true" />
+        <span>{moveLabel}</span>
+      </button>
+      {dialog.target ? (
+        <ResourceInlineForm
+          id="trash-resource"
+          title={`${moveLabel}?`}
+          description={`Move this ${resourceLabel} to the ${trashName()}. You can restore it from there.`}
+          preview={path}
+          error={nativeError}
+          alert
+          inFlight={inFlight}
+          submit={inFlight ? "Moving…" : moveLabel}
+          disabled={inFlight}
+          autoFocus
+          onDismiss={() => dialog.closeDialog()}
+          onSubmit={submit}
+        />
+      ) : null}
+    </>
+  );
+}

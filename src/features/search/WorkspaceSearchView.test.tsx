@@ -9,7 +9,7 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useLayoutEffect } from "react";
 
-import { useEditorSettingsStore } from "../../app/editorSettingsStore";
+import { useEditorSettingsStore } from "../../app/editor/editorSettingsStore";
 import { pathGlobMatcher } from "../../domain/pathGlobMatcher";
 import type { WorkspaceSearchGateway } from "./workspaceSearchDomain";
 import { WorkspaceSearchView } from "./WorkspaceSearchView";

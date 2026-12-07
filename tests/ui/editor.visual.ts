@@ -192,7 +192,7 @@ test.describe("Wave 2 accessibility and responsive states", () => {
       .poll(() =>
         page.evaluate(async () => {
           const { useEditorSettingsStore } =
-            await import("/src/app/editorSettingsStore.ts");
+            await import("/src/app/editor/editorSettingsStore.ts");
           return useEditorSettingsStore.getState().persistencePhase;
         }),
       )
@@ -280,7 +280,7 @@ test.describe("Wave 2 accessibility and responsive states", () => {
 
     await page.evaluate(async () => {
       const { useEditorSettingsStore } =
-        await import("/src/app/editorSettingsStore.ts");
+        await import("/src/app/editor/editorSettingsStore.ts");
       useEditorSettingsStore.setState({
         persistencePhase: "error",
         persistenceErrorKind: "save",

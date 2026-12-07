@@ -7,9 +7,9 @@ import {
 } from "../../../domain/chatOwnership";
 import { errorMessage } from "../../../domain/errors";
 import { getWorkbenchPorts } from "../../../ports/workbenchRuntime";
-import { createAttachedContextActions } from "../../../app/chatAttachedContextState";
-import { emptyChatOwnershipEntry as emptyEntry } from "../../../app/chatOwnershipProjection";
-import { nextProjectGeneration } from "../../../app/projectIntent";
+import { createAttachedContextActions } from "../../../app/chat/chatAttachedContextState";
+import { emptyChatOwnershipEntry as emptyEntry } from "../../../app/chat/chatOwnershipProjection";
+import { nextProjectGeneration } from "../../../app/project/projectIntent";
 import type { WorkbenchState } from "../../../app/storeTypes";
 import { draftOwnedChatId } from "./newChatDraftSlice";
 import type { ChatOwnershipSlice } from "./types";

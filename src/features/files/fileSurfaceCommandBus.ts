@@ -2,7 +2,7 @@ import {
   LARGE_FILE_BYTES,
   LARGE_FILE_LINES,
   type EditorContent,
-} from "./editorContent";
+} from "./editor/editorContent";
 export type FileSurfaceCommand =
   "find" | "replace" | "goToLine" | "goToSymbol" | "save";
 

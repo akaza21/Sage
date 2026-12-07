@@ -9,8 +9,8 @@ import {
   useState,
 } from "react";
 
-import { useEditorCaretPublisher } from "../../app/editorCaretStore";
-import { watchEditorHistory } from "../../app/editorHistory";
+import { useEditorCaretPublisher } from "../../app/editor/editorCaretStore";
+import { watchEditorHistory } from "../../app/editor/editorHistory";
 import { useWorkbenchStore } from "../../app/store";
 import {
   keymapBinding,
@@ -18,14 +18,14 @@ import {
 } from "../../domain/keymapRegistry";
 import type { WorkbenchTab } from "../../domain/workbench";
 import { usesMetaModifier } from "../../ui/shortcutLabel";
-import type { EditorAdapterHandle } from "./EditorAdapter";
-import { MAX_EDITABLE_CONTENT_MIB } from "./editorContent";
+import type { EditorAdapterHandle } from "./editor/EditorAdapter";
+import { MAX_EDITABLE_CONTENT_MIB } from "./editor/editorContent";
 import { isLargeFileContent } from "./fileSurfaceCommandBus";
 import {
   subscribeEditorFocusRequest,
   takeEditorFocusRequest,
-} from "./editorFocusRequest";
-import { registerReplaceEditor } from "./editorTextReplace";
+} from "./editor/editorFocusRequest";
+import { registerReplaceEditor } from "./editor/editorTextReplace";
 import {
   registerFileSurfaceCommands,
   type FileSurfaceCommands,
@@ -36,8 +36,8 @@ import {
   FileSurfaceResourceState,
 } from "./FileSurfaceContent";
 import { canPreviewBinaryImage, canPreviewMarkdown } from "./filePreviewKind";
-import { useFileSurfaceModel } from "./useFileSurfaceModel";
-import { useGitGutter, type GitGutterEditor } from "./useGitGutter";
+import { useFileSurfaceModel } from "./editor/useFileSurfaceModel";
+import { useGitGutter, type GitGutterEditor } from "./editor/useGitGutter";
 
 const MixedEolFileView = lazy(() =>
   import("./MixedEolFileView").then((module) => ({
@@ -247,7 +247,8 @@ function TextFileSurface({
   async function goToLocalSymbol() {
     const input = editorInputRef.current;
     const selection = input?.selection();
-    const { navigateFileSymbol } = await import("./fileSymbolNavigation");
+    const { navigateFileSymbol } =
+      await import("./editor/fileSymbolNavigation");
     const message = await navigateFileSymbol(
       input,
       resource,

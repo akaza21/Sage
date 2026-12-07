@@ -7,7 +7,7 @@ import type {
 import {
   newFileResource,
   validateNewFilePath,
-} from "../../../src/features/files/newFileContract";
+} from "../../../src/features/files/explorer/newFileContract";
 import { browserEditor } from "./browserEditor";
 import { browserDirectories, browserSnapshot } from "./browserWorkspaceFixture";
 

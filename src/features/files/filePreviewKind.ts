@@ -1,4 +1,4 @@
-import { editorLanguageForPath } from "./editorLanguage";
+import { editorLanguageForPath } from "./editor/editorLanguage";
 
 /** Resource classification must not load the Markdown parser or renderer. */
 export function canPreviewMarkdown(path: string): boolean {

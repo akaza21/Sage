@@ -62,7 +62,7 @@ for (const theme of ["dark", "light"] as const) {
       await page.evaluate(async () => {
         const { useWorkbenchStore } = await import("/src/app/store.ts");
         const { acpProjectionStoreFor } =
-          await import("/src/app/acpProjectionRegistry.ts");
+          await import("/src/app/acp/acpProjectionRegistry.ts");
         const state = useWorkbenchStore.getState();
         const id = state.activeTabId!;
         const projection = acpProjectionStoreFor(id).getState();
@@ -332,7 +332,7 @@ test("keyboard focus on Cancel returns to the prompt when the turn ends", async 
   await page.evaluate(async () => {
     const { useWorkbenchStore } = await import("/src/app/store.ts");
     const { acpProjectionStoreFor } =
-      await import("/src/app/acpProjectionRegistry.ts");
+      await import("/src/app/acp/acpProjectionRegistry.ts");
     const id = useWorkbenchStore.getState().activeTabId!;
     const projection = acpProjectionStoreFor(id).getState();
     projection.applyAuthoritativePage(projection.scope!, {

@@ -9,7 +9,7 @@ import type {
   SessionStatus,
   WorkbenchTab,
 } from "../../../src/domain/workbench";
-import { projectChatLiveSnapshot } from "../../../src/features/chat/acp/chatLiveSnapshot";
+import { projectChatLiveSnapshot } from "../../../src/features/chat/acp/projection/chatLiveSnapshot";
 import {
   JOURNEY_IDS,
   sessionId,

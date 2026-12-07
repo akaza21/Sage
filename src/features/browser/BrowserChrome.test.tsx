@@ -12,7 +12,7 @@ import type { WorkbenchTab } from "../../domain/workbench";
 import { BrowserSurface } from "./BrowserSurface";
 import { BrowserNewTab } from "./BrowserNewTab";
 import { useWorkbenchStore } from "../../app/store";
-import { pinAgentChatOwner } from "../../app/agentChatOwner";
+import { pinAgentChatOwner } from "../../app/chat/agentChatOwner";
 import { useBrowserPreferencesStore } from "./browserPreferencesStore";
 import { findWarning } from "../../test/notice";
 import { tab as makeTab } from "../../test/factories";

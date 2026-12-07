@@ -10,15 +10,18 @@ import { editorNavigationUpdate } from "../../../app/workbenchSelectors";
 import {
   matchesProjectIntent,
   nextProjectGeneration,
-} from "../../../app/projectIntent";
-import { hasCreateMoveOrTransition } from "../../../app/projectProjection";
+} from "../../../app/project/projectIntent";
+import { hasCreateMoveOrTransition } from "../../../app/project/projectProjection";
 import {
   boundedExpandedUpdate,
   boundedResourceStateUpdate,
-} from "../../../app/resourceStateHelpers";
-import { resourceTabUpdate } from "../../../app/resourceTabs";
+} from "../../../app/editor/resourceStateHelpers";
+import { resourceTabUpdate } from "../../../app/editor/resourceTabs";
 import type { WorkbenchState } from "../../../app/storeTypes";
-import { newFileResource, validateNewFilePath } from "../newFileContract";
+import {
+  newFileResource,
+  validateNewFilePath,
+} from "../explorer/newFileContract";
 import type { FileCreateSlice } from "./types";
 
 const MAX_CACHED_DIRECTORIES = 64;
@@ -152,7 +155,7 @@ export const createFileCreateSlice: StateCreator<
       const {
         validateCreateProjectFileResult,
         validateCreateProjectFolderResult,
-      } = await import("../newFileResult");
+      } = await import("../explorer/newFileResult");
       if (!stillValid()) return false;
       const ports = getWorkbenchPorts().project;
       const result = await (

@@ -5,8 +5,8 @@ import {
   type McpInventory,
   type McpServer,
   type McpServerRequest,
-} from "../domain/acpMcp";
-import type { AcpUsageRequest } from "../domain/acpUsage";
+} from "../domain/acp/acpMcp";
+import type { AcpUsageRequest } from "../domain/acp/acpUsage";
 import { listenNative } from "../ports/desktopRuntime";
 import { isTauriRuntime } from "../ports/nativeInvoke";
 import { AcpDesktopError, invokeAcp } from "./acpDesktopCommand";

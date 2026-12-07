@@ -1,11 +1,11 @@
 import { createRoot } from "react-dom/client";
 import { useState } from "react";
-import { AgentArtifactTabStrip } from "../../../src/workbench/AgentArtifactTabStrip";
-import { AgentArtifactPaneControls } from "../../../src/workbench/AgentArtifactPaneControls";
-import type { AgentArtifactTarget } from "../../../src/app/agentArtifactFollowStore";
+import { AgentArtifactTabStrip } from "../../../src/shell/artifacts/AgentArtifactTabStrip";
+import { AgentArtifactPaneControls } from "../../../src/shell/artifacts/AgentArtifactPaneControls";
+import type { AgentArtifactTarget } from "../../../src/app/chat/agentArtifactFollowStore";
 import "../../../src/styles/global.css";
 import "../../../src/styles/workbench-chrome.css";
-import "../../../src/workbench/workbench-window-mode.css";
+import "../../../src/shell/workbench-window-mode.css";
 import "../../../src/styles/agent-right-pane.css";
 
 const artifacts = Array.from({ length: 8 }, (_, position) => ({

@@ -31,7 +31,7 @@ const BASELINE_DESKTOP_GROUPS: typeof DESKTOP_GROUPS = [
   {
     name: "workbench-deps",
     priority: 1,
-    test: /src[\\/]workbench[\\/]Workbench\.tsx$/,
+    test: /src[\\/]shell[\\/]Workbench\.tsx$/,
   },
   {
     name: "codemirror-deps",
@@ -43,14 +43,14 @@ const LANE_BASE_DESKTOP_GROUPS: typeof DESKTOP_GROUPS = [
   BASELINE_DESKTOP_GROUPS[0]!,
   {
     ...BASELINE_DESKTOP_GROUPS[1]!,
-    test: /src[\\/]workbench[\\/](?:Workbench|AgentWorkbenchBody)\.tsx$/,
+    test: /src[\\/]shell[\\/](?:Workbench|agent[\\/]AgentWorkbenchBody)\.tsx$/,
   },
   BASELINE_DESKTOP_GROUPS[2]!,
   {
     name: "chat-ui",
     priority: 1,
     includeDependenciesRecursively: false,
-    test: /src[\\/]features[\\/]chat[\\/]acp[\\/](?!(?:AcpChatPresentation|MermaidFigure|AcpChatProjection|AcpAnnouncementRegions|approvalCard))[^\\/]+\.tsx$/,
+    test: /src[\\/]features[\\/]chat[\\/]acp[\\/](?:[^\\/]+[\\/])?(?!(?:AcpChatPresentation|MermaidFigure|AcpChatProjection|AcpAnnouncementRegions|approvalCard))[^\\/]+\.tsx$/,
   },
   ...DESKTOP_GROUPS.filter((group) =>
     [
@@ -79,7 +79,9 @@ const BUDGETED_LAZY_FEATURE_FACADES: readonly string[] = (
 const CODEMIRROR_LANGUAGE_DYNAMIC_FACADES = Object.fromEntries(
   BUDGETED_LAZY_FEATURE_FACADES.flatMap((entry) => {
     const match =
-      /^src\/features\/files\/editorLanguage([A-Z][A-Za-z]+)\.ts$/u.exec(entry);
+      /^src\/features\/files\/editor\/editorLanguage([A-Z][A-Za-z]+)\.ts$/u.exec(
+        entry,
+      );
     return match ? [[match[1]!.toLowerCase(), entry]] : [];
   }),
 ) as Record<
@@ -141,23 +143,23 @@ const DEFERRED_PREVIEW_MODULES = chunkGroupModules("deferred-js")
 
 const CONSOLIDATED_AGENT_MODULES = [
   "src/app/subagentPaneStore.ts",
-  "src/features/chat/acp/chatLiveSnapshot.ts",
-  "src/features/chat/acp/useAcpChatLiveSnapshot.ts",
-  "src/features/chat/composerChrome.ts",
+  "src/features/chat/acp/projection/chatLiveSnapshot.ts",
+  "src/features/chat/acp/projection/useAcpChatLiveSnapshot.ts",
+  "src/features/chat/composer/composerChrome.ts",
   "src/features/preview/harnessBrowseStore.ts",
-  "src/workbench/AgentArtifactCollapsedPane.tsx",
-  "src/workbench/AgentArtifactPane.tsx",
-  "src/workbench/AgentChatPanes.tsx",
-  "src/workbench/AgentRailOptionsMenu.tsx",
-  "src/workbench/AgentRailSections.tsx",
-  "src/workbench/agentRailViewPrefs.ts",
-  "src/workbench/AgentTaskHeader.tsx",
-  "src/workbench/agentTaskHeaderLazy.ts",
-  "src/workbench/AgentWorkbenchBody.tsx",
-  "src/workbench/agentChatRail.ts",
-  "src/workbench/agentRailStatusView.ts",
-  "src/workbench/LeftSidebar.tsx",
-  "src/workbench/useAgentArtifactFollowLifecycle.ts",
+  "src/shell/artifacts/AgentArtifactCollapsedPane.tsx",
+  "src/shell/artifacts/AgentArtifactPane.tsx",
+  "src/shell/agent/AgentChatPanes.tsx",
+  "src/shell/navigation/AgentRailOptionsMenu.tsx",
+  "src/shell/navigation/AgentRailSections.tsx",
+  "src/shell/navigation/agentRailViewPrefs.ts",
+  "src/shell/agent/AgentTaskHeader.tsx",
+  "src/shell/agent/agentTaskHeaderLazy.ts",
+  "src/shell/agent/AgentWorkbenchBody.tsx",
+  "src/shell/navigation/agentChatRail.ts",
+  "src/shell/navigation/agentRailStatusView.ts",
+  "src/shell/navigation/LeftSidebar.tsx",
+  "src/shell/artifacts/useAgentArtifactFollowLifecycle.ts",
 ].sort();
 
 // `@lezer/lr` is grouped with css/html/javascript in `lezer-shared`, so every
@@ -354,8 +356,8 @@ function closureForModule(
 // loads that chunk: the Workbench and the Editors, but not the Agent body.
 const SHELL_PAGE_LAYERS = "src/ui/nativePageLayers.ts";
 const SHELL_PAGE_LAYER_FACADES = new Set<string>([
-  "src/workbench/Workbench.tsx",
-  "src/features/files/CodeMirrorEditorRuntime.ts",
+  "src/shell/Workbench.tsx",
+  "src/features/files/editor/CodeMirrorEditorRuntime.ts",
   "src/features/files/FileSurface.tsx",
   "src/features/diff/DiffSurface.tsx",
   "src/features/search/SearchSurface.tsx",
@@ -413,16 +415,16 @@ describe("desktop-native runtime resolver", () => {
   it("keeps Agent-only rail and composer logic out of Editor closures", async () => {
     const graph = graphInventory(await build(desktopGraphConfig(true)));
     for (const facade of [
-      "src/workbench/Workbench.tsx",
+      "src/shell/Workbench.tsx",
       "src/features/files/FileSurface.tsx",
       "src/features/diff/DiffSurface.tsx",
       "src/features/search/SearchSurface.tsx",
-      "src/features/files/CodeMirrorEditorRuntime.ts",
+      "src/features/files/editor/CodeMirrorEditorRuntime.ts",
     ]) {
       for (const module of [
-        "/src/features/chat/composerChrome.ts",
-        "/src/workbench/agentChatRail.ts",
-        "/src/workbench/agentRailStatusView.ts",
+        "/src/features/chat/composer/composerChrome.ts",
+        "/src/shell/navigation/agentChatRail.ts",
+        "/src/shell/navigation/agentRailStatusView.ts",
         "/src/ui/IconButton.tsx",
         "/src/ui/RetainedActivity.tsx",
       ]) {
@@ -437,8 +439,8 @@ describe("desktop-native runtime resolver", () => {
   it("keeps the Editor tab strip and its Git decorations (EP-13) out of the Agent first-Chat closure", async () => {
     const graph = graphInventory(await build(desktopGraphConfig(true)));
     for (const facade of [
-      "src/workbench/Workbench.tsx",
-      "src/workbench/AgentWorkbenchBody.tsx",
+      "src/shell/Workbench.tsx",
+      "src/shell/agent/AgentWorkbenchBody.tsx",
       "src/features/chat/ChatSurface.tsx",
       "src/features/chat/acp/AcpChatPresentation.tsx",
     ]) {
@@ -446,7 +448,7 @@ describe("desktop-native runtime resolver", () => {
         "/src/features/git/gitDecorations.ts",
         "/src/features/git/GitDecorationBadge.tsx",
         "/src/features/git/GitTabTitle.tsx",
-        "/src/workbench/TabStrip.tsx",
+        "/src/shell/tabs/TabStrip.tsx",
         "/src/features/git/useRootGitDecorations.ts",
         "/src/features/git/git-decorations.css",
       ]) {
@@ -587,18 +589,18 @@ describe("desktop-native chunk topology", () => {
     const graph = graphInventory(await build(desktopGraphConfig(true)));
     const chatOnly = [
       "src/features/chat/ChatSurface.tsx",
-      "src/features/chat/ComposerQueuedPrompts.tsx",
-      "src/features/chat/acp/AcpAnnouncementRegions.tsx",
-      "src/features/chat/acp/agentEditSummary.ts",
-      "src/features/chat/acp/chatEditSummary.ts",
-      "src/features/chat/acp/turnWorkspaceBridge.ts",
+      "src/features/chat/composer/ComposerQueuedPrompts.tsx",
+      "src/features/chat/acp/projection/AcpAnnouncementRegions.tsx",
+      "src/features/chat/acp/turns/agentEditSummary.ts",
+      "src/features/chat/acp/turns/chatEditSummary.ts",
+      "src/features/chat/acp/turns/turnWorkspaceBridge.ts",
     ];
     for (const facade of [
-      "src/workbench/Workbench.tsx",
+      "src/shell/Workbench.tsx",
       "src/features/diff/DiffSurface.tsx",
       "src/features/search/SearchSurface.tsx",
       "src/features/files/FileSurface.tsx",
-      "src/features/files/CodeMirrorEditorRuntime.ts",
+      "src/features/files/editor/CodeMirrorEditorRuntime.ts",
     ]) {
       const closure = closureForModule(graph, facade);
       for (const module of chatOnly)
@@ -625,17 +627,17 @@ describe("desktop-native chunk topology", () => {
       ).toBe(false);
     }
     const conversationDetails = [
-      "src/features/chat/ForkChat.tsx",
-      "src/features/chat/RewindChatDialog.tsx",
-      "src/features/chat/ForkHistory.tsx",
+      "src/features/chat/conversation/ForkChat.tsx",
+      "src/features/chat/conversation/RewindChatDialog.tsx",
+      "src/features/chat/conversation/ForkHistory.tsx",
     ];
     const conversation = closureForModule(
       graph,
-      "src/features/chat/ConversationActions.tsx",
+      "src/features/chat/conversation/ConversationActions.tsx",
     );
     const messageTrigger = closureForModule(
       graph,
-      "src/features/chat/MessageActionsTrigger.tsx",
+      "src/features/chat/conversation/MessageActionsTrigger.tsx",
     );
     for (const module of conversationDetails) {
       expect(
@@ -652,7 +654,8 @@ describe("desktop-native chunk topology", () => {
       ).toBe(true);
     }
     // Eligibility is needed before opening a menu; it still stays off startup.
-    const eligibility = "src/features/chat/conversationActionAvailability.ts";
+    const eligibility =
+      "src/features/chat/conversation/conversationActionAvailability.ts";
     expect(messageTrigger.some((id) => id.endsWith(eligibility))).toBe(true);
     expect(conversation.some((id) => id.endsWith(eligibility))).toBe(true);
     expect(chat.some((id) => id.endsWith(eligibility))).toBe(false);
@@ -672,7 +675,7 @@ describe("desktop-native chunk topology", () => {
       ).toBe(true);
     expect(
       chat.some((id) =>
-        id.endsWith("src/features/chat/acp/agentEditSummary.ts"),
+        id.endsWith("src/features/chat/acp/turns/agentEditSummary.ts"),
       ),
     ).toBe(false);
   }, 90_000);
@@ -692,17 +695,17 @@ describe("desktop-native chunk topology", () => {
       throw new Error("Expected a bounded Agent filter");
     for (const separator of ["/", "\\"]) {
       const id = (module: string) =>
-        `${root}/src/workbench/${module}.tsx`.replaceAll("/", separator);
+        `${root}/src/shell/${module}.tsx`.replaceAll("/", separator);
       expect(workbench.test.test(id("Workbench"))).toBe(true);
-      expect(workbench.test.test(id("AgentWorkbenchBody"))).toBe(false);
-      expect(agent.test.test(id("AgentWorkbenchBody"))).toBe(true);
+      expect(workbench.test.test(id("agent/AgentWorkbenchBody"))).toBe(false);
+      expect(agent.test.test(id("agent/AgentWorkbenchBody"))).toBe(true);
       expect(agent.test.test(id("Workbench"))).toBe(false);
       for (const module of [
-        "SubagentSurface",
+        "agent/SubagentSurface",
         "SettingsSurface",
-        "SourceControlView",
-        "TerminalDock",
-        "TerminalDockShell",
+        "sourceControl/SourceControlView",
+        "terminal/TerminalDock",
+        "terminal/TerminalDockShell",
       ]) {
         expect(workbench.test.test(id(module)), module).toBe(false);
         expect(agent.test.test(id(module)), module).toBe(false);
@@ -718,16 +721,16 @@ describe("desktop-native chunk topology", () => {
     const baselineGraph = graphInventory(baseline);
     const groupedGraph = graphInventory(grouped);
     const files = [
-      "src/features/chat/acp/TurnActivityItem.tsx",
-      "src/features/chat/acp/PrimaryActivities.tsx",
-      "src/features/chat/acp/ChatCodeBlock.tsx",
+      "src/features/chat/acp/activity/TurnActivityItem.tsx",
+      "src/features/chat/acp/activity/PrimaryActivities.tsx",
+      "src/features/chat/acp/turns/ChatCodeBlock.tsx",
     ].map((id) => groupedGraph.moduleFiles.get(id));
     expect(files.every((file) => typeof file === "string")).toBe(true);
     expect(new Set(files).size).toBe(1);
     expect(groupedGraph.chunkNames.get(files[0]!)).toBe("agent-workbench");
     for (const facade of [
-      "src/workbench/AgentWorkbenchBody.tsx",
-      "src/features/files/CodeMirrorEditorRuntime.ts",
+      "src/shell/agent/AgentWorkbenchBody.tsx",
+      "src/features/files/editor/CodeMirrorEditorRuntime.ts",
       "src/features/files/FileSurface.tsx",
       "src/features/diff/DiffSurface.tsx",
     ]) {
@@ -735,7 +738,7 @@ describe("desktop-native chunk topology", () => {
         groupedGraph,
         baselineGraph,
         facade,
-        facade === "src/workbench/AgentWorkbenchBody.tsx"
+        facade === "src/shell/agent/AgentWorkbenchBody.tsx"
           ? closureForModule(
               baselineGraph,
               "src/features/chat/acp/AcpChatPresentation.tsx",
@@ -751,8 +754,8 @@ describe("desktop-native chunk topology", () => {
     const grouped = await build(desktopGraphConfig(true));
     const baselineGraph = graphInventory(baseline);
     const groupedGraph = graphInventory(grouped);
-    const workbench = "src/workbench/Workbench.tsx";
-    const agent = "src/workbench/AgentWorkbenchBody.tsx";
+    const workbench = "src/shell/Workbench.tsx";
+    const agent = "src/shell/agent/AgentWorkbenchBody.tsx";
     const sharedFile = groupedGraph.moduleFiles.get(workbench);
     expect(groupedGraph.chunkNames.get(sharedFile!)).toBe("workbench-deps");
     expect(groupedGraph.moduleFiles.get("src/ui/nativePageLayers.ts")).toBe(
@@ -777,18 +780,18 @@ describe("desktop-native chunk topology", () => {
       expect(groupedGraph.moduleFiles.get(module), module).toBe(deferredFile);
     }
     const artifactStrip = groupedGraph.moduleFiles.get(
-      "src/workbench/AgentArtifactTabStrip.tsx",
+      "src/shell/artifacts/AgentArtifactTabStrip.tsx",
     );
     expect(artifactStrip).toBeDefined();
     expect(artifactStrip).not.toBe(agentFile);
     expect(artifactStrip).not.toBe(sharedFile);
     const artifactChipStatsFile = groupedGraph.moduleFiles.get(
-      "src/workbench/artifactChipStats.ts",
+      "src/shell/artifacts/artifactChipStats.ts",
     );
     expect(artifactChipStatsFile).toBeDefined();
     expect(artifactChipStatsFile).not.toBe(agentFile);
     expect(artifactChipStatsFile).not.toBe(sharedFile);
-    const resources = "src/workbench/AgentTaskResources.tsx";
+    const resources = "src/shell/agent/AgentTaskResources.tsx";
     const resourcesFile = groupedGraph.moduleFiles.get(resources);
     expect(groupedGraph.chunkNames.get(resourcesFile!)).toBe(
       "AgentTaskResources",
@@ -798,13 +801,13 @@ describe("desktop-native chunk topology", () => {
     for (const facade of [workbench, agent]) {
       for (const module of [
         resources,
-        "src/workbench/AgentResourcesPopover.tsx",
-        "src/features/chat/ChatProjectCreationSurface.tsx",
+        "src/shell/agent/AgentResourcesPopover.tsx",
+        "src/features/chat/home/ChatProjectCreationSurface.tsx",
         "src/features/chatSearch/chatSearchExecution.ts",
         "src/features/chatSearch/ChatSearchResults.tsx",
         "src/features/settings/AgentArchivedSettings.tsx",
-        "src/features/chat/acp/ComposerChrome.tsx",
-        "src/workbench/ProjectChatHoverCard.tsx",
+        "src/features/chat/acp/controls/ComposerChrome.tsx",
+        "src/shell/navigation/ProjectChatHoverCard.tsx",
       ]) {
         expect(closureForModule(groupedGraph, facade)).not.toContain(
           path.join(root, module).split(path.sep).join("/"),
@@ -814,22 +817,30 @@ describe("desktop-native chunk topology", () => {
     // A new-chat draft's image intake rides in the + menu's section chunk;
     // its commands ride with the command runtime both of its menus load.
     expect(
-      groupedGraph.moduleFiles.get("src/features/chat/draftImages.ts"),
-    ).toBe(
-      groupedGraph.moduleFiles.get("src/features/chat/ComposerSectionMenu.tsx"),
-    );
-    expect(
-      groupedGraph.moduleFiles.get("src/features/chat/draftCommands.ts"),
+      groupedGraph.moduleFiles.get("src/features/chat/home/draftImages.ts"),
     ).toBe(
       groupedGraph.moduleFiles.get(
-        "src/features/chat/ComposerCommandRuntime.tsx",
+        "src/features/chat/commands/ComposerSectionMenu.tsx",
+      ),
+    );
+    expect(
+      groupedGraph.moduleFiles.get("src/features/chat/home/draftCommands.ts"),
+    ).toBe(
+      groupedGraph.moduleFiles.get(
+        "src/features/chat/commands/ComposerCommandRuntime.tsx",
       ),
     );
     // Its file handoff rides with the composer's staging part, which stages
     // the draft's files; the send path carries neither.
     expect(
-      groupedGraph.moduleFiles.get("src/features/chat/draftFileHandoff.ts"),
-    ).toBe(groupedGraph.moduleFiles.get("src/features/chat/ComposerPaste.tsx"));
+      groupedGraph.moduleFiles.get(
+        "src/features/chat/home/draftFileHandoff.ts",
+      ),
+    ).toBe(
+      groupedGraph.moduleFiles.get(
+        "src/features/chat/composer/ComposerPaste.tsx",
+      ),
+    );
     // Chat search's dialog and native adapter share a lazy chunk.
     const searchFile = groupedGraph.moduleFiles.get(
       "src/features/chatSearch/ChatSearchControl.tsx",
@@ -871,13 +882,13 @@ describe("desktop-native chunk topology", () => {
     // with the Editor chat header or the row menu; Agent chrome renders
     // neither on a chat's first paint.
     const handoffFile = groupedGraph.moduleFiles.get(
-      "src/features/chat/ChatHandoffDialog.tsx",
+      "src/features/chat/conversation/ChatHandoffDialog.tsx",
     );
     expect(handoffFile).toBeDefined();
     expect(handoffFile).not.toBe(agentFile);
     expect(handoffFile).not.toBe(sharedFile);
     const handoffControlFile = groupedGraph.moduleFiles.get(
-      "src/features/chat/ChatHandoffControl.tsx",
+      "src/features/chat/conversation/ChatHandoffControl.tsx",
     );
     expect(handoffControlFile).toBeDefined();
     expect(handoffControlFile).not.toBe(agentFile);
@@ -901,7 +912,7 @@ describe("desktop-native chunk topology", () => {
     expect(new Set(groupedGraph.allModules).size).toBe(
       groupedGraph.allModules.length,
     );
-    const subagent = "src/workbench/SubagentSurface.tsx";
+    const subagent = "src/shell/agent/SubagentSurface.tsx";
     const childFile = groupedGraph.moduleFiles.get(subagent);
     expect(groupedGraph.chunkNames.get(childFile!)).toBe("SubagentSurface");
     expect(childFile).not.toBe(sharedFile);
@@ -947,14 +958,15 @@ describe("desktop-native chunk topology", () => {
         }
       }
     }
-    const panel = "src/features/chat/ComposerCommandPanel.tsx";
-    const commandRuntime = "src/features/chat/ComposerCommandRuntime.tsx";
+    const panel = "src/features/chat/commands/ComposerCommandPanel.tsx";
+    const commandRuntime =
+      "src/features/chat/commands/ComposerCommandRuntime.tsx";
     const commandRuntimeFile = groupedGraph.moduleFiles.get(commandRuntime);
     expect(commandRuntimeFile).toBeDefined();
     for (const module of [
-      "src/features/chat/slashCommandTurn.ts",
+      "src/features/chat/commands/slashCommandTurn.ts",
       "src/services/acpCommandsDesktop.ts",
-      "src/domain/acpCommandPlacement.ts",
+      "src/domain/acp/acpCommandPlacement.ts",
     ]) {
       expect(groupedGraph.moduleFiles.get(module), module).toBe(
         commandRuntimeFile,
@@ -968,7 +980,7 @@ describe("desktop-native chunk topology", () => {
         ).toBe(false);
       }
     }
-    const mcp = "src/features/chat/ComposerMcpServers.tsx";
+    const mcp = "src/features/chat/commands/ComposerMcpServers.tsx";
     expect(
       groupedGraph.chunkNames.get(groupedGraph.moduleFiles.get(mcp)!),
     ).toBe("deferred-js");
@@ -984,7 +996,7 @@ describe("desktop-native chunk topology", () => {
     for (const facade of [
       workbench,
       agent,
-      "src/features/files/CodeMirrorEditorRuntime.ts",
+      "src/features/files/editor/CodeMirrorEditorRuntime.ts",
       "src/features/files/FileSurface.tsx",
       "src/features/diff/DiffSurface.tsx",
       "src/features/search/SearchSurface.tsx",
@@ -1030,7 +1042,7 @@ describe("desktop-native chunk topology", () => {
         facade,
         closureForModule(
           baselineGraph,
-          "src/features/files/CodeMirrorEditorRuntime.ts",
+          "src/features/files/editor/CodeMirrorEditorRuntime.ts",
         ),
       );
     }
@@ -1042,7 +1054,7 @@ describe("desktop-native chunk topology", () => {
     );
     expect(closureForModule(groupedGraph, presentation)).toContain(
       path
-        .join(root, "src/features/chat/acp/ToolItemDetails.tsx")
+        .join(root, "src/features/chat/acp/activity/ToolItemDetails.tsx")
         .split(path.sep)
         .join("/"),
     );
@@ -1057,7 +1069,7 @@ describe("desktop-native chunk topology", () => {
       ).toEqual([]);
       expect(
         closureForModule(groupedGraph, facade).some((id) =>
-          id.endsWith("src/features/chat/acp/turnWorkspaceBridge.ts"),
+          id.endsWith("src/features/chat/acp/turns/turnWorkspaceBridge.ts"),
         ),
         facade,
       ).toBe(facade !== workbench);
@@ -1068,7 +1080,7 @@ describe("desktop-native chunk topology", () => {
       "src/features/files/FileSurface.tsx",
       "src/features/diff/DiffSurface.tsx",
       "src/features/search/SearchSurface.tsx",
-      "src/features/files/CodeMirrorEditorRuntime.ts",
+      "src/features/files/editor/CodeMirrorEditorRuntime.ts",
     ]) {
       expect(
         closureForModule(groupedGraph, facade).some((id) =>
@@ -1091,7 +1103,7 @@ describe("desktop-native chunk topology", () => {
         "src/features/diff/DiffSurface.tsx",
         "src/features/search/SearchSurface.tsx",
         "src/features/files/FileSurface.tsx",
-        "src/features/files/CodeMirrorEditorRuntime.ts",
+        "src/features/files/editor/CodeMirrorEditorRuntime.ts",
       ]) {
         expect(
           closureForModule(groupedGraph, facade).some((id) =>
@@ -1102,7 +1114,7 @@ describe("desktop-native chunk topology", () => {
       }
     }
     const runtimeFile = groupedGraph.moduleFiles.get(
-      "src/features/files/CodeMirrorEditorRuntime.ts",
+      "src/features/files/editor/CodeMirrorEditorRuntime.ts",
     );
     expect(groupedGraph.chunkNames.get(runtimeFile!)).toBe("codemirror-deps");
   }, 90_000);
@@ -1164,19 +1176,19 @@ describe("desktop-native chunk topology", () => {
     );
     for (const snapshotModule of [
       ...REQUEST_ONLY_DYNAMIC_FACADES.map((file) => `/${file}`),
-      "/src/features/files/markdownPreview.ts",
-      "/src/features/files/markdownTokens.ts",
+      "/src/features/files/markdown/markdownPreview.ts",
+      "/src/features/files/markdown/markdownTokens.ts",
       "/src/domain/agentDiff.ts",
       "/src/services/acpFileSnapshot.ts",
-      "/src/app/agentDiffAdmission.ts",
-      "/src/app/agentDiffLoad.ts",
+      "/src/app/chat/agentDiffAdmission.ts",
+      "/src/app/chat/agentDiffLoad.ts",
       "/src/features/diff/snapshotDiff.ts",
-      "/src/workbench/AgentWorkbenchBody.tsx",
-      "/src/workbench/AgentTaskResources.tsx",
-      "/src/workbench/AgentResourcesPopover.tsx",
-      "/src/workbench/SettingsSurface.tsx",
-      "/src/workbench/SourceControlView.tsx",
-      "/src/workbench/Workbench.tsx",
+      "/src/shell/agent/AgentWorkbenchBody.tsx",
+      "/src/shell/agent/AgentTaskResources.tsx",
+      "/src/shell/agent/AgentResourcesPopover.tsx",
+      "/src/shell/SettingsSurface.tsx",
+      "/src/shell/sourceControl/SourceControlView.tsx",
+      "/src/shell/Workbench.tsx",
     ]) {
       expect(
         ordinaryGraph.allModules.some((id) => id.endsWith(snapshotModule)),
@@ -1190,7 +1202,7 @@ describe("desktop-native chunk topology", () => {
     expect(
       closureForModule(
         ordinaryGraph,
-        "src/workbench/AgentWorkbenchBody.tsx",
+        "src/shell/agent/AgentWorkbenchBody.tsx",
       )?.some((id) => id.endsWith("/src/shared/state/agentSettingsState.ts")),
     ).toBe(true);
     expect(
@@ -1213,8 +1225,8 @@ describe("desktop-native chunk topology", () => {
       ORDINARY_DYNAMIC_FACADES,
     );
     for (const facade of [
-      "src/workbench/Workbench.tsx",
-      "src/workbench/AgentWorkbenchBody.tsx",
+      "src/shell/Workbench.tsx",
+      "src/shell/agent/AgentWorkbenchBody.tsx",
       "src/features/files/FileSurface.tsx",
       "src/features/diff/DiffSurface.tsx",
       "src/features/search/SearchSurface.tsx",
@@ -1240,13 +1252,15 @@ describe("desktop-native chunk topology", () => {
       "MarkdownBlocks.tsx",
     ]) {
       expect(
-        fileClosure!.some((id) => id.endsWith(`/src/features/files/${module}`)),
+        fileClosure!.some((id) =>
+          id.endsWith(`/src/features/files/markdown/${module}`),
+        ),
       ).toBe(false);
     }
 
     const editorRuntimeClosure = closureForModule(
       groupedGraph,
-      "src/features/files/CodeMirrorEditorRuntime.ts",
+      "src/features/files/editor/CodeMirrorEditorRuntime.ts",
     );
     expect(
       editorRuntimeClosure?.some((id) =>

@@ -1,0 +1,86 @@
+import type { AgentChatCenterHeaderProps } from "./AgentSplitChatPicker";
+import { useAcpChatLiveSnapshot } from "../../features/chat/acp/projection/useAcpChatLiveSnapshot";
+import { AgentSplitChatPickerPart, AgentTaskHeader } from "./AgentTaskHeader";
+import { isSideChatId } from "../../shared/state/sideChatState";
+
+export function AgentChatCenterHeader(props: AgentChatCenterHeaderProps) {
+  const {
+    tabs,
+    paneIds,
+    focusedId,
+    focusedSnapshot,
+    sessionChromeById,
+    splitPercent,
+    navigationCollapsed,
+    onSwapSplit,
+    onCloseSplit,
+    collapsedOtherTab,
+    onSwitchCollapsed,
+    onCloseCollapsedSplit,
+    splitPickerSignal,
+  } = props;
+  const split = Boolean(paneIds && paneIds.length > 1);
+  const hasSideChat = Boolean(paneIds?.some(isSideChatId));
+  const symmetricSplit = split && !hasSideChat && paneIds !== null;
+  const parentId = paneIds?.find((id) => !isSideChatId(id)) ?? null;
+  const taskId = parentId ?? (!isSideChatId(focusedId) ? focusedId : null);
+  const backgroundId = symmetricSplit
+    ? (paneIds.find((id) => id !== focusedId) ?? "")
+    : (taskId ?? "");
+  const backgroundSnapshot = useAcpChatLiveSnapshot(
+    backgroundId,
+    Boolean(backgroundId && backgroundId !== focusedId),
+  );
+  const renderHeader = (
+    id: string,
+    extra: Partial<Parameters<typeof AgentTaskHeader>[0]>,
+  ) => (
+    <AgentTaskHeader
+      key={id}
+      tab={tabs.find((tab) => tab.id === id) ?? null}
+      snapshot={id === focusedId ? focusedSnapshot : backgroundSnapshot}
+      sessionChrome={sessionChromeById[id]}
+      {...extra}
+    />
+  );
+  return (
+    <div
+      className={`agent-chat-center__header${paneIds ? " agent-chat-center__header--panes" : ""}${split ? " agent-chat-center__header--split" : ""}`}
+      style={
+        split
+          ? {
+              gridTemplateColumns: `minmax(0, ${splitPercent}fr) minmax(0, ${100 - splitPercent}fr)`,
+            }
+          : undefined
+      }
+    >
+      {symmetricSplit ? (
+        paneIds.map((id, index) =>
+          renderHeader(id, {
+            showNewChat: index === 0 ? navigationCollapsed : false,
+            focused: id === focusedId,
+            split: true,
+            onSwapSplit: index === 0 ? onSwapSplit : undefined,
+            onCloseSplit: onCloseSplit ? () => onCloseSplit(id) : undefined,
+          }),
+        )
+      ) : (
+        <>
+          {taskId
+            ? renderHeader(taskId, {
+                showNewChat: navigationCollapsed,
+                focused: split && taskId === focusedId,
+                collapsedOtherTab,
+                onSwitchCollapsed,
+                onCloseCollapsedSplit,
+                splitPickerSignal,
+              })
+            : null}
+          {paneIds && hasSideChat ? (
+            <AgentSplitChatPickerPart part="AgentSideChatHeaders" {...props} />
+          ) : null}
+        </>
+      )}
+    </div>
+  );
+}

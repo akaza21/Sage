@@ -4,10 +4,10 @@ import {
   seedSnapshotOwner,
   snapshotRef,
   snapshotResource,
-} from "../../app/agentDiff.fixture";
-import { clearAcpProjectionRegistry } from "../../app/acpProjectionRegistry";
-import { useAgentArtifactAdmissionStore } from "../../app/agentArtifactAdmissionStore";
-import { useAgentArtifactFollowStore } from "../../app/agentArtifactFollowStore";
+} from "../../app/chat/agentDiff.fixture";
+import { clearAcpProjectionRegistry } from "../../app/acp/acpProjectionRegistry";
+import { useAgentArtifactAdmissionStore } from "../../app/chat/agentArtifactAdmissionStore";
+import { useAgentArtifactFollowStore } from "../../app/chat/agentArtifactFollowStore";
 import { useSubagentPaneStore } from "../../app/subagentPaneStore";
 import { useWorkbenchStore } from "../../app/store";
 import { useAgentChangesState } from "../../shared/state/agentChangesState";

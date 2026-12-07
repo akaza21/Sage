@@ -6,14 +6,14 @@ import {
   textItem,
 } from "../../../src/features/chat/acp/acpProjection.fixture";
 import { parityTool } from "../../../src/features/chat/acp/activityParity.fixture";
-import { snapshotPage } from "../../../src/app/agentDiff.fixture";
+import { snapshotPage } from "../../../src/app/chat/agentDiff.fixture";
 import "../../../src/styles/global.css";
 import "../../../src/styles/changed-files-summary.css";
 import "../../../src/features/chat/acp/acp-chat.css";
-import "../../../src/features/chat/acp/acp-chat-activities.css";
-import "../../../src/features/chat/acp/acp-activity-cards.css";
-import "../../../src/features/chat/acp/acp-activity-details.css";
-import "../../../src/features/chat/acp/acp-child-activity.css";
+import "../../../src/features/chat/acp/activity/acp-chat-activities.css";
+import "../../../src/features/chat/acp/activity/acp-activity-cards.css";
+import "../../../src/features/chat/acp/activity/acp-activity-details.css";
+import "../../../src/features/chat/acp/activity/acp-child-activity.css";
 import "../../../src/ui/tooltips";
 
 const scenario = new URLSearchParams(location.search).get("scenario");

@@ -10,11 +10,11 @@ export type {
   ToolPresentation,
   TurnProjection,
   TurnSessionActivity,
-} from "./acpProjection";
-import type { AcpChatPage, AcpItem } from "./acpProjection";
-import type { AcpSessionAction } from "./acpSessionAction";
+} from "./acp/acpProjection";
+import type { AcpChatPage, AcpItem } from "./acp/acpProjection";
+import type { AcpSessionAction } from "./acp/acpSessionAction";
 import type { AttachedContext } from "./attachedContext";
-export type { AcpReviewTarget, AcpSessionAction } from "./acpSessionAction";
+export type { AcpReviewTarget, AcpSessionAction } from "./acp/acpSessionAction";
 
 export type {
   AnswerUserInputRequest,
@@ -26,7 +26,7 @@ export type {
   UserInputAnswer,
   UserInputQuestion,
   UserInputRequest,
-} from "./acpPermission";
+} from "./acp/acpPermission";
 
 export type {
   AcpCapabilitySet,
@@ -49,13 +49,13 @@ export type {
   ToolState,
   TurnState,
   TurnTerminalReason,
-} from "./acpPrimitives";
+} from "./acp/acpPrimitives";
 export {
   ITEM_LIFECYCLES,
   TERMINAL_ITEM_LIFECYCLES,
   TERMINAL_TURN_STATES,
   TURN_STATES,
-} from "./acpPrimitives";
+} from "./acp/acpPrimitives";
 import type {
   AcpPageCursor,
   ClientIntentId,
@@ -70,14 +70,14 @@ import type {
   SageProjectId,
   SageTurnId,
   TurnState,
-} from "./acpPrimitives";
-import type { AcpConfigValue } from "./acpSessionConfig";
+} from "./acp/acpPrimitives";
+import type { AcpConfigValue } from "./acp/acpSessionConfig";
 export type {
   AcpSessionConfig,
   AcpSessionConfigChangedV1,
   AcpConfigOption,
   AcpConfigValue,
-} from "./acpSessionConfig";
+} from "./acp/acpSessionConfig";
 export interface SetAcpSessionModeRequest extends AcpSessionMutationIntent {
   expectedConfigRevision: string;
   modeId: string;

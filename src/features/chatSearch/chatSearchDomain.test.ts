@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { chatPlacement } from "../../app/openChat";
+import { chatPlacement } from "../../app/chat/openChat";
 import {
   parseProjectChatSearchResponse,
   validateProjectChatSearchRequest,

@@ -4,7 +4,7 @@ import {
   type TurnProjection,
   type TurnSessionActivity,
 } from "../domain/acp";
-import { SESSION_ACTIVITIES_MAX } from "../domain/acpProjection";
+import { SESSION_ACTIVITIES_MAX } from "../domain/acp/acpProjection";
 import type { BrowserOperationProjection } from "../domain/browserOperation";
 import {
   isOneOf,
@@ -22,8 +22,8 @@ import {
 } from "./acpDesktopGuards";
 import { safeItem } from "./acpDesktopResponseItems";
 import { validateAttachedContexts } from "../domain/attachedContext";
-import { decodeSessionAction } from "../domain/acpSessionAction";
-import { decodeTurnCommand } from "../domain/acpCommand";
+import { decodeSessionAction } from "../domain/acp/acpSessionAction";
+import { decodeTurnCommand } from "../domain/acp/acpCommand";
 
 const opt = <T>(v: unknown, fn: (x: unknown) => T) =>
   v === undefined ? undefined : fn(v);

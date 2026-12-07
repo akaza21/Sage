@@ -1,4 +1,4 @@
-import { composerProblem } from "../chat/ComposerStatusNotices";
+import { composerProblem } from "../chat/composer/ComposerStatusNotices";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useState } from "react";
@@ -11,7 +11,7 @@ import {
 import { desktop } from "../../services/desktop";
 import type { HarnessDefinition } from "../../domain/harness";
 import type * as AcpHarnessDesktopModule from "../../services/acpHarnessDesktop";
-import { ComposerStatusNotices } from "../chat/ComposerStatusNotices";
+import { ComposerStatusNotices } from "../chat/composer/ComposerStatusNotices";
 import { HarnessAccountMenu } from "./HarnessSignInStatus";
 import {
   refreshHarnessSignIn,
@@ -271,7 +271,7 @@ it("keeps cached sign-in problems out of the composer and location area", async 
   await refreshHarnessSignIn("account-fixture");
   const view = render(notice("account-fixture"));
   await act(async () => {
-    await import("../chat/ComposerAddActions");
+    await import("../chat/composer/ComposerAddActions");
   });
   expect(view.container).toBeEmptyDOMElement();
   expect(screen.queryByText("Codex isn't signed in")).toBeNull();

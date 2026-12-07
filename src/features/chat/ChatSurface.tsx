@@ -3,12 +3,12 @@ import { useRetainedElement } from "../../ui/useRetainedElement";
 import {
   AgentSessionChromeContext,
   usePinnedAgentChatOwner,
-} from "../../app/agentChatOwner";
+} from "../../app/chat/agentChatOwner";
 import { useWorkbenchStore } from "../../app/store";
-import { composerProblem } from "./ComposerStatusNotices";
-import { BoundChatComposerRegion } from "./BoundChatComposerRegion";
-import { ChatTranscript } from "./ChatTranscript";
-import { useUsageRequest } from "./acp/useUsageRequest";
+import { composerProblem } from "./composer/ComposerStatusNotices";
+import { BoundChatComposerRegion } from "./composer/BoundChatComposerRegion";
+import { ChatTranscript } from "./transcript/ChatTranscript";
+import { useUsageRequest } from "./acp/projection/useUsageRequest";
 import {
   latestRetryPrompt,
   sessionActionAvailable,
@@ -19,25 +19,25 @@ import {
   useAcpRetentionIncomplete,
   useRendererRecreationFocus,
 } from "./acp";
-import { useComposerFocusHotkey } from "./composerChrome";
+import { useComposerFocusHotkey } from "./composer/composerChrome";
 import { lazyParts } from "../../ui/lazyPartsFactory";
 import { isSideChatId } from "../../shared/state/sideChatState";
-import { isNewProjectChat } from "./newProjectChat";
+import { isNewProjectChat } from "./home/newProjectChat";
 import { useAgentSessionChromePublisher } from "./useAgentSessionChromePublisher";
-import { useApprovalSlot } from "./useApprovalSlot";
-import { useBoundChatComposerMeta } from "./useBoundChatComposer";
-import { useChatHarnessSelection } from "./useChatHarnessSelection";
+import { useApprovalSlot } from "./harness-controls/useApprovalSlot";
+import { useBoundChatComposerMeta } from "./composer/useBoundChatComposer";
+import { useChatHarnessSelection } from "./harness-controls/useChatHarnessSelection";
 import { useChatSurfaceModel } from "./useChatSurfaceModel";
-import { useTerminalTurnFocus } from "./useTerminalTurnFocus";
+import { useTerminalTurnFocus } from "./composer/useTerminalTurnFocus";
 import {
   restoredSessionConfigView,
   withSessionConfigNotice,
-} from "./restoredSessionConfigView";
+} from "./harness-controls/restoredSessionConfigView";
 import type * as SessionHeaderChunk from "./ChatSessionHeader";
 const SessionHeaderPart = lazyParts<typeof SessionHeaderChunk>(
   () => import("./ChatSessionHeader"),
 );
-import { SlashPart } from "./composerLazyParts";
+import { SlashPart } from "./composer/composerLazyParts";
 
 const EMPTY_PROJECT_ROOTS = [] as const;
 

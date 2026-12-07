@@ -379,14 +379,14 @@ test.describe("Wave 2 accessibility and responsive states", () => {
         .poll(() =>
           target.evaluate(async () => {
             const { useEditorSettingsStore } =
-              await import("/src/app/editorSettingsStore.ts");
+              await import("/src/app/editor/editorSettingsStore.ts");
             return useEditorSettingsStore.getState().persistenceReady;
           }),
         )
         .toBe(true);
       await target.evaluate(async () => {
         const { useEditorSettingsStore } =
-          await import("/src/app/editorSettingsStore.ts");
+          await import("/src/app/editor/editorSettingsStore.ts");
         useEditorSettingsStore.getState().setSettings({
           "editor.fontSize": 16,
           "editor.tabSize": 4,

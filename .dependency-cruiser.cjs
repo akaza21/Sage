@@ -16,16 +16,16 @@ module.exports = {
       },
     },
     {
-      name: "no-features-to-workbench",
+      name: "no-features-to-shell",
       severity: "error",
       comment:
-        "Features must not import upward into src/workbench/ (shell). Pass shared state via domain/shared modules or props.",
+        "Features must not import upward into src/shell/. Pass shared state via domain/shared modules or props.",
       from: {
         path: "^src/features/",
         pathNot: "\\.(?:test|spec|fixture)\\.[cm]?[jt]sx?$",
       },
       to: {
-        path: "^src/workbench/",
+        path: "^src/shell/",
         pathNot: "\\.(?:test|spec|fixture)\\.[cm]?[jt]sx?$",
       },
     },
@@ -70,16 +70,16 @@ module.exports = {
       },
     },
     {
-      name: "shared-not-to-workbench",
+      name: "shared-not-to-shell",
       severity: "error",
       comment:
-        "src/shared/ sits below src/workbench/; workbench registers into shared seams instead of shared importing it.",
+        "src/shared/ sits below src/shell/; shell registers into shared seams instead of shared importing it.",
       from: {
         path: "^src/shared/",
         pathNot: "\\.(?:test|spec|fixture)\\.[cm]?[jt]sx?$",
       },
       to: {
-        path: "^src/workbench/",
+        path: "^src/shell/",
         pathNot: "\\.(?:test|spec|fixture)\\.[cm]?[jt]sx?$",
       },
     },

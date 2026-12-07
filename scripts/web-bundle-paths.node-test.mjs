@@ -34,20 +34,26 @@ test("every Editor path counts what each Editor view loads eagerly", async () =>
   // Editor view, and registeredSurfaces starts Explorer, which imports the
   // glob matcher, as soon as the Editor registers its surfaces.
   const eager = [
-    "src/workbench/TabStrip.tsx",
-    "src/features/files/ExplorerSurface.tsx",
+    "src/shell/tabs/TabStrip.tsx",
+    "src/features/files/explorer/ExplorerSurface.tsx",
     "src/domain/pathGlobMatcher.ts",
   ];
   const registered = await readFile(
-    new URL("../src/workbench/registeredSurfaces.tsx", import.meta.url),
+    new URL("../src/shell/registeredSurfaces.tsx", import.meta.url),
     "utf8",
   );
   assert.match(registered, /void loadExplorerSurface\(\)/);
   const explorer = await readFile(
-    new URL("../src/features/files/ExplorerSurface.tsx", import.meta.url),
+    new URL(
+      "../src/features/files/explorer/ExplorerSurface.tsx",
+      import.meta.url,
+    ),
     "utf8",
   );
-  assert.match(explorer, /import\("\.\.\/\.\.\/domain\/pathGlobMatcher"\)/);
+  assert.match(
+    explorer,
+    /import\("\.\.\/\.\.\/\.\.\/domain\/pathGlobMatcher"\)/,
+  );
   for (const name of [
     "editorShell",
     "editorDiff",
@@ -65,8 +71,8 @@ test("every Editor path counts what each Editor view loads eagerly", async () =>
 test("path closures include static transitive imports once, not dynamic details", async () => {
   const { root, manifest, files } = await fixture();
   try {
-    const workbench = "src/workbench/Workbench.tsx";
-    const agent = "src/workbench/AgentWorkbenchBody.tsx";
+    const workbench = "src/shell/Workbench.tsx";
+    const agent = "src/shell/agent/AgentWorkbenchBody.tsx";
     manifest[workbench].imports.push("shared");
     manifest[agent].imports.push("shared");
     manifest.shared = { file: "assets/shared.js", imports: [workbench] };
@@ -145,7 +151,7 @@ test("each path accepts its exact cap and rejects a one-byte regression independ
 test("path measurement fails closed for missing, unreachable, and escaping roots/imports", async () => {
   const { root, manifest } = await fixture();
   try {
-    const workbench = "src/workbench/Workbench.tsx";
+    const workbench = "src/shell/Workbench.tsx";
     const broken = structuredClone(manifest);
     delete broken[workbench];
     assert.throws(() => measureWebBundlePaths(root, broken), /missing/);
@@ -165,8 +171,8 @@ test("path measurement fails closed for missing, unreachable, and escaping roots
 test("named workbench groups resolve folded facades without counting the shared file twice", async () => {
   const { root, manifest } = await fixture();
   try {
-    const workbench = "src/workbench/Workbench.tsx";
-    const agent = "src/workbench/AgentWorkbenchBody.tsx";
+    const workbench = "src/shell/Workbench.tsx";
+    const agent = "src/shell/agent/AgentWorkbenchBody.tsx";
     const group = "_workbench-deps.js";
     manifest[group] = { ...manifest[workbench], name: "workbench-deps" };
     delete manifest[workbench];
@@ -189,8 +195,8 @@ test("named workbench groups resolve folded facades without counting the shared 
 test("ambiguous Agent groups cannot fall back to the shared Workbench group", async () => {
   const { root, manifest } = await fixture();
   try {
-    const workbench = "src/workbench/Workbench.tsx";
-    const agent = "src/workbench/AgentWorkbenchBody.tsx";
+    const workbench = "src/shell/Workbench.tsx";
+    const agent = "src/shell/agent/AgentWorkbenchBody.tsx";
     manifest._workbench = { ...manifest[workbench], name: "workbench-deps" };
     manifest._agentOne = { ...manifest[agent], name: "agent-workbench" };
     manifest._agentTwo = { ...manifest[agent], name: "agent-workbench" };
@@ -211,7 +217,10 @@ test("folded chat presentation and editor runtime roots retain their static clos
   try {
     for (const [key, name] of [
       ["src/features/chat/acp/AcpChatPresentation.tsx", "chat-ui"],
-      ["src/features/files/CodeMirrorEditorRuntime.ts", "codemirror-deps"],
+      [
+        "src/features/files/editor/CodeMirrorEditorRuntime.ts",
+        "codemirror-deps",
+      ],
     ]) {
       manifest[`_${name}`] = { ...manifest[key], name };
       delete manifest[key];
@@ -228,8 +237,8 @@ test("folded chat presentation and editor runtime roots retain their static clos
 test("Agent roots folded into one group count its static files once and exclude click-only diffs", async () => {
   const { root, manifest, files } = await fixture();
   try {
-    const workbench = "src/workbench/Workbench.tsx";
-    const agent = "src/workbench/AgentWorkbenchBody.tsx";
+    const workbench = "src/shell/Workbench.tsx";
+    const agent = "src/shell/agent/AgentWorkbenchBody.tsx";
     manifest._agent = {
       ...manifest[agent],
       name: "agent-workbench",

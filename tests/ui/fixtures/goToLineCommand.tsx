@@ -6,8 +6,8 @@ import { createRoot } from "react-dom/client";
 import {
   EditorAdapter,
   type EditorAdapterHandle,
-} from "../../../src/features/files/EditorAdapter";
-import { FileGoToLine } from "../../../src/features/files/FileGoToLine";
+} from "../../../src/features/files/editor/EditorAdapter";
+import { FileGoToLine } from "../../../src/features/files/editor/FileGoToLine";
 
 export function mountGoToLineCommand() {
   // No FileSurface ancestor: the command must handle cancellation itself.

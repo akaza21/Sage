@@ -1,16 +1,19 @@
-export type { CodeSpan, highlightCodeSource } from "./CodeMirrorEditorRuntime";
-export { MarkdownBlocks } from "./MarkdownBlocks";
-export { contentText, type EditorContent } from "./editorContent";
-export { isDeletedOnDisk } from "./editorDisk";
+export type {
+  CodeSpan,
+  highlightCodeSource,
+} from "./editor/CodeMirrorEditorRuntime";
+export { MarkdownBlocks } from "./markdown/MarkdownBlocks";
+export { contentText, type EditorContent } from "./editor/editorContent";
+export { isDeletedOnDisk } from "./editor/editorDisk";
 export {
   editorLanguageForPath,
   loadEditorLanguage,
   type EditorLanguage,
-} from "./editorLanguage";
+} from "./editor/editorLanguage";
 export {
   getFileEditorController,
   type EditorStateBridge,
-} from "./fileEditorController";
+} from "./editor/fileEditorController";
 export {
   fileSurfaceCommandAvailable,
   runFileSurfaceCommand,
@@ -22,10 +25,13 @@ export {
   type InlineFormat,
   type MarkdownPreviewBlock,
   type MarkdownPreviewDocument,
-} from "./markdownPreview";
-export { renderMarkdownStream, type MarkdownStream } from "./markdownStream";
+} from "./markdown/markdownPreview";
+export {
+  renderMarkdownStream,
+  type MarkdownStream,
+} from "./markdown/markdownStream";
 export {
   markdownListMarkerWidth,
   markdownTextLocations,
   markdownTextTail,
-} from "./markdownTextLocations";
+} from "./markdown/markdownTextLocations";

@@ -1,9 +1,9 @@
-import { useSessionAccessModeStore } from "../../app/sessionAccessModeStore";
+import { useSessionAccessModeStore } from "../../app/chat/sessionAccessModeStore";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import type { AcpChatPage, TurnProjection } from "../../domain/acp";
-import { capabilitySetFixture } from "../../domain/acpProjection.fixture";
+import { capabilitySetFixture } from "../../domain/acp/acpProjection.fixture";
 import type { DiffLineCommentContext } from "../../domain/attachedContext";
 import type { HarnessDefinition } from "../../domain/harness";
 import type { FormEvent } from "react";

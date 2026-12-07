@@ -1,4 +1,4 @@
-import type { AcpChatPage } from "../../domain/acpProjection";
+import type { AcpChatPage } from "../../domain/acp/acpProjection";
 
 export interface EndedSession {
   id: string;

@@ -11,9 +11,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   clearAgentChatOwner,
   pinAgentChatOwner,
-} from "../../app/agentChatOwner";
-import { handOffBrowserElement } from "../../app/browserAnnotations";
-import { browserElementChatSink } from "../../app/browserElementChatSink";
+} from "../../app/chat/agentChatOwner";
+import { handOffBrowserElement } from "../../app/browser/browserAnnotations";
+import { browserElementChatSink } from "../../app/browser/browserElementChatSink";
 import { useWorkbenchStore } from "../../app/store";
 import {
   parseBrowserElementContext,
@@ -23,8 +23,8 @@ import {
   type BrowserElementContext,
 } from "../../domain/attachedContext";
 import type { WorkbenchTab } from "../../domain/workbench";
-import { SentAnnotations } from "../chat/AnnotationChip";
-import { ComposerAttachments } from "../chat/ComposerAttachments";
+import { SentAnnotations } from "../chat/transcript/AnnotationChip";
+import { ComposerAttachments } from "../chat/composer/ComposerAttachments";
 import { browserElementLabel } from "./BrowserElementChips";
 import { chatTab } from "../../test/factories";
 

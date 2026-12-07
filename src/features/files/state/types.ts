@@ -7,9 +7,9 @@ import type {
   ResourceRef,
   TrashResourceKind,
 } from "../../../domain/workbench";
-import type { EditorContent, EditorContentBase } from "../editorContent";
-import type { ActiveEditorState } from "../fileEditorController";
-import type { FileNavigationSelectionIntent } from "../fileNavigation";
+import type { EditorContent, EditorContentBase } from "../editor/editorContent";
+import type { ActiveEditorState } from "../editor/fileEditorController";
+import type { FileNavigationSelectionIntent } from "../editor/fileNavigation";
 
 export interface SaveAllFailure {
   resource: ResourceRef;

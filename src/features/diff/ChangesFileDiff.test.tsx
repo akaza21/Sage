@@ -1,11 +1,11 @@
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { clearAcpProjectionRegistry } from "../../app/acpProjectionRegistry";
+import { clearAcpProjectionRegistry } from "../../app/acp/acpProjectionRegistry";
 import {
   seedSnapshotOwner,
   snapshotRef,
   snapshotResource,
-} from "../../app/agentDiff.fixture";
+} from "../../app/chat/agentDiff.fixture";
 import { useWorkbenchStore } from "../../app/store";
 import type { FileDiff } from "../../domain/workbench";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
@@ -99,7 +99,7 @@ it("does not request a saved edit after unmounting while admission loads", async
   );
   view.unmount();
   await act(async () => {
-    await import("../../app/agentDiffAdmission");
+    await import("../../app/chat/agentDiffAdmission");
   });
   expect(read).not.toHaveBeenCalled();
 });

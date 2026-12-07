@@ -1,13 +1,13 @@
 import { cleanup, renderHook, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../../../app/store";
-import { useAcpProjectionStore } from "../../../app/acpProjectionStore";
+import { useAcpProjectionStore } from "../../../app/acp/acpProjectionStore";
 import { acpDesktop } from "../../../services/acpDesktop";
 import {
   harnessSignInEvidence,
   harnessSignInFailures,
 } from "../../../services/acpHarnessDesktop";
-import { useAcpChatProjection } from "./useAcpChatProjection";
+import { useAcpChatProjection } from "./projection/useAcpChatProjection";
 import { page } from "./acpProjection.fixture";
 import { harness } from "../../../test/factories";
 

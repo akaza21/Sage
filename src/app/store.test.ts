@@ -18,7 +18,7 @@ import {
   chatReadThrough,
   markChatRead,
   resetChatReadMarks,
-} from "../features/chat/acp/chatReadMarks";
+} from "../features/chat/acp/projection/chatReadMarks";
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
 import { acpHarnessDesktop } from "../services/acpHarnessDesktop";
 import { useWorkbenchStore } from "./store";

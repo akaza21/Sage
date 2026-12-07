@@ -8,20 +8,20 @@ import {
 import { EditorView } from "@codemirror/view";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { useEditorCaretStore } from "../../app/editorCaretStore";
+import { useEditorCaretStore } from "../../app/editor/editorCaretStore";
 import { useWorkbenchStore } from "../../app/store";
 import type { EditorDocument, WorkbenchTab } from "../../domain/workbench";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
-import { contentText } from "./editorContent";
+import { contentText } from "./editor/editorContent";
 import { FileSurface } from "./FileSurface";
-import { MAX_EDITABLE_CONTENT_BYTES } from "./editorContent";
+import { MAX_EDITABLE_CONTENT_BYTES } from "./editor/editorContent";
 // Preload the lazy modules, so a first open does not race its cold import
 // against a one-second query.
-import "./CodeMirrorEditorRuntime";
-import "./FileFindBar";
-import "./fileSymbolNavigation";
+import "./editor/CodeMirrorEditorRuntime";
+import "./editor/FileFindBar";
+import "./editor/fileSymbolNavigation";
 import "../outline/syntaxOutline";
-import "./editorLanguageJavaScript";
+import "./editor/editorLanguageJavaScript";
 import { tab as makeTab } from "../../test/factories";
 
 const path = "debounce.txt";
@@ -247,7 +247,7 @@ describe("FileSurface durability cadence", () => {
   });
 
   it("focuses the editor of a File that New File just opened", async () => {
-    const { requestEditorFocus } = await import("./editorFocusRequest");
+    const { requestEditorFocus } = await import("./editor/editorFocusRequest");
     setReadyEditor();
     render(<FileSurface tab={tab} />);
     const editor = await screen.findByRole("textbox", {
@@ -263,7 +263,7 @@ describe("FileSurface durability cadence", () => {
   });
 
   it("takes a New File focus request made before its editor mounts", async () => {
-    const { requestEditorFocus } = await import("./editorFocusRequest");
+    const { requestEditorFocus } = await import("./editor/editorFocusRequest");
     requestEditorFocus(resource);
     setReadyEditor();
     render(<FileSurface tab={tab} />);
@@ -335,7 +335,7 @@ describe("FileSurface durability cadence", () => {
 
   it("renders a file read-only when the host owns its review surface", async () => {
     // Evaluated up front, so an editing load would land before the check below.
-    await import("./editorEditing");
+    await import("./editor/editorEditing");
     setReadyEditor();
     render(<FileSurface tab={tab} readOnly />);
 
@@ -368,7 +368,7 @@ describe("FileSurface durability cadence", () => {
   });
 
   it("gives an editable File its editing features within the same wait", async () => {
-    await import("./editorEditing");
+    await import("./editor/editorEditing");
     setReadyEditor();
     render(<FileSurface tab={tab} />);
 
@@ -380,7 +380,7 @@ describe("FileSurface durability cadence", () => {
   });
 
   it("keeps a read-only File free of editing features during a Project transition", async () => {
-    await import("./editorEditing");
+    await import("./editor/editorEditing");
     setReadyEditor();
     useWorkbenchStore.setState({ projectTransitioning: true });
     render(<FileSurface tab={tab} readOnly />);

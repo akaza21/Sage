@@ -1,5 +1,5 @@
 import { useWorkbenchStore, type WorkbenchState } from "../../app/store";
-import { useChatHarnessSelection } from "./useChatHarnessSelection";
+import { useChatHarnessSelection } from "./harness-controls/useChatHarnessSelection";
 import { useChatQueueState } from "./useChatQueueState";
 import { useChatSurfaceModel } from "./useChatSurfaceModel";
 import { useAcpChatActions } from "./acp";

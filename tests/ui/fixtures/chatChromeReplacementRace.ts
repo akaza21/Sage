@@ -1,6 +1,6 @@
 import { flushSync } from "react-dom";
 
-import { acpProjectionStoreFor } from "../../../src/app/acpProjectionRegistry";
+import { acpProjectionStoreFor } from "../../../src/app/acp/acpProjectionRegistry";
 import { installChatChromeFixture } from "./chatChromeFixture";
 
 /** Deliver old-layout scrolling after a synchronous transcript replacement. */

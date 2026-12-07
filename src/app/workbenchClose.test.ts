@@ -11,7 +11,7 @@ describe("workbench close", () => {
   it("closes without loading the watcher when no Project was bound", async () => {
     vi.resetModules();
     const watcherLoaded = vi.fn();
-    vi.doMock("./workspaceNotifyLifecycle", () => {
+    vi.doMock("./project/workspaceNotifyLifecycle", () => {
       watcherLoaded();
       return {};
     });

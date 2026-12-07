@@ -41,7 +41,7 @@ const invoke = vi.fn(
   },
 );
 
-vi.mock("../workbench/Workbench", () => ({
+vi.mock("../shell/Workbench", () => ({
   default: () => <main>Workbench</main>,
 }));
 

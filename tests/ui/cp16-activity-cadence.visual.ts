@@ -17,7 +17,7 @@ test("CP-16 refs 08/13: primary activity rows keep a 32 px scale cadence and adm
     const [{ buildVisualScenario }, { acpProjectionStoreFor }, ids] =
       await Promise.all([
         import("/tests/ui/fixtures/visualScenarioShell.ts"),
-        import("/src/app/acpProjectionRegistry.ts"),
+        import("/src/app/acp/acpProjectionRegistry.ts"),
         import("/tests/ui/fixtures/visualFixtureIds.ts"),
       ]);
     const chatPage = buildVisualScenario("waiting").pages[0];
@@ -106,7 +106,7 @@ test("CP-16 refs 01/06/07: observed subagents have coloured start and done glyph
     const [{ buildVisualScenario }, { acpProjectionStoreFor }, ids] =
       await Promise.all([
         import("/tests/ui/fixtures/visualScenarioShell.ts"),
-        import("/src/app/acpProjectionRegistry.ts"),
+        import("/src/app/acp/acpProjectionRegistry.ts"),
         import("/tests/ui/fixtures/visualFixtureIds.ts"),
       ]);
     const chatPage = buildVisualScenario("waiting").pages[0];

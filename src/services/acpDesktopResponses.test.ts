@@ -1,7 +1,7 @@
 import { decodeAcpGoalNotice } from "./acpGoalSubscription";
 import { describe, expect, it } from "vitest";
 
-import { decodeAcpGoal } from "../domain/acpGoal";
+import { decodeAcpGoal } from "../domain/acp/acpGoal";
 import { safeAcpMutationResponse } from "./acpDesktopResponses";
 import { safeProjectionChanged } from "./acpDesktopProjection";
 

@@ -1,12 +1,12 @@
 import type { StateCreator } from "zustand";
-import type { createNewChatDraftActions } from "../../../app/newChatDraftActions";
+import type { createNewChatDraftActions } from "../../../app/chat/newChatDraftActions";
 import type { DraftImage, NewChatDraft, NewChatDraftSlice } from "./types";
 import type { WorkbenchState } from "../../../app/storeTypes";
 
 export {
   draftOwnedChatId,
   draftShownFor,
-} from "../../../app/newChatDraftState";
+} from "../../../app/chat/newChatDraftState";
 export type { DraftImage, NewChatDraft };
 
 interface DraftOpenIntent {
@@ -31,7 +31,7 @@ export const createNewChatDraftSlice: StateCreator<
   let queuedOpen: DraftOpenIntent | null = null;
   const load = async () =>
     (actions ??= (
-      await import("../../../app/newChatDraftActions")
+      await import("../../../app/chat/newChatDraftActions")
     ).createNewChatDraftActions(set, get));
   return {
     agentCenter: "chat",

@@ -15,7 +15,7 @@ import type {
   RootRepositoryStatus,
 } from "../../../domain/workbench";
 import { desktop } from "../../../services/desktop";
-import { runRepositoryCommand } from "../../../app/runRepositoryCommand";
+import { runRepositoryCommand } from "../../../app/project/runRepositoryCommand";
 import type { WorkbenchState } from "../../../app/storeTypes";
 
 async function runLockedSequenceCommand(

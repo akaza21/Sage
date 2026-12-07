@@ -85,22 +85,22 @@
       import {
         AgentSessionChromeContext,
         pinAgentChatOwner,
-      } from "/src/app/agentChatOwner.ts";
+      } from "/src/app/chat/agentChatOwner.ts";
       import {
         acpProjectionStoreFor,
         clearAcpProjectionRegistry,
         pinAcpProjectionIds,
-      } from "/src/app/acpProjectionRegistry.ts";
-      import { useSessionAccessModeStore } from "/src/app/sessionAccessModeStore.ts";
+      } from "/src/app/acp/acpProjectionRegistry.ts";
+      import { useSessionAccessModeStore } from "/src/app/chat/sessionAccessModeStore.ts";
       import { useWorkbenchStore } from "/src/app/store.ts";
       import { useSubagentPaneStore } from "/src/app/subagentPaneStore.ts";
       import { ChatSurface } from "/src/features/chat/ChatSurface.tsx";
-      import { AcpChatProjection } from "/src/features/chat/acp/AcpChatProjection.tsx";
+      import { AcpChatProjection } from "/src/features/chat/acp/projection/AcpChatProjection.tsx";
       import { AcpProjectionOwnerContext } from "/src/features/chat/acp/AcpProjectionOwnerContext.ts";
       import "/src/styles/global.css";
       import "/src/styles/chat-surface.css";
       import "/src/features/chat/acp/acp-chat.css";
-      import "/src/features/chat/acp/acp-chat-activities.css";
+      import "/src/features/chat/acp/activity/acp-chat-activities.css";
 
       const container = document.getElementById("chat-performance");
       const root = createRoot(container);

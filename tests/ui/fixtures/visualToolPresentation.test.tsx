@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, render } from "@testing-library/react";
 
 import type { AcpItem } from "../../../src/domain/acp";
-import { ToolItem } from "../../../src/features/chat/acp/ToolItem";
+import { ToolItem } from "../../../src/features/chat/acp/activity/ToolItem";
 
 import { VISUAL_SCENARIOS } from "./visualScenarioCatalog";
 import { buildVisualScenario } from "./visualScenarioShell";

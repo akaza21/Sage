@@ -11,7 +11,7 @@ import { createNativeInvokeMock } from "../../test/tauri";
 import {
   registerBrowserElementSink,
   type BrowserElementContext,
-} from "../../app/browserAnnotations";
+} from "../../app/browser/browserAnnotations";
 import type { BrowserAnnotateSelection } from "../../ports/nativeBrowserPort";
 import BrowserAnnotateComment, {
   BrowserAnnotatePopover,

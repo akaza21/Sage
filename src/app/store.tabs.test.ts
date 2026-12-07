@@ -18,11 +18,11 @@ import type {
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
 import { desktop } from "../services/desktop";
 import { useWorkbenchStore } from "./store";
-import { useAcpProjectionStore } from "./acpProjectionStore";
+import { useAcpProjectionStore } from "./acp/acpProjectionStore";
 import {
   acpProjectionStoreFor,
   releaseAcpProjectionStore,
-} from "./acpProjectionRegistry";
+} from "./acp/acpProjectionRegistry";
 
 const projectPort = getWorkbenchPorts().project;
 type WorkbenchPorts = ReturnType<typeof getWorkbenchPorts>;

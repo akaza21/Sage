@@ -110,7 +110,7 @@ test("settings loading and persistence errors stay in the content flow", async (
   await expect(page.locator(".settings-surface")).toBeVisible();
   await page.evaluate(async () => {
     const { useEditorSettingsStore } =
-      await import("/src/app/editorSettingsStore.ts");
+      await import("/src/app/editor/editorSettingsStore.ts");
     useEditorSettingsStore.setState({
       persistencePhase: "loading",
       persistenceMessage: "Settings could not be saved",
@@ -162,7 +162,7 @@ test("location strip project target fits its chip without bleeding into adjacent
   await settleChatProjections(page);
   await page.evaluate(async () => {
     const { acpProjectionStoreFor } =
-      await import("/src/app/acpProjectionRegistry.ts");
+      await import("/src/app/acp/acpProjectionRegistry.ts");
     const { useWorkbenchStore } = await import("/src/app/store.ts");
     const projection = acpProjectionStoreFor(
       useWorkbenchStore.getState().activeTabId,

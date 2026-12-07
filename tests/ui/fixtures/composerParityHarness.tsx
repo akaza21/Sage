@@ -2,15 +2,15 @@ import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { useRef, useState } from "react";
 import { useWorkbenchStore } from "../../../src/app/store";
-import { useSessionAccessModeStore } from "../../../src/app/sessionAccessModeStore";
-import { snapshotPage } from "../../../src/app/agentDiff.fixture";
-import type { AcpSessionConfig } from "../../../src/domain/acpSessionConfig";
-import { ChatComposerRegion } from "../../../src/features/chat/ChatComposerRegion";
-import { ChatTranscript } from "../../../src/features/chat/ChatTranscript";
-import { composerProblem } from "../../../src/features/chat/ComposerStatusNotices";
-import { SESSION_PROMPT_REFUSAL } from "../../../src/features/chat/composerDisabledReason";
+import { useSessionAccessModeStore } from "../../../src/app/chat/sessionAccessModeStore";
+import { snapshotPage } from "../../../src/app/chat/agentDiff.fixture";
+import type { AcpSessionConfig } from "../../../src/domain/acp/acpSessionConfig";
+import { ChatComposerRegion } from "../../../src/features/chat/composer/ChatComposerRegion";
+import { ChatTranscript } from "../../../src/features/chat/transcript/ChatTranscript";
+import { composerProblem } from "../../../src/features/chat/composer/ComposerStatusNotices";
+import { SESSION_PROMPT_REFUSAL } from "../../../src/features/chat/composer/composerDisabledReason";
 import { textItem } from "../../../src/features/chat/acp/acpProjection.fixture";
-import { agentWorkbenchLayout } from "../../../src/workbench/agentWorkbenchLayout";
+import { agentWorkbenchLayout } from "../../../src/shell/agent/agentWorkbenchLayout";
 // Same stylesheets, in the same order, as src/main.tsx so the fixture
 // measures the composer with the cascade the app ships.
 import "../../../src/styles/global.css";
@@ -27,7 +27,7 @@ import "../../../src/styles/chat-container-controls.css";
 import "../../../src/styles/composer-model-picker.css";
 import "../../../src/styles/composer-image.css";
 import "../../../src/features/chat/acp/acp-chat.css";
-import "../../../src/workbench/workbench-window-mode.css";
+import "../../../src/shell/workbench-window-mode.css";
 
 export type ParityState =
   | "home"

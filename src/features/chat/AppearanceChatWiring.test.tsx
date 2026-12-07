@@ -2,8 +2,8 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { useUiAppearanceStore } from "../../app/uiAppearanceStore";
 import { DEFAULT_UI_APPEARANCE } from "../../domain/uiAppearance";
-import { ChatTranscriptTurnSummary } from "./ChatTranscriptFooter";
-import { ComposerContext } from "./ComposerContext";
+import { ChatTranscriptTurnSummary } from "./transcript/ChatTranscriptFooter";
+import { ComposerContext } from "./composer/ComposerContext";
 import { page as fixturePage } from "./acp/acpProjection.fixture";
 
 const initialAppearance = useUiAppearanceStore.getState();

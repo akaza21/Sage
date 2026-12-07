@@ -1,6 +1,6 @@
 import { useCallback, useState, useSyncExternalStore } from "react";
-import { acpProjectionStoreFor } from "../../app/acpProjectionRegistry";
-import type { AcpChatPage } from "../../domain/acpProjection";
+import { acpProjectionStoreFor } from "../../app/acp/acpProjectionRegistry";
+import type { AcpChatPage } from "../../domain/acp/acpProjection";
 import type { FileDiff } from "../../domain/workbench";
 
 const MAX_ENTRIES = 64;

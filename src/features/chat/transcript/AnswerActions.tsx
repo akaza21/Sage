@@ -1,0 +1,95 @@
+import { createContext } from "react";
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { Check, Copy } from "../../../ui/leanIcons";
+
+import type { AcpChatPage } from "../../../domain/acp";
+import { AnswerActionButton, chatTimestamp } from "../acp/turns/AcpTurnDates";
+import { NoticePart } from "../lazyParts";
+import "./answer-actions.css";
+
+export function AnswerActions({
+  text,
+  createdAt,
+  page,
+  forkable = false,
+  prompt = false,
+  children,
+}: {
+  text: string;
+  createdAt?: number;
+  page?: AcpChatPage | null;
+  forkable?: boolean;
+  /** A user prompt's hover row (its CSS puts the time first). */
+  prompt?: boolean;
+  children?: ReactNode;
+}) {
+  const onCopyFeedback = useContext(AnswerCopyFeedback);
+  const [copiedUntil, setCopiedUntil] = useState(0);
+  const copyRequest = useRef(0);
+  useEffect(
+    () => () => {
+      copyRequest.current++;
+    },
+    [],
+  );
+  useEffect(() => {
+    if (!copiedUntil) return;
+    const timer = window.setTimeout(
+      () => setCopiedUntil(0),
+      Math.max(0, copiedUntil - performance.now()),
+    );
+    return () => window.clearTimeout(timer);
+  }, [copiedUntil]);
+  const copied = copiedUntil > 0;
+  const CopyIcon = copied ? Check : Copy;
+  const time = createdAt === undefined ? null : chatTimestamp(createdAt);
+
+  async function copyAnswer() {
+    const request = ++copyRequest.current;
+    let succeeded = true;
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      succeeded = false;
+    }
+    if (request !== copyRequest.current) return;
+    setCopiedUntil(succeeded ? performance.now() + 1_200 : 0);
+    onCopyFeedback?.(succeeded ? "Copied" : "Copy failed");
+  }
+
+  return (
+    <div
+      className={`chat-transcript-actions${prompt ? " acp-prompt-actions" : ""}`}
+      role="group"
+      aria-label={prompt ? "Prompt actions" : "Message actions"}
+    >
+      <AnswerActionButton
+        label={copied ? "Copied" : prompt ? "Copy prompt" : "Copy"}
+        onClick={() => void copyAnswer()}
+      >
+        <CopyIcon size={14} aria-hidden="true" />
+      </AnswerActionButton>
+      {page ? (
+        <NoticePart
+          part="MessageActionsTrigger"
+          page={page}
+          onCopy={copyAnswer}
+          forkable={forkable}
+        />
+      ) : null}
+      {children}
+      {time ? (
+        <time
+          className="chat-transcript-actions__time"
+          dateTime={time.dateTime}
+        >
+          {time.label}
+        </time>
+      ) : null}
+    </div>
+  );
+}
+
+export const AnswerCopyFeedback = createContext<
+  ((text: string) => void) | undefined
+>(undefined);

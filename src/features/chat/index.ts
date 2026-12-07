@@ -1,20 +1,20 @@
-import type * as ImportedHistoryModule from "./ImportedHistory";
+import type * as ImportedHistoryModule from "./conversation/ImportedHistory";
 
 export {
   projectAgentEditSummary,
   type AgentEditSummaryChange,
-} from "./acp/agentEditSummary";
+} from "./acp/turns/agentEditSummary";
 export {
   projectChatEditSummary,
   projectTurnEditSummary,
-} from "./acp/chatEditSummary";
-export { useTurnWorkspaceChanges } from "./acp/turnWorkspaceBridge";
-export type { TurnWorkspaceChange } from "./acp/turnWorkspaceChanges";
+} from "./acp/turns/chatEditSummary";
+export { useTurnWorkspaceChanges } from "./acp/turns/turnWorkspaceBridge";
+export type { TurnWorkspaceChange } from "./acp/turns/turnWorkspaceChanges";
 export type {
   HarnessNoticePresentation,
   HarnessNoticePresentationProps,
-} from "./useBoundGoalDetails";
-export { LazyHarnessNotice } from "./ComposerMenuLoading";
+} from "./conversation/useBoundGoalDetails";
+export { LazyHarnessNotice } from "./commands/ComposerMenuLoading";
 export type ImportedHistoryChunk = typeof ImportedHistoryModule;
 export {
   cancelVoiceModelDownload,

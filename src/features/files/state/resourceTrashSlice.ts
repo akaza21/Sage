@@ -1,10 +1,10 @@
 import type { StateCreator, StoreApi } from "zustand";
 import { sameOrDescendantResource } from "../../../domain/resourceIdentity";
 import type { ResourceRef, TrashResourceKind } from "../../../domain/workbench";
-import type { validateResourceTrashResult } from "../resourceTrashContract";
+import type { validateResourceTrashResult } from "../explorer/resourceTrashContract";
 import { getWorkbenchPorts } from "../../../ports/workbenchRuntime";
-import { nextProjectGeneration } from "../../../app/projectIntent";
-import { withoutResourceHierarchy } from "../../../app/resourceStateHelpers";
+import { nextProjectGeneration } from "../../../app/project/projectIntent";
+import { withoutResourceHierarchy } from "../../../app/editor/resourceStateHelpers";
 import type { WorkbenchState } from "../../../app/storeTypes";
 import type { ResourceTrashSlice } from "./types";
 
@@ -35,7 +35,8 @@ export const createResourceTrashSlice: StateCreator<
   trashProjectResource: async (source, kind, releaseOpenFile = false) => {
     if (kind !== "file" || !releaseOpenFile)
       return trashResource(set, get, source, kind);
-    const { moveReleasingFile } = await import("../../../app/openFileRelease");
+    const { moveReleasingFile } =
+      await import("../../../app/editor/openFileRelease");
     return moveReleasingFile(
       get,
       set,
@@ -54,7 +55,7 @@ async function trashResource(
   kind: TrashResourceKind,
 ): Promise<boolean> {
   const { projectResourceMutation, projectResourceMutationState } =
-    await import("../../../app/projectResourceMutation");
+    await import("../../../app/project/projectResourceMutation");
   let validateTrash: typeof validateResourceTrashResult | null = null;
 
   return projectResourceMutation(get, set, {
@@ -83,7 +84,7 @@ async function trashResource(
     setError: (message) => ({ resourceTrashError: message }),
     setClearInFlight: () => ({ resourceTrashInFlight: false }),
     preload: async () => {
-      const mod = await import("../resourceTrashContract");
+      const mod = await import("../explorer/resourceTrashContract");
       validateTrash = mod.validateResourceTrashResult;
     },
     execute: ({
