@@ -28,5 +28,4 @@ export {
   useVoiceStatusStore,
   type VoicePreferences,
 } from "./voice/voiceStatusStore";
-export const loadChatArchiveActions = () =>
-  import("./state/chatArchiveActions");
+export { loadChatArchiveActions } from "./conversation/conversationActionAvailability";

@@ -23,22 +23,13 @@
       "name": "modal-dialog",
       "priority": 2,
       "includeDependenciesRecursively": false,
-      "comment": "Shared confirmations must not pull Agent UI into an Editor resource.",
-      "modules": ["src/ui/ModalDialog.tsx"]
-    },
-    {
-      "name": "picker-logo",
-      "priority": 2,
-      "includeDependenciesRecursively": false,
-      "comment": "Shared by Agent's model trigger and the lazy menu-popover/SearchablePicker without pulling agent-workbench into Editor menus or menu-popover into startup.",
-      "modules": ["src/ui/PickerLogo.tsx"]
-    },
-    {
-      "name": "dismiss-layer",
-      "priority": 2,
-      "includeDependenciesRecursively": false,
-      "comment": "Shared dismiss stack and IME guard used by ModalDialog, MenuPopover and Agent composer without tying Editor menus to agent-workbench.",
-      "modules": ["src/ui/dismissLayer.ts", "src/ui/imeComposition.ts"]
+      "comment": "Shared confirmations, the dismiss stack and IME guard, and the picker logo load as one chunk with the Workbench closures that already use them; none pulls Agent UI into an Editor resource, agent-workbench into Editor menus, or menu-popover into startup.",
+      "modules": [
+        "src/ui/ModalDialog.tsx",
+        "src/ui/PickerLogo.tsx",
+        "src/ui/dismissLayer.ts",
+        "src/ui/imeComposition.ts"
+      ]
     },
     {
       "name": "menu-popover",
@@ -61,6 +52,20 @@
       "modules": [
         "src/features/files/explorer/FileKindIcon.tsx",
         "src/features/files/explorer/fileKind.ts"
+      ]
+    },
+    {
+      "name": "editor-shell-shared",
+      "priority": 2,
+      "includeDependenciesRecursively": false,
+      "comment": "Editor-shell helpers every Editor path loads through its tab strip and Explorer (path contracts, tab and list keys, popover positioning) form one chunk instead of five micro-chunks; no Editor surface or Agent closure gains a module.",
+      "modules": [
+        "src/domain/filePathContract.ts",
+        "src/features/files/explorer/newFileContract.ts",
+        "src/shell/tabs/useResourceTabStrip.ts",
+        "src/ui/listNavigation.ts",
+        "src/ui/pointerPopoverPosition.ts",
+        "src/ui/tabListKeys.ts"
       ]
     },
     {
@@ -281,7 +286,6 @@
         "src/features/chat/state/runCreateChat.ts",
         "src/features/chat/state/sessionAccessActions.ts",
         "src/features/chat/ChatSessionHeader.tsx",
-        "src/features/chat/SessionWorkingPill.tsx",
         "src/features/chat/endedSession.ts",
         "src/features/chat/harness-controls/ChatAccessDraftSelection.tsx",
         "src/features/chat/harness-controls/ChatAccessSelection.tsx",
@@ -339,7 +343,8 @@
       "modules": [
         "src/features/diff/DiffHunks.tsx",
         "src/features/diff/DiffLineCommentComposer.tsx",
-        "src/ui/LazyFieldMic.tsx"
+        "src/ui/LazyFieldMic.tsx",
+        "src/features/diff/state/selectors.ts"
       ]
     },
     {
@@ -407,6 +412,7 @@
         "src/features/artifacts/api/artifactsDesktop.ts",
         "src/features/artifacts/svgSanitizer.ts",
         "src/features/artifacts/types.ts",
+        "src/features/artifacts/state/selectors.ts",
         "src/features/browser/BrowserAnnotatePopover.tsx",
         "src/features/browser/BrowserClearData.tsx",
         "src/features/browser/BrowserElementChipsSlot.tsx",
@@ -424,6 +430,7 @@
         "src/features/browser/browserSuggestions.ts",
         "src/features/browser/browserTabEvents.ts",
         "src/features/browser/useBrowserDownloads.ts",
+        "src/features/browser/state/selectors.ts",
         "src/features/chat/ChatQueueRuntime.tsx",
         "src/features/chat/acp/activity/dispatchBrowse.ts",
         "src/features/chat/acp/activity/toolHost.ts",
@@ -456,17 +463,19 @@
         "src/features/harness/harnessSignIn.ts",
         "src/features/harness/harnessSignInProvider.ts",
         "src/features/harness/refreshHarnessDiscovery.ts",
+        "src/features/harness/state/selectors.ts",
         "src/features/preview/AgentPreviewSurface.tsx",
         "src/features/preview/harnessBrowse.ts",
-        "src/features/preview/index.ts",
         "src/features/preview/api/previewDesktop.ts",
         "src/features/preview/previewPresentation.ts",
         "src/features/preview/previewProjectionStore.ts",
         "src/features/quickOpen/QuickOpenHost.tsx",
         "src/features/quickOpen/quickOpenDomain.ts",
         "src/features/quickOpen/api/quickOpenGateway.ts",
+        "src/features/quickOpen/state/selectors.ts",
         "src/features/settings/SettingsRow.tsx",
         "src/features/settings/api/harnessOverrides.ts",
+        "src/features/settings/api/settingsApi.ts",
         "src/ports/editorWatchSession.ts",
         "src/ports/nativeBrowserDownloadsPort.ts",
         "src/ports/nativeBrowserHistoryPort.ts",
@@ -497,7 +506,10 @@
         "src/ui/leanIconNodesLazy.ts",
         "src/ui/ownedFieldAttributes.ts",
         "src/ui/textFieldSuggestionNavigation.ts",
-        "src/ui/usePortalHost.ts"
+        "src/ui/usePortalHost.ts",
+        "src/features/chat/transcript/chatArtifactLinks.ts",
+        "src/domain/editorWatchDelivery.ts",
+        "src/shell/navigation/useAgentRailProjection.ts"
       ]
     }
   ],
@@ -624,7 +636,10 @@
       "src/shell/navigation/ArchivedChatList.tsx",
       "src/shell/navigation/ChatRowErrorNotice.tsx",
       "src/shell/tabs/DirtyTabDialog.tsx",
-      "src/shell/terminal/terminalDockCommands.tsx"
+      "src/shell/terminal/terminalDockCommands.tsx",
+      "src/features/chat/acp/turns/ChatMarkdown.tsx",
+      "src/ports/editorWatchSession.ts",
+      "src/shell/navigation/useAgentRailStatus.ts"
     ]
   },
   "topology": {

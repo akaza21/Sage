@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   EditorStateCache,
+  clampedSelection,
+  matchingViewport,
   type CachedEditorTabState,
 } from "./editorStateCache";
 
@@ -160,5 +162,44 @@ describe("EditorStateCache", () => {
 
     cache.clear();
     expect(cache.viewportSize).toBe(0);
+  });
+});
+
+describe("viewport-only restore helpers", () => {
+  const viewport = {
+    anchor: 40,
+    head: 4,
+    scrollTop: 900,
+    scrollLeft: 12,
+    documentIdentity: "doc-1",
+    path: "big.log",
+  };
+
+  it("reuses a viewport only for the same path and a compatible document", () => {
+    expect(matchingViewport(viewport, { path: "big.log" })).toBe(viewport);
+    expect(
+      matchingViewport(viewport, {
+        path: "big.log",
+        documentIdentity: "doc-1",
+      }),
+    ).toBe(viewport);
+    expect(
+      matchingViewport(viewport, {
+        path: "big.log",
+        documentIdentity: "doc-2",
+      }),
+    ).toBeUndefined();
+    expect(matchingViewport(viewport, { path: "other.log" })).toBeUndefined();
+    expect(matchingViewport(undefined, { path: "big.log" })).toBeUndefined();
+  });
+
+  it("clamps the cached selection to the reloaded document", () => {
+    const short = EditorState.create({ doc: "0123456789" });
+    expect(clampedSelection(viewport, short)).toEqual({ anchor: 10, head: 4 });
+    expect(clampedSelection({ anchor: 0, head: 0 }, short)).toBeNull();
+    expect(clampedSelection({ anchor: -3, head: 2 }, short)).toEqual({
+      anchor: 0,
+      head: 2,
+    });
   });
 });

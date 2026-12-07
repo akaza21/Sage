@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { useStore } from "zustand";
+import { createStore, useStore } from "zustand";
 
 import type {
   AcpChatPage,
@@ -32,6 +32,7 @@ import {
   useAcpPageHead,
   useAcpPageSelect,
   useAcpPageShallow,
+  useShallowRead,
 } from "./acpPageSelectors";
 
 const projectId = "project-1" as SageProjectId;
@@ -264,5 +265,49 @@ describe("narrow ACP page selectors (PF-16)", () => {
     const { head, session } = result.current;
     expect(head).toBeNull();
     expect(session).toBeUndefined();
+  });
+});
+
+describe("useShallowRead", () => {
+  function derived<T>(initial: unknown, read: (value: unknown) => T) {
+    const store = createStore(() => ({ value: initial }));
+    const hook = renderHook(() =>
+      useStore(
+        store,
+        useShallowRead((state: { value: unknown }) => read(state.value)),
+      ),
+    );
+    return { store, hook };
+  }
+
+  it("keeps the previous object or array while every field is unchanged", () => {
+    const shared = { id: 1 };
+    const object = derived({ a: 1, b: shared }, (v) => ({ ...(v as object) }));
+    const firstObject = object.hook.result.current;
+    act(() => object.store.setState({ value: { a: 1, b: shared } }));
+    expect(object.hook.result.current).toBe(firstObject);
+    act(() => object.store.setState({ value: { a: 2, b: shared } }));
+    expect(object.hook.result.current).not.toBe(firstObject);
+    expect(object.hook.result.current).toEqual({ a: 2, b: shared });
+
+    const list = derived([1, shared], (v) => [...(v as unknown[])]);
+    const firstList = list.hook.result.current;
+    act(() => list.store.setState({ value: [1, shared] }));
+    expect(list.hook.result.current).toBe(firstList);
+    act(() => list.store.setState({ value: [1, shared, 3] }));
+    expect(list.hook.result.current).toEqual([1, shared, 3]);
+  });
+
+  it("compares Maps and Sets by identity and objects with different keys as changed", () => {
+    const map = derived(new Map([["a", 1]]), (v) => v);
+    const firstMap = map.hook.result.current;
+    act(() => map.store.setState({ value: new Map([["a", 1]]) }));
+    expect(map.hook.result.current).not.toBe(firstMap);
+
+    const keyed = derived({ a: 1 }, (v) => ({ ...(v as object) }));
+    const firstKeyed = keyed.hook.result.current;
+    act(() => keyed.store.setState({ value: { b: 1 } }));
+    expect(keyed.hook.result.current).not.toBe(firstKeyed);
+    expect(keyed.hook.result.current).toEqual({ b: 1 });
   });
 });

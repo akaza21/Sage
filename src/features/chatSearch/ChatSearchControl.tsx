@@ -40,7 +40,6 @@ import {
   useOpenProject,
   useProjectTransitioning,
   useProjectList,
-  useUnscopedChats,
 } from "../../app/workbenchReads";
 const PalettePart = lazyParts<typeof PaletteChunk>(
   () => import("./ChatSearchPalette"),
@@ -101,7 +100,7 @@ export function ChatSearchControl({
 } = {}) {
   const projectTransitioning = useProjectTransitioning();
   const projects = useProjectList();
-  const unscopedChats = useUnscopedChats();
+  const unscopedChats = useChatSearchWorkbench((state) => state.unscopedChats);
   const [open, setOpen] = useState(false);
   const [searchEnabled, setSearchEnabled] = useState(true);
   const [scope, setScope] = useState<ChatSearchScope | null>(null);

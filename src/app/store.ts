@@ -6,9 +6,11 @@ import { childResource } from "../domain/resourceIdentity";
 import type { ProjectRepositoryStatus } from "../domain/repository";
 import { desktop } from "../services/desktop";
 import { createEditorSlice } from "../features/files/state/editorSlice";
-import { createEditorConflictSlice } from "../features/files/state/fileRenameSlice";
-import { createFileCreateSlice } from "../features/files/state/fileCreateSlice";
-import { createFileRenameSlice } from "../features/files/state/fileRenameSlice";
+import {
+  createEditorConflictSlice,
+  createFileCreateSlice,
+  createFileRenameSlice,
+} from "../features/files/state/fileRenameSlice";
 import { createHarnessSlice } from "../features/harness/state/harnessSlice";
 import { createResourceTrashSlice } from "../features/files/state/resourceTrashSlice";
 import { createChatSlice } from "../features/chat/state/chatSlice";

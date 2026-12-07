@@ -28,6 +28,34 @@ export interface CachedEditorViewportState {
   path: string;
 }
 
+/**
+ * The viewport-only entry for `next` while it still describes the same path
+ * and, when both sides know it, the same document; otherwise undefined.
+ */
+export function matchingViewport(
+  viewport: CachedEditorViewportState | undefined,
+  next: { path: string; documentIdentity?: string },
+): CachedEditorViewportState | undefined {
+  return viewport &&
+    viewport.path === next.path &&
+    (next.documentIdentity === undefined ||
+      viewport.documentIdentity === undefined ||
+      viewport.documentIdentity === next.documentIdentity)
+    ? viewport
+    : undefined;
+}
+
+/** The cached selection clamped to `state`'s document, or null at the start. */
+export function clampedSelection(
+  viewport: Pick<CachedEditorViewportState, "anchor" | "head">,
+  state: EditorState,
+): { anchor: number; head: number } | null {
+  const clamp = (at: number) => Math.max(0, Math.min(at, state.doc.length));
+  const anchor = clamp(viewport.anchor);
+  const head = clamp(viewport.head);
+  return anchor !== 0 || head !== 0 ? { anchor, head } : null;
+}
+
 const estimateEditorTabStateBytes = (v: CachedEditorTabState) =>
   (v.state.doc.length +
     (v.base?.content.length ?? 0) +

@@ -20,8 +20,10 @@ import { ComposerSuggestionMenu } from "./ComposerSuggestionMenu";
 import {
   useNativeTransitionEpoch,
   useOpenProjectId,
-  useProjectRoots,
 } from "../../../app/workbenchReads";
+import { useChatWorkbench } from "../state/selectors";
+
+const NO_ROOTS: readonly never[] = [];
 
 const MENTION_RESULT_LIMIT = 20;
 /** The path index takes at most this many query bytes. */
@@ -159,7 +161,7 @@ export function ComposerMentionMenu({
     () => (load?.kind === "ready" ? load.results : []),
     [load],
   );
-  const roots = useProjectRoots();
+  const roots = useChatWorkbench((state) => state.project?.roots ?? NO_ROOTS);
   const items = useMemo(
     () =>
       results.flatMap((match) => {

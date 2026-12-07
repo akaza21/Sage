@@ -1,6 +1,5 @@
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import { useStore } from "zustand";
-import { useShallow } from "zustand/react/shallow";
 import type {
   AcpChatPage,
   AgentSessionProjection,
@@ -15,6 +14,45 @@ import { acpProjectionStoreFor } from "./acpProjectionRegistry";
  * that does not render turns subscribes to one of these selectors instead of
  * the whole `page`, so a streamed token does not re-render it.
  */
+
+function sameFields(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (
+    !a ||
+    !b ||
+    typeof a !== "object" ||
+    typeof b !== "object" ||
+    Object.getPrototypeOf(a) !== Object.getPrototypeOf(b) ||
+    a instanceof Map ||
+    a instanceof Set
+  )
+    return false;
+  const keys = Object.keys(a);
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every(
+      (key) =>
+        Object.hasOwn(b, key) &&
+        Object.is(Reflect.get(a, key), Reflect.get(b, key)),
+    )
+  );
+}
+
+/**
+ * zustand's `useShallow` for the plain objects and arrays page reads derive:
+ * a fresh result equal field by field keeps the previous reference. (Maps and
+ * Sets compare by identity.) Kept local so the Agent chat does not ship
+ * zustand's iterable-aware shallow compare.
+ */
+export function useShallowRead<S, T>(select: (state: S) => T) {
+  const previous = useRef<T>(undefined);
+  return (state: S): T => {
+    const next = select(state);
+    return sameFields(previous.current, next)
+      ? (previous.current as T)
+      : (previous.current = next);
+  };
+}
 
 /** The page without its streamed fields: identity, sessions and surfaces. */
 export type AcpPageHead = Omit<AcpChatPage, "turns" | "projectionRevision">;
@@ -40,7 +78,7 @@ export function useAcpPageHead(
 ): AcpPageHead | null {
   return useStore(
     acpProjectionStoreFor(chatId ?? null),
-    useShallow((state) => acpPageHead(state.page)),
+    useShallowRead((state) => acpPageHead(state.page)),
   );
 }
 
@@ -76,7 +114,7 @@ export function useAcpPageShallow<T extends object | null>(
 ): T {
   return useStore(
     acpProjectionStoreFor(chatId ?? null),
-    useShallow((state) => select(state.page)),
+    useShallowRead((state) => select(state.page)),
   );
 }
 

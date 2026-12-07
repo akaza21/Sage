@@ -1,6 +1,6 @@
 import { useContext, useEffect, useLayoutEffect, useMemo } from "react";
 import { useStore } from "zustand";
-import { useShallow } from "zustand/react/shallow";
+import { useShallowRead } from "../../../../app/acp/acpPageSelectors";
 
 import {
   acpProjectionStoreFor,
@@ -97,7 +97,7 @@ export function useAcpChatProjection<T>(
   const store = acpProjectionStoreFor(boundChatId);
   const selected = useStore(
     store,
-    useShallow((state) => select(state.page)),
+    useShallowRead((state) => select(state.page)),
   );
   const projectionScope = useStore(store, (state) => state.scope);
   const loadNonce = useStore(store, (state) => state.loadNonce);

@@ -94,6 +94,16 @@ function compileChunkGroupTest(group: ChunkGroupSpec): RegExp | undefined {
 
 export const CHUNK_MANIFEST = chunkManifest;
 
+// Feature barrels (`src/features/*/index.ts`) only re-export their feature's
+// modules, so importing one must not evaluate the rest of the feature: the
+// bundle binds each import to the module that defines it and emits no barrel
+// facade chunk. Every other module keeps its default side-effect handling.
+const FEATURE_BARREL =
+  /[\\/]src[\\/](?:features[\\/][^\\/]+[\\/](?:index|agent|shell)|features[\\/]chat[\\/]acp[\\/]index|ui[\\/]leanIcons)\.ts$/u;
+export function featureBarrelSideEffects(id: string): boolean | undefined {
+  return FEATURE_BARREL.test(id) ? false : undefined;
+}
+
 export function chunkGroupModules(name: string): readonly string[] {
   const group = (chunkManifest.groups as readonly ChunkGroupSpec[]).find(
     (entry) => entry.name === name,
@@ -247,6 +257,7 @@ export default defineConfig(({ command, mode }) => ({
       ? {
           rolldownOptions: {
             optimization: { inlineConst: true },
+            treeshake: { moduleSideEffects: featureBarrelSideEffects },
             output: {
               entryFileNames: "assets/[hash].js",
               chunkFileNames: "assets/[hash].js",

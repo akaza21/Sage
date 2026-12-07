@@ -85,3 +85,7 @@ function loadedTurnActions(
     ),
   };
 }
+
+/** Archive, restore and cleanup actions, loaded only when one first runs. */
+export const loadChatArchiveActions = () =>
+  import("../state/chatArchiveActions");

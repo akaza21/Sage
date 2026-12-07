@@ -1,6 +1,4 @@
 export { BrowserClearData } from "./BrowserClearData";
-export const loadBrowserDownloadsPanel = () =>
-  import("./BrowserDownloadsPanel");
 export {
   BrowserElementChipsSlot,
   SentBrowserContext,
@@ -10,6 +8,7 @@ export { BrowserSitePermissionsGroup } from "./BrowserSiteSettings";
 export {
   DEFAULT_BROWSER_PREFERENCES,
   ensureBrowserPreferences,
+  loadBrowserDownloadsPanel,
   useBrowserPreferencesStore,
 } from "./browserPreferencesStore";
 export {

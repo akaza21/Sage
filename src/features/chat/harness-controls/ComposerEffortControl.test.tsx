@@ -1,8 +1,9 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { useRef, useState } from "react";
 import type { AcpConfigOption } from "../../../domain/acp/acpSessionConfig";
 import { ComposerModelControls } from "./ComposerModelControls";
+import { preloadModelMenu } from "../composer/composerLazyParts";
 
 function controls(
   option: AcpConfigOption | undefined,
@@ -71,6 +72,12 @@ async function openPopover() {
 }
 
 const trigger = () => screen.getByRole("button", { name: /Thinking effort/ });
+
+// The popover is a lazy part; load it once so the first case waits on the
+// menu's behaviour, not on a cold module transform.
+beforeAll(async () => {
+  await preloadModelMenu();
+});
 
 describe("Composer model and thinking effort", () => {
   it("shows the level on the model chip and on the popover's Thinking effort row", async () => {

@@ -26,6 +26,8 @@ import {
 } from "./codeMirrorExtensions";
 import {
   EditorStateCache,
+  clampedSelection,
+  matchingViewport,
   type CachedEditorDocumentBase,
 } from "./editorStateCache";
 
@@ -315,8 +317,7 @@ export function createCodeMirrorEditorRuntime(
             ? cached.documentIdentity === next.documentIdentity
             : sameText(cached.state.doc, next.content));
         const restoreScrollOffset = (
-          scrollTop: number,
-          scrollLeft: number,
+          { scrollTop, scrollLeft }: { scrollTop: number; scrollLeft: number },
           targetKey: string,
         ) => {
           const apply = () => {
@@ -349,40 +350,20 @@ export function createCodeMirrorEditorRuntime(
               ),
             ],
           });
-          restoreScrollOffset(
-            cached.scrollTop,
-            cached.scrollLeft,
-            next.stateKey,
-          );
+          restoreScrollOffset(cached, next.stateKey);
           emitCaret();
           return;
         }
-        const viewport = stateCache.getViewport(next.stateKey);
-        const viewportMatches =
-          viewport !== undefined &&
-          viewport.path === next.path &&
-          (next.documentIdentity === undefined ||
-            viewport.documentIdentity === undefined ||
-            viewport.documentIdentity === next.documentIdentity);
+        const viewport = matchingViewport(
+          stateCache.getViewport(next.stateKey),
+          next,
+        );
         let nextState = createState(next.content);
-        if (viewportMatches && viewport) {
-          const docLen = nextState.doc.length;
-          const anchor = Math.max(0, Math.min(viewport.anchor, docLen));
-          const head = Math.max(0, Math.min(viewport.head, docLen));
-          if (anchor !== 0 || head !== 0) {
-            nextState = nextState.update({ selection: { anchor, head } }).state;
-          }
-        }
+        const selection = viewport && clampedSelection(viewport, nextState);
+        if (selection) nextState = nextState.update({ selection }).state;
         view.setState(nextState);
-        if (viewportMatches && viewport) {
-          restoreScrollOffset(
-            viewport.scrollTop,
-            viewport.scrollLeft,
-            next.stateKey,
-          );
-        } else {
-          view.scrollDOM.scrollTop = view.scrollDOM.scrollLeft = 0;
-        }
+        if (viewport) restoreScrollOffset(viewport, next.stateKey);
+        else view.scrollDOM.scrollTop = view.scrollDOM.scrollLeft = 0;
         lastLocalContent = next.content;
         base = resolveBase(next.content, view.state.doc);
         if (needsEditing()) applyEditing();

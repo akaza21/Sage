@@ -1,10 +1,15 @@
-import type { EditorConflictSlice, SaveAllFailure } from "./types";
-import type { FileRenameSlice } from "./types";
+import type {
+  EditorConflictSlice,
+  FileCreateSlice,
+  FileRenameSlice,
+  SaveAllFailure,
+} from "./types";
 import type { StateCreator } from "zustand";
 
 import type { WorkbenchState } from "../../../app/storeTypes";
 
 const actions = () => import("./fileRenameActions");
+const createActions = () => import("../explorer/newFileResult");
 
 export const createFileRenameSlice: StateCreator<
   WorkbenchState,
@@ -51,4 +56,40 @@ export const createEditorConflictSlice: StateCreator<
 > = () => ({
   saveAllReport: null,
   editorCompareKey: null,
+});
+
+// Explorer create: the action bodies load with the first create.
+
+export const createFileCreateSlice: StateCreator<
+  WorkbenchState,
+  [],
+  [],
+  FileCreateSlice
+> = (set, get) => ({
+  fileCreateInFlight: false,
+  fileCreateError: null,
+  fileCreateNotice: null,
+  fileCreateRequestGeneration: 0,
+  folderCreateInFlight: false,
+  folderCreateError: null,
+  folderCreateNotice: null,
+  folderCreateRequestGeneration: 0,
+  clearFileCreateError: () => set({ fileCreateError: null }),
+  clearFolderCreateError: () => set({ folderCreateError: null }),
+  createProjectFile: async (parent, basename) =>
+    (await createActions()).runCreateProjectResource(
+      set,
+      get,
+      "file",
+      parent,
+      basename,
+    ),
+  createProjectFolder: async (parent, basename) =>
+    (await createActions()).runCreateProjectResource(
+      set,
+      get,
+      "folder",
+      parent,
+      basename,
+    ),
 });
