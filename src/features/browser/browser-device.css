@@ -27,12 +27,6 @@
   background: var(--browser-start-fill);
   font-size: var(--font-size-xs);
 }
-.browser-device-toolbar__preset {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  min-width: 0;
-}
 .browser-device-toolbar__preset span {
   flex: none;
 }
@@ -56,11 +50,6 @@
 .browser-device-toolbar select option {
   color: var(--browser-chrome-text);
   background: var(--browser-chrome-fill);
-}
-.browser-device-toolbar__size {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
 }
 .browser-device-toolbar input {
   width: 60px;

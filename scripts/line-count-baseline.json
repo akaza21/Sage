@@ -13,7 +13,7 @@
       "test": 161745
     },
     "frontend-css": {
-      "production": 23807,
+      "production": 23203,
       "test": 0
     },
     "playwright": {
@@ -25,6 +25,6 @@
       "test": 10078
     }
   },
-  "totalProduction": 429909,
+  "totalProduction": 429305,
   "totalTest": 461536
 }

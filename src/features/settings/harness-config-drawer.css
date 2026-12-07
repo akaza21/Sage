@@ -11,13 +11,6 @@
   gap: var(--space-1);
 }
 
-.harness-drawer__label-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-}
-
 .harness-drawer__label {
   color: var(--text-soft);
   font-size: var(--font-size-xs);
@@ -28,13 +21,6 @@
   color: var(--color-code-text);
   font-family: var(--font-family-mono);
   font-size: var(--font-size-xs);
-}
-
-.harness-drawer__controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
 }
 
 .harness-drawer__input {

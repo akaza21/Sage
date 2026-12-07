@@ -262,14 +262,6 @@
   font-size: var(--font-size-sm);
 }
 
-.composer__harness-missing > span {
-  min-width: 0;
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .composer__harness-missing > :is(svg, img) {
   width: var(--icon-size-md);
   height: var(--icon-size-md);

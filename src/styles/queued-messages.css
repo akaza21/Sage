@@ -100,14 +100,6 @@
   white-space: nowrap;
 }
 
-.composer__queued-text {
-  min-width: 0;
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .composer__queued-state {
   padding-inline: var(--space-1);
   color: var(--color-text-muted);

@@ -70,13 +70,6 @@
 }
 
 /* Harness and model are two pills side by side. */
-.composer__selector {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 2px;
-}
-
 .composer__selector .composer__model-group {
   margin-left: 0;
 }

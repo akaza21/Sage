@@ -4,11 +4,6 @@
   z-index: var(--z-floating);
   transform: translateY(-50%);
 }
-.turn-navigator ol {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
 .turn-navigator button {
   display: flex;
   align-items: center;

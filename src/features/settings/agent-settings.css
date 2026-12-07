@@ -292,13 +292,6 @@
   font-size: var(--font-size-xs);
 }
 
-.harness-card__path {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .harness-card[data-status="unavailable"],
 .harness-card[data-status="notInstalled"] {
   opacity: 0.72;

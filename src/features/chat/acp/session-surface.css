@@ -78,13 +78,6 @@
   display: grid;
 }
 
-.acp-ss-copy span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--color-text-muted);
-}
-
 .acp-ss-copy span:first-child {
   color: var(--color-text-primary);
   font-weight: 500;

@@ -4,14 +4,6 @@
   flex: none;
 }
 
-.composer-model-picker .searchable-picker__option-copy {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  flex-direction: column;
-  gap: 1px;
-}
-
 .composer-model-picker .searchable-picker__subtitle {
   color: var(--composer-muted-text);
   font-size: var(--font-size-xs);

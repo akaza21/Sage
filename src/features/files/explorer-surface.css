@@ -15,13 +15,6 @@
   grid-template-columns: 16px minmax(0, 1fr);
 }
 
-.explorer-action-menu__item span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .explorer-action-menu__reason {
   align-items: flex-start;
   line-height: 1.4;
@@ -74,12 +67,6 @@
 
 .root-tree__heading:hover {
   background: var(--color-surface-hover);
-}
-
-.root-tree__heading > span:nth-child(2) {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .root-state {

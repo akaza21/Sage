@@ -91,14 +91,6 @@
   background: var(--color-overlay);
 }
 
-.agent-artifact-pane__focus-guard {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-}
-
 .agent-chat-center__header {
   display: flex;
   min-width: 0;
@@ -419,12 +411,6 @@
 .agent-artifact-pane .tab__activate span.tab__path {
   overflow: hidden;
   text-overflow: clip;
-}
-
-.agent-artifact-pane .tab__activate span.tab__basename {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .agent-artifact-pane__canvas {

@@ -70,13 +70,6 @@
   padding: 2px 5px 2px 2px;
 }
 
-.agent-split-pill__title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .agent-split-breadcrumb {
   display: inline-flex;
   min-width: 0;
@@ -87,13 +80,6 @@
   font-size: var(--font-size-xs);
   white-space: nowrap;
   overflow: hidden;
-}
-
-.agent-split-picker__title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .agent-task-header__breadcrumb {

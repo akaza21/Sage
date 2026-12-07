@@ -419,13 +419,6 @@
     color var(--motion-duration-fast) ease-out;
 }
 
-.menu-item > :where(span, strong) {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* A harness-written description, though menu rows keep labels on one line:
    two lines, then an ellipsis. The full text stays in the title and the
    row's accessible description, and a keyboard-focused row shows all of it. */
@@ -522,11 +515,6 @@
   line-height: var(--line-height-caption);
   letter-spacing: normal;
   text-transform: none;
-}
-
-.menu-group {
-  display: grid;
-  gap: 2px;
 }
 
 .agent-settings .select {

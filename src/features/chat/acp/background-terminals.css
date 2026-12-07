@@ -39,14 +39,6 @@
   background: var(--color-surface);
 }
 
-.acp-background-terminals__main {
-  display: flex;
-  flex: 1 1 auto;
-  min-width: 0;
-  align-items: center;
-  gap: var(--space-2);
-}
-
 .acp-background-terminals__spinner {
   flex: none;
   width: 8px;
@@ -57,25 +49,10 @@
   animation: sage-spin var(--motion-duration-spin) linear infinite;
 }
 
-.acp-background-terminals__copy {
-  display: flex;
-  flex: 1 1 auto;
-  min-width: 0;
-  flex-direction: column;
-  gap: 2px;
-}
-
 .acp-background-terminals code {
   min-width: 0;
   overflow: hidden;
   color: var(--color-text-primary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.acp-background-terminals__where {
-  overflow: hidden;
-  color: var(--color-text-muted);
   text-overflow: ellipsis;
   white-space: nowrap;
 }

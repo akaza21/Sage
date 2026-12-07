@@ -58,13 +58,6 @@
   flex: 0 0 auto;
 }
 
-.searchable-picker__trigger-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .searchable-picker__chevron {
   flex: 0 0 auto;
 }
