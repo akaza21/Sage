@@ -10,7 +10,7 @@ use tauri::Webview;
 use super::{BrowserTabs, residency::ResidencyTier};
 
 pub(crate) mod commands;
-use sage_browser::pinned_apps::{store, types};
+use sage_workbench_store::browser_pinned_apps::{store, types};
 
 pub(crate) use sage_core::time::now_millis;
 pub(crate) use store::PinnedAppStore;

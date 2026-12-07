@@ -3531,6 +3531,7 @@ dependencies = [
  "sage-acp-protocol",
  "sage-core",
  "sage-test-support",
+ "sage-workbench-store",
  "serde",
  "serde_json",
  "sha2",
@@ -3553,6 +3554,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.19",
  "tokio",
+ "url",
 ]
 
 [[package]]
@@ -3562,7 +3564,6 @@ dependencies = [
  "rusqlite",
  "sage-core",
  "sage-test-support",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3617,10 +3618,8 @@ dependencies = [
  "jpeg-decoder",
  "jpeg-encoder",
  "png 0.17.16",
- "rusqlite",
  "sage-acp-protocol",
  "sage-core",
- "sage-db",
  "serde",
  "serde_json",
  "sha2",
@@ -3728,6 +3727,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "thiserror 2.0.19",
  "tracing",
  "url",
  "uuid",

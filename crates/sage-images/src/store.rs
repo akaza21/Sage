@@ -1,8 +1,6 @@
 use std::{fs, path::Path};
 
-use rusqlite::{Connection, OptionalExtension, params};
 use sage_core::error::{AppError, AppResult};
-use sage_db::error::SqliteResultExt;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
@@ -21,15 +19,26 @@ const FULL_LIMIT: u64 = STORED_IMAGE_BYTES as u64;
 /// A chip thumbnail is read back within this bound.
 const THUMBNAIL_LIMIT: u64 = 64 * 1024;
 
-pub fn ingest_image(
-    connection: &Connection,
+pub struct WrittenImage {
+    pub context: ImageAttachedContext,
+    pub thumbnail_bytes: i64,
+    pub thumbnail_sha256: String,
+    root: std::path::PathBuf,
+}
+
+impl WrittenImage {
+    pub fn discard(self) {
+        let _ = fs::remove_file(full_path(&self.root, &self.context.artifact_id));
+        let _ = fs::remove_file(thumb_path(&self.root, &self.context.artifact_id));
+    }
+}
+
+pub fn write_image_files(
     root: &Path,
-    project_id: &str,
-    chat_id: &str,
     media_type: ImageMediaType,
     bytes: &[u8],
     label: &str,
-) -> AppResult<ImageAttachedContext> {
+) -> AppResult<WrittenImage> {
     if bytes.is_empty() || bytes.len() > IMAGE_UPLOAD_BYTES {
         return Err(AppError::InvalidRequest(format!(
             "image is larger than the {} upload limit",
@@ -79,14 +88,6 @@ pub fn ingest_image(
         thumb.sync_all()?;
         fs::rename(&stage, &final_path)?;
         fs::rename(&thumb_stage, &thumb_final)?;
-        connection.execute(
-            "INSERT INTO chat_image_artifacts(
-             id,project_id,chat_id,queue_id,session_id,turn_id,lifecycle,mime_type,
-             width,height,full_bytes,full_sha256,thumbnail_bytes,thumbnail_sha256,
-             label,created_at,updated_at
-             ) VALUES (?1,?2,?3,NULL,NULL,NULL,'pending',?4,?5,?6,?7,?8,?9,?10,?11,unixepoch(),unixepoch())",
-            params![id, project_id, chat_id, media_type.as_str(), width, height, bytes.len() as i64, hash, thumbnail.len() as i64, format!("{:x}", Sha256::digest(&thumbnail)), label],
-        ).db()?;
         Ok(())
     })();
     if stored.is_err() {
@@ -96,15 +97,20 @@ pub fn ingest_image(
         let _ = fs::remove_file(&thumb_final);
     }
     stored?;
-    Ok(ImageAttachedContext {
-        kind: ImageAttachmentKind::Image,
-        artifact_id: id,
-        media_type,
-        width,
-        height,
-        byte_length: bytes.len() as u32,
-        sha256: hash,
-        label: label.into(),
+    Ok(WrittenImage {
+        context: ImageAttachedContext {
+            kind: ImageAttachmentKind::Image,
+            artifact_id: id,
+            media_type,
+            width,
+            height,
+            byte_length: bytes.len() as u32,
+            sha256: hash,
+            label: label.into(),
+        },
+        thumbnail_bytes: thumbnail.len() as i64,
+        thumbnail_sha256: format!("{:x}", Sha256::digest(&thumbnail)),
+        root: root.to_path_buf(),
     })
 }
 
@@ -148,7 +154,7 @@ fn invalid(message: &str) -> AppError {
     AppError::InvalidRequest(message.into())
 }
 
-pub(super) fn validate_root(root: &Path) -> AppResult<()> {
+pub fn validate_root(root: &Path) -> AppResult<()> {
     if !root.is_absolute()
         || root.file_name().and_then(|name| name.to_str()) != Some("image-artifacts")
     {
@@ -171,76 +177,34 @@ pub(super) fn validate_root(root: &Path) -> AppResult<()> {
     Ok(())
 }
 
-#[cfg_attr(
-    not(feature = "test-support"),
-    expect(unreachable_pub, reason = "re-exported for test support only")
-)]
 pub fn full_path(root: &Path, id: &str) -> std::path::PathBuf {
     root.join(format!("{id}.full"))
 }
 
-#[cfg_attr(
-    not(feature = "test-support"),
-    expect(unreachable_pub, reason = "re-exported for test support only")
-)]
 pub fn thumb_path(root: &Path, id: &str) -> std::path::PathBuf {
     root.join(format!("{id}.thumb"))
 }
 
-pub fn remove_pending_image(
-    connection: &Connection,
-    root: &Path,
-    project_id: &str,
-    chat_id: &str,
-    artifact_id: &str,
-) -> AppResult<()> {
+pub fn canonical_artifact_id(artifact_id: &str, random: bool) -> AppResult<()> {
     let id = Uuid::parse_str(artifact_id).map_err(|_| invalid("image artifact id is invalid"))?;
-    if id.to_string() != artifact_id || id.get_version() != Some(uuid::Version::Random) {
+    if id.to_string() != artifact_id || (random && id.get_version() != Some(uuid::Version::Random))
+    {
         return Err(invalid("image artifact id is not canonical"));
     }
-    validate_root(root)?;
-    let removed = connection
-        .execute(
-            "DELETE FROM chat_image_artifacts
-         WHERE id=?1 AND project_id=?2 AND chat_id=?3 AND lifecycle='pending'",
-            params![artifact_id, project_id, chat_id],
-        )
-        .db()?;
-    if removed != 1 {
-        return Err(invalid("pending image artifact is unavailable"));
-    }
-    remove_image_file(&full_path(root, artifact_id))?;
-    remove_image_file(&thumb_path(root, artifact_id))?;
     Ok(())
 }
 
-/// The chip thumbnail of an image attached to `chat_id`'s composer. Only a
-/// pending image has a chip, and startup drops every pending image, so each
-/// thumbnail read here was written by this build's store.
-pub fn read_image_thumbnail(
-    connection: &Connection,
+pub fn remove_artifact_files(root: &Path, artifact_id: &str) -> AppResult<()> {
+    remove_image_file(&full_path(root, artifact_id))?;
+    remove_image_file(&thumb_path(root, artifact_id))
+}
+
+pub fn read_thumbnail_file(
     root: &Path,
-    project_id: &str,
-    chat_id: &str,
     artifact_id: &str,
+    length: i64,
+    hash: &str,
 ) -> AppResult<Vec<u8>> {
-    let id = Uuid::parse_str(artifact_id).map_err(|_| invalid("image artifact id is invalid"))?;
-    if id.to_string() != artifact_id {
-        return Err(invalid("image artifact id is not canonical"));
-    }
-    validate_root(root)?;
-    let row: Option<(i64, String)> = connection
-        .query_row(
-            "SELECT thumbnail_bytes,thumbnail_sha256 FROM chat_image_artifacts
-             WHERE id=?1 AND project_id=?2 AND chat_id=?3 AND lifecycle='pending'",
-            params![artifact_id, project_id, chat_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()
-        .db()?;
-    let Some((length, hash)) = row else {
-        return Err(invalid("image artifact is unavailable"));
-    };
     let bytes = read_image_file(&thumb_path(root, artifact_id), THUMBNAIL_LIMIT)?;
     if bytes.len() as i64 != length || format!("{:x}", Sha256::digest(&bytes)) != hash {
         return Err(invalid("image thumbnail is missing or corrupt"));
@@ -248,61 +212,23 @@ pub fn read_image_thumbnail(
     Ok(bytes)
 }
 
-pub fn verify_image_reference(
-    connection: &Connection,
+pub fn read_full_file(
     root: &Path,
-    project_id: &str,
-    chat_id: &str,
-    image: &ImageAttachedContext,
+    artifact_id: &str,
+    length: i64,
+    hash: &str,
 ) -> AppResult<Vec<u8>> {
-    let id =
-        Uuid::parse_str(&image.artifact_id).map_err(|_| invalid("image artifact id is invalid"))?;
-    if id.to_string() != image.artifact_id {
-        return Err(invalid("image artifact id is not canonical"));
-    }
-    validate_root(root)?;
-    let row: Option<(String, i64, i64, i64, String, String, String)> = connection
-        .query_row(
-            "SELECT mime_type,width,height,full_bytes,full_sha256,lifecycle,label
-             FROM chat_image_artifacts WHERE id=?1 AND project_id=?2 AND chat_id=?3",
-            params![image.artifact_id, project_id, chat_id],
-            |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                    row.get(5)?,
-                    row.get(6)?,
-                ))
-            },
-        )
-        .optional()
-        .db()?;
-    let Some((mime, width, height, length, hash, state, label)) = row else {
-        return Err(invalid("image artifact is unavailable"));
-    };
-    let expected_mime = match image.media_type {
-        ImageMediaType::Png => "image/png",
-        ImageMediaType::Jpeg => "image/jpeg",
-        ImageMediaType::Webp => return Err(invalid("outgoing WebP is unsupported")),
-    };
-    if mime != expected_mime
-        || width != i64::from(image.width)
-        || height != i64::from(image.height)
-        || length != i64::from(image.byte_length)
-        || hash != image.sha256
-        || label != image.label
-        || !matches!(state.as_str(), "pending" | "queued" | "inFlight")
-    {
-        return Err(invalid(
-            "image artifact reference does not match its owner-bound record",
-        ));
-    }
-    let bytes = read_image_file(&full_path(root, &image.artifact_id), FULL_LIMIT)?;
+    let bytes = read_image_file(&full_path(root, artifact_id), FULL_LIMIT)?;
     if bytes.len() != length as usize || format!("{:x}", Sha256::digest(&bytes)) != hash {
         return Err(invalid("image artifact is missing or corrupt"));
     }
     Ok(bytes)
+}
+
+pub fn expected_mime(media_type: ImageMediaType) -> AppResult<&'static str> {
+    match media_type {
+        ImageMediaType::Png => Ok("image/png"),
+        ImageMediaType::Jpeg => Ok("image/jpeg"),
+        ImageMediaType::Webp => Err(invalid("outgoing WebP is unsupported")),
+    }
 }

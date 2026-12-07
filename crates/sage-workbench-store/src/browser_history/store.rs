@@ -267,7 +267,7 @@ pub fn remove(connection: &Connection, ids: &[i64]) -> rusqlite::Result<usize> {
     )
 }
 
-pub(crate) fn remove_range(connection: &Connection, from: i64, to: i64) -> rusqlite::Result<usize> {
+pub fn remove_range(connection: &Connection, from: i64, to: i64) -> rusqlite::Result<usize> {
     connection.execute(
         "DELETE FROM browser_visits WHERE visited_at >= ?1 AND visited_at < ?2",
         params![from, to],

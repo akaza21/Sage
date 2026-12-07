@@ -5,7 +5,7 @@ use std::{
 };
 
 use sage_core::error::{AppError, AppResult};
-use sage_db::files::{configure_no_follow, reject_path_alias, sync_parent};
+use sage_core::files::{configure_no_follow, reject_path_alias, sync_parent};
 
 pub(super) use super::platform_anchor::{
     NativeFileIdentity, SqlitePathAnchor, anchor_existing_sqlite, create_sqlite_stage,

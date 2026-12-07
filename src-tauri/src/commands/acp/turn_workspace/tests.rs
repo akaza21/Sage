@@ -1026,3 +1026,16 @@ async fn dirty_41_file_repo_returns_identical_this_turn_and_turn_card_file_list(
     drop(state);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+fn turn_may_have_untracked_workspace_edits(
+    connection: &rusqlite::Connection,
+    project_id: &str,
+    chat_id: &str,
+    session_id: &str,
+    turn_id: &str,
+) -> Result<bool, sage_acp_store::store::StoreError> {
+    let inputs = sage_acp_store::store::workspace_queries::turn_edit_scope_inputs(
+        connection, project_id, chat_id, session_id, turn_id,
+    )?;
+    Ok(turn_workspace::classify_edit_scope(inputs) != turn_workspace::TurnUntrackedEditScope::None)
+}

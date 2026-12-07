@@ -37,7 +37,7 @@ fn register(database: &Database, root: &std::path::Path, key: &str) {
     let baseline =
         sage_core::rt::block_on(sage_acp_runtime::turn_workspace::capture(root)).unwrap();
     sage_acp_runtime::turn_workspace::remember(
-        &mut database.connection(),
+        database,
         "session-one",
         key,
         "root-one",
@@ -74,13 +74,8 @@ fn commit(
 }
 
 fn paths(database: &Database, key: &str) -> Vec<String> {
-    let changes = sage_acp_runtime::turn_workspace::load(
-        &database.connection(),
-        "session-one",
-        key,
-        "root-one",
-    )
-    .unwrap();
+    let changes =
+        sage_acp_runtime::turn_workspace::load(database, "session-one", key, "root-one").unwrap();
     assert!(changes.tracked);
     changes
         .changes

@@ -156,7 +156,14 @@ fn validate_attached_context(
         sage_workbench_store::chat_queries::project_root_ids(&state.database, project_id.as_str())
             .map_err(|_| internal_error())?;
     let connection = state.database.connection();
-    sage_acp_service::transcript_quote::validate_quote_sources(&connection, project_id, contexts)?;
+    sage_acp_service::transcript_quote::validate_quote_sources(contexts, |turn_id, item_id| {
+        sage_acp_store::store::service_queries::visible_text_item_payload(
+            &connection,
+            project_id.as_str(),
+            turn_id,
+            item_id,
+        )
+    })?;
     if roots.is_empty() || roots.len() > 8 {
         return Err(internal_error());
     }
@@ -177,7 +184,7 @@ fn validate_attached_context(
                 message: safe_message("Attached context belongs to a different project or Chat."),
             });
         }
-        let snapshot = sage_acp_service::service::verify_current_owner(
+        let snapshot = sage_acp_store::store::service_queries::verify_diff_snapshot_owner(
             &connection,
             expected_revision,
             reference,

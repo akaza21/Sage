@@ -65,12 +65,11 @@ pub(crate) use permission::tests::support::{
 mod session;
 mod session_close;
 pub use permission::PermissionDecisionIntent;
-pub mod file_rewind;
-mod file_snapshot;
-pub use file_snapshot::verify_current_owner;
 pub mod catalog_capabilities;
 mod chat_fork;
 mod child_transcript;
+pub mod file_rewind;
+mod file_snapshot;
 mod goal;
 pub mod handoff_context;
 mod harness_access;

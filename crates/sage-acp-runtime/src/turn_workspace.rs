@@ -17,7 +17,7 @@ mod background;
 mod capture;
 mod edit_scope;
 mod shell_classify;
-pub use edit_scope::{TurnUntrackedEditScope, turn_untracked_edit_scope};
+pub use edit_scope::{TurnUntrackedEditScope, classify_edit_scope, turn_untracked_edit_scope};
 mod directory;
 mod history;
 mod ledger;
@@ -39,13 +39,16 @@ pub use capture::{
     BaselineCapture, capture_after, capture_uncached_baseline, try_capture_cached_baseline,
 };
 pub(crate) use ledger::publish_baseline;
-pub use ledger::{forget_unprepared, load, publish_baseline_failure, remember, remember_pending};
+pub use ledger::{
+    forget_unprepared, load, publish_baseline_failure, remember, remember_pending,
+    turn_workspace_changes,
+};
 pub use sage_acp_store::store::workspace_settle::invalidate_active;
 #[cfg(test)]
 pub(crate) use sage_acp_store::store::workspace_settle::settle_terminal;
-#[cfg(test)]
-pub(crate) use terminal_capture::freeze_session_for_test;
 pub use terminal_capture::prepare_terminal;
+#[cfg(test)]
+pub(crate) use terminal_capture::test_support::freeze_session_for_test;
 pub(crate) use terminal_capture::{discard_rejected_staging, needs_terminal_capture};
 
 #[cfg(any(test, feature = "test-support"))]

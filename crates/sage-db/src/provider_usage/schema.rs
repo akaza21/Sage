@@ -3,7 +3,8 @@ use std::path::Path;
 use rusqlite::Connection;
 use sage_core::error::AppResult;
 
-use crate::{error::SqliteResultExt, files::reject_path_alias};
+use crate::error::SqliteResultExt;
+use sage_core::files::reject_path_alias;
 
 const SCHEMA_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS harness_quota_snapshots (

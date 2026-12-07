@@ -8,7 +8,7 @@ use tauri::{AppHandle, State, Webview};
 use windows_core::BOOL;
 
 use super::BrowserState;
-use sage_browser::admission::admit_url;
+use sage_core::browser_url::admit_url;
 
 #[cfg(windows)]
 mod commit;

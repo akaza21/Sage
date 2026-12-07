@@ -1,4 +1,3 @@
-pub mod admission;
 pub mod annotate;
 pub mod attachment;
 mod bounds;
@@ -17,7 +16,6 @@ pub mod navigation;
 pub mod passwords;
 pub mod pause;
 pub mod permission;
-pub mod pinned_apps;
 mod pinned_error;
 pub mod popup_settle;
 mod redact;
@@ -38,7 +36,7 @@ pub use contract::{
 pub(crate) use contract::{validate_request, validate_result};
 pub use error::{
     AttachmentError, BrowsingHistoryError, DeviceAdmitError, DownloadError, ElementError,
-    NavigationError, PageCaptureError, PinnedAppError, PopupSettleError, SitePermissionError,
+    NavigationError, PageCaptureError, PopupSettleError, SitePermissionError,
     SitePermissionStoreError, TeardownError,
 };
 pub use pinned_error::PinnedAppCallError;

@@ -7,7 +7,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use sage_core::time::now_millis;
 use url::Url;
 
-use crate::error::PinnedAppError;
+use super::PinnedAppError;
 
 use super::types::{
     MAX_KEEP_ALIVE, MAX_PINNED_APPS, PinnedAppAccess, PinnedAppIconKind, PinnedAppPatch,

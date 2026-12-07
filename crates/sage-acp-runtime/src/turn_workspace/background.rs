@@ -60,18 +60,16 @@ pub fn publish_captured_baseline(
     key: &str,
     captured: BaselineCapture,
 ) {
-    let conn = database.connection();
     let result = match captured {
         BaselineCapture::Captured(mark) => {
-            super::publish_baseline(&conn, session, key, Some(*mark))
+            super::publish_baseline(database, session, key, Some(*mark))
         }
-        BaselineCapture::Unsupported => super::publish_baseline(&conn, session, key, None),
-        BaselineCapture::Failed => super::publish_baseline_failure(&conn, session, key),
+        BaselineCapture::Unsupported => super::publish_baseline(database, session, key, None),
+        BaselineCapture::Failed => super::publish_baseline_failure(database, session, key),
     };
-    drop(conn);
     if let Err(error) = result {
         tracing::warn!(?error, "Workspace baseline was not saved");
-        let _ = super::forget_unprepared(&database.connection(), session, key);
+        let _ = super::forget_unprepared(database, session, key);
     }
 }
 

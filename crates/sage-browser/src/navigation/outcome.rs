@@ -1,4 +1,4 @@
-use crate::admission::admit_url;
+use sage_core::browser_url::admit_url;
 
 pub const WEB_ERROR_UNKNOWN: i32 = 0;
 pub const WEB_ERROR_OPERATION_CANCELED: i32 = 14;

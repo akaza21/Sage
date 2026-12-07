@@ -138,9 +138,15 @@ fn load(
     images
         .iter()
         .map(|image| {
-            sage_images::verify_image_reference(&connection, root, project_id, chat_id, image)
-                .map(|bytes| (image.media_type, bytes))
-                .map_err(|_| gone())
+            sage_workbench_store::image_artifacts::verify_image_reference(
+                &connection,
+                root,
+                project_id,
+                chat_id,
+                image,
+            )
+            .map(|bytes| (image.media_type, bytes))
+            .map_err(|_| gone())
         })
         .collect()
 }
@@ -216,7 +222,7 @@ pub(super) fn retire(
         return;
     };
     let ids: Vec<&str> = artifact_ids.iter().map(String::as_str).collect();
-    let _ = sage_images::retire_sent_images(
+    let _ = sage_workbench_store::image_artifacts::retire_sent_images(
         &state.database.connection(),
         root,
         project_id.as_str(),

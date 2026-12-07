@@ -2,7 +2,7 @@ use super::AcpService;
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 use sage_acp_store::store::StoreError;
 pub use sage_acp_store::store::renderer_recreation::RendererRecreationNativeSnapshot;
-use sage_db::Connection;
+use sage_db::database::PinnedReader;
 
 #[derive(Debug, Clone, Copy)]
 pub struct RendererRecreationUsage {
@@ -18,12 +18,7 @@ impl AcpService {
         chat_id: &SageChatId,
     ) -> Result<RendererRecreationNativeSnapshot, StoreError> {
         let usage = self.renderer_recreation_usage();
-        self.renderer_recreation_snapshot_on(
-            &self.database.connection(),
-            project_id,
-            chat_id,
-            usage,
-        )
+        self.renderer_recreation_snapshot_on(None, project_id, chat_id, usage)
     }
 
     pub fn renderer_recreation_usage(&self) -> RendererRecreationUsage {
@@ -38,18 +33,24 @@ impl AcpService {
 
     pub fn renderer_recreation_snapshot_on(
         &self,
-        connection: &Connection,
+        pinned: Option<&PinnedReader>,
         project_id: &SageProjectId,
         chat_id: &SageChatId,
         usage: RendererRecreationUsage,
     ) -> Result<RendererRecreationNativeSnapshot, StoreError> {
-        RendererRecreationNativeSnapshot::capture(
-            connection,
-            project_id,
-            chat_id,
-            usage.runtime_slot_active,
-            usage.live_trees,
-            usage.live_descendants,
-        )
+        let capture = |connection: &_| {
+            RendererRecreationNativeSnapshot::capture(
+                connection,
+                project_id,
+                chat_id,
+                usage.runtime_slot_active,
+                usage.live_trees,
+                usage.live_descendants,
+            )
+        };
+        match pinned {
+            Some(reader) => capture(&**reader),
+            None => capture(&*self.database.connection()),
+        }
     }
 }

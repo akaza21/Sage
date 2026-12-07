@@ -52,12 +52,12 @@ pub(crate) mod virtual_pool;
 mod visibility;
 
 #[cfg(test)]
-use sage_browser::admission::MAX_BROWSER_URL_BYTES;
-use sage_browser::admission::admit_url;
-#[cfg(test)]
 use sage_browser::history::MAX_BROWSER_HISTORY;
 use sage_browser::navigation::TabNavigation;
 use sage_browser::teardown::{MAX_BROWSER_TABS, TeardownQuarantine};
+#[cfg(test)]
+use sage_core::browser_url::MAX_BROWSER_URL_BYTES;
+use sage_core::browser_url::admit_url;
 #[cfg(test)]
 mod clear_conformance_tests;
 #[cfg(test)]

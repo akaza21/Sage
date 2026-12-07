@@ -36,8 +36,8 @@ fn agent_wrote_a_file() -> Rewind {
     let service = AcpService::new(fixture.database.clone()).unwrap();
     fixture.run();
     fixture.turn(TURN, 0);
-    let root = crate::service::project_roots::root_records(
-        &fixture.database.connection(),
+    let root = sage_workbench_store::project_registry::ProjectRegistryStore::root_records(
+        &fixture.database,
         fixture.project.as_str(),
     )
     .unwrap()

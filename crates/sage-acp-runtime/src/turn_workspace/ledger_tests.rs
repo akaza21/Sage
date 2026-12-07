@@ -1,6 +1,6 @@
 use super::*;
 use crate::turn_workspace::{capture, freeze_session_for_test, invalidate_active, settle_terminal};
-use rusqlite::params;
+use rusqlite::{Connection, params};
 use sage_acp_store::store::workspace_settle::MAX_ACTIVE_BASELINES;
 use sage_core::limits::LIMITS;
 
@@ -32,6 +32,86 @@ fn connection(path: &Path) -> Connection {
             .unwrap();
     }
     connection
+}
+
+fn remember(
+    connection: &mut Connection,
+    session: &str,
+    key: &str,
+    root_id: &str,
+    root: &Path,
+    mark: Option<WorkspaceMark>,
+) -> Result<bool, StoreError> {
+    workspace_settle::remember_serialized(
+        connection,
+        session,
+        key,
+        root_id,
+        root,
+        baseline_json(mark),
+    )
+}
+
+fn remember_pending(
+    connection: &mut Connection,
+    session: &str,
+    key: &str,
+    root_id: &str,
+    root: &Path,
+) -> Result<bool, StoreError> {
+    workspace_settle::remember_serialized(
+        connection,
+        session,
+        key,
+        root_id,
+        root,
+        Some(crate::turn_workspace::PENDING_BASELINE_JSON.to_owned()),
+    )
+}
+
+fn publish_baseline(
+    connection: &Connection,
+    session: &str,
+    key: &str,
+    mark: Option<WorkspaceMark>,
+) -> Result<(), StoreError> {
+    workspace_settle::publish_baseline_serialized(
+        connection,
+        session,
+        key,
+        baseline_json(mark),
+        crate::turn_workspace::FAILED_BASELINE_JSON,
+    )
+}
+
+fn publish_baseline_failure(
+    connection: &Connection,
+    session: &str,
+    key: &str,
+) -> Result<(), StoreError> {
+    workspace_settle::publish_baseline_failure(
+        connection,
+        session,
+        key,
+        crate::turn_workspace::FAILED_BASELINE_JSON,
+    )
+}
+
+fn forget_unprepared(
+    connection: &Connection,
+    session: &str,
+    key: &str,
+) -> Result<bool, StoreError> {
+    workspace_settle::forget_unprepared(connection, session, key)
+}
+
+fn load(
+    connection: &Connection,
+    session: &str,
+    key: &str,
+    root_id: &str,
+) -> Result<TurnWorkspaceChanges, StoreError> {
+    workspace_settle::load_workspace_changes(connection, session, key, root_id)
 }
 
 fn root() -> std::path::PathBuf {

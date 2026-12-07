@@ -35,8 +35,24 @@ impl AcpService {
     ) -> Result<ChildTranscriptRead, ChildTranscriptReadError> {
         let (native, stored, running) = {
             let connection = self.database.connection();
-            let native = observed_protocol(&connection, &scope)?;
-            let stored = stores_children(&connection, &scope)?;
+            let native = observed_protocol(
+                sage_acp_store::store::queries::session_capabilities_json(
+                    &connection,
+                    scope.owner.session_id.as_str(),
+                    scope.owner.project_id.as_str(),
+                    scope.owner.chat_id.as_str(),
+                )
+                .map_err(|_| ChildTranscriptReadError::RecoveryRequired)?,
+            )?;
+            let stored = stores_children(
+                sage_acp_store::store::service_queries::session_binding_id_scoped(
+                    &connection,
+                    scope.owner.session_id.as_str(),
+                    scope.owner.project_id.as_str(),
+                    scope.owner.chat_id.as_str(),
+                )
+                .map_err(|_| ChildTranscriptReadError::RecoveryRequired)?,
+            );
             let running = match verify_current_binding(&connection, &scope) {
                 Ok(()) => true,
                 Err(ChildTranscriptStoreError::Stale) => false,
@@ -114,37 +130,17 @@ impl AcpService {
     }
 }
 
-fn stores_children(
-    connection: &sage_db::Connection,
-    scope: &ChildTranscriptScope,
-) -> Result<bool, ChildTranscriptReadError> {
-    let binding = sage_acp_store::store::service_queries::session_binding_id_scoped(
-        connection,
-        scope.owner.session_id.as_str(),
-        scope.owner.project_id.as_str(),
-        scope.owner.chat_id.as_str(),
-    )
-    .map_err(|_| ChildTranscriptReadError::RecoveryRequired)?;
-    Ok(matches!(
+fn stores_children(binding: Option<String>) -> bool {
+    matches!(
         binding.as_deref(),
         Some(
             sage_binding_claude::sdk::CLAUDE_SDK_BINDING_ID
                 | sage_binding_acp::ANTIGRAVITY_BINDING_ID
         )
-    ))
+    )
 }
 
-fn observed_protocol(
-    connection: &sage_db::Connection,
-    scope: &ChildTranscriptScope,
-) -> Result<bool, ChildTranscriptReadError> {
-    let encoded = sage_acp_store::store::queries::session_capabilities_json(
-        connection,
-        scope.owner.session_id.as_str(),
-        scope.owner.project_id.as_str(),
-        scope.owner.chat_id.as_str(),
-    )
-    .map_err(|_| ChildTranscriptReadError::RecoveryRequired)?;
+fn observed_protocol(encoded: Option<String>) -> Result<bool, ChildTranscriptReadError> {
     let Some(encoded) = encoded else {
         return Ok(false);
     };

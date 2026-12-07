@@ -29,36 +29,28 @@ impl From<QuoteSourceMismatch> for super::ipc::AcpIpcError {
     }
 }
 
-pub fn validate_quote_sources(
-    connection: &sage_db::Connection,
-    project_id: &sage_acp_protocol::contract::SageProjectId,
+pub fn validate_quote_sources<E>(
     contexts: &AttachedContexts,
+    mut source_payload: impl FnMut(&str, &str) -> Result<Option<String>, E>,
 ) -> Result<(), QuoteSourceMismatch> {
     contexts
         .as_slice()
         .iter()
         .try_for_each(|context| match context {
             super::attached_context::AttachedContext::TranscriptQuote(quote) => {
-                validate_quote_source(connection, project_id.as_str(), quote)
+                let payload = source_payload(&quote.source_turn_id, &quote.source_item_id)
+                    .map_err(|_| QuoteSourceMismatch)?;
+                validate_quote_payload(payload.as_deref(), quote)
             }
             _ => Ok(()),
         })
 }
 
-pub(crate) fn validate_quote_source(
-    connection: &sage_db::Connection,
-    project_id: &str,
+pub(crate) fn validate_quote_payload(
+    payload: Option<&str>,
     quote: &TranscriptQuoteContext,
 ) -> Result<(), QuoteSourceMismatch> {
-    let payload = sage_acp_store::store::service_queries::visible_text_item_payload(
-        connection,
-        project_id,
-        &quote.source_turn_id,
-        &quote.source_item_id,
-    )
-    .map_err(|_| QuoteSourceMismatch)?;
     let text = payload
-        .as_deref()
         .and_then(assistant_text)
         .ok_or(QuoteSourceMismatch)?;
     let length = text.encode_utf16().count() as u64;
@@ -298,6 +290,21 @@ mod tests {
                 "{text:?} / {comment:?}"
             );
         }
+    }
+
+    fn validate_quote_source(
+        connection: &rusqlite::Connection,
+        project_id: &str,
+        quote: &TranscriptQuoteContext,
+    ) -> Result<(), QuoteSourceMismatch> {
+        let payload = sage_acp_store::store::service_queries::visible_text_item_payload(
+            connection,
+            project_id,
+            &quote.source_turn_id,
+            &quote.source_item_id,
+        )
+        .map_err(|_| QuoteSourceMismatch)?;
+        validate_quote_payload(payload.as_deref(), quote)
     }
 
     #[test]

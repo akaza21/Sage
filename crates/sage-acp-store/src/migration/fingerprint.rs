@@ -18,7 +18,7 @@ use sage_core::error::{AppError, AppResult};
 pub(super) use super::file_artifact::{FileFingerprint, file_fingerprint, open_read_only};
 
 pub(super) const V10_LEGACY_SESSION_EVENTS: &str = "CREATE TABLE session_events (\n  id TEXT PRIMARY KEY,\n  session_id TEXT NOT NULL REFERENCES agent_sessions(id) ON DELETE CASCADE,\n  sequence INTEGER NOT NULL,\n  kind TEXT NOT NULL,\n  payload_json TEXT NOT NULL,\n  created_at INTEGER NOT NULL,\n  UNIQUE (session_id, sequence)\n) STRICT;\nCREATE INDEX idx_session_events_order\n  ON session_events(session_id, sequence);";
-const MAX_SCHEMA_VERSION: usize = super::delegation_and_limits::VERSION as usize;
+const MAX_SCHEMA_VERSION: usize = super::item_updated_index::VERSION as usize;
 const MAX_SCHEMA_OBJECTS: usize = 192;
 const MAX_SCHEMA_BYTES: usize = 1_048_576;
 const MAX_COLUMNS: usize = 128;
@@ -94,15 +94,16 @@ pub(super) enum SchemaClass {
     /// ceilings and `delegated_subthreads`; its version lives in
     /// `delegation_and_limits::VERSION`.
     CurrentDelegationAndLimits,
+    CurrentItemUpdatedIndex,
 }
 
-pub(super) const CURRENT_SCHEMA_CLASS: SchemaClass = SchemaClass::CurrentDelegationAndLimits;
+pub(super) const CURRENT_SCHEMA_CLASS: SchemaClass = SchemaClass::CurrentItemUpdatedIndex;
 
 #[cfg(any(test, feature = "test-support"))]
 pub(super) const CURRENT_SCHEMA: SchemaClass = CURRENT_SCHEMA_CLASS;
 
 #[cfg(any(test, feature = "test-support"))]
-pub const CURRENT_SCHEMA_VERSION: u32 = super::delegation_and_limits::VERSION;
+pub const CURRENT_SCHEMA_VERSION: u32 = super::item_updated_index::VERSION;
 
 impl SchemaClass {
     /// Every schema from v18 on, which opens and verifies in place: the
@@ -132,7 +133,7 @@ pub(super) struct DatabaseFingerprint {
 }
 
 pub(super) fn classify_path(path: &Path) -> AppResult<SchemaClass> {
-    sage_db::files::reject_path_alias(path)?;
+    sage_core::files::reject_path_alias(path)?;
     if !path.exists() || std::fs::metadata(path)?.len() == 0 {
         return Ok(SchemaClass::Fresh);
     }

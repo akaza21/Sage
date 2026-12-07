@@ -2,7 +2,7 @@ use std::{fs, path::PathBuf};
 
 use rusqlite::Connection;
 use sage_core::error::AppResult;
-use sage_db::files::{reject_path_alias, remove_synced};
+use sage_core::files::{reject_path_alias, remove_synced};
 use sha2::{Digest, Sha256};
 
 use super::super::{
@@ -121,7 +121,7 @@ fn claim_directory(directory: &std::path::Path) -> AppResult<()> {
         Err(error) => return Err(error.into()),
     }
     fs::create_dir(&owner)?;
-    sage_db::files::sync_parent(&owner)?;
+    sage_core::files::sync_parent(&owner)?;
     Ok(())
 }
 

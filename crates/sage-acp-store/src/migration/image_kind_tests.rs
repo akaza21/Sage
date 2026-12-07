@@ -19,6 +19,20 @@ fn item_objects(connection: &Connection) -> Vec<(String, String)> {
         .collect::<Result<_, _>>().unwrap()
 }
 
+fn upgraded_item_objects(connection: &Connection) -> Vec<(String, String)> {
+    let mut objects = item_objects(connection);
+    let updated = objects
+        .iter()
+        .position(|(name, _)| name == "idx_items_project_updated")
+        .expect("migration 038 adds the item updated index");
+    assert_eq!(
+        objects.remove(updated).1,
+        "CREATE INDEX idx_items_project_updated
+  ON items(project_id, updated_at)"
+    );
+    objects
+}
+
 fn item_rows(connection: &Connection) -> Vec<(String, String, String, i64)> {
     connection
         .prepare("SELECT id,payload_json,payload_digest,payload_bytes FROM items ORDER BY id")
@@ -47,7 +61,7 @@ fn populated_v17_image_upgrade_preserves_rows_objects_and_original_backup() {
         crate::migration::fingerprint::CURRENT_SCHEMA
     );
     assert_eq!(item_rows(&upgraded), rows);
-    assert_eq!(item_objects(&upgraded), objects);
+    assert_eq!(upgraded_item_objects(&upgraded), objects);
     let foreign_keys: bool = upgraded
         .pragma_query_value(None, "foreign_keys", |row| row.get(0))
         .unwrap();
@@ -201,7 +215,7 @@ fn v16_image_upgrade_retains_earlier_backup_and_pins_a_new_original_schema_copy(
         crate::migration::fingerprint::CURRENT_SCHEMA
     );
     assert_eq!(item_rows(&upgraded), rows);
-    assert_eq!(item_objects(&upgraded), objects);
+    assert_eq!(upgraded_item_objects(&upgraded), objects);
     assert_eq!(file_fingerprint(&paths.backup_final).unwrap(), earlier_file);
     assert_eq!(fs::read(&paths.manifest_final).unwrap(), earlier_manifest);
     assert_eq!(

@@ -1,4 +1,4 @@
-use sage_db::Connection;
+use sage_db::database::Database;
 use tauri::State;
 
 use crate::state::AppState;
@@ -39,12 +39,7 @@ pub(crate) async fn get_background_task_output(
     };
     let database = state.database.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        read_output(
-            &database.connection(),
-            &owner,
-            &request.task_id,
-            request.cursor,
-        )
+        read_output(&database, &owner, &request.task_id, request.cursor)
     })
     .await
     .map_err(|_| internal_error())?
@@ -64,49 +59,53 @@ fn unavailable() -> AcpIpcError {
 }
 
 pub(crate) fn read_output(
-    connection: &Connection,
+    database: &Database,
     owner: &RuntimeOwner,
     task: &str,
     cursor: u64,
 ) -> Result<OutputChunk, OutputReadError> {
-    let session = sage_acp_store::store::queries::background_output_session(connection, owner)
-        .map_err(|_| OutputReadError::Unknown)?;
-    let Some((external, capabilities)) = session else {
-        return Err(OutputReadError::Unknown);
-    };
-    let negotiated = serde_json::from_str::<serde_json::Value>(&capabilities)
+    let (external, activity) = {
+        let connection = database.connection();
+        let session = sage_acp_store::store::queries::background_output_session(&connection, owner)
+            .map_err(|_| OutputReadError::Unknown)?;
+        let Some((external, capabilities)) = session else {
+            return Err(OutputReadError::Unknown);
+        };
+        let negotiated = serde_json::from_str::<serde_json::Value>(&capabilities)
+            .ok()
+            .and_then(|value| value.get("backgroundTaskOutputRead")?.as_bool())
+            == Some(true);
+        if !negotiated {
+            return Err(OutputReadError::Unknown);
+        }
+        let activity = sage_acp_store::store::session_surface::activity_id(
+            &connection,
+            owner.project_id.as_str(),
+            owner.chat_id.as_str(),
+            owner.session_id.as_str(),
+            task,
+        )
         .ok()
-        .and_then(|value| value.get("backgroundTaskOutputRead")?.as_bool())
-        == Some(true);
-    if !negotiated {
-        return Err(OutputReadError::Unknown);
-    }
-    let activity = sage_acp_store::store::session_surface::activity_id(
-        connection,
-        owner.project_id.as_str(),
-        owner.chat_id.as_str(),
-        owner.session_id.as_str(),
-        task,
-    )
-    .ok()
-    .flatten();
+        .flatten();
+        (external, activity)
+    };
     let task = activity.as_ref().map_or(task, |id| id.as_str());
     match source(&external, task).ok_or(OutputReadError::Unknown)? {
         OutputSource::File { path, identity } => read_file(&path, identity, cursor),
         OutputSource::CommandItem { external_item_id } => {
-            let output = command_output(connection, owner, &external_item_id)?;
+            let output = command_output(database, owner, &external_item_id)?;
             Ok(read_text(&output, cursor))
         }
     }
 }
 
 fn command_output(
-    connection: &Connection,
+    database: &Database,
     owner: &RuntimeOwner,
     external_item_id: &str,
 ) -> Result<String, OutputReadError> {
     let encoded = sage_acp_store::store::queries::background_output_tool_payload(
-        connection,
+        &database.connection(),
         owner,
         external_item_id,
     )
