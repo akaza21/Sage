@@ -1,5 +1,6 @@
 use std::{
     fs,
+    io::Write,
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -37,6 +38,21 @@ impl TempDir {
 impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+struct ProjectIndexGuard(String);
+
+impl ProjectIndexGuard {
+    fn new(project_id: String) -> Self {
+        path_index::focus_project(&project_id);
+        Self(project_id)
+    }
+}
+
+impl Drop for ProjectIndexGuard {
+    fn drop(&mut self) {
+        path_index::forget_project(&self.0);
     }
 }
 
@@ -115,7 +131,7 @@ fn quick_open_first_result_p95_stays_within_budget() {
         global_excludes: None,
     };
 
-    path_index::focus_project(&project_id);
+    let _index_guard = ProjectIndexGuard::new(project_id.clone());
     let ticket = path_index::ticket();
 
     let warmup = path_index::query::run(
@@ -170,7 +186,7 @@ fn quick_open_first_result_p95_stays_within_budget() {
         samples_ms.push(elapsed_ms);
     }
 
-    path_index::forget_project(&project_id);
+    drop(_index_guard);
 
     let p95_ms = percentile_95(&samples_ms);
     assert!(
@@ -224,7 +240,7 @@ fn search_first_batch_p95_stays_within_budget() {
         Some(expected_matches)
     );
 
-    let iterations = 15;
+    let iterations = 20;
     let mut samples_ms = Vec::with_capacity(iterations);
     for _ in 0..iterations {
         let started = Instant::now();
@@ -245,8 +261,114 @@ fn search_first_batch_p95_stays_within_budget() {
     );
 }
 
+struct HarnessOptions {
+    list: bool,
+    ignored: bool,
+    exact: bool,
+    filters: Vec<String>,
+    skips: Vec<String>,
+}
+
+fn parse_harness_options(args: impl IntoIterator<Item = String>) -> HarnessOptions {
+    let mut opts = HarnessOptions {
+        list: false,
+        ignored: false,
+        exact: false,
+        filters: Vec::new(),
+        skips: Vec::new(),
+    };
+    let mut iter = args.into_iter();
+    let mut after_double_dash = false;
+    while let Some(arg) = iter.next() {
+        if after_double_dash {
+            opts.filters.push(arg);
+            continue;
+        }
+        if arg == "--" {
+            after_double_dash = true;
+            continue;
+        }
+        if arg == "--list" {
+            opts.list = true;
+        } else if arg == "--ignored" {
+            opts.ignored = true;
+        } else if arg == "--exact" {
+            opts.exact = true;
+        } else if let Some(skip) = arg.strip_prefix("--skip=") {
+            opts.skips.push(skip.to_owned());
+        } else if arg == "--skip" {
+            if let Some(skip) = iter.next() {
+                opts.skips.push(skip);
+            }
+        } else if matches!(
+            arg.as_str(),
+            "--format" | "--test-threads" | "--color" | "--logfile" | "--shuffle-seed" | "-Z"
+        ) {
+            let _ = iter.next();
+        } else if arg.starts_with('-') {
+            continue;
+        } else {
+            opts.filters.push(arg);
+        }
+    }
+    opts
+}
+
+fn matches_pattern(name: &str, pattern: &str, exact: bool) -> bool {
+    if exact {
+        name == pattern
+    } else {
+        name.contains(pattern)
+    }
+}
+
+fn test_selected(name: &str, opts: &HarnessOptions) -> bool {
+    let included = opts.filters.is_empty()
+        || opts
+            .filters
+            .iter()
+            .any(|filter| matches_pattern(name, filter, opts.exact));
+    let skipped = opts
+        .skips
+        .iter()
+        .any(|skip| matches_pattern(name, skip, opts.exact));
+    included && !skipped
+}
+
 fn main() {
     run_stdio_helper_if_requested();
-    quick_open_first_result_p95_stays_within_budget();
-    search_first_batch_p95_stays_within_budget();
+    let opts = parse_harness_options(std::env::args().skip(1));
+    let tests: [(&str, fn()); 2] = [
+        (
+            "quick_open_first_result_p95_stays_within_budget",
+            quick_open_first_result_p95_stays_within_budget,
+        ),
+        (
+            "search_first_batch_p95_stays_within_budget",
+            search_first_batch_p95_stays_within_budget,
+        ),
+    ];
+
+    if opts.list {
+        if opts.ignored {
+            return;
+        }
+        let mut stdout = std::io::stdout().lock();
+        for (name, _) in tests {
+            if test_selected(name, &opts) {
+                writeln!(stdout, "{name}: test").expect("write test listing");
+            }
+        }
+        return;
+    }
+
+    if opts.ignored {
+        return;
+    }
+
+    for (name, test_fn) in tests {
+        if test_selected(name, &opts) {
+            test_fn();
+        }
+    }
 }

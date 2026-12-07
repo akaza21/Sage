@@ -7,6 +7,7 @@ use std::{
 
 use sage_git::status;
 use sage_workspace::Workspace;
+use serde_json::Value;
 use uuid::Uuid;
 
 struct TempDir(PathBuf);
@@ -37,33 +38,12 @@ fn read_runtime_budget_ms(key: &str) -> f64 {
         .join("performance")
         .join("budgets.json");
     let raw = fs::read_to_string(&budget_path).expect("read docs/performance/budgets.json");
-    let runtime_pos = raw
-        .find("\"runtime\"")
-        .expect("runtime section in budgets.json");
-    let after_runtime = &raw[runtime_pos..];
-    let open_brace = after_runtime
-        .find('{')
-        .expect("opening brace for runtime section");
-    let close_brace = after_runtime[open_brace..]
-        .find('}')
-        .expect("closing brace for runtime section");
-    let runtime_block = &after_runtime[open_brace..open_brace + close_brace + 1];
-    let needle = format!("\"{key}\"");
-    let key_pos = runtime_block
-        .find(&needle)
-        .unwrap_or_else(|| panic!("missing runtime.{key} in budgets.json"));
-    let after_colon = runtime_block[key_pos + needle.len()..]
-        .split_once(':')
-        .expect("colon after runtime key")
-        .1
-        .trim_start();
-    let numeric: String = after_colon
-        .chars()
-        .take_while(|ch| ch.is_ascii_digit() || *ch == '.')
-        .collect();
-    let value: f64 = numeric
-        .parse()
-        .unwrap_or_else(|_| panic!("invalid numeric value for runtime.{key}: {numeric:?}"));
+    let parsed: Value = serde_json::from_str(&raw).expect("parse budgets.json");
+    let value = parsed
+        .get("runtime")
+        .and_then(|runtime| runtime.get(key))
+        .and_then(Value::as_f64)
+        .unwrap_or_else(|| panic!("missing numeric runtime.{key} in budgets.json"));
     assert!(
         value.is_finite() && value > 0.0,
         "runtime.{key} must be positive"
@@ -72,7 +52,19 @@ fn read_runtime_budget_ms(key: &str) -> f64 {
 }
 
 fn run_fixture_git(root: &Path, args: &[&str]) {
-    let output = Command::new("git")
+    let mut command = Command::new("git");
+    for name in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_CONFIG_GLOBAL",
+        "GIT_CONFIG_SYSTEM",
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_CONFIG_COUNT",
+    ] {
+        command.env_remove(name);
+    }
+    let output = command
         .arg("-C")
         .arg(root)
         .args(args)
@@ -154,7 +146,7 @@ fn git_status_refresh_p95_stays_within_budget() {
     assert_eq!(warmup.state, "repository");
     assert_eq!(warmup.changes.len(), 8);
 
-    let iterations = 15;
+    let iterations = 20;
     let mut samples_ms = Vec::with_capacity(iterations);
     for _ in 0..iterations {
         let started = Instant::now();

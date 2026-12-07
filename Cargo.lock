@@ -3355,8 +3355,6 @@ name = "sage-acp-service"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
- "libc",
- "regex",
  "rusqlite",
  "sage-acp-core",
  "sage-acp-protocol",
@@ -3601,6 +3599,7 @@ dependencies = [
  "sage-test-support",
  "sage-workspace",
  "serde",
+ "serde_json",
  "sha2",
  "tokio",
  "url",

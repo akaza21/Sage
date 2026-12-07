@@ -603,3 +603,88 @@ test("app-smoke CLI exits 0 on within-budget metrics and 1 on over-budget metric
     [...RUNTIME_BUDGET_KEYS].sort(),
   );
 });
+
+test("app-smoke CLI fails closed on malformed, empty, partial, missing, or omitted --metrics", async (t) => {
+  const budgets = loadRuntimeBudgets();
+  const scratch = mkdtempSync(resolve(tmpdir(), "sage-smoke-metrics-fail-"));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+
+  const noMetricsRun = await runSmoke(t, ["--metrics-only"]);
+  assert.equal(noMetricsRun.code, 1);
+  assert.match(
+    noMetricsRun.summary.fatal,
+    /--metrics-only requires --metrics/u,
+  );
+
+  const emptyFlagRun = await runSmoke(t, ["--metrics=", "--metrics-only"]);
+  assert.equal(emptyFlagRun.code, 1);
+  assert.match(emptyFlagRun.summary.fatal, /--metrics requires/u);
+
+  const missingFileRun = await runSmoke(t, [
+    `--metrics=${resolve(scratch, "does-not-exist.json")}`,
+    "--metrics-only",
+  ]);
+  assert.equal(missingFileRun.code, 1);
+  assert.equal(typeof missingFileRun.summary.fatal, "string");
+
+  const emptyFilePath = resolve(scratch, "empty-file.json");
+  writeFileSync(emptyFilePath, "   \n");
+  const emptyFileRun = await runSmoke(t, [
+    `--metrics=${emptyFilePath}`,
+    "--metrics-only",
+  ]);
+  assert.equal(emptyFileRun.code, 1);
+  assert.match(emptyFileRun.summary.fatal, /metrics file is empty/u);
+
+  const malformedPath = resolve(scratch, "malformed.json");
+  writeFileSync(malformedPath, "{not valid json");
+  const malformedRun = await runSmoke(t, [
+    `--metrics=${malformedPath}`,
+    "--metrics-only",
+  ]);
+  assert.equal(malformedRun.code, 1);
+  assert.equal(typeof malformedRun.summary.fatal, "string");
+
+  const arrayPath = resolve(scratch, "array.json");
+  writeFileSync(arrayPath, "[]");
+  const arrayRun = await runSmoke(t, [
+    `--metrics=${arrayPath}`,
+    "--metrics-only",
+  ]);
+  assert.equal(arrayRun.code, 1);
+  assert.match(arrayRun.summary.fatal, /non-null JSON object/u);
+
+  const emptyObjectPath = resolve(scratch, "empty-object.json");
+  writeFileSync(emptyObjectPath, "{}");
+  const emptyObjectRun = await runSmoke(t, [
+    `--metrics=${emptyObjectPath}`,
+    "--metrics-only",
+  ]);
+  assert.equal(emptyObjectRun.code, 1);
+  assert.equal(emptyObjectRun.summary.fatal, null);
+  assert.deepEqual(
+    emptyObjectRun.summary.budgetViolations.map((entry) => entry.key).sort(),
+    [...RUNTIME_BUDGET_KEYS].sort(),
+  );
+
+  const partialPath = resolve(scratch, "partial.json");
+  writeFileSync(
+    partialPath,
+    JSON.stringify({
+      backgroundHostRssP95Mb: budgets.backgroundHostRssP95Mb - 1,
+      warmWindowP50Ms: budgets.warmWindowP50Ms - 10,
+    }),
+  );
+  const partialRun = await runSmoke(t, [
+    `--metrics=${partialPath}`,
+    "--metrics-only",
+  ]);
+  assert.equal(partialRun.code, 1);
+  assert.equal(partialRun.summary.fatal, null);
+  assert.deepEqual(
+    partialRun.summary.budgetViolations.map((entry) => entry.key).sort(),
+    RUNTIME_BUDGET_KEYS.filter(
+      (key) => key !== "backgroundHostRssP95Mb" && key !== "warmWindowP50Ms",
+    ).sort(),
+  );
+});

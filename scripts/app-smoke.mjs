@@ -107,6 +107,15 @@ export function evaluateRuntimeBudgets(
   budgets = loadRuntimeBudgets(),
   { requireAll = false } = {},
 ) {
+  if (
+    !measurements ||
+    typeof measurements !== "object" ||
+    Array.isArray(measurements)
+  ) {
+    throw new Error(
+      "runtime budget measurements must be a non-null JSON object",
+    );
+  }
   const checked = {};
   const violations = [];
   for (const spec of RUNTIME_BUDGET_SPECS) {
@@ -157,13 +166,16 @@ export function evaluateRuntimeBudgets(
 }
 
 async function runCli() {
-  const require = createRequire(import.meta.url);
-  const { chromium } = require("playwright");
-
   const args = process.argv.slice(2);
-  const flag = (name) =>
-    args.find((a) => a.startsWith(`--${name}=`))?.split("=")[1];
+  const flag = (name) => {
+    const prefix = `--${name}=`;
+    const match = args.find((a) => a.startsWith(prefix));
+    return match === undefined ? undefined : match.slice(prefix.length);
+  };
   const strict = args.includes("--strict");
+  const hasMetricsFlag = args.some(
+    (a) => a === "--metrics" || a.startsWith("--metrics="),
+  );
   const metricsPath = flag("metrics");
   const metricsOnly = args.includes("--metrics-only");
   const budgetsPath = flag("budgets")
@@ -370,14 +382,26 @@ async function runCli() {
   let settled;
   let budgetEvaluation = null;
   try {
+    if (hasMetricsFlag && (!metricsPath || metricsPath.trim().length === 0)) {
+      throw new Error("--metrics requires a non-empty file path");
+    }
+    if (metricsOnly && !hasMetricsFlag) {
+      throw new Error("--metrics-only requires --metrics=<path>");
+    }
     if (metricsPath) {
-      const metrics = JSON.parse(
-        readFileSync(resolve(repo, metricsPath), "utf8"),
-      );
+      const rawMetrics = readFileSync(resolve(repo, metricsPath), "utf8");
+      if (rawMetrics.trim().length === 0) {
+        throw new Error(`metrics file is empty: ${metricsPath}`);
+      }
+      const metrics = JSON.parse(rawMetrics);
       const runtimeBudgets = loadRuntimeBudgets(budgetsPath);
-      budgetEvaluation = evaluateRuntimeBudgets(metrics, runtimeBudgets);
+      budgetEvaluation = evaluateRuntimeBudgets(metrics, runtimeBudgets, {
+        requireAll: true,
+      });
     }
     if (!metricsOnly) {
+      const require = createRequire(import.meta.url);
+      const { chromium } = require("playwright");
       if (!url) {
         url = `http://127.0.0.1:${port}/`;
         server = await startDevServer(repo, url).catch((error) => {
@@ -479,9 +503,15 @@ async function runCli() {
   process.exit(failed ? 1 : 0);
 }
 
-if (
-  process.argv[1] &&
-  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-) {
+function isMainModule() {
+  if (!process.argv[1]) return false;
+  const invoked = resolve(process.argv[1]);
+  const current = fileURLToPath(import.meta.url);
+  return process.platform === "win32"
+    ? invoked.toLowerCase() === current.toLowerCase()
+    : invoked === current;
+}
+
+if (isMainModule()) {
   await runCli();
 }
