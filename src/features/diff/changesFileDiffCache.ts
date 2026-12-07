@@ -37,7 +37,7 @@ export function writeCachedDiff(
   }
   const maxEntries = limits?.maxEntries ?? MAX_ENTRIES;
   const maxBytes = limits?.maxBytes ?? MAX_BYTES;
-  const maxEntry = limits?.maxEntryBytes ?? Math.min(MAX_ENTRY_BYTES, maxBytes);
+  const maxEntry = Math.min(limits?.maxEntryBytes ?? MAX_ENTRY_BYTES, maxBytes);
   const bytes = estimateFileDiffBytes(diff);
   if (bytes > maxEntry) return;
   diffCache.set(cacheKey, { diff, bytes });

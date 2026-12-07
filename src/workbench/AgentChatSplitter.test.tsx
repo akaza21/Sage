@@ -123,4 +123,61 @@ describe("AgentChatSplitter", () => {
       unsub();
     }
   });
+
+  it("restores inline columns and clears CSS var when unmounted mid-drag or when persistent commit is rejected", () => {
+    useSideChatState.setState({ split: 50 });
+    const panesRef = createRef<HTMLDivElement>();
+    const { rerender } = render(
+      <div ref={panesRef}>
+        <AgentChatSplitter panesRef={panesRef} />
+      </div>,
+    );
+    vi.spyOn(panesRef.current!, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      width: 1000,
+    } as DOMRect);
+    const splitter = screen.getByRole("separator", {
+      name: "Resize chat panes",
+    });
+    fireEvent.pointerDown(splitter, { clientX: 500, pointerId: 3 });
+    fireEvent.pointerMove(splitter, { clientX: 700, pointerId: 3 });
+    expect(panesRef.current!.style.gridTemplateColumns).toBe(
+      "minmax(0,70fr) 8px minmax(0,30fr)",
+    );
+
+    rerender(<div ref={panesRef} />);
+    expect(panesRef.current!.style.getPropertyValue("--agent-chat-split")).toBe(
+      "",
+    );
+    expect(panesRef.current!.style.gridTemplateColumns).toBe(
+      "minmax(0,50fr) 8px minmax(0,50fr)",
+    );
+
+    useAgentChatSplitStore.setState({
+      persistentPair: {
+        projectId: "other-project",
+        primaryChatId: "c1",
+        secondaryChatId: "c2",
+        splitPercent: 50,
+      },
+    });
+    rerender(
+      <div ref={panesRef}>
+        <AgentChatSplitter
+          panesRef={panesRef}
+          persistentProjectId="stale-project"
+        />
+      </div>,
+    );
+    const staleSplitter = screen.getByRole("separator", {
+      name: "Resize chat panes",
+    });
+    fireEvent.pointerDown(staleSplitter, { clientX: 500, pointerId: 4 });
+    fireEvent.pointerMove(staleSplitter, { clientX: 700, pointerId: 4 });
+    fireEvent.pointerUp(staleSplitter, { clientX: 700, pointerId: 4 });
+    expect(panesRef.current!.style.gridTemplateColumns).toBe(
+      "minmax(0,50fr) 8px minmax(0,50fr)",
+    );
+    expect(staleSplitter).toHaveAttribute("aria-valuenow", "50");
+  });
 });

@@ -39,8 +39,10 @@ export class EditorStateCache {
     private readonly maxBytes = MAX_CACHED_EDITOR_BYTES,
     maxEntryBytes?: number,
   ) {
-    this.maxEntryBytes =
-      maxEntryBytes ?? Math.min(MAX_CACHED_EDITOR_ENTRY_BYTES, maxBytes);
+    this.maxEntryBytes = Math.min(
+      maxEntryBytes ?? MAX_CACHED_EDITOR_ENTRY_BYTES,
+      maxBytes,
+    );
   }
 
   get(key: string): CachedEditorTabState | undefined {

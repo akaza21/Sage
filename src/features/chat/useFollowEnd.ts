@@ -10,9 +10,6 @@ const FOLLOW_END_THRESHOLD_PX = 64;
 
 export const JUMP_DURATION_MS = 320;
 
-const isExplicitSendRevision = (rev: string | number | undefined) =>
-  typeof rev === "string" && rev.endsWith(":1") && rev.split(":").length === 3;
-
 const followEndScrollBehavior = (): ScrollBehavior =>
   window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
     ? "auto"
@@ -41,6 +38,7 @@ const isAt = (t: Pick<HTMLElement, "scrollTop">, top: number | null) =>
 export function useFollowEnd({
   ownerKey,
   revision,
+  sendKey = null,
   running = false,
   transcriptRef,
   contentRef,
@@ -48,6 +46,7 @@ export function useFollowEnd({
 }: {
   ownerKey: string;
   revision: string | number | undefined;
+  sendKey?: string | number | null;
   running?: boolean;
   transcriptRef: RefObject<HTMLElement | null>;
   contentRef: RefObject<HTMLElement | null>;
@@ -73,7 +72,7 @@ export function useFollowEnd({
   const lastScrollTopRef = useRef(0);
   const followingEndRef = useRef(followingEnd);
   const navigationPausedRef = useRef(false);
-  const prevSendRef = useRef(isExplicitSendRevision(revision));
+  const prevSendKeyRef = useRef<string | number | null>(sendKey);
   const prevOwnerRef = useRef(ownerKey);
   // Content height while the reader last followed the end.
   const followedHeightRef = useRef(Infinity);
@@ -213,15 +212,15 @@ export function useFollowEnd({
   }, [interruptJump, running, setFollow, transcriptRef]);
 
   useEffect(() => {
-    const isSend = isExplicitSendRevision(revision);
     const ownerChanged = prevOwnerRef.current !== ownerKey;
-    const explicitSend = !ownerChanged && isSend && !prevSendRef.current;
+    const explicitSend =
+      !ownerChanged && sendKey !== null && sendKey !== prevSendKeyRef.current;
     prevOwnerRef.current = ownerKey;
-    prevSendRef.current = isSend;
+    prevSendKeyRef.current = sendKey;
     // A jump drives its own travel; a native smooth scroll would fight it.
     if (!followingEnd || jumpingRef.current) return;
     anchorToEnd(explicitSend ? followEndScrollBehavior() : "auto");
-  }, [anchorToEnd, followingEnd, ownerKey, revision]);
+  }, [anchorToEnd, followingEnd, ownerKey, revision, sendKey]);
 
   useEffect(() => {
     if (typeof ResizeObserver === "undefined" || !transcriptRef.current) return;

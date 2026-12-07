@@ -220,6 +220,9 @@ export function ChatSurface({ chatId }: { chatId?: string } = {}) {
   );
   const canReviewChanges = canSessionAction("reviewChanges");
   const canCompact = canSessionAction("compact");
+  const lastMessage = messages.at(-1);
+  const followEndSendKey =
+    optimisticPrompt ?? (lastMessage?.role === "user" ? lastMessage.id : null);
   const followEndRevision = `${messages.length}:${acpPage?.projectionRevision ?? ""}${optimisticPrompt ? ":1" : ""}`;
 
   useTerminalTurnFocus({
@@ -295,6 +298,7 @@ export function ChatSurface({ chatId }: { chatId?: string } = {}) {
         onReviewChanges={canReviewChanges ? reviewChanges : undefined}
         followEndOwnerKey={chatId ?? "primary"}
         followEndRevision={followEndRevision}
+        followEndSendKey={followEndSendKey}
         followEndRunning={Boolean(activeAcpTurn || optimisticPrompt)}
         pendingPrompt={activeAcpTurn ? null : optimisticPrompt}
         homeHarnessName={selectedHarness?.name}

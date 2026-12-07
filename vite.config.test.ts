@@ -526,6 +526,7 @@ describe("desktop-native chunk topology", () => {
     const seenModules = new Map<string, string>();
     for (const group of groups) {
       for (const mod of group.modules ?? []) {
+        expect(mod.startsWith("src/"), `${group.name}: ${mod}`).toBe(true);
         expect(existsSync(path.join(root, mod)), `${group.name}: ${mod}`).toBe(
           true,
         );

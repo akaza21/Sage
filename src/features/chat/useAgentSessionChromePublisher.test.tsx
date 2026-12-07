@@ -109,4 +109,38 @@ describe("useAgentSessionChromePublisher", () => {
     expect(publish).toHaveBeenCalledTimes(3);
     expect(published[2]).toEqual(["chat-1", null]);
   });
+
+  it("clears previous chat chrome on chatId switch and when hidden", () => {
+    const publish = vi.fn();
+    const actions = { closeSession: vi.fn(), endSession: vi.fn() };
+    const composerRef = createRef<HTMLTextAreaElement>();
+    const page1 = makePage(1);
+
+    const { rerender } = renderHook(
+      ({ chatId, activeChatId }: { chatId: string; activeChatId: string }) =>
+        useAgentSessionChromePublisher(
+          publish,
+          chatId,
+          activeChatId,
+          {
+            harnessStatus: "Ready",
+            canCloseSession: true,
+            canEndSession: true,
+            busy: false,
+            acpPage: page1,
+            messages: [],
+          },
+          actions,
+          composerRef,
+        ),
+      { initialProps: { chatId: "chat-1", activeChatId: "chat-1" } },
+    );
+    expect(publish).toHaveBeenCalledTimes(1);
+
+    rerender({ chatId: "chat-1", activeChatId: "chat-2" });
+    expect(publish).toHaveBeenLastCalledWith("chat-1", null);
+
+    rerender({ chatId: "chat-2", activeChatId: "chat-2" });
+    expect(publish).toHaveBeenLastCalledWith("chat-2", expect.any(Object));
+  });
 });

@@ -1,15 +1,15 @@
-import { useRef, type RefObject } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 
 import { Splitter } from "../ui/Splitter";
 import {
   AGENT_CHAT_SPLIT_MAX,
   AGENT_CHAT_SPLIT_MIN,
+  clearAgentChatSplitPreview,
+  previewAgentChatSplit,
   resizeAgentChatSplit,
 } from "./agentChatSplit";
 import { useAgentChatSplitStore } from "./agentChatSplitStore";
 import { useSideChatState } from "../shared/state/sideChatState";
-
-const SPLIT_VAR = "--agent-chat-split";
 
 export function AgentChatSplitter({
   panesRef,
@@ -19,11 +19,27 @@ export function AgentChatSplitter({
   persistentProjectId?: string | null;
 }) {
   const draft = useRef<number | null>(null);
+  const splitterRef = useRef<HTMLDivElement | null>(null);
   const sideSplit = useSideChatState((state) => state.split);
   const persistentSplit = useAgentChatSplitStore(
     (state) => state.persistentPair?.splitPercent ?? 50,
   );
   const split = persistentProjectId ? persistentSplit : sideSplit;
+  const readSplit = () =>
+    persistentProjectId
+      ? (useAgentChatSplitStore.getState().persistentPair?.splitPercent ?? 50)
+      : useSideChatState.getState().split;
+
+  useEffect(() => {
+    const panes = panesRef.current;
+    return () => {
+      if (draft.current === null) return;
+      draft.current = null;
+      clearAgentChatSplitPreview(panes, readSplit());
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- unmount cleanup reads latest split directly from stores
+  }, [panesRef, persistentProjectId]);
+
   const setSplit = (value: number) => {
     const clamped = Math.min(
       AGENT_CHAT_SPLIT_MAX,
@@ -34,6 +50,7 @@ export function AgentChatSplitter({
         .getState()
         .setSplitPercent(persistentProjectId, clamped);
     else useSideChatState.setState({ split: clamped });
+    return readSplit();
   };
   return (
     <Splitter
@@ -52,16 +69,19 @@ export function AgentChatSplitter({
           pointerOffset: clientX - bounds.left,
         });
         draft.current = next;
-        splitter.setAttribute("aria-valuenow", String(next));
-        panes.style.setProperty(SPLIT_VAR, `${next}%`);
-        panes.style.gridTemplateColumns = `minmax(0,${next}fr) 8px minmax(0,${100 - next}fr)`;
+        splitterRef.current = splitter;
+        previewAgentChatSplit(panes, splitter, next);
       }}
       onPointerResizeEnd={() => {
         const committed = draft.current;
         if (committed === null) return;
         draft.current = null;
-        panesRef.current?.style.removeProperty(SPLIT_VAR);
-        setSplit(committed);
+        const applied = setSplit(committed);
+        clearAgentChatSplitPreview(
+          panesRef.current,
+          applied !== committed ? applied : undefined,
+          splitterRef.current,
+        );
       }}
       onKeyResize={(key, large) => {
         const step = large ? 10 : 5;
