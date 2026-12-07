@@ -20,9 +20,12 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
     ) -> Result<usize, AdapterPumpError> {
         self.validate_cancel_owner(session_id, epoch, turn_id, client_message_id)?;
         let limit = LIMITS.queues.server_requests_per_session as usize;
-        let mut batch = sage_acp_core::adapter::AdapterBatchBuilder::new();
         let mut intents = Vec::new();
+        let mut egress = Vec::new();
         intents
+            .try_reserve_exact(limit)
+            .map_err(|_| AdapterPumpError::BatchCapacity)?;
+        egress
             .try_reserve_exact(limit)
             .map_err(|_| AdapterPumpError::BatchCapacity)?;
         for pending in self
@@ -37,10 +40,9 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             let external_request_id =
                 SageServerRequestId::parse(pending.intent.external_request_id.as_str())
                     .map_err(|_| AdapterPumpError::Intent)?;
-            batch.push_egress(self.adapter.cancel_permission(&external_request_id)?)?;
+            egress.push(self.adapter.cancel_permission(&external_request_id)?);
             intents.push(pending.intent.clone());
         }
-        let (_, egress) = batch.finish().into_parts();
         for intent in &intents {
             let revision = self
                 .journal

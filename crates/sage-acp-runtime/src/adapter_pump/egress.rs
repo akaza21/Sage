@@ -19,10 +19,11 @@ use super::{
 };
 
 pub(super) fn queue() -> Result<ReservedQueue<AdapterEgress>, AdapterPumpError> {
+    let cancelled_permissions = LIMITS.queues.server_requests_per_session as usize;
     ReservedQueue::new(
-        LIMITS.queues.egress_frames as usize,
+        LIMITS.queues.egress_frames as usize + cancelled_permissions,
         LIMITS.queues.egress_bytes as usize,
-        LIMITS.queues.egress_control_frames_inside_total as usize,
+        LIMITS.queues.egress_control_frames_inside_total as usize + cancelled_permissions,
         LIMITS.queues.egress_control_bytes_inside_total as usize,
     )
     .map(|queue| queue.with_prompt_reserve(sage_core::limits::PROMPT_EGRESS_RESERVE_BYTES))

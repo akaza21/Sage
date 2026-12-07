@@ -139,10 +139,14 @@ mod tests {
 
     fn mirrored(name: &str) -> usize {
         let source = include_str!("../../../../src/domain/attachedContext.ts");
-        let prefix = format!("export const {name} = ");
+        let prefix = format!("const {name} = ");
         let line = source
             .lines()
-            .find_map(|line| line.strip_prefix(prefix.as_str()))
+            .find_map(|line| {
+                line.strip_prefix("export ")
+                    .unwrap_or(line)
+                    .strip_prefix(prefix.as_str())
+            })
             .unwrap_or_else(|| panic!("{name} is not mirrored"));
         line.trim_end_matches(';')
             .split('*')
