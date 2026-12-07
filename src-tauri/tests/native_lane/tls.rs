@@ -15,17 +15,17 @@ use rustls::{
     pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName},
 };
 
-pub const SECRET: &str = "S10-TLS-PAGE-7c41";
+pub(crate) const SECRET: &str = "S10-TLS-PAGE-7c41";
 const MAX_CONNECTIONS: usize = 16;
 
 #[derive(Default)]
-pub struct Counts {
+pub(crate) struct Counts {
     pub connections: AtomicU32,
     pub handshakes: AtomicU32,
     pub requests: AtomicU32,
 }
 
-pub struct TlsSite {
+pub(crate) struct TlsSite {
     address: SocketAddr,
     certificate: CertificateDer<'static>,
     stop: Arc<AtomicBool>,
@@ -34,7 +34,7 @@ pub struct TlsSite {
 }
 
 impl TlsSite {
-    pub fn start() -> Result<Self, String> {
+    pub(crate) fn start() -> Result<Self, String> {
         let generated =
             rcgen::generate_simple_self_signed(vec!["127.0.0.1".into(), "localhost".into()])
                 .map_err(|error| format!("certificate: {error}"))?;
@@ -83,13 +83,13 @@ impl TlsSite {
         })
     }
 
-    pub fn url(&self, path: &str) -> String {
+    pub(crate) fn url(&self, path: &str) -> String {
         format!("https://{}{path}", self.address)
     }
 
     /// Proves the fixture serves and counts, so a zero later means the browser
     /// never got the page.
-    pub fn fetch_pinned(&self, path: &str) -> Result<String, String> {
+    pub(crate) fn fetch_pinned(&self, path: &str) -> Result<String, String> {
         let mut roots = RootCertStore::empty();
         roots
             .add(self.certificate.clone())

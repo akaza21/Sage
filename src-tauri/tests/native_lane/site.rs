@@ -17,10 +17,10 @@ const BODY_BYTES: usize = 64 * 1024;
 const MAX_CONNECTIONS: usize = 32;
 const MAX_TARGETS: usize = 256;
 const MAX_REPORTS: usize = 64;
-pub const DOWNLOAD: &str = "/download.bin";
+pub(crate) const DOWNLOAD: &str = "/download.bin";
 const DOWNLOAD_BODY: &[u8] = b"sage native lane download\n";
 /// Held back long enough to press Stop.
-pub const SLOW: &str = "/slow.html";
+pub(crate) const SLOW: &str = "/slow.html";
 const SLOW_DELAY: Duration = Duration::from_secs(8);
 
 const PAGES: &[(&str, &str)] = &[
@@ -61,7 +61,7 @@ struct Log {
     reports: Vec<(String, Value)>,
 }
 
-pub struct Site {
+pub(crate) struct Site {
     address: SocketAddr,
     stop: Arc<AtomicBool>,
     log: Arc<Mutex<Log>>,
@@ -69,7 +69,7 @@ pub struct Site {
 }
 
 impl Site {
-    pub fn start() -> Result<Self, String> {
+    pub(crate) fn start() -> Result<Self, String> {
         let listener = TcpListener::bind("127.0.0.1:0").map_err(|error| error.to_string())?;
         let address = listener.local_addr().map_err(|error| error.to_string())?;
         let stop = Arc::new(AtomicBool::new(false));
@@ -101,21 +101,21 @@ impl Site {
         })
     }
 
-    pub fn url(&self, target: &str) -> String {
+    pub(crate) fn url(&self, target: &str) -> String {
         format!("http://{}{target}", self.address)
     }
 
-    pub fn origin(&self) -> String {
+    pub(crate) fn origin(&self) -> String {
         format!("http://{}", self.address)
     }
 
-    pub fn hits(&self, target: &str) -> u32 {
+    pub(crate) fn hits(&self, target: &str) -> u32 {
         self.log
             .lock()
             .map_or(0, |log| log.hits.get(target).copied().unwrap_or(0))
     }
 
-    pub fn reports(&self, name: &str) -> Vec<Value> {
+    pub(crate) fn reports(&self, name: &str) -> Vec<Value> {
         self.log.lock().map_or_else(
             |_| Vec::new(),
             |log| {

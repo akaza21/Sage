@@ -1,4 +1,5 @@
 use rusqlite::Connection;
+use sage_core::error::{AppError, DatabaseError};
 
 pub mod store;
 pub mod writer;
@@ -12,16 +13,21 @@ pub use writer::{Write, Writer};
 pub struct HistoryDb(Connection);
 
 impl HistoryDb {
-    pub fn open(path: &str) -> Result<Self, String> {
+    pub fn open(path: &str) -> Result<Self, AppError> {
         store::open(path)
             .map(Self)
-            .map_err(|error| error.to_string())
+            .map_err(|error| AppError::Database(DatabaseError::new(error)))
     }
 
-    pub fn apply(&mut self, writer: &mut Writer, batch: &[Write], now: i64) -> Result<(), String> {
+    pub fn apply(
+        &mut self,
+        writer: &mut Writer,
+        batch: &[Write],
+        now: i64,
+    ) -> Result<(), AppError> {
         writer
             .apply(&mut self.0, batch, now)
-            .map_err(|error| error.to_string())
+            .map_err(|error| AppError::Database(DatabaseError::new(error)))
     }
 
     pub fn page(
@@ -29,23 +35,26 @@ impl HistoryDb {
         search: &str,
         before: Option<Cursor>,
         limit: u32,
-    ) -> Result<VisitPage, String> {
-        store::page(&self.0, search, before, limit).map_err(|error| error.to_string())
+    ) -> Result<VisitPage, AppError> {
+        store::page(&self.0, search, before, limit)
+            .map_err(|error| AppError::Database(DatabaseError::new(error)))
     }
 
     pub fn highlights(
         &self,
         frequent_limit: u32,
         recent_limit: u32,
-    ) -> Result<HistoryHighlights, String> {
-        store::highlights(&self.0, frequent_limit, recent_limit).map_err(|error| error.to_string())
+    ) -> Result<HistoryHighlights, AppError> {
+        store::highlights(&self.0, frequent_limit, recent_limit)
+            .map_err(|error| AppError::Database(DatabaseError::new(error)))
     }
 
-    pub fn remove(&self, ids: &[i64]) -> Result<usize, String> {
-        store::remove(&self.0, ids).map_err(|error| error.to_string())
+    pub fn remove(&self, ids: &[i64]) -> Result<usize, AppError> {
+        store::remove(&self.0, ids).map_err(|error| AppError::Database(DatabaseError::new(error)))
     }
 
-    pub fn remove_range(&self, from: i64, to: i64) -> Result<usize, String> {
-        store::remove_range(&self.0, from, to).map_err(|error| error.to_string())
+    pub fn remove_range(&self, from: i64, to: i64) -> Result<usize, AppError> {
+        store::remove_range(&self.0, from, to)
+            .map_err(|error| AppError::Database(DatabaseError::new(error)))
     }
 }

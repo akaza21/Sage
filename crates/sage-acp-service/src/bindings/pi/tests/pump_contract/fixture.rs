@@ -297,7 +297,7 @@ pub(super) async fn start_turn<A: HarnessAdapter>(
 ) {
     pump.queue_command(sage_acp_core::test_support::prompt_command(
         "Inspect",
-        &format!("turn-pump-{ordinal}"),
+        format!("turn-pump-{ordinal}"),
         sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
     ))
     .unwrap();

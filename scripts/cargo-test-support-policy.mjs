@@ -7,7 +7,10 @@ const TEST_SUPPORT_CRATE = "sage-test-support";
 
 // Manifests whose own `test-support` feature may pull in sage-test-support as
 // an optional dependency. Each entry is an owner decision.
-const OPTIONAL_TEST_SUPPORT_MANIFESTS = new Set(["crates/sage-git/Cargo.toml"]);
+const OPTIONAL_TEST_SUPPORT_MANIFESTS = new Set([
+  "crates/sage-git/Cargo.toml",
+  "crates/sage-binding-codex/Cargo.toml",
+]);
 
 const forwardedTestSupport = /^[A-Za-z0-9_-]+\??\/test-support$/u;
 const enablesTestSupport = /(?:^|\/)test-support$/u;

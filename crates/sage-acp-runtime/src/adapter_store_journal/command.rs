@@ -13,10 +13,9 @@ mod permission;
 
 use bytes::owner_bytes;
 pub(super) use bytes::scope_heap_bytes;
-use hashing::CountingDigest;
 #[cfg(test)]
 pub(super) use hashing::verify_count;
-pub(super) use hashing::{digest, hex};
+pub(super) use hashing::{digest, hex, verify_payload};
 
 pub(super) fn build_command(
     intent: &PumpIntent,
@@ -388,18 +387,6 @@ pub(super) fn verify_scope(intent: &PumpIntent, scope: &TurnScope) -> Result<(),
     } else {
         Err(PumpJournalError::Rejected)
     }
-}
-
-pub(super) fn verify_payload(
-    payload: &NormalizedPayload,
-    expected_digest: &str,
-) -> Result<usize, PumpJournalError> {
-    #[cfg(test)]
-    hashing::record_verify();
-    let mut sink = CountingDigest::default();
-    serde_json::to_writer(&mut sink, payload).map_err(|_| PumpJournalError::Rejected)?;
-    sink.matched(expected_digest)
-        .ok_or(PumpJournalError::Rejected)
 }
 
 fn runtime_lifecycle(

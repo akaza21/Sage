@@ -704,10 +704,10 @@ test("workspaceLayeringErrors admits only the documented dev-crate exceptions", 
 
   assert.deepEqual(workspaceLayeringErrors(meta, new Set()), [
     "sage-acp-service may not take a non-optional normal dependency on sage-test-fixtures.",
-    "sage-acp-service may not take a normal dependency on sage-test-support (only sage-git's optional test-support feature may).",
+    "sage-acp-service may not take a normal dependency on sage-test-support (only documented optional test-support features may).",
     "sage-test-fixtures (L2) may not depend upward on sage-acp-runtime (L4).",
     "sage-test-support (L0) may not depend upward on sage-domain (L1).",
-    "sage-workspace may not take a normal dependency on sage-test-support (only sage-git's optional test-support feature may).",
+    "sage-workspace may not take a normal dependency on sage-test-support (only documented optional test-support features may).",
   ]);
 });
 

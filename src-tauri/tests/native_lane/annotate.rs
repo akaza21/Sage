@@ -8,7 +8,7 @@ use crate::{
     site::Site,
 };
 
-pub fn run(lane: &Lane, site: &Site, report: &mut Report) {
+pub(crate) fn run(lane: &Lane, site: &Site, report: &mut Report) {
     report.section("Annotate cancellation while Downloads covers WebView2");
     let result = covered_cancel(lane, site, report);
     report.check("annotate.completed", result.is_ok(), format!("{result:?}"));

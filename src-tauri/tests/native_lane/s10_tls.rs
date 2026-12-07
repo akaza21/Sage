@@ -3,7 +3,7 @@
 
 use std::{sync::atomic::Ordering, time::Duration};
 
-use sage_acp_service::browser::BrowserCommand;
+use sage_browser::BrowserCommand;
 use sage_lib::native_lane::Lane;
 
 use crate::{
@@ -22,7 +22,7 @@ const BYPASSES: &[&str] = &[
 ];
 const FIRST_ATTEMPT: &str = "s10.user-open";
 
-pub fn run(lane: &Lane, site: &Site, report: &mut Report) {
+pub(crate) fn run(lane: &Lane, site: &Site, report: &mut Report) {
     report.section("S10 TLS: an untrusted certificate never shows content");
     source_has_no_bypass(report);
     let tls = match TlsSite::start() {

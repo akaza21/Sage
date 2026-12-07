@@ -124,6 +124,10 @@ const reviewedSpawnModules = new Map([
     "crates/sage-test-support/src/console_window_fixture.rs",
     "Test-only console window fixture",
   ],
+  [
+    "crates/sage-test-support/src/factories.rs",
+    "Test-only git fixture repository helper",
+  ],
 ]);
 
 const frontendSecurityPatterns = [

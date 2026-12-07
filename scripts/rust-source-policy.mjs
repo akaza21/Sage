@@ -165,29 +165,7 @@ export const PENDING_STRING_ERROR_NEWTYPE_FILES = new Set([
   "crates/sage-browser/src/error.rs",
 ]);
 
-export const PENDING_DIRECT_SQLITE_FILES = new Set([
-  "crates/sage-acp-runtime/src/turn_workspace/edit_scope.rs",
-  "crates/sage-acp-runtime/src/turn_workspace/ledger.rs",
-  "crates/sage-acp-runtime/src/turn_workspace/terminal_capture.rs",
-  "crates/sage-acp-service/src/service/child_transcript.rs",
-  "crates/sage-acp-service/src/service/file_snapshot.rs",
-  "crates/sage-acp-service/src/service/handoff_context.rs",
-  "crates/sage-acp-service/src/service/project_roots.rs",
-  "crates/sage-acp-service/src/service/renderer_recreation.rs",
-  "crates/sage-acp-service/src/transcript_quote.rs",
-  "crates/sage-browser/src/browsing_history.rs",
-  "crates/sage-browser/src/browsing_history/store.rs",
-  "crates/sage-browser/src/browsing_history/writer.rs",
-  "crates/sage-browser/src/error.rs",
-  "crates/sage-browser/src/passwords.rs",
-  "crates/sage-browser/src/passwords/store.rs",
-  "crates/sage-browser/src/pinned_apps/store.rs",
-  "crates/sage-images/src/gc.rs",
-  "crates/sage-images/src/sent.rs",
-  "crates/sage-images/src/store.rs",
-  "src-tauri/src/acp/renderer_recreation/lifecycle.rs",
-  "src-tauri/src/commands/acp/background_output.rs",
-]);
+export const PENDING_DIRECT_SQLITE_FILES = new Set([]);
 
 // Runs `rule` over every source and returns its errors, minus files in
 // `pending`; pending files that no longer hit are reported as stale.

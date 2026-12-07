@@ -13,7 +13,7 @@ use crate::{
 
 const MARKER: &str = "/s3/command-ran";
 
-pub fn refused(path: &str, outcome: &str) -> bool {
+pub(crate) fn refused(path: &str, outcome: &str) -> bool {
     if path.starts_with("invoke ") {
         matches!(outcome, "rejected" | "no-bridge")
     } else {
@@ -22,7 +22,7 @@ pub fn refused(path: &str, outcome: &str) -> bool {
     }
 }
 
-pub fn run(lane: &Lane, site: &Site, report: &mut Report) {
+pub(crate) fn run(lane: &Lane, site: &Site, report: &mut Report) {
     report.section("S3 page IPC from a remote browser child (BF-6c)");
     let probe = site.url("/s3-probe.html");
     let tab = match lane.open_tab(Some(&probe), false) {

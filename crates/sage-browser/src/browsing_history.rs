@@ -240,7 +240,7 @@ fn connect<'a>(
         let opened = path
             .to_str()
             .ok_or_else(|| "browsing history path is not UTF-8".to_owned())
-            .and_then(HistoryDb::open);
+            .and_then(|path| HistoryDb::open(path).map_err(|error| error.to_string()));
         match opened {
             Ok(opened) => *connection = Some(opened),
             Err(error) => {
@@ -264,7 +264,7 @@ fn flush(
     let result = connect(path, connection).and_then(|connection| {
         connection
             .apply(writer, writes, now_ms())
-            .map_err(BrowsingHistoryError::Database)
+            .map_err(|error| BrowsingHistoryError::Database(error.to_string()))
     });
     if let Err(error) = result {
         writer.invalidate_visits(writes);
@@ -275,7 +275,8 @@ fn flush(
 
 fn answer(path: &std::path::Path, connection: &mut Option<HistoryDb>, read: Read) {
     let opened = connect(path, connection);
-    let failed = BrowsingHistoryError::Database;
+    let failed =
+        |error: sage_core::error::AppError| BrowsingHistoryError::Database(error.to_string());
     match read {
         Read::Page {
             search,

@@ -52,8 +52,12 @@ export const DEV_CRATE_CEILINGS = Object.freeze({
   [TEST_FIXTURES_CRATE]: 2,
 });
 
-// Documented exception: sage-git's own optional `test-support` feature.
-const OPTIONAL_TEST_SUPPORT_DEPENDENTS = new Set(["sage-git"]);
+// Documented exceptions: crates whose own optional `test-support` feature
+// owns TestTempDir fixtures (never enabled in default/release builds).
+const OPTIONAL_TEST_SUPPORT_DEPENDENTS = new Set([
+  "sage-git",
+  "sage-binding-codex",
+]);
 
 const BROWSER_FORBIDDEN = new Set([
   "sage-acp-runtime",
@@ -99,7 +103,7 @@ function devCrateEdgeError(from, dep) {
     dep.name === TEST_SUPPORT_CRATE &&
     !(dep.optional && OPTIONAL_TEST_SUPPORT_DEPENDENTS.has(from))
   ) {
-    return `${from} may not take a normal dependency on ${TEST_SUPPORT_CRATE} (only sage-git's optional test-support feature may).`;
+    return `${from} may not take a normal dependency on ${TEST_SUPPORT_CRATE} (only documented optional test-support features may).`;
   }
   return null;
 }

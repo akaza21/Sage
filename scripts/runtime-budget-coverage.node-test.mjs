@@ -243,7 +243,7 @@ function hasCoupledRustEnforcement(stripped, key) {
 
     const binding = body.match(
       new RegExp(
-        `let\\s+(?:mut\\s+)?([A-Za-z_]\\w*)(?:\\s*:\\s*[^=]+)?\\s*=\\s*read_runtime_budget_ms\\(\\s*"${escapedKey}"\\s*\\)\\s*;`,
+        `let\\s+(?:mut\\s+)?([A-Za-z_]\\w*)(?:\\s*:\\s*[^=]+)?\\s*=\\s*read_runtime_budget_ms\\(\\s*(?:[^,]+,\\s*)?"${escapedKey}"\\s*\\)\\s*;`,
         "su",
       ),
     );
@@ -317,8 +317,17 @@ function hasCoupledSmokeTestAssertion(stripped, key) {
 function verifyKeyCoupledEnforcement(source, key, filePath, role = "enforcer") {
   const stripped = stripComments(source, filePath);
   if (filePath.endsWith(".rs")) {
+    const sharedHelperReadsBudgets =
+      /\bread_runtime_budget_ms\b/u.test(stripped) &&
+      /\bsage_test_support\b/u.test(stripped) &&
+      BUDGET_READ_PATTERN.test(
+        readFileSync(
+          resolve(repositoryRoot, "crates/sage-test-support/src/factories.rs"),
+          "utf8",
+        ),
+      );
     return (
-      BUDGET_READ_PATTERN.test(stripped) &&
+      (BUDGET_READ_PATTERN.test(stripped) || sharedHelperReadsBudgets) &&
       hasCoupledRustEnforcement(stripped, key)
     );
   }
@@ -348,7 +357,7 @@ function verifyRealMeasurementProducer(source, key, filePath) {
       if (!body) continue;
       if (
         !new RegExp(
-          `read_runtime_budget_ms\\(\\s*"${escapedKey}"\\s*\\)`,
+          `read_runtime_budget_ms\\(\\s*(?:[^,]+,\\s*)?"${escapedKey}"\\s*\\)`,
           "u",
         ).test(body)
       ) {

@@ -283,6 +283,7 @@ pub(crate) struct SeededActivatedSession {
     pub(crate) journal: JournalHandle,
     pub(crate) journal_task: JournalCleanup,
     pub(crate) scheduler: Scheduler,
+    #[cfg(test)]
     pub(crate) sessions: SessionCoordinator,
     pub(crate) started: SessionMutation,
     pub(crate) epoch: RuntimeEpoch,
@@ -293,7 +294,10 @@ pub(crate) struct SeededActivatedSession {
     pub(crate) ready_projection_revision: ProjectionRevision,
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "test fixture seeds full activated session record"
+)]
 pub(crate) async fn seed_activated_session<S: AcpStore + Send + 'static>(
     root: &Path,
     chat_id_str: &str,
@@ -399,6 +403,7 @@ pub(crate) async fn seed_activated_session<S: AcpStore + Send + 'static>(
         journal,
         journal_task,
         scheduler,
+        #[cfg(test)]
         sessions,
         started,
         epoch,
