@@ -5,7 +5,7 @@ import type { ImportedHistory } from "../../services/nativeSessionImport";
 import { useWorkbenchStore } from "../../app/store";
 import type { AcpChatPage, ProjectGeneration } from "../../domain/acp";
 import { getGoalChatPage } from "../../services/acpGoalDesktop";
-import type { Turn } from "./acp/AcpChatPresentation";
+import { turnViews, type TurnView } from "./turnViewLoader";
 import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";
 import { TurnDaySeparator } from "./acp/AcpTurnDates";
 import { useTurnDayTimestamps } from "./acp/useTurnDayTimestamps";
@@ -94,7 +94,7 @@ const MAX_INHERITED_TURNS = 20;
 
 // The fork transcript owns the navigator, find, virtual list and edit summary.
 const loadInheritedRows = () =>
-  import("./acp/AcpChatPresentation").then(({ Turn }) => ({
+  turnViews.load!().then(({ Turn }) => ({
     default: ({ page }: { page: AcpChatPage }) => (
       <InheritedRows page={page} TurnView={Turn} />
     ),
@@ -115,7 +115,7 @@ function InheritedRows({
   TurnView,
 }: {
   page: AcpChatPage;
-  TurnView: typeof Turn;
+  TurnView: TurnView;
 }) {
   const dayTimestamps = useTurnDayTimestamps(page.turns);
   return page.turns.map((turn, index) => (

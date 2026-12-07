@@ -15,7 +15,7 @@ import { useActiveHarnessBrand } from "./useActiveHarnessBrand";
 import type {
   ComposerAddActionsProps,
   ComposerOptionsProps,
-} from "./ComposerAddActions";
+} from "./chatComposerRegionProps";
 import { composerNativeRows } from "./composerNativeRows";
 import { composerMenuSections } from "./composerMenuSections";
 import { ComposerMenuSections } from "./ComposerSectionList";
@@ -33,7 +33,7 @@ import { usePinnedAgentChatOwner } from "../../app/agentChatOwner";
 import type { AvailableAcpCommand } from "../../services/acpCommandsDesktop";
 import { lazyParts } from "../../ui/lazyPartsFactory";
 import type * as PanelChunk from "./ComposerCommandPanel";
-import type * as AddActionsChunk from "./ComposerAddActions";
+import type * as ExtensionsChunk from "./ComposerExtensions";
 import type { pickComposerSlashCommand } from "./insertSlashCommand";
 import type { AcpCommandPanel } from "../../domain/acpCommand";
 // A new-chat draft's image intake and handoff upload ride in this chunk:
@@ -43,9 +43,13 @@ export { addDraftImages } from "./draftImages";
 const PanelPart = lazyParts<typeof PanelChunk>(
   () => import("./ComposerCommandPanel"),
 );
-const ExtensionsPart = lazyParts<
-  Pick<typeof AddActionsChunk, "ExtensionsPopover">
->(() => import("./ComposerAddActions"));
+type ExtensionsPopover = typeof ExtensionsChunk.ExtensionsPopover;
+// The + menu that loads this chunk hands over its Extensions view, so this
+// chunk never imports that menu back; the part still resolves once, async.
+let menuExtensions: ExtensionsPopover | undefined;
+const ExtensionsPart = lazyParts<{ ExtensionsPopover: ExtensionsPopover }>(
+  async () => ({ ExtensionsPopover: menuExtensions! }),
+);
 
 function ComposerOptionsBrowser({
   load,
@@ -375,7 +379,11 @@ export function ComposerSectionMenu(props: ComposerAddActionsProps) {
   );
 }
 
-export function ComposerOptionsMenu(props: ComposerOptionsProps) {
+export function ComposerOptionsMenu({
+  extensions,
+  ...props
+}: ComposerOptionsProps & { extensions: ExtensionsPopover }) {
+  menuExtensions ??= extensions;
   const pinnedOwner = usePinnedAgentChatOwner();
   const owner = props.boundChatId ?? pinnedOwner ?? undefined;
   // No session has a catalog yet, and another chat's must not show.

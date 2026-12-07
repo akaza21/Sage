@@ -9,8 +9,9 @@ import {
   nextProjectGeneration,
   validateTransitionIntent,
 } from "./projectIntent";
-import type { ProjectionOutcome } from "./chatTransitions";
 import type { WorkbenchState } from "./storeTypes";
+
+export type ProjectionOutcome = "committed" | "unchanged" | "diverged";
 
 export async function flushBeforeChatMutation(
   set: StoreApi<WorkbenchState>["setState"],

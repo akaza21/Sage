@@ -1,7 +1,4 @@
 import { memo, useId } from "react";
-import { type AcpItem } from "../../../domain/acp";
-import { type ResourceRef } from "../../../domain/workbench";
-import type { AgentArtifactOpenIntent } from "../../../domain/agentArtifact";
 import { CompactToolItem } from "./CompactToolItem";
 import { terminalToolStates, toolStateLabels } from "./statusSemantics";
 import { liveToolProgress, toolDurationLabel } from "./toolActivityRollup";
@@ -9,17 +6,9 @@ import { toolCommandContent } from "./toolCommandContent";
 import { ToolCommandFrame } from "./ToolCommandFrame";
 import { ToolItemDetails } from "./ToolItemDetails";
 import { ToolRunningIndicator } from "./ToolRunningIndicator";
+import type { OpenResourceTarget, ToolItemProps } from "./ToolItemDetails";
 
-type ToolProjectionItem = Extract<AcpItem, { kind: "toolCall" }>;
-
-export type OpenResourceTarget = AgentArtifactOpenIntent["target"];
-
-export interface ToolItemProps {
-  item: ToolProjectionItem;
-  compact?: boolean;
-  allowBrowse?: boolean;
-  onOpenResource?: (resource: ResourceRef, target: OpenResourceTarget) => void;
-}
+export type { OpenResourceTarget };
 
 export const ToolItem = memo(function ToolItem({
   item,

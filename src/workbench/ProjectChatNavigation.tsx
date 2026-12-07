@@ -34,8 +34,8 @@ import {
   isDelegatedSubthreadId,
   isSideChatId,
   useParentChatStatus,
-  useRailChatId,
 } from "../shared/state/sideChatState";
+import { useRailChatId } from "./useRailChatId";
 import {
   isChatInSplitPair,
   useAgentChatSplitStore,

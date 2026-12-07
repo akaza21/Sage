@@ -2,35 +2,23 @@ import { lazyParts } from "../../ui/lazyPartsFactory";
 import type * as HarnessNoticeChunk from "./HarnessDiscoveryNotice";
 import { ArrowRightLeft } from "../../ui/leanIcons";
 import type { ComponentProps } from "react";
-import type * as ChatNavigationChunk from "./ChatNavigation";
 import type * as PermissionPromptChunk from "./acp/PermissionPrompt";
 import type * as UserInputChunk from "./acp/UserInputPrompt";
 import type * as SessionNoticeChunk from "./acp/SessionNoticeStrip";
 import type * as TranscriptChunk from "./TranscriptInteractions";
 import type * as ChatSearchChunk from "../chatSearch/ChatSearchControl";
-import type * as HandoffChunk from "./ChatHandoffDialog";
 import type * as HandoffControlChunk from "./ChatHandoffControl";
 import type * as LegacyTranscriptChunk from "./ChatLegacyTranscript";
 import type * as QueuedChunk from "./ComposerQueuedPrompts";
-import type * as EditSummaryChunk from "./acp/TurnEditSummary";
-import type * as ComposerOptionsChunk from "./ComposerAddActions";
 import type * as GoalChunk from "./BoundChatGoalControl";
 import type * as AttachmentsChunk from "./ComposerAttachments";
-import type * as CommandPanelChunk from "./ComposerCommandPanel";
 import type * as HarnessSignInChunk from "../harness/HarnessSignInStatus";
-import type * as ImportChunk from "./ImportedHistory";
 
 export { lazyParts };
 
 export const TranscriptPart = lazyParts<
   Omit<typeof TranscriptChunk, "openSideChat" | "readTranscriptQuote">
 >(() => import("./TranscriptInteractions"));
-export const NavigationPart = lazyParts<typeof ChatNavigationChunk>(
-  () => import("./ChatNavigation"),
-);
-export const ImportPart = lazyParts<typeof ImportChunk>(
-  () => import("./ImportedHistory"),
-);
 export const ApprovalPart = lazyParts<typeof PermissionPromptChunk>(
   () => import("./acp/PermissionPrompt"),
 );
@@ -46,14 +34,8 @@ export const HarnessSignInPart = lazyParts<typeof HarnessSignInChunk>(
 export const ChatSearchPart = lazyParts<typeof ChatSearchChunk>(
   () => import("../chatSearch/ChatSearchControl"),
 );
-export const HandoffPart = lazyParts<typeof HandoffChunk>(
-  () => import("./ChatHandoffDialog"),
-);
 export const QueuedPart = lazyParts<typeof QueuedChunk>(
   () => import("./ComposerQueuedPrompts"),
-);
-export const EditSummaryPart = lazyParts<typeof EditSummaryChunk>(
-  () => import("./acp/TurnEditSummary"),
 );
 export function QueuedRows(
   props: ComponentProps<typeof QueuedChunk.ComposerQueuedPrompts>,
@@ -72,16 +54,6 @@ export function LazyHarnessNotice(
 ) {
   return <HarnessNoticePart part="HarnessDiscoveryNotice" {...props} />;
 }
-
-export const ComposerOptionsPart = lazyParts<
-  Pick<
-    typeof ComposerOptionsChunk,
-    | "ComposerOptionsMenu"
-    | "ListedHarnessModels"
-    | "ComposerNoticeSurface"
-    | "HarnessAccountMenu"
-  >
->(() => import("./ComposerAddActions"));
 
 const HandoffControlPart = lazyParts<typeof HandoffControlChunk>(
   () => import("./ChatHandoffControl"),
@@ -123,9 +95,3 @@ export const GoalPart = lazyParts<typeof GoalChunk>(
 export const AttachmentsPart = lazyParts<
   Pick<typeof AttachmentsChunk, "ComposerAttachments">
 >(() => import("./ComposerAttachments"));
-export const CommandPanelPart = lazyParts<
-  Pick<
-    typeof CommandPanelChunk,
-    "LocalHostPopover" | "McpStatusPopover" | "ProviderUsagePopover"
-  >
->(() => import("./ComposerCommandPanel"));

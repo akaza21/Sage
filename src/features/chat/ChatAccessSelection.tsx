@@ -4,7 +4,7 @@ import { ChatAccessView } from "./ChatAccessView";
 import type {
   AccessView,
   ComposerAccessControlProps,
-} from "./ComposerAccessControl";
+} from "./chatComposerRegionProps";
 import { ComposerMenuLoading } from "./ComposerMenuLoading";
 const AccessMenu = lazy(() => import("./ComposerAccessMenu"));
 

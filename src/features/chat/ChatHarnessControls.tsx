@@ -21,7 +21,7 @@ import { capitalizeLabel } from "../../domain/text";
 import { ComposerAccessControl } from "./ComposerAccessControl";
 import { composerOptionLabel } from "./composerChrome";
 import { useComposerToolbarFit } from "./useComposerToolbarFit";
-import { ComposerOptionsPart } from "./lazyParts";
+import { ComposerOptionsPart } from "./lazy/composerOptionsPart";
 import { ComposerMenuLoading } from "./ComposerMenuLoading";
 import { ComposerModelControls } from "./ComposerModelControls";
 import type { DraftEffort } from "./DraftEffortControl";

@@ -15,7 +15,7 @@ import { useWorkbenchStore } from "../app/store";
 import { useSplitMenuState } from "./railChatActions";
 import { agentChatMoveDestinations } from "./agentChatRail";
 import { ChatHandoffControl } from "../features/chat/lazyParts";
-import type { ProjectChatMenuProps } from "./ProjectChatActionMenu";
+import type { AgentSessionChrome } from "../app/agentChatOwner";
 export function ProjectChatActionPopover({
   chatId,
   projectId,
@@ -256,4 +256,22 @@ export function ProjectChatActionPopover({
       )}
     </MenuPopover>
   );
+}
+
+export interface ProjectChatMenuProps {
+  chatId: string;
+  chatTitle: string;
+  pinned: boolean;
+  open: boolean;
+  disabled: boolean;
+  archiveDisabled: boolean;
+  projectId: string;
+  onOpenChange: (open: boolean) => void;
+  onRename: () => void;
+  onArchive?: () => void;
+  onMarkUnread?: () => void;
+  triggerRef?: (node: HTMLButtonElement | null) => void;
+  sessionChrome?: AgentSessionChrome | null;
+  triggerLabel?: string;
+  triggerRole?: "menuitem";
 }

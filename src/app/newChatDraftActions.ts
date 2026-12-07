@@ -5,7 +5,7 @@ import {
 } from "../domain/chatOwnership";
 import { chatAccessDraftPort } from "./chatAccessDraftPort";
 import { openNewChatDraft, selectDraftHarness } from "./newChatDraftNavigation";
-import { liveDraftCreation } from "./newChatDraftSlice";
+import { liveDraftCreation } from "./newChatDraftState";
 import type { NewChatDraft, NewChatDraftSlice } from "./storeSliceTypes";
 import type { WorkbenchState } from "./storeTypes";
 

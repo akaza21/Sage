@@ -2,19 +2,15 @@ import type { ComponentProps } from "react";
 import type { HarnessDiscoveryPhase } from "../../app/harnessSlice";
 import type { ChatUsage } from "./acp/chatUsage";
 import type { ComposerContext } from "./ComposerContext";
-import type { ComposerAccessTarget } from "./chatComposerRegionProps";
+import type {
+  ComposerAccessTarget,
+  ControlledDraftPickers,
+} from "./chatComposerRegionProps";
 import type {
   AcpConfigValue,
   AcpSessionConfig,
 } from "../../domain/acpSessionConfig";
-import type { ComposerMenuActions } from "./ComposerAddActions";
-import type { SessionAccessMode } from "../../domain/sessionAccessMode";
-export interface ControlledDraftPickers {
-  access: SessionAccessMode | null;
-  effort: string | null;
-  onAccessChange: (value: SessionAccessMode) => void;
-  onEffortChange: (value: string) => void;
-}
+import type { ComposerMenuActions } from "./chatComposerRegionProps";
 export interface ChatHarnessControlsProps {
   discoveryPhase?: HarnessDiscoveryPhase;
   modelsPending?: boolean;

@@ -1,6 +1,4 @@
 import { create } from "zustand";
-import { draftShownFor } from "../../app/newChatDraftSlice";
-import { useWorkbenchStore } from "../../app/store";
 
 /** Rust owns temporary chats; this is the disposable mirror. */
 export interface SideChatEntry {
@@ -42,11 +40,6 @@ export function railChatIdIn(
   activeId: string | null,
 ) {
   return sides.find((side) => side.id === activeId)?.parentChatId ?? activeId;
-}
-
-export function useRailChatId(activeId: string | null) {
-  const id = useSideChatState((state) => railChatIdIn(state.sides, activeId));
-  return useWorkbenchStore((state) => draftShownFor(state, id)) ? null : id;
 }
 
 export function useParentChatStatus() {

@@ -7,7 +7,7 @@ import {
 import type {
   MarkdownPreviewBlock,
   MarkdownPreviewDocument,
-} from "./markdownPreview";
+} from "./markdownBlockTypes";
 import {
   MAX_MARKDOWN_PREVIEW_BLOCKS,
   MAX_MARKDOWN_PREVIEW_BLOCK_CHARS,

@@ -10,7 +10,7 @@ import {
   cancelCloseSideChat,
   closeSideChat,
   requestCloseSideChat,
-} from "../../shared/state/sideChatActions";
+} from "./sideChatActions";
 import {
   MAX_SIDE_CHATS,
   useSideChatState,

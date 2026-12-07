@@ -9,6 +9,9 @@ import {
   renderTurnShell,
   type TurnRenderContext,
 } from "./turnViewModel";
+import type { VirtualTurnBlock } from "./virtualTurnLayout";
+
+export type { VirtualTurnBlock };
 
 const ANSWER_SPLIT_THRESHOLD = 2_400;
 const ANSWER_CHUNK_CHARS = 1_800;
@@ -58,15 +61,6 @@ export function estimateTurnBlockCount(turn: TurnProjection): number {
   }
   return count + Math.max(0, turn.activities.length - 4);
 }
-
-export type VirtualTurnBlock = [
-  key: string,
-  turn: TurnProjection,
-  turnIndex: number,
-  isTurnEnd: boolean,
-  estimatedHeight: number,
-  render: () => ReactNode,
-];
 
 export interface TurnBlockCacheEntry {
   turn: TurnProjection;

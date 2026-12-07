@@ -237,6 +237,7 @@ export function ComposerSlashController({
       {open ? (
         <MenuPart
           part="ComposerSlashMenu"
+          catalog={ComposerCommandCatalog}
           anchorRef={anchorRef}
           boundChatId={boundChatId}
           draftCommands={

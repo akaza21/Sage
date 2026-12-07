@@ -5,7 +5,7 @@ module.exports = {
       name: "no-circular",
       severity: "error",
       comment:
-        "Circular imports inside src/ are ratcheted to zero via the known-violations baseline.",
+        "Circular imports inside src/ are forbidden; cut the cycle with a leaf module or an owner-registered seam.",
       from: {
         path: "^src/",
         pathNot: "\\.(?:test|spec|fixture)\\.[cm]?[jt]sx?$",
@@ -27,6 +27,46 @@ module.exports = {
       to: {
         path: "^src/workbench/",
         pathNot: "\\.(?:test|spec|fixture)\\.[cm]?[jt]sx?$",
+      },
+    },
+    {
+      name: "domain-is-leaf",
+      severity: "error",
+      comment:
+        "src/domain/ is the dependency leaf: it imports only other src/domain/ modules.",
+      from: {
+        path: "^src/domain/",
+        pathNot: "\\.(?:test|spec|fixture)\\.[cm]?[jt]sx?$",
+      },
+      to: {
+        path: "^src/",
+        pathNot: "^src/domain/",
+      },
+    },
+    {
+      name: "shared-not-to-features",
+      severity: "error",
+      comment:
+        "src/shared/ sits below features; features register into shared seams instead of shared importing them.",
+      from: {
+        path: "^src/shared/",
+        pathNot: "\\.(?:test|spec|fixture)\\.[cm]?[jt]sx?$",
+      },
+      to: {
+        path: "^src/features/",
+      },
+    },
+    {
+      name: "shared-not-to-app",
+      severity: "error",
+      comment:
+        "src/shared/ sits below src/app/; app stores bind their reads into shared seams instead of shared importing them.",
+      from: {
+        path: "^src/shared/",
+        pathNot: "\\.(?:test|spec|fixture)\\.[cm]?[jt]sx?$",
+      },
+      to: {
+        path: "^src/app/",
       },
     },
   ],

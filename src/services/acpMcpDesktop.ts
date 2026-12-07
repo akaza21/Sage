@@ -1,4 +1,3 @@
-import type { UnlistenFn } from "@tauri-apps/api/event";
 import {
   type McpActions,
   mcpAuths,
@@ -12,6 +11,7 @@ import { listenNative } from "../ports/desktopRuntime";
 import { isTauriRuntime } from "../ports/nativeInvoke";
 import { AcpDesktopError, invokeAcp } from "./acpDesktopCommand";
 import { isOneOf, isRecord, safeText } from "./acpDesktopGuards";
+import type { NativeUnlisten } from "../ports/nativeEvents";
 
 const MAX_SERVERS = 64;
 const MAX_COUNT = 0xffff_ffff;
@@ -124,7 +124,7 @@ export const acpMcpDesktop = {
   },
   subscribeChanges(
     onChange: (event: AcpMcpChangedV1) => void,
-  ): Promise<UnlistenFn> {
+  ): Promise<NativeUnlisten> {
     return subscribeMcpChanges(onChange);
   },
 };
@@ -168,7 +168,7 @@ export function decodeMcpNotice(value: unknown): AcpMcpChangedV1 | null {
 
 async function subscribeMcpChanges(
   onChange: (event: AcpMcpChangedV1) => void,
-): Promise<UnlistenFn> {
+): Promise<NativeUnlisten> {
   if (!isTauriRuntime()) {
     return () => undefined;
   }

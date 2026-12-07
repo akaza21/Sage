@@ -9,7 +9,7 @@ import type {
   ResourceRef,
   WorkbenchTab,
 } from "../../domain/workbench";
-import type { ResourceState } from "../../app/store";
+import type { ResourceState } from "../../app/storeTypes";
 
 export const MAX_NEW_FILE_NAME_BYTES = 255;
 const MAX_NEW_FILE_PATH_BYTES = 16 * 1024;

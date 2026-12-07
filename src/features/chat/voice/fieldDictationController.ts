@@ -1,10 +1,5 @@
 import type { ComponentType, RefObject } from "react";
 import { invokeNative, isTauriRuntime } from "../../../ports/nativeInvoke";
-import type {
-  DictationController,
-  DictationInputElement,
-  DictationOptions,
-} from "../composerDictationRuntime";
 import { registerDictationElement } from "./dictationRegistry";
 import { useVoiceStatusStore } from "./voiceStatusStore";
 import VoiceUnreadyPopover from "./VoiceUnreadyPopover";
@@ -178,4 +173,27 @@ export function createFieldDictationHandle(
       end(Boolean(opts.copyOnDismiss));
     },
   };
+}
+
+export type DictationInputElement = HTMLTextAreaElement | HTMLInputElement;
+
+export interface DictationOptions {
+  sequence: number;
+  text: string;
+  input: DictationInputElement | null;
+  getText: () => string;
+  maxBytes?: number;
+  singleLine?: boolean;
+  invoke: typeof invokeNative;
+  onText: (text: string) => void;
+  onError: (message: string) => void;
+  onEnded: () => void;
+  onLevel?: (rms: number) => void;
+}
+
+export interface DictationController {
+  start: () => Promise<boolean>;
+  stop: (onError?: (message: string) => void) => void;
+  cancel: (opts?: { copyToClipboardIfDismissed?: boolean }) => void;
+  getSpokenTranscript: () => string;
 }

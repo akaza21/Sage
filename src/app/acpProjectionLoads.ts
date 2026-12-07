@@ -1,9 +1,11 @@
-import type { AcpChatPage } from "../domain/acp";
-import { compareDecimalRevision } from "./acpProjectionMerge";
 import type {
-  AcpPageLoadIntent,
-  ProjectionCommitDisposition,
-} from "./acpProjectionStore";
+  AcpChatPage,
+  AcpPageCursor,
+  ProjectGeneration,
+  SageChatId,
+  SageProjectId,
+} from "../domain/acp";
+import { compareDecimalRevision } from "./acpProjectionMerge";
 
 export function loadSlot(
   intent: AcpPageLoadIntent,
@@ -39,3 +41,20 @@ export function rejectedRevision(
   if (comparison < 0 && !intent.cursor) return "ignoredStaleRevision";
   return null;
 }
+
+export interface AcpProjectionScope {
+  projectId: SageProjectId;
+  projectGeneration: ProjectGeneration;
+  chatId: SageChatId;
+}
+
+export interface AcpPageLoadIntent extends AcpProjectionScope {
+  requestSequence: number;
+  cursor: AcpPageCursor | null;
+}
+
+export type ProjectionCommitDisposition =
+  | "accepted"
+  | "ignoredStaleIntent"
+  | "ignoredStaleRevision"
+  | "ignoredInvalidRevision";

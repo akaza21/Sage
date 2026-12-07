@@ -18,7 +18,7 @@ import {
   type ProjectionOutcome,
 } from "./chatTransitions";
 import { currentProjectLayout } from "./projectProjection";
-import { useWorkbenchStore, type WorkbenchState } from "./store";
+import type { WorkbenchState } from "./storeTypes";
 
 type Creator = StateCreator<WorkbenchState, [], [], unknown>;
 type Set = Parameters<Creator>[0];
@@ -279,10 +279,10 @@ export function createChatArchiveActions(set: Set, get: Get) {
  * Permanent; callers confirm first.
  */
 export async function cleanUpProjectData(
+  { setState: set, getState: get }: { setState: Set; getState: Get },
   command: "delete_archived_chats" | "remove_project" | "delete_stale_chats",
   target: string | { cutoff: number },
 ) {
-  const { setState: set, getState: get } = useWorkbenchStore;
   if (get().projectTransitioning) return { committed: false, stopped: null };
   set({ projectTransitioning: true, error: null });
   const expectedTransitionEpoch = get().nativeTransitionEpoch;

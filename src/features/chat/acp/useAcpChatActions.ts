@@ -5,11 +5,7 @@ import { acpProjectionStoreFor } from "../../../app/acpProjectionRegistry";
 import { useSessionAccessModeStore } from "../../../app/sessionAccessModeStore";
 import { useWorkbenchStore, type WorkbenchState } from "../../../app/store";
 import { harnessSignInFailures } from "../../../services/acpHarnessDesktop";
-import type {
-  AcpCommandFailure,
-  ProjectGeneration,
-  SageTurnId,
-} from "../../../domain/acp";
+import type { AcpCommandFailure, SageTurnId } from "../../../domain/acp";
 import type { ChatOwnershipIntent } from "../../../domain/chatOwnership";
 import {
   type AcpActionContext,
@@ -17,36 +13,9 @@ import {
   cancellableTurnId,
   createAcpActionController,
 } from "./acpActionController";
+import { currentContext } from "./acpActionContext";
 
-export function currentContext(
-  boundChatId?: string | null,
-): AcpActionContext | null {
-  const projection = acpProjectionStoreFor(boundChatId).getState();
-  const workbench = useWorkbenchStore.getState();
-  if (
-    !projection.scope ||
-    !projection.page ||
-    workbench.projectTransitioning ||
-    workbench.project?.id !== projection.scope.projectId ||
-    String(workbench.projectGeneration) !==
-      projection.scope.projectGeneration ||
-    (boundChatId
-      ? projection.scope.chatId !== boundChatId
-      : workbench.activeTabId !== projection.scope.chatId)
-  ) {
-    return null;
-  }
-  const ownership = workbench.captureChatOwnership(projection.scope.chatId);
-  if (!ownership) return null;
-  return {
-    scope: projection.scope,
-    ownershipEpoch: ownership.ownershipEpoch,
-    commandProjectGeneration: String(
-      workbench.nativeTransitionEpoch,
-    ) as ProjectGeneration,
-    page: projection.page,
-  };
-}
+export { currentContext };
 
 function ownershipIntent(context: AcpActionContext): ChatOwnershipIntent {
   return {

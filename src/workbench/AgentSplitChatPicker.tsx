@@ -14,7 +14,6 @@ import { MenuPopover } from "../ui/MenuPopover";
 import { usesMetaModifier } from "../ui/shortcutLabel";
 import { useAcpChatLiveSnapshot } from "../features/chat/acp/useAcpChatLiveSnapshot";
 import { TranscriptPart } from "../features/chat/transcriptLazy";
-import type { AgentChatCenterHeaderProps } from "./AgentChatCenterHeader";
 import { AgentNavigationPart } from "./agentNavigationLazy";
 import { isSideChatId } from "../shared/state/sideChatState";
 import {
@@ -22,6 +21,9 @@ import {
   useAgentChatSplitStore,
   type PersistentChatSplit,
 } from "./agentChatSplitStore";
+import type { AgentSessionChrome } from "../app/agentChatOwner";
+import type { WorkbenchTab } from "../domain/workbench";
+import type { ChatLiveSnapshot } from "../features/chat/acp/chatLiveSnapshot";
 
 export function AgentSplitChatPicker({
   menuId,
@@ -305,4 +307,21 @@ export function AgentSideChatHeaders({
       />
     </div>
   ));
+}
+
+export interface AgentChatCenterHeaderProps {
+  tabs: readonly WorkbenchTab[];
+  paneIds: readonly string[] | null;
+  focusedId: string | null;
+  focusedSnapshot: ChatLiveSnapshot;
+  chatCount?: number;
+  sessionChromeById: Readonly<Record<string, AgentSessionChrome>>;
+  splitPercent: number;
+  navigationCollapsed?: boolean;
+  onSwapSplit?: () => void;
+  onCloseSplit?: (closingChatId: string) => void;
+  collapsedOtherTab?: WorkbenchTab | null;
+  onSwitchCollapsed?: () => void;
+  onCloseCollapsedSplit?: () => void;
+  splitPickerSignal?: number;
 }

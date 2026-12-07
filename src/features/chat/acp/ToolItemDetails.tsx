@@ -1,5 +1,5 @@
 import { useAgentArtifactFollowStore } from "../../../app/agentArtifactFollowStore";
-import type { SafeResourceLocation } from "../../../domain/acp";
+import type { SafeResourceLocation, AcpItem } from "../../../domain/acp";
 import {
   extractAdmittedBrowseUrl,
   harnessBrowseOwner,
@@ -7,9 +7,10 @@ import {
 } from "../../preview/harnessBrowseStore";
 import { ChatFileChip } from "./FileChip";
 import { chatFileChipBasename } from "./chatFileChip";
-import type { ToolItemProps, OpenResourceTarget } from "./ToolItem";
 import { ChatCodeBlock } from "./ChatCodeBlock";
 import { readableErrorText } from "./statusSemantics";
+import type { AgentArtifactOpenIntent } from "../../../domain/agentArtifact";
+import type { ResourceRef } from "../../../domain/workbench";
 
 function ToolResult({
   item,
@@ -272,4 +273,15 @@ export function ToolItemDetails({
       );
     }
   }
+}
+
+type ToolProjectionItem = Extract<AcpItem, { kind: "toolCall" }>;
+
+export type OpenResourceTarget = AgentArtifactOpenIntent["target"];
+
+export interface ToolItemProps {
+  item: ToolProjectionItem;
+  compact?: boolean;
+  allowBrowse?: boolean;
+  onOpenResource?: (resource: ResourceRef, target: OpenResourceTarget) => void;
 }

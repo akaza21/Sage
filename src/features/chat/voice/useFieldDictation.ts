@@ -5,7 +5,8 @@ import type {
   FieldDictationUiState,
 } from "../composerDictationRuntime";
 import { whenIdle } from "../../../ui/whenIdle";
-import { loadVoiceRuntime, useVoiceStatusStore } from "./voiceStatusStore";
+import { loadVoiceRuntime } from "./voiceRuntimeLoader";
+import { useVoiceStatusStore } from "./voiceStatusStore";
 
 export type UseFieldDictationOptions = FieldDictationOpts;
 

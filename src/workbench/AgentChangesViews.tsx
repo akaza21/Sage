@@ -4,7 +4,6 @@ import { lazyParts } from "../ui/lazyPartsFactory";
 const ChangesSurfacePart = lazyParts(
   () => import("../features/diff/ChangesSurface"),
 );
-const ChangesTabPart = lazyParts(() => import("./AgentArtifactTabStrip"));
 
 export function AgentChangesView({ chatId }: { chatId: string | null }) {
   return (
@@ -18,12 +17,4 @@ export function AgentChangesView({ chatId }: { chatId: string | null }) {
       <ChangesSurfacePart part="ChangesSurface" chatId={chatId} />
     </Suspense>
   );
-}
-
-export function AgentChangesTab(props: {
-  selected: boolean;
-  select: () => void;
-  close: () => void;
-}) {
-  return <ChangesTabPart part="ChangesTab" {...props} />;
 }

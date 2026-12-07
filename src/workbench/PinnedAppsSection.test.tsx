@@ -24,7 +24,7 @@ import type {
 import { useAgentChangesState } from "../shared/state/agentChangesState";
 import { AgentArtifactTabStrip } from "./AgentArtifactTabStrip";
 import { AgentIconRail } from "./AgentIconRail";
-import { useAgentPaneViewsFor } from "../shared/state/agentPaneViews";
+import { useAgentPaneViewsFor } from "./useAgentPaneViewsFor";
 import { AgentRailSections } from "./AgentRailSections";
 import { resetAgentRailViewPrefs } from "./agentRailViewPrefs";
 import { setBrowserTabDrag } from "./spacesDrag";

@@ -7,7 +7,7 @@ import "./edited-files-card.css";
 import { FileChangeTotals } from "./FileChangeTotals";
 import { rootDisplayName } from "./rootDisplayName";
 import type { TurnWorkspaceChange } from "./turnWorkspaceChanges";
-import { NavigationPart } from "../lazyParts";
+import { NavigationPart } from "../lazy/navigationPart";
 
 export function TurnFileActivity({
   page,

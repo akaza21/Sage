@@ -1,14 +1,10 @@
-import type { ComponentProps, ReactNode, RefObject } from "react";
 import type {
-  AcpConfigValue,
-  AcpSessionConfig,
-} from "../../domain/acpSessionConfig";
-import type { SessionAccessModeCapability } from "../../domain/sessionAccessMode";
-import type { PlanAccessTarget } from "./ComposerPlanAccess";
-import type { AvailableAcpCommand } from "../../services/acpCommandsDesktop";
-import type { ImageAction } from "./useComposerImageInput";
-import type { ControlledDraftPickers } from "./chatHarnessControlsProps";
+  ComposerAddActionsProps,
+  ComposerOptionsProps,
+} from "./chatComposerRegionProps";
 import { lazyParts } from "../../ui/lazyPartsFactory";
+// The + menu Extensions and managed MCP views load with this menu chunk.
+import { ExtensionsPopover } from "./ComposerExtensions";
 import type * as SectionChunk from "./ComposerSectionMenu";
 const SectionPart = lazyParts<
   Pick<typeof SectionChunk, "ComposerOptionsMenu" | "ComposerSectionMenu">
@@ -17,63 +13,15 @@ const SectionPart = lazyParts<
 export { ListedHarnessModels } from "./ListedHarnessModels";
 export { ComposerNoticeSurface, HarnessAccountMenu } from "./ChatSignInNotices";
 
-export type ComposerMenuActions = Pick<
-  ComponentProps<typeof ComposerAddActions>,
-  | "onAttachFiles"
-  | "imageAction"
-  | "boundChatId"
-  | "attachRefusalChatId"
-  | "onOpenGoal"
-  | "onClearGoal"
-  | "goalUnobserved"
-  | "onCompact"
->;
-
-export type ComposerOptionsProps = ComponentProps<typeof ComposerAddActions> & {
-  accessModes?: readonly SessionAccessModeCapability[];
-  id: string;
-  selectionKey: string;
-  focused: boolean;
-  onModeRemoved: () => void;
-  triggerRef: RefObject<HTMLButtonElement | null>;
-  onDismiss: () => void;
-};
-
 export function ComposerOptionsMenu(props: ComposerOptionsProps) {
-  return <SectionPart part="ComposerOptionsMenu" {...props} />;
+  return (
+    <SectionPart
+      part="ComposerOptionsMenu"
+      {...props}
+      extensions={ExtensionsPopover}
+    />
+  );
 }
-export type ComposerAddActionsProps = {
-  boundChatId?: string;
-  /** The new-chat draft's pickers. Only rows needing no session are offered. */
-  draftPickers?: ControlledDraftPickers;
-  sessionConfig: AcpSessionConfig | null;
-  projectAction?: ReactNode;
-  planAccess?: PlanAccessTarget;
-  pending: boolean;
-  disabled: boolean;
-  onAttachFiles?: () => void;
-  imageAction?: ImageAction;
-  attachRefusalChatId?: string;
-  onOpenGoal?: () => void;
-  onClearGoal?: () => void;
-  goalUnobserved?: boolean;
-  harnessName?: string;
-  onCompact?: () => void;
-  onOpenUsage?: () => void;
-  onOpenMcp?: () => void;
-  onOpenExtensions?: () => void;
-  onPickCommand?: (command: AvailableAcpCommand, input: string) => void;
-  onClose: () => void;
-  onSetSessionMode: (id: string) => Promise<unknown>;
-  onSetSessionConfigOption: (
-    id: string,
-    value: AcpConfigValue,
-  ) => Promise<unknown>;
-};
-
 export function ComposerAddActions(props: ComposerAddActionsProps) {
   return <SectionPart part="ComposerSectionMenu" {...props} />;
 }
-
-// The + menu Extensions and managed MCP views load with this menu chunk.
-export { ExtensionsPopover } from "./ComposerExtensions";

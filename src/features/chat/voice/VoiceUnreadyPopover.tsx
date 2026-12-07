@@ -14,7 +14,11 @@ import {
   openVoiceSettings,
   startVoiceModelDownload,
 } from "./voiceDownloadActions";
+import { invokeNative } from "../../../ports/nativeInvoke";
+import { refreshVoiceStatus } from "./voiceStatusRefresh";
 import "./voice-unready-popover.css";
+
+const refreshAfterDownload = () => refreshVoiceStatus(invokeNative);
 
 export default function VoiceUnreadyPopover({
   id,
@@ -41,7 +45,7 @@ export default function VoiceUnreadyPopover({
   }, [triggerRef]);
 
   useEffect(() => {
-    void ensureVoiceDownloadListener();
+    void ensureVoiceDownloadListener(refreshAfterDownload);
   }, []);
 
   useEffect(() => {
@@ -113,7 +117,7 @@ export default function VoiceUnreadyPopover({
             <button
               type="button"
               className="button button--compact button--primary"
-              onClick={() => void startVoiceModelDownload()}
+              onClick={() => void startVoiceModelDownload(refreshAfterDownload)}
             >
               Download offline model (~{formatBytesCompact(totalBytes)})
             </button>

@@ -11,7 +11,7 @@ import { CHAT_ACCESS_ICONS } from "./chatAccessIcons";
 import type {
   AccessView,
   ComposerAccessControlProps,
-} from "./ComposerAccessControl";
+} from "./chatComposerRegionProps";
 import { ChatAccessDraftSelection } from "./ChatAccessDraftSelection";
 
 interface AccessSelectionProps {

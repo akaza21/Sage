@@ -3,7 +3,8 @@ import { Fragment, memo, useCallback, useMemo, useRef } from "react";
 import type { AcpChatPage, TurnProjection } from "../../../domain/acp";
 import { isTauriRuntime } from "../../../ports/desktopRuntime";
 import type { TurnListHost } from "../chatScroll";
-import { EditSummaryPart, NavigationPart } from "../lazyParts";
+import { EditSummaryPart } from "../lazy/editSummaryPart";
+import { NavigationPart } from "../lazy/navigationPart";
 import { TurnDaySeparator } from "./AcpTurnDates";
 import { turnPropsUnchanged } from "./acpTurnState";
 import { projectRootLabelKey, projectRootLabels } from "./turnOwnerHelpers";
@@ -15,7 +16,7 @@ import {
   type TurnBlocksCache,
 } from "./turnPresentationBlocks";
 import { buildTurnParts, renderTurnShell } from "./turnViewModel";
-import { PromptPageContext } from "./TurnPrompts";
+import { PromptPageContext } from "./promptPageContext";
 import { useTurnWorkspaceChanges } from "./turnWorkspaceBridge";
 import type { TurnWorkspaceChange } from "./turnWorkspaceChanges";
 import { useTurnDayTimestamps } from "./useTurnDayTimestamps";
