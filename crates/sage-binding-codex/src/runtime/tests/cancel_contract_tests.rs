@@ -11,7 +11,7 @@ fn pending(runtime: &mut CodexRuntime, method: &str, request_id: &str) -> SageSe
                     "threadId":"thread-1","turnId":"turn-1","itemId":"tool-cancel"
                 }
             })),
-            &Mapper,
+            &MAPPER,
         )
         .expect("permission request");
     SageServerRequestId::parse(format!("string:{request_id}")).expect("durable request")
@@ -51,7 +51,7 @@ fn cancel_uses_exact_native_approval_equivalent_then_turn_interrupt() {
                 "id":"approval-cancel","method":"item/commandExecution/requestApproval",
                 "params":{"threadId":"thread-1","turnId":"turn-1","itemId":"tool-cancel"}
             })),
-            &Mapper,
+            &MAPPER,
         )
         .expect("duplicate");
     assert!(duplicate.egress().is_empty());
@@ -95,7 +95,7 @@ fn a_cancel_held_for_an_unnamed_turn_goes_out_with_the_frame_that_names_it() {
         .expect("compaction request");
     let id = request_id(&compact);
     runtime
-        .ingest(&frame(json!({"id":id,"result":{}})), &Mapper)
+        .ingest(&frame(json!({"id":id,"result":{}})), &MAPPER)
         .expect("empty answer");
     assert!(runtime.provisional_turn_pending());
     assert!(runtime.defer_cancel());
@@ -105,7 +105,7 @@ fn a_cancel_held_for_an_unnamed_turn_goes_out_with_the_frame_that_names_it() {
                 json!({"method":"turn/started","params":{"threadId":"thread-1",
                 "turn":{"id":"turn-compact","rootTurnId":"turn-compact","status":"inProgress"}}}),
             ),
-            &Mapper,
+            &MAPPER,
         )
         .expect("turn started");
     let [interrupt] = started.egress() else {

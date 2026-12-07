@@ -7,14 +7,14 @@ mod approval_reviews;
 
 fn notify(runtime: &mut CodexRuntime, method: &str, params: Value) -> Vec<AdapterEvent> {
     runtime
-        .ingest(&frame(json!({"method":method,"params":params})), &Mapper)
+        .ingest(&frame(json!({"method":method,"params":params})), &MAPPER)
         .expect("notification")
         .events()
         .to_vec()
 }
 
 fn rejected(runtime: &mut CodexRuntime, method: &str, params: Value) -> AdapterRuntimeError {
-    match runtime.ingest(&frame(json!({"method":method,"params":params})), &Mapper) {
+    match runtime.ingest(&frame(json!({"method":method,"params":params})), &MAPPER) {
         Ok(batch) => panic!("expected a rejection, got {:?}", batch.events()),
         Err(error) => error,
     }
@@ -284,7 +284,7 @@ fn thread_settings_update_refreshes_the_model_and_effort() {
     };
     let update =
         json!({"method":"thread/settings/updated","params":settings("gpt-6-astra",json!("high"))});
-    let batch = runtime.ingest(&frame(update), &Mapper).unwrap();
+    let batch = runtime.ingest(&frame(update), &MAPPER).unwrap();
     assert!(batch.egress().is_empty());
     let list_id = request_id(&runtime.model_config_hydration().unwrap().unwrap());
     runtime
@@ -300,7 +300,7 @@ fn thread_settings_update_refreshes_the_model_and_effort() {
                 "id":"gpt-6-nova","displayName":"GPT-6 Nova","isDefault":false,
                 "supportedReasoningEfforts":[{"reasoningEffort":"low","description":"Quick"}]
             }],"nextCursor":null}})),
-            &Mapper,
+            &MAPPER,
         )
         .unwrap();
     assert!(matches!(

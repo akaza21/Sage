@@ -55,7 +55,7 @@ fn oauth_login_completed_triggers_relist_and_publishes_channel_notice_without_bl
                     "threadId": "thread-1"
                 }
             })),
-            &Mapper,
+            &MAPPER,
         )
         .expect("oauth completed notification");
     assert!(matches!(batch.events(), [AdapterEvent::Absorbed]));
@@ -84,7 +84,7 @@ fn oauth_login_completed_triggers_relist_and_publishes_channel_notice_without_bl
                 "id": refresh_id,
                 "result": { "data": [], "nextCursor": null }
             })),
-            &Mapper,
+            &MAPPER,
         )
         .expect("refresh answer");
     assert!(matches!(refresh_reply.events(), [AdapterEvent::Absorbed]));
@@ -99,7 +99,7 @@ fn oauth_login_completed_triggers_relist_and_publishes_channel_notice_without_bl
                 "id": user_id,
                 "result": { "data": [], "nextCursor": null }
             })),
-            &Mapper,
+            &MAPPER,
         )
         .expect("user read answer");
     assert!(matches!(
@@ -125,7 +125,7 @@ fn oauth_login_completed_before_bind_queues_until_ready_and_error_reply_skips_no
                     "threadId": null
                 }
             })),
-            &Mapper,
+            &MAPPER,
         )
         .expect("pre-bind oauth completed queues");
     assert!(matches!(pre_bind.events(), [AdapterEvent::Absorbed]));
@@ -147,7 +147,7 @@ fn oauth_login_completed_before_bind_queues_until_ready_and_error_reply_skips_no
                 "id": start_id,
                 "result": { "thread": { "id": "thread-1" } }
             })),
-            &Mapper,
+            &MAPPER,
         )
         .expect("session bound flushes queued refresh");
     assert_eq!(bound.egress().len(), 1);
@@ -164,7 +164,7 @@ fn oauth_login_completed_before_bind_queues_until_ready_and_error_reply_skips_no
                 "id": refresh_id,
                 "error": { "code": -32603, "message": "transient" }
             })),
-            &Mapper,
+            &MAPPER,
         )
         .expect("error reply absorbed");
     assert_eq!(runtime.take_native_rpc_reply(), None);
@@ -179,7 +179,7 @@ fn oauth_login_completed_before_bind_queues_until_ready_and_error_reply_skips_no
                 "threadId": "foreign-thread"
             }
         })),
-        &Mapper,
+        &MAPPER,
     );
     assert!(matches!(foreign, Err(AdapterRuntimeError::Operation)));
     assert!(seen.lock().unwrap().is_empty());
@@ -197,7 +197,7 @@ fn bulky_or_oversized_oauth_refresh_reply_handles_channel_and_recovery_cleanly()
                 "method": "mcpServer/oauthLogin/completed",
                 "params": { "name": "huge", "success": true }
             })),
-            &Mapper,
+            &MAPPER,
         )
         .expect("oauth completed");
     let refresh_id = request_id(&batch.egress()[0]);
@@ -237,7 +237,7 @@ fn bulky_or_oversized_oauth_refresh_reply_handles_channel_and_recovery_cleanly()
                 "method": "mcpServer/oauthLogin/completed",
                 "params": { "name": "huge", "success": true }
             })),
-            &Mapper,
+            &MAPPER,
         )
         .expect("second oauth completed");
     let oversize_id = request_id(&batch_two.egress()[0]);

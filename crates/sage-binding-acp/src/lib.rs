@@ -22,27 +22,15 @@ pub mod translator;
 #[cfg(test)]
 mod conformance_tests;
 #[cfg(test)]
-mod diff_drain_tests;
-#[cfg(test)]
 mod manifest_launch_tests;
-#[cfg(test)]
-mod open_items_tests;
-#[cfg(test)]
-mod permission_summary_tests;
 #[cfg(all(test, windows))]
 mod real_binary_tests;
-#[cfg(test)]
-mod render_contract_tests;
 #[cfg(test)]
 mod retired_replay_profiles;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tool_input_tests;
-#[cfg(test)]
-mod usage_tests;
-#[cfg(test)]
-mod web_search_tests;
 
 pub use admission::{
     AdmittedStandardAcpBinding, StandardAcpAdmissionError, StandardAcpArtifact,

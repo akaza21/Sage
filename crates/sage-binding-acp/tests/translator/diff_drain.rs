@@ -2,16 +2,17 @@ use std::cell::Cell;
 
 use serde_json::{Value, json};
 
-use super::profile::{StandardAcpProfile, profile_for};
-use super::translator::{AdapterEvent, ResourceMapper, StandardAcpTranslator};
+use sage_acp_core::adapter::NoResources as ForeignResources;
 use sage_acp_protocol::intent::{
     FileChangeOperation, NormalizedPayload, SafeResourceLocation, SafeResourceRef,
     UnavailableResourceReason,
 };
+use sage_binding_acp::{
+    StandardAcpProfile, profile_for,
+    translator::{AdapterEvent, ResourceMapper, StandardAcpTranslator},
+};
 
 const PARKED_DIFFS: usize = 16;
-
-struct ForeignResources;
 
 struct NewFileResources;
 
@@ -44,15 +45,6 @@ impl ResourceMapper for NewFileResources {
             "src/new.ts",
         )
         .map_err(|_| UnavailableResourceReason::Unsupported)
-    }
-}
-
-impl ResourceMapper for ForeignResources {
-    fn map_existing(
-        &self,
-        _absolute_path: &str,
-    ) -> Result<SafeResourceRef, UnavailableResourceReason> {
-        Err(UnavailableResourceReason::Foreign)
     }
 }
 

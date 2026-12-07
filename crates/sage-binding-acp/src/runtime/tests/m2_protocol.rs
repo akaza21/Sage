@@ -2,98 +2,40 @@ use std::{path::PathBuf, sync::Arc};
 
 use serde_json::{Value, json};
 
-use crate::{
-    AntigravityBindingRegistration, StandardAcpRuntimeFactory,
-    custom_executable::write_test_executable,
-};
-use sage_acp_core::config_channel::ConfigChannel;
 use sage_acp_core::{
     adapter::{AdapterCommand, AdapterEvent, AdapterRuntimeError, HarnessAdapter},
     goal::{NativeRead, NativeRpcReply},
-    prompt::Prompt,
-    runtime::{NativeRuntime, RuntimeFactory},
+    runtime::NativeRuntime,
+    test_support::{json_frame, prompt_command},
 };
 use sage_acp_protocol::{
     access_mode::SessionAccessMode,
-    contract::{
-        ProjectGeneration, RequiredText, RuntimeEpoch, SageAgentSessionId, SageChatId,
-        SageProjectId, SageRootId,
-    },
+    contract::SageServerRequestId,
     intent::{ExternalId, ModelId, NormalizedPayload, session_event::SessionScopedEvent},
+    lifecycle::{ItemLifecycle, ToolState},
     permissions::PermissionDecision,
-    scheduler::RuntimeOwner,
-    session_config::{ConfigId, ConfigIntent, ConfigMutation, ConfigValue},
+    session_config::{Choices, ConfigId, ConfigIntent, ConfigKind, ConfigMutation},
 };
-use sage_project::ProjectRootAuthority;
 
-use crate::test_support::*;
+use super::protocol_support::*;
+use crate::test_support::{Mapper, SESSION, wire, written};
 
-struct AntigravityFixture {
-    root: PathBuf,
-    runtime: NativeRuntime,
-    owner: RuntimeOwner,
-    channel: Arc<ConfigChannel>,
-}
+const MODES: [(&str, &str); 4] = [
+    ("default", "Ask"),
+    ("accept-edits", "Accept Edits"),
+    ("plan", "Plan"),
+    ("auto", "Auto"),
+];
 
-impl Drop for AntigravityFixture {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
-    }
-}
-
-fn antigravity_runtime(label: &str) -> AntigravityFixture {
-    let root = sage_test_support::test_paths::temp_dir()
-        .join(format!("sage-agy-m2-{label}-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&root).expect("root");
-    let root = root.canonicalize().expect("canonical root");
-    let exe_name = if cfg!(windows) { "agy.exe" } else { "agy" };
-    let executable = root.join(exe_name);
-    write_test_executable(&executable, b"synthetic-agy-m2");
-
-    let registration = Arc::new(AntigravityBindingRegistration::admitted_for_test(
-        &executable,
-        "1.5.19",
-    ));
-    let binding = registration.admitted().expect("admitted");
-    let project_id = SageProjectId::parse(format!("project-agy-{label}")).unwrap();
-    let chat_id = SageChatId::parse(format!("chat-agy-{label}")).unwrap();
-    let session_id = SageAgentSessionId::parse(format!("session-agy-{label}")).unwrap();
-    let epoch = RuntimeEpoch::new(1).unwrap();
-    let project_root = ProjectRootAuthority::for_test(
-        project_id.clone(),
-        ProjectGeneration::ZERO,
-        SageRootId::parse(format!("root-agy-{label}")).unwrap(),
-        &root,
-    )
-    .expect("project root");
-    let mut runtime = Box::new(StandardAcpRuntimeFactory::from_admitted_binding(
-        registration,
-        binding,
-        project_root,
-    ))
-    .construct(epoch, session_id.clone())
-    .expect("construct");
-    let owner = RuntimeOwner {
-        project_id,
-        chat_id,
-        session_id,
-        runtime_epoch: epoch,
-    };
-    let channel = Arc::new(ConfigChannel::default());
-    channel.reserve(owner.clone());
-    channel.publish(&owner);
-    runtime.attach_config(owner.clone(), Arc::clone(&channel));
-    AntigravityFixture {
-        root,
-        runtime,
-        owner,
-        channel,
-    }
+fn antigravity_runtime(label: &str) -> AgyRuntime {
+    let dir = scratch(&format!("sage-agy-m2-{label}"));
+    let root = dir.canonicalize().expect("canonical root");
+    let executable = agy_exe(&root, b"synthetic-agy-m2");
+    agy_runtime(dir, root, &executable, &format!("agy-{label}"))
 }
 
 fn init_agy(runtime: &mut NativeRuntime) {
-    let egress = runtime.command(AdapterCommand::Initialize).expect("init");
-    let sent = written(runtime, egress);
+    let sent = runtime.send(AdapterCommand::Initialize, "init");
     assert_eq!(
         sent["params"]["clientCapabilities"]["fs"]["readTextFile"],
         true
@@ -103,30 +45,11 @@ fn init_agy(runtime: &mut NativeRuntime) {
         false
     );
     assert!(sent["params"]["clientCapabilities"]["elicitation"].is_object());
-    let batch = runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "id": 1,
-                "result": {
-                    "protocolVersion": 1,
-                    "agentCapabilities": {
-                        "loadSession": true,
-                        "promptCapabilities": { "embeddedContext": true, "image": true },
-                        "sessionCapabilities": {
-                            "load": {},
-                            "resume": {},
-                            "list": {},
-                            "close": {},
-                            "additionalDirectories": {}
-                        }
-                    }
-                }
-            })),
-            &Mapper,
-        )
-        .expect("init reply");
-    let AdapterEvent::Initialized { capabilities } = &batch.into_parts().0[0] else {
+    let init = json!({"protocolVersion": 1, "agentCapabilities": {"loadSession": true,
+        "promptCapabilities": {"embeddedContext": true, "image": true},
+        "sessionCapabilities": {"load": {}, "resume": {}, "list": {}, "close": {}, "additionalDirectories": {}}}});
+    let events = runtime.events(reply(1, init), &Mapper, "init reply");
+    let AdapterEvent::Initialized { capabilities } = &events[0] else {
         panic!("expected Initialized");
     };
     assert!(capabilities.load_session);
@@ -136,88 +59,84 @@ fn init_agy(runtime: &mut NativeRuntime) {
     assert!(capabilities.prompt_resources);
 }
 
-fn agy_modes_and_config(model: &str, efforts: &[&str]) -> Value {
-    let mut config_options = vec![
-        json!({
-            "id": "mode",
-            "name": "Mode",
-            "category": "mode",
-            "type": "select",
-            "currentValue": "default",
-            "options": [
-                {"value": "default", "name": "Ask"},
-                {"value": "accept-edits", "name": "Accept Edits"},
-                {"value": "plan", "name": "Plan"},
-                {"value": "auto", "name": "Auto"}
-            ]
-        }),
-        json!({
-            "id": "model",
-            "name": "Model",
-            "category": "model",
-            "type": "select",
-            "currentValue": model,
-            "options": [
-                {"value": "gemini-4-neon", "name": "Gemini 4 Neon"},
-                {"value": "gemini-4-carbon", "name": "Gemini 4 Carbon"},
-                {"value": "gemini-pro-orchestrator", "name": "Orchestrator"}
-            ]
-        }),
-    ];
-    if !efforts.is_empty() {
-        let opts: Vec<Value> = efforts
-            .iter()
-            .map(|e| json!({"value": e, "name": e}))
-            .collect();
-        config_options.push(json!({
-            "id": "thought_level",
-            "name": "Effort",
-            "category": "thought_level",
-            "type": "select",
-            "currentValue": efforts[0],
-            "options": opts
-        }));
-    }
-    json!({
-        "modes": {
-            "currentModeId": "default",
-            "availableModes": [
-                {"id": "default", "name": "Ask"},
-                {"id": "accept-edits", "name": "Accept Edits"},
-                {"id": "plan", "name": "Plan"},
-                {"id": "auto", "name": "Auto"}
-            ]
-        },
-        "configOptions": config_options
-    })
+fn select(id: &str, name: &str, current: &str, choices: &[(&str, &str)]) -> Value {
+    let options: Vec<Value> = choices
+        .iter()
+        .map(|(value, name)| json!({"value": value, "name": name}))
+        .collect();
+    json!({"id": id, "name": name, "category": id, "type": "select", "currentValue": current, "options": options})
 }
 
-fn open_agy_session(fix: &mut AntigravityFixture) {
+fn agy_modes_and_config(model: &str, efforts: &[&str]) -> Value {
+    let models = [
+        ("gemini-4-neon", "Gemini 4 Neon"),
+        ("gemini-4-carbon", "Gemini 4 Carbon"),
+        ("gemini-pro-orchestrator", "Orchestrator"),
+    ];
+    let mut config_options = vec![
+        select("mode", "Mode", "default", &MODES),
+        select("model", "Model", model, &models),
+    ];
+    if let Some(current) = efforts.first() {
+        let pairs: Vec<(&str, &str)> = efforts.iter().map(|e| (*e, *e)).collect();
+        config_options.push(select("thought_level", "Effort", current, &pairs));
+    }
+    let available: Vec<Value> = MODES
+        .iter()
+        .map(|(id, name)| json!({"id": id, "name": name}))
+        .collect();
+    json!({"modes": {"currentModeId": "default", "availableModes": available}, "configOptions": config_options})
+}
+
+fn mode_update(mode: &str) -> Value {
+    update(
+        SESSION,
+        json!({"sessionUpdate": "current_mode_update", "currentModeId": mode}),
+    )
+}
+
+fn config_update(options: Value) -> Value {
+    update(
+        SESSION,
+        json!({"sessionUpdate": "config_option_update", "configOptions": options}),
+    )
+}
+
+fn open_agy_session(fix: &mut AgyRuntime) {
     init_agy(&mut fix.runtime);
-    let open = fix
-        .runtime
-        .command(AdapterCommand::NewSession {
-            native_root: fix.root.to_string_lossy().into_owned(),
-            model: None,
-        })
-        .expect("new session");
-    written(&mut fix.runtime, open);
-    let mut result = agy_modes_and_config("gemini-4-neon", &["high", "medium", "low", "xhigh"]);
-    result["sessionId"] = json!(SESSION);
-    let batch = fix
-        .runtime
-        .ingest(
-            &frame(json!({"jsonrpc": "2.0", "id": 2, "result": result})),
-            &Mapper,
-        )
-        .expect("session open");
-    assert!(
-        batch
-            .into_parts()
-            .0
-            .iter()
-            .any(|ev| matches!(ev, AdapterEvent::SessionReady { loaded: false, .. }))
+    fix.runtime.open(&fix.root);
+    let result = with(
+        agy_modes_and_config("gemini-4-neon", &["high", "medium", "low", "xhigh"]),
+        json!({"sessionId": SESSION}),
     );
+    let events = fix
+        .runtime
+        .events(reply(2, result), &Mapper, "session open");
+    assert!(has_ready(&events, false));
+}
+
+fn elicit_for_tool(
+    fix: &mut AgyRuntime,
+    tool: [&str; 3],
+    elicit_id: &str,
+    choices: [&str; 2],
+) -> SageServerRequestId {
+    let [tool_id, title, kind] = tool;
+    let start = json!({"title": title, "kind": kind, "status": "in_progress"});
+    fix.runtime.feed(
+        update(SESSION, tool_call(tool_id, start)),
+        &Mapper,
+        "tool_call",
+    );
+    let properties = json!({"q1": {"type": "string", "enum": choices}});
+    let params = with(
+        form(SESSION, "Pick one", properties),
+        json!({"toolCallId": tool_id}),
+    );
+    let events = fix
+        .runtime
+        .events(elicitation(elicit_id, params), &Mapper, "elicitation");
+    permission_id(&events, "request id")
 }
 
 #[test]
@@ -225,51 +144,24 @@ fn load_resume_and_session_list_filter_mixed_windows_cwds_and_cap_200() {
     let mut fix = antigravity_runtime("session-ops");
     init_agy(&mut fix.runtime);
 
-    let load = fix
-        .runtime
-        .command(AdapterCommand::LoadSession {
-            external_session_id: ExternalId::new("externalSessionId", SESSION).unwrap(),
-        })
-        .expect("load session");
-    let sent = written(&mut fix.runtime, load);
+    let external_session_id = ExternalId::new("externalSessionId", SESSION).unwrap();
+    let sent = fix.runtime.send(
+        AdapterCommand::LoadSession {
+            external_session_id,
+        },
+        "load session",
+    );
     assert_eq!(sent["method"], "session/load");
     assert_eq!(sent["params"]["sessionId"], SESSION);
     assert!(!sent["params"]["cwd"].as_str().unwrap_or("").is_empty());
 
-    let replay = fix
-        .runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "method": "session/update",
-                "params": {
-                    "sessionId": SESSION,
-                    "update": {
-                        "sessionUpdate": "agent_message_chunk",
-                        "content": {"type": "text", "text": "replayed history"}
-                    }
-                }
-            })),
-            &Mapper,
-        )
-        .expect("absorb replay");
-    assert_eq!(replay.into_parts().0, vec![AdapterEvent::Absorbed]);
+    let replay = update(SESSION, chunk("replayed history"));
+    let replay = fix.runtime.events(replay, &Mapper, "absorb replay");
+    assert_eq!(replay, vec![AdapterEvent::Absorbed]);
 
     let result = agy_modes_and_config("gemini-4-neon", &["high", "low"]);
-    let ready = fix
-        .runtime
-        .ingest(
-            &frame(json!({"jsonrpc": "2.0", "id": 2, "result": result})),
-            &Mapper,
-        )
-        .expect("load reply");
-    assert!(
-        ready
-            .into_parts()
-            .0
-            .iter()
-            .any(|ev| matches!(ev, AdapterEvent::SessionReady { loaded: true, .. }))
-    );
+    let ready = fix.runtime.events(reply(2, result), &Mapper, "load reply");
+    assert!(has_ready(&ready, true));
 
     let read_egress = fix
         .runtime
@@ -299,23 +191,11 @@ fn load_resume_and_session_list_filter_mixed_windows_cwds_and_cap_200() {
         json!({"sessionId": "other-workspace", "cwd": r"C:\totally-different-workspace", "title": "Leak"}),
     ];
     for i in 0..220 {
-        sessions.push(json!({
-            "sessionId": format!("extra-{i}"),
-            "cwd": native_cwd,
-            "title": format!("Extra {i}")
-        }));
+        sessions.push(json!({"sessionId": format!("extra-{i}"), "cwd": native_cwd, "title": format!("Extra {i}")}));
     }
-    let _ = fix
-        .runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "id": list_id,
-                "result": { "sessions": sessions, "nextCursor": "page-2" }
-            })),
-            &Mapper,
-        )
-        .expect("list reply");
+    let page = json!({"sessions": sessions, "nextCursor": "page-2"});
+    fix.runtime
+        .feed(reply(list_id, page), &Mapper, "list reply");
     let Some(NativeRpcReply::SessionsPage(page)) = fix.runtime.take_native_rpc_reply() else {
         panic!("expected SessionsPage");
     };
@@ -340,25 +220,20 @@ fn initial_model_and_dynamic_config_morphing_clear_removed_thought_level_and_str
     let mut fix = antigravity_runtime("config-morph");
     init_agy(&mut fix.runtime);
 
-    let open = fix
+    let model = Some(ModelId::new("modelId", "gemini-4-carbon").unwrap());
+    let native_root = fix.root.to_string_lossy().into_owned();
+    fix.runtime.send(
+        AdapterCommand::NewSession { native_root, model },
+        "new session with model",
+    );
+    let open_result = with(
+        agy_modes_and_config("gemini-4-neon", &["high", "medium", "low", "xhigh"]),
+        json!({"sessionId": SESSION}),
+    );
+    let (events, mut egresses) = fix
         .runtime
-        .command(AdapterCommand::NewSession {
-            native_root: fix.root.to_string_lossy().into_owned(),
-            model: Some(ModelId::new("modelId", "gemini-4-carbon").unwrap()),
-        })
-        .expect("new session with model");
-    written(&mut fix.runtime, open);
-    let mut open_result =
-        agy_modes_and_config("gemini-4-neon", &["high", "medium", "low", "xhigh"]);
-    open_result["sessionId"] = json!(SESSION);
-    let batch = fix
-        .runtime
-        .ingest(
-            &frame(json!({"jsonrpc": "2.0", "id": 2, "result": open_result})),
-            &Mapper,
-        )
-        .expect("new session response");
-    let (events, mut egresses) = batch.into_parts();
+        .feed(reply(2, open_result), &Mapper, "new session response")
+        .into_parts();
     assert!(
         events.is_empty(),
         "SessionReady waits for initial model mutation"
@@ -370,19 +245,10 @@ fn initial_model_and_dynamic_config_morphing_clear_removed_thought_level_and_str
     assert_eq!(set_model["params"]["value"], "gemini-4-carbon");
 
     let shrunk = agy_modes_and_config("gemini-4-carbon", &["high", "medium", "low"]);
-    let ready_batch = fix
-        .runtime
-        .ingest(
-            &frame(json!({"jsonrpc": "2.0", "id": set_model["id"], "result": shrunk})),
-            &Mapper,
-        )
-        .expect("model response");
-    let ready_events = ready_batch.into_parts().0;
-    assert!(
-        ready_events
-            .iter()
-            .any(|e| matches!(e, AdapterEvent::SessionReady { loaded: false, .. }))
-    );
+    let ready_events =
+        fix.runtime
+            .events(reply(&set_model["id"], shrunk), &Mapper, "model response");
+    assert!(has_ready(&ready_events, false));
     let config = fix.runtime.session_config().expect("config");
     assert_eq!(
         config.confirmed_model.as_ref().map(|m| m.id.as_str()),
@@ -398,31 +264,15 @@ fn initial_model_and_dynamic_config_morphing_clear_removed_thought_level_and_str
         .live_snapshot(&fix.owner)
         .expect("live snapshot")
         .config_revision;
-    let intent = ConfigIntent {
-        owner: fix.owner.clone(),
-        expected_config_revision: rev,
-        mutation: ConfigMutation::Option {
-            config_id: ConfigId::new("configId", "model").unwrap(),
-            value: ConfigValue::Select {
-                value: ConfigId::new("configValue", "gemini-pro-orchestrator").unwrap(),
-            },
-        },
-    };
-    let egress = fix
-        .runtime
-        .configure(&intent)
-        .expect("configure")
-        .expect("egress");
-    let wire_req = written(&mut fix.runtime, egress);
+    let intent = option_intent(&fix.owner, rev, "model", "gemini-pro-orchestrator");
+    let wire_req = configured(&mut fix.runtime, &intent, "configure");
     let no_effort = agy_modes_and_config("gemini-pro-orchestrator", &[]);
-    let ack = fix
-        .runtime
-        .ingest(
-            &frame(json!({"jsonrpc": "2.0", "id": wire_req["id"], "result": no_effort})),
-            &Mapper,
-        )
-        .expect("orchestrator response");
-    assert!(ack.into_parts().0.iter().any(|e| matches!(
+    let ack = fix.runtime.events(
+        reply(&wire_req["id"], no_effort),
+        &Mapper,
+        "orchestrator response",
+    );
+    assert!(ack.iter().any(|e| matches!(
         e,
         AdapterEvent::Session {
             event: SessionScopedEvent::TurnModel { model_id },
@@ -438,50 +288,26 @@ fn initial_model_and_dynamic_config_morphing_clear_removed_thought_level_and_str
         .config_revision;
     assert_ne!(rev_after, rev);
 
-    let with_default = json!({
-        "jsonrpc": "2.0",
-        "method": "session/update",
-        "params": {
-            "sessionId": SESSION,
-            "update": {
-                "sessionUpdate": "config_option_update",
-                "configOptions": [{
-                    "id": "model",
-                    "name": "Model",
-                    "category": "model",
-                    "type": "select",
-                    "currentValue": "gemini-pro-orchestrator",
-                    "options": [
-                        {"value": "Default", "name": "Default"},
-                        {"value": "gemini-pro-orchestrator", "name": "Orchestrator"}
-                    ]
-                }]
-            }
-        }
-    });
-    let update_batch = fix
-        .runtime
-        .ingest(&frame(with_default), &Mapper)
-        .expect("config_option_update with Default");
-    assert!(matches!(
-        update_batch.into_parts().0.as_slice(),
-        [AdapterEvent::Absorbed]
-    ));
+    let choices = [
+        ("Default", "Default"),
+        ("gemini-pro-orchestrator", "Orchestrator"),
+    ];
+    let with_default = config_update(json!([select(
+        "model",
+        "Model",
+        "gemini-pro-orchestrator",
+        &choices
+    )]));
+    let update_events =
+        fix.runtime
+            .events(with_default, &Mapper, "config_option_update with Default");
+    assert!(matches!(update_events.as_slice(), [AdapterEvent::Absorbed]));
     let rev_default = fix
         .channel
         .live_snapshot(&fix.owner)
         .expect("snapshot with Default")
         .config_revision;
-    let default_intent = ConfigIntent {
-        owner: fix.owner.clone(),
-        expected_config_revision: rev_default,
-        mutation: ConfigMutation::Option {
-            config_id: ConfigId::new("configId", "model").unwrap(),
-            value: ConfigValue::Select {
-                value: ConfigId::new("configValue", "Default").unwrap(),
-            },
-        },
-    };
+    let default_intent = option_intent(&fix.owner, rev_default, "model", "Default");
     assert!(
         fix.runtime
             .configure(&default_intent)
@@ -495,132 +321,69 @@ fn mode_governed_access_switches_mode_and_enforces_safety_honestly() {
     let mut fix = antigravity_runtime("access-modes");
     open_agy_session(&mut fix);
 
-    let refused = fix.runtime.command(AdapterCommand::Prompt {
-        prompt: Prompt::new("prompt", "nope").unwrap(),
-        client_message_id: RequiredText::new("msg", "m-full").unwrap(),
-        access_mode: SessionAccessMode::FullAccess,
-    });
+    let refused = fix.runtime.command(prompt_command(
+        "nope",
+        "m-full",
+        SessionAccessMode::FullAccess,
+    ));
     assert_eq!(refused.err(), Some(AdapterRuntimeError::UnsupportedCommand));
 
-    let set_mode = fix
+    let set_wire = fix
         .runtime
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "edit file").unwrap(),
-            client_message_id: RequiredText::new("msg", "m-edit").unwrap(),
-            access_mode: SessionAccessMode::AcceptEdits,
-        })
-        .expect("set_mode before prompt");
-    let set_wire = written(&mut fix.runtime, set_mode);
+        .prompt("edit file", "m-edit", SessionAccessMode::AcceptEdits);
     assert_eq!(set_wire["method"], "session/set_mode");
     assert_eq!(set_wire["params"]["modeId"], "accept-edits");
 
-    let prompt_batch = fix
+    let prompt_egress = fix
         .runtime
-        .ingest(
-            &frame(json!({"jsonrpc": "2.0", "id": set_wire["id"], "result": {}})),
+        .feed(
+            reply(&set_wire["id"], json!({})),
             &Mapper,
+            "mode ack emits prompt",
         )
-        .expect("mode ack emits prompt");
-    let prompt_egress = prompt_batch.into_parts().1.pop().expect("prompt egress");
+        .into_parts()
+        .1
+        .pop()
+        .expect("prompt egress");
     let prompt_wire = written(&mut fix.runtime, prompt_egress);
     assert_eq!(prompt_wire["method"], "session/prompt");
 
-    let edit_done = fix
-        .runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "method": "session/update",
-                "params": {
-                    "sessionId": SESSION,
-                    "update": {
-                        "sessionUpdate": "tool_call",
-                        "toolCallId": "tc-edit-1",
-                        "title": "Edit src/lib.rs",
-                        "kind": "edit",
-                        "status": "completed"
-                    }
-                }
-            })),
-            &Mapper,
-        )
-        .expect("edit completed");
-    assert!(
-        !edit_done
-            .into_parts()
-            .0
-            .iter()
-            .any(|e| matches!(e, AdapterEvent::Error(_)))
-    );
+    let edit = json!({"title": "Edit src/lib.rs", "kind": "edit", "status": "completed"});
+    let edit_done = update(SESSION, tool_call("tc-edit-1", edit));
+    let edit_done = fix.runtime.events(edit_done, &Mapper, "edit completed");
+    assert!(!has_error(&edit_done));
 
+    let exec = json!({"title": "Run shell", "kind": "execute", "status": "completed"});
+    let exec_violation = update(SESSION, tool_call("tc-exec-1", exec));
     let exec_violation = fix
         .runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "method": "session/update",
-                "params": {
-                    "sessionId": SESSION,
-                    "update": {
-                        "sessionUpdate": "tool_call",
-                        "toolCallId": "tc-exec-1",
-                        "title": "Run shell",
-                        "kind": "execute",
-                        "status": "completed"
-                    }
-                }
-            })),
-            &Mapper,
-        )
-        .expect("exec trips safety");
-    assert!(exec_violation.into_parts().0.iter().any(|e| matches!(
-        e,
-        AdapterEvent::Error(NormalizedPayload::Error { code, .. })
-            if code.as_str() == "acceptEditsSafetyViolation"
-    )));
+        .events(exec_violation, &Mapper, "exec trips safety");
+    assert!(has_error_code(
+        &exec_violation,
+        "acceptEditsSafetyViolation"
+    ));
 }
 
 #[test]
 fn eight_concurrent_elicitations_are_admitted_and_ninth_is_refused_until_written() {
     let mut fix = antigravity_runtime("elicitations");
     open_agy_session(&mut fix);
-
-    let prompt = fix
-        .runtime
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "ask 8 questions").unwrap(),
-            client_message_id: RequiredText::new("msg", "m-elicit").unwrap(),
-            access_mode: SessionAccessMode::Ask,
-        })
-        .expect("prompt");
-    written(&mut fix.runtime, prompt);
+    fix.runtime
+        .prompt("ask 8 questions", "m-elicit", SessionAccessMode::Ask);
 
     let mut request_ids = Vec::new();
     for i in 1..=8 {
-        let batch = fix
+        let properties = json!({"q0": {"type": "string", "title": "Choice", "enum": ["yes", "no"]},
+            "q0_other": {"type": "string", "title": "Other"}});
+        let params = form(SESSION, &format!("Subagent question {i}"), properties);
+        let (events, egresses) = fix
             .runtime
-            .ingest(
-                &frame(json!({
-                    "jsonrpc": "2.0",
-                    "id": format!("elicit-{i}"),
-                    "method": "elicitation/create",
-                    "params": {
-                        "sessionId": SESSION,
-                        "mode": "form",
-                        "message": format!("Subagent question {i}"),
-                        "requestedSchema": {
-                            "type": "object",
-                            "properties": {
-                                "q0": {"type": "string", "title": "Choice", "enum": ["yes", "no"]},
-                                "q0_other": {"type": "string", "title": "Other"}
-                            }
-                        }
-                    }
-                })),
+            .feed(
+                elicitation(format!("elicit-{i}"), params),
                 &Mapper,
+                "admit elicitation",
             )
-            .expect("admit elicitation");
-        let (events, egresses) = batch.into_parts();
+            .into_parts();
         assert!(egresses.is_empty());
         let Some(AdapterEvent::PermissionRequest {
             external_request_id,
@@ -632,67 +395,19 @@ fn eight_concurrent_elicitations_are_admitted_and_ninth_is_refused_until_written
         request_ids.push(external_request_id.clone());
     }
 
-    let ninth = fix
-        .runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "id": "elicit-9",
-                "method": "elicitation/create",
-                "params": {
-                    "sessionId": SESSION,
-                    "mode": "form",
-                    "message": "Overflow",
-                    "requestedSchema": {
-                        "type": "object",
-                        "properties": { "q0": {"type": "string", "enum": ["a"]} }
-                    }
-                }
-            })),
-            &Mapper,
-        )
-        .expect("9th refused");
-    let (events, egresses) = ninth.into_parts();
+    let one_choice = json!({"q0": {"type": "string", "enum": ["a"]}});
+    let ninth = elicitation("elicit-9", form(SESSION, "Overflow", one_choice.clone()));
+    let (events, egresses) = fix.runtime.feed(ninth, &Mapper, "9th refused").into_parts();
     assert!(events.is_empty());
     assert_eq!(wire(&egresses[0])["result"]["action"], "cancel");
 
-    let decline = fix
-        .runtime
-        .command(AdapterCommand::ResolvePermission {
-            request_id: sage_acp_protocol::contract::SageServerRequestId::parse(
-                request_ids[0].as_str(),
-            )
-            .unwrap(),
-            decision: PermissionDecision::Deny(None),
-        })
-        .expect("decline first");
-    fix.runtime
-        .commit_mandatory_egress(decline.token())
-        .expect("commit");
-    written(&mut fix.runtime, decline);
+    let first = SageServerRequestId::parse(request_ids[0].as_str()).unwrap();
+    decline(&mut fix.runtime, first, "decline first");
 
-    let tenth = fix
-        .runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "id": "elicit-10",
-                "method": "elicitation/create",
-                "params": {
-                    "sessionId": SESSION,
-                    "mode": "form",
-                    "message": "Now fits",
-                    "requestedSchema": {
-                        "type": "object",
-                        "properties": { "q0": {"type": "string", "enum": ["a"]} }
-                    }
-                }
-            })),
-            &Mapper,
-        )
-        .expect("10th admitted");
+    let tenth = elicitation("elicit-10", form(SESSION, "Now fits", one_choice));
+    let tenth = fix.runtime.events(tenth, &Mapper, "10th admitted");
     assert!(matches!(
-        tenth.into_parts().0.first(),
+        tenth.first(),
         Some(AdapterEvent::PermissionRequest { .. })
     ));
 }
@@ -708,64 +423,34 @@ fn fs_read_text_file_reads_bounded_workspace_slices_and_refuses_unsafe_targets()
     std::fs::write(&binary, b"\x00\xff\xfe\x01").expect("write binary");
     let oversized = fix.root.join("huge.txt");
     std::fs::write(&oversized, "a".repeat(512 * 1024 + 10)).expect("write huge");
-    let outside_dir = sage_test_support::test_paths::temp_dir()
-        .join(format!("sage-agy-outside-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&outside_dir).expect("outside dir");
+    let outside_dir = scratch("sage-agy-outside");
     let outside = outside_dir.join("secret.txt");
     std::fs::write(&outside, "secret").expect("write outside");
+    let sample_path = sample.to_string_lossy().into_owned();
 
-    let read_all = fix
-        .runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "id": 40,
-                "method": "fs/read_text_file",
-                "params": { "sessionId": SESSION, "path": sample.to_string_lossy() }
-            })),
-            &Mapper,
-        )
-        .expect("read all");
+    let read_all = fs_read(40, SESSION, &sample_path);
+    let read_all = fix.runtime.feed(read_all, &Mapper, "read all");
     assert_eq!(
-        wire(&read_all.into_parts().1[0])["result"]["content"],
+        wire(&read_all.egress()[0])["result"]["content"],
         "line1\nline2\nline3\nline4\n"
     );
 
+    let slice = json!({"sessionId": SESSION, "path": sample_path, "line": 2, "limit": 2});
     let slice = fix
         .runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "id": 41,
-                "method": "fs/read_text_file",
-                "params": {
-                    "sessionId": SESSION,
-                    "path": sample.to_string_lossy(),
-                    "line": 2,
-                    "limit": 2
-                }
-            })),
-            &Mapper,
-        )
-        .expect("read slice");
+        .feed(call(41, "fs/read_text_file", slice), &Mapper, "read slice");
     assert_eq!(
-        wire(&slice.into_parts().1[0])["result"]["content"],
+        wire(&slice.egress()[0])["result"]["content"],
         "line2\nline3\n"
     );
 
-    let bad_params = fix
-        .runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "id": 42,
-                "method": "fs/read_text_file",
-                "params": { "sessionId": SESSION, "path": sample.to_string_lossy(), "line": 0 }
-            })),
-            &Mapper,
-        )
-        .expect("bad params");
-    assert_eq!(wire(&bad_params.into_parts().1[0])["error"]["code"], -32602);
+    let bad_params = json!({"sessionId": SESSION, "path": sample_path, "line": 0});
+    let bad_params = fix.runtime.feed(
+        call(42, "fs/read_text_file", bad_params),
+        &Mapper,
+        "bad params",
+    );
+    assert_eq!(wire(&bad_params.egress()[0])["error"]["code"], -32602);
 
     for (id, target) in [
         (43, outside.to_string_lossy().into_owned()),
@@ -779,17 +464,8 @@ fn fs_read_text_file_reads_bounded_workspace_slices_and_refuses_unsafe_targets()
     ] {
         let resp = fix
             .runtime
-            .ingest(
-                &frame(json!({
-                    "jsonrpc": "2.0",
-                    "id": id,
-                    "method": "fs/read_text_file",
-                    "params": { "sessionId": SESSION, "path": target }
-                })),
-                &Mapper,
-            )
-            .expect("refused response");
-        let reply = wire(&resp.into_parts().1[0]);
+            .feed(fs_read(id, SESSION, target), &Mapper, "refused response");
+        let reply = wire(&resp.egress()[0]);
         assert_eq!(reply["error"]["code"], -32000, "target {id}");
         assert!(
             !reply["error"]["message"]
@@ -798,8 +474,6 @@ fn fs_read_text_file_reads_bounded_workspace_slices_and_refuses_unsafe_targets()
                 .contains("secret.txt")
         );
     }
-
-    let _ = std::fs::remove_dir_all(&outside_dir);
 }
 
 #[test]
@@ -807,28 +481,22 @@ fn resume_session_sends_session_resume_and_opens_without_loaded_flag() {
     let mut fix = antigravity_runtime("resume-session");
     init_agy(&mut fix.runtime);
 
-    let resume = fix
-        .runtime
-        .command(AdapterCommand::ResumeSession {
-            external_session_id: ExternalId::new("sessionId", "agy-resume-42").unwrap(),
-            native_root: fix.root.to_string_lossy().into_owned(),
-            model: None,
-        })
-        .expect("resume session");
-    let wire_req = written(&mut fix.runtime, resume);
+    let resume = AdapterCommand::ResumeSession {
+        external_session_id: ExternalId::new("sessionId", "agy-resume-42").unwrap(),
+        native_root: fix.root.to_string_lossy().into_owned(),
+        model: None,
+    };
+    let wire_req = fix.runtime.send(resume, "resume session");
     assert_eq!(wire_req["method"], "session/resume");
     assert_eq!(wire_req["params"]["sessionId"], "agy-resume-42");
 
-    let mut result = agy_modes_and_config("gemini-4-neon", &["high"]);
-    result["sessionId"] = json!("agy-resume-42");
-    let ready = fix
-        .runtime
-        .ingest(
-            &frame(json!({"jsonrpc": "2.0", "id": wire_req["id"], "result": result})),
-            &Mapper,
-        )
-        .expect("resume response");
-    let ready_events = ready.into_parts().0;
+    let result = with(
+        agy_modes_and_config("gemini-4-neon", &["high"]),
+        json!({"sessionId": "agy-resume-42"}),
+    );
+    let ready_events =
+        fix.runtime
+            .events(reply(&wire_req["id"], result), &Mapper, "resume response");
     assert!(matches!(
         ready_events.as_slice(),
         [
@@ -846,44 +514,21 @@ fn unsolicited_config_option_and_mode_updates_hydrate_and_publish_live_config() 
     let mut fix = antigravity_runtime("config-hydrate");
     init_agy(&mut fix.runtime);
 
-    let open = fix
-        .runtime
-        .command(AdapterCommand::NewSession {
-            native_root: fix.root.to_string_lossy().into_owned(),
-            model: None,
-        })
-        .expect("new session");
-    let open_wire = written(&mut fix.runtime, open);
-    fix.runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "id": open_wire["id"],
-                "result": { "sessionId": SESSION, "configOptions": [] }
-            })),
-            &Mapper,
-        )
-        .expect("empty config response");
+    let open_wire = fix.runtime.open(&fix.root);
+    let empty = json!({"sessionId": SESSION, "configOptions": []});
+    fix.runtime.feed(
+        reply(&open_wire["id"], empty),
+        &Mapper,
+        "empty config response",
+    );
     assert!(fix.runtime.config_hydrating());
 
     let updated_cfg = agy_modes_and_config("gemini-4-carbon", &["low", "medium", "high"]);
-    let batch = fix
-        .runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "method": "session/update",
-                "params": {
-                    "sessionId": SESSION,
-                    "update": {
-                        "sessionUpdate": "config_option_update",
-                        "configOptions": updated_cfg["configOptions"]
-                    }
-                }
-            })),
-            &Mapper,
-        )
-        .expect("config_option_update");
+    let batch = fix.runtime.feed(
+        config_update(updated_cfg["configOptions"].clone()),
+        &Mapper,
+        "config_option_update",
+    );
     assert!(!fix.runtime.config_hydrating());
     let events = batch.into_parts().0;
     assert!(events.iter().any(|e| matches!(e, AdapterEvent::Absorbed)));
@@ -904,27 +549,10 @@ fn unsolicited_config_option_and_mode_updates_hydrate_and_publish_live_config() 
         Some("low")
     );
 
-    let mode_batch = fix
+    let mode_events = fix
         .runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "method": "session/update",
-                "params": {
-                    "sessionId": SESSION,
-                    "update": {
-                        "sessionUpdate": "current_mode_update",
-                        "currentModeId": "plan"
-                    }
-                }
-            })),
-            &Mapper,
-        )
-        .expect("current_mode_update");
-    assert!(matches!(
-        mode_batch.into_parts().0.as_slice(),
-        [AdapterEvent::Absorbed]
-    ));
+        .events(mode_update("plan"), &Mapper, "current_mode_update");
+    assert!(matches!(mode_events.as_slice(), [AdapterEvent::Absorbed]));
     let live_after = fix.channel.live_snapshot(&fix.owner).expect("mode config");
     assert_eq!(live_after.config.current_mode(), Some("plan"));
 }
@@ -937,37 +565,22 @@ fn config_options_bounds_cap_options_choices_and_labels() {
     let long_label = "A".repeat(400);
     let many_options: Vec<Value> = (0..24)
         .map(|i| {
-            json!({
-                "id": format!("opt-{i}"),
-                "name": format!("Option {i} {long_label}"),
-                "type": "select",
-                "currentValue": "val-0",
-                "options": [
-                    {"value": "val-0", "name": format!("Choice 0 {long_label}")},
-                    {"value": "val-1", "name": "Choice 1"}
-                ]
-            })
+            json!({"id": format!("opt-{i}"), "name": format!("Option {i} {long_label}"),
+            "type": "select", "currentValue": "val-0",
+            "options": [
+                {"value": "val-0", "name": format!("Choice 0 {long_label}")},
+                {"value": "val-1", "name": "Choice 1"}
+            ]})
         })
         .collect();
 
-    let open = fix
-        .runtime
-        .command(AdapterCommand::NewSession {
-            native_root: fix.root.to_string_lossy().into_owned(),
-            model: None,
-        })
-        .expect("new session");
-    let open_wire = written(&mut fix.runtime, open);
-    fix.runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "id": open_wire["id"],
-                "result": { "sessionId": SESSION, "configOptions": many_options }
-            })),
-            &Mapper,
-        )
-        .expect("bounded config response");
+    let open_wire = fix.runtime.open(&fix.root);
+    let result = json!({"sessionId": SESSION, "configOptions": many_options});
+    fix.runtime.feed(
+        reply(&open_wire["id"], result),
+        &Mapper,
+        "bounded config response",
+    );
 
     let cfg = fix.runtime.session_config().expect("bounded config");
     assert_eq!(cfg.config_options.as_slice().len(), 16);
@@ -984,34 +597,19 @@ fn config_options_bounds_cap_options_choices_and_labels() {
             json!({"value": format!("val-{i}"), "name": name})
         })
         .collect();
-    fix.runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "method": "session/update",
-                "params": {
-                    "sessionId": SESSION,
-                    "update": {
-                        "sessionUpdate": "config_option_update",
-                        "configOptions": [{
-                            "id": "wide-opt",
-                            "name": format!("Wide {long_label}"),
-                            "type": "select",
-                            "currentValue": "val-0",
-                            "options": many_choices
-                        }]
-                    }
-                }
-            })),
-            &Mapper,
-        )
-        .expect("wide choices config_option_update");
+    let wide = json!([{"id": "wide-opt", "name": format!("Wide {long_label}"), "type": "select",
+        "currentValue": "val-0", "options": many_choices}]);
+    fix.runtime.feed(
+        config_update(wide),
+        &Mapper,
+        "wide choices config_option_update",
+    );
 
     let wide = fix.runtime.session_config().expect("wide config");
     assert_eq!(wide.config_options.as_slice().len(), 1);
     match &wide.config_options.as_slice()[0].kind {
-        sage_acp_protocol::session_config::ConfigKind::Select { options, .. } => match options {
-            sage_acp_protocol::session_config::Choices::Flat(choices) => {
+        ConfigKind::Select { options, .. } => match options {
+            Choices::Flat(choices) => {
                 assert_eq!(choices.as_slice().len(), 96);
                 assert!(choices.as_slice()[0].name.as_str().chars().count() <= 256);
             }
@@ -1032,68 +630,23 @@ fn unsolicited_mode_escalation_fails_closed_while_narrowing_is_admitted() {
 
     let narrow = fix
         .runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "method": "session/update",
-                "params": {
-                    "sessionId": SESSION,
-                    "update": { "sessionUpdate": "current_mode_update", "currentModeId": "plan" }
-                }
-            })),
-            &Mapper,
-        )
-        .expect("narrowing admitted");
-    assert!(matches!(
-        narrow.into_parts().0.as_slice(),
-        [AdapterEvent::Absorbed]
-    ));
+        .events(mode_update("plan"), &Mapper, "narrowing admitted");
+    assert!(matches!(narrow.as_slice(), [AdapterEvent::Absorbed]));
     assert_eq!(
         fix.runtime.session_config().unwrap().current_mode(),
         Some("plan")
     );
 
-    let escalate_mode = fix.runtime.ingest(
-        &frame(json!({
-            "jsonrpc": "2.0",
-            "method": "session/update",
-            "params": {
-                "sessionId": SESSION,
-                "update": { "sessionUpdate": "current_mode_update", "currentModeId": "auto" }
-            }
-        })),
-        &Mapper,
-    );
+    let escalate_mode = fix.runtime.try_feed(mode_update("auto"), &Mapper);
     assert_eq!(escalate_mode.err(), Some(AdapterRuntimeError::Frame));
     assert_eq!(
         fix.runtime.session_config().unwrap().current_mode(),
         Some("plan")
     );
 
-    let escalate_opt = fix.runtime.ingest(
-        &frame(json!({
-            "jsonrpc": "2.0",
-            "method": "session/update",
-            "params": {
-                "sessionId": SESSION,
-                "update": {
-                    "sessionUpdate": "config_option_update",
-                    "configOptions": [{
-                        "id": "mode",
-                        "name": "Mode",
-                        "category": "mode",
-                        "type": "select",
-                        "currentValue": "auto",
-                        "options": [
-                            {"value": "plan", "name": "Plan"},
-                            {"value": "auto", "name": "Auto"}
-                        ]
-                    }]
-                }
-            }
-        })),
-        &Mapper,
-    );
+    let choices = [("plan", "Plan"), ("auto", "Auto")];
+    let escalate_opt = config_update(json!([select("mode", "Mode", "auto", &choices)]));
+    let escalate_opt = fix.runtime.try_feed(escalate_opt, &Mapper);
     assert_eq!(escalate_opt.err(), Some(AdapterRuntimeError::Frame));
     assert_eq!(
         fix.runtime.session_config().unwrap().current_mode(),
@@ -1111,109 +664,53 @@ fn plan_mode_allows_fetch_and_other_while_blocking_mutating_tools_and_config_pen
         .live_snapshot(&fix.owner)
         .expect("snapshot")
         .config_revision;
-    let cfg_egress = fix
-        .runtime
-        .configure(&ConfigIntent {
-            owner: fix.owner.clone(),
-            expected_config_revision: rev,
-            mutation: ConfigMutation::Option {
-                config_id: ConfigId::new("configId", "thought_level").unwrap(),
-                value: ConfigValue::Select {
-                    value: ConfigId::new("configValue", "high").unwrap(),
-                },
-            },
-        })
-        .expect("configure")
-        .expect("egress");
-    let cfg_wire = written(&mut fix.runtime, cfg_egress);
-    let racing_prompt = fix.runtime.command(AdapterCommand::Prompt {
-        prompt: Prompt::new("prompt", "plan").unwrap(),
-        client_message_id: RequiredText::new("msg", "m-race").unwrap(),
-        access_mode: SessionAccessMode::Plan,
-    });
+    let intent = option_intent(&fix.owner, rev, "thought_level", "high");
+    let cfg_wire = configured(&mut fix.runtime, &intent, "configure");
+    let racing_prompt =
+        fix.runtime
+            .command(prompt_command("plan", "m-race", SessionAccessMode::Plan));
     assert_eq!(racing_prompt.err(), Some(AdapterRuntimeError::Operation));
 
+    let ack = agy_modes_and_config("gemini-4-neon", &["high"]);
     fix.runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "id": cfg_wire["id"],
-                "result": agy_modes_and_config("gemini-4-neon", &["high"])
-            })),
-            &Mapper,
-        )
-        .expect("config ack");
+        .feed(reply(&cfg_wire["id"], ack), &Mapper, "config ack");
 
-    let set_plan = fix
+    let set_wire = fix
         .runtime
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "research plan").unwrap(),
-            client_message_id: RequiredText::new("msg", "m-plan").unwrap(),
-            access_mode: SessionAccessMode::Plan,
-        })
-        .expect("set plan");
-    let set_wire = written(&mut fix.runtime, set_plan);
+        .prompt("research plan", "m-plan", SessionAccessMode::Plan);
     let prompt_batch = fix
         .runtime
-        .ingest(
-            &frame(json!({"jsonrpc": "2.0", "id": set_wire["id"], "result": {}})),
-            &Mapper,
-        )
-        .expect("set_mode ack");
+        .feed(reply(&set_wire["id"], json!({})), &Mapper, "set_mode ack");
     let prompt_wire = written(
         &mut fix.runtime,
         prompt_batch.into_parts().1.into_iter().next().unwrap(),
     );
 
     for (tid, kind) in [("t-fetch", "fetch"), ("t-other", "other")] {
-        let batch = fix
+        let tool = json!({"title": tid, "kind": kind, "status": "completed"});
+        let (events, egress) = fix
             .runtime
-            .ingest(
-                &frame(json!({
-                    "jsonrpc": "2.0",
-                    "method": "session/update",
-                    "params": {
-                        "sessionId": SESSION,
-                        "update": {
-                            "sessionUpdate": "tool_call",
-                            "toolCallId": tid,
-                            "title": tid,
-                            "kind": kind,
-                            "status": "completed"
-                        }
-                    }
-                })),
+            .feed(
+                update(SESSION, tool_call(tid, tool)),
                 &Mapper,
+                "non-mutating tool in Plan",
             )
-            .expect("non-mutating tool in Plan");
-        let (events, egress) = batch.into_parts();
+            .into_parts();
         assert!(egress.is_empty(), "Plan must not cancel {kind}");
-        assert!(!events.iter().any(|e| matches!(e, AdapterEvent::Error(_))));
+        assert!(!has_error(&events));
     }
 
-    let bad_exec = fix
+    let exec = json!({"title": "Run shell", "kind": "execute", "status": "completed"});
+    let (events, egress) = fix
         .runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "method": "session/update",
-                "params": {
-                    "sessionId": SESSION,
-                    "update": {
-                        "sessionUpdate": "tool_call",
-                        "toolCallId": "t-exec",
-                        "title": "Run shell",
-                        "kind": "execute",
-                        "status": "completed"
-                    }
-                }
-            })),
+        .feed(
+            update(SESSION, tool_call("t-exec", exec)),
             &Mapper,
+            "plan safety violation",
         )
-        .expect("plan safety violation");
-    let (events, egress) = bad_exec.into_parts();
+        .into_parts();
     assert!(!egress.is_empty());
-    assert!(events.iter().any(|e| matches!(e, AdapterEvent::Error(_))));
+    assert!(has_error(&events));
     assert!(prompt_wire["id"].is_u64());
 }
 
@@ -1221,35 +718,29 @@ fn plan_mode_allows_fetch_and_other_while_blocking_mutating_tools_and_config_pen
 fn initial_model_error_rejects_and_load_session_preserves_available_commands() {
     let mut err_fix = antigravity_runtime("init-model-err");
     init_agy(&mut err_fix.runtime);
-    let open = err_fix
-        .runtime
-        .command(AdapterCommand::NewSession {
-            native_root: err_fix.root.to_string_lossy().into_owned(),
-            model: Some(ModelId::new("modelId", "gemini-4-carbon").unwrap()),
-        })
-        .expect("new session");
-    let open_wire = written(&mut err_fix.runtime, open);
-    let mut result = agy_modes_and_config("gemini-4-neon", &["high"]);
-    result["sessionId"] = json!(SESSION);
-    let set_model = err_fix
-        .runtime
-        .ingest(
-            &frame(json!({"jsonrpc": "2.0", "id": open_wire["id"], "result": result})),
-            &Mapper,
-        )
-        .expect("initial model set");
+    let model = Some(ModelId::new("modelId", "gemini-4-carbon").unwrap());
+    let native_root = err_fix.root.to_string_lossy().into_owned();
+    let open_wire = err_fix.runtime.send(
+        AdapterCommand::NewSession { native_root, model },
+        "new session",
+    );
+    let result = with(
+        agy_modes_and_config("gemini-4-neon", &["high"]),
+        json!({"sessionId": SESSION}),
+    );
+    let set_model = err_fix.runtime.feed(
+        reply(&open_wire["id"], result),
+        &Mapper,
+        "initial model set",
+    );
     let set_wire = written(
         &mut err_fix.runtime,
         set_model.into_parts().1.into_iter().next().unwrap(),
     );
-    let rejected = err_fix.runtime.ingest(
-        &frame(json!({
-            "jsonrpc": "2.0",
-            "id": set_wire["id"],
-            "error": {"code": -32602, "message": "unknown model"}
-        })),
-        &Mapper,
-    );
+    let unknown = json!({"code": -32602, "message": "unknown model"});
+    let rejected = err_fix
+        .runtime
+        .try_feed(reply_error(&set_wire["id"], unknown), &Mapper);
     assert_eq!(
         rejected.err(),
         Some(AdapterRuntimeError::ConfigMutationRejected)
@@ -1257,44 +748,26 @@ fn initial_model_error_rejects_and_load_session_preserves_available_commands() {
 
     let mut load_fix = antigravity_runtime("load-commands");
     init_agy(&mut load_fix.runtime);
-    let load = load_fix
-        .runtime
-        .command(AdapterCommand::LoadSession {
-            external_session_id: ExternalId::new("sessionId", "agy-load-cmds").unwrap(),
-        })
-        .expect("load session");
-    let load_wire = written(&mut load_fix.runtime, load);
+    let external_session_id = ExternalId::new("sessionId", "agy-load-cmds").unwrap();
+    let load_wire = load_fix.runtime.send(
+        AdapterCommand::LoadSession {
+            external_session_id,
+        },
+        "load session",
+    );
+    let commands = json!({"sessionUpdate": "available_commands_update", "availableCommands": [
+        {"name": "plan", "description": "Enter plan mode"},
+        {"name": "compact", "description": "Compact context"}
+    ]});
+    load_fix.runtime.feed(
+        update("agy-load-cmds", commands),
+        &Mapper,
+        "commands during load",
+    );
+    let result = agy_modes_and_config("gemini-4-neon", &["high"]);
     load_fix
         .runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "method": "session/update",
-                "params": {
-                    "sessionId": "agy-load-cmds",
-                    "update": {
-                        "sessionUpdate": "available_commands_update",
-                        "availableCommands": [
-                            {"name": "plan", "description": "Enter plan mode"},
-                            {"name": "compact", "description": "Compact context"}
-                        ]
-                    }
-                }
-            })),
-            &Mapper,
-        )
-        .expect("commands during load");
-    load_fix
-        .runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "id": load_wire["id"],
-                "result": agy_modes_and_config("gemini-4-neon", &["high"])
-            })),
-            &Mapper,
-        )
-        .expect("load complete");
+        .feed(reply(&load_wire["id"], result), &Mapper, "load complete");
     let state = load_fix.runtime.available_commands().snapshot();
     assert_eq!(state.commands.len(), 2);
 }
@@ -1310,28 +783,17 @@ fn fs_read_text_file_rejects_reparse_points_and_trailing_slash_paths() {
     std::fs::write(&sample, "secret-inside\n").unwrap();
 
     for suffix in ["/", "\\"] {
-        let resp = fix
-            .runtime
-            .ingest(
-                &frame(json!({
-                    "jsonrpc": "2.0",
-                    "id": 60,
-                    "method": "fs/read_text_file",
-                    "params": {
-                        "sessionId": SESSION,
-                        "path": format!("{}{suffix}", sample.to_string_lossy())
-                    }
-                })),
-                &Mapper,
-            )
-            .expect("trailing slash refused");
-        assert_eq!(wire(&resp.into_parts().1[0])["error"]["code"], -32000);
+        let path = format!("{}{suffix}", sample.to_string_lossy());
+        let resp = fix.runtime.feed(
+            fs_read(60, SESSION, path),
+            &Mapper,
+            "trailing slash refused",
+        );
+        assert_eq!(wire(&resp.egress()[0])["error"]["code"], -32000);
     }
 
     let inside_link = fix.root.join("inside_link");
-    let outside_dir =
-        std::env::temp_dir().join(format!("sage-m2-link-out-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&outside_dir).unwrap();
+    let outside_dir = sage_test_support::temp_dir::TestTempDir::new("sage-m2-link-out");
     let outside_link = outside_dir.join("outside_link");
 
     #[cfg(windows)]
@@ -1355,20 +817,10 @@ fn fs_read_text_file_rejects_reparse_points_and_trailing_slash_paths() {
         (61, inside_link.join("notes.txt")),
         (62, outside_link.join("notes.txt")),
     ] {
-        let resp = fix
-            .runtime
-            .ingest(
-                &frame(json!({
-                    "jsonrpc": "2.0",
-                    "id": id,
-                    "method": "fs/read_text_file",
-                    "params": { "sessionId": SESSION, "path": link_file.to_string_lossy() }
-                })),
-                &Mapper,
-            )
-            .expect("reparse read refused");
+        let read = fs_read(id, SESSION, link_file.to_string_lossy());
+        let resp = fix.runtime.feed(read, &Mapper, "reparse read refused");
         assert_eq!(
-            wire(&resp.into_parts().1[0])["error"]["code"],
+            wire(&resp.egress()[0])["error"]["code"],
             -32000,
             "reparse point {id} must fail closed"
         );
@@ -1376,7 +828,6 @@ fn fs_read_text_file_rejects_reparse_points_and_trailing_slash_paths() {
 
     let _ = std::fs::remove_dir(&inside_link);
     let _ = std::fs::remove_dir(&outside_link);
-    let _ = std::fs::remove_dir_all(&outside_dir);
 }
 
 #[test]
@@ -1392,31 +843,13 @@ fn session_list_parses_rfc3339_offsets_and_millisecond_timestamps() {
         })
         .expect("importable");
     let wire_req = written(&mut fix.runtime, read);
+    let cwd = fix.root.to_string_lossy();
+    let sessions = json!({"sessions": [
+        {"sessionId": "s-offset", "cwd": cwd, "title": "Offset", "updatedAt": "2026-04-16T05:30:00+05:30"},
+        {"sessionId": "s-ms", "cwd": cwd, "title": "Millis", "updatedAt": 1776297600000i64}
+    ]});
     fix.runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "id": wire_req["id"],
-                "result": {
-                    "sessions": [
-                        {
-                            "sessionId": "s-offset",
-                            "cwd": fix.root.to_string_lossy(),
-                            "title": "Offset",
-                            "updatedAt": "2026-04-16T05:30:00+05:30"
-                        },
-                        {
-                            "sessionId": "s-ms",
-                            "cwd": fix.root.to_string_lossy(),
-                            "title": "Millis",
-                            "updatedAt": 1776297600000i64
-                        }
-                    ]
-                }
-            })),
-            &Mapper,
-        )
-        .expect("list response");
+        .feed(reply(&wire_req["id"], sessions), &Mapper, "list response");
     let Some(NativeRpcReply::SessionsPage(page)) = fix.runtime.take_native_rpc_reply() else {
         panic!("expected SessionsPage");
     };
@@ -1429,294 +862,108 @@ fn session_list_parses_rfc3339_offsets_and_millisecond_timestamps() {
 fn in_progress_to_pending_tool_update_admits_permission_request_and_completes() {
     let mut fix = antigravity_runtime("tool-pending-perm");
     open_agy_session(&mut fix);
-
-    let prompt = fix
-        .runtime
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "read README").unwrap(),
-            client_message_id: RequiredText::new("msg", "m-read-pending").unwrap(),
-            access_mode: SessionAccessMode::Ask,
-        })
-        .expect("prompt");
-    written(&mut fix.runtime, prompt);
+    fix.runtime
+        .prompt("read README", "m-read-pending", SessionAccessMode::Ask);
 
     let file_path = fix.root.join("README.md");
     std::fs::write(&file_path, "hello").expect("write readme");
     let path_str = file_path.to_string_lossy().into_owned();
+    let fields = json!({"name": "read_file", "args": {"Path": path_str}, "kind": "read",
+        "title": "File README.md", "locations": [{"path": path_str}], "rawInput": {"Path": path_str}});
 
+    let start = tool_call(
+        "call_read_1",
+        with(fields.clone(), json!({"status": "in_progress"})),
+    );
     let start = fix
         .runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "method": "session/update",
-                "params": {
-                    "sessionId": SESSION,
-                    "update": {
-                        "sessionUpdate": "tool_call",
-                        "toolCallId": "call_read_1",
-                        "name": "read_file",
-                        "args": {"Path": path_str},
-                        "status": "in_progress",
-                        "kind": "read",
-                        "title": "File README.md",
-                        "locations": [{"path": path_str}],
-                        "rawInput": {"Path": path_str}
-                    }
-                }
-            })),
-            &Mapper,
-        )
-        .expect("tool_call in_progress");
-    assert!(start.into_parts().0.iter().any(|e| matches!(
+        .events(update(SESSION, start), &Mapper, "tool_call in_progress");
+    assert!(has_tool_state(&start, ToolState::InProgress));
+
+    let paused = tool_update("call_read_1", with(fields, json!({"status": "pending"})));
+    let paused = fix.runtime.events(
+        update(SESSION, paused),
+        &Mapper,
+        "in_progress -> pending maps to WaitingForApproval",
+    );
+    assert!(paused.iter().any(|e| matches!(
         e,
         AdapterEvent::Item {
-            tool_state: Some(sage_acp_protocol::lifecycle::ToolState::InProgress),
+            lifecycle: ItemLifecycle::Streaming,
+            tool_state: Some(ToolState::WaitingForApproval),
             ..
         }
     )));
 
-    let paused = fix
-        .runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "method": "session/update",
-                "params": {
-                    "sessionId": SESSION,
-                    "update": {
-                        "sessionUpdate": "tool_call_update",
-                        "toolCallId": "call_read_1",
-                        "name": "read_file",
-                        "args": {"Path": path_str},
-                        "status": "pending",
-                        "kind": "read",
-                        "title": "File README.md",
-                        "locations": [{"path": path_str}],
-                        "rawInput": {"Path": path_str}
-                    }
-                }
-            })),
-            &Mapper,
-        )
-        .expect("in_progress -> pending maps to WaitingForApproval");
-    assert!(paused.into_parts().0.iter().any(|e| matches!(
-        e,
-        AdapterEvent::Item {
-            lifecycle: sage_acp_protocol::lifecycle::ItemLifecycle::Streaming,
-            tool_state: Some(sage_acp_protocol::lifecycle::ToolState::WaitingForApproval),
-            ..
-        }
-    )));
+    let tool = json!({"toolCallId": "call_read_1", "title": "File README.md", "kind": "read"});
+    let options = json!([
+        {"optionId": "allow_once", "name": "Allow once", "kind": "allow_once"},
+        {"optionId": "reject_once", "name": "Deny", "kind": "reject_once"}
+    ]);
+    let perm = fix.runtime.events(
+        permission("perm-read-1", SESSION, tool, options),
+        &Mapper,
+        "permission request admitted",
+    );
+    let request_id = permission_id(&perm, "permission request event");
+    fix.runtime
+        .resolve(request_id, PermissionDecision::AllowOnce, "approve");
 
-    let perm = fix
-        .runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "id": "perm-read-1",
-                "method": "session/request_permission",
-                "params": {
-                    "sessionId": SESSION,
-                    "toolCall": {
-                        "toolCallId": "call_read_1",
-                        "title": "File README.md",
-                        "kind": "read"
-                    },
-                    "options": [
-                        {"optionId": "allow_once", "name": "Allow once", "kind": "allow_once"},
-                        {"optionId": "reject_once", "name": "Deny", "kind": "reject_once"}
-                    ]
-                }
-            })),
-            &Mapper,
-        )
-        .expect("permission request admitted");
-    let request_id = perm
-        .into_parts()
-        .0
-        .into_iter()
-        .find_map(|e| match e {
-            AdapterEvent::PermissionRequest {
-                external_request_id,
-                ..
-            } => Some(external_request_id),
-            _ => None,
-        })
-        .expect("permission request event");
-    let approve = fix
-        .runtime
-        .command(AdapterCommand::ResolvePermission {
-            request_id: sage_acp_protocol::contract::SageServerRequestId::parse(
-                request_id.as_str(),
-            )
-            .unwrap(),
-            decision: PermissionDecision::AllowOnce,
-        })
-        .expect("approve");
-    written(&mut fix.runtime, approve);
-
+    let resumed = tool_update(
+        "call_read_1",
+        json!({"status": "in_progress", "kind": "read"}),
+    );
     let resumed = fix
         .runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "method": "session/update",
-                "params": {
-                    "sessionId": SESSION,
-                    "update": {
-                        "sessionUpdate": "tool_call_update",
-                        "toolCallId": "call_read_1",
-                        "status": "in_progress",
-                        "kind": "read"
-                    }
-                }
-            })),
-            &Mapper,
-        )
-        .expect("resumed in_progress");
-    assert!(resumed.into_parts().0.iter().any(|e| matches!(
-        e,
-        AdapterEvent::Item {
-            tool_state: Some(sage_acp_protocol::lifecycle::ToolState::InProgress),
-            ..
-        }
-    )));
+        .events(update(SESSION, resumed), &Mapper, "resumed in_progress");
+    assert!(has_tool_state(&resumed, ToolState::InProgress));
+    let completed = tool_update(
+        "call_read_1",
+        json!({"status": "completed", "kind": "read"}),
+    );
     let completed = fix
         .runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "method": "session/update",
-                "params": {
-                    "sessionId": SESSION,
-                    "update": {
-                        "sessionUpdate": "tool_call_update",
-                        "toolCallId": "call_read_1",
-                        "status": "completed",
-                        "kind": "read"
-                    }
-                }
-            })),
-            &Mapper,
-        )
-        .expect("completed read tool");
-    assert!(completed.into_parts().0.iter().any(|e| matches!(
-        e,
-        AdapterEvent::Item {
-            tool_state: Some(sage_acp_protocol::lifecycle::ToolState::Completed),
-            ..
-        }
-    )));
+        .events(update(SESSION, completed), &Mapper, "completed read tool");
+    assert!(has_tool_state(&completed, ToolState::Completed));
 }
 
 #[test]
 fn ask_question_elicitation_in_ask_mode_completes_without_protocol_or_safety_failure() {
     let mut fix = antigravity_runtime("ask-question-live");
     open_agy_session(&mut fix);
+    fix.runtime
+        .prompt("ask me A or B", "m-ask-q", SessionAccessMode::Ask);
 
-    let prompt = fix
-        .runtime
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "ask me A or B").unwrap(),
-            client_message_id: RequiredText::new("msg", "m-ask-q").unwrap(),
-            access_mode: SessionAccessMode::Ask,
-        })
-        .expect("prompt");
-    written(&mut fix.runtime, prompt);
+    let tool_args = json!({"questions": [{"is_multi_select": false,
+        "options": ["(Recommended) A", "B"], "question": "Pick A or B?"}]});
+    let fields = json!({"name": "ask_question", "args": tool_args, "kind": "other",
+        "title": "Run ask_question", "rawInput": tool_args});
+    let started = tool_call(
+        "call_ask_1",
+        with(fields.clone(), json!({"status": "in_progress"})),
+    );
+    fix.runtime
+        .feed(update(SESSION, started), &Mapper, "ask_question started");
+    let paused = tool_update("call_ask_1", with(fields, json!({"status": "pending"})));
+    fix.runtime.feed(
+        update(SESSION, paused),
+        &Mapper,
+        "ask_question paused pending elicitation",
+    );
 
-    let tool_args = json!({
-        "questions": [{
-            "is_multi_select": false,
-            "options": ["(Recommended) A", "B"],
-            "question": "Pick A or B?"
-        }]
+    let properties = json!({
+        "q1": {"type": "string", "title": "Pick A or B?",
+            "oneOf": [{"const": "1", "title": "(Recommended) A"}, {"const": "2", "title": "B"}]},
+        "q1_other": {"type": "string", "title": "Other", "description": "Optional free-form answer"}
     });
-    fix.runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "method": "session/update",
-                "params": {
-                    "sessionId": SESSION,
-                    "update": {
-                        "sessionUpdate": "tool_call",
-                        "toolCallId": "call_ask_1",
-                        "name": "ask_question",
-                        "args": tool_args,
-                        "status": "in_progress",
-                        "kind": "other",
-                        "title": "Run ask_question",
-                        "rawInput": tool_args
-                    }
-                }
-            })),
-            &Mapper,
-        )
-        .expect("ask_question started");
-
-    fix.runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "method": "session/update",
-                "params": {
-                    "sessionId": SESSION,
-                    "update": {
-                        "sessionUpdate": "tool_call_update",
-                        "toolCallId": "call_ask_1",
-                        "name": "ask_question",
-                        "args": tool_args,
-                        "status": "pending",
-                        "kind": "other",
-                        "title": "Run ask_question",
-                        "rawInput": tool_args
-                    }
-                }
-            })),
-            &Mapper,
-        )
-        .expect("ask_question paused pending elicitation");
-
+    let params = with(
+        form(SESSION, "The agent has a question.", properties),
+        json!({"toolCallId": "call_ask_1"}),
+    );
     let elicit = fix
         .runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "id": "1",
-                "method": "elicitation/create",
-                "params": {
-                    "sessionId": SESSION,
-                    "toolCallId": "call_ask_1",
-                    "mode": "form",
-                    "message": "The agent has a question.",
-                    "requestedSchema": {
-                        "type": "object",
-                        "properties": {
-                            "q1": {
-                                "type": "string",
-                                "title": "Pick A or B?",
-                                "oneOf": [
-                                    {"const": "1", "title": "(Recommended) A"},
-                                    {"const": "2", "title": "B"}
-                                ]
-                            },
-                            "q1_other": {
-                                "type": "string",
-                                "title": "Other",
-                                "description": "Optional free-form answer"
-                            }
-                        }
-                    }
-                }
-            })),
-            &Mapper,
-        )
-        .expect("elicitation admitted");
-
+        .events(elicitation("1", params), &Mapper, "elicitation admitted");
     let (request_id, user_input) = elicit
-        .into_parts()
-        .0
         .into_iter()
         .find_map(|e| match e {
             AdapterEvent::PermissionRequest {
@@ -1734,463 +981,115 @@ fn ask_question_elicitation_in_ask_mode_completes_without_protocol_or_safety_fai
     assert_eq!(user_input.questions.as_slice().len(), 1);
     assert!(user_input.questions.as_slice()[0].allows_other);
 
-    let answers = sage_acp_protocol::intent::user_input::UserInputAnswers::new(vec![
-        sage_acp_protocol::intent::user_input::UserInputAnswer {
-            question_id: RequiredText::new("userInputQuestionId", "q1").unwrap(),
-            selected_option: Some(
-                RequiredText::new("userInputSelectedOption", "(Recommended) A").unwrap(),
-            ),
-            selected_options: None,
-            text: None,
-        },
-    ])
-    .unwrap();
-    let reply = fix
-        .runtime
-        .command(AdapterCommand::ResolvePermission {
-            request_id: sage_acp_protocol::contract::SageServerRequestId::parse(
-                request_id.as_str(),
-            )
-            .unwrap(),
-            decision: PermissionDecision::Answer(answers),
-        })
-        .expect("answer elicitation");
-    let reply_wire = written(&mut fix.runtime, reply);
+    let reply_wire = fix.runtime.resolve(
+        SageServerRequestId::parse(request_id.as_str()).unwrap(),
+        PermissionDecision::Answer(answer("q1", "(Recommended) A")),
+        "answer elicitation",
+    );
     assert_eq!(reply_wire["result"]["action"], "accept");
     assert_eq!(reply_wire["result"]["content"]["q1"], "1");
 
+    let resumed = tool_update(
+        "call_ask_1",
+        json!({"status": "in_progress", "kind": "other"}),
+    );
     fix.runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "method": "session/update",
-                "params": {
-                    "sessionId": SESSION,
-                    "update": {
-                        "sessionUpdate": "tool_call_update",
-                        "toolCallId": "call_ask_1",
-                        "status": "in_progress",
-                        "kind": "other"
-                    }
-                }
-            })),
-            &Mapper,
-        )
-        .expect("ask_question resumed");
-
-    let done = fix
+        .feed(update(SESSION, resumed), &Mapper, "ask_question resumed");
+    let done = tool_update(
+        "call_ask_1",
+        json!({"status": "completed", "kind": "other"}),
+    );
+    let events = fix
         .runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "method": "session/update",
-                "params": {
-                    "sessionId": SESSION,
-                    "update": {
-                        "sessionUpdate": "tool_call_update",
-                        "toolCallId": "call_ask_1",
-                        "status": "completed",
-                        "kind": "other"
-                    }
-                }
-            })),
-            &Mapper,
-        )
-        .expect("ask_question completed");
-    let events = done.into_parts().0;
+        .events(update(SESSION, done), &Mapper, "ask_question completed");
     assert!(
-        !events.iter().any(|e| matches!(e, AdapterEvent::Error(_))),
+        !has_error(&events),
         "answered elicitation tool must not trigger safety violation: {events:?}"
     );
-    assert!(events.iter().any(|e| matches!(
-        e,
-        AdapterEvent::Item {
-            tool_state: Some(sage_acp_protocol::lifecycle::ToolState::Completed),
-            ..
-        }
-    )));
+    assert!(has_tool_state(&events, ToolState::Completed));
 }
 
 #[test]
 fn declined_elicitation_still_trips_ask_safety_violation_on_tool_completion() {
     let mut fix = antigravity_runtime("ask-elicitation-declined");
     open_agy_session(&mut fix);
-
-    let prompt = fix
-        .runtime
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "ask a question").unwrap(),
-            client_message_id: RequiredText::new("msg", "m-ask-decline").unwrap(),
-            access_mode: SessionAccessMode::Ask,
-        })
-        .expect("prompt");
-    written(&mut fix.runtime, prompt);
-
     fix.runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "method": "session/update",
-                "params": {
-                    "sessionId": SESSION,
-                    "update": {
-                        "sessionUpdate": "tool_call",
-                        "toolCallId": "call_declined_1",
-                        "title": "Ask question",
-                        "kind": "other",
-                        "status": "in_progress"
-                    }
-                }
-            })),
-            &Mapper,
-        )
-        .expect("tool_call");
+        .prompt("ask a question", "m-ask-decline", SessionAccessMode::Ask);
 
-    let elicit = fix
-        .runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "id": "elicit-decline-1",
-                "method": "elicitation/create",
-                "params": {
-                    "sessionId": SESSION,
-                    "toolCallId": "call_declined_1",
-                    "mode": "form",
-                    "message": "Pick one",
-                    "requestedSchema": {
-                        "type": "object",
-                        "properties": { "q1": { "type": "string", "enum": ["a", "b"] } }
-                    }
-                }
-            })),
-            &Mapper,
-        )
-        .expect("elicitation");
-    let request_id = elicit
-        .into_parts()
-        .0
-        .into_iter()
-        .find_map(|e| match e {
-            AdapterEvent::PermissionRequest {
-                external_request_id,
-                ..
-            } => Some(external_request_id),
-            _ => None,
-        })
-        .expect("request id");
+    let tool = ["call_declined_1", "Ask question", "other"];
+    let request_id = elicit_for_tool(&mut fix, tool, "elicit-decline-1", ["a", "b"]);
+    decline(&mut fix.runtime, request_id, "deny elicitation");
 
-    let deny = fix
-        .runtime
-        .command(AdapterCommand::ResolvePermission {
-            request_id: sage_acp_protocol::contract::SageServerRequestId::parse(
-                request_id.as_str(),
-            )
-            .unwrap(),
-            decision: PermissionDecision::Deny(None),
-        })
-        .expect("deny elicitation");
-    fix.runtime
-        .commit_mandatory_egress(deny.token())
-        .expect("commit deny");
-    written(&mut fix.runtime, deny);
-
+    let done = tool_update(
+        "call_declined_1",
+        json!({"status": "completed", "kind": "other"}),
+    );
     let violation = fix
         .runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "method": "session/update",
-                "params": {
-                    "sessionId": SESSION,
-                    "update": {
-                        "sessionUpdate": "tool_call_update",
-                        "toolCallId": "call_declined_1",
-                        "status": "completed",
-                        "kind": "other"
-                    }
-                }
-            })),
-            &Mapper,
-        )
-        .expect("completed trips safety");
-    assert!(violation.into_parts().0.iter().any(|e| matches!(
-        e,
-        AdapterEvent::Error(NormalizedPayload::Error { code, .. })
-            if code.as_str() == "askSafetyViolation"
-    )));
+        .events(update(SESSION, done), &Mapper, "completed trips safety");
+    assert!(has_error_code(&violation, "askSafetyViolation"));
 }
 
 #[test]
 fn accepted_elicitation_never_authorizes_mutating_execute_tool_completion() {
     let mut fix = antigravity_runtime("ask-elicitation-execute");
     open_agy_session(&mut fix);
-
-    let prompt = fix
-        .runtime
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "run something").unwrap(),
-            client_message_id: RequiredText::new("msg", "m-ask-exec").unwrap(),
-            access_mode: SessionAccessMode::Ask,
-        })
-        .expect("prompt");
-    written(&mut fix.runtime, prompt);
-
     fix.runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "method": "session/update",
-                "params": {
-                    "sessionId": SESSION,
-                    "update": {
-                        "sessionUpdate": "tool_call",
-                        "toolCallId": "call_exec_1",
-                        "title": "Run shell",
-                        "kind": "execute",
-                        "status": "in_progress"
-                    }
-                }
-            })),
-            &Mapper,
-        )
-        .expect("tool_call");
+        .prompt("run something", "m-ask-exec", SessionAccessMode::Ask);
 
-    let elicit = fix
-        .runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "id": "elicit-exec-1",
-                "method": "elicitation/create",
-                "params": {
-                    "sessionId": SESSION,
-                    "toolCallId": "call_exec_1",
-                    "mode": "form",
-                    "message": "Pick one",
-                    "requestedSchema": {
-                        "type": "object",
-                        "properties": { "q1": { "type": "string", "enum": ["yes", "no"] } }
-                    }
-                }
-            })),
-            &Mapper,
-        )
-        .expect("elicitation");
-    let request_id = elicit
-        .into_parts()
-        .0
-        .into_iter()
-        .find_map(|e| match e {
-            AdapterEvent::PermissionRequest {
-                external_request_id,
-                ..
-            } => Some(external_request_id),
-            _ => None,
-        })
-        .expect("request id");
+    let tool = ["call_exec_1", "Run shell", "execute"];
+    let request_id = elicit_for_tool(&mut fix, tool, "elicit-exec-1", ["yes", "no"]);
+    fix.runtime.resolve(
+        request_id,
+        PermissionDecision::Answer(answer("q1", "yes")),
+        "answer elicitation",
+    );
 
-    let answers = sage_acp_protocol::intent::user_input::UserInputAnswers::new(vec![
-        sage_acp_protocol::intent::user_input::UserInputAnswer {
-            question_id: RequiredText::new("userInputQuestionId", "q1").unwrap(),
-            selected_option: Some(RequiredText::new("userInputSelectedOption", "yes").unwrap()),
-            selected_options: None,
-            text: None,
-        },
-    ])
-    .unwrap();
-    let reply = fix
-        .runtime
-        .command(AdapterCommand::ResolvePermission {
-            request_id: sage_acp_protocol::contract::SageServerRequestId::parse(
-                request_id.as_str(),
-            )
-            .unwrap(),
-            decision: PermissionDecision::Answer(answers),
-        })
-        .expect("answer elicitation");
-    written(&mut fix.runtime, reply);
-
-    let violation = fix
-        .runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "method": "session/update",
-                "params": {
-                    "sessionId": SESSION,
-                    "update": {
-                        "sessionUpdate": "tool_call_update",
-                        "toolCallId": "call_exec_1",
-                        "status": "completed",
-                        "kind": "execute"
-                    }
-                }
-            })),
-            &Mapper,
-        )
-        .expect("execute completion trips safety");
-    assert!(violation.into_parts().0.iter().any(|e| matches!(
-        e,
-        AdapterEvent::Error(NormalizedPayload::Error { code, .. })
-            if code.as_str() == "askSafetyViolation"
-    )));
+    let done = tool_update(
+        "call_exec_1",
+        json!({"status": "completed", "kind": "execute"}),
+    );
+    let violation = fix.runtime.events(
+        update(SESSION, done),
+        &Mapper,
+        "execute completion trips safety",
+    );
+    assert!(has_error_code(&violation, "askSafetyViolation"));
 }
 
 #[test]
 fn accepted_elicitation_in_turn_one_does_not_authorize_reused_tool_id_in_turn_two() {
     let mut fix = antigravity_runtime("ask-elicitation-cross-turn");
     open_agy_session(&mut fix);
-
-    let prompt1 = fix
+    let p1_wire = fix
         .runtime
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "turn 1").unwrap(),
-            client_message_id: RequiredText::new("msg", "m-turn-1").unwrap(),
-            access_mode: SessionAccessMode::Ask,
-        })
-        .expect("prompt 1");
-    let p1_wire = written(&mut fix.runtime, prompt1);
+        .prompt("turn 1", "m-turn-1", SessionAccessMode::Ask);
+
+    let tool = ["call_reused", "Ask question", "other"];
+    let request_id = elicit_for_tool(&mut fix, tool, "elicit-turn1", ["a", "b"]);
+    fix.runtime.resolve(
+        request_id,
+        PermissionDecision::Answer(answer("q1", "a")),
+        "answer turn 1 elicitation",
+    );
+    let done = tool_update(
+        "call_reused",
+        json!({"status": "completed", "kind": "other"}),
+    );
+    fix.runtime
+        .feed(update(SESSION, done), &Mapper, "turn 1 completed");
+    fix.runtime
+        .feed(end_turn(&p1_wire["id"]), &Mapper, "turn 1 end");
 
     fix.runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "method": "session/update",
-                "params": {
-                    "sessionId": SESSION,
-                    "update": {
-                        "sessionUpdate": "tool_call",
-                        "toolCallId": "call_reused",
-                        "title": "Ask question",
-                        "kind": "other",
-                        "status": "in_progress"
-                    }
-                }
-            })),
-            &Mapper,
-        )
-        .expect("turn 1 tool_call");
-
-    let elicit = fix
-        .runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "id": "elicit-turn1",
-                "method": "elicitation/create",
-                "params": {
-                    "sessionId": SESSION,
-                    "toolCallId": "call_reused",
-                    "mode": "form",
-                    "message": "Pick one",
-                    "requestedSchema": {
-                        "type": "object",
-                        "properties": { "q1": { "type": "string", "enum": ["a", "b"] } }
-                    }
-                }
-            })),
-            &Mapper,
-        )
-        .expect("turn 1 elicitation");
-    let request_id = elicit
-        .into_parts()
-        .0
-        .into_iter()
-        .find_map(|e| match e {
-            AdapterEvent::PermissionRequest {
-                external_request_id,
-                ..
-            } => Some(external_request_id),
-            _ => None,
-        })
-        .expect("request id");
-
-    let answers = sage_acp_protocol::intent::user_input::UserInputAnswers::new(vec![
-        sage_acp_protocol::intent::user_input::UserInputAnswer {
-            question_id: RequiredText::new("userInputQuestionId", "q1").unwrap(),
-            selected_option: Some(RequiredText::new("userInputSelectedOption", "a").unwrap()),
-            selected_options: None,
-            text: None,
-        },
-    ])
-    .unwrap();
-    let reply = fix
-        .runtime
-        .command(AdapterCommand::ResolvePermission {
-            request_id: sage_acp_protocol::contract::SageServerRequestId::parse(
-                request_id.as_str(),
-            )
-            .unwrap(),
-            decision: PermissionDecision::Answer(answers),
-        })
-        .expect("answer turn 1 elicitation");
-    written(&mut fix.runtime, reply);
-
-    fix.runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "method": "session/update",
-                "params": {
-                    "sessionId": SESSION,
-                    "update": {
-                        "sessionUpdate": "tool_call_update",
-                        "toolCallId": "call_reused",
-                        "status": "completed",
-                        "kind": "other"
-                    }
-                }
-            })),
-            &Mapper,
-        )
-        .expect("turn 1 completed");
-    fix.runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "id": p1_wire["id"],
-                "result": { "stopReason": "end_turn" }
-            })),
-            &Mapper,
-        )
-        .expect("turn 1 end");
-
-    let prompt2 = fix
-        .runtime
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "turn 2").unwrap(),
-            client_message_id: RequiredText::new("msg", "m-turn-2").unwrap(),
-            access_mode: SessionAccessMode::Ask,
-        })
-        .expect("prompt 2");
-    written(&mut fix.runtime, prompt2);
-
-    let violation = fix
-        .runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "method": "session/update",
-                "params": {
-                    "sessionId": SESSION,
-                    "update": {
-                        "sessionUpdate": "tool_call",
-                        "toolCallId": "call_reused",
-                        "title": "Unapproved tool",
-                        "kind": "other",
-                        "status": "completed"
-                    }
-                }
-            })),
-            &Mapper,
-        )
-        .expect("reused tool id in turn 2 must trip safety");
-    assert!(violation.into_parts().0.iter().any(|e| matches!(
-        e,
-        AdapterEvent::Error(NormalizedPayload::Error { code, .. })
-            if code.as_str() == "askSafetyViolation"
-    )));
+        .prompt("turn 2", "m-turn-2", SessionAccessMode::Ask);
+    let reused = json!({"title": "Unapproved tool", "kind": "other", "status": "completed"});
+    let violation = fix.runtime.events(
+        update(SESSION, tool_call("call_reused", reused)),
+        &Mapper,
+        "reused tool id in turn 2 must trip safety",
+    );
+    assert!(has_error_code(&violation, "askSafetyViolation"));
 }
 
 #[test]
@@ -2216,24 +1115,16 @@ fn idle_config_and_mode_mutations_emit_only_idle_admissible_events_and_morph_eff
         .live_snapshot(&fix.owner)
         .expect("rev1")
         .config_revision;
-    let mode_egress = fix
-        .runtime
-        .configure(&ConfigIntent {
-            owner: fix.owner.clone(),
-            expected_config_revision: rev1,
-            mutation: ConfigMutation::Mode(ConfigId::new("modeId", "auto").unwrap()),
-        })
-        .expect("configure auto")
-        .expect("egress");
-    let mode_wire = written(&mut fix.runtime, mode_egress);
-    let mode_batch = fix
-        .runtime
-        .ingest(
-            &frame(json!({"jsonrpc": "2.0", "id": mode_wire["id"], "result": {}})),
-            &Mapper,
-        )
-        .expect("mode response");
-    assert_idle_admissible(mode_batch.events());
+    let intent = ConfigIntent {
+        owner: fix.owner.clone(),
+        expected_config_revision: rev1,
+        mutation: ConfigMutation::Mode(ConfigId::new("modeId", "auto").unwrap()),
+    };
+    let mode_wire = configured(&mut fix.runtime, &intent, "configure auto");
+    let mode_events =
+        fix.runtime
+            .events(reply(&mode_wire["id"], json!({})), &Mapper, "mode response");
+    assert_idle_admissible(&mode_events);
     assert!(!fix.runtime.config_pending());
     assert_eq!(
         fix.runtime
@@ -2248,30 +1139,15 @@ fn idle_config_and_mode_mutations_emit_only_idle_admissible_events_and_morph_eff
         .live_snapshot(&fix.owner)
         .expect("rev2")
         .config_revision;
-    let effort_egress = fix
-        .runtime
-        .configure(&ConfigIntent {
-            owner: fix.owner.clone(),
-            expected_config_revision: rev2,
-            mutation: ConfigMutation::Option {
-                config_id: ConfigId::new("configId", "thought_level").unwrap(),
-                value: ConfigValue::Select {
-                    value: ConfigId::new("configValue", "low").unwrap(),
-                },
-            },
-        })
-        .expect("configure low")
-        .expect("egress");
-    let effort_wire = written(&mut fix.runtime, effort_egress);
+    let intent = option_intent(&fix.owner, rev2, "thought_level", "low");
+    let effort_wire = configured(&mut fix.runtime, &intent, "configure low");
     let low_result = agy_modes_and_config("gemini-4-neon", &["low", "medium", "high", "xhigh"]);
-    let effort_batch = fix
-        .runtime
-        .ingest(
-            &frame(json!({"jsonrpc": "2.0", "id": effort_wire["id"], "result": low_result})),
-            &Mapper,
-        )
-        .expect("effort response");
-    assert_idle_admissible(effort_batch.events());
+    let effort_events = fix.runtime.events(
+        reply(&effort_wire["id"], low_result),
+        &Mapper,
+        "effort response",
+    );
+    assert_idle_admissible(&effort_events);
     assert!(!fix.runtime.config_pending());
 
     for (target_model, efforts) in [
@@ -2284,30 +1160,15 @@ fn idle_config_and_mode_mutations_emit_only_idle_admissible_events_and_morph_eff
             .live_snapshot(&fix.owner)
             .expect("rev")
             .config_revision;
-        let egress = fix
-            .runtime
-            .configure(&ConfigIntent {
-                owner: fix.owner.clone(),
-                expected_config_revision: rev,
-                mutation: ConfigMutation::Option {
-                    config_id: ConfigId::new("configId", "model").unwrap(),
-                    value: ConfigValue::Select {
-                        value: ConfigId::new("configValue", target_model).unwrap(),
-                    },
-                },
-            })
-            .expect("switch model")
-            .expect("egress");
-        let wire_req = written(&mut fix.runtime, egress);
+        let intent = option_intent(&fix.owner, rev, "model", target_model);
+        let wire_req = configured(&mut fix.runtime, &intent, "switch model");
         let next_cfg = agy_modes_and_config(target_model, efforts);
-        let batch = fix
-            .runtime
-            .ingest(
-                &frame(json!({"jsonrpc": "2.0", "id": wire_req["id"], "result": next_cfg})),
-                &Mapper,
-            )
-            .expect("model switch response");
-        assert_idle_admissible(batch.events());
+        let events = fix.runtime.events(
+            reply(&wire_req["id"], next_cfg),
+            &Mapper,
+            "model switch response",
+        );
+        assert_idle_admissible(&events);
         let published = fix.channel.live_snapshot(&fix.owner).expect("published");
         let effort_opt = published
             .config
@@ -2321,8 +1182,8 @@ fn idle_config_and_mode_mutations_emit_only_idle_admissible_events_and_morph_eff
                 "orchestrator must omit thought_level option"
             );
         } else {
-            let Some(sage_acp_protocol::session_config::ConfigKind::Select {
-                options: sage_acp_protocol::session_config::Choices::Flat(choices),
+            let Some(ConfigKind::Select {
+                options: Choices::Flat(choices),
                 ..
             }) = effort_opt.map(|o| &o.kind)
             else {
@@ -2348,23 +1209,14 @@ fn command_channel_publish_reannounces_commands_received_during_activation() {
 
     open_agy_session(&mut fix);
 
+    let available = json!({"sessionUpdate": "available_commands_update", "availableCommands": [
+        {"name": "goal", "description": "Run until done."},
+        {"name": "compact", "description": "Compact history."},
+        {"name": "plan", "description": "Plan carefully."},
+        {"name": "swarm", "description": "Run a swarm."}
+    ]});
     fix.runtime
-        .receive_command_update(&frame(json!({
-            "jsonrpc": "2.0",
-            "method": "session/update",
-            "params": {
-                "sessionId": SESSION,
-                "update": {
-                    "sessionUpdate": "available_commands_update",
-                    "availableCommands": [
-                        {"name": "goal", "description": "Run until done."},
-                        {"name": "compact", "description": "Compact history."},
-                        {"name": "plan", "description": "Plan carefully."},
-                        {"name": "swarm", "description": "Run a swarm."}
-                    ]
-                }
-            }
-        })))
+        .receive_command_update(&json_frame(&update(SESSION, available)))
         .expect("receive_command_update");
 
     assert_eq!(notices.lock().unwrap().as_slice(), &[1]);

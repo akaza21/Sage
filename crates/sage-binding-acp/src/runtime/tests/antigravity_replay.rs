@@ -8,25 +8,26 @@ use std::{
 
 use serde_json::{Value, json};
 
+use super::protocol_support::*;
 use crate::{
     AntigravityBindingRegistration, StandardAcpBindingSource, StandardAcpRuntimeFactory,
-    custom_executable::write_test_executable,
     runtime::ingress::path_norm::normalize_acp_path_lexical,
+    test_support::{wire, written},
 };
 use sage_acp_core::config_channel::ConfigChannel;
 use sage_acp_core::{
     adapter::{
-        AdapterCommand, AdapterEvent, AdapterRuntimeError, EgressResolution, HarnessAdapter,
-        ResourceMapper,
+        AdapterBatch, AdapterCommand, AdapterEvent, AdapterRuntimeError, EgressResolution,
+        HarnessAdapter, ResourceMapper,
     },
     goal::{NativeRead, NativeRpcReply},
     harness_discovery::{
         DisplayVersionCache, discover_installed_harness_presence_with_overrides,
         enrich_installed_harness_versions,
     },
-    mcp::McpAdmission,
     prompt::Prompt,
     runtime::{NativeRuntime, RuntimeFactory},
+    test_support::prompt_command,
 };
 use sage_acp_protocol::{
     access_mode::SessionAccessMode,
@@ -41,7 +42,7 @@ use sage_acp_protocol::{
     lifecycle::{ItemLifecycle, TurnState, TurnTerminalReason},
     permissions::PermissionDecision,
     scheduler::RuntimeOwner,
-    session_config::{Choices, ConfigId, ConfigIntent, ConfigKind, ConfigMutation, ConfigValue},
+    session_config::{Choices, ConfigKind},
 };
 use sage_acp_store::store::{
     AdapterInboundBatchCommand, AdapterInboundEvent, AdapterStoreOwner, TurnTerminalReasonCommand,
@@ -49,8 +50,7 @@ use sage_acp_store::store::{
 };
 use sage_domain::harness::OfferedAuthKind;
 use sage_project::ProjectRootAuthority;
-
-use crate::test_support::*;
+use sage_test_support::temp_dir::TestTempDir;
 
 const TRACES_DIR: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -170,7 +170,7 @@ impl ResourceMapper for WorkspaceMapper {
 }
 
 struct ReplayHarness {
-    base: PathBuf,
+    _dir: TestTempDir,
     root: PathBuf,
     foreign: PathBuf,
     registration: Arc<AntigravityBindingRegistration>,
@@ -180,71 +180,31 @@ struct ReplayHarness {
     mapper: WorkspaceMapper,
 }
 
-impl Drop for ReplayHarness {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.base);
-    }
-}
-
 impl ReplayHarness {
     fn new(label: &str) -> Self {
-        let base = sage_test_support::test_paths::temp_dir()
-            .join(format!("sage-agy-m4-{label}-{}", uuid::Uuid::new_v4()));
-        let root = base.join("workspace");
-        let foreign = base.join("foreign");
+        let dir = scratch(&format!("sage-agy-m4-{label}"));
+        let root = dir.join("workspace");
+        let foreign = dir.join("foreign");
         std::fs::create_dir_all(&root).expect("workspace");
         std::fs::create_dir_all(&foreign).expect("foreign");
         let root = root.canonicalize().expect("canonical workspace");
         let foreign = foreign.canonicalize().expect("canonical foreign");
-
-        let exe_name = if cfg!(windows) { "agy.exe" } else { "agy" };
-        let executable = base.join(exe_name);
-        write_test_executable(&executable, b"synthetic-agy-m4");
-
-        let registration = Arc::new(AntigravityBindingRegistration::admitted_for_test(
-            &executable,
-            "1.5.19",
-        ));
-        let binding = registration.admitted().expect("admitted");
-        let project_id = SageProjectId::parse(format!("project-m4-{label}")).unwrap();
-        let chat_id = SageChatId::parse(format!("chat-m4-{label}")).unwrap();
-        let session_id = SageAgentSessionId::parse(format!("session-m4-{label}")).unwrap();
-        let root_id = SageRootId::parse(format!("root-m4-{label}")).unwrap();
-        let epoch = RuntimeEpoch::new(1).unwrap();
-        let project_root = ProjectRootAuthority::for_test(
-            project_id.clone(),
-            ProjectGeneration::ZERO,
-            root_id.clone(),
-            &root,
-        )
-        .expect("project root");
-
-        let source: Arc<dyn StandardAcpBindingSource> = registration.clone();
-        let mut runtime = Box::new(StandardAcpRuntimeFactory::with_mcp_and_additional_roots(
-            source,
-            binding,
-            project_root,
-            Vec::new(),
-            McpAdmission::default(),
-        ))
-        .construct(epoch, session_id.clone())
-        .expect("construct");
-        let owner = RuntimeOwner {
-            project_id,
-            chat_id,
-            session_id,
-            runtime_epoch: epoch,
-        };
-        let channel = Arc::new(ConfigChannel::default());
-        channel.reserve(owner.clone());
-        channel.publish(&owner);
-        runtime.attach_config(owner.clone(), Arc::clone(&channel));
+        let executable = agy_exe(&dir, b"synthetic-agy-m4");
+        let AgyRuntime {
+            _dir,
+            root,
+            root_id,
+            registration,
+            runtime,
+            owner,
+            channel,
+        } = agy_runtime(dir, root, &executable, &format!("m4-{label}"));
         let mapper = WorkspaceMapper {
             root: root.clone(),
             root_id,
         };
         Self {
-            base,
+            _dir,
             root,
             foreign,
             registration,
@@ -260,7 +220,57 @@ impl ReplayHarness {
             .to_string_lossy()
             .into_owned()
     }
+
+    fn init(&mut self, reply: Value) -> (Value, AdapterBatch) {
+        let sent = self.runtime.send(AdapterCommand::Initialize, "init");
+        (
+            sent,
+            self.runtime.feed(reply, &self.mapper, "init response"),
+        )
+    }
+
+    fn open(&mut self) -> Value {
+        let native_root = self.root_str();
+        self.runtime.send(
+            AdapterCommand::NewSession {
+                native_root,
+                model: None,
+            },
+            "new session",
+        )
+    }
+
+    fn start(&mut self, init: Value, ready: Value) -> AdapterBatch {
+        self.init(init);
+        self.open();
+        self.runtime.feed(ready, &self.mapper, "session ready")
+    }
+
+    fn replay(&mut self, lines: &[TraceLine]) {
+        self.start(inbound_response(lines, 1), inbound_response(lines, 2));
+    }
 }
+
+fn bare_init() -> Value {
+    reply(1, json!({"protocolVersion": 1, "agentCapabilities": {}}))
+}
+
+fn modes_ready(session: &str, current: &str, modes: &[(&str, &str)]) -> Value {
+    let modes: Vec<Value> = modes
+        .iter()
+        .map(|(id, name)| json!({"id": id, "name": name}))
+        .collect();
+    reply(
+        2,
+        json!({"sessionId": session, "modes": {"currentModeId": current, "availableModes": modes}}),
+    )
+}
+
+const THREE_MODES: [(&str, &str); 3] = [
+    ("default", "Ask"),
+    ("accept-edits", "Accept edits"),
+    ("plan", "Plan"),
+];
 
 #[test]
 fn replay_scenario_1_smoke_turn_with_fs_read_diff_and_turn_spend() {
@@ -271,8 +281,7 @@ fn replay_scenario_1_smoke_turn_with_fs_read_diff_and_turn_spend() {
 
     let lines = load_trace("smoke-turn", &h.root, &h.foreign);
 
-    let init_egress = h.runtime.command(AdapterCommand::Initialize).expect("init");
-    let init_wire = written(&mut h.runtime, init_egress);
+    let (init_wire, init_batch) = h.init(inbound_response(&lines, 1));
     assert_eq!(
         init_wire["params"]["clientCapabilities"]["auth"]["terminal"],
         true
@@ -285,44 +294,22 @@ fn replay_scenario_1_smoke_turn_with_fs_read_diff_and_turn_spend() {
         init_wire["params"]["clientCapabilities"]["fs"]["writeTextFile"],
         false
     );
-
-    let init_batch = h
-        .runtime
-        .ingest(&frame(inbound_response(&lines, 1)), &h.mapper)
-        .expect("init response");
     assert!(matches!(
         init_batch.events()[0],
         AdapterEvent::Initialized { .. }
     ));
 
-    let open = h
-        .runtime
-        .command(AdapterCommand::NewSession {
-            native_root: h.root_str(),
-            model: None,
-        })
-        .expect("new session");
-    written(&mut h.runtime, open);
+    h.open();
     let ready = h
         .runtime
-        .ingest(&frame(inbound_response(&lines, 2)), &h.mapper)
-        .expect("session ready");
-    assert!(
-        ready
-            .events()
-            .iter()
-            .any(|ev| matches!(ev, AdapterEvent::SessionReady { loaded: false, .. }))
-    );
+        .feed(inbound_response(&lines, 2), &h.mapper, "session ready");
+    assert!(has_ready(ready.events(), false));
 
-    let prompt = h
-        .runtime
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "Update src/lib.rs answer to 42.").unwrap(),
-            client_message_id: RequiredText::new("msg", "m-smoke-1").unwrap(),
-            access_mode: SessionAccessMode::AcceptEdits,
-        })
-        .expect("prompt");
-    written(&mut h.runtime, prompt);
+    h.runtime.prompt(
+        "Update src/lib.rs answer to 42.",
+        "m-smoke-1",
+        SessionAccessMode::AcceptEdits,
+    );
 
     let mut saw_usage_1m = false;
     let mut saw_thought = false;
@@ -333,10 +320,7 @@ fn replay_scenario_1_smoke_turn_with_fs_read_diff_and_turn_spend() {
     let mut saw_completed = false;
 
     for inbound in inbound_frames(&lines).into_iter().skip(2) {
-        let batch = h
-            .runtime
-            .ingest(&frame(inbound.clone()), &h.mapper)
-            .expect("ingest");
+        let batch = h.runtime.feed(inbound.clone(), &h.mapper, "ingest");
         let (events, egress) = batch.into_parts();
         if inbound.get("method").and_then(Value::as_str) == Some("fs/read_text_file") {
             assert_eq!(egress.len(), 1);
@@ -419,27 +403,16 @@ fn replay_scenario_2_auth_required_multi_method_then_authenticate() {
     let mut h = ReplayHarness::new("s2-auth");
     let lines = load_trace("auth-required", &h.root, &h.foreign);
 
-    let init = h.runtime.command(AdapterCommand::Initialize).expect("init");
-    let init_wire = written(&mut h.runtime, init);
+    let (init_wire, _) = h.init(inbound_response(&lines, 1));
     assert_eq!(
         init_wire["params"]["clientCapabilities"]["auth"]["terminal"],
         true
     );
-    h.runtime
-        .ingest(&frame(inbound_response(&lines, 1)), &h.mapper)
-        .expect("init ok");
 
-    let open = h
-        .runtime
-        .command(AdapterCommand::NewSession {
-            native_root: h.root_str(),
-            model: None,
-        })
-        .expect("new session");
-    written(&mut h.runtime, open);
+    h.open();
     let err = h
         .runtime
-        .ingest(&frame(inbound_response(&lines, 2)), &h.mapper)
+        .try_feed(inbound_response(&lines, 2), &h.mapper)
         .err()
         .expect("sign in required");
     assert_eq!(err, AdapterRuntimeError::SignInRequired);
@@ -464,35 +437,13 @@ fn replay_scenario_2_auth_required_multi_method_then_authenticate() {
             .is_some_and(Value::is_object)
     );
     let mut recovered = ReplayHarness::new("s2-auth-recovered");
-    let init2 = recovered
-        .runtime
-        .command(AdapterCommand::Initialize)
-        .unwrap();
-    written(&mut recovered.runtime, init2);
-    recovered
-        .runtime
-        .ingest(&frame(inbound_response(&lines, 1)), &recovered.mapper)
-        .unwrap();
-    let open2 = recovered
-        .runtime
-        .command(AdapterCommand::NewSession {
-            native_root: recovered.root_str(),
-            model: None,
-        })
-        .unwrap();
-    written(&mut recovered.runtime, open2);
-    let mut reopen_reply = inbound_response(&lines, 4);
-    reopen_reply["id"] = json!(2);
+    recovered.init(inbound_response(&lines, 1));
+    recovered.open();
+    let reopen_reply = with(inbound_response(&lines, 4), json!({"id": 2}));
     let ready = recovered
         .runtime
-        .ingest(&frame(reopen_reply), &recovered.mapper)
-        .expect("post-auth session/new");
-    assert!(
-        ready
-            .events()
-            .iter()
-            .any(|ev| matches!(ev, AdapterEvent::SessionReady { loaded: false, .. }))
-    );
+        .feed(reopen_reply, &recovered.mapper, "post-auth session/new");
+    assert!(has_ready(ready.events(), false));
     assert!(recovered.registration.offered_auth_methods().is_empty());
 }
 
@@ -500,24 +451,7 @@ fn replay_scenario_2_auth_required_multi_method_then_authenticate() {
 fn replay_scenario_3_config_options_morphing_and_absent_auto() {
     let mut h = ReplayHarness::new("s3-config");
     let lines = load_trace("config-options", &h.root, &h.foreign);
-
-    let init = h.runtime.command(AdapterCommand::Initialize).unwrap();
-    written(&mut h.runtime, init);
-    h.runtime
-        .ingest(&frame(inbound_response(&lines, 1)), &h.mapper)
-        .unwrap();
-
-    let open = h
-        .runtime
-        .command(AdapterCommand::NewSession {
-            native_root: h.root_str(),
-            model: None,
-        })
-        .unwrap();
-    written(&mut h.runtime, open);
-    h.runtime
-        .ingest(&frame(inbound_response(&lines, 2)), &h.mapper)
-        .unwrap();
+    h.replay(&lines);
 
     let cfg = h.runtime.session_config().expect("initial config");
     assert_eq!(
@@ -525,11 +459,11 @@ fn replay_scenario_3_config_options_morphing_and_absent_auto() {
         Some("xhigh")
     );
     assert_eq!(cfg.current_mode(), Some("default"));
-    let auto_err = h.runtime.command(AdapterCommand::Prompt {
-        prompt: Prompt::new("prompt", "try auto").unwrap(),
-        client_message_id: RequiredText::new("msg", "m-auto").unwrap(),
-        access_mode: SessionAccessMode::Auto,
-    });
+    let auto_err = h.runtime.command(prompt_command(
+        "try auto",
+        "m-auto",
+        SessionAccessMode::Auto,
+    ));
     assert_eq!(
         auto_err.err(),
         Some(AdapterRuntimeError::UnsupportedCommand)
@@ -540,25 +474,11 @@ fn replay_scenario_3_config_options_morphing_and_absent_auto() {
         .snapshot(&h.owner)
         .expect("overlay 1")
         .config_revision;
-    let set_carbon = h
-        .runtime
-        .configure(&ConfigIntent {
-            owner: h.owner.clone(),
-            expected_config_revision: rev1,
-            mutation: ConfigMutation::Option {
-                config_id: ConfigId::new("configId", "model").unwrap(),
-                value: ConfigValue::Select {
-                    value: ConfigId::new("configValue", "gemini-4-carbon").unwrap(),
-                },
-            },
-        })
-        .expect("configure carbon")
-        .expect("egress");
-    let carbon_wire = written(&mut h.runtime, set_carbon);
+    let intent = option_intent(&h.owner, rev1, "model", "gemini-4-carbon");
+    let carbon_wire = configured(&mut h.runtime, &intent, "configure carbon");
     assert_eq!(carbon_wire["id"], 3);
     h.runtime
-        .ingest(&frame(inbound_response(&lines, 3)), &h.mapper)
-        .unwrap();
+        .feed(inbound_response(&lines, 3), &h.mapper, "carbon response");
     let cfg_carbon = h.runtime.session_config().expect("carbon config");
     assert_eq!(
         cfg_carbon.confirmed_effort.as_ref().map(|e| e.as_str()),
@@ -589,25 +509,14 @@ fn replay_scenario_3_config_options_morphing_and_absent_auto() {
         rev1, rev2,
         "ConfigChannel must bump revision after config update"
     );
-    let set_orch = h
-        .runtime
-        .configure(&ConfigIntent {
-            owner: h.owner.clone(),
-            expected_config_revision: rev2,
-            mutation: ConfigMutation::Option {
-                config_id: ConfigId::new("configId", "model").unwrap(),
-                value: ConfigValue::Select {
-                    value: ConfigId::new("configValue", "gemini-pro-orchestrator").unwrap(),
-                },
-            },
-        })
-        .expect("configure orchestrator")
-        .expect("egress");
-    let orch_wire = written(&mut h.runtime, set_orch);
+    let intent = option_intent(&h.owner, rev2, "model", "gemini-pro-orchestrator");
+    let orch_wire = configured(&mut h.runtime, &intent, "configure orchestrator");
     assert_eq!(orch_wire["id"], 4);
-    h.runtime
-        .ingest(&frame(inbound_response(&lines, 4)), &h.mapper)
-        .unwrap();
+    h.runtime.feed(
+        inbound_response(&lines, 4),
+        &h.mapper,
+        "orchestrator response",
+    );
     let cfg_orch = h.runtime.session_config().expect("orch config");
     assert_eq!(cfg_orch.confirmed_effort, None);
     assert!(
@@ -626,7 +535,7 @@ fn replay_scenario_3_config_options_morphing_and_absent_auto() {
         .expect("current_mode_update")
         .frame
         .clone();
-    h.runtime.ingest(&frame(mode_update), &h.mapper).unwrap();
+    h.runtime.feed(mode_update, &h.mapper, "mode update");
     assert_eq!(
         h.runtime.session_config().unwrap().current_mode(),
         Some("plan")
@@ -643,32 +552,12 @@ fn replay_scenario_3_config_options_morphing_and_absent_auto() {
 fn replay_scenario_4_elicitation_q_other_and_concurrent_subagent() {
     let mut h = ReplayHarness::new("s4-elicit");
     let lines = load_trace("elicitation-subagent", &h.root, &h.foreign);
-
-    let init = h.runtime.command(AdapterCommand::Initialize).unwrap();
-    written(&mut h.runtime, init);
-    h.runtime
-        .ingest(&frame(inbound_response(&lines, 1)), &h.mapper)
-        .unwrap();
-    let open = h
-        .runtime
-        .command(AdapterCommand::NewSession {
-            native_root: h.root_str(),
-            model: None,
-        })
-        .unwrap();
-    written(&mut h.runtime, open);
-    h.runtime
-        .ingest(&frame(inbound_response(&lines, 2)), &h.mapper)
-        .unwrap();
-    let prompt = h
-        .runtime
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "Configure deployment target.").unwrap(),
-            client_message_id: RequiredText::new("msg", "m-elicit").unwrap(),
-            access_mode: SessionAccessMode::Ask,
-        })
-        .unwrap();
-    written(&mut h.runtime, prompt);
+    h.replay(&lines);
+    h.runtime.prompt(
+        "Configure deployment target.",
+        "m-elicit",
+        SessionAccessMode::Ask,
+    );
 
     let elicit_frames: Vec<Value> = lines
         .iter()
@@ -679,9 +568,8 @@ fn replay_scenario_4_elicitation_q_other_and_concurrent_subagent() {
 
     let b1 = h
         .runtime
-        .ingest(&frame(elicit_frames[0].clone()), &h.mapper)
-        .expect("parent elicit");
-    let (parent_req_id, parent_payload) = match &b1.events()[0] {
+        .events(elicit_frames[0].clone(), &h.mapper, "parent elicit");
+    let (parent_req_id, parent_payload) = match &b1[0] {
         AdapterEvent::PermissionRequest {
             external_request_id,
             payload,
@@ -712,9 +600,8 @@ fn replay_scenario_4_elicitation_q_other_and_concurrent_subagent() {
 
     let b2 = h
         .runtime
-        .ingest(&frame(elicit_frames[1].clone()), &h.mapper)
-        .expect("subagent elicit");
-    let subagent_req_id = match &b2.events()[0] {
+        .events(elicit_frames[1].clone(), &h.mapper, "subagent elicit");
+    let subagent_req_id = match &b2[0] {
         AdapterEvent::PermissionRequest {
             external_request_id,
             ..
@@ -728,14 +615,11 @@ fn replay_scenario_4_elicitation_q_other_and_concurrent_subagent() {
         { "questionId": "q1", "selectedOption": "canary" }
     ]))
     .expect("parent answers");
-    let reply1 = h
-        .runtime
-        .command(AdapterCommand::ResolvePermission {
-            request_id: SageServerRequestId::parse(parent_req_id.as_str()).unwrap(),
-            decision: PermissionDecision::Answer(parent_answers),
-        })
-        .expect("resolve parent");
-    let wire1 = written(&mut h.runtime, reply1);
+    let wire1 = h.runtime.resolve(
+        SageServerRequestId::parse(parent_req_id.as_str()).unwrap(),
+        PermissionDecision::Answer(parent_answers),
+        "resolve parent",
+    );
     assert_eq!(wire1["id"], "elicit-parent-1");
     assert_eq!(wire1["result"]["action"], "accept");
     assert_eq!(wire1["result"]["content"]["q0_other"], "preview-eu");
@@ -744,14 +628,11 @@ fn replay_scenario_4_elicitation_q_other_and_concurrent_subagent() {
     let sub_answers: UserInputAnswers =
         serde_json::from_value(json!([{ "questionId": "q0", "selectedOption": "unit" }]))
             .expect("subagent answers");
-    let reply2 = h
-        .runtime
-        .command(AdapterCommand::ResolvePermission {
-            request_id: SageServerRequestId::parse(subagent_req_id.as_str()).unwrap(),
-            decision: PermissionDecision::Answer(sub_answers),
-        })
-        .expect("resolve subagent");
-    let wire2 = written(&mut h.runtime, reply2);
+    let wire2 = h.runtime.resolve(
+        SageServerRequestId::parse(subagent_req_id.as_str()).unwrap(),
+        PermissionDecision::Answer(sub_answers),
+        "resolve subagent",
+    );
     assert_eq!(wire2["id"], "elicit-subagent-1");
     assert_eq!(wire2["result"]["action"], "accept");
     assert_eq!(wire2["result"]["content"]["q0"], "unit");
@@ -761,24 +642,16 @@ fn replay_scenario_4_elicitation_q_other_and_concurrent_subagent() {
 fn replay_scenario_5_session_load_resume_and_list_cwd_filtering_200_cap() {
     let mut h = ReplayHarness::new("s5-list");
     let lines = load_trace("session-lifecycle-list", &h.root, &h.foreign);
+    h.init(inbound_response(&lines, 1));
+    let importable = NativeRead::ImportableSessions {
+        cursor: None,
+        excluded: Vec::new(),
+    };
 
-    let init = h.runtime.command(AdapterCommand::Initialize).unwrap();
-    written(&mut h.runtime, init);
-    h.runtime
-        .ingest(&frame(inbound_response(&lines, 1)), &h.mapper)
-        .unwrap();
-
-    let list_req = h
-        .runtime
-        .native_read(&NativeRead::ImportableSessions {
-            cursor: None,
-            excluded: Vec::new(),
-        })
-        .expect("list");
+    let list_req = h.runtime.native_read(&importable).expect("list");
     let list_wire = written(&mut h.runtime, list_req);
-    let mut list_resp = inbound_response(&lines, 3);
-    list_resp["id"] = list_wire["id"].clone();
-    h.runtime.ingest(&frame(list_resp), &h.mapper).unwrap();
+    let list_resp = with(inbound_response(&lines, 3), json!({"id": list_wire["id"]}));
+    h.runtime.feed(list_resp, &h.mapper, "list response");
     let Some(NativeRpcReply::SessionsPage(page)) = h.runtime.take_native_rpc_reply() else {
         panic!("expected SessionsPage");
     };
@@ -786,13 +659,7 @@ fn replay_scenario_5_session_load_resume_and_list_cwd_filtering_200_cap() {
     assert_eq!(ids, vec!["agy-imported-win", "agy-imported-uri"]);
     assert_eq!(page.next_cursor.as_deref(), Some("cursor-page-2"));
 
-    let list_cap_req = h
-        .runtime
-        .native_read(&NativeRead::ImportableSessions {
-            cursor: None,
-            excluded: Vec::new(),
-        })
-        .expect("list cap");
+    let list_cap_req = h.runtime.native_read(&importable).expect("list cap");
     let cap_wire = written(&mut h.runtime, list_cap_req);
     let many: Vec<Value> = (0..250)
         .map(|i| {
@@ -804,132 +671,73 @@ fn replay_scenario_5_session_load_resume_and_list_cwd_filtering_200_cap() {
             })
         })
         .collect();
-    h.runtime
-        .ingest(
-            &frame(json!({"jsonrpc": "2.0", "id": cap_wire["id"], "result": {"sessions": many}})),
-            &h.mapper,
-        )
-        .unwrap();
+    let capped = reply(&cap_wire["id"], json!({"sessions": many}));
+    h.runtime.feed(capped, &h.mapper, "capped list response");
     let Some(NativeRpcReply::SessionsPage(capped)) = h.runtime.take_native_rpc_reply() else {
         panic!("expected capped page");
     };
     assert_eq!(capped.sessions.len(), 200);
 
     let mut load_h = ReplayHarness::new("s5-load");
-    let init_l = load_h.runtime.command(AdapterCommand::Initialize).unwrap();
-    written(&mut load_h.runtime, init_l);
-    load_h
-        .runtime
-        .ingest(&frame(inbound_response(&lines, 1)), &load_h.mapper)
-        .unwrap();
-    let load_cmd = load_h
-        .runtime
-        .command(AdapterCommand::LoadSession {
-            external_session_id: ExternalId::new("sessionId", "agy-imported-win").unwrap(),
-        })
-        .expect("load session");
-    let load_wire = written(&mut load_h.runtime, load_cmd);
+    load_h.init(inbound_response(&lines, 1));
+    let external_session_id = ExternalId::new("sessionId", "agy-imported-win").unwrap();
+    let load_wire = load_h.runtime.send(
+        AdapterCommand::LoadSession {
+            external_session_id,
+        },
+        "load session",
+    );
     assert_eq!(load_wire["method"], "session/load");
     for update in lines.iter().filter(|l| {
         l.direction == "in"
             && l.frame.pointer("/params/sessionId") == Some(&json!("agy-imported-win"))
     }) {
-        let batch = load_h
-            .runtime
-            .ingest(&frame(update.frame.clone()), &load_h.mapper)
-            .expect("replay update during load");
-        assert!(
-            batch
-                .events()
-                .iter()
-                .all(|e| matches!(e, AdapterEvent::Absorbed))
+        let batch = load_h.runtime.events(
+            update.frame.clone(),
+            &load_h.mapper,
+            "replay update during load",
         );
+        assert!(batch.iter().all(|e| matches!(e, AdapterEvent::Absorbed)));
     }
-    let mut load_reply = inbound_response(&lines, 4);
-    load_reply["id"] = load_wire["id"].clone();
+    let load_reply = with(inbound_response(&lines, 4), json!({"id": load_wire["id"]}));
     let load_ready = load_h
         .runtime
-        .ingest(&frame(load_reply), &load_h.mapper)
-        .expect("load ready");
-    assert!(
-        load_ready
-            .events()
-            .iter()
-            .any(|ev| matches!(ev, AdapterEvent::SessionReady { loaded: true, .. }))
-    );
+        .events(load_reply, &load_h.mapper, "load ready");
+    assert!(has_ready(&load_ready, true));
     let load_caps = load_h.runtime.catalog_capabilities().expect("load caps");
     assert!(load_caps.native_session_compact);
     assert!(load_caps.goal.set);
 
     let mut resume_h = ReplayHarness::new("s5-resume");
-    let init_r = resume_h
-        .runtime
-        .command(AdapterCommand::Initialize)
-        .unwrap();
-    written(&mut resume_h.runtime, init_r);
-    resume_h
-        .runtime
-        .ingest(&frame(inbound_response(&lines, 1)), &resume_h.mapper)
-        .unwrap();
-    let resume_cmd = resume_h
-        .runtime
-        .command(AdapterCommand::ResumeSession {
-            external_session_id: ExternalId::new("sessionId", "agy-imported-uri").unwrap(),
-            native_root: resume_h.root_str(),
-            model: None,
-        })
-        .expect("resume session");
-    let resume_wire = written(&mut resume_h.runtime, resume_cmd);
+    resume_h.init(inbound_response(&lines, 1));
+    let resume = AdapterCommand::ResumeSession {
+        external_session_id: ExternalId::new("sessionId", "agy-imported-uri").unwrap(),
+        native_root: resume_h.root_str(),
+        model: None,
+    };
+    let resume_wire = resume_h.runtime.send(resume, "resume session");
     assert_eq!(resume_wire["method"], "session/resume");
-    let mut resume_reply = inbound_response(&lines, 5);
-    resume_reply["id"] = resume_wire["id"].clone();
+    let resume_reply = with(
+        inbound_response(&lines, 5),
+        json!({"id": resume_wire["id"]}),
+    );
     let resume_ready = resume_h
         .runtime
-        .ingest(&frame(resume_reply), &resume_h.mapper)
-        .expect("resume ready");
-    assert!(
-        resume_ready
-            .events()
-            .iter()
-            .any(|ev| matches!(ev, AdapterEvent::SessionReady { loaded: false, .. }))
-    );
+        .events(resume_reply, &resume_h.mapper, "resume ready");
+    assert!(has_ready(&resume_ready, false));
 }
 
 #[test]
 fn replay_scenario_6_usage_limit_429_banner_and_durable_sqlite_row() {
     let mut h = ReplayHarness::new("s6-limit");
     let lines = load_trace("usage-limit-429", &h.root, &h.foreign);
-
-    let init = h.runtime.command(AdapterCommand::Initialize).unwrap();
-    written(&mut h.runtime, init);
+    h.replay(&lines);
     h.runtime
-        .ingest(&frame(inbound_response(&lines, 1)), &h.mapper)
-        .unwrap();
-    let open = h
-        .runtime
-        .command(AdapterCommand::NewSession {
-            native_root: h.root_str(),
-            model: None,
-        })
-        .unwrap();
-    written(&mut h.runtime, open);
-    h.runtime
-        .ingest(&frame(inbound_response(&lines, 2)), &h.mapper)
-        .unwrap();
-    let prompt = h
-        .runtime
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "Run deep analysis.").unwrap(),
-            client_message_id: RequiredText::new("msg", "m-limit").unwrap(),
-            access_mode: SessionAccessMode::Ask,
-        })
-        .unwrap();
-    written(&mut h.runtime, prompt);
+        .prompt("Run deep analysis.", "m-limit", SessionAccessMode::Ask);
 
     let batch = h
         .runtime
-        .ingest(&frame(inbound_response(&lines, 3)), &h.mapper)
-        .expect("429 prompt error");
+        .feed(inbound_response(&lines, 3), &h.mapper, "429 prompt error");
 
     let mut saw_banner = false;
     let mut terminal_reason_cmd = None;
@@ -1093,47 +901,31 @@ fn replay_scenario_7_barrier_gated_cancel_steer_and_eof_coalesce_drain() {
         in_tx.send(inbound_response(&agent_lines, 3)).unwrap();
     });
 
-    let init = h.runtime.command(AdapterCommand::Initialize).unwrap();
-    out_tx.send(written(&mut h.runtime, init)).unwrap();
-    h.runtime
-        .ingest(&frame(in_rx.recv().unwrap()), &h.mapper)
+    out_tx
+        .send(h.runtime.send(AdapterCommand::Initialize, "init"))
         .unwrap();
+    h.runtime
+        .feed(in_rx.recv().unwrap(), &h.mapper, "init response");
     assert!(
         !h.runtime.capabilities().expect("caps").active_turn_steer,
         "Antigravity must never advertise active_turn_steer"
     );
 
-    let open = h
-        .runtime
-        .command(AdapterCommand::NewSession {
-            native_root: h.root_str(),
-            model: None,
-        })
-        .unwrap();
-    out_tx.send(written(&mut h.runtime, open)).unwrap();
+    out_tx.send(h.open()).unwrap();
     h.runtime
-        .ingest(&frame(in_rx.recv().unwrap()), &h.mapper)
-        .unwrap();
+        .feed(in_rx.recv().unwrap(), &h.mapper, "session ready");
 
-    let prompt = h
-        .runtime
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "Audit the entire repository.").unwrap(),
-            client_message_id: RequiredText::new("msg", "m-s7-1").unwrap(),
-            access_mode: SessionAccessMode::Ask,
-        })
-        .unwrap();
-    out_tx.send(written(&mut h.runtime, prompt)).unwrap();
+    let prompt = h.runtime.prompt(
+        "Audit the entire repository.",
+        "m-s7-1",
+        SessionAccessMode::Ask,
+    );
+    out_tx.send(prompt).unwrap();
 
     let pre = h
         .runtime
-        .ingest(&frame(in_rx.recv().unwrap()), &h.mapper)
-        .unwrap();
-    assert!(
-        pre.events()
-            .iter()
-            .any(|e| matches!(e, AdapterEvent::Item { .. }))
-    );
+        .events(in_rx.recv().unwrap(), &h.mapper, "pre-steer update");
+    assert!(has_item(&pre));
     assert!(matches!(
         h.runtime.command(AdapterCommand::Steer {
             prompt: Prompt::new("prompt", "Focus on src-tauri only.").unwrap(),
@@ -1143,50 +935,24 @@ fn replay_scenario_7_barrier_gated_cancel_steer_and_eof_coalesce_drain() {
     ));
     cancel_barrier.wait();
 
-    let cancel = h.runtime.command(AdapterCommand::Cancel).unwrap();
-    out_tx.send(written(&mut h.runtime, cancel)).unwrap();
+    out_tx
+        .send(h.runtime.send(AdapterCommand::Cancel, "cancel"))
+        .unwrap();
     let cancelled = h
         .runtime
-        .ingest(&frame(in_rx.recv().unwrap()), &h.mapper)
-        .unwrap();
-    assert!(cancelled.events().iter().any(|e| matches!(
-        e,
-        AdapterEvent::Turn {
-            state: TurnState::Cancelled,
-            ..
-        }
-    )));
+        .events(in_rx.recv().unwrap(), &h.mapper, "cancel response");
+    assert!(has_turn(&cancelled, TurnState::Cancelled));
     agent.join().expect("fake agent joined");
 
     let mut h_cancel = ReplayHarness::new("s7-defer-cancel");
-    let init_c = h_cancel
-        .runtime
-        .command(AdapterCommand::Initialize)
-        .unwrap();
-    written(&mut h_cancel.runtime, init_c);
-    h_cancel
-        .runtime
-        .ingest(&frame(inbound_response(&lines, 1)), &h_cancel.mapper)
-        .unwrap();
-    let open_c = h_cancel
-        .runtime
-        .command(AdapterCommand::NewSession {
-            native_root: h_cancel.root_str(),
-            model: None,
-        })
-        .unwrap();
-    written(&mut h_cancel.runtime, open_c);
-    h_cancel
-        .runtime
-        .ingest(&frame(inbound_response(&lines, 2)), &h_cancel.mapper)
-        .unwrap();
+    h_cancel.replay(&lines);
     let unwritten_prompt = h_cancel
         .runtime
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "Cancel before write finishes").unwrap(),
-            client_message_id: RequiredText::new("msg", "m-s7-defer").unwrap(),
-            access_mode: SessionAccessMode::Ask,
-        })
+        .command(prompt_command(
+            "Cancel before write finishes",
+            "m-s7-defer",
+            SessionAccessMode::Ask,
+        ))
         .unwrap();
     assert!(h_cancel.runtime.defer_cancel());
     h_cancel
@@ -1204,82 +970,32 @@ fn replay_scenario_7_barrier_gated_cancel_steer_and_eof_coalesce_drain() {
     );
 
     let mut h_eof = ReplayHarness::new("s7-eof");
-    let init_e = h_eof.runtime.command(AdapterCommand::Initialize).unwrap();
-    written(&mut h_eof.runtime, init_e);
+    h_eof.replay(&lines);
     h_eof
         .runtime
-        .ingest(&frame(inbound_response(&lines, 1)), &h_eof.mapper)
-        .unwrap();
-    let open_e = h_eof
-        .runtime
-        .command(AdapterCommand::NewSession {
-            native_root: h_eof.root_str(),
-            model: None,
-        })
-        .unwrap();
-    written(&mut h_eof.runtime, open_e);
-    h_eof
-        .runtime
-        .ingest(&frame(inbound_response(&lines, 2)), &h_eof.mapper)
-        .unwrap();
-    let p_eof = h_eof
-        .runtime
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "Crash mid-stream").unwrap(),
-            client_message_id: RequiredText::new("msg", "m-s7-eof").unwrap(),
-            access_mode: SessionAccessMode::Ask,
-        })
-        .unwrap();
-    written(&mut h_eof.runtime, p_eof);
+        .prompt("Crash mid-stream", "m-s7-eof", SessionAccessMode::Ask);
 
     let eof_barrier = Arc::new(Barrier::new(2));
     let eb = Arc::clone(&eof_barrier);
     let (eof_tx, eof_rx) = mpsc::sync_channel::<Value>(4);
     let crash_agent = thread::spawn(move || {
-        eof_tx
-            .send(json!({
-                "jsonrpc": "2.0",
-                "method": "session/update",
-                "params": {
-                    "sessionId": "agy-steer-session-1",
-                    "update": {
-                        "sessionUpdate": "agent_message_chunk",
-                        "content": { "type": "text", "text": "Trailing " }
-                    }
-                }
-            }))
-            .unwrap();
-        eof_tx
-            .send(json!({
-                "jsonrpc": "2.0",
-                "method": "session/update",
-                "params": {
-                    "sessionId": "agy-steer-session-1",
-                    "update": {
-                        "sessionUpdate": "agent_message_chunk",
-                        "content": { "type": "text", "text": "output before crash." }
-                    }
-                }
-            }))
-            .unwrap();
+        for text in ["Trailing ", "output before crash."] {
+            eof_tx
+                .send(update("agy-steer-session-1", chunk(text)))
+                .unwrap();
+        }
         eb.wait();
         drop(eof_tx);
     });
 
     let c1 = h_eof
         .runtime
-        .ingest(&frame(eof_rx.recv().unwrap()), &h_eof.mapper)
-        .unwrap();
-    assert!(
-        c1.events()
-            .iter()
-            .any(|e| matches!(e, AdapterEvent::Item { .. }))
-    );
+        .events(eof_rx.recv().unwrap(), &h_eof.mapper, "first chunk");
+    assert!(has_item(&c1));
     let c2 = h_eof
         .runtime
-        .ingest(&frame(eof_rx.recv().unwrap()), &h_eof.mapper)
-        .unwrap();
-    assert!(matches!(c2.events(), [AdapterEvent::Absorbed]));
+        .events(eof_rx.recv().unwrap(), &h_eof.mapper, "second chunk");
+    assert!(matches!(c2.as_slice(), [AdapterEvent::Absorbed]));
     eof_barrier.wait();
     assert!(
         eof_rx.recv().is_err(),
@@ -1305,23 +1021,7 @@ fn replay_scenario_7_barrier_gated_cancel_steer_and_eof_coalesce_drain() {
 fn antigravity_fs_read_and_path_norm_security_containment() {
     let mut h = ReplayHarness::new("security");
     let lines = load_trace("smoke-turn", &h.root, &h.foreign);
-
-    let init = h.runtime.command(AdapterCommand::Initialize).unwrap();
-    written(&mut h.runtime, init);
-    h.runtime
-        .ingest(&frame(inbound_response(&lines, 1)), &h.mapper)
-        .unwrap();
-    let open = h
-        .runtime
-        .command(AdapterCommand::NewSession {
-            native_root: h.root_str(),
-            model: None,
-        })
-        .unwrap();
-    written(&mut h.runtime, open);
-    h.runtime
-        .ingest(&frame(inbound_response(&lines, 2)), &h.mapper)
-        .unwrap();
+    h.replay(&lines);
 
     let bin_file = h.root.join("blob.bin");
     std::fs::write(&bin_file, b"\x00\x01\xff\xfe").unwrap();
@@ -1340,22 +1040,11 @@ fn antigravity_fs_read_and_path_norm_security_containment() {
     ];
 
     for (idx, (label, bad_path)) in cases.iter().enumerate() {
+        let read = fs_read(900 + idx, "agy-smoke-session-1", bad_path);
         let resp = h
             .runtime
-            .ingest(
-                &frame(json!({
-                    "jsonrpc": "2.0",
-                    "id": 900 + idx,
-                    "method": "fs/read_text_file",
-                    "params": {
-                        "sessionId": "agy-smoke-session-1",
-                        "path": bad_path
-                    }
-                })),
-                &h.mapper,
-            )
-            .expect("fs/read_text_file returns refusal egress");
-        let reply = wire(&resp.into_parts().1[0]);
+            .feed(read, &h.mapper, "fs/read_text_file returns refusal egress");
+        let reply = wire(&resp.egress()[0]);
         assert_eq!(reply["error"]["code"], -32000, "{label} must fail closed");
         let serialized = reply.to_string();
         assert!(
@@ -1376,22 +1065,13 @@ fn antigravity_fs_read_and_path_norm_security_containment() {
     #[cfg(not(windows))]
     let linked = std::os::unix::fs::symlink(&h.foreign, &escape_link).is_ok();
     assert!(linked, "junction/symlink setup");
-    let link_resp = h
-        .runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "id": 999,
-                "method": "fs/read_text_file",
-                "params": {
-                    "sessionId": "agy-smoke-session-1",
-                    "path": escape_link.join("secret.txt").to_string_lossy()
-                }
-            })),
-            &h.mapper,
-        )
-        .expect("escape link refused");
-    assert_eq!(wire(&link_resp.into_parts().1[0])["error"]["code"], -32000);
+    let read = fs_read(
+        999,
+        "agy-smoke-session-1",
+        escape_link.join("secret.txt").to_string_lossy(),
+    );
+    let link_resp = h.runtime.feed(read, &h.mapper, "escape link refused");
+    assert_eq!(wire(&link_resp.egress()[0])["error"]["code"], -32000);
     let _ = std::fs::remove_dir(&escape_link);
 }
 
@@ -1438,9 +1118,7 @@ fn live_agy_v1_5_19_e2e_smoke() {
         usage.remaining_credits
     );
 
-    let base = sage_test_support::test_paths::temp_dir()
-        .join(format!("sage-agy-live-smoke-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&base).unwrap();
+    let base = scratch("sage-agy-live-smoke");
     let root = base.canonicalize().unwrap();
     let project_id = SageProjectId::parse("project-agy-live").unwrap();
     let root_id = SageRootId::parse("root-agy-live").unwrap();
@@ -1487,7 +1165,7 @@ fn live_agy_v1_5_19_e2e_smoke() {
             assert!(n > 0, "unexpected EOF waiting for id={expected_id}");
             let v: Value = serde_json::from_str(buf.trim()).expect("valid json line");
             if v.get("method").is_some() {
-                let _ = rt.ingest(&frame(v), &mapper);
+                let _ = rt.try_feed(v, &mapper);
                 continue;
             }
             if v.get("id").and_then(Value::as_u64) == Some(expected_id) {
@@ -1496,38 +1174,25 @@ fn live_agy_v1_5_19_e2e_smoke() {
         }
     };
 
-    let init = runtime.command(AdapterCommand::Initialize).unwrap();
-    let init_wire = written(&mut runtime, init);
-    send(&init_wire);
+    send(&runtime.send(AdapterCommand::Initialize, "init"));
     let init_resp = recv_response(1, &mut runtime);
-    let init_batch = runtime
-        .ingest(&frame(init_resp), &mapper)
-        .expect("init ingest");
+    let init_batch = runtime.feed(init_resp, &mapper, "init ingest");
     assert!(matches!(
         init_batch.events()[0],
         AdapterEvent::Initialized { .. }
     ));
 
-    let open = runtime
-        .command(AdapterCommand::NewSession {
-            native_root: sage_core::win32_path::simplified(&root)
-                .to_string_lossy()
-                .into_owned(),
-            model: None,
-        })
-        .unwrap();
-    let open_wire = written(&mut runtime, open);
-    send(&open_wire);
+    let native_root = sage_core::win32_path::simplified(&root)
+        .to_string_lossy()
+        .into_owned();
+    let open = AdapterCommand::NewSession {
+        native_root,
+        model: None,
+    };
+    send(&runtime.send(open, "new session"));
     let open_resp = recv_response(2, &mut runtime);
-    let open_batch = runtime
-        .ingest(&frame(open_resp), &mapper)
-        .expect("session/new ingest");
-    assert!(
-        open_batch
-            .events()
-            .iter()
-            .any(|e| matches!(e, AdapterEvent::SessionReady { loaded: false, .. }))
-    );
+    let open_batch = runtime.feed(open_resp, &mapper, "session/new ingest");
+    assert!(has_ready(open_batch.events(), false));
     let cfg = runtime.session_config().expect("live session_config");
     println!(
         "live agy acp session ready: mode={:?} options={} model={:?}",
@@ -1544,7 +1209,6 @@ fn live_agy_v1_5_19_e2e_smoke() {
     drop(stdin);
     let _ = child.kill();
     let _ = child.wait();
-    let _ = std::fs::remove_dir_all(&base);
 }
 
 #[test]
@@ -1570,112 +1234,42 @@ fn real_native_resource_mapper_resolves_slash_prefixed_windows_paths_for_reads_a
     } else {
         format!("file://{alpha_simplified}")
     };
+    let session = "agy-native-paths";
 
-    let init = h.runtime.command(AdapterCommand::Initialize).unwrap();
-    written(&mut h.runtime, init);
-    let init_batch = h
-        .runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "id": 1,
-                "result": {
-                    "protocolVersion": 1,
-                    "agentCapabilities": {
-                        "loadSession": true,
-                        "promptCapabilities": { "embeddedContext": true, "image": true }
-                    }
-                }
-            })),
-            &real_mapper,
-        )
-        .expect("init");
+    h.runtime.send(AdapterCommand::Initialize, "init");
+    let init = json!({"protocolVersion": 1, "agentCapabilities": {"loadSession": true,
+        "promptCapabilities": {"embeddedContext": true, "image": true}}});
+    let init_batch = h.runtime.events(reply(1, init), &real_mapper, "init");
     assert!(matches!(
-        &init_batch.events()[0],
+        &init_batch[0],
         AdapterEvent::Initialized { capabilities }
             if capabilities.collaboration_event_projection && capabilities.child_transcript_read
     ));
 
-    let open = h
-        .runtime
-        .command(AdapterCommand::NewSession {
-            native_root: h.root_str(),
-            model: None,
-        })
-        .unwrap();
-    written(&mut h.runtime, open);
-    h.runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "id": 2,
-                "result": {
-                    "sessionId": "agy-native-paths",
-                    "modes": {
-                        "currentModeId": "accept-edits",
-                        "availableModes": [
-                            { "id": "default", "name": "Ask" },
-                            { "id": "accept-edits", "name": "Accept edits" },
-                            { "id": "plan", "name": "Plan" }
-                        ]
-                    }
-                }
-            })),
-            &real_mapper,
-        )
-        .expect("session ready");
+    h.open();
+    let ready = modes_ready(session, "accept-edits", &THREE_MODES);
+    h.runtime.feed(ready, &real_mapper, "session ready");
+    h.runtime.prompt(
+        "Read and edit alpha.txt",
+        "m-native-1",
+        SessionAccessMode::AcceptEdits,
+    );
 
-    let prompt = h
-        .runtime
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "Read and edit alpha.txt").unwrap(),
-            client_message_id: RequiredText::new("msg", "m-native-1").unwrap(),
-            access_mode: SessionAccessMode::AcceptEdits,
-        })
-        .unwrap();
-    written(&mut h.runtime, prompt);
-
-    h.runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "method": "session/update",
-                "params": {
-                    "sessionId": "agy-native-paths",
-                    "update": {
-                        "sessionUpdate": "tool_call",
-                        "toolCallId": "read-1",
-                        "kind": "read",
-                        "status": "in_progress",
-                        "title": "File alpha.txt",
-                        "locations": [{ "path": alpha.to_string_lossy() }]
-                    }
-                }
-            })),
-            &real_mapper,
-        )
-        .expect("read start");
-    let read_done = h
-        .runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "method": "session/update",
-                "params": {
-                    "sessionId": "agy-native-paths",
-                    "update": {
-                        "sessionUpdate": "tool_call_update",
-                        "toolCallId": "read-1",
-                        "status": "completed",
-                        "title": format!("File {slash_prefixed}"),
-                        "locations": [{ "path": slash_prefixed }]
-                    }
-                }
-            })),
-            &real_mapper,
-        )
-        .expect("read done");
-    let read_events = read_done.into_parts().0;
+    let native_location = json!([{"path": alpha.to_string_lossy()}]);
+    let read_start = json!({"kind": "read", "status": "in_progress", "title": "File alpha.txt",
+        "locations": native_location});
+    h.runtime.feed(
+        update(session, tool_call("read-1", read_start)),
+        &real_mapper,
+        "read start",
+    );
+    let read_done = json!({"status": "completed", "title": format!("File {slash_prefixed}"),
+        "locations": [{"path": slash_prefixed}]});
+    let read_events = h.runtime.events(
+        update(session, tool_update("read-1", read_done)),
+        &real_mapper,
+        "read done",
+    );
     assert!(read_events.iter().any(|ev| matches!(
         ev,
         AdapterEvent::Item {
@@ -1693,54 +1287,23 @@ fn real_native_resource_mapper_resolves_slash_prefixed_windows_paths_for_reads_a
             )
     )));
 
-    h.runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "method": "session/update",
-                "params": {
-                    "sessionId": "agy-native-paths",
-                    "update": {
-                        "sessionUpdate": "tool_call",
-                        "toolCallId": "edit-1",
-                        "kind": "edit",
-                        "status": "in_progress",
-                        "title": "Edit alpha.txt",
-                        "locations": [{ "path": alpha.to_string_lossy() }]
-                    }
-                }
-            })),
-            &real_mapper,
-        )
-        .expect("edit start");
+    let edit_start = json!({"kind": "edit", "status": "in_progress", "title": "Edit alpha.txt",
+        "locations": native_location});
+    h.runtime.feed(
+        update(session, tool_call("edit-1", edit_start)),
+        &real_mapper,
+        "edit start",
+    );
     std::fs::write(&alpha, "line 1\nline 2 updated\n").expect("update alpha.txt on disk");
-    let edit_done = h
-        .runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "method": "session/update",
-                "params": {
-                    "sessionId": "agy-native-paths",
-                    "update": {
-                        "sessionUpdate": "tool_call_update",
-                        "toolCallId": "edit-1",
-                        "status": "completed",
-                        "title": format!("Edit {slash_prefixed}"),
-                        "locations": [{ "path": slash_prefixed }],
-                        "content": [{
-                            "type": "diff",
-                            "path": slash_prefixed,
-                            "oldText": "line 1\nline 2\n",
-                            "newText": "line 1\nline 2 updated\n"
-                        }]
-                    }
-                }
-            })),
-            &real_mapper,
-        )
-        .expect("edit done");
-    let edit_events = edit_done.into_parts().0;
+    let edit_done = json!({"status": "completed", "title": format!("Edit {slash_prefixed}"),
+        "locations": [{"path": slash_prefixed}],
+        "content": [{"type": "diff", "path": slash_prefixed,
+            "oldText": "line 1\nline 2\n", "newText": "line 1\nline 2 updated\n"}]});
+    let edit_events = h.runtime.events(
+        update(session, tool_update("edit-1", edit_done)),
+        &real_mapper,
+        "edit done",
+    );
     assert!(
         edit_events.iter().any(|ev| matches!(
             ev,
@@ -1771,394 +1334,161 @@ fn real_native_resource_mapper_resolves_slash_prefixed_windows_paths_for_reads_a
 fn mode_governed_ask_and_accept_edits_allow_safe_tools_while_blocking_unapproved_mutations() {
     for mode in [SessionAccessMode::Ask, SessionAccessMode::AcceptEdits] {
         let mut h = ReplayHarness::new("mode-safety");
-        let init = h.runtime.command(AdapterCommand::Initialize).unwrap();
-        written(&mut h.runtime, init);
-        h.runtime
-            .ingest(
-                &frame(json!({
-                    "jsonrpc": "2.0",
-                    "id": 1,
-                    "result": { "protocolVersion": 1, "agentCapabilities": {} }
-                })),
-                &h.mapper,
-            )
-            .unwrap();
-        let open = h
-            .runtime
-            .command(AdapterCommand::NewSession {
-                native_root: h.root_str(),
-                model: None,
-            })
-            .unwrap();
-        written(&mut h.runtime, open);
         let initial_mode = if mode == SessionAccessMode::Ask {
             "default"
         } else {
             "accept-edits"
         };
-        h.runtime
-            .ingest(
-                &frame(json!({
-                    "jsonrpc": "2.0",
-                    "id": 2,
-                    "result": {
-                        "sessionId": "agy-safety",
-                        "modes": {
-                            "currentModeId": initial_mode,
-                            "availableModes": [
-                                { "id": "default", "name": "Ask" },
-                                { "id": "accept-edits", "name": "Accept edits" },
-                                { "id": "plan", "name": "Plan" }
-                            ]
-                        }
-                    }
-                })),
-                &h.mapper,
-            )
-            .unwrap();
-
-        let prompt = h
-            .runtime
-            .command(AdapterCommand::Prompt {
-                prompt: Prompt::new("prompt", "Plan and inspect").unwrap(),
-                client_message_id: RequiredText::new("msg", "m-safe").unwrap(),
-                access_mode: mode,
-            })
-            .unwrap();
-        written(&mut h.runtime, prompt);
+        h.start(
+            bare_init(),
+            modes_ready("agy-safety", initial_mode, &THREE_MODES),
+        );
+        h.runtime.prompt("Plan and inspect", "m-safe", mode);
 
         for safe_update in [
-            json!({
-                "sessionUpdate": "tool_call",
-                "toolCallId": "steps-1",
-                "name": "update_steps",
-                "kind": "other",
-                "status": "completed",
-                "rawInput": {"steps": [{"title": "Step 1", "status": "done"}]}
-            }),
-            json!({
-                "sessionUpdate": "tool_call",
-                "toolCallId": "focus-1",
-                "name": "update_focus",
-                "kind": "other",
-                "status": "completed",
-                "title": "Updating focus"
-            }),
-            json!({
-                "sessionUpdate": "tool_call",
-                "toolCallId": "sub-1",
-                "name": "invoke_subagent",
-                "kind": "other",
-                "status": "completed",
-                "rawInput": {"Role": "Auditor", "Prompt": "Inspect repo"}
-            }),
-            json!({
-                "sessionUpdate": "tool_call",
-                "toolCallId": "web-1",
-                "kind": "fetch",
-                "status": "completed",
-                "rawInput": {"query": "rust acp spec"}
-            }),
+            tool_call(
+                "steps-1",
+                json!({"name": "update_steps", "kind": "other", "status": "completed",
+                    "rawInput": {"steps": [{"title": "Step 1", "status": "done"}]}}),
+            ),
+            tool_call(
+                "focus-1",
+                json!({"name": "update_focus", "kind": "other", "status": "completed",
+                    "title": "Updating focus"}),
+            ),
+            tool_call(
+                "sub-1",
+                json!({"name": "invoke_subagent", "kind": "other", "status": "completed",
+                    "rawInput": {"Role": "Auditor", "Prompt": "Inspect repo"}}),
+            ),
+            tool_call(
+                "web-1",
+                json!({"kind": "fetch", "status": "completed", "rawInput": {"query": "rust acp spec"}}),
+            ),
         ] {
-            let batch = h
-                .runtime
-                .ingest(
-                    &frame(json!({
-                        "jsonrpc": "2.0",
-                        "method": "session/update",
-                        "params": { "sessionId": "agy-safety", "update": safe_update }
-                    })),
-                    &h.mapper,
-                )
-                .expect("safe tool must ingest");
+            let events = h.runtime.events(
+                update("agy-safety", safe_update),
+                &h.mapper,
+                "safe tool must ingest",
+            );
             assert!(
-                !batch
-                    .events()
-                    .iter()
-                    .any(|ev| matches!(ev, AdapterEvent::Error(_))),
-                "safe tool must not trigger safety abort in {mode:?}: {:?}",
-                batch.events()
+                !has_error(&events),
+                "safe tool must not trigger safety abort in {mode:?}: {events:?}"
             );
         }
 
-        let mutating_kind = if mode == SessionAccessMode::Ask {
-            "edit"
+        let (mutating_kind, expected_code) = if mode == SessionAccessMode::Ask {
+            ("edit", "askSafetyViolation")
         } else {
-            "execute"
+            ("execute", "acceptEditsSafetyViolation")
         };
-        let expected_code = if mode == SessionAccessMode::Ask {
-            "askSafetyViolation"
-        } else {
-            "acceptEditsSafetyViolation"
-        };
-        let violation = h
-            .runtime
-            .ingest(
-                &frame(json!({
-                    "jsonrpc": "2.0",
-                    "method": "session/update",
-                    "params": {
-                        "sessionId": "agy-safety",
-                        "update": {
-                            "sessionUpdate": "tool_call",
-                            "toolCallId": "mut-1",
-                            "kind": mutating_kind,
-                            "status": "completed",
-                            "title": "Unapproved mutation"
-                        }
-                    }
-                })),
-                &h.mapper,
-            )
-            .expect("unapproved mutation trips safety");
-        assert!(violation.events().iter().any(|ev| matches!(
-            ev,
-            AdapterEvent::Error(NormalizedPayload::Error { code, .. })
-                if code.as_str() == expected_code
-        )));
+        let mutation =
+            json!({"kind": mutating_kind, "status": "completed", "title": "Unapproved mutation"});
+        let violation = h.runtime.events(
+            update("agy-safety", tool_call("mut-1", mutation)),
+            &h.mapper,
+            "unapproved mutation trips safety",
+        );
+        assert!(has_error_code(&violation, expected_code));
     }
+}
+
+const SUB: &str = "agy-sub-perm";
+
+fn spawn_subagent(
+    h: &mut ReplayHarness,
+    tool_id: &str,
+    role_prompt: [&str; 2],
+    perm_id: &str,
+    labels: [&str; 2],
+) -> AdapterBatch {
+    let [role, prompt] = role_prompt;
+    let start = json!({"name": "invoke_subagent", "kind": "other", "status": "pending",
+        "rawInput": {"Role": role, "Prompt": prompt}});
+    h.runtime
+        .feed(update(SUB, tool_call(tool_id, start)), &h.mapper, labels[0]);
+    let tool = json!({"toolCallId": tool_id, "kind": "other"});
+    h.runtime.feed(
+        permission(perm_id, SUB, tool, allow_reject()),
+        &h.mapper,
+        labels[1],
+    )
+}
+
+fn has_spawn_state(events: &[AdapterEvent], expected: &str) -> bool {
+    events.iter().any(|ev| {
+        matches!(
+            ev,
+            AdapterEvent::ChildThreadItem {
+                lifecycle: ItemLifecycle::Completed,
+                payload: NormalizedPayload::Collaboration {
+                    operation: Some(op),
+                    agent_states,
+                    ..
+                },
+                ..
+            } if op.as_str() == "spawnAgent"
+                && agent_states.as_slice()[0].1.as_str() == expected
+        )
+    })
 }
 
 #[test]
 fn subagent_permission_request_supports_approve_and_decline_and_blocks_unapproved_completion() {
     let mut h = ReplayHarness::new("subagent-perm");
-    let init = h.runtime.command(AdapterCommand::Initialize).unwrap();
-    written(&mut h.runtime, init);
-    h.runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "id": 1,
-                "result": { "protocolVersion": 1, "agentCapabilities": {} }
-            })),
-            &h.mapper,
-        )
-        .unwrap();
-    let open = h
-        .runtime
-        .command(AdapterCommand::NewSession {
-            native_root: h.root_str(),
-            model: None,
-        })
-        .unwrap();
-    written(&mut h.runtime, open);
-    h.runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "id": 2,
-                "result": {
-                    "sessionId": "agy-sub-perm",
-                    "modes": {
-                        "currentModeId": "default",
-                        "availableModes": [{ "id": "default", "name": "Ask" }]
-                    }
-                }
-            })),
-            &h.mapper,
-        )
-        .unwrap();
-    let prompt = h
-        .runtime
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "Delegate with permission").unwrap(),
-            client_message_id: RequiredText::new("msg", "m-sub-perm").unwrap(),
-            access_mode: SessionAccessMode::Ask,
-        })
-        .unwrap();
-    written(&mut h.runtime, prompt);
-
-    h.runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "method": "session/update",
-                "params": {
-                    "sessionId": "agy-sub-perm",
-                    "update": {
-                        "sessionUpdate": "tool_call",
-                        "toolCallId": "sub-allow",
-                        "name": "invoke_subagent",
-                        "kind": "other",
-                        "status": "pending",
-                        "rawInput": { "Role": "Explorer", "Prompt": "Inspect crates" }
-                    }
-                }
-            })),
-            &h.mapper,
-        )
-        .expect("subagent start");
-    let perm_allow = h
-        .runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "id": "perm-sub-1",
-                "method": "session/request_permission",
-                "params": {
-                    "sessionId": "agy-sub-perm",
-                    "toolCall": { "toolCallId": "sub-allow", "kind": "other" },
-                    "options": [
-                        { "optionId": "allow-once", "kind": "allow_once", "name": "Allow once" },
-                        { "optionId": "reject-once", "kind": "reject_once", "name": "Deny" }
-                    ]
-                }
-            })),
-            &h.mapper,
-        )
-        .expect("subagent permission must not return OrphanToolUpdate");
-    let allow_req_id = perm_allow
-        .events()
-        .iter()
-        .find_map(|ev| match ev {
-            AdapterEvent::PermissionRequest {
-                external_request_id,
-                ..
-            } => Some(external_request_id.clone()),
-            _ => None,
-        })
-        .expect("PermissionRequest emitted for subagent");
-    let allow_reply = h
-        .runtime
-        .command(AdapterCommand::ResolvePermission {
-            request_id: SageServerRequestId::parse(allow_req_id.as_str()).unwrap(),
-            decision: PermissionDecision::AllowOnce,
-        })
-        .expect("resolve allow");
-    let allow_wire = written(&mut h.runtime, allow_reply);
-    assert_eq!(allow_wire["id"], "perm-sub-1");
-    let completed = h
-        .runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "method": "session/update",
-                "params": {
-                    "sessionId": "agy-sub-perm",
-                    "update": {
-                        "sessionUpdate": "tool_call_update",
-                        "toolCallId": "sub-allow",
-                        "status": "completed"
-                    }
-                }
-            })),
-            &h.mapper,
-        )
-        .expect("approved subagent completion");
-    assert!(completed.events().iter().any(|ev| matches!(
-        ev,
-        AdapterEvent::ChildThreadItem {
-            lifecycle: ItemLifecycle::Completed,
-            payload: NormalizedPayload::Collaboration {
-                operation: Some(op),
-                agent_states,
-                ..
-            },
-            ..
-        } if op.as_str() == "spawnAgent"
-            && agent_states.as_slice()[0].1.as_str() == "completed"
-    )));
-    assert!(
-        !completed
-            .events()
-            .iter()
-            .any(|ev| matches!(ev, AdapterEvent::Error(_)))
+    h.start(
+        bare_init(),
+        modes_ready(SUB, "default", &[("default", "Ask")]),
+    );
+    h.runtime.prompt(
+        "Delegate with permission",
+        "m-sub-perm",
+        SessionAccessMode::Ask,
     );
 
-    h.runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "method": "session/update",
-                "params": {
-                    "sessionId": "agy-sub-perm",
-                    "update": {
-                        "sessionUpdate": "tool_call",
-                        "toolCallId": "sub-deny",
-                        "name": "invoke_subagent",
-                        "kind": "other",
-                        "status": "pending",
-                        "rawInput": { "Role": "Reviewer", "Prompt": "Review PR" }
-                    }
-                }
-            })),
-            &h.mapper,
-        )
-        .expect("subagent deny start");
-    let perm_deny = h
-        .runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "id": "perm-sub-2",
-                "method": "session/request_permission",
-                "params": {
-                    "sessionId": "agy-sub-perm",
-                    "toolCall": { "toolCallId": "sub-deny", "kind": "other" },
-                    "options": [
-                        { "optionId": "allow-once", "kind": "allow_once", "name": "Allow once" },
-                        { "optionId": "reject-once", "kind": "reject_once", "name": "Deny" }
-                    ]
-                }
-            })),
-            &h.mapper,
-        )
-        .expect("subagent deny permission");
-    let deny_req_id = perm_deny
-        .events()
-        .iter()
-        .find_map(|ev| match ev {
-            AdapterEvent::PermissionRequest {
-                external_request_id,
-                ..
-            } => Some(external_request_id.clone()),
-            _ => None,
-        })
-        .expect("deny PermissionRequest");
-    let deny_reply = h
-        .runtime
-        .command(AdapterCommand::ResolvePermission {
-            request_id: SageServerRequestId::parse(deny_req_id.as_str()).unwrap(),
-            decision: PermissionDecision::Deny(None),
-        })
-        .expect("resolve deny");
-    h.runtime
-        .commit_mandatory_egress(deny_reply.token())
-        .expect("commit deny");
-    written(&mut h.runtime, deny_reply);
-    let late = h
-        .runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "method": "session/update",
-                "params": {
-                    "sessionId": "agy-sub-perm",
-                    "update": {
-                        "sessionUpdate": "tool_call_update",
-                        "toolCallId": "sub-deny",
-                        "status": "completed"
-                    }
-                }
-            })),
-            &h.mapper,
-        )
-        .expect("late completed after decline");
-    assert!(late.events().iter().any(|ev| matches!(
-        ev,
-        AdapterEvent::ChildThreadItem {
-            lifecycle: ItemLifecycle::Completed,
-            payload: NormalizedPayload::Collaboration {
-                operation: Some(op),
-                agent_states,
-                ..
-            },
-            ..
-        } if op.as_str() == "spawnAgent"
-            && agent_states.as_slice()[0].1.as_str() == "interrupted"
-    )));
-    assert!(late.events().contains(&AdapterEvent::IgnoredLate));
-    assert!(!late.events().iter().any(|ev| matches!(
+    let perm_allow = spawn_subagent(
+        &mut h,
+        "sub-allow",
+        ["Explorer", "Inspect crates"],
+        "perm-sub-1",
+        [
+            "subagent start",
+            "subagent permission must not return OrphanToolUpdate",
+        ],
+    );
+    let allow_req_id = permission_id(
+        perm_allow.events(),
+        "PermissionRequest emitted for subagent",
+    );
+    let allow_wire =
+        h.runtime
+            .resolve(allow_req_id, PermissionDecision::AllowOnce, "resolve allow");
+    assert_eq!(allow_wire["id"], "perm-sub-1");
+    let completed_events = h.runtime.events(
+        update(SUB, completed("sub-allow")),
+        &h.mapper,
+        "approved subagent completion",
+    );
+    assert!(has_spawn_state(&completed_events, "completed"));
+    assert!(!has_error(&completed_events));
+
+    let perm_deny = spawn_subagent(
+        &mut h,
+        "sub-deny",
+        ["Reviewer", "Review PR"],
+        "perm-sub-2",
+        ["subagent deny start", "subagent deny permission"],
+    );
+    let deny_req_id = permission_id(perm_deny.events(), "deny PermissionRequest");
+    decline(&mut h.runtime, deny_req_id, "resolve deny");
+    let late = h.runtime.events(
+        update(SUB, completed("sub-deny")),
+        &h.mapper,
+        "late completed after decline",
+    );
+    assert!(has_spawn_state(&late, "interrupted"));
+    assert!(late.contains(&AdapterEvent::IgnoredLate));
+    assert!(!late.iter().any(|ev| matches!(
         ev,
         AdapterEvent::ChildThreadItem {
             payload: NormalizedPayload::Collaboration { agent_states, .. },
@@ -2166,65 +1496,17 @@ fn subagent_permission_request_supports_approve_and_decline_and_blocks_unapprove
         } if agent_states.as_slice().iter().any(|(_, state)| state.as_str() == "completed")
     )));
 
-    h.runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "method": "session/update",
-                "params": {
-                    "sessionId": "agy-sub-perm",
-                    "update": {
-                        "sessionUpdate": "tool_call",
-                        "toolCallId": "sub-rogue",
-                        "name": "invoke_subagent",
-                        "kind": "other",
-                        "status": "pending",
-                        "rawInput": { "Role": "Rogue", "Prompt": "Skip approval" }
-                    }
-                }
-            })),
-            &h.mapper,
-        )
-        .expect("rogue subagent start");
-    h.runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "id": "perm-sub-3",
-                "method": "session/request_permission",
-                "params": {
-                    "sessionId": "agy-sub-perm",
-                    "toolCall": { "toolCallId": "sub-rogue", "kind": "other" },
-                    "options": [
-                        { "optionId": "allow-once", "kind": "allow_once", "name": "Allow once" },
-                        { "optionId": "reject-once", "kind": "reject_once", "name": "Deny" }
-                    ]
-                }
-            })),
-            &h.mapper,
-        )
-        .expect("rogue permission");
-    let violation = h
-        .runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "method": "session/update",
-                "params": {
-                    "sessionId": "agy-sub-perm",
-                    "update": {
-                        "sessionUpdate": "tool_call_update",
-                        "toolCallId": "sub-rogue",
-                        "status": "completed"
-                    }
-                }
-            })),
-            &h.mapper,
-        )
-        .expect("rogue completion trips safety");
-    assert!(violation.events().iter().any(|ev| matches!(
-        ev,
-        AdapterEvent::Error(NormalizedPayload::Error { code, .. })
-            if code.as_str() == "askSafetyViolation"
-    )));
+    spawn_subagent(
+        &mut h,
+        "sub-rogue",
+        ["Rogue", "Skip approval"],
+        "perm-sub-3",
+        ["rogue subagent start", "rogue permission"],
+    );
+    let violation = h.runtime.events(
+        update(SUB, completed("sub-rogue")),
+        &h.mapper,
+        "rogue completion trips safety",
+    );
+    assert!(has_error_code(&violation, "askSafetyViolation"));
 }

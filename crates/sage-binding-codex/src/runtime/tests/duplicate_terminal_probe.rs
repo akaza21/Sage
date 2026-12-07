@@ -8,7 +8,7 @@ fn finished_turn() -> CodexRuntime {
     ready(&mut runtime);
     running_turn(&mut runtime);
     runtime
-        .ingest(&interrupted(), &Mapper)
+        .ingest(&interrupted(), &MAPPER)
         .expect("turn terminal");
     runtime
 }
@@ -22,7 +22,7 @@ fn interrupted() -> Frame {
 #[test]
 fn the_probe_admits_repeats_of_the_finished_terminal() {
     let runtime = finished_turn();
-    assert!(runtime.frames_repeat_terminal(&[interrupted(), interrupted()], &Mapper));
+    assert!(runtime.frames_repeat_terminal(&[interrupted(), interrupted()], &MAPPER));
 }
 
 #[test]
@@ -34,7 +34,7 @@ fn a_rejected_probe_records_and_logs_nothing() {
         }}))
     };
     let (admitted, diagnostics) = capture_diagnostics(|| {
-        runtime.frames_repeat_terminal(&[interrupted(), unprojected()], &Mapper)
+        runtime.frames_repeat_terminal(&[interrupted(), unprojected()], &MAPPER)
     });
     assert!(!admitted);
     assert_eq!(diagnostics, "");
@@ -45,7 +45,7 @@ fn a_rejected_probe_records_and_logs_nothing() {
 
     assert!(trial_read(|| !reports_diagnostics()));
     assert!(reports_diagnostics(), "a trial read left the gate closed");
-    runtime.ingest(&unprojected(), &Mapper).expect("real read");
+    runtime.ingest(&unprojected(), &MAPPER).expect("real read");
 }
 
 #[test]
@@ -66,12 +66,12 @@ fn a_repeated_item_terminal_is_not_a_turn_terminal() {
             "item":{"type":"agentMessage","id":"queued-item","text":"done"}
         }}))
     };
-    runtime.ingest(&item(), &Mapper).expect("item terminal");
+    runtime.ingest(&item(), &MAPPER).expect("item terminal");
     runtime
-        .ingest(&interrupted(), &Mapper)
+        .ingest(&interrupted(), &MAPPER)
         .expect("turn terminal");
 
-    assert!(!runtime.frames_repeat_terminal(&[item()], &Mapper));
-    assert!(!runtime.frames_repeat_terminal(&[interrupted(), item()], &Mapper));
-    assert!(runtime.frames_repeat_terminal(&[interrupted()], &Mapper));
+    assert!(!runtime.frames_repeat_terminal(&[item()], &MAPPER));
+    assert!(!runtime.frames_repeat_terminal(&[interrupted(), item()], &MAPPER));
+    assert!(runtime.frames_repeat_terminal(&[interrupted()], &MAPPER));
 }

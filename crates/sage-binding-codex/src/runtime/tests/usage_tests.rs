@@ -25,7 +25,7 @@ fn answer(runtime: &mut CodexRuntime, id: u64, body: Value) {
         .as_object_mut()
         .unwrap()
         .extend(body.as_object().unwrap().clone());
-    let batch = runtime.ingest(&frame(reply), &Mapper).unwrap();
+    let batch = runtime.ingest(&frame(reply), &MAPPER).unwrap();
     assert!(matches!(batch.events(), [AdapterEvent::IgnoredLate]));
 }
 
@@ -39,12 +39,12 @@ fn pushed_buckets_merge_by_limit_without_transcript_events() {
         update("spark", 40),
         update("codex", 57),
     ] {
-        let batch = runtime.ingest(&frame, &Mapper).unwrap();
+        let batch = runtime.ingest(&frame, &MAPPER).unwrap();
         assert!(matches!(batch.events(), [AdapterEvent::IgnoredLate]));
     }
     assert_eq!(used(&runtime), vec![57, 40]);
     let bogus = frame(json!({"method":"account/rateLimits/updated","params":{"rateLimits":{}}}));
-    runtime.ingest(&bogus, &Mapper).unwrap();
+    runtime.ingest(&bogus, &MAPPER).unwrap();
     assert_eq!(used(&runtime), vec![57, 40]);
 }
 
@@ -52,7 +52,7 @@ fn pushed_buckets_merge_by_limit_without_transcript_events() {
 fn usage_read_answers_the_native_rpc_and_a_refusal_marks_usage_unsupported() {
     let mut runtime = fixture_runtime();
     initialize(&mut runtime);
-    runtime.ingest(&update("codex", 30), &Mapper).unwrap();
+    runtime.ingest(&update("codex", 30), &MAPPER).unwrap();
 
     let read = runtime.read_usage().unwrap();
     let wire: Value = serde_json::from_slice(read.frame().payload()).unwrap();
@@ -91,7 +91,7 @@ fn usage_read_answers_the_native_rpc_and_a_refusal_marks_usage_unsupported() {
 fn a_backend_failure_rejects_the_read_and_keeps_the_last_snapshot() {
     let mut runtime = fixture_runtime();
     initialize(&mut runtime);
-    runtime.ingest(&update("codex", 30), &Mapper).unwrap();
+    runtime.ingest(&update("codex", 30), &MAPPER).unwrap();
     let read = request_id(&runtime.read_usage().unwrap());
     answer(
         &mut runtime,
@@ -109,7 +109,7 @@ fn a_backend_failure_rejects_the_read_and_keeps_the_last_snapshot() {
 fn no_read_is_sent_until_an_abandoned_one_answers() {
     let mut runtime = fixture_runtime();
     initialize(&mut runtime);
-    runtime.ingest(&update("codex", 30), &Mapper).unwrap();
+    runtime.ingest(&update("codex", 30), &MAPPER).unwrap();
     let a = request_id(&runtime.read_usage().unwrap());
     runtime.abandon_passive_read();
     assert!(!runtime.native_rpc_pending());
@@ -145,7 +145,7 @@ fn a_pushed_snapshot_lets_a_new_read_past_an_unanswered_one() {
     runtime.abandon_passive_read();
     assert!(runtime.read_usage().is_err());
 
-    runtime.ingest(&update("codex", 30), &Mapper).unwrap();
+    runtime.ingest(&update("codex", 30), &MAPPER).unwrap();
     let next = request_id(&runtime.read_usage().unwrap());
     answer(
         &mut runtime,
@@ -183,7 +183,7 @@ fn a_chatgpt_sign_in_lifts_an_earlier_refusal() {
     ] {
         let signed_in = frame(json!({"method":"account/updated",
             "params":{"authMode":mode,"planType":null}}));
-        runtime.ingest(&signed_in, &Mapper).unwrap();
+        runtime.ingest(&signed_in, &MAPPER).unwrap();
         assert_eq!(runtime.usage().unwrap().state(), state);
     }
 }
@@ -193,7 +193,7 @@ fn a_pushed_limit_near_its_end_reaches_the_bound_session_as_a_usage_limit() {
     use sage_acp_protocol::intent::session_event::{SessionNoticeLevel, SessionScopedEvent};
     let mut runtime = fixture_runtime();
     ready(&mut runtime);
-    let batch = runtime.ingest(&update("codex", 91), &Mapper).unwrap();
+    let batch = runtime.ingest(&update("codex", 91), &MAPPER).unwrap();
     let [AdapterEvent::Session { id, event }] = batch.events() else {
         panic!("one session event: {:?}", batch.events());
     };

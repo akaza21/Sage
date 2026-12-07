@@ -4,15 +4,8 @@ use super::{
     profile::profile_for,
     translator::{AdapterEvent, ResourceMapper, StandardAcpTranslator},
 };
+use sage_acp_core::adapter::NoResources;
 use sage_acp_protocol::intent::{NormalizedPayload, SafeResourceRef, UnavailableResourceReason};
-
-struct NoResources;
-
-impl ResourceMapper for NoResources {
-    fn map_existing(&self, _: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
-        Err(UnavailableResourceReason::Foreign)
-    }
-}
 
 fn translator(harness: &str) -> StandardAcpTranslator {
     let mut translator =

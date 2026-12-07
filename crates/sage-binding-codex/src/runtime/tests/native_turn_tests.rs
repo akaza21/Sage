@@ -50,7 +50,7 @@ fn resumed_until_codex_starts_a_turn() -> (CodexRuntime, AdapterBatch) {
         goal("active", Value::Null),
         status(json!({"type":"active","activeFlags":[]})),
     ] {
-        runtime.ingest(&frame, &Mapper).unwrap();
+        runtime.ingest(&frame, &MAPPER).unwrap();
     }
     let started = runtime
         .ingest(
@@ -58,7 +58,7 @@ fn resumed_until_codex_starts_a_turn() -> (CodexRuntime, AdapterBatch) {
                 "turn/started",
                 json!({"threadId":THREAD,"turn":turn("inProgress", Value::Null)}),
             ),
-            &Mapper,
+            &MAPPER,
         )
         .expect("a Turn Codex starts on its own is announced, not a protocol error");
     (runtime, started)
@@ -66,7 +66,7 @@ fn resumed_until_codex_starts_a_turn() -> (CodexRuntime, AdapterBatch) {
 
 fn adopt(runtime: &mut CodexRuntime) -> AdapterBatch {
     runtime
-        .adopt_turn(RequiredText::new("client", "sage-turn-1").unwrap(), &Mapper)
+        .adopt_turn(RequiredText::new("client", "sage-turn-1").unwrap(), &MAPPER)
         .unwrap()
 }
 
@@ -117,7 +117,7 @@ fn a_turn_codex_starts_after_resume_runs_as_an_adopted_turn_with_stop_through_it
         goal("usageLimited", json!(TURN)),
         status(json!({"type":"systemError"})),
     ] {
-        runtime.ingest(&frame, &Mapper).unwrap();
+        runtime.ingest(&frame, &MAPPER).unwrap();
     }
     let error = runtime
         .ingest(
@@ -127,7 +127,7 @@ fn a_turn_codex_starts_after_resume_runs_as_an_adopted_turn_with_stop_through_it
                     "additionalDetails":null,"misalignment":null},
                     "willRetry":false,"threadId":THREAD,"turnId":TURN}),
             ),
-            &Mapper,
+            &MAPPER,
         )
         .unwrap();
     assert!(matches!(error.events(), [AdapterEvent::Error(_)]));
@@ -139,7 +139,7 @@ fn a_turn_codex_starts_after_resume_runs_as_an_adopted_turn_with_stop_through_it
                     "codexErrorInfo":"usageLimitExceeded","additionalDetails":null,
                     "misalignment":null}))}),
             ),
-            &Mapper,
+            &MAPPER,
         )
         .unwrap();
     assert!(ended.events().iter().any(|event| matches!(
