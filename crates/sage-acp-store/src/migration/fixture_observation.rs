@@ -1,7 +1,10 @@
-use std::{fs, path::PathBuf};
+#[cfg(all(windows, feature = "fixture"))]
+use std::fs;
+use std::path::Path;
+#[cfg(test)]
+use std::path::PathBuf;
 
 use sage_core::error::AppError;
-use uuid::Uuid;
 
 use super::{
     MigrationPaths,
@@ -12,8 +15,9 @@ use super::{
 #[cfg(all(windows, feature = "fixture"))]
 use super::{backup, verify_current};
 
+#[cfg(test)]
 pub struct TestDir(
-    pub PathBuf,
+    pub sage_test_support::temp_dir::TestTempDir,
     #[expect(
         dead_code,
         reason = "held so the override lasts as long as the directory"
@@ -21,6 +25,7 @@ pub struct TestDir(
     test_failpoint::AvailableBytesGuard,
 );
 
+#[cfg(test)]
 impl TestDir {
     #[expect(
         clippy::new_without_default,
@@ -28,19 +33,14 @@ impl TestDir {
     )]
     pub fn new() -> Self {
         let available_bytes = test_failpoint::override_available_bytes(u64::MAX);
-        let path = std::env::temp_dir().join(format!("sage-migration-test-{}", Uuid::new_v4()));
-        fs::create_dir_all(&path).unwrap();
-        Self(path, available_bytes)
+        Self(
+            sage_test_support::temp_dir::TestTempDir::new("sage-migration-test"),
+            available_bytes,
+        )
     }
 
     pub fn database(&self) -> PathBuf {
         self.0.join("sage.db")
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 
@@ -53,12 +53,13 @@ pub struct FixtureBackupFailpointObservation {
 }
 
 #[cfg(all(windows, feature = "fixture"))]
-pub fn fixture_backup_failpoint_observation() -> FixtureBackupFailpointObservation {
-    let directory = TestDir::new();
-    create_v4(&directory.database(), true);
-    let paths = MigrationPaths::new(&directory.database()).unwrap();
+pub fn fixture_backup_failpoint_observation(root: &Path) -> FixtureBackupFailpointObservation {
+    let _available_bytes = test_failpoint::override_available_bytes(u64::MAX);
+    let database = root.join("sage.db");
+    create_v4(&database, true);
+    let paths = MigrationPaths::new(&database).unwrap();
     test_failpoint::arm("replacement-build");
-    assert!(open_or_migrate(&directory.database()).is_err());
+    assert!(open_or_migrate(&database).is_err());
     assert!(
         !test_failpoint::is_armed(),
         "replacement-build was not reached"
@@ -73,7 +74,7 @@ pub fn fixture_backup_failpoint_observation() -> FixtureBackupFailpointObservati
         Ok(SchemaClass::LegacyV4)
     );
     let verified_retained_backup = backup::verify_retained_pair(&paths).is_ok();
-    let connection = open_or_migrate(&directory.database()).unwrap();
+    let connection = open_or_migrate(&database).unwrap();
     let new_schema_visible = fingerprint::classify_connection(&connection).unwrap()
         == crate::migration::fingerprint::CURRENT_SCHEMA;
     FixtureBackupFailpointObservation {
@@ -112,16 +113,18 @@ pub struct FixtureInsufficientSpaceObservation {
 }
 
 pub fn fixture_insufficient_space_observation(
+    root: &Path,
     available_bytes: u64,
 ) -> FixtureInsufficientSpaceObservation {
-    let directory = TestDir::new();
-    create_v4(&directory.database(), true);
-    let paths = MigrationPaths::new(&directory.database()).unwrap();
+    let _base_available_bytes = test_failpoint::override_available_bytes(u64::MAX);
+    let database = root.join("sage.db");
+    create_v4(&database, true);
+    let paths = MigrationPaths::new(&database).unwrap();
     let before = fixture_sqlite_state(&paths);
     assert_eq!(before.database.schema, SchemaClass::LegacyV4);
 
     let available_bytes_guard = test_failpoint::override_available_bytes(available_bytes);
-    let result = open_or_migrate(&directory.database());
+    let result = open_or_migrate(&database);
     drop(available_bytes_guard);
     let (accepted, error) = match result {
         Ok(connection) => {
@@ -178,17 +181,20 @@ pub const FIXTURE_RETIREMENT_FAILPOINTS: &[&str] = &[
 ];
 
 #[cfg(all(windows, feature = "fixture"))]
-pub fn fixture_retirement_observation() -> FixtureRetirementObservation {
+pub fn fixture_retirement_observation(root: &Path) -> FixtureRetirementObservation {
+    let _available_bytes = test_failpoint::override_available_bytes(u64::MAX);
     for failpoint in FIXTURE_RETIREMENT_FAILPOINTS {
-        let directory = TestDir::new();
-        create_v4(&directory.database(), true);
+        let dir = root.join(failpoint);
+        fs::create_dir_all(&dir).unwrap();
+        let database = dir.join("sage.db");
+        create_v4(&database, true);
         test_failpoint::arm(failpoint);
-        assert!(open_or_migrate(&directory.database()).is_err());
+        assert!(open_or_migrate(&database).is_err());
         assert!(
             !test_failpoint::is_armed(),
             "failpoint {failpoint} was not reached"
         );
-        let connection = open_or_migrate(&directory.database()).unwrap();
+        let connection = open_or_migrate(&database).unwrap();
         assert_eq!(
             fingerprint::classify_connection(&connection).unwrap(),
             crate::migration::fingerprint::CURRENT_SCHEMA,

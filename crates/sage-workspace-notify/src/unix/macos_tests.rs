@@ -1,22 +1,11 @@
 use super::*;
-use std::sync::atomic::{AtomicU64, Ordering};
 
-struct Fixture(PathBuf);
+struct Fixture(sage_test_support::temp_dir::TestTempDir);
 impl Fixture {
     fn new() -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "sage-macos-review-{}-{}",
-            uuid::Uuid::new_v4(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir(&path).unwrap();
-        Self(path.canonicalize().unwrap())
-    }
-}
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        Self(sage_test_support::temp_dir::TestTempDir::new_canonical(
+            "sage-macos-review",
+        ))
     }
 }
 
@@ -25,7 +14,7 @@ fn workspace_mask_excludes_editor_revoke() {
     assert_eq!(WORKSPACE_MASK, 0x2f);
     assert_eq!(WORKSPACE_MASK & NOTE_REVOKE, 0);
     let fixture = Fixture::new();
-    let prepared = prepare(std::slice::from_ref(&fixture.0)).unwrap();
+    let prepared = prepare(&[fixture.0.to_path_buf()]).unwrap();
     assert!(prepared.target.is_none());
     assert!(prepared.initial_notice.is_none());
 }

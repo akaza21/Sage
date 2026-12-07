@@ -363,7 +363,7 @@ mod tests {
             "persist_project_layout_and_close",
         ] {
             let signature = source
-                .split_once(&format!("pub async fn {command}("))
+                .split_once(&format!("pub(crate) async fn {command}("))
                 .unwrap()
                 .1
                 .split_once(')')

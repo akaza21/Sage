@@ -1,3 +1,9 @@
+mod intercepting_adapter;
+mod scripted_adapter;
+
+pub use intercepting_adapter::InterceptingAdapter;
+pub use scripted_adapter::ScriptedAdapter;
+
 use sage_acp_protocol::{
     access_mode::SessionAccessMode,
     contract::{RequiredText, SageRootId},

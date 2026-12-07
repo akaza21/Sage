@@ -6,7 +6,6 @@ use std::{
 };
 
 use sage_core::error::RepositoryLayout;
-use uuid::Uuid;
 
 use super::*;
 
@@ -32,16 +31,13 @@ fn probes(root: &Path) -> usize {
 }
 
 struct Scratch {
-    base: PathBuf,
+    base: sage_test_support::temp_dir::TestTempDir,
 }
 
 impl Scratch {
     fn new() -> Self {
-        let base = std::env::temp_dir().join(format!("sage-git-config-{}", Uuid::new_v4()));
-        fs::create_dir_all(&base).unwrap();
-        // Workspace roots are canonical, so fixtures are too (macOS `/tmp`).
         Self {
-            base: base.canonicalize().unwrap(),
+            base: sage_test_support::temp_dir::TestTempDir::new_canonical("sage-git-config"),
         }
     }
 
@@ -55,12 +51,6 @@ impl Scratch {
         let root = self.base.join(name);
         fs::create_dir_all(&root).unwrap();
         root
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.base);
     }
 }
 

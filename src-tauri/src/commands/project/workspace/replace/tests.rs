@@ -1,6 +1,4 @@
-use std::{fs, path::PathBuf};
-
-use uuid::Uuid;
+use std::fs;
 
 use super::*;
 use crate::editor;
@@ -9,27 +7,26 @@ use sage_workbench_store::project_registry::create::ProjectCreateStore;
 use sage_workspace::Workspace;
 
 struct Fixture {
-    root: PathBuf,
-    database: Option<Database>,
+    database: Database,
     workspace: Workspace,
+    root: sage_test_support::temp_dir::TestTempDir,
 }
 
 impl Fixture {
     fn new() -> Self {
-        let root = std::env::temp_dir().join(format!("sage-replace-{}", Uuid::new_v4()));
-        fs::create_dir_all(&root).unwrap();
+        let root = sage_test_support::temp_dir::TestTempDir::new("sage-replace");
         let database = crate::database::open_database(&root.join("sage.db")).unwrap();
-        let project = database.create_project_with_chat(&root).unwrap();
-        let workspace = Workspace::open(&project.id, &project.roots[0].id, &root).unwrap();
+        let project = database.create_project_with_chat(root.path()).unwrap();
+        let workspace = Workspace::open(&project.id, &project.roots[0].id, root.path()).unwrap();
         Self {
-            root,
-            database: Some(database),
+            database,
             workspace,
+            root,
         }
     }
 
     fn database(&self) -> &Database {
-        self.database.as_ref().unwrap()
+        &self.database
     }
 
     fn write(&self, path: &str, content: &str) -> ResourceRef {
@@ -71,13 +68,6 @@ impl Fixture {
     ) -> WorkspaceReplaceApplyResponse {
         let preview = self.preview(spec, resources);
         self.apply(spec, &targets(&preview))
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        drop(self.database.take());
-        let _ = fs::remove_dir_all(&self.root);
     }
 }
 
@@ -220,8 +210,7 @@ fn refuses_protected_folders_and_leaves_them_alone() {
 #[test]
 fn refuses_a_file_reached_through_a_link() {
     let fixture = Fixture::new();
-    let outside = std::env::temp_dir().join(format!("sage-replace-outside-{}", Uuid::new_v4()));
-    fs::create_dir_all(&outside).unwrap();
+    let outside = sage_test_support::temp_dir::TestTempDir::new("sage-replace-outside");
     fs::write(outside.join("target.txt"), "old\n").unwrap();
     std::os::unix::fs::symlink(outside.join("target.txt"), fixture.root.join("link.txt")).unwrap();
     let resource = ResourceRef {
@@ -236,7 +225,6 @@ fn refuses_a_file_reached_through_a_link() {
         fs::read_to_string(outside.join("target.txt")).unwrap(),
         "old\n"
     );
-    fs::remove_dir_all(outside).unwrap();
 }
 
 #[test]

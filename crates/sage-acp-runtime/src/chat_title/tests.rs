@@ -11,12 +11,7 @@ use sage_binding_codex::{
 };
 use serde_json::{Value, json};
 
-struct Mapper;
-impl ResourceMapper for Mapper {
-    fn map_existing(&self, _: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
-        Err(UnavailableResourceReason::Foreign)
-    }
-}
+use sage_acp_core::adapter::NoResources as Mapper;
 fn frame(value: Value) -> Frame {
     let mut bytes = serde_json::to_vec(&value).unwrap();
     bytes.push(b'\n');

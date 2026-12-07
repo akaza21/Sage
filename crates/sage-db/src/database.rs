@@ -468,20 +468,13 @@ mod tests {
         }
     }
 
-    struct Profile(PathBuf);
+    struct Profile(sage_test_support::temp_dir::TestTempDir);
 
     impl Profile {
         fn new(name: &str) -> Self {
-            let directory = std::env::temp_dir().join(format!(
-                "sage-db-{name}-{}-{}",
-                std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos()
-            ));
-            std::fs::create_dir_all(&directory).unwrap();
-            Self(directory)
+            Self(sage_test_support::temp_dir::TestTempDir::new(&format!(
+                "sage-db-{name}"
+            )))
         }
 
         fn open(&self) -> Database {
@@ -491,12 +484,6 @@ mod tests {
                 .execute_batch("CREATE TABLE facts(value INTEGER); INSERT INTO facts VALUES (7);")
                 .unwrap();
             Database::open(&path, connection, Unanchored, options()).unwrap()
-        }
-    }
-
-    impl Drop for Profile {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
         }
     }
 

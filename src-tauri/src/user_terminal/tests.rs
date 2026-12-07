@@ -80,11 +80,11 @@ impl TerminalFactory for FixtureFactory {
 }
 
 struct Fixture {
-    root: std::path::PathBuf,
     state: AppState,
     scope: TerminalScope,
     record: Arc<Mutex<FixtureRecord>>,
     port: TerminalSessionPort,
+    root: sage_test_support::temp_dir::TestTempDir,
 }
 
 impl Fixture {
@@ -117,11 +117,9 @@ impl Fixture {
     }
 
     fn new() -> Self {
-        let root =
-            std::env::temp_dir().join(format!("sage-terminal-capacity-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&root).unwrap();
+        let root = sage_test_support::temp_dir::TestTempDir::new("sage-terminal-capacity");
         let database = crate::database::open_database(Path::new(":memory:")).unwrap();
-        let project = database.create_project_with_chat(&root).unwrap();
+        let project = database.create_project_with_chat(root.path()).unwrap();
         let chat_id: String = database
             .connection()
             .query_row(
@@ -139,18 +137,12 @@ impl Fixture {
         let record = Arc::new(Mutex::new(FixtureRecord::default()));
         let port = TerminalSessionPort::new(Box::new(FixtureFactory(record.clone())));
         Self {
-            root,
             state,
             scope,
             record,
             port,
+            root,
         }
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        std::fs::remove_dir_all(&self.root).unwrap();
     }
 }
 

@@ -47,14 +47,14 @@ fn next_completed(db: &Database, intent: &PumpIntent) -> PumpIntent {
     next
 }
 
-struct Directory(PathBuf);
+struct Directory(sage_test_support::temp_dir::TestTempDir);
 impl Directory {
     fn new() -> Self {
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../work")
-            .join(format!("pi-title-retry-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path)
+        let parent = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../work");
+        Self(sage_test_support::temp_dir::TestTempDir::new_in(
+            &parent,
+            "pi-title-retry",
+        ))
     }
     fn runtime(&self, scenario: &str, intent: &sage_acp_runtime::PumpIntent) -> PiRuntime {
         let mut command = Command::new("node");
@@ -65,18 +65,13 @@ impl Directory {
             ))
             .arg(scenario)
             .args(sage_binding_pi::TITLE_ARGS)
-            .env("TITLE_FIXTURE_DIR", &self.0);
+            .env("TITLE_FIXTURE_DIR", self.0.path());
         for key in ["PATH", "SystemRoot"] {
             if let Some(value) = std::env::var_os(key) {
                 command.env(key, value);
             }
         }
         title_runtime(intent.runtime_epoch, intent.session_id.clone(), command)
-    }
-}
-impl Drop for Directory {
-    fn drop(&mut self) {
-        std::fs::remove_dir_all(&self.0).unwrap();
     }
 }
 
@@ -266,11 +261,11 @@ fn pi_turn_one_start_runs_immediately_while_turn_is_open_and_completion_is_idemp
     let mut runtime = directory.runtime("success", &intent);
     ready_keeping_models(&mut runtime);
     let prompt_egress = runtime
-        .command(AdapterCommand::Prompt {
-            prompt: sage_acp_core::prompt::Prompt::new("prompt", "Can we check titles").unwrap(),
-            client_message_id: RequiredText::new("client", "turn-1").unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        })
+        .command(sage_acp_core::test_support::prompt_command(
+            "Can we check titles",
+            "turn-1",
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        ))
         .unwrap();
     deliver(&mut runtime, prompt_egress);
     assert!(turn_active(&runtime));

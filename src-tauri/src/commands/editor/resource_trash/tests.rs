@@ -1,7 +1,5 @@
 use std::{fs, path::Path, sync::Arc};
 
-use uuid::Uuid;
-
 use super::*;
 use crate::state::AppState;
 use crate::workbench::persistence::store::WorkbenchStore;
@@ -45,20 +43,20 @@ fn trash_with_fixture(
 }
 
 struct Fixture {
-    root: std::path::PathBuf,
     state: Arc<AppState>,
     project_id: String,
     root_id: String,
     layout: ProjectLayoutRequest,
+    root: sage_test_support::temp_dir::TestTempDir,
 }
 
 impl Fixture {
     fn new() -> Self {
-        let root = std::env::temp_dir().join(format!("sage-trash-command-{}", Uuid::new_v4()));
+        let root = sage_test_support::temp_dir::TestTempDir::new("sage-trash-command");
         fs::create_dir_all(root.join("src/empty")).unwrap();
         fs::write(root.join("src/closed.rs"), "preserve\n").unwrap();
         let database = crate::database::open_database(Path::new(":memory:")).unwrap();
-        let project = database.create_project_with_chat(&root).unwrap();
+        let project = database.create_project_with_chat(root.path()).unwrap();
         let snapshot = database.bootstrap_snapshot().unwrap();
         let root_id = project.roots[0].id.clone();
         let layout = ProjectLayoutRequest {
@@ -73,11 +71,11 @@ impl Fixture {
         };
         database.persist_project_layout(&layout).unwrap();
         Self {
-            root,
             state: Arc::new(AppState::new(database)),
             project_id: project.id,
             root_id,
             layout,
+            root,
         }
     }
 
@@ -115,12 +113,6 @@ impl Fixture {
             browser_url: None,
             owner_chat_id: None,
         }
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
     }
 }
 

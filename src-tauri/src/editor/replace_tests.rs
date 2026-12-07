@@ -1,10 +1,8 @@
 use std::{
     fs,
     panic::{AssertUnwindSafe, catch_unwind},
-    path::{Path, PathBuf},
+    path::Path,
 };
-
-use uuid::Uuid;
 
 use super::*;
 use crate::editor::recover_pending_saves;
@@ -12,28 +10,27 @@ use sage_workbench_store::editor_persistence::store::EditorBufferStore;
 use sage_workbench_store::project_registry::create::ProjectCreateStore;
 
 struct Fixture {
-    root: PathBuf,
     workspace: Workspace,
-    database: Option<Database>,
+    database: Database,
+    root: sage_test_support::temp_dir::TestTempDir,
 }
 
 impl Fixture {
     fn new(path: &str, content: &[u8]) -> Self {
-        let root = std::env::temp_dir().join(format!("sage-disk-replace-{}", Uuid::new_v4()));
-        fs::create_dir_all(&root).unwrap();
+        let root = sage_test_support::temp_dir::TestTempDir::new("sage-disk-replace");
         fs::write(root.join(path), content).unwrap();
         let database = crate::database::open_database(&root.join("sage.db")).unwrap();
-        let project = database.create_project_with_chat(&root).unwrap();
-        let workspace = Workspace::open(&project.id, &project.roots[0].id, &root).unwrap();
+        let project = database.create_project_with_chat(root.path()).unwrap();
+        let workspace = Workspace::open(&project.id, &project.roots[0].id, root.path()).unwrap();
         Self {
-            root,
             workspace,
-            database: Some(database),
+            database,
+            root,
         }
     }
 
     fn database(&self) -> &Database {
-        self.database.as_ref().unwrap()
+        &self.database
     }
 
     fn resource(&self, path: &str) -> ResourceRef {
@@ -94,13 +91,6 @@ impl Fixture {
             |text| Ok((text.replace("old", "new"), 1)),
             observe,
         )
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        drop(self.database.take());
-        let _ = fs::remove_dir_all(&self.root);
     }
 }
 

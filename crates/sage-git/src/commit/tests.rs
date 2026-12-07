@@ -1,17 +1,15 @@
 use std::{ffi::OsStr, fs, path::Path, process::Command, time::Duration};
 
-use uuid::Uuid;
-
 use super::*;
 
 struct TestRepository {
-    base: std::path::PathBuf,
+    base: sage_test_support::temp_dir::TestTempDir,
     root: std::path::PathBuf,
 }
 
 impl TestRepository {
     fn new() -> Self {
-        let base = std::env::temp_dir().join(format!("sage-git-commit-{}", Uuid::new_v4()));
+        let base = sage_test_support::temp_dir::TestTempDir::new("sage-git-commit");
         let root = base.join("repo");
         fs::create_dir_all(&root).unwrap();
         git(&root, &["init", "-q"]);
@@ -23,12 +21,6 @@ impl TestRepository {
 
     fn workspace(&self) -> Workspace {
         Workspace::open("project-a", "root-a", &self.root).unwrap()
-    }
-}
-
-impl Drop for TestRepository {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.base);
     }
 }
 

@@ -8,8 +8,6 @@ use std::{
     },
 };
 
-use uuid::Uuid;
-
 use super::*;
 
 thread_local! {
@@ -22,23 +20,22 @@ pub(super) fn home_override() -> Option<PathBuf> {
 }
 
 struct Fixture {
-    base: PathBuf,
+    _base: sage_test_support::temp_dir::TestTempDir,
     root: PathBuf,
     home: PathBuf,
 }
 
 impl Fixture {
     fn new() -> Self {
-        let base = std::env::temp_dir().join(format!("sage-unix-trash-{}", Uuid::new_v4()));
+        let base = sage_test_support::temp_dir::TestTempDir::new_canonical("sage-unix-trash");
         fs::create_dir_all(base.join("project/src/empty")).unwrap();
         fs::create_dir_all(base.join("home")).unwrap();
         fs::write(base.join("project/src/file.rs"), "preserve\n").unwrap();
-        let base = base.canonicalize().unwrap();
         HOME.with(|home| *home.borrow_mut() = Some(base.join("home")));
         Self {
             root: base.join("project"),
             home: base.join("home"),
-            base,
+            _base: base,
         }
     }
 
@@ -83,7 +80,6 @@ impl Fixture {
 impl Drop for Fixture {
     fn drop(&mut self) {
         HOME.with(|home| *home.borrow_mut() = None);
-        let _ = fs::remove_dir_all(&self.base);
     }
 }
 
@@ -295,7 +291,7 @@ fn another_volume_uses_its_own_trash_directory_per_the_specification() {
     use std::os::unix::fs::PermissionsExt;
 
     let fixture = Fixture::new();
-    let top = fixture.base.join("top");
+    let top = fixture._base.join("top");
     let volume = |path: &std::path::Path| fs::metadata(path).unwrap().dev();
     let open = |path: &std::path::Path| fs::File::open(path).unwrap();
 
@@ -321,7 +317,7 @@ fn another_volume_uses_its_own_trash_directory_per_the_specification() {
     fs::remove_dir_all(&private).unwrap();
     fs::remove_dir_all(top.join(".Trash")).unwrap();
 
-    let elsewhere = fixture.base.join("elsewhere");
+    let elsewhere = fixture._base.join("elsewhere");
     fs::create_dir(&elsewhere).unwrap();
     std::os::unix::fs::symlink(&elsewhere, &private).unwrap();
     assert!(freedesktop::topdir_trash(&open(&top), volume(&top)).is_none());
@@ -450,7 +446,7 @@ fn the_workspace_moves_a_file_to_the_trash_and_confirms_it_from_the_listing() {
 #[test]
 fn a_file_goes_to_the_system_trash_and_arrives_as_the_held_source() {
     let fixture = Fixture::new();
-    let name = format!("sage-trash-test-{}.txt", Uuid::new_v4());
+    let name = format!("sage-trash-test-{}.txt", uuid::Uuid::new_v4());
     fs::write(fixture.root.join("src").join(&name), "preserve\n").unwrap();
 
     let (result, started) = fixture.recycle(&name, TrashResourceKind::File);

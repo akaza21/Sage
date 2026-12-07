@@ -5,7 +5,7 @@ use serde_json::Value;
 use super::*;
 
 struct TempLiveAppServer {
-    dir: PathBuf,
+    _dir: sage_test_support::temp_dir::TestTempDir,
     log_path: PathBuf,
     launcher: PathBuf,
     node_dir: PathBuf,
@@ -14,7 +14,7 @@ struct TempLiveAppServer {
 impl TempLiveAppServer {
     fn new(name: &str) -> Self {
         let dir =
-            std::env::temp_dir().join(format!("sage-live-shared-{name}-{}", uuid::Uuid::new_v4()));
+            sage_test_support::temp_dir::TestTempDir::new(&format!("sage-live-shared-{name}"));
         let package = dir.join("node_modules/@openai/codex");
         fs::create_dir_all(package.join("bin")).unwrap();
         let log_path = dir.join("events.jsonl");
@@ -113,7 +113,7 @@ rl.on("close", () => process.exit(0));
             .find(|dir| dir.join("node.exe").is_file())
             .expect("node.exe on PATH");
         Self {
-            dir,
+            _dir: dir,
             log_path,
             launcher,
             node_dir,
@@ -140,12 +140,6 @@ rl.on("close", () => process.exit(0));
             .filter(|line| !line.trim().is_empty())
             .map(|line| serde_json::from_str::<Value>(line).unwrap())
             .collect()
-    }
-}
-
-impl Drop for TempLiveAppServer {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.dir);
     }
 }
 

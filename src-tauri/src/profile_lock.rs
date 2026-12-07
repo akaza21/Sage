@@ -143,20 +143,14 @@ mod tests {
 
     use super::*;
 
-    struct TestDir(PathBuf);
+    struct TestDir(sage_test_support::temp_dir::TestTempDir);
 
     impl TestDir {
         fn new() -> Self {
-            let path = sage_test_support::test_paths::temp_dir()
-                .join(format!("sage-profile-lock-{}", uuid::Uuid::new_v4()));
-            fs::create_dir_all(&path).unwrap();
-            Self(path)
-        }
-    }
-
-    impl Drop for TestDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
+            Self(sage_test_support::temp_dir::TestTempDir::new_in(
+                &sage_test_support::test_paths::temp_dir(),
+                "sage-profile-lock",
+            ))
         }
     }
 
@@ -167,7 +161,7 @@ mod tests {
 
         let refused = ProfileLock::acquire(&directory.0).unwrap_err();
         assert!(
-            matches!(&refused, ProfileLockError::Held(held) if *held == directory.0),
+            matches!(&refused, ProfileLockError::Held(held) if held.as_path() == directory.0.path()),
             "{refused}"
         );
 

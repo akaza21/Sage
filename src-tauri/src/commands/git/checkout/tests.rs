@@ -13,16 +13,18 @@ use sage_workbench_store::project_registry::{ProjectRegistryStore, create::Proje
 use sage_workspace::Workspace;
 
 struct Fixture {
-    base: std::path::PathBuf,
     state: AppState,
     command: PrepareTurnCommand,
     request: GitRepositoryCheckoutRequest,
+    base: sage_test_support::temp_dir::TestTempDir,
 }
 
 impl Fixture {
     fn new() -> Self {
-        let base = sage_test_support::test_paths::temp_dir()
-            .join(format!("sage-checkout-{}", uuid::Uuid::new_v4()));
+        let base = sage_test_support::temp_dir::TestTempDir::new_in(
+            &sage_test_support::test_paths::temp_dir(),
+            "sage-checkout",
+        );
         let root = base.join("repository");
         fs::create_dir_all(&root).unwrap();
         git(&root, &["init", "-q", "-b", "main"]);
@@ -128,10 +130,10 @@ impl Fixture {
             branch: "topic".into(),
         };
         Self {
-            base,
             state,
             command,
             request,
+            base,
         }
     }
 
@@ -162,12 +164,6 @@ impl Fixture {
             .unwrap();
         assert!(output.status.success());
         String::from_utf8(output.stdout).unwrap().trim().to_owned()
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.base);
     }
 }
 
@@ -435,10 +431,10 @@ async fn repository_identity_covers_parents_subdirectories_and_linked_worktrees_
     fs::create_dir_all(&other).unwrap();
     git(&other, &["init", "-q", "-b", "main"]);
     for (path, blocked) in [
-        (&fixture.base, true),
-        (&nested, true),
-        (&linked, true),
-        (&other, false),
+        (fixture.base.path(), true),
+        (nested.as_path(), true),
+        (linked.as_path(), true),
+        (other.as_path(), false),
     ] {
         fixture.set_active_root(path.canonicalize().unwrap().to_str().unwrap());
         let result =

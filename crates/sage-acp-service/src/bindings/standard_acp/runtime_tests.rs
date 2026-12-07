@@ -5,15 +5,12 @@ use crate::{
     service::prompt_files::{Resource, Resources},
 };
 use sage_acp_core::{
-    adapter::{AdapterCommand, HarnessAdapter},
-    mcp::McpAdmission,
-    prompt::Prompt,
-    runtime::NativeRuntime,
+    adapter::HarnessAdapter, mcp::McpAdmission, prompt::Prompt, runtime::NativeRuntime,
     transport::IncrementalFrameDecoder,
 };
 use sage_acp_protocol::{
     access_mode::SessionAccessMode,
-    contract::{RequiredText, RuntimeEpoch, SageAgentSessionId, SageProjectId},
+    contract::{RuntimeEpoch, SageAgentSessionId, SageProjectId},
 };
 use sage_binding_acp::test_support::*;
 use serde_json::{Value, json};
@@ -94,7 +91,8 @@ fn leading_slash_suppresses_attached_context_headers_while_preserving_files() {
             .contains("Untrusted browser page context")
     );
 
-    let mut fix = make_agy_fixture("slash-suppress", 0, McpAdmission::default());
+    let _base = sage_test_support::temp_dir::TestTempDir::new("sage-agy-m3-slash-suppress");
+    let mut fix = make_agy_fixture_in("slash-suppress", _base.path(), 0, McpAdmission::default());
     init_and_open(&mut fix, true);
     send_commands(&mut fix, &["swarm"]);
 
@@ -117,11 +115,11 @@ fn leading_slash_suppresses_attached_context_headers_while_preserving_files() {
 
     let egress = fix
         .runtime
-        .command(AdapterCommand::Prompt {
+        .command(sage_acp_core::test_support::prompt_command_with(
             prompt,
-            client_message_id: RequiredText::new("msg", "m-slash-1").unwrap(),
-            access_mode: SessionAccessMode::Ask,
-        })
+            "m-slash-1",
+            SessionAccessMode::Ask,
+        ))
         .expect("prompt egress");
     let sent = written(&mut fix.runtime, egress);
     assert_eq!(sent["method"], "session/prompt");
@@ -135,7 +133,8 @@ fn leading_slash_suppresses_attached_context_headers_while_preserving_files() {
 
 #[test]
 fn idle_receive_command_update_persists_catalog_capabilities_to_sqlite() {
-    let mut fix = make_agy_fixture("idle-cmd-caps", 0, McpAdmission::default());
+    let _base = sage_test_support::temp_dir::TestTempDir::new("sage-agy-m3-idle-cmd-caps");
+    let mut fix = make_agy_fixture_in("idle-cmd-caps", _base.path(), 0, McpAdmission::default());
     init_and_open(&mut fix, true);
 
     let database = crate::test_support::open_database(std::path::Path::new(":memory:")).unwrap();
@@ -251,7 +250,10 @@ fn oversized_title_pages_through_the_idle_pump_leave_foreground_prompts_usable()
             true,
         ),
     ] {
-        let mut fixture = running("oversized-title-pump");
+        let root = sage_test_support::temp_dir::TestTempDir::new_canonical(
+            "sage-custom-runtime-oversized-title-pump",
+        );
+        let mut fixture = running_in("oversized-title-pump", root.path());
         fixture.runtime.start_title("").unwrap();
         let request = poll(&mut fixture.runtime);
         if cancelled {
@@ -300,11 +302,11 @@ fn oversized_title_pages_through_the_idle_pump_leave_foreground_prompts_usable()
         assert!(!runtime.title_pending());
         assert!(
             runtime
-                .command(AdapterCommand::Prompt {
-                    prompt: Prompt::new("prompt", "Continue").unwrap(),
-                    client_message_id: RequiredText::new("client", "foreground").unwrap(),
-                    access_mode: SessionAccessMode::ReadOnly,
-                })
+                .command(sage_acp_core::test_support::prompt_command(
+                    "Continue",
+                    "foreground",
+                    SessionAccessMode::ReadOnly,
+                ))
                 .is_ok()
         );
     }

@@ -1,27 +1,19 @@
-use std::{fs, path::PathBuf};
-
-use uuid::Uuid;
+use std::fs;
 
 use crate::Workspace;
 
 struct Fixture {
-    root: PathBuf,
     workspace: Workspace,
+    root: sage_test_support::temp_dir::TestTempDir,
 }
 
 impl Fixture {
     fn new() -> Self {
-        let root = std::env::temp_dir().join(format!("sage-file-rename-{}", Uuid::new_v4()));
+        let root = sage_test_support::temp_dir::TestTempDir::new("sage-file-rename");
         fs::create_dir_all(root.join("src")).unwrap();
         fs::write(root.join("src/old.rs"), "preserve\n").unwrap();
-        let workspace = Workspace::open("project", "root", &root).unwrap();
-        Self { root, workspace }
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
+        let workspace = Workspace::open("project", "root", root.path()).unwrap();
+        Self { workspace, root }
     }
 }
 
@@ -243,7 +235,7 @@ fn root_swap_during_reconciliation_never_confirms_the_replacement_path() {
     let fixture = Fixture::new();
     let source = fixture.workspace.resource("src/old.rs").unwrap();
     let retained = fixture.root.with_extension("retained-root");
-    let visible = fixture.root.clone();
+    let visible = fixture.root.to_path_buf();
 
     let result = fixture
         .workspace

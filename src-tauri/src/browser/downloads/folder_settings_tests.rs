@@ -8,22 +8,18 @@ use sage_browser::downloads::{
 use crate::commands::settings::browser_download_folder::{remember_first_choice, remember_folder};
 use sage_workbench_store::settings_store::SettingsStore;
 
-struct Scratch(PathBuf);
+struct Scratch(
+    PathBuf,
+    #[expect(dead_code, reason = "keeps scratch directory alive")]
+    sage_test_support::temp_dir::TestTempDir,
+);
 
 impl Scratch {
     fn new(name: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "sage-download-folder-{name}-{}",
-            uuid::Uuid::new_v4()
-        ));
-        std::fs::create_dir_all(&path).unwrap();
-        Self(admit_folder(&path).unwrap())
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        let dir =
+            sage_test_support::temp_dir::TestTempDir::new(&format!("sage-download-folder-{name}"));
+        let admitted = admit_folder(dir.path()).unwrap();
+        Self(admitted, dir)
     }
 }
 

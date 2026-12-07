@@ -20,6 +20,9 @@ sage-core.workspace = true
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true
 
+[dev-dependencies]
+sage-test-support.workspace = true
+
 [features]
 default = []
 # The WAL observation the adversarial ACP fixture records on Windows.

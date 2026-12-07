@@ -3,10 +3,7 @@
 use std::{future::Future, pin::Pin};
 
 use sage_acp_core::{
-    adapter::{
-        AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, EgressResolution,
-        HarnessAdapter, ResourceMapper,
-    },
+    adapter::{AdapterBatch, AdapterEgress, AdapterEvent, EgressResolution, HarnessAdapter},
     transport::{FrameWriteOutcome, IncrementalFrameDecoder, OutboundFrame},
 };
 use sage_acp_protocol::{
@@ -14,14 +11,13 @@ use sage_acp_protocol::{
         ProjectionRevision, RequiredText, RuntimeEpoch, SageAgentSessionId, SageChatId,
         SageProjectId, SchemaVersionV1,
     },
-    intent::{CapabilitySnapshotV1, SafeResourceRef, UnavailableResourceReason},
+    intent::CapabilitySnapshotV1,
     lifecycle::TurnState,
 };
 use sage_acp_runtime::{
     ActivationFlush, ActivationIntent, ActivationJournal, ActivationJournalError, ActivationMode,
     ActivationPump, ActivationReceipt, ActivationTransport,
 };
-use sage_acp_service::transcript_quote::Prompt;
 use sage_acp_store::store::CompleteActivationCommand;
 use sage_binding_pi::PiRuntime;
 use sage_test_fixtures::{WireState, execute_with_io};
@@ -151,11 +147,11 @@ fn pi_fixture_wire_activation_and_idless_idle_discovery_preserve_the_next_prompt
             assert_eq!(names, ["session", "compact"]);
 
             let prompt = adapter
-                .command(AdapterCommand::Prompt {
-                    prompt: Prompt::new("prompt", "Inspect the synthetic example").unwrap(),
-                    client_message_id: RequiredText::new("client", "after-discovery").unwrap(),
-                    access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-                })
+                .command(sage_acp_core::test_support::prompt_command(
+                    "Inspect the synthetic example",
+                    "after-discovery",
+                    sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+                ))
                 .unwrap();
             wire_reply(&mut adapter, &mut wire, prompt, "piPrompt");
             let mut events = Vec::new();
@@ -210,13 +206,7 @@ fn ingest_wire(adapter: &mut PiRuntime, bytes: &[u8]) -> AdapterBatch {
     adapter.ingest(&frame, &NoResources).unwrap()
 }
 
-struct NoResources;
-
-impl ResourceMapper for NoResources {
-    fn map_existing(&self, _: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
-        Err(UnavailableResourceReason::Unsupported)
-    }
-}
+use sage_acp_core::test_support::UnsupportedResources as NoResources;
 
 struct Transport(Option<Vec<u8>>);
 

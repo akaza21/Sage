@@ -46,14 +46,12 @@ mod fake_app_server {
     const CODEX_VERSION: &str = "codex-cli 0.167.1";
 
     struct FakeAppServer {
-        directory: PathBuf,
+        directory: sage_test_support::temp_dir::TestTempDir,
     }
 
     impl FakeAppServer {
         fn new(body: &str) -> Self {
-            let directory =
-                std::env::temp_dir().join(format!("sage-codex-probe-{}", uuid::Uuid::new_v4()));
-            std::fs::create_dir_all(&directory).unwrap();
+            let directory = sage_test_support::temp_dir::TestTempDir::new("sage-codex-probe");
             let script = directory.join("codex");
             sage_test_support::test_executable::write(&script, format!("#!/bin/sh\n{body}\n"))
                 .unwrap();
@@ -68,12 +66,6 @@ mod fake_app_server {
         fn binding(&self) -> AdmittedCodexBinding {
             AdmittedCodexBinding::admit_observed_for_test(self.script(), CODEX_VERSION.into())
                 .unwrap()
-        }
-    }
-
-    impl Drop for FakeAppServer {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.directory);
         }
     }
 

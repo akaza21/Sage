@@ -389,24 +389,14 @@ where
 mod tests {
     use super::*;
 
-    struct Dir(std::path::PathBuf);
-
-    impl Drop for Dir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
     fn identity(path: &std::path::Path) -> RootIdentity {
         root_identity_metadata(&std::fs::metadata(path).unwrap()).unwrap()
     }
 
     #[test]
     fn a_file_swapped_in_during_the_rename_is_moved_back() {
-        let dir =
-            Dir(std::env::temp_dir().join(format!("sage-rename-bound-{}", uuid::Uuid::new_v4())));
-        let root = &dir.0;
-        std::fs::create_dir_all(root).unwrap();
+        let dir = sage_test_support::temp_dir::TestTempDir::new("sage-rename-bound");
+        let root = dir.path();
         std::fs::write(root.join("swapped.rs"), "swapped\n").unwrap();
         std::fs::write(root.join("held.rs"), "held\n").unwrap();
         let parent = File::open(root).unwrap();
@@ -441,10 +431,8 @@ mod tests {
 
     #[test]
     fn a_hard_link_under_a_case_variant_is_a_collision() {
-        let dir =
-            Dir(std::env::temp_dir().join(format!("sage-rename-case-{}", uuid::Uuid::new_v4())));
-        let root = &dir.0;
-        std::fs::create_dir_all(root).unwrap();
+        let dir = sage_test_support::temp_dir::TestTempDir::new("sage-rename-case");
+        let root = dir.path();
         std::fs::write(root.join("a.rs"), "held\n").unwrap();
         let parent = File::open(root).unwrap();
         let held = identity(&root.join("a.rs"));

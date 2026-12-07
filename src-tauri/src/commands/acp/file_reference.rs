@@ -126,24 +126,17 @@ fn split_line(destination: &str) -> Option<(&str, Option<u32>)> {
 mod tests {
     use super::*;
 
-    struct TempTree(std::path::PathBuf);
+    struct TempTree(sage_test_support::temp_dir::TestTempDir);
 
     impl TempTree {
         fn new() -> Self {
-            let path = std::env::temp_dir()
-                .join(format!("sage-chat-file-reference-{}", uuid::Uuid::new_v4()));
-            std::fs::create_dir(&path).unwrap();
-            Self(path.canonicalize().unwrap())
+            Self(sage_test_support::temp_dir::TestTempDir::new_canonical(
+                "sage-chat-file-reference",
+            ))
         }
 
         fn path(&self) -> &Path {
-            &self.0
-        }
-    }
-
-    impl Drop for TempTree {
-        fn drop(&mut self) {
-            std::fs::remove_dir_all(&self.0).unwrap();
+            self.0.path()
         }
     }
 

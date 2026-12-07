@@ -2,13 +2,7 @@ use super::super::MAX_SCHEMA_VERSION;
 use super::*;
 use crate::migration::{open_or_migrate, paths::MigrationPaths};
 
-struct TestDir(std::path::PathBuf);
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+struct TestDir(sage_test_support::temp_dir::TestTempDir);
 
 fn snapshot(directory: &Path) -> Vec<(std::ffi::OsString, Vec<u8>)> {
     let mut entries = std::fs::read_dir(directory)
@@ -33,11 +27,10 @@ fn a_checkpointed_newer_profile_is_refused_before_recovery_beside_a_nonempty_wal
 }
 
 fn refuses_newer_profile_untouched(with_wal: bool) {
-    let directory = TestDir(
-        sage_test_support::test_paths::temp_dir()
-            .join(format!("sage-newer-profile-{}", uuid::Uuid::new_v4())),
-    );
-    std::fs::create_dir_all(&directory.0).unwrap();
+    let directory = TestDir(sage_test_support::temp_dir::TestTempDir::new_in(
+        &sage_test_support::test_paths::temp_dir(),
+        "sage-newer-profile",
+    ));
     let path = directory.0.join("sage.db");
     drop(open_or_migrate(&path).unwrap());
     let newer = MAX_SCHEMA_VERSION as i64 + 1;
@@ -334,11 +327,10 @@ fn wal_startup_reuses_one_bounded_snapshot_and_reads_committed_data() {
 }
 
 fn test_directory() -> TestDir {
-    let directory = TestDir(
-        sage_test_support::test_paths::temp_dir()
-            .join(format!("sage-preflight-{}", uuid::Uuid::new_v4())),
-    );
-    std::fs::create_dir_all(&directory.0).unwrap();
+    let directory = TestDir(sage_test_support::temp_dir::TestTempDir::new_in(
+        &sage_test_support::test_paths::temp_dir(),
+        "sage-preflight",
+    ));
     // Startup always owns this lock; create it before byte-for-byte snapshots.
     drop(crate::migration::platform::MigrationLock::acquire(&directory.0).unwrap());
     directory

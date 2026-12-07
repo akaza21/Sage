@@ -26,24 +26,17 @@ const CURRENT_DIGEST: &str = "c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2
 const ARTIFACT_DIGEST: &str = "a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3";
 
 struct Fixture {
-    root: std::path::PathBuf,
     database: Database,
     project: SageProjectId,
     chat: SageChatId,
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
-    }
+    _root: sage_test_support::temp_dir::TestTempDir,
 }
 
 impl Fixture {
     fn new() -> Self {
-        let root = std::env::temp_dir().join(format!("sage-resume-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&root).unwrap();
+        let root = sage_test_support::temp_dir::TestTempDir::new("sage-resume");
         let database = crate::test_support::open_database(&root.join("sage.db")).unwrap();
-        database.create_project_with_chat(&root).unwrap();
+        database.create_project_with_chat(root.path()).unwrap();
         let snapshot = database.bootstrap_snapshot().unwrap();
         let project = snapshot.project.as_ref().unwrap().id.clone();
         let chat = snapshot.active_tab_id.clone().unwrap();
@@ -65,10 +58,10 @@ impl Fixture {
             ))
             .unwrap();
         let fixture = Self {
-            root,
             database,
             project: SageProjectId::parse(project).unwrap(),
             chat: SageChatId::parse(chat).unwrap(),
+            _root: root,
         };
         fixture.turn("turn-earlier", "session-earlier", 0);
         fixture

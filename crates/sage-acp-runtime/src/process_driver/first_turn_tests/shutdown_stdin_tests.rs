@@ -35,18 +35,15 @@ fn a_shutdown_of_an_unprompted_runtime_ends_the_harness_input() {
         let (stdin, _stdout, harness) = tree.into_parts();
         let completed = CompletedActivationDriverParts {
             parts: IdleActivationParts::new(
-                SequencedAdapter {
-                    binding_digest: [0x11; 32],
-                    runtime_epoch: epoch,
-                    session_id: started.session_id.clone(),
-                    external_session_id: external_session.clone(),
-                    pending_message: None,
-                    prompt_ids: Arc::new(Mutex::new(Vec::new())),
-                    cancel_count: Arc::new(AtomicUsize::new(0)),
-                    terminal_states: Arc::new(Mutex::new(VecDeque::new())),
-                    next_request: 0,
-                    next_external_turn: 0,
-                },
+                sequenced_adapter(
+                    [0x11; 32],
+                    epoch,
+                    started.session_id.clone(),
+                    external_session.clone(),
+                    Arc::new(Mutex::new(Vec::new())),
+                    Arc::new(AtomicUsize::new(0)),
+                    Arc::new(Mutex::new(VecDeque::new())),
+                ),
                 activation_journal,
                 Mapper,
                 ActivatedSession {

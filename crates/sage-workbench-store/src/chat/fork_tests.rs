@@ -70,16 +70,10 @@ fn inherited_history_keeps_the_parent_ledger_position_when_the_parent_is_rewound
 }
 
 struct Fixture {
-    root: std::path::PathBuf,
     database: Database,
     project: String,
     parent: String,
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
-    }
+    _root: sage_test_support::temp_dir::TestTempDir,
 }
 
 impl Fixture {
@@ -88,10 +82,9 @@ impl Fixture {
     }
 
     fn with_identity(capabilities: &str, recorded: bool) -> Self {
-        let root = std::env::temp_dir().join(format!("sage-fork-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&root).unwrap();
+        let root = sage_test_support::temp_dir::TestTempDir::new("sage-fork");
         let database = crate::test_db::open_database(&root.join("sage.db")).unwrap();
-        database.create_project_with_chat(&root).unwrap();
+        database.create_project_with_chat(root.path()).unwrap();
         let snapshot = database.bootstrap_snapshot().unwrap();
         let project = snapshot.project.as_ref().unwrap().id.clone();
         let parent = snapshot.active_tab_id.clone().unwrap();
@@ -113,10 +106,10 @@ impl Fixture {
             ))
             .unwrap();
         let fixture = Self {
-            root,
             database,
             project,
             parent,
+            _root: root,
         };
         fixture.turn("turn-1", 0, "completed");
         if recorded {

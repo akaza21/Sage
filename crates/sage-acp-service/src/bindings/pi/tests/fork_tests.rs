@@ -13,11 +13,11 @@ fn admitted_context_and_steering_fork_the_exact_native_entry() {
         let mut sender = saved_chat();
         let sent = sender
             .runtime
-            .command(AdapterCommand::Prompt {
-                prompt: prompt.clone(),
-                client_message_id: RequiredText::new("client", "sent-prompt").unwrap(),
-                access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-            })
+            .command(sage_acp_core::test_support::prompt_command_with(
+                prompt.clone(),
+                "sent-prompt",
+                sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+            ))
             .unwrap();
         let sent = deliver(&mut sender.runtime, sent);
         let text = sent["message"].as_str().expect("native Pi prompt text");

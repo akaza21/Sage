@@ -1,15 +1,14 @@
-use std::{fs, path::PathBuf};
+use std::fs;
 
 use super::*;
 
-struct Fixture(PathBuf);
+struct Fixture(sage_test_support::temp_dir::TestTempDir);
 
 impl Fixture {
     fn new(label: &str) -> Self {
-        let path =
-            std::env::temp_dir().join(format!("sage-ignore-{label}-{}", uuid::Uuid::new_v4()));
-        fs::create_dir_all(&path).unwrap();
-        Self(path)
+        Self(sage_test_support::temp_dir::TestTempDir::new(&format!(
+            "sage-ignore-{label}"
+        )))
     }
 
     fn write(&self, relative: &str, contents: &str) -> &Self {
@@ -22,12 +21,6 @@ impl Fixture {
     fn dir(&self, relative: &str) -> &Self {
         fs::create_dir_all(self.0.join(relative)).unwrap();
         self
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

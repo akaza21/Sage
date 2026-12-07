@@ -17,7 +17,7 @@ use crate::{
     transcript_quote::Prompt,
 };
 use sage_acp_core::{
-    adapter::{AdapterCommand, EgressResolution, HarnessAdapter},
+    adapter::{EgressResolution, HarnessAdapter},
     transport::FrameWriteOutcome,
 };
 use sage_acp_protocol::{
@@ -198,15 +198,11 @@ fn observe_partial_write(case: &FrozenCase) -> Value {
         )
         .unwrap();
         let egress = adapter
-            .command(AdapterCommand::Prompt {
+            .command(sage_acp_core::test_support::prompt_command_with(
                 prompt,
-                client_message_id: RequiredText::new(
-                    "clientMessageId",
-                    dispatch.turn_id().as_str().to_owned(),
-                )
-                .unwrap(),
-                access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-            })
+                dispatch.turn_id().as_str(),
+                sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+            ))
             .unwrap();
         adapter
             .resolve_egress(egress.token().clone(), EgressResolution::Queued)

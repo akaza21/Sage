@@ -210,15 +210,11 @@ fn assert_runtime_browser_contract(
         [AdapterEvent::SessionReady { .. }]
     ));
     runtime
-        .command(AdapterCommand::Prompt {
-            prompt: crate::transcript_quote::Prompt::new("prompt", "Say hello").unwrap(),
-            client_message_id: sage_acp_protocol::contract::RequiredText::new(
-                "client",
-                "browser-degrade",
-            )
-            .unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        })
+        .command(sage_acp_core::test_support::prompt_command(
+            "Say hello",
+            "browser-degrade",
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        ))
         .unwrap();
     let running = runtime
         .ingest(

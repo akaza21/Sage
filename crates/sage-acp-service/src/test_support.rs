@@ -3,9 +3,11 @@ use std::{future::Future, path::Path};
 use sage_core::error::AppResult;
 use sage_db::database::Database;
 
+#[cfg(test)]
 pub mod rewind_history;
 pub mod runtime;
 mod seed;
+#[cfg(test)]
 pub mod turn_undo_fixture;
 pub use seed::{Bootstrap, BootstrapProject, ChatCreateStore, ProjectCreateStore, WorkbenchStore};
 

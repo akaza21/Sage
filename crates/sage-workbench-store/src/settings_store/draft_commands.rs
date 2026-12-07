@@ -106,16 +106,13 @@ impl SettingsStore {
 mod tests {
     use super::*;
 
-    struct Folder(std::path::PathBuf);
-    impl Drop for Folder {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
+    struct Folder(
+        #[expect(dead_code, reason = "keeps scratch directory alive")]
+        sage_test_support::temp_dir::TestTempDir,
+    );
 
     fn store() -> (Folder, SettingsStore) {
-        let folder = std::env::temp_dir().join(format!("sage-drafts-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&folder).unwrap();
+        let folder = sage_test_support::temp_dir::TestTempDir::new("sage-drafts");
         let store = SettingsStore::open(&folder.join("settings.sqlite")).unwrap();
         (Folder(folder), store)
     }

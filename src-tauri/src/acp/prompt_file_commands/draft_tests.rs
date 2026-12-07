@@ -13,14 +13,13 @@ struct Fixture {
     project: String,
     chat: String,
     second_chat: String,
-    root: std::path::PathBuf,
+    _root: sage_test_support::temp_dir::TestTempDir,
 }
 impl Fixture {
     fn new() -> Self {
-        let root = std::env::temp_dir().join(format!("sage-draft-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&root).unwrap();
+        let root = sage_test_support::temp_dir::TestTempDir::new("sage-draft");
         let database = crate::database::open_database(std::path::Path::new(":memory:")).unwrap();
-        let project = database.create_project_with_chat(&root).unwrap().id;
+        let project = database.create_project_with_chat(root.path()).unwrap().id;
         let chat = database
             .bootstrap_snapshot()
             .unwrap()
@@ -41,7 +40,7 @@ impl Fixture {
             project,
             chat,
             second_chat,
-            root,
+            _root: root,
         }
     }
     fn chat(&self) -> serde_json::Value {
@@ -85,7 +84,6 @@ impl Fixture {
 impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = self.state.acp.shutdown_blocking();
-        let _ = std::fs::remove_dir_all(&self.root);
     }
 }
 fn draft(token: &str) -> serde_json::Value {

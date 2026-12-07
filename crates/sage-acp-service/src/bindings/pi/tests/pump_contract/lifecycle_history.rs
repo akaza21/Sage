@@ -2,17 +2,10 @@ use super::*;
 use sage_acp_protocol::lifecycle::{ItemLifecycle, TurnState};
 use sage_acp_store::{projection::ItemContent, store::load_chat_page};
 
-struct TempRoot(std::path::PathBuf);
+struct TempRoot(sage_test_support::temp_dir::TestTempDir);
 impl TempRoot {
     fn new() -> Self {
-        let path = std::env::temp_dir().join(format!("sage-hx2b-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-}
-impl Drop for TempRoot {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        Self(sage_test_support::temp_dir::TestTempDir::new("sage-hx2b"))
     }
 }
 

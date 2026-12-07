@@ -2,12 +2,12 @@ use serde_json::{Value, json};
 
 use crate::fixture::adapter::FixtureAdapter;
 use sage_acp_core::{
-    adapter::{AdapterEvent, AdapterRuntimeError, HarnessAdapter, ResourceMapper},
+    adapter::{AdapterEvent, AdapterRuntimeError, HarnessAdapter},
     transport::{Frame, IncrementalFrameDecoder, validate_structure},
 };
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId},
-    intent::{ExternalId, SafeResourceRef, UnavailableResourceReason},
+    intent::ExternalId,
 };
 
 use super::super::{generated_cases::FrozenCase, wire};
@@ -67,16 +67,7 @@ pub(crate) fn execute(case: &FrozenCase) -> Value {
     }
 }
 
-struct Mapper;
-
-impl ResourceMapper for Mapper {
-    fn map_existing(
-        &self,
-        _absolute_path: &str,
-    ) -> Result<SafeResourceRef, UnavailableResourceReason> {
-        Err(UnavailableResourceReason::Unsupported)
-    }
-}
+use sage_acp_core::test_support::UnsupportedResources as Mapper;
 
 fn decode_one(bytes: &[u8]) -> Frame {
     let mut decoder = IncrementalFrameDecoder::new();
