@@ -224,10 +224,13 @@ test("splitRustInlineTests moves individually cfg(test)-gated items to test line
   ].join("\n");
   const { production, test: testPart } = splitRustInlineTests(source);
   assert.match(production, /pub fn production/u);
-  assert.match(production, /shared_with_feature/u);
   assert.match(production, /pub struct After;/u);
-  assert.doesNotMatch(production, /only_for_tests|TABLE|use std::fmt/u);
+  assert.doesNotMatch(
+    production,
+    /only_for_tests|TABLE|use std::fmt|shared_with_feature/u,
+  );
   assert.match(testPart, /only_for_tests/u);
+  assert.match(testPart, /shared_with_feature/u);
   assert.match(testPart, /static TABLE: Table = Table \{ rows: &\[\] \};/u);
 });
 
@@ -354,4 +357,110 @@ test("tightenBaseline monotonically lowers shrunken areas without ever raising b
   assert.equal(rustShift.areas["rust-app"].production, 1000);
   assert.equal(rustShift.areas["rust-crates"].production, 2000);
   assert.equal(rustShift.areas["frontend-src"].production, 2500);
+});
+
+test("splitRustInlineTests classifies test-support and fixture cfg gates as test", () => {
+  const source = [
+    "pub fn production() {}",
+    '#[cfg(any(test, feature = "test-support"))]',
+    "pub mod characterization {",
+    "    pub fn helper() {}",
+    "}",
+    '#[cfg(feature = "fixture")]',
+    "pub fn fixture_only() {}",
+    '#[cfg(any(test, feature = "fixture"))]',
+    "pub struct FixtureOrTest;",
+    "#[derive(Debug)]",
+    '#[cfg(all(windows, feature = "fixture", debug_assertions))]',
+    "pub struct WindowsFixture;",
+    '#[cfg(all(any(test, feature = "test-support"), windows))]',
+    "impl Drop for Lane { fn drop(&mut self) {} }",
+    '#[cfg(not(any(test, feature = "test-support")))]',
+    "pub fn release_path() {}",
+    '#[cfg(any(target_os = "linux", test))]',
+    "pub fn linux_or_test() {}",
+    '#[cfg(any(debug_assertions, feature = "fixture"))]',
+    "pub fn debug_or_fixture() {}",
+    "#[cfg_attr(test, derive(Clone))]",
+    "pub struct Attr;",
+    '#[cfg(feature = "e2e")]',
+    "pub fn e2e_only() {}",
+  ].join("\n");
+  const { production, test: testPart } = splitRustInlineTests(source);
+  for (const kept of [
+    "pub fn production",
+    "release_path",
+    "linux_or_test",
+    "debug_or_fixture",
+    "pub struct Attr",
+    "e2e_only",
+  ]) {
+    assert.ok(production.includes(kept), kept);
+  }
+  for (const moved of [
+    "characterization",
+    "fixture_only",
+    "FixtureOrTest",
+    "WindowsFixture",
+    "impl Drop for Lane",
+  ]) {
+    assert.ok(!production.includes(moved), moved);
+    assert.ok(testPart.includes(moved), moved);
+  }
+});
+
+test("measureAreas counts modules declared behind test-support or fixture cfgs as test", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "sage-loc-ratchet-gated-"));
+  try {
+    const crate = path.join(dir, "crates/sage-demo/src");
+    mkdirSync(path.join(crate, "devtools"), { recursive: true });
+    writeFileSync(
+      path.join(crate, "lib.rs"),
+      [
+        "pub mod devtools;",
+        '#[cfg(any(test, feature = "test-support"))]',
+        "pub mod characterization;",
+        '#[cfg(feature = "fixture")]',
+        "pub mod native_cases;",
+        "pub fn run() {}",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(crate, "devtools.rs"),
+      [
+        "pub fn open() {}",
+        '#[cfg(any(test, feature = "test-support"))]',
+        "mod cdp_lane;",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(crate, "devtools/cdp_lane.rs"),
+      "pub fn lane_one() {}\npub fn lane_two() {}\n",
+    );
+    writeFileSync(
+      path.join(crate, "characterization.rs"),
+      "mod nested;\npub fn characterize() {}\n",
+    );
+    mkdirSync(path.join(crate, "characterization"), { recursive: true });
+    writeFileSync(
+      path.join(crate, "characterization/nested.rs"),
+      "pub fn deep() {}\n",
+    );
+    writeFileSync(
+      path.join(crate, "native_cases.rs"),
+      "pub const CASES: usize = 3;\n",
+    );
+    writeFileSync(
+      path.join(crate, "inner_gated.rs"),
+      '#![cfg(any(test, feature = "fixture"))]\npub fn gated() {}\n',
+    );
+    const measured = await measureAreas(dir);
+    // lib.rs: `pub mod devtools;` + `pub fn run() {}`; devtools.rs: `pub fn open() {}`.
+    assert.equal(measured.areas["rust-crates"].production, 3);
+    // lib.rs 4 + devtools.rs 2 + cdp_lane 2 + characterization 2 + nested 1
+    // + native_cases 1 + inner_gated 2.
+    assert.equal(measured.areas["rust-crates"].test, 14);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

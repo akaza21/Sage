@@ -3664,20 +3664,12 @@ dependencies = [
  "base64 0.22.1",
  "sage-acp-core",
  "sage-acp-protocol",
- "sage-acp-runtime",
- "sage-acp-service",
- "sage-acp-store",
- "sage-binding-acp",
- "sage-binding-codex",
- "sage-binding-pi",
  "sage-core",
  "sage-project",
  "sage-test-support",
- "sage-workspace",
  "serde",
  "serde_json",
  "sha2",
- "tokio",
  "uuid",
  "windows-sys 0.61.2",
 ]
@@ -3689,7 +3681,6 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
- "uuid",
  "windows-sys 0.61.2",
 ]
 

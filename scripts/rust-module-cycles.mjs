@@ -15,7 +15,20 @@ const LIB_TARGET_KINDS = new Set([
   "proc-macro",
 ]);
 
-function cargoModulesArgsForCrate(crateName) {
+// cfg(windows) and cfg(unix) modules differ, so the scan analyzes every
+// shipped target and unions the two-way pairs per crate. The baseline then
+// matches on every host and covers modules that only one platform compiles.
+// cargo-modules resolves cfgs from rustc target metadata; no target std
+// install is needed.
+export const CYCLE_SCAN_TARGETS = Object.freeze([
+  "x86_64-unknown-linux-gnu",
+  "x86_64-pc-windows-msvc",
+]);
+
+export function cargoModulesArgsForCrate(crateName, target) {
+  if (typeof target !== "string" || target.length === 0) {
+    throw new Error(`rust-module-cycles: missing --target for ${crateName}`);
+  }
   return [
     "modules",
     "dependencies",
@@ -27,11 +40,8 @@ function cargoModulesArgsForCrate(crateName) {
     "--no-sysroot",
     "--no-traits",
     "--no-types",
-    // cfg(windows) and cfg(unix) modules differ, so analyze one fixed target
-    // everywhere: the baseline then matches on every host, including the Linux
-    // CI lane that enforces it. No target std install is needed.
     "--target",
-    "x86_64-unknown-linux-gnu",
+    target,
   ];
 }
 
@@ -92,6 +102,36 @@ export function findTwoWayModuleCycles(dotSource) {
     pairs.add(`${first} <-> ${second}`);
   }
   return [...pairs].sort();
+}
+
+// Unions the per-target pair lists for one crate into one canonical list.
+export function unionTargetPairs(pairsByTarget) {
+  const union = new Set();
+  for (const pairs of Object.values(pairsByTarget)) {
+    for (const pair of pairs) union.add(pair);
+  }
+  return [...union].sort();
+}
+
+// Scans every crate on every target; `dotFor(crateName, target)` returns the
+// cargo-modules DOT source. Any failing target run throws (fail closed).
+export function collectWorkspaceCycles(
+  crateNames,
+  dotFor,
+  targets = CYCLE_SCAN_TARGETS,
+) {
+  if (targets.length === 0) {
+    throw new Error("rust-module-cycles: no scan targets configured");
+  }
+  const currentByCrate = {};
+  for (const crateName of crateNames) {
+    const pairsByTarget = {};
+    for (const target of targets) {
+      pairsByTarget[target] = findTwoWayModuleCycles(dotFor(crateName, target));
+    }
+    currentByCrate[crateName] = unionTargetPairs(pairsByTarget);
+  }
+  return currentByCrate;
 }
 
 export function compareCycleBaseline(currentPairs, baselinePairs) {
@@ -229,8 +269,8 @@ function readWorkspaceMetadata(rootDir) {
   return JSON.parse(stdout);
 }
 
-function runCargoModules(rootDir, crateName) {
-  return execFileSync("cargo", cargoModulesArgsForCrate(crateName), {
+function runCargoModules(rootDir, crateName, target) {
+  return execFileSync("cargo", cargoModulesArgsForCrate(crateName, target), {
     cwd: rootDir,
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
@@ -287,12 +327,10 @@ async function main(argv) {
   }
 
   const libCrates = discoverWorkspaceLibCrates(readWorkspaceMetadata(rootDir));
-  const currentByCrate = {};
-  for (const crateName of libCrates) {
-    currentByCrate[crateName] = findTwoWayModuleCycles(
-      runCargoModules(rootDir, crateName),
-    );
-  }
+  const currentByCrate = collectWorkspaceCycles(
+    libCrates,
+    (crateName, target) => runCargoModules(rootDir, crateName, target),
+  );
 
   if (args.has("--update")) {
     const baseline = buildWorkspaceBaseline(currentByCrate);
@@ -302,7 +340,7 @@ async function main(argv) {
       "utf8",
     );
     console.log(
-      `rust-module-cycles: updated ${BASELINE_FILE} (${baseline.total} two-way pairs across ${libCrates.length} crates)`,
+      `rust-module-cycles: updated ${BASELINE_FILE} (${baseline.total} two-way pairs across ${libCrates.length} crates, targets ${CYCLE_SCAN_TARGETS.join(", ")})`,
     );
     return 0;
   }
@@ -356,7 +394,7 @@ async function main(argv) {
   }
 
   console.log(
-    `rust-module-cycles: passed (${report.totalCurrent} two-way pairs across ${libCrates.length} crates, baseline ${report.totalBaseline})`,
+    `rust-module-cycles: passed (${report.totalCurrent} two-way pairs across ${libCrates.length} crates on ${CYCLE_SCAN_TARGETS.join(" + ")}, baseline ${report.totalBaseline})`,
   );
   return 0;
 }

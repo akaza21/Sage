@@ -196,7 +196,7 @@ fn replay(case: &str, decision: PermissionDecision) -> Outcome {
         tool_errors: Vec::new(),
         events: Vec::new(),
     };
-    let steps = crate::fixture::pi_journey_steps_for_test(case);
+    let steps = sage_test_fixtures::pi_journey_steps_for_test(case);
 
     let started = steps
         .iter()
@@ -214,7 +214,7 @@ fn replay(case: &str, decision: PermissionDecision) -> Outcome {
                 .unwrap();
             queue(&replies, &mut sage.journey.runtime, steer);
         }
-        crate::fixture::run_pi_step_for_test(step, &mut Child(Rc::clone(&replies)), &mut sage);
+        sage_test_fixtures::run_pi_step_for_test(step, &mut Child(Rc::clone(&replies)), &mut sage);
     }
     let (cards, tool_errors) = (sage.cards, std::mem::take(&mut sage.tool_errors));
     let events = std::mem::take(&mut sage.events);

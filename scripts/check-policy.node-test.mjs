@@ -13,10 +13,26 @@ import path from "node:path";
 import test from "node:test";
 import { cargoFeaturePolicyErrors } from "./cargo-feature-policy.mjs";
 import {
+  CRATE_LAYERS,
+  DEV_CRATE_CEILINGS,
   crateManifestHygieneErrors,
   workspaceLayeringErrors,
 } from "./cargo-layering-policy.mjs";
+import {
+  readMemberRustSources,
+  targetDependencyErrors,
+} from "./cargo-target-deps-policy.mjs";
 import { validateMainCapabilityPermissions } from "./check-policy-permissions.mjs";
+import {
+  PENDING_DIRECT_SQLITE_FILES,
+  PENDING_STRING_ERROR_NEWTYPE_FILES,
+  SQLITE_OWNER_CRATES,
+  directSqliteErrors,
+  expandRustUseTree,
+  pendingRuleErrors,
+  stringErrorNewtypeErrors,
+  unboundedStdChannelErrors,
+} from "./rust-source-policy.mjs";
 import {
   curatedPackageResources,
   packageResourcePolicyErrors,
@@ -357,11 +373,29 @@ test("test double structs are rejected in production Rust only", () => {
     ),
     [],
   );
-  // cfg(any(test, feature)) still links into feature builds.
+  // test-support and fixture features never reach release builds
+  // (cargo-test-support-policy, cargo-feature-policy), so those gates are
+  // test-only too; a gate any release build can satisfy stays production.
   assert.equal(
     testDoubleStructErrors(
       "crates/sage-demo/src/store.rs",
       `#[cfg(any(test, feature = "test-support"))]
+${fake}`,
+    ).length,
+    0,
+  );
+  assert.equal(
+    testDoubleStructErrors(
+      "crates/sage-demo/src/store.rs",
+      `#[cfg(any(test, debug_assertions))]
+${fake}`,
+    ).length,
+    1,
+  );
+  assert.equal(
+    testDoubleStructErrors(
+      "crates/sage-demo/src/store.rs",
+      `#[cfg(any(test, feature = "diagnostics"))]
 ${fake}`,
     ).length,
     1,
@@ -480,45 +514,219 @@ test("workspaceLayeringErrors enforces binding isolation, upward layering, and o
 
   assert.deepEqual(workspaceLayeringErrors(meta, new Set()), [
     "sage may not take a non-optional normal dependency on sage-test-fixtures.",
-    "sage-acp-runtime may not depend upward on sage-acp-service.",
-    "sage-acp-runtime may not depend upward on sage-browser.",
+    "sage-acp-runtime (L4) may not depend upward on sage-acp-service (L5).",
+    "sage-acp-runtime (L4) may not depend upward on sage-browser (L5).",
     "sage-acp-runtime may not depend on binding crate sage-binding-codex.",
     "sage-binding-acp may not depend on sibling binding crate sage-binding-pi.",
-    "sage-binding-acp may not depend upward on sage-acp-store.",
-    "sage-binding-acp may not depend upward on sage-workbench-store.",
-    "sage-binding-acp may not depend upward on sage-acp-service.",
+    "sage-binding-acp may not depend sideways on store crate sage-acp-store.",
+    "sage-binding-acp may not depend sideways on store crate sage-workbench-store.",
+    "sage-binding-acp (L3) may not depend upward on sage-acp-service (L5).",
     "sage-browser may not depend on sage-acp-service.",
     "sage-browser may not depend on the app shell crate sage.",
-    "sage-workbench-store may not depend upward on sage-acp-runtime.",
-    "sage-workbench-store may not depend upward on sage-acp-service.",
-    "sage-workbench-store may not depend upward on sage-browser.",
+    "sage-workbench-store (L3) may not depend upward on sage-acp-runtime (L4).",
+    "sage-workbench-store (L3) may not depend upward on sage-acp-service (L5).",
+    "sage-workbench-store (L3) may not depend upward on sage-browser (L5).",
     "sage-workbench-store may not depend on binding crate sage-binding-acp.",
   ]);
 
-  // Temporary allowlist only exempts named edges, never sibling or shell deps.
+  // Temporary allowlist only exempts named layer edges, never fixture deps.
   assert.deepEqual(
     workspaceLayeringErrors(
       meta,
       new Set([
         "sage-binding-acp -> sage-acp-store",
         "sage-browser -> sage-acp-service",
+        "sage -> sage-test-fixtures",
       ]),
     ),
     [
       "sage may not take a non-optional normal dependency on sage-test-fixtures.",
-      "sage-acp-runtime may not depend upward on sage-acp-service.",
-      "sage-acp-runtime may not depend upward on sage-browser.",
+      "sage-acp-runtime (L4) may not depend upward on sage-acp-service (L5).",
+      "sage-acp-runtime (L4) may not depend upward on sage-browser (L5).",
       "sage-acp-runtime may not depend on binding crate sage-binding-codex.",
       "sage-binding-acp may not depend on sibling binding crate sage-binding-pi.",
-      "sage-binding-acp may not depend upward on sage-workbench-store.",
-      "sage-binding-acp may not depend upward on sage-acp-service.",
+      "sage-binding-acp may not depend sideways on store crate sage-workbench-store.",
+      "sage-binding-acp (L3) may not depend upward on sage-acp-service (L5).",
       "sage-browser may not depend on the app shell crate sage.",
-      "sage-workbench-store may not depend upward on sage-acp-runtime.",
-      "sage-workbench-store may not depend upward on sage-acp-service.",
-      "sage-workbench-store may not depend upward on sage-browser.",
+      "sage-workbench-store (L3) may not depend upward on sage-acp-runtime (L4).",
+      "sage-workbench-store (L3) may not depend upward on sage-acp-service (L5).",
+      "sage-workbench-store (L3) may not depend upward on sage-browser (L5).",
       "sage-workbench-store may not depend on binding crate sage-binding-acp.",
     ],
   );
+});
+
+test("workspaceLayeringErrors rejects every upward edge in the section 7 layer table", () => {
+  const meta = layerMetadata([
+    { name: "sage-core", dependencies: [layerDep("sage-domain")] },
+    {
+      name: "sage-process",
+      dependencies: [layerDep("sage-acp-core"), layerDep("sage-core")],
+    },
+    {
+      name: "sage-db",
+      dependencies: [
+        layerDep("sage-acp-core"),
+        layerDep("sage-core"),
+        layerDep("sage-images"),
+      ],
+    },
+    {
+      name: "sage-acp-core",
+      dependencies: [
+        layerDep("sage-acp-store"),
+        layerDep("sage-binding-claude"),
+        layerDep("sage-acp-runtime"),
+        layerDep("sage-workspace"),
+      ],
+    },
+    {
+      name: "sage-acp-runtime",
+      dependencies: [layerDep("sage-dev-bridge"), layerDep("sage-acp-store")],
+    },
+    { name: "sage-acp-service", dependencies: [layerDep("sage")] },
+  ]);
+
+  assert.deepEqual(workspaceLayeringErrors(meta, new Set()), [
+    "sage-acp-core (L2) may not depend upward on sage-acp-store (L3).",
+    "sage-acp-core (L2) may not depend upward on sage-binding-claude (L3).",
+    "sage-acp-core (L2) may not depend upward on sage-acp-runtime (L4).",
+    "sage-acp-runtime (L4) may not depend upward on sage-dev-bridge (L5).",
+    "sage-acp-service may not depend on the app shell crate sage.",
+    "sage-core (L0) may not depend upward on sage-domain (L1).",
+    "sage-db (L1) may not depend upward on sage-acp-core (L2).",
+    "sage-process (L0) may not depend upward on sage-acp-core (L2).",
+  ]);
+});
+
+test("workspaceLayeringErrors applies the store upward and sideways ban to both stores", () => {
+  const meta = layerMetadata([
+    {
+      name: "sage-acp-store",
+      dependencies: [
+        layerDep("sage-acp-runtime"),
+        layerDep("sage-acp-service"),
+        layerDep("sage-browser"),
+        layerDep("sage-dev-bridge"),
+        layerDep("sage-binding-codex"),
+        layerDep("sage-workbench-store"),
+        layerDep("sage-db"),
+      ],
+    },
+    {
+      name: "sage-workbench-store",
+      dependencies: [layerDep("sage-acp-store"), layerDep("sage-binding-pi")],
+    },
+  ]);
+
+  assert.deepEqual(workspaceLayeringErrors(meta, new Set()), [
+    "sage-acp-store (L3) may not depend upward on sage-acp-runtime (L4).",
+    "sage-acp-store (L3) may not depend upward on sage-acp-service (L5).",
+    "sage-acp-store (L3) may not depend upward on sage-browser (L5).",
+    "sage-acp-store (L3) may not depend upward on sage-dev-bridge (L5).",
+    "sage-acp-store may not depend on binding crate sage-binding-codex.",
+    "sage-acp-store may not depend on sage-workbench-store (sage-workbench-store depends on sage-acp-store).",
+    "sage-workbench-store may not depend on binding crate sage-binding-pi.",
+  ]);
+});
+
+test("workspaceLayeringErrors keeps sage-browser off bindings, runtime, ACP store, and service", () => {
+  const meta = layerMetadata([
+    {
+      name: "sage-browser",
+      dependencies: [
+        layerDep("sage-binding-codex"),
+        layerDep("sage-acp-runtime"),
+        layerDep("sage-acp-store"),
+        layerDep("sage-acp-service"),
+        layerDep("sage-acp-core"),
+        layerDep("sage-acp-protocol"),
+        layerDep("sage-core"),
+      ],
+    },
+    { name: "sage-acp-service", dependencies: [layerDep("sage-browser")] },
+  ]);
+
+  assert.deepEqual(workspaceLayeringErrors(meta, new Set()), [
+    "sage-browser may not depend on sage-binding-codex.",
+    "sage-browser may not depend on sage-acp-runtime.",
+    "sage-browser may not depend on sage-acp-store.",
+    "sage-browser may not depend on sage-acp-service.",
+  ]);
+});
+
+test("workspaceLayeringErrors rejects workspace members missing from the layer table", () => {
+  const meta = layerMetadata([
+    { name: "sage-new-thing", dependencies: [layerDep("sage-core")] },
+    { name: "sage-core", dependencies: [layerDep("sage-new-thing")] },
+    { name: "helper-ext", member: false, dependencies: [] },
+  ]);
+
+  assert.deepEqual(workspaceLayeringErrors(meta, new Set()), [
+    "sage-new-thing is not listed in the docs/architecture.md section 7 layer table (add it to CRATE_LAYERS in scripts/cargo-layering-policy.mjs).",
+  ]);
+});
+
+test("workspaceLayeringErrors admits only the documented dev-crate exceptions", () => {
+  const meta = layerMetadata([
+    {
+      name: "sage-git",
+      dependencies: [layerDep("sage-test-support", { optional: true })],
+    },
+    {
+      name: "sage-workspace",
+      dependencies: [
+        layerDep("sage-test-support", { optional: true }),
+        layerDep("sage-test-support", { kind: "dev" }),
+      ],
+    },
+    {
+      name: "sage-binding-codex",
+      dependencies: [layerDep("sage-test-fixtures", { optional: true })],
+    },
+    {
+      name: "sage-acp-service",
+      dependencies: [
+        layerDep("sage-test-fixtures"),
+        layerDep("sage-test-support"),
+      ],
+    },
+    {
+      name: "sage-test-fixtures",
+      dependencies: [
+        layerDep("sage-acp-core"),
+        layerDep("sage-acp-runtime"),
+        layerDep("sage-acp-service", { kind: "dev" }),
+      ],
+    },
+    { name: "sage-test-support", dependencies: [layerDep("sage-domain")] },
+  ]);
+
+  assert.deepEqual(workspaceLayeringErrors(meta, new Set()), [
+    "sage-acp-service may not take a non-optional normal dependency on sage-test-fixtures.",
+    "sage-acp-service may not take a normal dependency on sage-test-support (only sage-git's optional test-support feature may).",
+    "sage-test-fixtures (L2) may not depend upward on sage-acp-runtime (L4).",
+    "sage-test-support (L0) may not depend upward on sage-domain (L1).",
+    "sage-workspace may not take a normal dependency on sage-test-support (only sage-git's optional test-support feature may).",
+  ]);
+});
+
+test("the layer table lists every workspace crate directory and the shell", () => {
+  const crateDirs = readdirSync(path.join(process.cwd(), "crates"), {
+    withFileTypes: true,
+  })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name);
+  const listed = new Set([
+    ...Object.keys(CRATE_LAYERS),
+    ...Object.keys(DEV_CRATE_CEILINGS),
+  ]);
+  assert.deepEqual(
+    crateDirs.filter((name) => !listed.has(name)),
+    [],
+  );
+  assert.equal(listed.size, crateDirs.length + 1);
+  assert.equal(CRATE_LAYERS.sage, 6);
 });
 
 test("workspaceLayeringErrors rejects direct normal binding deps in sage while permitting dev-deps", () => {
@@ -752,4 +960,268 @@ test("smallTsFileRatchetErrors enforces the <40-line production TS cap and ignor
   assert.deepEqual(smallTsFileRatchetErrors(sample, 1), [
     "Found 2 production TypeScript files with fewer than 40 non-comment lines (ratchet limit 1); fold tiny glue modules into their caller or sibling module.",
   ]);
+});
+
+test("expandRustUseTree expands grouped, nested, self, and aliased imports", () => {
+  assert.deepEqual(
+    expandRustUseTree("std::sync::{mpsc::{self, channel as ch, Sender}, Arc}"),
+    [
+      { path: "std::sync::mpsc", local: "mpsc" },
+      { path: "std::sync::mpsc::channel", local: "ch" },
+      { path: "std::sync::mpsc::Sender", local: "Sender" },
+      { path: "std::sync::Arc", local: "Arc" },
+    ],
+  );
+  assert.deepEqual(expandRustUseTree("::rusqlite::params"), [
+    { path: "rusqlite::params", local: "params" },
+  ]);
+});
+
+test("unboundedStdChannelErrors catches qualified, turbofish, and imported bare std channels", () => {
+  const file = "crates/sage-demo/src/pump.rs";
+  const message = `${file} contains forbidden unbounded std MPSC channel (use mpsc::sync_channel).`;
+  for (const source of [
+    "fn a() { let (tx, rx) = std::sync::mpsc::channel(); }",
+    "use std::sync::mpsc;\nfn a() { let (tx, rx) = mpsc::channel::<u8>(); }",
+    "fn a() { let (tx, rx) = mpsc :: channel :: < Vec<u8> > ( ); }",
+    "use std::sync::mpsc::channel;\nfn a() { let (tx, rx) = channel(); }",
+    "use std::sync::mpsc::{channel, Sender};\nfn a() { let (tx, rx) = channel::<u8>(); }",
+    "use std::sync::{mpsc::{channel as unbounded}, Arc};\nfn a() { let p = unbounded::<()>(); }",
+  ]) {
+    assert.deepEqual(
+      unboundedStdChannelErrors(file, source),
+      [message],
+      source,
+    );
+  }
+  for (const source of [
+    "use tokio::sync::mpsc;\nfn a() { let (tx, rx) = mpsc::channel::<u8>(16); }",
+    "use std::sync::mpsc::sync_channel;\nfn a() { let p = sync_channel::<u8>(4); }",
+    "use crossbeam::channel;\nfn a() { let p = channel(); }",
+    "fn a() { let p = self.channel(); let q = other::channel(); }",
+    "use std::sync::mpsc::channel;\nfn a() { let p = mpsc::sync_channel(1); }",
+    '// mpsc::channel()\nfn a() { let s = "mpsc::channel()"; }',
+    "#[cfg(test)]\nmod tests { fn a() { let p = std::sync::mpsc::channel(); } }",
+  ]) {
+    assert.deepEqual(unboundedStdChannelErrors(file, source), [], source);
+  }
+  assert.deepEqual(
+    unboundedStdChannelErrors(
+      "crates/sage-demo/src/pump_tests.rs",
+      "fn a() { let p = std::sync::mpsc::channel(); }",
+    ),
+    [],
+  );
+  assert.equal(
+    unboundedStdChannelErrors(
+      "crates/sage-demo/src/fixture/host.rs",
+      "fn a() { let p = std::sync::mpsc::channel(); }",
+    ).length,
+    1,
+  );
+});
+
+test("stringErrorNewtypeErrors rejects single-String error newtypes in crate production code", () => {
+  const file = "crates/sage-demo/src/error.rs";
+  const source = [
+    "pub struct BrowserTabQueryError(pub String);",
+    "struct PopupSettleError(String);",
+    "pub(crate) struct LaneError(pub(crate) std::string::String,);",
+    "pub struct TypedError(pub ErrorKind);",
+    "pub struct PairError(pub String, pub u16);",
+    "pub struct Label(pub String);",
+    "pub enum StoreError { Message(String) }",
+    "#[cfg(test)]",
+    "struct FakeError(String);",
+  ].join("\n");
+  assert.deepEqual(stringErrorNewtypeErrors(file, source), [
+    `${file} declares single-String error newtype BrowserTabQueryError; give it typed variants instead of wrapping a String.`,
+    `${file} declares single-String error newtype PopupSettleError; give it typed variants instead of wrapping a String.`,
+    `${file} declares single-String error newtype LaneError; give it typed variants instead of wrapping a String.`,
+  ]);
+  for (const ignored of [
+    "crates/sage-demo/src/error_tests.rs",
+    "crates/sage-demo/tests/error.rs",
+    "crates/sage-demo/src/fixture/error.rs",
+    "src-tauri/src/error.rs",
+  ]) {
+    assert.deepEqual(stringErrorNewtypeErrors(ignored, source), [], ignored);
+  }
+  assert.deepEqual(
+    stringErrorNewtypeErrors(
+      file,
+      source,
+      new Set(["crates/sage-demo/src/error.rs"]),
+    ),
+    [],
+  );
+});
+
+test("directSqliteErrors rejects rusqlite and sage_db::Connection outside the SQLite owner crates", () => {
+  const message = (file) =>
+    `${file} uses rusqlite or sage_db::Connection directly; route SQL through sage-acp-store or sage-workbench-store.`;
+  for (const source of [
+    "use rusqlite::params;",
+    "use ::rusqlite::{Connection, OptionalExtension};",
+    "use sage_db::rusqlite::params;",
+    "use sage_db::{open_store, Connection};",
+    "use sage_db::{self as db, rusqlite::OptionalExtension};",
+    "fn open(conn: &sage_db::Connection) {}",
+    "fn read(conn: &rusqlite::Connection) {}",
+  ]) {
+    for (const file of [
+      "crates/sage-acp-runtime/src/ledger.rs",
+      "src-tauri/src/commands/acp/background_output.rs",
+    ]) {
+      assert.deepEqual(
+        directSqliteErrors(file, source),
+        [message(file)],
+        source,
+      );
+    }
+  }
+  const store = "use sage_db::{Connection, rusqlite::params};";
+  for (const owner of [
+    "crates/sage-db/src/lib.rs",
+    "crates/sage-acp-store/src/store/chats.rs",
+    "crates/sage-workbench-store/src/layout.rs",
+  ]) {
+    assert.deepEqual(directSqliteErrors(owner, store), [], owner);
+  }
+  for (const [file, source] of [
+    [
+      "crates/sage-acp-runtime/src/ledger.rs",
+      "use sage_db::open_store;\nfn a(s: &Store) {}",
+    ],
+    [
+      "crates/sage-acp-runtime/src/ledger.rs",
+      '// rusqlite::Connection\nconst S: &str = "sage_db::Connection";',
+    ],
+    [
+      "crates/sage-acp-runtime/src/ledger.rs",
+      "#[cfg(test)]\nmod tests { use rusqlite::params; }",
+    ],
+    [
+      "crates/sage-acp-runtime/src/ledger.rs",
+      '#[cfg(any(test, feature = "test-support"))]\nuse sage_db::Connection;',
+    ],
+    ["crates/sage-acp-runtime/src/ledger_tests.rs", "use rusqlite::params;"],
+    ["crates/sage-acp-runtime/src/store_fixtures.rs", "use rusqlite::params;"],
+    [
+      "crates/sage-acp-runtime/src/my_rusqlite_shim.rs",
+      "fn not_sqlite_rusqlite_suffix() {}",
+    ],
+  ]) {
+    assert.deepEqual(
+      directSqliteErrors(file, source),
+      [],
+      `${file}: ${source}`,
+    );
+  }
+});
+
+test("pendingRuleErrors exempts listed hits, rejects new ones, and fails stale entries", () => {
+  const sources = [
+    ["crates/sage-a/src/error.rs", "pub struct AError(pub String);"],
+    ["crates/sage-b/src/error.rs", "pub struct BError(pub String);"],
+    ["crates/sage-c/src/error.rs", "pub enum CError { Io }"],
+  ];
+  assert.deepEqual(
+    pendingRuleErrors(
+      sources,
+      stringErrorNewtypeErrors,
+      new Set(["crates/sage-a/src/error.rs", "crates/sage-c/src/error.rs"]),
+      "single-String error newtype",
+      new Set(),
+    ),
+    [
+      "crates/sage-b/src/error.rs declares single-String error newtype BError; give it typed variants instead of wrapping a String.",
+      "crates/sage-c/src/error.rs no longer has a pending single-String error newtype site; delete it from the pending list in scripts/rust-source-policy.mjs.",
+    ],
+  );
+});
+
+test("the pending direct-SQLite and error-newtype lists name only non-owner production files", () => {
+  for (const file of PENDING_DIRECT_SQLITE_FILES) {
+    assert.ok(
+      ![...SQLITE_OWNER_CRATES].some((owner) => file.startsWith(`${owner}/`)),
+      file,
+    );
+  }
+  assert.ok(PENDING_DIRECT_SQLITE_FILES.size <= 21);
+  assert.ok(PENDING_STRING_ERROR_NEWTYPE_FILES.size <= 2);
+});
+
+function targetMetadata(packages) {
+  return {
+    workspace_members: packages
+      .filter((pkg) => pkg.member !== false)
+      .map((pkg) => pkg.name),
+    packages: packages.map((pkg) => ({
+      id: pkg.name,
+      name: pkg.name,
+      manifest_path: `/repo/crates/${pkg.name}/Cargo.toml`,
+      targets: [
+        { name: pkg.lib ?? pkg.name.replaceAll("-", "_"), kind: ["lib"] },
+      ],
+      dependencies: pkg.dependencies ?? [],
+    })),
+  };
+}
+
+function targetDep(name, target, extra = {}) {
+  return { name, target, kind: null, optional: false, rename: null, ...extra };
+}
+
+test("targetDependencyErrors requires every target-table dependency to be named in member sources", () => {
+  const meta = targetMetadata([
+    {
+      name: "sage-demo",
+      dependencies: [
+        targetDep("libc", "cfg(unix)"),
+        targetDep("windows-sys", "cfg(windows)"),
+        targetDep("gdkwayland-sys", 'cfg(target_os = "linux")'),
+        targetDep("objc2", 'cfg(target_os = "macos")'),
+        targetDep("uuid", "cfg(windows)", { kind: "dev" }),
+        targetDep("cc", "cfg(windows)", { kind: "build" }),
+        targetDep("serde", null),
+        targetDep("windows-core", "cfg(windows)"),
+      ],
+    },
+    { name: "libc", member: false },
+    { name: "windows-sys", member: false },
+    { name: "gdkwayland-sys", member: false, lib: "gdk_wayland_sys" },
+    { name: "objc2", member: false },
+    { name: "uuid", member: false },
+    { name: "windows-core", member: false },
+  ]);
+  const sources = [
+    "use libc::pid_t;",
+    "fn a() { gdk_wayland_sys::gdk_wayland_display_get_type(); }",
+    '// objc2::rc::Retained is unused\nconst S: &str = "uuid::Uuid";',
+    "fn b() { windows_sys::Win32::Foundation::CloseHandle(0); }",
+  ];
+  const allowlist = new Map([
+    ["sage-demo windows-core", "macro expansion"],
+    ["sage-gone windows-core", "stale"],
+  ]);
+  assert.deepEqual(
+    targetDependencyErrors(meta, () => sources, allowlist),
+    [
+      'sage-demo declares normal target dependency objc2 (cfg(target_os = "macos")) but none of its Rust sources names objc2; remove it or add a reviewed TARGET_DEPENDENCY_ALLOWLIST entry.',
+      "sage-demo declares dev target dependency uuid (cfg(windows)) but none of its Rust sources names uuid; remove it or add a reviewed TARGET_DEPENDENCY_ALLOWLIST entry.",
+      'TARGET_DEPENDENCY_ALLOWLIST entry "sage-gone windows-core" no longer matches a target dependency; delete it.',
+    ],
+  );
+});
+
+test("targetDependencyErrors accepts the current workspace manifests", () => {
+  const metadata = JSON.parse(
+    execFileSync(
+      "cargo",
+      ["metadata", "--format-version", "1", "--all-features", "--locked"],
+      { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+    ),
+  );
+  assert.deepEqual(targetDependencyErrors(metadata, readMemberRustSources), []);
 });

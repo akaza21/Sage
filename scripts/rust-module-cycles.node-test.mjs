@@ -2,11 +2,15 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  CYCLE_SCAN_TARGETS,
   buildWorkspaceBaseline,
+  cargoModulesArgsForCrate,
+  collectWorkspaceCycles,
   compareCycleBaseline,
   compareWorkspaceCycles,
   discoverWorkspaceLibCrates,
   findTwoWayModuleCycles,
+  unionTargetPairs,
 } from "./rust-module-cycles.mjs";
 
 function dot(nodes, edges) {
@@ -277,4 +281,159 @@ test("compareWorkspaceCycles catches a new pair in any crate even when another c
   assert.equal(newCyclic.failed, true);
   assert.equal(newCyclic.totalExceeded, true);
   assert.equal(newCyclic.crateResults["sage-new"].exceeded, true);
+});
+
+test("the default scan covers both shipped Linux and Windows targets", () => {
+  assert.deepEqual([...CYCLE_SCAN_TARGETS].sort(), [
+    "x86_64-pc-windows-msvc",
+    "x86_64-unknown-linux-gnu",
+  ]);
+  const args = cargoModulesArgsForCrate("sage-core", "x86_64-pc-windows-msvc");
+  const targetIndex = args.indexOf("--target");
+  assert.equal(args[targetIndex + 1], "x86_64-pc-windows-msvc");
+  assert.equal(args.filter((arg) => arg === "--target").length, 1);
+  assert.throws(() => cargoModulesArgsForCrate("sage-core", ""), /--target/u);
+});
+
+test("unionTargetPairs merges per-target pairs once in canonical order", () => {
+  assert.deepEqual(
+    unionTargetPairs({
+      "x86_64-unknown-linux-gnu": ["c <-> d", "a <-> b"],
+      "x86_64-pc-windows-msvc": ["a <-> b", "w <-> x"],
+    }),
+    ["a <-> b", "c <-> d", "w <-> x"],
+  );
+  assert.deepEqual(unionTargetPairs({}), []);
+});
+
+const WINDOWS_MODULES = [
+  ["sage_core", "crate"],
+  ["sage_core::shared", "pub mod"],
+  ["sage_core::unix_only", "mod"],
+  ["sage_core::windows_only", "mod"],
+  ["sage_core::job", "mod"],
+];
+
+function targetGraphs() {
+  return {
+    "sage-core": {
+      "x86_64-unknown-linux-gnu": dot(WINDOWS_MODULES, [
+        ["sage_core::shared", "sage_core::unix_only"],
+        ["sage_core::unix_only", "sage_core::shared"],
+      ]),
+      "x86_64-pc-windows-msvc": dot(WINDOWS_MODULES, [
+        ["sage_core::shared", "sage_core::windows_only"],
+        ["sage_core::windows_only", "sage_core::shared"],
+        ["sage_core::job", "sage_core::windows_only"],
+      ]),
+    },
+    "sage-db": {
+      "x86_64-unknown-linux-gnu": dot([["sage_db", "crate"]], []),
+      "x86_64-pc-windows-msvc": dot([["sage_db", "crate"]], []),
+    },
+  };
+}
+
+test("collectWorkspaceCycles unions Linux-only and Windows-only cycles per crate", () => {
+  const graphs = targetGraphs();
+  const calls = [];
+  const current = collectWorkspaceCycles(
+    ["sage-core", "sage-db"],
+    (crateName, target) => {
+      calls.push(`${crateName}@${target}`);
+      return graphs[crateName][target];
+    },
+  );
+  assert.deepEqual(current, {
+    "sage-core": [
+      "sage_core::shared <-> sage_core::unix_only",
+      "sage_core::shared <-> sage_core::windows_only",
+    ],
+    "sage-db": [],
+  });
+  assert.deepEqual(calls.sort(), [
+    "sage-core@x86_64-pc-windows-msvc",
+    "sage-core@x86_64-unknown-linux-gnu",
+    "sage-db@x86_64-pc-windows-msvc",
+    "sage-db@x86_64-unknown-linux-gnu",
+  ]);
+});
+
+test("collectWorkspaceCycles fails closed when a target scan fails or no target is set", () => {
+  assert.throws(
+    () =>
+      collectWorkspaceCycles(["sage-core"], (_crate, target) => {
+        if (target === "x86_64-pc-windows-msvc") {
+          throw new Error("cargo modules failed");
+        }
+        return dot(WINDOWS_MODULES, []);
+      }),
+    /cargo modules failed/u,
+  );
+  assert.throws(
+    () => collectWorkspaceCycles(["sage-core"], () => "", []),
+    /no scan targets/u,
+  );
+});
+
+test("a Windows-only regression fails the per-crate baseline even when Linux is unchanged", () => {
+  const graphs = targetGraphs();
+  const baseline = buildWorkspaceBaseline(
+    collectWorkspaceCycles(
+      ["sage-core", "sage-db"],
+      (crateName, target) => graphs[crateName][target],
+    ),
+  );
+  assert.equal(baseline.crates["sage-core"].count, 2);
+
+  graphs["sage-core"]["x86_64-pc-windows-msvc"] = dot(WINDOWS_MODULES, [
+    ["sage_core::shared", "sage_core::windows_only"],
+    ["sage_core::windows_only", "sage_core::shared"],
+    ["sage_core::job", "sage_core::windows_only"],
+    ["sage_core::windows_only", "sage_core::job"],
+  ]);
+  const regressed = compareWorkspaceCycles(
+    collectWorkspaceCycles(
+      ["sage-core", "sage-db"],
+      (crateName, target) => graphs[crateName][target],
+    ),
+    baseline,
+  );
+  assert.equal(regressed.failed, true);
+  assert.deepEqual(regressed.crateResults["sage-core"].added, [
+    "sage_core::job <-> sage_core::windows_only",
+  ]);
+  assert.equal(regressed.crateResults["sage-core"].exceeded, true);
+  assert.equal(regressed.crateResults["sage-db"].exceeded, false);
+});
+
+test("a pair present on both targets counts once, so a single-host scan reads as stale", () => {
+  const shared = dot(WINDOWS_MODULES, [
+    ["sage_core::shared", "sage_core::job"],
+    ["sage_core::job", "sage_core::shared"],
+  ]);
+  const bothTargets = collectWorkspaceCycles(["sage-core"], () => shared);
+  assert.deepEqual(bothTargets["sage-core"], [
+    "sage_core::job <-> sage_core::shared",
+  ]);
+
+  const graphs = targetGraphs();
+  const baseline = buildWorkspaceBaseline(
+    collectWorkspaceCycles(
+      ["sage-core"],
+      (crateName, target) => graphs[crateName][target],
+    ),
+  );
+  const linuxOnly = compareWorkspaceCycles(
+    collectWorkspaceCycles(
+      ["sage-core"],
+      (crateName, target) => graphs[crateName][target],
+      ["x86_64-unknown-linux-gnu"],
+    ),
+    baseline,
+  );
+  assert.equal(linuxOnly.failed, true);
+  assert.deepEqual(linuxOnly.crateResults["sage-core"].resolved, [
+    "sage_core::shared <-> sage_core::windows_only",
+  ]);
 });

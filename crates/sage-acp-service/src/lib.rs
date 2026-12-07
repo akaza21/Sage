@@ -5,8 +5,6 @@ pub(crate) mod bindings;
 pub mod chat_queue;
 pub mod delegation;
 pub(crate) mod error;
-#[cfg(feature = "fixture")]
-pub(crate) mod fixture;
 pub mod ipc;
 pub mod prompt_mentions;
 pub mod service;

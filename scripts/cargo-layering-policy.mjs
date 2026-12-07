@@ -5,33 +5,141 @@
 
 const SHELL_CRATE = "sage";
 const TEST_FIXTURES_CRATE = "sage-test-fixtures";
-const RUNTIME_CRATE = "sage-acp-runtime";
-const WORKBENCH_STORE_CRATE = "sage-workbench-store";
+const TEST_SUPPORT_CRATE = "sage-test-support";
 const NO_DIRECT_SQL_CRATES = new Set([
   SHELL_CRATE,
-  RUNTIME_CRATE,
+  "sage-acp-runtime",
   "sage-acp-service",
 ]);
 const BINDING_PREFIX = "sage-binding-";
-const BINDING_FORBIDDEN_UPWARD = new Set([
+const STORE_CRATES = new Set(["sage-acp-store", "sage-workbench-store"]);
+
+// The docs/architecture.md section 7 layer table. Every workspace member must
+// be listed here; a normal dependency may only point to the same or a lower
+// layer, minus the sideways and downward edges in forbiddenLayerEdgeError.
+export const CRATE_LAYERS = Object.freeze({
+  "sage-core": 0,
+  "sage-process": 0,
+  "sage-acp-protocol": 1,
+  "sage-db": 1,
+  "sage-domain": 1,
+  "sage-workspace": 1,
+  "sage-workspace-notify": 1,
+  "sage-git": 1,
+  "sage-images": 1,
+  "sage-voice": 1,
+  "sage-project": 1,
+  "sage-resource-monitor": 1,
+  "sage-acp-core": 2,
+  "sage-acp-store": 3,
+  "sage-workbench-store": 3,
+  "sage-binding-claude": 3,
+  "sage-binding-pi": 3,
+  "sage-binding-acp": 3,
+  "sage-binding-codex": 3,
+  "sage-acp-runtime": 4,
+  "sage-acp-service": 5,
+  "sage-browser": 5,
+  "sage-dev-bridge": 5,
+  sage: 6,
+});
+
+// Dev / feature-gated crates sit outside the layer stack. Each entry is the
+// highest layer its own normal dependencies may reach; edges into them are
+// admitted only as optional dependencies (see devCrateEdgeError).
+export const DEV_CRATE_CEILINGS = Object.freeze({
+  [TEST_SUPPORT_CRATE]: 0,
+  [TEST_FIXTURES_CRATE]: 2,
+});
+
+// Documented exception: sage-git's own optional `test-support` feature.
+const OPTIONAL_TEST_SUPPORT_DEPENDENTS = new Set(["sage-git"]);
+
+const BROWSER_FORBIDDEN = new Set([
+  "sage-acp-runtime",
   "sage-acp-store",
-  "sage-workbench-store",
-  "sage-acp-runtime",
   "sage-acp-service",
-  "sage-browser",
-  "sage-dev-bridge",
 ]);
-const RUNTIME_FORBIDDEN_UPWARD = new Set([
-  "sage-acp-service",
-  "sage-browser",
-  "sage-dev-bridge",
-]);
-const STORE_FORBIDDEN_UPWARD = new Set([
-  "sage-acp-runtime",
-  "sage-acp-service",
-  "sage-browser",
-  "sage-dev-bridge",
-]);
+
+function isBinding(name) {
+  return name.startsWith(BINDING_PREFIX);
+}
+
+// Same-layer or downward edges that the layer order alone would admit.
+function forbiddenLayerEdgeError(from, to) {
+  if (from === SHELL_CRATE && isBinding(to)) {
+    return `${from} may not depend directly on binding crate ${to} (route through sage-acp-service).`;
+  }
+  if (isBinding(from) && isBinding(to)) {
+    return `${from} may not depend on sibling binding crate ${to}.`;
+  }
+  if (isBinding(from) && STORE_CRATES.has(to)) {
+    return `${from} may not depend sideways on store crate ${to}.`;
+  }
+  if (from === "sage-acp-runtime" && isBinding(to)) {
+    return `${from} may not depend on binding crate ${to}.`;
+  }
+  if (STORE_CRATES.has(from) && isBinding(to)) {
+    return `${from} may not depend on binding crate ${to}.`;
+  }
+  if (from === "sage-acp-store" && to === "sage-workbench-store") {
+    return `${from} may not depend on ${to} (sage-workbench-store depends on sage-acp-store).`;
+  }
+  if (from === "sage-browser" && (isBinding(to) || BROWSER_FORBIDDEN.has(to))) {
+    return `sage-browser may not depend on ${to}.`;
+  }
+  return null;
+}
+
+function devCrateEdgeError(from, dep) {
+  if (dep.name === TEST_FIXTURES_CRATE && !dep.optional) {
+    return `${from} may not take a non-optional normal dependency on ${TEST_FIXTURES_CRATE}.`;
+  }
+  if (
+    dep.name === TEST_SUPPORT_CRATE &&
+    !(dep.optional && OPTIONAL_TEST_SUPPORT_DEPENDENTS.has(from))
+  ) {
+    return `${from} may not take a normal dependency on ${TEST_SUPPORT_CRATE} (only sage-git's optional test-support feature may).`;
+  }
+  return null;
+}
+
+function layerOf(name) {
+  if (Object.hasOwn(CRATE_LAYERS, name)) return CRATE_LAYERS[name];
+  if (Object.hasOwn(DEV_CRATE_CEILINGS, name)) return DEV_CRATE_CEILINGS[name];
+  return null;
+}
+
+function isListed(name) {
+  return (
+    Object.hasOwn(CRATE_LAYERS, name) || Object.hasOwn(DEV_CRATE_CEILINGS, name)
+  );
+}
+
+function layerEdgeErrors(pkgName, dep, allowedTemporaryEdges) {
+  if (dep.name === pkgName || !isListed(pkgName) || !isListed(dep.name)) {
+    return [];
+  }
+  const devError = devCrateEdgeError(pkgName, dep);
+  if (devError) return [devError];
+  if (Object.hasOwn(DEV_CRATE_CEILINGS, dep.name)) return [];
+  const edge = `${pkgName} -> ${dep.name}`;
+  if (allowedTemporaryEdges.has(edge)) return [];
+  const fromLayer = layerOf(pkgName);
+  const toLayer = layerOf(dep.name);
+  if (toLayer > fromLayer) {
+    if (dep.name === SHELL_CRATE) {
+      return [
+        `${pkgName} may not depend on the app shell crate ${SHELL_CRATE}.`,
+      ];
+    }
+    return [
+      `${pkgName} (L${fromLayer}) may not depend upward on ${dep.name} (L${toLayer}).`,
+    ];
+  }
+  const forbidden = forbiddenLayerEdgeError(pkgName, dep.name);
+  return forbidden ? [forbidden] : [];
+}
 
 export const ALLOWED_TEMPORARY_LAYER_EDGES = new Set();
 
@@ -100,17 +208,18 @@ export function workspaceLayeringErrors(
   const errors = [];
 
   for (const pkg of memberPackages) {
+    if (!isListed(pkg.name)) {
+      errors.push(
+        `${pkg.name} is not listed in the docs/architecture.md section 7 layer table (add it to CRATE_LAYERS in scripts/cargo-layering-policy.mjs).`,
+      );
+    }
     const normalDeps = (pkg.dependencies ?? []).filter(
       (dep) => dep.kind === null,
     );
     const directTauriHits = new Set();
 
     for (const dep of normalDeps) {
-      if (dep.name === TEST_FIXTURES_CRATE && !dep.optional) {
-        errors.push(
-          `${pkg.name} may not take a non-optional normal dependency on ${TEST_FIXTURES_CRATE}.`,
-        );
-      }
+      errors.push(...layerEdgeErrors(pkg.name, dep, allowedTemporaryEdges));
 
       if (
         NO_DIRECT_SQL_CRATES.has(pkg.name) &&
@@ -122,67 +231,11 @@ export function workspaceLayeringErrors(
         );
       }
 
-      if (pkg.name === SHELL_CRATE) {
-        if (dep.name.startsWith(BINDING_PREFIX)) {
-          errors.push(
-            `${pkg.name} may not depend directly on binding crate ${dep.name} (route through sage-acp-service).`,
-          );
-        }
-      } else {
-        if (dep.name === SHELL_CRATE) {
-          errors.push(
-            `${pkg.name} may not depend on the app shell crate ${SHELL_CRATE}.`,
-          );
-        }
-        if (isForbiddenTauriStackCrate(dep.name)) {
-          directTauriHits.add(dep.name);
-          errors.push(
-            `${pkg.name} may not depend on Tauri/webview crate ${dep.name} (only ${SHELL_CRATE} may).`,
-          );
-        }
-      }
-
-      if (pkg.name.startsWith(BINDING_PREFIX)) {
-        if (dep.name.startsWith(BINDING_PREFIX) && dep.name !== pkg.name) {
-          errors.push(
-            `${pkg.name} may not depend on sibling binding crate ${dep.name}.`,
-          );
-        }
-        if (BINDING_FORBIDDEN_UPWARD.has(dep.name)) {
-          const edge = `${pkg.name} -> ${dep.name}`;
-          if (!allowedTemporaryEdges.has(edge)) {
-            errors.push(`${pkg.name} may not depend upward on ${dep.name}.`);
-          }
-        }
-      }
-
-      if (pkg.name === RUNTIME_CRATE) {
-        if (dep.name.startsWith(BINDING_PREFIX)) {
-          errors.push(
-            `${pkg.name} may not depend on binding crate ${dep.name}.`,
-          );
-        }
-        if (RUNTIME_FORBIDDEN_UPWARD.has(dep.name)) {
-          errors.push(`${pkg.name} may not depend upward on ${dep.name}.`);
-        }
-      }
-
-      if (pkg.name === WORKBENCH_STORE_CRATE) {
-        if (dep.name.startsWith(BINDING_PREFIX)) {
-          errors.push(
-            `${pkg.name} may not depend on binding crate ${dep.name}.`,
-          );
-        }
-        if (STORE_FORBIDDEN_UPWARD.has(dep.name)) {
-          errors.push(`${pkg.name} may not depend upward on ${dep.name}.`);
-        }
-      }
-
-      if (pkg.name === "sage-browser" && dep.name === "sage-acp-service") {
-        const edge = `${pkg.name} -> ${dep.name}`;
-        if (!allowedTemporaryEdges.has(edge)) {
-          errors.push("sage-browser may not depend on sage-acp-service.");
-        }
+      if (pkg.name !== SHELL_CRATE && isForbiddenTauriStackCrate(dep.name)) {
+        directTauriHits.add(dep.name);
+        errors.push(
+          `${pkg.name} may not depend on Tauri/webview crate ${dep.name} (only ${SHELL_CRATE} may).`,
+        );
       }
     }
 

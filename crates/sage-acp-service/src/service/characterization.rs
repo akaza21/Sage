@@ -6,7 +6,6 @@ mod types;
 
 use std::sync::{Arc, atomic::AtomicU64};
 
-use crate::fixture::FixtureAdapter;
 use sage_acp_core::{
     characterization_observation::CharacterizationObservationEvent,
     process::{PlatformSupervisor, TreeCapacityPool, monotonic_tick},
@@ -23,6 +22,7 @@ use sage_acp_store::store::{
     ActivateSessionCommand, CloseSessionCommand, PrepareTurnCommand, SessionMutation,
     StartSessionCommand,
 };
+use sage_test_fixtures::FixtureAdapter;
 
 use super::AcpService;
 use observation::ObservedStdin;
