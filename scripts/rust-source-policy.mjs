@@ -160,10 +160,7 @@ export function directSqliteErrors(file, source, testOnly = new Set()) {
 // Production sites another Wave 1 change is removing (W1-C: error newtypes;
 // W1-B: direct SQLite). Each list may only shrink: a listed file that no
 // longer hits fails as stale, so it must be deleted here when the fix lands.
-export const PENDING_STRING_ERROR_NEWTYPE_FILES = new Set([
-  "crates/sage-acp-service/src/error.rs",
-  "crates/sage-browser/src/error.rs",
-]);
+export const PENDING_STRING_ERROR_NEWTYPE_FILES = new Set([]);
 
 export const PENDING_DIRECT_SQLITE_FILES = new Set([]);
 

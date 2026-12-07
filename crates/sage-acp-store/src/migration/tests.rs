@@ -1406,6 +1406,7 @@ fn faux_v7_marker_on_a_v6_schema_is_rejected_without_changing_bytes() {
     assert_eq!(before, file_fingerprint(&directory.database()).unwrap());
 }
 
+#[cfg(windows)]
 fn project_a_name(connection: &Connection) -> String {
     connection
         .query_row(

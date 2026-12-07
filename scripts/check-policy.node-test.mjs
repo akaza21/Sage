@@ -1149,7 +1149,7 @@ test("the pending direct-SQLite and error-newtype lists name only non-owner prod
     );
   }
   assert.ok(PENDING_DIRECT_SQLITE_FILES.size <= 21);
-  assert.ok(PENDING_STRING_ERROR_NEWTYPE_FILES.size <= 2);
+  assert.equal(PENDING_STRING_ERROR_NEWTYPE_FILES.size, 0);
 });
 
 function targetMetadata(packages) {
