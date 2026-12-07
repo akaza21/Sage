@@ -45,41 +45,32 @@ pub(crate) async fn register_native(app: AppHandle, webview: Webview) -> Result<
     webview
         .with_webview(move |platform| {
             let result = (|| {
-                let core = unsafe { platform.controller().CoreWebView2() }
-                    .map_err(|error| error.to_string())?;
-                let mut token = 0;
-                let close_app = app.clone();
-                let close_label = opener.clone();
+                let (mut token, mut close_token) = (0, 0);
+                let (close_app, close_label) = (app.clone(), opener.clone());
+                let new_window =
+                    NewWindowRequestedEventHandler::create(Box::new(move |sender, args| {
+                        if let Some(args) = args {
+                            request(&app, &opener, sender, args);
+                        }
+                        Ok(())
+                    }));
+                let window_close =
+                    WindowCloseRequestedEventHandler::create(Box::new(move |_, _| {
+                        let (app, tab_id) = (close_app.clone(), close_label.clone());
+                        tauri::async_runtime::spawn(async move {
+                            let state = app.state::<BrowserState>();
+                            let _ = lifecycle::close_browser_tab(&app, &state, tab_id).await;
+                        });
+                        Ok(())
+                    }));
+                // SAFETY: `with_webview` runs on the WebView2 UI STA thread with a live controller; out-pointers receive event tokens.
                 unsafe {
-                    core.add_NewWindowRequested(
-                        &NewWindowRequestedEventHandler::create(Box::new(move |sender, args| {
-                            if let Some(args) = args {
-                                request(&app, &opener, sender, args);
-                            }
-                            Ok(())
-                        })),
-                        &mut token,
-                    )
+                    let core = platform.controller().CoreWebView2()?;
+                    core.add_NewWindowRequested(&new_window, &mut token)?;
+                    core.add_WindowCloseRequested(&window_close, &mut close_token)
                 }
-                .map_err(|error| error.to_string())?;
-                let mut close_token = 0;
-                unsafe {
-                    core.add_WindowCloseRequested(
-                        &WindowCloseRequestedEventHandler::create(Box::new(move |_, _| {
-                            let app = close_app.clone();
-                            let tab_id = close_label.clone();
-                            tauri::async_runtime::spawn(async move {
-                                let state = app.state::<BrowserState>();
-                                let _ = lifecycle::close_browser_tab(&app, &state, tab_id).await;
-                            });
-                            Ok(())
-                        })),
-                        &mut close_token,
-                    )
-                }
-                .map_err(|error| error.to_string())
             })();
-            let _ = sender.send(result);
+            let _ = sender.send(result.map_err(|error| error.to_string()));
         })
         .map_err(|error| error.to_string())?;
     receiver
@@ -96,6 +87,7 @@ fn request(
     args: ICoreWebView2NewWindowRequestedEventArgs,
 ) {
     let mut uri = PWSTR::null();
+    // SAFETY: `args` is a live COM event-args interface on the UI STA thread; `CoTaskMemPWSTR` frees `uri` on Ok.
     if let Err(error) = unsafe { args.Uri(&mut uri) } {
         return deny_and_enqueue(app, &args, opener, "", &format!("Uri failed: {error}"));
     }
@@ -116,7 +108,9 @@ fn request(
             .ok_or("opener WebView2 unavailable")?
             .cast()
             .map_err(|error| error.to_string())?;
+        // SAFETY: `core` is a live `ICoreWebView2_2` COM interface on the UI STA thread.
         let environment = unsafe { core.Environment() }.map_err(|error| error.to_string())?;
+        // SAFETY: `args` is live on the UI STA thread and the returned deferral is stored in thread-local `PENDING`.
         let deferral = unsafe { args.GetDeferral() }.map_err(|error| error.to_string())?;
         Ok((environment, deferral))
     })();
@@ -260,9 +254,11 @@ impl NewWindowRequest for NativeRequest {
         webview
             .with_webview(move |platform| {
                 let result = (|| {
+                    // SAFETY: `with_webview` runs on the WebView2 UI STA thread with a live controller.
                     let core = unsafe { platform.controller().CoreWebView2() }
                         .map_err(|e| popup_err(format!("CoreWebView2 failed: {e}")))?;
                     let args = pending_args(id).map_err(PopupSettleError)?;
+                    // SAFETY: `args` and `core` are live apartment-bound COM interfaces on the same UI STA thread before deferral completion.
                     unsafe { args.SetNewWindow(&core) }
                         .map_err(|e| popup_err(format!("SetNewWindow failed: {e}")))
                 })();
@@ -276,6 +272,7 @@ impl NewWindowRequest for NativeRequest {
 
     fn set_handled(&mut self) -> Result<(), PopupSettleError> {
         let args = pending_args(self.id).map_err(PopupSettleError)?;
+        // SAFETY: `args` is live in thread-local `PENDING` on the UI STA thread before deferral completion.
         unsafe { args.SetHandled(true) }.map_err(popup_err)
     }
 
@@ -283,6 +280,7 @@ impl NewWindowRequest for NativeRequest {
         let popup = PENDING
             .with_borrow_mut(|pending| pending.remove(&self.id))
             .ok_or_else(|| popup_err("deferral already completed"))?;
+        // SAFETY: `popup` was removed from thread-local `PENDING`, so its deferral is completed once on the UI STA thread.
         unsafe { popup.deferral.Complete() }.map_err(popup_err)
     }
 }
@@ -326,6 +324,7 @@ fn deny_and_enqueue(
     requested: &str,
     reason: &str,
 ) {
+    // SAFETY: `args` is live on the UI STA thread during the `NewWindowRequested` callback.
     if let Err(error) = unsafe { args.SetHandled(true) } {
         tracing::warn!("browser popup SetHandled failed: {error}");
     }

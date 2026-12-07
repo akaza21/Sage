@@ -30,6 +30,7 @@ pub(in crate::browser::devtools) fn with_scale<R>(
     issue: impl FnOnce(f64) -> Result<R, BrowserFailure>,
 ) -> Result<R, BrowserFailure> {
     let mut native = 0.0;
+    // SAFETY: `controller` is a live COM interface on the UI STA thread and `&mut native` is a valid out-parameter.
     unsafe {
         controller
             .cast::<ICoreWebView2Controller3>()

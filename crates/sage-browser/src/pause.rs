@@ -1,8 +1,3 @@
-#![cfg_attr(
-    not(windows),
-    allow(dead_code, reason = "only the Windows build uses it")
-)]
-
 use std::time::{Duration, Instant};
 
 use super::BrowserFailure;

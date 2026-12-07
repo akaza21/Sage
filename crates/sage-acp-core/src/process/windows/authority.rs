@@ -270,8 +270,8 @@ impl TreeControl {
         process: windows_sys::Win32::Foundation::HANDLE,
     ) -> bool {
         let mut member = 0;
-        // SAFETY: both handles are retained by the diagnostic test and supervisor.
         assert_ne!(
+            // SAFETY: both handles are retained by the diagnostic test and supervisor.
             unsafe {
                 windows_sys::Win32::System::JobObjects::IsProcessInJob(
                     process,

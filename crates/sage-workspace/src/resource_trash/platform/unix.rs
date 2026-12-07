@@ -94,9 +94,9 @@ fn stat_at(parent: &File, name: &CStr) -> std::io::Result<libc::stat> {
     Ok(stat)
 }
 
-#[allow(
+#[expect(
     clippy::unnecessary_cast,
-    reason = "st_dev is a signed 32-bit value on macOS"
+    reason = "st_dev is i32 on macOS while st_dev and st_ino are u64 on Linux"
 )]
 fn stat_identity(stat: libc::stat) -> RootIdentity {
     let mut file_id = [0_u8; 16];

@@ -1,10 +1,9 @@
 use super::*;
 use crate::ProjectionMailbox;
 use sage_acp_core::{
-    adapter::{AdapterCommand, EgressResolution, ResourceMapper},
+    adapter::{AdapterCommand, EgressResolution},
     transport::{Frame, IncrementalFrameDecoder},
 };
-use sage_acp_protocol::intent::{SafeResourceRef, UnavailableResourceReason};
 use sage_binding_codex::{
     CodexRuntime, Platform,
     test_identity::{MANAGED_CODEX_HOME, user_agent},

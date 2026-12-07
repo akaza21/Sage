@@ -13,6 +13,8 @@ fn same_size_rewrite_with_restored_timestamps_has_a_new_digest() {
     let original = fs::File::open(&path).expect("open original");
     let mut basic = FILE_BASIC_INFO::default();
     assert_ne!(
+        // SAFETY: `original` is a live file handle and `basic` is a properly aligned
+        // writable `FILE_BASIC_INFO` buffer of exact size.
         unsafe {
             GetFileInformationByHandleEx(
                 original.as_raw_handle(),
@@ -34,6 +36,8 @@ fn same_size_rewrite_with_restored_timestamps_has_a_new_digest() {
             .open(&path)
             .expect("open changed file");
         assert_ne!(
+            // SAFETY: `changed` is a live writable file handle and `basic` is a valid
+            // initialized `FILE_BASIC_INFO` struct for the duration of the call.
             unsafe {
                 SetFileInformationByHandle(
                     changed.as_raw_handle(),

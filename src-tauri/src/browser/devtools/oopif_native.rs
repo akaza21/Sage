@@ -58,6 +58,7 @@ pub(super) fn event_session_id(
         .cast::<ICoreWebView2DevToolsProtocolEventReceivedEventArgs2>()
         .ok()?;
     let mut raw = PWSTR::null();
+    // SAFETY: `args2` is a live COM event-args interface during the callback; `CoTaskMemPWSTR` frees `raw`.
     unsafe { args2.SessionId(&mut raw) }.ok()?;
     let id = CoTaskMemPWSTR::from(raw).to_string();
     (!id.is_empty() && id.len() <= 256).then_some(id)
@@ -220,6 +221,7 @@ pub(super) fn call_session_async(
 ) {
     let (method_w, params_w) = (cdp::wide(method), cdp::wide(params));
     let Some(session_id) = session_id.filter(|id| !id.is_empty()) else {
+        // SAFETY: `core` is live on the UI STA thread; `method_w` and `params_w` are NUL-terminated UTF-16 buffers live for the call.
         let _ = unsafe {
             core.CallDevToolsProtocolMethod(
                 PCWSTR(method_w.as_ptr()),
@@ -231,6 +233,7 @@ pub(super) fn call_session_async(
     };
     let session_w = cdp::wide(session_id);
     if let Ok(core11) = core.cast::<ICoreWebView2_11>() {
+        // SAFETY: `core11` is live on the UI STA thread; `session_w`, `method_w`, and `params_w` are NUL-terminated UTF-16 buffers live for the call.
         let _ = unsafe {
             core11.CallDevToolsProtocolMethodForSession(
                 PCWSTR(session_w.as_ptr()),
@@ -355,9 +358,11 @@ fn register_probe(
     webview
         .with_webview(move |platform| {
             let registered = (|| {
+                // SAFETY: `with_webview` executes on the WebView2 UI STA thread with a live controller.
                 let core = unsafe { platform.controller().CoreWebView2() }
                     .map_err(|_| BrowserFailure::Unavailable)?;
                 let name = cdp::wide("Target.attachedToTarget");
+                // SAFETY: `core` is live on the UI STA thread and `name` is a NUL-terminated UTF-16 event name.
                 let source =
                     unsafe { core.GetDevToolsProtocolEventReceiver(PCWSTR(name.as_ptr())) }
                         .map_err(|_| BrowserFailure::Unavailable)?;
@@ -365,6 +370,7 @@ fn register_probe(
                     DevToolsProtocolEventReceivedEventHandler::create(Box::new(move |_, args| {
                         if let Some(args) = args {
                             let mut raw = PWSTR::null();
+                            // SAFETY: `args` is a live COM event-args interface during the callback; `CoTaskMemPWSTR` frees `raw`.
                             unsafe { args.ParameterObjectAsJson(&mut raw)? };
                             let payload = CoTaskMemPWSTR::from(raw).to_string();
                             let parent = event_session_id(&args);
@@ -381,6 +387,7 @@ fn register_probe(
                         Ok(())
                     }));
                 let mut token = 0;
+                // SAFETY: `source` is a live COM event receiver on the UI STA thread and `&mut token` receives the registration token.
                 unsafe { source.add_DevToolsProtocolEventReceived(&handler, &mut token) }
                     .map_err(|_| BrowserFailure::Unavailable)?;
                 PROBE_RECEIVERS.with(|map| map.borrow_mut().insert(probe_id, (source, token)));
@@ -404,6 +411,7 @@ fn unregister_probe(webview: &Webview, probe_id: u64) {
         .with_webview(move |_| {
             let removed = PROBE_RECEIVERS.with(|map| map.borrow_mut().remove(&probe_id));
             if let Some((source, token)) = removed {
+                // SAFETY: `source` is an apartment-bound COM receiver accessed on the UI STA thread with its registered `token`.
                 let _ = unsafe { source.remove_DevToolsProtocolEventReceived(token) };
             }
             let _ = sender.send(());

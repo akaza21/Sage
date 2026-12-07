@@ -12,6 +12,7 @@ pub(in crate::browser) fn disable_engine_password_manager(webview: &Webview) -> 
                 // SAFETY: WebView2 calls on the webview's own thread.
                 let settings = unsafe { platform.controller().CoreWebView2()?.Settings()? }
                     .cast::<ICoreWebView2Settings4>()?;
+                // SAFETY: `settings` is a live `ICoreWebView2Settings4` COM interface on the UI STA thread.
                 unsafe {
                     settings.SetIsPasswordAutosaveEnabled(false)?;
                     settings.SetIsGeneralAutofillEnabled(false)

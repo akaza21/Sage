@@ -43,6 +43,7 @@ fn open_folder(folder: &Path) -> Result<(), String> {
         .filter(|path| !path.contains('\0'))
         .ok_or("invalid download destination")?;
     let target = format!("{target}\0").encode_utf16().collect::<Vec<_>>();
+    // SAFETY: `operation` and `target` are NUL-terminated UTF-16 buffers live for the synchronous Win32 call.
     let result = unsafe {
         ShellExecuteW(
             None,

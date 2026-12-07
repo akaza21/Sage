@@ -23,6 +23,7 @@ pub(super) fn register(app: AppHandle, webview: Webview, label: String, core: &I
         Ok(())
     }));
     let mut token = 0;
+    // SAFETY: `version` is a live `ICoreWebView2_15` COM interface on the UI STA thread and `&mut token` receives the event token.
     let _ = unsafe { version.add_FaviconChanged(&changed, &mut token) };
 }
 
@@ -40,6 +41,7 @@ fn request_favicon(app: &AppHandle, webview: &Webview, label: &str, core: &ICore
         return;
     };
     let mut source = PWSTR::null();
+    // SAFETY: `core` is a live COM interface on the UI STA thread; `CoTaskMemPWSTR` frees `source` on Ok.
     if unsafe { core.Source(&mut source) }.is_err() {
         return;
     }
@@ -86,6 +88,7 @@ fn request_favicon(app: &AppHandle, webview: &Webview, label: &str, core: &ICore
         }
         Ok(())
     }));
+    // SAFETY: `version` is a live `ICoreWebView2_15` COM interface on the UI STA thread and `completed` is a valid COM handler.
     let _ = unsafe { version.GetFavicon(COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG, &completed) };
 }
 
@@ -94,6 +97,7 @@ fn read_bounded(stream: &IStream) -> Option<Vec<u8>> {
     let mut chunk = [0u8; 4096];
     loop {
         let mut read = 0;
+        // SAFETY: `stream` is a live COM `IStream` provided by the favicon callback; `chunk` has `chunk.len()` writable bytes and `&mut read` is valid.
         unsafe {
             stream.Read(
                 chunk.as_mut_ptr().cast(),

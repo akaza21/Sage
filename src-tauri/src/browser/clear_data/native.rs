@@ -31,16 +31,19 @@ pub(super) fn clear_profile(webview: &Webview) -> Result<ClearProfileOutcome, St
         .with_webview(move |platform| {
             let callback_sender = sender.clone();
             let result = (|| {
-                let core = unsafe { platform.controller().CoreWebView2() }?;
-                let profile = unsafe { core.cast::<ICoreWebView2_13>()?.Profile()? }
-                    .cast::<ICoreWebView2Profile2>()?;
+                let handler = ClearBrowsingDataCompletedHandler::create(Box::new(move |status| {
+                    let _ = callback_sender.send(status.map_err(|e| e.to_string()));
+                    Ok(())
+                }));
+                // SAFETY: `with_webview` runs on the WebView2 UI STA thread with a live controller; `handler` stays ref-counted until invoked or released.
                 unsafe {
-                    profile.ClearBrowsingDataAll(&ClearBrowsingDataCompletedHandler::create(
-                        Box::new(move |status| {
-                            let _ = callback_sender.send(status.map_err(|e| e.to_string()));
-                            Ok(())
-                        }),
-                    ))
+                    let profile = platform
+                        .controller()
+                        .CoreWebView2()?
+                        .cast::<ICoreWebView2_13>()?
+                        .Profile()?
+                        .cast::<ICoreWebView2Profile2>()?;
+                    profile.ClearBrowsingDataAll(&handler)
                 }
             })();
             if let Err(error) = result {

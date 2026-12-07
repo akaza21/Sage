@@ -183,7 +183,7 @@ impl SessionTreeLease {
             .await
     }
 
-    #[allow(clippy::result_large_err, reason = "Err returns owned recovery state")]
+    #[expect(clippy::result_large_err, reason = "Err returns owned recovery state")]
     pub fn abort_activation_after_zero_process_blocking_retained(
         &mut self,
         command: sage_acp_store::store::AbortActivationCommand,

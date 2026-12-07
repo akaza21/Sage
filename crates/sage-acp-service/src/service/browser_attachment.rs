@@ -1,8 +1,3 @@
-#![cfg_attr(
-    not(windows),
-    allow(dead_code, reason = "the in-app browser runtime is WebView2-only")
-)]
-
 use crate::{
     error::{AcpHostError, BrowserAttachmentError},
     service::browser_permission::BrowserPermissionOwner,

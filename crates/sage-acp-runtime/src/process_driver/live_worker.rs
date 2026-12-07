@@ -84,7 +84,7 @@ where
     Recovery(Box<FirstTurnWorkerRecovery<A, R, T, C>>),
 }
 
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "spells out the generic driver types used only at this site"
 )]

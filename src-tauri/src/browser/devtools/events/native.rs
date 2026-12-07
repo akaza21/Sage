@@ -34,6 +34,7 @@ pub(in crate::browser::devtools) fn attach(
     webview
         .with_webview(move |platform| {
             let result = (|| {
+                // SAFETY: `with_webview` executes on the WebView2 UI STA thread with a live controller.
                 let core = unsafe { platform.controller().CoreWebView2() }
                     .map_err(|_| BrowserFailure::Unavailable)?;
                 let install = || {
@@ -45,6 +46,7 @@ pub(in crate::browser::devtools) fn attach(
                             initial,
                             |event, rings| {
                                 let wide = event.encode_utf16().chain(Some(0)).collect::<Vec<_>>();
+                                // SAFETY: `core` is live on the UI STA thread and `wide` is a NUL-terminated UTF-16 name.
                                 let source = unsafe {
                                     core.GetDevToolsProtocolEventReceiver(PCWSTR(wide.as_ptr()))
                                 }
@@ -53,6 +55,7 @@ pub(in crate::browser::devtools) fn attach(
                                     Box::new(move |_core, args| {
                                         if let Some(args) = args {
                                             let mut raw = PWSTR::null();
+                                            // SAFETY: `args` is a live COM event-args pointer during the callback and `&mut raw` receives a CoTaskMem string freed by `CoTaskMemPWSTR`.
                                             unsafe { args.ParameterObjectAsJson(&mut raw)? };
                                             ingest(
                                                 &rings,
@@ -64,6 +67,7 @@ pub(in crate::browser::devtools) fn attach(
                                     }),
                                 );
                                 let mut token = 0;
+                                // SAFETY: `source` is a live COM event receiver on the UI STA thread, `handler` is valid, and `&mut token` receives the registration token.
                                 unsafe {
                                     source.add_DevToolsProtocolEventReceived(&handler, &mut token)
                                 }
@@ -84,6 +88,7 @@ pub(in crate::browser::devtools) fn attach(
                             );
                             let method = method.encode_utf16().chain(Some(0)).collect::<Vec<_>>();
                             let params = [b'{' as u16, b'}' as u16, 0];
+                            // SAFETY: `core` is live on the UI STA thread; `method` and `params` are NUL-terminated UTF-16 buffers live for the call.
                             if unsafe {
                                 core.CallDevToolsProtocolMethod(
                                     PCWSTR(method.as_ptr()),
@@ -121,9 +126,11 @@ pub(in crate::browser::devtools) fn attach(
             if let Err(unsent) = sender.send(result)
                 && let Ok(lease) = unsent.0
                 && !lease.existing
-                && let Ok(core) = unsafe { platform.controller().CoreWebView2() }
             {
-                teardown(&label, &lease.rings, &core);
+                // SAFETY: `with_webview` executes on the WebView2 UI STA thread with a live controller.
+                if let Ok(core) = unsafe { platform.controller().CoreWebView2() } {
+                    teardown(&label, &lease.rings, &core);
+                }
             }
         })
         .map_err(|_| BrowserFailure::Unavailable)?;
@@ -199,6 +206,7 @@ pub(in crate::browser::devtools) fn suspend(webview: &Webview, rings: Arc<Mutex<
     }
     let label = webview.label().to_owned();
     let _ = webview.with_webview(move |platform| {
+        // SAFETY: `with_webview` executes on the WebView2 UI STA thread with a live controller.
         if let Ok(core) = unsafe { platform.controller().CoreWebView2() } {
             teardown(&label, &rings, &core);
         }
@@ -230,6 +238,7 @@ struct NativeSubscription {
 
 impl Subscription for NativeSubscription {
     fn unregister(&self) {
+        // SAFETY: `self.source` is an apartment-bound COM receiver accessed on the UI STA thread where `self.token` was registered.
         let _ = unsafe { self.source.remove_DevToolsProtocolEventReceived(self.token) };
     }
 }

@@ -19,11 +19,13 @@ pub(super) fn deadline_reached(armed_at: Instant, now: Instant) -> bool {
 
 pub(super) fn arm() -> Option<(usize, Instant)> {
     let armed_at = Instant::now();
-    accepted_timer_id(unsafe { SetTimer(None, 0, PICKER_TIMEOUT.as_millis() as u32, Some(expire)) })
-        .map(|timer_id| (timer_id, armed_at))
+    // SAFETY: called on the UI STA thread with a static `extern "system"` callback (`expire`) and null HWND.
+    let timer_id = unsafe { SetTimer(None, 0, PICKER_TIMEOUT.as_millis() as u32, Some(expire)) };
+    accepted_timer_id(timer_id).map(|timer_id| (timer_id, armed_at))
 }
 
 pub(super) fn disarm(timer_id: usize) {
+    // SAFETY: `timer_id` was returned by `SetTimer(None, ...)` on this same UI STA thread.
     let _ = unsafe { KillTimer(None, timer_id) };
 }
 

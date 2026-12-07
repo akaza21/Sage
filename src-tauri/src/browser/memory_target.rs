@@ -18,6 +18,7 @@ pub(super) fn keep_less(webview: &tauri::Webview, hidden: bool) {
         COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
     };
     let _ = webview.with_webview(move |platform| {
+        // SAFETY: `with_webview` runs on the WebView2 UI STA thread with a live controller.
         let _ = unsafe {
             platform
                 .controller()
@@ -40,6 +41,7 @@ pub(super) fn try_suspend(webview: &tauri::Webview) {
     use windows_core::Interface;
 
     let _ = webview.with_webview(move |platform| {
+        // SAFETY: `with_webview` runs on the WebView2 UI STA thread with a live controller; the COM handler is ref-counted by WebView2.
         let _ = unsafe {
             platform
                 .controller()
@@ -63,6 +65,7 @@ pub(super) fn resume(webview: &tauri::Webview) {
     use windows_core::Interface;
 
     let _ = webview.with_webview(move |platform| {
+        // SAFETY: `with_webview` runs on the WebView2 UI STA thread with a live controller.
         let _ = unsafe {
             platform
                 .controller()

@@ -19,7 +19,7 @@ pub(super) fn map_write(error: &PreparedWriteError) -> HostError {
     }
 }
 
-#[allow(
+#[expect(
     clippy::boxed_local,
     clippy::type_complexity,
     reason = "forwards the caller's boxed failure and spells out its generic driver types"
@@ -48,7 +48,7 @@ where
     FirstTurnWorkerState::Active(Box::new(active))
 }
 
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "spells out the generic driver types used only at this site"
 )]
@@ -92,7 +92,7 @@ where
     }
 }
 
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "spells out the generic driver types used only at this site"
 )]

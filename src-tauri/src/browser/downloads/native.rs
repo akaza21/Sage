@@ -73,10 +73,12 @@ pub(crate) async fn register_native(app: AppHandle, webview: Webview) -> Result<
     webview
         .with_webview(move |platform| {
             let result: Result<(), String> = (|| {
+                // SAFETY: `with_webview` executes on the WebView2 UI STA thread with a live controller.
                 let core = unsafe { platform.controller().CoreWebView2() }
                     .map_err(|error| error.to_string())?;
                 let core: ICoreWebView2_4 = core.cast().map_err(|error| error.to_string())?;
                 let mut token = 0;
+                // SAFETY: `core` is a live `ICoreWebView2_4` on the UI STA thread and `&mut token` receives the registration token.
                 unsafe {
                     core.add_DownloadStarting(
                         &DownloadStartingEventHandler::create(Box::new(move |_, args| {
@@ -98,6 +100,14 @@ pub(crate) async fn register_native(app: AppHandle, webview: Webview) -> Result<
         .map_err(|error| error.to_string())?
 }
 
+fn cancel_download(args: &ICoreWebView2DownloadStartingEventArgs) -> windows_core::Result<()> {
+    // SAFETY: `args` is live on the UI STA thread during the `DownloadStarting` callback.
+    unsafe {
+        args.SetCancel(true)?;
+        args.SetHandled(true)
+    }
+}
+
 fn start_download(
     app: &AppHandle,
     webview: &Webview,
@@ -105,29 +115,29 @@ fn start_download(
     args: ICoreWebView2DownloadStartingEventArgs,
 ) -> windows_core::Result<()> {
     let prepared = (|| {
-        let operation = unsafe { args.DownloadOperation()? };
-        let mut source = PWSTR::null();
-        unsafe { operation.Uri(&mut source)? };
-        let source = CoTaskMemPWSTR::from(source).to_string();
-        let mut suggested = PWSTR::null();
-        unsafe { args.ResultFilePath(&mut suggested)? };
-        let mut mime = PWSTR::null();
-        let mime = unsafe { operation.MimeType(&mut mime) }
-            .ok()
-            .map(|()| CoTaskMemPWSTR::from(mime).to_string())
-            .filter(|mime| !mime.is_empty());
-        Ok::<_, windows_core::Error>((
-            operation,
-            source,
-            CoTaskMemPWSTR::from(suggested).to_string(),
-            mime,
-        ))
+        // SAFETY: `args` and `operation` are live WebView2 COM objects on the UI STA thread; each `CoTaskMemPWSTR` frees its out-string immediately.
+        let (operation, source, suggested, mime) = unsafe {
+            let operation = args.DownloadOperation()?;
+            let mut source = PWSTR::null();
+            operation.Uri(&mut source)?;
+            let source = CoTaskMemPWSTR::from(source).to_string();
+            let mut suggested = PWSTR::null();
+            args.ResultFilePath(&mut suggested)?;
+            let suggested = CoTaskMemPWSTR::from(suggested).to_string();
+            let mut mime = PWSTR::null();
+            let mime = operation
+                .MimeType(&mut mime)
+                .ok()
+                .map(|()| CoTaskMemPWSTR::from(mime).to_string())
+                .filter(|mime| !mime.is_empty());
+            (operation, source, suggested, mime)
+        };
+        Ok::<_, windows_core::Error>((operation, source, suggested, mime))
     })();
     let (operation, source, suggested, mime) = match prepared {
         Ok(prepared) => prepared,
         Err(error) => {
-            let _ = unsafe { args.SetCancel(true) };
-            let _ = unsafe { args.SetHandled(true) };
+            let _ = cancel_download(&args);
             return Err(error);
         }
     };
@@ -148,22 +158,17 @@ fn start_download(
         .ok()
         .and_then(|mut registry| registry.begin(tab_id, &source, &file_name).ok());
     let Some(id) = id else {
-        unsafe {
-            args.SetCancel(true)?;
-            args.SetHandled(true)?;
-        }
+        cancel_download(&args)?;
         return Ok(());
     };
+    // SAFETY: `args` is live on the UI STA thread and the returned deferral is stored in thread-local `PENDING`.
     let deferral = match unsafe { args.GetDeferral() } {
         Ok(deferral) => deferral,
         Err(error) => {
             if let Ok(mut registry) = app.state::<BrowserState>().downloads.lock() {
                 registry.settle(id, "error");
             }
-            unsafe {
-                args.SetCancel(true)?;
-                args.SetHandled(true)?;
-            }
+            cancel_download(&args)?;
             emit_views(app, tab_id);
             return Err(error);
         }
@@ -172,9 +177,12 @@ fn start_download(
         if let Ok(mut registry) = app.state::<BrowserState>().downloads.lock() {
             registry.settle(id, "error");
         }
-        let _ = unsafe { args.SetCancel(true) };
-        let _ = unsafe { operation.Cancel() };
-        let _ = unsafe { deferral.Complete() };
+        // SAFETY: `args`, `operation`, and `deferral` are live COM interfaces on the UI STA thread; `deferral` is completed once here.
+        unsafe {
+            let _ = args.SetCancel(true);
+            let _ = operation.Cancel();
+            let _ = deferral.Complete();
+        }
         emit_views(app, tab_id);
         return Err(windows_core::Error::from_win32());
     };
@@ -227,50 +235,49 @@ fn complete_choice(app: &AppHandle, tab_id: &str, id: u64, path: Option<std::pat
                         Instant::now(),
                     )
                 });
+            let mut started = false;
             if allowed {
+                // SAFETY: `pending.args` is live on the UI STA thread before deferral completion and the `HSTRING` lives for the call.
                 let configured = unsafe {
                     pending
                         .args
                         .SetResultFilePath(&HSTRING::from(path_text.as_str()))
+                        .and_then(|()| pending.args.SetHandled(true))
                 }
-                .and_then(|()| unsafe { pending.args.SetHandled(true) })
                 .is_ok();
-                if configured {
-                    if install_progress(app.clone(), tab_id.to_owned(), id, &pending.operation)
+                if configured
+                    && install_progress(app.clone(), tab_id.to_owned(), id, &pending.operation)
                         .is_ok()
-                    {
-                        if let Some(revision) = pending.remember {
-                            choice::remember_choice(app, revision, Path::new(&path_text));
-                        }
-                        ACTIVE.with_borrow_mut(|active| {
-                            active.insert(id, pending.operation);
-                        });
-                    } else {
-                        if let Ok(mut registry) = app.state::<BrowserState>().downloads.lock() {
-                            registry.settle(id, "error");
-                        }
-                        let _ = unsafe { pending.args.SetCancel(true) };
-                        let _ = unsafe { pending.operation.Cancel() };
+                {
+                    if let Some(revision) = pending.remember {
+                        choice::remember_choice(app, revision, Path::new(&path_text));
                     }
+                    ACTIVE.with_borrow_mut(|active| {
+                        active.insert(id, pending.operation);
+                    });
+                    started = true;
                 } else {
                     if let Ok(mut registry) = app.state::<BrowserState>().downloads.lock() {
                         registry.settle(id, "error");
                     }
-                    let _ = unsafe { pending.args.SetCancel(true) };
+                    if configured {
+                        // SAFETY: `pending.operation` is live on the UI STA thread before deferral completion.
+                        let _ = unsafe { pending.operation.Cancel() };
+                    }
                 }
-            } else {
+            }
+            if !started {
+                // SAFETY: `pending.args` is live on the UI STA thread before deferral completion.
                 let _ = unsafe { pending.args.SetCancel(true) };
             }
         } else {
-            let _ = app
-                .state::<BrowserState>()
-                .downloads
-                .lock()
-                .map(|mut registry| {
-                    registry.settle(id, "canceled");
-                });
+            if let Ok(mut registry) = app.state::<BrowserState>().downloads.lock() {
+                registry.settle(id, "canceled");
+            }
+            // SAFETY: `pending.args` is live on the UI STA thread before deferral completion.
             let _ = unsafe { pending.args.SetCancel(true) };
         }
+        // SAFETY: `pending` was removed from thread-local `PENDING`, so its deferral is completed once on the UI STA thread.
         let _ = unsafe { pending.deferral.Complete() };
     }
     if !ACTIVE.with_borrow(|active| active.contains_key(&id)) {
@@ -292,6 +299,7 @@ fn install_progress(
     let progress_app = app.clone();
     let progress_tab = tab_id.clone();
     let mut token = 0;
+    // SAFETY: `operation` is a live COM download interface on the UI STA thread; all COM queries inside the handler run on the UI STA thread with valid out-parameters.
     unsafe {
         operation.add_BytesReceivedChanged(
             &BytesReceivedChangedEventHandler::create(Box::new(move |sender, _| {
@@ -316,6 +324,7 @@ fn install_progress(
         )
     }?;
     let mut token = 0;
+    // SAFETY: `operation` is a live COM download interface on the UI STA thread; `State` and `ResultFilePath` run on the UI STA thread and `CoTaskMemPWSTR` frees `raw`.
     unsafe {
         operation.add_StateChanged(
             &StateChangedEventHandler::create(Box::new(move |sender, _| {
@@ -359,9 +368,14 @@ pub(crate) fn cancel_native(webview: &Webview, ids: Vec<u64>) -> Result<(), Stri
             for id in ids {
                 if let Some(pending) = PENDING.with_borrow_mut(|entries| entries.remove(&id)) {
                     watchdog::disarm(pending.timer_id);
-                    let canceled = unsafe { pending.args.SetCancel(true) }.is_ok()
-                        || unsafe { pending.operation.Cancel() }.is_ok();
-                    let completed = unsafe { pending.deferral.Complete() }.is_ok();
+                    // SAFETY: `pending` was removed from `PENDING` on the UI STA thread; its COM interfaces are live and the deferral is completed once.
+                    let (canceled, completed) = unsafe {
+                        (
+                            pending.args.SetCancel(true).is_ok()
+                                || pending.operation.Cancel().is_ok(),
+                            pending.deferral.Complete().is_ok(),
+                        )
+                    };
                     if !canceled || !completed {
                         result = Err("browser download cancellation failed".into());
                     }
@@ -372,10 +386,13 @@ pub(crate) fn cancel_native(webview: &Webview, ids: Vec<u64>) -> Result<(), Stri
                     // waits on the worker. The registry cancellation below is
                     // enough to prevent that queued publication from running.
                     let mut state = COREWEBVIEW2_DOWNLOAD_STATE::default();
-                    if unsafe { operation.State(&mut state) }.is_err()
-                        || (state != COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED
-                            && unsafe { operation.Cancel() }.is_err())
-                    {
+                    // SAFETY: `operation` is a live apartment-bound COM interface in `ACTIVE` on the UI STA thread.
+                    let failed = unsafe {
+                        operation.State(&mut state).is_err()
+                            || (state != COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED
+                                && operation.Cancel().is_err())
+                    };
+                    if failed {
                         result = Err("browser download cancellation failed".into());
                     }
                 } else {

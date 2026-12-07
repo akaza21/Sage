@@ -256,6 +256,7 @@ fn discovery_skips_malformed_root_manifest() {
 #[test]
 fn discovery_skips_unreadable_nested_manifest() {
     use std::os::unix::fs::PermissionsExt;
+    // SAFETY: `geteuid` takes no arguments and reads the process's effective user ID.
     if unsafe { libc::geteuid() } == 0 {
         return;
     }

@@ -64,9 +64,11 @@ pub(super) fn probe(webview: &Webview) -> Result<u32, String> {
     webview
         .with_webview(move |platform| {
             let result = (|| -> Result<u32, String> {
+                // SAFETY: `with_webview` runs on the WebView2 UI STA thread with a live controller.
                 let core = unsafe { platform.controller().CoreWebView2() }
                     .map_err(|error| format!("CoreWebView2 failed: {error}"))?;
                 let mut process = 0;
+                // SAFETY: `core` is a live COM interface on the UI STA thread and `&mut process` is a valid out-parameter.
                 unsafe { core.BrowserProcessId(&mut process) }
                     .map_err(|error| format!("BrowserProcessId failed: {error}"))?;
                 Ok(process)
@@ -109,6 +111,7 @@ fn say(line: &str) {
 
 fn runtime_version() -> String {
     let mut version = PWSTR::null();
+    // SAFETY: null directory queries the system WebView2 runtime; `&mut version` receives a CoTaskMem string freed by `CoTaskMemPWSTR`.
     match unsafe { GetAvailableCoreWebView2BrowserVersionString(PCWSTR::null(), &mut version) } {
         Ok(()) if version.is_null() => "not installed".into(),
         Ok(()) => webview2_com::CoTaskMemPWSTR::from(version).to_string(),
@@ -129,6 +132,7 @@ struct Session {
 impl Session {
     fn read() -> Self {
         let mut id = 0;
+        // SAFETY: `&mut id` is a valid aligned `u32` out-parameter for `ProcessIdToSessionId`.
         let id = if unsafe { process_session(std::process::id(), &mut id) } != 0 {
             Ok(id)
         } else {
@@ -137,6 +141,7 @@ impl Session {
         let flags = id.clone().and_then(session_flags);
         Self {
             id,
+            // SAFETY: `WTSGetActiveConsoleSessionId` takes no parameters and has no memory preconditions.
             console: unsafe { console_session() },
             station: window_station(),
             input_desktop: input_desktop(),
@@ -170,12 +175,14 @@ impl Session {
 }
 
 fn window_station() -> Result<(String, bool), String> {
+    // SAFETY: `GetProcessWindowStation` returns a process-owned pseudo-handle (or null) that must not be closed.
     let station = unsafe { process_window_station() };
     if station.is_null() {
         return Err(last_error());
     }
     let mut flags = ObjectFlags::default();
     let mut needed = 0;
+    // SAFETY: `station` is non-null and live; `flags` matches `USEROBJECTFLAGS` layout and `&mut needed` is valid.
     let read = unsafe {
         object_information(
             station,
@@ -194,12 +201,15 @@ fn window_station() -> Result<(String, bool), String> {
 /// Opens the input desktop for switching and switches to it: a no-op while
 /// it is this session's own desktop, refused while it is locked.
 fn input_desktop() -> Result<(String, bool), String> {
+    // SAFETY: `OpenInputDesktop` takes scalar flags and returns an owned desktop handle (or null) closed below.
     let desktop = unsafe { open_input_desktop(0, 0, DESKTOP_SWITCHDESKTOP) };
     if desktop.is_null() {
         return Err(format!("OpenInputDesktop failed: {}", last_error()));
     }
     let name = object_name(desktop);
+    // SAFETY: `desktop` is a live handle opened with `DESKTOP_SWITCHDESKTOP`.
     let switchable = unsafe { switch_desktop(desktop) } != 0;
+    // SAFETY: `desktop` is owned by this function and closed once here.
     unsafe { close_desktop(desktop) };
     Ok((name?, switchable))
 }
@@ -207,6 +217,7 @@ fn input_desktop() -> Result<(String, bool), String> {
 fn object_name(object: *mut c_void) -> Result<String, String> {
     let mut name = [0u16; 256];
     let mut needed = 0;
+    // SAFETY: `object` is a valid live window-station or desktop handle, `name` is a 512-byte writable buffer, and `&mut needed` is valid.
     let read = unsafe {
         object_information(
             object,
@@ -230,6 +241,7 @@ fn object_name(object: *mut c_void) -> Result<String, String> {
 fn session_flags(session: u32) -> Result<i32, String> {
     let mut buffer = std::ptr::null_mut();
     let mut bytes = 0;
+    // SAFETY: null server handle targets the local WTS server; `&mut buffer` and `&mut bytes` are valid out-parameters freed via `free_wts`.
     let queried = unsafe {
         query_session(
             std::ptr::null_mut(),
@@ -248,6 +260,7 @@ fn session_flags(session: u32) -> Result<i32, String> {
     let flags = if (bytes as usize) < size_of::<SessionInfoEx>() {
         Err(format!("WTSSessionInfoEx returned {bytes} bytes"))
     } else {
+        // SAFETY: `buffer` is non-null, allocated by `WTSQuerySessionInformationW` with at least `size_of::<SessionInfoEx>()` initialized bytes, and read unaligned.
         let info = unsafe { buffer.cast::<SessionInfoEx>().read_unaligned() };
         if info.level == 1 {
             Ok(info.flags)
@@ -255,6 +268,7 @@ fn session_flags(session: u32) -> Result<i32, String> {
             Err(format!("WTSSessionInfoEx level {}", info.level))
         }
     };
+    // SAFETY: `buffer` was allocated by `WTSQuerySessionInformationW` above and is freed once here.
     unsafe { free_wts(buffer) };
     flags
 }

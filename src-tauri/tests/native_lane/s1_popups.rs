@@ -80,7 +80,7 @@ pub fn open(lane: &Lane, opener: &str, script: &str) -> Result<Value, String> {
     lane.evaluate(opener, script, true)
 }
 
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "distinct required inputs; a parameter struct would only rename them"
 )]

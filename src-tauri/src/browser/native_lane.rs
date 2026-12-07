@@ -1,4 +1,4 @@
-#![allow(
+#![expect(
     clippy::print_stdout,
     clippy::print_stderr,
     reason = "the native-lane harness reports preflight and results on the console"

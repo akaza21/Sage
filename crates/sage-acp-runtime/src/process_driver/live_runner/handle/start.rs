@@ -45,7 +45,7 @@ impl From<ActivationStartupStep> for RunnerStartSubstep {
     }
 }
 
-#[allow(
+#[expect(
     clippy::large_enum_variant,
     reason = "short-lived value moved once; boxing would only add an allocation"
 )]

@@ -107,6 +107,7 @@ pub(super) async fn register_native(app: AppHandle, webview: Webview) -> Result<
                         };
                         let mut kind = COREWEBVIEW2_KEY_EVENT_KIND::default();
                         let mut key = 0;
+                        // SAFETY: `args` is a live COM event-args object on the UI STA thread.
                         unsafe {
                             args.KeyEventKind(&mut kind)?;
                             args.VirtualKey(&mut key)?;
@@ -116,8 +117,10 @@ pub(super) async fn register_native(app: AppHandle, webview: Webview) -> Result<
                         {
                             return Ok(());
                         }
-                        let pressed =
-                            |virtual_key: u16| unsafe { GetKeyState(i32::from(virtual_key)) < 0 };
+                        let pressed = |virtual_key: u16| {
+                            // SAFETY: `GetKeyState` queries Win32 key state on the UI message thread with no memory preconditions.
+                            unsafe { GetKeyState(i32::from(virtual_key)) < 0 }
+                        };
                         let state = app.state::<super::BrowserState>();
                         let loading = state
                             .tabs
@@ -134,6 +137,7 @@ pub(super) async fn register_native(app: AppHandle, webview: Webview) -> Result<
                             annotating: state.annotate.is_annotating(&label),
                         };
                         if let Some(action) = shortcut_for(chord) {
+                            // SAFETY: `args` is live on the UI STA thread during `AcceleratorKeyPressed`.
                             unsafe {
                                 args.SetHandled(true)?;
                             }
@@ -158,6 +162,7 @@ pub(super) async fn register_native(app: AppHandle, webview: Webview) -> Result<
                     },
                 ));
                 let mut token = 0;
+                // SAFETY: `controller` is a live COM interface on the UI STA thread and `&mut token` receives the event token.
                 unsafe { controller.add_AcceleratorKeyPressed(&callback, &mut token) }
                     .map_err(|error| error.to_string())
                     .and_then(|()| watch_zoom(&controller, zoom_app, zoom_label))
@@ -195,6 +200,7 @@ fn watch_zoom(
         Ok(())
     }));
     let mut token = 0;
+    // SAFETY: `controller` is a live COM interface on the UI STA thread and `&mut token` receives the event token.
     unsafe { controller.add_ZoomFactorChanged(&callback, &mut token) }
         .map_err(|error| error.to_string())
 }

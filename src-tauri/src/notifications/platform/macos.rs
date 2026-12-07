@@ -175,7 +175,7 @@ fn presentation() -> UNNotificationPresentationOptions {
     if available!(macos = 11.0) {
         UNNotificationPresentationOptions::Banner | UNNotificationPresentationOptions::List
     } else {
-        #[allow(deprecated, reason = "Banner and List need macOS 11")]
+        #[expect(deprecated, reason = "Banner and List need macOS 11")]
         UNNotificationPresentationOptions::Alert
     }
 }
