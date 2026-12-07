@@ -1252,7 +1252,7 @@ textarea:disabled,
 }
 
 .acp-artifact-card__summary,
-.title-bar--agent .title-bar__end > span[role=""] {
+.title-bar--agent .title-bar__end > span[role="status"] {
   overflow: hidden;
   color: var(--color-text-muted);
   font-size: var(--font-size-xs);
@@ -1361,7 +1361,6 @@ textarea:disabled,
 }
 
 .acp-turn__sign-in,
-.harness-card__flex,
 .harness-drawer__controls,
 .resources-card__actions {
   display: flex;
