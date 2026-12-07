@@ -22,7 +22,11 @@ pub(super) fn queue() -> Result<ReservedQueue<AdapterEgress>, AdapterPumpError> 
         LIMITS.queues.egress_control_frames_inside_total as usize + cancelled_permissions,
         LIMITS.queues.egress_control_bytes_inside_total as usize,
     )
-    .map(|queue| queue.with_prompt_reserve(sage_core::limits::PROMPT_EGRESS_RESERVE_BYTES))
+    .map(|queue| {
+        queue
+            .with_prompt_reserve(sage_core::limits::PROMPT_EGRESS_RESERVE_BYTES)
+            .with_control_reserve(cancelled_permissions)
+    })
     .map_err(|_| AdapterPumpError::Backpressure)
 }
 
@@ -339,12 +343,30 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         &mut self,
         value: AdapterEgress,
     ) -> Result<QueueDisposition, AdapterPumpError> {
+        self.enqueue_with(value, false)
+    }
+
+    pub(super) fn enqueue_cancelled_permission(
+        &mut self,
+        value: AdapterEgress,
+    ) -> Result<QueueDisposition, AdapterPumpError> {
+        self.enqueue_with(value, true)
+    }
+
+    fn enqueue_with(
+        &mut self,
+        value: AdapterEgress,
+        reserved: bool,
+    ) -> Result<QueueDisposition, AdapterPumpError> {
         let token = value.token().clone();
         let mandatory = token.is_mandatory();
         let control = token.is_control();
         let bytes = value.frame().wire_len();
         let prompt = value.frame().class() == sage_acp_core::OutboundFrameClass::Prompt;
-        let result = if control {
+        let result = if control && reserved {
+            self.egress
+                .try_push_reserved_control_with(bytes, 0, || value)
+        } else if control {
             self.egress.try_push_control_with(bytes, 0, || value)
         } else if prompt {
             self.egress.try_push_prompt_with(bytes, || value)

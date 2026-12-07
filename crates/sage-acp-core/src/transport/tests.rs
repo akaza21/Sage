@@ -363,6 +363,58 @@ fn saturated_data_cannot_consume_control_reserve() {
 }
 
 #[test]
+fn ordinary_control_cannot_consume_the_reserved_control_slots() {
+    let mut queue = ReservedQueue::new(8, 128, 4, 64)
+        .unwrap()
+        .with_control_reserve(2);
+    queue.try_push_control_with(1, 0, || 1).unwrap();
+    queue.try_push_control_with(1, 0, || 2).unwrap();
+    assert_eq!(
+        queue.try_push_control_with(1, 0, || 3),
+        Err(QueueError::CountCapacity)
+    );
+    queue.try_push_reserved_control_with(1, 0, || 4).unwrap();
+    queue.try_push_reserved_control_with(1, 0, || 5).unwrap();
+    assert_eq!(
+        queue.try_push_reserved_control_with(1, 0, || 6),
+        Err(QueueError::CountCapacity)
+    );
+    assert_eq!(queue.control_usage(), (4, 4));
+    assert_eq!(queue.pop(), Some(1));
+    assert_eq!(queue.try_push_reserved_control_with(1, 0, || 7), Ok(()));
+    assert_eq!(queue.pop(), Some(2));
+    queue.try_push_control_with(1, 0, || 8).unwrap();
+    assert_eq!(queue.control_usage(), (4, 4));
+}
+
+#[test]
+fn reserved_control_entries_do_not_block_ordinary_control_slots() {
+    let mut queue = ReservedQueue::new(8, 128, 4, 64)
+        .unwrap()
+        .with_control_reserve(2);
+    queue.try_push_reserved_control_with(1, 0, || 1).unwrap();
+    queue.try_push_reserved_control_with(1, 0, || 2).unwrap();
+    queue.try_push_control_with(1, 0, || 3).unwrap();
+    queue.try_push_control_with(1, 0, || 4).unwrap();
+    assert_eq!(
+        queue.try_push_control_with(1, 0, || 5),
+        Err(QueueError::CountCapacity)
+    );
+    assert_eq!(queue.pop(), Some(1));
+    assert_eq!(
+        queue.try_push_control_with(1, 0, || 6),
+        Err(QueueError::CountCapacity)
+    );
+    assert_eq!(queue.pop(), Some(2));
+    assert_eq!(
+        queue.try_push_control_with(1, 0, || 7),
+        Err(QueueError::CountCapacity)
+    );
+    assert_eq!(queue.pop(), Some(3));
+    queue.try_push_control_with(1, 0, || 8).unwrap();
+}
+
+#[test]
 fn control_lane_is_earliest_deadline_then_fifo() {
     let mut queue = ReservedQueue::new(8, 1024, 4, 256).unwrap();
     queue.try_push_data_with(1, || "data").unwrap();

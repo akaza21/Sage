@@ -175,6 +175,12 @@ pub use package_manifest::{
 pub use payload::{PayloadMeasurement, PayloadWriter, hex, permission_payload_fits};
 #[cfg(any(debug_assertions, feature = "diagnostics"))]
 pub use process::EntryPointKind;
+#[cfg(any(
+    debug_assertions,
+    feature = "diagnostics",
+    all(windows, feature = "fixture")
+))]
+pub use process::ProcessIdentityReceipt;
 #[cfg(all(windows, feature = "test-support"))]
 pub use process::batch_launch_plan_for_test;
 pub use process::graceful_exit::{
@@ -184,9 +190,9 @@ pub use process::graceful_exit::{
 pub use process::launch_shell_for_test;
 pub use process::{
     ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchFailure, LaunchRecovery,
-    LaunchSpec, ManifestExpectation, PlatformSupervisor, ProcessIdentityReceipt,
-    RequiredContainment, RunningTree, StdinEndpoint, StdoutEndpoint, TreeCapacityLease,
-    TreeCapacityPool, TreeControl, TreeExit, ZeroProcessToken,
+    LaunchSpec, ManifestExpectation, PlatformSupervisor, RequiredContainment, RunningTree,
+    StdinEndpoint, StdoutEndpoint, TreeCapacityLease, TreeCapacityPool, TreeControl, TreeExit,
+    ZeroProcessToken,
 };
 #[cfg(windows)]
 pub use process::{
