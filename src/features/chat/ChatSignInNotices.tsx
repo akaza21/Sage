@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { useWorkbenchStore } from "../../app/store";
-import type { ComposerStatusNoticeProps } from "./ComposerStatusNotices";
+import type { ComposerStatusNoticeProps } from "./chatComposerRegionProps";
 import { ComposerStatusMessages } from "./ComposerStatusMessages";
 import { HarnessSignInPart } from "./lazyParts";
 import { clearChatSignInError } from "./chatSignInRecovery";

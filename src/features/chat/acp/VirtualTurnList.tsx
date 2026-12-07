@@ -11,7 +11,7 @@ import {
 
 import type { TurnProjection } from "../../../domain/acp";
 import type { TurnListHost, VirtualTurnTarget } from "../chatScroll";
-import type { VirtualTurnBlock } from "./turnPresentationBlocks";
+import type { VirtualTurnBlock } from "./virtualTurnLayout";
 import {
   anchorAt,
   computeBlockLayout,

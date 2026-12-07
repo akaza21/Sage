@@ -6,7 +6,6 @@ import type {
   SageProjectId,
   SageTurnId,
 } from "./acpPrimitives";
-import type { WorkbenchTab } from "./chat";
 
 export const AGENT_DIFF_SIDE_BYTES = 262_144;
 export const MAX_AGENT_DIFFS_PER_TURN = 32;
@@ -33,9 +32,11 @@ export const CHAT_CHANGED_WHILE_LOADING =
   "The chat changed while loading this edit. Reopen the diff to retry.";
 
 /** Preserve the snapshot variant even when damaged/older restore loses its ref. */
-export function isSnapshotDiffTab(
-  tab: Pick<WorkbenchTab, "id" | "kind" | "diffRef">,
-): boolean {
+export function isSnapshotDiffTab(tab: {
+  id: string;
+  kind: string;
+  diffRef?: AgentDiffRef;
+}): boolean {
   return (
     tab.kind === "diff" &&
     Boolean(tab.diffRef || tab.id.startsWith("diff:snapshot:"))

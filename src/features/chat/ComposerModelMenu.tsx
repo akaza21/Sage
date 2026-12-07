@@ -12,7 +12,7 @@ import {
   type ComposerModelChoice,
 } from "./ChatModelPicker";
 import type { DraftEffort } from "./DraftEffortControl";
-import type { UnifiedHarnessPickerProps } from "./ComposerModelControls";
+import type { UnifiedHarnessPickerProps } from "./chatComposerRegionProps";
 import ComposerModelMenuUnified from "./ComposerModelMenuUnified";
 
 /**

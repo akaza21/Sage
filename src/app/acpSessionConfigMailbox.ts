@@ -3,7 +3,7 @@ import {
   decodeSessionConfigNotice,
   type AcpSessionConfigChangedV1,
 } from "../domain/acpSessionConfig";
-import type { AcpProjectionScope } from "./acpProjectionStore";
+import type { AcpProjectionScope } from "./acpProjectionLoads";
 import { compareDecimalRevision } from "./acpProjectionMerge";
 
 export function configNoticeMatches(

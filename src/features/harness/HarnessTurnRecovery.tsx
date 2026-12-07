@@ -1,10 +1,8 @@
 import { useState } from "react";
 import { useWorkbenchStore } from "../../app/store";
 import type { AcpChatPage, AcpItem, TurnProjection } from "../../domain/acp";
-import {
-  HarnessSignInRecovery,
-  SignInRequiredMessage,
-} from "./HarnessSignInStatus";
+import { SignInRequiredMessage } from "../chat/HarnessSignInRequiredMessage";
+import { HarnessSignInRecovery } from "./HarnessSignInRecovery";
 
 export function HarnessTurnFailureDetails({
   turn,

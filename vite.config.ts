@@ -130,7 +130,7 @@ export const DESKTOP_NATIVE_CODE_SPLITTING_GROUPS: NonNullable<
   {
     name: "agent-workbench",
     priority: 1,
-    test: /src[\\/](?:workbench[\\/]AgentWorkbenchBody\.tsx$|features[\\/]chat[\\/]acp[\\/](?!(?:ChatMarkdown|ExtensionMessage|MermaidFigure|mermaid|AcpChatProjection|AcpAnnouncementRegions|InlineSavedDiff|PermissionPrompt|UserInputPrompt|UserInputField|SessionNoticeStrip|approvalCard|ToolKindIcon|TurnFileActivity|streamTail|turnWorkspace|TurnEditSummary|BackgroundTerminal|BrowserOperation|chatEditSummary|useGoalMutation|goalMutability|SessionSurfacePanel|useSessionControl|ComposerChrome|sessionChrome|ArtifactCard|dispatchBrowse|toolHost))[^\\/]+\.(?:tsx|ts)$)/,
+    test: /src[\\/](?:workbench[\\/]AgentWorkbenchBody\.tsx$|features[\\/]chat[\\/]lazy[\\/](?:commandPanelPart|composerOptionsPart|editSummaryPart|handoffControlPart|navigationPart|noticePart)\.tsx?$|features[\\/]chat[\\/]acp[\\/](?!(?:ChatMarkdown|ExtensionMessage|MermaidFigure|mermaid|AcpChatProjection|AcpAnnouncementRegions|InlineSavedDiff|PermissionPrompt|UserInputPrompt|UserInputField|SessionNoticeStrip|approvalCard|ToolKindIcon|TurnFileActivity|streamTail|turnWorkspace|TurnEditSummary|BackgroundTerminal|BrowserOperation|chatEditSummary|useGoalMutation|goalMutability|SessionSurfacePanel|useSessionControl|ComposerChrome|sessionChrome|ArtifactCard|dispatchBrowse|toolHost))[^\\/]+\.(?:tsx|ts)$)/,
   },
   {
     name: "chat-setup",

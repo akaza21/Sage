@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import type { AcpItem, PermissionDecision } from "../../../domain/acp";
-import { approvalHold, resolveApproval } from "../useApprovalSlot";
+import { approvalHold, resolveApproval } from "../approvalDecisions";
 import { LazyFieldMic } from "../voice/LazyFieldMic";
 import {
   ApprovalCard,

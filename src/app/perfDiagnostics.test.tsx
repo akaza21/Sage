@@ -3,11 +3,11 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import type { ProjectRepositoryStatus } from "../domain/repository";
 import {
-  getPerfDiagnosticsSnapshot,
   installPerfDiagnosticsShortcut,
   resetPerfDiagnosticsForTest,
   togglePerfDiagnosticsOverlay,
 } from "./perfDiagnostics";
+import type { PerfDiagnosticsSnapshot } from "./perfDiagnosticsStore";
 import { shareRepositoryStatus } from "./shareRepositoryStatus";
 
 function repoStatus(elapsedMs: number): ProjectRepositoryStatus {
@@ -39,13 +39,18 @@ describe("perfDiagnostics overlay (Guardrail 4)", () => {
     const second = repoStatus(18);
     expect(shareRepositoryStatus(first, second)).toBe(first);
 
-    const snapshot = getPerfDiagnosticsSnapshot();
-    expect(snapshot.gitStatusCount).toBe(1);
-    expect(snapshot.gitStatusLatestMs).toBe(18);
-    expect(snapshot.gitStatusP50Ms).toBe(18);
-
     const uninstall = installPerfDiagnosticsShortcut();
     try {
+      const readSnapshot = (
+        window as Window & {
+          __sagePerfDiagnostics?: () => PerfDiagnosticsSnapshot;
+        }
+      ).__sagePerfDiagnostics;
+      const snapshot = readSnapshot!();
+      expect(snapshot.gitStatusCount).toBe(1);
+      expect(snapshot.gitStatusLatestMs).toBe(18);
+      expect(snapshot.gitStatusP50Ms).toBe(18);
+
       expect(
         screen.queryByRole("region", { name: "Performance diagnostics" }),
       ).toBeNull();

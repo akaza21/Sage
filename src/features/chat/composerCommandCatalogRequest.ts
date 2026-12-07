@@ -4,7 +4,7 @@ import type {
   SageAgentSessionId,
 } from "../../domain/acp";
 import { createClientIntentFactory } from "./acp/clientIntent";
-import { currentContext } from "./acp/useAcpChatActions";
+import { currentContext } from "./acp/acpActionContext";
 
 const nextIntentId = createClientIntentFactory();
 

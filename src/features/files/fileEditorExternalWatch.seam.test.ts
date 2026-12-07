@@ -476,7 +476,7 @@ describe("IDE-2 editor external watch seam", () => {
     const nativeSource = readFileSync(
       path.resolve(
         import.meta.dirname,
-        "../../../src-tauri/src/editor_watch.rs",
+        "../../../src-tauri/src/editor_runtime/watch.rs",
       ),
       "utf8",
     );

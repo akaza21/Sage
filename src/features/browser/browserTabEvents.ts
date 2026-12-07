@@ -6,6 +6,7 @@ import type {
 } from "../../ports/nativeBrowserPort";
 import type { BrowserDownload } from "../../ports/nativeBrowserDownloadsPort";
 import type { BrowserShortcut } from "./browserShortcutRegistry";
+import { loadNativeListen } from "../../ports/nativeEvents";
 
 export const browserErrorMessage = (cause: unknown): string =>
   String(cause).slice(0, 512);
@@ -42,7 +43,7 @@ export function subscribeBrowserTab<Event extends keyof BrowserTabEvents>(
   let active = true;
   let remove: (() => void) | undefined;
   void (async () => {
-    const { listen } = await import("@tauri-apps/api/event");
+    const listen = await loadNativeListen();
     if (!active) return;
     const stop = await listen<BrowserTabEvents[Event]>(name, ({ payload }) => {
       if (active && payload.tabId === tabId) accept(payload, false);

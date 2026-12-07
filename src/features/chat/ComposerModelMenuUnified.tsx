@@ -20,7 +20,7 @@ import type { DraftEffort } from "./DraftEffortControl";
 import type { HarnessNoticeDismissal } from "./harnessNoticePresentation";
 import { LazyHarnessNotice } from "./lazyParts";
 import { useAllStarredModels } from "./starredModelsStore";
-import type { UnifiedHarnessPickerProps } from "./ComposerModelControls";
+import type { UnifiedHarnessPickerProps } from "./chatComposerRegionProps";
 import {
   collectStarredEntries,
   emptyModelsMessage,

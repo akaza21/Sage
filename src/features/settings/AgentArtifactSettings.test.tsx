@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useChatArtifactsStore } from "../../shared/state/chatArtifactsStore";
+import { useChatArtifactsStore } from "../artifacts/chatArtifactsStore";
 import AgentArtifactSettings from "./AgentArtifactSettings";
 
 const invokeEdge = vi.hoisted(() => vi.fn());

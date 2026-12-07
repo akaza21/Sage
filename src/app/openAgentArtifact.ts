@@ -1,4 +1,3 @@
-import { acpProjectionStoreFor } from "./acpProjectionRegistry";
 import { useAgentArtifactAdmissionStore } from "./agentArtifactAdmissionStore";
 import { useAgentArtifactFollowStore } from "./agentArtifactFollowStore";
 import { useWorkbenchStore } from "./store";
@@ -17,6 +16,7 @@ import {
   selectAgentPaneView,
 } from "../shared/state/agentPaneViews";
 import { useSubagentPaneStore } from "./subagentPaneStore";
+import { agentArtifactOwnerIsCurrent } from "./agentArtifactOwnerCurrent";
 import type { RepositoryRef, ResourceRef } from "../domain/workbench";
 import {
   currentWorkbenchWindowMode,
@@ -24,6 +24,8 @@ import {
 } from "../shared/state/workbenchWindowMode";
 
 const get = useWorkbenchStore.getState;
+
+export { agentArtifactOwnerIsCurrent };
 
 export function openAgentFolderInEditor(
   owner: AgentArtifactOwner,
@@ -37,32 +39,6 @@ export function openAgentFolderInEditor(
     openAgentInEditor({ kind: "folder", owner, resource }),
   );
   return true;
-}
-
-export function agentArtifactOwnerIsCurrent(
-  owner: AgentArtifactOwner,
-  projectGeneration: number,
-): boolean {
-  const workbench = get();
-  if (
-    workbench.projectTransitioning ||
-    workbench.projectGeneration !== projectGeneration ||
-    workbench.project?.id !== owner.projectId
-  ) {
-    return false;
-  }
-  const { scope, page } = acpProjectionStoreFor(owner.chatId).getState();
-  return Boolean(
-    scope &&
-    scope.projectId === owner.projectId &&
-    scope.chatId === owner.chatId &&
-    scope.projectGeneration === String(projectGeneration) &&
-    page &&
-    page.projectId === owner.projectId &&
-    page.chatId === owner.chatId &&
-    (page.currentSessionId === owner.sessionId ||
-      page.sessions.some((session) => session.id === owner.sessionId)),
-  );
 }
 
 export async function openAgentArtifact(

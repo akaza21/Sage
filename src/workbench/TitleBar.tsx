@@ -35,7 +35,7 @@ import {
 import {
   captureAgentChatReturnAnchor,
   takeAgentChatReturnAnchor,
-} from "../shared/state/agentReturnAnchor";
+} from "../app/agentReturnAnchor";
 import { useShownAgentChatId } from "./shownAgentChat";
 import {
   WORKBENCH_WINDOW_MODES,

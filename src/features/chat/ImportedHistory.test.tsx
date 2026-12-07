@@ -19,6 +19,7 @@ beforeAll(async () => {
   await Promise.all([
     import("./acp/SessionNoticeStrip"),
     import("./ConversationActions"),
+    import("./acp/AcpChatProjection"),
     import("./acp/AcpChatPresentation"),
   ]);
 });

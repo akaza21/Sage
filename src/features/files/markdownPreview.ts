@@ -1,6 +1,12 @@
 import { truncateUtf8, utf8Bytes } from "../../domain/text";
 import { adaptMarkdownTokens } from "./markdownTokens";
-import type { MarkdownBlock } from "./markdownBlockTypes";
+import type {
+  InlineFormat,
+  MarkdownPreviewBlock,
+  MarkdownPreviewDocument,
+} from "./markdownBlockTypes";
+
+export type { InlineFormat, MarkdownPreviewBlock, MarkdownPreviewDocument };
 
 import {
   MAX_MARKDOWN_PREVIEW_BLOCK_CHARS,
@@ -20,31 +26,6 @@ export {
   MAX_CHAT_FILE_LINKS,
   MAX_CHAT_FILE_LINK_PATH_BYTES,
 } from "./markdownLimits";
-
-export type MarkdownPreviewBlock = MarkdownBlock;
-
-export type InlineFormat =
-  | string
-  | { link: number; label: string }
-  | {
-      tag: "strong" | "em" | "code";
-      children: InlineFormat[];
-    }
-  | { tag: "a"; href: string; children: InlineFormat[] };
-
-export interface MarkdownPreviewDocument {
-  blocks: readonly MarkdownPreviewBlock[];
-  formats: { blockIndex: number; itemIndex?: number; spans: InlineFormat[] }[];
-  fileLinks: readonly {
-    label: string;
-    destination: string;
-    blockIndex: number;
-    itemIndex?: number;
-    offset: number;
-  }[];
-  truncated: boolean;
-  sourceLimitExceeded: boolean;
-}
 
 const inlinePattern =
   /`([^`]+)`|(!?)\[([^\]]{1,128})\]\(([^)\n]+)\)|(\*{1,2}|_{1,2})|(<)?(https?:\/\/[^\s<>\p{Cc}\p{Cf}]+)(>)?/gu;

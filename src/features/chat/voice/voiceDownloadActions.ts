@@ -1,17 +1,21 @@
 import { invokeNative, isTauriRuntime } from "../../../ports/nativeInvoke";
 import {
-  loadVoiceRuntime,
   useVoiceStatusStore,
   type VoiceDownloadProgress,
 } from "./voiceStatusStore";
+import { loadNativeListen } from "../../../ports/nativeEvents";
 
 let listening = false;
 
-export async function ensureVoiceDownloadListener() {
+/** `refreshStatus` re-reads the voice status once a download ends; each
+ *  caller supplies its own so these actions never load the dictation runtime. */
+export async function ensureVoiceDownloadListener(
+  refreshStatus: () => Promise<unknown>,
+) {
   if (listening || !isTauriRuntime()) return;
   listening = true;
   try {
-    const { listen } = await import("@tauri-apps/api/event");
+    const listen = await loadNativeListen();
     await listen<VoiceDownloadProgress>("voice-download", ({ payload: p }) => {
       const done =
         p.stage === "ready" || p.stage === "cancelled" || p.stage === "error";
@@ -20,18 +24,18 @@ export async function ensureVoiceDownloadListener() {
         ready: p.stage === "ready" ? true : prev.ready,
         downloadProgress: p,
       }));
-      if (done) {
-        void loadVoiceRuntime().then((m) => m.refreshVoiceStatus(invokeNative));
-      }
+      if (done) void refreshStatus();
     });
   } catch {
     listening = false;
   }
 }
 
-export async function startVoiceModelDownload() {
+export async function startVoiceModelDownload(
+  refreshStatus: () => Promise<unknown>,
+) {
   if (!isTauriRuntime()) return;
-  await ensureVoiceDownloadListener();
+  await ensureVoiceDownloadListener(refreshStatus);
   useVoiceStatusStore.setState({ downloading: true });
   await invokeNative<void>("start_voice_model_download");
 }

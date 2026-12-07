@@ -1,8 +1,15 @@
-import { useContext, useId, useState, type ComponentProps } from "react";
+import {
+  useContext,
+  useId,
+  useState,
+  type ComponentProps,
+  type ComponentType,
+  type ReactNode,
+} from "react";
 import { lucideIcon } from "../../ui/leanIconCore";
 import { Ellipsis } from "../../ui/leanIcons";
 import { isSideChatId } from "../../shared/state/sideChatState";
-import { AnswerActionButton, AnswerActions } from "./AnswerActions";
+import { AnswerActionButton } from "./AnswerActionButton";
 import { ComposerMenuLoading } from "./ComposerMenuLoading";
 import { lazyParts } from "../../ui/lazyPartsFactory";
 import type { AnswerMoreActions } from "./ForkChat";
@@ -10,7 +17,7 @@ import type * as ConversationChunk from "./ConversationActions";
 import type { AcpChatPage, AcpItem, TurnProjection } from "../../domain/acp";
 import { pageConversationActions } from "./conversationActionAvailability";
 import { ConversationRequestContext } from "./forkChatRequest";
-import { PromptPageContext } from "./acp/TurnPrompts";
+import { PromptPageContext } from "./acp/promptPageContext";
 
 const Undo2 = lucideIcon("undo-2", [
   "M9 14 4 9l5-5",
@@ -54,9 +61,17 @@ const offeredTurns = (page: AcpChatPage) => {
 export function PromptActions({
   item,
   turn,
+  row: AnswerActions,
 }: {
   item: AcpItem;
   turn: TurnProjection;
+  /** The transcript's AnswerActions, handed in so this chunk never imports it. */
+  row: ComponentType<{
+    text: string;
+    createdAt?: number;
+    prompt?: boolean;
+    children?: ReactNode;
+  }>;
 }) {
   const page = useContext(PromptPageContext);
   const requestFork = useContext(ConversationRequestContext);

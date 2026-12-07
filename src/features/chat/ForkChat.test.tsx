@@ -9,6 +9,7 @@ import { settleLazyModules } from "../../test/settleLazyModules";
 import { page } from "./acp/acpProjection.fixture";
 import { AnswerActions } from "./AnswerActions";
 import { ForkChatDialog, forkChat } from "./ForkChat";
+import "./acp/AcpChatProjection";
 import { ForkDivider } from "./ForkHistory";
 import { ForkChatDialogHost } from "./ForkChatDialogHost";
 

@@ -11,7 +11,7 @@ import {
 } from "react";
 
 import { useWorkbenchStore } from "../app/store";
-import { ChatSearchPart, lazyParts } from "../features/chat/lazyParts";
+import { lazyParts, ChatSearchPart } from "../features/chat/lazyParts";
 import {
   CHAT_SEARCH_ALL_FOLDERS_ID,
   hasChatSearchFolderRequest,
@@ -36,7 +36,7 @@ import {
   useAgentRailViewPrefs,
 } from "./agentRailViewPrefs";
 import type * as CreateProjectChunk from "../features/chat/CreateProjectDialog";
-import { useRailChatId } from "../shared/state/sideChatState";
+import { useRailChatId } from "./useRailChatId";
 const ArchiveNoticePart = lazyParts<typeof ArchiveNoticeChunk>(
   () => import("./AgentRailArchiveNotice"),
 );

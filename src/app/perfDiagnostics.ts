@@ -2,32 +2,11 @@ import {
   MAX_PERF_SAMPLES,
   notifyPerfDiagnostics,
   perfDiagnosticsData,
-  recordGitStatusElapsed,
-  type GitStatusSample,
+  type LongTaskSample,
+  type PerfDiagnosticsSnapshot,
 } from "./perfDiagnosticsStore";
 
-export { recordGitStatusElapsed, type GitStatusSample };
-
 const STORAGE_FLAG = "sage:perf-overlay";
-
-export interface LongTaskSample {
-  durationMs: number;
-  startTime: number;
-  name: string;
-}
-
-export interface PerfDiagnosticsSnapshot {
-  gitStatusCount: number;
-  gitStatusLatestMs: number | null;
-  gitStatusP50Ms: number | null;
-  gitStatusP95Ms: number | null;
-  gitStatusSamples: readonly GitStatusSample[];
-  longTaskSupported: boolean;
-  longTaskCount: number;
-  longTaskMaxMs: number;
-  longTaskP95Ms: number | null;
-  longTaskSamples: readonly LongTaskSample[];
-}
 
 const longTaskSamples: LongTaskSample[] = [];
 let longTaskCount = 0;
@@ -76,7 +55,7 @@ export function ensureLongTaskObserver(): void {
   }
 }
 
-export function getPerfDiagnosticsSnapshot(): PerfDiagnosticsSnapshot {
+function getPerfDiagnosticsSnapshot(): PerfDiagnosticsSnapshot {
   const { gitStatusSamples, gitStatusCount } = perfDiagnosticsData;
   const gitValues = gitStatusSamples.map((sample) => sample.elapsedMs);
   const taskValues = longTaskSamples.map((sample) => sample.durationMs);
@@ -94,7 +73,7 @@ export function getPerfDiagnosticsSnapshot(): PerfDiagnosticsSnapshot {
   };
 }
 
-export function subscribePerfDiagnostics(listener: () => void): () => void {
+function subscribePerfDiagnostics(listener: () => void): () => void {
   ensureLongTaskObserver();
   perfDiagnosticsData.listeners.add(listener);
   return () => {
@@ -130,9 +109,12 @@ export async function togglePerfDiagnosticsOverlay(
   const { mountPerfDiagnosticsPanel } =
     await import("./PerfDiagnosticsOverlay");
   if (!overlayMounted) return false;
-  unmountOverlay = mountPerfDiagnosticsPanel(() => {
-    void togglePerfDiagnosticsOverlay(false);
-  });
+  unmountOverlay = mountPerfDiagnosticsPanel(
+    () => {
+      void togglePerfDiagnosticsOverlay(false);
+    },
+    { read: getPerfDiagnosticsSnapshot, subscribe: subscribePerfDiagnostics },
+  );
   return true;
 }
 

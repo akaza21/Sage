@@ -1,6 +1,15 @@
 import { useWorkbenchStore } from "../../app/store";
 import { CreateProjectDialog } from "./CreateProjectDialog";
-import type { ChatProjectCreation } from "./CreateChatProjectDialog";
+import type { NewChatDraft } from "../../app/newChatDraftSlice";
+import type { ProjectLayoutRequest } from "../../domain/workbench";
+import type { ChatComposerDraft } from "../../domain/chatOwnership";
+
+export interface ChatProjectCreation {
+  layout: ProjectLayoutRequest | null;
+  draft: NewChatDraft | null;
+  text: string;
+  composer?: ChatComposerDraft;
+}
 
 export function ChatProjectCreationSurface({
   creating,

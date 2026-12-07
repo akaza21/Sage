@@ -52,6 +52,7 @@ export function AgentDataSettings() {
       setConfirm(null);
       const actions = await import("../../app/chatArchiveActions");
       const { committed, stopped } = await actions.cleanUpProjectData(
+        useWorkbenchStore,
         "delete_stale_chats",
         { cutoff },
       );

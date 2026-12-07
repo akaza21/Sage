@@ -3,7 +3,7 @@ import {
   PERMISSIVE_ACCESS,
 } from "../../app/sessionAccessActions";
 import type { SessionAccessMode } from "../../domain/sessionAccessMode";
-import type { AccessView } from "./ComposerAccessControl";
+import type { AccessView } from "./chatComposerRegionProps";
 
 export const CONFIRMED_ACCESS: readonly SessionAccessMode[] = [
   "workspaceWrite",

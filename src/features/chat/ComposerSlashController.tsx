@@ -8,12 +8,11 @@ import type {
   AcpChatPage,
   CuratedBindingId,
   CuratedModelId,
+  StagedSelection,
 } from "../../domain/acp";
+import type { AttachedContext } from "../../domain/attachedContext";
 import { AcpDesktopError } from "../../services/acpDesktop";
-import {
-  currentContext,
-  type useAcpChatActions,
-} from "./acp/useAcpChatActions";
+import { currentContext } from "./acp/acpActionContext";
 const loadRuntime = () => import("./ComposerCommandRuntime");
 const RuntimePart =
   lazyParts<Pick<typeof Runtime, "ComposerSlashController">>(loadRuntime);
@@ -175,7 +174,17 @@ export function FirstChatSend({
 }: {
   chatId: string;
   page: AcpChatPage | null | undefined;
-  actions: ReturnType<typeof useAcpChatActions>;
+  /** The chat's actions (see useAcpChatActions); only submit is used. */
+  actions: {
+    submit: (
+      prompt: string,
+      attachedContext: readonly AttachedContext[],
+      bindingId: CuratedBindingId,
+      modelId: CuratedModelId | null,
+      staged?: StagedSelection,
+      firstCommand?: FirstCommandHold,
+    ) => Promise<unknown>;
+  };
 }) {
   const pending = useWorkbenchStore((state) => state.pendingFirstSend);
   const transitioning = useWorkbenchStore(

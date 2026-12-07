@@ -5,10 +5,8 @@ import { useChatReadMarks } from "../features/chat/acp/chatReadMarks";
 import { sessionRailUnreadVisible } from "../features/chat/acp/sessionRail";
 import { useAgentRailInteractions } from "./agentRailInteractions";
 import { ProjectChatRailGlyph } from "./ProjectChatRailGlyph";
-import {
-  useParentChatStatus,
-  useRailChatId,
-} from "../shared/state/sideChatState";
+import { useParentChatStatus } from "../shared/state/sideChatState";
+import { useRailChatId } from "./useRailChatId";
 import {
   agentRailTrailingState,
   type AgentRailTrailingState,

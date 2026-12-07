@@ -1,23 +1,8 @@
 import { Lightbulb } from "../../ui/leanIconNodesLazy";
 import { ChatAccessView } from "./ChatAccessView";
-import type { SessionAccessMode } from "../../domain/sessionAccessMode";
 import { chooseAccess, CONFIRMED_ACCESS } from "./chatAccessChoice";
-import type { ComposerAccessControlProps } from "./ComposerAccessControl";
 import { composerMenuRow } from "./composerMenuRow";
-
-export type PlanAccessTarget = Pick<
-  ComposerAccessControlProps,
-  | "bindingId"
-  | "chatId"
-  | "endedPage"
-  | "sessionConfig"
-  | "capabilities"
-  | "value"
-  | "onChange"
-> & {
-  /** Opens the access menu, on `confirm`'s confirmation when given. */
-  onOpenAccess: (confirm?: SessionAccessMode) => void;
-};
+import type { PlanAccessTarget } from "./chatComposerRegionProps";
 
 /**
  * Plan mode where the harness's access modes carry its session modes: on

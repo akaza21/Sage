@@ -6,7 +6,7 @@ import {
   type RefObject,
 } from "react";
 
-import { approvalFocusInReach, approvalHold } from "../useApprovalSlot";
+import { approvalFocusInReach, approvalHold } from "../approvalDecisions";
 import { ToolKindIcon } from "./ToolKindIcon";
 import "./permission-prompt.css";
 

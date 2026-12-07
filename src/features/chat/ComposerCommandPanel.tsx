@@ -12,7 +12,7 @@ import type { AcpUsageRequest } from "../../domain/acpUsage";
 import { MenuPopover } from "../../ui/MenuPopover";
 import { currentSession } from "./acp/acpTurnState";
 import { currentChatUsage } from "./acp/chatUsage";
-import { currentContext } from "./acp/useAcpChatActions";
+import { currentContext } from "./acp/acpActionContext";
 import { chatAccessCandidates, chatAccessEffective } from "./chatAccessMode";
 import { confirmedComposerModel } from "./inheritedComposerModel";
 import type * as McpChunk from "./ComposerMcpServers";

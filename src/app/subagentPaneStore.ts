@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { agentPaneStores } from "../shared/state/agentPaneHost";
 
 import type { AgentArtifactOwner } from "../domain/agentArtifact";
 import type { AcpChatPage, AcpItem } from "../domain/acp";
@@ -322,3 +323,5 @@ export const useSubagentPaneStore = create<SubagentPaneStore>((set) => ({
   select: (selected) => set({ selected }),
   clear: () => set({ tabs: [], open: null, selected: false, openSeq: 0 }),
 }));
+
+agentPaneStores.subagent = useSubagentPaneStore;

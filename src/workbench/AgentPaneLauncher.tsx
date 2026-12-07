@@ -22,11 +22,11 @@ import {
 import {
   openPaneBrowser,
   useBrowserPaneDisabled,
-} from "../shared/state/openPaneBrowser";
+} from "../app/openPaneBrowser";
 import { useAgentChangesState } from "../shared/state/agentChangesState";
 import { openAgentPaneView } from "../shared/state/agentPaneViewOpen";
 import { selectAgentPaneView } from "../shared/state/agentPaneViews";
-import { useChatArtifacts } from "../shared/state/chatArtifactsStore";
+import { useChatArtifacts } from "../features/artifacts/chatArtifactsStore";
 import {
   AgentToolsContext,
   AgentToolsPart,

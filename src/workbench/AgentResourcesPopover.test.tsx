@@ -9,7 +9,7 @@ import { useAgentChangesState } from "../shared/state/agentChangesState";
 import { openAgentArtifact } from "../app/openAgentArtifact";
 import { useSubagentPaneStore } from "../app/subagentPaneStore";
 import { useAgentPaneViews } from "../shared/state/agentPaneViews";
-import { useChatArtifactsStore } from "../shared/state/chatArtifactsStore";
+import { useChatArtifactsStore } from "../features/artifacts/chatArtifactsStore";
 import type { AcpChatPage, AcpItem } from "../domain/acp";
 
 vi.mock("../app/openAgentArtifact", () => ({ openAgentArtifact: vi.fn() }));

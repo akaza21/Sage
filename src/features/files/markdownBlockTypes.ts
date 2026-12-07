@@ -19,3 +19,28 @@ export type MarkdownBlock =
       align: ("left" | "center" | "right" | undefined)[];
       rows: string[][];
     };
+
+export type MarkdownPreviewBlock = MarkdownBlock;
+
+export type InlineFormat =
+  | string
+  | { link: number; label: string }
+  | {
+      tag: "strong" | "em" | "code";
+      children: InlineFormat[];
+    }
+  | { tag: "a"; href: string; children: InlineFormat[] };
+
+export interface MarkdownPreviewDocument {
+  blocks: readonly MarkdownPreviewBlock[];
+  formats: { blockIndex: number; itemIndex?: number; spans: InlineFormat[] }[];
+  fileLinks: readonly {
+    label: string;
+    destination: string;
+    blockIndex: number;
+    itemIndex?: number;
+    offset: number;
+  }[];
+  truncated: boolean;
+  sourceLimitExceeded: boolean;
+}

@@ -7,7 +7,7 @@ import {
   isPersistentChatId,
   publishActiveSplitSnapshot,
   type PersistentChatSplit,
-} from "./agentChatSplit";
+} from "./agentChatSplitSnapshot";
 
 export { isPersistentChatId, type PersistentChatSplit };
 export const AGENT_CHAT_SPLIT_STORAGE_KEY = "sage.agent.chatSplit.v1";

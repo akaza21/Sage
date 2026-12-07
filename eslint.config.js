@@ -62,11 +62,43 @@ const sharedHelperRules = [
       "Use invokeNative from src/ports/nativeInvoke.ts instead of importing @tauri-apps/api/core directly.",
   },
   {
+    owner: "src/ports/nativeEvents.ts",
+    selector: "ImportExpression[source.value='@tauri-apps/api/event']",
+    message:
+      "Use listenNative or loadNativeListen from src/ports/nativeEvents.ts instead of importing @tauri-apps/api/event directly.",
+  },
+  {
     owner: "src/features/chatSearch/chatSearchDomain.ts",
     selector:
       ":matches(FunctionDeclaration, VariableDeclarator)[id.name='isNonArrayRecord']",
     message:
       "Import isNonArrayRecord from src/features/chatSearch/chatSearchDomain.ts instead of redeclaring it.",
+  },
+];
+
+// Each Tauri API module is imported only by its port; every other production
+// module goes through that port.
+const tauriImportPorts = [
+  {
+    name: "@tauri-apps/api/core",
+    owner: "src/ports/nativeInvoke.ts",
+    message:
+      "Use invokeNative from src/ports/nativeInvoke.ts instead of importing @tauri-apps/api/core directly.",
+  },
+  {
+    name: "@tauri-apps/api/event",
+    owner: "src/ports/nativeEvents.ts",
+    message:
+      "Use listenNative or loadNativeListen from src/ports/nativeEvents.ts instead of importing @tauri-apps/api/event directly.",
+  },
+];
+
+const restrictedTauriImports = (owner) => [
+  "error",
+  {
+    paths: tauriImportPorts
+      .filter((port) => port.owner !== owner)
+      .map(({ name, message }) => ({ name, message })),
   },
 ];
 
@@ -131,23 +163,18 @@ export default tseslint.config(
     files: ["src/**/*.{ts,tsx}"],
     ignores: [
       "src/**/*.{test,spec,fixture}.{ts,tsx}",
-      "src/ports/nativeInvoke.ts",
+      ...tauriImportPorts.map(({ owner }) => owner),
     ],
     rules: {
-      "no-restricted-imports": [
-        "error",
-        {
-          paths: [
-            {
-              name: "@tauri-apps/api/core",
-              message:
-                "Use invokeNative from src/ports/nativeInvoke.ts instead of importing @tauri-apps/api/core directly.",
-            },
-          ],
-        },
-      ],
+      "no-restricted-imports": restrictedTauriImports(),
     },
   },
+  ...tauriImportPorts.map(({ owner }) => ({
+    files: [owner],
+    rules: {
+      "no-restricted-imports": restrictedTauriImports(owner),
+    },
+  })),
   {
     files: ["src/**/*.{ts,tsx}"],
     ignores: ["src/**/*.{test,spec,fixture}.{ts,tsx}"],

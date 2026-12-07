@@ -1,11 +1,9 @@
 import { useId, useRef, useState } from "react";
-import type { AgentSessionChrome } from "../app/agentChatOwner";
-import {
-  lazyParts,
-  preloadChatHandoffControl,
-} from "../features/chat/lazyParts";
+import { preloadChatHandoffControl } from "../features/chat/lazy/handoffControlPart";
+import { lazyParts } from "../features/chat/lazyParts";
 import { MoreHorizontal } from "../ui/leanIcons";
 import type * as ActionsChunk from "./ProjectChatActionPopover";
+import type { ProjectChatMenuProps } from "./ProjectChatActionPopover";
 // The menu's Hand off item loads with it, so it renders in the menu's first
 // commit.
 const ActionsPart = lazyParts<typeof ActionsChunk>(() =>
@@ -17,23 +15,6 @@ const ActionsPart = lazyParts<typeof ActionsChunk>(() =>
 );
 const preloadRowActions = () =>
   void ActionsPart.preload().catch(() => undefined);
-export interface ProjectChatMenuProps {
-  chatId: string;
-  chatTitle: string;
-  pinned: boolean;
-  open: boolean;
-  disabled: boolean;
-  archiveDisabled: boolean;
-  projectId: string;
-  onOpenChange: (open: boolean) => void;
-  onRename: () => void;
-  onArchive?: () => void;
-  onMarkUnread?: () => void;
-  triggerRef?: (node: HTMLButtonElement | null) => void;
-  sessionChrome?: AgentSessionChrome | null;
-  triggerLabel?: string;
-  triggerRole?: "menuitem";
-}
 export function ProjectChatActionMenu(props: ProjectChatMenuProps) {
   const {
     chatTitle,

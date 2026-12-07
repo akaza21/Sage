@@ -15,7 +15,7 @@ import {
   type SessionAccessModeCapability,
 } from "../../domain/sessionAccessMode";
 import { CHAT_ACCESS_ICONS } from "./chatAccessIcons";
-import type { AccessView } from "./ComposerAccessControl";
+import type { AccessView } from "./chatComposerRegionProps";
 import {
   endedSession,
   type EndedPage,

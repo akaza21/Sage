@@ -1,5 +1,5 @@
-import { pinAgentChatOwner } from "../../app/agentChatOwner";
-import { useWorkbenchStore } from "../../app/store";
+import { pinAgentChatOwner } from "./agentChatOwner";
+import { useWorkbenchStore } from "./store";
 import {
   getAgentRightPaneController,
   getEditorReviewReturnBridge,
@@ -7,11 +7,11 @@ import {
   registerReturnToAgentHandler,
   switchWorkbenchWindowMode,
   type AgentChatReturnAnchor,
-} from "./workbenchWindowMode";
+} from "../shared/state/workbenchWindowMode";
 
 let returnAnchor: AgentChatReturnAnchor | null = null;
 
-export function agentChatMessageList(chatId: string): HTMLElement | null {
+function agentChatMessageList(chatId: string): HTMLElement | null {
   if (typeof document === "undefined") return null;
   for (const pane of document.querySelectorAll<HTMLElement>(
     ".agent-chat-pane",

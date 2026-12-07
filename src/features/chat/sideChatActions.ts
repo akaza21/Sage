@@ -8,11 +8,11 @@ import {
 } from "../../app/projectIntent";
 import type { TranscriptQuote } from "../../domain/transcriptQuote";
 import type { ProjectTransitionResult } from "../../domain/workbench";
-import { quoteContext } from "../../features/chat/transcriptSelection";
+import { quoteContext } from "./transcriptSelection";
 import {
   confirmedComposerModel,
   inheritComposerModel,
-} from "../../features/chat/inheritedComposerModel";
+} from "./inheritedComposerModel";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { invokeNative, isTauriRuntime } from "../../ports/nativeInvoke";
 import {
@@ -20,7 +20,7 @@ import {
   SIDE_CHAT_SPLIT,
   useSideChatState,
   type SideChatEntry,
-} from "./sideChatState";
+} from "../../shared/state/sideChatState";
 
 /**
  * Rust owns the lifecycle; the first send starts a new session, requiring no

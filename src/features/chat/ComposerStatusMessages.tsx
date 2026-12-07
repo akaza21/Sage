@@ -1,9 +1,7 @@
 import { HarnessSignInPart } from "./lazyParts";
 import { Notice } from "../../ui/Notice";
-import {
-  ComposerNoticeFrame,
-  type ComposerStatusNoticeProps,
-} from "./ComposerStatusNotices";
+import type { ComposerStatusNoticeProps } from "./chatComposerRegionProps";
+import { ComposerNoticeFrame } from "./ComposerNoticeFrame";
 
 export function ComposerStatusMessages({
   chatError,

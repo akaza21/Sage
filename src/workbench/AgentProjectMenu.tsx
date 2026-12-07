@@ -1,4 +1,5 @@
 import { useId, useRef, useState } from "react";
+import { useWorkbenchStore } from "../app/store";
 import { MoreHorizontal } from "../ui/leanIcons";
 import { MenuPopover } from "../ui/MenuPopover";
 
@@ -28,7 +29,11 @@ export function AgentProjectMenu({
           "Remove project",
           () => {
             void import("../app/chatArchiveActions").then((a) =>
-              a.cleanUpProjectData("remove_project", projectId),
+              a.cleanUpProjectData(
+                useWorkbenchStore,
+                "remove_project",
+                projectId,
+              ),
             );
           },
         ],

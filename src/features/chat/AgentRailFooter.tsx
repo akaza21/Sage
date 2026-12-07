@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { invokeNative, isTauriRuntime } from "../../ports/nativeInvoke";
+import { loadNativeListen } from "../../ports/nativeEvents";
 
 export interface RailProviderQuotas {
   claude?: number | null;
@@ -52,7 +53,7 @@ export function AgentRailTelemetry({
         (r) => alive && onQuotas(readProviderQuotas(r?.quotas)),
         noop,
       );
-      void import("@tauri-apps/api/event").then(({ listen }) =>
+      void loadNativeListen().then((listen) =>
         listen("provider-usage-changed-v1", (e) =>
           dispatchEvent(new CustomEvent("sage:usage", { detail: e.payload })),
         ).then((u) => {

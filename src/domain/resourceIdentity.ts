@@ -1,4 +1,4 @@
-import type { ResourceRef } from "./workbench";
+import type { ResourceRef } from "./resource";
 
 export function resourceKey(resource: ResourceRef): string {
   return `${resource.rootId.length}:${resource.rootId}${resource.relativePath}`;

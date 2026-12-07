@@ -33,7 +33,7 @@ vi.mock("../../services/acpCommandsDesktop", async (original) => ({
     subscribeCommandChanges: vi.fn(async () => () => {}),
   },
 }));
-vi.mock("./acp/useAcpChatActions", async (original) => ({
+vi.mock("./acp/acpActionContext", async (original) => ({
   ...(await original<object>()),
   currentContext: () => ({
     scope: { projectId: "project-a", chatId: "chat-a" },
