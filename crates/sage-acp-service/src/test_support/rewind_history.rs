@@ -185,7 +185,7 @@ impl History {
             "INSERT INTO items(id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,
              origin,kind,lifecycle,payload_json,payload_bytes,payload_digest,revision,created_at,updated_at,terminal_at)
              VALUES(?1,?2,?3,'session-a',?1,?4,0,'primary','text','completed',?5,?6,?7,0,1,1,1)",
-            rusqlite::params![turn.as_str(), self.fixture.project.as_str(), self.fixture.chat.as_str(),
+            sage_db::rusqlite::params![turn.as_str(), self.fixture.project.as_str(), self.fixture.chat.as_str(),
                 epoch.get() as i64, payload, payload.len() as i64, facts::hex_digest(payload.as_bytes())]).unwrap();
         if let Some(native) = native {
             let owner = AdapterStoreOwner {

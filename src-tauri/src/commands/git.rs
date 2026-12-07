@@ -15,3 +15,4 @@ pub(crate) mod remote_transport;
 pub(crate) mod repository_mutation_common;
 pub(crate) mod revert;
 pub(crate) mod sequence_abort;
+pub(crate) mod status;

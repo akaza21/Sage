@@ -43,7 +43,7 @@ pub fn run_s8_page_context_real_title_and_selection(mut lane: Lane) {
         lane.capability.port_mut(),
         "browser-1",
         &revision,
-        || Ok(url),
+        || Ok::<_, crate::error::PageCaptureError>(url),
     )
     .expect("page context");
     let context = serde_json::to_value(&context).unwrap();

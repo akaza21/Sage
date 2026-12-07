@@ -1,5 +1,4 @@
-use crate::project_registry::ProjectRegistryStore;
-use rusqlite::OptionalExtension;
+use crate::project_registry::ProjectRootAuthorityStore;
 use sage_acp_protocol::contract::{ProjectGeneration, SageChatId, SageProjectId};
 use std::{
     collections::HashMap,
@@ -164,18 +163,14 @@ async fn chat_tab_exists(
     let project = project.clone();
     let chat = chat.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        database
-            .connection()
-            .query_row(
-                "SELECT 1 FROM chat_tabs WHERE project_id=?1 AND chat_id=?2 LIMIT 1",
-                [project.as_str(), chat.as_str()],
-                |row| row.get::<_, i64>(0),
-            )
-            .optional()
+        sage_workbench_store::chat_queries::chat_tab_exists(
+            &database,
+            project.as_str(),
+            chat.as_str(),
+        )
     })
     .await
     .map_err(|_| TerminalError::Backend)?
-    .map(|row| row.is_some())
     .map_err(|_| TerminalError::InvalidScope)
 }
 

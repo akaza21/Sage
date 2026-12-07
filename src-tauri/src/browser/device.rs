@@ -55,7 +55,7 @@ pub(crate) async fn browser_set_device(
                 .tabs
                 .lock()
                 .map_or(DeviceHeld::Unconfirmed, |tabs| tabs.device_held(&tab_id));
-            return Err(DeviceFailure::new(message, held));
+            return Err(DeviceFailure::new(message.to_string(), held));
         }
     };
     #[cfg(windows)]

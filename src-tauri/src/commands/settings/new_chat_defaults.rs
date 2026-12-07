@@ -1,12 +1,9 @@
 use sage_core::error::{AppError, AppResult};
 use serde::Serialize;
 
-use crate::{
-    harnesses::HarnessCatalog,
-    settings_store::{NewChatDefaults, SettingsStore},
-    state::AppState,
-};
+use crate::{harnesses::HarnessCatalog, state::AppState};
 use sage_domain::harness::HarnessInstallState;
+use sage_workbench_store::settings_store::{NewChatDefaults, SettingsStore};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

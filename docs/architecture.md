@@ -42,6 +42,7 @@ crates/
   sage-dev-bridge/        Feature-gated dev browser bridge auth, transport, run records
   sage-acp-core/          ACP adapter contract, transport, host intents, harness discovery
   sage-acp-store/         ACP SQLite stores, projections, migrations, session config
+  sage-workbench-store/   Workbench SQLite stores (projects, layout, chats, settings, recovery)
   sage-binding-claude/    Claude Code harness binding
   sage-binding-codex/     Codex harness binding
   sage-binding-pi/        Pi harness binding
@@ -87,7 +88,7 @@ docs/                     Architecture notes, render contracts, engineering spec
 
 ## 7. Target Crate Layers & Dependency Direction
 
-Sage's Rust workspace is a one-way layered graph of 24 library crates under `crates/` plus the thin `sage` app shell (25 members), so edits rebuild and re-test only what they touch. The shell imports crate items directly from their owning crate; it keeps no re-export or alias shims for extracted modules:
+Sage's Rust workspace is a one-way layered graph of 25 library crates under `crates/` plus the thin `sage` app shell (26 members), so edits rebuild and re-test only what they touch. The shell imports crate items directly from their owning crate; it keeps no re-export or alias shims for extracted modules:
 
 ```text
 Layer 0 (Foundations):      sage-core, sage-process
@@ -96,7 +97,7 @@ Layer 1 (Protocol & Infra): sage-acp-protocol, sage-db, sage-domain,
                             sage-git, sage-images, sage-voice, sage-project,
                             sage-resource-monitor
 Layer 2 (Engine Core):      sage-acp-core (adapter contract, host intents, leaf helpers)
-Layer 3 (Store & Bindings): sage-acp-store,
+Layer 3 (Store & Bindings): sage-acp-store, sage-workbench-store,
                             sage-binding-claude, sage-binding-pi,
                             sage-binding-acp, sage-binding-codex
 Layer 4 (Session Runtime):  sage-acp-runtime (pumps, journal, process driver, runtime host)
@@ -109,7 +110,7 @@ Dev / Feature-Gated:        sage-test-support ([dev-dependencies] / optional tes
 ### Rust Layering Invariants
 
 1. **Only the shell imports Tauri, `wry`, or `tao`:** `deny.toml` `[bans]` restricts `tauri`, `tauri-plugin-dialog`, `tauri-plugin-fs`, `tauri-runtime`, `tauri-runtime-wry`, `wry`, and `tao` to the app shell (`sage`) and Tauri's own internal wrappers, and `scripts/cargo-layering-policy.mjs` rejects any direct or transitive normal dependency on `tauri*`, `wry`, or `tao` from any workspace member other than `sage`. Crates below the shell depend on narrow traits (event sink, settings reader, project root authority) instead of `&AppState` or `tauri::*`.
-2. **One-way crate graph, no new module cycles:** No crate below `sage` depends on `sage`, no binding crate (`sage-binding-*`) depends on another binding crate, bindings never depend upward into `sage-acp-store`, `sage-acp-runtime`, `sage-acp-service`, `sage-browser`, or `sage-dev-bridge`, `sage-acp-runtime` never depends on `sage-binding-*`, `sage-acp-service`, `sage-browser`, or `sage-dev-bridge`, and `sage-browser` never depends on `sage-acp-service` (`sage-acp-service` depends on `sage-browser`). Module-level two-way cycles are ratcheted per crate across every workspace library target (`scripts/rust-module-cycles.mjs`) and must never increase.
+2. **One-way crate graph, binding isolation, and no new module cycles:** No crate below `sage` depends on `sage`, `sage` takes no direct normal dependency on any `sage-binding-*` crate (binding internals route through `sage-acp-service` and `sage-acp-core`, enforced by `scripts/cargo-layering-policy.mjs`), no binding crate (`sage-binding-*`) depends on another binding crate, bindings never depend upward into `sage-acp-store`, `sage-workbench-store`, `sage-acp-runtime`, `sage-acp-service`, `sage-browser`, or `sage-dev-bridge`, `sage-workbench-store` never depends on `sage-binding-*`, `sage-acp-runtime`, `sage-acp-service`, `sage-browser`, or `sage-dev-bridge`, `sage-acp-runtime` never depends on `sage-binding-*`, `sage-acp-service`, `sage-browser`, or `sage-dev-bridge`, and `sage-browser` never depends on `sage-acp-service` (`sage-acp-service` depends on `sage-browser`). Module-level two-way cycles are ratcheted per crate across every workspace library target (`scripts/rust-module-cycles.mjs`) and must never increase.
 3. **Test fixtures stay out of production:** `sage-test-support` and `test-support` features are reachable only from `[dev-dependencies]` (plus the reviewed optional `test-support` feature on `sage-git`, enforced by `scripts/cargo-test-support-policy.mjs`). `sage-test-fixtures` is never a non-optional normal dependency anywhere in the workspace (enforced by `scripts/cargo-layering-policy.mjs` and `scripts/cargo-feature-policy.mjs`); `sage` enables it only behind the opt-in `acp-fixture` feature.
 4. **Workspace lints and `doctest = false` hygiene:** Every workspace member manifest (`src-tauri/Cargo.toml` and `crates/*/Cargo.toml`) inherits `[lints] workspace = true` and sets `[lib] doctest = false` so `cargo nextest` covers every test target (enforced by `scripts/cargo-layering-policy.mjs`). Newly extracted crates keep internals `pub(crate)` and own their own error types.
 5. **Diagnostics target parity:** Log filtering accepts every `sage_*` workspace crate, not only `sage_lib`.

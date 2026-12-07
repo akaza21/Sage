@@ -5,10 +5,8 @@ use sage_browser::downloads::{
     folder::{Plan, admit_folder, folder_of_choice, plan},
 };
 
-use crate::{
-    commands::settings::browser_download_folder::{remember_first_choice, remember_folder},
-    settings_store::SettingsStore,
-};
+use crate::commands::settings::browser_download_folder::{remember_first_choice, remember_folder};
+use sage_workbench_store::settings_store::SettingsStore;
 
 struct Scratch(PathBuf);
 

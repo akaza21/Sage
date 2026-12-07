@@ -93,7 +93,6 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
-    use crate::project_registry::create::ProjectCreateStore;
     use crate::workbench::persistence::store::WorkbenchStore;
     use sage_acp_protocol::{
         contract::{
@@ -107,6 +106,7 @@ mod tests {
         ActivateSessionCommand, CompleteActivationCommand, PrepareTurnCommand, StartSessionCommand,
         activate_session, complete_activation, start_session,
     };
+    use sage_workbench_store::project_registry::create::ProjectCreateStore;
 
     #[test]
     fn disposition_refresh_releases_the_database_lock_and_advances_the_projection() {

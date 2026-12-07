@@ -1,6 +1,7 @@
 use tauri::{AppHandle, Manager};
 
-use crate::{settings_store::VoicePreferences, state::AppState, voice_input::VoiceInputState};
+use crate::{state::AppState, voice_input::VoiceInputState};
+use sage_workbench_store::settings_store::VoicePreferences;
 
 #[tauri::command]
 pub(crate) async fn set_voice_preferences(

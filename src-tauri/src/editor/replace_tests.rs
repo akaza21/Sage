@@ -8,8 +8,8 @@ use uuid::Uuid;
 
 use super::*;
 use crate::editor::recover_pending_saves;
-use crate::editor_runtime::persistence::store::EditorBufferStore;
-use crate::project_registry::create::ProjectCreateStore;
+use sage_workbench_store::editor_persistence::store::EditorBufferStore;
+use sage_workbench_store::project_registry::create::ProjectCreateStore;
 
 struct Fixture {
     root: PathBuf,

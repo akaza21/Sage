@@ -34,6 +34,7 @@ sage-project = { path = "crates/sage-project" }
 sage-test-fixtures = { path = "crates/sage-test-fixtures" }
 sage-test-support = { path = "crates/sage-test-support" }
 sage-voice = { path = "crates/sage-voice" }
+sage-workbench-store = { path = "crates/sage-workbench-store" }
 sage-workspace = { path = "crates/sage-workspace" }
 sage-workspace-notify = { path = "crates/sage-workspace-notify" }
 

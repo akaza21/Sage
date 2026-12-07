@@ -10,6 +10,7 @@ use std::{
 
 use rusqlite::Connection;
 
+pub use crate::error::BrowsingHistoryError;
 pub mod store;
 pub mod writer;
 
@@ -23,9 +24,8 @@ const QUEUE: usize = 256;
 const MAX_BATCH: usize = 64;
 const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
-const UNAVAILABLE: &str = "browsing history is unavailable";
 
-type Reply<T> = SyncSender<Result<T, String>>;
+type Reply<T> = SyncSender<Result<T, BrowsingHistoryError>>;
 
 enum Request {
     Write(Write),
@@ -131,7 +131,7 @@ impl BrowsingHistory {
         search: String,
         before: Option<Cursor>,
         limit: u32,
-    ) -> Result<VisitPage, String> {
+    ) -> Result<VisitPage, BrowsingHistoryError> {
         self.ask(|reply| Read::Page {
             search,
             before,
@@ -144,7 +144,7 @@ impl BrowsingHistory {
         &self,
         frequent_limit: u32,
         recent_limit: u32,
-    ) -> Result<HistoryHighlights, String> {
+    ) -> Result<HistoryHighlights, BrowsingHistoryError> {
         self.ask(|reply| Read::Highlights {
             frequent_limit,
             recent_limit,
@@ -152,30 +152,30 @@ impl BrowsingHistory {
         })
     }
 
-    pub fn remove(&self, ids: Vec<i64>) -> Result<usize, String> {
+    pub fn remove(&self, ids: Vec<i64>) -> Result<usize, BrowsingHistoryError> {
         self.ask(|reply| Read::Remove { ids, reply })
     }
 
-    pub fn remove_range(&self, from: i64, to: i64) -> Result<usize, String> {
+    pub fn remove_range(&self, from: i64, to: i64) -> Result<usize, BrowsingHistoryError> {
         self.ask(|reply| Read::RemoveRange { from, to, reply })
     }
 
-    pub fn clear(&self) -> Result<usize, String> {
+    pub fn clear(&self) -> Result<usize, BrowsingHistoryError> {
         self.remove_range(i64::MIN, i64::MAX)
     }
 
-    fn ask<T>(&self, request: impl FnOnce(Reply<T>) -> Read) -> Result<T, String> {
-        let shared = self.0.as_ref().ok_or(UNAVAILABLE)?;
+    fn ask<T>(&self, request: impl FnOnce(Reply<T>) -> Read) -> Result<T, BrowsingHistoryError> {
+        let shared = self.0.as_ref().ok_or(BrowsingHistoryError::Unavailable)?;
         let (reply, answer) = sync_channel(1);
         shared
             .queue()
             .send(Request::Read(request(reply)))
-            .map_err(|_| UNAVAILABLE.to_owned())?;
+            .map_err(|_| BrowsingHistoryError::Unavailable)?;
         answer
             .recv_timeout(REPLY_TIMEOUT)
             .map_err(|error| match error {
-                RecvTimeoutError::Timeout => "browsing history timed out".to_owned(),
-                RecvTimeoutError::Disconnected => UNAVAILABLE.to_owned(),
+                RecvTimeoutError::Timeout => BrowsingHistoryError::TimedOut,
+                RecvTimeoutError::Disconnected => BrowsingHistoryError::Unavailable,
             })?
     }
 }
@@ -241,7 +241,7 @@ fn run(path: &std::path::Path, receiver: &Receiver<Request>) {
 fn connect<'a>(
     path: &std::path::Path,
     connection: &'a mut Option<Connection>,
-) -> Result<&'a mut Connection, String> {
+) -> Result<&'a mut Connection, BrowsingHistoryError> {
     if connection.is_none() {
         let opened = path
             .to_str()
@@ -251,11 +251,11 @@ fn connect<'a>(
             Ok(opened) => *connection = Some(opened),
             Err(error) => {
                 tracing::warn!("browsing history could not open: {error}");
-                return Err(UNAVAILABLE.into());
+                return Err(BrowsingHistoryError::Unavailable);
             }
         }
     }
-    connection.as_mut().ok_or_else(|| UNAVAILABLE.into())
+    connection.as_mut().ok_or(BrowsingHistoryError::Unavailable)
 }
 
 fn flush(
@@ -270,7 +270,7 @@ fn flush(
     let result = connect(path, connection).and_then(|connection| {
         writer
             .apply(connection, writes, now_ms())
-            .map_err(|error| error.to_string())
+            .map_err(|error| BrowsingHistoryError::Database(error.to_string()))
     });
     if let Err(error) = result {
         writer.invalidate_visits(writes);
@@ -281,7 +281,7 @@ fn flush(
 
 fn answer(path: &std::path::Path, connection: &mut Option<Connection>, read: Read) {
     let opened = connect(path, connection);
-    let failed = |error: rusqlite::Error| error.to_string();
+    let failed = |error: rusqlite::Error| BrowsingHistoryError::Database(error.to_string());
     match read {
         Read::Page {
             search,

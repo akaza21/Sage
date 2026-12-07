@@ -6,12 +6,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::chat::archive::ChatArchiveStore;
-use crate::chat::archive::delete::ArchivedChatDeleteStore;
-use crate::chat::lifecycle::create::ChatCreateStore;
-use crate::project_registry::ProjectRegistryStore;
-use crate::project_registry::create::ProjectCreateStore;
-use crate::side_chat_storage::SideChatStore;
 use crate::workbench::persistence::store::WorkbenchStore;
 use sage_acp_protocol::{
     contract::{ClientIntentId, RuntimeEpoch, SageChatId, SageProjectId},
@@ -20,6 +14,12 @@ use sage_acp_protocol::{
 };
 use sage_acp_service::test_support::runtime::*;
 use sage_acp_store::store::commands::PrepareTurnStore;
+use sage_workbench_store::chat::archive::ChatArchiveStore;
+use sage_workbench_store::chat::archive::delete::ArchivedChatDeleteStore;
+use sage_workbench_store::chat::lifecycle::create::ChatCreateStore;
+use sage_workbench_store::project_registry::ProjectRegistryStore;
+use sage_workbench_store::project_registry::create::ProjectCreateStore;
+use sage_workbench_store::side_chat_storage::SideChatStore;
 
 fn app_with_idle_runtime(
     label: &str,

@@ -106,24 +106,20 @@ impl AttachmentLease {
         })
     }
 
-    #[expect(
-        clippy::result_unit_err,
-        reason = "callers only need to know the request was refused"
-    )]
     pub fn bind_resources(
         &self,
         generation: u64,
         current: impl FnOnce() -> bool,
         release: Release,
-    ) -> Result<(), ()> {
+    ) -> Result<(), AttachmentError> {
         let Ok(mut state) = self.resources.state.lock() else {
             release();
-            return Err(());
+            return Err(AttachmentError::Unavailable);
         };
         if self.resource_generation() != generation || !self.is_live() || !current() {
             drop(state);
             release();
-            return Err(());
+            return Err(AttachmentError::Unavailable);
         }
         let previous = state.release.replace((generation, release));
         drop(state);

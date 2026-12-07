@@ -18,8 +18,6 @@ use super::{
     },
     *,
 };
-use crate::project_registry::create::ProjectCreateStore;
-use crate::session_events::SessionEventStore;
 use crate::workbench::persistence::store::WorkbenchStore;
 use sage_acp_protocol::{
     contract::{ClientIntentId, ProjectGeneration, SageChatId, SageProjectId},
@@ -35,6 +33,8 @@ use sage_acp_store::projection::{ItemContent, TextRole};
 use sage_binding_codex::CodexDiscoveryDeadline;
 #[cfg(windows)]
 use sage_db::database::Database;
+use sage_workbench_store::project_registry::create::ProjectCreateStore;
+use sage_workbench_store::session_events::SessionEventStore;
 
 #[cfg(windows)]
 use super::acp::{
@@ -113,7 +113,7 @@ fn state_with_unavailable_codex_project() -> (AppState, String, String, std::pat
     .unwrap();
     let state = AppState {
         database,
-        settings: crate::settings_store::SettingsStore::in_memory().unwrap(),
+        settings: sage_workbench_store::settings_store::SettingsStore::in_memory().unwrap(),
         acp,
         harnesses: crate::harnesses::HarnessCatalog::with_codex_registration(codex),
         harness_version_cache: sage_acp_core::harness_discovery::DisplayVersionCache::default(),
@@ -168,7 +168,7 @@ pub(crate) fn state_with_internal_opencode_registry()
     .unwrap();
     let state = AppState {
         database,
-        settings: crate::settings_store::SettingsStore::in_memory().unwrap(),
+        settings: sage_workbench_store::settings_store::SettingsStore::in_memory().unwrap(),
         acp,
         harnesses: crate::harnesses::HarnessCatalog::with_registry(registry),
         harness_version_cache: sage_acp_core::harness_discovery::DisplayVersionCache::default(),
@@ -244,7 +244,7 @@ fn state_with_admitted_codex_project() -> (AppState, String, String, std::path::
     .unwrap();
     let state = AppState {
         database,
-        settings: crate::settings_store::SettingsStore::in_memory().unwrap(),
+        settings: sage_workbench_store::settings_store::SettingsStore::in_memory().unwrap(),
         acp,
         harnesses: crate::harnesses::HarnessCatalog::with_codex_registration(codex),
         harness_version_cache: sage_acp_core::harness_discovery::DisplayVersionCache::default(),
@@ -284,7 +284,7 @@ fn state_with_registry_test_binding_project() -> (AppState, String, String, std:
     .unwrap();
     let state = AppState {
         database,
-        settings: crate::settings_store::SettingsStore::in_memory().unwrap(),
+        settings: sage_workbench_store::settings_store::SettingsStore::in_memory().unwrap(),
         acp,
         harnesses: crate::harnesses::HarnessCatalog::with_registry(registry),
         harness_version_cache: sage_acp_core::harness_discovery::DisplayVersionCache::default(),
@@ -784,7 +784,8 @@ fn legacy_access_migration_requires_a_restored_session_not_a_catalog_default() {
         let (mut state, project, chat, root) = state_with_admitted_codex_project();
         state.harnesses = state.harnesses.clone().settled_for_test();
         let settings_path = root.join("legacy-settings.sqlite");
-        state.settings = crate::settings_store::SettingsStore::open(&settings_path).unwrap();
+        state.settings =
+            sage_workbench_store::settings_store::SettingsStore::open(&settings_path).unwrap();
         rusqlite::Connection::open(&settings_path)
             .unwrap()
             .execute(

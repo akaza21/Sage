@@ -1,9 +1,9 @@
 use super::*;
-use crate::project_registry::create::ProjectCreateStore;
 use crate::workbench::persistence::store::WorkbenchStore;
 use sage_acp_protocol::codex_protocol::OBSERVED_PROTOCOL_IDENTITY;
 #[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
 use sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION;
+use sage_workbench_store::project_registry::create::ProjectCreateStore;
 use sha2::Digest;
 use std::{
     collections::VecDeque,

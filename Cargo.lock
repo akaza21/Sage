@@ -3255,6 +3255,7 @@ dependencies = [
  "sage-test-fixtures",
  "sage-test-support",
  "sage-voice",
+ "sage-workbench-store",
  "sage-workspace",
  "sage-workspace-notify",
  "serde",
@@ -3374,6 +3375,7 @@ dependencies = [
  "sage-project",
  "sage-test-fixtures",
  "sage-test-support",
+ "sage-workbench-store",
  "sage-workspace",
  "serde",
  "serde_json",
@@ -3702,6 +3704,31 @@ dependencies = [
  "sha2",
  "thiserror 2.0.19",
  "tracing",
+]
+
+[[package]]
+name = "sage-workbench-store"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "rusqlite",
+ "sage-acp-core",
+ "sage-acp-protocol",
+ "sage-acp-store",
+ "sage-core",
+ "sage-db",
+ "sage-domain",
+ "sage-images",
+ "sage-project",
+ "sage-test-support",
+ "sage-voice",
+ "sage-workspace",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tracing",
+ "url",
+ "uuid",
 ]
 
 [[package]]

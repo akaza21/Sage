@@ -7,8 +7,6 @@ mod app_run_events;
 mod browser;
 mod chat;
 mod commands;
-mod data_cleanup;
-mod data_cleanup_stale;
 mod database;
 #[cfg(all(feature = "browser-bridge", debug_assertions))]
 mod dev_bridge;
@@ -26,7 +24,9 @@ mod launch_trace;
 mod native_session_import;
 mod notifications;
 mod preview_lifecycle;
-mod private_chat;
+#[cfg(test)]
+#[path = "private_chat/service_tests.rs"]
+mod private_chat_service_tests;
 mod profile_handoff;
 mod profile_lock;
 #[cfg(test)]
@@ -34,10 +34,8 @@ use sage_acp_store::project_migration;
 #[cfg(test)]
 mod project_migration_tests;
 mod project_registry;
-mod session_events;
 mod settings_store;
 mod side_chat;
-mod side_chat_storage;
 mod startup;
 mod startup_prep;
 mod startup_refusal;

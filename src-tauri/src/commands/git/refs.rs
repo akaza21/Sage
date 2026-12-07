@@ -3,7 +3,6 @@ use serde::Deserialize;
 use tauri::State;
 
 use super::repository_mutation_common::{GitCommandLabels, admit_project as admit_active_project};
-use crate::project_registry::ProjectRegistryStore;
 use crate::state::AppState;
 use sage_domain::{
     editor::FileDiff,
@@ -11,6 +10,7 @@ use sage_domain::{
     resource::ResourceRef,
 };
 use sage_git::discovery::{self, MAX_REPOSITORIES_PER_PROJECT};
+use sage_workbench_store::project_registry::ProjectRegistryStore;
 use sage_workspace::Workspace;
 
 const LABELS: GitCommandLabels<'static> = GitCommandLabels {
@@ -366,8 +366,8 @@ fn prefix_relative(repository: &str, inner: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::project_registry::create::ProjectCreateStore;
     use crate::workbench::persistence::store::WorkbenchStore;
+    use sage_workbench_store::project_registry::create::ProjectCreateStore;
     use std::fs;
 
     use uuid::Uuid;

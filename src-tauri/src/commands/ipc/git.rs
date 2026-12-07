@@ -1,9 +1,9 @@
 macro_rules! git_commands {
     ($next:ident [$($commands:tt)*] $($rest:tt)*) => {
         $next!([$($commands)*
-            crate::commands::editor::resource::get_repository_status,
+            crate::commands::git::status::get_repository_status,
             crate::commands::git::change_stamp::get_repository_change_stamp,
-            crate::commands::editor::resource::get_file_diff,
+            crate::commands::git::status::get_file_diff,
             crate::commands::git::git_base::get_file_git_base,
             crate::commands::git::refs::discover_project_repositories,
             crate::commands::git::refs::resolve_resource_repository,

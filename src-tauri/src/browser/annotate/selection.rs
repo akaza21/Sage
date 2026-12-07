@@ -192,7 +192,8 @@ impl AnnotateMode {
         };
         (
             Vec::new(),
-            element::confirm(&selection.picked, ordinal, comment),
+            element::confirm(&selection.picked, ordinal, comment)
+                .map_err(|error| error.to_string()),
         )
     }
 

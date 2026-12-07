@@ -107,7 +107,7 @@ pub fn run_password_and_hidden_token_canaries_never_leave(mut lane: Lane) {
         lane.capability.port_mut(),
         "browser-1",
         &revision,
-        || Ok(url),
+        || Ok::<_, crate::error::PageCaptureError>(url),
     )
     .expect("page context");
     let context = serde_json::to_string(&context).unwrap();

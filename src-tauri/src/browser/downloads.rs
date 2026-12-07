@@ -71,8 +71,9 @@ pub(crate) async fn browser_cancel_download(
     let views = cancel_after_native(&state.downloads, &tab_id, id, || {
         #[cfg(windows)]
         cancel_native(&webview, vec![id])?;
-        Ok(())
-    })?;
+        Ok::<(), String>(())
+    })
+    .map_err(|error| error.to_string())?;
     #[cfg(not(windows))]
     let _ = webview;
     let _ = app.emit_to(

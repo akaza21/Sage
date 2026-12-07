@@ -21,9 +21,9 @@ use super::{
     SessionAccessMode, SessionModeHost, access_unreadable, apply_session_mode, session_chat_access,
     turn_access_mode,
 };
-use crate::project_registry::ProjectRegistryStore;
 use sage_acp_protocol::contract::ClientIntentId;
 use sage_acp_service::service::registry::access::lists_mode;
+use sage_workbench_store::project_registry::ProjectRegistryStore;
 use tauri::Manager;
 
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
@@ -245,7 +245,7 @@ pub(crate) async fn prepare_chat_access(
             .map_err(|_| access_unreadable())?;
         Ok(AccessConfirmation {
             confirm_token,
-            expires_in_ms: crate::settings_store::ACCESS_CONFIRMATION_MILLIS,
+            expires_in_ms: sage_workbench_store::settings_store::ACCESS_CONFIRMATION_MILLIS,
         })
     })
     .await

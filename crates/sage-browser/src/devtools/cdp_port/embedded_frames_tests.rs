@@ -223,7 +223,7 @@ fn cross_origin_oopif_doc_text_is_captured_and_redacted_in_snapshot_and_page_con
 
     let mut port = CdpPort::new(OopifTestTransport::claude_artifact_doc(artifact_body));
     let ctx = capture_page_context(&mut port, "browser-5", "4", || {
-        Ok("https://claude.ai/chat/doc-1".into())
+        Ok::<_, crate::error::PageCaptureError>("https://claude.ai/chat/doc-1".into())
     })
     .expect("capture_page_context should succeed");
     assert!(ctx.text().contains("Page accessibility text:\n"));
@@ -407,7 +407,7 @@ fn huge_oopif_and_many_frames_strictly_respect_frame_and_byte_caps() {
     ctx_transport.fallback_text = "Main body ".repeat(1_000);
     let mut port = CdpPort::new(ctx_transport);
     let ctx = capture_page_context(&mut port, "browser-5", "4", || {
-        Ok("https://claude.ai/chat/doc-1".into())
+        Ok::<_, crate::error::PageCaptureError>("https://claude.ai/chat/doc-1".into())
     })
     .expect("capture_page_context must cap huge main + huge OOPIF cleanly");
     assert!(ctx.text().len() <= 4096);

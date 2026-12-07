@@ -1,8 +1,11 @@
 use std::future::Future;
 
-use rusqlite::params;
+use sage_acp_store::store::repository_pause::{
+    RepositoryLeaseOutcome, acquire_repository_lease, clear_repository_lease,
+    ensure_registered_roots_within_limit, mark_repository_lease_kept, registered_project_roots,
+};
 use sage_core::error::{AppError, AppResult, GitContainmentState};
-use sage_db::{database::Database, error::SqliteResultExt};
+use sage_db::database::Database;
 use sage_workspace::Workspace;
 
 use sage_project::{MAX_PROJECTS, MAX_ROOTS_PER_PROJECT};
@@ -35,8 +38,6 @@ pub const LEASE_KEPT: &str = "Agent turns in this repository stay paused until S
 
 const MAX_REGISTERED_ROOTS: i64 = MAX_PROJECTS * MAX_ROOTS_PER_PROJECT;
 const MAX_PROJECT_NAME_CHARS: usize = 80;
-const ACTIVE_TURN_STATES: &str = "'queued','sending','running','waitingModel','waitingTool',\
-     'waitingApproval','waitingUser','cancelling'";
 
 pub async fn with_idle_repository<T, F, Fut>(
     database: &Database,
@@ -74,21 +75,15 @@ impl Drop for Lease {
             tracing::warn!("repository lease kept until restart: Git may still be running");
         } else {
             for attempt in 0..2 {
-                match connection.execute(
-                    "DELETE FROM temp.repository_leases WHERE lease_id=?1",
-                    [&self.id],
-                ) {
-                    Ok(_) => return,
+                match clear_repository_lease(&connection, &self.id) {
+                    Ok(()) => return,
                     Err(error) => {
                         tracing::error!(?error, attempt, "repository lease could not be cleared")
                     }
                 }
             }
         }
-        if let Err(error) = connection.execute(
-            "UPDATE temp.repository_leases SET kept=1 WHERE lease_id=?1",
-            [&self.id],
-        ) {
+        if let Err(error) = mark_repository_lease_kept(&connection, &self.id) {
             tracing::error!(
                 ?error,
                 "repository lease restart hint could not be recorded"
@@ -110,92 +105,35 @@ async fn acquire(
                 operation.refused("Sage couldn't reach the repository folder."),
             )
         })?;
-    let snapshot = registered_roots(&database.connection(), operation)?;
+    let snapshot = ensure_registered_roots_within_limit(
+        registered_project_roots(&database.connection(), MAX_REGISTERED_ROOTS)?,
+        operation.refused("the Project registry exceeds its safety limit."),
+    )?;
     let classification = identity::classify(&target, &snapshot, deadline).await;
     let id = uuid::Uuid::new_v4().to_string();
     let mut connection = database.connection();
-    let transaction = connection.transaction().db()?;
-    let mut current = std::collections::BTreeMap::<String, Vec<String>>::new();
-    for (project, folder) in registered_roots(&transaction, operation)? {
-        current.entry(project).or_default().push(folder);
-    }
-    let leased: Vec<&String> = current
-        .iter_mut()
-        .filter_map(|(project, folders)| {
-            folders.sort();
-            (classification.unrelated.get(project) != Some(&*folders)).then_some(project)
-        })
-        .collect();
-    let mut busy = transaction
-        .prepare(&format!(
-            "SELECT DISTINCT t.project_id,p.name FROM turns t JOIN projects p ON p.id=t.project_id
-             WHERE t.state IN ({ACTIVE_TURN_STATES})"
-        ))
-        .db()?;
-    let mut rows = busy.query([]).db()?;
-    let mut unverified_busy = None;
-    while let Some(row) = rows.next().db()? {
-        let project: String = row.get(0).db()?;
-        if !leased.contains(&&project) {
-            continue;
+    match acquire_repository_lease(
+        &mut connection,
+        &id,
+        MAX_REGISTERED_ROOTS,
+        &classification.unrelated,
+        &classification.unverified,
+    )? {
+        RepositoryLeaseOutcome::Acquired => Ok(Lease {
+            database: database.clone(),
+            id,
+            kept: false,
+        }),
+        RepositoryLeaseOutcome::Busy => Err(AppError::InvalidRequest(operation.busy())),
+        RepositoryLeaseOutcome::UnverifiedBusy(name) => {
+            let name: String = name.chars().take(MAX_PROJECT_NAME_CHARS).collect();
+            Err(AppError::InvalidRequest(operation.refused(&format!(
+                "Sage couldn't verify the folder of project \"{name}\", where an agent is \
+                 working. Reconnect or remove that folder, then retry."
+            ))))
         }
-        if !classification.unverified.contains(&project) {
-            return Err(AppError::InvalidRequest(operation.busy()));
-        }
-        unverified_busy.get_or_insert(row.get::<_, String>(1).db()?);
-    }
-    drop(rows);
-    drop(busy);
-    if let Some(name) = unverified_busy {
-        let name: String = name.chars().take(MAX_PROJECT_NAME_CHARS).collect();
-        return Err(AppError::InvalidRequest(operation.refused(&format!(
-            "Sage couldn't verify the folder of project \"{name}\", where an agent is \
-             working. Reconnect or remove that folder, then retry."
-        ))));
-    }
-    transaction
-        .execute_batch(
-            "CREATE TEMP TABLE IF NOT EXISTS repository_leases(
-               lease_id TEXT NOT NULL,
-               project_id TEXT NOT NULL,
-               kept INTEGER NOT NULL DEFAULT 0,
-               PRIMARY KEY (lease_id, project_id))",
-        )
-        .db()?;
-    for project in leased {
-        transaction
-            .execute(
-                "INSERT INTO temp.repository_leases(lease_id,project_id) VALUES(?1,?2)",
-                params![id, project],
-            )
-            .db()?;
-    }
-    transaction.commit().db()?;
-    Ok(Lease {
-        database: database.clone(),
-        id,
-        kept: false,
-    })
-}
-
-fn registered_roots(
-    connection: &rusqlite::Connection,
-    operation: RepositoryOperation,
-) -> AppResult<Vec<(String, String)>> {
-    let mut statement = connection
-        .prepare("SELECT project_id,absolute_path FROM project_roots LIMIT ?1")
-        .db()?;
-    let roots = statement
-        .query_map([MAX_REGISTERED_ROOTS + 1], |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })
-        .db()?
-        .collect::<Result<Vec<(String, String)>, _>>()
-        .db()?;
-    if roots.len() as i64 > MAX_REGISTERED_ROOTS {
-        return Err(AppError::ResourceLimit(
+        RepositoryLeaseOutcome::RegistryLimit => Err(AppError::ResourceLimit(
             operation.refused("the Project registry exceeds its safety limit."),
-        ));
+        )),
     }
-    Ok(roots)
 }

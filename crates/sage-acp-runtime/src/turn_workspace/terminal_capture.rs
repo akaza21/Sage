@@ -1,9 +1,8 @@
-use rusqlite::{Connection, params};
 use std::time::Duration;
 
 use super::{TurnWorkspaceChanges, WorkspaceMark, capture_after, diff_marks};
-use sage_acp_store::store::{SendObservation, StoreError, StoreMutation};
-use sage_db::database::Database;
+use sage_acp_store::store::{SendObservation, StoreError, StoreMutation, workspace_queries};
+use sage_db::{Connection, database::Database};
 
 struct CaptureJob {
     session: String,
@@ -110,17 +109,15 @@ fn pending_scoped(
     epoch: u64,
     turn: Option<&str>,
 ) -> Result<Vec<CaptureJob>, StoreError> {
-    let active: bool = connection.query_row("SELECT EXISTS(SELECT 1 FROM turns WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND runtime_epoch=?4 AND (?5 IS NULL OR id=?5) AND terminal_at IS NULL)",params![project,chat,session,epoch as i64,turn],|row| row.get(0))?;
-    if !active {
+    if !workspace_queries::has_active_turn_for_capture(
+        connection, project, chat, session, epoch, turn,
+    )? {
         return Ok(Vec::new());
     }
     let mut jobs = pending(connection, session)?;
     if let Some(turn_id) = turn {
-        let has_tools: bool = connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM items WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND turn_id=?4 AND kind IN ('toolCall', 'toolUpdateResult', 'fileChangeDiff'))",
-            params![project, chat, session, turn_id],
-            |row| row.get(0),
-        )?;
+        let has_tools =
+            workspace_queries::turn_has_tool_items(connection, project, chat, session, turn_id)?;
         if has_tools
             && super::edit_scope::turn_untracked_edit_scope(
                 connection, project, chat, session, turn_id,
@@ -135,30 +132,28 @@ fn pending_scoped(
 }
 
 fn pending(connection: &Connection, session: &str) -> Result<Vec<CaptureJob>, StoreError> {
-    let mut statement = connection.prepare("SELECT w.client_intent_id,w.root_path,w.baseline_json,w.ambiguous FROM acp_turn_workspace_changes w JOIN turns t ON t.session_id=w.session_id AND t.client_intent_id=w.client_intent_id WHERE w.session_id=?1 AND w.result_json IS NULL AND t.terminal_at IS NULL LIMIT 2")?;
-    let rows = statement
-        .query_map([session], |row| {
-            let baseline: Option<String> = row.get(2)?;
-            let baseline_failed = baseline.as_deref() == Some(super::FAILED_BASELINE_JSON);
-            let baseline_pending = baseline.as_deref() == Some(super::PENDING_BASELINE_JSON);
-            Ok(CaptureJob {
+    let rows = workspace_queries::pending_workspace_captures(connection, session)?;
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let baseline_failed = row.baseline_json.as_deref() == Some(super::FAILED_BASELINE_JSON);
+            let baseline_pending =
+                row.baseline_json.as_deref() == Some(super::PENDING_BASELINE_JSON);
+            CaptureJob {
                 session: session.to_owned(),
-                key: row.get(0)?,
-                root: row.get(1)?,
+                key: row.client_intent_id,
+                root: row.root_path,
                 baseline_failed,
                 baseline_pending,
-                before: baseline
+                before: row
+                    .baseline_json
                     .filter(|_| !baseline_failed && !baseline_pending)
                     .and_then(|json| serde_json::from_str(&json).ok()),
-                ambiguous: row.get(3)?,
+                ambiguous: row.ambiguous,
                 skip_capture: false,
-            })
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    if rows.len() > 1 {
-        return Err(StoreError::Corrupt("multiple active workspace captures"));
-    }
-    Ok(rows)
+            }
+        })
+        .collect())
 }
 
 fn snapshot(job: &CaptureJob, budget: Duration) -> Result<String, StoreError> {
@@ -236,8 +231,13 @@ fn bounded_snapshot_with(
 fn save(connection: &Connection, job: &CaptureJob, json: &str) -> Result<(), StoreError> {
     let untracked = serde_json::to_string(&TurnWorkspaceChanges::untracked())
         .map_err(|_| StoreError::Corrupt("terminal workspace encoding"))?;
-    connection.execute("UPDATE acp_turn_workspace_changes SET terminal_json=CASE WHEN length(CAST(?3 AS BLOB))+length(CAST(root_path AS BLOB))+length(CAST(root_id AS BLOB))+coalesce(length(CAST(baseline_json AS BLOB)),0)<=payload_bytes THEN ?3 WHEN length(CAST(?4 AS BLOB))+length(CAST(root_path AS BLOB))+length(CAST(root_id AS BLOB))+coalesce(length(CAST(baseline_json AS BLOB)),0)<=payload_bytes THEN ?4 ELSE NULL END WHERE session_id=?1 AND client_intent_id=?2 AND result_json IS NULL", params![job.session,job.key,json,untracked])?;
-    Ok(())
+    workspace_queries::save_terminal_workspace_json(
+        connection,
+        &job.session,
+        &job.key,
+        json,
+        &untracked,
+    )
 }
 
 pub fn discard_rejected_staging(
@@ -251,7 +251,14 @@ pub fn discard_rejected_staging(
     {
         for mutation in mutations {
             if let Some((project, chat, session, epoch, turn)) = terminal_scope(mutation) {
-                let _ = connection.execute("UPDATE acp_turn_workspace_changes SET terminal_json=NULL WHERE session_id=?3 AND result_json IS NULL AND terminal_json IS NOT NULL AND EXISTS(SELECT 1 FROM turns t WHERE t.session_id=acp_turn_workspace_changes.session_id AND t.client_intent_id=acp_turn_workspace_changes.client_intent_id AND t.project_id=?1 AND t.chat_id=?2 AND t.runtime_epoch=?4 AND (?5 IS NULL OR t.id=?5) AND t.terminal_at IS NULL)",params![project,chat,session,epoch as i64,turn]);
+                workspace_queries::discard_terminal_workspace_staging(
+                    &connection,
+                    project,
+                    chat,
+                    session,
+                    epoch,
+                    turn,
+                );
             }
         }
     }

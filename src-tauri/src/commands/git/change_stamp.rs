@@ -6,8 +6,8 @@ use std::{
 use sage_git::change_stamp::change_stamp;
 use tauri::State;
 
-use crate::project_registry::ProjectRegistryStore;
 use crate::state::AppState;
+use sage_workbench_store::project_registry::ProjectRegistryStore;
 
 #[tauri::command]
 pub async fn get_repository_change_stamp(state: State<'_, AppState>) -> Result<String, String> {

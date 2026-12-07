@@ -351,15 +351,12 @@ impl AcpService {
         &self,
         owner: &RuntimeOwner,
     ) -> Result<RewindCapability, SessionControlError> {
-        let json: String = self
-            .database
-            .connection()
-            .query_row(
-                "SELECT capabilities_json FROM agent_sessions WHERE id=?1",
-                [owner.session_id.as_str()],
-                |row| row.get(0),
-            )
-            .map_err(|_| SessionControlError::RecoveryRequired(None))?;
+        let json = sage_acp_store::store::service_queries::session_capabilities_by_id(
+            &self.database.connection(),
+            owner.session_id.as_str(),
+        )
+        .map_err(|_| SessionControlError::RecoveryRequired(None))?
+        .ok_or(SessionControlError::RecoveryRequired(None))?;
         serde_json::from_str::<sage_acp_protocol::intent::CapabilitySnapshotV1>(&json)
             .map(|capabilities| capabilities.rewind)
             .map_err(|_| SessionControlError::Unavailable)

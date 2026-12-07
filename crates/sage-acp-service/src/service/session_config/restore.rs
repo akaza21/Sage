@@ -194,16 +194,14 @@ impl AcpService {
     }
 
     fn access_governs_modes(&self, owner: &RuntimeOwner) -> bool {
-        self.database
-            .connection()
-            .query_row(
-                "SELECT binding_id FROM agent_sessions WHERE id=?1",
-                [owner.session_id.as_str()],
-                |row| row.get::<_, String>(0),
-            )
-            .ok()
-            .and_then(|binding| governs_session_modes(self.binding_registry(), &binding))
-            .unwrap_or(true)
+        sage_acp_store::store::queries::session_binding_id(
+            &self.database.connection(),
+            owner.session_id.as_str(),
+        )
+        .ok()
+        .flatten()
+        .and_then(|binding| governs_session_modes(self.binding_registry(), &binding))
+        .unwrap_or(true)
     }
 
     fn apply_stored(

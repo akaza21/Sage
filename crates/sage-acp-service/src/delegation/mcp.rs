@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{DelegatedSubthreadRead, DelegatedSubthreadSummary};
+pub use crate::error::DelegationPortError;
 use sage_acp_core::host_tools::AGENTS_MCP_SERVER_NAME;
 
 const MAX_FRAME_BYTES: usize = 131_072;
@@ -62,13 +63,28 @@ pub struct WaitArgs {
 }
 
 pub trait AgentsOrchestrationPort: Send + Sync + 'static {
-    fn list_harnesses(&self) -> Result<Vec<HarnessListing>, String>;
-    fn spawn_subthread(&self, args: SpawnArgs) -> Result<DelegatedSubthreadSummary, String>;
-    fn message_subthread(&self, args: MessageArgs) -> Result<DelegatedSubthreadSummary, String>;
-    fn list_subthreads(&self) -> Result<Vec<DelegatedSubthreadSummary>, String>;
-    fn read_subthread(&self, subthread_id: &str) -> Result<DelegatedSubthreadRead, String>;
-    fn wait_subthread(&self, args: WaitArgs) -> Result<Vec<DelegatedSubthreadSummary>, String>;
-    fn cancel_subthread(&self, subthread_id: &str) -> Result<DelegatedSubthreadSummary, String>;
+    fn list_harnesses(&self) -> Result<Vec<HarnessListing>, DelegationPortError>;
+    fn spawn_subthread(
+        &self,
+        args: SpawnArgs,
+    ) -> Result<DelegatedSubthreadSummary, DelegationPortError>;
+    fn message_subthread(
+        &self,
+        args: MessageArgs,
+    ) -> Result<DelegatedSubthreadSummary, DelegationPortError>;
+    fn list_subthreads(&self) -> Result<Vec<DelegatedSubthreadSummary>, DelegationPortError>;
+    fn read_subthread(
+        &self,
+        subthread_id: &str,
+    ) -> Result<DelegatedSubthreadRead, DelegationPortError>;
+    fn wait_subthread(
+        &self,
+        args: WaitArgs,
+    ) -> Result<Vec<DelegatedSubthreadSummary>, DelegationPortError>;
+    fn cancel_subthread(
+        &self,
+        subthread_id: &str,
+    ) -> Result<DelegatedSubthreadSummary, DelegationPortError>;
 }
 
 pub fn agents_mcp_tools() -> Vec<Value> {
@@ -215,34 +231,17 @@ impl<P: AgentsOrchestrationPort> AgentsMcpServer<P> {
             call.arguments
         };
         let outcome: Result<Value, String> = match call.name.as_str() {
-            "sage_list_harnesses" => self
-                .port
-                .list_harnesses()
-                .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string())),
-            "sage_spawn_subthread" => serde_json::from_value::<SpawnArgs>(args)
-                .map_err(|e| format!("Invalid arguments: {e}"))
-                .and_then(|a| self.port.spawn_subthread(a))
-                .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string())),
-            "sage_message_subthread" => serde_json::from_value::<MessageArgs>(args)
-                .map_err(|e| format!("Invalid arguments: {e}"))
-                .and_then(|a| self.port.message_subthread(a))
-                .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string())),
-            "sage_list_subthreads" => self
-                .port
-                .list_subthreads()
-                .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string())),
-            "sage_read_subthread" => serde_json::from_value::<SubthreadIdArgs>(args)
-                .map_err(|e| format!("Invalid arguments: {e}"))
-                .and_then(|a| self.port.read_subthread(&a.subthread_id))
-                .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string())),
-            "sage_wait_subthread" => serde_json::from_value::<WaitArgs>(args)
-                .map_err(|e| format!("Invalid arguments: {e}"))
-                .and_then(|a| self.port.wait_subthread(a))
-                .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string())),
-            "sage_cancel_subthread" => serde_json::from_value::<SubthreadIdArgs>(args)
-                .map_err(|e| format!("Invalid arguments: {e}"))
-                .and_then(|a| self.port.cancel_subthread(&a.subthread_id))
-                .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string())),
+            "sage_list_harnesses" => encode_tool(self.port.list_harnesses()),
+            "sage_spawn_subthread" => decode_tool(args, |a| self.port.spawn_subthread(a)),
+            "sage_message_subthread" => decode_tool(args, |a| self.port.message_subthread(a)),
+            "sage_list_subthreads" => encode_tool(self.port.list_subthreads()),
+            "sage_read_subthread" => decode_tool(args, |a: SubthreadIdArgs| {
+                self.port.read_subthread(&a.subthread_id)
+            }),
+            "sage_wait_subthread" => decode_tool(args, |a| self.port.wait_subthread(a)),
+            "sage_cancel_subthread" => decode_tool(args, |a: SubthreadIdArgs| {
+                self.port.cancel_subthread(&a.subthread_id)
+            }),
             _ => Err(format!("Unknown tool: {}", call.name)),
         };
         match outcome {
@@ -254,6 +253,21 @@ impl<P: AgentsOrchestrationPort> AgentsMcpServer<P> {
             Err(message) => tool_error(&message),
         }
     }
+}
+
+fn encode_tool<T: Serialize>(result: Result<T, DelegationPortError>) -> Result<Value, String> {
+    result
+        .map_err(|e| e.to_string())
+        .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+}
+
+fn decode_tool<A: for<'de> Deserialize<'de>, T: Serialize>(
+    args: Value,
+    run: impl FnOnce(A) -> Result<T, DelegationPortError>,
+) -> Result<Value, String> {
+    let parsed =
+        serde_json::from_value::<A>(args).map_err(|e| format!("Invalid arguments: {e}"))?;
+    encode_tool(run(parsed))
 }
 
 fn tool_error(message: &str) -> Value {

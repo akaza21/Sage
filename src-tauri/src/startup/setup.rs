@@ -12,11 +12,13 @@ use crate::{
     launch_profile::{reject_unavailable_fixture_environment_inputs, resolve_launch_profile},
     launch_trace, notifications, profile_handoff,
     profile_lock::{ProfileLock, ProfileLockError},
-    project_registry::{ProjectRegistryStore, create::ProjectCreateStore},
     startup_prep,
     startup_refusal::{self, Refusal},
     state::AppState,
     voice_input,
+};
+use sage_workbench_store::{
+    project_registry::{ProjectRegistryStore, create::ProjectCreateStore},
     workbench::persistence::bootstrap::BrowserTabNumberStore,
 };
 

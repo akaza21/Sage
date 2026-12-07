@@ -5,6 +5,28 @@ use sage_acp_protocol::{
 };
 use std::sync::Arc;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChatRuntimeRelease {
+    TurnRunning,
+    LaneBusy,
+    Unsettled,
+    ControlRunning,
+}
+
+impl ChatRuntimeRelease {
+    pub fn message(self, action: &str) -> String {
+        match self {
+            Self::TurnRunning => format!("Stop this Chat's running turn before {action} it"),
+            Self::LaneBusy | Self::Unsettled => {
+                format!("This Chat's agent is still shutting down; try {action} it again")
+            }
+            Self::ControlRunning => {
+                format!("This Chat's agent is still answering a request; try {action} it again")
+            }
+        }
+    }
+}
+
 pub(super) struct OwnedChannels {
     pub(super) commands: Option<(RuntimeOwner, Arc<crate::command_list::CommandChannel>)>,
     pub(super) usage: Option<(RuntimeOwner, Arc<sage_acp_protocol::usage::UsageChannel>)>,

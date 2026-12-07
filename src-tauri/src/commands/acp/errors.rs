@@ -2,8 +2,8 @@ use sage_acp_protocol::{contract::SafeText, page_admission::PageAdmissionError};
 use sage_acp_service::ipc::{
     AcpCapacityResource, AcpConflictResource, AcpIpcError, AcpUnavailableReason, IntentError,
 };
+use sage_acp_service::service::CodexDiscoveryRunError;
 use sage_acp_store::store::StoreError;
-use sage_binding_codex::CodexDiscoveryRunError;
 use sage_process::error::LaunchError;
 
 pub(super) fn dispatch_error(

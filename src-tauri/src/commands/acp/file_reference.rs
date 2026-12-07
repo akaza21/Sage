@@ -3,7 +3,6 @@ use std::path::{Component, Path};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
-use crate::project_registry::ProjectRegistryStore;
 use crate::state::AppState;
 use sage_acp_core::{
     redaction::text::home::HomePrefix,
@@ -12,6 +11,7 @@ use sage_acp_core::{
 use sage_acp_protocol::contract::SageRootId;
 use sage_domain::resource::ResourceRef;
 use sage_project::RootRecord;
+use sage_workbench_store::project_registry::ProjectRegistryStore;
 
 const MAX_REFERENCE_BYTES: usize = 4096;
 

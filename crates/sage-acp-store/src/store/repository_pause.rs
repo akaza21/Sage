@@ -1,4 +1,132 @@
-use rusqlite::OptionalExtension;
+use std::collections::BTreeMap;
+
+use rusqlite::{Connection, OptionalExtension, params};
+use sage_core::error::{AppError, AppResult};
+use sage_db::error::SqliteResultExt;
+
+const ACTIVE_TURN_STATES: &str = "'queued','sending','running','waitingModel','waitingTool',\
+     'waitingApproval','waitingUser','cancelling'";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RepositoryLeaseOutcome {
+    Acquired,
+    Busy,
+    UnverifiedBusy(String),
+    RegistryLimit,
+}
+
+pub fn registered_project_roots(
+    connection: &Connection,
+    max_registered_roots: i64,
+) -> AppResult<Option<Vec<(String, String)>>> {
+    let mut statement = connection
+        .prepare("SELECT project_id,absolute_path FROM project_roots LIMIT ?1")
+        .db()?;
+    let roots = statement
+        .query_map([max_registered_roots + 1], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .db()?
+        .collect::<Result<Vec<(String, String)>, _>>()
+        .db()?;
+    if roots.len() as i64 > max_registered_roots {
+        return Ok(None);
+    }
+    Ok(Some(roots))
+}
+
+pub fn clear_repository_lease(connection: &Connection, lease_id: &str) -> AppResult<()> {
+    connection
+        .execute(
+            "DELETE FROM temp.repository_leases WHERE lease_id=?1",
+            [lease_id],
+        )
+        .db()?;
+    Ok(())
+}
+
+pub fn mark_repository_lease_kept(connection: &Connection, lease_id: &str) -> AppResult<()> {
+    connection
+        .execute(
+            "UPDATE temp.repository_leases SET kept=1 WHERE lease_id=?1",
+            [lease_id],
+        )
+        .db()?;
+    Ok(())
+}
+
+pub fn acquire_repository_lease(
+    connection: &mut Connection,
+    lease_id: &str,
+    max_registered_roots: i64,
+    unrelated: &BTreeMap<String, Vec<String>>,
+    unverified: &[String],
+) -> AppResult<RepositoryLeaseOutcome> {
+    let transaction = connection.transaction().db()?;
+    let Some(roots) = registered_project_roots(&transaction, max_registered_roots)? else {
+        return Ok(RepositoryLeaseOutcome::RegistryLimit);
+    };
+    let mut current = BTreeMap::<String, Vec<String>>::new();
+    for (project, folder) in roots {
+        current.entry(project).or_default().push(folder);
+    }
+    let leased: Vec<&String> = current
+        .iter_mut()
+        .filter_map(|(project, folders)| {
+            folders.sort();
+            (unrelated.get(project) != Some(&*folders)).then_some(project)
+        })
+        .collect();
+    let mut busy = transaction
+        .prepare(&format!(
+            "SELECT DISTINCT t.project_id,p.name FROM turns t JOIN projects p ON p.id=t.project_id
+             WHERE t.state IN ({ACTIVE_TURN_STATES})"
+        ))
+        .db()?;
+    let mut rows = busy.query([]).db()?;
+    let mut unverified_busy = None;
+    while let Some(row) = rows.next().db()? {
+        let project: String = row.get(0).db()?;
+        if !leased.contains(&&project) {
+            continue;
+        }
+        if !unverified.contains(&project) {
+            return Ok(RepositoryLeaseOutcome::Busy);
+        }
+        unverified_busy.get_or_insert(row.get::<_, String>(1).db()?);
+    }
+    drop(rows);
+    drop(busy);
+    if let Some(name) = unverified_busy {
+        return Ok(RepositoryLeaseOutcome::UnverifiedBusy(name));
+    }
+    transaction
+        .execute_batch(
+            "CREATE TEMP TABLE IF NOT EXISTS repository_leases(
+               lease_id TEXT NOT NULL,
+               project_id TEXT NOT NULL,
+               kept INTEGER NOT NULL DEFAULT 0,
+               PRIMARY KEY (lease_id, project_id))",
+        )
+        .db()?;
+    for project in leased {
+        transaction
+            .execute(
+                "INSERT INTO temp.repository_leases(lease_id,project_id) VALUES(?1,?2)",
+                params![lease_id, project],
+            )
+            .db()?;
+    }
+    transaction.commit().db()?;
+    Ok(RepositoryLeaseOutcome::Acquired)
+}
+
+pub fn ensure_registered_roots_within_limit(
+    roots: Option<Vec<(String, String)>>,
+    message: String,
+) -> AppResult<Vec<(String, String)>> {
+    roots.ok_or(AppError::ResourceLimit(message))
+}
 
 pub const TURN_BLOCKED: &str =
     "Can't start a turn while Sage is changing files in this repository.";

@@ -1,6 +1,6 @@
 use super::*;
-use crate::project_registry::create::ProjectCreateStore;
 use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId};
+use sage_workbench_store::project_registry::create::ProjectCreateStore;
 
 #[test]
 fn app_state_shares_one_codex_registration_with_service_and_catalog() {

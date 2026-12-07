@@ -286,6 +286,7 @@ impl<T> BrowserTabs<T> {
             .ok_or("browser tab unavailable")?
             .nav
             .openable_url()
+            .map_err(|error| error.to_string())
     }
 
     fn set_zoom_percent(&mut self, label: &str, percent: u16) -> bool {

@@ -1,6 +1,7 @@
 use tauri::State;
 
-use crate::{settings_store::AgentRailView, state::AppState};
+use crate::state::AppState;
+use sage_workbench_store::settings_store::AgentRailView;
 
 #[tauri::command]
 pub(crate) async fn agent_rail_view(state: State<'_, AppState>) -> Result<AgentRailView, String> {

@@ -244,7 +244,7 @@ mod tests {
         quarantine.begin("browser-2").unwrap();
         quarantine.mark_failed("browser-2");
         assert!(!confirmed_closed(&tabs, "browser-2"));
-        quarantine.acknowledge("browser-2", &Ok(()));
+        quarantine.acknowledge("browser-2", &Ok::<(), String>(()));
         popups.forget_child("browser-2");
         assert!(popups.take_for_opener("browser-1").is_empty());
         assert!(!popups.cleanup_target(intent.id, "browser-1", "browser-2"));

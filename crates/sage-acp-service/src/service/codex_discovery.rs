@@ -3,9 +3,10 @@ use std::time::{Duration, Instant};
 
 use crate::ipc::{CodexDiscoveryResponse, GetCodexDiscoveryRequest};
 use sage_binding_codex::{
-    AdmittedCodexBinding, AdmittedDiscovery, CodexBindingRegistration, CodexDiscoveryDeadline,
-    CodexDiscoveryRunError, CodexProjectRootAuthority, discover_admitted,
+    AdmittedCodexBinding, AdmittedDiscovery, CodexBindingRegistration, CodexProjectRootAuthority,
+    discover_admitted,
 };
+pub use sage_binding_codex::{CodexDiscoveryDeadline, CodexDiscoveryRunError};
 
 use super::codex_operation::{ActiveCodexOperation, CodexOperationGate, PreparedCodexOperation};
 

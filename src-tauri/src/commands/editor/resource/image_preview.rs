@@ -1,9 +1,9 @@
 use base64::Engine as _;
 use tauri::{AppHandle, Manager};
 
-use crate::project_registry::ProjectRegistryStore;
 use crate::state::AppState;
 use sage_domain::resource::ResourceRef;
+use sage_workbench_store::project_registry::ProjectRegistryStore;
 
 const MAX_IMAGE_PREVIEW_BYTES: u64 = 10 * 1024 * 1024;
 

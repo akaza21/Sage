@@ -3,6 +3,8 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+pub use crate::error::TeardownError;
+
 pub const MAX_BROWSER_TABS: usize = 64;
 
 pub const UNCERTAIN_CLOSE_PREFIX: &str =
@@ -14,16 +16,19 @@ pub struct TeardownQuarantine {
 }
 
 impl TeardownQuarantine {
-    pub fn begin(&self, label: &str) -> Result<(), String> {
-        let mut pending = self.pending.lock().map_err(|error| error.to_string())?;
+    pub fn begin(&self, label: &str) -> Result<(), TeardownError> {
+        let mut pending = self
+            .pending
+            .lock()
+            .map_err(|error| TeardownError::LockPoisoned(error.to_string()))?;
         if pending.len() > MAX_BROWSER_TABS && !pending.contains_key(label) {
-            return Err(UNCERTAIN_CLOSE_PREFIX.into());
+            return Err(TeardownError::CapacityExceeded);
         }
         pending.entry(label.to_owned()).or_insert(false);
         Ok(())
     }
 
-    pub fn acknowledge(&self, label: &str, result: &Result<(), String>) {
+    pub fn acknowledge<E>(&self, label: &str, result: &Result<(), E>) {
         if let Ok(mut pending) = self.pending.lock() {
             if result.is_ok() {
                 pending.remove(label);

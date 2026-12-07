@@ -1,4 +1,3 @@
-use crate::project_registry::ProjectRegistryStore;
 use crate::state::AppState;
 use sage_acp_service::service::prompt_files::{
     StagedFiles, attachment,
@@ -8,6 +7,7 @@ use sage_acp_service::service::prompt_files::{
     release_detached,
 };
 use sage_images::attachment::ImageAttachedContext;
+use sage_workbench_store::project_registry::ProjectRegistryStore;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State, Window};
 use tauri_plugin_dialog::DialogExt;
@@ -31,7 +31,7 @@ impl StageOwner {
         match self {
             Self::Chat(owner) => validate(state, owner, generation)
                 .map(|at| (owner.project_id.clone(), owner.chat_id.clone(), at)),
-            Self::Draft(draft) => draft.key(),
+            Self::Draft(draft) => draft.key().map_err(|e| e.to_string()),
         }
     }
 }
@@ -153,7 +153,9 @@ where
     let Some(Picked { files, images }) = picked? else {
         return Ok(None);
     };
-    let images = picked_images::prepare(images).await?;
+    let images = picked_images::prepare(images)
+        .await
+        .map_err(|e| e.to_string())?;
     drop(admission);
     let transition = state.project_transitions.lock().await;
     if request.owner.key(state, *transition)? != attached {
@@ -165,7 +167,7 @@ where
             let database = state.database.clone();
             let (project, chat) = (project.clone(), chat.clone());
             let stored = tauri::async_runtime::spawn_blocking(move || {
-                picked_images::store(&database, &project, &chat, &images)
+                picked_images::store(&database, &project, &chat, &images).map_err(|e| e.to_string())
             })
             .await
             .map_err(|_| "Attachment reader failed.")??;
@@ -295,7 +297,7 @@ pub(crate) async fn release_draft_prompt_files(
 ) -> Result<(), String> {
     use tauri::Manager;
     tauri::async_runtime::spawn_blocking(move || {
-        let (project, token, _) = draft.key()?;
+        let (project, token, _) = draft.key().map_err(|e| e.to_string())?;
         app.state::<AppState>()
             .acp
             .file_stages

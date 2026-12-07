@@ -39,11 +39,14 @@ impl AcpService {
             .runtime
             .for_owner(&owner)
             .map_err(|_| sage_acp_runtime::HostError::Intent)?;
-        let json: String = self.database.connection().query_row(
-            "SELECT capabilities_json FROM agent_sessions WHERE id=?1 AND project_id=?2 AND chat_id=?3",
-            rusqlite::params![owner.session_id.as_str(), owner.project_id.as_str(), owner.chat_id.as_str()],
-            |row| row.get(0),
-        ).map_err(|_| sage_acp_runtime::HostError::Intent)?;
+        let json = sage_acp_store::store::queries::session_capabilities_json(
+            &self.database.connection(),
+            owner.session_id.as_str(),
+            owner.project_id.as_str(),
+            owner.chat_id.as_str(),
+        )
+        .map_err(|_| sage_acp_runtime::HostError::Intent)?
+        .ok_or(sage_acp_runtime::HostError::Intent)?;
         if json.len() > sage_core::limits::LIMITS.wire.capability_metadata_bytes as usize {
             return Err(sage_acp_runtime::HostError::Intent);
         }

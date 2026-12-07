@@ -1,4 +1,5 @@
 use super::*;
+use crate::project_registry::ProjectRootAuthorityStore;
 use sage_acp_protocol::lifecycle::{SessionState, TurnState};
 use sage_acp_runtime::{HostPromptIntent, NotificationSink, NotificationSinkFuture};
 use sage_acp_service::{ipc::ProjectionChangedV1, transcript_quote::Prompt};

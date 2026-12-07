@@ -1,15 +1,13 @@
-//! `observe` never blocks: it hands the commit to one notice thread, which
-//! claims receipts and dispatches them. The preference is cached here, so
-//! streamed content never touches notice storage.
 mod commands;
 mod platform;
-mod receipts;
 mod visibility;
 
-use crate::{settings_store::NotificationPreference, state::AppState};
+use crate::state::AppState;
 pub use commands::*;
-use receipts::Event;
 use sage_acp_service::ipc::ProjectionChangedV1;
+use sage_db::database::Database;
+use sage_workbench_store::notifications::receipts::{self, Event};
+use sage_workbench_store::settings_store::NotificationPreference;
 use std::sync::{
     Arc, Mutex, OnceLock,
     atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering},
@@ -18,16 +16,11 @@ use std::sync::{
 use tauri::{Emitter, Manager};
 
 const MAX_IN_FLIGHT: usize = 4;
-/// Commits waiting for the notice thread. A claim covers every pending
-/// receipt of its session, so a commit dropped from a full queue only delays
-/// its receipts to that session's next notice commit.
 const MAX_OBSERVED: usize = 16;
 const OPEN_EVENT: &str = "sage-notification-open-chat";
 
 #[derive(Default)]
 pub(crate) struct Notifications {
-    /// Written only by `start` and the preference command, so publications never
-    /// read settings.
     enabled: AtomicBool,
     visibility: Mutex<visibility::Visibility>,
     observed: OnceLock<Option<SyncSender<ProjectionChangedV1>>>,
@@ -72,8 +65,6 @@ pub(crate) fn init() -> tauri::plugin::TauriPlugin<tauri::Wry> {
         }).build()
 }
 
-/// Retires receipts left by an earlier run, so a notice never describes
-/// another process's event.
 pub(crate) fn start(app: &tauri::AppHandle) {
     let (Some(state), Some(notifications)) = (
         app.try_state::<AppState>(),
@@ -93,19 +84,12 @@ pub(crate) fn start(app: &tauri::AppHandle) {
 }
 
 impl Notifications {
-    /// Turning notices on publishes the flag before retiring receipts admitted
-    /// while they were off, so none is lost or replayed from before the switch.
-    fn apply(
-        &self,
-        app: &tauri::AppHandle,
-        connection: &rusqlite::Connection,
-        value: NotificationPreference,
-    ) {
+    fn apply(&self, app: &tauri::AppHandle, database: &Database, value: NotificationPreference) {
         let enabled = value == NotificationPreference::BackgroundTurns;
         if self.enabled.swap(enabled, Ordering::AcqRel) || !enabled {
             return;
         }
-        if receipts::retire_pending(connection).is_err() {
+        if receipts::retire_pending(&database.connection()).is_err() {
             tracing::warn!("turn notification receipts could not be retired");
         }
         platform::prepare(app);
@@ -116,8 +100,6 @@ impl Notifications {
     }
 }
 
-/// Runs on the publishing thread, often an async ACP pump, so it never
-/// touches storage: the commit is queued for the notice thread.
 pub(crate) fn observe(app: &tauri::AppHandle, notice: &ProjectionChangedV1) {
     let Some(notifications) = app.try_state::<Notifications>() else {
         return;
@@ -156,7 +138,6 @@ fn start_notice_thread(app: tauri::AppHandle) -> Option<SyncSender<ProjectionCha
     Some(sender)
 }
 
-/// Never retry an uncertain OS delivery; dispatch failure cannot fail a Turn.
 fn announce(app: &tauri::AppHandle, notice: &ProjectionChangedV1) {
     let notifications = app.state::<Notifications>();
     if !notifications.enabled() {
@@ -171,7 +152,6 @@ fn announce(app: &tauri::AppHandle, notice: &ProjectionChangedV1) {
     };
     for (id, event) in claims {
         let Some(permit) = Permit::acquire(&notifications.in_flight) else {
-            // The receipt stays claimed: a notice is never replayed late.
             tracing::warn!("turn notification skipped: every dispatch slot is busy");
             continue;
         };
@@ -204,8 +184,6 @@ fn should_show(app: &tauri::AppHandle, id: i64) -> bool {
         .suppresses(&target.chat_id, focused && visible)
 }
 
-/// `activation` is the platform's token for the click (XDG on Wayland), which
-/// lets Sage raise its window.
 fn clicked(app: &tauri::AppHandle, id: i64, activation: Option<String>) {
     let Some(state) = app.try_state::<AppState>() else {
         return;

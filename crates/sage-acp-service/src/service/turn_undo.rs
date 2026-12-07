@@ -50,12 +50,15 @@ impl AcpService {
         )? {
             return Ok(None);
         }
-        let capabilities: String = connection.query_row(
-            "SELECT s.capabilities_json FROM agent_sessions s
-             WHERE s.project_id=?1 AND s.chat_id=?2 AND s.id=?3",
-            rusqlite::params![project, chat, session],
-            |row| row.get(0),
-        )?;
+        let capabilities = sage_acp_store::store::queries::session_capabilities_json(
+            &connection,
+            session,
+            project,
+            chat,
+        )?
+        .ok_or(StoreError::Conflict {
+            resource: "session",
+        })?;
         drop(connection);
         let capabilities = serde_json::from_str(&capabilities)
             .map_err(|_| StoreError::Corrupt("rewind capabilities"))?;
@@ -97,15 +100,12 @@ impl AcpService {
         .map_err(|_| SessionControlError::RecoveryRequired(None))?;
 
         let undo = if let Rewind::Conversation { files } = mode {
-            let json: String = self
-                .database
-                .connection()
-                .query_row(
-                    "SELECT capabilities_json FROM agent_sessions WHERE id=?1",
-                    [owner.session_id.as_str()],
-                    |r| r.get(0),
-                )
-                .map_err(|_| SessionControlError::RecoveryRequired(None))?;
+            let json = sage_acp_store::store::service_queries::session_capabilities_by_id(
+                &self.database.connection(),
+                owner.session_id.as_str(),
+            )
+            .map_err(|_| SessionControlError::RecoveryRequired(None))?
+            .ok_or(SessionControlError::RecoveryRequired(None))?;
             let capabilities: sage_acp_protocol::intent::CapabilitySnapshotV1 =
                 serde_json::from_str(&json).map_err(|_| SessionControlError::Unavailable)?;
             if capabilities.rewind.targets == sage_acp_protocol::intent::RewindTargets::LatestTurn {
@@ -124,15 +124,13 @@ impl AcpService {
                 .map_err(|_| SessionControlError::RecoveryRequired(None))?
                 .ok_or(SessionControlError::Unavailable)?
         };
-        let (binding, external): (String, String) = self
-            .database
-            .connection()
-            .query_row(
-                "SELECT binding_id,external_session_id FROM agent_sessions WHERE id=?1",
-                [owner.session_id.as_str()],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+        let (binding, external) =
+            sage_acp_store::store::service_queries::session_binding_and_external(
+                &self.database.connection(),
+                owner.session_id.as_str(),
             )
-            .map_err(|_| SessionControlError::RecoveryRequired(None))?;
+            .map_err(|_| SessionControlError::RecoveryRequired(None))?
+            .ok_or(SessionControlError::RecoveryRequired(None))?;
         let binding = sage_acp_protocol::intent::BindingId::new("bindingId", binding)
             .map_err(|_| SessionControlError::RecoveryRequired(None))?;
         let resolve_cut = || {

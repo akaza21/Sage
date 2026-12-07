@@ -5,14 +5,12 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
-use crate::{
-    settings_store::{DownloadFolderRecord, SettingsStore},
-    state::AppState,
-};
+use crate::state::AppState;
 use sage_browser::downloads::{
     folder::admit_folder_before,
     io::{self, Deadline, Executor},
 };
+use sage_workbench_store::settings_store::{DownloadFolderRecord, SettingsStore};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

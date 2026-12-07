@@ -279,7 +279,7 @@ pub(super) async fn send_acp_turn(
             prompt_not_dispatched(error)
         })?;
     prompt.resources = files.clone();
-    if binding_id.as_str() == sage_binding_codex::CODEX_BINDING_ID
+    if sage_acp_service::service::registry::requires_prompt_image_echo_fit(binding_id.as_str())
         && !prompt
             .images
             .echo_fits(&prompt.resources.inline(prompt.as_str()))

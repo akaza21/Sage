@@ -1,21 +1,18 @@
 use sage_acp_protocol::access_mode::SessionAccessMode;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 pub mod mcp;
 pub mod mcp_transport;
-pub mod store;
-mod store_queries;
+pub use sage_workbench_store::delegation::{
+    DelegatedSubthreadRead, DelegatedSubthreadSummary, MAX_ACTIVE_CHILDREN_PER_PARENT,
+    MAX_ACTIVE_DELEGATED_GLOBAL, MAX_DELEGATION_DEPTH, MAX_READ_OUTPUT_BYTES,
+    MAX_SUBTHREADS_PER_PARENT, WorkspaceMode, store,
+};
 
 pub const AGENTS_MCP_BRIDGE_ARG: &str = "--agents-mcp-bridge";
 pub const AGENTS_MCP_ADDR_ENV: &str = "SAGE_AGENTS_MCP_ADDR";
 pub const AGENTS_MCP_TOKEN_ENV: &str = "SAGE_AGENTS_MCP_TOKEN";
 pub const DELEGATED_SUBTHREADS_CHANGED_EVENT: &str = "delegated-subthreads-changed-v1";
-
-pub const MAX_DELEGATION_DEPTH: i64 = 2;
-pub const MAX_ACTIVE_CHILDREN_PER_PARENT: i64 = 3;
-pub const MAX_ACTIVE_DELEGATED_GLOBAL: i64 = 4;
-pub const MAX_SUBTHREADS_PER_PARENT: i64 = 32;
-pub const MAX_READ_OUTPUT_BYTES: usize = 32_768;
 
 fn access_rank(mode: SessionAccessMode) -> u8 {
     match mode {
@@ -64,65 +61,6 @@ pub fn access_mode_wire(mode: SessionAccessMode) -> &'static str {
         SessionAccessMode::Auto => "auto",
         SessionAccessMode::FullAccess => "fullAccess",
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum WorkspaceMode {
-    ReadOnly,
-    Shared,
-    Worktree,
-}
-
-impl WorkspaceMode {
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "readOnly" => Some(Self::ReadOnly),
-            "shared" => Some(Self::Shared),
-            "worktree" => Some(Self::Worktree),
-            _ => None,
-        }
-    }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::ReadOnly => "readOnly",
-            Self::Shared => "shared",
-            Self::Worktree => "worktree",
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DelegatedSubthreadSummary {
-    pub child_chat_id: String,
-    pub project_id: String,
-    pub parent_chat_id: String,
-    pub root_chat_id: String,
-    pub title: String,
-    pub role: String,
-    pub depth: i64,
-    pub binding_id: Option<String>,
-    pub model_id: Option<String>,
-    pub access_mode: String,
-    pub workspace_mode: String,
-    pub status: String,
-    pub turn_count: i64,
-    pub changed_files_count: i64,
-    pub needs_approval: bool,
-    pub needs_input: bool,
-    pub created_at: i64,
-    pub updated_at: i64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DelegatedSubthreadRead {
-    pub summary: DelegatedSubthreadSummary,
-    pub latest_assistant_text: Option<String>,
-    pub changed_files: Vec<String>,
-    pub artifacts: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

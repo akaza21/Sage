@@ -1,6 +1,5 @@
 //! Child sub-thread turn dispatch and cancellation cascade helpers.
 
-use rusqlite::OptionalExtension;
 use sage_acp_protocol::{
     contract::{
         ClientIntentId, ProjectGeneration, ProjectionRevision, RequiredText, RuntimeEpoch,
@@ -166,28 +165,19 @@ pub(crate) fn cancel_child_chat_inner(state: &AppState, project_id: &str, child_
         child_chat_id,
         "cancelled",
     );
-    let active: Option<(String, String, i64, String)> = state
-        .database
-        .connection()
-        .query_row(
-            "SELECT s.binding_id, t.session_id, t.runtime_epoch, t.id
-             FROM turns t
-             JOIN agent_sessions s ON s.id = t.session_id
-             WHERE t.project_id=?1 AND t.chat_id=?2
-               AND t.state NOT IN ('completed','interrupted','cancelled','failed','deliveryUnknown')
-             ORDER BY t.created_at DESC LIMIT 1",
-            rusqlite::params![project_id, child_chat_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-        )
-        .optional()
-        .ok()
-        .flatten();
+    let active = sage_acp_store::store::queries::latest_active_turn_for_chat(
+        &state.database.connection(),
+        project_id,
+        child_chat_id,
+    )
+    .ok()
+    .flatten();
     if let Some((binding, session_id, epoch, turn_id)) = active
         && let (Ok(project_id), Ok(chat_id), Ok(session_id), Ok(epoch), Ok(turn_id), Ok(binding_id)) = (
             SageProjectId::parse(project_id),
             SageChatId::parse(child_chat_id),
             SageAgentSessionId::parse(session_id),
-            RuntimeEpoch::new(epoch.max(1) as u64),
+            RuntimeEpoch::new(epoch.max(1)),
             sage_acp_protocol::contract::SageTurnId::parse(turn_id),
             BindingId::new("bindingId", binding),
         )

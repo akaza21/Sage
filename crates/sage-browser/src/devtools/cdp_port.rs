@@ -1,7 +1,10 @@
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
-use crate::{BrowserAction, BrowserFailure, BrowserResult, ViewportRegion, WaitCondition};
+use crate::{
+    BrowserAction, BrowserFailure, BrowserResult, ViewportRegion, WaitCondition,
+    error::PageCaptureError,
+};
 use sage_core::limits::BROWSER_LIMITS;
 
 use super::{
@@ -63,22 +66,24 @@ impl<T: CdpTransport> CdpPort<T> {
     pub fn capture_user_png(
         &mut self,
         expected_revision: &str,
-    ) -> Result<(u32, u32, String), String> {
-        let before = self.stamp().map_err(|_| "browser page unavailable")?;
+    ) -> Result<(u32, u32, String), PageCaptureError> {
+        let before = self
+            .stamp()
+            .map_err(|_| PageCaptureError::Unavailable("browser page unavailable"))?;
         if before.generation.to_string() != expected_revision {
-            return Err("browser page changed; retry screenshot".into());
+            return Err(PageCaptureError::ScreenshotPageChanged);
         }
         let captured = capture_png_with_fallback(|scale| self.capture_image(None, "png", scale))
             .map_err(|error| match error {
-                BrowserFailure::Capacity => "browser screenshot exceeds size limit",
-                _ => "browser screenshot unavailable",
+                BrowserFailure::Capacity => PageCaptureError::ExceedsSizeLimit,
+                _ => PageCaptureError::Unavailable("browser screenshot unavailable"),
             })?;
         if self
             .stamp()
-            .map_err(|_| "browser page changed; retry screenshot")?
+            .map_err(|_| PageCaptureError::ScreenshotPageChanged)?
             != before
         {
-            return Err("browser page changed; retry screenshot".into());
+            return Err(PageCaptureError::ScreenshotPageChanged);
         }
         Ok(captured)
     }

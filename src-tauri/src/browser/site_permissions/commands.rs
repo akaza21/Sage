@@ -17,7 +17,7 @@ use sage_browser::site_permissions::{
 const MAX_TAB_ID_BYTES: usize = 64;
 const MAX_ORIGIN_ARGUMENT_BYTES: usize = 2048;
 
-fn lock_error<T>(error: std::sync::PoisonError<T>) -> String {
+fn to_err(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
 
@@ -25,10 +25,10 @@ pub(super) fn snapshot(state: &BrowserState, tab_id: &str) -> Result<PermissionS
     let url = state
         .tabs
         .lock()
-        .map_err(lock_error)?
+        .map_err(to_err)?
         .tab_url(tab_id)
         .ok_or("browser tab unavailable")?;
-    let permissions = state.permissions.lock().map_err(lock_error)?;
+    let permissions = state.permissions.lock().map_err(to_err)?;
     let pending = permissions.pending(tab_id);
     let origin = url
         .as_deref()
@@ -56,13 +56,13 @@ pub(crate) struct SiteSettingsView {
 
 fn site_settings(state: &BrowserState) -> Result<SiteSettingsView, String> {
     let (settings, stale) = {
-        let permissions = state.permissions.lock().map_err(lock_error)?;
+        let permissions = state.permissions.lock().map_err(to_err)?;
         (permissions.decisions(), permissions.stale_tabs())
     };
     let stale_sites = state
         .tabs
         .lock()
-        .map_err(lock_error)?
+        .map_err(to_err)?
         .entries
         .iter()
         .filter(|(label, _)| stale.contains(*label))
@@ -102,7 +102,7 @@ fn tabs_on(
     Ok(state
         .tabs
         .lock()
-        .map_err(lock_error)?
+        .map_err(to_err)?
         .entries
         .iter()
         .filter(|(_, tab)| {
@@ -144,12 +144,12 @@ async fn apply(
     state: &BrowserState,
     change: impl FnOnce(&mut SitePermissions) -> Result<BTreeSet<String>, String>,
 ) -> Result<SiteSettingsView, String> {
-    let ended_allows = change(&mut *state.permissions.lock().map_err(lock_error)?)?;
+    let ended_allows = change(&mut *state.permissions.lock().map_err(to_err)?)?;
     let tabs = tabs_on(state, &ended_allows)?;
     state
         .permissions
         .lock()
-        .map_err(lock_error)?
+        .map_err(to_err)?
         .mark_stale(tabs.iter().map(|(label, _)| label.as_str()));
     emit_site_settings(app, state);
     reload_and_confirm(state, tabs).await;
@@ -200,7 +200,7 @@ pub(crate) async fn browser_site_setting_set(
 ) -> Result<SiteSettingsView, String> {
     admit_origin_argument(&origin)?;
     apply(&app, &state, |permissions| {
-        let previous = permissions.set(&origin, kind, decision)?;
+        let previous = permissions.set(&origin, kind, decision).map_err(to_err)?;
         Ok(if decision == Decision::Deny {
             ended_allow(&origin, Some(previous))
         } else {
@@ -219,7 +219,10 @@ pub(crate) async fn browser_permission_reset(
 ) -> Result<SiteSettingsView, String> {
     admit_origin_argument(&origin)?;
     apply(&app, &state, |permissions| {
-        Ok(ended_allow(&origin, permissions.reset(&origin, kind)?))
+        Ok(ended_allow(
+            &origin,
+            permissions.reset(&origin, kind).map_err(to_err)?,
+        ))
     })
     .await
 }
@@ -229,7 +232,7 @@ pub(crate) async fn browser_site_settings_reset_all(
     app: AppHandle,
     state: State<'_, BrowserState>,
 ) -> Result<SiteSettingsView, String> {
-    apply(&app, &state, SitePermissions::reset_all).await
+    apply(&app, &state, |p| p.reset_all().map_err(to_err)).await
 }
 
 #[tauri::command]
@@ -237,11 +240,11 @@ pub(crate) async fn browser_site_reload_tabs(
     app: AppHandle,
     state: State<'_, BrowserState>,
 ) -> Result<SiteSettingsView, String> {
-    let stale = state.permissions.lock().map_err(lock_error)?.stale_tabs();
+    let stale = state.permissions.lock().map_err(to_err)?.stale_tabs();
     let tabs = state
         .tabs
         .lock()
-        .map_err(lock_error)?
+        .map_err(to_err)?
         .entries
         .iter()
         .filter(|(label, _)| stale.contains(*label))
@@ -266,7 +269,7 @@ pub(crate) async fn browser_permission_resolve(
     let webview = state
         .tabs
         .lock()
-        .map_err(lock_error)?
+        .map_err(to_err)?
         .entries
         .get(&tab_id)
         .map(|tab| tab.handle.clone())
@@ -274,7 +277,7 @@ pub(crate) async fn browser_permission_resolve(
     if !state
         .permissions
         .lock()
-        .map_err(lock_error)?
+        .map_err(to_err)?
         .pending(&tab_id)
         .iter()
         .any(|prompt| prompt.id == id)

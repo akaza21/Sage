@@ -1,3 +1,5 @@
+pub use crate::error::NavigationError;
+
 pub const MAX_BROWSER_HISTORY: usize = 64;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -133,15 +135,16 @@ impl BrowserHistory {
         self.cursor = Some(self.entries.len() - 1);
     }
 
-    pub fn traverse(&mut self, direction: i8) -> Result<String, String> {
+    pub fn traverse(&mut self, direction: i8) -> Result<String, NavigationError> {
+        use NavigationError::Unavailable as U;
         if self.pending.is_some() {
-            return Err("browser navigation is busy".into());
+            return Err(NavigationError::Busy);
         }
-        let cursor = self.cursor.ok_or("browser history is empty")?;
+        let cursor = self.cursor.ok_or(U("browser history is empty"))?;
         let next = cursor
             .checked_add_signed(isize::from(direction))
             .filter(|next| *next < self.entries.len())
-            .ok_or("browser history boundary reached")?;
+            .ok_or(U("browser history boundary reached"))?;
         let target = self.entries[next].clone();
         self.pending = Some((next, target.clone()));
         self.retry_available = true;

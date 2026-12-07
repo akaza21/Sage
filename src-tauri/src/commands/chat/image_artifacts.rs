@@ -4,7 +4,6 @@ use sage_core::limits::IMAGE_OWNER_ID_BYTES;
 use serde::Deserialize;
 use tauri::State;
 
-use crate::project_registry::ProjectRegistryStore;
 use crate::state::AppState;
 use sage_acp_protocol::intent::ImageMediaType;
 use sage_acp_service::service::prompt_files::picked_images::{
@@ -12,6 +11,7 @@ use sage_acp_service::service::prompt_files::picked_images::{
 };
 use sage_db::database::Database;
 use sage_images::{attachment::ImageAttachedContext, read_image_thumbnail, remove_pending_image};
+use sage_workbench_store::project_registry::ProjectRegistryStore;
 
 const MAX_IMAGE_BASE64_BYTES: usize = sage_core::limits::IMAGE_UPLOAD_BYTES.div_ceil(3) * 4;
 

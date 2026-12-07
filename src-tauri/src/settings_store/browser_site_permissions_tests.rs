@@ -1,4 +1,7 @@
 use super::*;
+use rusqlite::Connection;
+use sage_core::error::AppError;
+use sage_workbench_store::settings_store::{MAX_SITE_ORIGIN_BYTES, MAX_SITE_PERMISSIONS};
 
 fn temp_store_path(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
     let directory = std::env::temp_dir().join(format!("sage-{name}-{}", uuid::Uuid::new_v4()));
@@ -130,7 +133,6 @@ fn the_table_admits_only_known_kinds_decisions_and_bounded_origins() {
             )
             .is_err()
     );
-    let connection = store.0.lock().unwrap();
     for (origin, kind, decision) in [
         ("https://a.example", "usb", "allow"),
         ("https://a.example", "camera", "ask"),
@@ -138,11 +140,8 @@ fn the_table_admits_only_known_kinds_decisions_and_bounded_origins() {
         ("short", "camera", "allow"),
     ] {
         assert!(
-            connection
-                .execute(
-                    "INSERT INTO browser_site_permissions(origin, kind, decision) VALUES (?1, ?2, ?3)",
-                    params![origin, kind, decision],
-                )
+            store
+                .insert_browser_site_permission_row_for_tests(origin, kind, decision)
                 .is_err(),
             "{origin} {kind} {decision}"
         );

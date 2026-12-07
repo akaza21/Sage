@@ -1,5 +1,5 @@
 use sage_acp_protocol::scheduler::RuntimeOwner;
-use sage_acp_service::service::{AcpHost, AcpService, HostFuture, McpListenerGuard};
+use sage_acp_service::service::{AcpHost, AcpHostError, AcpService, HostFuture, McpListenerGuard};
 use sage_db::database::Database;
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -17,8 +17,8 @@ impl AcpHost for AppAcpHost {
         tauri::async_runtime::spawn(task);
     }
 
-    fn open_external_link(&self, url: &str) -> Result<(), String> {
-        crate::browser::open_external_link(url)
+    fn open_external_link(&self, url: &str) -> Result<(), AcpHostError> {
+        crate::browser::open_external_link(url).map_err(AcpHostError::Failed)
     }
 
     fn retire_preview_owner(&self, owner: &RuntimeOwner) -> bool {
@@ -52,22 +52,27 @@ impl AcpHost for AppAcpHost {
         None
     }
 
-    fn close_browser_tab(&self, label: String) -> HostFuture<Result<(), String>> {
+    fn close_browser_tab(&self, label: String) -> HostFuture<Result<(), AcpHostError>> {
         let app = self.0.clone();
         Box::pin(async move {
             let state = app.state::<BrowserState>();
-            crate::browser::lifecycle::browser_close(app.clone(), state, label).await
+            crate::browser::lifecycle::browser_close(app.clone(), state, label)
+                .await
+                .map_err(AcpHostError::Failed)
         })
     }
 
     #[cfg(windows)]
-    fn close_browser_tab_for_shutdown(&self, label: &str) -> Result<(), String> {
-        self.0.state::<BrowserState>().close_for_shutdown(label)
+    fn close_browser_tab_for_shutdown(&self, label: &str) -> Result<(), AcpHostError> {
+        self.0
+            .state::<BrowserState>()
+            .close_for_shutdown(label)
+            .map_err(AcpHostError::Failed)
     }
 
     #[cfg(not(windows))]
-    fn close_browser_tab_for_shutdown(&self, _label: &str) -> Result<(), String> {
-        Err("browser tab unavailable".to_owned())
+    fn close_browser_tab_for_shutdown(&self, _label: &str) -> Result<(), AcpHostError> {
+        Err(AcpHostError::TabUnavailable)
     }
 
     fn quarantine_browser_tab(&self, label: &str) {

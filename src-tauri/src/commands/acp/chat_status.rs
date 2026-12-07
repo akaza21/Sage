@@ -1,13 +1,12 @@
-use rusqlite::{Connection, OptionalExtension, params};
 use tauri::State;
 
 use crate::state::AppState;
-use sage_acp_protocol::{
-    contract::{ProjectGeneration, SafeText, SageChatId, SageProjectId},
-    lifecycle::TurnState,
-};
+use sage_acp_protocol::contract::{ProjectGeneration, SageChatId, SageProjectId};
 use sage_acp_service::ipc::AcpIpcError;
-use sage_acp_store::store::StoreError;
+use sage_acp_store::store::{
+    StoreError,
+    queries::{ChatStatus, load_chat_status as load},
+};
 
 use super::errors::{page_admission_error, safe_message, store_error};
 use super::helpers::lock_acp_context;
@@ -28,28 +27,6 @@ pub struct ChatStatusesRequest {
     project_id: SageProjectId,
     project_generation: ProjectGeneration,
     chat_ids: Vec<SageChatId>,
-}
-
-#[derive(Debug, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChatStatus {
-    project_id: SageProjectId,
-    chat_id: SageChatId,
-    title: SafeText<8192>,
-    latest_turn: Option<TurnStatus>,
-}
-
-#[derive(Debug, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct TurnStatus {
-    state: TurnState,
-    updated_at: i64,
-    created_at: i64,
-    terminal_at: Option<i64>,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    sign_in: bool,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    background: bool,
 }
 
 #[tauri::command]
@@ -133,76 +110,10 @@ pub(crate) async fn get_acp_chat_statuses_inner(
     })
 }
 
-fn load(
-    connection: &Connection,
-    project_id: SageProjectId,
-    chat_id: SageChatId,
-    excluded_turn: Option<&str>,
-) -> Result<ChatStatus, StoreError> {
-    let row = connection.query_row(
-        concat!(
-            "SELECT c.title,t.state,t.updated_at,t.created_at,t.terminal_at,t.id,t.session_id FROM chats c LEFT JOIN turns t ON t.id=(
-             SELECT latest.id FROM turns latest
-             WHERE latest.session_id=(SELECT s.id FROM agent_sessions s
-               WHERE s.project_id=c.project_id AND s.chat_id=c.id
-                 AND EXISTS(SELECT 1 FROM turns present WHERE present.session_id=s.id AND present.id<>?3 AND ",
-            sage_acp_store::store::turn_undo::visible_turn!("present.session_id", "present.id"),
-            ")
-               ORDER BY s.ordinal DESC,s.id DESC LIMIT 1)
-             AND latest.id<>?3 AND ",
-            sage_acp_store::store::turn_undo::visible_turn!("latest.session_id", "latest.id"),
-            " ORDER BY latest.ordinal DESC,latest.id DESC LIMIT 1)
-             WHERE c.project_id=?1 AND c.id=?2"
-        ),
-        params![project_id.as_str(),chat_id.as_str(),excluded_turn.unwrap_or("")],
-        |row| Ok((row.get::<_,String>(0)?,row.get::<_,Option<String>>(1)?,row.get::<_,Option<i64>>(2)?,row.get::<_,Option<i64>>(3)?,row.get::<_,Option<i64>>(4)?,row.get::<_,Option<String>>(5)?,row.get::<_,Option<String>>(6)?)),
-    ).optional()?.ok_or(StoreError::Conflict { resource: "chat" })?;
-    let latest_turn = row
-        .1
-        .map(|state| {
-            let state = sage_acp_store::store::parse_turn_state(&state)?;
-            let turn = row.5.as_deref().unwrap_or_default();
-            let session = row.6.as_deref().unwrap_or_default();
-            Ok::<_, StoreError>(TurnStatus {
-                sign_in: state == TurnState::Failed && signed_out(connection, turn, session)?,
-                background: row.4.is_some()
-                    && sage_acp_store::store::session_surface::runs_background_work(
-                        connection,
-                        project_id.as_str(),
-                        chat_id.as_str(),
-                        session,
-                    )
-                    .unwrap_or(false),
-                state,
-                updated_at: row.2.ok_or(StoreError::Corrupt("turn timestamp"))?,
-                created_at: row.3.ok_or(StoreError::Corrupt("turn timestamp"))?,
-                terminal_at: row.4,
-            })
-        })
-        .transpose()?;
-    Ok(ChatStatus {
-        project_id,
-        chat_id,
-        title: SafeText::new("chatTitle", row.0).map_err(|_| StoreError::Corrupt("chat title"))?,
-        latest_turn,
-    })
-}
-
-fn signed_out(connection: &Connection, turn: &str, session: &str) -> Result<bool, StoreError> {
-    Ok(connection
-        .query_row(
-            "SELECT 1 FROM acp_turn_terminal_reasons
-             WHERE session_id=?1 AND turn_id=?2 AND kind='authRequired' LIMIT 1",
-            params![session, turn],
-            |_| Ok(()),
-        )
-        .optional()?
-        .is_some())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rusqlite::Connection;
 
     fn status_db() -> Connection {
         let db = Connection::open_in_memory().unwrap();
@@ -364,7 +275,7 @@ mod tests {
                         row.get(0)
                     })
                     .unwrap();
-                crate::session_events::seed_legacy_welcome(
+                sage_workbench_store::session_events::seed_legacy_welcome(
                     &transaction,
                     &project,
                     &chat,

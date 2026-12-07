@@ -1,8 +1,8 @@
 use super::*;
-use crate::project_registry::ProjectRegistryStore;
-use crate::project_registry::create::ProjectCreateStore;
-use crate::workbench::persistence::bootstrap::BrowserTabNumberStore;
 use crate::workbench::persistence::store::WorkbenchStore;
+use sage_workbench_store::project_registry::ProjectRegistryStore;
+use sage_workbench_store::project_registry::create::ProjectCreateStore;
+use sage_workbench_store::workbench::persistence::bootstrap::BrowserTabNumberStore;
 
 use sage_domain::chat::ProjectLayoutRequest;
 use std::sync::atomic::{AtomicUsize, Ordering};

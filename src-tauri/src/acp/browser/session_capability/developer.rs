@@ -1,10 +1,10 @@
 use std::sync::{Arc, Mutex};
 
-use crate::settings_store::SettingsStore;
 use sage_browser::{
     attachment::{AttachmentLease, DeveloperCommand},
     developer::{self, CdpAuditEntry, DeveloperModePolicy},
 };
+use sage_workbench_store::settings_store::SettingsStore;
 
 pub(crate) struct LeaseDeveloperPolicy {
     lease: AttachmentLease,
@@ -89,6 +89,7 @@ impl DeveloperModePolicy for LeaseDeveloperPolicy {
 }
 
 fn record(settings: &SettingsStore, entry: &CdpAuditEntry) -> bool {
+    use crate::settings_store::BrowserDeveloperSettings;
     match settings.record_cdp_audit(entry, sage_core::time::now_millis()) {
         Ok(()) => true,
         Err(error) => {

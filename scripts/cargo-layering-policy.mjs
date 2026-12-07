@@ -6,15 +6,28 @@
 const SHELL_CRATE = "sage";
 const TEST_FIXTURES_CRATE = "sage-test-fixtures";
 const RUNTIME_CRATE = "sage-acp-runtime";
+const WORKBENCH_STORE_CRATE = "sage-workbench-store";
+const NO_DIRECT_SQL_CRATES = new Set([
+  SHELL_CRATE,
+  RUNTIME_CRATE,
+  "sage-acp-service",
+]);
 const BINDING_PREFIX = "sage-binding-";
 const BINDING_FORBIDDEN_UPWARD = new Set([
   "sage-acp-store",
+  "sage-workbench-store",
   "sage-acp-runtime",
   "sage-acp-service",
   "sage-browser",
   "sage-dev-bridge",
 ]);
 const RUNTIME_FORBIDDEN_UPWARD = new Set([
+  "sage-acp-service",
+  "sage-browser",
+  "sage-dev-bridge",
+]);
+const STORE_FORBIDDEN_UPWARD = new Set([
+  "sage-acp-runtime",
   "sage-acp-service",
   "sage-browser",
   "sage-dev-bridge",
@@ -99,7 +112,23 @@ export function workspaceLayeringErrors(
         );
       }
 
-      if (pkg.name !== SHELL_CRATE) {
+      if (
+        NO_DIRECT_SQL_CRATES.has(pkg.name) &&
+        dep.name === "rusqlite" &&
+        !dep.optional
+      ) {
+        errors.push(
+          `${pkg.name} may not take a non-optional normal dependency on rusqlite (route SQL through sage-acp-store or sage-workbench-store).`,
+        );
+      }
+
+      if (pkg.name === SHELL_CRATE) {
+        if (dep.name.startsWith(BINDING_PREFIX)) {
+          errors.push(
+            `${pkg.name} may not depend directly on binding crate ${dep.name} (route through sage-acp-service).`,
+          );
+        }
+      } else {
         if (dep.name === SHELL_CRATE) {
           errors.push(
             `${pkg.name} may not depend on the app shell crate ${SHELL_CRATE}.`,
@@ -134,6 +163,17 @@ export function workspaceLayeringErrors(
           );
         }
         if (RUNTIME_FORBIDDEN_UPWARD.has(dep.name)) {
+          errors.push(`${pkg.name} may not depend upward on ${dep.name}.`);
+        }
+      }
+
+      if (pkg.name === WORKBENCH_STORE_CRATE) {
+        if (dep.name.startsWith(BINDING_PREFIX)) {
+          errors.push(
+            `${pkg.name} may not depend on binding crate ${dep.name}.`,
+          );
+        }
+        if (STORE_FORBIDDEN_UPWARD.has(dep.name)) {
           errors.push(`${pkg.name} may not depend upward on ${dep.name}.`);
         }
       }

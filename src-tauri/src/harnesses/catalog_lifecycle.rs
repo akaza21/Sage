@@ -5,13 +5,14 @@ use std::sync::Arc;
 
 use super::{DiscoveryState, HarnessCatalog, PublishedReleases};
 use sage_acp_core::harness_discovery::InstalledHarness;
-use sage_acp_service::service::registry::BindingRegistry;
-use sage_binding_codex::{CodexHostPresence, observe_codex_host_presence};
+use sage_acp_service::service::registry::{
+    BindingRegistry, CodexAdmissionUnavailable, observe_codex_host_present,
+};
 
-#[cfg(test)]
-use sage_binding_codex::CodexBindingRegistration;
 #[cfg(all(test, windows, feature = "acp-fixture"))]
 use sage_binding_codex::startup_codex_binding_registration;
+#[cfg(test)]
+use sage_binding_codex::{CodexBindingRegistration, CodexHostPresence};
 
 impl HarnessCatalog {
     pub(crate) fn with_registry(registry: Arc<BindingRegistry>) -> Self {
@@ -54,10 +55,8 @@ impl HarnessCatalog {
         self
     }
 
-    pub(crate) fn refresh_codex_registration(
-        &self,
-    ) -> Result<(), sage_binding_codex::CodexAdmissionUnavailable> {
-        self.registry.codex_admission().refresh().map(drop)
+    pub(crate) fn refresh_codex_registration(&self) -> Result<(), CodexAdmissionUnavailable> {
+        self.registry.refresh_codex()
     }
 
     #[cfg(test)]
@@ -158,12 +157,12 @@ impl HarnessCatalog {
         }
     }
 
-    pub(super) fn observed_presence(&self) -> CodexHostPresence {
+    pub(super) fn observed_codex_present(&self) -> bool {
         #[cfg(test)]
         if let Some(presence) = self.presence_override {
-            return presence;
+            return presence.is_present();
         }
-        observe_codex_host_presence()
+        observe_codex_host_present()
     }
 
     pub(super) fn discovered(&self, harness_id: &str) -> Option<InstalledHarness> {

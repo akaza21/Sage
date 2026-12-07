@@ -1,7 +1,6 @@
 use std::{fs, path::Path};
 
 use super::*;
-use crate::project_registry::{ProjectRegistryStore, create::ProjectCreateStore};
 use sage_acp_protocol::{
     contract::*,
     intent::{BindingId, CapabilitySnapshotV1, ExternalId},
@@ -10,6 +9,7 @@ use sage_acp_protocol::{
 use sage_acp_service::transcript_quote::Prompt;
 use sage_acp_store::store::*;
 use sage_git::test_fixture::git;
+use sage_workbench_store::project_registry::{ProjectRegistryStore, create::ProjectCreateStore};
 use sage_workspace::Workspace;
 
 struct Fixture {

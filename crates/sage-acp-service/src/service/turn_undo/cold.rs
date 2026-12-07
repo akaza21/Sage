@@ -46,15 +46,15 @@ impl AcpService {
         )
         .map_err(|_| SessionControlError::RecoveryRequired(None))?;
 
-        let (caps_json, binding, external): (String, String, String) = connection
-            .query_row(
-                "SELECT capabilities_json, binding_id, external_session_id
-                 FROM agent_sessions
-                 WHERE project_id=?1 AND chat_id=?2 AND id=?3",
-                rusqlite::params![project_id.as_str(), chat_id.as_str(), session_id.as_str()],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        let (caps_json, binding, external) =
+            sage_acp_store::store::service_queries::session_rewind_meta(
+                &connection,
+                project_id.as_str(),
+                chat_id.as_str(),
+                session_id.as_str(),
             )
-            .map_err(|_| SessionControlError::Unavailable)?;
+            .map_err(|_| SessionControlError::Unavailable)?
+            .ok_or(SessionControlError::Unavailable)?;
 
         let capabilities: CapabilitySnapshotV1 =
             serde_json::from_str(&caps_json).map_err(|_| SessionControlError::Unavailable)?;
@@ -80,17 +80,11 @@ impl AcpService {
             _ => SessionControlError::Unavailable,
         })?;
 
-        let latest_epoch: i64 = connection
-            .query_row(
-                "SELECT MAX(e) FROM (
-                    SELECT COALESCE(MAX(runtime_epoch), 0) AS e FROM turns WHERE session_id=?1
-                    UNION ALL
-                    SELECT COALESCE(MAX(runtime_epoch), 0) AS e FROM session_runtime_epochs WHERE session_id=?1
-                )",
-                [session_id.as_str()],
-                |row| row.get(0),
-            )
-            .map_err(|_| SessionControlError::RecoveryRequired(None))?;
+        let latest_epoch = sage_acp_store::store::service_queries::session_latest_runtime_epoch(
+            &connection,
+            session_id.as_str(),
+        )
+        .map_err(|_| SessionControlError::RecoveryRequired(None))?;
         drop(connection);
 
         let runtime_epoch = RuntimeEpoch::new(u64::try_from(latest_epoch.max(1)).unwrap_or(1))

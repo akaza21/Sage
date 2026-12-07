@@ -1,13 +1,10 @@
 use sage_core::error::{AppError, AppResult};
-use sage_db::error::SqliteResultExt;
 use tauri::State;
 
-use crate::{
-    chat::search::{
-        ProjectChatSearchRequest, ProjectChatSearchResponse,
-        search_project_chats as execute_project_chat_search, validate_chat_search_request,
-    },
-    state::AppState,
+use crate::state::AppState;
+use sage_workbench_store::chat::search::{
+    ProjectChatSearchRequest, ProjectChatSearchResponse,
+    search_project_chats as execute_project_chat_search, validate_chat_search_request,
 };
 
 #[tauri::command]
@@ -51,15 +48,7 @@ fn require_existing_project(
     database: &sage_db::database::Database,
     project_id: &str,
 ) -> AppResult<()> {
-    let exists: bool = database
-        .read_connection()
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
-            [project_id],
-            |row| row.get(0),
-        )
-        .db()?;
-    if !exists {
+    if !sage_workbench_store::chat_queries::project_exists(database, project_id)? {
         return Err(AppError::InvalidRequest(
             "Chat search Project does not belong to this workspace".into(),
         ));

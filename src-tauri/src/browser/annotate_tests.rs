@@ -67,7 +67,7 @@ impl InspectOverlay for Overlay {
         if reveal && let Some(visibility) = &self.visibility {
             visibility.reveal(|| {
                 self.calls.borrow_mut().push(format!("show {label}"));
-                Ok(())
+                Ok::<(), String>(())
             })?;
         }
         self.calls

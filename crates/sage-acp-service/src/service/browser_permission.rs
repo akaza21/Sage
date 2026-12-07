@@ -98,7 +98,6 @@ impl super::AcpService {
         chat_id: &SageChatId,
         session_id: &SageAgentSessionId,
     ) -> Option<BrowserPermissionOwner> {
-        use rusqlite::OptionalExtension;
         let active = self
             .lanes()
             .filter_map(|lane| lane.scheduler.active())
@@ -108,19 +107,15 @@ impl super::AcpService {
                     && &active.tree.session_id == session_id
             });
         let turn_id = active.as_ref().and_then(|active| active.turn_id.as_ref());
-        let (turn_id, epoch, digest): (String, i64, String) = self.database.connection().query_row(
-            "SELECT t.id,t.runtime_epoch,s.binding_digest FROM turns t
-             JOIN agent_sessions s ON s.id=t.session_id
-             JOIN session_runtime_epochs e ON e.session_id=t.session_id AND e.runtime_epoch=t.runtime_epoch
-             WHERE t.project_id=?1 AND t.chat_id=?2 AND t.session_id=?3
-               AND s.state IN ('ready','active') AND e.state='running'
-               AND (?4 IS NULL OR t.id=?4)
-               AND t.state NOT IN ('queued','cancelling')
-               AND t.state NOT IN ('completed','interrupted','cancelled','failed','deliveryUnknown')
-             ORDER BY t.ordinal DESC LIMIT 1",
-            rusqlite::params![project_id.as_str(), chat_id.as_str(), session_id.as_str(), turn_id.map(|id| id.as_str())],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        ).optional().ok()??;
+        let (turn_id, epoch, digest) =
+            sage_acp_store::store::service_queries::current_browser_owner_row(
+                &self.database.connection(),
+                project_id.as_str(),
+                chat_id.as_str(),
+                session_id.as_str(),
+                turn_id.map(|id| id.as_str()),
+            )
+            .ok()??;
         Some(BrowserPermissionOwner {
             project_id: project_id.clone(),
             chat_id: chat_id.clone(),
@@ -136,15 +131,17 @@ impl super::AcpService {
         owner: &BrowserPermissionOwner,
         request_id: &SageServerRequestId,
     ) -> Result<String, sage_acp_runtime::HostError> {
-        use rusqlite::OptionalExtension;
-        self.database.connection().query_row(
-            "SELECT kind FROM server_requests WHERE project_id=?1 AND chat_id=?2 AND session_id=?3
-             AND turn_id=?4 AND runtime_epoch=?5 AND id=?6",
-            rusqlite::params![owner.project_id.as_str(), owner.chat_id.as_str(), owner.session_id.as_str(),
-                owner.turn_id.as_str(), owner.runtime_epoch.get() as i64, request_id.as_str()],
-            |row| row.get::<_, String>(0),
-        ).optional().map_err(|_| sage_acp_runtime::HostError::RecoveryRequired)?
-            .ok_or(sage_acp_runtime::HostError::Intent)
+        sage_acp_store::store::service_queries::server_request_kind(
+            &self.database.connection(),
+            owner.project_id.as_str(),
+            owner.chat_id.as_str(),
+            owner.session_id.as_str(),
+            owner.turn_id.as_str(),
+            owner.runtime_epoch.get() as i64,
+            request_id.as_str(),
+        )
+        .map_err(|_| sage_acp_runtime::HostError::RecoveryRequired)?
+        .ok_or(sage_acp_runtime::HostError::Intent)
     }
 
     pub fn resolve_browser_permission_decision(
@@ -305,15 +302,16 @@ impl super::AcpService {
     }
 
     fn browser_turn_live(&self, owner: &BrowserPermissionOwner) -> bool {
-        self.database.connection().query_row(
-            "SELECT EXISTS(SELECT 1 FROM turns t JOIN agent_sessions s ON s.id=t.session_id
-             JOIN session_runtime_epochs e ON e.session_id=t.session_id AND e.runtime_epoch=t.runtime_epoch
-             WHERE t.project_id=?1 AND t.chat_id=?2 AND t.session_id=?3 AND t.id=?4 AND t.runtime_epoch=?5
-               AND s.binding_digest=?6 AND s.state IN ('ready','active') AND e.state='running'
-               AND t.state NOT IN ('completed','interrupted','cancelled','failed','deliveryUnknown'))",
-            rusqlite::params![owner.project_id.as_str(),owner.chat_id.as_str(),owner.session_id.as_str(),owner.turn_id.as_str(),owner.runtime_epoch.get() as i64,&owner.binding_digest],
-            |row| row.get::<_, bool>(0),
-        ).unwrap_or(false)
+        sage_acp_store::store::service_queries::browser_turn_is_live(
+            &self.database.connection(),
+            owner.project_id.as_str(),
+            owner.chat_id.as_str(),
+            owner.session_id.as_str(),
+            owner.turn_id.as_str(),
+            owner.runtime_epoch.get() as i64,
+            &owner.binding_digest,
+        )
+        .unwrap_or(false)
     }
 
     fn cancel_browser_permission(

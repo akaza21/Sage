@@ -55,11 +55,7 @@ fn access_unreadable() -> AcpIpcError {
 }
 
 fn default_binding_key(binding_id: &str) -> &str {
-    if binding_id == sage_binding_claude::LEGACY_CLAUDE_BINDING_ID {
-        sage_binding_claude::sdk::CLAUDE_SDK_BINDING_ID
-    } else {
-        binding_id
-    }
+    sage_acp_service::service::registry::canonical_access_binding_key(binding_id)
 }
 
 pub(super) fn turn_access_mode(

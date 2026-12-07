@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-use crate::admission::admit_url;
+use crate::{admission::admit_url, error::PinnedAppError};
 
 pub const FILE_NAME: &str = "browser-pinned-apps.sqlite";
 pub const MAX_PINNED_APPS: usize = 64;
@@ -117,14 +117,16 @@ pub struct PinnedAppPatch {
     pub keep_alive: Option<bool>,
 }
 
-pub fn canonical_origin(url: &str) -> Result<(Url, String), String> {
+pub fn canonical_origin(url: &str) -> Result<(Url, String), PinnedAppError> {
     if url.len() > MAX_URL_BYTES {
-        return Err("pinned app URL exceeds 2048 bytes".into());
+        return Err(PinnedAppError::Invalid("pinned app URL exceeds 2048 bytes"));
     }
-    let parsed = admit_url(url).map_err(str::to_owned)?;
+    let parsed = admit_url(url).map_err(PinnedAppError::Invalid)?;
     let origin = parsed.origin().ascii_serialization();
     if origin == "null" {
-        return Err("pinned app URL has no valid origin".into());
+        return Err(PinnedAppError::Invalid(
+            "pinned app URL has no valid origin",
+        ));
     }
     Ok((parsed, origin))
 }
@@ -173,7 +175,7 @@ pub fn sanitize_title(raw: &str, fallback_host: &str) -> String {
 pub fn validate_icon(
     kind: PinnedAppIconKind,
     value: Option<String>,
-) -> Result<Option<String>, String> {
+) -> Result<Option<String>, PinnedAppError> {
     let Some(value) = value.filter(|v| !v.is_empty()) else {
         return Ok(None);
     };
@@ -184,7 +186,7 @@ pub fn validate_icon(
             {
                 Ok(Some(value))
             } else {
-                Err("invalid pinned app favicon".into())
+                Err(PinnedAppError::Invalid("invalid pinned app favicon"))
             }
         }
         PinnedAppIconKind::Builtin => {
@@ -195,7 +197,7 @@ pub fn validate_icon(
             {
                 Ok(Some(value))
             } else {
-                Err("invalid builtin icon key".into())
+                Err(PinnedAppError::Invalid("invalid builtin icon key"))
             }
         }
         PinnedAppIconKind::Monogram => {
@@ -203,7 +205,7 @@ pub fn validate_icon(
             if trimmed.chars().count() <= 2 && !trimmed.chars().any(char::is_control) {
                 Ok(Some(trimmed.to_uppercase()))
             } else {
-                Err("invalid monogram icon".into())
+                Err(PinnedAppError::Invalid("invalid monogram icon"))
             }
         }
     }

@@ -212,7 +212,7 @@ impl AdmittedBindingRecord<'_> {
         }
     }
 
-    pub fn standard_acp_binding(&self) -> Option<&Arc<AdmittedStandardAcpBinding>> {
+    pub(crate) fn standard_acp_binding(&self) -> Option<&Arc<AdmittedStandardAcpBinding>> {
         match &self.binding {
             AdmittedBinding::StandardAcp { binding, .. } => Some(binding),
             _ => None,

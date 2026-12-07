@@ -12,8 +12,8 @@ use tokio::{
     time::timeout,
 };
 
-use crate::project_registry::ProjectRegistryStore;
 use crate::state::AppState;
+use sage_workbench_store::project_registry::ProjectRegistryStore;
 
 use sage_workspace::search::{
     helper_process,
@@ -226,8 +226,8 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
-    use crate::project_registry::create::ProjectCreateStore;
     use crate::state::AppState;
+    use sage_workbench_store::project_registry::create::ProjectCreateStore;
     use sage_workspace::search::test_support::{execute, request};
 
     #[test]

@@ -15,3 +15,7 @@ pub mod error;
 pub mod files;
 pub mod physical_storage;
 pub mod provider_usage;
+
+#[cfg(any(test, feature = "test-support", feature = "fixture"))]
+pub use rusqlite;
+pub use rusqlite::Connection;

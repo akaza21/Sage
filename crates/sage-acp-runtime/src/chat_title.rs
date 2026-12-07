@@ -12,8 +12,7 @@ use sage_acp_store::store::title_attempt::{self, TitleAttempt, TitleClaim};
 use crate::{ProjectionPublisher, PumpIntent};
 use sage_acp_core::chat_title::TitleCapability;
 
-mod preferences;
-pub use preferences::{TitlePreferences, TitleSettings};
+pub use sage_acp_core::chat_title::{TitlePreferences, TitleSettings};
 
 struct Active {
     attempt: Box<TitleAttempt>,

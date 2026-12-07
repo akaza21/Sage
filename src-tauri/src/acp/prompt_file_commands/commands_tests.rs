@@ -1,7 +1,7 @@
 use super::*;
-use crate::project_registry::create::ProjectCreateStore;
 use crate::workbench::persistence::store::WorkbenchStore;
 use sage_acp_service::service::prompt_files::{Resource, Resources};
+use sage_workbench_store::project_registry::create::ProjectCreateStore;
 
 struct Fixture {
     state: AppState,
