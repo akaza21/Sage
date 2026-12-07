@@ -78,8 +78,9 @@ jobs:
       - uses: taiki-e/install-action@1919c4a95903d2c33e4a221102edca87309fc14b # v2
         with:
           tool: cargo-machete@0.9.1
-      # The module-cycle ratchet analyzes a fixed Linux target, so one runner
-      # enforces it for every platform.
+      # The module-cycle ratchet analyzes both the Linux and Windows MSVC
+      # targets from rustc target metadata, so one runner enforces it for
+      # every platform.
       - uses: taiki-e/install-action@1919c4a95903d2c33e4a221102edca87309fc14b # v2
         if: runner.os == 'Linux'
         with:
