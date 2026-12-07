@@ -176,7 +176,7 @@ pub fn publish_send_neutral_projection(
     )
 }
 
-pub fn ensure_fact_capacity(
+pub(crate) fn ensure_fact_capacity(
     transaction: &Transaction<'_>,
     session_id: &str,
     bytes: i64,
@@ -226,7 +226,7 @@ pub fn ensure_fact_capacity(
     )
 }
 
-pub fn check_add(
+pub(crate) fn check_add(
     current: i64,
     added: i64,
     limit: u64,

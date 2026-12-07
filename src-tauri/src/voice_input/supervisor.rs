@@ -26,7 +26,7 @@ struct RunningWorker {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct WorkerRuntimeInfo {
+pub(crate) struct WorkerRuntimeInfo {
     pub worker_running: bool,
     pub model_loaded: bool,
     pub worker_pid: Option<u32>,

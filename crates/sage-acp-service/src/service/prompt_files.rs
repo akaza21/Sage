@@ -7,7 +7,7 @@ pub mod draft;
 pub mod limits;
 pub mod picked_images;
 pub mod read;
-pub use read::file_is_excluded;
+pub(crate) use read::file_is_excluded;
 #[cfg(test)]
 mod selection_tests;
 #[cfg(test)]

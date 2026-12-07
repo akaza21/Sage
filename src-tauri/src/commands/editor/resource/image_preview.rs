@@ -9,7 +9,7 @@ const MAX_IMAGE_PREVIEW_BYTES: u64 = 10 * 1024 * 1024;
 
 #[derive(Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ImagePreviewFile {
+pub(crate) struct ImagePreviewFile {
     pub data_url: String,
     pub mime_type: &'static str,
     pub byte_len: u64,
@@ -36,7 +36,7 @@ fn sniff_image_mime(bytes: &[u8]) -> Option<&'static str> {
 }
 
 #[tauri::command]
-pub async fn read_workspace_image_preview(
+pub(crate) async fn read_workspace_image_preview(
     app: AppHandle,
     resource: ResourceRef,
 ) -> Result<ImagePreviewFile, String> {

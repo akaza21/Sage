@@ -7,7 +7,7 @@ use sage_workspace::{
 };
 use std::{fs::File, path::Path};
 
-pub const MENTION_COUNT: usize = 16;
+pub(crate) const MENTION_COUNT: usize = 16;
 const PROBE_COUNT: usize = 4 * MENTION_COUNT;
 const TOKEN_BYTES: usize = 4096;
 const TRAILING: &[char] = &['.', ',', ';', ':', '!', '?', ')', ']', '}', '\'', '"'];

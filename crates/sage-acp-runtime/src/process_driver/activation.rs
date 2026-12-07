@@ -183,6 +183,7 @@ where
             ControlMessage::StdoutChunk(chunk) => {
                 self.accept_chunk(&chunk, mailbox, now_millis).await
             }
+            #[cfg(any(test, feature = "test-support"))]
             ControlMessage::Prompt(intent) => {
                 intent.reject(super::DriverError::RejectedIntent);
                 Ok(DriverProgress {
@@ -190,6 +191,7 @@ where
                     ..DriverProgress::default()
                 })
             }
+            #[cfg(test)]
             ControlMessage::Cancel(_) => {
                 let progress = DriverProgress {
                     rejected_controls: 1,
@@ -295,6 +297,7 @@ where
     ) -> Result<(), ActivationDriverError> {
         while let Some(control) = mailbox.try_pop_control() {
             match control {
+                #[cfg(test)]
                 ControlMessage::Cancel(_) => progress.rejected_controls += 1,
                 ControlMessage::ProcessExit(exit) => {
                     self.record_exit(exit, self.clock.now_millis());
@@ -302,6 +305,7 @@ where
                 ControlMessage::ReaderTerminal(_) | ControlMessage::StdoutChunk(_) => {
                     return Err(self.latch(TeardownCause::ProtocolFailure));
                 }
+                #[cfg(any(test, feature = "test-support"))]
                 ControlMessage::Prompt(intent) => {
                     intent.reject(super::DriverError::RejectedIntent);
                     progress.rejected_controls += 1;

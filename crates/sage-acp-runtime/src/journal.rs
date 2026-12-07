@@ -178,7 +178,7 @@ impl JournalHandle {
         self.queue.ready.notify_all();
     }
 
-    pub fn release_unknown_reservations(&self) {
+    pub(crate) fn release_unknown_reservations(&self) {
         let reservations = {
             let mut state = lock(&self.queue);
             std::mem::take(&mut state.unknown_reservations)

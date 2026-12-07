@@ -19,11 +19,11 @@ use sage_workspace::search::{
     types::{MAX_PROJECT_ID_BYTES, MAX_SEARCH_PAGES, MAX_SEARCH_RESULTS, MAX_SEARCH_TOTAL_BYTES},
 };
 
-pub const MAX_REPLACE_FILES: usize = MAX_SEARCH_RESULTS * MAX_SEARCH_PAGES;
+pub(crate) const MAX_REPLACE_FILES: usize = MAX_SEARCH_RESULTS * MAX_SEARCH_PAGES;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct WorkspaceReplacePreviewRequest {
+pub(crate) struct WorkspaceReplacePreviewRequest {
     pub project_id: String,
     pub expected_transition_epoch: u64,
     pub spec: ReplaceSpec,
@@ -34,7 +34,7 @@ pub struct WorkspaceReplacePreviewRequest {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ReplaceTarget {
+pub(crate) struct ReplaceTarget {
     pub resource: ResourceRef,
     pub fingerprint: String,
     #[serde(default)]
@@ -43,7 +43,7 @@ pub struct ReplaceTarget {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct WorkspaceReplaceApplyRequest {
+pub(crate) struct WorkspaceReplaceApplyRequest {
     pub project_id: String,
     pub expected_transition_epoch: u64,
     pub spec: ReplaceSpec,
@@ -52,7 +52,7 @@ pub struct WorkspaceReplaceApplyRequest {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct TextReplaceRequest {
+pub(crate) struct TextReplaceRequest {
     pub spec: ReplaceSpec,
     pub text: String,
     #[serde(default)]
@@ -61,7 +61,7 @@ pub struct TextReplaceRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ReplaceFilePreview {
+pub(crate) struct ReplaceFilePreview {
     pub resource: ResourceRef,
     pub fingerprint: String,
     pub count: u64,
@@ -71,7 +71,7 @@ pub struct ReplaceFilePreview {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub enum ReplaceProblemKind {
+pub(crate) enum ReplaceProblemKind {
     Stale,
     Refused,
     NoMatches,
@@ -80,7 +80,7 @@ pub enum ReplaceProblemKind {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ReplaceFileProblem {
+pub(crate) struct ReplaceFileProblem {
     pub resource: ResourceRef,
     pub kind: ReplaceProblemKind,
     pub message: String,
@@ -88,7 +88,7 @@ pub struct ReplaceFileProblem {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct WorkspaceReplacePreviewResponse {
+pub(crate) struct WorkspaceReplacePreviewResponse {
     pub files: Vec<ReplaceFilePreview>,
     pub problems: Vec<ReplaceFileProblem>,
     pub truncated: bool,
@@ -96,7 +96,7 @@ pub struct WorkspaceReplacePreviewResponse {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ReplacedFile {
+pub(crate) struct ReplacedFile {
     pub resource: ResourceRef,
     pub count: u64,
     pub fingerprint: String,
@@ -104,14 +104,14 @@ pub struct ReplacedFile {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct WorkspaceReplaceApplyResponse {
+pub(crate) struct WorkspaceReplaceApplyResponse {
     pub replaced: Vec<ReplacedFile>,
     pub problems: Vec<ReplaceFileProblem>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct TextReplaceResponse {
+pub(crate) struct TextReplaceResponse {
     pub content: String,
     pub count: u64,
     pub lines: Vec<ReplaceLinePreview>,
@@ -119,7 +119,7 @@ pub struct TextReplaceResponse {
 }
 
 #[tauri::command]
-pub async fn preview_workspace_replace(
+pub(crate) async fn preview_workspace_replace(
     state: State<'_, AppState>,
     request: WorkspaceReplacePreviewRequest,
 ) -> Result<WorkspaceReplacePreviewResponse, String> {
@@ -144,7 +144,7 @@ pub async fn preview_workspace_replace(
 }
 
 #[tauri::command]
-pub async fn apply_workspace_replace(
+pub(crate) async fn apply_workspace_replace(
     state: State<'_, AppState>,
     request: WorkspaceReplaceApplyRequest,
 ) -> Result<WorkspaceReplaceApplyResponse, String> {
@@ -162,7 +162,7 @@ pub async fn apply_workspace_replace(
 }
 
 #[tauri::command]
-pub async fn replace_workspace_text(
+pub(crate) async fn replace_workspace_text(
     request: TextReplaceRequest,
 ) -> Result<TextReplaceResponse, String> {
     tauri::async_runtime::spawn_blocking(move || replace_text(&request))
@@ -171,7 +171,7 @@ pub async fn replace_workspace_text(
         .map_err(|error| error.to_string())
 }
 
-pub fn replace_text(request: &TextReplaceRequest) -> AppResult<TextReplaceResponse> {
+pub(crate) fn replace_text(request: &TextReplaceRequest) -> AppResult<TextReplaceResponse> {
     if request.text.len() as u64 > MAX_EDITABLE_BYTES {
         return Err(AppError::ResourceLimit(
             "the text exceeds the editor's size limit".into(),

@@ -18,7 +18,7 @@ impl CodexAdapter {
         self.pending_read.is_some()
     }
 
-    pub fn oversize_recoverable(&self) -> bool {
+    pub(crate) fn oversize_recoverable(&self) -> bool {
         self.child_read_pending()
             || !self.abandoned_reads.is_empty()
             || self.fork_pending().is_some()
@@ -26,7 +26,7 @@ impl CodexAdapter {
             || self.mcp_list_awaited()
     }
 
-    pub fn read_scope(&self) -> Option<(u64, &NativeRead)> {
+    pub(crate) fn read_scope(&self) -> Option<(u64, &NativeRead)> {
         self.pending_read.as_ref().map(|(id, read)| (*id, read))
     }
 
@@ -84,7 +84,7 @@ impl CodexAdapter {
         Ok(request)
     }
 
-    pub fn remember_listed(&mut self, threads: impl IntoIterator<Item = String>) {
+    pub(crate) fn remember_listed(&mut self, threads: impl IntoIterator<Item = String>) {
         for thread in threads {
             self.listed_sessions.retain(|listed| *listed != thread);
             self.listed_sessions.push(thread);
@@ -96,7 +96,7 @@ impl CodexAdapter {
         self.listed_sessions.drain(..excess);
     }
 
-    pub fn complete_native_read(&mut self, id: u64) -> Result<(), AdapterError> {
+    pub(crate) fn complete_native_read(&mut self, id: u64) -> Result<(), AdapterError> {
         if self.read_scope().map(|(pending, _)| pending) != Some(id)
             || !self
                 .pending_kind(id)
@@ -111,7 +111,7 @@ impl CodexAdapter {
         Ok(())
     }
 
-    pub fn oversized_child_response(&mut self, id: u64) -> Result<bool, AdapterError> {
+    pub(crate) fn oversized_child_response(&mut self, id: u64) -> Result<bool, AdapterError> {
         if self.mcp_list_oversized(id) {
             return Ok(true);
         }
@@ -128,15 +128,15 @@ impl CodexAdapter {
         Ok(false)
     }
 
-    pub fn is_child_read_tombstone(&self, id: u64) -> bool {
+    pub(crate) fn is_child_read_tombstone(&self, id: u64) -> bool {
         self.child_read_tombstone == Some(id)
     }
 
-    pub fn is_child_read_tombstone_id_active(&self) -> bool {
+    pub(crate) fn is_child_read_tombstone_id_active(&self) -> bool {
         self.child_read_tombstone.is_some() || !self.abandoned_reads.is_empty()
     }
 
-    pub fn abandon_native_read(&mut self) {
+    pub(crate) fn abandon_native_read(&mut self) {
         let Some(id) = self
             .read_scope()
             .filter(|(_, read)| read.abandons_at_deadline())
@@ -150,7 +150,7 @@ impl CodexAdapter {
         self.abandoned_reads.push(id);
     }
 
-    pub fn take_abandoned_read(&mut self, id: u64) -> bool {
+    pub(crate) fn take_abandoned_read(&mut self, id: u64) -> bool {
         let before = self.abandoned_reads.len();
         self.abandoned_reads.retain(|dead| *dead != id);
         self.abandoned_reads.len() != before

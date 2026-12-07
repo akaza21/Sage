@@ -36,7 +36,7 @@ pub struct StandardAcpCapabilityCeiling {
 }
 
 impl StandardAcpCapabilityCeiling {
-    pub const FULL: Self = Self {
+    pub(crate) const FULL: Self = Self {
         resume_session: true,
         load_session: true,
         native_session_import: true,
@@ -49,12 +49,12 @@ impl StandardAcpCapabilityCeiling {
         collaboration_event_projection: true,
     };
 
-    pub const CUSTOM: Self = Self {
+    pub(crate) const CUSTOM: Self = Self {
         active_turn_steer: false,
         ..Self::FULL
     };
 
-    pub const CORE_ONLY: Self = Self {
+    pub(crate) const CORE_ONLY: Self = Self {
         resume_session: false,
         load_session: false,
         native_session_import: false,
@@ -203,7 +203,7 @@ impl StandardAcpVersionShape {
 
 impl StandardAcpProfile {
     #[cfg(test)]
-    pub fn auth_hint(self) -> Option<KnownHarnessSignIn> {
+    pub(crate) fn auth_hint(self) -> Option<KnownHarnessSignIn> {
         known_harness_spec(self.harness_id).and_then(|spec| spec.sign_in)
     }
 }

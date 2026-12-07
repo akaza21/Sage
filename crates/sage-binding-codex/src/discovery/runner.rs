@@ -39,7 +39,7 @@ impl CodexDiscoveryDeadline {
         )
     }
 
-    pub fn starting_now(
+    pub(crate) fn starting_now(
         operation: Duration,
         cleanup: Duration,
     ) -> Result<Self, CodexDiscoveryRunError> {
@@ -63,7 +63,7 @@ impl CodexDiscoveryDeadline {
         })
     }
 
-    pub fn operation_remaining(
+    pub(crate) fn operation_remaining(
         self,
         phase_cap: Duration,
     ) -> Result<Duration, CodexDiscoveryRunError> {

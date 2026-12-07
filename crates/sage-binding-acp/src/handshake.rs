@@ -36,7 +36,7 @@ impl StandardAcpHandshake {
         }
     }
 
-    pub fn has_http_or_sse_mcp(&self) -> bool {
+    pub(crate) fn has_http_or_sse_mcp(&self) -> bool {
         self.mcp.has_http_or_sse()
     }
 
@@ -90,7 +90,7 @@ impl StandardAcpHandshake {
         self.new_session_with_dirs(cwd, &[])
     }
 
-    pub fn new_session_with_dirs(
+    pub(crate) fn new_session_with_dirs(
         &mut self,
         cwd: &str,
         additional_dirs: &[String],
@@ -156,14 +156,14 @@ impl StandardAcpHandshake {
         }))
     }
 
-    pub fn accept_new_session(
+    pub(crate) fn accept_new_session(
         &mut self,
         response: &Value,
     ) -> Result<String, StandardAcpHandshakeError> {
         self.accept_session_response(response, None)
     }
 
-    pub fn accept_existing_session(
+    pub(crate) fn accept_existing_session(
         &mut self,
         response: &Value,
         expected_id: &str,
@@ -204,7 +204,7 @@ impl StandardAcpHandshake {
         Ok(session_id)
     }
 
-    pub fn reopen_session_as(&mut self, id: u64) -> Result<(), StandardAcpHandshakeError> {
+    pub(crate) fn reopen_session_as(&mut self, id: u64) -> Result<(), StandardAcpHandshakeError> {
         if self.stage != Stage::Ready || id <= self.session_request_id {
             return Err(StandardAcpHandshakeError::Operation);
         }

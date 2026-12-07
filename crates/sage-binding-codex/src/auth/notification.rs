@@ -21,7 +21,7 @@ pub enum CodexAuthMode {
 }
 
 impl CodexAuthProtocol {
-    pub fn accept_notification(
+    pub(crate) fn accept_notification(
         &self,
         frame: &Frame,
     ) -> Result<CodexAuthNotification, CodexAuthError> {

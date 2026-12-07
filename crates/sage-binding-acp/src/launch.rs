@@ -25,7 +25,7 @@ struct LaunchParts {
     extra_args: Vec<String>,
 }
 
-pub struct AcpLaunchAuthority {
+pub(crate) struct AcpLaunchAuthority {
     profile: &'static StandardAcpProfile,
     binding_digest: [u8; 32],
     runtime_epoch: u64,
@@ -72,7 +72,7 @@ impl AcpLaunchAuthority {
     }
 
     #[cfg(test)]
-    pub fn from_admitted_binding(
+    pub(crate) fn from_admitted_binding(
         binding: &AdmittedStandardAcpBinding,
         runtime_epoch: u64,
         environment: BoundedEnvironment,
@@ -80,7 +80,7 @@ impl AcpLaunchAuthority {
         Self::from_admitted_binding_with_args(binding, runtime_epoch, environment, Vec::new())
     }
 
-    pub fn from_admitted_binding_with_args(
+    pub(crate) fn from_admitted_binding_with_args(
         binding: &AdmittedStandardAcpBinding,
         runtime_epoch: u64,
         environment: BoundedEnvironment,
@@ -119,7 +119,7 @@ impl AcpLaunchAuthority {
         )
     }
 
-    pub fn into_launch_spec(
+    pub(crate) fn into_launch_spec(
         self,
         project_root: ProjectRootAuthority,
     ) -> Result<LaunchSpec, AdapterRuntimeError> {

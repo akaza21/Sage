@@ -21,7 +21,7 @@ const LABELS: GitCommandLabels<'static> = GitCommandLabels {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct NestedRepositoryRequest {
+pub(crate) struct NestedRepositoryRequest {
     pub project_id: String,
     pub project_generation: u64,
     pub expected_transition_epoch: u64,
@@ -31,7 +31,7 @@ pub struct NestedRepositoryRequest {
 
 #[derive(Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct NestedRepositoryFileDiffResult {
+pub(crate) struct NestedRepositoryFileDiffResult {
     pub project_id: String,
     pub transition_epoch: u64,
     pub diff: FileDiff,
@@ -39,7 +39,7 @@ pub struct NestedRepositoryFileDiffResult {
 
 #[derive(Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct NestedRepositoryStatusResult {
+pub(crate) struct NestedRepositoryStatusResult {
     pub project_id: String,
     pub transition_epoch: u64,
     pub r#ref: RepositoryRef,
@@ -48,7 +48,7 @@ pub struct NestedRepositoryStatusResult {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct DiscoverProjectRepositoriesRequest {
+pub(crate) struct DiscoverProjectRepositoriesRequest {
     pub project_id: String,
     pub project_generation: u64,
     pub expected_transition_epoch: u64,
@@ -56,7 +56,7 @@ pub struct DiscoverProjectRepositoriesRequest {
 
 #[derive(Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct DiscoverProjectRepositoriesResult {
+pub(crate) struct DiscoverProjectRepositoriesResult {
     pub project_id: String,
     pub transition_epoch: u64,
     pub refs: Vec<RepositoryRef>,
@@ -66,7 +66,7 @@ pub struct DiscoverProjectRepositoriesResult {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ResolveResourceRepositoryRequest {
+pub(crate) struct ResolveResourceRepositoryRequest {
     pub project_id: String,
     pub project_generation: u64,
     pub expected_transition_epoch: u64,
@@ -75,14 +75,14 @@ pub struct ResolveResourceRepositoryRequest {
 
 #[derive(Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ResolveResourceRepositoryResult {
+pub(crate) struct ResolveResourceRepositoryResult {
     pub project_id: String,
     pub transition_epoch: u64,
     pub repository: Option<RepositoryRef>,
 }
 
 #[tauri::command]
-pub async fn resolve_resource_repository(
+pub(crate) async fn resolve_resource_repository(
     state: State<'_, AppState>,
     request: ResolveResourceRepositoryRequest,
 ) -> Result<ResolveResourceRepositoryResult, String> {
@@ -119,7 +119,7 @@ async fn resolve_inner(
 }
 
 #[tauri::command]
-pub async fn discover_project_repositories(
+pub(crate) async fn discover_project_repositories(
     state: State<'_, AppState>,
     request: DiscoverProjectRepositoriesRequest,
 ) -> Result<DiscoverProjectRepositoriesResult, String> {
@@ -129,7 +129,7 @@ pub async fn discover_project_repositories(
 }
 
 #[tauri::command]
-pub async fn get_repository_ref_status(
+pub(crate) async fn get_repository_ref_status(
     state: State<'_, AppState>,
     request: NestedRepositoryRequest,
 ) -> Result<NestedRepositoryStatusResult, String> {
@@ -139,7 +139,7 @@ pub async fn get_repository_ref_status(
 }
 
 #[tauri::command]
-pub async fn get_repository_ref_file_diff(
+pub(crate) async fn get_repository_ref_file_diff(
     state: State<'_, AppState>,
     request: NestedRepositoryRequest,
 ) -> Result<NestedRepositoryFileDiffResult, String> {

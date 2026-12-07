@@ -4,7 +4,7 @@ use crate::BrowserFailure;
 
 use super::snapshot::DocumentStamp;
 
-pub const INTERNAL_REQUEST_BYTES: usize = 16_384;
+pub(crate) const INTERNAL_REQUEST_BYTES: usize = 16_384;
 
 pub fn admit_request(method: &str, params: &str) -> Result<(), BrowserFailure> {
     if method.len() > 128 || params.len() > INTERNAL_REQUEST_BYTES {

@@ -166,7 +166,7 @@ pub struct TreeLimits {
 }
 
 impl TreeLimits {
-    pub fn ade_0006a() -> Self {
+    pub(crate) fn ade_0006a() -> Self {
         Self {
             descendants: u32::try_from(LIMITS.process.descendants_per_tree).unwrap_or(u32::MAX),
             active_processes: u32::try_from(LIMITS.process.windows_job_active_process_limit)
@@ -182,7 +182,7 @@ pub struct ProcessDeadlines {
 }
 
 impl ProcessDeadlines {
-    pub fn ade_0006a() -> Self {
+    pub(crate) fn ade_0006a() -> Self {
         Self {
             spawn_ms: LIMITS.deadlines_ms.spawn,
             terminate_ms: LIMITS.deadlines_ms.tree_termination,

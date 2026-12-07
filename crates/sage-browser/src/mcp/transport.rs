@@ -26,7 +26,7 @@ pub trait MessagePipe {
 }
 
 #[cfg(test)]
-pub fn serve_authenticated<P: BrowserCapability>(
+pub(crate) fn serve_authenticated<P: BrowserCapability>(
     server: &mut BrowserMcpServer<P>,
     pipe: &mut impl MessagePipe,
     session_id: &str,

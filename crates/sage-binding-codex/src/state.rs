@@ -14,7 +14,6 @@ mod compactions;
 mod construction;
 mod errors;
 mod goal;
-pub use goal::GoalResultError;
 mod hook_runs;
 mod mcp;
 pub(crate) use mcp::{McpListAnswer, McpTracking, unbounded_mcp_list};
@@ -107,7 +106,7 @@ struct NegotiatedMethods {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TurnBinding {
+pub(crate) enum TurnBinding {
     NewlyActive,
     Active,
     PreviousTerminal,
@@ -129,7 +128,7 @@ pub(super) enum TurnStartFailure {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PermissionRegistration {
+pub(crate) enum PermissionRegistration {
     New(ScopedExternalId),
     DuplicatePending,
     DuplicateCommitted(Vec<u8>),
@@ -201,11 +200,11 @@ pub struct CodexAdapter {
 }
 
 impl CodexAdapter {
-    pub fn has_active_turn(&self) -> bool {
+    pub(crate) fn has_active_turn(&self) -> bool {
         self.active_turn_id.is_some()
     }
 
-    pub fn root_names_turn(&self, root: &str) -> bool {
+    pub(crate) fn root_names_turn(&self, root: &str) -> bool {
         match &self.active_turn_id {
             Some(active) => active.as_str() == root,
             None => {
@@ -218,7 +217,7 @@ impl CodexAdapter {
         }
     }
 
-    pub fn mark_browser_mcp_failure_reported(&mut self) -> bool {
+    pub(crate) fn mark_browser_mcp_failure_reported(&mut self) -> bool {
         if self.browser_mcp_failure_reported {
             return false;
         }
@@ -226,11 +225,11 @@ impl CodexAdapter {
         true
     }
 
-    pub fn has_bound_thread(&self) -> bool {
+    pub(crate) fn has_bound_thread(&self) -> bool {
         self.external_thread_id.is_some()
     }
 
-    pub fn effective_capabilities(&self) -> Result<CapabilitySnapshotV1, AdapterError> {
+    pub(crate) fn effective_capabilities(&self) -> Result<CapabilitySnapshotV1, AdapterError> {
         self.negotiated
             .as_ref()
             .map(|value| value.snapshot.clone())
@@ -280,13 +279,13 @@ impl CodexAdapter {
         Ok(())
     }
 
-    pub fn pending_kind(&self, id: u64) -> Option<RequestKind> {
+    pub(crate) fn pending_kind(&self, id: u64) -> Option<RequestKind> {
         self.pending
             .iter()
             .find_map(|(pending, kind)| (*pending == id).then_some(*kind))
     }
 
-    pub fn awaits(&self, kind: RequestKind) -> bool {
+    pub(crate) fn awaits(&self, kind: RequestKind) -> bool {
         self.pending.iter().any(|(_, pending)| *pending == kind)
     }
 
@@ -298,7 +297,7 @@ impl CodexAdapter {
         ingest(self, bytes, mapper).map_err(AdapterError::Ingress)
     }
 
-    pub fn ingest_with_declarations<M: ResourceMapper + ?Sized>(
+    pub(crate) fn ingest_with_declarations<M: ResourceMapper + ?Sized>(
         &mut self,
         bytes: &[u8],
         mapper: &M,

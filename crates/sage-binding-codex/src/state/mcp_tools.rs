@@ -44,12 +44,13 @@ impl CodexAdapter {
             .retain(|call| call.item != item);
     }
 
-    pub fn clear_running_mcp_tools(&mut self) {
+    pub(crate) fn clear_running_mcp_tools(&mut self) {
         self.running_mcp_tools.calls.clear();
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn running_mcp_tool_count(&self) -> usize {
+    #[cfg(test)]
+    pub(crate) fn running_mcp_tool_count(&self) -> usize {
         self.running_mcp_tools.calls.len()
     }
 

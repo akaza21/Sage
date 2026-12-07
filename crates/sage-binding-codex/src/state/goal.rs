@@ -6,7 +6,7 @@ use crate::request::OutgoingRequest;
 use sage_acp_core::goal::{GoalSnapshot, GoalState, GoalStatus, valid_objective};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
-pub enum GoalResultError {
+pub(crate) enum GoalResultError {
     #[error("goal get was not pending")]
     NotPending,
     #[error("foreign goal get response")]
@@ -26,7 +26,7 @@ enum GoalSnapshotError {
 }
 
 impl CodexAdapter {
-    pub fn goal_unavailable(&mut self) {
+    pub(crate) fn goal_unavailable(&mut self) {
         if self.goal_supported()
             && matches!(self.goal_state, GoalState::Unsupported | GoalState::Loading)
         {
@@ -34,7 +34,7 @@ impl CodexAdapter {
         }
     }
 
-    pub fn goal_supported(&self) -> bool {
+    pub(crate) fn goal_supported(&self) -> bool {
         self.negotiated.is_some()
             && match self.observed_build_characterisation {
                 Some(characterisation) => {
@@ -57,11 +57,11 @@ impl CodexAdapter {
         &self.goal_state
     }
 
-    pub fn goal_mutation_pending(&self) -> bool {
+    pub(crate) fn goal_mutation_pending(&self) -> bool {
         self.goal_mutation_fence.is_some()
     }
 
-    pub fn active_observed_goal(&self) -> bool {
+    pub(crate) fn active_observed_goal(&self) -> bool {
         self.goal_supported()
             && matches!(
                 &self.goal_state,
@@ -85,11 +85,11 @@ impl CodexAdapter {
         Ok(request)
     }
 
-    pub fn goal_pause(&mut self, id: u64) -> Result<OutgoingRequest, AdapterError> {
+    pub(crate) fn goal_pause(&mut self, id: u64) -> Result<OutgoingRequest, AdapterError> {
         self.goal_mutation(id, OutgoingRequest::goal_pause)
     }
 
-    pub fn goal_clear(&mut self, id: u64) -> Result<OutgoingRequest, AdapterError> {
+    pub(crate) fn goal_clear(&mut self, id: u64) -> Result<OutgoingRequest, AdapterError> {
         self.goal_mutation(id, OutgoingRequest::goal_clear)
     }
 
@@ -117,7 +117,7 @@ impl CodexAdapter {
         Ok(request)
     }
 
-    pub fn goal_mutation_failed(&mut self, id: u64) {
+    pub(crate) fn goal_mutation_failed(&mut self, id: u64) {
         if self
             .goal_mutation_fence
             .is_some_and(|(pending, _)| pending == id)
@@ -126,7 +126,7 @@ impl CodexAdapter {
         }
     }
 
-    pub fn goal_mutation_delivery_unknown(&mut self, id: u64) {
+    pub(crate) fn goal_mutation_delivery_unknown(&mut self, id: u64) {
         if self
             .goal_mutation_fence
             .is_some_and(|(pending, _)| pending == id)
@@ -135,7 +135,7 @@ impl CodexAdapter {
         }
     }
 
-    pub fn goal_mutation_result(
+    pub(crate) fn goal_mutation_result(
         &mut self,
         id: u64,
         kind: super::super::request::RequestKind,
@@ -172,7 +172,7 @@ impl CodexAdapter {
         }
     }
 
-    pub fn goal_updated(&mut self, value: &Value) {
+    pub(crate) fn goal_updated(&mut self, value: &Value) {
         if !self.goal_supported() {
             return;
         }
@@ -183,14 +183,14 @@ impl CodexAdapter {
         };
     }
 
-    pub fn goal_cleared(&mut self) {
+    pub(crate) fn goal_cleared(&mut self) {
         if self.goal_supported() {
             self.goal_notification_generation = self.goal_notification_generation.saturating_add(1);
             self.goal_state = GoalState::NoGoal;
         }
     }
 
-    pub fn goal_get_result(
+    pub(crate) fn goal_get_result(
         &mut self,
         id: u64,
         value: Option<&Value>,
@@ -215,7 +215,7 @@ impl CodexAdapter {
         Ok(())
     }
 
-    pub fn goal_get_failed(&mut self, id: u64) {
+    pub(crate) fn goal_get_failed(&mut self, id: u64) {
         if self
             .goal_get_fence
             .is_some_and(|(pending_id, _)| pending_id == id)
@@ -227,7 +227,7 @@ impl CodexAdapter {
         }
     }
 
-    pub fn goal_get_delivery_unknown(&mut self, id: u64) {
+    pub(crate) fn goal_get_delivery_unknown(&mut self, id: u64) {
         if self
             .goal_get_fence
             .is_some_and(|(pending_id, _)| pending_id == id)

@@ -1,7 +1,7 @@
 use sage_acp_core::errors::SessionControlError;
 use sage_acp_protocol::{contract::SageTurnId, scheduler::RuntimeOwner};
 
-pub fn stage_turn_undo<E: std::fmt::Display>(
+pub(crate) fn stage_turn_undo<E: std::fmt::Display>(
     database: &sage_db::database::Database,
     owner: &RuntimeOwner,
     turn_id: SageTurnId,

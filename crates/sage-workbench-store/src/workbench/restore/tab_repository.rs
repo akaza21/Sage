@@ -6,7 +6,7 @@ use sage_domain::{repository::RepositoryRef, resource::ResourceRef};
 
 use super::validate_resource_for_project;
 
-pub fn validate_layout_tab_repository(
+pub(crate) fn validate_layout_tab_repository(
     connection: &rusqlite::Connection,
     project_id: &str,
     kind: &str,
@@ -31,7 +31,7 @@ pub fn validate_layout_tab_repository(
     Ok(())
 }
 
-pub fn validate_tab_repository(
+pub(crate) fn validate_tab_repository(
     kind: &str,
     resource: Option<&ResourceRef>,
     repository: Option<&RepositoryRef>,
@@ -57,7 +57,7 @@ pub fn validate_tab_repository(
     Ok(())
 }
 
-pub fn validate_root_membership(
+pub(crate) fn validate_root_membership(
     connection: &rusqlite::Connection,
     project_id: &str,
     root_id: &str,

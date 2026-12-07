@@ -150,21 +150,21 @@ impl CodexAdapter {
         Arc::clone(&self.skills.list)
     }
 
-    pub fn skills_wanted(&self) -> bool {
+    pub(crate) fn skills_wanted(&self) -> bool {
         self.negotiated.is_some()
             && self.skills.root.is_some()
             && self.skills.wanted
             && !self.skills_read_pending()
     }
 
-    pub fn skills_root(&mut self, root: &str) {
+    pub(crate) fn skills_root(&mut self, root: &str) {
         if self.skills.root.as_deref() != Some(root) {
             self.skills.root = Some(root.to_owned());
             self.skills.wanted = true;
         }
     }
 
-    pub fn skills_list(&mut self, id: u64) -> Result<OutgoingRequest, AdapterError> {
+    pub(crate) fn skills_list(&mut self, id: u64) -> Result<OutgoingRequest, AdapterError> {
         let root = match &self.skills.root {
             Some(root) if self.skills_wanted() => root.clone(),
             _ => return Err(AdapterError::TurnIntentConflict),
@@ -176,7 +176,7 @@ impl CodexAdapter {
         Ok(request)
     }
 
-    pub fn skills_result(&mut self, result: Option<&Map<String, Value>>) {
+    pub(crate) fn skills_result(&mut self, result: Option<&Map<String, Value>>) {
         let skills = result.and_then(parse);
         match &skills {
             Some(_) => {
@@ -218,13 +218,13 @@ impl CodexAdapter {
         let _ = self.skills.list.replace_if_changed(commands);
     }
 
-    pub fn skills_read_pending(&self) -> bool {
+    pub(crate) fn skills_read_pending(&self) -> bool {
         self.pending
             .iter()
             .any(|(_, kind)| *kind == RequestKind::SkillsList)
     }
 
-    pub fn skills_oversized(&mut self, id: u64) -> bool {
+    pub(crate) fn skills_oversized(&mut self, id: u64) -> bool {
         if self.pending_kind(id) != Some(RequestKind::SkillsList) {
             return false;
         }
@@ -241,11 +241,11 @@ impl CodexAdapter {
         self.skills.retried = false;
     }
 
-    pub fn skills_unsent(&mut self) {
+    pub(crate) fn skills_unsent(&mut self) {
         self.skills.wanted = true;
     }
 
-    pub fn skill_input(&self, prompt: &Prompt) -> Option<(String, String)> {
+    pub(crate) fn skill_input(&self, prompt: &Prompt) -> Option<(String, String)> {
         let revision = prompt.command_revision?;
         let listed = self.skills.list.snapshot();
         let command = listed.find(revision, prompt.as_str())?;

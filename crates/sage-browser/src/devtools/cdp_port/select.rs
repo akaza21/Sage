@@ -8,11 +8,11 @@ use crate::element::PageElement;
 
 use super::{CdpPort, CdpTransport, inspect::HIDE_OUTLINE, world::left};
 
-pub const READ_TIMEOUT: Duration = Duration::from_secs(5);
-pub const ELEMENT_BYTES: usize = 65_536;
+pub(crate) const READ_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const ELEMENT_BYTES: usize = 65_536;
 const FRAME_BYTES: usize = 8_000_000;
 
-pub const READ_ELEMENT: &str = r#"function (viewportRelative) {
+pub(crate) const READ_ELEMENT: &str = r#"function (viewportRelative) {
   const root = this;
   if (!root || root.nodeType !== 1) return null;
   const doc = root.ownerDocument || document;
@@ -244,7 +244,7 @@ impl<T: CdpTransport> CdpPort<T> {
         self.read(HIDE_OUTLINE.0, json!({}), deadline).map(drop)
     }
 
-    pub fn capture_frame(&self) -> Result<Frame, BrowserFailure> {
+    pub(crate) fn capture_frame(&self) -> Result<Frame, BrowserFailure> {
         let deadline = Instant::now() + READ_TIMEOUT;
         for quality in [85, 60, 40] {
             let params = json!({

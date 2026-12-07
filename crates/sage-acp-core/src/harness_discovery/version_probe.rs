@@ -19,7 +19,10 @@ pub struct VersionCommandOutput {
     pub stderr: StreamOutput,
 }
 
-pub fn run_version_command(path: &Path, limits: ProbeLimits) -> Option<VersionCommandOutput> {
+pub(crate) fn run_version_command(
+    path: &Path,
+    limits: ProbeLimits,
+) -> Option<VersionCommandOutput> {
     run_bounded_command(path, &[std::ffi::OsStr::new("--version")], None, limits)
 }
 

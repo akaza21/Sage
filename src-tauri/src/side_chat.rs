@@ -8,7 +8,7 @@ use sage_workbench_store::side_chat_storage::SideChatStore;
 use tauri::{Manager, State};
 
 #[tauri::command]
-pub async fn open_side_chat(
+pub(crate) async fn open_side_chat(
     state: State<'_, AppState>,
     current_layout: ProjectLayoutRequest,
     parent_chat_id: String,
@@ -71,7 +71,7 @@ fn finish_close(
 }
 
 #[tauri::command]
-pub async fn close_side_chat(
+pub(crate) async fn close_side_chat(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     project_id: String,
@@ -143,7 +143,9 @@ pub async fn close_side_chat(
 }
 
 #[tauri::command]
-pub async fn get_confirm_close_side_chat(state: State<'_, AppState>) -> Result<bool, String> {
+pub(crate) async fn get_confirm_close_side_chat(
+    state: State<'_, AppState>,
+) -> Result<bool, String> {
     get_confirm_close_side_chat_async(&state.settings).await
 }
 
@@ -162,7 +164,7 @@ async fn get_confirm_close_side_chat_async(
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SideChatSummary {
+pub(crate) struct SideChatSummary {
     id: String,
     project_id: String,
     parent_chat_id: String,
@@ -170,7 +172,9 @@ pub struct SideChatSummary {
 }
 
 #[tauri::command]
-pub async fn list_side_chats(state: State<'_, AppState>) -> Result<Vec<SideChatSummary>, String> {
+pub(crate) async fn list_side_chats(
+    state: State<'_, AppState>,
+) -> Result<Vec<SideChatSummary>, String> {
     list_side_chats_async(&state.database).await
 }
 

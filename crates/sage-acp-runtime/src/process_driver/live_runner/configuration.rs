@@ -281,7 +281,7 @@ where
             .resume_after_worker_control(context.mailbox.as_ref())
             .await
         {
-            Ok(DriverStep::Progress(_)) => {
+            Ok(DriverStep::Progress(..)) => {
                 return (
                     RunnerAction::Continue(FirstTurnWorkerState::Active(active)),
                     terminal_callback,

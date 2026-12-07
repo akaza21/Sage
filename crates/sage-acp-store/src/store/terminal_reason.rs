@@ -141,7 +141,7 @@ pub(super) fn record_in_with_reset(
 
 /// A reason recovery can always record: blank text is dropped and longer
 /// text is cut at a character boundary to the column limit.
-pub fn recordable(outcome: TurnTerminalOutcome) -> TurnTerminalOutcome {
+pub(crate) fn recordable(outcome: TurnTerminalOutcome) -> TurnTerminalOutcome {
     TurnTerminalOutcome {
         reason: outcome.reason,
         message: recordable_text(outcome.message),

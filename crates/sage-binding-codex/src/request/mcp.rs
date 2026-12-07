@@ -7,15 +7,18 @@ use super::{OutgoingRequest, RequestError, RequestKind};
 const MCP_PAGE: u32 = sage_acp_core::mcp::inventory::MAX_LISTED_SERVERS as u32;
 
 impl OutgoingRequest {
-    pub fn mcp_list(id: u64, thread_id: &RequiredText<512>) -> Result<Self, RequestError> {
+    pub(crate) fn mcp_list(id: u64, thread_id: &RequiredText<512>) -> Result<Self, RequestError> {
         Self::mcp_list_with_kind(id, thread_id, RequestKind::McpList)
     }
 
-    pub fn mcp_list_refresh(id: u64, thread_id: &RequiredText<512>) -> Result<Self, RequestError> {
+    pub(crate) fn mcp_list_refresh(
+        id: u64,
+        thread_id: &RequiredText<512>,
+    ) -> Result<Self, RequestError> {
         Self::mcp_list_with_kind(id, thread_id, RequestKind::McpListRefresh)
     }
 
-    pub fn initialized_notification() -> Result<Vec<u8>, RequestError> {
+    pub(crate) fn initialized_notification() -> Result<Vec<u8>, RequestError> {
         initialized_notification()
     }
 
@@ -35,11 +38,11 @@ impl OutgoingRequest {
         )
     }
 
-    pub fn mcp_reload(id: u64) -> Result<Self, RequestError> {
+    pub(crate) fn mcp_reload(id: u64) -> Result<Self, RequestError> {
         Self::build(id, RequestKind::McpReload, Value::Null)
     }
 
-    pub fn mcp_sign_in(
+    pub(crate) fn mcp_sign_in(
         id: u64,
         thread_id: &RequiredText<512>,
         name: &str,

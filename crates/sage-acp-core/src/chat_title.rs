@@ -92,7 +92,7 @@ pub(crate) fn is_placeholder(display: &str) -> bool {
     })
 }
 
-pub fn first_line_title(text: &str) -> Option<String> {
+pub(crate) fn first_line_title(text: &str) -> Option<String> {
     canonical_chat_title(&title_line(text, MAX_CHAT_TITLE_BYTES)?).ok()
 }
 

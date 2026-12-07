@@ -1,5 +1,3 @@
-#![warn(unreachable_pub)]
-
 mod access_modes;
 mod manifest;
 pub mod sdk;

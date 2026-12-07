@@ -7,7 +7,7 @@ const IOS_VERSION: &str = "18_5";
 const IOS_SAFARI: &str = "18.5";
 
 impl DeviceEmulation {
-    pub fn needs_engine_version(&self) -> bool {
+    pub(crate) fn needs_engine_version(&self) -> bool {
         matches!(self.preset.agent, Agent::Android { .. })
     }
 
@@ -83,7 +83,7 @@ fn user_agent(agent: Agent, chrome_major: Option<u32>) -> Value {
     }
 }
 
-pub fn reset_commands() -> Vec<(&'static str, Value)> {
+pub(crate) fn reset_commands() -> Vec<(&'static str, Value)> {
     vec![
         ("Emulation.clearDeviceMetricsOverride", json!({})),
         (
@@ -94,7 +94,7 @@ pub fn reset_commands() -> Vec<(&'static str, Value)> {
     ]
 }
 
-pub fn chrome_major(version: &str) -> Option<u32> {
+pub(crate) fn chrome_major(version: &str) -> Option<u32> {
     let product = serde_json::from_str::<Value>(version).ok()?;
     let (_, number) = product.get("product")?.as_str()?.rsplit_once('/')?;
     let major = number.split('.').next()?.parse().ok()?;

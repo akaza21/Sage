@@ -38,7 +38,7 @@ impl RunningTree {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn control_for_test(&self) -> TreeControl {
+    pub(crate) fn control_for_test(&self) -> TreeControl {
         self.control.clone()
     }
 

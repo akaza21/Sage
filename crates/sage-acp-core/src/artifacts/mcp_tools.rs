@@ -22,7 +22,7 @@ pub fn is_artifact_tool(name: &str) -> bool {
     ARTIFACT_TOOL_NAMES.contains(&name)
 }
 
-pub fn map_store_error(error: AppError) -> ArtifactToolError {
+pub(crate) fn map_store_error(error: AppError) -> ArtifactToolError {
     match error {
         AppError::InvalidRequest(msg) => ArtifactToolError::InvalidParams(msg),
         AppError::ResourceLimit(msg) => ArtifactToolError::Capacity(msg),

@@ -8,7 +8,7 @@ pub(super) const PENDING_NOTICES_MAX: usize = 4;
 const REPEATED_WARNINGS_MAX: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WarningKind {
+pub(crate) enum WarningKind {
     Config,
     Generic,
 }
@@ -22,7 +22,7 @@ fn warning_lines(text: &str) -> String {
 }
 
 impl CodexAdapter {
-    pub fn learn_bound_child(&mut self, child: &str) {
+    pub(crate) fn learn_bound_child(&mut self, child: &str) {
         if self
             .bound_child_threads
             .iter()
@@ -38,7 +38,7 @@ impl CodexAdapter {
         }
     }
 
-    pub fn is_bound_child_thread(&self, thread: &str) -> bool {
+    pub(crate) fn is_bound_child_thread(&self, thread: &str) -> bool {
         self.goal_supported()
             && self
                 .bound_child_threads
@@ -46,7 +46,7 @@ impl CodexAdapter {
                 .any(|known| known.as_str() == thread)
     }
 
-    pub fn learn_child_threads(&mut self, payload: &NormalizedPayload) {
+    pub(crate) fn learn_child_threads(&mut self, payload: &NormalizedPayload) {
         let NormalizedPayload::Collaboration {
             operation,
             agent_key,
@@ -79,13 +79,13 @@ impl CodexAdapter {
         }
     }
 
-    pub fn is_child_thread(&self, thread: &str) -> bool {
+    pub(crate) fn is_child_thread(&self, thread: &str) -> bool {
         self.child_threads
             .iter()
             .any(|known| known.as_str() == thread)
     }
 
-    pub fn ignore_unbound_thread_notification(&mut self, thread: &str) -> bool {
+    pub(crate) fn ignore_unbound_thread_notification(&mut self, thread: &str) -> bool {
         if self
             .external_thread_id
             .as_ref()
@@ -111,7 +111,7 @@ impl CodexAdapter {
         true
     }
 
-    pub fn buffer_browser_mcp_failure(&mut self, thread: &str) {
+    pub(crate) fn buffer_browser_mcp_failure(&mut self, thread: &str) {
         if self.browser_mcp_failure_reported
             || self
                 .pending_browser_mcp_failure_threads
@@ -127,7 +127,7 @@ impl CodexAdapter {
             .push(thread.to_owned());
     }
 
-    pub fn note_warning(&mut self, kind: WarningKind, text: &str) -> bool {
+    pub(crate) fn note_warning(&mut self, kind: WarningKind, text: &str) -> bool {
         let text = warning_lines(text);
         let repeated = self
             .recent_warnings
@@ -143,18 +143,18 @@ impl CodexAdapter {
         true
     }
 
-    pub fn buffer_session_notice(&mut self, notice: SessionScopedEvent) {
+    pub(crate) fn buffer_session_notice(&mut self, notice: SessionScopedEvent) {
         if self.pending_session_notices.len() == PENDING_NOTICES_MAX {
             self.pending_session_notices.remove(0);
         }
         self.pending_session_notices.push(notice);
     }
 
-    pub fn take_session_notices(&mut self) -> Vec<SessionScopedEvent> {
+    pub(crate) fn take_session_notices(&mut self) -> Vec<SessionScopedEvent> {
         std::mem::take(&mut self.pending_session_notices)
     }
 
-    pub fn take_browser_mcp_failure_for_thread(&mut self, thread: &str) -> bool {
+    pub(crate) fn take_browser_mcp_failure_for_thread(&mut self, thread: &str) -> bool {
         let matched = std::mem::take(&mut self.pending_browser_mcp_failure_threads)
             .iter()
             .any(|pending| pending == thread);

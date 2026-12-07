@@ -14,12 +14,12 @@ use sage_workspace_notify::{
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct WorkspaceNotifyWatchAck {
+pub(crate) struct WorkspaceNotifyWatchAck {
     pub generation: u32,
 }
 
 #[tauri::command]
-pub async fn watch_workspace_notify(
+pub(crate) async fn watch_workspace_notify(
     app: AppHandle,
     value: Value,
 ) -> Result<WorkspaceNotifyWatchAck, String> {
@@ -41,7 +41,7 @@ pub async fn watch_workspace_notify(
 }
 
 #[tauri::command]
-pub async fn unwatch_workspace_notify(value: Value) -> Result<(), String> {
+pub(crate) async fn unwatch_workspace_notify(value: Value) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         apply_unwatch_workspace_notify(&value).map_err(|error| error.code().to_string())
     })

@@ -15,7 +15,7 @@ use sage_acp_core::redaction::text::{clip_display, neutralized};
 type Key = RequiredText<CHROME_KEY_BYTES>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ChromeUpdate {
+pub(crate) enum ChromeUpdate {
     Status {
         key: Key,
         text: Option<RequiredText<CHROME_STATUS_BYTES>>,
@@ -30,7 +30,7 @@ pub enum ChromeUpdate {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ChromeNote {
+pub(crate) enum ChromeNote {
     StatusLimit,
     WidgetLimit,
     NotText,

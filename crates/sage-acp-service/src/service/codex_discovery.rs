@@ -307,7 +307,10 @@ impl CodexDiscoveryManager {
     }
 
     #[cfg(test)]
-    pub fn invalidate_and_wait(&self, timeout: Duration) -> Result<(), CodexDiscoveryRunError> {
+    pub(crate) fn invalidate_and_wait(
+        &self,
+        timeout: Duration,
+    ) -> Result<(), CodexDiscoveryRunError> {
         self.cache.clear();
         self.gate.invalidate_and_wait(timeout)
     }

@@ -47,7 +47,7 @@ pub struct MessageArgs {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct SubthreadIdArgs {
+pub(crate) struct SubthreadIdArgs {
     pub subthread_id: String,
 }
 
@@ -87,7 +87,7 @@ pub trait AgentsOrchestrationPort: Send + Sync + 'static {
     ) -> Result<DelegatedSubthreadSummary, DelegationPortError>;
 }
 
-pub fn agents_mcp_tools() -> Vec<Value> {
+pub(crate) fn agents_mcp_tools() -> Vec<Value> {
     vec![
         json!({
             "name": "sage_list_harnesses",

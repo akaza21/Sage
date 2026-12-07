@@ -13,14 +13,14 @@ use super::{codex_discovery_error, internal_error, lock_acp_context, safe_messag
 
 #[derive(Debug, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct CodexAuthCommandRequest {
+pub(crate) struct CodexAuthCommandRequest {
     #[serde(flatten)]
     scope: CodexAuthScope,
     consent: bool,
 }
 
 #[tauri::command]
-pub async fn get_codex_auth(
+pub(crate) async fn get_codex_auth(
     state: State<'_, AppState>,
     request: CodexAuthScope,
 ) -> Result<CodexAuthResponse, AcpIpcError> {
@@ -28,7 +28,7 @@ pub async fn get_codex_auth(
 }
 
 #[tauri::command]
-pub async fn start_codex_auth(
+pub(crate) async fn start_codex_auth(
     state: State<'_, AppState>,
     request: CodexAuthCommandRequest,
 ) -> Result<CodexAuthResponse, AcpIpcError> {
@@ -43,14 +43,14 @@ pub async fn start_codex_auth(
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct CodexApiKeyRequest {
+pub(crate) struct CodexApiKeyRequest {
     #[serde(flatten)]
     scope: CodexAuthScope,
     api_key: NativeApiKey,
 }
 
 #[tauri::command]
-pub async fn login_codex_api_key(
+pub(crate) async fn login_codex_api_key(
     state: State<'_, AppState>,
     request: CodexApiKeyRequest,
 ) -> Result<CodexAuthResponse, AcpIpcError> {
@@ -64,7 +64,7 @@ pub async fn login_codex_api_key(
 }
 
 #[tauri::command]
-pub async fn cancel_codex_auth(
+pub(crate) async fn cancel_codex_auth(
     state: State<'_, AppState>,
     request: CodexAuthScope,
 ) -> Result<CodexAuthResponse, AcpIpcError> {
@@ -77,7 +77,7 @@ pub async fn cancel_codex_auth(
 }
 
 #[tauri::command]
-pub async fn logout_codex_auth(
+pub(crate) async fn logout_codex_auth(
     state: State<'_, AppState>,
     request: CodexAuthScope,
 ) -> Result<CodexAuthResponse, AcpIpcError> {

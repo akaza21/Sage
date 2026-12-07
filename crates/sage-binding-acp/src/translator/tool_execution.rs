@@ -22,7 +22,7 @@ pub(super) struct CommandOutcome {
 }
 
 impl StandardAcpTranslator {
-    pub fn parse_mcp_tool_name(raw: &str) -> Option<(&str, &str)> {
+    pub(crate) fn parse_mcp_tool_name(raw: &str) -> Option<(&str, &str)> {
         if let Some(rest) = raw.strip_prefix("mcp__") {
             let (server, tool) = rest.split_once("__")?;
             return (!server.is_empty() && !tool.is_empty()).then_some((server, tool));
@@ -34,7 +34,7 @@ impl StandardAcpTranslator {
         None
     }
 
-    pub fn tracked_mcp_tool(&self, id: &str) -> Option<(&str, &str)> {
+    pub(crate) fn tracked_mcp_tool(&self, id: &str) -> Option<(&str, &str)> {
         if self.tool_categories.get(id) != Some(&ToolCategory::Mcp) {
             return None;
         }
@@ -45,7 +45,7 @@ impl StandardAcpTranslator {
         ))
     }
 
-    pub fn is_tool_terminal(&self, id: &str) -> bool {
+    pub(crate) fn is_tool_terminal(&self, id: &str) -> bool {
         self.tools.get(id).is_some_and(|state| state.is_terminal())
     }
 

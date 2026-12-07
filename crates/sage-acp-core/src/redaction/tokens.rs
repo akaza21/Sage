@@ -128,7 +128,7 @@ impl JwtScan {
 /// 16 key characters plus one to reject a longer run.
 pub(super) const AWS_KEY_TAIL_SCAN: usize = 17;
 
-pub fn contains_token(value: &str) -> bool {
+pub(crate) fn contains_token(value: &str) -> bool {
     let bytes = value.as_bytes();
     let mut jwt = JwtScan::default();
     for index in 0..bytes.len() {

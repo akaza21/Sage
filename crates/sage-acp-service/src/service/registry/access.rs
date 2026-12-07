@@ -63,7 +63,7 @@ pub fn effective_mode(
 }
 
 #[cfg(test)]
-pub fn turn_mode(
+pub(crate) fn turn_mode(
     binding: &str,
     version: &str,
     characterised: bool,

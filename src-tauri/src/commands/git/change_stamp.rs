@@ -10,7 +10,9 @@ use crate::state::AppState;
 use sage_workbench_store::project_registry::ProjectRegistryStore;
 
 #[tauri::command]
-pub async fn get_repository_change_stamp(state: State<'_, AppState>) -> Result<String, String> {
+pub(crate) async fn get_repository_change_stamp(
+    state: State<'_, AppState>,
+) -> Result<String, String> {
     let database = state.database.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let project_id = database

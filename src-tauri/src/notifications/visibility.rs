@@ -11,7 +11,7 @@ pub(super) struct Visibility {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct VisibilityUpdate {
+pub(crate) struct VisibilityUpdate {
     pub generation: u64,
     pub revision: u64,
     pub document_visible: bool,

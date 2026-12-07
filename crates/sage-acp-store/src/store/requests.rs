@@ -31,7 +31,7 @@ impl<'a> PermissionDecisionJournal<'a> {
     }
 }
 
-pub fn receive_permission_request(
+pub(crate) fn receive_permission_request(
     connection: &mut rusqlite::Connection,
     intent: &PermissionIntent,
     now_millis: i64,

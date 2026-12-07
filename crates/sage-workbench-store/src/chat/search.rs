@@ -10,10 +10,10 @@ use serde::{Deserialize, Serialize};
 use sage_acp_protocol::intent::NormalizedPayload;
 use sage_acp_store::store::decode_payload;
 
-pub const MAX_CHAT_SEARCH_QUERY_BYTES: usize = 256;
-pub const MAX_CHAT_SEARCH_RESULTS: usize = 64;
-pub const MAX_CHAT_SEARCH_SNIPPET_BYTES: usize = 2 * 1024;
-pub const MAX_CHAT_SEARCH_RESPONSE_BYTES: usize = 64 * 1024;
+pub(crate) const MAX_CHAT_SEARCH_QUERY_BYTES: usize = 256;
+pub(crate) const MAX_CHAT_SEARCH_RESULTS: usize = 64;
+pub(crate) const MAX_CHAT_SEARCH_SNIPPET_BYTES: usize = 2 * 1024;
+pub(crate) const MAX_CHAT_SEARCH_RESPONSE_BYTES: usize = 64 * 1024;
 const MAX_CHAT_SEARCH_DURATION: Duration = Duration::from_millis(250);
 const MAX_SAFE_JAVASCRIPT_INTEGER: u64 = 9_007_199_254_740_991;
 

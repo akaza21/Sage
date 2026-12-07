@@ -11,7 +11,7 @@ use super::{
 };
 
 pub const MAX_LISTED: u32 = 200;
-pub const MAX_STORED: u32 = 50_000;
+pub(crate) const MAX_STORED: u32 = 50_000;
 const SCHEMA_VERSION: i64 = 1;
 const NOW_MS: &str = "CAST(unixepoch('subsec') * 1000 AS INTEGER)";
 

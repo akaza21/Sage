@@ -97,11 +97,11 @@ impl RequestKind {
         matches!(self, Self::TurnStart | Self::Review | Self::Compact)
     }
 
-    pub fn is_native_read(self) -> bool {
+    pub(crate) fn is_native_read(self) -> bool {
         matches!(self, Self::TurnsList | Self::SessionList)
     }
 
-    pub fn is_terminals(self) -> bool {
+    pub(crate) fn is_terminals(self) -> bool {
         matches!(
             self,
             Self::TerminalsList | Self::TerminalsStop | Self::TerminalsStopAll
@@ -117,7 +117,7 @@ pub struct OutgoingRequest {
 }
 
 impl OutgoingRequest {
-    pub fn with_config(self, config: Value) -> Result<Self, RequestError> {
+    pub(crate) fn with_config(self, config: Value) -> Result<Self, RequestError> {
         let mut value: Value =
             serde_json::from_slice(&self.bytes).map_err(|_| RequestError::Encoding)?;
         value["params"]["config"] = config;
@@ -248,7 +248,7 @@ impl OutgoingRequest {
         Self::build(id, RequestKind::Fork, params)
     }
 
-    pub fn rate_limits_read(id: u64) -> Result<Self, RequestError> {
+    pub(crate) fn rate_limits_read(id: u64) -> Result<Self, RequestError> {
         Self::build(id, RequestKind::RateLimitsRead, Value::Null)
     }
 
@@ -282,7 +282,7 @@ impl OutgoingRequest {
         )
     }
 
-    pub fn turn_start_with_access_mode(
+    pub(crate) fn turn_start_with_access_mode(
         id: u64,
         thread_id: &RequiredText<512>,
         prompt: &Prompt,
@@ -345,7 +345,11 @@ impl OutgoingRequest {
         )
     }
 
-    pub fn fork_release(id: u64, thread_id: &str, delete: bool) -> Result<Self, RequestError> {
+    pub(crate) fn fork_release(
+        id: u64,
+        thread_id: &str,
+        delete: bool,
+    ) -> Result<Self, RequestError> {
         let kind = if delete {
             RequestKind::ForkDelete
         } else {

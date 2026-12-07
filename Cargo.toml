@@ -191,6 +191,7 @@ windows-sys = { version = "=0.61.2", default-features = false, features = [
 ignored = ["aes"]
 
 [workspace.lints.rust]
+unreachable_pub = "warn"
 unsafe_op_in_unsafe_fn = "deny"
 
 [workspace.lints.clippy]

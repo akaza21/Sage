@@ -106,7 +106,7 @@ fn windows_from_snapshot(snapshot: &UsageSnapshot) -> Vec<QuotaWindowInput> {
     deduped
 }
 
-pub fn quota_observer(database: Database, harness_id: String) -> UsageObserver {
+pub(crate) fn quota_observer(database: Database, harness_id: String) -> UsageObserver {
     Arc::new(move |snapshot: &UsageSnapshot| {
         let windows = windows_from_snapshot(snapshot);
         if windows.is_empty()

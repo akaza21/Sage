@@ -18,7 +18,7 @@ use support::*;
 mod admission;
 mod artifact_stream;
 
-pub mod authority;
+pub(crate) mod authority;
 use authority::RuntimeLaunchAuthority;
 
 mod launch;

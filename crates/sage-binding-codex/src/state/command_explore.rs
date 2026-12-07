@@ -8,13 +8,13 @@ const PHRASE_CHARS: usize = 120;
 const LABEL_CHARS: usize = 400;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CommandExplore {
+pub(crate) enum CommandExplore {
     Read(Option<String>),
     Search(String),
 }
 
 impl CommandExplore {
-    pub fn retained_bytes(&self) -> usize {
+    pub(crate) fn retained_bytes(&self) -> usize {
         match self {
             Self::Read(name) => name.as_ref().map_or(0, String::len),
             Self::Search(label) => label.len(),

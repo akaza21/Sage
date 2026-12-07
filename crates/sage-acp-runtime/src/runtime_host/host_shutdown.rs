@@ -72,7 +72,7 @@ impl RuntimeHost {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    pub fn shutdown_before(&self, deadline: Instant) -> Result<(), HostError> {
+    pub(crate) fn shutdown_before(&self, deadline: Instant) -> Result<(), HostError> {
         let remaining = deadline.saturating_duration_since(Instant::now());
         match self.lifecycle.load(Ordering::Acquire) {
             HOST_JOINED => return Ok(()),

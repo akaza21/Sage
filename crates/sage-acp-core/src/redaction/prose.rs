@@ -23,7 +23,7 @@ pub(super) fn redact_prose(
     Ok(redact_prose_settling(field, input, maximum_output, path_display)?.text)
 }
 
-pub struct RedactedProse {
+pub(crate) struct RedactedProse {
     pub text: String,
     /// A bounded scan omitted a suffix, rather than just replacing secrets.
     pub truncated: bool,

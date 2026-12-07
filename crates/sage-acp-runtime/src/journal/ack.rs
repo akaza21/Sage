@@ -93,7 +93,7 @@ impl JournalTicket {
     }
 
     #[cfg(test)]
-    pub fn expire_deadline_for_test(&mut self) {
+    pub(crate) fn expire_deadline_for_test(&mut self) {
         self.timeout = Duration::ZERO;
     }
 }

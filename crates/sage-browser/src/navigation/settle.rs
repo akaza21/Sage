@@ -34,7 +34,7 @@ impl NavigationEvidence {
 }
 
 impl TabNavigation {
-    pub fn begin_evidence(&mut self, id: u64) {
+    pub(crate) fn begin_evidence(&mut self, id: u64) {
         let page_changed = if self.loading {
             self.evidence.commit.or(self.evidence.page_changed)
         } else {

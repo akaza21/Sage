@@ -4,7 +4,7 @@ use sage_acp_protocol::{access_mode::SessionAccessMode, scheduler::RuntimeOwner}
 
 use super::AcpService;
 
-pub type HarnessTurnAccess =
+pub(crate) type HarnessTurnAccess =
     Arc<dyn Fn(&RuntimeOwner) -> Option<(SessionAccessMode, Option<&'static str>)> + Send + Sync>;
 
 #[derive(Default)]

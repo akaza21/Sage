@@ -23,7 +23,7 @@ pub(super) struct PermissionRequestEntry {
     pub(super) requested_permissions: Option<serde_json::Value>,
 }
 
-pub struct PermissionRequestParams<'a> {
+pub(crate) struct PermissionRequestParams<'a> {
     pub request_id: &'a str,
     pub fingerprint: u64,
     pub method: &'a str,
@@ -36,7 +36,7 @@ pub struct PermissionRequestParams<'a> {
 }
 
 impl CodexAdapter {
-    pub fn register_permission_request(
+    pub(crate) fn register_permission_request(
         &mut self,
         params: PermissionRequestParams<'_>,
     ) -> Result<PermissionRegistration, AdapterError> {
@@ -122,7 +122,7 @@ impl CodexAdapter {
         Ok(PermissionRegistration::New(external))
     }
 
-    pub fn advance_permission(
+    pub(crate) fn advance_permission(
         &mut self,
         request_id: &str,
         next: ServerRequestState,
@@ -142,7 +142,10 @@ impl CodexAdapter {
         Ok(())
     }
 
-    pub fn cancelled_permission_response(&self, request_id: &str) -> Result<Vec<u8>, AdapterError> {
+    pub(crate) fn cancelled_permission_response(
+        &self,
+        request_id: &str,
+    ) -> Result<Vec<u8>, AdapterError> {
         let entry = self
             .permission_requests
             .iter()
@@ -167,7 +170,7 @@ impl CodexAdapter {
         Ok(entry.response.clone())
     }
 
-    pub fn resolve_pending_permission(
+    pub(crate) fn resolve_pending_permission(
         &mut self,
         request_id: &str,
         decision: &PermissionDecision,

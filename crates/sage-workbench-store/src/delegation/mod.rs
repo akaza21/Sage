@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 pub mod store;
-pub mod store_queries;
+pub(crate) mod store_queries;
 
 pub const MAX_DELEGATION_DEPTH: i64 = 2;
 pub const MAX_ACTIVE_CHILDREN_PER_PARENT: i64 = 3;

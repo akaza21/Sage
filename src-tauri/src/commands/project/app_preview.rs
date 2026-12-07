@@ -17,7 +17,7 @@ use self::runtime::{
 };
 
 #[tauri::command]
-pub async fn discover_preview_targets(
+pub(crate) async fn discover_preview_targets(
     app: AppHandle,
     state: State<'_, AppState>,
     request: PreviewDiscoveryRequest,
@@ -45,7 +45,7 @@ pub async fn discover_preview_targets(
 }
 
 #[tauri::command]
-pub async fn get_preview_health(
+pub(crate) async fn get_preview_health(
     app: AppHandle,
     state: State<'_, AppState>,
     request: PreviewTargetRef,
@@ -70,7 +70,7 @@ pub async fn get_preview_health(
 }
 
 #[tauri::command]
-pub async fn start_preview_target(
+pub(crate) async fn start_preview_target(
     app: AppHandle,
     state: State<'_, AppState>,
     request: PreviewTargetRef,
@@ -108,7 +108,7 @@ pub async fn start_preview_target(
 }
 
 #[tauri::command]
-pub async fn stop_preview_target(
+pub(crate) async fn stop_preview_target(
     app: AppHandle,
     state: State<'_, AppState>,
     request: PreviewTargetRef,

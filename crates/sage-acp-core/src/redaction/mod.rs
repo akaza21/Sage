@@ -75,11 +75,11 @@ impl Drop for SensitiveBytes {
 
 #[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub struct ExternalIdFingerprint([u8; 16]);
+pub(crate) struct ExternalIdFingerprint([u8; 16]);
 
 #[cfg(test)]
 impl ExternalIdFingerprint {
-    pub fn from_external_id(id: &[u8]) -> Self {
+    pub(crate) fn from_external_id(id: &[u8]) -> Self {
         let digest = Sha256::digest(id);
         let mut prefix = [0; 16];
         prefix.copy_from_slice(&digest[..16]);
@@ -215,7 +215,7 @@ impl StderrRing {
     /// `watermark` wins: a harness writes its error after any startup log
     /// and may report more than one. A line cut by ring eviction or by the
     /// line limit is never read as a record.
-    pub fn safe_diagnostic_since(&self, watermark: u64) -> SafeStderrDiagnostic {
+    pub(crate) fn safe_diagnostic_since(&self, watermark: u64) -> SafeStderrDiagnostic {
         let bytes = self.bytes.iter().copied().collect::<Vec<_>>();
         let front = self.front_offset();
         let mut next = 0_usize;

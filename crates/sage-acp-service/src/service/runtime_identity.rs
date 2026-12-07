@@ -2,7 +2,7 @@ use std::sync::Mutex;
 
 use serde::Serialize;
 
-pub use crate::error::RuntimeIdentityError;
+pub(crate) use crate::error::RuntimeIdentityError;
 use sage_acp_core::process::{EntryPointKind, ProcessIdentityReceipt, TreeControl};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 
@@ -11,7 +11,7 @@ const MAX_VERSION_BYTES: usize = 256;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub struct CodexRuntimeIdentityDiagnostics {
+pub(crate) struct CodexRuntimeIdentityDiagnostics {
     pub owner: CodexRuntimeIdentityOwner,
     pub admitted_entrypoint: AdmittedEntrypointIdentity,
     pub retained_root_process: RetainedRootProcessIdentity,
@@ -19,7 +19,7 @@ pub struct CodexRuntimeIdentityDiagnostics {
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub struct CodexRuntimeIdentityOwner {
+pub(crate) struct CodexRuntimeIdentityOwner {
     pub project_id: String,
     pub chat_id: String,
     pub session_id: String,
@@ -28,7 +28,7 @@ pub struct CodexRuntimeIdentityOwner {
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub struct AdmittedEntrypointIdentity {
+pub(crate) struct AdmittedEntrypointIdentity {
     pub canonical_path: String,
     pub sha256: String,
     pub bytes: u64,
@@ -39,7 +39,7 @@ pub struct AdmittedEntrypointIdentity {
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub struct RetainedRootProcessIdentity {
+pub(crate) struct RetainedRootProcessIdentity {
     pub process_id: u32,
     pub creation_time_filetime_100ns: String,
     pub canonical_image_path: String,
@@ -47,7 +47,7 @@ pub struct RetainedRootProcessIdentity {
     pub bytes: u64,
 }
 
-pub struct AdmittedEntrypointInput<'a> {
+pub(crate) struct AdmittedEntrypointInput<'a> {
     pub path: &'a std::path::Path,
     pub sha256: [u8; 32],
     pub bytes: u64,
@@ -56,7 +56,7 @@ pub struct AdmittedEntrypointInput<'a> {
     pub binding_digest: &'a str,
 }
 
-pub struct CodexRuntimeIdentityLedger(Mutex<LedgerEntry>);
+pub(crate) struct CodexRuntimeIdentityLedger(Mutex<LedgerEntry>);
 
 enum LedgerEntry {
     Empty,
@@ -71,11 +71,11 @@ impl Default for CodexRuntimeIdentityLedger {
 }
 
 impl CodexRuntimeIdentityLedger {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self(Mutex::new(LedgerEntry::Empty))
     }
 
-    pub fn publish(
+    pub(crate) fn publish(
         &self,
         owner: &RuntimeOwner,
         entrypoint: AdmittedEntrypointInput<'_>,
@@ -107,14 +107,14 @@ impl CodexRuntimeIdentityLedger {
     }
 
     #[cfg(test)]
-    pub fn observation(&self) -> Option<CodexRuntimeIdentityDiagnostics> {
+    pub(crate) fn observation(&self) -> Option<CodexRuntimeIdentityDiagnostics> {
         match &*self.0.lock().ok()? {
             LedgerEntry::Live(observation) => Some((**observation).clone()),
             LedgerEntry::Empty | LedgerEntry::Tombstone(_) => None,
         }
     }
 
-    pub fn clear_exact(&self, owner: &RuntimeOwner) {
+    pub(crate) fn clear_exact(&self, owner: &RuntimeOwner) {
         let Ok(mut retained) = self.0.lock() else {
             return;
         };

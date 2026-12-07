@@ -33,7 +33,7 @@ impl AcpService {
     }
 
     #[cfg(test)]
-    pub fn new_with_notification_sink(
+    pub(crate) fn new_with_notification_sink(
         database: Database,
         sink: Arc<dyn NotificationSink>,
     ) -> Result<Self, StoreError> {
@@ -92,7 +92,7 @@ impl AcpService {
     }
 
     #[cfg(all(test, windows))]
-    pub fn new_with_codex_publisher_for_test(
+    pub(crate) fn new_with_codex_publisher_for_test(
         database: Database,
         codex: CodexBindingRegistration,
         publisher: Arc<dyn sage_acp_runtime::ProjectionPublisher>,
@@ -105,7 +105,7 @@ impl AcpService {
     }
 
     #[cfg(test)]
-    pub fn new_with_registry_publisher_for_test(
+    pub(crate) fn new_with_registry_publisher_for_test(
         database: Database,
         registry: Arc<BindingRegistry>,
         publisher: Arc<dyn sage_acp_runtime::ProjectionPublisher>,

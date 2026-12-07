@@ -5,7 +5,7 @@ use sage_db::error::SqliteResultExt;
 use rusqlite::params;
 use sage_db::database::Database;
 
-pub fn validate_parent(
+pub(crate) fn validate_parent(
     transaction: &rusqlite::Transaction<'_>,
     project: &str,
     parent: &str,
@@ -36,7 +36,10 @@ pub fn is_temporary(connection: &rusqlite::Connection, chat_id: &str) -> AppResu
     sage_acp_store::store::chat_fork::is_temporary(connection, chat_id).db()
 }
 
-pub fn refuse_persistence(connection: &rusqlite::Connection, chat_id: &str) -> AppResult<()> {
+pub(crate) fn refuse_persistence(
+    connection: &rusqlite::Connection,
+    chat_id: &str,
+) -> AppResult<()> {
     if is_temporary(connection, chat_id)? {
         return Err(AppError::InvalidRequest(
             "Side chats are temporary and cannot be persisted".into(),
@@ -45,7 +48,7 @@ pub fn refuse_persistence(connection: &rusqlite::Connection, chat_id: &str) -> A
     Ok(())
 }
 
-pub fn refuse_parent_removal(
+pub(crate) fn refuse_parent_removal(
     connection: &rusqlite::Connection,
     project: &str,
     chat: &str,
@@ -62,7 +65,7 @@ pub fn refuse_parent_removal(
     Ok(())
 }
 
-pub fn validate_layout(
+pub(crate) fn validate_layout(
     connection: &rusqlite::Connection,
     layout: &sage_domain::chat::ProjectLayoutRequest,
 ) -> AppResult<()> {
@@ -86,7 +89,7 @@ pub fn validate_layout(
     Ok(())
 }
 
-pub type SideChatRow = (String, String, Option<String>, bool);
+pub(crate) type SideChatRow = (String, String, Option<String>, bool);
 
 pub trait SideChatStore {
     fn purge_side_chats(&self) -> AppResult<()>;

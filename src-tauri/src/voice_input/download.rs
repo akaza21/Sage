@@ -6,10 +6,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use flate2::read::DeflateDecoder;
-use sage_voice::manifest::{file_matches_size, hex_lower};
 use sage_voice::{
-    ModelFileSpec, OrtRuntimeSpec, PARAKEET_V3_FILES, VoicePaths, total_download_bytes,
-    verify_file_digest,
+    ModelFileSpec, OrtRuntimeSpec, PARAKEET_V3_FILES, VoicePaths, file_matches_size, hex_lower,
+    total_download_bytes, verify_file_digest,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -20,7 +19,7 @@ use super::download_http::{
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct VoiceDownloadProgress {
+pub(crate) struct VoiceDownloadProgress {
     pub stage: String,
     pub bytes_downloaded: u64,
     pub total_bytes: u64,

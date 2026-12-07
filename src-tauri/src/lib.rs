@@ -40,7 +40,7 @@ mod startup;
 mod startup_prep;
 mod startup_refusal;
 mod state;
-pub mod user_terminal;
+pub(crate) mod user_terminal;
 mod voice_input;
 mod window;
 mod workbench;

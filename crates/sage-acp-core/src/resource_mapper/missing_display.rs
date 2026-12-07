@@ -6,7 +6,7 @@ use super::{
 use sage_acp_protocol::intent::SafeResourceRef;
 
 impl NativeResourceMapper {
-    pub fn try_map_missing_display(
+    pub(crate) fn try_map_missing_display(
         &self,
         absolute_path: &str,
     ) -> Result<SafeResourceRef, ResourceMapError> {

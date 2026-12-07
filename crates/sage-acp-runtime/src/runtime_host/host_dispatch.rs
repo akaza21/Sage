@@ -1,7 +1,7 @@
 use super::*;
 
 impl RuntimeHost {
-    pub fn try_notify_turn_started(
+    pub(crate) fn try_notify_turn_started(
         &self,
         owner: RuntimeOwner,
         turn_id: sage_acp_protocol::contract::SageTurnId,
@@ -20,7 +20,7 @@ impl RuntimeHost {
         Ok(StartNotification { response, deadline })
     }
 
-    pub fn try_notify_terminal(
+    pub(crate) fn try_notify_terminal(
         &self,
         owner: RuntimeOwner,
         cursor: AdapterTurnCursor,

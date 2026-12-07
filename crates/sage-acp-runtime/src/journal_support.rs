@@ -137,36 +137,6 @@ pub(super) fn mutation_retained_bytes(mutation: &StoreMutation) -> usize {
             ) + command.turn_id.as_str().len()
                 + command.request_id.as_str().len()
         }
-        StoreMutation::ItemIngress(command) => {
-            session_command_bytes(
-                command.project_id.as_str(),
-                command.chat_id.as_str(),
-                command.session_id.as_str(),
-            ) + command.turn_id.as_str().len()
-                + command.external_item_id.as_str().len()
-                + command
-                    .activity_id
-                    .as_ref()
-                    .map_or(0, |value| value.as_str().len())
-                + command.payload_digest.len()
-                + LIMITS.wire.normalized_item_bytes as usize
-        }
-        StoreMutation::ActivityIngress(command) => {
-            session_command_bytes(
-                command.project_id.as_str(),
-                command.chat_id.as_str(),
-                command.session_id.as_str(),
-            ) + command.turn_id.as_str().len()
-                + command.external_activity_id.as_str().len()
-                + command.activity_kind.as_str().len()
-                + command.parent_item_id.as_str().len()
-                + command
-                    .parent_activity_id
-                    .as_ref()
-                    .map_or(0, |value| value.as_str().len())
-                + command.provenance_digest.len()
-                + LIMITS.wire.metadata_bytes as usize
-        }
         StoreMutation::AdapterInboundBatch(command) => command.retained_bytes(),
         StoreMutation::RecoverAfterRestart { .. } => 0,
         StoreMutation::SessionNotice(command) => {

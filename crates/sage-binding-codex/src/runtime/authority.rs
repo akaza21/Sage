@@ -43,7 +43,7 @@ impl CodexProjectRootAuthority {
     }
 
     #[cfg(all(windows, feature = "fixture", debug_assertions))]
-    pub fn into_project_root(self) -> ProjectRootAuthority {
+    pub(crate) fn into_project_root(self) -> ProjectRootAuthority {
         self.into_inner()
     }
 

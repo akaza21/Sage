@@ -108,7 +108,7 @@ impl CodexAuthRequest {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CodexAuthAccount {
+pub(crate) enum CodexAuthAccount {
     SignedOut,
     SignedIn,
 }
@@ -148,7 +148,7 @@ impl CodexAuthProtocol {
         }
     }
 
-    pub fn initialize_request(&mut self) -> Result<CodexAuthRequest, CodexAuthError> {
+    pub(crate) fn initialize_request(&mut self) -> Result<CodexAuthRequest, CodexAuthError> {
         let id = self.next_id()?;
         let request = self
             .adapter
@@ -181,11 +181,11 @@ impl CodexAuthProtocol {
         OutboundFrame::new(bytes).map_err(|_| CodexAuthError::Protocol)
     }
 
-    pub fn account_request(&mut self) -> Result<CodexAuthRequest, CodexAuthError> {
+    pub(crate) fn account_request(&mut self) -> Result<CodexAuthRequest, CodexAuthError> {
         self.request("account/read", Some(json!({})))
     }
 
-    pub fn accept_account(
+    pub(crate) fn accept_account(
         &self,
         frame: &Frame,
         expected_id: u64,
@@ -205,7 +205,7 @@ impl CodexAuthProtocol {
         }
     }
 
-    pub fn login_request(&mut self) -> Result<CodexAuthRequest, CodexAuthError> {
+    pub(crate) fn login_request(&mut self) -> Result<CodexAuthRequest, CodexAuthError> {
         self.request(
             "account/login/start",
             Some(json!({"type":"chatgpt","appBrand":null})),
@@ -222,11 +222,11 @@ impl CodexAuthProtocol {
         )
     }
 
-    pub fn logout_request(&mut self) -> Result<CodexAuthRequest, CodexAuthError> {
+    pub(crate) fn logout_request(&mut self) -> Result<CodexAuthRequest, CodexAuthError> {
         self.request("account/logout", None)
     }
 
-    pub fn accept_login_started(
+    pub(crate) fn accept_login_started(
         &self,
         frame: &Frame,
         expected_id: u64,
@@ -248,7 +248,7 @@ impl CodexAuthProtocol {
         Ok((login_id, auth_url))
     }
 
-    pub fn accept_empty_response(
+    pub(crate) fn accept_empty_response(
         &self,
         frame: &Frame,
         expected_id: u64,
@@ -260,7 +260,7 @@ impl CodexAuthProtocol {
         }
     }
 
-    pub fn accept_cancel_response(
+    pub(crate) fn accept_cancel_response(
         &self,
         frame: &Frame,
         expected_id: u64,

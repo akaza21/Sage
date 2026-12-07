@@ -1,12 +1,12 @@
 use super::Mode;
 
-pub const MAX_VALUE_BYTES: usize = 8192;
-pub const MAX_VALUE_NEWLINES: usize = 64;
+pub(crate) const MAX_VALUE_BYTES: usize = 8192;
+pub(crate) const MAX_VALUE_NEWLINES: usize = 64;
 pub const DIAGNOSTIC_BYTES: usize = 1024;
 /// The furthest past its start that any prose rule reads to decide a span: a
 /// quoted or bracketed value, a private key's end line, or the name of a
 /// folder beside the home folder.
-pub const MAX_SPAN_BYTES: usize = larger(
+pub(crate) const MAX_SPAN_BYTES: usize = larger(
     MAX_VALUE_BYTES,
     larger(super::pem::QUOTE_SCAN_LIMIT, super::home::NAME_MAX),
 );
@@ -15,7 +15,7 @@ const fn larger(left: usize, right: usize) -> usize {
     if left > right { left } else { right }
 }
 
-pub fn byte_limit(mode: Mode) -> usize {
+pub(crate) fn byte_limit(mode: Mode) -> usize {
     if mode == Mode::Diagnostic {
         DIAGNOSTIC_BYTES
     } else {
@@ -23,7 +23,7 @@ pub fn byte_limit(mode: Mode) -> usize {
     }
 }
 
-pub fn quote_end(
+pub(crate) fn quote_end(
     value: &str,
     mut cursor: usize,
     quote: u8,
@@ -73,7 +73,7 @@ pub fn quote_end(
     None
 }
 
-pub fn container_end(value: &str, start: usize, mode: Mode) -> Option<usize> {
+pub(crate) fn container_end(value: &str, start: usize, mode: Mode) -> Option<usize> {
     let bytes = value.as_bytes();
     let limit = start.saturating_add(byte_limit(mode)).min(bytes.len());
     let mut cursor = start;

@@ -83,7 +83,7 @@ pub(super) fn admits_unbuffered_snapshot(
 
 /// The base of a buffer whose File does not exist on disk. Real fingerprints
 /// are hex digests, so this never matches one.
-pub const ABSENT_FINGERPRINT: &str = "absent";
+pub(crate) const ABSENT_FINGERPRINT: &str = "absent";
 
 pub(super) fn absent_version() -> DocumentVersion {
     DocumentVersion {
@@ -122,7 +122,7 @@ pub(super) fn validated_path(workspace: &Workspace, resource: &ResourceRef) -> A
     }
 }
 
-pub fn rebase_buffer(
+pub(crate) fn rebase_buffer(
     database: &Database,
     workspace: &Workspace,
     mut request: BufferRebaseRequest,

@@ -167,7 +167,7 @@ pub fn ready(runtime: &mut PiRuntime) {
     answer_levels(runtime, levels);
 }
 
-pub fn answer_levels(runtime: &mut PiRuntime, levels: Value) {
+pub(crate) fn answer_levels(runtime: &mut PiRuntime, levels: Value) {
     let batch = runtime
         .ingest(
             &response(&levels, json!({"levels":["off","high"]})),
@@ -183,7 +183,7 @@ pub fn ready_until_levels(runtime: &mut PiRuntime) -> Value {
     open_until_levels(runtime)
 }
 
-pub fn open_until_levels(runtime: &mut PiRuntime) -> Value {
+pub(crate) fn open_until_levels(runtime: &mut PiRuntime) -> Value {
     let new_session = runtime
         .command(AdapterCommand::NewSession {
             native_root: r"C:\repo".into(),

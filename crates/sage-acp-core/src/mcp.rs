@@ -361,7 +361,7 @@ impl McpAdmission {
         })])
     }
 
-    pub fn from_trusted_descriptors(
+    pub(crate) fn from_trusted_descriptors(
         servers: Vec<McpServerDescriptor>,
     ) -> Result<Self, McpDescriptorError> {
         if servers.len() > MAX_SERVERS {

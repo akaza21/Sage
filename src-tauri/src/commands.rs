@@ -25,7 +25,7 @@ use sage_workbench_store::session_events::SessionEventStore;
 const MAX_PROMPT_BYTES: usize = 100_000;
 
 #[tauri::command]
-pub async fn list_harnesses(app: tauri::AppHandle) -> Vec<HarnessDefinition> {
+pub(crate) async fn list_harnesses(app: tauri::AppHandle) -> Vec<HarnessDefinition> {
     use tauri::Manager;
     tauri::async_runtime::spawn_blocking(move || {
         app.state::<AppState>().harnesses.onboarding_definitions()
@@ -35,14 +35,16 @@ pub async fn list_harnesses(app: tauri::AppHandle) -> Vec<HarnessDefinition> {
 }
 
 #[tauri::command]
-pub async fn refresh_harnesses(app: tauri::AppHandle) -> Result<Vec<HarnessDefinition>, String> {
+pub(crate) async fn refresh_harnesses(
+    app: tauri::AppHandle,
+) -> Result<Vec<HarnessDefinition>, String> {
     tauri::async_runtime::spawn_blocking(move || AppState::rediscover_harnesses(&app))
         .await
         .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
-pub async fn list_harness_models(
+pub(crate) async fn list_harness_models(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     harness_id: String,
@@ -157,7 +159,7 @@ fn models_unlisted_message(name: &str) -> String {
 }
 
 #[tauri::command]
-pub async fn send_simulated_prompt(
+pub(crate) async fn send_simulated_prompt(
     state: State<'_, AppState>,
     chat_id: String,
     harness_id: String,

@@ -22,7 +22,7 @@ use validation::{MAX_JAVASCRIPT_SAFE_INTEGER, validate_request};
 mod validation;
 
 #[tauri::command]
-pub async fn rename_project_file(
+pub(crate) async fn rename_project_file(
     state: State<'_, AppState>,
     request: RenameProjectFileRequest,
 ) -> Result<RenameProjectFileResult, String> {
@@ -32,7 +32,7 @@ pub async fn rename_project_file(
 }
 
 #[tauri::command]
-pub async fn rename_project_folder(
+pub(crate) async fn rename_project_folder(
     state: State<'_, AppState>,
     request: RenameProjectFileRequest,
 ) -> Result<RenameProjectFileResult, String> {

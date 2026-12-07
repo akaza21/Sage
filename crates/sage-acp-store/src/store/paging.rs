@@ -6,7 +6,7 @@ use sage_acp_protocol::{
 use super::StoreError;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RecoveryCandidate {
+pub(crate) struct RecoveryCandidate {
     pub project_id: SageProjectId,
     pub chat_id: SageChatId,
     pub session_id: SageAgentSessionId,
@@ -14,7 +14,7 @@ pub struct RecoveryCandidate {
     pub runtime_epoch: RuntimeEpoch,
 }
 
-pub fn load_recovery_candidates(
+pub(crate) fn load_recovery_candidates(
     connection: &rusqlite::Connection,
 ) -> Result<Vec<RecoveryCandidate>, StoreError> {
     let mut statement = connection.prepare(

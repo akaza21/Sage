@@ -35,7 +35,7 @@ impl ExecutableRefusal {
     }
 }
 
-pub fn native_executable_name(path: &Path, windows: bool) -> bool {
+pub(crate) fn native_executable_name(path: &Path, windows: bool) -> bool {
     !windows
         || path
             .extension()

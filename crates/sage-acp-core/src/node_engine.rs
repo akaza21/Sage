@@ -3,11 +3,11 @@ use std::ops::Bound::{self, Excluded, Included, Unbounded};
 #[path = "node_engine_range.rs"]
 mod range;
 
-pub const RANGE_BYTES_MAX: usize = 256;
+pub(crate) const RANGE_BYTES_MAX: usize = 256;
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
 /// A release version: major, minor, patch.
-pub type NodeVersion = (u64, u64, u64);
+pub(crate) type NodeVersion = (u64, u64, u64);
 
 /// Evaluates npm's strict ranges against release runtimes only.
 pub fn satisfies(range: &str, node: NodeVersion) -> Option<bool> {

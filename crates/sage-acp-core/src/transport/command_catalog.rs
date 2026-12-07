@@ -81,7 +81,7 @@ impl CommandWirePath {
         }
     }
 
-    pub fn member_limit(self) -> u64 {
+    pub(crate) fn member_limit(self) -> u64 {
         match self {
             Self::Unread => LIMITS.wire.json_nodes,
             _ => LIMITS.wire.object_members,

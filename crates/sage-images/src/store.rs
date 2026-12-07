@@ -171,10 +171,18 @@ pub(super) fn validate_root(root: &Path) -> AppResult<()> {
     Ok(())
 }
 
+#[cfg_attr(
+    not(feature = "test-support"),
+    expect(unreachable_pub, reason = "re-exported for test support only")
+)]
 pub fn full_path(root: &Path, id: &str) -> std::path::PathBuf {
     root.join(format!("{id}.full"))
 }
 
+#[cfg_attr(
+    not(feature = "test-support"),
+    expect(unreachable_pub, reason = "re-exported for test support only")
+)]
 pub fn thumb_path(root: &Path, id: &str) -> std::path::PathBuf {
     root.join(format!("{id}.thumb"))
 }

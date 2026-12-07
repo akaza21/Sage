@@ -78,7 +78,7 @@ pub struct ThemeColors {
 }
 
 impl ThemeColors {
-    pub fn default_dark() -> Self {
+    pub(crate) fn default_dark() -> Self {
         Self {
             preset: "onyx".to_owned(),
             background: "#070708".to_owned(),
@@ -87,7 +87,7 @@ impl ThemeColors {
         }
     }
 
-    pub fn default_light() -> Self {
+    pub(crate) fn default_light() -> Self {
         Self {
             preset: "default".to_owned(),
             background: "#FFFFFF".to_owned(),

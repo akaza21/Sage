@@ -21,18 +21,18 @@ pub(super) struct HandshakeIo {
 }
 
 impl HandshakeIo {
-    pub fn new(stream: TcpStream) -> Self {
+    pub(crate) fn new(stream: TcpStream) -> Self {
         Self {
             reader: BufReader::with_capacity(4096, stream),
             authenticating: false,
         }
     }
 
-    pub fn begin_authentication(&mut self) {
+    pub(crate) fn begin_authentication(&mut self) {
         self.authenticating = true;
     }
 
-    pub async fn promote(
+    pub(crate) async fn promote(
         socket: WebSocketStream<Self>,
         config: WebSocketConfig,
     ) -> WebSocketStream<TcpStream> {

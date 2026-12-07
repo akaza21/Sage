@@ -124,7 +124,7 @@ impl McpInventory {
 /// read, so a list of any length never holds more. Servers with the same
 /// name keep the order they arrived in.
 #[derive(Debug, Default)]
-pub struct ServerSelection {
+pub(crate) struct ServerSelection {
     servers: Vec<McpServer>,
     truncated: bool,
 }

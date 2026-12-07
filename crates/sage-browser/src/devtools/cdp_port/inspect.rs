@@ -70,7 +70,7 @@ impl<T: CdpTransport> CdpPort<T> {
             .map(drop)
     }
 
-    pub fn start_oopif_inspect(&self) {
+    pub(crate) fn start_oopif_inspect(&self) {
         self.transport.set_oopif_auto_attach(true, STEP_TIMEOUT);
         let inspect = inspect_params();
         let sessions = self.transport.oopif_sessions();
@@ -85,7 +85,7 @@ impl<T: CdpTransport> CdpPort<T> {
         );
     }
 
-    pub fn pause_oopif_inspect(&self) {
+    pub(crate) fn pause_oopif_inspect(&self) {
         let sessions = self.transport.oopif_sessions();
         self.run_oopif_steps(
             &sessions,
@@ -99,7 +99,7 @@ impl<T: CdpTransport> CdpPort<T> {
         );
     }
 
-    pub fn stop_oopif_inspect(&self) {
+    pub(crate) fn stop_oopif_inspect(&self) {
         let mut sessions = self.transport.oopif_sessions();
         sessions.reverse();
         self.run_oopif_steps(
@@ -209,10 +209,12 @@ pub fn shifted_outline_params(
     }
     hinge_rect((left + dx, top + dy, right + dx, bottom + dy), zoom)
 }
-pub fn outline_params(box_model: &str, zoom: f64) -> Option<String> {
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn outline_params(box_model: &str, zoom: f64) -> Option<String> {
     shifted_outline_params(box_bounds(box_model)?, (0.0, 0.0), zoom)
 }
-pub fn quads_outline_params(quads_json: &str, zoom: f64) -> Option<String> {
+#[cfg(test)]
+pub(crate) fn quads_outline_params(quads_json: &str, zoom: f64) -> Option<String> {
     shifted_outline_params(quads_bounds(quads_json)?, (0.0, 0.0), zoom)
 }
 

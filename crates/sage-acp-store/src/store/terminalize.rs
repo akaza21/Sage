@@ -17,7 +17,7 @@ use super::{
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TerminalizedCounts {
+pub(crate) struct TerminalizedCounts {
     pub turns: u64,
     pub items: u64,
     pub activities: u64,
@@ -25,13 +25,13 @@ pub struct TerminalizedCounts {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RecoveryTerminalization {
+pub(crate) struct RecoveryTerminalization {
     pub turn: Option<(SageTurnId, TurnState)>,
     pub counts: TerminalizedCounts,
 }
 
 #[allow(clippy::too_many_arguments, reason = "one input per fact column")]
-pub fn terminalize_epoch(
+pub(crate) fn terminalize_epoch(
     transaction: &Transaction<'_>,
     project: &SageProjectId,
     chat: &SageChatId,
@@ -100,7 +100,7 @@ pub fn terminalize_epoch(
 }
 
 #[allow(clippy::too_many_arguments, reason = "one input per fact column")]
-pub fn terminalize_recovery_epoch(
+pub(crate) fn terminalize_recovery_epoch(
     transaction: &Transaction<'_>,
     project: &SageProjectId,
     chat: &SageChatId,

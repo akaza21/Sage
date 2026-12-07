@@ -44,7 +44,7 @@ pub fn recover_after_restart(
     Ok(report)
 }
 
-pub fn recover_runtime_after_zero_process(
+pub(crate) fn recover_runtime_after_zero_process(
     connection: &mut rusqlite::Connection,
     command: RecoverRuntimeCommand,
 ) -> Result<RecoveryReport, StoreError> {

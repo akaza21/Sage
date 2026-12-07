@@ -8,16 +8,16 @@ use sage_acp_protocol::contract::ContractError;
 use std::borrow::Cow;
 
 use super::spans::{MAX_VALUE_BYTES as MAX_QUOTED_BYTES, MAX_VALUE_NEWLINES as MAX_QUOTED_LINES};
-pub const SECRET_LIMIT: &str = "[secret limit]";
+pub(crate) const SECRET_LIMIT: &str = "[secret limit]";
 
 #[derive(Default)]
-pub struct ValueBudget {
+pub(crate) struct ValueBudget {
     bytes: usize,
     newlines: usize,
 }
 
 impl ValueBudget {
-    pub fn exhausted(&mut self, body: &str, whitespace: &str) -> bool {
+    pub(crate) fn exhausted(&mut self, body: &str, whitespace: &str) -> bool {
         self.bytes = self
             .bytes
             .saturating_add(body.len())
@@ -29,12 +29,12 @@ impl ValueBudget {
     }
 }
 
-pub struct RedactedValues<'a> {
+pub(crate) struct RedactedValues<'a> {
     pub text: Cow<'a, str>,
     pub exhausted: bool,
 }
 
-pub fn redact_values<'a>(
+pub(crate) fn redact_values<'a>(
     field: &'static str,
     input: &'a str,
     maximum: usize,
@@ -204,7 +204,7 @@ fn assignment_start(
     ))
 }
 
-pub fn attached_flag_end(input: &str, mode: PathMode) -> Option<usize> {
+pub(crate) fn attached_flag_end(input: &str, mode: PathMode) -> Option<usize> {
     let (start, value) = quoted_flag(input, 0)?;
     (start == 0).then(|| value_end(input, value, mode).0)
 }

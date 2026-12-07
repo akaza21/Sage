@@ -15,7 +15,7 @@ use sage_acp_protocol::{
 use super::StoreError;
 
 mod payload_integrity;
-pub mod resource_locations;
+pub(crate) mod resource_locations;
 
 pub(super) struct ItemRow {
     pub id: String,
@@ -347,9 +347,9 @@ fn projected_line_count(value: Option<u64>) -> Option<u32> {
         .and_then(|count| u32::try_from(count).ok())
 }
 
-pub mod file_pair;
-pub mod legacy_text;
-pub mod tool_presentation;
+pub(crate) mod file_pair;
+pub(crate) mod legacy_text;
+pub(crate) mod tool_presentation;
 use file_pair::admitted_pair_view;
 use legacy_text::parse_legacy_text;
 use tool_presentation::{presentation, retain_live_progress};

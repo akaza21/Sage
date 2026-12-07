@@ -21,14 +21,16 @@ pub fn open_database(path: &Path) -> AppResult<Database> {
     Ok(database)
 }
 
-pub struct BrowserDocumentFixture;
+#[cfg(all(test, windows, feature = "fixture", debug_assertions))]
+pub(crate) struct BrowserDocumentFixture;
 
+#[cfg(all(test, windows, feature = "fixture", debug_assertions))]
 impl BrowserDocumentFixture {
-    pub fn settled_tab(&self, label: &str) -> Result<(String, u64), String> {
+    pub(crate) fn settled_tab(&self, label: &str) -> Result<(String, u64), String> {
         (label == "browser-1")
             .then(|| ("https://example.com/".to_owned(), 2))
             .ok_or_else(|| "browser tab unavailable".to_owned())
     }
 
-    pub fn late_metadata(&self) {}
+    pub(crate) fn late_metadata(&self) {}
 }

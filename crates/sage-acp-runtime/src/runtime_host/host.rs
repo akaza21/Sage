@@ -12,7 +12,7 @@ use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_store::store::AdapterTurnCursor;
 
 use super::super::bounded_thread::{BoundedThread, ThreadWaitError};
-pub use super::types::{StartNotification, TerminalNotification};
+pub(crate) use super::types::{StartNotification, TerminalNotification};
 
 use super::types::HostState;
 use super::{
@@ -207,7 +207,7 @@ impl RuntimeHost {
         }
     }
 
-    pub fn dispatch_prepared(
+    pub(crate) fn dispatch_prepared(
         &self,
         owner: RuntimeOwner,
         turn_id: sage_acp_protocol::contract::SageTurnId,

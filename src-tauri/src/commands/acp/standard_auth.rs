@@ -22,14 +22,14 @@ use super::errors::{binding_unavailable, safe_message};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct AuthenticateAcpHarnessRequest {
+pub(crate) struct AuthenticateAcpHarnessRequest {
     pub binding_id: BindingId,
     pub method_id: RequiredText<64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum StandardAuthStatus {
+pub(crate) enum StandardAuthStatus {
     Authenticated,
     TerminalLaunched,
     TerminalRequired,
@@ -37,14 +37,14 @@ pub enum StandardAuthStatus {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct AuthenticateAcpHarnessResponse {
+pub(crate) struct AuthenticateAcpHarnessResponse {
     pub status: StandardAuthStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<SafeText<512>>,
 }
 
 #[tauri::command]
-pub async fn authenticate_acp_harness(
+pub(crate) async fn authenticate_acp_harness(
     state: State<'_, AppState>,
     request: AuthenticateAcpHarnessRequest,
 ) -> Result<AuthenticateAcpHarnessResponse, AcpIpcError> {

@@ -1,4 +1,4 @@
-pub mod auto_title;
+pub(crate) mod auto_title;
 pub mod title_source;
 
 pub use auto_title::auto_title_first_prompt_in;

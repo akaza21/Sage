@@ -17,20 +17,20 @@ const MAX_REFERENCE_BYTES: usize = 4096;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ResolveChatFileReferenceRequest {
+pub(crate) struct ResolveChatFileReferenceRequest {
     project_id: String,
     destination: String,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ResolvedChatFileReference {
+pub(crate) struct ResolvedChatFileReference {
     resource: ResourceRef,
     line_number: Option<u32>,
 }
 
 #[tauri::command]
-pub async fn resolve_chat_file_reference(
+pub(crate) async fn resolve_chat_file_reference(
     state: State<'_, AppState>,
     request: ResolveChatFileReferenceRequest,
 ) -> Result<Option<ResolvedChatFileReference>, String> {

@@ -1,7 +1,7 @@
 use super::{AdmittedBinding, AdmittedBindingRecord};
 
 impl AdmittedBindingRecord<'_> {
-    pub fn browser_mcp_version_notice(&self) -> Option<&'static str> {
+    pub(crate) fn browser_mcp_version_notice(&self) -> Option<&'static str> {
         match &self.binding {
             AdmittedBinding::Codex(binding) => {
                 let supported = binding.capability_ceiling().is_ok_and(|ceiling| {

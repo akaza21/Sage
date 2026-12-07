@@ -10,7 +10,7 @@ pub trait HarnessCatalogRestore {
 }
 
 #[cfg(test)]
-pub struct EmptyHarnessCatalog;
+pub(crate) struct EmptyHarnessCatalog;
 
 #[cfg(test)]
 impl HarnessCatalogRestore for EmptyHarnessCatalog {
@@ -164,7 +164,7 @@ impl WorkbenchStore for Database {
     }
 }
 
-pub fn switch_project_in(
+pub(crate) fn switch_project_in(
     transaction: &rusqlite::Transaction<'_>,
     request: &ProjectSwitchRequest,
 ) -> AppResult<()> {

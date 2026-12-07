@@ -95,7 +95,7 @@ impl NativeRequest {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NativeCommand {
+pub(crate) enum NativeCommand {
     SessionStats,
     SessionName,
     AbortRetry,
@@ -128,7 +128,7 @@ pub struct Outbound {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ModelSummary {
+pub(crate) struct ModelSummary {
     pub provider: String,
     pub id: String,
     pub name: String,
@@ -136,7 +136,7 @@ pub struct ModelSummary {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StateSnapshot {
+pub(crate) struct StateSnapshot {
     pub model: Option<ModelSummary>,
     pub thinking_level: Option<String>,
     pub session_id: Option<String>,
@@ -146,7 +146,7 @@ pub struct StateSnapshot {
 }
 
 impl StateSnapshot {
-    pub fn session_key(&self) -> Option<String> {
+    pub(crate) fn session_key(&self) -> Option<String> {
         self.session_file
             .as_deref()
             .and_then(session_file_key)
@@ -155,7 +155,7 @@ impl StateSnapshot {
     }
 }
 
-pub fn session_file_key(file: &str) -> Option<&str> {
+pub(crate) fn session_file_key(file: &str) -> Option<&str> {
     std::path::Path::new(file)
         .file_name()?
         .to_str()?
@@ -171,7 +171,7 @@ pub(crate) fn is_session_key(key: &str) -> bool {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TerminalOutcome {
+pub(crate) enum TerminalOutcome {
     Completed,
 
     Cancelled,
@@ -181,7 +181,7 @@ pub enum TerminalOutcome {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ToolOutcome {
+pub(crate) enum ToolOutcome {
     Completed,
     Failed,
     Declined,
@@ -189,14 +189,14 @@ pub enum ToolOutcome {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct CompactionSummary {
+pub(crate) struct CompactionSummary {
     pub reason: Option<String>,
     pub tokens_before: Option<u64>,
     pub estimated_tokens_after: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AdapterOutput {
+pub(crate) enum AdapterOutput {
     Message(sage_acp_protocol::intent::NormalizedPayload),
 
     ConfigurationChanged,

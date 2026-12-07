@@ -1,5 +1,6 @@
+#[cfg(any(test, feature = "test-support"))]
+use std::sync::mpsc;
 use std::{
-    sync::mpsc,
     sync::{Condvar, Mutex},
     time::{Duration, Instant},
 };
@@ -13,19 +14,22 @@ use sage_acp_protocol::{
 };
 use sage_core::limits::LIMITS;
 
-use super::{DriverClock, DriverError, DriverProgress};
+use super::DriverClock;
+#[cfg(any(test, feature = "test-support"))]
+use super::{DriverError, DriverProgress};
 
 mod queue;
 use queue::{ReceiveMode, map_queue, pop_driver_message, reader_chunk_limit};
 
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) struct PromptIntent {
     pub prompt: sage_acp_core::prompt::Prompt,
     pub client_message_id: RequiredText<512>,
     pub reply: mpsc::SyncSender<Result<DriverProgress, DriverError>>,
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl PromptIntent {
-    #[cfg(any(test, feature = "test-support"))]
     fn actual_bytes(&self) -> Option<usize> {
         self.prompt
             .as_str()
@@ -70,22 +74,16 @@ impl CancelIntent {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReaderTerminal {
+pub(crate) enum ReaderTerminal {
     Eof,
     Io,
 }
 
 pub(crate) enum ControlMessage {
     StdoutChunk(Vec<u8>),
-    #[cfg_attr(
-        not(any(test, feature = "test-support")),
-        expect(dead_code, reason = "only the test mailbox submits prompts here")
-    )]
+    #[cfg(any(test, feature = "test-support"))]
     Prompt(PromptIntent),
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "only the test mailbox submits cancels here")
-    )]
+    #[cfg(test)]
     Cancel(CancelIntent),
     Worker(super::WorkerEnvelope),
     ReaderTerminal(ReaderTerminal),
@@ -95,16 +93,16 @@ pub(crate) enum ControlMessage {
 impl ControlMessage {
     fn reject_closed(self) {
         match self {
+            #[cfg(any(test, feature = "test-support"))]
             Self::Prompt(intent) => {
                 intent.reject(DriverError::Mailbox(MailboxError::Closed));
             }
             Self::Worker(envelope) => {
                 envelope.reject(crate::HostError::Closed);
             }
-            Self::StdoutChunk(_)
-            | Self::Cancel(_)
-            | Self::ReaderTerminal(_)
-            | Self::ProcessExit(_) => {}
+            #[cfg(test)]
+            Self::Cancel(_) => {}
+            Self::StdoutChunk(_) | Self::ReaderTerminal(_) | Self::ProcessExit(_) => {}
         }
     }
 }

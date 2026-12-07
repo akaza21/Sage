@@ -81,7 +81,7 @@ impl CodexAdapter {
         Ok(self.scoped(ExternalKind::Session, id))
     }
 
-    pub fn accept_thread_started(&mut self, value: &str) -> Result<(), AdapterError> {
+    pub(crate) fn accept_thread_started(&mut self, value: &str) -> Result<(), AdapterError> {
         let mut pending = self.pending.iter().filter_map(|(id, kind)| {
             matches!(kind, RequestKind::Start | RequestKind::Resume).then_some(*id)
         });
@@ -95,14 +95,14 @@ impl CodexAdapter {
         Ok(())
     }
 
-    pub fn expect_thread(&self, value: &str) -> Result<(), AdapterError> {
+    pub(crate) fn expect_thread(&self, value: &str) -> Result<(), AdapterError> {
         match self.external_thread_id.as_ref() {
             Some(current) if current.as_str() == value => Ok(()),
             _ => Err(AdapterError::ForeignIdentity),
         }
     }
 
-    pub fn observe_turn_started(
+    pub(crate) fn observe_turn_started(
         &mut self,
         value: &str,
     ) -> Result<(ScopedExternalId, TurnBinding), AdapterError> {
@@ -167,7 +167,7 @@ impl CodexAdapter {
         }
     }
 
-    pub fn complete_turn_start(
+    pub(crate) fn complete_turn_start(
         &mut self,
         request_id: u64,
         value: &str,
@@ -218,7 +218,7 @@ impl CodexAdapter {
         Ok(result)
     }
 
-    pub fn expect_turn(&self, value: &str) -> Result<(), AdapterError> {
+    pub(crate) fn expect_turn(&self, value: &str) -> Result<(), AdapterError> {
         if self
             .active_turn_id
             .as_ref()
@@ -234,11 +234,11 @@ impl CodexAdapter {
         }
     }
 
-    pub fn has_pending_turn_start(&self) -> bool {
+    pub(crate) fn has_pending_turn_start(&self) -> bool {
         self.turn_start_correlations.has_pending()
     }
 
-    pub fn has_previous_turn(&self) -> bool {
+    pub(crate) fn has_previous_turn(&self) -> bool {
         self.previous_turn.is_some()
     }
 
@@ -248,16 +248,16 @@ impl CodexAdapter {
             .is_some_and(|previous| previous.id.as_str() == value)
     }
 
-    pub fn item_is_terminal(&self, turn: &str, id: &str) -> bool {
+    pub(crate) fn item_is_terminal(&self, turn: &str, id: &str) -> bool {
         self.item_terminals(turn)
             .is_some_and(|terminals| terminals.iter().any(|entry| entry.id == id))
     }
 
-    pub fn scoped_turn(&self, turn: &str) -> Result<ScopedExternalId, AdapterError> {
+    pub(crate) fn scoped_turn(&self, turn: &str) -> Result<ScopedExternalId, AdapterError> {
         self.scoped_in_turn(ExternalKind::Turn, turn, turn)
     }
 
-    pub fn scoped_in_turn(
+    pub(crate) fn scoped_in_turn(
         &self,
         kind: ExternalKind,
         turn: &str,
@@ -285,7 +285,7 @@ impl CodexAdapter {
         Ok(scoped)
     }
 
-    pub fn accept_turn_terminal(
+    pub(crate) fn accept_turn_terminal(
         &mut self,
         id: &str,
         state: TurnState,
@@ -326,7 +326,7 @@ impl CodexAdapter {
         Ok(TerminalUpdate::Apply)
     }
 
-    pub fn accept_item_terminal(
+    pub(crate) fn accept_item_terminal(
         &mut self,
         turn: &str,
         id: &str,

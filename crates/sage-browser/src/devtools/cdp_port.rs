@@ -15,7 +15,7 @@ use super::{
 };
 
 pub mod act;
-pub mod embedded_frames;
+pub(crate) mod embedded_frames;
 #[cfg(test)]
 mod embedded_frames_tests;
 pub mod evaluate;
@@ -26,7 +26,7 @@ pub mod outcome;
 pub mod page_context;
 pub mod screenshot;
 pub mod select;
-pub mod text_selection;
+pub(crate) mod text_selection;
 pub mod world;
 use outcome::{navigation_failure, navigation_matches};
 

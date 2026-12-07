@@ -1,7 +1,7 @@
 use std::{collections::BTreeMap, path::Path};
 
-pub const MAX_TURN_WORKSPACE_CHANGES: usize = 300;
-pub const CAPTURE_BUDGET_MILLIS: u64 = capture_budget_millis();
+pub(crate) const MAX_TURN_WORKSPACE_CHANGES: usize = 300;
+pub(crate) const CAPTURE_BUDGET_MILLIS: u64 = capture_budget_millis();
 
 #[cfg(not(test))]
 const fn capture_budget_millis() -> u64 {
@@ -12,7 +12,7 @@ const fn capture_budget_millis() -> u64 {
 const fn capture_budget_millis() -> u64 {
     sage_test_support::test_wait::BUDGET.as_millis() as u64
 }
-pub const MAX_CONCURRENT_CAPTURES: usize = 4;
+pub(crate) const MAX_CONCURRENT_CAPTURES: usize = 4;
 mod background;
 mod capture;
 mod edit_scope;
@@ -33,20 +33,20 @@ pub const FAILED_BASELINE_JSON: &str = r#"{"captureFailed":true}"#;
 pub const PENDING_BASELINE_JSON: &str = r#"{"capturePending":true}"#;
 #[cfg(any(test, feature = "test-support"))]
 pub use capture::capture;
+#[cfg(test)]
+pub(crate) use capture::capture_baseline;
 pub use capture::{
-    BaselineCapture, capture_after, capture_baseline, capture_uncached_baseline,
-    try_capture_cached_baseline,
+    BaselineCapture, capture_after, capture_uncached_baseline, try_capture_cached_baseline,
 };
-pub use ledger::{
-    forget_unprepared, load, publish_baseline, publish_baseline_failure, remember, remember_pending,
-};
+pub(crate) use ledger::publish_baseline;
+pub use ledger::{forget_unprepared, load, publish_baseline_failure, remember, remember_pending};
 pub use sage_acp_store::store::workspace_settle::invalidate_active;
 #[cfg(test)]
 pub(crate) use sage_acp_store::store::workspace_settle::settle_terminal;
-pub use terminal_capture::discard_rejected_staging;
 #[cfg(test)]
 pub(crate) use terminal_capture::freeze_session_for_test;
-pub use terminal_capture::{needs_terminal_capture, prepare_terminal};
+pub use terminal_capture::prepare_terminal;
+pub(crate) use terminal_capture::{discard_rejected_staging, needs_terminal_capture};
 
 #[cfg(any(test, feature = "test-support"))]
 pub fn capture_test_lock() -> std::sync::MutexGuard<'static, ()> {

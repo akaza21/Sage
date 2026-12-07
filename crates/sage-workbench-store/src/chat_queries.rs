@@ -21,7 +21,7 @@ macro_rules! chat_latest_turn {
     };
 }
 
-pub const CHAT_FINISHED_AT: &str = chat_latest_turn!("terminal_at");
+pub(crate) const CHAT_FINISHED_AT: &str = chat_latest_turn!("terminal_at");
 
 pub fn chat_exists(database: &Database, project_id: &str, chat_id: &str) -> AppResult<bool> {
     database

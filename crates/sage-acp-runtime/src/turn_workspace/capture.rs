@@ -126,7 +126,8 @@ pub async fn capture_uncached_baseline(root: &Path) -> BaselineCapture {
     .unwrap_or(BaselineCapture::Failed)
 }
 
-pub async fn capture_baseline(root: &Path) -> BaselineCapture {
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) async fn capture_baseline(root: &Path) -> BaselineCapture {
     if let Some(captured) = try_capture_cached_baseline(root) {
         return captured;
     }

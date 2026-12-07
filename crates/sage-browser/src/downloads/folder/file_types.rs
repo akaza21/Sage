@@ -206,7 +206,7 @@ const DANGEROUS_MIME_TYPES: &[&str] = &[
     "text/vbscript",
 ];
 
-pub const RESERVED_STEMS: &[&str] = &[
+pub(crate) const RESERVED_STEMS: &[&str] = &[
     "con",
     "conin$",
     "conout$",

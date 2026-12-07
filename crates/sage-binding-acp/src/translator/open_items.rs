@@ -27,7 +27,7 @@ impl StandardAcpTranslator {
         }
     }
 
-    pub fn advance_message_block(&mut self) -> Result<Vec<AdapterEvent>, TranslationError> {
+    pub(crate) fn advance_message_block(&mut self) -> Result<Vec<AdapterEvent>, TranslationError> {
         let key = turn_scoped_key(&self.message_base(), self.turn_scope())?;
         let Some((external_key, payload)) = self.open_items.remove(key.as_str()) else {
             return Ok(Vec::new());

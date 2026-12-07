@@ -65,7 +65,7 @@ struct ActiveTurn {
 }
 
 #[derive(Debug)]
-pub struct PiTranslator {
+pub(crate) struct PiTranslator {
     pub(crate) bridge_tools: bool,
     epoch: u64,
     next_command: u64,
@@ -165,7 +165,7 @@ impl PiTranslator {
         }
     }
 
-    pub fn begin(&mut self, operation: Operation) -> Result<Vec<Outbound>, AdapterError> {
+    pub(crate) fn begin(&mut self, operation: Operation) -> Result<Vec<Outbound>, AdapterError> {
         match operation {
             Operation::RefreshConfiguration => self.one(PendingKind::Configuration, Map::new()),
             Operation::RefreshModels => self.one(PendingKind::ConfigurationModels, Map::new()),
@@ -266,7 +266,7 @@ impl PiTranslator {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn ingest(&mut self, record: &[u8]) -> Result<Vec<AdapterOutput>, AdapterError> {
+    pub(crate) fn ingest(&mut self, record: &[u8]) -> Result<Vec<AdapterOutput>, AdapterError> {
         self.ingest_record(decode_record(record)?)
     }
 
@@ -281,7 +281,7 @@ impl PiTranslator {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn pending_count(&self) -> usize {
+    pub(crate) fn pending_count(&self) -> usize {
         self.pending.len()
     }
 

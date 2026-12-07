@@ -54,7 +54,7 @@ where
             )
             .await
         {
-            Ok(DriverStep::Progress(_)) => Ok((
+            Ok(DriverStep::Progress(..)) => Ok((
                 RunnerAction::Continue(FirstTurnWorkerState::Active(active)),
                 None,
             )),

@@ -15,15 +15,15 @@ use sage_project::MAX_ROOTS_PER_PROJECT;
 use sage_workbench_store::project_registry::create::ProjectCreateStore;
 use sage_workbench_store::project_registry::project_name;
 
-pub const MAX_PENDING_SOURCE_PICKS: usize = 32;
+pub(crate) const MAX_PENDING_SOURCE_PICKS: usize = 32;
 
 #[derive(Default)]
-pub struct ProjectSourcePicks {
+pub(crate) struct ProjectSourcePicks {
     picks: Mutex<VecDeque<(String, PathBuf)>>,
 }
 
 impl ProjectSourcePicks {
-    pub fn admit(&self, path: PathBuf) -> String {
+    pub(crate) fn admit(&self, path: PathBuf) -> String {
         let token = Uuid::new_v4().to_string();
         let mut picks = self
             .picks
@@ -36,7 +36,7 @@ impl ProjectSourcePicks {
         token
     }
 
-    pub fn resolve(&self, tokens: &[String]) -> AppResult<Vec<PathBuf>> {
+    pub(crate) fn resolve(&self, tokens: &[String]) -> AppResult<Vec<PathBuf>> {
         let picks = self
             .picks
             .lock()
@@ -60,7 +60,7 @@ impl ProjectSourcePicks {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ProjectSourceFolder {
+pub(crate) struct ProjectSourceFolder {
     pub token: String,
     pub name: String,
     pub path: String,
@@ -68,14 +68,14 @@ pub struct ProjectSourceFolder {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CreateProjectRequest {
+pub(crate) struct CreateProjectRequest {
     pub name: String,
     pub source_tokens: Vec<String>,
     pub source_chat_id: Option<String>,
 }
 
 #[tauri::command]
-pub async fn pick_project_source_folder(
+pub(crate) async fn pick_project_source_folder(
     app: AppHandle,
     window: Window,
     picks: State<'_, ProjectSourcePicks>,
@@ -104,7 +104,7 @@ pub async fn pick_project_source_folder(
 }
 
 #[tauri::command]
-pub async fn create_project(
+pub(crate) async fn create_project(
     state: State<'_, AppState>,
     browser: State<'_, BrowserState>,
     picks: State<'_, ProjectSourcePicks>,

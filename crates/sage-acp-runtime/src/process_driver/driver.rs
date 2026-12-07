@@ -92,16 +92,10 @@ impl WorkerResponder {
     clippy::large_enum_variant,
     reason = "short-lived value moved once; boxing would only add an allocation"
 )]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the app acts on the worker envelope; only tests read the progress"
-    )
-)]
 pub(crate) enum DriverStep {
-    Progress(DriverProgress),
+    Progress(#[cfg(any(test, feature = "test-support"))] DriverProgress),
     YieldWorker {
+        #[cfg(test)]
         progress: DriverProgress,
         envelope: WorkerEnvelope,
     },

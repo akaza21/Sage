@@ -15,7 +15,7 @@ use sage_workspace::path_index::{
     ticket,
 };
 
-pub const MAX_QUICK_OPEN_RESULTS: u32 = 50;
+pub(crate) const MAX_QUICK_OPEN_RESULTS: u32 = 50;
 const MAX_QUICK_OPEN_QUERY_BYTES: usize = 1024;
 const MAX_RECENT_FILES: usize = 50;
 const MAX_PROJECT_ROOTS: usize = 8;
@@ -23,7 +23,7 @@ const MAX_ROOT_ID_BYTES: usize = 512;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct QuickOpenRequest {
+pub(crate) struct QuickOpenRequest {
     pub project_id: String,
     pub expected_transition_epoch: u64,
     pub query: String,
@@ -38,14 +38,14 @@ pub struct QuickOpenRequest {
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub enum QuickOpenState {
+pub(crate) enum QuickOpenState {
     Ready,
     Superseded,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct QuickOpenMatch {
+pub(crate) struct QuickOpenMatch {
     pub root_id: String,
     pub relative_path: String,
     pub positions: Vec<u32>,
@@ -53,7 +53,7 @@ pub struct QuickOpenMatch {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct QuickOpenResponse {
+pub(crate) struct QuickOpenResponse {
     pub state: QuickOpenState,
     pub results: Vec<QuickOpenMatch>,
     pub indexed_files: usize,
@@ -65,7 +65,7 @@ pub struct QuickOpenResponse {
 }
 
 #[tauri::command]
-pub async fn quick_open_query(
+pub(crate) async fn quick_open_query(
     state: State<'_, AppState>,
     request: QuickOpenRequest,
 ) -> Result<QuickOpenResponse, String> {

@@ -4,7 +4,8 @@ mod host_shutdown;
 mod mailbox;
 mod types;
 
-pub use host::{IdleParkClaim, RuntimeHost, StartNotification, TerminalNotification};
+pub use host::{IdleParkClaim, RuntimeHost};
+pub(crate) use host::{StartNotification, TerminalNotification};
 pub use types::HostState;
 pub use types::{
     ConfigCompletionSink, HostCancelIntent, HostCloseIntent, HostError, HostOutcome,

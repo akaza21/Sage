@@ -9,7 +9,7 @@ const NOTES_CANARY: &str = "CANARY-NOTES-6b2f71";
 const SHIP_CANARY: &str = "CANARY-SHIP-2a7c58";
 const SELECT_CANARY: &str = "CANARY-SELECT-4e8a13";
 
-pub fn backend_of(lane: &mut Lane, selector: &str) -> u64 {
+pub(crate) fn backend_of(lane: &mut Lane, selector: &str) -> u64 {
     let root = cdp(lane, "DOM.getDocument", json!({"depth": 0}));
     let node = cdp(
         lane,

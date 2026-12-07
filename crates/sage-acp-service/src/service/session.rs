@@ -33,7 +33,7 @@ struct DurableSession {
 
 impl AcpService {
     #[cfg(all(test, windows))]
-    pub async fn start_codex_session(
+    pub(crate) async fn start_codex_session(
         &self,
         project_root: &sage_binding_codex::CodexProjectRootAuthority,
         command: StartSessionCommand,

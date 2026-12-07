@@ -15,7 +15,7 @@ pub struct UsageLimitClassification {
     pub resets_at_ms: Option<i64>,
 }
 
-pub fn extract_turn_spend(result: &Value) -> Option<TurnSpendReport> {
+pub(crate) fn extract_turn_spend(result: &Value) -> Option<TurnSpendReport> {
     let usage = result.get("usage").and_then(Value::as_object)?;
     let raw_input = u64_field(usage, &["inputTokens", "input_tokens"]).unwrap_or(0);
     let raw_output = u64_field(usage, &["outputTokens", "output_tokens"]).unwrap_or(0);
@@ -81,7 +81,7 @@ pub fn extract_turn_spend(result: &Value) -> Option<TurnSpendReport> {
     has_any.then_some(report)
 }
 
-pub fn classify_usage_limit(error: &Map<String, Value>) -> Option<UsageLimitClassification> {
+pub(crate) fn classify_usage_limit(error: &Map<String, Value>) -> Option<UsageLimitClassification> {
     let data = error.get("data");
     let data_obj = data.and_then(Value::as_object);
     let http_status = data_obj
@@ -139,7 +139,7 @@ pub fn classify_usage_limit(error: &Map<String, Value>) -> Option<UsageLimitClas
     })
 }
 
-pub fn build_usage_limit_notice(
+pub(crate) fn build_usage_limit_notice(
     agent_label: &str,
     classification: &UsageLimitClassification,
 ) -> Option<SessionNotice> {

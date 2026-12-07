@@ -17,9 +17,9 @@ const EVALUATE: &[&str] = &[
     "replMode",
 ];
 
-pub const DEVELOPER_OBJECT_GROUP: &str = "sage-developer-mode";
+pub(crate) const DEVELOPER_OBJECT_GROUP: &str = "sage-developer-mode";
 
-pub const EVALUATE_TIMEOUT_MS: u64 = 25_000;
+pub(crate) const EVALUATE_TIMEOUT_MS: u64 = 25_000;
 
 pub fn releases_on_completion(method: &str, params: &str) -> bool {
     matches!(method, "Runtime.evaluate" | "Runtime.callFunctionOn")
@@ -60,7 +60,7 @@ pub fn allowed_methods() -> Vec<&'static str> {
     ALLOWED.iter().map(|(method, _)| *method).collect()
 }
 
-pub fn admit_method_shape(method: &str) -> Result<(), BrowserFailure> {
+pub(crate) fn admit_method_shape(method: &str) -> Result<(), BrowserFailure> {
     let valid_part =
         |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric());
     match method.split_once('.') {
@@ -73,7 +73,7 @@ pub fn admit_method_shape(method: &str) -> Result<(), BrowserFailure> {
     }
 }
 
-pub fn admit_command(
+pub(crate) fn admit_command(
     method: &str,
     params: &Map<String, Value>,
     _origin: &str,

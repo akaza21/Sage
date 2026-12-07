@@ -37,7 +37,7 @@ pub use access::SessionAccessModes;
 pub use agent_chat_split::AgentChatSplit;
 pub use agent_rail_view::AgentRailView;
 pub use artifact_preferences::ArtifactPreferences;
-pub use browser_developer::{ALLOWED_CDP_METHODS, CDP_AUDIT_ROWS, CdpAuditRecord};
+pub use browser_developer::{ALLOWED_CDP_METHODS, CdpAuditRecord};
 pub use browser_download_folder::DownloadFolderRecord;
 pub use browser_preferences::BrowserPreferences;
 pub use browser_site_permissions::{MAX_SITE_ORIGIN_BYTES, MAX_SITE_PERMISSIONS};

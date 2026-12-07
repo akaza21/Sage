@@ -80,11 +80,11 @@ impl BrowsingHistory {
         Self::open(PathBuf::from(":memory:"))
     }
 
-    pub fn record_visit(&self, tab: &str, url: &str, title: Option<&str>) -> bool {
+    pub(crate) fn record_visit(&self, tab: &str, url: &str, title: Option<&str>) -> bool {
         self.record(tab, url, title, false)
     }
 
-    pub fn record_same_document(&self, tab: &str, url: &str, title: Option<&str>) -> bool {
+    pub(crate) fn record_same_document(&self, tab: &str, url: &str, title: Option<&str>) -> bool {
         self.record(tab, url, title, true)
     }
 
@@ -98,7 +98,7 @@ impl BrowsingHistory {
         })
     }
 
-    pub fn record_title(&self, tab: &str, title: &str) {
+    pub(crate) fn record_title(&self, tab: &str, title: &str) {
         self.write(Write::Title {
             tab: tab.to_owned(),
             title: title.to_owned(),
@@ -156,7 +156,7 @@ impl BrowsingHistory {
         self.ask(|reply| Read::Remove { ids, reply })
     }
 
-    pub fn remove_range(&self, from: i64, to: i64) -> Result<usize, BrowsingHistoryError> {
+    pub(crate) fn remove_range(&self, from: i64, to: i64) -> Result<usize, BrowsingHistoryError> {
         self.ask(|reply| Read::RemoveRange { from, to, reply })
     }
 

@@ -42,18 +42,18 @@ impl CodexAdapter {
         )))
     }
 
-    pub fn provisional_expired(&self) -> bool {
+    pub(crate) fn provisional_expired(&self) -> bool {
         self.provisional_turn
             .as_ref()
             .is_some_and(|pending| std::time::Instant::now() >= pending.deadline)
             || self.action_handoff_expired()
     }
 
-    pub fn has_provisional_turn(&self) -> bool {
+    pub(crate) fn has_provisional_turn(&self) -> bool {
         self.provisional_turn.is_some()
     }
 
-    pub fn verify_provisional_user_message(
+    pub(crate) fn verify_provisional_user_message(
         &mut self,
         turn_id: &str,
         client_id: &str,

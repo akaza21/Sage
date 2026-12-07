@@ -13,7 +13,7 @@ impl AdmittedBindingRecord<'_> {
         self.record.launch_models(probe)
     }
 
-    pub fn accepts_launch_model(&self, model: &str) -> bool {
+    pub(crate) fn accepts_launch_model(&self, model: &str) -> bool {
         self.launch_models(false)
             .is_some_and(|models| ModelOption::launched(&models, Some(model)).is_some())
     }

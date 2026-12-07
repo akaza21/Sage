@@ -137,6 +137,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         failure: sage_acp_core::transport::FrameFailure,
     ) -> Result<T, AdapterPumpError> {
         match mode {
+            #[cfg(any(test, feature = "test-support"))]
             IngestMode::Immediate => self.latch_frame(failure),
             IngestMode::Deferred => self.fail_deferred_frame(failure).await,
         }

@@ -74,7 +74,7 @@ mod child_transcript;
 mod goal;
 pub mod handoff_context;
 mod harness_access;
-pub use harness_access::HarnessTurnAccess;
+pub(crate) use harness_access::HarnessTurnAccess;
 mod native_import;
 mod native_read;
 mod project_switch;
@@ -85,7 +85,7 @@ pub mod renderer_recreation;
 pub mod renderer_recreation_orchestrator;
 pub mod renderer_recreation_packet;
 #[cfg(any(debug_assertions, feature = "diagnostics"))]
-pub mod runtime_identity;
+pub(crate) mod runtime_identity;
 mod runtime_slot;
 mod session_config;
 pub use session_config::QueueError;
@@ -107,8 +107,6 @@ mod test_hooks;
 #[cfg(windows)]
 pub use browser_mcp::session_state as browser_mcp_session_state;
 pub use host::{AcpHost, AcpHostError, HostFuture, McpListenerGuard};
-#[cfg(any(test, feature = "test-support"))]
-pub use test_hooks::PreparedActivationProbe;
 
 #[cfg(all(windows, feature = "fixture"))]
 pub use characterization::{
@@ -116,9 +114,8 @@ pub use characterization::{
     BINDING_ID as CHARACTERIZATION_BINDING_ID, CharacterizationArtifact, CharacterizationBinding,
     CharacterizationCase, CharacterizationError,
 };
-pub use codex_auth::{
-    CodexAuthAction, CodexAuthDeadline, CodexAuthManager, NativeApiKey, PreparedCodexAuth,
-};
+pub(crate) use codex_auth::CodexAuthManager;
+pub use codex_auth::{CodexAuthAction, CodexAuthDeadline, NativeApiKey, PreparedCodexAuth};
 use codex_discovery::CodexDiscoveryManager;
 pub use codex_discovery::{CodexDiscoveryDeadline, CodexDiscoveryRunError};
 pub use codex_launch_failure::CodexLaunchSetupError;
@@ -185,7 +182,7 @@ pub struct AcpService {
 
 impl AcpService {
     #[cfg(all(test, windows))]
-    pub fn last_shutdown_stage(&self) -> &'static str {
+    pub(crate) fn last_shutdown_stage(&self) -> &'static str {
         *self
             .last_shutdown_stage
             .lock()
@@ -193,7 +190,7 @@ impl AcpService {
     }
 
     #[cfg(all(test, windows))]
-    pub fn last_cancel_stage(&self) -> &'static str {
+    pub(crate) fn last_cancel_stage(&self) -> &'static str {
         *self
             .last_cancel_stage
             .lock()

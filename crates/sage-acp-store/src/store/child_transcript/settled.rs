@@ -274,7 +274,7 @@ fn recorded_state(
 /// current state. The row's times then end when the latest child it
 /// settled was seen to end; a child whose end time is not known is listed so
 /// that no time is claimed for it.
-pub fn project_settled_children(
+pub(crate) fn project_settled_children(
     connection: &Connection,
     item: &mut ItemProjection,
 ) -> Result<(), StoreError> {

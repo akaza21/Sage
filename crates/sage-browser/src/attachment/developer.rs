@@ -126,7 +126,12 @@ impl AttachmentLease {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn grant_developer_mode_at(&self, session: &str, origin: &str, generation: u64) -> bool {
+    pub(crate) fn grant_developer_mode_at(
+        &self,
+        session: &str,
+        origin: &str,
+        generation: u64,
+    ) -> bool {
         self.grant_developer_mode_audited_at(
             session,
             origin,

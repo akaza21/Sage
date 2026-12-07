@@ -9,6 +9,10 @@ pub(super) use sage_acp_core::title_process::{TitleOutcome, TitleProcess as Titl
 
 static CAPACITY: Semaphore = Semaphore::const_new(1);
 
+#[cfg_attr(
+    not(any(test, feature = "test-support")),
+    expect(unreachable_pub, reason = "re-exported for test support only")
+)]
 pub const TITLE_ARGS: &[&str] = &[
     "--mode",
     "rpc",

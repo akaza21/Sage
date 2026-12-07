@@ -5,8 +5,8 @@ use rusqlite::Connection;
 use super::store;
 
 const MAX_TABS_TRACKED: usize = 32;
-pub const SAME_DOCUMENT_FOLD_MS: i64 = 5_000;
-pub const PRUNE_EVERY: usize = 256;
+pub(crate) const SAME_DOCUMENT_FOLD_MS: i64 = 5_000;
+pub(crate) const PRUNE_EVERY: usize = 256;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Write {
@@ -37,7 +37,7 @@ pub struct Writer {
 }
 
 impl Writer {
-    pub fn invalidate_visits(&mut self, batch: &[Write]) {
+    pub(crate) fn invalidate_visits(&mut self, batch: &[Write]) {
         for write in batch {
             if let Write::Visit { tab, .. } = write {
                 self.last.retain(|last| last.tab != tab.as_str());

@@ -15,7 +15,7 @@ use sage_workbench_store::{
 };
 
 #[tauri::command]
-pub async fn delete_archived_chats(
+pub(crate) async fn delete_archived_chats(
     state: State<'_, AppState>,
     project_id: String,
     expected_transition_epoch: u64,
@@ -30,7 +30,7 @@ pub async fn delete_archived_chats(
 }
 
 #[tauri::command]
-pub async fn remove_project(
+pub(crate) async fn remove_project(
     state: State<'_, AppState>,
     project_id: String,
     expected_transition_epoch: u64,
@@ -45,14 +45,17 @@ pub async fn remove_project(
 }
 
 #[tauri::command]
-pub async fn count_stale_chats(state: State<'_, AppState>, cutoff: i64) -> Result<u64, String> {
+pub(crate) async fn count_stale_chats(
+    state: State<'_, AppState>,
+    cutoff: i64,
+) -> Result<u64, String> {
     stale_scope(cutoff, sage_core::time::now_millis())
         .and_then(|scope| state.database.stale_chat_count(scope))
         .map_err(|error| error.public_message())
 }
 
 #[tauri::command]
-pub async fn delete_stale_chats(
+pub(crate) async fn delete_stale_chats(
     state: State<'_, AppState>,
     cutoff: i64,
     expected_transition_epoch: u64,

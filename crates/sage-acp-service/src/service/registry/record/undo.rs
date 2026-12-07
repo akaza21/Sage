@@ -1,7 +1,7 @@
 use super::{AdmittedBinding, AdmittedBindingRecord};
 
 impl AdmittedBindingRecord<'_> {
-    pub fn undo_cut(
+    pub(crate) fn undo_cut(
         &self,
         session: &str,
         turn: &str,

@@ -21,7 +21,7 @@ const LABELS: GitCommandLabels<'static> = GitCommandLabels {
 };
 
 #[tauri::command]
-pub async fn stage_git_paths(
+pub(crate) async fn stage_git_paths(
     state: State<'_, AppState>,
     request: GitPathsMutationRequest,
     expected_transition_epoch: u64,
@@ -37,7 +37,7 @@ pub async fn stage_git_paths(
 }
 
 #[tauri::command]
-pub async fn unstage_git_paths(
+pub(crate) async fn unstage_git_paths(
     state: State<'_, AppState>,
     request: GitPathsMutationRequest,
     expected_transition_epoch: u64,
@@ -53,7 +53,7 @@ pub async fn unstage_git_paths(
 }
 
 #[tauri::command]
-pub async fn discard_git_paths(
+pub(crate) async fn discard_git_paths(
     state: State<'_, AppState>,
     request: GitPathsMutationRequest,
     expected_transition_epoch: u64,

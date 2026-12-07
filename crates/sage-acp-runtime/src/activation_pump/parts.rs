@@ -52,12 +52,12 @@ impl<A, J, R> IdleActivationParts<A, J, R> {
         }
     }
 
-    pub fn with_pending_session_events(mut self, events: PendingSessionEvents) -> Self {
+    pub(crate) fn with_pending_session_events(mut self, events: PendingSessionEvents) -> Self {
         self.pending_session_events = events;
         self
     }
 
-    pub fn take_pending_session_events(&mut self) -> PendingSessionEvents {
+    pub(crate) fn take_pending_session_events(&mut self) -> PendingSessionEvents {
         std::mem::take(&mut self.pending_session_events)
     }
 
@@ -75,7 +75,7 @@ impl<A, J, R> IdleActivationParts<A, J, R> {
 }
 
 impl<A: HarnessAdapter, J, R: ResourceMapper> IdleActivationParts<A, J, R> {
-    pub fn request_command_refresh(&self) {
+    pub(crate) fn request_command_refresh(&self) {
         self.adapter.available_commands().request_refresh();
     }
     pub fn turn_started(&self) -> bool {
@@ -104,7 +104,7 @@ impl<A: HarnessAdapter, J, R: ResourceMapper> IdleActivationParts<A, J, R> {
         self.adapter.receive_command_update(frame)
     }
 
-    pub fn validate_command_prompt(
+    pub(crate) fn validate_command_prompt(
         &self,
         prompt: &sage_acp_core::prompt::Prompt,
         access: sage_acp_protocol::access_mode::SessionAccessMode,
@@ -121,18 +121,21 @@ impl<A: HarnessAdapter, J, R: ResourceMapper> IdleActivationParts<A, J, R> {
         Ok(())
     }
 
-    pub fn hydrate_model_config(&mut self, transport: &mut impl crate::EgressTransport) {
+    pub(crate) fn hydrate_model_config(&mut self, transport: &mut impl crate::EgressTransport) {
         crate::adapter_pump::session_config::hydrate_model_config(&mut self.adapter, transport);
     }
 
-    pub fn write_discovered_commands(&mut self, transport: &mut impl crate::EgressTransport) {
+    pub(crate) fn write_discovered_commands(
+        &mut self,
+        transport: &mut impl crate::EgressTransport,
+    ) {
         crate::adapter_pump::session_config::write_discovered_commands(
             &mut self.adapter,
             transport,
         );
     }
 
-    pub fn hydrate_goal(&mut self, transport: &mut impl crate::EgressTransport) {
+    pub(crate) fn hydrate_goal(&mut self, transport: &mut impl crate::EgressTransport) {
         use sage_acp_core::adapter::EgressResolution;
         let Ok(Some(egress)) = self.adapter.goal_get() else {
             return;
@@ -153,41 +156,41 @@ impl<A: HarnessAdapter, J, R: ResourceMapper> IdleActivationParts<A, J, R> {
     pub fn abandon_passive_read(&mut self) {
         self.adapter.abandon_passive_read();
     }
-    pub fn write_goal(
+    pub(crate) fn write_goal(
         &mut self,
         transport: &mut impl crate::EgressTransport,
         action: sage_acp_core::goal::GoalAction,
     ) -> Result<(), crate::HostError> {
         crate::adapter_pump::session_config::write_goal(&mut self.adapter, transport, action)
     }
-    pub fn write_usage_read(
+    pub(crate) fn write_usage_read(
         &mut self,
         transport: &mut impl crate::EgressTransport,
     ) -> Result<(), crate::HostError> {
         crate::adapter_pump::session_config::write_usage_read(&mut self.adapter, transport)
     }
-    pub fn write_terminals(
+    pub(crate) fn write_terminals(
         &mut self,
         transport: &mut impl crate::EgressTransport,
         action: &sage_acp_core::background_terminals::TerminalAction,
     ) -> Result<(), crate::HostError> {
         crate::adapter_pump::session_config::write_terminals(&mut self.adapter, transport, action)
     }
-    pub fn write_control(
+    pub(crate) fn write_control(
         &mut self,
         transport: &mut impl crate::EgressTransport,
         control: &sage_acp_protocol::session_control::SessionControl,
     ) -> Result<(), crate::HostError> {
         crate::adapter_pump::session_config::write_control(&mut self.adapter, transport, control)
     }
-    pub fn write_child(
+    pub(crate) fn write_child(
         &mut self,
         transport: &mut impl crate::EgressTransport,
         read: &sage_acp_core::goal::NativeRead,
     ) -> Result<(), crate::HostError> {
         crate::adapter_pump::session_config::write_child(&mut self.adapter, transport, read)
     }
-    pub fn write_release_fork(
+    pub(crate) fn write_release_fork(
         &mut self,
         transport: &mut impl crate::EgressTransport,
         fork: &sage_acp_protocol::intent::ExternalId,
@@ -200,7 +203,7 @@ impl<A: HarnessAdapter, J, R: ResourceMapper> IdleActivationParts<A, J, R> {
             committed,
         )
     }
-    pub fn write_fork(
+    pub(crate) fn write_fork(
         &mut self,
         transport: &mut impl crate::EgressTransport,
     ) -> Result<(), crate::HostError> {

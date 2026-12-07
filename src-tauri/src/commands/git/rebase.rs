@@ -14,7 +14,7 @@ const LABELS: GitCommandLabels<'static> = GitCommandLabels {
 };
 
 #[tauri::command]
-pub async fn continue_git_rebase(
+pub(crate) async fn continue_git_rebase(
     state: State<'_, AppState>,
     request: GitRepositoryRebaseContinueRequest,
     expected_transition_epoch: u64,

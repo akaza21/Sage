@@ -6,7 +6,7 @@ use sage_acp_protocol::contract::RuntimeEpoch;
 
 use super::PiRuntime;
 
-pub trait PiLaunch: Send {
+pub(crate) trait PiLaunch: Send {
     fn harness_version(&self) -> Option<&str> {
         None
     }

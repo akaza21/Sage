@@ -52,7 +52,7 @@ pub fn invalidate_models_cache(digest: [u8; 32]) {
     lock(&PROBED_USAGE).retain(|(key, _)| *key != digest);
 }
 
-pub fn usage(binding: &AdmittedStandardAcpBinding) -> Option<UsageSnapshot> {
+pub(crate) fn usage(binding: &AdmittedStandardAcpBinding) -> Option<UsageSnapshot> {
     let digest = binding.binding_digest();
     let ready = || match lock(&PROBED_USAGE).iter().find(|(key, _)| *key == digest) {
         Some((_, ProbedUsage::Usage(snapshot, at))) if at.elapsed() < USAGE_CACHE_TTL => {
@@ -120,7 +120,7 @@ pub fn usage(binding: &AdmittedStandardAcpBinding) -> Option<UsageSnapshot> {
     probed
 }
 
-pub fn known_usage(binding: &AdmittedStandardAcpBinding) -> Option<UsageSnapshot> {
+pub(crate) fn known_usage(binding: &AdmittedStandardAcpBinding) -> Option<UsageSnapshot> {
     let digest = binding.binding_digest();
     match lock(&PROBED_USAGE).iter().find(|(key, _)| *key == digest) {
         Some((_, ProbedUsage::Usage(snapshot, _))) => Some(snapshot.clone()),
@@ -128,7 +128,7 @@ pub fn known_usage(binding: &AdmittedStandardAcpBinding) -> Option<UsageSnapshot
     }
 }
 
-pub fn models(binding: &AdmittedStandardAcpBinding) -> Option<Vec<ModelOption>> {
+pub(crate) fn models(binding: &AdmittedStandardAcpBinding) -> Option<Vec<ModelOption>> {
     let digest = binding.binding_digest();
     let ready = || match lock(&PROBED).iter().find(|(key, _)| *key == digest) {
         Some((_, Probed::Models(models))) => Some(Some(models.clone())),
@@ -169,7 +169,7 @@ pub fn models(binding: &AdmittedStandardAcpBinding) -> Option<Vec<ModelOption>> 
     probed
 }
 
-pub fn known_models(binding: &AdmittedStandardAcpBinding) -> Option<Vec<ModelOption>> {
+pub(crate) fn known_models(binding: &AdmittedStandardAcpBinding) -> Option<Vec<ModelOption>> {
     let digest = binding.binding_digest();
     match lock(&PROBED).iter().find(|(key, _)| *key == digest) {
         Some((_, Probed::Models(models))) => Some(models.clone()),
@@ -177,7 +177,7 @@ pub fn known_models(binding: &AdmittedStandardAcpBinding) -> Option<Vec<ModelOpt
     }
 }
 
-pub fn listing_failed(binding: &AdmittedStandardAcpBinding) -> bool {
+pub(crate) fn listing_failed(binding: &AdmittedStandardAcpBinding) -> bool {
     let digest = binding.binding_digest();
     matches!(
         lock(&PROBED).iter().find(|(key, _)| *key == digest),

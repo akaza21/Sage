@@ -12,7 +12,7 @@ use std::{
 const REQUEST_BYTES: usize = 8192;
 const BIG_PAGE_ROWS: usize = 2_500;
 
-pub type PageLookup = fn(&str) -> Option<&'static str>;
+pub(crate) type PageLookup = fn(&str) -> Option<&'static str>;
 
 pub struct Site {
     address: SocketAddr,

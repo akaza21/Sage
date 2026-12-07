@@ -1,9 +1,9 @@
 use serde::Serialize;
 
 pub mod browser_operation;
-pub mod item_roles;
-pub mod permission_source;
-pub mod session_activity;
+pub(crate) mod item_roles;
+pub(crate) mod permission_source;
+pub(crate) mod session_activity;
 pub use browser_operation::BrowserOperationProjection;
 pub use item_roles::{ItemOrigin, TextRole};
 pub use permission_source::PermissionRequestSource;
@@ -133,8 +133,6 @@ pub enum FileOperation {
     Created,
     Updated,
     Deleted,
-    Renamed,
-    Unknown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -266,7 +264,7 @@ pub enum ItemContent {
 }
 
 impl ItemContent {
-    pub fn requires_tool_state(&self) -> bool {
+    pub(crate) fn requires_tool_state(&self) -> bool {
         matches!(self, Self::ToolCall { .. } | Self::PermissionRequest { .. })
     }
 }

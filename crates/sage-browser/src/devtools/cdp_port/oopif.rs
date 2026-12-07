@@ -86,7 +86,7 @@ pub fn content_origin(box_model: &Value) -> Option<(f64, f64)> {
 }
 
 impl<T: CdpTransport> CdpPort<T> {
-    pub fn read_session(
+    pub(crate) fn read_session(
         &self,
         session_id: Option<&str>,
         method: &str,
@@ -104,7 +104,7 @@ impl<T: CdpTransport> CdpPort<T> {
         serde_json::from_str(&response).map_err(|_| BrowserFailure::Unavailable)
     }
 
-    pub fn read_oopif_element(
+    pub(crate) fn read_oopif_element(
         &self,
         session_id: &str,
         backend_node_id: u64,
@@ -155,7 +155,7 @@ impl<T: CdpTransport> CdpPort<T> {
         Ok((page, role, name))
     }
 
-    pub fn probe_oopif_selection(
+    pub(crate) fn probe_oopif_selection(
         &self,
         top_title: &str,
         top_viewport: Viewport,
@@ -228,7 +228,7 @@ impl<T: CdpTransport> CdpPort<T> {
         Ok((meta.title, meta.viewport))
     }
 
-    pub fn oopif_world(
+    pub(crate) fn oopif_world(
         &self,
         session_id: &str,
         known_frame_id: Option<&str>,

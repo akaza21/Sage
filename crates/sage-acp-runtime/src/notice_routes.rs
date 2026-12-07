@@ -5,7 +5,7 @@ use sage_acp_protocol::contract::{
     ProjectionRevision, SageAgentSessionId, SageChatId, SageProjectId,
 };
 
-pub const MAX_PROJECTION_NOTICE_ROUTES: usize = 16;
+pub(crate) const MAX_PROJECTION_NOTICE_ROUTES: usize = 16;
 
 type RouteKey = (SageProjectId, SageChatId, SageAgentSessionId);
 

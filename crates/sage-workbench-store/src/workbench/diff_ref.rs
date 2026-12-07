@@ -24,7 +24,7 @@ const FORBIDDEN_SNAPSHOT_KEYS: &[&str] = &[
     "resourcePath",
 ];
 
-pub fn diff_ref_projection_bytes(reference: &DiffRef) -> i64 {
+pub(crate) fn diff_ref_projection_bytes(reference: &DiffRef) -> i64 {
     (reference.project_id.len()
         + reference.chat_id.len()
         + reference.session_id.len()
@@ -63,7 +63,7 @@ fn validate_owned_ref(project_id: &str, reference: &DiffRef) -> AppResult<()> {
     Ok(())
 }
 
-pub fn validate_diff_ref_for_persist(project_id: &str, tab: &WorkbenchTab) -> AppResult<()> {
+pub(crate) fn validate_diff_ref_for_persist(project_id: &str, tab: &WorkbenchTab) -> AppResult<()> {
     let Some(reference) = tab.diff_ref.as_ref() else {
         return Ok(());
     };
@@ -84,7 +84,7 @@ pub fn validate_diff_ref_for_persist(project_id: &str, tab: &WorkbenchTab) -> Ap
     validate_owned_ref(project_id, reference)
 }
 
-pub fn parse_diff_ref_from_metadata(
+pub(crate) fn parse_diff_ref_from_metadata(
     project_id: &str,
     kind: &str,
     resource: Option<&ResourceRef>,

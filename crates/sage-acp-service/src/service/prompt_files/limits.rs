@@ -5,19 +5,19 @@ const KB_BYTES: usize = 1024;
 const fn kb(bytes: usize) -> usize {
     bytes / KB_BYTES
 }
-pub static PASTE_OVER_TOTAL: Message = LazyLock::new(|| {
+pub(crate) static PASTE_OVER_TOTAL: Message = LazyLock::new(|| {
     format!(
         "Pasted text exceeds the {} KB attachment limit.",
         kb(TOTAL_BYTES)
     )
 });
-pub static OVER_COUNT: Message =
+pub(crate) static OVER_COUNT: Message =
     LazyLock::new(|| format!("Attachments exceed the {FILE_COUNT}-file limit."));
-pub static OVER_TOTAL: Message =
+pub(crate) static OVER_TOTAL: Message =
     LazyLock::new(|| format!("Attachments exceed {} KB total.", kb(TOTAL_BYTES)));
-pub static FILE_OVER: Message =
+pub(crate) static FILE_OVER: Message =
     LazyLock::new(|| format!("A file exceeds the {} KB attachment limit.", kb(FILE_BYTES)));
-pub static READ_OVER: Message = LazyLock::new(|| {
+pub(crate) static READ_OVER: Message = LazyLock::new(|| {
     format!(
         "Attachments exceed {} KB per file or {} KB total.",
         kb(FILE_BYTES),
@@ -36,7 +36,7 @@ pub static IMAGE_OVER_COUNT: Message = LazyLock::new(|| {
         sage_core::limits::PROMPT_IMAGE_COUNT
     )
 });
-pub static IMAGE_OVER: Message = LazyLock::new(|| {
+pub(crate) static IMAGE_OVER: Message = LazyLock::new(|| {
     format!(
         "Choose PNG or JPEG images no larger than {} each.",
         sage_images::byte_size(sage_core::limits::IMAGE_UPLOAD_BYTES)

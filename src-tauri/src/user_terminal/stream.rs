@@ -144,7 +144,8 @@ async fn stream_coalesced_chunks(
 }
 
 impl TerminalSessionPort {
-    pub async fn read_output(
+    #[cfg(test)]
+    pub(crate) async fn read_output(
         &self,
         authority: &TerminalAuthority<'_>,
         scope: &TerminalScope,
@@ -155,7 +156,7 @@ impl TerminalSessionPort {
             .await
     }
 
-    pub async fn read_output_with_wait(
+    pub(crate) async fn read_output_with_wait(
         &self,
         authority: &TerminalAuthority<'_>,
         scope: &TerminalScope,

@@ -1,11 +1,11 @@
-pub mod agent_file_writes;
+pub(crate) mod agent_file_writes;
 pub mod backup;
-pub mod build_intent;
+pub(crate) mod build_intent;
 pub mod catalog_capabilities;
-pub mod child_thread_states;
-pub mod config_choices;
-pub mod delegation_and_limits;
-pub mod file_artifact;
+pub(crate) mod child_thread_states;
+pub(crate) mod config_choices;
+pub(crate) mod delegation_and_limits;
+pub(crate) mod file_artifact;
 pub mod fingerprint;
 #[cfg(any(test, feature = "test-support"))]
 pub mod fixture_observation;
@@ -13,45 +13,47 @@ pub mod identity;
 pub mod imported_history;
 pub mod legacy;
 pub mod legacy_events;
-pub mod legacy_project;
+pub(crate) mod legacy_project;
 pub mod limits;
 pub mod manifest;
 pub mod notifications;
 pub mod opened;
-pub mod operation_terminal_index;
+pub(crate) mod operation_terminal_index;
 pub mod paths;
 pub mod platform;
-pub mod platform_anchor;
+pub(crate) mod platform_anchor;
 #[cfg(test)]
 mod portable_coverage_tests;
-pub mod post_v18;
-pub mod private_projects;
+pub(crate) mod post_v18;
+pub(crate) mod private_projects;
 pub mod probe;
 pub mod publish;
 pub mod schema_upgrade;
 pub mod session_capabilities;
-pub mod session_facts_turn_index;
-pub mod session_resume_link;
+pub(crate) mod session_facts_turn_index;
+pub(crate) mod session_resume_link;
 pub mod session_scope;
-pub mod sign_in_evidence_indexes;
-pub mod stage_owner;
+pub(crate) mod sign_in_evidence_indexes;
+pub(crate) mod stage_owner;
 pub mod step;
 #[cfg(any(test, feature = "test-support"))]
-pub mod test_failpoint;
+pub(crate) mod test_failpoint;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_schema;
-pub mod title_provenance;
+pub(crate) mod title_provenance;
 pub mod title_source;
-pub mod tool_result_fold;
+pub(crate) mod tool_result_fold;
 #[cfg(test)]
 mod tool_result_fold_tests;
-pub mod turn_undo_intent_indexes;
-pub mod turn_usage_limit_reset;
-pub mod v18_backup;
-pub mod workspace_changes;
+pub(crate) mod turn_undo_intent_indexes;
+pub(crate) mod turn_usage_limit_reset;
+pub(crate) mod v18_backup;
+pub(crate) mod workspace_changes;
 
 #[cfg(any(test, feature = "test-support"))]
-pub use fingerprint::{CURRENT_SCHEMA_VERSION, historical_object_sql};
+pub use fingerprint::CURRENT_SCHEMA_VERSION;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use fingerprint::historical_object_sql;
 #[cfg(any(test, feature = "test-support"))]
 pub use identity::legacy_binding_digest;
 use sage_db::error::SqliteResultExt;

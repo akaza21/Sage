@@ -14,7 +14,8 @@ use std::time::Duration;
 use serde_json::Value;
 
 pub use chromium::Chromium;
-pub use site::{PageLookup, Site};
+pub(crate) use site::PageLookup;
+pub use site::Site;
 
 use crate::devtools::{capability::DevtoolsCapability, cdp_port::CdpPort, transport::CdpTransport};
 use crate::{
@@ -22,8 +23,8 @@ use crate::{
     ElementHandle, SnapshotNode, ViewportRegion, WaitCondition, dispatch,
 };
 
-pub const PASSWORD_CANARY: &str = "CANARY-PW-5f1e9c";
-pub const CSRF_CANARY: &str = "CANARY-CSRF-a83d27";
+pub(crate) const PASSWORD_CANARY: &str = "CANARY-PW-5f1e9c";
+pub(crate) const CSRF_CANARY: &str = "CANARY-CSRF-a83d27";
 
 pub struct Lane {
     pub site: Site,
@@ -124,7 +125,7 @@ impl Lane {
         serde_json::from_str::<Value>(&result).expect("evaluate result")["result"]["value"].clone()
     }
 
-    pub fn assert_never_leaked(&self, secrets: &[&str]) {
+    pub(crate) fn assert_never_leaked(&self, secrets: &[&str]) {
         for entry in &self.transcript {
             for secret in secrets {
                 assert!(!entry.contains(secret), "{secret} leaked into {entry}");
