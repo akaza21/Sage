@@ -1,6 +1,6 @@
 import { useStore } from "zustand";
 import { acpProjectionStoreFor } from "../../app/acpProjectionRegistry";
-import { useWorkbenchStore } from "../../app/store";
+import { useHarnessSlice } from "../harness";
 import type { HarnessBrand } from "../../domain/harness";
 
 /**
@@ -14,10 +14,8 @@ export function useActiveHarnessBrand(
     acpProjectionStoreFor(chatId ?? null),
     (state) => state.page,
   );
-  const harnesses = useWorkbenchStore((state) => state.harnesses);
-  const selectedHarnessId = useWorkbenchStore(
-    (state) => state.selectedHarnessId,
-  );
+  const harnesses = useHarnessSlice((state) => state.harnesses);
+  const selectedHarnessId = useHarnessSlice((state) => state.selectedHarnessId);
   const activeBindingId = page?.sessions.find(
     (session) => session.id === page.currentSessionId,
   )?.bindingId;

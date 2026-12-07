@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { openNotifiedChat } from "../app/openChat";
 import { useWorkbenchStore } from "../app/store";
-import { useAgentSettingsState } from "../features/settings/agentSettingsState";
+import { useAgentSettingsState } from "../shared/state/agentSettingsState";
 import { nativeNotificationPort } from "../ports/nativeNotificationPort";
 import { isTauriRuntime } from "../ports/nativeInvoke";
 import {

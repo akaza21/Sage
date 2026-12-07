@@ -1,7 +1,7 @@
 import { act, render, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { harnessAvailability } from "../features/chat/harnessAvailability";
+import { harnessAvailability } from "../domain/harnessAvailability";
 import type { HarnessDefinition } from "../domain/harness";
 import type * as AcpHarnessDesktopModule from "../services/acpHarnessDesktop";
 import { App } from "./App";

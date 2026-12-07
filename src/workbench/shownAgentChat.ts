@@ -2,7 +2,7 @@
 // read the shown chat through here, so they never disagree.
 
 import { agentChatFocus, useAgentChatFocus } from "../app/agentChatOwner";
-import { draftShownFor } from "../app/newChatDraftSlice";
+import { draftShownFor } from "../features/chat/state/newChatDraftSlice";
 import { useWorkbenchStore } from "../app/store";
 import {
   railChatIdIn,

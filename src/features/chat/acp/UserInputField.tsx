@@ -2,7 +2,7 @@ import { useRef, useState, type ElementType, type ReactNode } from "react";
 import type { UserInputQuestion } from "../../../domain/acp";
 import { USER_INPUT_TEXT_BYTES } from "../../../domain/acpPermission";
 import { utf8ByteLength } from "../../../domain/text";
-import { LazyFieldMic } from "../voice/LazyFieldMic";
+import { LazyFieldMic } from "../../../ui/LazyFieldMic";
 
 /** Renders backtick-delimited spans as inline code pills without markdown overhead. */
 export function renderInlineCode(text: string): ReactNode {

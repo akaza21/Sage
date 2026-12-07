@@ -6,7 +6,7 @@ import {
   type BrowserHistoryHighlights,
 } from "../../ports/nativeBrowserHistoryPort";
 import type { BrowserNavigation } from "../../ports/nativeBrowserPort";
-import { browserFaviconDataUrl } from "./browserFavicon";
+import { browserFaviconDataUrl } from "../../ui/browserFavicon";
 
 async function openTabStatuses(): Promise<
   PromiseSettledResult<BrowserNavigation>[]

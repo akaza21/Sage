@@ -6,7 +6,7 @@ import type {
   WorkbenchTab,
 } from "../domain/workbench";
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
-import { tabsWithEditorUpdate } from "./editorSlice";
+import { tabsWithEditorUpdate } from "./editorOperations";
 import { useWorkbenchStore } from "./store";
 
 const target: ResourceRef = { rootId: "root-a", relativePath: "typing.ts" };

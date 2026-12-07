@@ -1,6 +1,6 @@
 import type { HarnessDefinition } from "../../domain/harness";
-import type { HarnessSignInState } from "../harness/harnessSignIn";
-import type { HarnessDiscoveryPhase as Phase } from "../../app/harnessSlice";
+import type { HarnessSignInState } from "../harness";
+import type { HarnessDiscoveryPhase as Phase } from "../harness";
 
 export type HarnessBadge =
   | "ready"

@@ -1,4 +1,4 @@
-import { useWorkbenchStore } from "../../app/store";
+import { useHarnessSlice } from "../harness";
 import { formatKeymapChords, keymapBinding } from "../../domain/keymapRegistry";
 import { formatModelDisplayName } from "../../domain/modelDisplayName";
 import { usesMetaModifier } from "../../ui/shortcutLabel";
@@ -18,7 +18,7 @@ export function ChatHomeSuggestions({
   modelId?: string | null;
   onSelectStarter?: (prompt: string) => void;
 }) {
-  const models = useWorkbenchStore((s) => s.models);
+  const models = useHarnessSlice((s) => s.models);
   const apple = usesMetaModifier();
   const modelLabel = modelId
     ? (models.find((m) => m.id === modelId)?.name ??

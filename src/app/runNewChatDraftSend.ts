@@ -10,7 +10,7 @@ import {
   isFolderlessProject,
   UNCONFIRMED_CHAT_ERROR,
 } from "./newChatDraftNavigation";
-import type { DraftCreation, NewChatDraft } from "./storeSliceTypes";
+import type { DraftCreation, NewChatDraft } from "./storeTypes";
 import type { WorkbenchState } from "./storeTypes";
 
 export async function runNewChatDraftSend(

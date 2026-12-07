@@ -1,5 +1,5 @@
 import { useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { useWorkbenchStore } from "../app/store";
+import { useGitSlice } from "../features/git/state/selectors";
 import type { RootRepositoryStatus } from "../domain/workbench";
 import {
   canCheckoutLocalBranch,
@@ -44,11 +44,11 @@ export function SourceBranchList({
   const [checkoutFailed, setCheckoutFailed] = useState(false);
   const [pendingBranch, setPendingBranch] = useState<string | null>(null);
   if (disabled && pendingBranch) setPendingBranch(null);
-  const checkout = useWorkbenchStore((state) => state.checkoutLocalBranch);
-  const create = useWorkbenchStore((state) => state.createLocalBranch);
-  const rename = useWorkbenchStore((state) => state.renameLocalBranch);
-  const remove = useWorkbenchStore((state) => state.deleteLocalBranch);
-  const error = useWorkbenchStore((state) => state.repositoryCheckoutError);
+  const checkout = useGitSlice((state) => state.checkoutLocalBranch);
+  const create = useGitSlice((state) => state.createLocalBranch);
+  const rename = useGitSlice((state) => state.renameLocalBranch);
+  const remove = useGitSlice((state) => state.deleteLocalBranch);
+  const error = useGitSlice((state) => state.repositoryCheckoutError);
   const names = useMemo(
     () => (repository.branches ?? []).slice(0, MAX_LOCAL_BRANCHES),
     [repository.branches],

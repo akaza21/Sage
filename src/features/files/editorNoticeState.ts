@@ -1,4 +1,5 @@
 import {
+  EXTERNAL_CHANGE,
   noticeMatchesWatch,
   type EditorExternalWatchNotice,
 } from "../../domain/editorWatch";
@@ -17,11 +18,6 @@ import {
 } from "./fileEditorController";
 import type { EditorPort } from "../../ports/workbenchPorts";
 import { sameContent } from "./editorContent";
-
-export const EXTERNAL_CHANGE: EditorConflict = {
-  kind: "external-change",
-  message: "This file changed outside Sage.",
-};
 
 type ReadyEditorState = Extract<ActiveEditorState, { phase: "ready" }>;
 

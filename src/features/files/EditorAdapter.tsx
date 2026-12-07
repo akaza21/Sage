@@ -62,6 +62,15 @@ export const EditorAdapter = forwardRef<
   const settings = useEditorSettingsStore((state) => state.settings);
   latestPropsRef.current = props;
 
+  const runtimeConfig = (
+    nextSettings: typeof settings,
+    cur: EditorAdapterProps,
+  ) => ({
+    ...cur,
+    appearance: editorAppearanceFrom(nextSettings),
+    editing: cur.readOnly ? null : editorEditingFrom(nextSettings),
+  });
+
   useLayoutEffect(() => {
     const parent = mountRef.current;
     if (!parent) {
@@ -73,17 +82,13 @@ export const EditorAdapter = forwardRef<
         if (!active) {
           return;
         }
-        const { settings } = useEditorSettingsStore.getState();
+        const cur = latestPropsRef.current;
         const runtime = createCodeMirrorEditorRuntime({
           parent,
-          ...latestPropsRef.current,
-          appearance: editorAppearanceFrom(settings),
-          editing: latestPropsRef.current.readOnly
-            ? null
-            : editorEditingFrom(settings),
+          ...runtimeConfig(useEditorSettingsStore.getState().settings, cur),
         });
         runtimeRef.current = runtime;
-        const { content, onView, stateKey } = latestPropsRef.current;
+        const { content, onView, stateKey } = cur;
         lastViewStateKeyRef.current = stateKey;
         onView?.(runtime.view, typeof content === "string" ? content : null);
         const selection = pendingSelectionRef.current;
@@ -111,32 +116,13 @@ export const EditorAdapter = forwardRef<
   const { stateKey, content, onView } = props;
   useLayoutEffect(() => {
     const runtime = runtimeRef.current;
-    if (runtime) {
-      runtime.update({
-        ...latestPropsRef.current,
-        appearance: editorAppearanceFrom(settings),
-        editing: props.readOnly ? null : editorEditingFrom(settings),
-      });
-      if (stateKey !== lastViewStateKeyRef.current) {
-        lastViewStateKeyRef.current = stateKey;
-        onView?.(runtime.view, typeof content === "string" ? content : null);
-      }
+    if (!runtime) return;
+    runtime.update(runtimeConfig(settings, latestPropsRef.current));
+    if (stateKey !== lastViewStateKeyRef.current) {
+      lastViewStateKeyRef.current = stateKey;
+      onView?.(runtime.view, typeof content === "string" ? content : null);
     }
-  }, [
-    props.readOnly,
-    stateKey,
-    props.ariaLabel,
-    content,
-    props.documentIdentity,
-    props.disabled,
-    props.maxContentLength,
-    props.onChange,
-    props.onCaretOffset,
-    props.onLimitExceeded,
-    onView,
-    props.path,
-    settings,
-  ]);
+  });
 
   useImperativeHandle(
     ref,

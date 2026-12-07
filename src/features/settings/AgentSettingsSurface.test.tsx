@@ -14,7 +14,7 @@ import type { SessionAccessModes } from "../../domain/sessionAccessMode";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { AgentSettingsSurface } from "./AgentSettingsSurface";
 import AgentArchivedSettings from "./AgentArchivedSettings";
-import { useAgentSettingsState } from "./agentSettingsState";
+import { useAgentSettingsState } from "../../shared/state/agentSettingsState";
 import {
   pinAgentChatOwner,
   clearAgentChatOwner,

@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { LazyFieldMic } from "./voice/LazyFieldMic";
+import { LazyFieldMic } from "../../ui/LazyFieldMic";
 
 export function GoalEditor({
   objective,

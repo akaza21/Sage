@@ -1,12 +1,12 @@
 import { useId } from "react";
 import { useWorkbenchStore } from "../../app/store";
 import { useSessionAccessSelection } from "../../app/useSessionAccessSelection";
-import { harnessAvailability } from "../chat/harnessAvailability";
-import { LazyHarnessNotice } from "../chat/lazyParts";
+import { harnessAvailability } from "../../domain/harnessAvailability";
+import { LazyHarnessNotice } from "../chat";
 import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";
 import AgentArtifactSettings from "./AgentArtifactSettings";
 import { SettingsSelectRow } from "./AgentAppearanceSettings";
-import type { HarnessNoticePresentation } from "../chat/harnessNoticePresentation";
+import type { HarnessNoticePresentation } from "../chat";
 
 // Native-only and below the fold, so it stays out of the Settings chunk.
 const loadTitleSettings = () => import("./AgentTitleSettings");

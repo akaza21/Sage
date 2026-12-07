@@ -16,7 +16,7 @@ import {
   it,
   vi,
 } from "vitest";
-import { useAgentSettingsState } from "../features/settings/agentSettingsState";
+import { useAgentSettingsState } from "../shared/state/agentSettingsState";
 
 import { useSettingsPageRequest } from "../app/settingsPageRequest";
 import { useWorkbenchStore } from "../app/store";

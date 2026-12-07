@@ -13,7 +13,7 @@ vi.mock("@tauri-apps/api/event", () => events);
 vi.mock("../ports/nativeInvoke", () => ({ isTauriRuntime: () => true }));
 vi.mock("../ports/nativeBrowserPort", () => native);
 
-import { createBrowserSlice } from "./browserSlice";
+import { createBrowserSlice } from "../features/browser/state/browserSlice";
 import { ackPopup } from "./browserPopupNative";
 import { pinAgentChatOwner, clearAgentChatOwner } from "./agentChatOwner";
 import {

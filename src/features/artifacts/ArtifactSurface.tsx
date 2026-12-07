@@ -1,7 +1,7 @@
 import { lazy, Suspense, useMemo, useState } from "react";
 import { ArrowRight } from "../../ui/leanIcons";
 import { closeAgentPaneView } from "../../shared/state/agentPaneViews";
-import { renderMarkdownPreview } from "../files/markdownPreview";
+import { renderMarkdownPreview } from "../files";
 import { ArtifactDiagramView } from "./ArtifactDiagramView";
 import { ArtifactDiffView } from "./ArtifactDiffView";
 import { ArtifactMarkdownView } from "./ArtifactMarkdownView";

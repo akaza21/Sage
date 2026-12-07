@@ -1,6 +1,6 @@
 import { useId, useState, type RefObject } from "react";
 import { acpProjectionStoreFor } from "../../app/acpProjectionRegistry";
-import { useWorkbenchStore } from "../../app/store";
+import { useHarnessSlice } from "../harness";
 import type { AcpChatPage } from "../../domain/acp";
 import { flattenChoices } from "../../domain/acpSessionConfigControls";
 import type { AvailableAcpCommand } from "../../services/acpCommandsDesktop";
@@ -74,7 +74,7 @@ function useHarnessName(page: AcpChatPage | null): string | undefined {
   const binding = page?.sessions.find(
     (session) => session.id === page.currentSessionId,
   )?.bindingId;
-  return useWorkbenchStore(
+  return useHarnessSlice(
     (state) =>
       state.harnesses.find((entry) => entry.bindingId === binding)?.name,
   );

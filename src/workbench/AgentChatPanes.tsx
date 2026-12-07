@@ -23,7 +23,7 @@ import {
   releaseAgentChatOwner,
   usePinnedAgentChatOwner,
 } from "../app/agentChatOwner";
-import { draftShownFor } from "../app/newChatDraftSlice";
+import { draftShownFor } from "../features/chat/state/newChatDraftSlice";
 import { useWorkbenchStore } from "../app/store";
 import { whenIdle } from "../ui/whenIdle";
 import { ChatSurface } from "../features/chat/ChatSurface";

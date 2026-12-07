@@ -3,31 +3,15 @@ import type { EditorView } from "@codemirror/view";
 import { useEffect, useState } from "react";
 
 import { useEditorSettingsStore } from "../../app/editorSettingsStore";
-import { useWorkbenchStore, type WorkbenchState } from "../../app/store";
+import { useWorkbenchStore } from "../../app/store";
 import type { ResourceRef } from "../../domain/workbench";
 import type * as GitGutterModule from "./gitGutter";
-
-const loadGitGutter = () => import("./gitGutter");
 
 export interface GitGutterEditor {
   view: EditorView;
   text: string | null;
   doc: Text;
 }
-
-/**
- * CodeMirror reads a lone "\r" as a break, so such a string never stands for
- * the document.
- */
-function knownText({ view, text, doc }: GitGutterEditor) {
-  return () =>
-    text !== null && view.state.doc === doc && !text.includes("\r")
-      ? text
-      : null;
-}
-
-const rootOf = (state: WorkbenchState, rootId: string) =>
-  state.repositories.roots.find((root) => root.rootId === rootId);
 
 /**
  * The staged text reloads after every Git refresh, since staging a second hunk
@@ -42,8 +26,9 @@ export function useGitGutter(
     (state) => state.settings["editor.gitGutter"],
   );
   const rootId = resource?.rootId;
-  const repository = useWorkbenchStore((state) =>
-    rootId === undefined ? undefined : rootOf(state, rootId)?.state,
+  const repository = useWorkbenchStore(
+    (state) =>
+      state.repositories.roots.find((root) => root.rootId === rootId)?.state,
   );
   const active = enabled && setting && repository === "repository";
   const [gutter, setGutter] = useState<{
@@ -55,10 +40,16 @@ export function useGitGutter(
     if (!editor || !active) return;
     let current = true;
     let handle: GitGutterModule.GitGutter | null = null;
-    void loadGitGutter()
+    void import("./gitGutter")
       .then((module) => {
         if (!current) return;
-        handle = module.attachSharedGitGutter(editor.view, knownText(editor));
+        handle = module.attachSharedGitGutter(editor.view, () =>
+          editor.text !== null &&
+          editor.view.state.doc === editor.doc &&
+          !editor.text.includes("\r")
+            ? editor.text
+            : null,
+        );
         setGutter({ handle, module });
       })
       .catch(() => undefined);

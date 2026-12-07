@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type * as NativeInvoke from "../../ports/nativeInvoke";
 import type * as NativePasswordsPort from "../../ports/nativePasswordsPort";
 import { AgentSettingsSurface } from "./AgentSettingsSurface";
-import { useAgentSettingsState } from "./agentSettingsState";
+import { useAgentSettingsState } from "../../shared/state/agentSettingsState";
 
 const native = vi.hoisted(() => ({
   overview: vi.fn(),

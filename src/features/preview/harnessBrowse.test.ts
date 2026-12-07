@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { extractAdmittedBrowseUrl } from "../../domain/harnessBrowseUrl";
 import {
   MAX_HARNESS_BROWSE_HISTORY,
   MAX_HARNESS_BROWSE_SESSIONS,
@@ -12,7 +13,6 @@ import {
   browseSessionForOwner,
   clearBrowseSession,
   clearBrowseSessions,
-  extractAdmittedBrowseUrl,
   setHarnessBrowseOwner,
   type HarnessBrowseOwner,
 } from "./harnessBrowse";

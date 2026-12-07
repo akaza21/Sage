@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { useWorkbenchStore } from "../../app/store";
+import { useFilesSlice } from "./state/selectors";
 import { errorMessage } from "../../domain/errors";
 import {
   parentResource,
@@ -72,13 +73,13 @@ export default function FileConflictNotice({
   document: EditorDocument;
   editable: boolean;
 }) {
-  const editor = useWorkbenchStore((state) => state.activeEditor);
+  const editor = useFilesSlice((state) => state.activeEditor);
   const busy = useWorkbenchStore(
     (state) =>
       state.projectTransitioning ||
       (state.activeEditor?.phase === "ready" && state.activeEditor.saving),
   );
-  const compareKey = useWorkbenchStore((state) => state.editorCompareKey);
+  const compareKey = useFilesSlice((state) => state.editorCompareKey);
   const { pending, run } = useConflictAction();
   const off = busy || pending;
   const { conflict } = document;

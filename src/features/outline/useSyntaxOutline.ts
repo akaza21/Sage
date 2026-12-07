@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useWorkbenchStore } from "../../app/store";
 import { type ResourceRef } from "../../domain/resource";
-import { contentText, type EditorContent } from "../files/editorContent";
+import { contentText, type EditorContent } from "../files";
 import { outlineAvailability } from "./outlineAvailability";
 import { type SyntaxOutline } from "./syntaxOutline";
 

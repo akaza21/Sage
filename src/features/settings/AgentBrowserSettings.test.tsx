@@ -7,7 +7,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../../app/store";
-import { useAgentSettingsState } from "./agentSettingsState";
+import { useAgentSettingsState } from "../../shared/state/agentSettingsState";
 import { AgentBrowserSettings } from "./AgentBrowserSettings";
 import { isTauriRuntime } from "../../ports/nativeInvoke";
 import {

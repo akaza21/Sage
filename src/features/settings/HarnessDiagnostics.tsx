@@ -1,23 +1,21 @@
+import { useScopedAcpPage } from "../../app/acpProjectionRegistry";
 import { useAgentChatFocus } from "../../app/agentChatOwner";
 import { useWorkbenchStore } from "../../app/store";
-import { useAcpChatProjection } from "../chat/acp/useAcpChatProjection";
 
 export function HarnessDiagnostics() {
   const chatId = useAgentChatFocus();
-  const page = useAcpChatProjection(!!chatId, chatId, "subscribe");
-  const harnesses = useWorkbenchStore((state) => state.harnesses);
-  const session = page?.sessions.find(
-    (entry) => entry.id === page.currentSessionId,
-  );
-  const harness = harnesses.find(
-    (entry) => entry.bindingId === session?.bindingId,
-  );
+  const projectId = useWorkbenchStore((s) => s.project?.id ?? null);
+  const projectGeneration = useWorkbenchStore((s) => s.projectGeneration);
+  const transitioning = useWorkbenchStore((s) => s.projectTransitioning);
+  const harnesses = useWorkbenchStore((s) => s.harnesses);
+  const page = useScopedAcpPage(chatId, projectId, projectGeneration);
+  if (transitioning || !page || page.chatId !== chatId) return null;
+  const session = page.sessions.find((e) => e.id === page.currentSessionId);
+  const harness = harnesses.find((e) => e.bindingId === session?.bindingId);
   const notices =
-    page?.sessionNotices?.filter(
-      (notice) => notice.diagnostic === true && notice.level !== "error",
-    ) ?? [];
-  if (!chatId || page?.chatId !== chatId || !harness || !notices.length)
-    return null;
+    page.sessionNotices?.filter((n) => n.diagnostic && n.level !== "error") ??
+    [];
+  if (!harness || !notices.length) return null;
   return (
     <section aria-label={`${harness.name} diagnostics`}>
       <h3>{harness.name} diagnostics</h3>

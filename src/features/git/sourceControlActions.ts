@@ -1,4 +1,5 @@
 import { useWorkbenchStore } from "../../app/store";
+import { getGitSlice } from "./state/selectors";
 import {
   isConflictedChange,
   isSafeDiscardChange,
@@ -8,9 +9,8 @@ import type { FileChange, RootRepositoryStatus } from "../../domain/workbench";
 export type SourceGroupAction = "stage" | "unstage" | "discard";
 
 export function refreshSourceControl(): void {
-  const store = useWorkbenchStore.getState();
-  void store.refreshRepository();
-  void store.loadRepositoryInventory();
+  void useWorkbenchStore.getState().refreshRepository();
+  void getGitSlice().loadRepositoryInventory();
 }
 
 export function sourceActionCandidates(

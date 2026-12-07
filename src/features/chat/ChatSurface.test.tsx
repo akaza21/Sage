@@ -51,7 +51,7 @@ import { AgentChatRuntimeHarness } from "../../test/AgentChatRuntimeHarness";
 import { AgentChatPanes } from "../../workbench/AgentChatPanes";
 import { AgentTaskHeader } from "../../workbench/AgentTaskHeader";
 import { ProjectChatActionMenu } from "../../workbench/ProjectChatActionMenu";
-import { useAgentSettingsState } from "../settings/agentSettingsState";
+import { useAgentSettingsState } from "../../shared/state/agentSettingsState";
 import type * as AcpModule from "./acp";
 import type * as ChatSignInRecovery from "./chatSignInRecovery";
 

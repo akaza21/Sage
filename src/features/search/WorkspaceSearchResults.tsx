@@ -1,7 +1,7 @@
 import type { KeyboardEvent } from "react";
 
 import { ChevronDown, ChevronRight } from "../../ui/leanIcons";
-import { FileKindIcon } from "../files/FileKindIcon";
+import { WorkbenchFileKindIcon as FileKindIcon } from "../../shared/state/workbenchSlots";
 import { searchResultFileName } from "./searchResultFileName";
 import { highlightPreview } from "./workspaceSearchHighlight";
 import type { WorkspaceSearchMatch } from "./workspaceSearchDomain";

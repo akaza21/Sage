@@ -1,4 +1,4 @@
-import { useWorkbenchStore } from "../../app/store";
+import { getChatSlice } from "./state/selectors";
 import { decodeBase64 } from "../../domain/text";
 import {
   attachedContextKey,
@@ -32,7 +32,7 @@ export async function attachPickedImages(
       ),
     );
   if (!images.length) return draftImages.length;
-  const store = useWorkbenchStore.getState;
+  const store = getChatSlice;
   const held = intent
     ? (store().chatUiById[intent.chatId]?.attachedContext ?? []).filter(
         (context) => context.kind === "image",
@@ -85,8 +85,6 @@ export function pickedImages(
   chatId: string,
   intake: (files: File[]) => void,
 ): PickedImages {
-  const intent = chatId
-    ? useWorkbenchStore.getState().captureChatOwnership(chatId)
-    : null;
+  const intent = chatId ? getChatSlice().captureChatOwnership(chatId) : null;
   return (pick, owner) => attachPickedImages(intent, owner, pick, intake);
 }

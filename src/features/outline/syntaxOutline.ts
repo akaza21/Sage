@@ -13,7 +13,7 @@ import {
   editorLanguageForPath,
   loadEditorLanguage,
   type EditorLanguage,
-} from "../files/editorLanguage";
+} from "../files";
 import {
   collectorFor,
   type Collect,

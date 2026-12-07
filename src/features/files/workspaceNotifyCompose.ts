@@ -2,21 +2,31 @@ import { isShortId, safeOrdinal } from "../../domain/guards";
 import { parentResource } from "../../domain/resourceIdentity";
 import type { ResourceRef } from "../../domain/workbench";
 import type {
+  LiveProjectNotifyStamp,
   WorkspaceNotifyHooks,
   WorkspaceNotifyNotice,
-} from "./workspaceNotifyRefreshes";
+} from "../../domain/workspaceNotify";
 
-export type { WorkspaceNotifyHooks, WorkspaceNotifyNotice };
+import { createNotifyRefreshes } from "./workspaceNotifyRefreshes";
+import {
+  clearWorkspaceNotifySubscribersForTests,
+  getNotifyListingAdmissionState,
+  MAX_IN_FLIGHT_NOTIFY_INVALIDATIONS,
+  MAX_NOTIFY_LISTING_WAITERS,
+  MAX_NOTIFY_SEARCH_SUBSCRIBERS,
+  publishWorkspaceNotifySearch,
+  resetNotifyListingAdmission,
+  resetNotifyListingAdmissionForTests,
+} from "../../shared/state/workspaceNotifyBus";
+
+export {
+  getNotifyListingAdmissionState,
+  MAX_NOTIFY_LISTING_WAITERS,
+  MAX_NOTIFY_SEARCH_SUBSCRIBERS,
+  resetNotifyListingAdmission,
+};
 
 export const WORKSPACE_NOTIFY_EVENT = "workspace-notify-v2";
-/**
- * The native watcher sends at most this many notices in one event; equal to
- * `MAX_BATCH_NOTICES` in `src-tauri/src/workspace_notify/batch.rs`.
- */
-export const MAX_NOTIFY_BATCH_NOTICES = 256;
-export const MAX_IN_FLIGHT_NOTIFY_INVALIDATIONS = 8;
-export const MAX_NOTIFY_LISTING_WAITERS = 64;
-export const MAX_NOTIFY_SEARCH_SUBSCRIBERS = 8;
 
 export function isIgnoreRuleFile(relativePath: string): boolean {
   return /(?:^|\/)\.(?:git)?ignore$/i.test(relativePath);
@@ -31,6 +41,12 @@ export function workspaceNotifyBatchNotices(value: unknown): unknown[] {
     : [];
 }
 
+/**
+ * The native watcher sends at most this many notices in one event; equal to
+ * `MAX_BATCH_NOTICES` in `src-tauri/src/workspace_notify/batch.rs`.
+ */
+export const MAX_NOTIFY_BATCH_NOTICES = 256;
+
 const NOTICE_KEYS = [
   "projectId",
   "projectGeneration",
@@ -40,69 +56,12 @@ const NOTICE_KEYS = [
   "kind",
 ] as const;
 
-export interface LiveProjectNotifyStamp {
-  projectId: string;
-  projectGeneration: number;
-  transitionEpoch: number;
-  roots: Array<{ rootId: string }>;
-}
-
 interface BoundNotifySession {
   live: LiveProjectNotifyStamp;
   unlisten: () => void;
 }
 
-const searchSubscribers = new Set<(notice: WorkspaceNotifyNotice) => void>();
-const repositorySubscribers = new Set<
-  (notice: WorkspaceNotifyNotice) => void
->();
 let session: BoundNotifySession | null = null;
-let listingAdmission = 0;
-let listingAdmissionEpoch = 0;
-const listingAdmissionWaiters: Array<() => void> = [];
-
-export function getNotifyListingAdmissionState() {
-  return {
-    inFlight: listingAdmission,
-    waiting: listingAdmissionWaiters.length,
-  };
-}
-
-export async function acquireNotifyListingSlot(): Promise<boolean> {
-  const epoch = listingAdmissionEpoch;
-  if (listingAdmission < MAX_IN_FLIGHT_NOTIFY_INVALIDATIONS) {
-    listingAdmission += 1;
-    return epoch === listingAdmissionEpoch;
-  }
-  if (listingAdmissionWaiters.length >= MAX_NOTIFY_LISTING_WAITERS) {
-    return false;
-  }
-  await new Promise<void>((resolve) => {
-    listingAdmissionWaiters.push(resolve);
-  });
-  if (epoch !== listingAdmissionEpoch) {
-    return false;
-  }
-  if (listingAdmission >= MAX_IN_FLIGHT_NOTIFY_INVALIDATIONS) {
-    return false;
-  }
-  listingAdmission += 1;
-  return true;
-}
-
-export function releaseNotifyListingSlot(): void {
-  listingAdmission = Math.max(0, listingAdmission - 1);
-  const next = listingAdmissionWaiters.shift();
-  next?.();
-}
-
-export function resetNotifyListingAdmission(): void {
-  listingAdmissionEpoch += 1;
-  const pending = listingAdmissionWaiters.splice(0);
-  for (const resolve of pending) {
-    resolve();
-  }
-}
 
 const MAX_NOTICE_PATH_BYTES = 16 * 1024;
 /**
@@ -201,48 +160,9 @@ export function listingResourceForNotify(
   });
 }
 
-function subscribeBounded(
-  subscribers: Set<(notice: WorkspaceNotifyNotice) => void>,
-  listener: (notice: WorkspaceNotifyNotice) => void,
-): () => void {
-  if (subscribers.size >= MAX_NOTIFY_SEARCH_SUBSCRIBERS) {
-    return () => undefined;
-  }
-  subscribers.add(listener);
-  return () => {
-    subscribers.delete(listener);
-  };
-}
-
-export function subscribeWorkspaceNotifySearch(
-  listener: (notice: WorkspaceNotifyNotice) => void,
-): () => void {
-  return subscribeBounded(searchSubscribers, listener);
-}
-
-export function publishWorkspaceNotifySearch(
-  notice: WorkspaceNotifyNotice,
-): void {
-  if (notice.gitRelevant !== false) {
-    for (const listener of repositorySubscribers) listener(notice);
-  }
-  if (notice.kind === "repository") return;
-  for (const listener of searchSubscribers) {
-    listener(notice);
-  }
-}
-
-export function subscribeWorkspaceNotifyRepository(
-  listener: (notice: WorkspaceNotifyNotice) => void,
-): () => void {
-  return subscribeBounded(repositorySubscribers, listener);
-}
-
 export function resetWorkspaceNotifyComposeForTests(): void {
-  searchSubscribers.clear();
-  repositorySubscribers.clear();
-  resetNotifyListingAdmission();
-  listingAdmission = 0;
+  clearWorkspaceNotifySubscribersForTests();
+  resetNotifyListingAdmissionForTests();
 }
 
 function sameLiveStamp(
@@ -293,7 +213,6 @@ export async function syncLiveProjectWorkspaceNotify(
     session = null;
   }
   let bound: BoundNotifySession | null = null;
-  const { createNotifyRefreshes } = await import("./workspaceNotifyRefreshes");
   const refreshes = createNotifyRefreshes(
     hooks.invalidate,
     () => bound !== null && session === bound,

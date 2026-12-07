@@ -1,8 +1,8 @@
 import { useMemo, useRef, type ReactNode } from "react";
 
 import type { DiffLine, FileDiff } from "../../domain/workbench";
-import type { highlightCodeSource } from "../files/CodeMirrorEditorRuntime";
-import type { editorLanguageForPath } from "../files/editorLanguage";
+import type { highlightCodeSource } from "../files";
+import type { editorLanguageForPath } from "../files";
 import { alignSplitDiff, type SplitDiffRow } from "./alignSplitDiff";
 import {
   diffEmptyState,

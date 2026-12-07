@@ -18,15 +18,15 @@ import { errorMessage } from "../../domain/errors";
 import {
   CHAT_SEARCH_ALL_FOLDERS_ID,
   requestChatSearchInFolder,
-} from "../chatSearch/chatSearchScope";
-import { useAgentSettingsState } from "../settings/agentSettingsState";
+} from "../chatSearch";
+import { useAgentSettingsState } from "../../shared/state/agentSettingsState";
 import type { WorkbenchWindowMode } from "../../shared/state/workbenchWindowMode";
-import { isDeletedOnDisk } from "../files/editorDisk";
+import { isDeletedOnDisk } from "../files";
 import {
   fileSurfaceCommandAvailable,
   runFileSurfaceCommand,
   type FileSurfaceCommand,
-} from "../files/fileSurfaceCommandBus";
+} from "../files";
 
 const runConflictAction = (
   action: (actions: typeof ConflictActions) => Promise<unknown>,

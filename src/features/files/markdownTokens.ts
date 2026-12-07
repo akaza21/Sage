@@ -14,16 +14,6 @@ import {
   MAX_MARKDOWN_LIST_DEPTH,
 } from "./markdownLimits";
 
-// The instance retains rules only: tokens, environments and source maps are per
-// invocation.
-const parser = new MarkdownIt({
-  html: false,
-  linkify: false,
-  typographer: false,
-  // Each list level owns a list and an item; admit their leaf paragraph.
-  maxNesting: MAX_MARKDOWN_LIST_DEPTH * 2 + 2,
-});
-
 // Five tokens per list item cover the character-sized item allowance, with
 // headroom for containers. Unwinding may add maxNesting closing tokens.
 const MAX_BLOCK_TOKENS = MAX_MARKDOWN_PREVIEW_BLOCK_CHARS * 6;
@@ -36,90 +26,109 @@ interface BlockBudget {
   truncated: boolean;
 }
 
-// Audited against markdown-it 15.0.3's distributed rules_block sources:
-// list/blockquote re-enter the guarded tokenizer; empty list items consult
-// its continuation chain below. code/fence/hr/reference emit one token,
-// heading/lheading/paragraph three. html_block is inactive (html: false).
-// Table alone emits many tokens without recursion: bound admission in the rule.
-parser.block.ruler.at("table", boundedTable, {
-  alt: ["paragraph", "reference"],
-});
+// The instance retains rules only: tokens, environments and source maps are per
+// invocation. Lazily constructed so importing from the files barrel stays pure.
+type MarkdownParser = InstanceType<typeof MarkdownIt>;
+let cachedParser: MarkdownParser | null = null;
 
-// Container recursion shares tokens and the environment. Check every level so
-// a single list cannot exhaust memory before the visible block allowance.
-parser.block.ruler.before(
-  "table",
-  "sage_blocks",
-  (state, _start, _end, silent) => {
-    // The list continuation chain also checks this budget between empty
-    // items, whose fast path never invokes the recursive block tokenizer.
-    // Return control to that tokenizer to flag exhaustion and skip the tail.
-    if (silent) return state.tokens.length >= MAX_BLOCK_TOKENS;
-    const budget = state.env.sageBlockBudget as BlockBudget;
-    for (; budget.cursor < state.tokens.length; budget.cursor++) {
-      const token = state.tokens[budget.cursor];
-      if (token.level === 0 && token.nesting >= 0) budget.count++;
+function getMarkdownParser(): MarkdownParser {
+  if (cachedParser) return cachedParser;
+  const parser = new MarkdownIt({
+    html: false,
+    linkify: false,
+    typographer: false,
+    // Each list level owns a list and an item; admit their leaf paragraph.
+    maxNesting: MAX_MARKDOWN_LIST_DEPTH * 2 + 2,
+  });
+
+  // Audited against markdown-it 15.0.3's distributed rules_block sources:
+  // list/blockquote re-enter the guarded tokenizer; empty list items consult
+  // its continuation chain below. code/fence/hr/reference emit one token,
+  // heading/lheading/paragraph three. html_block is inactive (html: false).
+  // Table alone emits many tokens without recursion: bound admission in the rule.
+  parser.block.ruler.at("table", boundedTable, {
+    alt: ["paragraph", "reference"],
+  });
+
+  // Container recursion shares tokens and the environment. Check every level so
+  // a single list cannot exhaust memory before the visible block allowance.
+  parser.block.ruler.before(
+    "table",
+    "sage_blocks",
+    (state, _start, _end, silent) => {
+      // The list continuation chain also checks this budget between empty
+      // items, whose fast path never invokes the recursive block tokenizer.
+      // Return control to that tokenizer to flag exhaustion and skip the tail.
+      if (silent) return state.tokens.length >= MAX_BLOCK_TOKENS;
+      const budget = state.env.sageBlockBudget as BlockBudget;
+      for (; budget.cursor < state.tokens.length; budget.cursor++) {
+        const token = state.tokens[budget.cursor];
+        if (token.level === 0 && token.nesting >= 0) budget.count++;
+      }
+      if (
+        !budget.exhausted &&
+        state.tokens.length < MAX_BLOCK_TOKENS &&
+        (state.level !== 0 || budget.count < budget.limit)
+      )
+        return false;
+      budget.exhausted = budget.truncated = true;
+      // Let markdown-it emit container closers while unwinding. The sticky env
+      // flag also stops enclosing tokenizers after a quote restores lineMax.
+      state.line = state.lineMax;
+      return true;
+    },
+    { alt: ["list"] },
+  );
+
+  // markdown-it owns block classification, never HTML rendering.
+  parser.core.ruler.disable([
+    "inline",
+    "linkify",
+    "replacements",
+    "smartquotes",
+    "text_join",
+  ]);
+  parser.core.ruler.after("block", "sage_tasks", ({ tokens }) => {
+    for (let i = 0; i < tokens.length - 2; i++) {
+      if (
+        tokens[i].type !== "list_item_open" ||
+        tokens[i + 1].type !== "paragraph_open" ||
+        tokens[i + 2].type !== "inline"
+      )
+        continue;
+      const task = /^\[([ xX])\][ \t\n]+(?=\S)/u.exec(tokens[i + 2].content);
+      if (!task) continue;
+      tokens[i].meta = { checked: task[1] !== " " };
+      tokens[i + 2].content = tokens[i + 2].content.slice(task[0].length);
     }
-    if (
-      !budget.exhausted &&
-      state.tokens.length < MAX_BLOCK_TOKENS &&
-      (state.level !== 0 || budget.count < budget.limit)
-    )
-      return false;
-    budget.exhausted = budget.truncated = true;
-    // Let markdown-it emit container closers while unwinding. The sticky env
-    // flag also stops enclosing tokenizers after a quote restores lineMax.
-    state.line = state.lineMax;
-    return true;
-  },
-  { alt: ["list"] },
-);
+  });
 
-// markdown-it owns block classification, never HTML rendering.
-parser.core.ruler.disable([
-  "inline",
-  "linkify",
-  "replacements",
-  "smartquotes",
-  "text_join",
-]);
-parser.core.ruler.after("block", "sage_tasks", ({ tokens }) => {
-  for (let i = 0; i < tokens.length - 2; i++) {
-    if (
-      tokens[i].type !== "list_item_open" ||
-      tokens[i + 1].type !== "paragraph_open" ||
-      tokens[i + 2].type !== "inline"
-    )
-      continue;
-    const task = /^\[([ xX])\][ \t\n]+(?=\S)/u.exec(tokens[i + 2].content);
-    if (!task) continue;
-    tokens[i].meta = { checked: task[1] !== " " };
-    tokens[i + 2].content = tokens[i + 2].content.slice(task[0].length);
-  }
-});
+  // At the visible depth cap, keep further container syntax as literal paragraph
+  // content. Run before blockquotes as well as lists so maxNesting cannot discard
+  // their leaf text before this fallback gets a chance to preserve it.
+  parser.block.ruler.before(
+    "blockquote",
+    "sage_depth",
+    (state, start, _end, silent) => {
+      if (state.level < MAX_MARKDOWN_LIST_DEPTH * 2) return false;
+      if (silent) return true;
+      const content = state
+        .getLines(start, start + 1, state.blkIndent, false)
+        .trim();
+      const open = state.push("paragraph_open", "p", 1);
+      open.map = [start, start + 1];
+      const token = state.push("inline", "", 0);
+      token.content = content;
+      token.map = [start, start + 1];
+      state.push("paragraph_close", "p", -1);
+      state.line = start + 1;
+      return true;
+    },
+  );
 
-// At the visible depth cap, keep further container syntax as literal paragraph
-// content. Run before blockquotes as well as lists so maxNesting cannot discard
-// their leaf text before this fallback gets a chance to preserve it.
-parser.block.ruler.before(
-  "blockquote",
-  "sage_depth",
-  (state, start, _end, silent) => {
-    if (state.level < MAX_MARKDOWN_LIST_DEPTH * 2) return false;
-    if (silent) return true;
-    const content = state
-      .getLines(start, start + 1, state.blkIndent, false)
-      .trim();
-    const open = state.push("paragraph_open", "p", 1);
-    open.map = [start, start + 1];
-    const token = state.push("inline", "", 0);
-    token.content = content;
-    token.map = [start, start + 1];
-    state.push("paragraph_close", "p", -1);
-    state.line = start + 1;
-    return true;
-  },
-);
+  cachedParser = parser;
+  return parser;
+}
 
 // Weak keys let unmounted documents and their offsets be collected together.
 const positions = new WeakMap<
@@ -141,7 +150,7 @@ export function parseMarkdownTokens(
     truncated: false,
   };
   const env = { sageBlockBudget, sageTableTruncated: false };
-  const tokens = parser.parse(source, env);
+  const tokens = getMarkdownParser().parse(source, env);
   return {
     tokens,
     truncated: sageBlockBudget.truncated || env.sageTableTruncated,

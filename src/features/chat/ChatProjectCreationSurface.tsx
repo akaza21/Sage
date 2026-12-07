@@ -1,6 +1,6 @@
 import { useWorkbenchStore } from "../../app/store";
 import { CreateProjectDialog } from "./CreateProjectDialog";
-import type { NewChatDraft } from "../../app/newChatDraftSlice";
+import type { NewChatDraft } from "./state/newChatDraftSlice";
 import type { ProjectLayoutRequest } from "../../domain/workbench";
 import type { ChatComposerDraft } from "../../domain/chatOwnership";
 

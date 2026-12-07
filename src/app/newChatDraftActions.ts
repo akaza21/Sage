@@ -6,7 +6,7 @@ import {
 import { chatAccessDraftPort } from "./chatAccessDraftPort";
 import { openNewChatDraft, selectDraftHarness } from "./newChatDraftNavigation";
 import { liveDraftCreation } from "./newChatDraftState";
-import type { NewChatDraft, NewChatDraftSlice } from "./storeSliceTypes";
+import type { NewChatDraft, NewChatDraftSlice } from "./storeTypes";
 import type { WorkbenchState } from "./storeTypes";
 
 /** Loaded before the first draft opens; its mutations then run synchronously. */

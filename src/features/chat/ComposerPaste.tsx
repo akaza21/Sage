@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { useWorkbenchStore } from "../../app/store";
+import { useChatSlice } from "./state/selectors";
 import { isTauriRuntime } from "../../ports/nativeInvoke";
 import {
   heldInputMessage,
@@ -67,7 +67,7 @@ export function ComposerPaste({
   );
   // The draft's slot is named by its token: a new or retargeted draft reads
   // its own, empty slot.
-  const draftToken = useWorkbenchStore((state) =>
+  const draftToken = useChatSlice((state) =>
     draft ? state.newChatDraft?.fileToken : undefined,
   );
   const owner = useMemo<StagedOwner>(() => {

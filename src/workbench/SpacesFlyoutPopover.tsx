@@ -3,7 +3,7 @@ import { Globe, Plus } from "../ui/leanIcons";
 import { PinOff } from "../ui/leanIconNodesLazy";
 import { MenuPopover } from "../ui/MenuPopover";
 import { usePinnedAppsStore } from "../app/pinnedAppsStore";
-import { BrowserFavicon } from "../features/browser/browserFavicon";
+import { BrowserFavicon } from "../ui/browserFavicon";
 import type {
   PinnedAppScope,
   PinnedAppView,

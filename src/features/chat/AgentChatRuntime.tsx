@@ -4,7 +4,7 @@ import { ChatQueueOwner } from "./ChatQueueOwner";
 import { AcpProjectionOwnerContext } from "./acp/AcpProjectionOwnerContext";
 import { useAcpChatProjection } from "./acp/useAcpChatProjection";
 import { useAgentChatFocus } from "../../app/agentChatOwner";
-import { useAgentSettingsState } from "../settings/agentSettingsState";
+import { useAgentSettingsState } from "../../shared/state/agentSettingsState";
 import { useDocumentVisible } from "../../ui/useDocumentVisible";
 
 function ChatProjectionOwner({

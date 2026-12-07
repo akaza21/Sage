@@ -4,12 +4,16 @@ import { browserLiveTabs } from "../../ports/nativeBrowserPort";
 import { browserHistory } from "../../ports/nativeBrowserHistoryPort";
 import { isTauriRuntime } from "../../ports/nativeInvoke";
 import { errorMessage } from "../../domain/errors";
-import { BrowserClearData } from "../browser/BrowserClearData";
-import { useBrowserDownloads } from "../browser/useBrowserDownloads";
+import {
+  BrowserClearData,
+  BrowserSitePermissionsGroup,
+  LiveTabSitePermissions,
+  useBrowserDownloads,
+} from "../browser";
+import type { BrowserDownloadsPanelChunk } from "../browser";
+import { featureLoaders } from "../../shared/state/featureAdapters";
 import { Notice } from "../../ui/Notice";
 import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";
-import { LiveTabSitePermissions } from "../browser/BrowserSitePermissions";
-import { BrowserSitePermissionsGroup } from "../browser/BrowserSiteSettings";
 import { useAgentSettingsState } from "./agentSettingsState";
 import { SettingsRow } from "./SettingsRow";
 
@@ -17,7 +21,8 @@ const loadSettingsBrowserPage = () => import("./SettingsBrowserPage");
 
 const generalPreferences = new Set(["browser.showFullUrl"]);
 
-const loadDownloadsPanel = () => import("../browser/BrowserDownloadsPanel");
+const loadDownloadsPanel = () =>
+  featureLoaders.downloads() as Promise<BrowserDownloadsPanelChunk>;
 
 function LiveTabDownloads({ tabId }: { tabId: string }) {
   const downloads = useBrowserDownloads(tabId);

@@ -4,7 +4,7 @@ import {
   effectiveDraftChoice,
   UNCONFIRMED_CHAT_ERROR,
 } from "../../app/newChatDraftNavigation";
-import { draftOwnedChatId, type DraftImage } from "../../app/newChatDraftSlice";
+import { draftOwnedChatId, type DraftImage } from "./state/newChatDraftSlice";
 import { useWorkbenchStore } from "../../app/store";
 import { WorkbenchNewChatButton } from "../../shared/state/workbenchSlots";
 import { ChatHome } from "./ChatHome";

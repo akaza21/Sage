@@ -11,7 +11,7 @@ import { formatKeymapChords, keymapBinding } from "../../domain/keymapRegistry";
 import type { AgentTool } from "../../shared/state/agentToolsContext";
 import { MenuPopover } from "../../ui/MenuPopover";
 import type { BrowserSuggestedSites } from "./browserSuggestions";
-import { BrowserFavicon } from "./browserFavicon";
+import { BrowserFavicon } from "../../ui/browserFavicon";
 import "./BrowserNewTab.css";
 export { AgentToolHost } from "./AgentToolPanel";
 

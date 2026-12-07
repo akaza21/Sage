@@ -1,7 +1,7 @@
 import type { ResourceRef } from "../domain/workbench";
 import { sameResource } from "../domain/resourceIdentity";
 import { useEditorCaretStore } from "./editorCaretStore";
-import type { FileNavigationTarget } from "./fileNavigationSlice";
+import type { FileNavigationTarget } from "./storeTypes";
 import { hasCreateMoveOrTransition } from "./projectProjection";
 import { useWorkbenchStore } from "./store";
 

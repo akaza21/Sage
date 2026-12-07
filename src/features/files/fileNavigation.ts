@@ -9,78 +9,33 @@ interface FileNavigationLocation {
   selection: FileNavigationSelectionIntent;
 }
 
-function nextCodePointOffset(content: string, offset: number, limit: number) {
-  const value = content.codePointAt(offset);
-  return Math.min(
-    limit,
-    offset + (value !== undefined && value > 0xffff ? 2 : 1),
-  );
-}
+const cpStep = (s: string, i: number, lim: number) =>
+  Math.min(lim, i + ((s.codePointAt(i) ?? 0) > 0xffff ? 2 : 1));
 
-function advanceCodePoints(
-  content: string,
-  offset: number,
-  count: number,
-  limit: number,
-) {
-  let next = offset;
-  for (let index = 0; index < count && next < limit; index += 1) {
-    next = nextCodePointOffset(content, next, limit);
-  }
+function advanceCodePoints(s: string, i: number, count: number, lim: number) {
+  let next = i;
+  for (let n = 0; n < count && next < lim; n += 1) next = cpStep(s, next, lim);
   return next;
-}
-
-function codePointCount(value: string) {
-  let count = 0;
-  for (const _character of value) count += 1;
-  return count;
-}
-
-function matchedEnd(
-  content: string,
-  start: number,
-  lineEnd: number,
-  match: Extract<FileNavigationSelectionIntent, { kind: "match" }>,
-) {
-  const { query, caseSensitive } = match;
-  if (caseSensitive && content.startsWith(query, start)) {
-    return Math.min(lineEnd, start + query.length);
-  }
-  if (!caseSensitive) {
-    const foldedQuery = query.toLowerCase();
-    let folded = "";
-    let end = start;
-    while (end < lineEnd && folded.length < foldedQuery.length) {
-      const next = nextCodePointOffset(content, end, lineEnd);
-      folded += content.slice(end, next).toLowerCase();
-      end = next;
-    }
-    if (folded.startsWith(foldedQuery)) return end;
-  }
-  return advanceCodePoints(content, start, codePointCount(query), lineEnd);
 }
 
 export function fileNavigationSelection(
   content: string,
   location: FileNavigationLocation,
 ) {
-  const contentLimit = Math.min(content.length, MAX_EDITABLE_CONTENT_BYTES);
+  const limit = Math.min(content.length, MAX_EDITABLE_CONTENT_BYTES);
   let lineStart = 0;
-  let currentLine = 1;
   for (
-    let offset = 0;
-    offset < contentLimit && currentLine < location.lineNumber;
+    let offset = 0, line = 1;
+    offset < limit && line < location.lineNumber;
     offset += 1
   ) {
     if (content.charCodeAt(offset) === 0x0a) {
       lineStart = offset + 1;
-      currentLine += 1;
+      line += 1;
     }
   }
   let lineEnd = lineStart;
-  while (lineEnd < contentLimit && content.charCodeAt(lineEnd) !== 0x0a) {
-    lineEnd += 1;
-  }
+  while (lineEnd < limit && content.charCodeAt(lineEnd) !== 0x0a) lineEnd += 1;
   if (lineEnd > lineStart && content.charCodeAt(lineEnd - 1) === 0x0d) {
     lineEnd -= 1;
   }
@@ -90,11 +45,24 @@ export function fileNavigationSelection(
     location.columnNumber - 1,
     lineEnd,
   );
-  if (location.selection.kind === "caret") {
-    return { start, end: start };
+  if (location.selection.kind === "caret") return { start, end: start };
+  const { query, caseSensitive } = location.selection;
+  if (caseSensitive && content.startsWith(query, start)) {
+    return { start, end: Math.min(lineEnd, start + query.length) };
+  }
+  if (!caseSensitive) {
+    const target = query.toLowerCase();
+    let folded = "";
+    let end = start;
+    while (end < lineEnd && folded.length < target.length) {
+      const next = cpStep(content, end, lineEnd);
+      folded += content.slice(end, next).toLowerCase();
+      end = next;
+    }
+    if (folded.startsWith(target)) return { start, end };
   }
   return {
     start,
-    end: matchedEnd(content, start, lineEnd, location.selection),
+    end: advanceCodePoints(content, start, [...query].length, lineEnd),
   };
 }

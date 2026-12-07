@@ -2,7 +2,7 @@ import { useRef, useState, type FormEvent, type RefObject } from "react";
 import { MAX_CHAT_COMPOSER_BYTES } from "../../domain/chatOwnership";
 import { utf8ByteLength } from "../../domain/text";
 import { Check, Copy, MessageSquarePlus } from "../../ui/leanIcons";
-import { LazyFieldMic } from "../chat/voice/LazyFieldMic";
+import { LazyFieldMic } from "../../ui/LazyFieldMic";
 import { copyArtifactText } from "./artifactActions";
 import { MAX_ARTIFACT_ANNOTATION_COMMENT_BYTES } from "./types";
 

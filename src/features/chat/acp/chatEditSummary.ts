@@ -6,6 +6,8 @@ import {
   type AgentEditSummaryChange,
   type AgentEditSummaryProjection,
 } from "./agentEditSummary";
+
+export { projectAgentEditSummary };
 import { terminalItemLifecycles } from "./statusSemantics";
 import type { TurnWorkspaceChange } from "./turnWorkspaceChanges";
 

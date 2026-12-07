@@ -2,7 +2,7 @@ import { Text } from "@codemirror/state";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ResourceRef, WorkbenchTab } from "../domain/workbench";
-import type { FileLocationNavigationRequest } from "./fileNavigationSlice";
+import type { FileLocationNavigationRequest } from "../features/files/state/types";
 import { useEditorCaretStore } from "./editorCaretStore";
 import {
   MAX_EDITOR_PLACES,

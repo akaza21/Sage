@@ -1,7 +1,7 @@
 import { useId, useRef, useState } from "react";
 import "./fork-chat.css";
 import { acpProjectionStoreFor } from "../../app/acpProjectionRegistry";
-import { useWorkbenchStore } from "../../app/store";
+import { getChatSlice } from "./state/selectors";
 import { getGoalChatPage } from "../../services/acpGoalDesktop";
 import { ModalDialog } from "../../ui/ModalDialog";
 import { FileRewindPreview, useFileRewindPreview } from "./FileRewindPreview";
@@ -31,7 +31,7 @@ export function RewindChatDialog({
     pending.current = true;
     setLast(withFiles);
     const context = currentContext(chatId);
-    const owner = useWorkbenchStore.getState().captureChatOwnership(chatId);
+    const owner = getChatSlice().captureChatOwnership(chatId);
     try {
       if (
         !(await run(
@@ -47,7 +47,7 @@ export function RewindChatDialog({
         if (withFiles) setAsked((count) => count + 1);
         return;
       }
-      if (owner) useWorkbenchStore.getState().setChatComposer(owner, text);
+      if (owner) getChatSlice().setChatComposer(owner, text);
       if (context) {
         const refreshed = await getGoalChatPage({
           ...context.scope,

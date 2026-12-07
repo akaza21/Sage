@@ -21,7 +21,7 @@ import {
 import type * as MatcherModule from "../../domain/pathGlobMatcher";
 import type { ProjectRootSummary, ResourceRef } from "../../domain/workbench";
 import type { PopoverPoint } from "../../ui/pointerPopoverPosition";
-import { useRootGitDecorations } from "../git/useRootGitDecorations";
+import { useRootGitDecorations } from "../git";
 import { ExplorerActions } from "./ExplorerActions";
 import {
   ExplorerContextMenuContext,

@@ -1,12 +1,12 @@
-import { useWorkbenchStore } from "../../app/store";
+import { getHarnessSlice } from "./state/selectors";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 
 async function syncHarnessInventory(
   kind: "refreshHarnesses" | "listHarnesses",
 ): Promise<void> {
-  const initialInventory = useWorkbenchStore.getState().harnesses;
+  const initialInventory = getHarnessSlice().harnesses;
   const inventory = await getWorkbenchPorts().agent[kind]();
-  const current = useWorkbenchStore.getState();
+  const current = getHarnessSlice();
   if (current.harnesses === initialInventory)
     await current.applyHarnessDiscovery(inventory);
 }

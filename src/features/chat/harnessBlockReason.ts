@@ -1,4 +1,4 @@
-import type { HarnessDiscoveryPhase } from "../../app/harnessSlice";
+import type { HarnessDiscoveryPhase } from "../harness";
 import {
   harnessUnavailableReason,
   type HarnessDefinition,

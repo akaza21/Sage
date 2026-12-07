@@ -1,4 +1,7 @@
-import type { ChatRowAction, ChatRowError } from "../app/chatArchiveSlice";
+import type {
+  ChatRowAction,
+  ChatRowError,
+} from "../features/chat/state/chatArchiveSlice";
 import { useWorkbenchStore } from "../app/store";
 import { Notice } from "../ui/Notice";
 import { chatRowErrorId } from "./chatRowError";

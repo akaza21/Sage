@@ -1,5 +1,5 @@
 import { useState, useSyncExternalStore } from "react";
-import { useWorkbenchStore } from "../../app/store";
+import { getHarnessSlice, useHarnessSlice } from "./state/selectors";
 import type { HarnessDefinition } from "../../domain/harness";
 import {
   harnessSignInChecking,
@@ -26,10 +26,10 @@ export function HarnessLoginAction({
 }) {
   const [wait, setWait] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const checkRequirement = useWorkbenchStore(() =>
+  const checkRequirement = useHarnessSlice(() =>
     check ? signInProvider(harness.id)?.refreshRequirement : null,
   );
-  const canCancel = useWorkbenchStore(
+  const canCancel = useHarnessSlice(
     (state) =>
       menuItem && state.pendingHarnessSignIn?.bindingId === harness.bindingId,
   );
@@ -68,7 +68,7 @@ export function HarnessLoginAction({
           setError(null);
           setWait(canCancel ? 2 : 1);
           const work = canCancel
-            ? useWorkbenchStore.getState().cancelHarnessSignIn()
+            ? getHarnessSlice().cancelHarnessSignIn()
             : check
               ? refreshHarnessSignIn(harness.id).then((s) => {
                   if (s !== "signedIn" && s !== "signedOut") throw new Error(s);

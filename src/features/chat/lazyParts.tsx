@@ -1,16 +1,16 @@
 import { lazyParts } from "../../ui/lazyPartsFactory";
-import type * as HarnessNoticeChunk from "./HarnessDiscoveryNotice";
 import type { ComponentProps } from "react";
 import type * as PermissionPromptChunk from "./acp/PermissionPrompt";
 import type * as UserInputChunk from "./acp/UserInputPrompt";
 import type * as TranscriptChunk from "./TranscriptInteractions";
-import type * as ChatSearchChunk from "../chatSearch/ChatSearchControl";
+import type { ChatSearchChunk } from "../chatSearch";
+import { featureLoaders } from "../../shared/state/featureAdapters";
 import type * as HandoffChunk from "./ChatHandoffDialog";
 import type * as LegacyTranscriptChunk from "./ChatLegacyTranscript";
 import type * as QueuedChunk from "./ComposerQueuedPrompts";
 import type * as GoalChunk from "./BoundChatGoalControl";
 import type * as AttachmentsChunk from "./ComposerAttachments";
-import type * as HarnessSignInChunk from "../harness/HarnessSignInStatus";
+import type { HarnessSignInChunk } from "../harness";
 import type * as ImportChunk from "./ImportedHistory";
 
 export { lazyParts };
@@ -31,11 +31,11 @@ export const ApprovalPart = lazyParts<typeof PermissionPromptChunk>(
 export const QuestionPart = lazyParts<typeof UserInputChunk>(
   () => import("./acp/UserInputPrompt"),
 );
-export const HarnessSignInPart = lazyParts<typeof HarnessSignInChunk>(
-  () => import("../harness/HarnessSignInStatus"),
+export const HarnessSignInPart = lazyParts<HarnessSignInChunk>(
+  () => featureLoaders.signIn() as Promise<HarnessSignInChunk>,
 );
-export const ChatSearchPart = lazyParts<typeof ChatSearchChunk>(
-  () => import("../chatSearch/ChatSearchControl"),
+export const ChatSearchPart = lazyParts<ChatSearchChunk>(
+  () => featureLoaders.chatSearch() as Promise<ChatSearchChunk>,
 );
 export const QueuedPart = lazyParts<typeof QueuedChunk>(
   () => import("./ComposerQueuedPrompts"),
@@ -48,15 +48,7 @@ export function QueuedRows(
   ) : null;
 }
 
-export const HarnessNoticePart = lazyParts<typeof HarnessNoticeChunk>(
-  () => import("./HarnessDiscoveryNotice"),
-);
-
-export function LazyHarnessNotice(
-  props: ComponentProps<typeof HarnessNoticeChunk.HarnessDiscoveryNotice>,
-) {
-  return <HarnessNoticePart part="HarnessDiscoveryNotice" {...props} />;
-}
+export { HarnessNoticePart, LazyHarnessNotice } from "./LazyHarnessNotice";
 
 export const LegacyTranscriptPart = lazyParts<typeof LegacyTranscriptChunk>(
   () => import("./ChatLegacyTranscript"),

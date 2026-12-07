@@ -1,12 +1,12 @@
 import { chatAccessDraftPort } from "../../app/chatAccessDraftPort";
-import { useWorkbenchStore } from "../../app/store";
-import type { DraftImage } from "../../app/newChatDraftSlice";
+import { getChatSlice } from "./state/selectors";
+import type { DraftImage } from "./state/newChatDraftSlice";
 import {
   attachedContextKey,
   MAX_PROMPT_IMAGES,
 } from "../../domain/attachedContext";
 
-const draftOf = () => useWorkbenchStore.getState().newChatDraft;
+const draftOf = () => getChatSlice().newChatDraft;
 
 /**
  * Loaded only once a new-chat draft takes its first image, or sends with one.
@@ -28,7 +28,7 @@ export function addDraftImages(draftId: object, files: readonly File[]) {
     label: file.name.slice(0, 80),
     file,
   }));
-  useWorkbenchStore.getState().updateNewChatDraft({
+  getChatSlice().updateNewChatDraft({
     images: [...(draftOf()?.images ?? []), ...added].slice(
       0,
       MAX_PROMPT_IMAGES,
@@ -43,7 +43,7 @@ async function sizeDraftImages(draftId: object, added: readonly DraftImage[]) {
     const bitmap = await createImageBitmap(image.file).catch(() => null);
     const current = draftOf();
     if (bitmap && current?.id === draftId && current.images?.includes(image))
-      useWorkbenchStore.getState().updateNewChatDraft({
+      getChatSlice().updateNewChatDraft({
         images: current.images.map((held) =>
           held === image
             ? { ...image, width: bitmap.width, height: bitmap.height }
@@ -68,13 +68,12 @@ let undo = () => {};
 async function uploadDraftImages(chatId?: string) {
   if (!chatId) return undo();
   const { uploadChatImages, removeChatImage } = await transfer;
-  const { newChatDraft: draft, captureChatOwnership } =
-    useWorkbenchStore.getState();
+  const { newChatDraft: draft, captureChatOwnership } = getChatSlice();
   // Without ownership the handoff's own check refuses the chat.
   const intent = captureChatOwnership(chatId, draft?.id);
   if (!intent) return;
   undo = () => {
-    const now = useWorkbenchStore.getState();
+    const now = getChatSlice();
     for (const context of now.chatUiById[chatId]?.attachedContext ?? [])
       if (context.kind === "image") {
         now.detachChatContext(intent, attachedContextKey(context));

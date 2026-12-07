@@ -1,5 +1,5 @@
-import { markdownTextTail } from "../../files/markdownTextLocations";
-import type { MarkdownPreviewDocument } from "../../files/markdownPreview";
+import { markdownTextTail } from "../../files";
+import type { MarkdownPreviewDocument } from "../../files";
 
 // `runs`: oldest-first lengths of appended runs forming a contiguous suffix.
 export type StreamRuns = {

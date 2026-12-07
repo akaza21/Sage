@@ -4,7 +4,7 @@ import { useWorkbenchStore } from "../app/store";
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
 import { resetBrowserDesktopForTests } from "../../tests/ui/simulator/browserDesktop";
 import { settleLazyModules } from "../test/settleLazyModules";
-import { useAgentSettingsState } from "../features/settings/agentSettingsState";
+import { useAgentSettingsState } from "../shared/state/agentSettingsState";
 import { Workbench } from "./Workbench";
 import { LeftSidebar } from "./LeftSidebar";
 import { AgentCollapsedNavigation } from "./AgentCollapsedNavigation";
