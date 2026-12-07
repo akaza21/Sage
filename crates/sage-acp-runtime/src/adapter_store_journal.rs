@@ -20,7 +20,7 @@ mod terminal_reason;
 use crate::adapter_pump::TurnScope;
 use command::build_command;
 #[cfg(test)]
-use command::{digest, scope_heap_bytes};
+use command::{digest, scope_heap_bytes, verify_count};
 #[cfg(test)]
 use sage_core::limits::LIMITS;
 

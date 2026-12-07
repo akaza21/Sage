@@ -149,6 +149,7 @@ fn pi_consecutive_turn_items_and_images_ingest_without_identity_conflicts() {
                     let mutation = apply_item_ingress(
                         &mut connection,
                         ItemIngressCommand {
+                            encoded_payload: None,
                             project_id: SageProjectId::parse("project-pi").unwrap(),
                             chat_id: SageChatId::parse("chat-pi").unwrap(),
                             session_id: id.session_id.clone(),

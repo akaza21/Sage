@@ -139,6 +139,7 @@ fn item_bound(id: &str, step: &Value) -> Value {
         let payload = payload_with_serialized_bytes(bytes as usize);
         let encoded = serde_json::to_string(&payload).unwrap();
         let command = ItemIngressCommand {
+            encoded_payload: None,
             project_id: SageProjectId::parse("project-a").unwrap(),
             chat_id: SageChatId::parse("chat-a").unwrap(),
             session_id: sage_acp_protocol::contract::SageAgentSessionId::parse("session-a")

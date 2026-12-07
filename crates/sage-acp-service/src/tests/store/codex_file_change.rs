@@ -94,6 +94,7 @@ fn persist_events(fixture: &mut Fixture, events: Vec<IncomingEvent>) {
             } => {
                 let encoded = serde_json::to_string(&payload).unwrap();
                 AdapterInboundEvent::Item(ItemIngressCommand {
+                    encoded_payload: None,
                     project_id: fixture.owner.project_id.clone(),
                     chat_id: fixture.owner.chat_id.clone(),
                     session_id: fixture.owner.session_id.clone(),

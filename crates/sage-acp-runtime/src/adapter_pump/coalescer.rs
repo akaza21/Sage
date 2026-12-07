@@ -9,7 +9,7 @@ use sage_core::limits::LIMITS;
 use super::{
     error::AdapterPumpError,
     events::DurableAdapterEvent,
-    payload::{finalize_event_payload, payload_measure},
+    payload::{finalize_event_payload, payload_encode},
 };
 
 pub(super) const FLUSH_INTERVAL_MILLIS: i64 = 50;
@@ -245,6 +245,7 @@ impl PendingIngress {
             tool_state,
             payload,
             payload_digest,
+            encoded_payload,
             ..
         } = &mut fact.event
         else {
@@ -265,9 +266,10 @@ impl PendingIngress {
         if prev.payload_bytes != fact.payload_bytes {
             return Ok(false);
         }
-        let measured = payload_measure(payload)?;
-        *payload_digest = measured.digest;
-        fact.exact_payload_bytes = Some(measured.bytes);
+        let encoded = payload_encode(payload)?;
+        *payload_digest = encoded.digest().to_owned();
+        fact.exact_payload_bytes = Some(encoded.len());
+        *encoded_payload = Some(encoded);
         Ok(prev.payload_digest == *payload_digest)
     }
 
@@ -379,6 +381,7 @@ mod tests {
         },
         intent::ExternalId,
     };
+    use sage_acp_store::store::EncodedItemPayload;
 
     fn text_fact(external_id: &str, text: &str, digest: &str) -> NormalizedFact {
         let payload = NormalizedPayload::Text {
@@ -400,10 +403,63 @@ mod tests {
                 tool_state: None,
                 payload,
                 payload_digest: digest.to_owned(),
+                encoded_payload: None,
                 now_millis: 100,
             },
             bytes,
         )
+    }
+
+    fn encoded_of(event: &DurableAdapterEvent) -> (&str, &EncodedItemPayload) {
+        let DurableAdapterEvent::Item {
+            payload_digest,
+            encoded_payload: Some(encoded),
+            ..
+        } = event
+        else {
+            panic!("flushed item must carry its encoded payload");
+        };
+        (payload_digest, encoded)
+    }
+
+    #[test]
+    fn flush_serializes_and_hashes_each_item_exactly_once() {
+        use super::super::payload::{payload_hash_count, reset_payload_hash_count};
+        reset_payload_hash_count();
+        let mut pending = PendingIngress::new();
+        let facts = (0..3)
+            .map(|idx| text_fact(&format!("once-{idx}"), &format!("body {idx}"), ""))
+            .collect();
+        pending.push(facts, 64, 1_000).unwrap();
+        assert_eq!(payload_hash_count(), 0);
+        let (events, _) = pending.take().unwrap();
+        assert_eq!(payload_hash_count(), 3);
+        for event in &events {
+            let (digest, encoded) = encoded_of(event);
+            let DurableAdapterEvent::Item { payload, .. } = event else {
+                unreachable!()
+            };
+            assert_eq!(digest, encoded.digest());
+            assert_eq!(encoded.json(), serde_json::to_string(payload).unwrap());
+        }
+
+        reset_payload_hash_count();
+        pending
+            .push(vec![text_fact("once-0", "body X", "")], 64, 1_100)
+            .unwrap();
+        assert_eq!(payload_hash_count(), 1);
+        let (events, _) = pending.take().unwrap();
+        assert_eq!(events.len(), 1);
+        let (digest, encoded) = encoded_of(&events[0]);
+        assert_eq!(digest, encoded.digest());
+        assert_eq!(payload_hash_count(), 1);
+
+        reset_payload_hash_count();
+        pending
+            .push(vec![text_fact("once-0", "body X", "")], 64, 1_200)
+            .unwrap();
+        assert!(pending.is_empty());
+        assert_eq!(payload_hash_count(), 1);
     }
 
     #[test]

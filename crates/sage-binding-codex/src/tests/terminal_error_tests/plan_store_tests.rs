@@ -119,6 +119,7 @@ fn apply(
             } => {
                 let payload_digest = hex_digest(&serde_json::to_vec(&payload).unwrap());
                 AdapterInboundEvent::Item(ItemIngressCommand {
+                    encoded_payload: None,
                     project_id: owner.project_id.clone(),
                     chat_id: owner.chat_id.clone(),
                     session_id: owner.session_id.clone(),

@@ -99,6 +99,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                         tool_state,
                         payload,
                         payload_digest: String::new(),
+                        encoded_payload: None,
                         now_millis,
                     },
                     payload_bytes,

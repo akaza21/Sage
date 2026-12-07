@@ -96,6 +96,7 @@ impl History {
             };
             let payload_digest = facts::hex_digest(&serde_json::to_vec(&payload).unwrap());
             events.push(AdapterInboundEvent::Item(ItemIngressCommand {
+                encoded_payload: None,
                 project_id: owner.project_id.clone(),
                 chat_id: owner.chat_id.clone(),
                 session_id: owner.session_id.clone(),

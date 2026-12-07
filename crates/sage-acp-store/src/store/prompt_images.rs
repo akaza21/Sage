@@ -38,6 +38,7 @@ pub(super) fn insert_user_images(
         // Usage and capacity reuse item ingress accounting; only the owner
         // fields of this command are read.
         let usage = ItemIngressCommand {
+            encoded_payload: None,
             project_id: command.project_id.clone(),
             chat_id: command.chat_id.clone(),
             session_id: command.session_id.clone(),

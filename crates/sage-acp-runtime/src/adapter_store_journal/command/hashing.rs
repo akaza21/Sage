@@ -4,6 +4,21 @@ use sha2::{Digest, Sha256};
 
 use sage_core::limits::LIMITS;
 
+#[cfg(test)]
+std::thread_local! {
+    static VERIFY_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn verify_count() -> usize {
+    VERIFY_COUNT.with(std::cell::Cell::get)
+}
+
+#[cfg(test)]
+pub(super) fn record_verify() {
+    VERIFY_COUNT.with(|count| count.set(count.get().saturating_add(1)));
+}
+
 #[derive(Default)]
 pub(super) struct CountingDigest {
     bytes: usize,

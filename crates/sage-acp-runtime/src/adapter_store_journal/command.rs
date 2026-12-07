@@ -14,6 +14,8 @@ mod permission;
 use bytes::owner_bytes;
 pub(super) use bytes::scope_heap_bytes;
 use hashing::CountingDigest;
+#[cfg(test)]
+pub(super) use hashing::verify_count;
 pub(super) use hashing::{digest, hex};
 
 pub(super) fn build_command(
@@ -90,8 +92,27 @@ fn event_bytes(
         DurableAdapterEvent::Item {
             scope,
             external_item_id,
+            payload_digest,
+            encoded_payload: Some(encoded),
+            ..
+        } => {
+            verify_scope(intent, scope)?;
+            if encoded.digest() != payload_digest
+                || encoded.len() > LIMITS.wire.normalized_item_bytes as usize
+            {
+                return Err(PumpJournalError::Rejected);
+            }
+            Ok(scope_heap_bytes(scope)
+                + external_item_id.as_str().len()
+                + payload_digest.len()
+                + encoded.len())
+        }
+        DurableAdapterEvent::Item {
+            scope,
+            external_item_id,
             payload,
             payload_digest,
+            encoded_payload: None,
             ..
         }
         | DurableAdapterEvent::RuntimePayload {
@@ -234,8 +255,10 @@ fn convert(event: DurableAdapterEvent) -> Result<AdapterInboundEvent, PumpJourna
             tool_state,
             payload,
             payload_digest,
+            encoded_payload,
             now_millis,
         } => AdapterInboundEvent::Item(ItemIngressCommand {
+            encoded_payload,
             project_id: scope.project_id,
             chat_id: scope.chat_id,
             session_id: scope.session_id,
@@ -336,6 +359,7 @@ fn convert(event: DurableAdapterEvent) -> Result<AdapterInboundEvent, PumpJourna
             payload_digest,
             now_millis,
         } => AdapterInboundEvent::Item(ItemIngressCommand {
+            encoded_payload: None,
             project_id: scope.project_id,
             chat_id: scope.chat_id,
             session_id: scope.session_id,
@@ -370,6 +394,8 @@ pub(super) fn verify_payload(
     payload: &NormalizedPayload,
     expected_digest: &str,
 ) -> Result<usize, PumpJournalError> {
+    #[cfg(test)]
+    hashing::record_verify();
     let mut sink = CountingDigest::default();
     serde_json::to_writer(&mut sink, payload).map_err(|_| PumpJournalError::Rejected)?;
     sink.matched(expected_digest)

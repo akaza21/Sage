@@ -59,6 +59,7 @@ pub(super) fn convert(
             provenance: activity.provenance,
             provenance_digest,
             item: ItemIngressCommand {
+                encoded_payload: None,
                 project_id: activity.scope.project_id,
                 chat_id: activity.scope.chat_id,
                 session_id: activity.scope.session_id,

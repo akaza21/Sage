@@ -122,7 +122,7 @@ pub fn load_chat_page(
 ) -> Result<crate::projection::AcpChatPage, StoreError> {
     load_chat_page_reserving(connection, project_id, chat_id, cursor, 0)
 }
-pub use item_ingress::ItemIngressCommand;
+pub use item_ingress::{EncodedItemPayload, ItemIngressCommand};
 pub use mutations::{StoreMutation, StoreMutationResult};
 pub(crate) use paging::{RecoveryCandidate, load_recovery_candidates};
 pub use request_terminal::apply_request_state;

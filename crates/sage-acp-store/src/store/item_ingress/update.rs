@@ -4,7 +4,7 @@ pub(super) fn update_existing(
     transaction: &Transaction<'_>,
     command: &ItemIngressCommand,
     existing: ExistingItem,
-    payload: String,
+    payload: &str,
     bytes: i64,
     file_revision: bool,
 ) -> Result<ItemIngressMutation, StoreError> {

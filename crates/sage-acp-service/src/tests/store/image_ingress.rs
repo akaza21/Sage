@@ -164,6 +164,7 @@ fn sqlite_image_ingress_rejects_payload_over_normalized_item_cap() {
 fn image_command(session_id: SageAgentSessionId, payload: NormalizedPayload) -> ItemIngressCommand {
     let payload_json = serde_json::to_string(&payload).unwrap();
     ItemIngressCommand {
+        encoded_payload: None,
         project_id: SageProjectId::parse("project-one").unwrap(),
         chat_id: SageChatId::parse("chat-one").unwrap(),
         session_id,

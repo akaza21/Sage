@@ -141,6 +141,7 @@ fn persist_diagnostic(
     apply_item_ingress(
         connection,
         ItemIngressCommand {
+            encoded_payload: None,
             project_id: SageProjectId::parse("project-a").unwrap(),
             chat_id: SageChatId::parse("chat-a").unwrap(),
             session_id: sage_acp_protocol::contract::SageAgentSessionId::parse("session-a")

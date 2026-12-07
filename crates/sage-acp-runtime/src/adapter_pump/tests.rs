@@ -2306,6 +2306,7 @@ fn normalized_fact(external: &str, payload: NormalizedPayload) -> NormalizedFact
             tool_state: None,
             payload,
             payload_digest: "digest".into(),
+            encoded_payload: None,
             now_millis: 0,
         },
         1,

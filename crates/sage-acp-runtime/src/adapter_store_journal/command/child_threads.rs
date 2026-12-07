@@ -48,6 +48,7 @@ pub(super) fn convert(event: DurableAdapterEvent) -> AdapterInboundEvent {
     };
     AdapterInboundEvent::ChildThreadItem {
         item: ItemIngressCommand {
+            encoded_payload: None,
             project_id: scope.project_id,
             chat_id: scope.chat_id,
             session_id: scope.session_id,

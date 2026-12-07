@@ -169,6 +169,7 @@ impl Fixture {
             );
             let external_item_id = ExternalId::new("external", "attachment-file").unwrap();
             let item = ItemIngressCommand {
+                encoded_payload: None,
                 project_id: project_id.clone(),
                 chat_id: chat_id.clone(),
                 session_id: session_id.clone(),
@@ -198,6 +199,7 @@ impl Fixture {
                 text: SafeText::new("text", "Durable answer text").unwrap(),
             };
             let answer_item = ItemIngressCommand {
+                encoded_payload: None,
                 project_id: project_id.clone(),
                 chat_id: chat_id.clone(),
                 session_id: session_id.clone(),
