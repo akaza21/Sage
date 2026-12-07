@@ -16,6 +16,12 @@ import { basename, resolve, dirname } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import {
+  RUNTIME_BUDGET_KEYS,
+  evaluateRuntimeBudgets,
+  loadRuntimeBudgets,
+  percentile,
+} from "./app-smoke.mjs";
 import { killProcessTree, portAccepts } from "./lib/app-smoke-server.mjs";
 import { processAlive } from "./lib/process-liveness.mjs";
 
@@ -482,3 +488,203 @@ test(
     assert.equal(run.code, 0);
   },
 );
+
+test("loadRuntimeBudgets reads all six smoke-enforced runtime keys from docs/performance/budgets.json", () => {
+  const raw = JSON.parse(
+    readFileSync(
+      resolve(repositoryRoot, "docs", "performance", "budgets.json"),
+      "utf8",
+    ),
+  );
+  const budgets = loadRuntimeBudgets();
+
+  assert.deepEqual(
+    Object.keys(budgets).sort(),
+    [...RUNTIME_BUDGET_KEYS].sort(),
+  );
+  for (const key of RUNTIME_BUDGET_KEYS) {
+    assert.equal(budgets[key], raw.runtime[key]);
+    assert.ok(typeof budgets[key] === "number" && budgets[key] > 0);
+  }
+});
+
+test("evaluateRuntimeBudgets passes within budget and fails over budget for every enforced key", () => {
+  const budgets = loadRuntimeBudgets();
+  const passing = {
+    backgroundHostRssSamplesMb: [30, 38, budgets.backgroundHostRssP95Mb],
+    idleWorkbenchRssSamplesMb: [120, 150, budgets.idleWorkbenchRssP95Mb],
+    activeLargeChatRssSamplesMb: [160, 200, budgets.activeLargeChatRssP95Mb],
+    idleCpuSamplesPercent: [0.1, 0.25, budgets.idleCpuSingleCorePercent],
+    warmWindowSamplesMs: [
+      400,
+      500,
+      budgets.warmWindowP50Ms,
+      1100,
+      budgets.warmWindowP95Ms,
+    ],
+  };
+
+  const passResult = evaluateRuntimeBudgets(passing, budgets, {
+    requireAll: true,
+  });
+  assert.equal(passResult.ok, true);
+  assert.deepEqual(passResult.violations, []);
+  assert.deepEqual(
+    Object.keys(passResult.checked).sort(),
+    [...RUNTIME_BUDGET_KEYS].sort(),
+  );
+  assert.equal(percentile([10, 20, 30, 40, 50], 0.5), 30);
+  assert.equal(percentile([10, 20, 30, 40, 50], 0.95), 50);
+
+  for (const key of RUNTIME_BUDGET_KEYS) {
+    const overBudget = {
+      backgroundHostRssP95Mb: budgets.backgroundHostRssP95Mb,
+      idleWorkbenchRssP95Mb: budgets.idleWorkbenchRssP95Mb,
+      activeLargeChatRssP95Mb: budgets.activeLargeChatRssP95Mb,
+      idleCpuSingleCorePercent: budgets.idleCpuSingleCorePercent,
+      warmWindowP50Ms: budgets.warmWindowP50Ms,
+      warmWindowP95Ms: budgets.warmWindowP95Ms,
+      [key]: Number((budgets[key] + 0.1).toFixed(2)),
+    };
+    const failResult = evaluateRuntimeBudgets(overBudget, budgets, {
+      requireAll: true,
+    });
+    assert.equal(failResult.ok, false, `expected ${key} over budget to fail`);
+    assert.equal(failResult.violations.length, 1);
+    assert.equal(failResult.violations[0].key, key);
+  }
+});
+
+test("app-smoke CLI exits 0 on within-budget metrics and 1 on over-budget metrics", async (t) => {
+  const budgets = loadRuntimeBudgets();
+  const scratch = mkdtempSync(resolve(tmpdir(), "sage-smoke-metrics-"));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+
+  const passingPath = resolve(scratch, "passing-metrics.json");
+  writeFileSync(
+    passingPath,
+    JSON.stringify({
+      backgroundHostRssP95Mb: budgets.backgroundHostRssP95Mb - 1,
+      idleWorkbenchRssP95Mb: budgets.idleWorkbenchRssP95Mb - 1,
+      activeLargeChatRssP95Mb: budgets.activeLargeChatRssP95Mb - 1,
+      idleCpuSingleCorePercent: budgets.idleCpuSingleCorePercent / 2,
+      warmWindowP50Ms: budgets.warmWindowP50Ms - 10,
+      warmWindowP95Ms: budgets.warmWindowP95Ms - 10,
+    }),
+  );
+  const passingRun = await runSmoke(t, [
+    `--metrics=${passingPath}`,
+    "--metrics-only",
+  ]);
+  assert.equal(passingRun.code, 0);
+  assert.equal(passingRun.summary.fatal, null);
+  assert.deepEqual(passingRun.summary.budgetViolations, []);
+
+  const failingPath = resolve(scratch, "failing-metrics.json");
+  writeFileSync(
+    failingPath,
+    JSON.stringify({
+      backgroundHostRssP95Mb: budgets.backgroundHostRssP95Mb + 5,
+      idleWorkbenchRssP95Mb: budgets.idleWorkbenchRssP95Mb + 10,
+      activeLargeChatRssP95Mb: budgets.activeLargeChatRssP95Mb + 15,
+      idleCpuSingleCorePercent: budgets.idleCpuSingleCorePercent + 0.5,
+      warmWindowP50Ms: budgets.warmWindowP50Ms + 50,
+      warmWindowP95Ms: budgets.warmWindowP95Ms + 100,
+    }),
+  );
+  const failingRun = await runSmoke(t, [
+    `--metrics=${failingPath}`,
+    "--metrics-only",
+  ]);
+  assert.equal(failingRun.code, 1);
+  assert.equal(failingRun.summary.fatal, null);
+  assert.deepEqual(
+    failingRun.summary.budgetViolations.map((entry) => entry.key).sort(),
+    [...RUNTIME_BUDGET_KEYS].sort(),
+  );
+});
+
+test("app-smoke CLI fails closed on malformed, empty, partial, missing, or omitted --metrics", async (t) => {
+  const budgets = loadRuntimeBudgets();
+  const scratch = mkdtempSync(resolve(tmpdir(), "sage-smoke-metrics-fail-"));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+
+  const noMetricsRun = await runSmoke(t, ["--metrics-only"]);
+  assert.equal(noMetricsRun.code, 1);
+  assert.match(
+    noMetricsRun.summary.fatal,
+    /--metrics-only requires --metrics/u,
+  );
+
+  const emptyFlagRun = await runSmoke(t, ["--metrics=", "--metrics-only"]);
+  assert.equal(emptyFlagRun.code, 1);
+  assert.match(emptyFlagRun.summary.fatal, /--metrics requires/u);
+
+  const missingFileRun = await runSmoke(t, [
+    `--metrics=${resolve(scratch, "does-not-exist.json")}`,
+    "--metrics-only",
+  ]);
+  assert.equal(missingFileRun.code, 1);
+  assert.equal(typeof missingFileRun.summary.fatal, "string");
+
+  const emptyFilePath = resolve(scratch, "empty-file.json");
+  writeFileSync(emptyFilePath, "   \n");
+  const emptyFileRun = await runSmoke(t, [
+    `--metrics=${emptyFilePath}`,
+    "--metrics-only",
+  ]);
+  assert.equal(emptyFileRun.code, 1);
+  assert.match(emptyFileRun.summary.fatal, /metrics file is empty/u);
+
+  const malformedPath = resolve(scratch, "malformed.json");
+  writeFileSync(malformedPath, "{not valid json");
+  const malformedRun = await runSmoke(t, [
+    `--metrics=${malformedPath}`,
+    "--metrics-only",
+  ]);
+  assert.equal(malformedRun.code, 1);
+  assert.equal(typeof malformedRun.summary.fatal, "string");
+
+  const arrayPath = resolve(scratch, "array.json");
+  writeFileSync(arrayPath, "[]");
+  const arrayRun = await runSmoke(t, [
+    `--metrics=${arrayPath}`,
+    "--metrics-only",
+  ]);
+  assert.equal(arrayRun.code, 1);
+  assert.match(arrayRun.summary.fatal, /non-null JSON object/u);
+
+  const emptyObjectPath = resolve(scratch, "empty-object.json");
+  writeFileSync(emptyObjectPath, "{}");
+  const emptyObjectRun = await runSmoke(t, [
+    `--metrics=${emptyObjectPath}`,
+    "--metrics-only",
+  ]);
+  assert.equal(emptyObjectRun.code, 1);
+  assert.equal(emptyObjectRun.summary.fatal, null);
+  assert.deepEqual(
+    emptyObjectRun.summary.budgetViolations.map((entry) => entry.key).sort(),
+    [...RUNTIME_BUDGET_KEYS].sort(),
+  );
+
+  const partialPath = resolve(scratch, "partial.json");
+  writeFileSync(
+    partialPath,
+    JSON.stringify({
+      backgroundHostRssP95Mb: budgets.backgroundHostRssP95Mb - 1,
+      warmWindowP50Ms: budgets.warmWindowP50Ms - 10,
+    }),
+  );
+  const partialRun = await runSmoke(t, [
+    `--metrics=${partialPath}`,
+    "--metrics-only",
+  ]);
+  assert.equal(partialRun.code, 1);
+  assert.equal(partialRun.summary.fatal, null);
+  assert.deepEqual(
+    partialRun.summary.budgetViolations.map((entry) => entry.key).sort(),
+    RUNTIME_BUDGET_KEYS.filter(
+      (key) => key !== "backgroundHostRssP95Mb" && key !== "warmWindowP50Ms",
+    ).sort(),
+  );
+});
