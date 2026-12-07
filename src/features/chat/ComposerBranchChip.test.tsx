@@ -10,46 +10,13 @@ import { useWorkbenchStore } from "../../app/store";
 import { desktop } from "../../services/desktop";
 import { registerWorkbenchSlots } from "../../shared/state/workbenchSlots";
 import { registerShellWorkbenchSlots } from "../../workbench/registerShellWorkbenchSlots";
+import { seedRepository } from "../../test/workbench";
 import { ComposerBranchChip } from "./ComposerBranchChip";
 
 afterEach(() => {
   registerShellWorkbenchSlots();
   useWorkbenchStore.setState(useWorkbenchStore.getInitialState(), true);
 });
-
-function seedRepository(store = useWorkbenchStore) {
-  store.setState({
-    project: {
-      id: "project-a",
-      name: "Alpha",
-      roots: [
-        {
-          id: "root-a",
-          name: "Alpha",
-          ordinal: 0,
-          availability: "available",
-          message: null,
-        },
-      ],
-    },
-    repositories: {
-      roots: [
-        {
-          rootId: "root-a",
-          state: "repository",
-          branch: "main",
-          branches: ["main", "topic"],
-          changes: [],
-          truncated: false,
-          elapsedMs: 1,
-          message: null,
-        },
-      ],
-      truncated: false,
-      elapsedMs: 1,
-    },
-  });
-}
 
 it("retries a rejected branch menu import from the trigger and opens the recovered menu", async () => {
   vi.spyOn(console, "error").mockImplementation(() => undefined);

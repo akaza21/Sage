@@ -31,6 +31,7 @@ import { TitleBar } from "./TitleBar";
 import { preloadSearchablePicker } from "../ui/searchablePickerLoad";
 import { useSideChatState } from "../shared/state/sideChatState";
 import { resetAgentChatHistory } from "./agentChatHistory";
+import { chatTab, tab } from "../test/factories";
 
 beforeAll(() => preloadSearchablePicker());
 
@@ -52,7 +53,6 @@ afterEach(() => {
   useTerminalDockStore.setState({ visible: false, ready: false, error: null });
   clearChatSearchFolderRequest();
   clearAcpProjectionRegistry();
-  vi.restoreAllMocks();
   useWorkbenchStore.setState(initialState, true);
 });
 
@@ -67,23 +67,13 @@ function seedChats() {
     ],
     project: { id: "project-a", name: "Workspace", roots: [] },
     tabs: [
-      {
-        id: "chat:b",
-        kind: "chat",
-        title: "Chat: Review",
-        position: 0,
-        pinned: false,
-        dirty: false,
-      },
-      {
+      chatTab("chat:b", { title: "Chat: Review" }),
+      tab({
         id: "file:app",
-        kind: "file",
         title: "app.ts",
         position: 1,
-        pinned: false,
-        dirty: false,
         resource: { rootId: "root-a", relativePath: "src/app.ts" },
-      },
+      }),
     ],
     activeTabId: "chat:b",
     sidebarOpen: false,
@@ -184,22 +174,8 @@ describe("TitleBar center chrome", () => {
     useWorkbenchStore.setState({
       tabs: [
         ...tabs,
-        {
-          id: "side-1",
-          kind: "chat",
-          title: "Side chat",
-          position: 2,
-          pinned: false,
-          dirty: false,
-        },
-        {
-          id: "chat:c",
-          kind: "chat",
-          title: "Chat: Other",
-          position: 3,
-          pinned: false,
-          dirty: false,
-        },
+        chatTab("side-1", { title: "Side chat", position: 2 }),
+        chatTab("chat:c", { title: "Chat: Other", position: 3 }),
       ],
     });
     useSideChatState.setState({
@@ -389,22 +365,8 @@ describe("TitleBar Editor mode routing and Agent return-to-chat", () => {
       phase: "ready",
       tabs: [
         ...state.tabs,
-        {
-          id: snapshotRef.chatId,
-          kind: "chat",
-          title: "Origin Chat",
-          position: 0,
-          pinned: false,
-          dirty: false,
-        },
-        {
-          id: "chat:other",
-          kind: "chat",
-          title: "Other Chat",
-          position: 1,
-          pinned: false,
-          dirty: false,
-        },
+        chatTab({ id: snapshotRef.chatId, title: "Origin Chat" }),
+        chatTab("chat:other", { title: "Other Chat", position: 1 }),
       ],
       activeTabId: snapshotRef.chatId,
     });

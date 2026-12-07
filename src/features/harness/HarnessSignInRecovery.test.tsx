@@ -20,6 +20,7 @@ import {
   reportHarnessSignInRequired,
   resetHarnessSignInForTest,
 } from "./harnessSignIn";
+import { harness } from "../../test/factories";
 
 let nativeTime = 100;
 
@@ -29,7 +30,6 @@ afterEach(() => {
   resetHarnessSignInForTest();
   clearMocks();
   useWorkbenchStore.setState(initial, true);
-  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
@@ -49,16 +49,13 @@ function install() {
       ],
     },
     harnesses: [
-      {
+      harness({
         id: "account",
         name: "Account harness",
         description: "",
-        source: "builtIn",
-        installState: "available",
-        transport: "acp",
         bindingId: "account-binding",
         accountModelDiscovery: true,
-      },
+      }),
     ],
     selectedHarnessId: "account",
     harnessDiscoveryPhase: "signInRequired",

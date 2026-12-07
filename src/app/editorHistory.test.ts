@@ -1,8 +1,9 @@
 import { Text } from "@codemirror/state";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { ResourceRef, WorkbenchTab } from "../domain/workbench";
+import type { ResourceRef } from "../domain/resource";
 import type { FileLocationNavigationRequest } from "../features/files/state/types";
+import { fileTab } from "../test/workbench";
 import { useEditorCaretStore } from "./editorCaretStore";
 import {
   MAX_EDITOR_PLACES,
@@ -27,18 +28,6 @@ const place = (resource: ResourceRef, line: number, column = 1) => ({
   line,
   column,
 });
-
-function fileTab(resource: ResourceRef): WorkbenchTab {
-  return {
-    id: `file:${resource.relativePath}`,
-    kind: "file",
-    title: resource.relativePath,
-    position: 0,
-    pinned: false,
-    dirty: false,
-    resource,
-  };
-}
 
 function showFile(resource: ResourceRef, phase = "ready") {
   useWorkbenchStore.setState({

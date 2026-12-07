@@ -12,6 +12,7 @@ import type { TextFile } from "../../domain/workbench";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { FileSurface } from "./FileSurface";
 import { MixedEolFileView } from "./MixedEolFileView";
+import { tab as makeTab } from "../../test/factories";
 
 const initial = useWorkbenchStore.getState();
 
@@ -171,15 +172,7 @@ afterEach(() => {
 
 it("falls back from the native mixed-EOL refusal at the shared File surface", async () => {
   const resource = { rootId: "root", relativePath: "mixed.txt" };
-  const tab = {
-    id: "file:mixed",
-    kind: "file" as const,
-    title: "mixed.txt",
-    position: 0,
-    pinned: false,
-    dirty: false,
-    resource,
-  };
+  const tab = makeTab({ id: "file:mixed", title: "mixed.txt", resource });
   vi.spyOn(getWorkbenchPorts().editor, "readTextFile").mockResolvedValue({
     resource,
     content: "a\r\nb\n",

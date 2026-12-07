@@ -4,6 +4,7 @@ import { settleLazyModules } from "../../test/settleLazyModules";
 import { useWorkbenchStore } from "../../app/store";
 import { ChatHarnessControls } from "../chat/ChatHarnessControls";
 import { ChatModelPicker } from "../chat/ChatModelPicker";
+import { harness } from "../../test/factories";
 
 vi.mock("../../ports/desktopRuntime", () => ({ isTauriRuntime: () => true }));
 vi.mock("../../services/acpDesktop", () => ({
@@ -45,36 +46,26 @@ it("keeps model choices free of harness sign-in status", () => {
 it("shows harness choices and availability without sign-in text or actions", async () => {
   useWorkbenchStore.setState({
     harnesses: [
-      {
+      harness({
         id: "claude-code",
         name: "Claude Code",
         description: "",
-        source: "builtIn",
-        installState: "available",
-        transport: "acp",
         bindingId: "claude",
-        accountModelDiscovery: false,
-      },
-      {
+      }),
+      harness({
         id: "codex",
         name: "Codex",
         description: "",
-        source: "builtIn",
-        installState: "available",
-        transport: "acp",
         bindingId: "account",
         accountModelDiscovery: true,
-      },
-      {
+      }),
+      harness({
         id: "pi",
         name: "Pi",
         description: "",
-        source: "builtIn",
         installState: "notInstalled",
-        transport: "acp",
         bindingId: null,
-        accountModelDiscovery: false,
-      },
+      }),
     ],
     selectedHarnessId: "codex",
     harnessAccount: "signedOut",

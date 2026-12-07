@@ -5,18 +5,16 @@ import {
   rememberSignInEvidence,
 } from "../services/acpHarnessDesktop";
 import { draftHarness, newChatDefaultHarness } from "./newChatDraftNavigation";
+import { harness as makeHarness } from "../test/factories";
 
 const harness = (
   id: string,
   installState: HarnessDefinition["installState"] = "available",
 ) =>
-  ({
+  makeHarness({
     id,
     name: id,
     description: "",
-    source: "builtIn",
-    accountModelDiscovery: false,
-    transport: "acp",
     installState,
     bindingId: installState === "available" ? `${id}-binding` : null,
   }) as HarnessDefinition;

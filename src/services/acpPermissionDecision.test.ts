@@ -7,6 +7,7 @@ const invokeMock = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
 
 import { acpDesktop } from "./acpDesktop";
+import { clearTauriInternals, installTauriInternals } from "../test/tauri";
 
 const permissionRequest: ResolvePermissionDecisionRequest = {
   projectId: "project-a",
@@ -19,14 +20,11 @@ const permissionRequest: ResolvePermissionDecisionRequest = {
 };
 
 beforeEach(() => {
-  Object.defineProperty(window, "__TAURI_INTERNALS__", {
-    configurable: true,
-    value: {},
-  });
+  installTauriInternals();
 });
 
 afterEach(() => {
-  Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
+  clearTauriInternals();
   invokeMock.mockReset();
 });
 

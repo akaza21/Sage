@@ -35,6 +35,7 @@ import type { QueuedChatPrompt } from "../../domain/chatOwnership";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { acpDesktop } from "../../services/acpDesktop";
 import AgentChatRuntime from "./AgentChatRuntime";
+import { chatTab, harness } from "../../test/factories";
 
 const initial = useWorkbenchStore.getState();
 const initialAccess = useSessionAccessModeStore.getState();
@@ -57,26 +58,12 @@ beforeEach(() => {
     projectTransitioning: false,
     chatOwnershipEpoch: 1,
     activeTabId: "chat-a",
-    tabs: [
-      {
-        id: "chat-a",
-        kind: "chat",
-        title: "Task",
-        position: 0,
-        dirty: false,
-        pinned: false,
-      },
-    ],
+    tabs: [chatTab("chat-a", { title: "Task" })],
     harnesses: [
-      {
+      harness({
         id: "adapter-a",
         name: "Adapter",
-        description: "ACP",
-        transport: "acp",
-        source: "builtIn",
-        installState: "available",
         bindingId: "binding-a",
-        accountModelDiscovery: false,
         accessModes: [
           {
             id: "readOnly",
@@ -85,7 +72,7 @@ beforeEach(() => {
             fallback: true,
           },
         ],
-      },
+      }),
     ],
     selectedHarnessId: "adapter-a",
     selectedModelId: null,

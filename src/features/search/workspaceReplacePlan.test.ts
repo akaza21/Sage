@@ -10,6 +10,7 @@ import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import type { ReplaceSpec, WorkspaceReplaceGateway } from "./workspaceReplace";
 import { applyReplacePlan } from "./workspaceReplaceApply";
 import { planReplace, sameLine } from "./workspaceReplacePlan";
+import { tab as makeTab } from "../../test/factories";
 
 type StoreState = ReturnType<typeof useWorkbenchStore.getState>;
 
@@ -25,15 +26,14 @@ const spec: ReplaceSpec = {
   preserveCase: false,
 };
 
-const fileTab = (resource: ResourceRef, dirty: boolean): WorkbenchTab => ({
-  id: `file:${resource.relativePath}`,
-  kind: "file",
-  title: resource.relativePath,
-  position: 1,
-  pinned: false,
-  dirty,
-  resource,
-});
+const fileTab = (resource: ResourceRef, dirty: boolean): WorkbenchTab =>
+  makeTab({
+    id: `file:${resource.relativePath}`,
+    title: resource.relativePath,
+    position: 1,
+    dirty,
+    resource,
+  });
 
 function document(
   resource: ResourceRef,

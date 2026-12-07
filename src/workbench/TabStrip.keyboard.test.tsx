@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../app/store";
 import type { WorkbenchTab } from "../domain/workbench";
 import { TabStrip } from "./TabStrip";
+import { tab as makeTab } from "../test/factories";
 
 const initialState = useWorkbenchStore.getState();
 
@@ -11,15 +12,13 @@ afterEach(() => {
   useWorkbenchStore.setState(initialState, true);
 });
 
-const fileTab = (index: number): WorkbenchTab => ({
-  id: `file:${index}`,
-  kind: "file",
-  title: `file${index}.ts`,
-  position: index,
-  pinned: false,
-  dirty: false,
-  resource: { rootId: "root-a", relativePath: `src/file${index}.ts` },
-});
+const fileTab = (index: number): WorkbenchTab =>
+  makeTab({
+    id: `file:${index}`,
+    title: `file${index}.ts`,
+    position: index,
+    resource: { rootId: "root-a", relativePath: `src/file${index}.ts` },
+  });
 
 function renderStrip(activeIndex: number) {
   const activateTab = vi.fn(async () => undefined);

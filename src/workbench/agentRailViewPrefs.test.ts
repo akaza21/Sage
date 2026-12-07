@@ -10,6 +10,7 @@ import {
   setAgentRailPref,
   useAgentRailViewPrefs,
 } from "./agentRailViewPrefs";
+import { clearTauriInternals, installTauriInternals } from "../test/tauri";
 
 type StoredView = {
   organize: string;
@@ -49,7 +50,7 @@ vi.mock("../ports/nativeInvoke", async (importOriginal) => ({
 }));
 
 beforeEach(() => {
-  Object.assign(window, { __TAURI_INTERNALS__: {} });
+  installTauriInternals();
   settings.stored = null;
   settings.refuseWrites = false;
   settings.slowRead = null;
@@ -58,7 +59,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+  clearTauriInternals();
   resetAgentRailViewPrefs();
 });
 

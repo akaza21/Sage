@@ -22,6 +22,7 @@ import { useAgentSettingsState } from "../../shared/state/agentSettingsState";
 // query.
 import "./BrowserNewTab";
 import { findWarning, queryWarning } from "../../test/notice";
+import { tab as makeTab, chatTab } from "../../test/factories";
 
 const browserStatus = vi.fn();
 const openBrowser = vi.fn(async (_url?: string) => "browser-new");
@@ -124,14 +125,11 @@ vi.mock("../../ports/nativeBrowserHistoryPort", () => ({
 // Automatic mocks also cover concurrent demand imports of the event API.
 vi.mock("@tauri-apps/api/event");
 
-const tab: WorkbenchTab = {
+const tab: WorkbenchTab = makeTab({
   id: "browser-1",
   kind: "browser",
   title: "Example",
-  position: 0,
-  pinned: false,
-  dirty: false,
-};
+});
 
 it("lazily restores a persisted closed browser tab to its saved URL when viewed", async () => {
   const previous = useWorkbenchStore.getState();
@@ -625,14 +623,7 @@ it("stops the tab's current authority even when presence names a previous chat",
     project: { id: "project-1" } as typeof previous.project,
     tabs: [
       ...previous.tabs,
-      {
-        id: "chat-1",
-        kind: "chat",
-        title: "Research chat",
-        position: 1,
-        pinned: false,
-        dirty: false,
-      },
+      chatTab("chat-1", { title: "Research chat", position: 1 }),
     ],
   });
   rustAgentControl = {
@@ -688,14 +679,7 @@ it("takes over the tab until the user hands it back", async () => {
     project: { id: "project-1" } as typeof previous.project,
     tabs: [
       ...previous.tabs,
-      {
-        id: "chat-1",
-        kind: "chat",
-        title: "Research chat",
-        position: 1,
-        pinned: false,
-        dirty: false,
-      },
+      chatTab("chat-1", { title: "Research chat", position: 1 }),
     ],
   });
   rustAgentControl = {
@@ -754,14 +738,7 @@ it("offers Stop and Take over for as long as an Agent is attached, idle or not",
     project: { id: "project-1" } as typeof previous.project,
     tabs: [
       ...previous.tabs,
-      {
-        id: "chat-1",
-        kind: "chat",
-        title: "Research chat",
-        position: 1,
-        pinned: false,
-        dirty: false,
-      },
+      chatTab("chat-1", { title: "Research chat", position: 1 }),
     ],
   });
   rustAgentControl = {

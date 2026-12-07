@@ -19,69 +19,26 @@ import {
   resolveActiveBlockIndex,
 } from "./artifactEditorialHelpers";
 import { retainArtifactEventSync } from "./artifactSync";
+import { chatTab } from "../../test/factories";
+import {
+  clearTauriInternals,
+  createTauriCallbackBridge,
+} from "../../test/tauri";
 import type { ArtifactRecord } from "./types";
 
 const invokeHandler = vi.hoisted(() => ({
   fn: async (_command: string, _args?: unknown): Promise<unknown> => null,
 }));
-const callbackTable = new Map<number, (event: { payload: unknown }) => void>();
-const eventHandlers = new Map<string, Set<number>>();
-let nextCbId = 1;
+let tauriBridge: ReturnType<typeof createTauriCallbackBridge> | null = null;
 
 function installFakeTauriEdge() {
-  callbackTable.clear();
-  eventHandlers.clear();
-  nextCbId = 1;
-  Object.defineProperty(window, "__TAURI_EVENT_PLUGIN_INTERNALS__", {
-    configurable: true,
-    value: {
-      unregisterListener: (_event: string, id: number) => {
-        callbackTable.delete(id);
-      },
-    },
-  });
-  Object.defineProperty(window, "__TAURI_INTERNALS__", {
-    configurable: true,
-    value: {
-      transformCallback: (cb: (event: { payload: unknown }) => void) => {
-        const id = nextCbId++;
-        callbackTable.set(id, cb);
-        return id;
-      },
-      unregisterCallback: (id: number) => {
-        callbackTable.delete(id);
-      },
-      invoke: async (command: string, args?: Record<string, unknown>) => {
-        if (command === "plugin:event|listen") {
-          const eventName = String(args?.event ?? "");
-          const cbId = Number(args?.handler ?? 0);
-          let set = eventHandlers.get(eventName);
-          if (!set) {
-            set = new Set();
-            eventHandlers.set(eventName, set);
-          }
-          set.add(cbId);
-          return cbId;
-        }
-        if (command === "plugin:event|unlisten") {
-          const eventName = String(args?.event ?? "");
-          const cbId = Number(args?.eventId ?? 0);
-          eventHandlers.get(eventName)?.delete(cbId);
-          callbackTable.delete(cbId);
-          return null;
-        }
-        return invokeHandler.fn(command, args);
-      },
-    },
-  });
+  tauriBridge = createTauriCallbackBridge((command, args) =>
+    invokeHandler.fn(command, args),
+  );
 }
 
 function emitNativeEvent(name: string, payload: unknown) {
-  const ids = eventHandlers.get(name);
-  if (!ids) return;
-  for (const id of ids) {
-    callbackTable.get(id)?.({ payload });
-  }
+  tauriBridge?.emitEvent(name, payload);
 }
 
 const initialWorkbench = useWorkbenchStore.getState();
@@ -143,16 +100,7 @@ beforeEach(() => {
       project: { id: PROJECT_ID, name: "Sage", roots: [] } as never,
       projectTransitioning: false,
       activeTabId: CHAT_ID,
-      tabs: [
-        {
-          id: CHAT_ID,
-          kind: "chat",
-          title: "Chat",
-          position: 0,
-          pinned: false,
-          dirty: false,
-        },
-      ],
+      tabs: [chatTab(CHAT_ID)],
       chatUiById: {},
       activateTab: vi.fn(async () => undefined),
     },
@@ -161,8 +109,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
-  Reflect.deleteProperty(window, "__TAURI_EVENT_PLUGIN_INTERNALS__");
+  clearTauriInternals();
   useWorkbenchStore.setState(initialWorkbench, true);
 });
 
@@ -213,7 +160,9 @@ describe("Live real-time editorial artifacts & multi-harness caret", () => {
 
     const release = retainArtifactEventSync();
     await waitFor(() =>
-      expect(eventHandlers.get("artifact-stream-v1")?.size).toBe(1),
+      expect(tauriBridge?.eventHandlers.get("artifact-stream-v1")?.size).toBe(
+        1,
+      ),
     );
 
     act(() => {

@@ -6,16 +6,10 @@ import type { WorkbenchTab } from "../domain/workbench";
 import { NewChatDraftSurface } from "../features/chat/NewChatDraftSurface";
 import { AgentTaskHeader } from "./AgentTaskHeader";
 import { AgentTaskResourcesPart } from "./agentTaskHeaderLazy";
+import { chatTab } from "../test/factories";
 
 const initialState = useWorkbenchStore.getState();
-const tab: WorkbenchTab = {
-  id: "chat:lazy",
-  kind: "chat",
-  title: "Lazy header",
-  position: 0,
-  pinned: false,
-  dirty: false,
-};
+const tab: WorkbenchTab = chatTab("chat:lazy", { title: "Lazy header" });
 
 beforeEach(() => {
   useWorkbenchStore.setState({

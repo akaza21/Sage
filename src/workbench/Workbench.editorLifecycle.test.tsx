@@ -8,6 +8,7 @@ import { settleLazyModules } from "../test/settleLazyModules";
 import { Workbench } from "./Workbench";
 import { writeWorkbenchLayout } from "./workbenchLayoutStorage";
 import { useCompactWorkbenchLayout } from "./useCompactWorkbenchLayout";
+import { tab, chatTab } from "../test/factories";
 
 vi.mock("../features/chat/ChatSurface", () => ({
   ChatSurface: () => <section>Active chat</section>,
@@ -42,23 +43,8 @@ const document: EditorDocument = {
   conflict: null,
 };
 const tabs: WorkbenchTab[] = [
-  {
-    id: "file:current",
-    kind: "file",
-    title: "current.ts",
-    position: 0,
-    pinned: false,
-    dirty: false,
-    resource,
-  },
-  {
-    id: "chat:next",
-    kind: "chat",
-    title: "Next",
-    position: 1,
-    pinned: false,
-    dirty: false,
-  },
+  tab({ id: "file:current", title: "current.ts", resource }),
+  chatTab("chat:next", { title: "Next", position: 1 }),
 ];
 
 beforeEach(() => {

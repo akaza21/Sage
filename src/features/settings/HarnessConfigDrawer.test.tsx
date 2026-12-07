@@ -10,21 +10,17 @@ const ipcMock = vi.hoisted(() => ({
 
 vi.mock("../../ports/nativeInvoke", () => ipcMock);
 
-const baseHarness: HarnessDefinition = {
+const baseHarness: HarnessDefinition = harness({
   id: "claude-code",
   name: "Claude Code",
   description: "Anthropic CLI agent",
-  installState: "available",
-  source: "builtIn",
-  transport: "acp",
   bindingId: "claude-code-sdk",
-  accountModelDiscovery: false,
   accessModes: [],
   version: "2.1.10",
   resolvedPath: "C:\\tools\\claude.exe",
   binarySource: "path",
   configDirEnvVar: "CLAUDE_CONFIG_DIR",
-};
+});
 
 beforeEach(() => {
   ipcMock.invokeNative.mockReset();
@@ -74,6 +70,7 @@ it("verifies binary override path and renders live version or error feedback", a
 
 import { useState } from "react";
 import type { HarnessOverride } from "./harnessOverrides";
+import { harness } from "../../test/factories";
 
 function StatefulDrawer({
   harness,

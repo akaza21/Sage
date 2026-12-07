@@ -6,6 +6,7 @@ import type { EditorDocument, WorkbenchTab } from "../domain/workbench";
 import { Workbench } from "./Workbench";
 import { writeWorkbenchLayout } from "./workbenchLayoutStorage";
 import { settleLazyModules } from "../test/settleLazyModules";
+import { chatTab, tab } from "../test/factories";
 
 const runtimeProbe = vi.hoisted(() => ({
   moduleLoaded: vi.fn(),
@@ -72,23 +73,8 @@ const document: EditorDocument = {
   conflict: null,
 };
 const tabs: WorkbenchTab[] = [
-  {
-    id: "chat:first",
-    kind: "chat",
-    title: "First",
-    position: 0,
-    pinned: false,
-    dirty: false,
-  },
-  {
-    id: "file:lazy",
-    kind: "file",
-    title: "lazy.ts",
-    position: 1,
-    pinned: false,
-    dirty: false,
-    resource,
-  },
+  chatTab("chat:first", { title: "First" }),
+  tab({ id: "file:lazy", title: "lazy.ts", position: 1, resource }),
 ];
 
 beforeEach(() => writeWorkbenchLayout({ windowMode: "editor" }));

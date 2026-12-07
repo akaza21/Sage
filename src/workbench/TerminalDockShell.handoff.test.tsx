@@ -17,6 +17,7 @@ import TerminalDockForWorkbench from "./TerminalDockShell";
 import { connectTerminalDock } from "./terminalDockCommands";
 import { DISCONNECTED_TERMINAL } from "./terminalDockProjection";
 import { AgentToolsProvider } from "./AgentToolsProvider";
+import { chatTab } from "../test/factories";
 
 const backend = vi.hoisted(() => ({
   sessions: new Map<string, { scope: unknown; input: string }>(),
@@ -77,22 +78,8 @@ async function mount(docked = true) {
     projectTransitioning: false,
     nativeTransitionEpoch: 2,
     tabs: [
-      {
-        id: "chat-1",
-        kind: "chat",
-        title: "Chat",
-        dirty: false,
-        position: 0,
-        pinned: false,
-      },
-      {
-        id: "chat-2",
-        kind: "chat",
-        title: "Other chat",
-        dirty: false,
-        position: 1,
-        pinned: false,
-      },
+      chatTab("chat-1"),
+      chatTab("chat-2", { title: "Other chat", position: 1 }),
     ],
     activeTabId: "chat-1",
   });

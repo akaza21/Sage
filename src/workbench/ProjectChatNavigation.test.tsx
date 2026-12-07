@@ -20,6 +20,7 @@ import {
 import { ProjectChatNavigation } from "./ProjectChatNavigation";
 import { useSideChatState } from "../shared/state/sideChatState";
 import { resetAgentRailViewPrefs } from "./agentRailViewPrefs";
+import { chatTab } from "../test/factories";
 
 const initialState = useWorkbenchStore.getState();
 
@@ -28,7 +29,6 @@ afterEach(() => {
   resetAgentRailInteractions();
   resetAgentRailViewPrefs();
   useSideChatState.setState({ sides: [] });
-  vi.restoreAllMocks();
   useWorkbenchStore.setState(initialState, true);
 });
 
@@ -51,35 +51,19 @@ function seedChats() {
       elapsedMs: 1,
     },
     tabs: [
-      {
-        id: "chat:a",
-        kind: "chat",
-        title: "Alpha",
-        position: 0,
-        pinned: false,
-        dirty: false,
-        status: "working",
-      },
-      {
-        id: "chat:b",
-        kind: "chat",
+      chatTab("chat:a", { title: "Alpha", status: "working" }),
+      chatTab("chat:b", {
         title: "Beta",
         position: 1,
-        pinned: false,
-        dirty: false,
         status: "complete",
         updatedAt: Date.UTC(2026, 7, 26, 12, 0, 0),
-      },
-      {
-        id: "chat:c",
-        kind: "chat",
+      }),
+      chatTab("chat:c", {
         title: "Gamma",
         position: 2,
-        pinned: false,
-        dirty: false,
         status: "idle",
         updatedAt: Date.UTC(2026, 6, 4, 12, 0, 0),
-      },
+      }),
     ],
     activeTabId: "chat:a",
     activateTab: vi.fn(async (tabId: string) => {
@@ -229,24 +213,8 @@ it("marks a waiting chat as needing attention and names a failed one", () => {
   useWorkbenchStore.setState({
     project: { id: "project-a", name: "A", roots: [] },
     tabs: [
-      {
-        id: "chat:wait",
-        kind: "chat",
-        title: "Need a decision",
-        position: 0,
-        pinned: false,
-        dirty: false,
-        status: "waiting",
-      },
-      {
-        id: "chat:failed",
-        kind: "chat",
-        title: "Broke",
-        position: 1,
-        pinned: false,
-        dirty: false,
-        status: "failed",
-      },
+      chatTab("chat:wait", { title: "Need a decision", status: "waiting" }),
+      chatTab("chat:failed", { title: "Broke", position: 1, status: "failed" }),
     ],
     activeTabId: null,
   });

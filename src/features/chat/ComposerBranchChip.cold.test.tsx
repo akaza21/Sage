@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../../app/store";
+import { seedRepository } from "../../test/workbench";
 import { ComposerBranchChip } from "./ComposerBranchChip";
 import type * as LazyPartsModule from "./lazyParts";
 
@@ -14,40 +15,6 @@ vi.mock("./lazyParts", async (original) => {
 afterEach(() => {
   useWorkbenchStore.setState(useWorkbenchStore.getInitialState(), true);
 });
-
-function seedRepository(store = useWorkbenchStore) {
-  store.setState({
-    project: {
-      id: "project-a",
-      name: "Alpha",
-      roots: [
-        {
-          id: "root-a",
-          name: "Alpha",
-          ordinal: 0,
-          availability: "available",
-          message: null,
-        },
-      ],
-    },
-    repositories: {
-      roots: [
-        {
-          rootId: "root-a",
-          state: "repository",
-          branch: "main",
-          branches: ["main", "topic"],
-          changes: [],
-          truncated: false,
-          elapsedMs: 1,
-          message: null,
-        },
-      ],
-      truncated: false,
-      elapsedMs: 1,
-    },
-  });
-}
 
 it("dismisses the pending branch menu and keeps moved focus while its module loads", async () => {
   let resolve!: () => void;

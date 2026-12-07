@@ -1,11 +1,4 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../app/store";
 import { useAgentPanelView } from "./agentPanelView";
@@ -17,11 +10,11 @@ import {
   setAgentRailOrdering,
   setAgentRailOrganize,
 } from "./agentRailViewPrefs";
+import { chatTab } from "../test/factories";
 
 const initial = useWorkbenchStore.getState();
 afterEach(() => {
   useAgentPanelView.setState({ view: "home" });
-  cleanup();
   resetAgentRailInteractions();
   resetAgentRailViewPrefs();
   resetChatReadMarks();
@@ -32,16 +25,15 @@ function seed() {
   useWorkbenchStore.setState({
     project: { id: "project-a", name: "A", roots: [] },
     projects: [{ id: "project-a", name: "A", rootCount: 0, lastOpenedAt: 1 }],
-    tabs: ["Alpha", "Beta"].map((title, position) => ({
-      id: title,
-      kind: "chat",
-      title,
-      position,
-      pinned: false,
-      dirty: false,
-      status: "complete",
-      updatedAt: 100 + position,
-    })),
+    tabs: ["Alpha", "Beta"].map((title, position) =>
+      chatTab({
+        id: title,
+        title,
+        position,
+        status: "complete",
+        updatedAt: 100 + position,
+      }),
+    ),
     activeTabId: "Alpha",
     loadRepositoryInventory: vi.fn(async () => undefined),
   });
@@ -134,16 +126,15 @@ it("only offers Undo after a committed archive, and restores the exact project/c
 it("previews five chats per project and Show more expands the list in place", async () => {
   seed();
   useWorkbenchStore.setState({
-    tabs: Array.from({ length: 12 }, (_, position) => ({
-      id: `chat-${position}`,
-      kind: "chat",
-      title: `Task ${position}`,
-      position,
-      pinned: false,
-      dirty: false,
-      status: "idle",
-      updatedAt: position + 1,
-    })),
+    tabs: Array.from({ length: 12 }, (_, position) =>
+      chatTab({
+        id: `chat-${position}`,
+        title: `Task ${position}`,
+        position,
+        status: "idle",
+        updatedAt: position + 1,
+      }),
+    ),
     activeTabId: null,
   });
   render(<LeftSidebar />);
@@ -190,16 +181,15 @@ it("does not offer Undo for an archive rejected by the durable store", async () 
 it("shows a collapsed project as running when any of its chats runs, even past the preview", async () => {
   seed();
   useWorkbenchStore.setState({
-    tabs: Array.from({ length: 10 }, (_, position) => ({
-      id: `chat-${position}`,
-      kind: "chat",
-      title: `Task ${position}`,
-      position,
-      pinned: false,
-      dirty: false,
-      status: position === 0 ? "working" : "idle",
-      updatedAt: position + 1,
-    })),
+    tabs: Array.from({ length: 10 }, (_, position) =>
+      chatTab({
+        id: `chat-${position}`,
+        title: `Task ${position}`,
+        position,
+        status: position === 0 ? "working" : "idle",
+        updatedAt: position + 1,
+      }),
+    ),
     activeTabId: null,
   });
   render(<LeftSidebar />);
@@ -274,16 +264,15 @@ it("pins, unpins and archives a chat from its hover actions", async () => {
 
 it("keeps the open chat in view In one list, even far down a manual order", async () => {
   seed();
-  const tabs = Array.from({ length: 40 }, (_, position) => ({
-    id: `chat-${position}`,
-    kind: "chat" as const,
-    title: `Task ${position}`,
-    position,
-    pinned: false,
-    dirty: false,
-    status: "idle" as const,
-    updatedAt: 100 - position,
-  }));
+  const tabs = Array.from({ length: 40 }, (_, position) =>
+    chatTab({
+      id: `chat-${position}`,
+      title: `Task ${position}`,
+      position,
+      status: "idle" as const,
+      updatedAt: 100 - position,
+    }),
+  );
   useWorkbenchStore.setState({ tabs, activeTabId: "chat-39" });
   act(() => {
     setAgentRailOrganize("list");
@@ -307,16 +296,15 @@ it("keeps the open chat in view In one list, even far down a manual order", asyn
 
 it("keeps the open chat In one list when it is past the list's cap", async () => {
   seed();
-  const tabs = Array.from({ length: 64 }, (_, position) => ({
-    id: `chat-${position}`,
-    kind: "chat" as const,
-    title: `Task ${position}`,
-    position,
-    pinned: false,
-    dirty: false,
-    status: "idle" as const,
-    updatedAt: 1_000 - position,
-  }));
+  const tabs = Array.from({ length: 64 }, (_, position) =>
+    chatTab({
+      id: `chat-${position}`,
+      title: `Task ${position}`,
+      position,
+      status: "idle" as const,
+      updatedAt: 1_000 - position,
+    }),
+  );
   useWorkbenchStore.setState({
     tabs,
     activeTabId: "chat-63",

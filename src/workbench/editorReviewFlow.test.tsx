@@ -44,6 +44,7 @@ import { ActiveEditorCanvas } from "./ActiveEditorCanvas";
 import { EditorChatPopover } from "./EditorChatPopover";
 import { registerWorkbenchSurfaces } from "./registeredSurfaces";
 import { SourceControlView } from "./SourceControlView";
+import { chatTab as makeChatTab, tab } from "../test/factories";
 
 registerWorkbenchSurfaces();
 
@@ -185,14 +186,9 @@ function makeChanges(): FileChange[] {
 }
 
 function seedWorkbench(overrides: Partial<typeof initialWorkbenchState> = {}) {
-  const chatTab: WorkbenchTab = {
-    id: "chat-1",
-    kind: "chat",
+  const chatTab: WorkbenchTab = makeChatTab("chat-1", {
     title: "Refactor review flow",
-    position: 0,
-    pinned: false,
-    dirty: false,
-  };
+  });
   useWorkbenchStore.setState({
     phase: "ready",
     project: PROJECT,
@@ -242,28 +238,16 @@ afterEach(() => {
 
 describe("Option C Editor review flow", () => {
   it("keeps plain Editor mode 100% stock with zero review chrome when session is null", () => {
-    const diffTab: WorkbenchTab = {
+    const diffTab: WorkbenchTab = tab({
       id: "diff:root-a:src/a.ts",
       kind: "diff",
       title: "a.ts",
       position: 1,
-      pinned: false,
-      dirty: false,
       resource: FILE_A,
-    };
+    });
     const cacheKey = diffCacheKey(undefined, FILE_A);
     seedWorkbench({
-      tabs: [
-        {
-          id: "chat-1",
-          kind: "chat",
-          title: "Chat",
-          position: 0,
-          pinned: false,
-          dirty: false,
-        },
-        diffTab,
-      ],
+      tabs: [makeChatTab("chat-1"), diffTab],
       activeTabId: diffTab.id,
       diffs: {
         [cacheKey]: {
@@ -438,27 +422,15 @@ describe("Option C Editor review flow", () => {
 
   it("steps Prev/Next across reviewed Diff tabs and keeps selectedResource following", async () => {
     const onOpenAgent = vi.fn();
-    const diffTabA: WorkbenchTab = {
+    const diffTabA: WorkbenchTab = tab({
       id: "diff:root-a:src/a.ts",
       kind: "diff",
       title: "a.ts",
       position: 1,
-      pinned: false,
-      dirty: false,
       resource: FILE_A,
-    };
+    });
     seedWorkbench({
-      tabs: [
-        {
-          id: "chat-1",
-          kind: "chat",
-          title: "Chat",
-          position: 0,
-          pinned: false,
-          dirty: false,
-        },
-        diffTabA,
-      ],
+      tabs: [makeChatTab("chat-1"), diffTabA],
       activeTabId: diffTabA.id,
       selectedResource: FILE_A,
       diffs: {
@@ -553,27 +525,18 @@ describe("Option C Editor review flow", () => {
       page,
     });
 
-    const snapshotTab: WorkbenchTab = {
+    const snapshotTab: WorkbenchTab = tab({
       id: "diff:snapshot:1",
       kind: "diff",
       title: "a.ts",
       position: 1,
-      pinned: false,
-      dirty: false,
       resource: FILE_A,
       diffRef: DIFF_REF_A,
-    };
+    });
     const cacheKey = diffCacheKey(undefined, FILE_A, DIFF_REF_A);
     seedWorkbench({
       tabs: [
-        {
-          id: "chat-1",
-          kind: "chat",
-          title: "Refactor review flow",
-          position: 0,
-          pinned: false,
-          dirty: false,
-        },
+        makeChatTab("chat-1", { title: "Refactor review flow" }),
         snapshotTab,
       ],
       activeTabId: snapshotTab.id,
@@ -949,34 +912,21 @@ describe("Option C Editor review flow", () => {
   });
 
   it("keeps the review bar visible across File, Settings, and zero-file sessions and deduplicates the Chat button in pill mode", async () => {
-    const fileTabA: WorkbenchTab = {
+    const fileTabA: WorkbenchTab = tab({
       id: "file:root-a:src/a.ts",
-      kind: "file",
       title: "a.ts",
       position: 1,
-      pinned: false,
-      dirty: false,
       resource: FILE_A,
-    };
-    const unrelatedFile: WorkbenchTab = {
+    });
+    const unrelatedFile: WorkbenchTab = tab({
       id: "file:root-a:src/unrelated.ts",
-      kind: "file",
       title: "unrelated.ts",
       position: 2,
-      pinned: false,
-      dirty: false,
       resource: FILE_UNRELATED,
-    };
+    });
     seedWorkbench({
       tabs: [
-        {
-          id: "chat-1",
-          kind: "chat",
-          title: "Chat: Review auth flow",
-          position: 0,
-          pinned: false,
-          dirty: false,
-        },
+        makeChatTab("chat-1", { title: "Chat: Review auth flow" }),
         fileTabA,
         unrelatedFile,
       ],

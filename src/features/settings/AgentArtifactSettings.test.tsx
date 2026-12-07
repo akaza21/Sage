@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useChatArtifactsStore } from "../artifacts/chatArtifactsStore";
 import AgentArtifactSettings from "./AgentArtifactSettings";
+import { clearTauriInternals, installTauriInternals } from "../../test/tauri";
 
 const invokeEdge = vi.hoisted(() => vi.fn());
 
@@ -9,10 +10,8 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: invokeEdge,
 }));
 
-const tauriGlobals = window as Window & { __TAURI_INTERNALS__?: unknown };
-
 beforeEach(() => {
-  tauriGlobals.__TAURI_INTERNALS__ = {};
+  installTauriInternals();
   useChatArtifactsStore.setState({
     artifactsByChat: {},
     autoOpenArtifacts: true,
@@ -21,7 +20,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  delete tauriGlobals.__TAURI_INTERNALS__;
+  clearTauriInternals();
 });
 
 describe("AgentArtifactSettings", () => {
@@ -53,7 +52,7 @@ describe("AgentArtifactSettings", () => {
   });
 
   it("shows a status fallback when not running in Tauri", () => {
-    delete tauriGlobals.__TAURI_INTERNALS__;
+    clearTauriInternals();
     render(<AgentArtifactSettings />);
     expect(
       screen.getByText(/Artifact settings are available in the desktop app/i),

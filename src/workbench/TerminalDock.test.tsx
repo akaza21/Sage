@@ -98,6 +98,7 @@ vi.mock("@xterm/xterm", () => ({
 import TerminalDock from "./TerminalDock";
 
 import TerminalDockForWorkbench from "./TerminalDockShell";
+import { chatTab } from "../test/factories";
 
 const space = { width: 645, height: 390 };
 for (const [property, axis] of [
@@ -586,22 +587,8 @@ it("closes every owned session when the focused chat changes", async () => {
     projectTransitioning: false,
     activeTabId: scope.chatId,
     tabs: [
-      {
-        id: scope.chatId,
-        kind: "chat",
-        title: "First",
-        position: 0,
-        pinned: false,
-        dirty: false,
-      },
-      {
-        id: "chat-2",
-        kind: "chat",
-        title: "Second",
-        position: 1,
-        pinned: false,
-        dirty: false,
-      },
+      chatTab({ id: scope.chatId, title: "First" }),
+      chatTab("chat-2", { title: "Second", position: 1 }),
     ],
   });
   function Host() {
@@ -629,16 +616,7 @@ it("uses the native transition epoch for a valid project scope", async () => {
     nativeTransitionEpoch: 0,
     projectTransitioning: false,
     activeTabId: scope.chatId,
-    tabs: [
-      {
-        id: scope.chatId,
-        kind: "chat",
-        title: "First",
-        position: 0,
-        pinned: false,
-        dirty: false,
-      },
-    ],
+    tabs: [chatTab({ id: scope.chatId, title: "First" })],
   });
   render(
     <TerminalDockForWorkbench

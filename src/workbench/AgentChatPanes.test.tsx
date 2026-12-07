@@ -47,6 +47,7 @@ import {
   useAgentChatSplitStore,
 } from "./agentChatSplitStore";
 import { WORKBENCH_LAYOUT_STORAGE_KEY } from "./workbenchLayoutStorage";
+import { chatTab, tab } from "../test/factories";
 
 let resizeCallback: ResizeObserverCallback | null = null;
 const disconnect = vi.fn();
@@ -65,22 +66,8 @@ vi.mock("../app/openAgentArtifact", () => ({
 
 const initialState = useWorkbenchStore.getState();
 const tabs: WorkbenchTab[] = [
-  {
-    id: "chat:a",
-    kind: "chat",
-    title: "Chat A",
-    position: 0,
-    pinned: false,
-    dirty: false,
-  },
-  {
-    id: "chat:b",
-    kind: "chat",
-    title: "Chat B",
-    position: 1,
-    pinned: false,
-    dirty: false,
-  },
+  chatTab("chat:a", { title: "Chat A" }),
+  chatTab("chat:b", { title: "Chat B", position: 1 }),
 ];
 
 function reportCenterWidth(width: number) {
@@ -312,15 +299,12 @@ describe("AgentChatPanes measured focus-only fallback", () => {
       useWorkbenchStore.setState({
         tabs: [
           ...tabs,
-          {
+          tab({
             id: "file:b",
-            kind: "file",
             title: "b.ts",
             position: 2,
-            pinned: false,
-            dirty: false,
             resource: { rootId: "root-a", relativePath: "b.ts" },
-          },
+          }),
         ],
         activeTabId: "file:b",
       });
@@ -746,14 +730,12 @@ describe("AgentTaskHeader working status", () => {
       useWorkbenchStore.setState({
         tabs: [
           ...tabs,
-          {
+          tab({
             id: "browser-1",
             kind: "browser",
             title: "Example Domain",
             position: 2,
-            pinned: false,
-            dirty: false,
-          },
+          }),
         ],
       });
     });
@@ -866,14 +848,9 @@ describe("AgentTaskHeader working status", () => {
       screen.getByLabelText("Recent subagents done: 0"),
     ).toBeInTheDocument();
   });
-  const headerTab: WorkbenchTab = {
-    id: "chat:a",
-    kind: "chat",
+  const headerTab: WorkbenchTab = chatTab("chat:a", {
     title: "Agent View redesign",
-    position: 0,
-    pinned: false,
-    dirty: false,
-  };
+  });
 
   function renderHeader(
     snapshot: Parameters<typeof AgentTaskHeader>[0]["snapshot"],
@@ -921,14 +898,7 @@ describe("AgentTaskHeader working status", () => {
 describe("AgentChatPanes temporary side chat routing", () => {
   const sideTabs: WorkbenchTab[] = [
     ...tabs,
-    {
-      id: "side-x",
-      kind: "chat",
-      title: "Chat: Side chat",
-      position: 2,
-      pinned: false,
-      dirty: false,
-    },
+    chatTab("side-x", { title: "Chat: Side chat", position: 2 }),
   ];
   beforeEach(() => {
     useWorkbenchStore.setState({

@@ -3,15 +3,11 @@ import { describe, expect, it } from "vitest";
 
 import type { HarnessDefinition } from "../../domain/harness";
 import { HarnessVersionDetails } from "./HarnessVersions";
+import { harness } from "../../test/factories";
 
-const claude: HarnessDefinition = {
+const claude: HarnessDefinition = harness({
   id: "claude-code",
   name: "Claude Code",
-  description: "ACP",
-  installState: "available",
-  source: "builtIn",
-  accountModelDiscovery: false,
-  transport: "acp",
   bindingId: "claude-code-sdk",
   version: "2.1.300",
   boundVersion: "2.1.300",
@@ -21,7 +17,7 @@ const claude: HarnessDefinition = {
     command: "npm install -g @anthropic-ai/claude-code@latest",
     unlocks: ["reload-plugins"],
   },
-};
+});
 
 describe("HarnessVersionDetails", () => {
   it("shows installed and latest releases and lists what an update adds", () => {

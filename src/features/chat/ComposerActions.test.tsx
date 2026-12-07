@@ -11,6 +11,7 @@ import { useWorkbenchStore } from "../../app/store";
 import { decodeSessionConfig } from "../../domain/acpSessionConfig";
 import { ChatHarnessControls } from "./ChatHarnessControls";
 import { preloadSearchablePicker } from "../../ui/searchablePickerLoad";
+import { harness as makeHarness } from "../../test/factories";
 
 beforeAll(() => preloadSearchablePicker());
 
@@ -526,16 +527,12 @@ it.each(["Claude", "Codex", "Pi", "OpenCode", "OMP"])(
   async (name) => {
     useWorkbenchStore.setState({
       harnesses: [
-        {
+        makeHarness({
           id: "fixture",
           name,
           description: "",
-          installState: "available",
-          source: "builtIn",
-          transport: "acp",
           bindingId: "fixture",
-          accountModelDiscovery: false,
-        },
+        }),
       ],
     });
     const { trigger } = await renderActions(false);

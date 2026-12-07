@@ -1,7 +1,6 @@
 import { useState } from "react";
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -16,6 +15,7 @@ import { clearChatSearchFolderRequest } from "../features/chatSearch/chatSearchS
 import AgentWorkbenchBody from "./AgentWorkbenchBodyView";
 import { agentWorkbenchLayout } from "./agentWorkbenchLayout";
 import { resetAgentRailViewPrefs } from "./agentRailViewPrefs";
+import { chatTab } from "../test/factories";
 
 vi.mock("./AgentChatPanes", () => ({ AgentChatPanes: () => null }));
 vi.mock("./AgentArtifactPane", () => ({ AgentArtifactPane: () => null }));
@@ -23,7 +23,6 @@ vi.mock("./AgentArtifactPane", () => ({ AgentArtifactPane: () => null }));
 const initial = useWorkbenchStore.getState();
 afterEach(() => {
   useAgentPanelView.setState({ view: "home" });
-  cleanup();
   useAgentSettingsState.getState().close();
   clearChatSearchFolderRequest();
   resetAgentRailViewPrefs();
@@ -81,16 +80,7 @@ it.each([
       project: { id: "sage", name: "Sage", roots: [] },
       projects: [{ id: "sage", name: "Sage", rootCount: 1, lastOpenedAt: 1 }],
       projectTransitioning: false,
-      tabs: [
-        {
-          id: "chat:a",
-          kind: "chat",
-          title: "Task",
-          position: 0,
-          pinned: false,
-          dirty: false,
-        },
-      ],
+      tabs: [chatTab("chat:a", { title: "Task" })],
       loadRepositoryInventory,
     });
     render(<NavigationWorkbench />);

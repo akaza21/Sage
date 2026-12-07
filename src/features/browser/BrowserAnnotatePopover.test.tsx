@@ -7,6 +7,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type * as NativeInvoke from "../../ports/nativeInvoke";
+import { createNativeInvokeMock } from "../../test/tauri";
 import {
   registerBrowserElementSink,
   type BrowserElementContext,
@@ -16,10 +17,11 @@ import BrowserAnnotateComment, {
   BrowserAnnotatePopover,
 } from "./BrowserAnnotatePopover";
 
-const invokeNative = vi.fn();
+const { invokeNative } = createNativeInvokeMock();
 vi.mock("../../ports/nativeInvoke", async (importOriginal) => ({
   ...(await importOriginal<typeof NativeInvoke>()),
-  invokeNative: (...args: unknown[]) => invokeNative(...args),
+  invokeNative: (...args: Parameters<typeof invokeNative>) =>
+    invokeNative(...args),
 }));
 
 const selection: BrowserAnnotateSelection = {

@@ -6,16 +6,17 @@ import { useComposerDictation } from "../composerChrome";
 import { DictationMicButton } from "./DictationMicButton";
 import { useFieldDictation } from "./useFieldDictation";
 import { useVoiceStatusStore } from "./voiceStatusStore";
+import {
+  clearTauriInternals,
+  installTauriInternals,
+} from "../../../test/tauri";
 
 const tauriInvoke = vi.fn(async () => undefined);
 
 beforeEach(() => {
   tauriInvoke.mockReset();
   tauriInvoke.mockResolvedValue(undefined);
-  Object.defineProperty(window, "__TAURI_INTERNALS__", {
-    configurable: true,
-    value: { invoke: tauriInvoke },
-  });
+  installTauriInternals({ invoke: tauriInvoke });
   useVoiceStatusStore.setState({
     loaded: true,
     supported: true,
@@ -28,7 +29,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+  clearTauriInternals();
 });
 
 function ClippedComposerHarness() {

@@ -89,7 +89,6 @@ beforeEach(() => {
 afterEach(() => {
   useWorkbenchStore.setState({ project: null, projectTransitioning: false });
   setAutoRefresh(true);
-  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 

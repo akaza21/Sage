@@ -48,7 +48,6 @@ beforeEach(() => {
 afterEach(() => {
   clearChatFileRefCache();
   resetWorkspaceNotifyComposeForTests();
-  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 

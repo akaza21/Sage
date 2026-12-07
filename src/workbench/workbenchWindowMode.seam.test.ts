@@ -31,6 +31,7 @@ import {
   isWorkbenchWindowMode,
   WORKBENCH_WINDOW_MODES,
 } from "../shared/state/workbenchWindowMode";
+import { tab as makeTab, chatTab } from "../test/factories";
 
 vi.mock("../features/chat/ChatSurface", () => ({
   ChatSurface: () =>
@@ -73,15 +74,11 @@ describe("D0 workbench window mode seam", () => {
   it("opens Agent settings over Editor for the browser, and keeps Browser out of Editor settings", async () => {
     useWorkbenchStore.setState({
       tabs: [
-        {
+        makeTab({
           id: "file:current",
-          kind: "file",
           title: "current.ts",
-          position: 0,
-          pinned: false,
-          dirty: false,
           resource: { rootId: "root-a", relativePath: "current.ts" },
-        },
+        }),
       ],
       activeTabId: "file:current",
     });
@@ -203,24 +200,17 @@ describe("D0 workbench window mode seam", () => {
     useWorkbenchStore.setState({
       sidebarOpen: false,
       tabs: [
-        {
+        makeTab({
           id: "file:current",
-          kind: "file",
           title: "current.ts",
-          position: 0,
-          pinned: false,
-          dirty: false,
           resource: { rootId: "root-a", relativePath: "src/current.ts" },
-        },
-        {
+        }),
+        makeTab({
           id: "file:other",
-          kind: "file",
           title: "other.ts",
           position: 1,
-          pinned: false,
-          dirty: false,
           resource: { rootId: "root-a", relativePath: "src/other.ts" },
-        },
+        }),
       ],
       activeTabId: "file:current",
       loadEditor: vi.fn(async () => undefined),
@@ -291,15 +281,12 @@ describe("D0 workbench window mode seam", () => {
       phase: "ready",
       project: { id: "project-a", name: "A", roots: [] },
       tabs: [
-        {
+        makeTab({
           id: "file:current",
-          kind: "file",
           title: "current.ts",
-          position: 0,
-          pinned: false,
           dirty: true,
           resource,
-        },
+        }),
       ],
       activeTabId: "file:current",
       activeEditor: readyEditor,
@@ -421,23 +408,12 @@ describe("D0 workbench window mode seam", () => {
     useWorkbenchStore.setState({
       sidebarOpen: false,
       tabs: [
-        {
+        makeTab({
           id: "file:a",
-          kind: "file",
           title: "current.ts",
-          position: 0,
-          pinned: false,
-          dirty: false,
           resource: { rootId: "root-a", relativePath: "src/current.ts" },
-        },
-        {
-          id: "chat:b",
-          kind: "chat",
-          title: "Chat: B",
-          position: 1,
-          pinned: false,
-          dirty: false,
-        },
+        }),
+        chatTab("chat:b", { title: "Chat: B", position: 1 }),
       ],
       activeTabId: "file:a",
       loadEditor: vi.fn(async () => undefined),

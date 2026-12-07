@@ -12,6 +12,7 @@ import {
   agentSessionFixture,
   capabilitySetFixture,
 } from "../../domain/acpProjection.fixture";
+import { chatTab } from "../../test/factories";
 
 const chunk = vi.hoisted(() => {
   let release = () => undefined as void;
@@ -48,16 +49,7 @@ function mutableGoalChat() {
     projectGeneration: 0,
     projectTransitioning: false,
     activeTabId: "chat-a",
-    tabs: [
-      {
-        id: "chat-a",
-        kind: "chat",
-        title: "A",
-        position: 0,
-        pinned: false,
-        dirty: false,
-      },
-    ],
+    tabs: [chatTab("chat-a", { title: "A" })],
   });
   acpProjectionStoreFor("chat-a").setState({
     scope: {

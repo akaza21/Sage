@@ -3,6 +3,10 @@ import { useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useFieldDictation } from "./useFieldDictation";
 import { useVoiceStatusStore } from "./voiceStatusStore";
+import {
+  clearTauriInternals,
+  installTauriInternals,
+} from "../../../test/tauri";
 
 const tauriInvoke = vi.fn(async () => ({
   supported: true,
@@ -30,13 +34,10 @@ const tauriInvoke = vi.fn(async () => ({
 
 beforeEach(() => {
   tauriInvoke.mockClear();
-  Object.defineProperty(window, "__TAURI_INTERNALS__", {
-    configurable: true,
-    value: {
-      invoke: tauriInvoke,
-      transformCallback: () => 1,
-      unregisterCallback: () => undefined,
-    },
+  installTauriInternals({
+    invoke: tauriInvoke,
+    transformCallback: () => 1,
+    unregisterCallback: () => undefined,
   });
   useVoiceStatusStore.setState({
     loaded: true,
@@ -50,7 +51,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+  clearTauriInternals();
 });
 
 function DictationProbe({

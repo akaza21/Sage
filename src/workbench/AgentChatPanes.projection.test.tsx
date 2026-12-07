@@ -20,6 +20,7 @@ import { acpDesktop } from "../services/acpDesktop";
 import { useAcpChatProjection } from "../features/chat/acp/useAcpChatProjection";
 import { AgentChatRuntimeHarness } from "../test/AgentChatRuntimeHarness";
 import { AgentChatPanes } from "./AgentChatPanes";
+import { chatTab } from "../test/factories";
 
 vi.mock("./AgentChatCenterHeader", () => ({
   AgentChatCenterHeader: () => null,
@@ -69,16 +70,7 @@ it("updates visible artifacts from native revisions while Chat sleeps, then rest
     nativeTransitionEpoch: 3,
     projectTransitioning: false,
     activeTabId: "chat-1",
-    tabs: [
-      {
-        id: "chat-1",
-        kind: "chat",
-        title: "Task",
-        position: 0,
-        pinned: false,
-        dirty: false,
-      },
-    ],
+    tabs: [chatTab("chat-1", { title: "Task" })],
   });
   const session = agentSessionFixture({
     id: "session-1" as AcpChatPage["currentSessionId"] & string,

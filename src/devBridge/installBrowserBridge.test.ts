@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { act, render, waitFor } from "@testing-library/react";
 import { createElement } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -7,6 +7,7 @@ import { isTauriRuntime } from "../ports/nativeInvoke";
 import { MAX_IMAGE_UPLOAD_BYTES } from "../domain/attachedContext";
 import { installBrowserBridge } from "./installBrowserBridge";
 import { MAX_MESSAGE_BYTES } from "./limits";
+import { clearTauriInternals } from "../test/tauri";
 
 class FakeSocket extends EventTarget {
   static readonly OPEN = 1;
@@ -53,12 +54,10 @@ beforeEach(() => {
 });
 afterEach(() => {
   FakeSocket.onCreate = undefined;
-  cleanup();
   FakeSocket.latest?.close();
   document.body.replaceChildren();
   vi.useRealTimers();
-  Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
-  Reflect.deleteProperty(window, "__TAURI_EVENT_PLUGIN_INTERNALS__");
+  clearTauriInternals();
   vi.unstubAllGlobals();
 });
 

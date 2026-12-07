@@ -4,6 +4,8 @@ import { useWorkbenchStore } from "../../app/store";
 import { useChatArtifactsStore } from "./chatArtifactsStore";
 import { ArtifactSurface } from "./ArtifactSurface";
 import type { ArtifactAnnotation, ArtifactRecord } from "./types";
+import { clearTauriInternals, installTauriInternals } from "../../test/tauri";
+import { chatTab } from "../../test/factories";
 
 const invokeEdge = vi.hoisted(() => vi.fn());
 const listenEdge = vi.hoisted(() => vi.fn(async () => () => undefined));
@@ -17,7 +19,6 @@ vi.mock("@tauri-apps/api/event", () => ({
 }));
 
 const initialWorkbench = useWorkbenchStore.getState();
-const tauriGlobals = window as Window & { __TAURI_INTERNALS__?: unknown };
 
 const PROJECT_ID = "proj-art";
 const CHAT_ID = "chat-art";
@@ -187,7 +188,7 @@ function mountComposerSpy(chatId: string) {
 }
 
 beforeEach(() => {
-  tauriGlobals.__TAURI_INTERNALS__ = {};
+  installTauriInternals();
   useChatArtifactsStore.setState({
     artifactsByChat: {},
     autoOpenArtifacts: true,
@@ -203,16 +204,7 @@ beforeEach(() => {
       } as never,
       projectTransitioning: false,
       activeTabId: CHAT_ID,
-      tabs: [
-        {
-          id: CHAT_ID,
-          kind: "chat",
-          title: "Chat",
-          position: 0,
-          pinned: false,
-          dirty: false,
-        },
-      ],
+      tabs: [chatTab({ id: CHAT_ID })],
       chatUiById: {},
       activateTab: vi.fn(async () => undefined),
     },
@@ -221,7 +213,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  delete tauriGlobals.__TAURI_INTERNALS__;
+  clearTauriInternals();
   useWorkbenchStore.setState(initialWorkbench, true);
 });
 

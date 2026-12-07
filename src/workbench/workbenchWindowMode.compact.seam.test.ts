@@ -11,16 +11,14 @@ import {
 } from "vitest";
 
 import { useAgentArtifactAdmissionStore } from "../app/agentArtifactAdmissionStore";
-import {
-  acpProjectionStoreFor,
-  clearAcpProjectionRegistry,
-} from "../app/acpProjectionRegistry";
+import { clearAcpProjectionRegistry } from "../app/acpProjectionRegistry";
 import { useWorkbenchStore } from "../app/store";
-import type { AcpChatPage, ProjectGeneration } from "../domain/acp";
 import type { AgentArtifactOwner } from "../domain/agentArtifact";
 import { settleLazyModules } from "../test/settleLazyModules";
+import { seedArtifactOwner as seedSharedArtifactOwner } from "../test/workbench";
 import { Workbench } from "./Workbench";
 import { writeWorkbenchLayout } from "./workbenchLayoutStorage";
+import { chatTab, tab } from "../test/factories";
 
 vi.mock("../features/chat/ChatSurface", () => ({
   ChatSurface: () =>
@@ -42,23 +40,7 @@ const artifactOwner = {
 } as AgentArtifactOwner;
 
 function seedArtifactOwner(): void {
-  const store = acpProjectionStoreFor(artifactOwner.chatId);
-  const scope = {
-    projectId: artifactOwner.projectId,
-    projectGeneration: "0" as ProjectGeneration,
-    chatId: artifactOwner.chatId,
-  };
-  store.getState().activateScope(scope);
-  store.getState().applyAuthoritativePage(scope, {
-    projectId: artifactOwner.projectId,
-    chatId: artifactOwner.chatId,
-    title: "Chat B",
-    projectionRevision: "1",
-    currentSessionId: artifactOwner.sessionId,
-    sessions: [],
-    turns: [],
-    nextCursor: null,
-  } as unknown as AcpChatPage);
+  seedSharedArtifactOwner(artifactOwner);
 }
 
 beforeEach(() => writeWorkbenchLayout({ windowMode: "editor" }));
@@ -88,16 +70,7 @@ describe("compact workbench window mode seam", () => {
       project,
       sidebarOpen: true,
       sidebarView: "explorer",
-      tabs: [
-        {
-          id: "chat:b",
-          kind: "chat",
-          title: "Chat: B",
-          position: 0,
-          pinned: false,
-          dirty: false,
-        },
-      ],
+      tabs: [chatTab("chat:b", { title: "Chat: B" })],
       activeTabId: "chat:b",
     });
     const { container } = render(createElement(Workbench));
@@ -154,23 +127,12 @@ describe("compact workbench window mode seam", () => {
       sidebarOpen: true,
       sidebarView: "explorer",
       tabs: [
-        {
+        tab({
           id: "file:a",
-          kind: "file",
           title: "current.ts",
-          position: 0,
-          pinned: false,
-          dirty: false,
           resource: { rootId: "root-a", relativePath: "src/current.ts" },
-        },
-        {
-          id: "chat:b",
-          kind: "chat",
-          title: "Chat: B",
-          position: 1,
-          pinned: false,
-          dirty: false,
-        },
+        }),
+        chatTab("chat:b", { title: "Chat: B", position: 1 }),
       ],
       activeTabId: "file:a",
       loadEditor: vi.fn(async () => undefined),

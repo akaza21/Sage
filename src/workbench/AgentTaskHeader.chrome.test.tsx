@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../app/store";
 import { AgentTaskHeader } from "./AgentTaskHeader";
 import { AgentTaskStatus } from "./AgentTaskStatus";
+import { chatTab } from "../test/factories";
 
 const initialState = useWorkbenchStore.getState();
 
@@ -35,14 +36,7 @@ afterEach(() => {
 });
 
 it("keeps full chat and harness status discoverable when compacted", () => {
-  const tab = {
-    id: "chat:chrome",
-    title: "A long chat title",
-    kind: "chat" as const,
-    position: 0,
-    pinned: false,
-    dirty: false,
-  };
+  const tab = chatTab("chat:chrome", { title: "A long chat title" });
   useWorkbenchStore.setState({
     project: { id: "project:chrome", name: "Sage", roots: [] },
     tabs: [tab],

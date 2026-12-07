@@ -9,6 +9,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../../app/store";
 import { pinAgentChatOwner } from "../../app/agentChatOwner";
 import { BrowserToolbarPageActions } from "./BrowserAttachmentControls";
+import { chatTab } from "../../test/factories";
 
 const native = vi.hoisted(() => ({
   reads: [] as string[],
@@ -121,16 +122,7 @@ it("refreshes native detachment on a new attachment epoch without losing the cho
 it("keeps a page capture pending through sleep and attaches its result to the originating Chat", async () => {
   useWorkbenchStore.setState({
     project: { id: "project-1", name: "Project", roots: [] },
-    tabs: [
-      {
-        id: "chat-1",
-        kind: "chat",
-        title: "Chat",
-        position: 0,
-        pinned: false,
-        dirty: false,
-      },
-    ],
+    tabs: [chatTab("chat-1")],
     activeTabId: "browser-1",
   });
   pinAgentChatOwner("chat-1");

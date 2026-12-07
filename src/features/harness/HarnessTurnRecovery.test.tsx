@@ -9,6 +9,7 @@ import {
   resetHarnessSignInForTest,
 } from "./harnessSignIn";
 import { HarnessTurnFailureDetails } from "./HarnessTurnRecovery";
+import { harness } from "../../test/factories";
 
 const initial = useWorkbenchStore.getState();
 afterEach(() => {
@@ -19,17 +20,13 @@ afterEach(() => {
 it("keeps a refused turn's recovery hidden across remounts once a sign-in answered it", async () => {
   useWorkbenchStore.setState({
     harnesses: [
-      {
+      harness({
         id: "claude-code",
         name: "Claude Code",
-        source: "builtIn",
         description: "",
-        installState: "available",
-        transport: "acp",
         bindingId: "fixture",
-        accountModelDiscovery: false,
         signIn: { command: "", hint: "", statusCheck: "claudeCli" },
-      },
+      }),
     ],
   });
   const refused = page("failed", { kind: "authRequired" });

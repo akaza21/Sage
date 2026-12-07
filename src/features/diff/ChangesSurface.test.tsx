@@ -18,6 +18,7 @@ import {
   type OpenReviewInEditorPayload,
 } from "./agentChanges";
 import { ChangesSurface } from "./ChangesSurface";
+import { chatTab } from "../../test/factories";
 
 const initial = useWorkbenchStore.getState();
 
@@ -175,16 +176,7 @@ it("disables All Git scope items when Git is unavailable", () => {
 it("attaches inline diff line comment chips in both Unified and Split modes", async () => {
   const page = snapshotPage();
   useWorkbenchStore.setState({
-    tabs: [
-      {
-        id: page.chatId,
-        kind: "chat",
-        title: "Chat",
-        position: 0,
-        pinned: true,
-        dirty: false,
-      },
-    ],
+    tabs: [chatTab({ id: page.chatId, pinned: true })],
     activeTabId: page.chatId,
     chatOwnershipEpoch: 1,
     chatUiById: {
@@ -249,16 +241,7 @@ it("attaches inline diff line comment chips in both Unified and Split modes", as
 it("attaches a working-tree file/line reference for shell-edit diffs without diffRef", async () => {
   const page = snapshotPage();
   useWorkbenchStore.setState({
-    tabs: [
-      {
-        id: page.chatId,
-        kind: "chat",
-        title: "Chat",
-        position: 0,
-        pinned: true,
-        dirty: false,
-      },
-    ],
+    tabs: [chatTab({ id: page.chatId, pinned: true })],
     activeTabId: page.chatId,
     chatOwnershipEpoch: 1,
     chatUiById: {

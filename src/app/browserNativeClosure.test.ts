@@ -18,27 +18,19 @@ vi.mock("../ports/nativeBrowserPort", () => ({
 
 import { closeBrowser } from "../ports/nativeBrowserPort";
 import { createBrowserSlice } from "../features/browser/state/browserSlice";
+import { tab } from "../test/factories";
+import { fileTab as makeFileTab } from "../test/workbench";
 import { useWorkbenchStore } from "./store";
 
 const original = useWorkbenchStore.getState();
 const fileResource = { rootId: "root", relativePath: "file.txt" };
-const fileTab = {
-  id: "file-1",
-  kind: "file" as const,
-  title: "file.txt",
-  position: 0,
-  pinned: false,
-  dirty: false,
-  resource: fileResource,
-};
-const browserTab = {
+const fileTab = makeFileTab(fileResource, { id: "file-1" });
+const browserTab = tab({
   id: "browser-native-closed",
-  kind: "browser" as const,
+  kind: "browser",
   title: "Browser",
   position: 1,
-  pinned: false,
-  dirty: false,
-};
+});
 
 async function nativeClosedListener() {
   createBrowserSlice(useWorkbenchStore.setState, useWorkbenchStore.getState, {

@@ -21,6 +21,7 @@ import { useSideChatState } from "../shared/state/sideChatState";
 import { useAgentChangesState } from "../shared/state/agentChangesState";
 import { useAgentPanelView } from "./agentPanelView";
 import { findWarning } from "../test/notice";
+import { chatTab, tab as makeTab } from "../test/factories";
 
 vi.mock("../features/chat/ChatSurface", () => ({
   ChatSurface: () =>
@@ -44,16 +45,7 @@ async function selectWindowMode(mode: "Agent" | "Editor") {
 
 function seedResourceChat() {
   useWorkbenchStore.setState({
-    tabs: [
-      {
-        id: "chat:a",
-        kind: "chat",
-        title: "A",
-        position: 0,
-        pinned: false,
-        dirty: false,
-      },
-    ],
+    tabs: [chatTab("chat:a", { title: "A" })],
     activeTabId: "chat:a",
   });
 }
@@ -162,16 +154,7 @@ describe("compact Workbench project tools", () => {
     useWorkbenchStore.setState({
       project: { id: "project-a", name: "A", roots: [] },
       projects: [{ id: "project-a", name: "A", rootCount: 1, lastOpenedAt: 1 }],
-      tabs: [
-        {
-          id: "chat:a",
-          kind: "chat",
-          title: "Chat: A",
-          position: 0,
-          pinned: true,
-          dirty: false,
-        },
-      ],
+      tabs: [chatTab("chat:a", { title: "Chat: A", pinned: true })],
       activeTabId: "chat:a",
     });
 
@@ -206,16 +189,7 @@ describe("compact Workbench project tools", () => {
     useWorkbenchStore.setState({
       project: { id: "project-a", name: "A", roots: [] },
       projects: [{ id: "project-a", name: "A", rootCount: 1, lastOpenedAt: 1 }],
-      tabs: [
-        {
-          id: "chat:a",
-          kind: "chat",
-          title: "Chat: A",
-          position: 0,
-          pinned: true,
-          dirty: false,
-        },
-      ],
+      tabs: [chatTab("chat:a", { title: "Chat: A", pinned: true })],
       activeTabId: "chat:a",
     });
 
@@ -285,16 +259,7 @@ describe("compact Workbench project tools", () => {
   it("makes resources fully modal below the chat-column floor and dismisses outside", async () => {
     vi.stubGlobal("innerWidth", 360);
     useWorkbenchStore.setState({
-      tabs: [
-        {
-          id: "chat:a",
-          kind: "chat",
-          title: "A",
-          position: 0,
-          pinned: false,
-          dirty: false,
-        },
-      ],
+      tabs: [chatTab("chat:a", { title: "A" })],
       activeTabId: "chat:a",
     });
     const { container } = render(<Workbench />);
@@ -430,22 +395,8 @@ describe("compact Workbench project tools", () => {
       project: { id: "project-a", name: "A", roots: [] },
       projects: [{ id: "project-a", name: "A", rootCount: 1, lastOpenedAt: 1 }],
       tabs: [
-        {
-          id: "chat:a",
-          kind: "chat",
-          title: "Chat: A",
-          position: 0,
-          pinned: true,
-          dirty: false,
-        },
-        {
-          id: "chat:b",
-          kind: "chat",
-          title: "Chat: B",
-          position: 1,
-          pinned: false,
-          dirty: false,
-        },
+        chatTab("chat:a", { title: "Chat: A", pinned: true }),
+        chatTab("chat:b", { title: "Chat: B", position: 1 }),
       ],
       activeTabId: "chat:b",
     });
@@ -523,16 +474,7 @@ describe("compact Workbench project tools", () => {
     useWorkbenchStore.setState({
       project: { id: "project-a", name: "A", roots: [] },
       projects: [{ id: "project-a", name: "A", rootCount: 1, lastOpenedAt: 1 }],
-      tabs: [
-        {
-          id: "chat:a",
-          kind: "chat",
-          title: "Chat: A",
-          position: 0,
-          pinned: true,
-          dirty: false,
-        },
-      ],
+      tabs: [chatTab("chat:a", { title: "Chat: A", pinned: true })],
       activeTabId: "chat:a",
     });
 
@@ -575,22 +517,8 @@ describe("compact Workbench project tools", () => {
       project: { id: "project-a", name: "A", roots: [] },
       projects: [{ id: "project-a", name: "A", rootCount: 1, lastOpenedAt: 1 }],
       tabs: [
-        {
-          id: "chat:a",
-          kind: "chat",
-          title: "Chat: A",
-          position: 0,
-          pinned: true,
-          dirty: false,
-        },
-        {
-          id: "chat:b",
-          kind: "chat",
-          title: "Chat: B",
-          position: 1,
-          pinned: false,
-          dirty: false,
-        },
+        chatTab("chat:a", { title: "Chat: A", pinned: true }),
+        chatTab("chat:b", { title: "Chat: B", position: 1 }),
       ],
       activeTabId: "chat:a",
     });
@@ -612,16 +540,7 @@ describe("compact Workbench project tools", () => {
       renameChat,
       project: { id: "project-a", name: "A", roots: [] },
       projects: [{ id: "project-a", name: "A", rootCount: 1, lastOpenedAt: 1 }],
-      tabs: [
-        {
-          id: "chat:b",
-          kind: "chat",
-          title: "Chat: B",
-          position: 0,
-          pinned: true,
-          dirty: false,
-        },
-      ],
+      tabs: [chatTab("chat:b", { title: "Chat: B", pinned: true })],
       activeTabId: "chat:b",
     });
     render(<Workbench />);
@@ -663,16 +582,7 @@ describe("compact Workbench project tools", () => {
       renameChat,
       project: { id: "project-a", name: "A", roots: [] },
       projects: [{ id: "project-a", name: "A", rootCount: 1, lastOpenedAt: 1 }],
-      tabs: [
-        {
-          id: "chat:b",
-          kind: "chat",
-          title: "Chat: B",
-          position: 0,
-          pinned: true,
-          dirty: false,
-        },
-      ],
+      tabs: [chatTab("chat:b", { title: "Chat: B", pinned: true })],
       activeTabId: "chat:b",
     });
     const { container } = render(<Workbench />);
@@ -726,16 +636,7 @@ describe("compact Workbench project tools", () => {
     useWorkbenchStore.setState({
       project: { id: "project-a", name: "A", roots: [] },
       projects: [{ id: "project-a", name: "A", rootCount: 1, lastOpenedAt: 1 }],
-      tabs: [
-        {
-          id: "chat:b",
-          kind: "chat",
-          title: "Chat: B",
-          position: 0,
-          pinned: true,
-          dirty: false,
-        },
-      ],
+      tabs: [chatTab("chat:b", { title: "Chat: B", pinned: true })],
       activeTabId: "chat:b",
     });
     render(<Workbench />);
@@ -778,22 +679,8 @@ describe("compact Workbench project tools", () => {
       project: { id: "project-a", name: "A", roots: [] },
       projects: [{ id: "project-a", name: "A", rootCount: 1, lastOpenedAt: 1 }],
       tabs: [
-        {
-          id: "chat:a",
-          kind: "chat",
-          title: "Chat: A",
-          position: 0,
-          pinned: true,
-          dirty: false,
-        },
-        {
-          id: "chat:b",
-          kind: "chat",
-          title: "Chat: B",
-          position: 1,
-          pinned: false,
-          dirty: false,
-        },
+        chatTab("chat:a", { title: "Chat: A", pinned: true }),
+        chatTab("chat:b", { title: "Chat: B", position: 1 }),
       ],
       archivedChats: [{ id: "chat:old", title: "Chat: Old" }],
       activeTabId: "chat:a",
@@ -839,23 +726,14 @@ describe("compact Workbench project tools", () => {
       project: { id: "project-a", name: "A", roots: [] },
       projects: [{ id: "project-a", name: "A", rootCount: 1, lastOpenedAt: 1 }],
       tabs: [
-        {
-          id: "chat:b",
-          kind: "chat",
-          title: "Chat: B",
-          position: 0,
-          pinned: true,
-          dirty: false,
-        },
-        {
+        chatTab("chat:b", { title: "Chat: B", pinned: true }),
+        makeTab({
           id: "file:a",
-          kind: "file",
           title: "current.ts",
           position: 1,
-          pinned: false,
           dirty: true,
           resource: { rootId: "root-a", relativePath: "src/current.ts" },
-        },
+        }),
       ],
       activeTabId: "file:a",
     });
@@ -1022,14 +900,13 @@ describe("compact Workbench project tools", () => {
       );
       useWorkbenchStore.setState({
         project: { id: "project-a", name: "A", roots: [] },
-        tabs: ["a", "b", "c", "d"].map((id, position) => ({
-          id: id === "d" ? "side-d" : `chat:${id}`,
-          kind: "chat",
-          title: `Chat ${id}`,
-          position,
-          pinned: false,
-          dirty: false,
-        })),
+        tabs: ["a", "b", "c", "d"].map((id, position) =>
+          chatTab({
+            id: id === "d" ? "side-d" : `chat:${id}`,
+            title: `Chat ${id}`,
+            position,
+          }),
+        ),
         activeTabId: "chat:a",
         activateTab: vi.fn(async (activeTabId: string) => {
           useWorkbenchStore.setState({ activeTabId });
@@ -1099,16 +976,7 @@ describe("compact Workbench project tools", () => {
     useWorkbenchStore.setState({
       project: { id: "project-a", name: "A", roots: [] },
       projects: [{ id: "project-a", name: "A", rootCount: 1, lastOpenedAt: 1 }],
-      tabs: [
-        {
-          id: "chat:a",
-          kind: "chat",
-          title: "Chat: A",
-          position: 0,
-          pinned: true,
-          dirty: false,
-        },
-      ],
+      tabs: [chatTab("chat:a", { title: "Chat: A", pinned: true })],
       activeTabId: "chat:a",
     });
     render(<Workbench />);
@@ -1405,15 +1273,11 @@ describe("compact Workbench project tools", () => {
       sidebarOpen: true,
       sidebarView: "sourceControl",
       tabs: [
-        {
+        makeTab({
           id: "file:a",
-          kind: "file",
           title: "current.ts",
-          position: 0,
-          pinned: false,
-          dirty: false,
           resource: { rootId: "root-a", relativePath: "src/current.ts" },
-        },
+        }),
       ],
       activeTabId: "file:a",
       loadEditor: vi.fn(async () => undefined),
@@ -1449,16 +1313,7 @@ describe("Agent shell", () => {
     useWorkbenchStore.setState({
       project: { id: "project-a", name: "A", roots: [] },
       projects: [{ id: "project-a", name: "A", rootCount: 1, lastOpenedAt: 1 }],
-      tabs: [
-        {
-          id: "chat:a",
-          kind: "chat",
-          title: "Shell check",
-          position: 0,
-          pinned: false,
-          dirty: false,
-        },
-      ],
+      tabs: [chatTab("chat:a", { title: "Shell check" })],
       activeTabId: "chat:a",
     });
     const { container } = render(<Workbench />);

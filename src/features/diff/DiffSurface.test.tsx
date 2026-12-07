@@ -5,17 +5,16 @@ import { useWorkbenchStore } from "../../app/store";
 import { diffCacheKey } from "../../domain/diffIdentity";
 import type { WorkbenchTab } from "../../domain/workbench";
 import { DiffSurface } from "./DiffSurface";
+import { tab as makeTab } from "../../test/factories";
 
 const resource = { rootId: "root-a", relativePath: "src/app.ts" };
-const tab: WorkbenchTab = {
+const tab: WorkbenchTab = makeTab({
   id: "diff:src/app.ts",
   kind: "diff",
   title: "app.ts",
   position: 1,
-  pinned: false,
-  dirty: false,
   resource,
-};
+});
 const cacheKey = diffCacheKey(undefined, resource);
 const initialState = useWorkbenchStore.getState();
 

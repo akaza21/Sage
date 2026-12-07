@@ -16,6 +16,7 @@ import {
 } from "../features/chat/acp/chatUnread";
 import { AgentChatPanes } from "./AgentChatPanes";
 import { useSideChatState } from "../shared/state/sideChatState";
+import { chatTab } from "../test/factories";
 
 const initial = useWorkbenchStore.getState();
 const snapshot = {
@@ -33,14 +34,10 @@ vi.mock("./surfaceRegistry", () => ({
     <button type="button">Focus {tab.title}</button>
   ),
 }));
-const tab: WorkbenchTab = {
-  id: "chat-2",
-  kind: "chat",
+const tab: WorkbenchTab = chatTab("chat-2", {
   title: "Second chat",
   position: 1,
-  pinned: false,
-  dirty: false,
-};
+});
 function seedProjection(chatId: string) {
   const fixture = projectionPage("completed");
   const page: AcpChatPage = {
@@ -98,7 +95,6 @@ beforeEach(() => {
 afterEach(() => {
   clearAcpProjectionRegistry();
   clearUnreadAcks();
-  vi.restoreAllMocks();
   useSideChatState.setState({ sides: [], pairedId: null });
   useWorkbenchStore.setState(initial, true);
 });

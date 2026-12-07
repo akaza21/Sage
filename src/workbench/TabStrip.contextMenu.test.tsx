@@ -2,8 +2,8 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { useWorkbenchStore } from "../app/store";
-import { childResource } from "../domain/resourceIdentity";
-import type { WorkbenchTab } from "../domain/workbench";
+import type { WorkbenchTab } from "../domain/chat";
+import { fileTab as makeFileTab } from "../test/workbench";
 import { TabStrip } from "./TabStrip";
 
 const initialState = useWorkbenchStore.getState();
@@ -17,16 +17,11 @@ function fileTab(
   position: number,
   options: { dirty?: boolean; pinned?: boolean } = {},
 ): WorkbenchTab {
-  const title = relativePath.split("/").at(-1) ?? relativePath;
-  return {
-    id: `file:root-a:${relativePath}`,
-    kind: "file",
-    title,
-    resource: childResource("root-a", relativePath),
+  return makeFileTab(relativePath, {
     position,
     pinned: options.pinned ?? false,
     dirty: options.dirty ?? false,
-  };
+  });
 }
 
 function seedTabs(tabs: WorkbenchTab[], activeTabId = tabs[0]?.id ?? null) {

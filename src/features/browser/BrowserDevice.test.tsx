@@ -12,6 +12,7 @@ import type { WorkbenchTab } from "../../domain/workbench";
 import type { BrowserDevice } from "../../ports/nativeBrowserPort";
 import { BrowserSurface } from "./BrowserSurface";
 import { findWarning } from "../../test/notice";
+import { tab as makeTab } from "../../test/factories";
 
 const browserStatus = vi.fn();
 const setDeviceInvoke = vi.fn(
@@ -65,14 +66,11 @@ vi.mock("../../ports/nativeBrowserPreferencesPort", () => ({
 // Automatic mocks also cover concurrent demand imports of the event API.
 vi.mock("@tauri-apps/api/event");
 
-const tab: WorkbenchTab = {
+const tab: WorkbenchTab = makeTab({
   id: "browser-1",
   kind: "browser",
   title: "Example",
-  position: 0,
-  pinned: false,
-  dirty: false,
-};
+});
 
 /** The page frame is 878 × 916 until the device toolbar's row takes 36 px
  * of it, which leaves an 842 × 862 device after the 18 px gutters. */

@@ -11,6 +11,7 @@ import { AgentArtifactTabStrip } from "./AgentArtifactTabStrip";
 import type { AgentArtifactTarget } from "../app/agentArtifactFollowStore";
 import type { AgentArtifactOwner } from "../domain/agentArtifact";
 import type { SubagentPaneTab } from "../app/subagentPaneStore";
+import { tab as makeTab } from "../test/factories";
 
 function Tabs({ changesTab }: { changesTab?: ReactNode }) {
   const [selected, select] = useState<AgentArtifactTarget>({
@@ -20,14 +21,9 @@ function Tabs({ changesTab }: { changesTab?: ReactNode }) {
   return (
     <AgentArtifactTabStrip
       changesTab={changesTab}
-      artifacts={["a", "b", "c"].map((id, position) => ({
-        id,
-        position,
-        title: id,
-        kind: "browser",
-        pinned: false,
-        dirty: false,
-      }))}
+      artifacts={["a", "b", "c"].map((id, position) =>
+        makeTab({ id, position, title: id, kind: "browser" }),
+      )}
       selectedTarget={selected}
       focusedOwner={null}
       focusedPage={null}

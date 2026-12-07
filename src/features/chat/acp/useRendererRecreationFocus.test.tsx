@@ -3,41 +3,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { useRef } from "react";
 
 import type { AcpChatPage } from "../../../domain/acp";
+import { acpEnvelope } from "../../../test/factories";
+import { FocusHarness } from "../../../test/workbench";
 import { useRendererRecreationFocus } from "./useRendererRecreationFocus";
 
 function page(revision: string, chatId = "chat-a"): AcpChatPage {
-  return {
-    projectId: "project-a",
-    chatId,
-    projectionRevision: revision,
-    turns: [],
-    sessions: [],
-  } as unknown as AcpChatPage;
-}
-
-function FocusHarness({
-  value,
-  open = true,
-  target = true,
-}: {
-  value: AcpChatPage | null;
-  open?: boolean;
-  target?: boolean;
-}) {
-  const surfaceRef = useRef<HTMLElement>(null);
-  useRendererRecreationFocus(surfaceRef, value);
-  return (
-    <section ref={surfaceRef}>
-      <details data-sage-activity-id="activity-a" open={open}>
-        <summary>Activity summary</summary>
-        {target ? (
-          <div data-sage-id="item-a" role="treeitem" tabIndex={0}>
-            Item
-          </div>
-        ) : null}
-      </details>
-    </section>
-  );
+  return acpEnvelope({
+    chatId: chatId as AcpChatPage["chatId"],
+    projectionRevision: revision as AcpChatPage["projectionRevision"],
+  });
 }
 
 function DualFocusHarness({

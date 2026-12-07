@@ -35,6 +35,7 @@ import {
   createTurnBlocksCache,
   projectTurnBlocks,
 } from "./acp/turnPresentationBlocks";
+import { clearTauriInternals, installTauriInternals } from "../../test/tauri";
 
 const ipc = vi.hoisted(() => ({
   invoke:
@@ -141,7 +142,7 @@ function makeChatPage(turns: TurnProjection[], revision = "10"): AcpChatPage {
 }
 
 beforeEach(() => {
-  (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+  installTauriInternals();
   ipc.invoke.mockReset();
   clearChatFileRefCache();
   clearAcpProjectionRegistry();
@@ -154,7 +155,7 @@ afterEach(() => {
   clearAcpProjectionRegistry();
   useAcpProjectionStore.getState().clear();
   useWorkbenchStore.setState(initialWorkbench, true);
-  delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+  clearTauriInternals();
 });
 
 describe("Chat performance regressions (A1-A6)", () => {

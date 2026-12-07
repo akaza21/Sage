@@ -9,6 +9,7 @@ import type { SessionAccessModeCapability } from "../../domain/sessionAccessMode
 import { resetWorkbenchPortsForTests } from "../../ports/workbenchRuntime";
 import { settleLazyModules } from "../../test/settleLazyModules";
 import { ChatHarnessControls } from "./ChatHarnessControls";
+import { harness } from "../../test/factories";
 
 const port = vi.hoisted(() => ({
   get: vi.fn(),
@@ -95,17 +96,13 @@ beforeEach(() => {
   port.get.mockResolvedValue("plan");
   useWorkbenchStore.setState({
     harnesses: [
-      {
+      harness({
         id: "governed",
         name: "Governed fixture",
         description: "",
-        installState: "available",
-        source: "builtIn",
-        transport: "acp",
         bindingId: "governed-binding",
-        accountModelDiscovery: false,
         accessModes: modes,
-      },
+      }),
     ],
   });
   useSessionAccessModeStore.setState({ modes: {}, ready: true, error: null });

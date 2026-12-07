@@ -12,6 +12,7 @@ import { TurnFailure } from "./TurnFailure";
 import { AcpAnnouncementRegions } from "./AcpAnnouncementRegions";
 import { TurnHeader } from "./TurnHeader";
 import { useWorkbenchStore } from "../../../app/store";
+import { harness } from "../../../test/factories";
 
 describe("TurnFailure", () => {
   it("discloses the current failure diagnostics and unmounts them when closed", async () => {
@@ -96,20 +97,16 @@ describe("TurnFailure", () => {
     const initial = useWorkbenchStore.getState();
     useWorkbenchStore.setState({
       harnesses: [
-        {
+        harness({
           id: "opencode",
           name: "OpenCode",
           bindingId: "fixture-binding",
-          source: "builtIn",
           description: "",
-          transport: "acp",
-          installState: "available",
-          accountModelDiscovery: false,
           signIn: {
             command: "opencode auth login",
             hint: "Choose a provider to sign in.",
           },
-        },
+        }),
       ],
     });
     try {
@@ -135,17 +132,13 @@ describe("TurnFailure", () => {
     const initial = useWorkbenchStore.getState();
     useWorkbenchStore.setState({
       harnesses: [
-        {
+        harness({
           id: "fixture",
           name: "Team agent",
           bindingId: "fixture-binding",
-          source: "builtIn",
           description: "",
-          transport: "acp",
-          installState: "available",
-          accountModelDiscovery: false,
           signIn: { command: "", hint: "", statusCheck: "claudeCli" },
-        },
+        }),
       ],
     });
     try {

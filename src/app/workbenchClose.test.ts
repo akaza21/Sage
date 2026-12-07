@@ -5,7 +5,6 @@ import type { WorkbenchState } from "./store";
 describe("workbench close", () => {
   afterEach(() => {
     vi.doUnmock("./workspaceNotifyLifecycle");
-    vi.restoreAllMocks();
     vi.resetModules();
   });
 

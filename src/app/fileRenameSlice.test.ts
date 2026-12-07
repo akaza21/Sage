@@ -1,4 +1,4 @@
-import { deferred } from "../test/factories";
+import { deferred, chatTab } from "../test/factories";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resourceKey } from "../domain/resourceIdentity";
@@ -33,16 +33,7 @@ function snapshot(selected = target): BootstrapSnapshot {
         },
       ],
     },
-    tabs: [
-      {
-        id: "chat-a",
-        kind: "chat",
-        title: "Chat",
-        position: 0,
-        pinned: false,
-        dirty: false,
-      },
-    ],
+    tabs: [chatTab("chat-a")],
     archivedChats: [],
     activeTabId: "chat-a",
     selectedRootId: "root-a",

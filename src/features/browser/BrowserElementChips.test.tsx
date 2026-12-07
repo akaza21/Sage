@@ -26,6 +26,7 @@ import type { WorkbenchTab } from "../../domain/workbench";
 import { SentAnnotations } from "../chat/AnnotationChip";
 import { ComposerAttachments } from "../chat/ComposerAttachments";
 import { browserElementLabel } from "./BrowserElementChips";
+import { chatTab } from "../../test/factories";
 
 const element = (
   ordinal: number,
@@ -46,15 +47,11 @@ const element = (
   ...change,
 });
 
-const chat: WorkbenchTab = {
-  id: "chat-a",
-  kind: "chat",
+const chat: WorkbenchTab = chatTab("chat-a", {
   title: "Chat: A",
-  position: 0,
   pinned: true,
-  dirty: false,
   status: "idle",
-};
+});
 
 beforeEach(() => {
   useWorkbenchStore.setState({

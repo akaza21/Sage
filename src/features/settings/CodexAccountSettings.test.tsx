@@ -5,6 +5,7 @@ import { useWorkbenchStore } from "../../app/store";
 import type { CodexAuthPhase, CodexAuthScope } from "../../domain/acp";
 import { loginCodexApiKey } from "../../services/codexApiKeyDesktop";
 import { CodexAccountSettings } from "./CodexAccountSettings";
+import { harness } from "../../test/factories";
 
 vi.mock("../../services/codexApiKeyDesktop", () => ({
   loginCodexApiKey: vi.fn(),
@@ -24,16 +25,12 @@ beforeEach(() => {
     project: { id: "project-a", name: "A", roots: [] },
     nativeTransitionEpoch: 0,
     harnesses: [
-      {
+      harness({
         id: "codex",
         name: "Codex",
-        description: "ACP",
-        installState: "available",
-        source: "builtIn",
-        transport: "acp",
         bindingId: "codex-binding",
         accountModelDiscovery: true,
-      },
+      }),
     ],
     selectedHarnessId: "codex",
     harnessDiscoveryPhase: "ready",

@@ -25,6 +25,7 @@ import {
   resetAgentRailViewPrefs,
   setAgentRailOrganize,
 } from "./agentRailViewPrefs";
+import { harness, chatTab } from "../test/factories";
 
 it("leaves the brand and the window mode switch to the title bar", () => {
   render(<LeftSidebar />);
@@ -38,16 +39,12 @@ it("provides a separate icon rail and sidebar header with reachable chat actions
     project: { id: "sage", name: "Sage", roots: [] },
     createChat,
     harnesses: [
-      {
+      harness({
         id: "available",
         name: "Available",
         description: "",
-        source: "builtIn",
-        transport: "acp",
         bindingId: "available-binding",
-        accountModelDiscovery: false,
-        installState: "available",
-      },
+      }),
     ],
     selectedHarnessId: "available",
   });
@@ -117,24 +114,12 @@ it("keeps open and running chats keyboard-reachable in the sidebar", async () =>
     project: { id: "sage", name: "Sage", roots: [] },
     projects: [{ id: "sage", name: "Sage", rootCount: 1, lastOpenedAt: 1 }],
     tabs: [
-      {
-        id: "chat:open",
-        kind: "chat",
-        title: "Open task",
-        position: 0,
-        pinned: false,
-        dirty: false,
-        status: "idle",
-      },
-      {
-        id: "chat:run",
-        kind: "chat",
+      chatTab("chat:open", { title: "Open task", status: "idle" }),
+      chatTab("chat:run", {
         title: "Running task",
         position: 1,
-        pinned: false,
-        dirty: false,
         status: "working",
-      },
+      }),
     ],
     activeTabId: "chat:open",
     activateTab,
@@ -173,15 +158,14 @@ it.each([false, true])(
     Element.prototype.scrollIntoView = function () {
       seen.push((this as HTMLElement).dataset.chatId ?? "");
     };
-    const chats = Array.from({ length: 12 }, (_, position) => ({
-      id: `chat-${position}`,
-      kind: "chat" as const,
-      title: `Chat ${position}`,
-      position,
-      pinned: false,
-      dirty: false,
-      status: "idle" as const,
-    }));
+    const chats = Array.from({ length: 12 }, (_, position) =>
+      chatTab({
+        id: `chat-${position}`,
+        title: `Chat ${position}`,
+        position,
+        status: "idle" as const,
+      }),
+    );
     useWorkbenchStore.setState({
       project: { id: "sage", name: "Sage", roots: [] },
       projects: [{ id: "sage", name: "Sage", rootCount: 0, lastOpenedAt: 1 }],
@@ -223,7 +207,6 @@ afterEach(() => {
   resetChatReadMarks();
   resetAgentRailViewPrefs();
   useAgentPanelView.setState({ view: "home" });
-  vi.restoreAllMocks();
   useWorkbenchStore.setState(initialState, true);
 });
 
@@ -289,15 +272,10 @@ it("lists chats under every project folder and opens a foreign chat", () => {
       { id: "sage", name: "Sage", rootCount: 1, lastOpenedAt: 1 },
     ],
     tabs: [
-      {
-        id: "chat:sage",
-        kind: "chat",
+      chatTab("chat:sage", {
         title: "Continue prior chat goal",
-        position: 0,
-        pinned: false,
-        dirty: false,
         status: "idle",
-      },
+      }),
     ],
     activeTabId: "chat:sage",
     switchProject,
@@ -341,15 +319,10 @@ it("restores a foreign-folder archived chat without switching first", async () =
       { id: "sage", name: "Sage", rootCount: 1, lastOpenedAt: 1 },
     ],
     tabs: [
-      {
-        id: "chat:sage",
-        kind: "chat",
+      chatTab("chat:sage", {
         title: "Continue prior chat goal",
-        position: 0,
-        pinned: false,
-        dirty: false,
         status: "idle",
-      },
+      }),
     ],
     activeTabId: "chat:sage",
     archivedChats: [],
@@ -389,15 +362,10 @@ it("opens an unsent draft from a foreign project menu", async () => {
       { id: "sage", name: "Sage", rootCount: 1, lastOpenedAt: 1 },
     ],
     tabs: [
-      {
-        id: "chat:sage",
-        kind: "chat",
+      chatTab("chat:sage", {
         title: "Continue prior chat goal",
-        position: 0,
-        pinned: false,
-        dirty: false,
         status: "idle",
-      },
+      }),
     ],
     activeTabId: "chat:sage",
     loadRepositoryInventory: vi.fn(async () => undefined),
@@ -448,15 +416,10 @@ it("opens Chat search on a truncated foreign folder without switching", async ()
       { id: "sage", name: "Sage", rootCount: 1, lastOpenedAt: 1 },
     ],
     tabs: [
-      {
-        id: "chat:sage",
-        kind: "chat",
+      chatTab("chat:sage", {
         title: "Continue prior chat goal",
-        position: 0,
-        pinned: false,
-        dirty: false,
         status: "idle",
-      },
+      }),
     ],
     activeTabId: "chat:sage",
     switchProject,
@@ -562,24 +525,12 @@ it("organizes the sidebar by project or in one list, in either sort order", asyn
       { id: "sage", name: "Sage", rootCount: 1, lastOpenedAt: 1 },
     ],
     tabs: [
-      {
-        id: "chat:first",
-        kind: "chat",
-        title: "Sage first",
-        position: 0,
-        pinned: false,
-        dirty: false,
-        updatedAt: 100,
-      },
-      {
-        id: "chat:second",
-        kind: "chat",
+      chatTab("chat:first", { title: "Sage first", updatedAt: 100 }),
+      chatTab("chat:second", {
         title: "Sage second",
         position: 1,
-        pinned: false,
-        dirty: false,
         updatedAt: 200,
-      },
+      }),
     ],
     activeTabId: "chat:first",
     loadRepositoryInventory: vi.fn(async () => undefined),
@@ -644,16 +595,11 @@ it("groups chats by Status (Running / Idle) with Project + Worktree subtitle and
       },
     ],
     tabs: [
-      {
-        id: "chat:running",
-        kind: "chat",
+      chatTab("chat:running", {
         title: "Active audit",
-        position: 0,
-        pinned: false,
-        dirty: false,
         status: "working",
         updatedAt: 300,
-      },
+      }),
     ],
     activeTabId: "chat:running",
     loadRepositoryInventory: vi.fn(async () => undefined),
@@ -703,16 +649,11 @@ it("auto-pins an unpinned running chat once when Auto Pin is enabled", async () 
     project: { id: "sage", name: "Sage", roots: [] },
     projects: [{ id: "sage", name: "Sage", rootCount: 1, lastOpenedAt: 2 }],
     tabs: [
-      {
-        id: "chat:auto",
-        kind: "chat",
+      chatTab("chat:auto", {
         title: "Auto pin me",
-        position: 0,
-        pinned: false,
-        dirty: false,
         status: "working",
         updatedAt: 300,
-      },
+      }),
     ],
     activeTabId: "chat:auto",
     pinChat,
@@ -760,16 +701,11 @@ it("promotes pinned tasks without duplicating them in recents", async () => {
       { id: "sage", name: "Sage", rootCount: 1, lastOpenedAt: 1 },
     ],
     tabs: [
-      {
-        id: "chat:sage",
-        kind: "chat",
+      chatTab("chat:sage", {
         title: "Build rail",
-        position: 0,
-        pinned: false,
-        dirty: false,
         status: "idle",
         updatedAt: now - 86_400_000,
-      },
+      }),
     ],
     activeTabId: "chat:sage",
     loadRepositoryInventory: vi.fn(async () => undefined),
@@ -822,15 +758,14 @@ it("keeps archive enabled for a project with other attached chats", async () => 
   useWorkbenchStore.setState({
     project: { id: "sage", name: "Sage", roots: [] },
     projects: [{ id: "sage", name: "Sage", rootCount: 1, lastOpenedAt: 1 }],
-    tabs: Array.from({ length: 5 }, (_, index) => ({
-      id: `chat:${index}`,
-      kind: "chat" as const,
-      title: index === 4 ? "Stale task" : `Other ${index}`,
-      position: index,
-      pinned: false,
-      dirty: false,
-      status: "idle" as const,
-    })),
+    tabs: Array.from({ length: 5 }, (_, index) =>
+      chatTab({
+        id: `chat:${index}`,
+        title: index === 4 ? "Stale task" : `Other ${index}`,
+        position: index,
+        status: "idle" as const,
+      }),
+    ),
     activeTabId: "chat:0",
     loadRepositoryInventory: vi.fn(async () => undefined),
   });
@@ -849,25 +784,17 @@ it("collapses Pinned and Projects but keeps Recents open", async () => {
     project: { id: "sage", name: "Sage", roots: [] },
     projects: [{ id: "sage", name: "Sage", rootCount: 1, lastOpenedAt: 1 }],
     tabs: [
-      {
-        id: "chat:pinned",
-        kind: "chat",
+      chatTab("chat:pinned", {
         title: "Pinned task",
-        position: 0,
         pinned: true,
-        dirty: false,
         status: "idle",
-      },
-      {
-        id: "chat:recent",
-        kind: "chat",
+      }),
+      chatTab("chat:recent", {
         title: "Recent task",
         position: 1,
-        pinned: false,
-        dirty: false,
         status: "idle",
         updatedAt: Date.now() - 60_000,
-      },
+      }),
     ],
     activeTabId: "chat:recent",
     loadRepositoryInventory: vi.fn(async () => undefined),
@@ -913,17 +840,7 @@ it("groups attached chats with no listed project under Unknown project", () => {
   useWorkbenchStore.setState({
     project: { id: "missing", name: "Detached", roots: [] },
     projects: [],
-    tabs: [
-      {
-        id: "chat:orphan",
-        kind: "chat",
-        title: "Unbound task",
-        position: 0,
-        pinned: false,
-        dirty: false,
-        status: "idle",
-      },
-    ],
+    tabs: [chatTab("chat:orphan", { title: "Unbound task", status: "idle" })],
     activeTabId: "chat:orphan",
     loadRepositoryInventory: vi.fn(async () => undefined),
   });
@@ -938,17 +855,7 @@ it("shows a labelled running spinner and keeps fake account fields out of the si
   useWorkbenchStore.setState({
     project: { id: "sage", name: "Sage", roots: [] },
     projects: [{ id: "sage", name: "Sage", rootCount: 1, lastOpenedAt: 1 }],
-    tabs: [
-      {
-        id: "chat:run",
-        kind: "chat",
-        title: "Implement rail",
-        position: 0,
-        pinned: false,
-        dirty: false,
-        status: "working",
-      },
-    ],
+    tabs: [chatTab("chat:run", { title: "Implement rail", status: "working" })],
     activeTabId: "chat:run",
     loadRepositoryInventory: vi.fn(async () => undefined),
   });
@@ -1018,49 +925,30 @@ it("switches the panel list from the rail, lists harnesses in the panel and open
   useWorkbenchStore.setState({
     project: { id: "sage", name: "Sage", roots: [] },
     projects: [{ id: "sage", name: "Sage", rootCount: 1, lastOpenedAt: 1 }],
-    tabs: [
-      {
-        id: "chat:a",
-        kind: "chat",
-        title: "Live task",
-        position: 0,
-        pinned: false,
-        dirty: false,
-        status: "idle",
-      },
-    ],
+    tabs: [chatTab("chat:a", { title: "Live task", status: "idle" })],
     harnesses: [
-      {
+      harness({
         id: "claude",
         name: "Claude Code",
         description: "",
-        source: "builtIn",
-        transport: "acp",
         bindingId: "claude-binding",
-        accountModelDiscovery: false,
-        installState: "available",
-      },
-      {
+      }),
+      harness({
         id: "gemini",
         name: "Gemini CLI",
         description: "",
-        source: "builtIn",
-        transport: "acp",
         bindingId: null,
-        accountModelDiscovery: false,
         installState: "unavailable",
         unavailableReason: "adapterAbsent",
-      },
-      {
+      }),
+      harness({
         id: "omp",
         name: "Oh My Pi",
         description: "",
         source: "registry",
-        transport: "acp",
         bindingId: null,
-        accountModelDiscovery: false,
         installState: "notInstalled",
-      },
+      }),
     ],
     loadRepositoryInventory: vi.fn(async () => undefined),
   });

@@ -6,6 +6,7 @@ import { settleLazyModules } from "../test/settleLazyModules";
 import { AgentChatPanes } from "./AgentChatPanes";
 import { AgentCenterKeeper } from "./WorkbenchContinuity";
 import { Workbench } from "./Workbench";
+import { harness } from "../test/factories";
 
 // Isolate actions-chunk failures from already cached modules.
 const actionsLoad = vi.hoisted(() => ({ fail: true }));
@@ -109,16 +110,12 @@ it("opens an editable draft through inline New chat with navigation collapsed af
   });
   useWorkbenchStore.setState({
     harnesses: [
-      {
+      harness({
         id: "draft-harness",
         name: "Draft harness",
         description: "Fixture ACP harness",
-        source: "builtIn",
-        transport: "acp",
-        installState: "available",
         bindingId: "draft-binding",
-        accountModelDiscovery: false,
-      },
+      }),
     ],
     selectedHarnessId: "draft-harness",
     harnessDiscoveryPhase: "ready",

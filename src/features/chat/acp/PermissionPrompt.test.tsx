@@ -16,7 +16,6 @@ import { clearApprovalDecisions } from "../useApprovalSlot";
 
 afterEach(() => {
   clearApprovalDecisions();
-  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 

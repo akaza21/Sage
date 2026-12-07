@@ -11,6 +11,7 @@ import {
   openQuickOpen,
   useQuickOpenStore,
 } from "./quickOpenState";
+import { tab } from "../../test/factories";
 
 const initialState = useWorkbenchStore.getState();
 
@@ -87,15 +88,11 @@ describe("palette commands", () => {
     expect(labels()).not.toContain("Close Editor");
     useWorkbenchStore.setState({
       tabs: [
-        {
+        tab({
           id: "file:a",
-          kind: "file",
           title: "a.ts",
-          position: 0,
-          pinned: false,
-          dirty: false,
           resource: { rootId: "root", relativePath: "a.ts" },
-        },
+        }),
       ],
       activeTabId: "file:a",
     });
@@ -106,14 +103,7 @@ describe("palette commands", () => {
     expect(labels()).toContain("Open Settings");
     useWorkbenchStore.setState({
       tabs: [
-        {
-          id: "settings:appearance",
-          kind: "settings",
-          title: "Settings",
-          position: 0,
-          pinned: false,
-          dirty: false,
-        },
+        tab({ id: "settings:appearance", kind: "settings", title: "Settings" }),
       ],
       activeTabId: "settings:appearance",
     });

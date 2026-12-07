@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it } from "vitest";
 import type { HarnessDefinition } from "../../domain/harness";
 import { HarnessDiscoveryNotice } from "./HarnessDiscoveryNotice";
+import { harness as makeHarness } from "../../test/factories";
 
 it("separates compatibility warning from update information", () => {
   render(<HarnessDiscoveryNotice harness={{ ...harness, update }} />);
@@ -29,18 +30,13 @@ const absentNotice = () =>
     /Fixture agent [0-9]|Fixture agent needs an update|Fixture agent can't start/,
   );
 
-const harness: HarnessDefinition = {
+const harness: HarnessDefinition = makeHarness({
   id: "fixture-agent",
   name: "Fixture agent",
-  description: "ACP",
-  transport: "acp",
-  source: "builtIn",
-  installState: "available",
   bindingId: "fixture-binding",
   boundVersion: "1.2.3",
   characterisation: "uncharacterised",
-  accountModelDiscovery: false,
-};
+});
 
 it("dismisses the current build notice and shows a different build", () => {
   const { rerender } = render(<HarnessDiscoveryNotice harness={harness} />);

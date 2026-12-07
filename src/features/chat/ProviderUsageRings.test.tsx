@@ -1,10 +1,4 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, expect, it } from "vitest";
 import { useWorkbenchStore } from "../../app/store";
@@ -14,12 +8,13 @@ import { resetHarnessSignInForTest } from "../harness/harnessSignIn";
 import { AgentIconRail } from "../../workbench/AgentIconRail";
 import { ProviderUsageRings } from "./ProviderUsageRings";
 import { settleLazyModules } from "../../test/settleLazyModules";
+import { clearTauriInternals } from "../../test/tauri";
+import { harness as makeHarness } from "../../test/factories";
 
 const initialState = useWorkbenchStore.getState();
 
 afterEach(() => {
   clearMocks();
-  cleanup();
   resetHarnessSignInForTest();
   useAgentSettingsState.getState().close();
   useWorkbenchStore.setState(initialState, true);
@@ -30,22 +25,19 @@ const harness = (
   name: string,
   installState: HarnessDefinition["installState"] = "available",
 ) =>
-  ({
+  makeHarness({
     id,
     name,
     description: "",
-    source: "builtIn",
-    accountModelDiscovery: false,
-    transport: "acp",
     installState,
     bindingId: installState === "available" ? `${id}-binding` : null,
     signIn:
       id === "codex"
-        ? {
+        ? ({
             command: "codex login",
             hint: "Sign in to Codex.",
             action: "codex",
-          }
+          } as HarnessDefinition["signIn"])
         : undefined,
   }) as HarnessDefinition;
 
@@ -291,7 +283,7 @@ it("ignores stale reads, clears errors on recovery, and never gets stuck busy ou
 
   // Outside Tauri runtime, clicking Refresh must NOT leave the button stuck disabled.
   clearMocks();
-  delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+  clearTauriInternals();
   render(<ProviderUsageRings providerId="claude-code" />);
   const nonTauriBtn = screen.getByRole("button", {
     name: "Refresh Claude Code usage",

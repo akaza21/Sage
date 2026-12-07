@@ -70,6 +70,7 @@ import { useAgentSettingsState } from "../shared/state/agentSettingsState";
 import { settleLazyModules } from "../test/settleLazyModules";
 import { Workbench } from "./Workbench";
 import { writeWorkbenchLayout } from "./workbenchLayoutStorage";
+import { chatTab } from "../test/factories";
 
 const initialState = useWorkbenchStore.getState();
 const browseOwner = {
@@ -108,16 +109,7 @@ beforeEach(() => {
     project: { id: "project-a", name: "Project A", roots: [] },
     projectGeneration: 0,
     projectTransitioning: false,
-    tabs: [
-      {
-        id: "chat-focused",
-        kind: "chat",
-        title: "Focused",
-        position: 0,
-        pinned: false,
-        dirty: false,
-      },
-    ],
+    tabs: [chatTab("chat-focused", { title: "Focused" })],
     activeTabId: "chat-focused",
   });
 });

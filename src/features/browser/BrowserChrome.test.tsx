@@ -15,6 +15,7 @@ import { useWorkbenchStore } from "../../app/store";
 import { pinAgentChatOwner } from "../../app/agentChatOwner";
 import { useBrowserPreferencesStore } from "./browserPreferencesStore";
 import { findWarning } from "../../test/notice";
+import { tab as makeTab } from "../../test/factories";
 const browserStatus = vi.fn();
 const openBrowser = vi.fn(async (_url?: string) => "browser-new");
 const browserPageContext = vi.fn();
@@ -147,14 +148,11 @@ vi.mock("../../ports/nativeBrowserPreferencesPort", () => ({
 }));
 // Automatic mocks also cover concurrent demand imports of the event API.
 vi.mock("@tauri-apps/api/event");
-const tab: WorkbenchTab = {
+const tab: WorkbenchTab = makeTab({
   id: "browser-1",
   kind: "browser",
   title: "Example",
-  position: 0,
-  pinned: false,
-  dirty: false,
-};
+});
 it("shows an inert new tab with Sage tools and suggested sites", async () => {
   browserStatus.mockResolvedValue({
     tabId: tab.id,

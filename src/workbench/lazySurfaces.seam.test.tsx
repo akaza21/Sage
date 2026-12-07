@@ -25,6 +25,7 @@ import {
   resetWorkbenchLayoutCache,
   writeWorkbenchLayout,
 } from "./workbenchLayoutStorage";
+import { chatTab } from "../test/factories";
 
 // Each named surface records when its module is first evaluated. A static
 // import anywhere on the startup path would evaluate it before the Workbench
@@ -138,7 +139,6 @@ beforeEach(() => writeWorkbenchLayout({ windowMode: "editor" }));
 afterEach(() => {
   native.tauri = false;
   native.terminalScopes = [];
-  vi.restoreAllMocks();
   localStorage.clear();
   clearAcpProjectionRegistry();
   pinAgentChatOwner(null);
@@ -235,14 +235,11 @@ describe("Q04 lazy surfaces", () => {
       flushActiveEditor: vi.fn(async () => undefined),
       revealFile: vi.fn(async () => undefined),
       tabs: [
-        {
+        chatTab({
           id: snapshotRef.chatId,
-          kind: "chat",
           title: snapshotPage().title,
-          position: 0,
           pinned: true,
-          dirty: false,
-        },
+        }),
       ],
       activeTabId: snapshotRef.chatId,
       chatOwnershipEpoch: 1,
@@ -326,14 +323,8 @@ describe("Q04 lazy surfaces", () => {
   });
   it("loads the terminal only when opened and scopes Editor mode to workspace", async () => {
     native.tauri = true;
-    const chat = (id: string, position: number) => ({
-      id,
-      kind: "chat" as const,
-      title: id,
-      position,
-      pinned: false,
-      dirty: false,
-    });
+    const chat = (id: string, position: number) =>
+      chatTab({ id, title: id, position });
     useWorkbenchStore.setState({
       phase: "ready",
       project: { id: "project-a", name: "A", roots: [] },

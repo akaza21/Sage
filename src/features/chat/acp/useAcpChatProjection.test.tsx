@@ -1,4 +1,4 @@
-import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -23,6 +23,7 @@ import {
   resetHarnessSignInForTest,
   subscribeHarnessSignIn,
 } from "../../harness/harnessSignIn";
+import { harness } from "../../../test/factories";
 
 const projection = {
   projectId: "project-1",
@@ -49,9 +50,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
-  cleanup();
   resetHarnessSignInForTest();
-  vi.restoreAllMocks();
   useAcpProjectionStore.getState().clear();
   clearAcpProjectionRegistry();
 });
@@ -60,16 +59,13 @@ describe("useAcpChatProjection", () => {
   it("orders live and restored protocol refusals against the native account read", async () => {
     useWorkbenchStore.setState({
       harnesses: [
-        {
+        harness({
           id: "account",
           name: "Account",
           description: "",
-          source: "builtIn",
-          installState: "available",
-          transport: "acp",
           bindingId: "account-binding",
           accountModelDiscovery: true,
-        },
+        }),
       ],
       selectedHarnessId: "account",
       harnessAccount: "managedChatgpt",
@@ -149,16 +145,13 @@ describe("useAcpChatProjection", () => {
     async (readStartedAt, laterTurn) => {
       useWorkbenchStore.setState({
         harnesses: [
-          {
+          harness({
             id: "account",
             name: "Account",
             description: "",
-            source: "builtIn",
-            installState: "available",
-            transport: "acp",
             bindingId: "account-binding",
             accountModelDiscovery: true,
-          },
+          }),
         ],
         selectedHarnessId: "account",
         harnessAccount: "managedChatgpt",

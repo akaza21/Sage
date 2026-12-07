@@ -32,6 +32,7 @@ import { AcpDesktopError, acpDesktop, safeFailure } from "./acpDesktop";
 import { authenticateHarness } from "./acpHarnessAuth";
 import { safePreviewProjectionChanged } from "./acpDesktopPreview";
 import { safeTurn } from "./acpDesktopResponseTurns";
+import { clearTauriInternals, installTauriInternals } from "../test/tauri";
 
 it("decodes persisted quote context only within the eight-entry UTF-8 bounds", () => {
   const quote = {
@@ -263,12 +264,9 @@ const closeRequest: CloseAcpSessionRequest = sessionRequest;
 
 function setDesktopRuntime(active: boolean): void {
   if (active) {
-    Object.defineProperty(window, "__TAURI_INTERNALS__", {
-      configurable: true,
-      value: {},
-    });
+    installTauriInternals();
   } else {
-    Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
+    clearTauriInternals();
   }
 }
 

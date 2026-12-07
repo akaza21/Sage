@@ -2,6 +2,8 @@ import { expect, it, vi } from "vitest";
 
 import { closeBrowser, openBrowser } from "../ports/nativeBrowserPort";
 import { useWorkbenchStore } from "./store";
+import { clearTauriInternals, installTauriInternals } from "../test/tauri";
+import { tab as makeTab, chatTab } from "../test/factories";
 
 vi.mock("../ports/nativeBrowserPort", () => ({
   openBrowser: vi.fn(),
@@ -22,10 +24,7 @@ it("keeps unavailable browser creation local and never exposes invocation except
     expect(openBrowser).not.toHaveBeenCalled();
     expect(unavailable).toBe("Requires the desktop app.");
     expect(useWorkbenchStore.getState().error).toBeNull();
-    Object.defineProperty(window, "__TAURI_INTERNALS__", {
-      configurable: true,
-      value: {},
-    });
+    installTauriInternals();
     vi.mocked(openBrowser).mockRejectedValueOnce(
       new TypeError("Cannot read properties of undefined (reading 'invoke')"),
     );
@@ -34,7 +33,7 @@ it("keeps unavailable browser creation local and never exposes invocation except
     expect(failed).toBe("Could not open the browser tab. Try again.");
     expect(useWorkbenchStore.getState().error).toBeNull();
   } finally {
-    Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
+    clearTauriInternals();
     useWorkbenchStore.setState(original, true);
   }
 });
@@ -45,39 +44,20 @@ it("keeps positions unique after closing and recreating a browser tab", async ()
     project: { id: "project", name: "Project", roots: [] },
     projectTransitioning: false,
     tabs: [
-      {
-        id: "settings",
-        kind: "settings",
-        title: "Settings",
-        position: 0,
-        pinned: false,
-        dirty: false,
-      },
-      {
+      makeTab({ id: "settings", kind: "settings", title: "Settings" }),
+      makeTab({
         id: "browser-1",
         kind: "browser",
         title: "Browser",
         position: 1,
         status: "closed",
-        pinned: false,
-        dirty: false,
-      },
-      {
-        id: "file-1",
-        kind: "file",
-        title: "File",
-        position: 2,
-        pinned: false,
-        dirty: false,
-      },
+      }),
+      makeTab({ id: "file-1", title: "File", position: 2 }),
     ],
     activeTabId: "settings",
     activeEditor: null,
   });
-  Object.defineProperty(window, "__TAURI_INTERNALS__", {
-    configurable: true,
-    value: {},
-  });
+  installTauriInternals();
   try {
     useWorkbenchStore.getState().closeTab("browser-1");
     vi.mocked(openBrowser).mockResolvedValueOnce("browser-2");
@@ -86,7 +66,7 @@ it("keeps positions unique after closing and recreating a browser tab", async ()
       useWorkbenchStore.getState().tabs.map((tab) => tab.position),
     ).toEqual([0, 1, 2]);
   } finally {
-    Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
+    clearTauriInternals();
     useWorkbenchStore.setState(original);
   }
 });
@@ -98,15 +78,12 @@ it("closes a restored placeholder without a native browser handle", () => {
     project: { id: "project", name: "Project", roots: [] },
     projectTransitioning: false,
     tabs: [
-      {
+      makeTab({
         id: "browser-1",
         kind: "browser",
         title: "Browser",
-        position: 0,
-        pinned: false,
-        dirty: false,
         status: "closed",
-      },
+      }),
     ],
     activeTabId: "browser-1",
   });
@@ -118,14 +95,11 @@ it("closes a restored placeholder without a native browser handle", () => {
 
 it("keeps browser favicon updates bounded and ordered by native revision", () => {
   const previous = useWorkbenchStore.getState();
-  const tab = {
+  const tab = makeTab({
     id: "browser-favicon-projection",
     kind: "browser" as const,
     title: "Example",
-    position: 0,
-    pinned: false,
-    dirty: false,
-  };
+  });
   useWorkbenchStore.setState({ tabs: [tab] });
   const update = useWorkbenchStore.getState().updateBrowserTabFavicon;
   update(tab.id, "data:image/png;base64,iVBORw0KGgo=", "2");
@@ -143,14 +117,11 @@ it("keeps browser favicon updates bounded and ordered by native revision", () =>
 
 it("accepts favicon revisions from a new browser after its tab ID is reused", async () => {
   const previous = useWorkbenchStore.getState();
-  const tab = {
+  const tab = makeTab({
     id: "browser-reused-favicon",
     kind: "browser" as const,
     title: "Example",
-    position: 0,
-    pinned: false,
-    dirty: false,
-  };
+  });
   const update = useWorkbenchStore.getState().updateBrowserTabFavicon;
   useWorkbenchStore.setState({ tabs: [tab] });
   update(tab.id, null, "17");
@@ -170,14 +141,12 @@ it("closes an inactive native browser when its workbench tab is removed", async 
   useWorkbenchStore.setState({
     tabs: [
       ...originalTabs,
-      {
+      makeTab({
         id: "browser-79",
         kind: "browser",
         title: "Browser",
         position: originalTabs.length,
-        pinned: false,
-        dirty: false,
-      },
+      }),
     ],
   });
 
@@ -194,14 +163,12 @@ it("keeps a browser tab visible after native close failure so Close can retry", 
     .mockRejectedValueOnce(new Error("native close failed"))
     .mockResolvedValueOnce(undefined);
   const original = useWorkbenchStore.getState();
-  const tab = {
+  const tab = makeTab({
     id: "browser-close-retry",
     kind: "browser" as const,
     title: "Browser",
     position: original.tabs.length,
-    pinned: false,
-    dirty: false,
-  };
+  });
   useWorkbenchStore.setState({
     tabs: [...original.tabs, tab],
     activeTabId: tab.id,
@@ -237,14 +204,12 @@ it("keeps title ordering when native close fails and restores the tab", async ()
     .mockRejectedValueOnce(new Error("close failed"))
     .mockResolvedValue(undefined);
   const original = useWorkbenchStore.getState();
-  const tab = {
+  const tab = makeTab({
     id: "browser-title-close-retry",
     kind: "browser" as const,
     title: "Browser",
     position: original.tabs.length,
-    pinned: false,
-    dirty: false,
-  };
+  });
   useWorkbenchStore.setState({ tabs: [...original.tabs, tab] });
   useWorkbenchStore
     .getState()
@@ -295,22 +260,8 @@ it("records the owning chat on openBrowser and does not hijack activeTabId after
     project: { id: "project-1", name: "Project", roots: [] },
     projectTransitioning: false,
     tabs: [
-      {
-        id: "chat-a",
-        kind: "chat",
-        title: "Chat A",
-        position: 0,
-        pinned: false,
-        dirty: false,
-      },
-      {
-        id: "chat-b",
-        kind: "chat",
-        title: "Chat B",
-        position: 1,
-        pinned: false,
-        dirty: false,
-      },
+      chatTab("chat-a", { title: "Chat A" }),
+      chatTab("chat-b", { title: "Chat B", position: 1 }),
     ],
     activeTabId: "chat-a",
   });
@@ -336,14 +287,12 @@ it("records the owning chat on openBrowser and does not hijack activeTabId after
         projectId: "project-1",
         tabs: [
           ...state.tabs,
-          {
+          makeTab({
             id: "browser-pinned",
             kind: "browser",
             title: "Pinned",
             position: state.tabs.length,
-            pinned: false,
-            dirty: false,
-          },
+          }),
         ],
         activeTabId: "browser-a",
         selectedRootId: null,

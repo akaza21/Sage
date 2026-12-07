@@ -11,6 +11,7 @@ import { useSubagentPaneStore } from "../app/subagentPaneStore";
 import { useAgentPaneViews } from "../shared/state/agentPaneViews";
 import { useChatArtifactsStore } from "../features/artifacts/chatArtifactsStore";
 import type { AcpChatPage, AcpItem } from "../domain/acp";
+import { chatTab, harness } from "../test/factories";
 
 vi.mock("../app/openAgentArtifact", () => ({ openAgentArtifact: vi.fn() }));
 
@@ -61,14 +62,7 @@ it("counts deleted display resources without offering them as file outputs", asy
   });
   render(
     <AgentTaskHeader
-      tab={{
-        id: page.chatId,
-        kind: "chat",
-        title: "Chat",
-        position: 0,
-        pinned: false,
-        dirty: false,
-      }}
+      tab={chatTab({ id: page.chatId })}
       chatCount={1}
       snapshot={null}
     />,
@@ -121,14 +115,7 @@ it("keeps Outputs from earlier sessions of this chat enabled and disables unregi
   } as AcpChatPage);
   render(
     <AgentTaskHeader
-      tab={{
-        id: snapshotRef.chatId,
-        kind: "chat",
-        title: "Chat",
-        position: 0,
-        pinned: false,
-        dirty: false,
-      }}
+      tab={chatTab({ id: snapshotRef.chatId })}
       chatCount={1}
       snapshot={null}
     />,
@@ -161,14 +148,7 @@ it("lists edited files through Changes rather than pretending updates are create
       value={{ launch, chatAvailable: true, terminalAvailable: false }}
     >
       <AgentTaskHeader
-        tab={{
-          id: snapshotRef.chatId,
-          kind: "chat",
-          title: "Chat",
-          position: 0,
-          pinned: false,
-          dirty: false,
-        }}
+        tab={chatTab({ id: snapshotRef.chatId })}
         chatCount={1}
         snapshot={null}
       />
@@ -222,14 +202,7 @@ it("selects an output instead of leaving Changes in front", async () => {
   vi.mocked(openAgentArtifact).mockResolvedValue(true);
   render(
     <AgentTaskHeader
-      tab={{
-        id: snapshotRef.chatId,
-        kind: "chat",
-        title: "Chat",
-        position: 0,
-        pinned: false,
-        dirty: false,
-      }}
+      tab={chatTab({ id: snapshotRef.chatId })}
       chatCount={1}
       snapshot={null}
     />,
@@ -274,14 +247,7 @@ it("lists historical browser sources without rebinding them to the current sessi
   useWorkbenchStore.setState({ activateTab });
   render(
     <AgentTaskHeader
-      tab={{
-        id: snapshotRef.chatId,
-        kind: "chat",
-        title: "Chat",
-        position: 0,
-        pinned: false,
-        dirty: false,
-      }}
+      tab={chatTab({ id: snapshotRef.chatId })}
       chatCount={1}
       snapshot={null}
     />,
@@ -329,14 +295,7 @@ it("lists the session's background tasks under Background tasks with a count", a
   });
   render(
     <AgentTaskHeader
-      tab={{
-        id: page.chatId,
-        kind: "chat",
-        title: "Chat",
-        position: 0,
-        pinned: false,
-        dirty: false,
-      }}
+      tab={chatTab({ id: page.chatId })}
       chatCount={1}
       snapshot={null}
     />,
@@ -380,14 +339,7 @@ it("offers one Stop for a running background subagent and drops it once it ends"
   });
   render(
     <AgentTaskHeader
-      tab={{
-        id: page.chatId,
-        kind: "chat",
-        title: "Chat",
-        position: 0,
-        pinned: false,
-        dirty: false,
-      }}
+      tab={chatTab({ id: page.chatId })}
       chatCount={1}
       snapshot={null}
     />,
@@ -470,23 +422,12 @@ it("shows live Overview trigger badge, inline changed files + View all, active b
   useWorkbenchStore.setState({
     activateTab,
     tabs: [
-      {
-        id: page.chatId,
-        kind: "chat",
-        title: "Current Chat",
-        position: 0,
-        pinned: false,
-        dirty: false,
-      },
-      {
-        id: "chat:bg-1",
-        kind: "chat",
+      chatTab({ id: page.chatId, title: "Current Chat" }),
+      chatTab("chat:bg-1", {
         title: "Background Worker",
         position: 1,
-        pinned: false,
-        dirty: false,
         status: "working",
-      },
+      }),
     ],
   });
   const launch = vi.fn();
@@ -496,14 +437,7 @@ it("shows live Overview trigger badge, inline changed files + View all, active b
       value={{ launch, chatAvailable: true, terminalAvailable: false }}
     >
       <AgentTaskHeader
-        tab={{
-          id: page.chatId,
-          kind: "chat",
-          title: "Current Chat",
-          position: 0,
-          pinned: false,
-          dirty: false,
-        }}
+        tab={chatTab({ id: page.chatId, title: "Current Chat" })}
         chatCount={2}
         snapshot={null}
       />
@@ -597,14 +531,7 @@ it("lists chat artifacts in the Overview popover and opens them in the right pan
 
   render(
     <AgentTaskHeader
-      tab={{
-        id: page.chatId,
-        kind: "chat",
-        title: "Current Chat",
-        position: 0,
-        pinned: false,
-        dirty: false,
-      }}
+      tab={chatTab({ id: page.chatId, title: "Current Chat" })}
       chatCount={1}
       snapshot={null}
     />,
@@ -663,28 +590,15 @@ it("shows live Step X of Y header pill, interactive Progress timeline, keyboard 
     }) as unknown as AcpItem;
 
   useWorkbenchStore.setState({
-    tabs: [
-      {
-        id: page.chatId,
-        kind: "chat",
-        title: "Progress Chat",
-        position: 0,
-        pinned: false,
-        dirty: false,
-      },
-    ],
+    tabs: [chatTab({ id: page.chatId, title: "Progress Chat" })],
     activeTabId: page.chatId,
     harnesses: [
-      {
+      harness({
         id: "harness-codex",
         name: "Codex",
         description: "Codex CLI",
-        source: "builtIn",
-        transport: "acp",
-        installState: "available",
         bindingId: "codex",
-        accountModelDiscovery: false,
-      },
+      }),
     ],
   });
 
@@ -724,14 +638,7 @@ it("shows live Step X of Y header pill, interactive Progress timeline, keyboard 
   try {
     render(
       <AgentTaskHeader
-        tab={{
-          id: page.chatId,
-          kind: "chat",
-          title: "Progress Chat",
-          position: 0,
-          pinned: false,
-          dirty: false,
-        }}
+        tab={chatTab({ id: page.chatId, title: "Progress Chat" })}
         chatCount={1}
         snapshot={null}
       />,
@@ -896,14 +803,7 @@ it("aggregates subagents and harnesses across multiple sessions in the same chat
 
   render(
     <AgentTaskHeader
-      tab={{
-        id: snapshotRef.chatId,
-        kind: "chat",
-        title: "Chat",
-        position: 0,
-        pinned: false,
-        dirty: false,
-      }}
+      tab={chatTab({ id: snapshotRef.chatId })}
       chatCount={1}
       snapshot={null}
     />,

@@ -9,6 +9,7 @@ import {
   hasWorkbenchBackend,
   resetWorkbenchPortsForTests,
 } from "./workbenchRuntime";
+import { clearTauriInternals } from "../test/tauri";
 
 const resource: ResourceRef = { rootId: "root-a", relativePath: "src/a.ts" };
 
@@ -44,7 +45,7 @@ function installDesktopBackend() {
 }
 
 afterEach(() => {
-  delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+  clearTauriInternals();
   resetWorkbenchPortsForTests();
 });
 

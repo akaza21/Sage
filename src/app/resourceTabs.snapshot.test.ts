@@ -3,6 +3,7 @@ import { parseAgentDiffRef } from "../domain/agentDiff";
 import { resourceTabUpdate } from "./resourceTabs";
 import { assertBrowserProjectLayout } from "../../tests/ui/simulator/browserLayout";
 import { useWorkbenchStore, type WorkbenchState } from "./store";
+import { tab as makeTab } from "../test/factories";
 
 const resource = { rootId: "root", relativePath: "src/a.ts" };
 function reference(turnId: string, snapshotRevision = "1") {
@@ -30,14 +31,7 @@ describe("immutable snapshot resource tabs", () => {
         {
           projectId: "project",
           tabs: [
-            {
-              id: "browser-1",
-              kind: "browser",
-              title: "Browser",
-              position: 0,
-              pinned: false,
-              dirty: false,
-            },
+            makeTab({ id: "browser-1", kind: "browser", title: "Browser" }),
           ],
           activeTabId: "browser-1",
           selectedRootId: "root",

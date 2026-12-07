@@ -8,6 +8,7 @@ import { ProjectScopeChip } from "./ProjectScopeChip";
 import { useSessionAccessModeStore } from "../../app/sessionAccessModeStore";
 import { useWorkbenchStore } from "../../app/store";
 import type { QueuedChatPrompt } from "../../domain/chatOwnership";
+import { harness } from "../../test/factories";
 
 const initialAccess = useSessionAccessModeStore.getState();
 const initialWorkbench = useWorkbenchStore.getState();
@@ -44,15 +45,12 @@ describe("Compact chat controls", () => {
   it("opens access options from a shield, returns Escape to that opener, and toggles closed on a second pointer click", async () => {
     useWorkbenchStore.setState({
       harnesses: [
-        {
+        harness({
           id: "access-fixture",
           name: "Native fixture",
           description: "",
-          installState: "available",
           source: "development",
-          transport: "acp",
           bindingId: "fixture",
-          accountModelDiscovery: false,
           accessModes: [
             {
               id: "readOnly",
@@ -60,7 +58,7 @@ describe("Compact chat controls", () => {
               description: "Read workspace files; no writes or network.",
             },
           ],
-        },
+        }),
       ],
     });
     render(

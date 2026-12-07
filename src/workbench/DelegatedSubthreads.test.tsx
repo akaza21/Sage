@@ -8,6 +8,7 @@ import {
   useDelegatedSubthreadsStore,
   type DelegatedSubthreadSummary,
 } from "./DelegatedSubthreads";
+import { chatTab } from "../test/factories";
 
 const sampleSubthreads: DelegatedSubthreadSummary[] = [
   {
@@ -62,16 +63,11 @@ describe("DelegatedSubthreads", () => {
         roots: [],
       },
       tabs: [
-        {
-          id: "chat-root",
-          kind: "chat",
+        chatTab("chat-root", {
           title: "Chat: Main",
-          position: 0,
-          pinned: false,
-          dirty: false,
           status: "idle",
           updatedAt: 1,
-        },
+        }),
       ],
       activateTab,
     });

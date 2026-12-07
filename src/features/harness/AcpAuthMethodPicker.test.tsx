@@ -11,6 +11,7 @@ import {
   signInEvidenceBlocks,
 } from "../../services/acpHarnessDesktop";
 import { AcpAuthMethodPicker } from "./AcpAuthMethodPicker";
+import { clearTauriInternals, installTauriInternals } from "../../test/tauri";
 
 const AGY_METHODS: readonly OfferedAuthMethod[] = [
   {
@@ -48,16 +49,13 @@ const AGY_METHODS: readonly OfferedAuthMethod[] = [
 ];
 
 beforeEach(() => {
-  Object.defineProperty(window, "__TAURI_INTERNALS__", {
-    configurable: true,
-    value: {},
-  });
+  installTauriInternals();
 });
 
 afterEach(() => {
   invokeMock.mockReset();
   harnessSignInEvidence.clear();
-  Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
+  clearTauriInternals();
 });
 
 describe("AcpAuthMethodPicker", () => {

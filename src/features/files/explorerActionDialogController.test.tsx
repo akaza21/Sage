@@ -7,6 +7,7 @@ import { resourceKey } from "../../domain/resourceIdentity";
 import type { ResourceRef } from "../../domain/workbench";
 import { ModalDialog } from "../../ui/ModalDialog";
 import { useExplorerActionDialog } from "./explorerActionDialogController";
+import { tab } from "../../test/factories";
 
 const initialState = useWorkbenchStore.getState();
 
@@ -135,17 +136,7 @@ describe("useExplorerActionDialog", () => {
 
     act(() => {
       useWorkbenchStore.setState({
-        tabs: [
-          {
-            id: "open-source",
-            kind: "file",
-            title: "old.ts",
-            position: 0,
-            pinned: false,
-            dirty: false,
-            resource: source,
-          },
-        ],
+        tabs: [tab({ id: "open-source", title: "old.ts", resource: source })],
       });
     });
 

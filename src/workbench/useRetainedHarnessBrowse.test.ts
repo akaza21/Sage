@@ -14,6 +14,7 @@ import {
   type HarnessBrowseOwner,
 } from "../features/preview/harnessBrowse";
 import { AgentChatPanes } from "./AgentChatPanes";
+import { chatTab } from "../test/factories";
 vi.mock("./surfaceRegistry", () => ({ renderRegisteredCanvas: () => null }));
 vi.mock("../features/chat/ChatSurface", () => ({ ChatSurface: () => null }));
 const initial = useWorkbenchStore.getState();
@@ -54,14 +55,9 @@ function show() {
     projectGeneration: 1,
     nativeTransitionEpoch: 1,
     projectTransitioning: false,
-    tabs: ["chat-a", "chat-b", "chat-c"].map((id, position) => ({
-      id,
-      kind: "chat",
-      title: id,
-      position,
-      pinned: false,
-      dirty: false,
-    })),
+    tabs: ["chat-a", "chat-b", "chat-c"].map((id, position) =>
+      chatTab({ id, title: id, position }),
+    ),
     activeTabId: "chat-b",
   });
   seed("chat-b");

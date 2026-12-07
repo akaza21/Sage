@@ -8,6 +8,10 @@ import {
 } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import type * as NativeInvoke from "../../ports/nativeInvoke";
+import {
+  createNativeEventMock,
+  createNativeInvokeMock,
+} from "../../test/tauri";
 import { createRef } from "react";
 import type {
   BrowserAnnotateChange,
@@ -19,18 +23,20 @@ import { BrowserNavigationControls } from "./BrowserNavigationControls";
 
 const onControl = vi.fn();
 const onError = vi.fn();
-const invokeNative = vi.fn();
-let announce: ((event: { payload: BrowserAnnotateChange }) => void) | undefined;
-const unlisten = vi.fn();
+const nativeInvokeMock = createNativeInvokeMock();
+const invokeNative = nativeInvokeMock.invokeNative;
+const nativeEvents = createNativeEventMock();
+const unlisten = nativeEvents.unlisten;
+const emitAnnotate = (payload: BrowserAnnotateChange) =>
+  nativeEvents.emit("browser:annotate", payload);
 vi.mock("@tauri-apps/api/event", () => ({
-  listen: vi.fn(async (name: string, handler: typeof announce) => {
-    if (name === "browser:annotate") announce = handler;
-    return unlisten;
-  }),
+  listen: (...args: Parameters<typeof nativeEvents.listen>) =>
+    nativeEvents.listen(...args),
 }));
 vi.mock("../../ports/nativeInvoke", async (importOriginal) => ({
   ...(await importOriginal<typeof NativeInvoke>()),
-  invokeNative: (...args: unknown[]) => invokeNative(...args),
+  invokeNative: (...args: Parameters<typeof invokeNative>) =>
+    invokeNative(...args),
 }));
 
 const navigation: BrowserNavigation = {
@@ -44,10 +50,9 @@ const navigation: BrowserNavigation = {
 };
 
 beforeEach(() => {
-  announce = undefined;
+  nativeEvents.reset();
   onControl.mockClear();
   onError.mockClear();
-  unlisten.mockClear();
   invokeNative.mockReset();
   invokeNative.mockResolvedValue({
     jpegBase64: "/9j/AAAA",
@@ -73,7 +78,7 @@ function rustSays(
   active: boolean,
   more: Partial<BrowserAnnotateChange> = {},
 ) {
-  act(() => announce?.({ payload: { tabId, active, ...more } }));
+  act(() => emitAnnotate({ tabId, active, ...more }));
 }
 
 const selection: BrowserAnnotateSelection = {
@@ -219,7 +224,7 @@ it("renders disabled with the reason Rust gives", async () => {
 it("is disabled before the tab reports any state", async () => {
   const button = await renderControl(null);
   expect(button).toBeDisabled();
-  expect(announce).toBeUndefined();
+  expect(nativeEvents.listeners.get("browser:annotate")?.size ?? 0).toBe(0);
 });
 
 it("stops listening and forgets the state when the surface goes away", async () => {
@@ -272,7 +277,7 @@ it("reports a failed pick through the surface's error banner", async () => {
 
 it("drops an element left waiting by an earlier chrome once it listens", async () => {
   await renderControl();
-  expect(announce).toBeDefined();
+  expect(nativeEvents.listeners.get("browser:annotate")?.size ?? 0).toBe(1);
   expect(invokeNative).toHaveBeenCalledWith("browser_control", {
     tabId: "browser-1",
     action: "annotateCancel",

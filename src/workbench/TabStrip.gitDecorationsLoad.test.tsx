@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import type { GitFileState } from "../domain/repository";
 import type { WorkbenchTab } from "../domain/workbench";
+import { tab as makeTab } from "../test/factories";
 
 const chunk = {
   state: { imports: 0, release: () => {}, gate: Promise.resolve() },
@@ -29,15 +30,12 @@ afterEach(() => {
   chunk.state.release();
 });
 
-const tab = (id: string, relativePath: string): WorkbenchTab => ({
-  id,
-  kind: "file",
-  title: relativePath,
-  position: 0,
-  pinned: false,
-  dirty: false,
-  resource: { rootId: "root-a", relativePath },
-});
+const tab = (id: string, relativePath: string): WorkbenchTab =>
+  makeTab({
+    id,
+    title: relativePath,
+    resource: { rootId: "root-a", relativePath },
+  });
 
 const repositories = (
   state: "repository" | "notRepository",

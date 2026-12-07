@@ -22,6 +22,7 @@ import {
   browserShowDownloadInFolder,
 } from "../../ports/nativeBrowserDownloadsPort";
 import { findWarning } from "../../test/notice";
+import { tab } from "../../test/factories";
 
 vi.mock("../../ports/nativeBrowserPreferencesPort", () => ({
   browserPreferences: vi.fn(async () => ({ showFullUrl: false })),
@@ -68,22 +69,13 @@ beforeEach(() => {
   useAgentSettingsState.getState().open("Browser", "browser-b");
   useWorkbenchStore.setState({
     tabs: [
-      {
-        id: "browser-a",
-        kind: "browser",
-        title: "First browser",
-        position: 0,
-        dirty: false,
-        pinned: false,
-      },
-      {
+      tab({ id: "browser-a", kind: "browser", title: "First browser" }),
+      tab({
         id: "browser-b",
         kind: "browser",
         title: "Second browser",
         position: 1,
-        dirty: false,
-        pinned: false,
-      },
+      }),
     ],
   });
 });

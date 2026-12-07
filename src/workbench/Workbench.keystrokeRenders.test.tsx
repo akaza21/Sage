@@ -29,6 +29,7 @@ import "../features/files/editorEditing";
 import "../features/files/editorLanguageJavaScript";
 import "../features/files/FileSurface";
 import "../features/quickOpen/QuickOpenHost";
+import { tab } from "../test/factories";
 
 // Each region outside the File surface commits under its own Profiler, so a
 // re-render caused by its own store subscription is counted too.
@@ -99,22 +100,13 @@ const document: EditorDocument = {
   conflict: null,
 };
 const tabs: WorkbenchTab[] = [
-  {
-    id: "file:current",
-    kind: "file",
-    title: "current.ts",
-    position: 0,
-    pinned: false,
-    dirty: false,
-    resource,
-  },
+  tab({ id: "file:current", title: "current.ts", resource }),
 ];
 
 beforeEach(() => writeWorkbenchLayout({ windowMode: "editor" }));
 
 afterEach(() => {
   useWorkbenchStore.setState(initialState, true);
-  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 

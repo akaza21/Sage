@@ -1,4 +1,4 @@
-import { deferred } from "../test/factories";
+import { deferred, chatTab } from "../test/factories";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -19,24 +19,16 @@ import { useWorkbenchStore } from "./store";
 
 const projectPort = getWorkbenchPorts().project;
 
-const chatA: WorkbenchTab = {
-  id: "chat-a",
-  kind: "chat",
+const chatA: WorkbenchTab = chatTab("chat-a", {
   title: "Chat: A",
-  position: 0,
   pinned: true,
-  dirty: false,
   status: "idle",
-};
-const chatB: WorkbenchTab = {
-  id: "chat-b",
-  kind: "chat",
+});
+const chatB: WorkbenchTab = chatTab("chat-b", {
   title: "Chat: B",
   position: 1,
-  pinned: false,
-  dirty: false,
   status: "idle",
-};
+});
 
 const initialState = useWorkbenchStore.getState();
 type AgentSendResult = Awaited<

@@ -13,6 +13,7 @@ import { agentSessionFixture } from "../../domain/acpProjection.fixture";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { acpDesktop } from "../../services/acpDesktop";
 import AgentSettingsExecution from "./AgentSettingsExecution";
+import { chatTab, harness } from "../../test/factories";
 
 const initial = useWorkbenchStore.getState();
 const initialAccess = useSessionAccessModeStore.getState();
@@ -67,14 +68,9 @@ it("keeps idle pinned chats asleep without installing native listeners or fetchi
   const load = vi.spyOn(acpDesktop, "getChatPage");
   pinAcpProjectionIds(["chat-a", "chat-b"]);
   useWorkbenchStore.setState({
-    tabs: ["chat-a", "chat-b"].map((id, position) => ({
-      id,
-      kind: "chat",
-      title: id,
-      position,
-      dirty: false,
-      pinned: false,
-    })),
+    tabs: ["chat-a", "chat-b"].map((id, position) =>
+      chatTab({ id, title: id, position }),
+    ),
     chatUiById: {},
   });
   const view = render(<AgentSettingsExecution />);
@@ -134,24 +130,12 @@ it("continues both pinned queues from native wake events without mounting heavy 
     projectTransitioning: false,
     chatOwnershipEpoch: 1,
     activeTabId: "chat-b",
-    tabs: ids.map((id, position) => ({
-      id,
-      kind: "chat",
-      title: id,
-      position,
-      dirty: false,
-      pinned: false,
-    })),
+    tabs: ids.map((id, position) => chatTab({ id, title: id, position })),
     harnesses: [
-      {
+      harness({
         id: "adapter-a",
         name: "Adapter",
-        description: "ACP",
-        transport: "acp",
-        source: "builtIn",
-        installState: "available",
         bindingId: "binding-a",
-        accountModelDiscovery: false,
         accessModes: [
           {
             id: "readOnly",
@@ -160,7 +144,7 @@ it("continues both pinned queues from native wake events without mounting heavy 
             fallback: true,
           },
         ],
-      },
+      }),
     ],
     selectedHarnessId: "adapter-a",
     selectedModelId: null,

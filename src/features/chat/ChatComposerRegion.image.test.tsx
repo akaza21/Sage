@@ -20,6 +20,7 @@ import {
   agentSessionFixture,
   capabilitySetFixture,
 } from "../../domain/acpProjection.fixture";
+import { harness, chatTab } from "../../test/factories";
 
 const png = () => new File(["png"], "sample.png", { type: "image/png" });
 const initial = useWorkbenchStore.getState();
@@ -222,16 +223,12 @@ describe("composer image input", () => {
     async (name) => {
       useWorkbenchStore.setState({
         harnesses: [
-          {
+          harness({
             id: "fixture",
             name,
             description: "",
-            installState: "available",
-            source: "builtIn",
-            transport: "acp",
             bindingId: "fixture",
-            accountModelDiscovery: false,
-          },
+          }),
         ],
       });
       renderComposer({
@@ -282,16 +279,7 @@ describe("composer image input", () => {
       projectGeneration: 0,
       projectTransitioning: false,
       activeTabId: "chat-a",
-      tabs: [
-        {
-          id: "chat-a",
-          kind: "chat",
-          title: "A",
-          position: 0,
-          pinned: false,
-          dirty: false,
-        },
-      ],
+      tabs: [chatTab("chat-a", { title: "A" })],
     });
     acpProjectionStoreFor("chat-a").setState({
       scope: {

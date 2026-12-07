@@ -23,7 +23,6 @@ afterEach(() => {
   document
     .querySelectorAll(".chat-edit-summary-zone")
     .forEach((slot) => slot.remove());
-  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 

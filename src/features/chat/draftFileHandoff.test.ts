@@ -3,6 +3,7 @@ import { projectNewChatDraft } from "../../app/newChatDraftState";
 import { useWorkbenchStore } from "../../app/store";
 import { resetBrowserDesktopForTests } from "../../../tests/ui/simulator/browserDesktop";
 import { noteDraftFiles } from "./draftFileHandoff";
+import { clearTauriInternals, installTauriInternals } from "../../test/tauri";
 
 const native = vi.hoisted(() => ({
   calls: [] as { command: string; args: unknown }[],
@@ -27,14 +28,11 @@ beforeEach(async () => {
   await useWorkbenchStore.getState().initialize();
   await useWorkbenchStore.getState().openNewChatDraft();
   // From here the WebView talks to native, as in the desktop app.
-  Object.defineProperty(window, "__TAURI_INTERNALS__", {
-    configurable: true,
-    value: {},
-  });
+  installTauriInternals();
   native.calls.length = 0;
 });
 afterEach(() => {
-  Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
+  clearTauriInternals();
   useWorkbenchStore.setState(initial, true);
   resetBrowserDesktopForTests();
 });

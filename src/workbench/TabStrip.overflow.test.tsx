@@ -4,24 +4,22 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../app/store";
 import type { WorkbenchTab } from "../domain/workbench";
 import { TabStrip } from "./TabStrip";
+import { tab } from "../test/factories";
 
 const initialState = useWorkbenchStore.getState();
 
 afterEach(() => {
   useWorkbenchStore.setState(initialState, true);
-  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
-const fileTab = (index: number): WorkbenchTab => ({
-  id: `file:${index}`,
-  kind: "file",
-  title: `file${index}.ts`,
-  position: index,
-  pinned: false,
-  dirty: false,
-  resource: { rootId: "root-a", relativePath: `src/deep/file${index}.ts` },
-});
+const fileTab = (index: number): WorkbenchTab =>
+  tab({
+    id: `file:${index}`,
+    title: `file${index}.ts`,
+    position: index,
+    resource: { rootId: "root-a", relativePath: `src/deep/file${index}.ts` },
+  });
 
 function installTabs(count: number, activeIndex: number) {
   useWorkbenchStore.setState({

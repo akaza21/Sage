@@ -33,7 +33,6 @@ vi.mock("../ports/nativeInvoke", async (importOriginal) => ({
 afterEach(() => {
   reads.length = 0;
   held.length = 0;
-  vi.restoreAllMocks();
   resetSubagentLiveness();
 });
 

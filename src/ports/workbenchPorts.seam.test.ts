@@ -8,6 +8,7 @@ import {
   selectActiveChatId,
 } from "../app/workbenchSelectors";
 import type { WorkbenchState } from "../app/store";
+import { chatTab } from "../test/factories";
 
 describe("S0.3 workbench port seam", () => {
   it("exposes named store selectors so features do not expand aggregate store", () => {
@@ -17,16 +18,7 @@ describe("S0.3 workbench port seam", () => {
       selectedModelId: "sim-fast",
       repositories: { roots: [], truncated: false, elapsedMs: 0 },
       activeTabId: "chat:a",
-      tabs: [
-        {
-          id: "chat:a",
-          kind: "chat",
-          title: "Chat",
-          position: 0,
-          pinned: false,
-          dirty: false,
-        },
-      ],
+      tabs: [chatTab("chat:a")],
       activeEditor: {
         phase: "ready",
         resource: { rootId: "r", relativePath: "a.ts" },

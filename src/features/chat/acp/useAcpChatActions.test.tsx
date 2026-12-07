@@ -1,4 +1,4 @@
-import { deferred } from "../../../test/factories";
+import { deferred, harness } from "../../../test/factories";
 import { composerProblem } from "../ComposerStatusNotices";
 import {
   act,
@@ -44,6 +44,7 @@ import {
   resetHarnessSignInForTest,
   subscribeHarnessSignIn,
 } from "../../harness/harnessSignIn";
+import { clearTauriInternals } from "../../../test/tauri";
 
 let nativeTime = 100;
 
@@ -131,9 +132,8 @@ beforeEach(() => {
 
 afterEach(() => {
   clearMocks();
-  Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
+  clearTauriInternals();
   resetHarnessSignInForTest();
-  vi.restoreAllMocks();
   useAcpProjectionStore.getState().clear();
   clearAcpProjectionRegistry();
   useWorkbenchStore.setState(initialWorkbench, true);
@@ -193,16 +193,13 @@ describe("useAcpChatActions per-Chat ownership", () => {
           ],
         },
         harnesses: [
-          {
+          harness({
             id: "account",
             name: "Account",
             description: "",
-            source: "builtIn",
-            installState: "available",
-            transport: "acp",
             bindingId,
             accountModelDiscovery: true,
-          },
+          }),
         ],
         selectedHarnessId: "account",
         harnessAccount: "managedChatgpt",
@@ -366,27 +363,20 @@ describe("useAcpChatActions per-Chat ownership", () => {
       projection.completePageLoad(projection.beginPageLoad(null), emptyPage);
       useWorkbenchStore.setState({
         harnesses: [
-          {
+          harness({
             id: "cli",
             name: "Claude",
             description: "",
-            source: "builtIn",
-            installState: "available",
-            transport: "acp",
             bindingId,
-            accountModelDiscovery: false,
             signIn: { command: "", hint: "", statusCheck: "claudeCli" },
-          },
-          {
+          }),
+          harness({
             id: "account",
             name: "Codex",
             description: "",
-            source: "builtIn",
-            installState: "available",
-            transport: "acp",
             bindingId: "account-binding",
             accountModelDiscovery: true,
-          },
+          }),
         ],
         selectedHarnessId: "cli",
       });
@@ -452,16 +442,13 @@ describe("useAcpChatActions per-Chat ownership", () => {
   it("keeps a newer sign-in when a refused command finishes settling", async () => {
     useWorkbenchStore.setState({
       harnesses: [
-        {
+        harness({
           id: "auth-fixture",
           name: "Auth fixture",
           description: "",
-          installState: "available",
-          source: "builtIn",
-          transport: "acp",
           bindingId,
           accountModelDiscovery: true,
-        },
+        }),
       ],
       selectedHarnessId: "auth-fixture",
       harnessAccount: "managedChatgpt",
@@ -522,17 +509,15 @@ describe("useAcpChatActions per-Chat ownership", () => {
           },
         );
       useWorkbenchStore.setState({
-        harnesses: [bindingId, "new-binding"].map((binding, index) => ({
-          id: `auth-${index}`,
-          name: `Auth ${index}`,
-          description: "",
-          installState: "available",
-          source: "builtIn",
-          transport: "acp",
-          bindingId: binding,
-          accountModelDiscovery: false,
-          signIn: { command: "", hint: "", statusCheck: "claudeCli" },
-        })),
+        harnesses: [bindingId, "new-binding"].map((binding, index) =>
+          harness({
+            id: `auth-${index}`,
+            name: `Auth ${index}`,
+            description: "",
+            bindingId: binding,
+            signIn: { command: "", hint: "", statusCheck: "claudeCli" },
+          }),
+        ),
       });
       vi.spyOn(acpDesktop, "startSession").mockRejectedValue(
         new AcpDesktopError({
@@ -964,17 +949,13 @@ describe("useAcpChatActions per-Chat ownership", () => {
   ])("clears a sign-in refusal and its kind for %s Chat", async (_, chatId) => {
     useWorkbenchStore.setState({
       harnesses: [
-        {
+        harness({
           id: "auth-fixture",
           name: "Auth fixture",
           description: "",
-          installState: "available",
-          source: "builtIn",
-          transport: "acp",
           bindingId,
-          accountModelDiscovery: false,
           signIn: { command: "", hint: "", statusCheck: "claudeCli" },
-        },
+        }),
       ],
     });
     vi.spyOn(acpDesktop, "sendTurn").mockRejectedValue(

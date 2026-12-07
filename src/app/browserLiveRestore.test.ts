@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { BootstrapSnapshot, WorkbenchTab } from "../domain/workbench";
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
 import { useWorkbenchStore } from "./store";
+import { chatTab, tab as makeTab } from "../test/factories";
 
 const browserLiveTabs = vi.fn();
 
@@ -14,23 +15,15 @@ vi.mock("../ports/nativeBrowserPort", () => ({
 
 const original = useWorkbenchStore.getState();
 
-const chat: WorkbenchTab = {
-  id: "chat-live-restore",
-  kind: "chat",
-  title: "Chat",
-  position: 0,
-  pinned: false,
-  dirty: false,
-};
+const chat: WorkbenchTab = chatTab("chat-live-restore");
 const browserTabs: WorkbenchTab[] = ["browser-1", "browser-2"].map(
-  (id, index) => ({
-    id,
-    kind: "browser",
-    title: `Browser ${index + 1}`,
-    position: index + 1,
-    pinned: false,
-    dirty: false,
-  }),
+  (id, index) =>
+    makeTab({
+      id,
+      kind: "browser",
+      title: `Browser ${index + 1}`,
+      position: index + 1,
+    }),
 );
 const restoredSnapshot: BootstrapSnapshot = {
   transitionEpoch: 1,

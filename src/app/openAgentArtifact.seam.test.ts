@@ -12,6 +12,8 @@ import {
 import { openAgentArtifact } from "./openAgentArtifact";
 import { useAgentChangesState } from "../shared/state/agentChangesState";
 import { useSubagentPaneStore } from "./subagentPaneStore";
+import { acpEnvelope, tab as makeTab, chatTab } from "../test/factories";
+import { fileTab as makeFileTab } from "../test/workbench";
 import { useWorkbenchStore } from "./store";
 import type { AcpChatPage, ProjectGeneration } from "../domain/acp";
 import type { AgentArtifactOwner } from "../domain/agentArtifact";
@@ -31,16 +33,12 @@ const ownerB = {
 } as AgentArtifactOwner;
 
 function page(owner: AgentArtifactOwner): AcpChatPage {
-  return {
+  return acpEnvelope({
     projectId: owner.projectId,
     chatId: owner.chatId,
     title: owner.chatId,
-    projectionRevision: "1",
     currentSessionId: owner.sessionId,
-    sessions: [],
-    turns: [],
-    nextCursor: null,
-  } as unknown as AcpChatPage;
+  });
 }
 
 function seedOwner(owner: AgentArtifactOwner): void {
@@ -57,15 +55,11 @@ function seedOwner(owner: AgentArtifactOwner): void {
 }
 
 function fileTab(): WorkbenchTab {
-  return {
+  return makeFileTab(resource, {
     id: "file:root-a:src/app.ts",
-    kind: "file",
     title: "app.ts",
     position: 1,
-    pinned: false,
-    dirty: false,
-    resource,
-  };
+  });
 }
 
 beforeEach(() => {
@@ -202,15 +196,12 @@ describe("openAgentArtifact", () => {
     };
     useWorkbenchStore.setState({
       openFile: vi.fn(async (selected) => {
-        const tab = {
+        const tab = makeTab({
           id: `file:${selected.rootId}:${selected.relativePath}`,
-          kind: "file" as const,
           title: selected.relativePath,
           position: useWorkbenchStore.getState().tabs.length,
-          pinned: false,
-          dirty: false,
           resource: selected,
-        };
+        });
         useWorkbenchStore.setState((current) => ({
           tabs: [
             ...current.tabs.filter((candidate) => candidate.id !== tab.id),
@@ -344,18 +335,16 @@ describe("openAgentArtifact", () => {
   it("forgets admissions and follow state for a resource evicted at capacity", async () => {
     const resourceTabs: WorkbenchTab[] = Array.from(
       { length: 32 },
-      (_, index) => ({
-        id: `file:${index}`,
-        kind: "file" as const,
-        title: `file-${index}.ts`,
-        position: index + 1,
-        pinned: false,
-        dirty: false,
-        resource: {
-          rootId: "root-a",
-          relativePath: `src/file-${index}.ts`,
-        },
-      }),
+      (_, index) =>
+        makeTab({
+          id: `file:${index}`,
+          title: `file-${index}.ts`,
+          position: index + 1,
+          resource: {
+            rootId: "root-a",
+            relativePath: `src/file-${index}.ts`,
+          },
+        }),
     );
     useWorkbenchStore.setState({
       project: {
@@ -371,17 +360,7 @@ describe("openAgentArtifact", () => {
           },
         ],
       },
-      tabs: [
-        {
-          id: "chat-a",
-          kind: "chat",
-          title: "Chat A",
-          position: 0,
-          pinned: false,
-          dirty: false,
-        },
-        ...resourceTabs,
-      ],
+      tabs: [chatTab("chat-a", { title: "Chat A" }), ...resourceTabs],
       activeTabId: "chat-a",
       flushActiveEditor: vi.fn(async () => undefined),
       loadEditor: vi.fn(async () => undefined),

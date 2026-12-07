@@ -12,6 +12,7 @@ import { useSubagentPaneStore } from "../../app/subagentPaneStore";
 import { useWorkbenchStore } from "../../app/store";
 import { useAgentChangesState } from "../../shared/state/agentChangesState";
 import { AgentToolPanel } from "./AgentToolPanel";
+import { tab as makeTab } from "../../test/factories";
 
 const initial = useWorkbenchStore.getState();
 afterEach(() => {
@@ -31,15 +32,12 @@ it.each(["reported resource", "already admitted tab"])(
       kind === "reported resource"
         ? snapshotResource
         : { rootId: snapshotResource.rootId, relativePath: "other.ts" };
-    const tab = {
+    const tab = makeTab({
       id: "file-selected",
-      kind: "file" as const,
       title: resource.relativePath,
       position: 1,
-      pinned: false,
-      dirty: false,
       resource,
-    };
+    });
     const openFile = vi.fn(async () => {
       useWorkbenchStore.setState({ tabs: [tab], activeTabId: tab.id });
     });
