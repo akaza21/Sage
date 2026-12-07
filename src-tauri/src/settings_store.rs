@@ -1,18 +1,19 @@
+#[cfg(windows)]
 use sage_browser::developer::{CdpAuditEntry, CdpAuditOutcome};
 use sage_browser::site_permissions::{
     Decision, PermissionKind, SitePermissionStore, SitePermissionStoreError,
 };
 use sage_core::error::AppResult;
-use sage_workbench_store::settings_store::{CdpAuditRecord, SettingsStore};
+#[cfg(windows)]
+use sage_workbench_store::settings_store::CdpAuditRecord;
+use sage_workbench_store::settings_store::SettingsStore;
 
+#[cfg(windows)]
 pub(crate) trait BrowserDeveloperSettings {
-    #[cfg_attr(
-        not(any(windows, test)),
-        expect(dead_code, reason = "only the Windows build uses it")
-    )]
     fn record_cdp_audit(&self, entry: &CdpAuditEntry, at_ms: i64) -> AppResult<()>;
 }
 
+#[cfg(windows)]
 impl BrowserDeveloperSettings for SettingsStore {
     fn record_cdp_audit(&self, entry: &CdpAuditEntry, at_ms: i64) -> AppResult<()> {
         let record = CdpAuditRecord {

@@ -2,7 +2,7 @@
   "total": 151,
   "crates": {
     "sage": {
-      "count": 20,
+      "count": 17,
       "pairs": [
         "sage_lib::browser::clear_data <-> sage_lib::browser::lifecycle",
         "sage_lib::browser::clear_data <-> sage_lib::browser::lifecycle::close_tab",
@@ -11,8 +11,6 @@
         "sage_lib::browser::lifecycle <-> sage_lib::browser::virtual_pool",
         "sage_lib::browser::lifecycle::builder <-> sage_lib::browser::lifecycle::close_tab",
         "sage_lib::browser::navigation::emit <-> sage_lib::browser::navigation::status",
-        "sage_lib::chat::archive <-> sage_lib::workbench::persistence",
-        "sage_lib::chat::lifecycle <-> sage_lib::workbench::persistence",
         "sage_lib::commands::chat::archive <-> sage_lib::state",
         "sage_lib::commands::project::app_preview::runtime::lifecycle <-> sage_lib::commands::project::app_preview::runtime::lifecycle_active",
         "sage_lib::commands::project::app_preview::runtime::lifecycle <-> sage_lib::commands::project::app_preview::runtime::lifecycle_cleanup",
@@ -20,7 +18,6 @@
         "sage_lib::commands::project::app_preview::runtime::lifecycle <-> sage_lib::commands::project::app_preview::runtime::lifecycle_start",
         "sage_lib::commands::project::app_preview::runtime::lifecycle_process <-> sage_lib::commands::project::app_preview::runtime::lifecycle_start",
         "sage_lib::editor::absent <-> sage_lib::editor::projection",
-        "sage_lib::project_registry <-> sage_lib::state",
         "sage_lib::state <-> sage_lib::user_terminal",
         "sage_lib::user_terminal::ipc <-> sage_lib::user_terminal::stream",
         "sage_lib::voice_input::download <-> sage_lib::voice_input::download_http"
@@ -250,6 +247,14 @@
     "sage-voice": {
       "count": 0,
       "pairs": []
+    },
+    "sage-workbench-store": {
+      "count": 3,
+      "pairs": [
+        "sage_workbench_store::chat::archive <-> sage_workbench_store::workbench::persistence",
+        "sage_workbench_store::chat::lifecycle <-> sage_workbench_store::workbench::persistence",
+        "sage_workbench_store::workbench::persistence::bootstrap <-> sage_workbench_store::workbench::persistence::store"
+      ]
     },
     "sage-workspace": {
       "count": 2,
