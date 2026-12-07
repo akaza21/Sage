@@ -15,8 +15,8 @@ import {
   harnessModelIdentity,
   resetHarnessModelCache,
 } from "../../../app/harnessModelCache";
-import { useChatEffortDraft } from "../../../app/chat/chatEffortDraft";
-import { useChatAccessStore } from "../../../app/chat/sessionAccessActions";
+import { useChatEffortDraft } from "../state/chatEffortDraft";
+import { useChatAccessStore } from "../state/sessionAccessActions";
 import { useSessionAccessModeStore } from "../../../app/chat/sessionAccessModeStore";
 import { useWorkbenchStore } from "../../../app/store";
 import { decodeSessionConfig } from "../../../domain/acp/acpSessionConfig";

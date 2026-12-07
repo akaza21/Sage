@@ -17,7 +17,6 @@ import {
   matchesProjectIntent,
   matchesRequestIntent,
 } from "../../../app/project/projectIntent";
-import { featureLoaders } from "../../../shared/state/featureAdapters";
 import type { WorkbenchState } from "../../../app/storeTypes";
 
 export const createEditorSlice: StateCreator<
@@ -26,7 +25,6 @@ export const createEditorSlice: StateCreator<
   [],
   EditorSlice
 > = (set, get) => {
-  featureLoaders.editorCtrl = getFileEditorController as never;
   const editorController = getFileEditorController();
   const editorState = storeEditorBridge(set, get);
   const reportFailure = async (

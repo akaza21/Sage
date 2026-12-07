@@ -59,7 +59,6 @@ export function registerShellWorkbenchSlots(): void {
         selectedSnapshotIsCurrent: admission.selectedSnapshotIsCurrent,
       };
     },
-    rename: () => import("../features/files/explorer/fileRenameResult"),
     chatRuntime: () => import("../features/chat/AgentChatRuntime"),
     history: () => import("../features/chat/conversation/ImportedHistory"),
     transcript: () =>
@@ -68,9 +67,7 @@ export function registerShellWorkbenchSlots(): void {
       import("../features/files/editor/CodeMirrorEditorRuntime"),
     textReplace: () => import("../features/files/editor/editorTextReplace"),
     signIn: () => import("../features/harness/HarnessSignInStatus"),
-    downloads: () => import("../features/browser/BrowserDownloadsPanel"),
     mermaid: () => import("../features/artifacts/mermaidEngine"),
-    chatSearch: () => import("../features/chatSearch/ChatSearchControl"),
     fieldMic: () => import("../features/chat/voice/FieldDictationMic"),
   });
 }

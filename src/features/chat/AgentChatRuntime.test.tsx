@@ -14,7 +14,7 @@ import {
 import {
   changeQueuedChatPrompt,
   persistQueuedChatPrompt,
-} from "../../app/chat/chatQueueActions";
+} from "./state/chatQueueActions";
 import {
   clearAgentChatOwner,
   pinAgentChatOwner,

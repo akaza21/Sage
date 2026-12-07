@@ -3,7 +3,7 @@ import {
   grantChatAccess,
   PERMISSIVE_ACCESS as PERMISSIVE,
   prepareChatAccess,
-} from "../../../app/chat/sessionAccessActions";
+} from "../state/sessionAccessActions";
 import type {
   SessionAccessMode,
   SessionAccessModeCapability,

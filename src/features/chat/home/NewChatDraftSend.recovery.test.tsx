@@ -13,9 +13,9 @@ import { clearAgentChatOwner } from "../../../app/chat/agentChatOwner";
 import * as workspaceNotify from "../../../app/project/workspaceNotifyLifecycle";
 import { clearAcpProjectionRegistry } from "../../../app/acp/acpProjectionRegistry";
 import { useSessionAccessModeStore } from "../../../app/chat/sessionAccessModeStore";
-import { useChatAccessDrafts } from "../../../app/chat/chatAccessDrafts";
-import { useChatEffortDraft } from "../../../app/chat/chatEffortDraft";
-import { useChatAccessStore } from "../../../app/chat/sessionAccessActions";
+import { useChatAccessDrafts } from "../state/chatAccessDrafts";
+import { useChatEffortDraft } from "../state/chatEffortDraft";
+import { useChatAccessStore } from "../state/sessionAccessActions";
 import type {
   AcpChatPage,
   StartAcpSessionRequest,

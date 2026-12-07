@@ -4,7 +4,7 @@ import type { StateCreator } from "zustand";
 
 import type { WorkbenchState } from "../../../app/storeTypes";
 
-const actions = () => import("../../../app/editor/fileRenameActions");
+const actions = () => import("./fileRenameActions");
 
 export const createFileRenameSlice: StateCreator<
   WorkbenchState,

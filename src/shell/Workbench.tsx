@@ -14,6 +14,7 @@ import { useUiAppearanceStore } from "../app/uiAppearanceStore";
 import { usePreviewTargetLifetime } from "../features/preview/usePreviewTargetLifetime";
 import { useQuickOpenStore } from "../features/quickOpen/quickOpenState";
 import { useAgentSettingsState } from "../shared/state/agentSettingsState";
+import { assertFeatureAdaptersRegistered } from "../shared/state/featureAdapters";
 import { isTauriRuntime } from "../ports/nativeInvoke";
 import { useDocumentVisible } from "../ui/useRetainedElement";
 import { useRetainedElement } from "../ui/useRetainedElement";
@@ -55,6 +56,7 @@ import {
 
 registerWorkbenchSurfaces();
 registerShellWorkbenchSlots();
+assertFeatureAdaptersRegistered();
 
 const loadAgentWorkbenchBody = () => import("./agent/AgentWorkbenchBody");
 const loadRailStatus = () => import("./navigation/useAgentRailStatus");

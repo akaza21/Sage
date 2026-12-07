@@ -3,14 +3,13 @@ import type { ComponentProps } from "react";
 import type * as PermissionPromptChunk from "./acp/controls/PermissionPrompt";
 import type * as UserInputChunk from "./acp/controls/UserInputPrompt";
 import type * as TranscriptChunk from "./transcript/TranscriptInteractions";
-import type { ChatSearchChunk } from "../chatSearch";
+import { loadChatSearchControl } from "../chatSearch";
 import { featureLoaders } from "../../shared/state/featureAdapters";
 import type * as HandoffChunk from "./conversation/ChatHandoffDialog";
 import type * as LegacyTranscriptChunk from "./transcript/ChatLegacyTranscript";
 import type * as QueuedChunk from "./composer/ComposerQueuedPrompts";
 import type * as GoalChunk from "./conversation/BoundChatGoalControl";
 import type * as AttachmentsChunk from "./composer/ComposerAttachments";
-import type { HarnessSignInChunk } from "../harness";
 import type * as ImportChunk from "./conversation/ImportedHistory";
 
 export { lazyParts };
@@ -31,12 +30,8 @@ export const ApprovalPart = lazyParts<typeof PermissionPromptChunk>(
 export const QuestionPart = lazyParts<typeof UserInputChunk>(
   () => import("./acp/controls/UserInputPrompt"),
 );
-export const HarnessSignInPart = lazyParts<HarnessSignInChunk>(
-  () => featureLoaders.signIn() as Promise<HarnessSignInChunk>,
-);
-export const ChatSearchPart = lazyParts<ChatSearchChunk>(
-  () => featureLoaders.chatSearch() as Promise<ChatSearchChunk>,
-);
+export const HarnessSignInPart = lazyParts(() => featureLoaders.signIn());
+export const ChatSearchPart = lazyParts(loadChatSearchControl);
 export const QueuedPart = lazyParts<typeof QueuedChunk>(
   () => import("./composer/ComposerQueuedPrompts"),
 );

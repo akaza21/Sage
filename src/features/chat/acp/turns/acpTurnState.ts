@@ -6,7 +6,12 @@ import type {
   SageTurnId,
   TurnProjection,
 } from "../../../../domain/acp";
-import { terminalItemLifecycles } from "./statusSemantics";
+import {
+  terminalItemLifecycles,
+  terminalTurnStates,
+  turnReasonErrorItem,
+} from "./statusSemantics";
+import { turnHasActivities } from "../../transcript/transcriptSummary";
 
 const isUserText = (item: AcpItem) =>
   item.kind === "text" && item.payload.role === "user";
@@ -16,7 +21,7 @@ export function turnBindingId(page: AcpChatPage, turn: TurnProjection) {
     ?.bindingId;
 }
 
-export function promptAttachmentItems(
+function promptAttachmentItems(
   items: readonly AcpItem[],
 ): Extract<AcpItem, { kind: "image" }>[] {
   const prompt = [...items].reverse().find(isUserText);
@@ -107,7 +112,7 @@ export function rootActivities(turn: TurnProjection) {
   );
 }
 
-export function chronologicalTurnItems(
+function chronologicalTurnItems(
   primary: readonly AcpItem[],
   attachmentIds: ReadonlySet<string>,
   terminal: boolean,
@@ -144,6 +149,109 @@ export function hasSettledTurnEdits(
         i.kind === "fileChangeDiff" && terminalItemLifecycles.has(i.lifecycle),
     ) || !!workspaceChanges?.some((c) => c.turnId === turn.id)
   );
+}
+
+export function analyzeTurnItems(
+  turn: TurnProjection,
+  editingFiles: boolean,
+  latest: boolean,
+) {
+  const primary = turn.items.filter(
+    (i) => i.origin === "primary" && i.kind !== "fileChangeDiff",
+  );
+  const terminal = terminalTurnStates.has(turn.state);
+  const stopped = turn.state === "cancelled" || turn.state === "interrupted";
+  const promptItems = primary.filter(isUserText);
+  const attachmentItems = promptAttachmentItems(primary);
+  const chrono = chronologicalTurnItems(
+    primary,
+    new Set(attachmentItems.map((i) => i.id)),
+    terminal,
+    turn.sessionActivities?.some((a) => a.kind === "compaction"),
+  );
+  let tailItem: AcpItem | undefined;
+  let plan: Extract<AcpItem, { kind: "plan" }> | undefined;
+  let liveThought: AcpItem | undefined;
+  for (let i = chrono.length - 1; i >= 0; i -= 1) {
+    const item = chrono[i]!;
+    if (
+      terminal &&
+      !plan &&
+      item.kind === "plan" &&
+      item.payload.entries.length > 0
+    ) {
+      plan = item;
+    }
+    if (
+      terminal &&
+      !tailItem &&
+      item.kind !== "plan" &&
+      item.kind !== "thoughtSummary" &&
+      item.kind !== "error"
+    ) {
+      tailItem = item;
+    }
+    if (
+      !liveThought &&
+      item.kind === "thoughtSummary" &&
+      !terminalItemLifecycles.has(item.lifecycle)
+    ) {
+      liveThought = item;
+    }
+    if ((!terminal || (tailItem && plan)) && liveThought) break;
+  }
+  const finalAnswer =
+    tailItem?.kind === "text" && tailItem.payload.role === "assistant"
+      ? tailItem
+      : undefined;
+  const failed = turn.state === "failed";
+  const failureItem = failed ? turnReasonErrorItem(turn) : undefined;
+  const workingItems = chrono.filter(
+    (i) =>
+      i.id !== failureItem?.id &&
+      i.id !== finalAnswer?.id &&
+      !(terminal && i.kind === "plan") &&
+      (i.kind !== "thoughtSummary" ||
+        terminalItemLifecycles.has(i.lifecycle) ||
+        (!terminal && i.id === liveThought?.id)),
+  );
+  const editingFallback =
+    editingFiles &&
+    !turn.items.some(
+      (i) =>
+        i.kind === "toolCall" &&
+        i.toolState === "inProgress" &&
+        i.payload.presentation.kind === "edit",
+    );
+  const hasActivities = turnHasActivities(
+    turn,
+    workingItems.length + (plan ? 1 : 0),
+  );
+  const hasFooter = !!(
+    terminal ||
+    finalAnswer?.payload.text ||
+    editingFallback ||
+    latest ||
+    turn.items.some(
+      (i) => i.origin === "harnessActivity" && i.activityId === null,
+    )
+  );
+  const running = turn.state === "running" || turn.state === "waitingModel";
+  return {
+    terminal,
+    stopped,
+    promptItems,
+    attachmentItems,
+    plan,
+    finalAnswer,
+    failed,
+    failureItem,
+    workingItems,
+    editingFallback,
+    hasActivities,
+    hasFooter,
+    running,
+  };
 }
 
 export function turnPropsUnchanged(

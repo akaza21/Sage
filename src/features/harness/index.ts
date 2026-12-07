@@ -1,10 +1,7 @@
-import type * as HarnessSignInStatusModule from "./HarnessSignInStatus";
-
 export { HarnessLoginAction } from "./HarnessSignInAction";
 export { getHarnessSlice, useHarnessSlice } from "../../app/store";
 export type { HarnessDiscoveryPhase } from "./state/types";
 export type { HarnessAuthRecovery } from "./HarnessSignInRecovery";
-export type HarnessSignInChunk = typeof HarnessSignInStatusModule;
 export {
   ensureHarnessSignInChecked,
   harnessSignInRevision,

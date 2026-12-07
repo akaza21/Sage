@@ -28,12 +28,13 @@ export function AgentProjectMenu({
         [
           "Remove project",
           () => {
-            void import("../../app/chat/chatArchiveActions").then((a) =>
-              a.cleanUpProjectData(
-                useWorkbenchStore,
-                "remove_project",
-                projectId,
-              ),
+            void import("../../features/chat/state/chatArchiveActions").then(
+              (a) =>
+                a.cleanUpProjectData(
+                  useWorkbenchStore,
+                  "remove_project",
+                  projectId,
+                ),
             );
           },
         ],

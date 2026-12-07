@@ -2,7 +2,7 @@ import { useEffect, useState, type CSSProperties, type RefObject } from "react";
 import { Globe, Plus } from "../../ui/leanIcons";
 import { PinOff } from "../../ui/leanIconNodesLazy";
 import { MenuPopover } from "../../ui/MenuPopover";
-import { usePinnedAppsStore } from "../../app/browser/pinnedAppsStore";
+import { usePinnedAppsStore } from "../../features/browser/state/pinnedAppsStore";
 import { BrowserFavicon } from "../../ui/browserFavicon";
 import type {
   PinnedAppScope,

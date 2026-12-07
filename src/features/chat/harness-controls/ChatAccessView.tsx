@@ -2,7 +2,7 @@ import { useEffect, type ReactNode } from "react";
 import {
   loadChatAccess,
   useChatAccessStore,
-} from "../../../app/chat/sessionAccessActions";
+} from "../state/sessionAccessActions";
 import { useSessionAccessModeStore } from "../../../app/chat/sessionAccessModeStore";
 import type { AcpSessionConfig } from "../../../domain/acp/acpSessionConfig";
 import type { SessionAccessModeCapability } from "../../../domain/sessionAccessMode";

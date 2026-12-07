@@ -28,7 +28,6 @@ import type {
   AgentToolRequest,
 } from "../../shared/state/chatArtifactsStore";
 import { lazyParts } from "../../ui/lazyPartsFactory";
-import type { ImportedHistoryChunk } from "../chat";
 import { featureLoaders } from "../../shared/state/featureAdapters";
 import "./agent-tool-panel.css";
 import { useAgentChangesState } from "../../shared/state/agentChangesState";
@@ -105,9 +104,7 @@ function launchRequest(launch: AgentToolLaunch): AgentToolRequest | null {
       };
 }
 
-const ImportPart = lazyParts<ImportedHistoryChunk>(
-  () => featureLoaders.history() as Promise<ImportedHistoryChunk>,
-);
+const ImportPart = lazyParts(() => featureLoaders.history());
 
 export function AgentToolHost({ launch }: { launch: AgentLaunch }) {
   return launch.tool === "sessionImport" ? (

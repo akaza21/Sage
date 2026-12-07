@@ -86,7 +86,7 @@ export async function leavePlanAccess(
         : null;
   if (!next) return;
   // A chunk that fails to load leaves the access as it was.
-  const access = await import("../../../app/chat/sessionAccessActions").catch(
+  const access = await import("../state/sessionAccessActions").catch(
     () => null,
   );
   if (!access) return;

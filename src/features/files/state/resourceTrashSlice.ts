@@ -55,7 +55,7 @@ async function trashResource(
   kind: TrashResourceKind,
 ): Promise<boolean> {
   const { projectResourceMutation, projectResourceMutationState } =
-    await import("../../../app/project/projectResourceMutation");
+    await import("./projectResourceMutation");
   let validateTrash: typeof validateResourceTrashResult | null = null;
 
   return projectResourceMutation(get, set, {

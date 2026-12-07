@@ -1,18 +1,16 @@
-import type { ComponentType, RefObject } from "react";
-import type { ProjectionRevision } from "../../domain/acp";
+import type { ComponentType, ReactNode, RefObject } from "react";
+import type { AcpItem, ProjectionRevision } from "../../domain/acp";
 import type {
   AcpChatPage,
   TurnProjection,
 } from "../../domain/acp/acpProjection";
 import type { AgentDiffRef } from "../../domain/agentDiff";
 import type { EditorLanguage } from "../../domain/editorLanguage";
+import type { HarnessDefinition } from "../../domain/harness";
 import type { TranscriptQuote } from "../../domain/transcriptQuote";
 import type {
-  EditorDocument as Doc,
   FileDiff,
   ProjectSummary,
-  RenameProjectFileResult as RenameFileRes,
-  RenameProjectFolderResult as RenameDirRes,
   ResourceRef as Ref,
 } from "../../domain/workbench";
 import type {
@@ -68,26 +66,43 @@ export interface FieldDictationMicSlotProps {
   copyOnDismiss?: boolean;
 }
 
-type RenameExpect = {
-  projectId: string;
-  projectGeneration: number;
-  transitionEpoch: number;
-  source: Ref;
-  target: Ref;
+type ImportedHistoryAdapter = {
+  ImportSessionDialog: () => ReactNode;
+  ImportedHistory: ComponentType<{ chatId: string }>;
+};
+
+interface HarnessAuthRecoverySlot {
+  harnessId: string;
+  scope: string;
+  receivedAt?: number | null;
+  onSignedIn: () => void;
+}
+
+type HarnessSignInAdapter = {
+  default: ComponentType<{
+    turn: TurnProjection;
+    page?: AcpChatPage;
+    error?: Extract<AcpItem, { kind: "error" }>["payload"];
+  }>;
+  SignInRequiredMessage: ComponentType<{
+    harness: Pick<HarnessDefinition, "name" | "signIn">;
+  }>;
+  ComposerHarnessMenuExtras: ComponentType<{ disabled?: boolean }>;
+  AgentHarnessPanel: () => ReactNode;
+  HarnessSignInRecovery: ComponentType<{
+    recovery: HarnessAuthRecoverySlot;
+    refusal?: ReactNode;
+  }>;
+  HarnessAccountMenu: ComponentType<{
+    avatar: ReactNode;
+    onShowHarnesses?: () => void;
+  }>;
 };
 
 type SummaryOut = { changes: readonly ChatEditSummaryChangeLike[] };
 type Span = { from: number; to: number; className: string };
 
 export interface FeatureAdapters {
-  editorCtrl: () => {
-    ready: (d: Doc) => unknown;
-    discard: (
-      b: unknown,
-      ok: (r: Ref) => boolean,
-      force?: boolean,
-    ) => Promise<Doc | null>;
-  };
   notify: Load<WorkspaceNotifyTuple>;
   diff: Load<{ snapshotFileDiff: (r: Ref, o: string, n: string) => FileDiff }>;
   chatEdit: Load<{
@@ -95,12 +110,8 @@ export interface FeatureAdapters {
     projectChatEditSummary: (p: AcpChatPage) => SummaryOut;
   }>;
   admission: Load<AgentDiffAdmissionAdapter>;
-  rename: Load<{
-    validateFileRenameResult: (r: RenameFileRes, e: RenameExpect) => boolean;
-    validateFolderRenameResult: (r: RenameDirRes, e: RenameExpect) => boolean;
-  }>;
   chatRuntime: Def<{ ids: readonly string[]; visible: boolean }>;
-  history: Load<Record<string, unknown>>;
+  history: Load<ImportedHistoryAdapter>;
   transcript: Load<{
     readTranscriptQuote: (
       s: Selection | null,
@@ -123,21 +134,86 @@ export interface FeatureAdapters {
       n: string,
     ) => "applied" | "changed" | "missing";
   }>;
-  signIn: Load<Record<string, unknown>>;
-  downloads: Def<{ tabId: string; downloads: readonly never[] }>;
+  signIn: Load<HarnessSignInAdapter>;
   mermaid: Load<{
     renderMermaidToSvg: (
       s: string,
     ) => Promise<{ svg: SVGSVGElement; width: number }>;
   }>;
-  chatSearch: Load<Record<string, unknown>>;
   fieldMic: Def<FieldDictationMicSlotProps>;
 }
 
-export const featureLoaders = {} as FeatureAdapters;
+type FeatureAdapterKey = keyof FeatureAdapters;
+
+const FEATURE_ADAPTER_KEYS = [
+  "notify",
+  "diff",
+  "chatEdit",
+  "admission",
+  "chatRuntime",
+  "history",
+  "transcript",
+  "codeMirror",
+  "textReplace",
+  "signIn",
+  "mermaid",
+  "fieldMic",
+] as const satisfies readonly FeatureAdapterKey[];
+
+type MissingFeatureAdapterKey = Exclude<
+  FeatureAdapterKey,
+  (typeof FEATURE_ADAPTER_KEYS)[number]
+>;
+const assertAllFeatureAdapterKeysListed: MissingFeatureAdapterKey extends never
+  ? true
+  : never = true;
+void assertAllFeatureAdapterKeysListed;
+
+export class FeatureAdapterNotRegisteredError extends Error {
+  readonly key: FeatureAdapterKey;
+
+  constructor(key: FeatureAdapterKey) {
+    super(`Feature adapter "${key}" was called before registration.`);
+    this.name = "FeatureAdapterNotRegisteredError";
+    this.key = key;
+  }
+}
+
+const registry: Partial<FeatureAdapters> = {};
+
+function getFeatureAdapter<K extends FeatureAdapterKey>(
+  key: K,
+): FeatureAdapters[K] {
+  const adapter = registry[key];
+  if (!adapter) {
+    throw new FeatureAdapterNotRegisteredError(key);
+  }
+  return adapter;
+}
+
+export function assertFeatureAdaptersRegistered(): void {
+  for (const key of FEATURE_ADAPTER_KEYS) {
+    getFeatureAdapter(key);
+  }
+}
+
+export const featureLoaders: FeatureAdapters = {
+  notify: () => getFeatureAdapter("notify")(),
+  diff: () => getFeatureAdapter("diff")(),
+  chatEdit: () => getFeatureAdapter("chatEdit")(),
+  admission: () => getFeatureAdapter("admission")(),
+  chatRuntime: () => getFeatureAdapter("chatRuntime")(),
+  history: () => getFeatureAdapter("history")(),
+  transcript: () => getFeatureAdapter("transcript")(),
+  codeMirror: () => getFeatureAdapter("codeMirror")(),
+  textReplace: () => getFeatureAdapter("textReplace")(),
+  signIn: () => getFeatureAdapter("signIn")(),
+  mermaid: () => getFeatureAdapter("mermaid")(),
+  fieldMic: () => getFeatureAdapter("fieldMic")(),
+};
 
 export function registerFeatureAdapters(next: Partial<FeatureAdapters>): void {
-  Object.assign(featureLoaders, next);
+  Object.assign(registry, next);
 }
 
 /** App stores bound on creation so shared state never imports src/app. */

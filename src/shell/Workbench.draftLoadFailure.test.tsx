@@ -10,11 +10,14 @@ import { harness } from "../test/factories";
 
 // Isolate actions-chunk failures from already cached modules.
 const actionsLoad = vi.hoisted(() => ({ fail: true }));
-vi.mock("../app/chat/newChatDraftActions", async (importOriginal) => {
-  if (actionsLoad.fail)
-    throw new Error("Failed to fetch dynamically imported module");
-  return importOriginal();
-});
+vi.mock(
+  "../features/chat/state/newChatDraftActions",
+  async (importOriginal) => {
+    if (actionsLoad.fail)
+      throw new Error("Failed to fetch dynamically imported module");
+    return importOriginal();
+  },
+);
 
 const initial = useWorkbenchStore.getState();
 

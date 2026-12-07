@@ -6,7 +6,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
-import { useChatAccessDrafts } from "../../../app/chat/chatAccessDrafts";
+import { useChatAccessDrafts } from "../state/chatAccessDrafts";
 import { useSessionAccessModeStore } from "../../../app/chat/sessionAccessModeStore";
 import type {
   AcpChatPage,

@@ -2,7 +2,7 @@ import { Fragment, useMemo, type KeyboardEvent } from "react";
 import {
   DEFAULT_EFFORT_DRAFT,
   useChatEffortDraft,
-} from "../../../app/chat/chatEffortDraft";
+} from "../state/chatEffortDraft";
 import {
   cachedHarnessModels,
   harnessModelIdentity,

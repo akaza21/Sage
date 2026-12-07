@@ -14,6 +14,8 @@ export {
   getFileEditorController,
   type EditorStateBridge,
 } from "./editor/fileEditorController";
+export const loadEditorConflictActions = () =>
+  import("./state/editorConflictActions");
 export {
   fileSurfaceCommandAvailable,
   runFileSurfaceCommand,

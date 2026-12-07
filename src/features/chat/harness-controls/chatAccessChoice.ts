@@ -1,7 +1,7 @@
 import {
   chooseChatAccess,
   PERMISSIVE_ACCESS,
-} from "../../../app/chat/sessionAccessActions";
+} from "../state/sessionAccessActions";
 import type { SessionAccessMode } from "../../../domain/sessionAccessMode";
 import type { AccessView } from "../composer/chatComposerRegionProps";
 

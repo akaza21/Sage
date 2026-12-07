@@ -90,7 +90,7 @@ export function useWorkbenchKeys({
         }
         if (hit("saveAll")) {
           event.preventDefault();
-          void import("../app/editor/editorConflictActions")
+          void import("../features/files/state/editorConflictActions")
             .then((actions) => actions.saveAllEditors())
             .catch((error: unknown) =>
               useWorkbenchStore.setState({ error: errorMessage(error) }),

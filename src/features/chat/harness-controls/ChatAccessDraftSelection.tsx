@@ -2,12 +2,12 @@ import { useEffect, type ReactNode } from "react";
 import {
   draftChatAccess,
   useChatAccessDrafts,
-} from "../../../app/chat/chatAccessDrafts";
+} from "../state/chatAccessDrafts";
 import {
   loadChatAccess,
   PERMISSIVE_ACCESS,
   useChatAccessStore,
-} from "../../../app/chat/sessionAccessActions";
+} from "../state/sessionAccessActions";
 import { useSessionAccessSelection } from "../../../app/chat/chatAccessDraftPort";
 import {
   sessionAccessModeCandidates,

@@ -15,7 +15,7 @@ import {
   clearAgentChatOwner,
   pinAgentChatOwner,
 } from "../../app/chat/agentChatOwner";
-import { usePinnedAppsStore } from "../../app/browser/pinnedAppsStore";
+import { usePinnedAppsStore } from "../../features/browser/state/pinnedAppsStore";
 import { useWorkbenchStore } from "../../app/store";
 import type { AgentArtifactOwner } from "../../domain/agentArtifact";
 import type { WorkbenchTab } from "../../domain/workbench";

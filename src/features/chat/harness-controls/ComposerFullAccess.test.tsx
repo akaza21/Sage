@@ -6,7 +6,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
-import { useChatAccessStore } from "../../../app/chat/sessionAccessActions";
+import { useChatAccessStore } from "../state/sessionAccessActions";
 import { useSessionAccessModeStore } from "../../../app/chat/sessionAccessModeStore";
 import type { SessionAccessModeCapability } from "../../../domain/sessionAccessMode";
 import { resetWorkbenchPortsForTests } from "../../../ports/workbenchRuntime";

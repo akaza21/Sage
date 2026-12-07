@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { useChatAccessDrafts } from "../../../app/chat/chatAccessDrafts";
-import { useChatAccessStore } from "../../../app/chat/sessionAccessActions";
+import { useChatAccessDrafts } from "../state/chatAccessDrafts";
+import { useChatAccessStore } from "../state/sessionAccessActions";
 import { useSessionAccessModeStore } from "../../../app/chat/sessionAccessModeStore";
 import { useWorkbenchStore } from "../../../app/store";
 import { decodeSessionConfig } from "../../../domain/acp/acpSessionConfig";

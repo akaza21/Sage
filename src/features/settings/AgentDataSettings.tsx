@@ -4,6 +4,7 @@ import { errorMessage } from "../../domain/errors";
 import { invokeNative, isTauriRuntime } from "../../ports/nativeInvoke";
 import { ConfirmDialog } from "../../ui/ConfirmDialog";
 import { Notice } from "../../ui/Notice";
+import { loadChatArchiveActions } from "../chat";
 import { SettingsRow } from "./SettingsRow";
 
 const DAY = 86_400_000;
@@ -50,7 +51,7 @@ export function AgentDataSettings() {
   const remove = (cutoff: number) =>
     run(async () => {
       setConfirm(null);
-      const actions = await import("../../app/chat/chatArchiveActions");
+      const actions = await loadChatArchiveActions();
       const { committed, stopped } = await actions.cleanUpProjectData(
         useWorkbenchStore,
         "delete_stale_chats",

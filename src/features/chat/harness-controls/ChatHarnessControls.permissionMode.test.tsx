@@ -23,7 +23,7 @@ import {
   rememberHarnessModels,
   resetHarnessModelCache,
 } from "../../../app/harnessModelCache";
-import { useChatAccessStore } from "../../../app/chat/sessionAccessActions";
+import { useChatAccessStore } from "../state/sessionAccessActions";
 import { useSessionAccessModeStore } from "../../../app/chat/sessionAccessModeStore";
 import { useWorkbenchStore } from "../../../app/store";
 import { decodeSessionConfig } from "../../../domain/acp/acpSessionConfig";

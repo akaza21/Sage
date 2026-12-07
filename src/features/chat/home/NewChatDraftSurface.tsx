@@ -3,7 +3,7 @@ import {
   draftHarness,
   effectiveDraftChoice,
   UNCONFIRMED_CHAT_ERROR,
-} from "../../../app/chat/newChatDraftNavigation";
+} from "../state/newChatDraftNavigation";
 import { draftOwnedChatId, type DraftImage } from "../state/newChatDraftSlice";
 import { useWorkbenchStore } from "../../../app/store";
 import { WorkbenchNewChatButton } from "../../../shared/state/workbenchSlots";

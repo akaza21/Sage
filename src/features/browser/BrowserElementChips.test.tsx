@@ -12,8 +12,8 @@ import {
   clearAgentChatOwner,
   pinAgentChatOwner,
 } from "../../app/chat/agentChatOwner";
-import { handOffBrowserElement } from "../../app/browser/browserAnnotations";
-import { browserElementChatSink } from "../../app/browser/browserElementChatSink";
+import { handOffBrowserElement } from "./state/browserAnnotations";
+import { browserElementChatSink } from "./state/browserElementChatSink";
 import { useWorkbenchStore } from "../../app/store";
 import {
   parseBrowserElementContext,

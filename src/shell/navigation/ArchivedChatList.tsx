@@ -90,12 +90,13 @@ export default function ArchivedChatList({
             const target = deleting;
             setDeleting(null);
             if (target === "all") {
-              void import("../../app/chat/chatArchiveActions").then((actions) =>
-                actions.cleanUpProjectData(
-                  useWorkbenchStore,
-                  "delete_archived_chats",
-                  projectId,
-                ),
+              void import("../../features/chat/state/chatArchiveActions").then(
+                (actions) =>
+                  actions.cleanUpProjectData(
+                    useWorkbenchStore,
+                    "delete_archived_chats",
+                    projectId,
+                  ),
               );
               return;
             }

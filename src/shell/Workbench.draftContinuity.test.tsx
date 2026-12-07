@@ -23,10 +23,13 @@ const actionsLoad = vi.hoisted(() => {
   });
   return { ready, release };
 });
-vi.mock("../app/chat/newChatDraftActions", async (importOriginal) => {
-  await actionsLoad.ready;
-  return importOriginal();
-});
+vi.mock(
+  "../features/chat/state/newChatDraftActions",
+  async (importOriginal) => {
+    await actionsLoad.ready;
+    return importOriginal();
+  },
+);
 
 const initial = useWorkbenchStore.getState();
 

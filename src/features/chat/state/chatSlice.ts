@@ -47,8 +47,7 @@ export const createChatSlice: StateCreator<
     setChatProject: async (targetProjectId, sourceLayout, sourceComposer) => {
       const source = get();
       try {
-        const { runSetChatProject } =
-          await import("../../../app/chat/runSetChatProject");
+        const { runSetChatProject } = await import("./runSetChatProject");
         if (
           get().project?.id !== source.project?.id ||
           get().chatOwnershipEpoch !== source.chatOwnershipEpoch ||
@@ -245,7 +244,7 @@ export const createChatSlice: StateCreator<
 
     createChat: async (projectId, chatId) => {
       const source = get();
-      const { runCreateChat } = await import("../../../app/chat/runCreateChat");
+      const { runCreateChat } = await import("./runCreateChat");
       if (
         get().project?.id !== source.project?.id ||
         get().chatOwnershipEpoch !== source.chatOwnershipEpoch

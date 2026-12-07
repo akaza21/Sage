@@ -10,7 +10,7 @@ import {
   chatEffortField,
   DEFAULT_EFFORT_DRAFT,
   useChatEffortDraft,
-} from "../../../app/chat/chatEffortDraft";
+} from "../state/chatEffortDraft";
 import { useSessionAccessModeStore } from "../../../app/chat/sessionAccessModeStore";
 import { ChatAccessView } from "./ChatAccessView";
 import type {

@@ -19,7 +19,7 @@ import { requestEditorFocus } from "./editor/editorFocusRequest";
 import "./editor-conflict-notice.css";
 
 // Prefetched once the banner is up, so a press rarely waits for it.
-const loadActions = () => import("../../app/editor/editorConflictActions");
+const loadActions = () => import("./state/editorConflictActions");
 type ConflictAction = (
   actions: Awaited<ReturnType<typeof loadActions>>,
 ) => Promise<unknown>;

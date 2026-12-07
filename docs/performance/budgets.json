@@ -375,7 +375,7 @@
         "reason": "Transcript of a chat without a native session, such as the development simulator's; native chats never load it. Measured 451 B, plus 7%."
       },
       {
-        "entry": "src/app/editor/fileRenameActions.ts",
+        "entry": "src/features/files/state/fileRenameActions.ts",
         "maxGzipBytes": 1680,
         "reason": "File and folder rename with its projection, missing-file reconciliation, and intent checks; loads with the first rename. Measured 1643 B."
       },
@@ -653,12 +653,12 @@
         "reason": "Composer image/attachment paste and drop handling; loads on demand only when the user pastes or drops content into a composer."
       },
       {
-        "entry": "src/app/chat/runSetChatProject.ts",
+        "entry": "src/features/chat/state/runSetChatProject.ts",
         "maxGzipBytes": 500,
         "reason": "Reparenting an unsent chat and restoring its composer load only when its project changes; native SQLite remains authoritative."
       },
       {
-        "entry": "src/app/chat/runNewChatDraftSend.ts",
+        "entry": "src/features/chat/state/runNewChatDraftSend.ts",
         "maxGzipBytes": 1300,
         "reason": "First-send project creation, native ownership reconciliation and composer handoff have a separate on-send entry; all required chunks load before creating durable state."
       },
@@ -698,7 +698,7 @@
         "reason": "Transcript browser-operation activity cards; loads only when a turn contains browser operations. Measured 1378 B JS, 442 B CSS."
       },
       {
-        "entry": "src/app/chat/chatArchiveActions.ts",
+        "entry": "src/features/chat/state/chatArchiveActions.ts",
         "maxGzipBytes": 1800,
         "reason": "Chat archive and unarchive persistence actions; loads on demand only when archiving or restoring a chat."
       },

@@ -1,7 +1,6 @@
-import type * as BrowserDownloadsPanelModule from "./BrowserDownloadsPanel";
-
 export { BrowserClearData } from "./BrowserClearData";
-export type BrowserDownloadsPanelChunk = typeof BrowserDownloadsPanelModule;
+export const loadBrowserDownloadsPanel = () =>
+  import("./BrowserDownloadsPanel");
 export {
   BrowserElementChipsSlot,
   SentBrowserContext,

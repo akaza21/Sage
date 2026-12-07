@@ -5,7 +5,7 @@ import {
   pointerPopoverPosition,
   type PopoverPoint,
 } from "../../ui/pointerPopoverPosition";
-import { usePinnedAppsStore } from "../../app/browser/pinnedAppsStore";
+import { usePinnedAppsStore } from "../../features/browser/state/pinnedAppsStore";
 import { useWorkbenchStore } from "../../app/store";
 import { canPinBrowserUrl, findSpaceForTab } from "./spacesDrag";
 import "../navigation/pinned-apps.css";

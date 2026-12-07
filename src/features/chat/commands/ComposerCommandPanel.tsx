@@ -2,7 +2,7 @@ import { useId, useState, type RefObject } from "react";
 import { useStore } from "zustand";
 import "../../../styles/composer-command-panel.css";
 import { acpProjectionStoreFor } from "../../../app/acp/acpProjectionRegistry";
-import { useChatAccessStore } from "../../../app/chat/sessionAccessActions";
+import { useChatAccessStore } from "../state/sessionAccessActions";
 import { useSessionAccessModeStore } from "../../../app/chat/sessionAccessModeStore";
 import { useHarnessSlice } from "../../harness";
 import type { AcpChatPage } from "../../../domain/acp";

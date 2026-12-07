@@ -1,5 +1,3 @@
-import type * as ImportedHistoryModule from "./conversation/ImportedHistory";
-
 export {
   projectAgentEditSummary,
   type AgentEditSummaryChange,
@@ -15,7 +13,6 @@ export type {
   HarnessNoticePresentationProps,
 } from "./conversation/useBoundGoalDetails";
 export { LazyHarnessNotice } from "./commands/ComposerMenuLoading";
-export type ImportedHistoryChunk = typeof ImportedHistoryModule;
 export {
   cancelVoiceModelDownload,
   ensureVoiceDownloadListener,
@@ -27,3 +24,5 @@ export {
   useVoiceStatusStore,
   type VoicePreferences,
 } from "./voice/voiceStatusStore";
+export const loadChatArchiveActions = () =>
+  import("./state/chatArchiveActions");

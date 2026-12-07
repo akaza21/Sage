@@ -7,7 +7,7 @@ import {
 } from "../../../domain/chatOwnership";
 import { errorMessage } from "../../../domain/errors";
 import { getWorkbenchPorts } from "../../../ports/workbenchRuntime";
-import { createAttachedContextActions } from "../../../app/chat/chatAttachedContextState";
+import { createAttachedContextActions } from "./chatAttachedContextState";
 import { emptyChatOwnershipEntry as emptyEntry } from "../../../app/chat/chatOwnershipProjection";
 import { nextProjectGeneration } from "../../../app/project/projectIntent";
 import type { WorkbenchState } from "../../../app/storeTypes";

@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AcpItem } from "../../../../domain/acp";
 import { acpDesktop } from "../../../../services/acpDesktop";
-import { useChatAccessStore } from "../../../../app/chat/sessionAccessActions";
+import { useChatAccessStore } from "../../state/sessionAccessActions";
 import { PermissionPrompt } from "./PermissionPrompt";
 import { clearApprovalDecisions } from "../../harness-controls/useApprovalSlot";
 

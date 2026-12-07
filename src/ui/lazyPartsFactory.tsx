@@ -6,6 +6,7 @@ import {
   type ComponentType,
   type ReactNode,
 } from "react";
+import { FeatureAdapterNotRegisteredError } from "../shared/state/featureAdapters";
 import { DeferredModuleSurface } from "./LazyModuleBoundary";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- keyed re-export of components
@@ -80,6 +81,7 @@ export function lazyParts<Chunk extends Components>(
       loadOnce().then(
         (chunk) => ({ default: chunk[part]! }),
         (error: unknown) => {
+          if (error instanceof FeatureAdapterNotRegisteredError) throw error;
           throw new PartLoadFailed(`The ${part} part failed to load.`, {
             cause: error,
           });

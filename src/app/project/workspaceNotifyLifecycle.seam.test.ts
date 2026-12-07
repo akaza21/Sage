@@ -1081,11 +1081,12 @@ describe("live Project workspace notify bind", () => {
 
   it("registers the workspace notify loader during store bootstrap without Workbench mounting", async () => {
     vi.resetModules();
-    const { featureLoaders } =
+    const { FeatureAdapterNotRegisteredError, featureLoaders } =
       await import("../../shared/state/featureAdapters");
-    expect(featureLoaders.notify).toBeUndefined();
+    expect(() => featureLoaders.notify()).toThrow(
+      FeatureAdapterNotRegisteredError,
+    );
     await import("../store");
-    expect(featureLoaders.notify).toBeTypeOf("function");
     const [eventName, batchNotices, sync] = await featureLoaders.notify();
     expect(eventName).toBe("workspace-notify-v2");
     expect(batchNotices).toBeTypeOf("function");

@@ -3,9 +3,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   draftChatAccess,
   useChatAccessDrafts,
-} from "../../../../app/chat/chatAccessDrafts";
-import { useChatEffortDraft } from "../../../../app/chat/chatEffortDraft";
-import { useChatAccessStore } from "../../../../app/chat/sessionAccessActions";
+} from "../../state/chatAccessDrafts";
+import { useChatEffortDraft } from "../../state/chatEffortDraft";
+import { useChatAccessStore } from "../../state/sessionAccessActions";
 import type {
   AcpChatPage,
   AgentSessionProjection,

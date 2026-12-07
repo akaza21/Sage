@@ -8,10 +8,9 @@ import {
   BrowserClearData,
   BrowserSitePermissionsGroup,
   LiveTabSitePermissions,
+  loadBrowserDownloadsPanel,
   useBrowserDownloads,
 } from "../browser";
-import type { BrowserDownloadsPanelChunk } from "../browser";
-import { featureLoaders } from "../../shared/state/featureAdapters";
 import { Notice } from "../../ui/Notice";
 import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";
 import { useAgentSettingsState } from "../../shared/state/agentSettingsState";
@@ -21,15 +20,12 @@ const loadSettingsBrowserPage = () => import("./SettingsBrowserPage");
 
 const generalPreferences = new Set(["browser.showFullUrl"]);
 
-const loadDownloadsPanel = () =>
-  featureLoaders.downloads() as Promise<BrowserDownloadsPanelChunk>;
-
 function LiveTabDownloads({ tabId }: { tabId: string }) {
   const downloads = useBrowserDownloads(tabId);
   return (
     <LazyModuleBoundary
       label="Downloads"
-      load={loadDownloadsPanel}
+      load={loadBrowserDownloadsPanel}
       render={(DownloadsPanel) => (
         <DownloadsPanel tabId={tabId} downloads={downloads} />
       )}

@@ -16,7 +16,7 @@ import type { HarnessDefinition } from "../../../domain/workbench";
 import { safeFailure } from "../../../services/acpDesktopCommand";
 import { acpHarnessDesktop } from "../../../services/acpHarnessDesktop";
 import { desktop } from "../../../services/desktop";
-import { accountChange } from "../../../app/harnessAuth";
+import { accountChange } from "./harnessAuth";
 import {
   cachedHarnessModels,
   harnessModelIdentity,

@@ -9,11 +9,11 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { getWorkbenchPorts } from "../../../ports/workbenchRuntime";
 import { browserDirectories } from "../../../../tests/ui/simulator/browserWorkspaceFixture";
 import { resourceKey } from "../../../domain/resourceIdentity";
-import { useChatEffortDraft } from "../../../app/chat/chatEffortDraft";
+import { useChatEffortDraft } from "../state/chatEffortDraft";
 import {
   draftChatAccess,
   useChatAccessDrafts,
-} from "../../../app/chat/chatAccessDrafts";
+} from "../state/chatAccessDrafts";
 import { useWorkbenchStore } from "../../../app/store";
 import { resetBrowserDesktopForTests } from "../../../../tests/ui/simulator/browserDesktop";
 import { ProjectScopeChip } from "./ProjectScopeChip";

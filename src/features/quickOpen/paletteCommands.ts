@@ -8,7 +8,6 @@ import {
   closeActiveEditor,
   isEditorTabKind,
 } from "../../app/chat/agentReturnAnchor";
-import type * as ConflictActions from "../../app/editor/editorConflictActions";
 import { requestSettingsPage } from "../../app/workbenchSelectors";
 import { useEditorSettingsStore } from "../../app/editor/editorSettingsStore";
 import { useWorkbenchStore } from "../../app/store";
@@ -21,17 +20,20 @@ import {
 } from "../chatSearch";
 import { useAgentSettingsState } from "../../shared/state/agentSettingsState";
 import type { WorkbenchWindowMode } from "../../shared/state/workbenchWindowMode";
-import { isDeletedOnDisk } from "../files";
 import {
   fileSurfaceCommandAvailable,
+  isDeletedOnDisk,
+  loadEditorConflictActions,
   runFileSurfaceCommand,
   type FileSurfaceCommand,
 } from "../files";
 
+type ConflictActions = Awaited<ReturnType<typeof loadEditorConflictActions>>;
+
 const runConflictAction = (
-  action: (actions: typeof ConflictActions) => Promise<unknown>,
+  action: (actions: ConflictActions) => Promise<unknown>,
 ) =>
-  void import("../../app/editor/editorConflictActions")
+  void loadEditorConflictActions()
     .then(action)
     .catch((error: unknown) =>
       useWorkbenchStore.setState({ error: errorMessage(error) }),
