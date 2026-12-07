@@ -27,6 +27,9 @@ pub fn cache_entry<T>(
     digest: [u8; 32],
     entry: T,
 ) {
+    if capacity == 0 {
+        return;
+    }
     let mut cache = lock(cache);
     if let Some((_, existing)) = cache.iter_mut().find(|(key, _)| *key == digest) {
         *existing = entry;
