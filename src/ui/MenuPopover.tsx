@@ -32,12 +32,8 @@ import {
 
 const TYPEAHEAD_RESET_MS = 500;
 
-const ITEM_SELECTOR = [
-  '[role="menuitem"]',
-  '[role="menuitemradio"]',
-  '[role="menuitemcheckbox"]',
-  '[role="option"]',
-].join(",");
+const ITEM_SELECTOR =
+  '[role="menuitem"],[role="menuitemradio"],[role="menuitemcheckbox"],[role="option"]';
 const POPOVER_GAP = 4;
 const POSITION_KEYS = [
   "left",
@@ -48,42 +44,27 @@ const POSITION_KEYS = [
   "visibility",
 ] as const;
 const MAX_POSITION_UPDATES_PER_FRAME = 4;
-
-type InitialFocus = "first" | "last" | "selected";
-type PopoverRole = "menu" | "listbox" | "dialog" | "none";
-type FocusStrategy = "none" | "roving";
-type PortalTarget = "closest-dialog" | "closest-popover" | "document";
-export type MenuDismissReason = "escape" | "outside" | "tab";
-
-function menuItems(container: HTMLElement) {
-  return Array.from(
-    container.querySelectorAll<HTMLElement>(ITEM_SELECTOR),
-  ).filter((item) => item.closest(".menu-popover") === container);
-}
-
-function enabledMenuItems(container: HTMLElement) {
-  return menuItems(container).filter((item) => !item.hasAttribute("disabled"));
-}
-
 const MENU_KEYS = new Set(["ArrowDown", "ArrowUp", "Home", "End"]);
 
-/** `aria-disabled` items stay focusable so a screen reader can say why they
- * are unavailable. */
-function menuIndexForKey(key: string, items: HTMLElement[]) {
-  return listIndexForKey(
+export type MenuDismissReason = "escape" | "outside" | "tab";
+
+const menuItems = (container: HTMLElement) =>
+  Array.from(container.querySelectorAll<HTMLElement>(ITEM_SELECTOR)).filter(
+    (item) => item.closest(".menu-popover") === container,
+  );
+const enabledMenuItems = (container: HTMLElement) =>
+  menuItems(container).filter((item) => !item.hasAttribute("disabled"));
+const menuIndexForKey = (key: string, items: HTMLElement[]) =>
+  listIndexForKey(
     key,
     items.indexOf(document.activeElement as HTMLElement),
     items.map(() => false),
     { orientation: "vertical", wrap: true },
   );
-}
 
 function activateMenuItem(container: HTMLElement, next: number) {
-  const all = menuItems(container);
   const enabled = enabledMenuItems(container);
-  all.forEach((item) => {
-    item.tabIndex = -1;
-  });
+  for (const item of menuItems(container)) item.tabIndex = -1;
   const item = enabled[next];
   if (!item) {
     if (container.getAttribute("role") === "menu") {
@@ -134,11 +115,10 @@ export function MenuPopover({
   children: ReactNode;
   className?: string;
   focusKey?: string | number | boolean;
-  focusStrategy?: FocusStrategy;
-  /** For a body that arrived late: leaves focus where it moved meanwhile. */
+  focusStrategy?: "none" | "roving";
   holdFocus?: boolean;
   id: string;
-  initialFocus?: InitialFocus;
+  initialFocus?: "first" | "last" | "selected";
   keepMounted?: boolean;
   matchTriggerWidth?: boolean;
   gap?: number;
@@ -146,14 +126,9 @@ export function MenuPopover({
   open: boolean;
   placement?: MenuPlacement;
   positionAt?: (popover: HTMLElement) => CSSProperties;
-  portalTarget?: PortalTarget;
+  portalTarget?: "closest-dialog" | "closest-popover" | "document";
   restoreFocusOnTab?: boolean;
-  role?: PopoverRole;
-  /**
-   * The trigger opens another surface and only anchors this one: a press on
-   * it dismisses this popover like a press outside, so that surface replaces
-   * it instead of opening beside it.
-   */
+  role?: "menu" | "listbox" | "dialog" | "none";
   sharedTrigger?: boolean;
   trapFocus?: boolean;
   triggerRef: RefObject<HTMLElement | null>;
@@ -223,6 +198,7 @@ export function MenuPopover({
     updatePosition();
   }, [
     open,
+    focusKey,
     gap,
     matchTriggerWidth,
     preferredPlacement,
@@ -231,7 +207,6 @@ export function MenuPopover({
     triggerRef,
     originRef,
     parentPlacement?.position,
-    children,
   ]);
 
   useLayoutEffect(() => {
@@ -285,12 +260,9 @@ export function MenuPopover({
           : 0;
     activateMenuItem(popover, next);
     queueMicrotask(() => {
-      if (popover.isConnected && !popover.hidden) {
+      if (popover.isConnected && !popover.hidden)
         activateMenuItem(popover, next);
-      }
     });
-    // portalRoot: a nested menu first renders into the body, then moves into
-    // its parent popover; the move remounts it, so focus is placed again.
   }, [focusKey, focusStrategy, initialFocus, placeFocus, role, portalRoot]);
 
   const { layer, onKeyDown: layerKeyDown } = useDismissLayer(open, {
@@ -308,9 +280,8 @@ export function MenuPopover({
 
   useEffect(
     () => () => {
-      if (typeaheadTimerRef.current !== null) {
+      if (typeaheadTimerRef.current !== null)
         window.clearTimeout(typeaheadTimerRef.current);
-      }
     },
     [],
   );
@@ -370,13 +341,11 @@ export function MenuPopover({
       event.altKey ||
       event.ctrlKey ||
       event.metaKey
-    ) {
+    )
       return;
-    }
     typeaheadRef.current += event.key.toLocaleLowerCase();
-    if (typeaheadTimerRef.current !== null) {
+    if (typeaheadTimerRef.current !== null)
       window.clearTimeout(typeaheadTimerRef.current);
-    }
     typeaheadTimerRef.current = window.setTimeout(() => {
       typeaheadRef.current = "";
       typeaheadTimerRef.current = null;
@@ -397,7 +366,7 @@ export function MenuPopover({
           id={id}
           className={[
             "menu-popover",
-            position.maxHeight === undefined ? null : "menu-popover--bounded",
+            position.maxHeight !== undefined && "menu-popover--bounded",
             className,
           ]
             .filter(Boolean)
@@ -415,8 +384,7 @@ export function MenuPopover({
               ITEM_SELECTOR,
             );
             if (!item || item.hasAttribute("disabled")) return;
-            const items = enabledMenuItems(event.currentTarget);
-            const index = items.indexOf(item);
+            const index = enabledMenuItems(event.currentTarget).indexOf(item);
             if (index >= 0) activateMenuItem(event.currentTarget, index);
           }}
         >

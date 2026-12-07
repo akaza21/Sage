@@ -192,21 +192,15 @@ export function createCodeMirrorEditorRuntime(
 
   function selectLanguage(path: string, skipLanguage = largeFile) {
     const generation = ++languageGeneration;
+    const setLang = (ext: ReturnType<typeof editableExtensions>) => {
+      if (!destroyed && generation === languageGeneration)
+        view.dispatch({ effects: languageCompartment.reconfigure(ext) });
+    };
     view.dispatch({ effects: languageCompartment.reconfigure([]) });
-    if (skipLanguage) return;
-    void loadEditorLanguage(editorLanguageForPath(path))
-      .then((extension) => {
-        if (!destroyed && generation === languageGeneration) {
-          view.dispatch({
-            effects: languageCompartment.reconfigure(extension),
-          });
-        }
-      })
-      .catch(() => {
-        if (!destroyed && generation === languageGeneration) {
-          view.dispatch({ effects: languageCompartment.reconfigure([]) });
-        }
-      });
+    if (!skipLanguage)
+      void loadEditorLanguage(editorLanguageForPath(path)).then(setLang, () =>
+        setLang([]),
+      );
   }
 
   const needsEditing = () =>
@@ -214,25 +208,26 @@ export function createCodeMirrorEditorRuntime(
 
   function applyEditing() {
     if (!editingModule && needsEditing()) {
-      void loadEditing()
-        .then(() => {
-          if (destroyed) return;
-          view.dispatch({
-            effects: [
-              editingCompartment.reconfigure(
-                editingExtensionsFor(current.editing, largeFile),
-              ),
-              appearanceCompartment.reconfigure(
-                appearanceExtensions(
-                  current.appearance,
-                  largeFile,
-                  editingModule,
+      void loadEditing().then(
+        () => {
+          if (!destroyed)
+            view.dispatch({
+              effects: [
+                editingCompartment.reconfigure(
+                  editingExtensionsFor(current.editing, largeFile),
                 ),
-              ),
-            ],
-          });
-        })
-        .catch(() => undefined);
+                appearanceCompartment.reconfigure(
+                  appearanceExtensions(
+                    current.appearance,
+                    largeFile,
+                    editingModule,
+                  ),
+                ),
+              ],
+            });
+        },
+        () => undefined,
+      );
       return;
     }
     view.dispatch({
@@ -242,22 +237,25 @@ export function createCodeMirrorEditorRuntime(
     });
   }
 
+  const resolveBase = (content: EditorContent, doc: Text) =>
+    typeof content === "string"
+      ? baseFor(content, doc)
+      : (basesOfEmitted.get(content) ?? null);
+  const emitCaret = () =>
+    current.onCaretOffset?.(view.state.selection.main.head, view.state.doc);
   if (needsEditing()) applyEditing();
   selectLanguage(options.path);
   const onThemeChange = () => {
-    if (destroyed) return;
-    view.dispatch({
-      effects: themeModeCompartment.reconfigure(
-        themeModeExtension(isDarkTheme()),
-      ),
-    });
+    if (!destroyed)
+      view.dispatch({
+        effects: themeModeCompartment.reconfigure(
+          themeModeExtension(isDarkTheme()),
+        ),
+      });
   };
   window.addEventListener("sage:theme-change", onThemeChange);
-  base =
-    typeof options.content === "string"
-      ? baseFor(options.content, view.state.doc)
-      : (basesOfEmitted.get(options.content) ?? null);
-  current.onCaretOffset?.(view.state.selection.main.head, view.state.doc);
+  base = resolveBase(options.content, view.state.doc);
+  emitCaret();
 
   return {
     destroy: () => {
@@ -334,68 +332,51 @@ export function createCodeMirrorEditorRuntime(
               ),
             ],
           });
-          view.scrollDOM.scrollTop = cached.scrollTop;
-          view.scrollDOM.scrollLeft = cached.scrollLeft;
+          const restoreScroll = () => {
+            view.scrollDOM.scrollTop = cached.scrollTop;
+            view.scrollDOM.scrollLeft = cached.scrollLeft;
+          };
+          restoreScroll();
           const targetKey = next.stateKey;
-          requestAnimationFrame(() => {
-            if (!destroyed && current.stateKey === targetKey) {
-              view.scrollDOM.scrollTop = cached.scrollTop;
-              view.scrollDOM.scrollLeft = cached.scrollLeft;
-            }
+          view.requestMeasure({
+            read: () => undefined,
+            write: () => {
+              if (!destroyed && current.stateKey === targetKey) restoreScroll();
+            },
           });
-          current.onCaretOffset?.(
-            view.state.selection.main.head,
-            view.state.doc,
-          );
+          emitCaret();
           return;
         }
         view.setState(createState(next.content));
-        view.scrollDOM.scrollTop = 0;
-        view.scrollDOM.scrollLeft = 0;
+        view.scrollDOM.scrollTop = view.scrollDOM.scrollLeft = 0;
         lastLocalContent = next.content;
-        base =
-          typeof next.content === "string"
-            ? baseFor(next.content, view.state.doc)
-            : (basesOfEmitted.get(next.content) ?? null);
+        base = resolveBase(next.content, view.state.doc);
         if (needsEditing()) applyEditing();
         selectLanguage(next.path, largeFile);
-        current.onCaretOffset?.(view.state.selection.main.head, view.state.doc);
+        emitCaret();
         return;
       }
       const effects = [];
-      if (!sameEditableConfiguration(previous, next)) {
+      if (!sameEditableConfiguration(previous, next))
         effects.push(editableCompartment.reconfigure(editableExtensions(next)));
-      }
-      if (
-        !sameValues(previous.appearance, next.appearance) ||
-        largeFileChanged
-      ) {
+      if (!sameValues(previous.appearance, next.appearance) || largeFileChanged)
         effects.push(
           appearanceCompartment.reconfigure(
             appearanceExtensions(next.appearance, largeFile, editingModule),
           ),
         );
-      }
-      if (effects.length > 0) {
-        view.dispatch({ effects });
-      }
+      if (effects.length > 0) view.dispatch({ effects });
       if (
         !sameValues(previous.editing, next.editing) ||
         largeFileChanged ||
         (!editingModule && needsEditing())
-      ) {
+      )
         applyEditing();
-      }
-      // A changed identity is deliberately stronger than a local revision, so
-      // reload/save/undo reconciliation and same-text resource changes remain
-      // authoritative.
       const identityChanged =
         next.documentIdentity !== undefined &&
         previous.documentIdentity !== undefined
           ? next.documentIdentity !== previous.documentIdentity
           : !sameText(view.state.doc, props.content);
-      // Identity normally avoids touching content, but it cannot mask an
-      // authoritative content disagreement from an external reload.
       const controlledDocumentChanged =
         identityChanged || props.content !== previous.content;
       if (
@@ -417,12 +398,10 @@ export function createCodeMirrorEditorRuntime(
         }
         lastLocalContent = props.content;
       }
-      if (controlledDocumentChanged && typeof props.content === "string") {
+      if (controlledDocumentChanged && typeof props.content === "string")
         base = baseFor(props.content, view.state.doc);
-      }
-      if (props.path !== previous.path || largeFileChanged) {
+      if (props.path !== previous.path || largeFileChanged)
         selectLanguage(props.path, largeFile);
-      }
     },
   };
 }

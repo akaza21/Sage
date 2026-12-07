@@ -7,6 +7,7 @@ import type { OutputOptions } from "rolldown";
 import { devBridgeRunPlugin } from "./scripts/devBridgeRun";
 import { htmlCompletionSchemaPlugin } from "./scripts/htmlCompletionSchema";
 import { desktopReactRuntimeProjectionPlugin } from "./scripts/reactRuntimeProjection";
+import chunkManifest from "./scripts/chunk-manifest.json";
 
 const host = process.env.TAURI_DEV_HOST;
 const sourceMaps = process.env.SAGE_BUILD_SOURCEMAPS === "1";
@@ -41,153 +42,92 @@ type DesktopCodeSplitting = Exclude<
   boolean | undefined
 >;
 
-function exactSrcModuleRegex(modules: readonly string[]): RegExp {
-  const body = modules
-    .map((entry) =>
-      entry
-        .replace(/^src\//u, "")
-        .replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")
-        .replace(/\//gu, "[\\\\/]"),
-    )
-    .join("|");
-  return new RegExp(`src[\\\\/](?:${body})$`);
+interface ChunkDirectoryRule {
+  readonly directory: string;
+  readonly extensions: readonly string[];
+  readonly excludePrefixes?: readonly string[];
 }
 
-export const CHAT_SETUP_MODULES = [
-  "src/ports/chatAccessChanges.ts",
-  "src/app/chatAccessDrafts.ts",
-  "src/app/chatEffortDraft.ts",
-  "src/app/newChatDraftActions.ts",
-  "src/app/newChatDraftNavigation.ts",
-  "src/app/runCreateChat.ts",
-  "src/app/sessionAccessActions.ts",
-  "src/features/chat/ChatAccessDraftSelection.tsx",
-  "src/features/chat/ChatAccessSelection.tsx",
-  "src/features/chat/ChatAccessView.tsx",
-  "src/features/chat/ChatSessionHeader.tsx",
-  "src/features/chat/DraftEffortControl.tsx",
-  "src/features/chat/HarnessBlockNotice.tsx",
-  "src/features/chat/NewChatDraftSurface.tsx",
-  "src/features/chat/SessionWorkingPill.tsx",
-  "src/features/chat/chatAccessChoice.ts",
-  "src/features/chat/chatAccessIcons.ts",
-  "src/features/chat/chatAccessMode.ts",
-  "src/features/chat/endedSession.ts",
-  "src/features/chat/harnessBlockReason.ts",
-] as const;
+export interface ChunkGroupSpec {
+  readonly name: string;
+  readonly priority: number;
+  readonly tags?: readonly string[];
+  readonly includeDependenciesRecursively?: boolean;
+  readonly comment?: string;
+  readonly modules?: readonly string[];
+  readonly nodeModules?: readonly string[];
+  readonly directoryRules?: readonly ChunkDirectoryRule[];
+}
+
+function escapeRegexPath(value: string): string {
+  return value
+    .replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")
+    .replace(/\//gu, "[\\\\/]");
+}
+
+function compileChunkGroupTest(group: ChunkGroupSpec): RegExp | undefined {
+  const parts: string[] = [];
+  if (group.nodeModules && group.nodeModules.length > 0) {
+    const pkgs = group.nodeModules.map(escapeRegexPath).join("|");
+    parts.push(`node_modules[\\\\/](?:${pkgs})[\\\\/]`);
+  }
+  if (group.modules && group.modules.length > 0) {
+    const mods = group.modules
+      .map((entry) => escapeRegexPath(entry.replace(/^src\//u, "")))
+      .join("|");
+    parts.push(`src[\\\\/](?:${mods})$`);
+  }
+  for (const rule of group.directoryRules ?? []) {
+    const dir = escapeRegexPath(rule.directory);
+    const exts = rule.extensions
+      .map((ext) => escapeRegexPath(ext.replace(/^\./u, "")))
+      .join("|");
+    const negative =
+      rule.excludePrefixes && rule.excludePrefixes.length > 0
+        ? `(?!(?:${rule.excludePrefixes.map(escapeRegexPath).join("|")}))`
+        : "";
+    parts.push(`${dir}[\\\\/]${negative}[^\\\\/]+\\.(?:${exts})$`);
+  }
+  if (parts.length === 0) return undefined;
+  return new RegExp(parts.length === 1 ? parts[0]! : `(?:${parts.join("|")})`);
+}
+
+export const CHUNK_MANIFEST = chunkManifest;
+
+export function chunkGroupModules(name: string): readonly string[] {
+  const group = (chunkManifest.groups as readonly ChunkGroupSpec[]).find(
+    (entry) => entry.name === name,
+  );
+  if (!group?.modules) {
+    throw new Error(`Missing modules list for chunk group "${name}"`);
+  }
+  return group.modules;
+}
+
+export const CHAT_SETUP_MODULES = chunkGroupModules("chat-setup");
 
 export const DESKTOP_NATIVE_CODE_SPLITTING_GROUPS: NonNullable<
   DesktopCodeSplitting["groups"]
-> = [
-  { name: "initial-deps", tags: ["$initial"], priority: 2 },
-  {
-    name: "workbench-deps",
-    priority: 1,
-    // Shared page-layer state and the shared Notice belong to the shell, not
-    // Agent UI, so Editor notices never load the Agent chunk.
-    test: /src[\\/](?:(?:workbench[\\/]Workbench|ui[\\/]Notice)\.tsx|(?:app[\\/]snapshotProjection|ui[\\/]nativePageLayers)\.ts)$/,
-  },
-  {
-    name: "modal-dialog",
-    priority: 2,
-    includeDependenciesRecursively: false,
-    // Shared confirmations must not pull Agent UI into an Editor resource.
-    test: /src[\\/]ui[\\/]ModalDialog\.tsx$/,
-  },
-  {
-    name: "picker-logo",
-    priority: 2,
-    includeDependenciesRecursively: false,
-    // Shared by Agent's model trigger and the lazy menu-popover/SearchablePicker
-    // without pulling agent-workbench into Editor menus or menu-popover into startup.
-    test: /src[\\/]ui[\\/]PickerLogo\.tsx$/,
-  },
-  {
-    name: "dismiss-layer",
-    priority: 2,
-    includeDependenciesRecursively: false,
-    // Shared dismiss stack and IME guard used by ModalDialog, MenuPopover and
-    // Agent composer without tying Editor menus to agent-workbench.
-    test: /src[\\/]ui[\\/](?:dismissLayer|imeComposition)\.ts$/,
-  },
-  {
-    name: "menu-popover",
-    priority: 2,
-    includeDependenciesRecursively: false,
-    // The shared menu loads with an Editor's own menus and with an Agent
-    // menu's first open, never with the Agent UI behind that menu. A
-    // searchable picker's open list and its rows join it: they load only
-    // where a MenuPopover opens, so one chunk saves a request.
-    test: /src[\\/]ui[\\/](?:(?:MenuPopover|SearchablePickerPopover|PickerOption)\.tsx|menuPopover(?:Position|DialogFocus)\.ts)$/,
-  },
-  {
-    name: "file-kind-icons",
-    priority: 2,
-    includeDependenciesRecursively: false,
-    // Resource icons are shared by the deferred Agent and Editor tab strips.
-    test: /src[\\/]features[\\/]files[\\/](?:FileKindIcon\.tsx|fileKind\.ts)$/,
-  },
-  {
-    name: "agent-workbench",
-    priority: 1,
-    test: /src[\\/](?:workbench[\\/]AgentWorkbenchBody\.tsx$|features[\\/]chat[\\/]lazy[\\/](?:commandPanelPart|composerOptionsPart|editSummaryPart|handoffControlPart|navigationPart|noticePart)\.tsx?$|features[\\/]chat[\\/]acp[\\/](?!(?:ChatMarkdown|ExtensionMessage|MermaidFigure|mermaid|AcpChatProjection|AcpAnnouncementRegions|InlineSavedDiff|PermissionPrompt|UserInputPrompt|UserInputField|SessionNoticeStrip|approvalCard|ToolKindIcon|TurnFileActivity|streamTail|turnWorkspace|TurnEditSummary|BackgroundTerminal|BrowserOperation|chatEditSummary|useGoalMutation|goalMutability|SessionSurfacePanel|useSessionControl|ComposerChrome|sessionChrome|ArtifactCard|dispatchBrowse|toolHost))[^\\/]+\.(?:tsx|ts)$)/,
-  },
-  {
-    name: "chat-setup",
-    priority: 2,
-    includeDependenciesRecursively: false,
-    // Draft navigation, a chat's access and effort choices, the chat creation
-    // request and the Editor chat's session header form one deferred feature.
-    // Sharing its tiny controllers avoids request/import overhead while
-    // keeping all of them outside Agent and Editor startup. First-send
-    // project ownership and handoff retain their own bounded dynamic entry.
-    test: exactSrcModuleRegex(CHAT_SETUP_MODULES),
-  },
-  {
-    name: "codemirror-deps",
-    priority: 1,
-    test: /(?:node_modules[\\/]@codemirror[\\/](?:state|view|language|commands|autocomplete)[\\/]|src[\\/]features[\\/]files[\\/]CodeMirrorEditorRuntime\.ts$)/,
-  },
-  {
-    name: "markdown-rendering",
-    priority: 2,
-    includeDependenciesRecursively: false,
-    test: /(?:node_modules[\\/](?:markdown-it|argparse|entities|linkify-it|mdurl|punycode.js|uc.micro)[\\/]|src[\\/]features[\\/]files[\\/](?:MarkdownBlocks|markdownPreview|markdownTokens|markdownStream|markdownLimits|markdownContainers|markdownTextLocations)\.tsx?$|src[\\/]features[\\/]chat[\\/]acp[\\/](?:MermaidFigureBoundary|ExtensionMessage)\.tsx$)/,
-  },
-  {
-    name: "diff-rendering",
-    priority: 2,
-    includeDependenciesRecursively: false,
-    test: /src[\\/]features[\\/]diff[\\/]DiffHunks\.tsx$/,
-  },
-  {
-    name: "snapshotDiff",
-    priority: 2,
-    includeDependenciesRecursively: false,
-    test: /src[\\/](?:(?:features[\\/]diff[\\/]snapshotDiff|app[\\/](?:agentDiff(?:Admission|Load)|snapshotTabPresence)|services[\\/]acpFileSnapshot)\.ts|features[\\/]chat[\\/]acp[\\/]InlineSavedDiff\.tsx)$/,
-  },
-  {
-    name: "agent-diff-model",
-    priority: 2,
-    includeDependenciesRecursively: false,
-    test: /(?:src[\\/]domain[\\/]agentDiff\.ts$|src[\\/]features[\\/]chat[\\/]acp[\\/]agentEditSummary\.ts$)/,
-  },
-  {
-    name: "lezer-shared",
-    priority: 2,
-    includeDependenciesRecursively: false,
-    test: /node_modules[\\/](?:@lezer[\\/](?:lr|javascript|css|html)|@codemirror[\\/]lang-(?:javascript|css|html))[\\/]/,
-  },
-  {
-    name: "deferred-js",
-    priority: 2,
-    includeDependenciesRecursively: false,
-    // Off-startup, CSS-free deferred modules shared by demand-loaded panels
-    // and services. Keeping them CSS-free avoids leaking stylesheet preloads
-    // into unrelated lazy chunks while eliminating duplicate chunk overhead.
-    test: /src[\\/](?:app[\\/](?:agentWorkingDiffRepository|browserAnnotations|browserNativeEvents|browserPopupNative|editorConflictActions|editorReviewScopeStore|openAgentInEditor|openFileRelease|terminalDockStore|workspaceNotifyLifecycle)\.ts|domain[\\/](?:acpSessionSurface|editorKeymapBindings|editorSettingsCopy|keymapDescriptions|settingsNavigation)\.ts|features[\\/]artifacts[\\/](?:artifactActions|artifactStoreActions|artifactsDesktop|svgSanitizer|types)\.ts|features[\\/]browser[\\/](?:(?:Browser(?:ClearData|AnnotatePopover|ElementChipsSlot|FindControls|SitePermissions|SiteSettings|ZoomControl)|ClosedBrowserSurface)\.tsx|(?:browserClearProgress|browserClipboard|browserPreferencesStore|browserShortcutRegistry|browserSiteSettingsModel|browserSuggestions|browserTabEvents|attachBrowserPageContext|useBrowserDownloads)\.ts)|features[\\/]chat[\\/](?:(?:ComposerMcpServers|ImportedHistory|ChatQueueRuntime)\.tsx|(?:composerAttachRefusal|conversationActionAvailability|harnessAvailability|inheritedComposerModel|starredModelsStore|useActiveHarnessBrand)\.ts)|features[\\/]chat[\\/]acp[\\/](?:ChatMarkdown\.tsx|(?:ChatMarkdownFileRefCache|chatEditSummary|dispatchBrowse|toolHost)\.ts)|features[\\/]files[\\/](?:(?:FileConflictCompare|FileMarkdownPreview)\.tsx|(?:editorNoticeState|fileRenameResult|markdownTable|newFileResult|resourceTrashContract|workspaceNotifyRefreshes)\.ts)|features[\\/]harness[\\/](?:HarnessSignInAction\.tsx|(?:harnessSignIn(?:Provider)?|refreshHarnessDiscovery)\.ts)|features[\\/]preview[\\/](?:AgentPreviewSurface\.tsx|(?:harnessBrowse|previewDesktop|previewPresentation|previewProjectionStore)\.ts)|features[\\/]quickOpen[\\/](?:QuickOpenHost\.tsx|(?:quickOpenDomain|quickOpenGateway)\.ts)|features[\\/]settings[\\/](?:SettingsRow\.tsx|harnessOverrides\.ts)|ports[\\/](?:editorWatchSession|nativeBrowserDownloadsPort|nativeBrowserHistoryPort|nativeBrowserPreferencesPort|nativeBrowserSiteSettingsPort)\.ts|services[\\/](?:acpChildTranscript|acpDesktopUserInputAnswer|acpMcpDesktop|acpProviderUsageDesktop|acpSessionSurface|terminalDockSettingsDesktop|terminalHandoff)\.ts|ui[\\/](?:ConfirmDialog\.tsx|(?:coldOpen|leanIconNodesLazy|ownedFieldAttributes|textFieldSuggestionNavigation|usePortalHost)\.ts)|shared[\\/]state[\\/]agentPaneViewOpen\.ts|workbench[\\/](?:(?:ArchivedChatList|AgentRecentChats|ChatRowErrorNotice|DirtyTabDialog|ProjectChatRailGlyph|terminalDockCommands)\.tsx|(?:agentArtifactTabPresentation|agentChatSplitStore|chatRowError|railChatActions|useAgentRailStatus)\.ts))$/,
-  },
-];
+> = (chunkManifest.groups as readonly ChunkGroupSpec[]).map((group) => {
+  const test = compileChunkGroupTest(group);
+  return {
+    name: group.name,
+    priority: group.priority,
+    ...(group.tags
+      ? {
+          tags: group.tags as NonNullable<
+            DesktopCodeSplitting["groups"]
+          >[number]["tags"],
+        }
+      : {}),
+    ...(group.includeDependenciesRecursively !== undefined
+      ? {
+          includeDependenciesRecursively: group.includeDependenciesRecursively,
+        }
+      : {}),
+    ...(test ? { test } : {}),
+  };
+});
 
 // The browser simulator is a test fixture. Only these mode/command pairs swap
 // the app's runtime import for it: Playwright's dev server and Vitest. The production runtime's own test keeps the

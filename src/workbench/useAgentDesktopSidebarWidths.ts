@@ -39,19 +39,29 @@ export function useAgentDesktopSidebarWidths(
     widthRequests,
   });
   useLayoutEffect(() => {
-    latestRef.current = {
+    Object.assign(latestRef.current, {
       viewportWidth,
       artifactExpanded,
       navigationCollapsed,
       navigationOverlayOpen,
       widthRequests,
-    };
+    });
   });
 
   useEffect(() => {
-    const resize = () => setViewportWidth(window.innerWidth);
+    let frame = 0;
+    const resize = () => {
+      if (!frame)
+        frame = requestAnimationFrame(() => {
+          frame = 0;
+          setViewportWidth(window.innerWidth);
+        });
+    };
     window.addEventListener("resize", resize);
-    return () => window.removeEventListener("resize", resize);
+    return () => {
+      window.removeEventListener("resize", resize);
+      if (frame) cancelAnimationFrame(frame);
+    };
   }, []);
 
   const previewWidth = useCallback(

@@ -3183,7 +3183,7 @@ describe("ChatSurface ACP resource integration", () => {
     };
     rerender(<ChatSurface />);
 
-    expect(scrollTo).toHaveBeenCalledWith({ behavior: "smooth", top: 600 });
+    expect(scrollTo).toHaveBeenCalledWith({ behavior: "auto", top: 600 });
   });
 
   it("follows without smooth motion when reduced motion is requested", () => {

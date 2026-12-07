@@ -3,6 +3,7 @@ import { createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AgentChatSplitter } from "./AgentChatSplitter";
+import { useAgentChatSplitStore } from "./agentChatSplitStore";
 import {
   SIDE_CHAT_SPLIT,
   useSideChatState,
@@ -10,13 +11,17 @@ import {
 
 afterEach(() => {
   useSideChatState.setState({ split: SIDE_CHAT_SPLIT });
+  useAgentChatSplitStore.setState({ persistentPair: null });
 });
 
-function renderSplitter() {
+function renderSplitter(persistentProjectId?: string) {
   const panesRef = createRef<HTMLDivElement>();
   render(
     <div ref={panesRef}>
-      <AgentChatSplitter panesRef={panesRef} />
+      <AgentChatSplitter
+        panesRef={panesRef}
+        persistentProjectId={persistentProjectId}
+      />
     </div>,
   );
   return {
@@ -51,16 +56,71 @@ describe("AgentChatSplitter", () => {
     expect(split()).toBe(70);
   });
 
-  it("sets the split from the pointer's share of the panes", () => {
+  it("previews pointer drag via CSS variable with 0 store commits and commits once on pointer-up", () => {
+    useSideChatState.setState({ split: 50 });
     const { panesRef, splitter } = renderSplitter();
     vi.spyOn(panesRef.current!, "getBoundingClientRect").mockReturnValue({
       left: 100,
       width: 1000,
     } as DOMRect);
+    const commits = vi.fn();
+    const unsub = useSideChatState.subscribe(commits);
+    try {
+      fireEvent.pointerDown(splitter, { clientX: 700, pointerId: 1 });
+      fireEvent.pointerMove(splitter, { clientX: 650, pointerId: 1 });
+      fireEvent.pointerMove(splitter, { clientX: 1050, pointerId: 1 });
+      expect(commits).not.toHaveBeenCalled();
+      expect(split()).toBe(50);
+      expect(
+        panesRef.current!.style.getPropertyValue("--agent-chat-split"),
+      ).toBe("70%");
+      expect(panesRef.current!.style.gridTemplateColumns).toBe(
+        "minmax(0,70fr) 8px minmax(0,30fr)",
+      );
+      expect(splitter).toHaveAttribute("aria-valuenow", "70");
 
-    fireEvent.pointerDown(splitter, { clientX: 700 });
-    expect(split()).toBe(60);
-    fireEvent.pointerMove(splitter, { clientX: 1050 });
-    expect(split()).toBe(70);
+      fireEvent.pointerUp(splitter, { clientX: 1050, pointerId: 1 });
+      expect(commits).toHaveBeenCalledTimes(1);
+      expect(split()).toBe(70);
+      expect(
+        panesRef.current!.style.getPropertyValue("--agent-chat-split"),
+      ).toBe("");
+    } finally {
+      unsub();
+    }
+  });
+
+  it("commits persistent split once on pointer release", () => {
+    useAgentChatSplitStore.setState({
+      persistentPair: {
+        projectId: "proj-1",
+        primaryChatId: "c1",
+        secondaryChatId: "c2",
+        splitPercent: 50,
+      },
+    });
+    const { panesRef, splitter } = renderSplitter("proj-1");
+    vi.spyOn(panesRef.current!, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      width: 1000,
+    } as DOMRect);
+    const commits = vi.fn();
+    const unsub = useAgentChatSplitStore.subscribe(commits);
+    try {
+      fireEvent.pointerDown(splitter, { clientX: 400, pointerId: 2 });
+      fireEvent.pointerMove(splitter, { clientX: 620, pointerId: 2 });
+      expect(commits).not.toHaveBeenCalled();
+      expect(
+        useAgentChatSplitStore.getState().persistentPair?.splitPercent,
+      ).toBe(50);
+
+      fireEvent.pointerUp(splitter, { clientX: 620, pointerId: 2 });
+      expect(commits).toHaveBeenCalledTimes(1);
+      expect(
+        useAgentChatSplitStore.getState().persistentPair?.splitPercent,
+      ).toBe(62);
+    } finally {
+      unsub();
+    }
   });
 });

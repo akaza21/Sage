@@ -91,6 +91,7 @@ export function appearanceExtensions(
       : [],
     !largeFile && appearance.showWhitespace ? highlightWhitespace() : [],
     EditorView.theme({
+      "&.cm-editor": { contain: "layout style" },
       "&.cm-editor .cm-scroller": {
         fontSize: `${appearance.fontSize}px`,
         ...(font && { fontFamily: `${font},var(--font-family-mono)` }),

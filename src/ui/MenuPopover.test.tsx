@@ -1101,3 +1101,42 @@ it("ignores scroll events on unrelated containers without re-measuring", () => {
   fireEvent.scroll(screen.getByTestId("unrelated-scroller"));
   expect(positionAt.mock.calls.length).toBe(callsAfterOpen);
 });
+
+it("does not re-measure layout when parent re-renders during streaming with an open popover", () => {
+  const rectSpy = vi
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: HTMLElement) {
+      if (this.getAttribute("role") === "menu")
+        return new DOMRect(0, 0, 180, 90);
+      return new DOMRect(100, 100, 80, 28);
+    });
+  function StreamingParent({ tick }: { tick: number }) {
+    const triggerRef = useRef<HTMLButtonElement>(null);
+    return (
+      <>
+        <button ref={triggerRef} type="button">
+          Trigger {tick}
+        </button>
+        <MenuPopover
+          id="streaming-menu"
+          open
+          ariaLabel="Streaming menu"
+          triggerRef={triggerRef}
+          onDismiss={() => {}}
+        >
+          <button role="menuitem" type="button">
+            Item {tick}
+          </button>
+        </MenuPopover>
+      </>
+    );
+  }
+  const { rerender } = render(<StreamingParent tick={0} />);
+  expect(screen.getByRole("menu", { name: "Streaming menu" })).toBeVisible();
+  rectSpy.mockClear();
+
+  for (let tick = 1; tick <= 10; tick += 1) {
+    rerender(<StreamingParent tick={tick} />);
+  }
+  expect(rectSpy).not.toHaveBeenCalled();
+});

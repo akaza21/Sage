@@ -5,13 +5,13 @@
     "webInitialStaticClosureGzipBytes": 99200,
     "webPathJsGzipBytes": {
       "initial": 99200,
-      "agentOneChat": 212600,
-      "editorShell": 187377,
-      "editorDiff": 190521,
-      "editorSearch": 193112,
-      "editorFile": 289989
+      "agentOneChat": 213500,
+      "editorShell": 150000,
+      "editorDiff": 155000,
+      "editorSearch": 156500,
+      "editorFile": 266000
     },
-    "webTotalJsGzipBytes": 471000,
+    "webTotalJsGzipBytes": 473500,
     "webTerminalLazyJsGzipBytes": 89900,
     "webSubagentLazyJsGzipBytes": 5580,
     "lazyFeatureChunks": [
@@ -835,7 +835,20 @@
         "reason": "Harness discovery imports only harness validation and shared command guards. Transcript, permission and preview adapters remain behind the existing Chat and Preview lazy surfaces. No new dynamic imports or dependencies."
       },
       "hashMaskedRebase": "2026-11-12: path and initial-closure caps moved from emitted to hash-masked gzip bytes, so renaming an unrelated lazy chunk cannot move a startup path. Each cap was lowered by its path's masking difference on main (initial 146, agentOneChat 1346, editorShell 742, editorDiff 773, editorSearch 830, editorFile 1009 B), leaving headroom unchanged.",
-      "desktopOptimization": "Desktop builds derive React/JSX named exports from the installed runtime and verify the resolved production/development export surface, eliminating repeated CommonJS property-call indirection without a fixed export allowlist. Missing or undefined virtual exports fail the build, and ESLint bans React namespace imports. jsx/jsxs share a binding only when the resolved production runtime exports the identical function. Development/browser builds keep normal resolution. AcpChatPresentation and shared chat helpers coalesce with eager tool presentation, excluding saved-diff/Mermaid renderers; saved diffs remain explicit-click lazy. CodeMirrorEditorRuntime coalesces with the base it always loads before any language facade. No language parser or Lezer LR engine enters the plain File closure."
+      "desktopOptimization": "Desktop builds derive React/JSX named exports from the installed runtime and verify the resolved production/development export surface, eliminating repeated CommonJS property-call indirection without a fixed export allowlist. Missing or undefined virtual exports fail the build, and ESLint bans React namespace imports. jsx/jsxs share a binding only when the resolved production runtime exports the identical function. Development/browser builds keep normal resolution. AcpChatPresentation and shared chat helpers coalesce with eager tool presentation, excluding saved-diff/Mermaid renderers; saved diffs remain explicit-click lazy. CodeMirrorEditorRuntime coalesces with the base it always loads before any language facade. No language parser or Lezer LR engine enters the plain File closure.",
+      "pf19Audit": {
+        "date": "2026-12-07",
+        "measuredGzipBytes": {
+          "initial": 98909,
+          "agentOneChat": 212722,
+          "editorShell": 146862,
+          "editorDiff": 151842,
+          "editorSearch": 153324,
+          "editorFile": 261021,
+          "coreTotal": 471280
+        },
+        "reason": "Re-tightened Editor path caps (editorShell -37377 B, editorDiff -35521 B, editorSearch -36612 B, editorFile -23989 B) to ~2% over measured gzip. Kept initial at 99200 B (98909 B measured, +291 B / 0.29% margin). Raised agentOneChat to 213500 B (+778 B / 0.37% margin over 212722 B) and webTotalJsGzipBytes to 473500 B (+2220 B / 0.47% margin over 471280 B) to cover PF-4 rAF resize coalescing, PF-12 byte-bounded LRU caches (editorStateCache + changesFileDiffCache), PF-15 explicit-send scroll discrimination, and PF-16 getter-backed session chrome isolation."
+      }
     },
     "excludeHarnessProcesses": true,
     "excludeTerminalChildProcesses": true,
