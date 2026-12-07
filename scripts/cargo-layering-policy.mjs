@@ -107,7 +107,13 @@ export function workspaceLayeringErrors(
         );
       }
 
-      if (pkg.name !== SHELL_CRATE) {
+      if (pkg.name === SHELL_CRATE) {
+        if (dep.name.startsWith(BINDING_PREFIX)) {
+          errors.push(
+            `${pkg.name} may not depend directly on binding crate ${dep.name} (route through sage-acp-service).`,
+          );
+        }
+      } else {
         if (dep.name === SHELL_CRATE) {
           errors.push(
             `${pkg.name} may not depend on the app shell crate ${SHELL_CRATE}.`,

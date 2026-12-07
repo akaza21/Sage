@@ -2,7 +2,7 @@
 //! bindings (Antigravity, OpenCode, Custom ACP). Dispatches strictly on the
 //! agent's advertised `authMethods` (`AuthKind::Agent` vs `AuthKind::Terminal`).
 
-use std::{ffi::OsString, path::Path, time::Duration};
+use std::{ffi::OsString, path::Path};
 
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -11,21 +11,14 @@ use sage_acp_protocol::{
     contract::{RequiredText, SafeText},
     intent::BindingId,
 };
-use sage_domain::harness::{OfferedAuthKind, OfferedAuthMethod};
 
 use crate::state::AppState;
 use sage_acp_service::ipc::{AcpIpcError, AcpUnavailableReason};
-use sage_acp_service::service::registry::AuthProvider;
-use sage_binding_acp::{
-    AdmittedStandardAcpBinding,
-    antigravity_probe::{binding_environment, invalidate_models_cache, profile_directory},
-    auth_probe::{StandardAcpAuthError, probe_acp_auth_methods, run_acp_authenticate},
+use sage_acp_service::service::standard_auth::{
+    StandardAcpAuthFailure, StandardAcpAuthOutcome, execute_authenticate as execute_standard_auth,
 };
 
 use super::errors::{binding_unavailable, safe_message};
-
-const PROBE_AUTH_TIMEOUT: Duration = Duration::from_secs(10);
-const AGENT_AUTH_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -77,89 +70,18 @@ fn execute_authenticate(
     binding_id: &str,
     method_id: &str,
 ) -> Result<AuthenticateAcpHarnessResponse, AcpIpcError> {
-    let record = registry
-        .route(binding_id)
-        .map_err(|_| binding_unavailable())?;
-    if !matches!(record.auth_provider, AuthProvider::StandardAcp) {
-        return Err(AcpIpcError::Unavailable {
-            reason: AcpUnavailableReason::CapabilityUnavailable,
-            message: safe_message("This harness does not support Standard ACP authentication."),
-        });
-    }
-    let admitted = record.admit().map_err(|_| binding_unavailable())?;
-    let binding = admitted
-        .standard_acp_binding()
-        .ok_or_else(binding_unavailable)?;
-
-    let (_, mut offered) = record.recorded_sign_in();
-    if offered.is_empty() {
-        offered = probe_acp_auth_methods(binding, PROBE_AUTH_TIMEOUT).map_err(map_auth_error)?;
-    }
-    let method = offered
-        .into_iter()
-        .find(|entry| entry.id == method_id)
-        .ok_or_else(|| AcpIpcError::InvalidRequest {
-            message: safe_message(
-                "The requested authentication method is not offered by this harness.",
-            ),
-        })?;
-
-    match method.kind {
-        OfferedAuthKind::Agent => {
-            run_acp_authenticate(binding, &method.id, AGENT_AUTH_TIMEOUT)
-                .map_err(map_auth_error)?;
-            record.clear_recorded_sign_in();
-            invalidate_models_cache(binding.binding_digest());
-            Ok(AuthenticateAcpHarnessResponse {
-                status: StandardAuthStatus::Authenticated,
-                message: None,
-            })
-        }
-        OfferedAuthKind::Terminal => launch_terminal_method(binding, &method),
-        OfferedAuthKind::EnvVar => Err(AcpIpcError::InvalidRequest {
-            message: safe_message(
-                "Configure the required environment variable outside Sage, then try again.",
-            ),
+    match execute_standard_auth(registry, binding_id, method_id).map_err(map_auth_failure)? {
+        StandardAcpAuthOutcome::Authenticated => Ok(AuthenticateAcpHarnessResponse {
+            status: StandardAuthStatus::Authenticated,
+            message: None,
         }),
-        OfferedAuthKind::Other => Err(AcpIpcError::InvalidRequest {
-            message: safe_message("Complete sign-in outside Sage, then try again."),
-        }),
+        StandardAcpAuthOutcome::TerminalLaunch(launch) => launch_terminal_console(
+            &launch.executable,
+            &launch.args,
+            &launch.environment,
+            &launch.cwd,
+        ),
     }
-}
-
-fn terminal_args(
-    binding: &AdmittedStandardAcpBinding,
-    method: &OfferedAuthMethod,
-) -> Vec<OsString> {
-    let fixed = binding.profile().fixed_args;
-    let mut args = Vec::new();
-    let repeats_fixed = !fixed.is_empty()
-        && method.terminal_args.len() >= fixed.len()
-        && method
-            .terminal_args
-            .iter()
-            .zip(fixed.iter())
-            .all(|(left, right)| left == right);
-    if !repeats_fixed {
-        args.extend(fixed.iter().map(OsString::from));
-    }
-    args.extend(binding.extension().args.iter().map(OsString::from));
-    args.extend(method.terminal_args.iter().map(OsString::from));
-    args
-}
-
-fn launch_terminal_method(
-    binding: &AdmittedStandardAcpBinding,
-    method: &OfferedAuthMethod,
-) -> Result<AuthenticateAcpHarnessResponse, AcpIpcError> {
-    binding.revalidate().map_err(|_| binding_unavailable())?;
-    let environment = binding_environment(binding).ok_or_else(binding_unavailable)?;
-    let cwd = profile_directory(&environment).ok_or_else(|| AcpIpcError::Unavailable {
-        reason: AcpUnavailableReason::CapabilityUnavailable,
-        message: safe_message("User profile directory is unavailable for terminal sign-in."),
-    })?;
-    let args = terminal_args(binding, method);
-    launch_terminal_console(&binding.candidate().runtime.path, &args, &environment, &cwd)
 }
 
 #[cfg(windows)]
@@ -258,17 +180,38 @@ fn terminal_failed() -> AcpIpcError {
     }
 }
 
-fn map_auth_error(error: StandardAcpAuthError) -> AcpIpcError {
+fn map_auth_failure(error: StandardAcpAuthFailure) -> AcpIpcError {
     match error {
-        StandardAcpAuthError::LaunchUnavailable => binding_unavailable(),
-        StandardAcpAuthError::Timeout => AcpIpcError::Unavailable {
+        StandardAcpAuthFailure::BindingUnavailable => binding_unavailable(),
+        StandardAcpAuthFailure::UnsupportedHarness => AcpIpcError::Unavailable {
+            reason: AcpUnavailableReason::CapabilityUnavailable,
+            message: safe_message("This harness does not support Standard ACP authentication."),
+        },
+        StandardAcpAuthFailure::MethodNotOffered => AcpIpcError::InvalidRequest {
+            message: safe_message(
+                "The requested authentication method is not offered by this harness.",
+            ),
+        },
+        StandardAcpAuthFailure::EnvVarMethod => AcpIpcError::InvalidRequest {
+            message: safe_message(
+                "Configure the required environment variable outside Sage, then try again.",
+            ),
+        },
+        StandardAcpAuthFailure::OtherMethod => AcpIpcError::InvalidRequest {
+            message: safe_message("Complete sign-in outside Sage, then try again."),
+        },
+        StandardAcpAuthFailure::ProfileUnavailable => AcpIpcError::Unavailable {
+            reason: AcpUnavailableReason::CapabilityUnavailable,
+            message: safe_message("User profile directory is unavailable for terminal sign-in."),
+        },
+        StandardAcpAuthFailure::Timeout => AcpIpcError::Unavailable {
             reason: AcpUnavailableReason::CapabilityUnavailable,
             message: safe_message("Authentication timed out before the harness replied."),
         },
-        StandardAcpAuthError::Protocol => AcpIpcError::Internal {
+        StandardAcpAuthFailure::Protocol => AcpIpcError::Internal {
             message: safe_message("The harness returned an invalid authentication response."),
         },
-        StandardAcpAuthError::Rejected => AcpIpcError::SignInRequired {
+        StandardAcpAuthFailure::Rejected => AcpIpcError::SignInRequired {
             message: safe_message("Authentication was rejected or cancelled."),
             terminal_at: None,
         },
@@ -279,11 +222,13 @@ fn map_auth_error(error: StandardAcpAuthError) -> AcpIpcError {
 mod tests {
     use super::*;
     use sage_acp_service::service::registry::BindingRegistry;
+    use sage_acp_service::service::standard_auth::terminal_args_for_test as terminal_args;
     use sage_binding_acp::{
         ANTIGRAVITY_BINDING_ID, AntigravityBindingRegistration, StandardAcpBindingSource,
         custom_executable::write_test_executable,
     };
     use sage_binding_codex::CodexBindingRegistration;
+    use sage_domain::harness::{OfferedAuthKind, OfferedAuthMethod};
 
     #[test]
     fn terminal_args_combine_fixed_args_once_with_method_args() {

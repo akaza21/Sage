@@ -514,6 +514,23 @@ test("workspaceLayeringErrors enforces binding isolation, upward layering, and o
   );
 });
 
+test("workspaceLayeringErrors rejects direct normal binding deps in sage while permitting dev-deps", () => {
+  const meta = layerMetadata([
+    {
+      name: "sage",
+      dependencies: [
+        layerDep("sage-acp-service"),
+        layerDep("sage-binding-codex"),
+        layerDep("sage-binding-acp", { kind: "dev" }),
+      ],
+    },
+  ]);
+
+  assert.deepEqual(workspaceLayeringErrors(meta, new Set()), [
+    "sage may not depend directly on binding crate sage-binding-codex (route through sage-acp-service).",
+  ]);
+});
+
 test("workspaceLayeringErrors accepts the current workspace cargo metadata", () => {
   const resolved = JSON.parse(
     execFileSync(

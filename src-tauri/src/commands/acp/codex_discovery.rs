@@ -4,8 +4,9 @@ use crate::state::AppState;
 use sage_acp_service::ipc::{
     AcpIpcError, AcpUnavailableReason, CodexDiscoveryResponse, GetCodexDiscoveryRequest,
 };
-use sage_acp_service::service::registry::CodexRootAuthorityStore;
-use sage_binding_codex::{CodexDiscoveryDeadline, CodexDiscoveryRunError};
+use sage_acp_service::service::{
+    CodexDiscoveryDeadline, CodexDiscoveryRunError, registry::CodexRootAuthorityStore,
+};
 
 use super::errors::{codex_discovery_error, internal_error, safe_message};
 use super::helpers::lock_acp_context;
@@ -61,9 +62,7 @@ pub(crate) async fn get_codex_discovery_with_deadline(
 }
 
 pub(crate) async fn await_codex_discovery(
-    task: tauri::async_runtime::JoinHandle<
-        Result<CodexDiscoveryResponse, sage_binding_codex::CodexDiscoveryRunError>,
-    >,
+    task: tauri::async_runtime::JoinHandle<Result<CodexDiscoveryResponse, CodexDiscoveryRunError>>,
     deadline: CodexDiscoveryDeadline,
     on_timeout: impl FnOnce(),
 ) -> Result<CodexDiscoveryResponse, AcpIpcError> {

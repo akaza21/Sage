@@ -5,7 +5,6 @@ use std::{
 
 use sage_acp_core::harness_discovery::{DiscoverySource, InstalledHarness};
 use sage_acp_service::service::registry::BindingRegistry;
-use sage_binding_codex::admit_discovered_codex_with_config_dir;
 
 #[derive(Debug)]
 pub(super) enum DiscoverySnapshot {
@@ -42,15 +41,7 @@ const DISCOVERED_HARNESSES: [&str; 5] = ["codex", "claude-code", "opencode", "an
 
 fn admit(registry: &BindingRegistry, id: &str, discovered: Option<&InstalledHarness>) {
     match id {
-        "codex" => {
-            if admit_discovered_codex_with_config_dir(
-                registry.codex_admission(),
-                discovered.cloned(),
-                registry.config_dir("codex").as_deref(),
-            ) {
-                let _ = registry.codex_admission().refresh();
-            }
-        }
+        "codex" => registry.admit_discovered_codex(discovered),
         "claude-code" => registry.claude_sdk_admission().apply_discovery(
             discovered
                 .and_then(|candidate| {

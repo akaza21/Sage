@@ -4,9 +4,10 @@ use crate::state::AppState;
 use sage_acp_service::service::registry::CodexRootAuthorityStore;
 use sage_acp_service::{
     ipc::{AcpIpcError, AcpUnavailableReason, CodexAuthResponse, CodexAuthScope},
-    service::{CodexAuthAction, PreparedCodexAuth},
+    service::{
+        CodexAuthAction, CodexAuthDeadline, CodexDiscoveryRunError, NativeApiKey, PreparedCodexAuth,
+    },
 };
-use sage_binding_codex::{CodexAuthDeadline, CodexDiscoveryRunError, NativeApiKey};
 
 use super::{codex_discovery_error, internal_error, lock_acp_context, safe_message};
 

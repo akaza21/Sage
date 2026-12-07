@@ -101,6 +101,7 @@ pub use session_error::{CodexSessionError, SessionDispatchError};
 mod host;
 pub mod project_roots;
 mod shutdown;
+pub mod standard_auth;
 #[cfg(any(test, feature = "test-support"))]
 mod test_hooks;
 #[cfg(windows)]
@@ -115,8 +116,11 @@ pub use characterization::{
     BINDING_ID as CHARACTERIZATION_BINDING_ID, CharacterizationArtifact, CharacterizationBinding,
     CharacterizationCase, CharacterizationError,
 };
-pub use codex_auth::{CodexAuthAction, CodexAuthManager, PreparedCodexAuth};
+pub use codex_auth::{
+    CodexAuthAction, CodexAuthDeadline, CodexAuthManager, NativeApiKey, PreparedCodexAuth,
+};
 use codex_discovery::CodexDiscoveryManager;
+pub use codex_discovery::{CodexDiscoveryDeadline, CodexDiscoveryRunError};
 pub use codex_launch_failure::CodexLaunchSetupError;
 use configuration::ServiceConfiguration;
 pub use configuration::ServiceHostConfig;

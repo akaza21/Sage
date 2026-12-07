@@ -15,10 +15,9 @@ use sage_acp_service::{
 };
 
 use super::super::errors::{internal_error, safe_message, store_error};
-use sage_core::limits::{
-    ECHOED_PROMPT_IMAGE_TOTAL_BYTES, IMAGE_PREVIEW_BYTES, PROMPT_IMAGE_COUNT,
-    PROMPT_IMAGE_TOTAL_BYTES,
-};
+#[cfg(test)]
+use sage_core::limits::PROMPT_IMAGE_TOTAL_BYTES;
+use sage_core::limits::{IMAGE_PREVIEW_BYTES, PROMPT_IMAGE_COUNT};
 use sage_images::attachment::ImageAttachedContext;
 
 fn requested(contexts: &AttachedContexts) -> Vec<&ImageAttachedContext> {
@@ -106,16 +105,7 @@ pub(super) async fn attach(
 }
 
 fn prompt_bounds(binding_id: &str) -> (sage_images::Bounds, usize) {
-    use sage_binding_codex::CODEX_BINDING_ID;
-    use sage_binding_pi::native_admission::PI_BINDING_ID;
-    if matches!(binding_id, CODEX_BINDING_ID | PI_BINDING_ID) {
-        (
-            sage_images::ECHOED_PROMPT_IMAGE_BOUNDS,
-            ECHOED_PROMPT_IMAGE_TOTAL_BYTES,
-        )
-    } else {
-        (sage_images::PROMPT_IMAGE_BOUNDS, PROMPT_IMAGE_TOTAL_BYTES)
-    }
+    sage_acp_service::service::registry::prompt_image_bounds(binding_id)
 }
 
 fn text(message: String) -> sage_acp_protocol::contract::SafeText<8192> {

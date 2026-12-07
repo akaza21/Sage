@@ -2,7 +2,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::state::AppState;
 use sage_acp_core::custom_agent::CustomAcpAgent;
-use sage_binding_acp::custom_executable::check_custom_executable;
+use sage_acp_service::service::registry::check_custom_acp_executable;
 use sage_workbench_store::settings_store::CustomAcpAgentDraft;
 
 #[tauri::command]
@@ -53,8 +53,7 @@ pub(crate) fn save(
     let (_, executable, _, _) =
         sage_workbench_store::settings_store::validate_custom_acp_agent(draft)
             .map_err(|error| error.to_string())?;
-    check_custom_executable(std::path::Path::new(&executable))
-        .map_err(|refusal| refusal.message())?;
+    check_custom_acp_executable(std::path::Path::new(&executable))?;
     state
         .settings
         .save_custom_acp_agent(draft)

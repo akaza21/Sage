@@ -10,7 +10,7 @@ impl HarnessCatalog {
         }
         if self.registry.codex_admission().is_available() {
             HarnessInstallState::Available
-        } else if self.discovered("codex").is_some() || self.observed_presence().is_present() {
+        } else if self.discovered("codex").is_some() || self.observed_codex_present() {
             HarnessInstallState::Unavailable
         } else {
             HarnessInstallState::NotInstalled

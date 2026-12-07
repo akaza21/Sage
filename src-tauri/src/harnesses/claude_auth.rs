@@ -16,18 +16,7 @@ impl HarnessCatalog {
     }
 
     pub(crate) fn claude_auth_environment(&self) -> Option<Vec<(OsString, OsString)>> {
-        if !self.registry.claude_sdk_admission().is_available() {
-            return None;
-        }
-        let mut env = sage_binding_claude::sdk::launch_environment();
-        if let Some(config_dir) = self.registry.config_dir("claude-code") {
-            env.retain(|(key, _)| key != "CLAUDE_CONFIG_DIR");
-            env.push((
-                OsString::from("CLAUDE_CONFIG_DIR"),
-                OsString::from(config_dir),
-            ));
-        }
-        Some(env)
+        self.registry.claude_auth_environment()
     }
 }
 
