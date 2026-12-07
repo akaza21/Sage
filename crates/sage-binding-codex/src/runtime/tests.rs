@@ -737,6 +737,7 @@ fn mcp_status(name: &str, status: &str, thread: &str, error: Value) -> Value {
     })
 }
 
+#[cfg(windows)]
 fn steer(text: &str, client_message_id: &str) -> AdapterCommand {
     AdapterCommand::Steer {
         prompt: Prompt::new("prompt", text).unwrap(),

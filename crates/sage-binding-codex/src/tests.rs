@@ -2,9 +2,11 @@ use sage_test_support::test_diagnostics::capture_diagnostics;
 use serde_json::{Map, Value, json};
 
 use sage_acp_core::prompt::Prompt;
+#[cfg(windows)]
+use sage_acp_protocol::{contract::SageRootId, intent::SafeResourceRef};
 use sage_acp_protocol::{
-    contract::{RequiredText, RuntimeEpoch, SageAgentSessionId, SageRootId},
-    intent::{ExternalId, NormalizedPayload, SafeResourceRef},
+    contract::{RequiredText, RuntimeEpoch, SageAgentSessionId},
+    intent::{ExternalId, NormalizedPayload},
     lifecycle::{ServerRequestState, TurnState},
 };
 
@@ -12,7 +14,9 @@ use super::incoming::{ItemUpdateMode, UNPROJECTED_DIAGNOSTIC};
 use super::test_identity::{MANAGED_CODEX_HOME, user_agent, version_line};
 use super::*;
 use super::{incoming::IngressError, request::RequestKind, state::AdapterError};
-use sage_acp_core::{adapter::ResourceMapper, test_support::FixedMapper};
+#[cfg(windows)]
+use sage_acp_core::adapter::ResourceMapper;
+use sage_acp_core::test_support::FixedMapper;
 use sage_acp_protocol::codex_protocol::{PINNED_CODEX_VERSION, PINNED_PROTOCOL_IDENTITY};
 
 mod command_summary_tests;
