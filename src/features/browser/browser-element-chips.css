@@ -84,20 +84,6 @@
   border-top: 1px solid var(--color-panel-raised-hover);
 }
 
-.browser-element-card__entry header {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.browser-element-card__entry header span {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .browser-element-card code {
   flex: none;
   padding: 0 var(--space-1);

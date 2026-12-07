@@ -133,13 +133,6 @@
   );
 }
 
-.changes-toolbar__stepper {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 2px;
-}
-
 .changes-toolbar__counter {
   min-width: 28px;
   color: var(--color-text-secondary);
@@ -333,23 +326,9 @@
   background: var(--color-danger-muted);
 }
 
-.changes-rail__path {
-  display: flex;
-  min-width: 0;
-  flex: 1 1 auto;
-  flex-direction: column;
-}
-
 .changes-rail__name {
   overflow: hidden;
   color: inherit;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.changes-rail__dir {
-  overflow: hidden;
-  color: var(--color-text-muted);
   text-overflow: ellipsis;
   white-space: nowrap;
 }

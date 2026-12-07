@@ -178,12 +178,6 @@
   background: var(--color-surface-hover);
 }
 
-.edit-file__path {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .acp-file-changes li {
   display: flex;
   flex-wrap: wrap;

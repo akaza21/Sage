@@ -208,13 +208,6 @@
   min-width: 0;
 }
 
-.settings-surface__list ul {
-  display: grid;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
 .settings-surface__list li {
   display: flex;
   align-items: center;
@@ -255,14 +248,6 @@
 }
 
 /* Empty hints stay in the accessibility tree as a live region. */
-.settings-surface__list small:empty {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-}
-
 .settings-surface__row .browser-clear-data {
   display: flex;
   flex-direction: column;
@@ -460,12 +445,6 @@
   font-weight: var(--font-weight-medium);
 }
 
-.unified-settings__nav-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
 .unified-settings__nav-item {
   display: flex;
   align-items: center;
@@ -583,19 +562,6 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
-}
-
-.appearance-section {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.appearance-section__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
 }
 
 .appearance-section h3,

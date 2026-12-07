@@ -140,15 +140,6 @@
   cursor: pointer;
 }
 
-.acp-user-input__other-input,
-.acp-user-input__text-wrap {
-  display: flex;
-  flex: 1 1 auto;
-  min-width: 0;
-  align-items: center;
-  gap: var(--space-1);
-}
-
 .acp-user-input__option > span {
   display: grid;
   gap: 2px;
@@ -206,13 +197,6 @@ textarea.acp-user-input__text {
 .acp-user-input__too-long {
   color: var(--color-danger);
   font-size: var(--font-size-xs);
-}
-
-.acp-user-input__head-actions {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 2px;
 }
 
 .acp-user-input__pager {

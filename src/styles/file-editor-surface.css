@@ -54,12 +54,6 @@
   font-weight: var(--font-weight-semibold);
 }
 
-.file-breadcrumb__item span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .file-kind-icon--typescript,
 .file-kind-icon--javascript {
   color: var(--color-file-script);
@@ -508,14 +502,9 @@
 }
 
 @media (forced-colors: active) {
-  .editor-input .cm-focused {
-    outline: var(--focus-ring);
-    outline-offset: -2px;
-    box-shadow: none;
-  }
-
   /* The ring goes on the overlay too, so the gutter can't cover its
      left edge. */
+  .editor-input .cm-focused,
   .editor-input .cm-editor.cm-focused::after {
     outline: var(--focus-ring);
     outline-offset: -2px;

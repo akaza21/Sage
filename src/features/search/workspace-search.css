@@ -178,13 +178,6 @@
   color: var(--color-text-primary);
   background: var(--color-surface-hover);
 }
-.workspace-search__file-identity {
-  display: flex;
-  min-width: 0;
-  align-items: baseline;
-  gap: var(--space-2);
-}
-
 .workspace-search__file-identity strong {
   flex: 0 1 auto;
   overflow: hidden;

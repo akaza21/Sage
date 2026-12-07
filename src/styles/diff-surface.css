@@ -71,12 +71,6 @@
   font-size: var(--font-size-sm);
 }
 
-.diff-header__path span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .diff-toolbar {
   height: 36px;
   padding: 0 12px;
@@ -145,7 +139,6 @@
   font-size: var(--font-size-sm);
 }
 
-.diff-hunk + .diff-hunk,
 .diff-hunk__header--spaced {
   margin-top: 12px;
 }
@@ -294,12 +287,6 @@
 .diff-comment-composer input:focus {
   border-color: var(--color-accent);
   box-shadow: 0 0 0 1px var(--color-accent);
-}
-
-.diff-comment-composer__actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-2);
 }
 
 .diff-line code {

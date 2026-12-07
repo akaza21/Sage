@@ -155,12 +155,6 @@
   color: var(--browser-muted-text);
   font-size: var(--font-size-xs);
 }
-.browser-surface__page-actions {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: var(--space-1);
-}
 .browser-surface__attachment {
   display: flex;
   min-width: 0;
@@ -631,12 +625,6 @@
   display: flex;
   align-items: center;
   gap: 8px;
-}
-.browser-site-permissions__prompt span,
-.browser-site-permissions li span {
-  min-width: 0;
-  flex: 1;
-  overflow-wrap: anywhere;
 }
 .browser-site-permissions p {
   margin: 0;

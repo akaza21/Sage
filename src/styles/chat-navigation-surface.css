@@ -174,13 +174,6 @@
   text-overflow: ellipsis;
 }
 
-.project-chat__title-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .project-chat-actions {
   position: relative;
   display: grid;
@@ -342,24 +335,8 @@
   color: var(--color-text-muted);
 }
 
-.project-chat__working--status {
-  background: var(--color-warning);
-}
-
 .project-chat--active {
   color: var(--color-text-primary);
-}
-
-.project-chat--utility {
-  color: var(--color-text-muted);
-}
-
-.project-chat--utility span {
-  min-width: 0;
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .project-sidebar__account {
@@ -463,10 +440,4 @@
   min-width: 0;
   align-items: center;
   gap: 6px;
-}
-
-.agent-rail-hover-card__project > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }

@@ -211,13 +211,6 @@
   background: var(--color-surface-hover);
 }
 
-.workbench--editor .title-bar__search-main {
-  display: inline-flex;
-  min-width: 0;
-  align-items: center;
-  gap: var(--space-1);
-}
-
 .workbench--editor .title-bar__search-label {
   overflow: hidden;
   text-overflow: ellipsis;

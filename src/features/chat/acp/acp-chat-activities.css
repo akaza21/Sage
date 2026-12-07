@@ -37,13 +37,6 @@
   flex: none;
 }
 
-.acp-permission__label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .acp-permission__status {
   margin-left: 0;
   white-space: nowrap;
@@ -241,13 +234,6 @@
 .acp-history-action:hover:not(:disabled) {
   color: var(--color-text-primary);
   background: var(--color-surface-hover);
-}
-
-.chat-file-chip {
-  display: inline-flex;
-  min-width: 0;
-  align-items: center;
-  gap: var(--space-1);
 }
 
 .chat-file-chip__name,

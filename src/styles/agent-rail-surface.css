@@ -195,12 +195,6 @@
   opacity: 0.78;
 }
 
-.project-chat__subtitle > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .project-sidebar[data-hide-timestamps] .project-chat__age {
   display: none;
 }
@@ -368,13 +362,6 @@
   font-size: var(--font-size-xs);
 }
 
-.agent-rail-options__sep {
-  height: 1px;
-  margin: var(--space-1) 0;
-  border: 0;
-  background: var(--color-border-subtle);
-}
-
 .agent-rail-section__disclosure:hover {
   color: var(--color-text-primary);
   background: var(--color-surface-hover);
@@ -383,20 +370,6 @@
 .agent-rail-section__actions {
   display: flex;
   align-items: center;
-}
-
-.agent-rail-section__actions > button,
-.agent-rail-options__trigger {
-  display: grid;
-  width: var(--control-height-compact);
-  height: var(--control-height-compact);
-  place-items: center;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-sm);
-  color: var(--color-text-muted);
-  background: transparent;
-  cursor: pointer;
 }
 
 .agent-rail-section__actions > button:hover,
@@ -647,19 +620,6 @@
   stroke: var(--color-danger);
 }
 
-.ur-sec {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.ur-hd {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-}
-
 .ur-ref {
   padding: 2px;
   border: 0;
@@ -667,24 +627,6 @@
   color: var(--color-text-muted);
   background: transparent;
   cursor: pointer;
-}
-
-.ur-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.ur-provider {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.ur-hd-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
 }
 
 .ur-windows {
@@ -730,28 +672,11 @@
   background: var(--color-fill-hover);
 }
 
-.ur-meta {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  flex: 1;
-  gap: 2px;
-}
-
 .ur-top {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
-}
-
-.ur-ttl {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--color-text-primary);
-  font-size: var(--font-size-xs);
-  font-weight: 500;
 }
 
 .ur-bdg {

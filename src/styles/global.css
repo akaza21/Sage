@@ -1164,6 +1164,426 @@ textarea:disabled,
   background: var(--surface-hover);
 }
 
+/* Shared single-line truncation utilities. */
+.truncate,
+.browser-history__title,
+.acp-session-activity > span,
+.acp-permission__label,
+.acp-edited-files__path,
+.explorer-action-menu__item span,
+.workspace-replace-dialog__changes h3 > span:first-child,
+.harness-card__path,
+.agent-chat-pane__title,
+.agent-chat-panes--split .session-state,
+.agent-split-pill__title,
+.agent-split-picker__title,
+.project-chat__title-label,
+.composer-unified__tab-label,
+.agent-task-header__resource-row span,
+.source-root__name,
+.searchable-picker__trigger-label,
+.menu-item > :where(span, strong),
+.agent-subagent-row__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.root-tree__heading > span:nth-child(2),
+.project-chat__subtitle > span,
+.edit-file__path,
+.agent-rail-hover-card__project > span,
+.composer__attachment > span,
+.diff-header__path span,
+.file-breadcrumb__item span,
+.outline-card__name,
+.archived-chat-row > span,
+.source-commit__subject,
+.tab__activate
+  span:not(.tab__status, .tab__dirty, .tab__count, .git-badge, .tab__git-slot),
+.agent-artifact-pane .tab__activate span.tab__basename {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.truncate--flex,
+.agent-overview__row > span:first-of-type,
+.chat-goal-strip__objective,
+.composer__harness-missing > span,
+.project-row span,
+.rail-undo > span,
+.composer__queued-text {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.browser-element-card__entry header span,
+.source-repositories__name {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.acp-background-terminals__where,
+.acp-ss-copy span,
+.changes-rail__dir,
+.workbench--editor .editor-welcome__recent-path {
+  overflow: hidden;
+  color: var(--color-text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tab-overflow-picker__folder,
+.archived-chats-view__project,
+.overview-subthreads__detail {
+  overflow: hidden;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-2xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.acp-artifact-card__summary,
+.title-bar--agent .title-bar__end > span[role=""] {
+  overflow: hidden;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ur-ttl,
+.overview-subthreads__title {
+  overflow: hidden;
+  color: var(--color-text-primary);
+  font-size: var(--font-size-xs);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Shared compact and small square icon buttons. */
+.icon-button--compact,
+.create-project-dialog__close,
+.create-project-dialog__remove,
+.agent-rail-section__actions > button,
+.agent-rail-options__trigger,
+.sidebar__heading > button {
+  display: grid;
+  width: var(--control-height-compact);
+  height: var(--control-height-compact);
+  padding: 0;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--color-text-muted);
+  background: transparent;
+  cursor: pointer;
+}
+
+.icon-button--sm,
+.project-entry__new-chat,
+.archived-chat-row button,
+.sidebar__heading-actions button {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--color-text-muted);
+  background: transparent;
+  cursor: pointer;
+}
+
+.acp-session-notice__dismiss,
+.usage-limit-banner__dismiss {
+  flex: none;
+  padding: 0 var(--space-1);
+  border: 0;
+  color: var(--color-text-muted);
+  background: none;
+  cursor: pointer;
+}
+
+/* Shared visually-hidden clip-path elements. */
+.settings-surface__list small:empty,
+.agent-artifact-pane__focus-guard {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* Shared flex, grid, typography and list-reset layout primitives. */
+.create-project-dialog__header,
+.create-project-dialog__sources-header,
+.harness-drawer__label-row,
+.resources-group__head,
+.ur-hd,
+.composer-lightbox__header,
+.appearance-section__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.browser-device-toolbar__size,
+.browser-element-card__entry header,
+.close-side-chat-dialog label,
+.agent-voice-settings__actions,
+.agent-voice-settings__mic-test,
+.composer-unified__footer-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.voice-unready-popover__body,
+.ur-sec,
+.ur-list,
+.ur-provider,
+.appearance-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.acp-turn__sign-in,
+.harness-card__flex,
+.harness-drawer__controls,
+.resources-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.acp-child-activity__identity,
+.acp-collaboration__identity,
+.acp-session-notice,
+.workspace-search__file-identity,
+.composer-lightbox__meta {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.artifact-surface__identity,
+.acp-background-terminals__main,
+.editor-chat-popover__title-group {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.acp-artifact-card__copy,
+.acp-background-terminals__copy,
+.overview-subthreads__meta {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.resources-legend__item,
+.ur-hd-actions,
+.sidebar__heading-actions,
+.editor-diff-review-bar__stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.artifact-surface__controls,
+.artifact-annotation-card__actions,
+.artifact-editorial__meta,
+.acp-artifact-card__title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.chat-file-chip,
+.composer__context-item,
+.workbench--editor .title-bar__search-main {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.changes-rail__path,
+.tab-overflow-picker__copy,
+.archived-chats-view__meta {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+
+.artifact-toc__list,
+.browser-new-tab__recent,
+.unified-settings__nav-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.browser-history ul,
+.turn-navigator ol,
+.source-repositories__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.browser-site-permissions__prompt span,
+.browser-site-permissions li span,
+.usage-limit-banner__text,
+.build-notice > span {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.voice-unready-popover__progress,
+.archived-chats-view__controls,
+.overview-subthreads__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.artifact-list__meta,
+.ur-meta {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.browser-new-tab__site-meta,
+.composer-model-picker .searchable-picker__option-copy {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.acp-user-input__other-input,
+.acp-user-input__text-wrap,
+.agent-chat-pane__identity {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.browser-device-toolbar__preset,
+.composer__selector {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 2px;
+}
+
+.acp-user-input__head-actions,
+.chat-goal-strip__icons {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+
+.browser-surface__page-actions,
+.editor-diff-review-bar__status {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.acp-session-activities,
+.settings-surface__list ul {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.acp-artifact-card__actions,
+.editor-chat-popover__controls {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.changes-toolbar__stepper,
+.archived-chats-view__actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+
+.resources-card__title,
+.outline-surface__header h1 {
+  margin: 0;
+  color: var(--color-text-primary);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+}
+
+.agent-rail-options__sep,
+.sp-sep {
+  height: 1px;
+  margin: var(--space-1) 0;
+  border: 0;
+  background: var(--color-border-subtle);
+}
+
+.agent-voice-settings,
+.resources-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.composer-lightbox__footer,
+.diff-comment-composer__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.composer-model-picker__row,
+.title-bar__history {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
 .launch-screen {
   display: grid;
   height: 100%;

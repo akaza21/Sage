@@ -128,12 +128,6 @@
   color: var(--color-text-primary);
 }
 
-.overview-subthreads__list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
 .overview-subthreads__item {
   display: flex;
   align-items: center;
@@ -142,31 +136,6 @@
   border-radius: var(--radius-md);
   border: 1px solid var(--color-border-subtle);
   background: var(--color-surface-hover);
-}
-
-.overview-subthreads__meta {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  flex: 1 1 auto;
-  gap: 2px;
-}
-
-.overview-subthreads__title {
-  font-size: var(--font-size-xs);
-  font-weight: 500;
-  color: var(--color-text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.overview-subthreads__detail {
-  font-size: var(--font-size-2xs);
-  color: var(--color-text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .overview-subthreads__actions {

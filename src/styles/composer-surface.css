@@ -204,12 +204,6 @@
   align-items: center;
 }
 
-.voice-mic-wrap--compact .composer__mic {
-  width: var(--space-6);
-  min-width: var(--space-6);
-  height: var(--space-6);
-}
-
 .composer__mic[data-voice-ready="false"] {
   opacity: 0.48;
 }
@@ -222,13 +216,6 @@
   color: var(--color-danger);
   background: var(--color-danger-muted);
   opacity: 1;
-}
-
-.composer__context-item {
-  display: inline-flex;
-  min-width: 0;
-  align-items: center;
-  gap: var(--space-1);
 }
 
 .composer__context-item--usage {
@@ -268,12 +255,6 @@
   color: var(--color-text-secondary);
   background: var(--color-panel);
   font-size: var(--font-size-xs);
-}
-
-.composer__attachment > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .composer__attachment-remove {
@@ -357,14 +338,6 @@
 /* The stack already insets its notices. */
 .composer__notices .composer__disabled-reason {
   padding-inline: 0;
-}
-
-.access-mode {
-  display: inline-flex;
-  min-width: 0;
-  align-items: center;
-  gap: var(--space-1);
-  white-space: nowrap;
 }
 
 @container composer (max-width: 520px) {

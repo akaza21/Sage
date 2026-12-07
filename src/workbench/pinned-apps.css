@@ -259,12 +259,6 @@
   width: max-content;
   min-width: 176px;
 }
-.sp-sep {
-  height: 1px;
-  margin: var(--space-1) 0;
-  border: 0;
-  background: var(--color-border-subtle);
-}
 .sp-chip,
 .sp-hint {
   position: fixed;

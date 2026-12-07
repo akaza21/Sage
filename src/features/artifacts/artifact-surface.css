@@ -43,14 +43,6 @@
   flex-wrap: wrap;
 }
 
-.artifact-surface__identity {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-  flex: 1 1 auto;
-}
-
 .artifact-surface__badge,
 .artifact-comment-form__quote,
 .artifact-annotation-card__quote,
@@ -107,14 +99,6 @@
   border-radius: var(--radius-pill);
   background: var(--color-accent);
   animation: artifact-live-pulse 1.2s ease-in-out infinite;
-}
-
-.artifact-surface__controls,
-.artifact-annotation-card__actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  flex-wrap: wrap;
 }
 
 .artifact-surface__segmented,
@@ -178,12 +162,6 @@
   color: var(--color-text-muted);
   text-transform: uppercase;
   letter-spacing: 0.04em;
-}
-
-.artifact-toc__list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
 }
 
 .artifact-toc__item {
@@ -347,13 +325,6 @@
   line-height: var(--line-height-tight);
   letter-spacing: -0.015em;
   color: var(--color-text-emphasis);
-}
-
-.artifact-editorial__meta {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-1);
 }
 
 .artifact-editorial__meta-pill {
@@ -861,14 +832,6 @@
   flex: none;
   place-items: center;
   color: var(--color-text-muted);
-}
-
-.artifact-list__meta {
-  display: flex;
-  min-width: 0;
-  flex: 1;
-  flex-direction: column;
-  gap: 2px;
 }
 
 .artifact-list__title {

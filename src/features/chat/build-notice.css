@@ -24,12 +24,6 @@
   stroke-width: 1.5;
 }
 
-.build-notice > span {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
 .build-notice button {
   display: grid;
   width: var(--space-6);

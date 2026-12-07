@@ -62,14 +62,6 @@
   border-bottom: 0;
 }
 
-.title-bar--agent .title-bar__end > span[role="status"] {
-  overflow: hidden;
-  color: var(--color-text-muted);
-  font-size: var(--font-size-xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .title-bar--agent .status-bar__terminal {
   height: var(--agent-toolbar-button);
   padding: 0 var(--space-2);

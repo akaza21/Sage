@@ -45,8 +45,6 @@
     .source-change__action,
     .source-change__resolve,
     .source-change__confirmation-button,
-    .source-branch__switch,
-    .source-branch__delete,
     .source-branch-create button,
     .repository-commit__footer button,
     .workspace-search__details-toggle,
@@ -210,13 +208,6 @@
 
 .workbench--editor .editor-welcome__recent-name {
   color: var(--color-text-primary);
-  white-space: nowrap;
-}
-
-.workbench--editor .editor-welcome__recent-path {
-  overflow: hidden;
-  color: var(--color-text-muted);
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 

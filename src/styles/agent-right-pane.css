@@ -349,7 +349,8 @@
   box-shadow: inset 0 0 0 1px var(--color-focus-ring);
 }
 
-.agent-pane-launcher__address input {
+.agent-pane-launcher__address input,
+.agent-pane-ask input {
   min-width: 0;
   flex: 1;
   border: 0;
@@ -359,7 +360,8 @@
   font: inherit;
 }
 
-.agent-pane-launcher__address input::placeholder {
+.agent-pane-launcher__address input::placeholder,
+.agent-pane-ask input::placeholder {
   color: var(--color-text-placeholder);
 }
 
@@ -397,14 +399,6 @@ button.agent-overview__row:hover:not(:disabled) {
 button.agent-overview__row:disabled {
   color: var(--color-text-disabled);
   cursor: default;
-}
-
-.agent-overview__row > span:first-of-type {
-  min-width: 0;
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .agent-overview__heading {
@@ -550,20 +544,6 @@ button.agent-overview__row:disabled {
   background: var(--color-raised);
   box-shadow: var(--elevation-floating);
   transform: translateX(-50%);
-}
-
-.agent-pane-ask input {
-  min-width: 0;
-  flex: 1;
-  border: 0;
-  outline: 0;
-  color: var(--color-text-primary);
-  background: transparent;
-  font: inherit;
-}
-
-.agent-pane-ask input::placeholder {
-  color: var(--color-text-placeholder);
 }
 
 .agent-pane-ask button {

@@ -82,13 +82,6 @@
   font-weight: var(--font-weight-regular);
 }
 
-.workspace-replace-dialog__changes h3 > span:first-child {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .workspace-replace-dialog__changes h3 > span:last-child {
   flex: none;
   color: var(--color-text-muted);

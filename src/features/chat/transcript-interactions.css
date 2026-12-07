@@ -357,12 +357,6 @@
   line-height: 1.4;
 }
 
-.close-side-chat-dialog label {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
 .close-side-chat-dialog input[type="checkbox"] {
   width: var(--icon-size-sm);
   height: var(--icon-size-sm);
