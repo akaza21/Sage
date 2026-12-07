@@ -1,7 +1,5 @@
 use std::{fs, path::Path};
 
-use uuid::Uuid;
-
 use super::*;
 use crate::state::AppState;
 use sage_core::error::GitContainmentState;
@@ -10,15 +8,14 @@ use sage_workbench_store::project_registry::ProjectRegistryStore;
 use sage_workbench_store::project_registry::create::ProjectCreateStore;
 
 struct TwoRootProject {
-    base: std::path::PathBuf,
+    base: sage_test_support::temp_dir::TestTempDir,
     root_a: std::path::PathBuf,
     root_b: std::path::PathBuf,
 }
 
 impl TwoRootProject {
     fn new() -> Self {
-        let base = sage_test_support::test_paths::temp_dir()
-            .join(format!("sage-git-command-{}", Uuid::new_v4()));
+        let base = sage_test_support::temp_dir::TestTempDir::new("sage-git-command");
         let root_a = base.join("repo-a");
         let root_b = base.join("repo-b");
         for root in [&root_a, &root_b] {
@@ -38,12 +35,6 @@ impl TwoRootProject {
             root_a,
             root_b,
         }
-    }
-}
-
-impl Drop for TwoRootProject {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.base);
     }
 }
 

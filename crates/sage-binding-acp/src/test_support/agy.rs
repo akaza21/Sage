@@ -1,4 +1,8 @@
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    any::Any,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use sage_acp_core::{
     adapter::{AdapterCommand, AdapterEvent, HarnessAdapter},
@@ -11,31 +15,33 @@ use sage_acp_protocol::contract::{
 use sage_project::ProjectRootAuthority;
 use serde_json::{Value, json};
 
-use super::{Mapper, SESSION, frame, temp_dir, written};
+use super::{Mapper, SESSION, frame, written};
 use crate::{
     AntigravityBindingRegistration, StandardAcpRuntimeFactory,
     custom_executable::write_test_executable,
 };
 
-struct CleanupDirs(Vec<PathBuf>);
-
-impl Drop for CleanupDirs {
-    fn drop(&mut self) {
-        for dir in &self.0 {
-            let _ = std::fs::remove_dir_all(dir);
-        }
-    }
-}
-
 pub struct AgyM3Fixture {
     pub root: PathBuf,
     pub extra_roots: Vec<PathBuf>,
     pub runtime: NativeRuntime,
-    _cleanup: CleanupDirs,
+    _cleanup: Option<Box<dyn Any + Send + Sync>>,
 }
 
+#[cfg(test)]
 pub fn make_agy_fixture(label: &str, extra_count: usize, mcp: McpAdmission) -> AgyM3Fixture {
-    let base = temp_dir().join(format!("sage-agy-m3-{label}-{}", uuid::Uuid::new_v4()));
+    let base = sage_test_support::temp_dir::TestTempDir::new(&format!("sage-agy-m3-{label}"));
+    let mut fix = make_agy_fixture_in(label, base.path(), extra_count, mcp);
+    fix._cleanup = Some(Box::new(base));
+    fix
+}
+
+pub fn make_agy_fixture_in(
+    label: &str,
+    base: &Path,
+    extra_count: usize,
+    mcp: McpAdmission,
+) -> AgyM3Fixture {
     let root = base.join("primary");
     std::fs::create_dir_all(&root).expect("primary root");
     let root = root.canonicalize().expect("canonical primary");
@@ -87,13 +93,11 @@ pub fn make_agy_fixture(label: &str, extra_count: usize, mcp: McpAdmission) -> A
     )
     .expect("construct");
 
-    let mut cleanup = vec![root.clone()];
-    cleanup.extend(extra_roots.iter().cloned());
     AgyM3Fixture {
         root,
         extra_roots,
         runtime,
-        _cleanup: CleanupDirs(cleanup),
+        _cleanup: None,
     }
 }
 

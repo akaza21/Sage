@@ -229,26 +229,17 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use rusqlite::{Connection, OpenFlags};
-    use uuid::Uuid;
 
     use super::{open_read_only, read_only_uri};
 
     struct SeededDatabase {
-        directory: PathBuf,
+        _directory: sage_test_support::temp_dir::TestTempDir,
         path: PathBuf,
-    }
-
-    impl Drop for SeededDatabase {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.directory);
-        }
     }
 
     impl SeededDatabase {
         fn new() -> Self {
-            let directory =
-                std::env::temp_dir().join(format!("sage-file-artifact-{}", Uuid::new_v4()));
-            std::fs::create_dir_all(&directory).unwrap();
+            let directory = sage_test_support::temp_dir::TestTempDir::new("sage-file-artifact");
             let path = directory.join("sage.db");
             let connection = Connection::open(&path).unwrap();
             connection
@@ -259,7 +250,10 @@ mod tests {
                 )
                 .unwrap();
             connection.close().unwrap();
-            Self { directory, path }
+            Self {
+                _directory: directory,
+                path,
+            }
         }
 
         #[cfg(windows)]
@@ -334,7 +328,7 @@ mod tests {
     #[test]
     fn read_only_uri_preserves_unix_filename_backslashes_and_uri_metacharacters() {
         let seeded = SeededDatabase::new();
-        let path = seeded.directory.join(r"sage\?#%.db");
+        let path = seeded._directory.join(r"sage\?#%.db");
         std::fs::rename(&seeded.path, &path).unwrap();
         assert_eq!(marker_through_uri(&path), 1);
         let connection = open_read_only(&path).unwrap();

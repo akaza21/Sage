@@ -1,25 +1,15 @@
 use sage_acp_core::{
-    adapter::{AdapterCommand, AdapterEvent, EgressResolution, HarnessAdapter, ResourceMapper},
-    prompt::Prompt,
+    adapter::{AdapterCommand, AdapterEvent, EgressResolution, HarnessAdapter},
     transport::IncrementalFrameDecoder,
 };
 use sage_acp_protocol::{
-    contract::{RequiredText, RuntimeEpoch, SageAgentSessionId, SchemaVersionV1},
-    intent::{ExternalId, SafeResourceRef, UnavailableResourceReason},
+    contract::{RuntimeEpoch, SageAgentSessionId, SchemaVersionV1},
+    intent::ExternalId,
 };
 
 use super::{AdapterRuntimeError, FixtureAdapter, ingest_metadata};
 
-struct Mapper;
-
-impl ResourceMapper for Mapper {
-    fn map_existing(
-        &self,
-        _absolute_path: &str,
-    ) -> Result<SafeResourceRef, UnavailableResourceReason> {
-        Err(UnavailableResourceReason::Unsupported)
-    }
-}
+use sage_acp_core::test_support::UnsupportedResources as Mapper;
 
 #[test]
 fn metadata_notification_rejects_explicit_null_id() {
@@ -175,11 +165,11 @@ fn cancel_after_activation_uses_the_next_request_identity() {
         .unwrap();
     write_command(
         &mut adapter,
-        AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "fixture cancel setup").unwrap(),
-            client_message_id: RequiredText::new("message", "message-1").unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        },
+        sage_acp_core::test_support::prompt_command(
+            "fixture cancel setup",
+            "message-1",
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        ),
     );
 
     let cancel = adapter.command(AdapterCommand::Cancel).unwrap();
@@ -278,11 +268,11 @@ fn streaming_adapter() -> FixtureAdapter {
         .unwrap();
     write_command(
         &mut adapter,
-        AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "fixture cold cycle").unwrap(),
-            client_message_id: RequiredText::new("message", "message-1").unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        },
+        sage_acp_core::test_support::prompt_command(
+            "fixture cold cycle",
+            "message-1",
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        ),
     );
 
     let item = adapter
@@ -377,11 +367,11 @@ fn resume_failure_cannot_issue_a_second_resume_or_prompt() {
         Err(AdapterRuntimeError::Operation)
     ));
     assert!(matches!(
-        adapter.command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "must not replay").unwrap(),
-            client_message_id: RequiredText::new("message", "message-1").unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        }),
+        adapter.command(sage_acp_core::test_support::prompt_command(
+            "must not replay",
+            "message-1",
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        )),
         Err(AdapterRuntimeError::Operation)
     ));
 }

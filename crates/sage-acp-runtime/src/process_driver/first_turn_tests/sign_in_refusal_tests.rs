@@ -7,57 +7,19 @@ use sage_acp_store::{projection::TurnTerminalReasonProjection, store::RecoverRun
 const NOTICE: &str = "Claude Code is signed out";
 const REMEDIATION: &str = "Run claude auth login, then send again";
 
-struct SignedOutAdapter {
-    next_request: u64,
-}
-
-impl HarnessAdapter for SignedOutAdapter {
-    fn capabilities(&self) -> Option<CapabilitySnapshotV1> {
-        None
-    }
-
-    fn command(&mut self, command: AdapterCommand) -> Result<AdapterEgress, AdapterRuntimeError> {
-        if matches!(command, AdapterCommand::Prompt { .. }) {
-            return Err(AdapterRuntimeError::SignInRequired);
-        }
-        self.next_request += 1;
-        Ok(AdapterEgress::new(
-            OutboundFrame::new(b"{}".to_vec()).unwrap(),
-            EgressToken::request(self.next_request),
-        ))
-    }
-
-    fn refusal_detail(&self) -> Option<RefusalDetail> {
-        RefusalDetail::new(Some(NOTICE), Some(REMEDIATION))
-    }
-
-    fn ingest(
-        &mut self,
-        _: &Frame,
-        _: &dyn ResourceMapper,
-    ) -> Result<AdapterBatch, AdapterRuntimeError> {
-        Err(AdapterRuntimeError::Operation)
-    }
-
-    fn commit_mandatory_egress(&mut self, _: &EgressToken) -> Result<(), AdapterRuntimeError> {
-        Ok(())
-    }
-
-    fn resolve_egress(
-        &mut self,
-        _: EgressToken,
-        _: EgressResolution,
-    ) -> Result<(), AdapterRuntimeError> {
-        Ok(())
-    }
-
-    fn unfinished_replies(&mut self) -> Result<Vec<AdapterEvent>, AdapterRuntimeError> {
-        Ok(Vec::new())
-    }
-
-    fn held_batch(&mut self) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
-        Ok(None)
-    }
+fn signed_out_adapter() -> sage_acp_core::test_support::ScriptedAdapter {
+    sage_acp_core::test_support::ScriptedAdapter::new()
+        .with_refusal_detail(RefusalDetail::new(Some(NOTICE), Some(REMEDIATION)))
+        .on_command(move |next_request, command| {
+            if matches!(command, AdapterCommand::Prompt { .. }) {
+                return Err(AdapterRuntimeError::SignInRequired);
+            }
+            *next_request += 1;
+            Ok(AdapterEgress::new(
+                OutboundFrame::new(b"{}".to_vec()).unwrap(),
+                EgressToken::request(*next_request),
+            ))
+        })
 }
 
 fn terminal_reason(
@@ -106,7 +68,7 @@ fn a_prompt_refused_for_sign_in_before_its_write_fails_as_auth_required_through_
         } = prepare_first_turn_fixture().await;
         let completed = CompletedActivationDriverParts {
             parts: IdleActivationParts::new(
-                SignedOutAdapter { next_request: 0 },
+                signed_out_adapter(),
                 activation_journal,
                 Mapper,
                 ActivatedSession {

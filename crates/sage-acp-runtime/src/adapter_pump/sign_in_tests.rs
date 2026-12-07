@@ -89,10 +89,7 @@ fn a_sign_in_refusal_fails_the_durable_turn_through_the_migrated_store() {
         let (handle, runner) = JournalHandle::new(DatabaseAcpStore::new(database.clone()));
         let task = runner.spawn();
         let mut pump = AdapterPump::new(
-            FakeAdapter {
-                shared: shared.clone(),
-                next_request: 0,
-            },
+            fake_adapter(shared.clone()),
             SqliteAdapterBatchJournal::new(handle.clone(), intent.clone()),
             Mapper,
             Arc::new(ProjectionMailbox::default()),

@@ -52,11 +52,11 @@ fn opened_codex(frames: &[serde_json::Value], prompt: Prompt) -> (CodexRuntime, 
     refused["id"] = goal_id.into();
     codex.ingest(&codex_frame(refused), &Mapper).unwrap();
     let prompt = codex
-        .command(AdapterCommand::Prompt {
+        .command(sage_acp_core::test_support::prompt_command_with(
             prompt,
-            client_message_id: RequiredText::new("client", "client-1").unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        })
+            "client-1",
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        ))
         .unwrap();
     let prompt_id = codex_request_id(&prompt);
     codex

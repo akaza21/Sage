@@ -23,65 +23,40 @@ mod session_events;
 #[path = "tests/initialization.rs"]
 mod initialization;
 
-struct FakeAdapter {
+type FakeAdapter = sage_acp_core::test_support::ScriptedAdapter;
+
+fn make_adapter(
     capabilities: CapabilitySnapshotV1,
-    batches: VecDeque<AdapterBatch>,
+    batches: Vec<AdapterBatch>,
     resolutions: Arc<Mutex<Vec<EgressResolution>>>,
-    next_request: u64,
-}
-
-impl HarnessAdapter for FakeAdapter {
-    fn capabilities(&self) -> Option<CapabilitySnapshotV1> {
-        Some(self.capabilities.clone())
-    }
-
-    fn command(&mut self, command: AdapterCommand) -> Result<AdapterEgress, AdapterRuntimeError> {
-        if !matches!(
-            command,
-            AdapterCommand::Initialize
-                | AdapterCommand::NewSession { .. }
-                | AdapterCommand::ResumeSession { .. }
-                | AdapterCommand::LoadSession { .. }
-        ) {
-            return Err(AdapterRuntimeError::UnsupportedCommand);
-        }
-        let id = self.next_request;
-        self.next_request += 1;
-        Ok(AdapterEgress::new(
-            sage_acp_core::transport::OutboundFrame::new(format!("{{\"id\":{id}}}").into_bytes())
+) -> FakeAdapter {
+    FakeAdapter::new()
+        .with_capabilities(capabilities)
+        .with_batches(batches)
+        .with_next_request(1)
+        .with_resolutions(resolutions)
+        .with_empty_ingest_error(AdapterRuntimeError::Frame)
+        .on_command(move |next_request, command| {
+            if !matches!(
+                command,
+                AdapterCommand::Initialize
+                    | AdapterCommand::NewSession { .. }
+                    | AdapterCommand::ResumeSession { .. }
+                    | AdapterCommand::LoadSession { .. }
+            ) {
+                return Err(AdapterRuntimeError::UnsupportedCommand);
+            }
+            let id = *next_request;
+            *next_request += 1;
+            Ok(AdapterEgress::new(
+                sage_acp_core::transport::OutboundFrame::new(
+                    format!("{{\"id\":{id}}}").into_bytes(),
+                )
                 .unwrap(),
-            EgressToken::request(id),
-        ))
-    }
-
-    fn ingest(
-        &mut self,
-        _frame: &Frame,
-        _resources: &dyn ResourceMapper,
-    ) -> Result<AdapterBatch, AdapterRuntimeError> {
-        self.batches.pop_front().ok_or(AdapterRuntimeError::Frame)
-    }
-
-    fn commit_mandatory_egress(&mut self, _token: &EgressToken) -> Result<(), AdapterRuntimeError> {
-        Err(AdapterRuntimeError::EgressIntent)
-    }
-
-    fn resolve_egress(
-        &mut self,
-        _token: EgressToken,
-        resolution: EgressResolution,
-    ) -> Result<(), AdapterRuntimeError> {
-        self.resolutions.lock().unwrap().push(resolution);
-        Ok(())
-    }
-    fn unfinished_replies(
-        &mut self,
-    ) -> Result<Vec<sage_acp_core::adapter::AdapterEvent>, AdapterRuntimeError> {
-        Ok(Vec::new())
-    }
-    fn held_batch(&mut self) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
-        Ok(None)
-    }
+                EgressToken::request(id),
+            ))
+        })
+        .on_commit_mandatory_egress(|_| Err(AdapterRuntimeError::EgressIntent))
 }
 
 struct NoResources(u8);
@@ -653,12 +628,7 @@ fn zero_bytes_retries_once_but_possible_bytes_never_replays() {
     }));
     let resolutions = Arc::new(Mutex::new(Vec::new()));
     let mut pump = ActivationPump::new(
-        FakeAdapter {
-            capabilities: advertised,
-            batches: VecDeque::new(),
-            resolutions: Arc::clone(&resolutions),
-            next_request: 1,
-        },
+        make_adapter(advertised, Vec::new(), Arc::clone(&resolutions)),
         zero_journal,
         NoResources(17),
         intent(ActivationMode::New {
@@ -948,12 +918,7 @@ fn post_commit_bootstrap_failure_blocks_ready_projection() {
 }
 
 fn adapter(capabilities: CapabilitySnapshotV1, batches: Vec<AdapterBatch>) -> FakeAdapter {
-    FakeAdapter {
-        capabilities,
-        batches: batches.into(),
-        resolutions: Arc::new(Mutex::new(Vec::new())),
-        next_request: 1,
-    }
+    make_adapter(capabilities, batches, Arc::new(Mutex::new(Vec::new())))
 }
 
 fn journal(

@@ -179,11 +179,11 @@ pub(super) fn run(scenario: Scenario) -> Option<Vec<Fact>> {
         .unwrap();
     answer(&mut runtime, session, json!({"thread":{"id":"thread-1"}}));
     let prompt = runtime
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "Render parity").unwrap(),
-            client_message_id: RequiredText::new("client", "client-1").unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        })
+        .command(sage_acp_core::test_support::prompt_command(
+            "Render parity",
+            "client-1",
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        ))
         .unwrap();
     answer(&mut runtime, prompt, json!({"turn":{"id":"turn-1"}}));
     let (frames, status) = frames(scenario);

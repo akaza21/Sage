@@ -271,24 +271,17 @@ mod tests {
             .expect("set fixture timestamps");
     }
 
-    struct TempTree(PathBuf);
+    struct TempTree(sage_test_support::temp_dir::TestTempDir);
 
     impl TempTree {
         fn new() -> Self {
-            let path =
-                std::env::temp_dir().join(format!("sage-change-stamp-{}", uuid::Uuid::new_v4()));
-            fs::create_dir(&path).expect("temp");
-            Self(path)
+            Self(sage_test_support::temp_dir::TestTempDir::new(
+                "sage-change-stamp",
+            ))
         }
 
         fn path(&self) -> &Path {
-            &self.0
-        }
-    }
-
-    impl Drop for TempTree {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
+            self.0.path()
         }
     }
 

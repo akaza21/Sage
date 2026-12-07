@@ -60,11 +60,11 @@ impl Turn {
         turn.reply(session, json!({"sessionId":"parity-session"}));
         let prompt = turn
             .runtime
-            .command(AdapterCommand::Prompt {
-                prompt: Prompt::new("prompt", "Render parity").unwrap(),
-                client_message_id: RequiredText::new("client", "client-1").unwrap(),
-                access_mode: SessionAccessMode::WorkspaceWrite,
-            })
+            .command(sage_acp_core::test_support::prompt_command(
+                "Render parity",
+                "client-1",
+                SessionAccessMode::WorkspaceWrite,
+            ))
             .unwrap();
         turn.reply(prompt, Value::Null);
         turn.facts.clear();

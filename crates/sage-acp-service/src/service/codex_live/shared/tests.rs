@@ -7,7 +7,6 @@ use std::{
 };
 
 use serde_json::Value;
-use uuid::Uuid;
 
 use super::types::SharedHostKey;
 use super::*;
@@ -26,7 +25,7 @@ use sage_binding_codex::{CodexBindingRegistration, CodexProjectRootAuthority, Co
 use sage_project::ProjectRootAuthority;
 
 struct TempAppServer {
-    dir: PathBuf,
+    dir: sage_test_support::temp_dir::TestTempDir,
     log_path: PathBuf,
     launcher: PathBuf,
     node_dir: PathBuf,
@@ -34,7 +33,7 @@ struct TempAppServer {
 
 impl TempAppServer {
     fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("sage-shared-{name}-{}", Uuid::new_v4()));
+        let dir = sage_test_support::temp_dir::TestTempDir::new(&format!("sage-shared-{name}"));
         let package = dir.join("node_modules/@openai/codex");
         fs::create_dir_all(package.join("bin")).unwrap();
         let log_path = dir.join("events.jsonl");
@@ -145,12 +144,6 @@ rl.on("close", () => process.exit(0));
             .filter(|line| !line.trim().is_empty())
             .map(|line| serde_json::from_str::<Value>(line).unwrap())
             .collect()
-    }
-}
-
-impl Drop for TempAppServer {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.dir);
     }
 }
 

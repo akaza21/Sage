@@ -1,34 +1,9 @@
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    process::Command,
-    time::Instant,
-};
+use std::{fs, path::Path, process::Command, time::Instant};
 
 use sage_git::status;
+use sage_test_support::temp_dir::TestTempDir as TempDir;
 use sage_workspace::Workspace;
 use serde_json::Value;
-use uuid::Uuid;
-
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(prefix: &str) -> Self {
-        let path = std::env::temp_dir().join(format!("{prefix}-{}", Uuid::new_v4()));
-        fs::create_dir_all(&path).expect("create temp directory");
-        Self(path)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 
 fn read_runtime_budget_ms(key: &str) -> f64 {
     let budget_path = Path::new(env!("CARGO_MANIFEST_DIR"))

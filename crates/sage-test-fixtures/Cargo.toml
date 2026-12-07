@@ -36,6 +36,7 @@ sage-acp-store.workspace = true
 sage-binding-acp.workspace = true
 sage-binding-codex = { workspace = true, features = ["test-support"] }
 sage-binding-pi = { workspace = true, features = ["test-support"] }
+sage-test-support.workspace = true
 sage-workspace.workspace = true
 tokio.workspace = true
 

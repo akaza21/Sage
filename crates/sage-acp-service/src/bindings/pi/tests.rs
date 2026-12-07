@@ -7,16 +7,13 @@ mod title_retry;
 mod wire_replay_tests;
 
 use sage_acp_core::{
-    adapter::{
-        AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, AdapterRuntimeError,
-        EgressResolution, EgressToken, HarnessAdapter, ResourceMapper,
-    },
+    adapter::{AdapterCommand, AdapterEvent, AdapterRuntimeError, HarnessAdapter},
     prompt::Prompt,
-    transport::{Frame, IncrementalFrameDecoder},
+    transport::IncrementalFrameDecoder,
 };
 use sage_acp_protocol::{
     contract::{RequiredText, RuntimeEpoch, SageAgentSessionId, SageServerRequestId},
-    intent::{CapabilitySnapshotV1, ExternalId, NormalizedPayload},
+    intent::{ExternalId, NormalizedPayload},
 };
 use sage_binding_pi::{PiRuntime, test_support::*};
 use serde_json::{Value, json};

@@ -16,10 +16,11 @@ pub(super) fn execute(steps: &[Value]) -> Value {
     assert_eq!(messages, LIMITS.queues.driver_data_messages);
     assert_eq!(bytes, messages);
 
+    let root = sage_test_support::temp_dir::TestTempDir::new("sage-cancel-obs");
     let CancelDispatchObservation {
         cancel_dispatch_ms_maximum,
         control_capacity_borrowed,
-    } = observe_process_live_port_cancel_at_capacity(messages, bytes, deadline_ms);
+    } = observe_process_live_port_cancel_at_capacity(root.path(), messages, bytes, deadline_ms);
     json!({
         "cancelDispatchMsMaximum": cancel_dispatch_ms_maximum,
         "controlCapacityBorrowed": control_capacity_borrowed,

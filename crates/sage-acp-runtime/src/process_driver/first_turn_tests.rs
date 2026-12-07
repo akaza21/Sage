@@ -1,4 +1,4 @@
-﻿use std::{
+use std::{
     collections::VecDeque,
     fs,
     sync::{
@@ -67,7 +67,7 @@ use crate::{
 use sage_acp_core::{
     adapter::{
         AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, AdapterIdentity,
-        AdapterRuntimeError, EgressResolution, EgressToken, HarnessAdapter, ResourceMapper,
+        AdapterRuntimeError, EgressResolution, EgressToken, HarnessAdapter,
     },
     process::TreeExit,
     transport::{Frame, FrameWriteOutcome, OutboundFrame},
@@ -78,7 +78,7 @@ use sage_acp_protocol::{
         ClientIntentId, ProjectGeneration, ProjectionRevision, RequiredText, RuntimeEpoch,
         SageChatId, SageProjectId, SchemaVersionV1,
     },
-    intent::{CapabilitySnapshotV1, ExternalId, SafeResourceRef},
+    intent::{CapabilitySnapshotV1, ExternalId},
     lifecycle::{DeliveryState, TurnState},
     scheduler::{RuntimeOwner, Scheduler},
 };
@@ -119,324 +119,223 @@ struct Authority(IntentSnapshot);
 
 struct MutableAuthority(Arc<Mutex<IntentSnapshot>>);
 
-struct Adapter {
+type Adapter = sage_acp_core::test_support::ScriptedAdapter;
+type SequencedAdapter = sage_acp_core::test_support::ScriptedAdapter;
+
+fn first_turn_adapter(
     cancel_count: Arc<AtomicUsize>,
     final_stdout: Option<AdapterIdentity>,
-    config_pending: bool,
-    usage_read_pending: bool,
     harness_session: Option<AdapterIdentity>,
+) -> sage_acp_core::test_support::ScriptedAdapter {
+    let final_stdout = Arc::new(Mutex::new(final_stdout));
+    let config_pending = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let usage_read_pending = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let cmd_final = Arc::clone(&final_stdout);
+    let cmd_cancel = Arc::clone(&cancel_count);
+    let ingest_final = Arc::clone(&final_stdout);
+    let decline_cancel = Arc::clone(&cancel_count);
+    let cfg_pending_read = Arc::clone(&config_pending);
+    let cfg_pending_write = Arc::clone(&config_pending);
+    let usage_pending_read = Arc::clone(&usage_read_pending);
+    let usage_pending_write = Arc::clone(&usage_read_pending);
+    let usage_pending_abandon = Arc::clone(&usage_read_pending);
+    sage_acp_core::test_support::ScriptedAdapter::new()
+        .on_command(move |_, command| {
+            let token = match command {
+                AdapterCommand::Prompt {
+                    client_message_id, ..
+                } => {
+                    if let Some(identity) = cmd_final.lock().unwrap().as_mut() {
+                        identity.turn_client_message_id = Some(client_message_id);
+                    }
+                    EgressToken::request(1)
+                }
+                AdapterCommand::Cancel => {
+                    cmd_cancel.fetch_add(1, Ordering::SeqCst);
+                    EgressToken::cancel_request(1)
+                }
+                _ => EgressToken::request(1),
+            };
+            Ok(AdapterEgress::new(
+                OutboundFrame::new(b"{}".to_vec()).unwrap(),
+                token,
+            ))
+        })
+        .on_ingest(move |frame, _| {
+            let method = serde_json::from_slice::<serde_json::Value>(frame.as_bytes())
+                .ok()
+                .and_then(|value| {
+                    value
+                        .get("method")
+                        .and_then(|method| method.as_str())
+                        .map(str::to_owned)
+                });
+            match method.as_deref() {
+                Some("mcpServer/startupStatus/updated") => {
+                    return AdapterBatch::new(vec![AdapterEvent::IgnoredLate], vec![]);
+                }
+                Some("harness/started") => {
+                    let id = harness_session
+                        .clone()
+                        .ok_or(AdapterRuntimeError::Operation)?;
+                    return AdapterBatch::new(vec![AdapterEvent::TurnStarted { id }], vec![]);
+                }
+                Some("turn/started") => {
+                    return AdapterBatch::new(
+                        vec![AdapterEvent::Error(
+                            sage_acp_protocol::intent::NormalizedPayload::Error {
+                                kind: None,
+                                code: sage_acp_protocol::contract::SafeText::new(
+                                    "code",
+                                    "unexpected",
+                                )
+                                .unwrap(),
+                                message: sage_acp_protocol::contract::SafeText::new(
+                                    "message",
+                                    "unexpected before dispatch",
+                                )
+                                .unwrap(),
+                                retryable: false,
+                            },
+                        )],
+                        vec![],
+                    );
+                }
+                _ => {}
+            }
+            match ingest_final.lock().unwrap().take() {
+                Some(id) => AdapterBatch::new(
+                    vec![
+                        AdapterEvent::Turn {
+                            id: id.clone(),
+                            state: TurnState::Running,
+                        },
+                        AdapterEvent::Turn {
+                            id,
+                            state: TurnState::Completed,
+                        },
+                    ],
+                    vec![],
+                ),
+                None => Err(AdapterRuntimeError::Operation),
+            }
+        })
+        .on_decline_turn(move || {
+            decline_cancel.fetch_add(1, Ordering::SeqCst);
+            Ok(vec![AdapterEgress::new(
+                OutboundFrame::new(b"{}".to_vec()).unwrap(),
+                EgressToken::settling(),
+            )])
+        })
+        .with_config_pending(move || cfg_pending_read.load(Ordering::SeqCst))
+        .with_native_rpc_pending(move || usage_pending_read.load(Ordering::SeqCst))
+        .on_read_usage(move || {
+            usage_pending_write.store(true, Ordering::SeqCst);
+            Ok(AdapterEgress::new(
+                OutboundFrame::new(b"{}".to_vec()).unwrap(),
+                EgressToken::request(2),
+            ))
+        })
+        .on_abandon_passive_read(move || {
+            usage_pending_abandon.store(false, Ordering::SeqCst);
+        })
+        .on_configure(move |_| {
+            cfg_pending_write.store(true, Ordering::SeqCst);
+            Ok(Some(AdapterEgress::new(
+                OutboundFrame::new(b"{}".to_vec()).unwrap(),
+                EgressToken::request(1),
+            )))
+        })
 }
 
-struct ConfigThenLateAdapter {
-    reject_next: bool,
+fn config_then_late_adapter(mut reject_next: bool) -> sage_acp_core::test_support::ScriptedAdapter {
+    sage_acp_core::test_support::ScriptedAdapter::new()
+        .on_command(|_, _| Err(AdapterRuntimeError::Operation))
+        .on_ingest(move |_, _| {
+            if std::mem::take(&mut reject_next) {
+                return Err(AdapterRuntimeError::ConfigMutationRejected);
+            }
+            AdapterBatch::new(vec![AdapterEvent::IgnoredLate], vec![])
+        })
 }
 
-struct SequencedAdapter {
+fn sequenced_adapter(
     binding_digest: [u8; 32],
     runtime_epoch: RuntimeEpoch,
     session_id: sage_acp_protocol::contract::SageAgentSessionId,
     external_session_id: ExternalId,
-    pending_message: Option<RequiredText<512>>,
     prompt_ids: Arc<Mutex<Vec<String>>>,
     cancel_count: Arc<AtomicUsize>,
     terminal_states: Arc<Mutex<VecDeque<TurnState>>>,
-    next_request: u64,
-    next_external_turn: u64,
-}
-
-impl HarnessAdapter for Adapter {
-    fn capabilities(&self) -> Option<CapabilitySnapshotV1> {
-        None
-    }
-
-    fn command(&mut self, command: AdapterCommand) -> Result<AdapterEgress, AdapterRuntimeError> {
-        let token = match command {
-            AdapterCommand::Prompt {
-                client_message_id, ..
-            } => {
-                if let Some(identity) = self.final_stdout.as_mut() {
-                    identity.turn_client_message_id = Some(client_message_id);
+) -> SequencedAdapter {
+    let pending_message = Arc::new(Mutex::new(None::<RequiredText<512>>));
+    let cmd_pending = Arc::clone(&pending_message);
+    let mut next_external_turn = 0u64;
+    SequencedAdapter::new()
+        .on_command(move |next_request, command| {
+            match command {
+                AdapterCommand::Prompt {
+                    client_message_id, ..
+                } => {
+                    prompt_ids
+                        .lock()
+                        .unwrap()
+                        .push(client_message_id.as_str().to_owned());
+                    *cmd_pending.lock().unwrap() = Some(client_message_id);
                 }
-                EgressToken::request(1)
+                AdapterCommand::Cancel => {
+                    cancel_count.fetch_add(1, Ordering::SeqCst);
+                }
+                _ => {}
             }
-            AdapterCommand::Cancel => {
-                self.cancel_count.fetch_add(1, Ordering::SeqCst);
-                EgressToken::cancel_request(1)
+            *next_request += 1;
+            Ok(AdapterEgress::new(
+                OutboundFrame::new(b"{}".to_vec()).unwrap(),
+                EgressToken::request(*next_request),
+            ))
+        })
+        .on_ingest(move |_, _| {
+            let message = pending_message
+                .lock()
+                .unwrap()
+                .take()
+                .ok_or(AdapterRuntimeError::Operation)?;
+            next_external_turn += 1;
+            let identity = AdapterIdentity {
+                binding_digest,
+                runtime_epoch,
+                session_id: session_id.clone(),
+                external_id: external_session_id.clone(),
+                turn_id: Some(
+                    ExternalId::new(
+                        "externalTurn",
+                        format!("external-turn-{next_external_turn}"),
+                    )
+                    .unwrap(),
+                ),
+                turn_client_message_id: Some(message),
+            };
+            let terminal = terminal_states
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or(TurnState::Completed);
+            let mut events = Vec::with_capacity(2);
+            if terminal != TurnState::Cancelled {
+                events.push(AdapterEvent::Turn {
+                    id: identity.clone(),
+                    state: TurnState::Running,
+                });
             }
-            _ => EgressToken::request(1),
-        };
-        Ok(AdapterEgress::new(
-            OutboundFrame::new(b"{}".to_vec()).unwrap(),
-            token,
-        ))
-    }
-
-    fn ingest(
-        &mut self,
-        frame: &Frame,
-        _: &dyn ResourceMapper,
-    ) -> Result<AdapterBatch, AdapterRuntimeError> {
-        let method = serde_json::from_slice::<serde_json::Value>(frame.as_bytes())
-            .ok()
-            .and_then(|value| {
-                value
-                    .get("method")
-                    .and_then(|method| method.as_str())
-                    .map(str::to_owned)
-            });
-        match method.as_deref() {
-            Some("mcpServer/startupStatus/updated") => {
-                return AdapterBatch::new(vec![AdapterEvent::IgnoredLate], vec![]);
-            }
-            Some("harness/started") => {
-                let id = self
-                    .harness_session
-                    .clone()
-                    .ok_or(AdapterRuntimeError::Operation)?;
-                return AdapterBatch::new(vec![AdapterEvent::TurnStarted { id }], vec![]);
-            }
-            Some("turn/started") => {
-                return AdapterBatch::new(
-                    vec![AdapterEvent::Error(
-                        sage_acp_protocol::intent::NormalizedPayload::Error {
-                            kind: None,
-                            code: sage_acp_protocol::contract::SafeText::new("code", "unexpected")
-                                .unwrap(),
-                            message: sage_acp_protocol::contract::SafeText::new(
-                                "message",
-                                "unexpected before dispatch",
-                            )
-                            .unwrap(),
-                            retryable: false,
-                        },
-                    )],
-                    vec![],
-                );
-            }
-            _ => {}
-        }
-        match self.final_stdout.take() {
-            Some(id) => AdapterBatch::new(
-                vec![
-                    AdapterEvent::Turn {
-                        id: id.clone(),
-                        state: TurnState::Running,
-                    },
-                    AdapterEvent::Turn {
-                        id,
-                        state: TurnState::Completed,
-                    },
-                ],
-                vec![],
-            ),
-            None => Err(AdapterRuntimeError::Operation),
-        }
-    }
-
-    fn decline_turn(&mut self) -> Result<Vec<AdapterEgress>, AdapterRuntimeError> {
-        self.cancel_count.fetch_add(1, Ordering::SeqCst);
-        Ok(vec![AdapterEgress::new(
-            OutboundFrame::new(b"{}".to_vec()).unwrap(),
-            EgressToken::settling(),
-        )])
-    }
-
-    fn config_pending(&self) -> bool {
-        self.config_pending
-    }
-
-    fn native_rpc_pending(&self) -> bool {
-        self.usage_read_pending
-    }
-
-    fn read_usage(&mut self) -> Result<AdapterEgress, AdapterRuntimeError> {
-        self.usage_read_pending = true;
-        Ok(AdapterEgress::new(
-            OutboundFrame::new(b"{}".to_vec()).unwrap(),
-            EgressToken::request(2),
-        ))
-    }
-
-    fn abandon_passive_read(&mut self) {
-        self.usage_read_pending = false;
-    }
-
-    fn configure(
-        &mut self,
-        _: &sage_acp_protocol::session_config::ConfigIntent,
-    ) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
-        self.config_pending = true;
-        Ok(Some(AdapterEgress::new(
-            OutboundFrame::new(b"{}".to_vec()).unwrap(),
-            EgressToken::request(1),
-        )))
-    }
-
-    fn commit_mandatory_egress(&mut self, _: &EgressToken) -> Result<(), AdapterRuntimeError> {
-        Ok(())
-    }
-
-    fn resolve_egress(
-        &mut self,
-        _: EgressToken,
-        _: EgressResolution,
-    ) -> Result<(), AdapterRuntimeError> {
-        Ok(())
-    }
-    fn unfinished_replies(
-        &mut self,
-    ) -> Result<Vec<sage_acp_core::adapter::AdapterEvent>, AdapterRuntimeError> {
-        Ok(Vec::new())
-    }
-    fn held_batch(&mut self) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
-        Ok(None)
-    }
-}
-
-impl HarnessAdapter for ConfigThenLateAdapter {
-    fn capabilities(&self) -> Option<CapabilitySnapshotV1> {
-        None
-    }
-
-    fn command(&mut self, _: AdapterCommand) -> Result<AdapterEgress, AdapterRuntimeError> {
-        Err(AdapterRuntimeError::Operation)
-    }
-
-    fn ingest(
-        &mut self,
-        _: &Frame,
-        _: &dyn ResourceMapper,
-    ) -> Result<AdapterBatch, AdapterRuntimeError> {
-        if std::mem::take(&mut self.reject_next) {
-            return Err(AdapterRuntimeError::ConfigMutationRejected);
-        }
-        AdapterBatch::new(vec![AdapterEvent::IgnoredLate], vec![])
-    }
-
-    fn commit_mandatory_egress(&mut self, _: &EgressToken) -> Result<(), AdapterRuntimeError> {
-        Ok(())
-    }
-
-    fn resolve_egress(
-        &mut self,
-        _: EgressToken,
-        _: EgressResolution,
-    ) -> Result<(), AdapterRuntimeError> {
-        Ok(())
-    }
-    fn unfinished_replies(
-        &mut self,
-    ) -> Result<Vec<sage_acp_core::adapter::AdapterEvent>, AdapterRuntimeError> {
-        Ok(Vec::new())
-    }
-    fn held_batch(&mut self) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
-        Ok(None)
-    }
-}
-
-impl HarnessAdapter for SequencedAdapter {
-    fn capabilities(&self) -> Option<CapabilitySnapshotV1> {
-        None
-    }
-
-    fn command(&mut self, command: AdapterCommand) -> Result<AdapterEgress, AdapterRuntimeError> {
-        match command {
-            AdapterCommand::Prompt {
-                client_message_id, ..
-            } => {
-                self.prompt_ids
-                    .lock()
-                    .unwrap()
-                    .push(client_message_id.as_str().to_owned());
-                self.pending_message = Some(client_message_id);
-            }
-            AdapterCommand::Cancel => {
-                self.cancel_count.fetch_add(1, Ordering::SeqCst);
-            }
-            _ => {}
-        }
-        self.next_request += 1;
-        Ok(AdapterEgress::new(
-            OutboundFrame::new(b"{}".to_vec()).unwrap(),
-            EgressToken::request(self.next_request),
-        ))
-    }
-
-    fn ingest(
-        &mut self,
-        _: &Frame,
-        _: &dyn ResourceMapper,
-    ) -> Result<AdapterBatch, AdapterRuntimeError> {
-        let message = self
-            .pending_message
-            .take()
-            .ok_or(AdapterRuntimeError::Operation)?;
-        self.next_external_turn += 1;
-        let identity = AdapterIdentity {
-            binding_digest: self.binding_digest,
-            runtime_epoch: self.runtime_epoch,
-            session_id: self.session_id.clone(),
-            external_id: self.external_session_id.clone(),
-            turn_id: Some(
-                ExternalId::new(
-                    "externalTurn",
-                    format!("external-turn-{}", self.next_external_turn),
-                )
-                .unwrap(),
-            ),
-            turn_client_message_id: Some(message),
-        };
-        let terminal = self
-            .terminal_states
-            .lock()
-            .unwrap()
-            .pop_front()
-            .unwrap_or(TurnState::Completed);
-        let mut events = Vec::with_capacity(2);
-        if terminal != TurnState::Cancelled {
             events.push(AdapterEvent::Turn {
-                id: identity.clone(),
-                state: TurnState::Running,
+                id: identity,
+                state: terminal,
             });
-        }
-        events.push(AdapterEvent::Turn {
-            id: identity,
-            state: terminal,
-        });
-        AdapterBatch::new(events, Vec::new())
-    }
-
-    fn commit_mandatory_egress(&mut self, _: &EgressToken) -> Result<(), AdapterRuntimeError> {
-        Ok(())
-    }
-
-    fn resolve_egress(
-        &mut self,
-        _: EgressToken,
-        _: EgressResolution,
-    ) -> Result<(), AdapterRuntimeError> {
-        Ok(())
-    }
-    fn unfinished_replies(
-        &mut self,
-    ) -> Result<Vec<sage_acp_core::adapter::AdapterEvent>, AdapterRuntimeError> {
-        Ok(Vec::new())
-    }
-    fn held_batch(&mut self) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
-        Ok(None)
-    }
+            AdapterBatch::new(events, Vec::new())
+        })
 }
 
-struct Mapper;
-
-impl ResourceMapper for Mapper {
-    fn map_existing(
-        &self,
-        _: &str,
-    ) -> Result<SafeResourceRef, sage_acp_protocol::intent::UnavailableResourceReason> {
-        Err(sage_acp_protocol::intent::UnavailableResourceReason::Unsupported)
-    }
-}
+use sage_acp_core::test_support::UnsupportedResources as Mapper;
 
 struct Transport(Mutex<VecDeque<FrameWriteOutcome>>);
 
@@ -1020,13 +919,7 @@ async fn first_turn_retry_cancel_and_close_recovery_scenario(whole_test_deadline
     let cancel_count = Arc::new(AtomicUsize::new(0));
     let completed = CompletedActivationDriverParts {
         parts: IdleActivationParts::new(
-            Adapter {
-                cancel_count: Arc::clone(&cancel_count),
-                final_stdout: None,
-                config_pending: false,
-                usage_read_pending: false,
-                harness_session: None,
-            },
+            first_turn_adapter(Arc::clone(&cancel_count), None, None),
             activation_journal,
             Mapper,
             ActivatedSession {
@@ -1396,21 +1289,18 @@ fn live_worker_refuses_repository_busy_then_reuses_the_same_session_and_closes()
         let zero_checks = Arc::new(AtomicUsize::new(0));
         let completed = CompletedActivationDriverParts {
             parts: IdleActivationParts::new(
-                SequencedAdapter {
-                    binding_digest: [0x55; 32],
-                    runtime_epoch: epoch,
-                    session_id: started.session_id.clone(),
-                    external_session_id: external_session.clone(),
-                    pending_message: None,
-                    prompt_ids: Arc::clone(&prompt_ids),
-                    cancel_count: Arc::clone(&cancel_count),
-                    terminal_states: Arc::new(Mutex::new(VecDeque::from([
+                sequenced_adapter(
+                    [0x55; 32],
+                    epoch,
+                    started.session_id.clone(),
+                    external_session.clone(),
+                    Arc::clone(&prompt_ids),
+                    Arc::clone(&cancel_count),
+                    Arc::new(Mutex::new(VecDeque::from([
                         TurnState::Completed,
                         TurnState::Cancelled,
                     ]))),
-                    next_request: 0,
-                    next_external_turn: 0,
-                },
+                ),
                 activation_journal,
                 Mapper,
                 ActivatedSession {
@@ -1985,9 +1875,9 @@ fn close_before_first_write_on_stack(case: CloseBeforeWriteCase) {
         };
         let completed = CompletedActivationDriverParts {
             parts: IdleActivationParts::new(
-                Adapter {
-                    cancel_count: Arc::clone(&cancel_count),
-                    final_stdout: (case.final_stdout_injection().is_some()
+                first_turn_adapter(
+                    Arc::clone(&cancel_count),
+                    (case.final_stdout_injection().is_some()
                         || matches!(
                             case,
                             CloseBeforeWriteCase::ReusableReaderEofThenProcessExitDeadline
@@ -1996,26 +1886,25 @@ fn close_before_first_write_on_stack(case: CloseBeforeWriteCase) {
                                 | CloseBeforeWriteCase::ReusablePendingConfigReaderEofDeadline
                                 | CloseBeforeWriteCase::ReusableDeclinedHarnessStarts
                         ))
-                        .then(|| AdapterIdentity {
-                            binding_digest: [0x33; 32],
-                            runtime_epoch: epoch,
-                            session_id: started.session_id.clone(),
-                            external_id: external_session.clone(),
-                            turn_id: Some(ExternalId::new("externalTurn", "final-stdout").unwrap()),
-                            turn_client_message_id: None,
-                        }),
-                    config_pending: false,
-                    usage_read_pending: false,
-                    harness_session: (case == CloseBeforeWriteCase::ReusableDeclinedHarnessStarts)
-                        .then(|| AdapterIdentity {
+                    .then(|| AdapterIdentity {
+                        binding_digest: [0x33; 32],
+                        runtime_epoch: epoch,
+                        session_id: started.session_id.clone(),
+                        external_id: external_session.clone(),
+                        turn_id: Some(ExternalId::new("externalTurn", "final-stdout").unwrap()),
+                        turn_client_message_id: None,
+                    }),
+                    (case == CloseBeforeWriteCase::ReusableDeclinedHarnessStarts).then(|| {
+                        AdapterIdentity {
                             binding_digest: [0x33; 32],
                             runtime_epoch: epoch,
                             session_id: started.session_id.clone(),
                             external_id: external_session.clone(),
                             turn_id: None,
                             turn_client_message_id: None,
-                        }),
-                },
+                        }
+                    }),
+                ),
                 activation_journal,
                 Mapper,
                 ActivatedSession {
@@ -3172,7 +3061,7 @@ fn activation_idle_config_rejection_drains_following_frame_and_stays_promptable(
         } = prepare_first_turn_fixture().await;
         let mut completed = CompletedActivationDriverParts {
             parts: IdleActivationParts::new(
-                ConfigThenLateAdapter { reject_next: true },
+                config_then_late_adapter(true),
                 activation_journal,
                 Mapper,
                 ActivatedSession {
@@ -3225,13 +3114,7 @@ fn activation_idle_available_commands_update_does_not_reject_the_session() {
         } = prepare_first_turn_fixture().await;
         let mut completed = CompletedActivationDriverParts {
             parts: IdleActivationParts::new(
-                Adapter {
-                    cancel_count: Arc::new(AtomicUsize::new(0)),
-                    final_stdout: None,
-                    config_pending: false,
-                    usage_read_pending: false,
-                    harness_session: None,
-                },
+                first_turn_adapter(Arc::new(AtomicUsize::new(0)), None, None),
                 activation_journal,
                 Mapper,
                 ActivatedSession {

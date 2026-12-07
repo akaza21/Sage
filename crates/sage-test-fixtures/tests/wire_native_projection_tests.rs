@@ -17,11 +17,11 @@ use serde_json::{Value, json};
 
 const COMMAND: &str = r"printf '%s\n' 'Inspect synthetic example 1'";
 
-struct ExistingFile(std::path::PathBuf);
+struct ExistingFile(sage_test_support::temp_dir::TestTempDir);
 
 impl ExistingFile {
     fn new() -> Self {
-        let root = std::env::temp_dir().join(format!("sage-native-edit-{}", uuid::Uuid::new_v4()));
+        let root = sage_test_support::temp_dir::TestTempDir::new("sage-native-edit");
         std::fs::create_dir_all(root.join("src")).unwrap();
         std::fs::write(root.join("src/example.ts"), "export const example = 1;\n").unwrap();
         Self(root)
@@ -29,12 +29,6 @@ impl ExistingFile {
 
     fn path(&self) -> String {
         self.0.join("src/example.ts").to_str().unwrap().to_owned()
-    }
-}
-
-impl Drop for ExistingFile {
-    fn drop(&mut self) {
-        std::fs::remove_dir_all(&self.0).unwrap();
     }
 }
 

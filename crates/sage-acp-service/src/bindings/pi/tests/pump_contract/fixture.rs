@@ -18,101 +18,16 @@ pub(super) type Pump = AdapterPump<ObservedPi, SqliteAdapterBatchJournal, Mapper
 pub(super) type ActivationIdle =
     CompletedActivationDriverParts<ObservedPi, (), Mapper, Capture, ()>;
 
-pub(super) struct ObservedPi {
-    pub(super) inner: PiRuntime,
-    observed: Arc<Mutex<Vec<AdapterEvent>>>,
-}
+pub(super) type ObservedPi = sage_acp_core::test_support::InterceptingAdapter<PiRuntime>;
 
-impl HarnessAdapter for ObservedPi {
-    fn harness_turn_authority(&self) -> Option<sage_acp_core::adapter::HarnessTurnAuthority> {
-        self.inner.harness_turn_authority()
-    }
-    fn next_request_deadline(&self) -> Option<std::time::Instant> {
-        self.inner.next_request_deadline()
-    }
-    fn poll_request_deadlines(
-        &mut self,
-        resources: &dyn ResourceMapper,
-    ) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
-        self.inner.poll_request_deadlines(resources)
-    }
-    fn cancel_permission(
-        &mut self,
-        request_id: &SageServerRequestId,
-    ) -> Result<AdapterEgress, AdapterRuntimeError> {
-        self.inner.cancel_permission(request_id)
-    }
-    fn defer_cancel(&mut self) -> bool {
-        self.inner.defer_cancel()
-    }
-    fn capabilities(&self) -> Option<CapabilitySnapshotV1> {
-        self.inner.capabilities()
-    }
-    fn session_config(&self) -> Option<sage_acp_protocol::session_config::SessionConfig> {
-        self.inner.session_config()
-    }
-    fn config_pending(&self) -> bool {
-        self.inner.config_pending()
-    }
-    fn configure(
-        &mut self,
-        intent: &sage_acp_protocol::session_config::ConfigIntent,
-    ) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
-        self.inner.configure(intent)
-    }
-    fn command(&mut self, command: AdapterCommand) -> Result<AdapterEgress, AdapterRuntimeError> {
-        self.inner.command(command)
-    }
-    fn unfinished_replies(
-        &mut self,
-    ) -> Result<Vec<sage_acp_core::adapter::AdapterEvent>, AdapterRuntimeError> {
-        self.inner.unfinished_replies()
-    }
-    fn ingest(
-        &mut self,
-        frame: &Frame,
-        resources: &dyn ResourceMapper,
-    ) -> Result<AdapterBatch, AdapterRuntimeError> {
-        let batch = self.inner.ingest(frame, resources)?;
-        let mut observed = self.observed.lock().unwrap();
+fn observed_pi(inner: PiRuntime, observed: Arc<Mutex<Vec<AdapterEvent>>>) -> ObservedPi {
+    ObservedPi::new(inner, move |inner, frame, resources| {
+        let batch = inner.ingest(frame, resources)?;
+        let mut observed = observed.lock().unwrap();
         assert!(observed.len() + batch.events().len() <= 4096);
         observed.extend_from_slice(batch.events());
         Ok(batch)
-    }
-    fn commit_mandatory_egress(&mut self, token: &EgressToken) -> Result<(), AdapterRuntimeError> {
-        self.inner.commit_mandatory_egress(token)
-    }
-    fn resolve_egress(
-        &mut self,
-        token: EgressToken,
-        resolution: EgressResolution,
-    ) -> Result<(), AdapterRuntimeError> {
-        self.inner.resolve_egress(token, resolution)
-    }
-    fn held_batch(&mut self) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
-        self.inner.held_batch()
-    }
-    fn adopt_turn(
-        &mut self,
-        client_message_id: sage_acp_protocol::contract::RequiredText<512>,
-        resources: &dyn ResourceMapper,
-    ) -> Result<AdapterBatch, AdapterRuntimeError> {
-        self.inner.adopt_turn(client_message_id, resources)
-    }
-    fn harness_turn_mode(&self) -> Option<&'static str> {
-        self.inner.harness_turn_mode()
-    }
-    fn answers_delivered(
-        &mut self,
-        resources: &dyn ResourceMapper,
-    ) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
-        self.inner.answers_delivered(resources)
-    }
-    fn decline_turn(
-        &mut self,
-    ) -> Result<Vec<sage_acp_core::adapter::AdapterEgress>, AdapterRuntimeError> {
-        self.inner.decline_turn()
-    }
+    })
 }
 
 pub(super) fn ready_adapter() -> ObservedPi {
@@ -129,10 +44,7 @@ pub(super) fn ready_adapter() -> ObservedPi {
         .unwrap();
     let models = deliver(&mut inner, models);
     inner.ingest(&response(&models,json!({"models":[{"provider":"openai","id":"gpt","name":"GPT"},{"provider":"anthropic","id":"claude","name":"Claude"}]})),&Mapper).unwrap();
-    ObservedPi {
-        inner,
-        observed: Arc::new(Mutex::new(Vec::new())),
-    }
+    observed_pi(inner, Arc::new(Mutex::new(Vec::new())))
 }
 
 pub(super) fn activated_adapter() -> ObservedPi {
@@ -153,10 +65,7 @@ pub(super) fn activated_adapter() -> ObservedPi {
         [AdapterEvent::SessionReady { .. }]
     ));
     assert!(batch.egress().is_empty());
-    ObservedPi {
-        inner,
-        observed: Arc::new(Mutex::new(Vec::new())),
-    }
+    observed_pi(inner, Arc::new(Mutex::new(Vec::new())))
 }
 
 pub(super) fn owner() -> RuntimeOwner {
@@ -298,8 +207,8 @@ impl Fixture {
         )
     }
 
-    pub(super) fn pump(&self, mut adapter: ObservedPi) -> Pump {
-        adapter.observed = self.observed.clone();
+    pub(super) fn pump(&self, adapter: ObservedPi) -> Pump {
+        let adapter = observed_pi(adapter.inner, self.observed.clone());
         let intent = self.intent(0);
         assert_eq!(
             external_session(&adapter.inner).as_ref(),
@@ -386,11 +295,11 @@ pub(super) async fn start_turn<A: HarnessAdapter>(
     pump: &mut AdapterPump<A, SqliteAdapterBatchJournal, Mapper>,
     ordinal: u64,
 ) {
-    pump.queue_command(AdapterCommand::Prompt {
-        prompt: Prompt::new("prompt", "Inspect").unwrap(),
-        client_message_id: RequiredText::new("client", format!("turn-pump-{ordinal}")).unwrap(),
-        access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-    })
+    pump.queue_command(sage_acp_core::test_support::prompt_command(
+        "Inspect",
+        &format!("turn-pump-{ordinal}"),
+        sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+    ))
     .unwrap();
     let mut transport = Capture::default();
     pump.flush_one(&mut transport).unwrap();

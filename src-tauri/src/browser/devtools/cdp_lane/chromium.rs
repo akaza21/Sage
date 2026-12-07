@@ -4,6 +4,7 @@ use std::{
 };
 
 use sage_browser::devtools::cdp_lane::Chromium;
+use sage_test_support::temp_dir::TestTempDir;
 
 const DEFAULT_CHROMIUM: &str = "/opt/pw-browsers/chromium";
 
@@ -16,8 +17,7 @@ pub(super) fn launch() -> Chromium {
         "the cdp-lane feature needs Chromium at {}; set SAGE_TEST_CHROMIUM",
         binary.display()
     );
-    let profile =
-        std::env::temp_dir().join(format!("sage-cdp-lane-{}", uuid::Uuid::new_v4().simple()));
+    let profile = TestTempDir::unique("sage-cdp-lane");
     let child = Command::new("/bin/sh")
         .arg("-c")
         .arg(r#"exec "$0" "$@" 3<&0 4>&1 </dev/null >/dev/null"#)
@@ -40,7 +40,7 @@ pub(super) fn launch() -> Chromium {
         .stderr(Stdio::null())
         .spawn()
         .expect("launch Chromium");
-    Chromium::from_child(child, profile)
+    Chromium::from_child(child, Box::new(profile))
 }
 
 fn running_as_root() -> bool {

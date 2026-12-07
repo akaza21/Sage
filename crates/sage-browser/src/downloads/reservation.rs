@@ -200,15 +200,13 @@ impl Drop for Reservation {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use super::*;
     #[cfg(windows)]
     use crate::downloads::folder::admit_folder;
     use crate::downloads::folder::unique_destination;
     use crate::downloads::worker;
 
-    struct Scratch(PathBuf);
+    struct Scratch(sage_test_support::temp_dir::TestTempDir);
 
     #[cfg(windows)]
     #[test]
@@ -231,18 +229,9 @@ mod tests {
 
     impl Scratch {
         fn new(name: &str) -> Self {
-            let path = std::env::temp_dir().join(format!(
-                "sage-download-reservation-{name}-{}",
-                uuid::Uuid::new_v4()
-            ));
-            std::fs::create_dir_all(&path).unwrap();
-            Self(path)
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
+            Self(sage_test_support::temp_dir::TestTempDir::new(&format!(
+                "sage-download-reservation-{name}"
+            )))
         }
     }
 

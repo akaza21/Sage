@@ -107,17 +107,14 @@ struct Finished {
 
 /// A scratch directory, and the child running in it, removed on drop.
 pub struct Fixture {
-    directory: PathBuf,
+    directory: crate::temp_dir::TestTempDir,
     child: Option<Child>,
 }
 
 impl Default for Fixture {
     fn default() -> Self {
-        let directory =
-            std::env::temp_dir().join(format!("sage-console-window-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir(&directory).unwrap();
         Self {
-            directory,
+            directory: crate::temp_dir::TestTempDir::new("sage-console-window"),
             child: None,
         }
     }
@@ -163,7 +160,6 @@ impl Drop for Fixture {
             let _ = child.kill();
             let _ = child.wait();
         }
-        let _ = std::fs::remove_dir_all(&self.directory);
     }
 }
 

@@ -561,160 +561,130 @@ struct FakeState {
 #[derive(Clone)]
 struct Shared(Arc<Mutex<FakeState>>);
 
-struct FakeAdapter {
-    shared: Shared,
-    next_request: u64,
-}
+type FakeAdapter = sage_acp_core::test_support::ScriptedAdapter;
 
-impl HarnessAdapter for FakeAdapter {
-    fn capabilities(&self) -> Option<CapabilitySnapshotV1> {
-        self.shared.0.lock().unwrap().file_preview.then(|| {
-            let mut capabilities: CapabilitySnapshotV1 =
-                serde_json::from_str(r#"{"schemaVersion":1,"protocolVersion":"pending","newSession":false,"resumeSession":false,"loadSession":false,"closeSession":false,"prompt":false,"cancel":false,"rewind":{"effects":{"conversation":false,"files":false},"targets":"latestTurn","forkAt":false,"onResume":false},"activeTurnSteer":false,"childConversationProjection":false,"childTranscriptRead":false,"collaborationEventProjection":false,"multiRootExtensionSchemaId":null,"modelCount":0,"configCount":0}"#).unwrap();
-            capabilities.rewind.effects.file_preview = true;
-            capabilities
+fn fake_adapter(shared: Shared) -> FakeAdapter {
+    let cap_shared = shared.clone();
+    let refusal_shared = shared.clone();
+    let defer_shared = shared.clone();
+    let config_shared = shared.clone();
+    let cmd_shared = shared.clone();
+    let cancel_perm_shared = shared.clone();
+    let ingest_shared = shared.clone();
+    let adopt_shared = shared.clone();
+    let decline_shared = shared.clone();
+    let mandatory_shared = shared.clone();
+    let resolve_shared = shared;
+    FakeAdapter::new()
+        .with_capabilities_fn(move || {
+            cap_shared.0.lock().unwrap().file_preview.then(|| {
+                let mut capabilities: CapabilitySnapshotV1 =
+                    serde_json::from_str(r#"{"schemaVersion":1,"protocolVersion":"pending","newSession":false,"resumeSession":false,"loadSession":false,"closeSession":false,"prompt":false,"cancel":false,"rewind":{"effects":{"conversation":false,"files":false},"targets":"latestTurn","forkAt":false,"onResume":false},"activeTurnSteer":false,"childConversationProjection":false,"childTranscriptRead":false,"collaborationEventProjection":false,"multiRootExtensionSchemaId":null,"modelCount":0,"configCount":0}"#).unwrap();
+                capabilities.rewind.effects.file_preview = true;
+                capabilities
+            })
         })
-    }
-
-    fn refusal_detail(&self) -> Option<RefusalDetail> {
-        self.shared.0.lock().unwrap().refusal_detail.clone()
-    }
-
-    fn defer_cancel(&mut self) -> bool {
-        self.shared.0.lock().unwrap().turn_unnamed
-    }
-
-    fn config_pending(&self) -> bool {
-        self.shared.0.lock().unwrap().config_pending
-    }
-
-    fn command(&mut self, command: AdapterCommand) -> Result<AdapterEgress, AdapterRuntimeError> {
-        if let AdapterCommand::ResolvePermission {
-            request_id: resolved_request_id,
-            decision,
-        } = command
-        {
-            self.shared
-                .0
-                .lock()
-                .unwrap()
-                .resolved_request_ids
-                .push(resolved_request_id.as_str().to_owned());
-            let request_id = ExternalId::new("request", "external-request")
-                .map_err(|_| AdapterRuntimeError::Frame)?;
-            let token = match decision {
-                sage_acp_protocol::permissions::PermissionDecision::Ask => {
-                    EgressToken::protocol_notification()
-                }
-                sage_acp_protocol::permissions::PermissionDecision::AllowOnce
-                | sage_acp_protocol::permissions::PermissionDecision::AllowAlways(_)
-                | sage_acp_protocol::permissions::PermissionDecision::Answer(_) => {
-                    EgressToken::permission_allow(request_id)
-                }
-                sage_acp_protocol::permissions::PermissionDecision::Deny(_) => {
-                    EgressToken::mandatory_deny(request_id, false)
-                }
+        .with_refusal_detail_fn(move || refusal_shared.0.lock().unwrap().refusal_detail.clone())
+        .with_defer_cancel(move || defer_shared.0.lock().unwrap().turn_unnamed)
+        .with_config_pending(move || config_shared.0.lock().unwrap().config_pending)
+        .on_command(move |next_request, command| {
+            if let AdapterCommand::ResolvePermission {
+                request_id: resolved_request_id,
+                decision,
+            } = command
+            {
+                cmd_shared
+                    .0
+                    .lock()
+                    .unwrap()
+                    .resolved_request_ids
+                    .push(resolved_request_id.as_str().to_owned());
+                let request_id = ExternalId::new("request", "external-request")
+                    .map_err(|_| AdapterRuntimeError::Frame)?;
+                let token = match decision {
+                    sage_acp_protocol::permissions::PermissionDecision::Ask => {
+                        EgressToken::protocol_notification()
+                    }
+                    sage_acp_protocol::permissions::PermissionDecision::AllowOnce
+                    | sage_acp_protocol::permissions::PermissionDecision::AllowAlways(_)
+                    | sage_acp_protocol::permissions::PermissionDecision::Answer(_) => {
+                        EgressToken::permission_allow(request_id)
+                    }
+                    sage_acp_protocol::permissions::PermissionDecision::Deny(_) => {
+                        EgressToken::mandatory_deny(request_id, false)
+                    }
+                };
+                cmd_shared.0.lock().unwrap().commands.push("permission");
+                return Ok(AdapterEgress::new(
+                    OutboundFrame::new(br#"{\"permission\":true}"#.to_vec())
+                        .map_err(|_| AdapterRuntimeError::Frame)?,
+                    token,
+                ));
+            }
+            let cancel = matches!(command, AdapterCommand::Cancel);
+            let name = if cancel { "cancel" } else { "command" };
+            cmd_shared.0.lock().unwrap().commands.push(name);
+            *next_request += 1;
+            let token = if cancel {
+                EgressToken::cancel_request(*next_request)
+            } else {
+                EgressToken::request(*next_request)
             };
-            self.shared.0.lock().unwrap().commands.push("permission");
-            return Ok(AdapterEgress::new(
-                OutboundFrame::new(br#"{\"permission\":true}"#.to_vec())
-                    .map_err(|_| AdapterRuntimeError::Frame)?,
+            Ok(AdapterEgress::new(
+                OutboundFrame::new(format!(r#"{{"id":{next_request}}}"#).into_bytes()).unwrap(),
                 token,
-            ));
-        }
-        let cancel = matches!(command, AdapterCommand::Cancel);
-        let name = if cancel { "cancel" } else { "command" };
-        self.shared.0.lock().unwrap().commands.push(name);
-        self.next_request += 1;
-        let token = if cancel {
-            EgressToken::cancel_request(self.next_request)
-        } else {
-            EgressToken::request(self.next_request)
-        };
-        Ok(AdapterEgress::new(
-            OutboundFrame::new(format!(r#"{{"id":{}}}"#, self.next_request).into_bytes()).unwrap(),
-            token,
-        ))
-    }
-
-    fn cancel_permission(
-        &mut self,
-        request_id: &SageServerRequestId,
-    ) -> Result<AdapterEgress, AdapterRuntimeError> {
-        self.shared.0.lock().unwrap().log.push("prepareCancel");
-        let external = ExternalId::new("permissionRequest", request_id.as_str())
-            .map_err(|_| AdapterRuntimeError::PermissionIntent)?;
-        let frame = OutboundFrame::new(
-            format!(
-                r#"{{"jsonrpc":"2.0","id":"{}","result":{{"outcome":{{"outcome":"cancelled"}}}}}}"#,
-                request_id.as_str()
+            ))
+        })
+        .on_cancel_permission(move |request_id| {
+            cancel_perm_shared.0.lock().unwrap().log.push("prepareCancel");
+            let external = ExternalId::new("permissionRequest", request_id.as_str())
+                .map_err(|_| AdapterRuntimeError::PermissionIntent)?;
+            let frame = OutboundFrame::new(
+                format!(
+                    r#"{{"jsonrpc":"2.0","id":"{}","result":{{"outcome":{{"outcome":"cancelled"}}}}}}"#,
+                    request_id.as_str()
+                )
+                .into_bytes(),
             )
-            .into_bytes(),
-        )
-        .map_err(|_| AdapterRuntimeError::Frame)?;
-        Ok(AdapterEgress::new(
-            frame,
-            EgressToken::permission_cancel(external),
-        ))
-    }
-
-    fn ingest(
-        &mut self,
-        _: &Frame,
-        _: &dyn ResourceMapper,
-    ) -> Result<AdapterBatch, AdapterRuntimeError> {
-        let mut state = self.shared.0.lock().unwrap();
-        if let Some(error) = state.ingest_error.take() {
-            return Err(error);
-        }
-        state
-            .batches
-            .pop_front()
-            .ok_or(AdapterRuntimeError::Operation)
-    }
-
-    fn adopt_turn(
-        &mut self,
-        _: RequiredText<512>,
-        _: &dyn ResourceMapper,
-    ) -> Result<AdapterBatch, AdapterRuntimeError> {
-        let mut state = self.shared.0.lock().unwrap();
-        state.log.push("adopt");
-        state
-            .batches
-            .pop_front()
-            .ok_or(AdapterRuntimeError::Operation)
-    }
-
-    fn decline_turn(&mut self) -> Result<Vec<AdapterEgress>, AdapterRuntimeError> {
-        self.shared.0.lock().unwrap().log.push("decline");
-        Ok(vec![AdapterEgress::new(
-            OutboundFrame::new(br#"{"interrupt":true}"#.to_vec()).unwrap(),
-            EgressToken::settling(),
-        )])
-    }
-
-    fn commit_mandatory_egress(&mut self, _: &EgressToken) -> Result<(), AdapterRuntimeError> {
-        self.shared.0.lock().unwrap().log.push("mandatory");
-        Ok(())
-    }
-
-    fn resolve_egress(
-        &mut self,
-        _: EgressToken,
-        resolution: EgressResolution,
-    ) -> Result<(), AdapterRuntimeError> {
-        self.shared.0.lock().unwrap().resolutions.push(resolution);
-        Ok(())
-    }
-    fn unfinished_replies(
-        &mut self,
-    ) -> Result<Vec<sage_acp_core::adapter::AdapterEvent>, AdapterRuntimeError> {
-        Ok(Vec::new())
-    }
-    fn held_batch(&mut self) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
-        Ok(None)
-    }
+            .map_err(|_| AdapterRuntimeError::Frame)?;
+            Ok(AdapterEgress::new(
+                frame,
+                EgressToken::permission_cancel(external),
+            ))
+        })
+        .on_ingest(move |_, _| {
+            let mut state = ingest_shared.0.lock().unwrap();
+            if let Some(error) = state.ingest_error.take() {
+                return Err(error);
+            }
+            state
+                .batches
+                .pop_front()
+                .ok_or(AdapterRuntimeError::Operation)
+        })
+        .on_adopt_turn(move |_, _| {
+            let mut state = adopt_shared.0.lock().unwrap();
+            state.log.push("adopt");
+            state
+                .batches
+                .pop_front()
+                .ok_or(AdapterRuntimeError::Operation)
+        })
+        .on_decline_turn(move || {
+            decline_shared.0.lock().unwrap().log.push("decline");
+            Ok(vec![AdapterEgress::new(
+                OutboundFrame::new(br#"{"interrupt":true}"#.to_vec()).unwrap(),
+                EgressToken::settling(),
+            )])
+        })
+        .on_commit_mandatory_egress(move |_| {
+            mandatory_shared.0.lock().unwrap().log.push("mandatory");
+            Ok(())
+        })
+        .on_resolve_egress(move |_, resolution| {
+            resolve_shared.0.lock().unwrap().resolutions.push(resolution);
+            Ok(())
+        })
 }
 
 struct FakeJournal {
@@ -2263,10 +2233,7 @@ fn pump_configured_for_scope(
         outcomes: Mutex::new(publisher_outcomes),
     });
     let pump = AdapterPump::with_queue(
-        FakeAdapter {
-            shared: shared.clone(),
-            next_request: 0,
-        },
+        fake_adapter(shared.clone()),
         FakeJournal {
             shared: shared.clone(),
             outcomes: journal_outcomes,
@@ -2488,11 +2455,7 @@ fn prompt_cmd(
     client_message_id: RequiredText<512>,
     access_mode: sage_acp_protocol::access_mode::SessionAccessMode,
 ) -> AdapterCommand {
-    AdapterCommand::Prompt {
-        prompt: Prompt::new("prompt", text).unwrap(),
-        client_message_id,
-        access_mode,
-    }
+    sage_acp_core::test_support::prompt_command(text, client_message_id.as_str(), access_mode)
 }
 
 fn message() -> RequiredText<512> {

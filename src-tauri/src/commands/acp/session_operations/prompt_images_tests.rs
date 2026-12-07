@@ -1,15 +1,13 @@
 use super::*;
 
 struct Store {
-    directory: std::path::PathBuf,
     database: sage_db::database::Database,
+    _directory: sage_test_support::temp_dir::TestTempDir,
 }
 
 impl Store {
     fn new() -> Self {
-        let directory =
-            std::env::temp_dir().join(format!("sage-prompt-images-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir(&directory).unwrap();
+        let directory = sage_test_support::temp_dir::TestTempDir::new("sage-prompt-images");
         let database = crate::database::open_database(&directory.join("sage.db")).unwrap();
         {
             let connection = database.connection();
@@ -19,8 +17,8 @@ impl Store {
             }
         }
         Self {
-            directory,
             database,
+            _directory: directory,
         }
     }
 
@@ -32,12 +30,6 @@ impl Store {
             chat,
             "screenshot.png",
         )
-    }
-}
-
-impl Drop for Store {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.directory);
     }
 }
 

@@ -11,18 +11,18 @@ struct Fixture {
     state: AppState,
     project: String,
     chat: String,
-    root: std::path::PathBuf,
     picks: std::path::PathBuf,
+    _root: sage_test_support::temp_dir::TestTempDir,
 }
 impl Fixture {
     fn new() -> Self {
-        let root = std::env::temp_dir().join(format!("sage-pick-{}", uuid::Uuid::new_v4()));
+        let root = sage_test_support::temp_dir::TestTempDir::new("sage-pick");
         let picks = root.join("picks");
         std::fs::create_dir_all(&picks).unwrap();
         std::fs::write(picks.join("shot.png"), STANDARD.decode(PNG_1X1).unwrap()).unwrap();
         std::fs::write(picks.join("notes.txt"), b"context").unwrap();
         let database = crate::database::open_database(&root.join("sage.db")).unwrap();
-        let project = database.create_project_with_chat(&root).unwrap().id;
+        let project = database.create_project_with_chat(root.path()).unwrap().id;
         let chat = database
             .bootstrap_snapshot()
             .unwrap()
@@ -32,8 +32,8 @@ impl Fixture {
             state: AppState::new(database),
             project,
             chat,
-            root,
             picks,
+            _root: root,
         }
     }
     async fn pick(&self, owner: serde_json::Value, images: bool) -> StagedPick {
@@ -72,7 +72,6 @@ impl Fixture {
 impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = self.state.acp.shutdown_blocking();
-        let _ = std::fs::remove_dir_all(&self.root);
     }
 }
 

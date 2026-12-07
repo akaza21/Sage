@@ -35,11 +35,11 @@ struct Launched<'a> {
     fork: bool,
 }
 
-struct Profile(std::path::PathBuf);
+struct Profile(sage_test_support::temp_dir::TestTempDir);
 
 impl Profile {
     fn new() -> Self {
-        let root = std::env::temp_dir().join(format!("sage-sdk-replay-{}", uuid::Uuid::new_v4()));
+        let root = sage_test_support::temp_dir::TestTempDir::new("sage-sdk-replay");
         std::fs::create_dir_all(root.join("project")).unwrap();
         Self(root)
     }
@@ -50,12 +50,6 @@ impl Profile {
 
     fn cwd(&self) -> std::path::PathBuf {
         self.0.join("project")
-    }
-}
-
-impl Drop for Profile {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

@@ -1,10 +1,6 @@
-use std::{
-    fs,
-    io::Write,
-    path::{Path, PathBuf},
-    time::Instant,
-};
+use std::{fs, io::Write, path::Path, time::Instant};
 
+use sage_test_support::temp_dir::TestTempDir as TempDir;
 use sage_workspace::{
     Workspace,
     path_index::{
@@ -20,26 +16,6 @@ use sage_workspace::{
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 use uuid::Uuid;
-
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(prefix: &str) -> Self {
-        let path = std::env::temp_dir().join(format!("{prefix}-{}", Uuid::new_v4()));
-        fs::create_dir_all(&path).expect("create temp directory");
-        Self(path)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 
 struct ProjectIndexGuard(String);
 

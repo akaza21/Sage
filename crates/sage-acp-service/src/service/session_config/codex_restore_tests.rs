@@ -4,15 +4,15 @@ use serde_json::{Value, json};
 
 use super::restore_tests::{option, owner, seed};
 use super::*;
-use crate::{bindings::runtime::NativeRuntime, transcript_quote::Prompt};
+use crate::bindings::runtime::NativeRuntime;
 use sage_acp_core::{
-    adapter::{AdapterCommand, EgressResolution, HarnessAdapter, ResourceMapper},
+    adapter::{AdapterCommand, EgressResolution, HarnessAdapter},
     config_channel::ConfigChannel,
     transport::{Frame, IncrementalFrameDecoder},
 };
 use sage_acp_protocol::{
     contract::{RequiredText, SageTurnId},
-    intent::{ExternalId, SafeResourceRef, UnavailableResourceReason},
+    intent::ExternalId,
     session_config::ConfigMutation,
 };
 use sage_acp_runtime::{
@@ -25,13 +25,7 @@ use sage_binding_codex::{
     test_identity::{MANAGED_CODEX_HOME, user_agent},
 };
 
-struct Mapper;
-
-impl ResourceMapper for Mapper {
-    fn map_existing(&self, _: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
-        Err(UnavailableResourceReason::Foreign)
-    }
-}
+use sage_acp_core::adapter::NoResources as Mapper;
 
 fn frame(value: &Value) -> Frame {
     let mut bytes = serde_json::to_vec(value).unwrap();
@@ -198,11 +192,11 @@ fn prompt(
     service.restore_session_config(owner).unwrap();
     send(
         &mut runtime.lock().unwrap(),
-        AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "continue").unwrap(),
-            client_message_id: RequiredText::new("client", client).unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        },
+        sage_acp_core::test_support::prompt_command(
+            "continue",
+            client,
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        ),
     )
 }
 

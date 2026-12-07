@@ -405,30 +405,28 @@ mod tests {
     use std::{fs, path::Path};
 
     use rusqlite::params;
-    use uuid::Uuid;
 
     use super::*;
     use sage_db::database::Database;
 
     struct Fixture {
-        folder: std::path::PathBuf,
         database: Database,
         project_id: String,
         root_id: String,
+        folder: sage_test_support::temp_dir::TestTempDir,
     }
 
     impl Fixture {
         fn new() -> Self {
-            let folder = std::env::temp_dir().join(format!("sage-restore-{}", Uuid::new_v4()));
-            fs::create_dir_all(&folder).unwrap();
+            let folder = sage_test_support::temp_dir::TestTempDir::new("sage-restore");
             fs::write(folder.join("main.rs"), "fn main() {}\n").unwrap();
             let database = crate::test_db::open_database(Path::new(":memory:")).unwrap();
-            let project = database.create_project_with_chat(&folder).unwrap();
+            let project = database.create_project_with_chat(folder.path()).unwrap();
             Self {
-                folder,
                 database,
                 project_id: project.id,
                 root_id: project.roots[0].id.clone(),
+                folder,
             }
         }
 
@@ -443,12 +441,6 @@ mod tests {
                     params![id, self.project_id, kind, metadata],
                 )
                 .unwrap();
-        }
-    }
-
-    impl Drop for Fixture {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.folder);
         }
     }
 

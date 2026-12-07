@@ -1,26 +1,18 @@
 use std::{fs, path::PathBuf};
 
-use uuid::Uuid;
+use sage_test_support::temp_dir::TestTempDir;
 
 use super::*;
 
-struct TempTree(PathBuf);
+struct TempTree(TestTempDir);
 
 impl TempTree {
     fn new() -> Self {
-        let path = std::env::temp_dir().join(format!("sage-resource-map-{}", Uuid::new_v4()));
-        fs::create_dir(&path).unwrap();
-        Self(path.canonicalize().unwrap())
+        Self(TestTempDir::new_canonical("sage-resource-map"))
     }
 
     fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempTree {
-    fn drop(&mut self) {
-        fs::remove_dir_all(&self.0).unwrap();
+        self.0.path()
     }
 }
 
@@ -39,7 +31,7 @@ fn native(path: &Path) -> String {
 fn diff_context_is_root_scoped_bounded_utf8_text() {
     let tree = TempTree::new();
     let path = tree.path().join("context.txt");
-    let mapper = NativeResourceMapper::new([root("root-one", tree.0.clone())]).unwrap();
+    let mapper = NativeResourceMapper::new([root("root-one", tree.path().to_path_buf())]).unwrap();
     let resource =
         SafeResourceRef::new(SageRootId::parse("root-one").unwrap(), "context.txt").unwrap();
     let exact = "é".repeat(sage_core::limits::DIFF_SIDE_BYTES_MAX / 2);

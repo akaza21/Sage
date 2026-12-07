@@ -5,14 +5,12 @@ use sage_acp_core::semantic_ingress::{
     SemanticIngressError, decode_capability_token, validate_metadata, validate_models,
 };
 use sage_acp_core::{
-    adapter::{AdapterEvent, AdapterModel, AdapterRuntimeError, HarnessAdapter, ResourceMapper},
+    adapter::{AdapterEvent, AdapterModel, AdapterRuntimeError, HarnessAdapter},
     transport::{Frame, IncrementalFrameDecoder, validate_structure},
 };
 use sage_acp_protocol::{
     contract::{RequiredText, RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId},
-    intent::{
-        CapabilitySnapshotV1, ExternalId, ModelId, SafeResourceRef, UnavailableResourceReason,
-    },
+    intent::{CapabilitySnapshotV1, ExternalId, ModelId},
 };
 use sage_acp_store::store::{CompleteActivationCommand, complete_activation};
 use sage_core::limits::LIMITS;
@@ -274,13 +272,4 @@ fn pending_capabilities() -> &'static str {
     r#"{"schemaVersion":1,"protocolVersion":"pending","newSession":false,"resumeSession":false,"loadSession":false,"closeSession":false,"prompt":false,"cancel":false,"nativeSessionFork":false,"activeTurnSteer":false,"childConversationProjection":false,"childTranscriptRead":false,"collaborationEventProjection":false,"multiRootExtensionSchemaId":null,"modelCount":0,"configCount":0}"#
 }
 
-struct Mapper;
-
-impl ResourceMapper for Mapper {
-    fn map_existing(
-        &self,
-        _absolute_path: &str,
-    ) -> Result<SafeResourceRef, UnavailableResourceReason> {
-        Err(UnavailableResourceReason::Unsupported)
-    }
-}
+use sage_acp_core::test_support::UnsupportedResources as Mapper;

@@ -63,33 +63,23 @@ fn is_reparse_point(path: &Path) -> Result<bool, PackageManifestError> {
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        fs,
-        path::{Path, PathBuf},
-    };
+    use std::{fs, path::Path};
 
     use super::declared_test_commands_for_project;
     use sage_acp_protocol::declared_test::CommandActivity;
     use sage_core::limits::PREVIEW_LIMITS;
 
-    struct TestDirectory(PathBuf);
+    struct TestDirectory(sage_test_support::temp_dir::TestTempDir);
 
     impl TestDirectory {
         fn new() -> Self {
-            let path =
-                std::env::temp_dir().join(format!("sage-declared-test-{}", uuid::Uuid::new_v4()));
-            fs::create_dir_all(&path).unwrap();
-            Self(path)
+            Self(sage_test_support::temp_dir::TestTempDir::new(
+                "sage-declared-test",
+            ))
         }
 
         fn path(&self) -> &Path {
-            &self.0
-        }
-    }
-
-    impl Drop for TestDirectory {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
+            self.0.path()
         }
     }
 

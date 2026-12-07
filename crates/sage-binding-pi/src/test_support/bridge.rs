@@ -12,11 +12,7 @@ pub fn bridge_writes(runtime: &PiRuntime) -> u8 {
 pub struct Journey {
     pub runtime: PiRuntime,
     pub root: std::path::PathBuf,
-}
-impl Drop for Journey {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
-    }
+    _guard: Option<Box<dyn std::any::Any + Send + Sync>>,
 }
 pub struct FileMapper(pub std::path::PathBuf);
 impl ResourceMapper for FileMapper {
@@ -35,23 +31,45 @@ impl ResourceMapper for FileMapper {
     }
 }
 impl Journey {
+    #[cfg(test)]
     pub fn new(mode: SessionAccessMode) -> Self {
         Self::with_bridge(mode, true)
     }
+    #[cfg(test)]
     pub fn with_bridge(mode: SessionAccessMode, bridge: bool) -> Self {
-        let root = std::env::temp_dir().join(format!("sage-pi-journey-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir(&root).unwrap();
+        let root = sage_test_support::temp_dir::TestTempDir::new("sage-pi-journey");
+        Self::with_bridge_in(root.path(), mode, bridge).with_guard(Box::new(root))
+    }
+    pub fn new_in(root: &std::path::Path, mode: SessionAccessMode) -> Self {
+        Self::with_bridge_in(root, mode, true)
+    }
+    pub fn with_bridge_in(root: &std::path::Path, mode: SessionAccessMode, bridge: bool) -> Self {
         let mut runtime = fixture_runtime(99);
         if bridge {
             runtime.enable_bridge(
-                sage_workspace::Workspace::open("project", "root-pi", &root).unwrap(),
+                sage_workspace::Workspace::open("project", "root-pi", root).unwrap(),
             );
             runtime.ingest(&frame(announcement()), &Mapper).unwrap();
         }
         ready(&mut runtime);
-        let mut journey = Self { runtime, root };
+        let mut journey = Self {
+            runtime,
+            root: root.to_path_buf(),
+            _guard: None,
+        };
         journey.turn("bridge-turn", mode);
         journey
+    }
+    pub fn from_parts(runtime: PiRuntime, root: std::path::PathBuf) -> Self {
+        Self {
+            runtime,
+            root,
+            _guard: None,
+        }
+    }
+    pub fn with_guard(mut self, guard: Box<dyn std::any::Any + Send + Sync>) -> Self {
+        self._guard = Some(guard);
+        self
     }
     pub fn turn(&mut self, client: &str, mode: SessionAccessMode) {
         let egress = self
@@ -96,7 +114,7 @@ impl Journey {
         )
     }
     pub fn dialog(&mut self, id: &str, title: &str, placeholder: &str) -> AdapterBatch {
-        self.runtime.ingest(&frame(json!({"type":"extension_ui_request", "method":"input","id":id,"title":title,"placeholder":placeholder})), &FileMapper(self.root.clone())).unwrap()
+        self.runtime.ingest(&frame(json!({"type":"extension_ui_request", "method":"input","id":id,"title":title,"placeholder":placeholder})), &FileMapper(self.root.to_path_buf())).unwrap()
     }
     pub fn allow(&mut self) {
         let egress = self

@@ -27,9 +27,9 @@ use sage_acp_store::store::{
 
 mod support;
 use support::{
-    Adapter, Authority, CancelSnapshot, CancelTransport, JournalCleanup, Mapper,
-    NoChildProcessControl, TempRoot, ThreadCleanup, cancel_snapshot, mailbox_deadline,
-    seed_project, wait_for_queued_control,
+    Authority, CancelSnapshot, CancelTransport, JournalCleanup, Mapper, NoChildProcessControl,
+    ThreadCleanup, cancel_adapter, cancel_snapshot, mailbox_deadline, seed_project,
+    wait_for_queued_control,
 };
 
 use super::super::{
@@ -49,16 +49,17 @@ pub struct CancelDispatchObservation {
 }
 
 pub fn observe_process_live_port_cancel_at_capacity(
+    root: &std::path::Path,
     messages: u64,
     bytes: u64,
     deadline_ms: u64,
 ) -> CancelDispatchObservation {
+    let root = root.to_path_buf();
     let wait_budget = Duration::from_secs(10);
     tokio::runtime::Runtime::new().unwrap().block_on(async move {
-        let root = TempRoot::new();
         let database =
             sage_acp_store::test_database::open_database(std::path::Path::new(":memory:")).unwrap();
-        let project_id = SageProjectId::parse(seed_project(&database, &root.0)).unwrap();
+        let project_id = SageProjectId::parse(seed_project(&database, &root)).unwrap();
         let chat_id = SageChatId::parse("chat-first-turn").unwrap();
         let now_millis = sage_core::time::now_millis();
         database
@@ -165,9 +166,7 @@ pub fn observe_process_live_port_cancel_at_capacity(
         let zero_checks = Arc::new(AtomicUsize::new(0));
         let completed = CompletedActivationDriverParts {
             parts: IdleActivationParts::new(
-                Adapter {
-                    cancel_count: Arc::clone(&cancel_count),
-                },
+                cancel_adapter(Arc::clone(&cancel_count)),
                 activation_journal,
                 Mapper,
                 ActivatedSession {

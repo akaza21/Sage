@@ -2,11 +2,7 @@
 
 use std::io::Cursor;
 
-use sage_acp_core::adapter::ResourceMapper;
-use sage_acp_protocol::{
-    contract::{RuntimeEpoch, SageAgentSessionId},
-    intent::{SafeResourceRef, UnavailableResourceReason},
-};
+use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId};
 use sage_binding_codex::{
     CodexAdapter, IncomingEvent, IngressDisposition,
     test_identity::{MANAGED_CODEX_HOME, user_agent},
@@ -14,13 +10,7 @@ use sage_binding_codex::{
 use sage_test_fixtures::{WireState, execute_with_io};
 use serde_json::json;
 
-struct NoCodexResources;
-
-impl ResourceMapper for NoCodexResources {
-    fn map_existing(&self, _: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
-        Err(UnavailableResourceReason::Foreign)
-    }
-}
+use sage_acp_core::adapter::NoResources as NoCodexResources;
 
 #[test]
 fn codex_adapter_projects_the_fixture_effort_catalog_page() {

@@ -1,7 +1,6 @@
-use std::{cell::Cell, fs, path::PathBuf};
+use std::{cell::Cell, fs};
 
 use rusqlite::params;
-use uuid::Uuid;
 
 use super::*;
 use crate::chat::lifecycle::create::ChatCreateStore;
@@ -11,24 +10,22 @@ use crate::workbench::persistence::store::WorkbenchStore;
 use sage_domain::chat::ProjectLayoutRequest;
 
 struct Fixture {
-    base: PathBuf,
     database: Database,
     settings: SettingsStore,
-
     updates: Cell<i64>,
+    base: sage_test_support::temp_dir::TestTempDir,
 }
 
 const SEEDED_UPDATE_BASE: i64 = 4_000_000_000_000;
 
 impl Fixture {
     fn new() -> Self {
-        let base = std::env::temp_dir().join(format!("sage-chat-read-state-{}", Uuid::new_v4()));
-        fs::create_dir_all(&base).unwrap();
+        let base = sage_test_support::temp_dir::TestTempDir::new("sage-chat-read-state");
         Self {
-            base,
             database: crate::test_db::open_database(std::path::Path::new(":memory:")).unwrap(),
             settings: SettingsStore::in_memory().unwrap(),
             updates: Cell::new(SEEDED_UPDATE_BASE),
+            base,
         }
     }
 
@@ -114,12 +111,6 @@ impl Fixture {
             },
         )
         .unwrap();
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.base);
     }
 }
 

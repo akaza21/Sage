@@ -5,18 +5,18 @@ use std::{
     io::Write,
     sync::mpsc::{self, Receiver},
     thread::JoinHandle,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 
 const WAIT: Duration = Duration::from_secs(2);
 
 struct WatchTest {
-    directory: PathBuf,
     path: PathBuf,
     cancelled: Arc<AtomicBool>,
     notices: Receiver<EditorExternalWatchKind>,
     completed: Receiver<std::io::Result<()>>,
     worker: Option<JoinHandle<()>>,
+    directory: sage_test_support::temp_dir::TestTempDir,
 }
 
 impl WatchTest {
@@ -25,16 +25,8 @@ impl WatchTest {
     }
 
     fn start_with_target(present: bool) -> Self {
-        let directory = std::env::temp_dir().join(format!(
-            "sage-editor-watch-unix-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos(),
-        ));
-        fs::create_dir(&directory).unwrap();
-        let directory = directory.canonicalize().unwrap();
+        let directory =
+            sage_test_support::temp_dir::TestTempDir::new_canonical("sage-editor-watch-unix");
         let path = directory.join("notes.md");
         fs::write(&path, "initial").unwrap();
         if !present {
@@ -59,12 +51,12 @@ impl WatchTest {
             completed.send(result).unwrap();
         });
         let test = Self {
-            directory,
             path,
             cancelled,
             notices: receive_notice,
             completed: receive_completion,
             worker: Some(worker),
+            directory,
         };
         receive_ready
             .recv_timeout(WAIT)
@@ -114,7 +106,6 @@ impl Drop for WatchTest {
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
-        let _ = fs::remove_dir_all(&self.directory);
     }
 }
 

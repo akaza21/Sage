@@ -86,19 +86,12 @@ pub fn write_test_executable(path: &Path, bytes: &[u8]) {
 mod tests {
     use super::*;
 
-    struct TempRoot(PathBuf);
-
-    impl Drop for TempRoot {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
+    struct TempRoot(sage_test_support::temp_dir::TestTempDir);
 
     fn temp(label: &str) -> TempRoot {
-        let root = sage_test_support::test_paths::temp_dir()
-            .join(format!("sage-custom-exe-{label}-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&root).expect("temp root");
-        TempRoot(root.canonicalize().expect("canonical root"))
+        TempRoot(sage_test_support::temp_dir::TestTempDir::new_canonical(
+            &format!("sage-custom-exe-{label}"),
+        ))
     }
 
     #[test]

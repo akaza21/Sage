@@ -1,12 +1,12 @@
 #![cfg(feature = "fixture")]
 
 use sage_acp_protocol::{
-    intent::{NormalizedPayload, SafeResourceRef, ToolCategory, UnavailableResourceReason},
+    intent::{NormalizedPayload, ToolCategory},
     lifecycle::{ItemLifecycle, ToolState},
 };
 use sage_binding_acp::{
     profile_for,
-    translator::{AdapterEvent, ResourceMapper, StandardAcpTranslator},
+    translator::{AdapterEvent, StandardAcpTranslator},
 };
 use sage_test_fixtures::replay_native;
 use serde_json::{Value, json};
@@ -14,13 +14,7 @@ use serde_json::{Value, json};
 const SESSION: &str = "fixture-persisted-session-1";
 const FORK: &str = "fixture-fork-session-1";
 
-struct NoFiles;
-
-impl ResourceMapper for NoFiles {
-    fn map_existing(&self, _: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
-        Err(UnavailableResourceReason::Foreign)
-    }
-}
+use sage_acp_core::adapter::NoResources as NoFiles;
 
 fn lines(requests: &[Value]) -> String {
     requests

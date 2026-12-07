@@ -110,34 +110,19 @@ pub(super) async fn prepare_fixture_environment(
     }
 }
 
-pub(super) struct TempRoot {
-    path: PathBuf,
-    armed: bool,
-}
+pub(super) struct TempRoot(sage_test_support::temp_dir::TestTempDir);
 
 impl TempRoot {
     pub(super) fn new(prefix: &str) -> Self {
-        Self {
-            path: std::env::temp_dir().join(format!("{prefix}-{}", uuid::Uuid::new_v4())),
-            armed: true,
-        }
+        Self(sage_test_support::temp_dir::TestTempDir::unique(prefix))
     }
 
     pub(super) fn path(&self) -> &Path {
-        &self.path
+        self.0.path()
     }
 
-    pub(super) fn remove(mut self) {
-        std::fs::remove_dir_all(&self.path).unwrap();
-        self.armed = false;
-    }
-}
-
-impl Drop for TempRoot {
-    fn drop(&mut self) {
-        if self.armed {
-            let _ = std::fs::remove_dir_all(&self.path);
-        }
+    pub(super) fn remove(self) {
+        self.0.remove().unwrap();
     }
 }
 

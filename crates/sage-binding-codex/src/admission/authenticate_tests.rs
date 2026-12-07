@@ -115,12 +115,7 @@ fn journey_fixture_entrypoint(source: &std::path::Path) -> (EntrypointIdentity, 
 
 #[test]
 fn journey_bindings_keep_admitted_fixture_bytes_after_source_replacement() {
-    let parent = std::env::temp_dir().join(format!(
-        "sage-codex-journey-source-{}",
-        uuid::Uuid::new_v4()
-    ));
-    std::fs::create_dir(&parent).unwrap();
-    let _source_cleanup = TestCleanup(vec![parent.clone()]);
+    let parent = sage_test_support::temp_dir::TestTempDir::new("sage-codex-journey-source");
     let source = parent.join("fixture.exe");
     std::fs::copy(std::env::current_exe().unwrap(), &source).unwrap();
 

@@ -146,25 +146,16 @@ fn deferred_native_control_case_cannot_be_claimed_by_the_foundation_fixture() {
 fn fixture_adapter_requires_written_prompt_and_emits_one_bounded_text_lifecycle() {
     use crate::fixture::adapter::FixtureAdapter;
     use sage_acp_core::{
-        adapter::{AdapterCommand, AdapterEvent, EgressResolution, HarnessAdapter, ResourceMapper},
-        prompt::Prompt,
+        adapter::{AdapterEvent, EgressResolution, HarnessAdapter},
         transport::IncrementalFrameDecoder,
     };
     use sage_acp_protocol::{
-        contract::{RequiredText, RuntimeEpoch, SageAgentSessionId},
-        intent::{ExternalId, SafeResourceRef, UnavailableResourceReason},
+        contract::{RuntimeEpoch, SageAgentSessionId},
+        intent::ExternalId,
         lifecycle::{ItemLifecycle, TurnState},
     };
 
-    struct Mapper;
-    impl ResourceMapper for Mapper {
-        fn map_existing(
-            &self,
-            _absolute_path: &str,
-        ) -> Result<SafeResourceRef, UnavailableResourceReason> {
-            Err(UnavailableResourceReason::Unsupported)
-        }
-    }
+    use sage_acp_core::test_support::UnsupportedResources as Mapper;
 
     fn frame(shape: &str) -> sage_acp_core::transport::Frame {
         let bytes =
@@ -183,11 +174,11 @@ fn fixture_adapter_requires_written_prompt_and_emits_one_bounded_text_lifecycle(
     )
     .unwrap();
     let egress = adapter
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "read only").unwrap(),
-            client_message_id: RequiredText::new("message", "message-1").unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        })
+        .command(sage_acp_core::test_support::prompt_command(
+            "read only",
+            "message-1",
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        ))
         .unwrap();
     assert!(matches!(
         adapter.ingest(&frame("textStart"), &Mapper),

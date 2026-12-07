@@ -17,17 +17,17 @@ use crate::{
 use sage_acp_core::{
     adapter::{
         AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, AdapterIdentity,
-        AdapterRuntimeError, EgressResolution, EgressToken, HarnessAdapter, ResourceMapper,
+        AdapterRuntimeError, EgressResolution, EgressToken,
     },
     process::TreeExit,
-    transport::{Frame, FrameWriteOutcome, OutboundFrame},
+    transport::{FrameWriteOutcome, OutboundFrame},
 };
 use sage_acp_protocol::{
     contract::{
         ProjectionRevision, RequiredText, RuntimeEpoch, SafeText, SageAgentSessionId, SageChatId,
         SageProjectId, SageServerRequestId, SageTurnId,
     },
-    intent::{CapabilitySnapshotV1, ExternalId, NormalizedPayload, SafeResourceRef},
+    intent::{ExternalId, NormalizedPayload},
     lifecycle::{DeliveryState, ItemLifecycle, ServerRequestState, TurnState},
     permissions::PermissionDecision,
     scheduler::RuntimeOwner,
@@ -61,169 +61,136 @@ struct SharedState {
 #[derive(Clone)]
 struct Shared(Arc<Mutex<SharedState>>);
 
-struct FakeAdapter {
-    shared: Shared,
-    next_request: u64,
-}
+type FakeAdapter = sage_acp_core::test_support::ScriptedAdapter;
 
-impl HarnessAdapter for FakeAdapter {
-    fn capabilities(&self) -> Option<CapabilitySnapshotV1> {
-        None
-    }
-
-    fn defer_cancel(&mut self) -> bool {
-        self.shared.0.lock().expect("shared").turn_unnamed
-    }
-
-    fn command(&mut self, command: AdapterCommand) -> Result<AdapterEgress, AdapterRuntimeError> {
-        if let Some(error) = self.shared.0.lock().expect("shared").command_error.take() {
-            return Err(error);
-        }
-        if let AdapterCommand::ResolvePermission {
-            request_id,
-            decision,
-        } = command
-        {
-            self.shared
+fn fake_adapter(shared: Shared) -> FakeAdapter {
+    let defer_shared = shared.clone();
+    let cmd_shared = shared.clone();
+    let cancel_perm_shared = shared.clone();
+    let ingest_shared = shared.clone();
+    let delivered_shared = shared.clone();
+    let resolve_shared = shared;
+    FakeAdapter::new()
+        .with_defer_cancel(move || defer_shared.0.lock().expect("shared").turn_unnamed)
+        .on_command(move |next_request, command| {
+            if let Some(error) = cmd_shared.0.lock().expect("shared").command_error.take() {
+                return Err(error);
+            }
+            if let AdapterCommand::ResolvePermission {
+                request_id,
+                decision,
+            } = command
+            {
+                cmd_shared
+                    .0
+                    .lock()
+                    .expect("shared")
+                    .commands
+                    .push("permission");
+                let external = ExternalId::new("permissionRequest", request_id.as_str())
+                    .map_err(|_| AdapterRuntimeError::Frame)?;
+                let token = match decision {
+                    PermissionDecision::Ask => EgressToken::protocol_notification(),
+                    PermissionDecision::AllowOnce
+                    | PermissionDecision::AllowAlways(_)
+                    | PermissionDecision::Answer(_) => EgressToken::permission_allow(external),
+                    PermissionDecision::Deny(_) => EgressToken::mandatory_deny(external, false),
+                };
+                return Ok(AdapterEgress::new(
+                    OutboundFrame::new(br#"{"permission":true}"#.to_vec())
+                        .map_err(|_| AdapterRuntimeError::Frame)?,
+                    token,
+                ));
+            }
+            let cancel = matches!(command, AdapterCommand::Cancel);
+            let prompt = matches!(command, AdapterCommand::Prompt { .. });
+            cmd_shared
                 .0
                 .lock()
                 .expect("shared")
                 .commands
-                .push("permission");
-            let external = ExternalId::new("permissionRequest", request_id.as_str())
-                .map_err(|_| AdapterRuntimeError::Frame)?;
-            let token = match decision {
-                PermissionDecision::Ask => EgressToken::protocol_notification(),
-                PermissionDecision::AllowOnce
-                | PermissionDecision::AllowAlways(_)
-                | PermissionDecision::Answer(_) => EgressToken::permission_allow(external),
-                PermissionDecision::Deny(_) => EgressToken::mandatory_deny(external, false),
-            };
-            return Ok(AdapterEgress::new(
-                OutboundFrame::new(br#"{"permission":true}"#.to_vec())
-                    .map_err(|_| AdapterRuntimeError::Frame)?,
-                token,
-            ));
-        }
-        let cancel = matches!(command, AdapterCommand::Cancel);
-        let prompt = matches!(command, AdapterCommand::Prompt { .. });
-        self.shared
-            .0
-            .lock()
-            .expect("shared")
-            .commands
-            .push(if cancel {
-                "cancel"
-            } else if prompt {
-                "prompt"
+                .push(if cancel {
+                    "cancel"
+                } else if prompt {
+                    "prompt"
+                } else {
+                    "command"
+                });
+            *next_request += 1;
+            let token = if cancel {
+                EgressToken::cancel_request(*next_request)
             } else {
-                "command"
-            });
-        self.next_request += 1;
-        let token = if cancel {
-            EgressToken::cancel_request(self.next_request)
-        } else {
-            EgressToken::request(self.next_request)
-        };
-        Ok(AdapterEgress::new(
-            OutboundFrame::new(format!(r#"{{"id":{}}}"#, self.next_request).into_bytes())
-                .expect("frame"),
-            token,
-        ))
-    }
-
-    fn cancel_permission(
-        &mut self,
-        request_id: &SageServerRequestId,
-    ) -> Result<AdapterEgress, AdapterRuntimeError> {
-        self.shared
-            .0
-            .lock()
-            .expect("shared")
-            .commands
-            .push("cancelPermission");
-        let external = ExternalId::new("permissionRequest", request_id.as_str())
-            .map_err(|_| AdapterRuntimeError::PermissionIntent)?;
-        Ok(AdapterEgress::new(
-            OutboundFrame::new(
-                format!(
-                    r#"{{"id":"{}","result":{{"outcome":{{"outcome":"cancelled"}}}}}}"#,
-                    request_id.as_str()
+                EgressToken::request(*next_request)
+            };
+            Ok(AdapterEgress::new(
+                OutboundFrame::new(format!(r#"{{"id":{next_request}}}"#).into_bytes())
+                    .expect("frame"),
+                token,
+            ))
+        })
+        .on_cancel_permission(move |request_id| {
+            cancel_perm_shared
+                .0
+                .lock()
+                .expect("shared")
+                .commands
+                .push("cancelPermission");
+            let external = ExternalId::new("permissionRequest", request_id.as_str())
+                .map_err(|_| AdapterRuntimeError::PermissionIntent)?;
+            Ok(AdapterEgress::new(
+                OutboundFrame::new(
+                    format!(
+                        r#"{{"id":"{}","result":{{"outcome":{{"outcome":"cancelled"}}}}}}"#,
+                        request_id.as_str()
+                    )
+                    .into_bytes(),
                 )
-                .into_bytes(),
-            )
-            .map_err(|_| AdapterRuntimeError::Frame)?,
-            EgressToken::permission_cancel(external),
-        ))
-    }
-
-    fn ingest(
-        &mut self,
-        _: &Frame,
-        _: &dyn ResourceMapper,
-    ) -> Result<AdapterBatch, AdapterRuntimeError> {
-        let mut state = self.shared.0.lock().expect("shared");
-        if let Some(outcome) = state.ingest_outcomes.pop_front() {
-            outcome?;
-        }
-        if state.rejected_ingests > 0 {
-            state.rejected_ingests -= 1;
-            return Err(AdapterRuntimeError::ConfigMutationRejected);
-        }
-        if let Some(error) = state.ingest_error.take() {
-            return Err(error);
-        }
-        let worker_observation = state.worker_observation.take();
-        let batch = state
-            .batches
-            .pop_front()
-            .ok_or(AdapterRuntimeError::Operation);
-        drop(state);
-        if let Some(mailbox) = worker_observation {
-            let response = mailbox
-                .submit_worker(WorkerCommand::ObserveSend {
-                    owner: owner(),
-                    turn_id: turn("one"),
-                    observation: SendObservation::CompleteBytes,
-                })
-                .ok();
-            self.shared.0.lock().expect("shared").worker_response = response;
-        }
-        batch
-    }
-
-    fn answers_delivered(
-        &mut self,
-        _: &dyn ResourceMapper,
-    ) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
-        Ok(self.shared.0.lock().expect("shared").delivered.take())
-    }
-
-    fn commit_mandatory_egress(&mut self, _: &EgressToken) -> Result<(), AdapterRuntimeError> {
-        Ok(())
-    }
-
-    fn resolve_egress(
-        &mut self,
-        _: EgressToken,
-        resolution: EgressResolution,
-    ) -> Result<(), AdapterRuntimeError> {
-        self.shared
-            .0
-            .lock()
-            .expect("shared")
-            .resolutions
-            .push(resolution);
-        Ok(())
-    }
-    fn unfinished_replies(
-        &mut self,
-    ) -> Result<Vec<sage_acp_core::adapter::AdapterEvent>, AdapterRuntimeError> {
-        Ok(Vec::new())
-    }
-    fn held_batch(&mut self) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
-        Ok(None)
-    }
+                .map_err(|_| AdapterRuntimeError::Frame)?,
+                EgressToken::permission_cancel(external),
+            ))
+        })
+        .on_ingest(move |_, _| {
+            let mut state = ingest_shared.0.lock().expect("shared");
+            if let Some(outcome) = state.ingest_outcomes.pop_front() {
+                outcome?;
+            }
+            if state.rejected_ingests > 0 {
+                state.rejected_ingests -= 1;
+                return Err(AdapterRuntimeError::ConfigMutationRejected);
+            }
+            if let Some(error) = state.ingest_error.take() {
+                return Err(error);
+            }
+            let worker_observation = state.worker_observation.take();
+            let batch = state
+                .batches
+                .pop_front()
+                .ok_or(AdapterRuntimeError::Operation);
+            drop(state);
+            if let Some(mailbox) = worker_observation {
+                let response = mailbox
+                    .submit_worker(WorkerCommand::ObserveSend {
+                        owner: owner(),
+                        turn_id: turn("one"),
+                        observation: SendObservation::CompleteBytes,
+                    })
+                    .ok();
+                ingest_shared.0.lock().expect("shared").worker_response = response;
+            }
+            batch
+        })
+        .on_answers_delivered(move |_| {
+            Ok(delivered_shared.0.lock().expect("shared").delivered.take())
+        })
+        .on_resolve_egress(move |_, resolution| {
+            resolve_shared
+                .0
+                .lock()
+                .expect("shared")
+                .resolutions
+                .push(resolution);
+            Ok(())
+        })
 }
 
 struct FakeJournal {
@@ -311,16 +278,7 @@ impl ProjectionPublisher for FakePublisher {
     }
 }
 
-struct Mapper;
-
-impl ResourceMapper for Mapper {
-    fn map_existing(
-        &self,
-        _: &str,
-    ) -> Result<SafeResourceRef, sage_acp_protocol::intent::UnavailableResourceReason> {
-        Err(sage_acp_protocol::intent::UnavailableResourceReason::Unsupported)
-    }
-}
+use sage_acp_core::test_support::UnsupportedResources as Mapper;
 
 #[derive(Default)]
 struct FakeTransport {
@@ -441,10 +399,7 @@ fn build_driver(
         ..SharedState::default()
     })));
     let pump = AdapterPump::new(
-        FakeAdapter {
-            shared: shared.clone(),
-            next_request: 0,
-        },
+        fake_adapter(shared.clone()),
         FakeJournal {
             shared: shared.clone(),
             next_revision: 0,

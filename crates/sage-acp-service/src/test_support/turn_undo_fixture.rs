@@ -16,16 +16,10 @@ pub const CAPABILITIES: &str = r#"{"schemaVersion":1,"protocolVersion":"pending"
 const DIGEST: &str = "c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2";
 
 pub struct Fixture {
-    pub root: std::path::PathBuf,
     pub database: Database,
     pub project: SageProjectId,
     pub chat: SageChatId,
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
-    }
+    pub root: sage_test_support::temp_dir::TestTempDir,
 }
 
 impl Default for Fixture {
@@ -44,10 +38,9 @@ impl Fixture {
     }
 
     pub fn with_thread(binding: &str, external: &str, capabilities: &str) -> Self {
-        let root = std::env::temp_dir().join(format!("sage-undo-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&root).unwrap();
+        let root = sage_test_support::temp_dir::TestTempDir::new("sage-undo");
         let database = super::open_database(&root.join("sage.db")).unwrap();
-        database.create_project_with_chat(&root).unwrap();
+        database.create_project_with_chat(root.path()).unwrap();
         let snapshot = database.bootstrap_snapshot().unwrap();
         let project = snapshot.project.as_ref().unwrap().id.clone();
         let chat = snapshot.active_tab_id.clone().unwrap();

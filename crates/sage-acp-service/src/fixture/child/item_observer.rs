@@ -1,13 +1,13 @@
 use serde_json::{Value, json};
 
-use crate::{fixture::adapter::FixtureAdapter, transcript_quote::Prompt};
+use crate::fixture::adapter::FixtureAdapter;
 use sage_acp_core::{
-    adapter::{AdapterCommand, AdapterEvent, EgressResolution, HarnessAdapter, ResourceMapper},
+    adapter::{AdapterEvent, EgressResolution, HarnessAdapter},
     transport::{Frame, IncrementalFrameDecoder, validate_structure},
 };
 use sage_acp_protocol::{
-    contract::{RequiredText, RuntimeEpoch, SageAgentSessionId},
-    intent::{ExternalId, SafeResourceRef, UnavailableResourceReason},
+    contract::{RuntimeEpoch, SageAgentSessionId},
+    intent::ExternalId,
     lifecycle::{ItemLifecycle, ToolState},
 };
 
@@ -72,11 +72,11 @@ fn ready_adapter() -> FixtureAdapter {
     )
     .unwrap();
     let egress = adapter
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "read only").unwrap(),
-            client_message_id: RequiredText::new("message", "message-1").unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        })
+        .command(sage_acp_core::test_support::prompt_command(
+            "read only",
+            "message-1",
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        ))
         .unwrap();
     adapter
         .resolve_egress(egress.token().clone(), EgressResolution::Queued)
@@ -106,13 +106,4 @@ pub(super) fn decode(bytes: &[u8]) -> Vec<Frame> {
     frames
 }
 
-struct Mapper;
-
-impl ResourceMapper for Mapper {
-    fn map_existing(
-        &self,
-        _absolute_path: &str,
-    ) -> Result<SafeResourceRef, UnavailableResourceReason> {
-        Err(UnavailableResourceReason::Unsupported)
-    }
-}
+use sage_acp_core::test_support::UnsupportedResources as Mapper;

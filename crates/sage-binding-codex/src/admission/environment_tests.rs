@@ -110,19 +110,24 @@ impl super::CodexBindingRegistration {
 }
 
 #[cfg(all(test, windows))]
-struct Executable(PathBuf);
+struct Executable {
+    path: PathBuf,
+    _directory: sage_test_support::temp_dir::TestTempDir,
+}
 
 #[cfg(all(test, windows))]
 impl Executable {
     fn new() -> Self {
-        let directory =
-            std::env::temp_dir().join(format!("sage-admission-{}", uuid::Uuid::new_v4()));
+        let directory = sage_test_support::temp_dir::TestTempDir::new("sage-admission");
         let package = directory.join("node_modules/@openai/codex");
         std::fs::create_dir_all(&package).unwrap();
         std::fs::write(package.join("package.json"), br#"{"name":"@openai/codex"}"#).unwrap();
         let path = directory.join("codex.cmd");
         std::fs::write(&path, b"@echo off\r\n").unwrap();
-        Self(path)
+        Self {
+            path,
+            _directory: directory,
+        }
     }
 
     fn admit(
@@ -130,17 +135,10 @@ impl Executable {
         inputs: Arc<TestLaunchInputs>,
     ) -> Result<AdmittedCodexBinding, CodexAdmissionUnavailable> {
         AdmittedCodexBinding::admit_observed_with_inputs(
-            self.0.clone(),
+            self.path.clone(),
             crate::test_identity::version_line("codex"),
             inputs,
         )
-    }
-}
-
-#[cfg(all(test, windows))]
-impl Drop for Executable {
-    fn drop(&mut self) {
-        std::fs::remove_dir_all(self.0.parent().unwrap()).unwrap();
     }
 }
 

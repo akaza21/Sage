@@ -1,25 +1,11 @@
 use std::sync::atomic::{AtomicI64, Ordering};
 
-use sage_acp_core::adapter::ResourceMapper;
-use sage_acp_protocol::{
-    contract::RequiredText,
-    intent::{ExternalId, SafeResourceRef, UnavailableResourceReason},
-    scheduler::RuntimeOwner,
-};
+use sage_acp_protocol::{contract::RequiredText, intent::ExternalId, scheduler::RuntimeOwner};
 use sage_acp_runtime::{ActiveTurnIntent, DriverClock, PumpIntent};
 
 use super::permission_store_fixture::{BINDING_DIGEST, PermissionStoreFixture};
 
-pub(in crate::fixture) struct FixtureMapper;
-
-impl ResourceMapper for FixtureMapper {
-    fn map_existing(
-        &self,
-        _absolute_path: &str,
-    ) -> Result<SafeResourceRef, UnavailableResourceReason> {
-        Err(UnavailableResourceReason::Unsupported)
-    }
-}
+pub(in crate::fixture) use sage_acp_core::test_support::UnsupportedResources as FixtureMapper;
 
 pub(in crate::fixture) struct FixtureClock(AtomicI64);
 

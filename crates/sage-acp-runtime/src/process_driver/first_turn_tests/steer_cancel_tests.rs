@@ -27,13 +27,7 @@ fn queued_steer_overtaken_by_cancel_never_writes() {
         let zero_checks = Arc::new(AtomicUsize::new(0));
         let completed = CompletedActivationDriverParts {
             parts: IdleActivationParts::new(
-                Adapter {
-                    cancel_count: Arc::new(AtomicUsize::new(0)),
-                    final_stdout: None,
-                    config_pending: false,
-                    usage_read_pending: false,
-                    harness_session: None,
-                },
+                first_turn_adapter(Arc::new(AtomicUsize::new(0)), None, None),
                 activation_journal,
                 Mapper,
                 ActivatedSession {
