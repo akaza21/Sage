@@ -177,6 +177,17 @@ export interface ModelOption {
   effortLevels?: readonly string[];
 }
 
+export function preferredModelId(
+  models: ModelOption[] | null,
+  previousModelId: string | null,
+): string | null {
+  return !models?.length
+    ? null
+    : previousModelId && models.some((model) => model.id === previousModelId)
+      ? previousModelId
+      : (models.find((model) => model.isDefault)?.id ?? models[0].id);
+}
+
 /** Presentation-only mark selection; never selects protocol behavior. */
 export function harnessIconKind(
   name: string | null | undefined,

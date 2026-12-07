@@ -15,7 +15,7 @@ import {
   hasChatSearchFolderRequest,
   requestChatSearchInFolder,
 } from "../features/chatSearch/chatSearchScope";
-import { useAgentSettingsState } from "../features/settings/agentSettingsState";
+import { useAgentSettingsState } from "../shared/state/agentSettingsState";
 import { NewChatDraftSurface } from "../features/chat/NewChatDraftSurface";
 import { LeftSidebar } from "./LeftSidebar";
 import { MAX_AGENT_RAIL_PROJECT_PREVIEW_CHATS } from "./agentChatRail";

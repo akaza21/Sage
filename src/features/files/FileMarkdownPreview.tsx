@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { MermaidFigureBoundary } from "../chat/acp/MermaidFigureBoundary";
+import { WorkbenchMermaidFigure } from "../../shared/state/workbenchSlots";
 import type { CodeSpan } from "./CodeMirrorEditorRuntime";
 import { editorLanguageForPath, type EditorLanguage } from "./editorLanguage";
 import { renderMarkdownPreview } from "./markdownPreview";
@@ -91,7 +91,7 @@ export function FileMarkdownPreview({
           document={document}
           renderCode={(block) =>
             block.language.toLowerCase() === "mermaid" ? (
-              <MermaidFigureBoundary source={block.text} />
+              <WorkbenchMermaidFigure source={block.text} />
             ) : (
               <HighlightedCodeFence
                 language={block.language}
@@ -101,7 +101,7 @@ export function FileMarkdownPreview({
           }
         />
       ) : (
-        <MermaidFigureBoundary source={source} />
+        <WorkbenchMermaidFigure source={source} />
       )}
       {document?.sourceLimitExceeded || document?.truncated ? (
         <p>Preview truncated</p>

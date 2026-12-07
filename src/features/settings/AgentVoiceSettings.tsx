@@ -2,17 +2,15 @@ import { useEffect, useState } from "react";
 import { invokeNative, isTauriRuntime } from "../../ports/nativeInvoke";
 import { usesMetaModifier } from "../../ui/shortcutLabel";
 import { SettingsRow } from "./SettingsRow";
-import { loadVoiceRuntime } from "../chat/voice/voiceRuntimeLoader";
-import {
-  useVoiceStatusStore,
-  type VoicePreferences,
-} from "../chat/voice/voiceStatusStore";
 import {
   cancelVoiceModelDownload,
   ensureVoiceDownloadListener,
   formatBytesCompact,
+  loadVoiceRuntime,
   startVoiceModelDownload,
-} from "../chat/voice/voiceDownloadActions";
+  useVoiceStatusStore,
+  type VoicePreferences,
+} from "../chat";
 import "./agent-voice-settings.css";
 import { loadNativeListen } from "../../ports/nativeEvents";
 

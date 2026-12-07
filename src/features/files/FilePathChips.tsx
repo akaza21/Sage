@@ -1,31 +1,6 @@
 import { ChevronRight } from "../../ui/leanIcons";
 import { FileKindIcon } from "./FileKindIcon";
 
-const MAX_BREADCRUMB_PATH_LENGTH = 4096;
-const MAX_BREADCRUMB_SEGMENTS = 6;
-
-type Segment = [label: string, relativePath: string | null];
-
-function fileBreadcrumbSegments(path: string, projectName?: string): Segment[] {
-  if (!path || path.length > MAX_BREADCRUMB_PATH_LENGTH) return [];
-  const parts = path.split(/[\\/]/).filter(Boolean);
-  if (!parts.length) return [];
-  const entries: Segment[] = parts.map((name, i) => [
-    name,
-    i === parts.length - 1 ? null : parts.slice(0, i + 1).join("/"),
-  ]);
-  const full: Segment[] = projectName
-    ? [[projectName, ""], ...entries]
-    : entries;
-  if (full.length <= MAX_BREADCRUMB_SEGMENTS) return full;
-  const head = projectName ? full.slice(0, 2) : full.slice(0, 1);
-  return [
-    ...head,
-    ["…", null],
-    ...entries.slice(-(MAX_BREADCRUMB_SEGMENTS - head.length - 1)),
-  ];
-}
-
 export function FilePathChips({
   path,
   projectName,
@@ -35,17 +10,34 @@ export function FilePathChips({
   projectName?: string;
   onSelectFolder?: (folderRelativePath: string) => void;
 }) {
-  const segments = fileBreadcrumbSegments(path, projectName);
-  if (!segments.length)
+  const parts =
+    path && path.length <= 4096 ? path.split(/[\\/]/).filter(Boolean) : [];
+  if (!parts.length)
     return <span className="file-breadcrumb__empty">{path}</span>;
+  const entries: [string, string | null][] = parts.map((name, i) => [
+    name,
+    i === parts.length - 1 ? null : parts.slice(0, i + 1).join("/"),
+  ]);
+  const full: [string, string | null][] = projectName
+    ? [[projectName, ""], ...entries]
+    : entries;
+  const head = full.slice(0, projectName ? 2 : 1);
+  const segments =
+    full.length <= 6
+      ? full
+      : [
+          ...head,
+          ["…", null] as [string, null],
+          ...entries.slice(-(5 - head.length)),
+        ];
   return (
     <nav className="file-breadcrumb" aria-label="File path">
       {segments.map(([label, folderPath], index) => {
         const last = index === segments.length - 1;
         return (
           <span className="file-breadcrumb__item" key={`${index}:${label}`}>
-            {index > 0 ? <ChevronRight size={12} aria-hidden="true" /> : null}
-            {last ? <FileKindIcon path={path} size={14} /> : null}
+            {index > 0 && <ChevronRight size={12} aria-hidden="true" />}
+            {last && <FileKindIcon path={path} size={14} />}
             {!last && folderPath !== null && onSelectFolder ? (
               <button
                 className="file-breadcrumb__button"

@@ -71,7 +71,7 @@ import {
   useAgentArtifactFollowStore,
 } from "../app/agentArtifactFollowStore";
 import { clearAgentChatOwner, pinAgentChatOwner } from "../app/agentChatOwner";
-import { createBrowserSlice } from "../app/browserSlice";
+import { createBrowserSlice } from "../features/browser/state/browserSlice";
 import { useWorkbenchStore } from "../app/store";
 import { useTerminalDockStore } from "../app/terminalDockStore";
 import { useSubagentPaneStore } from "../app/subagentPaneStore";

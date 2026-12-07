@@ -17,7 +17,7 @@ import {
   matchesPlatformChord,
 } from "../../domain/keymapRegistry";
 import { usesMetaModifier } from "../../ui/shortcutLabel";
-import { FileKindIcon } from "../files/FileKindIcon";
+import { WorkbenchFileKindIcon as FileKindIcon } from "../../shared/state/workbenchSlots";
 import type * as PaletteCommandsModule from "./paletteCommands";
 import type { PaletteCommand } from "./paletteCommands";
 import { queryQuickOpen } from "./quickOpenGateway";

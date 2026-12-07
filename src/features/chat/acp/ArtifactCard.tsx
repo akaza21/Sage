@@ -7,12 +7,12 @@ import {
 } from "../../../ui/leanIcons";
 import { SquareArrowOutUpRight, Workflow } from "../../../ui/leanIconNodesLazy";
 import { openAgentPaneView } from "../../../shared/state/agentPaneViewOpen";
-import { submitPromptToChat } from "../../artifacts/artifactActions";
+import { submitPromptToChat } from "../../artifacts";
 import type {
   ArtifactLiveQueryDetail,
   ArtifactLiveState,
-} from "../../artifacts/artifactLiveTypes";
-import type { ArtifactKind, ArtifactSummary } from "../../artifacts/types";
+} from "../../artifacts";
+import type { ArtifactKind, ArtifactSummary } from "../../artifacts";
 import "./artifact-card.css";
 
 const KIND_META: Record<

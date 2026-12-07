@@ -1,4 +1,4 @@
-import { projectNewChatDraft } from "./newChatDraftSlice";
+import { projectNewChatDraft } from "./newChatDraftState";
 import type { StoreApi } from "zustand";
 
 import { childResource } from "../domain/resourceIdentity";

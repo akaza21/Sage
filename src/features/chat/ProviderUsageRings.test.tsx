@@ -9,7 +9,7 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, expect, it } from "vitest";
 import { useWorkbenchStore } from "../../app/store";
 import type { HarnessDefinition } from "../../domain/harness";
-import { useAgentSettingsState } from "../settings/agentSettingsState";
+import { useAgentSettingsState } from "../../shared/state/agentSettingsState";
 import { resetHarnessSignInForTest } from "../harness/harnessSignIn";
 import { AgentIconRail } from "../../workbench/AgentIconRail";
 import { ProviderUsageRings } from "./ProviderUsageRings";

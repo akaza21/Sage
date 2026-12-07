@@ -1,15 +1,17 @@
 import { useEffect, useState } from "react";
 
 import { acpProjectionStoreFor } from "../../../app/acpProjectionRegistry";
-import type * as AgentDiffAdmission from "../../../app/agentDiffAdmission";
 import { useWorkbenchStore } from "../../../app/store";
 import type { AgentDiffRef } from "../../../domain/agentDiff";
 import { SAVED_EDIT_UNAVAILABLE } from "../../../domain/agentDiffIdentity";
 import { errorMessage } from "../../../domain/errors";
 import type { FileDiff, ResourceRef } from "../../../domain/workbench";
 import { sameResource } from "../../../domain/resourceIdentity";
-import { snapshotFileDiff } from "../../diff/snapshotDiff";
-import { DiffHunks } from "../../diff/DiffHunks";
+import {
+  featureLoaders,
+  type AgentDiffAdmissionAdapter,
+} from "../../../shared/state/featureAdapters";
+import { DiffHunks, snapshotFileDiff } from "../../diff";
 import { acpDesktop } from "../../../services/acpDesktop";
 
 const MAX_INLINE_LINES = 120;
@@ -19,7 +21,7 @@ type LoadState =
   | { phase: "loading"; revision: string | null }
   | { phase: "error"; message: string }
   | { phase: "ready"; revision: string; value: FileDiff };
-type Admission = typeof AgentDiffAdmission;
+type Admission = AgentDiffAdmissionAdapter;
 
 export function InlineSavedDiff({
   resource,
@@ -55,7 +57,7 @@ export function InlineSavedDiff({
   useEffect(() => {
     if (admission) return;
     let cancelled = false;
-    void import("../../../app/agentDiffAdmission").then(
+    void featureLoaders.admission().then(
       (module) => {
         if (cancelled) return;
         setLoad({

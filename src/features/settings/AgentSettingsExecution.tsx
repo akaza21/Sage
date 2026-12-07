@@ -1,8 +1,14 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { pinnedAcpProjectionIds } from "../../app/acpProjectionRegistry";
-import AgentChatRuntime from "../chat/AgentChatRuntime";
+import { featureLoaders } from "../../shared/state/featureAdapters";
+
+const AgentChatRuntime = lazy(() => featureLoaders.chatRuntime());
 
 export default function AgentSettingsExecution() {
   const [ids] = useState(pinnedAcpProjectionIds);
-  return <AgentChatRuntime ids={ids} visible={false} />;
+  return (
+    <Suspense fallback={null}>
+      <AgentChatRuntime ids={ids} visible={false} />
+    </Suspense>
+  );
 }

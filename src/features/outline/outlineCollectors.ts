@@ -1,6 +1,6 @@
 import type { SyntaxNode } from "@lezer/common";
 
-import type { EditorLanguage } from "../files/editorLanguage";
+import type { EditorLanguage } from "../files";
 
 export type OutlineSymbolKind =
   | "function"

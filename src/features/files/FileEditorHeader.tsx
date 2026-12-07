@@ -119,9 +119,7 @@ export function FileEditorHeader({
                 <Eye size={14} aria-hidden="true" />
               )}
               {agentMarkdown
-                ? previewing
-                  ? "View source"
-                  : "View preview"
+                ? `View ${previewing ? "source" : "preview"}`
                 : previewing
                   ? "Edit"
                   : "Preview"}

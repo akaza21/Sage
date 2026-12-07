@@ -18,13 +18,10 @@ export {
   admitHarnessBrowseUrl,
   browseSessionForOwner,
   clearBrowseSessions,
-  extractAdmittedBrowseUrl,
-  harnessBrowseOwner,
   setHarnessBrowseOwner,
   subscribeBrowseSessions,
   type HarnessBrowseOwner,
   type HarnessBrowseSession,
-  type HarnessBrowseUrl,
 } from "./harnessBrowseStore";
 
 export const MAX_HARNESS_BROWSE_SESSIONS = 2;

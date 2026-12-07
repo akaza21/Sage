@@ -1,6 +1,13 @@
 import type { ComponentType, ReactNode } from "react";
 import type { AcpItem } from "../../domain/acp";
 import type { RootRepositoryStatus } from "../../domain/workbench";
+import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";
+
+export type MermaidFigureSlotProps = {
+  source: string;
+  copySource?: boolean;
+  card?: boolean;
+};
 
 export type PlanItem = Extract<AcpItem, { kind: "plan" }>;
 
@@ -27,13 +34,23 @@ export type BrowserMenuPinSlotProps = {
   onRun: (action?: () => void) => void;
 };
 
+export type FileKindIconSlotProps = {
+  path: string;
+  entryKind?: "file" | "directory" | "symlink";
+  size?: number;
+};
+
 export type WorkbenchSlots = {
   PlanSummaryChip: ComponentType<{ item: PlanItem }>;
   NewChatButton: ComponentType;
+  FileKindIcon: ComponentType<FileKindIconSlotProps>;
   SourceBranchList: ComponentType<SourceBranchListSlotProps>;
   preloadBranchList: () => Promise<unknown>;
   BrowserMenuPinControl: ComponentType<BrowserMenuPinSlotProps>;
   preloadChatRowMenu: () => Promise<unknown>;
+  loadMermaidFigure: () => Promise<{
+    default: ComponentType<MermaidFigureSlotProps>;
+  }>;
 };
 
 let registeredSlots: Partial<WorkbenchSlots> = {};
@@ -54,6 +71,11 @@ export function WorkbenchPlanSummaryChip({ item }: { item: PlanItem }) {
 export function WorkbenchNewChatButton() {
   const Component = registeredSlots.NewChatButton;
   return Component ? <Component /> : null;
+}
+
+export function WorkbenchFileKindIcon(props: FileKindIconSlotProps) {
+  const Component = registeredSlots.FileKindIcon;
+  return Component ? <Component {...props} /> : null;
 }
 
 export function WorkbenchSourceBranchList(props: SourceBranchListSlotProps) {
@@ -82,4 +104,16 @@ export function preloadWorkbenchChatRowMenu(): Promise<unknown> {
   return registeredSlots.preloadChatRowMenu
     ? registeredSlots.preloadChatRowMenu()
     : Promise.resolve();
+}
+
+export function WorkbenchMermaidFigure(props: MermaidFigureSlotProps) {
+  const load = registeredSlots.loadMermaidFigure;
+  if (!load) return null;
+  return (
+    <LazyModuleBoundary
+      label="Diagram renderer"
+      load={load}
+      render={(MermaidFigure) => <MermaidFigure {...props} />}
+    />
+  );
 }

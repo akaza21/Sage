@@ -12,7 +12,7 @@ import {
   returnFocusToAgentSettingsOpener,
   useAgentSettingsState,
   type AgentSettingsPage,
-} from "./agentSettingsState";
+} from "../../shared/state/agentSettingsState";
 import {
   dismissNestedSettingsLayer,
   keepsSettingsEscape,

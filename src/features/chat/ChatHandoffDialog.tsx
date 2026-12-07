@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef, useState, type FormEvent } from "react";
-import { LazyFieldMic } from "./voice/LazyFieldMic";
+import { LazyFieldMic } from "../../ui/LazyFieldMic";
 
 import { useWorkbenchStore } from "../../app/store";
 import {

@@ -20,7 +20,7 @@ import {
   pinAgentChatOwner,
 } from "../../app/agentChatOwner";
 import { AgentSettingsSurface } from "../settings/AgentSettingsSurface";
-import { useAgentSettingsState } from "../settings/agentSettingsState";
+import { useAgentSettingsState } from "../../shared/state/agentSettingsState";
 import { page as chatPage } from "./acp/acpProjection.fixture";
 import { emptyChatOwnershipEntry } from "../../app/chatOwnershipProjection";
 import { useSessionAccessModeStore } from "../../app/sessionAccessModeStore";

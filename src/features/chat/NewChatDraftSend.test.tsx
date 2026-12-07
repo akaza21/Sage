@@ -1,5 +1,5 @@
 import { HarnessAccountMenu } from "../harness/HarnessSignInStatus";
-import { useAgentSettingsState } from "../settings/agentSettingsState";
+import { useAgentSettingsState } from "../../shared/state/agentSettingsState";
 import { EditorContinuityKeeper } from "../../workbench/WorkbenchContinuity";
 import { StrictMode, useState } from "react";
 import {

@@ -7,12 +7,9 @@ import {
 } from "react";
 import { useWorkbenchStore } from "../../app/store";
 import { truncateUtf8 } from "../../domain/text";
-import {
-  nextQuickOpenStamp,
-  type QuickOpenMatch,
-} from "../quickOpen/quickOpenDomain";
-import { queryQuickOpen } from "../quickOpen/quickOpenGateway";
-import { recentFiles } from "../quickOpen/quickOpenState";
+import { nextQuickOpenStamp, type QuickOpenMatch } from "../quickOpen";
+import { queryQuickOpen } from "../quickOpen";
+import { recentFiles } from "../quickOpen";
 import { isImeComposing } from "../../ui/imeComposition";
 import type * as SuggestionsChunk from "../../ui/TextFieldSuggestions";
 import { lazyParts } from "../../ui/lazyPartsFactory";

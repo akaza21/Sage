@@ -8,6 +8,7 @@ import {
   type AgentArtifactTarget,
 } from "../app/agentArtifactFollowStore";
 import { useWorkbenchStore } from "../app/store";
+import { useBrowserSlice } from "../features/browser/state/selectors";
 import { useRetainedElement } from "../ui/useRetainedElement";
 import { agentArtifactAdmitted } from "./agentArtifactAdmission";
 import { AgentArtifactCollapsedPane } from "./AgentArtifactCollapsedPane";
@@ -54,7 +55,7 @@ export function AgentArtifactPane({
 } = {}) {
   const tabs = useWorkbenchStore((s) => s.tabs);
   const activeTabId = useWorkbenchStore((s) => s.activeTabId);
-  const userOpenedBrowserTabId = useWorkbenchStore(
+  const userOpenedBrowserTabId = useBrowserSlice(
     (s) => s.userOpenedBrowserTabId,
   );
   const { activateTab, closeTab } = useWorkbenchStore.getState();

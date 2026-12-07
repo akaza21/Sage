@@ -18,7 +18,7 @@ import type { AgentRailTrailingState } from "./agentRailStatusView";
 import { ProjectChatActionMenu } from "./ProjectChatActionMenu";
 import { ProjectChatTrailingState } from "./ProjectChatTrailingState";
 import type * as RenameChunk from "./ProjectChatRename";
-import type { ChatRowError } from "../app/chatArchiveSlice";
+import type { ChatRowError } from "../features/chat/state/chatArchiveSlice";
 import { chatRowErrorId } from "./chatRowError";
 import { openRailChat } from "./heldRailChatOpen";
 import type * as DelegatedChunk from "./DelegatedSubthreads";

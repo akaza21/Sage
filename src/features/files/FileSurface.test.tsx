@@ -24,7 +24,6 @@ import { MAX_EDITABLE_CONTENT_BYTES } from "./editorContent";
 // against a one-second query.
 import "./CodeMirrorEditorRuntime";
 import "./FileFindBar";
-import "./FileGoToLineBar";
 import "./fileSymbolNavigation";
 import "../outline/syntaxOutline";
 import "./editorLanguageJavaScript";

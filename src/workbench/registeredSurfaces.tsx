@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import type { WorkbenchTab } from "../domain/workbench";
+import { loadSearchSurface } from "../features/search";
 import type * as ExplorerModule from "../features/files/ExplorerSurface";
 import { LazyModuleBoundary } from "../ui/LazyModuleBoundary";
 import {
@@ -20,7 +21,6 @@ const loadChatSurface = () =>
   import("../features/chat/ChatSurface").then(({ ChatSurface }) => ({
     default: ChatSurface,
   }));
-const loadSearchSurface = () => import("../features/search/SearchSurface");
 const loadOutlineSurface = () =>
   import("../features/outline/OutlineSurface").then(({ OutlineSurface }) => ({
     default: OutlineSurface,

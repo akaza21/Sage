@@ -1,4 +1,4 @@
-import { useWorkbenchStore } from "../../app/store";
+import { getChatSlice } from "./state/selectors";
 import {
   MAX_IMAGE_UPLOAD_BYTES,
   imageUploadLimitMessage,
@@ -84,7 +84,7 @@ export async function uploadChatImages(
         },
       },
     );
-    if (!useWorkbenchStore.getState().attachChatContext(intent, image)) {
+    if (!getChatSlice().attachChatContext(intent, image)) {
       await removeChatImage(intent, image.artifactId);
       throw new Error("Chat changed before the image could be attached.");
     }

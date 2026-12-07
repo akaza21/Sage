@@ -13,7 +13,7 @@ import { useWorkbenchStore } from "../app/store";
 import { useUiAppearanceStore } from "../app/uiAppearanceStore";
 import { usePreviewTargetLifetime } from "../features/preview/usePreviewTargetLifetime";
 import { useQuickOpenStore } from "../features/quickOpen/quickOpenState";
-import { useAgentSettingsState } from "../features/settings/agentSettingsState";
+import { useAgentSettingsState } from "../shared/state/agentSettingsState";
 import { isTauriRuntime } from "../ports/nativeInvoke";
 import { useDocumentVisible } from "../ui/useDocumentVisible";
 import { useRetainedElement } from "../ui/useRetainedElement";

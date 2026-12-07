@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { WorkspaceNotifyNotice } from "../features/files/workspaceNotifyCompose";
+import type { WorkspaceNotifyNotice } from "../domain/workspaceNotify";
 import {
   MAX_IDLE_POLL_MS,
   MAX_POLL_MS,

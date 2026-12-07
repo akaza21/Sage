@@ -1,8 +1,8 @@
 import { Text } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
 
-import { admitCaretStatus, caretStatusLabel } from "./editorCaret";
-import { MAX_GOTO_LINE_POSITION } from "./goToLine";
+import { admitCaretStatus, caretStatusLabel } from "../../domain/editorCaret";
+import { MAX_GOTO_LINE_POSITION } from "../../domain/editorCaret";
 
 const doc = (text: string) => Text.of(text.split("\n"));
 

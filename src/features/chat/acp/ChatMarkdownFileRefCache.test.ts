@@ -1,11 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { acpDesktop } from "../../../services/acpDesktop";
-import {
-  publishWorkspaceNotifySearch,
-  resetWorkspaceNotifyComposeForTests,
-  type WorkspaceNotifyNotice,
-} from "../../files/workspaceNotifyCompose";
+import type { WorkspaceNotifyNotice } from "../../../domain/workspaceNotify";
+import { publishWorkspaceNotifySearch } from "../../../shared/state/workspaceNotifyBus";
+import { resetWorkspaceNotifyComposeForTests } from "../../files/workspaceNotifyCompose";
 import {
   clearChatFileRefCache,
   NEGATIVE_CHAT_FILE_REF_TTL_MS,

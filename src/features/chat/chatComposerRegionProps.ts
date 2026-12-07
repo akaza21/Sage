@@ -5,7 +5,7 @@ import type {
   SessionAccessModeCapability,
 } from "../../domain/sessionAccessMode";
 import type { NoticeSeverity } from "../../ui/Notice";
-import type { HarnessDiscoveryPhase } from "../../app/harnessSlice";
+import type { HarnessDiscoveryPhase } from "../harness";
 import type { AcpGoalCapabilities, AcpGoalState } from "../../domain/acpGoal";
 import type {
   AcpConfigValue,
@@ -18,6 +18,7 @@ import type { PasteAttachability } from "./composerPasteText";
 import type { EndedPage } from "./endedSession";
 import type { AcpUsageRequest } from "../../domain/acpUsage";
 import type { AcpChatPage, AcpCommandFailure } from "../../domain/acp";
+import type { HarnessAuthRecovery } from "../harness";
 import type { ACCESS_ICONS } from "./composerAccessIcons";
 import type { AvailableAcpCommand } from "../../services/acpCommandsDesktop";
 import type { ImageAction } from "./useComposerImageInput";
@@ -130,12 +131,7 @@ export type ComposerStatusNoticeProps = Partial<
   before?: ReactNode;
   after?: ReactNode;
   signInHarness?: Pick<HarnessDefinition, "name" | "signIn"> | null;
-  authRecovery?: {
-    harnessId: string;
-    scope: string;
-    receivedAt?: number | null;
-    onSignedIn: () => void;
-  };
+  authRecovery?: HarnessAuthRecovery;
 };
 
 export interface ControlledDraftPickers {

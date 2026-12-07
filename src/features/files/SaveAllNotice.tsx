@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 
-import type { SaveAllFailure } from "../../app/editorConflictSlice";
+import type { SaveAllFailure } from "./state/editorConflictSlice";
 import { useWorkbenchStore } from "../../app/store";
 import { resourceKey, sameResource } from "../../domain/resourceIdentity";
 import type {

@@ -1,3 +1,4 @@
+import { useStore } from "zustand";
 import {
   clearCachedAcpPages,
   MAX_CACHED_ACP_PAGES,
@@ -115,6 +116,22 @@ export function releaseAcpProjectionStore(chatId: string): void {
   if (!pinnedIds.has(chatId) && slots.delete(chatId)) {
     notifyRegistryListeners();
   }
+}
+
+export function useScopedAcpPage(
+  chatId: string | null | undefined,
+  projectId: string | null | undefined,
+  projectGeneration: number,
+) {
+  return useStore(acpProjectionStoreFor(chatId), (s) =>
+    chatId &&
+    projectId &&
+    s.scope?.projectId === projectId &&
+    s.scope.projectGeneration === String(projectGeneration) &&
+    s.scope.chatId === chatId
+      ? s.page
+      : null,
+  );
 }
 
 export function clearAcpProjectionRegistry(): void {

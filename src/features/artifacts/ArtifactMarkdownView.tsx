@@ -9,10 +9,7 @@ import {
 import { useWorkbenchStore } from "../../app/store";
 import { isArtifactAnnotation } from "../../domain/artifactAnnotationContext";
 import { truncateUtf8 } from "../../domain/text";
-import type {
-  MarkdownPreviewBlock,
-  MarkdownPreviewDocument,
-} from "../files/markdownPreview";
+import type { MarkdownPreviewBlock, MarkdownPreviewDocument } from "../files";
 import { ArtifactAnnotationPanel } from "./ArtifactAnnotationPanel";
 import { ArtifactDiagramView } from "./ArtifactDiagramView";
 import { ArtifactEditorialBlocks } from "./ArtifactEditorialBlocks";

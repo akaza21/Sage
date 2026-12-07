@@ -45,7 +45,7 @@ export async function cancelVoiceModelDownload() {
 }
 
 export function openVoiceSettings() {
-  void import("../../settings/agentSettingsState").then((m) =>
+  void import("../../../shared/state/agentSettingsState").then((m) =>
     m.useAgentSettingsState.getState().open("Voice"),
   );
 }

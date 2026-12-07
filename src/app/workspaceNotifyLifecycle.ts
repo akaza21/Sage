@@ -1,20 +1,23 @@
 import { resourceKey } from "../domain/resourceIdentity";
 import type { ResourceRef } from "../domain/workbench";
-import {
-  acquireNotifyListingSlot,
-  isIgnoreRuleFile,
-  MAX_IN_FLIGHT_NOTIFY_INVALIDATIONS,
-  releaseNotifyListingSlot,
-  WORKSPACE_NOTIFY_EVENT,
-  syncLiveProjectWorkspaceNotify,
-  workspaceNotifyBatchNotices,
-  type LiveProjectNotifyStamp,
-  type WorkspaceNotifyHooks,
-  type WorkspaceNotifyNotice,
-} from "../features/files/workspaceNotifyCompose";
+import type {
+  LiveProjectNotifyStamp,
+  WorkspaceNotifyHooks,
+  WorkspaceNotifyNotice,
+} from "../domain/workspaceNotify";
 import { listenNative } from "../ports/desktopRuntime";
 import { isTauriRuntime } from "../ports/nativeInvoke";
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
+import {
+  featureLoaders,
+  type WorkspaceNotifyTuple,
+} from "../shared/state/featureAdapters";
+import {
+  acquireNotifyListingSlot,
+  releaseNotifyListingSlot,
+} from "../shared/state/workspaceNotifyBus";
+
+const MAX_LISTING_WORKERS = 8;
 import type { WorkbenchState } from "./storeTypes";
 import { bindWorkspaceNotifyClose } from "./workbenchClose";
 
@@ -82,7 +85,7 @@ function discardListingRefreshes(): void {
 
 function startListingRefreshWorkers(): void {
   while (
-    listingRefreshWorkers < MAX_IN_FLIGHT_NOTIFY_INVALIDATIONS &&
+    listingRefreshWorkers < MAX_LISTING_WORKERS &&
     listingRefreshBatches.size > 0
   ) {
     listingRefreshWorkers += 1;
@@ -113,9 +116,7 @@ async function admittedLoadDirectory(
   resource: ResourceRef,
 ): Promise<void> {
   const acquired = await acquireNotifyListingSlot();
-  if (!acquired) {
-    return;
-  }
+  if (!acquired) return;
   try {
     await get().loadDirectory(resource, true);
   } finally {
@@ -211,6 +212,7 @@ async function refreshListingsForResync(
 
 export function createWorkspaceNotifyHooks(
   get: () => WorkbenchState,
+  notify?: WorkspaceNotifyTuple,
 ): WorkspaceNotifyHooks {
   return {
     dispose: discardListingRefreshes,
@@ -224,8 +226,10 @@ export function createWorkspaceNotifyHooks(
       if (!isTauriRuntime()) {
         return () => undefined;
       }
-      return listenNative<unknown>(WORKSPACE_NOTIFY_EVENT, (event) => {
-        for (const notice of workspaceNotifyBatchNotices(event.payload)) {
+      const [eventName, batchNotices] =
+        notify ?? (await featureLoaders.notify());
+      return listenNative<unknown>(eventName, (event) => {
+        for (const notice of batchNotices(event.payload)) {
           emit(notice);
         }
       });
@@ -233,7 +237,10 @@ export function createWorkspaceNotifyHooks(
     invalidate(notice, listing) {
       // A changed ignore file can change what Explorer dims in any listing
       // below it, so it refreshes the root's listings as a resync does.
-      if (notice.kind === "resync" || isIgnoreRuleFile(notice.relativePath)) {
+      if (
+        notice.kind === "resync" ||
+        /(?:^|\/)\.(?:git)?ignore$/i.test(notice.relativePath)
+      ) {
         return refreshListingsForResync(get, notice);
       }
       if (notice.kind === "ignored") {
@@ -252,15 +259,17 @@ export async function bindWorkspaceNotifyFromState(
   get: () => WorkbenchState,
 ): Promise<void> {
   bindWorkspaceNotifyClose(unbindWorkspaceNotify);
-  await syncLiveProjectWorkspaceNotify(
+  const notify = await featureLoaders.notify();
+  await notify[2](
     liveProjectNotifyStamp(get()),
-    createWorkspaceNotifyHooks(get),
+    createWorkspaceNotifyHooks(get, notify),
   );
 }
 
 export async function unbindWorkspaceNotify(): Promise<void> {
   discardListingRefreshes();
-  await syncLiveProjectWorkspaceNotify(null, {
+  const [, , sync] = await featureLoaders.notify();
+  await sync(null, {
     watch: async () => ({ generation: 0 }),
     unwatch(input) {
       return getWorkbenchPorts().project.unwatchWorkspaceNotify(input);

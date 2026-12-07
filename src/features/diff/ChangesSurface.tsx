@@ -5,7 +5,7 @@ import type { AcpChatPage } from "../../domain/acpProjection";
 import { resourceKey } from "../../domain/resourceIdentity";
 import { isTauriRuntime } from "../../ports/desktopRuntime";
 import { useAgentChangesState } from "../../shared/state/agentChangesState";
-import { useTurnWorkspaceChanges } from "../chat/acp/turnWorkspaceBridge";
+import { useTurnWorkspaceChanges } from "../chat";
 import {
   latestCurrentSessionTurn,
   OPEN_REVIEW_IN_EDITOR_EVENT,

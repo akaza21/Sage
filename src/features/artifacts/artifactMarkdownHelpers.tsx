@@ -6,10 +6,7 @@ import { AlertTriangle, Info, ShieldCheck, Sparkles } from "../../ui/leanIcons";
 import { openPaneBrowser } from "../../app/openPaneBrowser";
 import { openAgentPaneView } from "../../shared/state/agentPaneViewOpen";
 import { useChatArtifacts } from "./chatArtifactsStore";
-import {
-  admitHttpWebUrl,
-  type MarkdownPreviewDocument,
-} from "../files/markdownPreview";
+import { admitHttpWebUrl, type MarkdownPreviewDocument } from "../files";
 import type { AlertKind } from "./artifactAnchor";
 
 export const ALERT_ICONS: Record<AlertKind, typeof Info> = {

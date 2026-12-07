@@ -9,10 +9,13 @@ import type {
   RenameProjectFolderResult,
   ResourceRef,
 } from "../domain/workbench";
-import { renameTargetResource } from "../features/files/fileRenameContract";
-import { renameFolderTargetResource } from "../features/files/folderRenameContract";
+import {
+  renameFolderTargetResource,
+  renameTargetResource,
+} from "../domain/filePathContract";
 import type { ProjectPort } from "../ports/workbenchPorts";
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
+import { featureLoaders } from "../shared/state/featureAdapters";
 import { matchesProjectIntent, nextProjectGeneration } from "./projectIntent";
 import {
   currentProjectLayout,
@@ -228,7 +231,7 @@ export async function renameProjectResource(
   try {
     await get().flushActiveEditor();
     const { validateFileRenameResult, validateFolderRenameResult } =
-      await import("../features/files/fileRenameResult");
+      await featureLoaders.rename();
     if (!matches()) {
       return false;
     }

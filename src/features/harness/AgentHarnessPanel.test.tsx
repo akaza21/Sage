@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { useWorkbenchStore } from "../../app/store";
 import type { HarnessDefinition } from "../../domain/harness";
-import { useAgentSettingsState } from "../settings/agentSettingsState";
+import { useAgentSettingsState } from "../../shared/state/agentSettingsState";
 import { AgentHarnessPanel } from "./AgentHarnessPanel";
 
 const initialState = useWorkbenchStore.getState();

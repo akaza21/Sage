@@ -4,11 +4,13 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { useEditorSettingsStore } from "../../app/editorSettingsStore";
 import { pathGlobMatcher } from "../../domain/pathGlobMatcher";
+import type {
+  WorkspaceNotifyHooks,
+  WorkspaceNotifyNotice,
+} from "../../domain/workspaceNotify";
 import {
   resetWorkspaceNotifyComposeForTests,
   syncLiveProjectWorkspaceNotify,
-  type WorkspaceNotifyHooks,
-  type WorkspaceNotifyNotice,
 } from "../files/workspaceNotifyCompose";
 
 import type {
@@ -246,7 +248,7 @@ describe("workspace Search state", () => {
     expect(search).toHaveBeenCalledTimes(1);
 
     const { publishWorkspaceNotifySearch } =
-      await import("../files/workspaceNotifyCompose");
+      await import("../../shared/state/workspaceNotifyBus");
     await act(async () => {
       publishWorkspaceNotifySearch({
         projectId: "project-a",
@@ -443,7 +445,7 @@ describe("workspace Search state", () => {
     );
     act(() => result.current.setQuery("needle"));
     const { publishWorkspaceNotifySearch } =
-      await import("../files/workspaceNotifyCompose");
+      await import("../../shared/state/workspaceNotifyBus");
     await act(async () => {
       publishWorkspaceNotifySearch({
         projectId: "project-a",

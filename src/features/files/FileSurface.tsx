@@ -18,7 +18,6 @@ import {
 } from "../../domain/keymapRegistry";
 import type { WorkbenchTab } from "../../domain/workbench";
 import { usesMetaModifier } from "../../ui/shortcutLabel";
-import { ResourceStateNotice } from "../../ui/ResourceStateNotice";
 import type { EditorAdapterHandle } from "./EditorAdapter";
 import { MAX_EDITABLE_CONTENT_MIB } from "./editorContent";
 import { isLargeFileContent } from "./largeFileMode";
@@ -51,6 +50,8 @@ const ImageFileSurface = lazy(() =>
     default: module.ImageFileSurface,
   })),
 );
+
+const noop = () => undefined;
 
 const LIMIT_EXCEEDED_STATUS = `That edit was not applied: it would make this file larger than ${MAX_EDITABLE_CONTENT_MIB} MiB, the editor's limit.`;
 
@@ -110,51 +111,39 @@ function TextFileSurface({
     projectTransitioning,
     updateEditorContent,
     saveActiveEditor,
-    findOpen,
     openFind,
     closeFind,
     hideFind,
     findControlRef,
     find,
   } = useFileSurfaceModel(tab, editorInputRef, findInputRef, readOnly);
-  const [previewSessionKey, setPreviewSessionKey] = useState("");
-  const [sourceSessionKey, setSourceSessionKey] = useState("");
+  const findOpen = find !== null;
+  const [toggledPreviewKey, setToggledPreviewKey] = useState("");
   const [goToSessionKey, setGoToSessionKey] = useState("");
   const [goToQuery, setGoToQuery] = useState("");
   const agentMarkdown = readOnly && canPreviewMarkdown(path);
+  const previewToken = `${agentMarkdown ? "s" : "p"}:${activeResourceKey}`;
   const previewing = agentMarkdown
-    ? sourceSessionKey !== activeResourceKey
-    : previewSessionKey === activeResourceKey;
+    ? toggledPreviewKey !== previewToken
+    : toggledPreviewKey === previewToken;
   const goToOpen = goToSessionKey === activeResourceKey;
 
   const [status, setStatus] = useState({ key: "", text: "" });
   const languageNavigationStatus =
     status.key === activeResourceKey ? status.text : "";
-  const setLanguageNavigationStatus = useCallback(
-    (text: string) => setStatus({ key: activeResourceKey, text }),
-    [activeResourceKey],
-  );
-  const reviewReadOnly = readOnly && !projectTransitioning;
+  const setStatusText = (text: string) =>
+    setStatus({ key: activeResourceKey, text });
   const onCaretOffset = useEditorCaretPublisher(
     !previewing && editor?.phase === "ready",
     !readOnly,
   );
-
-  const reportLimitExceeded = useCallback(
-    () => setLanguageNavigationStatus(LIMIT_EXCEEDED_STATUS),
-    [setLanguageNavigationStatus],
-  );
-  const editorChanged = useCallback<typeof updateEditorContent>(
-    (...change) => {
-      setStatus((current) =>
-        current.text === LIMIT_EXCEEDED_STATUS
-          ? { key: "", text: "" }
-          : current,
-      );
-      return updateEditorContent(...change);
-    },
-    [updateEditorContent],
-  );
+  const reportLimitExceeded = () => setStatusText(LIMIT_EXCEEDED_STATUS);
+  const editorChanged: typeof updateEditorContent = (...change) => {
+    setStatus((cur) =>
+      cur.text === LIMIT_EXCEEDED_STATUS ? { key: "", text: "" } : cur,
+    );
+    return updateEditorContent(...change);
+  };
 
   // A pending "focus the opened File" request (New File > Create) is taken
   // once this File's editor is on screen, after the render that shows it.
@@ -162,7 +151,6 @@ function TextFileSurface({
     !readOnly && !previewing && editor?.phase === "ready" && !!resource;
   const largeFile =
     editor?.phase === "ready" && isLargeFileContent(editor.content);
-  // The editor, with the File it was made for, so markers never cross Files.
   const [gutterEditor, setGutterEditor] = useState<
     (GitGutterEditor & { key: string }) | null
   >(null);
@@ -173,17 +161,13 @@ function TextFileSurface({
       ),
     [activeResourceKey],
   );
-  useGitGutter(
-    gutterEditor?.key === activeResourceKey ? gutterEditor : null,
-    resource ?? null,
-    editorShown && !largeFile,
-  );
-  const replaceView =
-    !readOnly && gutterEditor?.key === activeResourceKey ? gutterEditor : null;
+  const activeGutter =
+    gutterEditor?.key === activeResourceKey ? gutterEditor : null;
+  useGitGutter(activeGutter, resource ?? null, editorShown && !largeFile);
   useEffect(() => {
-    if (replaceView)
-      return registerReplaceEditor(replaceView.key, replaceView.view);
-  }, [replaceView]);
+    if (!readOnly && activeGutter)
+      return registerReplaceEditor(activeGutter.key, activeGutter.view);
+  }, [activeGutter, readOnly]);
   const [focusRequests, setFocusRequests] = useState(0);
   useEffect(
     () => subscribeEditorFocusRequest(() => setFocusRequests((n) => n + 1)),
@@ -195,52 +179,40 @@ function TextFileSurface({
     }
   }, [resource, editorShown, focusRequests]);
 
-  function openGoToLine() {
+  const openGoToLine = () => {
     hideFind();
     setGoToSessionKey(activeResourceKey);
-  }
-
-  function openFindFromSurface(replace = false) {
+  };
+  const openFindFromSurface = (replace = false) => {
     setGoToSessionKey("");
     openFind(replace);
-  }
-
-  function moveFind(direction: 1 | -1) {
-    if (findOpen && findControlRef.current) {
-      findControlRef.current.move(direction);
-    } else {
-      openFindFromSurface();
-    }
-  }
-
-  function closeGoToLine() {
+  };
+  const moveFind = (dir: 1 | -1) =>
+    findOpen && findControlRef.current
+      ? findControlRef.current.move(dir)
+      : openFindFromSurface();
+  const closeGoToLine = () => {
     setGoToSessionKey("");
     editorInputRef.current?.focus();
-  }
+  };
 
+  const onReadOnlyKey = useEffectEvent((event: KeyboardEvent) => {
+    const apple = usesMetaModifier();
+    const hit = (id: string) =>
+      matchesPlatformChord(keymapBinding(id), event, apple);
+    const dir = hit("findNext") ? 1 : hit("findPrevious") ? -1 : 0;
+    if (!dir && !hit("find")) return;
+    event.preventDefault();
+    setGoToSessionKey("");
+    if (dir && findOpen && findControlRef.current)
+      findControlRef.current.move(dir);
+    else openFind();
+  });
   useEffect(() => {
     if (!readOnly || previewing) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      const apple = usesMetaModifier();
-      const matches = (id: string) =>
-        matchesPlatformChord(keymapBinding(id), event, apple);
-      const direction = matches("findNext")
-        ? 1
-        : matches("findPrevious")
-          ? -1
-          : 0;
-      if (!direction && !matches("find")) return;
-      event.preventDefault();
-      setGoToSessionKey("");
-      if (direction && findOpen && findControlRef.current) {
-        findControlRef.current.move(direction);
-      } else {
-        openFind();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [findControlRef, findOpen, openFind, previewing, readOnly]);
+    window.addEventListener("keydown", onReadOnlyKey, true);
+    return () => window.removeEventListener("keydown", onReadOnlyKey, true);
+  }, [previewing, readOnly]);
 
   useEffect(() => {
     if (!readOnly) watchEditorHistory();
@@ -267,15 +239,10 @@ function TextFileSurface({
   useEffect(() => {
     if (readOnly) return;
     return registerFileSurfaceCommands({
-      available: (command) => availableCommand.current(command),
-      run: (command) => runCommand(command),
+      available: (cmd) => availableCommand.current(cmd),
+      run: (cmd) => runCommand(cmd),
     });
   }, [readOnly]);
-
-  function submitGoToLine(selection: { start: number; end: number }) {
-    editorInputRef.current?.setSelection(selection.start, selection.end);
-    closeGoToLine();
-  }
 
   async function goToLocalSymbol() {
     const input = editorInputRef.current;
@@ -287,7 +254,7 @@ function TextFileSurface({
       editor,
       selection,
     );
-    if (message) setLanguageNavigationStatus(message);
+    if (message) setStatusText(message);
   }
 
   if (!resource || !editor || editor.phase === "loading") {
@@ -310,35 +277,30 @@ function TextFileSurface({
       );
     if (editor.kind === "notFound")
       return (
-        <section
-          className="file-surface resource-document"
-          aria-label={`File editor ${path}`}
+        <FileSurfaceResourceState
+          path={path}
+          identity={activeResourceKey}
+          notFound
         >
-          <ResourceStateNotice
-            state="idle"
-            title={`${path} was not found on disk`}
-            detail="This file was removed, renamed, or moved outside Sage."
-          >
-            {!readOnly && (
-              <button
-                type="button"
-                className="button button--primary button--compact"
-                onClick={() => useWorkbenchStore.getState().closeTab(tab.id)}
-              >
-                Close tab
-              </button>
-            )}
+          {!readOnly && (
             <button
               type="button"
-              className="button button--compact"
-              onClick={() =>
-                void useWorkbenchStore.getState().loadEditor(resource)
-              }
+              className="button button--primary button--compact"
+              onClick={() => useWorkbenchStore.getState().closeTab(tab.id)}
             >
-              Retry
+              Close tab
             </button>
-          </ResourceStateNotice>
-        </section>
+          )}
+          <button
+            type="button"
+            className="button button--compact"
+            onClick={() =>
+              void useWorkbenchStore.getState().loadEditor(resource)
+            }
+          >
+            Retry
+          </button>
+        </FileSurfaceResourceState>
       );
     return (
       <FileSurfaceResourceState
@@ -349,51 +311,55 @@ function TextFileSurface({
     );
   }
 
+  const closeOverlays = () => {
+    hideFind();
+    setGoToSessionKey("");
+  };
   return (
     <FileSurfaceContent
-      activeResourceKey={activeResourceKey}
+      resourceKey={activeResourceKey}
       dirty={tab.dirty}
       editor={editor}
-      editorInputRef={editorInputRef}
+      editorRef={editorInputRef}
       find={find}
       goTo={
-        goToOpen && !previewing
+        goToOpen
           ? {
               query: goToQuery,
               onQueryChange: setGoToQuery,
-              onSubmit: submitGoToLine,
+              onSubmit: (sel) => {
+                editorInputRef.current?.setSelection(sel.start, sel.end);
+                closeGoToLine();
+              },
               onClose: closeGoToLine,
             }
           : null
       }
-      languageNavigationStatus={languageNavigationStatus}
+      status={languageNavigationStatus}
       path={path}
       projectName={readOnly ? projectName : undefined}
       previewing={previewing}
       transitioning={projectTransitioning}
-      readOnly={reviewReadOnly}
-      reviewOnly={readOnly}
+      readOnly={readOnly}
       hostHeader={hostHeader}
       agentMarkdown={agentMarkdown}
-      onCaretOffset={onCaretOffset}
-      onLimitExceeded={reportLimitExceeded}
-      onEditorView={onEditorView}
-      onEditorChange={readOnly ? () => undefined : editorChanged}
-      onSelectBreadcrumbFolder={
-        readOnly || !resource
+      onCaret={onCaretOffset}
+      onLimit={reportLimitExceeded}
+      onView={onEditorView}
+      onChange={readOnly ? noop : editorChanged}
+      onFolder={
+        readOnly
           ? undefined
           : (dir) => selectBreadcrumbFolder(resource.rootId, dir)
       }
-      onSurfaceKeyDown={(event) => {
+      onKeyDown={(event) => {
         handleFileSurfaceCommandKey(event, {
           previewing,
           findOpen,
           goToOpen,
           closePreview: () => {
-            if (agentMarkdown) setSourceSessionKey(activeResourceKey);
-            else setPreviewSessionKey("");
-            hideFind();
-            setGoToSessionKey("");
+            setToggledPreviewKey(agentMarkdown ? previewToken : "");
+            closeOverlays();
           },
           closeFind,
           closeGoToLine,
@@ -402,21 +368,14 @@ function TextFileSurface({
           moveFind,
           openGoToLine,
           goToLocalSymbol,
-          save: readOnly ? () => undefined : saveActiveEditor,
+          save: readOnly ? noop : saveActiveEditor,
         });
       }}
-      onTogglePreview={() => {
-        hideFind();
-        setGoToSessionKey("");
-        if (agentMarkdown) {
-          setSourceSessionKey((current) =>
-            current === activeResourceKey ? "" : activeResourceKey,
-          );
-        } else {
-          setPreviewSessionKey((current) =>
-            current === activeResourceKey ? "" : activeResourceKey,
-          );
-        }
+      onPreview={() => {
+        closeOverlays();
+        setToggledPreviewKey((cur) =>
+          cur === previewToken ? "" : previewToken,
+        );
       }}
     />
   );

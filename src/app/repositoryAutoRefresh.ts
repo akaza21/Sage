@@ -1,7 +1,7 @@
 // The poll backs off up to a cap that keeps an idle window's Git work near 0.5%
 // of one core.
 
-import type { WorkspaceNotifyNotice } from "../features/files/workspaceNotifyCompose";
+import type { WorkspaceNotifyNotice } from "../domain/workspaceNotify";
 
 export const REFRESH_DEBOUNCE_MS = 300;
 /** Caps the debounce so a busy build cannot hold a refresh back. */

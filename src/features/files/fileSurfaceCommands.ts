@@ -36,56 +36,36 @@ export function handleFileSurfaceCommandKey(
 ): boolean {
   const matches = (id: string) =>
     matchesPlatformChord(keymapBinding(id), event, apple);
-  if (matches("goToSymbol")) {
-    event.preventDefault();
-    if (!actions.previewing) actions.goToLocalSymbol();
-    return true;
-  }
   if (event.key === "Escape") {
-    if (actions.previewing) {
-      event.preventDefault();
-      actions.closePreview();
-      return true;
-    }
-    if (actions.goToOpen) {
-      event.preventDefault();
-      actions.closeGoToLine();
-      return true;
-    }
-    if (actions.findOpen) {
-      event.preventDefault();
-      actions.closeFind();
-      return true;
-    }
-    return false;
+    const close = actions.previewing
+      ? actions.closePreview
+      : actions.goToOpen
+        ? actions.closeGoToLine
+        : actions.findOpen
+          ? actions.closeFind
+          : null;
+    if (!close) return false;
+    event.preventDefault();
+    close();
+    return true;
   }
   if (matches("save")) {
     event.preventDefault();
     actions.save();
     return true;
   }
-  if (matches("find")) {
-    event.preventDefault();
-    if (!actions.previewing) actions.openFind();
-    return true;
-  }
-  if (matches("replace")) {
-    event.preventDefault();
-    if (!actions.previewing) actions.openReplace();
-    return true;
-  }
-  for (const [id, direction] of [
-    ["findNext", 1],
-    ["findPrevious", -1],
-  ] as const) {
+  const cmds: ReadonlyArray<readonly [string, () => void]> = [
+    ["goToSymbol", actions.goToLocalSymbol],
+    ["find", actions.openFind],
+    ["replace", actions.openReplace],
+    ["findNext", () => actions.moveFind(1)],
+    ["findPrevious", () => actions.moveFind(-1)],
+    ["goToLine", actions.openGoToLine],
+  ];
+  for (const [id, run] of cmds) {
     if (!matches(id)) continue;
     event.preventDefault();
-    if (!actions.previewing) actions.moveFind(direction);
-    return true;
-  }
-  if (matches("goToLine")) {
-    event.preventDefault();
-    if (!actions.previewing) actions.openGoToLine();
+    if (!actions.previewing) run();
     return true;
   }
   return false;

@@ -8,7 +8,6 @@ import {
   type BrowserPermissionSnapshot,
 } from "../../ports/nativeBrowserPort";
 import { isTauriRuntime } from "../../ports/nativeInvoke";
-import { SettingsRow } from "../settings/SettingsRow";
 import {
   browserErrorMessage,
   subscribeLatestBrowserTab,
@@ -176,19 +175,25 @@ export function LiveTabSitePermissions({
   const [permissions, setPermissions] = useState(open);
   return (
     <div className="agent-settings__card">
-      <SettingsRow
-        title={title}
-        description="Review and reset this tab's permissions. Reload to end revoked access."
-      >
-        <button
-          type="button"
-          className="button button--compact"
-          aria-expanded={permissions}
-          onClick={() => setPermissions(!permissions)}
-        >
-          Manage site permissions
-        </button>
-      </SettingsRow>
+      <div className="agent-settings__row">
+        <div className="agent-settings__copy">
+          <strong>{title}</strong>
+          <p>
+            Review and reset this tab&apos;s permissions. Reload to end revoked
+            access.
+          </p>
+        </div>
+        <div className="agent-settings__control">
+          <button
+            type="button"
+            className="button button--compact"
+            aria-expanded={permissions}
+            onClick={() => setPermissions(!permissions)}
+          >
+            Manage site permissions
+          </button>
+        </div>
+      </div>
       {permissions ? <BrowserSitePermissions tabId={tabId} showEmpty /> : null}
     </div>
   );

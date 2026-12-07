@@ -1,9 +1,6 @@
 import type { ReactNode } from "react";
-import { MarkdownBlocks } from "../files/MarkdownBlocks";
-import type {
-  MarkdownPreviewBlock,
-  MarkdownPreviewDocument,
-} from "../files/markdownPreview";
+import { MarkdownBlocks } from "../files";
+import type { MarkdownPreviewBlock, MarkdownPreviewDocument } from "../files";
 import {
   resolveAlertBlock,
   sliceAlertDocument,

@@ -12,8 +12,8 @@ import { ModalDialog } from "../../ui/ModalDialog";
 import { Notice } from "../../ui/Notice";
 import { useExplorerActionDialog } from "./explorerActionDialogController";
 import { ExplorerReleasesOpenFiles } from "./explorerOpenFiles";
-import { renameTargetResource } from "./fileRenameContract";
-import { renameFolderTargetResource } from "./folderRenameContract";
+import { renameTargetResource } from "../../domain/filePathContract";
+import { renameFolderTargetResource } from "../../domain/filePathContract";
 
 export function RenameResourceControl({
   kind,

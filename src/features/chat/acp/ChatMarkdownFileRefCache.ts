@@ -2,10 +2,8 @@ import { useWorkbenchStore } from "../../../app/store";
 import { resourceKey } from "../../../domain/resourceIdentity";
 import type { ResourceRef } from "../../../domain/workbench";
 import { acpDesktop } from "../../../services/acpDesktop";
-import {
-  subscribeWorkspaceNotifySearch,
-  type WorkspaceNotifyNotice,
-} from "../../files/workspaceNotifyCompose";
+import { subscribeWorkspaceNotifySearch } from "../../../shared/state/workspaceNotifyBus";
+import type { WorkspaceNotifyNotice } from "../../../domain/workspaceNotify";
 
 export interface ResolvedChatFileRef {
   resource: ResourceRef;

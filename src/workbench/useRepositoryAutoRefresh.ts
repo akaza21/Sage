@@ -3,7 +3,7 @@ import { useEffect } from "react";
 import { useEditorSettingsStore } from "../app/editorSettingsStore";
 import { startRepositoryAutoRefresh } from "../app/repositoryAutoRefresh";
 import { useWorkbenchStore } from "../app/store";
-import { subscribeWorkspaceNotifyRepository } from "../features/files/workspaceNotifyCompose";
+import { subscribeWorkspaceNotifyRepository } from "../shared/state/workspaceNotifyBus";
 import { isTauriRuntime } from "../ports/nativeInvoke";
 import { desktop } from "../services/desktop";
 

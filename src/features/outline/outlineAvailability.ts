@@ -1,4 +1,4 @@
-import { editorLanguageForPath } from "../files/editorLanguage";
+import { editorLanguageForPath } from "../files";
 
 export const MAX_OUTLINE_SOURCE_CHARS = 1024 * 1024;
 

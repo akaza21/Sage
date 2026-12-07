@@ -7,7 +7,7 @@ import type {
 import { sameAgentArtifactOwner } from "../../domain/agentArtifact";
 import type { ResourceRef, WorkbenchTab } from "../../domain/workbench";
 import { resourceKey } from "../../domain/resourceIdentity";
-import { projectAgentEditSummary } from "../chat/acp/agentEditSummary";
+import { projectAgentEditSummary } from "../chat";
 
 export type AgentToolResource = {
   resource: ResourceRef;

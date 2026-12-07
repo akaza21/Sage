@@ -26,11 +26,11 @@ import type {
   TurnProjection,
 } from "../domain/acp";
 import type { WorkbenchTab } from "../domain/workbench";
+import { harnessBrowseOwner } from "../shared/state/harnessBrowseOwner";
 import {
   applyBrowseIntent,
   browseSessionForOwner,
   clearBrowseSessions,
-  harnessBrowseOwner,
   setHarnessBrowseOwner,
   type HarnessBrowseOwner,
 } from "../features/preview/harnessBrowse";

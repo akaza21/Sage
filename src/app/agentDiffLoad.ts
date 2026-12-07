@@ -10,7 +10,7 @@ import {
 import { errorMessage } from "../domain/errors";
 import { sameResource } from "../domain/resourceIdentity";
 import type { ResourceRef } from "../domain/workbench";
-import { snapshotFileDiff } from "../features/diff/snapshotDiff";
+import { featureLoaders } from "../shared/state/featureAdapters";
 import { acpDesktop } from "../services/acpDesktop";
 import { snapshotProjectionRevision } from "./snapshotProjection";
 import { snapshotTabIsPresent } from "./snapshotTabPresence";
@@ -101,6 +101,8 @@ export async function runLoadAgentDiff(
     if (snapshotProjectionRevision(get(), ref) !== revision)
       throw new Error(CHAT_CHANGED_WHILE_LOADING);
     // Bridge validates digest/bytes; retain only the bounded presentation, not raw sides.
+    const { snapshotFileDiff } = await featureLoaders.diff();
+    if (!canPublish()) return;
     const diff = snapshotFileDiff(resource, snapshot.oldText, snapshot.newText);
     set((state) => ({
       diffs: boundedResourceStateUpdate(

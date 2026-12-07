@@ -6,14 +6,16 @@ import type {
   DirectoryListing,
   ProjectRepositoryStatus,
 } from "../domain/workbench";
+import type { WorkspaceNotifyNotice } from "../domain/workspaceNotify";
 import {
   getNotifyListingAdmissionState,
+  syncLiveProjectWorkspaceNotify,
+} from "../features/files/workspaceNotifyCompose";
+import {
   MAX_IN_FLIGHT_NOTIFY_INVALIDATIONS,
   subscribeWorkspaceNotifyRepository,
   subscribeWorkspaceNotifySearch,
-  syncLiveProjectWorkspaceNotify,
-  type WorkspaceNotifyNotice,
-} from "../features/files/workspaceNotifyCompose";
+} from "../shared/state/workspaceNotifyBus";
 import { createNotifyRefreshes } from "../features/files/workspaceNotifyRefreshes";
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
 import { desktop } from "../services/desktop";

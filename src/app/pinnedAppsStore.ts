@@ -12,7 +12,7 @@ import {
   type UpdatePinnedAppInput,
 } from "../ports/nativePinnedAppsPort";
 import { isTauriRuntime } from "../ports/nativeInvoke";
-import { browserFaviconDataUrl } from "../features/browser/browserFavicon";
+import { browserFaviconDataUrl } from "../ui/browserFavicon";
 import { acpProjectionStoreFor } from "./acpProjectionRegistry";
 import { useAgentArtifactFollowStore } from "./agentArtifactFollowStore";
 import { agentChatFocus } from "./agentChatOwner";

@@ -3,10 +3,10 @@ import {
   sameOrDescendantResource,
   sameResource,
 } from "../../domain/resourceIdentity";
-import {
-  type RenameProjectFileResult,
-  type ResourceRef,
-  type RenameProjectFolderResult,
+import type {
+  RenameProjectFileResult,
+  RenameProjectFolderResult,
+  ResourceRef,
 } from "../../domain/workbench";
 
 const MAX_RENAME_WARNING_UNITS = 2_048;
@@ -19,14 +19,7 @@ export type RenameExpectation = {
   target: ResourceRef;
 };
 
-export function validateFileRenameResult(
-  result: RenameProjectFileResult,
-  expected: RenameExpectation,
-): boolean {
-  return validateResourceRenameResult(result, expected, "file");
-}
-
-export function validateResourceRenameResult(
+function validateResourceRenameResult(
   result: RenameProjectFileResult,
   expected: RenameExpectation,
   kind: "file" | "directory",
@@ -93,6 +86,13 @@ export function validateResourceRenameResult(
     );
   }
   return result.resourceConfirmed;
+}
+
+export function validateFileRenameResult(
+  result: RenameProjectFileResult,
+  expected: RenameExpectation,
+): boolean {
+  return validateResourceRenameResult(result, expected, "file");
 }
 
 export function validateFolderRenameResult(

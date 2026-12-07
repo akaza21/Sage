@@ -12,7 +12,7 @@ import { useWorkbenchStore } from "../../app/store";
 import type { AcpSessionConfig } from "../../domain/acpSessionConfig";
 import type { HarnessDefinition } from "../../domain/harness";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
-import { useAgentSettingsState } from "../settings/agentSettingsState";
+import { useAgentSettingsState } from "../../shared/state/agentSettingsState";
 import { ChatHarnessControls } from "./ChatHarnessControls";
 
 const initialStore = useWorkbenchStore.getState();

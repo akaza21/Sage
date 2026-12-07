@@ -1,4 +1,4 @@
-import { FileKindIcon } from "../../files/FileKindIcon";
+import { WorkbenchFileKindIcon as FileKindIcon } from "../../../shared/state/workbenchSlots";
 import { chatFileChipBasename, chatFileChipCount } from "./chatFileChip";
 
 export function ChatFileChip({

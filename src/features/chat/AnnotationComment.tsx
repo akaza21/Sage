@@ -7,7 +7,7 @@ import { utf8ByteLength } from "../../domain/text";
 import { quoteRange, SELECTABLE_ANSWER } from "./transcriptSelection";
 import { annotationFieldBox } from "./annotationGeometry";
 import { Check } from "../../ui/leanIcons";
-import { LazyFieldMic } from "./voice/LazyFieldMic";
+import { LazyFieldMic } from "../../ui/LazyFieldMic";
 
 const FIELD_HEIGHT = 44;
 

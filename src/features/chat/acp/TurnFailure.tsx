@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { AcpChatPage, TurnProjection } from "../../../domain/acp";
-import { useAgentSettingsState } from "../../settings/agentSettingsState";
+import { useAgentSettingsState } from "../../../shared/state/agentSettingsState";
 import { HarnessSignInPart } from "../lazyParts";
 import {
   turnReasonErrorItem,

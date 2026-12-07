@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useWorkbenchStore } from "../../app/store";
+import { useHarnessSlice } from "../harness";
 import { errorMessage } from "../../domain/errors";
 import { invokeNative, isTauriRuntime } from "../../ports/nativeInvoke";
 import { Notice } from "../../ui/Notice";
@@ -41,11 +41,9 @@ function decodeTitlePreferences(raw: unknown): TitlePreferences {
 
 export default function AgentTitleSettings() {
   const native = isTauriRuntime();
-  const harnesses = useWorkbenchStore((state) => state.harnesses);
-  const selectedHarnessId = useWorkbenchStore(
-    (state) => state.selectedHarnessId,
-  );
-  const models = useWorkbenchStore((state) => state.models);
+  const harnesses = useHarnessSlice((state) => state.harnesses);
+  const selectedHarnessId = useHarnessSlice((state) => state.selectedHarnessId);
+  const models = useHarnessSlice((state) => state.models);
   const harness = harnesses.find((item) => item.id === selectedHarnessId);
   const [prefs, setPrefs] = useState<TitlePreferences | null>(null);
   const [saving, setSaving] = useState(false);

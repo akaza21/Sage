@@ -7,6 +7,7 @@ import type { DiffLine, FileDiff } from "../../domain/workbench";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { acpDesktop } from "../../services/acpDesktop";
 import { ResourceStateNotice } from "../../ui/ResourceStateNotice";
+import { featureLoaders } from "../../shared/state/featureAdapters";
 import { provenanceLabel, type ChangesEntry } from "./agentChanges";
 import {
   ChangesLineCommentComposer,
@@ -120,7 +121,7 @@ export function ChangesFileDiff({
       )
         throw new Error("This resource is no longer in the active project.");
       if (ref) {
-        const admission = await import("../../app/agentDiffAdmission");
+        const admission = await featureLoaders.admission();
         if (!current()) return;
         if (
           revision === null ||

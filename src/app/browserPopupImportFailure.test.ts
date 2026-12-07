@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { createBrowserSlice } from "./browserSlice";
+import { createBrowserSlice } from "../features/browser/state/browserSlice";
 const native = vi.hoisted(() => ({
   browserPopupPending: vi.fn(async () => []),
   browserPopupAbandon: vi.fn(async () => undefined),

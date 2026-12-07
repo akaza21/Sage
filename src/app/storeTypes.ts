@@ -1,3 +1,4 @@
+import type { ResourceState } from "../domain/resourceState";
 import type { SettingsPageId } from "../domain/settingsNavigation";
 import type {
   ArchivedChatSummary,
@@ -9,34 +10,72 @@ import type {
   ResourceRef,
   WorkbenchTab,
 } from "../domain/workbench";
+import type { BrowserSlice } from "../features/browser/state/types";
+import type {
+  ChatActionReport,
+  ChatArchiveSlice,
+  ChatHandoffSlice,
+  ChatOwnershipSlice,
+  ChatRowAction,
+  ChatSlice,
+  CreateChatResult,
+  DraftCreation,
+  NewChatDraft,
+  NewChatDraftSlice,
+  PendingFirstSend,
+} from "../features/chat/state/types";
+import type {
+  EditorConflictSlice,
+  EditorSlice,
+  FileCreateSlice,
+  FileNavigationSlice,
+  FileNavigationTarget,
+  FileRenameSlice,
+  ResourceSlice,
+  ResourceTrashSlice,
+  SaveAllFailure,
+} from "../features/files/state/types";
 import type {
   RepositoryCheckoutSlice,
   RepositoryCommitSlice,
   RepositoryInventorySlice,
   RepositoryMutationSlice,
   RepositoryRemoteSlice,
-} from "./storeRepositorySliceTypes";
-import type {
-  BrowserSlice,
-  ChatArchiveSlice,
-  ChatHandoffSlice,
-  ChatOwnershipSlice,
-  ChatSlice,
-  EditorConflictSlice,
-  EditorSlice,
-  FileCreateSlice,
-  FileNavigationSlice,
-  FileRenameSlice,
-  HarnessSlice,
-  NewChatDraftSlice,
-  PendingFirstSend,
-  ProjectSlice,
-  ResourceSlice,
-  ResourceState,
-  ResourceTrashSlice,
-} from "./storeSliceTypes";
+} from "../features/git/state/types";
+import type { HarnessSlice } from "../features/harness/state/types";
+import type { ProjectSlice } from "./storeSliceTypes";
 
-export type { ResourceState };
+export type ChatFeatureSlice = ChatSlice &
+  NewChatDraftSlice &
+  ChatArchiveSlice &
+  ChatHandoffSlice &
+  ChatOwnershipSlice;
+export type FilesFeatureSlice = EditorSlice &
+  EditorConflictSlice &
+  FileCreateSlice &
+  FileNavigationSlice &
+  FileRenameSlice &
+  ResourceSlice &
+  ResourceTrashSlice;
+export type GitFeatureSlice = RepositoryInventorySlice &
+  RepositoryCheckoutSlice &
+  RepositoryCommitSlice &
+  RepositoryMutationSlice &
+  RepositoryRemoteSlice;
+
+export type {
+  BrowserSlice,
+  ChatActionReport,
+  ChatRowAction,
+  CreateChatResult,
+  DraftCreation,
+  FileNavigationTarget,
+  HarnessSlice,
+  NewChatDraft,
+  NewChatDraftSlice,
+  ResourceState,
+  SaveAllFailure,
+};
 
 export type SidebarView =
   "explorer" | "search" | "sourceControl" | "preview" | "outline";

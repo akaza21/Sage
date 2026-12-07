@@ -7,11 +7,12 @@ import {
   type ReactNode,
 } from "react";
 import { Copy, Check } from "../../../ui/leanIcons";
+import { featureLoaders } from "../../../shared/state/featureAdapters";
 import {
   editorLanguageForPath,
   editorLanguageStatusLabel,
-} from "../../files/editorLanguage";
-import type { CodeSpan } from "../../files/CodeMirrorEditorRuntime";
+} from "../../../domain/editorLanguage";
+import type { CodeSpan } from "../../files";
 
 const LANGUAGE_ALIASES: Readonly<Record<string, string>> = {
   javascript: "js",
@@ -55,7 +56,8 @@ export const ChatCodeBlock = memo(function ChatCodeBlock({
     if (admitted === "plain") return;
     let current = true;
     const load = () => {
-      void import("../../files/CodeMirrorEditorRuntime")
+      void featureLoaders
+        .codeMirror()
         .then((module) =>
           current
             ? module.highlightCodeSource(source, admitted, () => current)

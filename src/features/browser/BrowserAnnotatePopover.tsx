@@ -13,7 +13,7 @@ import {
   browserControl,
   type BrowserAnnotateSelection,
 } from "../../ports/nativeBrowserPort";
-import { LazyFieldMic } from "../chat/voice/LazyFieldMic";
+import { LazyFieldMic } from "../../ui/LazyFieldMic";
 
 const pct = (value: number, total: number) => `${(value / total) * 100}%`;
 

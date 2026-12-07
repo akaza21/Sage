@@ -1,5 +1,5 @@
 import type { SessionStatus } from "../../../domain/workbench";
-import { currentLocalBranchName } from "../../git/localBranches";
+import { currentLocalBranchName } from "../../../domain/gitBranch";
 
 const MAX_SESSION_RAIL_GIT_CHARS = 24;
 

@@ -3,7 +3,7 @@ import { Terminal } from "@xterm/xterm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { notePlace, resetEditorHistory } from "../app/editorHistory";
-import type { FileLocationNavigationRequest } from "../app/fileNavigationSlice";
+import type { FileLocationNavigationRequest } from "../features/files/state/types";
 import { useWorkbenchStore, type WorkbenchState } from "../app/store";
 import type { ResourceRef, WorkbenchTab } from "../domain/workbench";
 import { settleLazyModules } from "../test/settleLazyModules";

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { preferredModelId } from "../../app/harnessSlice";
+import { preferredModelId } from "../../domain/harness";
 
 const models = [
   { id: "fast", name: "Fast" },

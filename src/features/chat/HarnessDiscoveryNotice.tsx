@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useWorkbenchStore } from "../../app/store";
-import type { HarnessDiscoveryPhase } from "../../app/harnessSlice";
+import type { HarnessDiscoveryPhase } from "../harness";
 import {
   harnessUnavailableReason,
   type HarnessDefinition,
@@ -11,7 +11,7 @@ import type {
   HarnessNoticePresentationProps,
   HarnessNoticeDismissal,
 } from "./harnessNoticePresentation";
-import { useAgentSettingsState } from "../settings/agentSettingsState";
+import { useAgentSettingsState } from "../../shared/state/agentSettingsState";
 import "./build-notice.css";
 
 /** Facts are shared; Settings retains its existing presentation until its phase. */

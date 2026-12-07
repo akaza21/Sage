@@ -6,11 +6,8 @@ import type { FileDiff, ResourceRef } from "../../domain/workbench";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { Notice } from "../../ui/Notice";
 import { ResourceStateNotice } from "../../ui/ResourceStateNotice";
-import { DiffHunks } from "../diff/DiffHunks";
-import {
-  MAX_SNAPSHOT_DISPLAY_LINES,
-  snapshotFileDiff,
-} from "../diff/snapshotDiff";
+import { DiffHunks } from "../diff";
+import { MAX_SNAPSHOT_DISPLAY_LINES, snapshotFileDiff } from "../diff";
 
 type DiskReadState =
   | { phase: "loading" }

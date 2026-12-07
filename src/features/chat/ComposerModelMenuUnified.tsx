@@ -9,8 +9,8 @@ import { errorMessage } from "../../domain/errors";
 import { capitalizeLabel } from "../../domain/text";
 import { PickerLogo } from "../../ui/PickerLogo";
 import { RefreshCw, Search } from "../../ui/leanIcons";
-import { refreshHarnessDiscovery } from "../harness/refreshHarnessDiscovery";
-import { useAgentSettingsState } from "../settings/agentSettingsState";
+import { refreshHarnessDiscovery } from "../harness";
+import { useAgentSettingsState } from "../../shared/state/agentSettingsState";
 import { ChatModelPicker, type ComposerModelChoice } from "./ChatModelPicker";
 import {
   ComposerStarredModelsList,

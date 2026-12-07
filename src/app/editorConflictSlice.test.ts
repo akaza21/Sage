@@ -32,7 +32,7 @@ import {
   reloadActiveEditor,
   saveAllEditors,
 } from "./editorConflictActions";
-import { storeEditorBridge } from "./editorSlice";
+import { storeEditorBridge } from "./editorOperations";
 import { useWorkbenchStore } from "./store";
 
 // These run against the browser runtime's in-memory files, which keep the

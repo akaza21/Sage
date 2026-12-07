@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { useWorkbenchStore } from "../../app/store";
+import { getHarnessSlice, useHarnessSlice } from "../harness";
 import type { CodexAccount } from "../../domain/acp";
 import { loginCodexApiKey } from "../../services/codexApiKeyDesktop";
 import { SettingsRow } from "./SettingsRow";
@@ -12,11 +12,11 @@ const ACCOUNT_TEXT: Record<CodexAccount, string> = {
 };
 
 export function CodexAccountSettings({ disabled }: { disabled: boolean }) {
-  const account = useWorkbenchStore((state) => state.harnessAccount);
-  const phase = useWorkbenchStore((state) => state.harnessDiscoveryPhase);
+  const account = useHarnessSlice((state) => state.harnessAccount);
+  const phase = useHarnessSlice((state) => state.harnessDiscoveryPhase);
   const [apiKey, setApiKey] = useState("");
   const busy = disabled || phase === "checking" || phase === "waiting";
-  const wb = useWorkbenchStore.getState;
+  const wb = getHarnessSlice;
   const submit = (event: FormEvent) => {
     event.preventDefault();
     const key = apiKey.trim();

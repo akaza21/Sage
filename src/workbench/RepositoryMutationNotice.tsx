@@ -1,5 +1,5 @@
 import { useWorkbenchStore } from "../app/store";
-import type { RepositoryMutationError } from "../app/repositoryMutationSlice";
+import type { RepositoryMutationError } from "../features/git/state/repositoryMutationSlice";
 import { resourceKey } from "../domain/resourceIdentity";
 import { Notice } from "../ui/Notice";
 
