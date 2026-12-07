@@ -16,7 +16,7 @@ import {
 } from "../../features/chat/acp/projection/chatUnread";
 import { AgentChatPanes } from "./AgentChatPanes";
 import { useSideChatState } from "../../shared/state/sideChatState";
-import { chatTab } from "../../test/factories";
+import { chatTab } from "../../test/__tests__/factories";
 
 const initial = useWorkbenchStore.getState();
 const snapshot = {

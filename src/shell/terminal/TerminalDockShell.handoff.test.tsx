@@ -15,7 +15,7 @@ import TerminalDockForWorkbench from "./TerminalDockShell";
 import { connectTerminalDock } from "./terminalDockCommands";
 import { DISCONNECTED_TERMINAL } from "../useRepositoryAutoRefresh";
 import { AgentToolsProvider } from "../agent/AgentToolsProvider";
-import { chatTab } from "../../test/factories";
+import { chatTab } from "../../test/__tests__/factories";
 
 const backend = vi.hoisted(() => ({
   sessions: new Map<string, { scope: unknown; input: string }>(),

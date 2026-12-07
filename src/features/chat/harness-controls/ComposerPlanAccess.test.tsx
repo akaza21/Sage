@@ -14,7 +14,7 @@ import { decodeSessionConfig } from "../../../domain/acp/acpSessionConfig";
 import type { SessionAccessModeCapability } from "../../../domain/sessionAccessMode";
 import { resetWorkbenchPortsForTests } from "../../../ports/workbenchRuntime";
 import { ChatHarnessControls } from "./ChatHarnessControls";
-import { harness } from "../../../test/factories";
+import { harness } from "../../../test/__tests__/factories";
 
 const port = vi.hoisted(() => ({
   get: vi.fn(),

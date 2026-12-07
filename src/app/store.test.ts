@@ -2,8 +2,9 @@ import {
   deferred,
   chatTab as makeChatTab,
   harness as makeHarness,
+  railChat,
   tab as makeTab,
-} from "../test/factories";
+} from "../test/__tests__/factories";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { CodexDiscoveryResponse } from "../domain/acp";
@@ -592,12 +593,10 @@ describe("workbench resource and project navigation", () => {
   });
 
   it("creates a chat on a foreign folder without switching the active Project", async () => {
-    const created = {
-      id: "chat:cross-new",
+    const created = railChat("chat:cross-new", {
       title: "Chat: New chat 2",
-      pinned: false,
       position: 1,
-    };
+    });
     const create = vi
       .spyOn(getWorkbenchPorts().chat, "createChat")
       .mockResolvedValue({
@@ -613,12 +612,10 @@ describe("workbench resource and project navigation", () => {
               rootCount: 1,
               lastOpenedAt: 2,
               railChats: [
-                {
-                  id: "chat:seeded",
+                railChat("chat:seeded", {
                   title: "Chat: New project",
                   pinned: true,
-                  position: 0,
-                },
+                }),
                 created,
               ],
             },
@@ -664,12 +661,7 @@ describe("workbench resource and project navigation", () => {
               rootCount: 1,
               lastOpenedAt: 2,
               railChats: [
-                {
-                  id: "chat:cross",
-                  title: "Research",
-                  pinned: true,
-                  position: 0,
-                },
+                railChat("chat:cross", { title: "Research", pinned: true }),
               ],
             },
           ],
@@ -709,14 +701,7 @@ describe("workbench resource and project navigation", () => {
               name: "Cross",
               rootCount: 1,
               lastOpenedAt: 2,
-              railChats: [
-                {
-                  id: "chat:cross",
-                  title: "Chat: Research",
-                  pinned: false,
-                  position: 0,
-                },
-              ],
+              railChats: [railChat("chat:cross", { title: "Chat: Research" })],
             },
           ],
         },
@@ -753,18 +738,11 @@ describe("workbench resource and project navigation", () => {
           rootCount: 1,
           lastOpenedAt: 2,
           railChats: [
-            {
-              id: "chat:seeded",
+            railChat("chat:seeded", {
               title: "Chat: New project",
               pinned: true,
-              position: 0,
-            },
-            {
-              id: "chat:cross",
-              title: "Research",
-              pinned: false,
-              position: 1,
-            },
+            }),
+            railChat("chat:cross", { title: "Research", position: 1 }),
           ],
         },
       ],
@@ -784,12 +762,10 @@ describe("workbench resource and project navigation", () => {
               rootCount: 1,
               lastOpenedAt: 2,
               railChats: [
-                {
-                  id: "chat:seeded",
+                railChat("chat:seeded", {
                   title: "Chat: New project",
                   pinned: true,
-                  position: 0,
-                },
+                }),
               ],
               railArchived: [{ id: "chat:cross", title: "Research" }],
             },
@@ -832,12 +808,10 @@ describe("workbench resource and project navigation", () => {
           rootCount: 1,
           lastOpenedAt: 2,
           railChats: [
-            {
-              id: "chat:seeded",
+            railChat("chat:seeded", {
               title: "Chat: New project",
               pinned: true,
-              position: 0,
-            },
+            }),
           ],
           railArchived: [{ id: "chat:cross", title: "Research" }],
         },
@@ -858,18 +832,11 @@ describe("workbench resource and project navigation", () => {
               rootCount: 1,
               lastOpenedAt: 2,
               railChats: [
-                {
-                  id: "chat:seeded",
+                railChat("chat:seeded", {
                   title: "Chat: New project",
                   pinned: true,
-                  position: 0,
-                },
-                {
-                  id: "chat:cross",
-                  title: "Research",
-                  pinned: false,
-                  position: 1,
-                },
+                }),
+                railChat("chat:cross", { title: "Research", position: 1 }),
               ],
               railArchived: [],
             },

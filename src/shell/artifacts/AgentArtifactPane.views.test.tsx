@@ -48,9 +48,11 @@ const nativeBrowser = vi.hoisted(() => ({
   popupOpen: vi.fn(),
   popupAck: vi.fn(),
 }));
-const browserEvents = vi.hoisted(() => ({ listen: vi.fn() }));
+const browserEvents = await vi.hoisted(async () =>
+  (await import("../../test/__tests__/tauri")).createNativeEventMock(),
+);
 
-vi.mock("@tauri-apps/api/event", () => browserEvents);
+vi.mock("@tauri-apps/api/event", () => ({ listen: browserEvents.listen }));
 
 vi.mock("../../ports/nativeBrowserPort", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -101,7 +103,7 @@ import { settleLazyModules } from "../../test/settleLazyModules";
 import { AgentArtifactPane as Pane } from "./AgentArtifactPane";
 import { useAgentPaneViews } from "../../shared/state/agentPaneViews";
 import { openAgentPaneView } from "../../shared/state/agentPaneViewOpen";
-import { tab as makeTab, chatTab } from "../../test/factories";
+import { tab as makeTab, chatTab } from "../../test/__tests__/factories";
 function AgentArtifactPane(props: ComponentProps<typeof Pane>) {
   const publish = usePreviewTargetLifetime();
   return <Pane {...props} onPreviewTargetChange={publish} />;
@@ -460,10 +462,11 @@ describe("Agent artifact file chips", () => {
       };
     }) => void;
     await waitFor(() => {
-      onAgentOpened = browserEvents.listen.mock.calls.find(
+      const handler = browserEvents.listen.mock.calls.find(
         ([name]) => name === "browser:agent-opened",
       )?.[1];
-      if (!onAgentOpened) throw new Error("Agent browser listener not ready");
+      if (!handler) throw new Error("Agent browser listener not ready");
+      onAgentOpened = handler;
     });
     pinAcpProjectionIds(["chat-focused", "chat-second"]);
     const secondStore = acpProjectionStoreFor("chat-second");

@@ -6,7 +6,7 @@ import { settleLazyModules } from "../test/settleLazyModules";
 import { AgentChatPanes } from "./agent/AgentChatPanes";
 import { AgentCenterKeeper } from "./WorkbenchContinuity";
 import { Workbench } from "./Workbench";
-import { harness } from "../test/factories";
+import { harness } from "../test/__tests__/factories";
 
 // Isolate actions-chunk failures from already cached modules.
 const actionsLoad = vi.hoisted(() => ({ fail: true }));

@@ -35,17 +35,25 @@ import {
   createTurnBlocksCache,
   projectTurnBlocks,
 } from "./acp/turns/turnPresentationBlocks";
-import { clearTauriInternals, installTauriInternals } from "../../test/tauri";
+import {
+  clearTauriInternals,
+  installTauriInternals,
+} from "../../test/__tests__/tauri";
 
+const nativeInvokeMock = await vi.hoisted(async () =>
+  (await import("../../test/__tests__/tauri")).createNativeInvokeMock(),
+);
 const ipc = vi.hoisted(() => ({
-  invoke:
-    vi.fn<(cmd: string, args?: Record<string, unknown>) => Promise<unknown>>(),
+  invoke: nativeInvokeMock.invokeNative as ReturnType<
+    typeof vi.fn<
+      (cmd: string, args?: Record<string, unknown>) => Promise<unknown>
+    >
+  >,
 }));
 
 vi.mock("../../ports/nativeInvoke", () => ({
-  isTauriRuntime: () => true,
-  invokeNative: (cmd: string, args?: Record<string, unknown>) =>
-    ipc.invoke(cmd, args),
+  isTauriRuntime: nativeInvokeMock.isTauriRuntime,
+  invokeNative: nativeInvokeMock.invokeNative,
 }));
 
 vi.mock("../../ports/desktopRuntime", () => ({

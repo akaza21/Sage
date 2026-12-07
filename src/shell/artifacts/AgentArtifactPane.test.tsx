@@ -40,9 +40,11 @@ const nativeBrowser = vi.hoisted(() => ({
   popupOpen: vi.fn(),
   popupAck: vi.fn(),
 }));
-const browserEvents = vi.hoisted(() => ({ listen: vi.fn() }));
+const browserEvents = await vi.hoisted(async () =>
+  (await import("../../test/__tests__/tauri")).createNativeEventMock(),
+);
 
-vi.mock("@tauri-apps/api/event", () => browserEvents);
+vi.mock("@tauri-apps/api/event", () => ({ listen: browserEvents.listen }));
 
 vi.mock("../../ports/nativeBrowserPort", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -96,7 +98,7 @@ import { usePreviewTargetLifetime } from "../../features/preview/usePreviewTarge
 import { settleLazyModules } from "../../test/settleLazyModules";
 import { AgentArtifactPane as Pane } from "./AgentArtifactPane";
 import { useAgentPaneViews } from "../../shared/state/agentPaneViews";
-import { tab as makeTab, chatTab } from "../../test/factories";
+import { tab as makeTab, chatTab } from "../../test/__tests__/factories";
 function AgentArtifactPane(props: ComponentProps<typeof Pane>) {
   const publish = usePreviewTargetLifetime();
   return <Pane {...props} onPreviewTargetChange={publish} />;

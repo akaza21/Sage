@@ -19,11 +19,11 @@ import {
   resolveActiveBlockIndex,
 } from "./artifactEditorialHelpers";
 import { retainArtifactEventSync } from "./artifactSync";
-import { chatTab } from "../../test/factories";
+import { chatTab } from "../../test/__tests__/factories";
 import {
   clearTauriInternals,
   createTauriCallbackBridge,
-} from "../../test/tauri";
+} from "../../test/__tests__/tauri";
 import type { ArtifactRecord } from "./types";
 
 const invokeHandler = vi.hoisted(() => ({

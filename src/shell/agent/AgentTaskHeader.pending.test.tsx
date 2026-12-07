@@ -7,7 +7,7 @@ import type * as ResourcesChunk from "./AgentTaskResources";
 // Only the resources chunk is held cold here. The rename menu's chunk loads
 // with the file, so opening it never races a cold import against findByRole.
 import "../navigation/ProjectChatActionPopover";
-import { chatTab } from "../../test/factories";
+import { chatTab } from "../../test/__tests__/factories";
 
 const gate = vi.hoisted(() => {
   let finish!: () => void;

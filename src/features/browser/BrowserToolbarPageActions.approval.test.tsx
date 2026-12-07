@@ -5,6 +5,9 @@ import type { BrowserAgentControl } from "../../ports/nativeBrowserPort";
 import { settleLazyModules } from "../../test/settleLazyModules";
 import { BrowserToolbarPageActions } from "./BrowserAttachmentControls";
 
+const nativeEvents = await vi.hoisted(async () =>
+  (await import("../../test/__tests__/tauri")).createNativeEventMock(),
+);
 const native = vi.hoisted(() => ({
   control: null as BrowserAgentControl | null,
   listeners: new Set<(event: { payload: { tabId: string } }) => void>(),
@@ -14,12 +17,16 @@ const native = vi.hoisted(() => ({
 vi.mock("../../ports/desktopRuntime", () => ({ isTauriRuntime: () => true }));
 vi.mock("@tauri-apps/api/event", () => ({
   listen: async (
-    _name: string,
+    name: string,
     handler: (event: { payload: { tabId: string } }) => void,
   ) => {
     await native.registration;
     native.listeners.add(handler);
-    return () => native.listeners.delete(handler);
+    const unlisten = await nativeEvents.listen(name, handler as never);
+    return () => {
+      native.listeners.delete(handler);
+      unlisten();
+    };
   },
 }));
 vi.mock("../../ports/nativeBrowserPort", () => ({

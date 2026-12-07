@@ -35,7 +35,7 @@ import type {
   PreviewTargetRef,
 } from "../../domain/previewProjection";
 import { browseSessionForOwner, setHarnessBrowseOwner } from "./harnessBrowse";
-import { deferred } from "../../test/factories";
+import { deferred } from "../../test/__tests__/factories";
 import { PreviewSurface } from "./PreviewSurface";
 import { getWarning, queryWarning } from "../../test/notice";
 

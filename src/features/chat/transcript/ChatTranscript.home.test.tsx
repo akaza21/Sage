@@ -21,7 +21,7 @@ import { useAcpProjectionStore } from "../../../app/acp/acpProjectionStore";
 import { settleLazyModules } from "../../../test/settleLazyModules";
 import { page } from "../acp/acpProjection.fixture";
 import { ChatTranscript } from "./ChatTranscript";
-import { chatTab } from "../../../test/factories";
+import { chatTab } from "../../../test/__tests__/factories";
 
 beforeAll(() => preloadSearchablePicker());
 

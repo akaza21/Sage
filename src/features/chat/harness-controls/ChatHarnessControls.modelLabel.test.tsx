@@ -29,7 +29,7 @@ import {
   resetWorkbenchPortsForTests,
 } from "../../../ports/workbenchRuntime";
 import { ChatHarnessControls } from "./ChatHarnessControls";
-import { harness as makeHarness } from "../../../test/factories";
+import { harness as makeHarness } from "../../../test/__tests__/factories";
 
 beforeAll(() => preloadSearchablePicker());
 const chatAccess = vi.hoisted(() => ({

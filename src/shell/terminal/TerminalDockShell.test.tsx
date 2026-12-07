@@ -45,7 +45,7 @@ vi.mock("./TerminalDock", () => ({
 import TerminalDockForWorkbench from "./TerminalDockShell";
 import { TerminalDockPanel } from "./TerminalDockPanel";
 import { useWorkbenchStore } from "../../app/store";
-import { chatTab, tab as makeTab } from "../../test/factories";
+import { chatTab, tab as makeTab } from "../../test/__tests__/factories";
 
 const scope = {
   projectId: "project-1",

@@ -1,4 +1,4 @@
-import { deferred } from "../../test/factories";
+import { deferred } from "../../test/__tests__/factories";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 

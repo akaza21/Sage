@@ -5,8 +5,8 @@ import { useWorkbenchStore } from "../../../app/store";
 import {
   clearTauriInternals,
   installTauriInternals,
-} from "../../../test/tauri";
-import { tab as makeTab, chatTab } from "../../../test/factories";
+} from "../../../test/__tests__/tauri";
+import { tab as makeTab, chatTab } from "../../../test/__tests__/factories";
 
 vi.mock("../../../ports/nativeBrowserPort", () => ({
   openBrowser: vi.fn(),

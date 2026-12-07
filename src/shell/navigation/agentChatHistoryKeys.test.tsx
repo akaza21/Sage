@@ -10,7 +10,7 @@ import type { WorkbenchTab } from "../../domain/chat";
 import { resetAgentChatHistory } from "./agentChatHistory";
 import { TitleBar } from "../chrome/TitleBar";
 import { useHistoryKeys } from "../chrome/useHistoryKeys";
-import { chatTab, tab } from "../../test/factories";
+import { chatTab, tab } from "../../test/__tests__/factories";
 
 vi.mock("../../ui/shortcutLabel", () => ({
   shortcutLabel: (key: string) => `Ctrl+${key.toUpperCase()}`,

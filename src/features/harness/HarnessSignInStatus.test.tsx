@@ -18,7 +18,7 @@ import {
   resetHarnessSignInForTest,
   harnessSignInStatus,
 } from "./harnessSignIn";
-import { harness as makeHarness } from "../../test/factories";
+import { harness as makeHarness } from "../../test/__tests__/factories";
 
 let nativeTime = 100;
 

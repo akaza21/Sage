@@ -28,7 +28,7 @@ import {
 import { acpHarnessDesktop } from "../../../services/acpHarnessDesktop";
 import { desktop } from "../../../services/desktop";
 import { ChatHarnessControls } from "./ChatHarnessControls";
-import { harness as makeHarness } from "../../../test/factories";
+import { harness as makeHarness } from "../../../test/__tests__/factories";
 
 beforeAll(async () => {
   await preloadSearchablePicker();

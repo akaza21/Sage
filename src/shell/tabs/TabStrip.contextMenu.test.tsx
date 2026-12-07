@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { useWorkbenchStore } from "../../app/store";
 import type { WorkbenchTab } from "../../domain/chat";
-import { fileTab as makeFileTab } from "../../test/workbench";
+import { fileTab as makeFileTab } from "../../test/__tests__/workbench";
 import { TabStrip } from "./TabStrip";
 
 const initialState = useWorkbenchStore.getState();

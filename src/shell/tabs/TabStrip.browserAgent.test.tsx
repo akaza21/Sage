@@ -17,7 +17,7 @@ import { closeBrowser } from "../../ports/nativeBrowserPort";
 import { TabStrip } from "./TabStrip";
 import { ActiveEditorCanvas } from "../ActiveEditorCanvas";
 import { EDITOR_CANVAS_KINDS } from "../../shared/state/workbenchWindowMode";
-import { tab, chatTab } from "../../test/factories";
+import { tab, chatTab } from "../../test/__tests__/factories";
 
 afterEach(() => {
   clearBrowserAgentPresence("browser-7");

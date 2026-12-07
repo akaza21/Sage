@@ -4,11 +4,17 @@ import { useWorkbenchStore } from "../../app/store";
 import { useChatArtifactsStore } from "../../shared/state/chatArtifactsStore";
 import { ArtifactSurface } from "./ArtifactSurface";
 import type { ArtifactAnnotation, ArtifactRecord } from "./types";
-import { clearTauriInternals, installTauriInternals } from "../../test/tauri";
-import { chatTab } from "../../test/factories";
+import {
+  clearTauriInternals,
+  installTauriInternals,
+} from "../../test/__tests__/tauri";
+import { chatTab } from "../../test/__tests__/factories";
 
 const invokeEdge = vi.hoisted(() => vi.fn());
-const listenEdge = vi.hoisted(() => vi.fn(async () => () => undefined));
+const nativeEvents = await vi.hoisted(async () =>
+  (await import("../../test/__tests__/tauri")).createNativeEventMock(),
+);
+const listenEdge = nativeEvents.listen;
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: invokeEdge,

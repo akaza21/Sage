@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../../app/store";
 import type { WorkbenchTab } from "../../domain/chat";
 import { TabStrip } from "./TabStrip";
-import { tab } from "../../test/factories";
+import { tab } from "../../test/__tests__/factories";
 
 const initialState = useWorkbenchStore.getState();
 

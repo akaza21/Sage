@@ -2,7 +2,7 @@ import {
   deferred,
   chatTab as makeChatTab,
   tab as makeTab,
-} from "../test/factories";
+} from "../test/__tests__/factories";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AcpChatPage } from "../domain/acp";

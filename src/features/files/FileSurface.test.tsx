@@ -23,7 +23,7 @@ import "./editor/FileFindBar";
 import "./editor/fileSymbolNavigation";
 import "../outline/syntaxOutline";
 import "./editor/editorLanguageJavaScript";
-import { tab as makeTab } from "../../test/factories";
+import { tab as makeTab } from "../../test/__tests__/factories";
 
 const path = "debounce.txt";
 const resource = { rootId: "root-a", relativePath: path };

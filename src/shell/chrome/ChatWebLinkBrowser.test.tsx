@@ -3,7 +3,9 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const invokeEdge = vi.hoisted(() => vi.fn());
-const listenEdge = vi.hoisted(() => vi.fn());
+const { listen: listenEdge } = await vi.hoisted(async () =>
+  (await import("../../test/__tests__/tauri")).createNativeEventMock(),
+);
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: invokeEdge,
@@ -43,7 +45,10 @@ import { useAgentChangesState } from "../../shared/state/agentChangesState";
 import { AgentArtifactPane } from "../artifacts/AgentArtifactPane";
 import { useAgentPaneViews } from "../../shared/state/agentPaneViews";
 import { registerCanvasSurface } from "../surfaceRegistry";
-import { clearTauriInternals, installTauriInternals } from "../../test/tauri";
+import {
+  clearTauriInternals,
+  installTauriInternals,
+} from "../../test/__tests__/tauri";
 
 const initialStore = useWorkbenchStore.getState();
 

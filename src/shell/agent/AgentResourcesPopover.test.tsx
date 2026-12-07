@@ -14,7 +14,7 @@ import { useSubagentPaneStore } from "../../app/subagentPaneStore";
 import { useAgentPaneViews } from "../../shared/state/agentPaneViews";
 import { useChatArtifactsStore } from "../../shared/state/chatArtifactsStore";
 import type { AcpChatPage, AcpItem } from "../../domain/acp";
-import { chatTab, harness } from "../../test/factories";
+import { chatTab, harness } from "../../test/__tests__/factories";
 
 vi.mock("../../app/chat/openAgentArtifact", () => ({
   openAgentArtifact: vi.fn(),

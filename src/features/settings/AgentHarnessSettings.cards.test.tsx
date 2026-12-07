@@ -10,6 +10,7 @@ import {
 import { AgentSettingsSurface } from "./AgentSettingsSurface";
 import { useAgentSettingsState } from "../../shared/state/agentSettingsState";
 import type * as AcpDesktopModule from "../../services/acpDesktop";
+import { harness } from "../../test/__tests__/factories";
 
 vi.mock("../../ports/desktopRuntime", () => ({ isTauriRuntime: () => true }));
 const claude = vi.hoisted(() => ({ loggedIn: true, at: 100 }));
@@ -27,22 +28,15 @@ vi.mock("../../services/acpDesktop", async (importOriginal) => {
 });
 
 const workbench = useWorkbenchStore.getState();
-const base = {
-  description: "Discovered adapter",
-  source: "builtIn",
-  transport: "acp",
-  accountModelDiscovery: false,
-} as const;
 const available = (
   id: string,
   name: string,
   extra: Partial<HarnessDefinition> = {},
 ) =>
-  ({
-    ...base,
+  harness({
+    description: "Discovered adapter",
     id,
     name,
-    installState: "available",
     bindingId: `${id}-binding`,
     version: "1.0.0",
     ...extra,
@@ -62,31 +56,31 @@ beforeEach(() => {
     selectedHarnessId: "codex",
     harnessDiscoveryPhase: "ready",
     harnesses: [
-      {
-        ...base,
+      harness({
+        description: "Discovered adapter",
         id: "missing",
         name: "Missing",
         installState: "notInstalled",
         bindingId: null,
         installCommand: "npm install -g missing-cli",
-      },
-      {
-        ...base,
+      }),
+      harness({
+        description: "Discovered adapter",
         id: "blocked",
         name: "Blocked",
         installState: "unavailable",
         bindingId: null,
         version: "0.1.0",
         unavailableReason: "nodeAbsent",
-      },
-      {
-        ...base,
+      }),
+      harness({
+        description: "Discovered adapter",
         id: "unavailable-binding:gone",
         name: "Unavailable harness",
         installState: "unavailable",
         bindingId: "gone",
         unavailableReason: "bindingMissing",
-      },
+      }),
       available("pi", "Pi", {
         brand: "pi",
         resolvedPath: "/usr/local/bin/pi",
@@ -264,13 +258,13 @@ it("rechecks a signed-out probe when the window regains focus", async () => {
 it("says a harness is still being detected instead of calling it unavailable", async () => {
   useWorkbenchStore.setState({
     harnesses: [
-      {
-        ...base,
+      harness({
+        description: "Discovered adapter",
         id: "d",
         name: "Detecting one",
         installState: "detecting",
         bindingId: null,
-      },
+      }),
     ],
   });
   render(<AgentSettingsSurface />);

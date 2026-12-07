@@ -9,25 +9,31 @@ import {
 
 const reads = vi.hoisted(() => [] as string[]);
 const held = vi.hoisted(() => [] as (() => void)[]);
+const nativeInvokeMock = await vi.hoisted(async () =>
+  (await import("../../test/__tests__/tauri")).createNativeInvokeMock(
+    async (
+      _command: string,
+      { request }: { request: { agentKey: string } },
+    ) => {
+      reads.push(request.agentKey);
+      await new Promise<void>((resolve) => held.push(resolve));
+      return {
+        kind: "current",
+        snapshot: {
+          childThreadId: request.agentKey,
+          parentThreadId: "parent",
+          retentionLimited: false,
+          turns: [{ id: "child-turn", status: "inProgress", items: [] }],
+        },
+      };
+    },
+    { runtime: false },
+  ),
+);
 vi.mock("../../ports/nativeInvoke", async (importOriginal) => ({
   ...((await importOriginal()) as object),
-  isTauriRuntime: () => false,
-  invokeNative: async (
-    _command: string,
-    { request }: { request: { agentKey: string } },
-  ) => {
-    reads.push(request.agentKey);
-    await new Promise<void>((resolve) => held.push(resolve));
-    return {
-      kind: "current",
-      snapshot: {
-        childThreadId: request.agentKey,
-        parentThreadId: "parent",
-        retentionLimited: false,
-        turns: [{ id: "child-turn", status: "inProgress", items: [] }],
-      },
-    };
-  },
+  isTauriRuntime: nativeInvokeMock.isTauriRuntime,
+  invokeNative: nativeInvokeMock.invokeNative,
 }));
 
 afterEach(() => {

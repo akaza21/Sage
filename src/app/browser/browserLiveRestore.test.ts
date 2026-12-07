@@ -4,7 +4,7 @@ import type { WorkbenchTab } from "../../domain/chat";
 import type { BootstrapSnapshot } from "../../domain/project";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { useWorkbenchStore } from "../store";
-import { chatTab, tab as makeTab } from "../../test/factories";
+import { chatTab, tab as makeTab } from "../../test/__tests__/factories";
 
 const browserLiveTabs = vi.fn();
 

@@ -20,7 +20,7 @@ import { acpDesktop } from "../../services/acpDesktop";
 import { useAcpChatProjection } from "../../features/chat/acp/projection/useAcpChatProjection";
 import { AgentChatRuntimeHarness } from "../../test/AgentChatRuntimeHarness";
 import { AgentChatPanes } from "./AgentChatPanes";
-import { chatTab } from "../../test/factories";
+import { chatTab } from "../../test/__tests__/factories";
 
 vi.mock("./AgentChatCenterHeader", () => ({
   AgentChatCenterHeader: () => null,

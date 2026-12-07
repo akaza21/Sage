@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../../app/store";
 import { resetWorkbenchPortsForTests } from "../../ports/workbenchRuntime";
 import ArchivedChatList from "./ArchivedChatList";
-import { installTauriInternals } from "../../test/tauri";
+import { installTauriInternals } from "../../test/__tests__/tauri";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(async () => {

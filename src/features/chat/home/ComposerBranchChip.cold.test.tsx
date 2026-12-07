@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../../../app/store";
-import { seedRepository } from "../../../test/workbench";
+import { seedRepository } from "../../../test/__tests__/workbench";
 import { ComposerBranchChip } from "./ComposerBranchChip";
 import type * as LazyPartsModule from "../lazyParts";
 

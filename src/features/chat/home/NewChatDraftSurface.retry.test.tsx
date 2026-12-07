@@ -5,7 +5,7 @@ import { useWorkbenchStore } from "../../../app/store";
 import type { HarnessDefinition } from "../../../domain/harness";
 import { desktop } from "../../../services/desktop";
 import { NewChatDraftSurface } from "./NewChatDraftSurface";
-import { harness } from "../../../test/factories";
+import { harness } from "../../../test/__tests__/factories";
 
 const initial = useWorkbenchStore.getState();
 const claude: HarnessDefinition = harness({

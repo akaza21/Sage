@@ -11,7 +11,10 @@ import {
   signInEvidenceBlocks,
 } from "../../services/acpHarnessDesktop";
 import { AcpAuthMethodPicker } from "./AcpAuthMethodPicker";
-import { clearTauriInternals, installTauriInternals } from "../../test/tauri";
+import {
+  clearTauriInternals,
+  installTauriInternals,
+} from "../../test/__tests__/tauri";
 
 const AGY_METHODS: readonly OfferedAuthMethod[] = [
   {

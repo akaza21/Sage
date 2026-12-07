@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it } from "vitest";
 import type { HarnessDefinition } from "../../../domain/harness";
 import { HarnessDiscoveryNotice } from "./HarnessDiscoveryNotice";
-import { harness as makeHarness } from "../../../test/factories";
+import { harness as makeHarness } from "../../../test/__tests__/factories";
 
 it("separates compatibility warning from update information", () => {
   render(<HarnessDiscoveryNotice harness={{ ...harness, update }} />);

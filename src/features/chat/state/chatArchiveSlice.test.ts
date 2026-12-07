@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { WorkbenchTab } from "../../../domain/chat";
 import { getWorkbenchPorts } from "../../../ports/workbenchRuntime";
 import { useWorkbenchStore } from "../../../app/store";
-import { chatTab } from "../../../test/factories";
+import { chatTab } from "../../../test/__tests__/factories";
 
 // The archive actions are a lazy chunk; the test decides when it arrives.
 const chunk = vi.hoisted(() => {

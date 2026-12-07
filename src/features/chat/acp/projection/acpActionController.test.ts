@@ -1,4 +1,4 @@
-import { deferred } from "../../../../test/factories";
+import { deferred } from "../../../../test/__tests__/factories";
 import { describe, expect, it, vi } from "vitest";
 
 import type { AcpProjectionScope } from "../../../../app/acp/acpProjectionStore";

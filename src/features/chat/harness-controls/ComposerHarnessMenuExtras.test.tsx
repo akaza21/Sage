@@ -5,7 +5,7 @@ import type { HarnessDefinition } from "../../../domain/harness";
 import { getWorkbenchPorts } from "../../../ports/workbenchRuntime";
 import { useAgentSettingsState } from "../../../shared/state/agentSettingsState";
 import { ComposerHarnessMenuExtras } from "../../harness/ComposerHarnessMenuExtras";
-import { harness } from "../../../test/factories";
+import { harness } from "../../../test/__tests__/factories";
 
 const initial = useWorkbenchStore.getState();
 afterEach(() => {

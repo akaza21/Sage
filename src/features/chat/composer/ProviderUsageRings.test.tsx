@@ -8,8 +8,8 @@ import { resetHarnessSignInForTest } from "../../harness/harnessSignIn";
 import { AgentIconRail } from "../../../shell/navigation/AgentIconRail";
 import { ProviderUsageRings } from "./ProviderUsageRings";
 import { settleLazyModules } from "../../../test/settleLazyModules";
-import { clearTauriInternals } from "../../../test/tauri";
-import { harness as makeHarness } from "../../../test/factories";
+import { clearTauriInternals } from "../../../test/__tests__/tauri";
+import { harness as makeHarness } from "../../../test/__tests__/factories";
 
 const initialState = useWorkbenchStore.getState();
 

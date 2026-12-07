@@ -7,7 +7,7 @@ import type {
 } from "../../../domain/project";
 import { getWorkbenchPorts } from "../../../ports/workbenchRuntime";
 import { useWorkbenchStore } from "../../../app/store";
-import { tab } from "../../../test/factories";
+import { tab } from "../../../test/__tests__/factories";
 
 const projectPort = getWorkbenchPorts().project;
 const initialState = useWorkbenchStore.getState();

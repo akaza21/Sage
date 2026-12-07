@@ -9,8 +9,8 @@ import {
   clearAcpProjectionRegistry,
 } from "../../../../app/acp/acpProjectionRegistry";
 import type { AcpChatPage } from "../../../../domain/acp";
-import { acpEnvelope } from "../../../../test/factories";
-import { FocusHarness } from "../../../../test/workbench";
+import { acpEnvelope } from "../../../../test/__tests__/factories";
+import { FocusHarness } from "../../../../test/__tests__/workbench";
 import { AcpAnnouncementRegions } from "./AcpAnnouncementRegions";
 import {
   admitRendererRecreationPacket,

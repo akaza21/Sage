@@ -8,7 +8,7 @@ import { ProjectScopeChip } from "../home/ProjectScopeChip";
 import { useSessionAccessModeStore } from "../../../app/chat/sessionAccessModeStore";
 import { useWorkbenchStore } from "../../../app/store";
 import type { QueuedChatPrompt } from "../../../domain/chatOwnership";
-import { harness } from "../../../test/factories";
+import { harness } from "../../../test/__tests__/factories";
 
 const initialAccess = useSessionAccessModeStore.getState();
 const initialWorkbench = useWorkbenchStore.getState();

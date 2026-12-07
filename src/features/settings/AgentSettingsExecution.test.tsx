@@ -13,7 +13,7 @@ import { agentSessionFixture } from "../../domain/acp/acpProjection.fixture";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { acpDesktop } from "../../services/acpDesktop";
 import AgentSettingsExecution from "./AgentSettingsExecution";
-import { chatTab, harness } from "../../test/factories";
+import { chatTab, harness } from "../../test/__tests__/factories";
 
 const initial = useWorkbenchStore.getState();
 const initialAccess = useSessionAccessModeStore.getState();

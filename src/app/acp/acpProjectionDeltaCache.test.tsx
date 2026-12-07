@@ -31,20 +31,28 @@ import { useAcpProjectionStore } from "./acpProjectionStore";
 import { useWorkbenchStore } from "../store";
 import { useAcpChatProjection } from "../../features/chat/acp/projection/useAcpChatProjection";
 import { useAcpChatLiveSnapshot } from "../../features/chat/acp/projection/useAcpChatLiveSnapshot";
-import { clearTauriInternals, installTauriInternals } from "../../test/tauri";
+import {
+  clearTauriInternals,
+  installTauriInternals,
+} from "../../test/__tests__/tauri";
 
 type EventListener = (event: { payload: unknown }) => void;
 
+const nativeInvokeMock = await vi.hoisted(async () =>
+  (await import("../../test/__tests__/tauri")).createNativeInvokeMock(),
+);
 const ipc = vi.hoisted(() => ({
-  invoke:
-    vi.fn<(cmd: string, args?: Record<string, unknown>) => Promise<unknown>>(),
+  invoke: nativeInvokeMock.invokeNative as ReturnType<
+    typeof vi.fn<
+      (cmd: string, args?: Record<string, unknown>) => Promise<unknown>
+    >
+  >,
   listeners: new Map<string, Set<EventListener>>(),
 }));
 
 vi.mock("../../ports/nativeInvoke", () => ({
-  isTauriRuntime: () => true,
-  invokeNative: (cmd: string, args?: Record<string, unknown>) =>
-    ipc.invoke(cmd, args),
+  isTauriRuntime: nativeInvokeMock.isTauriRuntime,
+  invokeNative: nativeInvokeMock.invokeNative,
 }));
 
 vi.mock("../../ports/desktopRuntime", () => ({

@@ -1,7 +1,9 @@
 import { expect, it, vi } from "vitest";
 import { createNativeWorkbenchPorts } from "./nativeWorkbenchPorts";
 
-const invoke = vi.hoisted(() => vi.fn());
+const { invokeNative: invoke } = await vi.hoisted(async () =>
+  (await import("../test/__tests__/tauri")).createNativeInvokeMock(),
+);
 vi.mock("./nativeInvoke", () => ({ invokeNative: invoke }));
 
 it("routes the fork through the typed native Chat port with exact ownership (R3-12 budget cut)", async () => {

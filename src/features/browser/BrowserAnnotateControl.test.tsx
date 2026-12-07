@@ -11,7 +11,7 @@ import type * as NativeInvoke from "../../ports/nativeInvoke";
 import {
   createNativeEventMock,
   createNativeInvokeMock,
-} from "../../test/tauri";
+} from "../../test/__tests__/tauri";
 import { createRef } from "react";
 import type {
   BrowserAnnotateChange,

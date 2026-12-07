@@ -13,7 +13,7 @@ import {
   validateNewFileBasename,
   validateNewFilePath,
 } from "./newFileContract";
-import { tab as makeTab } from "../../../test/factories";
+import { tab as makeTab } from "../../../test/__tests__/factories";
 
 const project: ProjectSummary = {
   id: "project-a",

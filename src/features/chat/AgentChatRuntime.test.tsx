@@ -35,7 +35,7 @@ import type { QueuedChatPrompt } from "../../domain/chatOwnership";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { acpDesktop } from "../../services/acpDesktop";
 import AgentChatRuntime from "./AgentChatRuntime";
-import { chatTab, harness } from "../../test/factories";
+import { chatTab, harness } from "../../test/__tests__/factories";
 
 const initial = useWorkbenchStore.getState();
 const initialAccess = useSessionAccessModeStore.getState();

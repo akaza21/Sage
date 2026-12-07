@@ -8,7 +8,7 @@ const fake = vi.hoisted(() => {
     nativeTransitionEpoch: 0,
     chatOwnershipEpoch: 0,
     projectTransitioning: false,
-    tabs: [{ id: "parent", kind: "chat", title: "Parent" }],
+    tabs: [] as ReturnType<typeof chatTab>[],
     activeTabId: "parent",
     selectedHarnessId: "custom-acp",
     chatUiById: {},
@@ -54,9 +54,13 @@ vi.mock("../../app/store", () => ({
       Object.assign(fake.state, patch),
   },
 }));
+const nativeInvokeMock = await vi.hoisted(async () =>
+  (await import("../../test/__tests__/tauri")).createNativeInvokeMock(),
+);
 vi.mock("../../ports/nativeInvoke", () => ({
-  isTauriRuntime: () => true,
-  invokeNative: fake.native,
+  isTauriRuntime: nativeInvokeMock.isTauriRuntime,
+  invokeNative: (...args: Parameters<typeof fake.native>) =>
+    nativeInvokeMock.invokeNative.mockImplementation(fake.native)(...args),
 }));
 vi.mock("../../ports/workbenchRuntime", () => ({
   getWorkbenchPorts: () => ({
@@ -112,6 +116,7 @@ import {
   requestCloseSideChat,
 } from "../../features/chat/sideChatActions";
 import { useSideChatState } from "../../shared/state/sideChatState";
+import { chatTab } from "../../test/__tests__/factories";
 
 const quote = {
   turnId: "turn",
@@ -120,7 +125,7 @@ const quote = {
   startOffset: 0,
   endOffset: 6,
 };
-const sideTab = { id: "side-test", kind: "chat", title: "Side chat" };
+const sideTab = chatTab("side-test", { title: "Side chat" });
 function snapshot(open: boolean, epoch = 1) {
   return {
     tabs: open ? [fake.state.tabs[0], sideTab] : [fake.state.tabs[0]],
@@ -135,7 +140,7 @@ beforeEach(() => {
     chatOwnershipEpoch: 0,
     projectTransitioning: false,
     activeTabId: "parent",
-    tabs: [{ id: "parent", kind: "chat", title: "Parent" }],
+    tabs: [chatTab("parent", { title: "Parent" })],
   });
   useSideChatState.setState({
     sides: [],

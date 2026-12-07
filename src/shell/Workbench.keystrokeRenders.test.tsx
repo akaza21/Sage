@@ -26,7 +26,7 @@ import "../features/files/editor/editorEditing";
 import "../features/files/editor/editorLanguageJavaScript";
 import "../features/files/FileSurface";
 import "../features/quickOpen/QuickOpenHost";
-import { tab } from "../test/factories";
+import { tab } from "../test/__tests__/factories";
 
 // Each region outside the File surface commits under its own Profiler, so a
 // re-render caused by its own store subscription is counted too.

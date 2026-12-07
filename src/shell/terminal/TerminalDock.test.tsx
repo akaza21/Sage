@@ -101,7 +101,7 @@ vi.mock("@xterm/xterm", () => ({
 import TerminalDock from "./TerminalDock";
 
 import TerminalDockForWorkbench from "./TerminalDockShell";
-import { chatTab } from "../../test/factories";
+import { chatTab } from "../../test/__tests__/factories";
 
 const space = { width: 645, height: 390 };
 for (const [property, axis] of [

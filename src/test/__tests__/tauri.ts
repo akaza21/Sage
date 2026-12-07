@@ -127,13 +127,18 @@ export function createNativeEventMock() {
 
 export function createNativeInvokeMock(
   defaultImpl?: (...args: never[]) => unknown,
+  options?: { runtime?: boolean },
 ) {
-  const invokeNative = vi.fn();
-  if (defaultImpl) {
-    invokeNative.mockImplementation(defaultImpl as never);
-  }
+  const invokeNative = defaultImpl
+    ? vi.fn(defaultImpl as (...args: unknown[]) => unknown)
+    : vi.fn();
+  let runtime = options?.runtime ?? true;
+  const isTauriRuntime = vi.fn(() => runtime);
   return {
-    isTauriRuntime: vi.fn(() => true),
+    isTauriRuntime,
     invokeNative,
+    setRuntime(value: boolean) {
+      runtime = value;
+    },
   };
 }

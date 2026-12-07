@@ -14,55 +14,42 @@ import type { HarnessDefinition } from "../../../domain/harness";
 import { getWorkbenchPorts } from "../../../ports/workbenchRuntime";
 import { useAgentSettingsState } from "../../../shared/state/agentSettingsState";
 import { ChatHarnessControls } from "./ChatHarnessControls";
+import { harness } from "../../../test/__tests__/factories";
 
 const initialStore = useWorkbenchStore.getState();
 
-const claude: HarnessDefinition = {
+const claude: HarnessDefinition = harness({
   id: "claude",
   name: "Claude Code",
   description: "",
-  source: "builtIn",
-  transport: "acp",
   brand: "claude",
-  installState: "available",
   bindingId: "claude-binding",
-  accountModelDiscovery: false,
-};
+});
 
-const codex: HarnessDefinition = {
+const codex: HarnessDefinition = harness({
   id: "codex",
   name: "Codex",
   description: "",
-  source: "builtIn",
-  transport: "acp",
   brand: "codex",
-  installState: "available",
   bindingId: "codex-binding",
-  accountModelDiscovery: false,
-};
+});
 
-const unavailableHarness: HarnessDefinition = {
+const unavailableHarness: HarnessDefinition = harness({
   id: "broken",
   name: "Broken Harness",
   description: "",
-  source: "builtIn",
-  transport: "acp",
   installState: "unavailable",
   bindingId: null,
   unavailableReason: null,
-  accountModelDiscovery: false,
-};
+});
 
-const missingHarness: HarnessDefinition = {
+const missingHarness: HarnessDefinition = harness({
   id: "opencode",
   name: "OpenCode",
   description: "",
-  source: "builtIn",
-  transport: "acp",
   installState: "notInstalled",
   bindingId: null,
-  accountModelDiscovery: false,
-};
+});
 
 const modelsByHarness: Record<string, typeof initialStore.models> = {
   claude: [
@@ -452,20 +439,23 @@ describe("Unified Harness + Model + Effort picker", () => {
   });
 
   it("shows accurate empty-models status copy for uninstalled, unavailable, and unconfigured harnesses without Pi chat copy", async () => {
-    const piMissing: HarnessDefinition = {
-      ...codex,
+    const piMissing: HarnessDefinition = harness({
       id: "pi",
       name: "Pi",
+      description: "",
       bindingId: null,
       brand: "pi",
       installState: "notInstalled",
       accountModelDiscovery: true,
-    };
-    const piUnconfigured: HarnessDefinition = {
-      ...piMissing,
+    });
+    const piUnconfigured: HarnessDefinition = harness({
+      id: "pi",
+      name: "Pi",
+      description: "",
       bindingId: "pi-rpc",
-      installState: "available",
-    };
+      brand: "pi",
+      accountModelDiscovery: true,
+    });
 
     const onSelectHarness = vi.fn().mockImplementation(async (harnessId) => {
       useWorkbenchStore.setState({ selectedHarnessId: harnessId, models: [] });

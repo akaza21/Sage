@@ -1,7 +1,10 @@
 import { afterEach, expect, it, vi } from "vitest";
 
 import { isTauriRuntime } from "../ports/desktopRuntime";
-import { clearTauriInternals, installTauriInternals } from "../test/tauri";
+import {
+  clearTauriInternals,
+  installTauriInternals,
+} from "../test/__tests__/tauri";
 
 const code = "a".repeat(64);
 

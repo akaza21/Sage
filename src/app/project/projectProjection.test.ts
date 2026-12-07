@@ -7,7 +7,7 @@ import {
   tab as makeTab,
   chatTab,
   harness as makeHarness,
-} from "../../test/factories";
+} from "../../test/__tests__/factories";
 
 it("compacts stale tab positions before persisting layout for a chat send", () => {
   const state = useWorkbenchStore.getState();

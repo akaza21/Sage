@@ -1,9 +1,12 @@
 import { render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+const nativeEvents = await vi.hoisted(async () =>
+  (await import("../../test/__tests__/tauri")).createNativeEventMock(),
+);
 const ipc = vi.hoisted(() => ({
   invoke: vi.fn(),
-  listen: vi.fn(),
+  listen: nativeEvents.listen,
   pushHandler: null as ((event: { payload: unknown }) => void) | null,
   unlisten: vi.fn(),
   written: [] as string[],

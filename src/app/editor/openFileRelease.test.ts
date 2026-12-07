@@ -11,8 +11,8 @@ import { explorerSelectionAction } from "../../features/files/explorer/explorerA
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { UNSAVED_FILE_REASON } from "../tabState";
 import { resourceTabUpdate } from "./resourceTabs";
-import { chatTab as makeChatTab } from "../../test/factories";
-import { fileTab as makeFileTab } from "../../test/workbench";
+import { chatTab as makeChatTab } from "../../test/__tests__/factories";
+import { fileTab as makeFileTab } from "../../test/__tests__/workbench";
 import { useWorkbenchStore } from "../store";
 
 const projectPort = getWorkbenchPorts().project;

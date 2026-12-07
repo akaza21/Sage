@@ -42,7 +42,7 @@ import { AgentChatPanes } from "../../../shell/agent/AgentChatPanes";
 import { resetHarnessModelCache } from "../../../app/harnessModelCache";
 import { useInheritedStore } from "../harness-controls/inheritedComposerModelState";
 import { useSideChatState } from "../../../shared/state/sideChatState";
-import { harness as makeHarness } from "../../../test/factories";
+import { harness as makeHarness } from "../../../test/__tests__/factories";
 
 const nativeAccess = vi.hoisted(() => ({ refuse: false }));
 

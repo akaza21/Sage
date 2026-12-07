@@ -5,7 +5,7 @@ import { useWorkbenchStore } from "../../app/store";
 import { diffCacheKey } from "../../domain/diffIdentity";
 import type { WorkbenchTab } from "../../domain/chat";
 import { DiffSurface } from "./DiffSurface";
-import { tab as makeTab } from "../../test/factories";
+import { tab as makeTab } from "../../test/__tests__/factories";
 
 const resource = { rootId: "root-a", relativePath: "src/app.ts" };
 const tab: WorkbenchTab = makeTab({

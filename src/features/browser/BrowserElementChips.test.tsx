@@ -26,7 +26,7 @@ import type { WorkbenchTab } from "../../domain/chat";
 import { SentAnnotations } from "../chat/transcript/AnnotationChip";
 import { ComposerAttachments } from "../chat/composer/ComposerAttachments";
 import { browserElementLabel } from "./BrowserElementChips";
-import { chatTab } from "../../test/factories";
+import { chatTab } from "../../test/__tests__/factories";
 
 const element = (
   ordinal: number,

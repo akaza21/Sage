@@ -7,6 +7,7 @@ import type {
 } from "../../domain/acp";
 import type { WorkbenchTab } from "../../domain/chat";
 import type { HarnessDefinition } from "../../domain/harness";
+import type { AgentRailChat } from "../../domain/project";
 
 export {
   TOOL_KIND_PRESENTATIONS,
@@ -63,6 +64,23 @@ export function chatTab(
     position: 0,
     pinned: false,
     dirty: false,
+    ...patch,
+  };
+}
+
+export function railChat(
+  idOrOverrides?: string | Partial<AgentRailChat>,
+  overrides: Partial<AgentRailChat> = {},
+): AgentRailChat {
+  const patch =
+    typeof idOrOverrides === "string"
+      ? { id: idOrOverrides, ...overrides }
+      : (idOrOverrides ?? {});
+  return {
+    id: "chat-a",
+    title: "Chat",
+    pinned: false,
+    position: 0,
     ...patch,
   };
 }

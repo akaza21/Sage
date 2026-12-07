@@ -6,7 +6,7 @@ import type { HarnessDefinition } from "../domain/harness";
 import type * as AcpHarnessDesktopModule from "../services/acpHarnessDesktop";
 import { App } from "./App";
 import { useWorkbenchStore } from "./store";
-import { harness } from "../test/factories";
+import { harness } from "../test/__tests__/factories";
 
 const listeners = new Map<
   string,

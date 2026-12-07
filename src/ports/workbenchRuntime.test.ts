@@ -9,7 +9,7 @@ import {
   hasWorkbenchBackend,
   resetWorkbenchPortsForTests,
 } from "./workbenchRuntime";
-import { clearTauriInternals } from "../test/tauri";
+import { clearTauriInternals } from "../test/__tests__/tauri";
 
 const resource: ResourceRef = { rootId: "root-a", relativePath: "src/a.ts" };
 

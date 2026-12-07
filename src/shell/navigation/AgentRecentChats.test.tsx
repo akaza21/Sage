@@ -10,6 +10,7 @@ import {
   resetChatReadMarks,
 } from "../../features/chat/acp/projection/chatReadMarks";
 import { AgentRecentChats } from "./AgentRecentChats";
+import { railChat } from "../../test/__tests__/factories";
 const initialState = useWorkbenchStore.getState();
 afterEach(() => {
   resetChatReadMarks();
@@ -27,15 +28,12 @@ it.each(["chat-current", "diff:current"])(
       projectId: "project",
       projectName: "Project",
       projectChatCount: 2,
-      chat: {
-        id: "chat-current",
+      chat: railChat("chat-current", {
         title: "Original",
-        pinned: false,
-        position: 0,
-        status: "complete" as const,
+        status: "complete",
         updatedAt: 100,
         finishedAt: 100,
-      },
+      }),
     };
     const recent = (title: string, updatedAt: number, finishedAt = 100) => (
       <AgentRecentChats
@@ -68,13 +66,11 @@ it("lists every recent task to fill the rail, without paging", async () => {
     projectId: "project",
     projectName: "Project",
     projectChatCount: 20,
-    chat: {
-      id: `chat-${index}`,
+    chat: railChat(`chat-${index}`, {
       title: `Task ${index}`,
-      pinned: false,
       position: index,
       updatedAt: 100,
-    },
+    }),
   }));
   const searched: string[] = [];
   const view = render(

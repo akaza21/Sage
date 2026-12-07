@@ -12,7 +12,7 @@ import {
 import { effectiveDraftChoice } from "../../chat/state/newChatDraftNavigation";
 import type { NewChatDraft } from "../../chat/state/newChatDraftSlice";
 import { useWorkbenchStore } from "../../../app/store";
-import { harness } from "../../../test/factories";
+import { harness } from "../../../test/__tests__/factories";
 
 const discoverCodex = vi.fn();
 

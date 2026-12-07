@@ -20,7 +20,7 @@ import {
   agentSessionFixture,
   capabilitySetFixture,
 } from "../../../domain/acp/acpProjection.fixture";
-import { harness, chatTab } from "../../../test/factories";
+import { harness, chatTab } from "../../../test/__tests__/factories";
 
 const png = () => new File(["png"], "sample.png", { type: "image/png" });
 const initial = useWorkbenchStore.getState();

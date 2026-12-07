@@ -28,7 +28,7 @@ import {
   liveProjectNotifyStamp,
   unbindWorkspaceNotify,
 } from "./workspaceNotifyLifecycle";
-import { tab as makeTab } from "../../test/factories";
+import { tab as makeTab } from "../../test/__tests__/factories";
 
 const projectPort = getWorkbenchPorts().project;
 const initialState = useWorkbenchStore.getState();

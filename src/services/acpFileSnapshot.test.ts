@@ -5,7 +5,10 @@ import { parseAgentDiffSnapshot } from "./acpFileSnapshot";
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 import { acpDesktop } from "./acpDesktop";
-import { clearTauriInternals, installTauriInternals } from "../test/tauri";
+import {
+  clearTauriInternals,
+  installTauriInternals,
+} from "../test/__tests__/tauri";
 
 function fixture(oldText = "old", newText = "new") {
   const old = Buffer.from(oldText),

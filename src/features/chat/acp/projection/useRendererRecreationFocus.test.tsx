@@ -3,8 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { useRef } from "react";
 
 import type { AcpChatPage } from "../../../../domain/acp";
-import { acpEnvelope } from "../../../../test/factories";
-import { FocusHarness } from "../../../../test/workbench";
+import { acpEnvelope } from "../../../../test/__tests__/factories";
+import { FocusHarness } from "../../../../test/__tests__/workbench";
 import { useRendererRecreationFocus } from "./useRendererRecreationFocus";
 
 function page(revision: string, chatId = "chat-a"): AcpChatPage {

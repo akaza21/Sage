@@ -11,7 +11,7 @@ import {
   openQuickOpen,
   useQuickOpenStore,
 } from "./quickOpenState";
-import { tab } from "../../test/factories";
+import { tab } from "../../test/__tests__/factories";
 
 const initialState = useWorkbenchStore.getState();
 

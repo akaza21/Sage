@@ -12,7 +12,7 @@ import {
   useAgentRailInteractions,
 } from "./agentRailInteractions";
 import { useAgentRailStatus } from "./useAgentRailStatus";
-import { chatTab } from "../../test/factories";
+import { chatTab } from "../../test/__tests__/factories";
 
 vi.mock("../../ports/desktopRuntime", () => ({ isTauriRuntime: () => true }));
 const initial = useWorkbenchStore.getState();

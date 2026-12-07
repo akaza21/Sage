@@ -8,7 +8,7 @@ import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import type { ReplaceSpec, WorkspaceReplaceGateway } from "./workspaceReplace";
 import { applyReplacePlan } from "./workspaceReplaceApply";
 import { planReplace, sameLine } from "./workspaceReplacePlan";
-import { tab as makeTab } from "../../test/factories";
+import { tab as makeTab } from "../../test/__tests__/factories";
 
 type StoreState = ReturnType<typeof useWorkbenchStore.getState>;
 

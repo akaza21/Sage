@@ -3,7 +3,7 @@ import { parseAgentDiffRef } from "../../domain/agentDiff";
 import { resourceTabUpdate } from "./resourceTabs";
 import { assertBrowserProjectLayout } from "../../../tests/ui/simulator/browserLayout";
 import { useWorkbenchStore, type WorkbenchState } from "../store";
-import { tab as makeTab } from "../../test/factories";
+import { tab as makeTab } from "../../test/__tests__/factories";
 
 const resource = { rootId: "root", relativePath: "src/a.ts" };
 function reference(turnId: string, snapshotRevision = "1") {

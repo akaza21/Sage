@@ -18,7 +18,7 @@ import { AgentCenterKeeper } from "./WorkbenchContinuity";
 import * as workspaceNotify from "../app/project/workspaceNotifyLifecycle";
 import { browserSnapshot } from "../../tests/ui/simulator/browserWorkspaceFixture";
 import { durableChatIds } from "../../tests/ui/simulator/browserChatState";
-import { harness as makeHarness } from "../test/factories";
+import { harness as makeHarness } from "../test/__tests__/factories";
 
 const initialState = useWorkbenchStore.getState();
 const ports = getWorkbenchPorts();

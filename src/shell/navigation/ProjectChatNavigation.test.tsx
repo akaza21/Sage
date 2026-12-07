@@ -20,7 +20,7 @@ import {
 import { ProjectChatNavigation } from "./ProjectChatNavigation";
 import { useSideChatState } from "../../shared/state/sideChatState";
 import { resetAgentRailViewPrefs } from "./agentRailViewPrefs";
-import { chatTab } from "../../test/factories";
+import { chatTab, railChat } from "../../test/__tests__/factories";
 
 const initialState = useWorkbenchStore.getState();
 
@@ -378,18 +378,8 @@ it("pins and moves a chat that belongs to another project folder", async () => {
     <ProjectChatNavigation
       projectId="project-a"
       chats={[
-        {
-          id: "chat:a",
-          title: "Alpha",
-          pinned: false,
-          position: 0,
-        },
-        {
-          id: "chat:extra",
-          title: "Extra",
-          pinned: false,
-          position: 1,
-        },
+        railChat("chat:a", { title: "Alpha" }),
+        railChat("chat:extra", { title: "Extra", position: 1 }),
       ]}
       selected={false}
     />,
@@ -445,14 +435,7 @@ it("restores an archived chat that belongs to another project folder", async () 
   render(
     <ProjectChatNavigation
       projectId="project-a"
-      chats={[
-        {
-          id: "chat:seeded",
-          title: "Seeded",
-          pinned: true,
-          position: 0,
-        },
-      ]}
+      chats={[railChat("chat:seeded", { title: "Seeded", pinned: true })]}
       archived={[{ id: "chat:extra", title: "Extra" }]}
       selected={false}
     />,

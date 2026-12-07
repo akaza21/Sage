@@ -5,10 +5,14 @@ import { afterEach, expect, it, vi } from "vitest";
 import { clearAcpProjectionRegistry } from "../../../app/acp/acpProjectionRegistry";
 import { ComposerAttach } from "./ComposerAttach";
 
-vi.mock("../../../ports/nativeInvoke", async (importOriginal) => ({
-  ...((await importOriginal()) as object),
-  isTauriRuntime: () => true,
-}));
+vi.mock("../../../ports/nativeInvoke", async (importOriginal) => {
+  const { createNativeInvokeMock } =
+    await import("../../../test/__tests__/tauri");
+  return {
+    ...((await importOriginal()) as object),
+    isTauriRuntime: createNativeInvokeMock().isTauriRuntime,
+  };
+});
 
 afterEach(() => {
   clearAcpProjectionRegistry();

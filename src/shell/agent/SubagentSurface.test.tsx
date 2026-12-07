@@ -8,7 +8,9 @@ import {
 import type { AcpChatPage } from "../../domain/acp";
 import { SubagentSurface } from "./SubagentSurface";
 
-const readChild = vi.hoisted(() => vi.fn());
+const { invokeNative: readChild } = await vi.hoisted(async () =>
+  (await import("../../test/__tests__/tauri")).createNativeInvokeMock(),
+);
 vi.mock("../../ports/nativeInvoke", async (importOriginal) => ({
   ...((await importOriginal()) as object),
   invokeNative: readChild,

@@ -25,7 +25,7 @@ import {
   resetAgentRailViewPrefs,
   setAgentRailOrganize,
 } from "./agentRailViewPrefs";
-import { harness, chatTab } from "../../test/factories";
+import { harness, chatTab, railChat } from "../../test/__tests__/factories";
 
 it("leaves the brand and the window mode switch to the title bar", () => {
   render(<LeftSidebar />);
@@ -260,14 +260,7 @@ it("lists chats under every project folder and opens a foreign chat", () => {
         name: "Cross",
         rootCount: 1,
         lastOpenedAt: 2,
-        railChats: [
-          {
-            id: "chat:cross",
-            title: "Research agent memory",
-            pinned: false,
-            position: 0,
-          },
-        ],
+        railChats: [railChat("chat:cross", { title: "Research agent memory" })],
       },
       { id: "sage", name: "Sage", rootCount: 1, lastOpenedAt: 1 },
     ],
@@ -350,14 +343,7 @@ it("opens an unsent draft from a foreign project menu", async () => {
         name: "Cross",
         rootCount: 1,
         lastOpenedAt: 2,
-        railChats: [
-          {
-            id: "chat:cross",
-            title: "Research agent memory",
-            pinned: false,
-            position: 0,
-          },
-        ],
+        railChats: [railChat("chat:cross", { title: "Research agent memory" })],
       },
       { id: "sage", name: "Sage", rootCount: 1, lastOpenedAt: 1 },
     ],
@@ -403,14 +389,7 @@ it("opens Chat search on a truncated foreign folder without switching", async ()
         name: "Cross",
         rootCount: 1,
         lastOpenedAt: 2,
-        railChats: [
-          {
-            id: "chat:cross",
-            title: "Research agent memory",
-            pinned: false,
-            position: 0,
-          },
-        ],
+        railChats: [railChat("chat:cross", { title: "Research agent memory" })],
         railChatsTruncated: true,
       },
       { id: "sage", name: "Sage", rootCount: 1, lastOpenedAt: 1 },
@@ -448,13 +427,10 @@ it("continues In one list into Chat search when a folder holds more chats than t
         rootCount: 1,
         lastOpenedAt: 2,
         railChats: [
-          {
-            id: "chat:cross",
+          railChat("chat:cross", {
             title: "Research agent memory",
-            pinned: false,
-            position: 0,
             updatedAt: 5,
-          },
+          }),
         ],
         railChatsTruncated: true,
       },
@@ -513,13 +489,7 @@ it("organizes the sidebar by project or in one list, in either sort order", asyn
         rootCount: 1,
         lastOpenedAt: 2,
         railChats: [
-          {
-            id: "chat:cross",
-            title: "Cross newest",
-            pinned: false,
-            position: 0,
-            updatedAt: 300,
-          },
+          railChat("chat:cross", { title: "Cross newest", updatedAt: 300 }),
         ],
       },
       { id: "sage", name: "Sage", rootCount: 1, lastOpenedAt: 1 },
@@ -582,14 +552,11 @@ it("groups chats by Status (Running / Idle) with Project + Worktree subtitle and
         rootCount: 1,
         lastOpenedAt: 1,
         railChats: [
-          {
-            id: "chat:idle",
+          railChat("chat:idle", {
             title: "Idle task",
-            pinned: false,
-            position: 0,
             status: "complete",
             updatedAt: 200,
-          },
+          }),
         ],
         railArchived: [{ id: "chat:old", title: "Old archived thread" }],
       },
@@ -682,20 +649,16 @@ it("promotes pinned tasks without duplicating them in recents", async () => {
         rootCount: 1,
         lastOpenedAt: 2,
         railChats: [
-          {
-            id: "chat:cross-pinned",
+          railChat("chat:cross-pinned", {
             title: "Pinned research",
             pinned: true,
-            position: 0,
             updatedAt: now - 60_000,
-          },
-          {
-            id: "chat:cross-recent",
+          }),
+          railChat("chat:cross-recent", {
             title: "Recent research",
-            pinned: false,
             position: 1,
             updatedAt: now - 7_200_000,
-          },
+          }),
         ],
       },
       { id: "sage", name: "Sage", rootCount: 1, lastOpenedAt: 1 },
@@ -807,13 +770,10 @@ it("collapses Pinned and Projects but keeps Recents open", async () => {
         rootCount: 1,
         lastOpenedAt: 1,
         railChats: [
-          {
-            id: "chat:private",
+          railChat("chat:private", {
             title: "Unscoped task",
-            pinned: false,
-            position: 0,
             updatedAt: Date.now(),
-          },
+          }),
         ],
       },
     ],

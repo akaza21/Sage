@@ -18,7 +18,7 @@ import {
   type OpenReviewInEditorPayload,
 } from "./agentChanges";
 import { ChangesSurface } from "./ChangesSurface";
-import { chatTab } from "../../test/factories";
+import { chatTab } from "../../test/__tests__/factories";
 
 const initial = useWorkbenchStore.getState();
 

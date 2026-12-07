@@ -8,7 +8,10 @@ import {
   workbenchLayoutWritesIdle,
   writeWorkbenchLayout,
 } from "./workbenchLayoutStorage";
-import { clearTauriInternals, installTauriInternals } from "../test/tauri";
+import {
+  clearTauriInternals,
+  installTauriInternals,
+} from "../test/__tests__/tauri";
 
 // The native IPC edge: the layout command Rust answers.
 const native = vi.hoisted(() => ({

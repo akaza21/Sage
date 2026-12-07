@@ -34,7 +34,10 @@ import {
 } from "../../../ports/workbenchRuntime";
 import { PickerOption } from "../../../ui/PickerOption";
 import { ChatHarnessControls } from "./ChatHarnessControls";
-import { harness as makeHarness, chatTab } from "../../../test/factories";
+import {
+  harness as makeHarness,
+  chatTab,
+} from "../../../test/__tests__/factories";
 
 beforeAll(async () => {
   await preloadSearchablePicker();

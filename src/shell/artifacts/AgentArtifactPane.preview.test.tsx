@@ -48,9 +48,11 @@ const nativeBrowser = vi.hoisted(() => ({
   popupOpen: vi.fn(),
   popupAck: vi.fn(),
 }));
-const browserEvents = vi.hoisted(() => ({ listen: vi.fn() }));
+const browserEvents = await vi.hoisted(async () =>
+  (await import("../../test/__tests__/tauri")).createNativeEventMock(),
+);
 
-vi.mock("@tauri-apps/api/event", () => browserEvents);
+vi.mock("@tauri-apps/api/event", () => ({ listen: browserEvents.listen }));
 
 vi.mock("../../ports/nativeBrowserPort", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -105,7 +107,7 @@ import { settleLazyModules } from "../../test/settleLazyModules";
 import { AgentArtifactPane as Pane } from "./AgentArtifactPane";
 import { useAgentPaneViews } from "../../shared/state/agentPaneViews";
 import { getWarning, queryWarning } from "../../test/notice";
-import { tab as makeTab, chatTab } from "../../test/factories";
+import { tab as makeTab, chatTab } from "../../test/__tests__/factories";
 function AgentArtifactPane(props: ComponentProps<typeof Pane>) {
   const publish = usePreviewTargetLifetime();
   return <Pane {...props} onPreviewTargetChange={publish} />;
@@ -1102,10 +1104,11 @@ describe("Agent artifact file chips", () => {
       payload: { projectId: string; tabId: string; url: string };
     }) => void;
     await waitFor(() => {
-      onAgentOpened = browserEvents.listen.mock.calls.find(
+      const handler = browserEvents.listen.mock.calls.find(
         ([name]) => name === "browser:agent-opened",
       )?.[1];
-      if (!onAgentOpened) throw new Error("Agent browser listener not ready");
+      if (!handler) throw new Error("Agent browser listener not ready");
+      onAgentOpened = handler;
     });
     admit("diff:other");
     render(<AgentArtifactPane />);
@@ -1199,10 +1202,11 @@ describe("Agent artifact file chips", () => {
         payload: { id: number; openerTabId: string; url: string };
       }) => void;
       await waitFor(() => {
-        onPopup = browserEvents.listen.mock.calls.find(
+        const handler = browserEvents.listen.mock.calls.find(
           ([name]) => name === "browser:popup-request",
         )?.[1];
-        if (!onPopup) throw new Error("Popup listener not ready");
+        if (!handler) throw new Error("Popup listener not ready");
+        onPopup = handler;
       });
       admit("diff:other");
       render(<AgentArtifactPane />);

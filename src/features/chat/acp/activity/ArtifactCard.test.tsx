@@ -4,7 +4,7 @@ import { useWorkbenchStore } from "../../../../app/store";
 import { useAgentPaneViews } from "../../../../shared/state/agentPaneViews";
 import { ArtifactCards } from "./ArtifactCard";
 import type { ArtifactSummary } from "../../../artifacts/types";
-import { chatTab } from "../../../../test/factories";
+import { chatTab } from "../../../../test/__tests__/factories";
 
 const initialWorkbench = useWorkbenchStore.getState();
 

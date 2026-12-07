@@ -11,7 +11,7 @@ import { useWorkbenchStore } from "../../../app/store";
 import { decodeSessionConfig } from "../../../domain/acp/acpSessionConfig";
 import { ChatHarnessControls } from "../harness-controls/ChatHarnessControls";
 import { preloadSearchablePicker } from "../../../ui/searchablePickerLoad";
-import { harness as makeHarness } from "../../../test/factories";
+import { harness as makeHarness } from "../../../test/__tests__/factories";
 
 beforeAll(() => preloadSearchablePicker());
 

@@ -19,7 +19,7 @@ import type { WorkbenchTab } from "../../domain/chat";
 import { AgentTaskHeader } from "./AgentTaskHeader";
 import { useAgentChangesState } from "../../shared/state/agentChangesState";
 import { resetSubagentLiveness } from "./subagentLiveness";
-import { chatTab } from "../../test/factories";
+import { chatTab } from "../../test/__tests__/factories";
 
 const readChild = vi.hoisted(() => vi.fn());
 vi.mock("../../services/acpChildTranscript", () => ({

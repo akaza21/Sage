@@ -7,7 +7,7 @@ import type { FileLocationNavigationRequest } from "../../features/files/state/t
 import { useWorkbenchStore, type WorkbenchState } from "../../app/store";
 import type { ResourceRef } from "../../domain/resource";
 import { settleLazyModules } from "../../test/settleLazyModules";
-import { fileTab } from "../../test/workbench";
+import { fileTab } from "../../test/__tests__/workbench";
 
 const apple = vi.hoisted(() => ({ value: false }));
 vi.mock("../../ui/shortcutLabel", () => ({

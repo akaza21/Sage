@@ -10,7 +10,7 @@ import { effectiveDraftChoice } from "./newChatDraftNavigation";
 import type { HarnessDefinition, ModelOption } from "../../../domain/harness";
 import { durableChatIds } from "../../../../tests/ui/simulator/browserChatState";
 import { browserSnapshot as snapshot } from "../../../../tests/ui/simulator/browserWorkspaceFixture";
-import { harness } from "../../../test/factories";
+import { harness } from "../../../test/__tests__/factories";
 
 const initial = useWorkbenchStore.getState();
 const ports = getWorkbenchPorts();

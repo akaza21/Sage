@@ -9,8 +9,11 @@ import {
 } from "../../features/chat/acp/projection/chatReadMarks";
 import { ProjectChatNavigation } from "./ProjectChatNavigation";
 import { clearAgentRailUnread } from "./agentRailInteractions";
-import { clearTauriInternals, installTauriInternals } from "../../test/tauri";
-import { chatTab } from "../../test/factories";
+import {
+  clearTauriInternals,
+  installTauriInternals,
+} from "../../test/__tests__/tauri";
+import { chatTab } from "../../test/__tests__/factories";
 
 const FINISHED_AT = 5_000;
 

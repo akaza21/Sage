@@ -19,7 +19,10 @@ const browserDownloads = vi.fn(
 );
 const cancelDownload = vi.fn(async (_tabId: string, _id: number) => undefined);
 const showInFolder = vi.fn(async (_tabId: string, _id: number) => undefined);
-vi.mock("../../ports/nativeInvoke", () => ({ isTauriRuntime: () => true }));
+vi.mock("../../ports/nativeInvoke", async () => {
+  const { createNativeInvokeMock } = await import("../../test/__tests__/tauri");
+  return createNativeInvokeMock();
+});
 vi.mock("../../ports/nativeBrowserDownloadsPort", () => ({
   browserDownloads: (tabId: string) => browserDownloads(tabId),
   browserCancelDownload: (tabId: string, id: number) =>
@@ -27,9 +30,10 @@ vi.mock("../../ports/nativeBrowserDownloadsPort", () => ({
   browserShowDownloadInFolder: (tabId: string, id: number) =>
     showInFolder(tabId, id),
 }));
-vi.mock("@tauri-apps/api/event", () => ({
-  listen: vi.fn(async () => () => undefined),
-}));
+vi.mock("@tauri-apps/api/event", async () => {
+  const { createNativeEventMock } = await import("../../test/__tests__/tauri");
+  return { listen: createNativeEventMock().listen };
+});
 
 const download: BrowserDownload = {
   tabId: "browser-1",

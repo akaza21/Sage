@@ -43,7 +43,7 @@ import { useSideChatState } from "../../../shared/state/sideChatState";
 import {
   harness as makeHarness,
   tab as makeTab,
-} from "../../../test/factories";
+} from "../../../test/__tests__/factories";
 
 const nativeAccess = vi.hoisted(() => ({ refuse: false }));
 

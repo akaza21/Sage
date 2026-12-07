@@ -6,7 +6,7 @@ import { settleLazyModules } from "../../test/settleLazyModules";
 import { Workbench } from "../Workbench";
 import { useAgentSettingsState } from "../../shared/state/agentSettingsState";
 import { clearChatSearchFolderRequest } from "../../features/chatSearch/chatSearchScope";
-import { chatTab, tab } from "../../test/factories";
+import { chatTab, tab } from "../../test/__tests__/factories";
 
 vi.mock("../../features/chat/ChatSurface", () => ({
   ChatSurface: () => <textarea aria-label="Composer" />,

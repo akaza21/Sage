@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import type { GitFileState } from "../../domain/repository";
 import type { WorkbenchTab } from "../../domain/chat";
-import { tab as makeTab } from "../../test/factories";
+import { tab as makeTab } from "../../test/__tests__/factories";
 
 const chunk = {
   state: { imports: 0, release: () => {}, gate: Promise.resolve() },

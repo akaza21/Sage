@@ -9,7 +9,7 @@ import {
 } from "../../../services/acpHarnessDesktop";
 import { useAcpChatProjection } from "./projection/useAcpChatProjection";
 import { page } from "./acpProjection.fixture";
-import { harness } from "../../../test/factories";
+import { harness } from "../../../test/__tests__/factories";
 
 it("retains a restored refusal delivered before the lazy sign-in module loads", async () => {
   const initial = useWorkbenchStore.getState();

@@ -12,45 +12,45 @@ import { useComposerDictation } from "./composerChrome";
 import { useVoiceStatusStore } from "../voice/voiceStatusStore";
 import type * as NativeInvoke from "../../../ports/nativeInvoke";
 
+const nativeEvents = await vi.hoisted(async () =>
+  (await import("../../../test/__tests__/tauri")).createNativeEventMock(),
+);
 const native = vi.hoisted(() => ({
-  enabled: true,
   id: "",
   starts: 0,
-  emit: null as null | ((payload: unknown) => void),
+  enabled: true,
+  emit(payload: unknown) {
+    nativeEvents.emit("voice-input", payload);
+  },
 }));
-vi.mock("../../../ports/nativeInvoke", async (importOriginal) => {
-  const actual = await importOriginal<typeof NativeInvoke>();
-  return {
-    ...actual,
-    isTauriRuntime: () => native.enabled,
-    invokeNative: async (command: string, args?: { id?: string }) => {
+const nativeInvokeMock = await vi.hoisted(async () =>
+  (await import("../../../test/__tests__/tauri")).createNativeInvokeMock(
+    async (command: string, args?: { id?: string }) => {
       if (command === "start_voice_input" && args?.id) {
         native.id = args.id;
         native.starts += 1;
       }
       return undefined;
     },
+  ),
+);
+vi.mock("../../../ports/nativeInvoke", async (importOriginal) => {
+  const actual = await importOriginal<typeof NativeInvoke>();
+  return {
+    ...actual,
+    isTauriRuntime: () => native.enabled && nativeInvokeMock.isTauriRuntime(),
+    invokeNative: nativeInvokeMock.invokeNative,
   };
 });
 vi.mock("@tauri-apps/api/event", () => ({
-  listen: async (
-    name: string,
-    callback: (event: { payload: unknown }) => void,
-  ) => {
-    if (name === "voice-input") {
-      native.emit = (payload) => callback({ payload });
-    }
-    return () => {
-      if (name === "voice-input") native.emit = null;
-    };
-  },
+  listen: nativeEvents.listen,
 }));
 
 beforeEach(() => {
   native.enabled = true;
   native.id = "";
   native.starts = 0;
-  native.emit = null;
+  nativeEvents.reset();
   useVoiceStatusStore.setState({
     loaded: true,
     supported: true,

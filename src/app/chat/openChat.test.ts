@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import type { WorkbenchTab } from "../../domain/chat";
 import { openNotifiedChat } from "./openChat";
 import { useWorkbenchStore } from "../store";
-import { chatTab as makeChatTab } from "../../test/factories";
+import { chatTab as makeChatTab } from "../../test/__tests__/factories";
 
 const initial = useWorkbenchStore.getState();
 const chatTab = (id: string): WorkbenchTab =>
