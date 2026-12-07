@@ -2,7 +2,10 @@ use super::*;
 use sage_acp_protocol::lifecycle::ItemLifecycle;
 
 #[cfg(windows)]
-struct TempRoot(std::path::PathBuf);
+struct TempRoot {
+    _guard: sage_test_support::temp_dir::TestTempDir,
+    path: std::path::PathBuf,
+}
 
 #[cfg(windows)]
 struct LiveMapper(sage_acp_core::resource_mapper::NativeResourceMapper);
@@ -24,17 +27,12 @@ impl ResourceMapper for LiveMapper {
 #[cfg(windows)]
 impl TempRoot {
     fn new() -> Self {
-        let path =
-            std::env::temp_dir().join(format!("sage-codex-created-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir(&path).unwrap();
-        Self(path.canonicalize().unwrap())
-    }
-}
-
-#[cfg(windows)]
-impl Drop for TempRoot {
-    fn drop(&mut self) {
-        std::fs::remove_dir_all(&self.0).unwrap();
+        let guard = sage_test_support::temp_dir::TestTempDir::new("sage-codex-created");
+        let path = guard.path().canonicalize().unwrap();
+        Self {
+            _guard: guard,
+            path,
+        }
     }
 }
 
@@ -45,7 +43,7 @@ fn live_mapper(root: &TempRoot) -> LiveMapper {
     LiveMapper(
         NativeResourceMapper::new([ConfiguredResourceRoot {
             root_id: SageRootId::parse("root-created").unwrap(),
-            canonical_native_root: root.0.clone(),
+            canonical_native_root: root.path.clone(),
         }])
         .unwrap(),
     )
@@ -192,7 +190,7 @@ fn a_file_change_id_too_long_for_the_edit_row_still_settles_its_diff() {
 fn created_file_becomes_openable_when_completed_after_disk_write() {
     let root = TempRoot::new();
     let mapper = live_mapper(&root);
-    let path = root.0.join("cp8-pane-probe.md");
+    let path = root.path.join("cp8-pane-probe.md");
     let absolute = path.to_str().unwrap();
     let mut adapter = active_adapter(&mapper);
 
@@ -250,7 +248,7 @@ fn created_file_becomes_openable_when_completed_after_disk_write() {
 fn modified_file_binds_only_its_final_existing_location() {
     let root = TempRoot::new();
     let mapper = live_mapper(&root);
-    let path = root.0.join("edited.md");
+    let path = root.path.join("edited.md");
     std::fs::write(&path, "before\n").unwrap();
     let absolute = path.to_str().unwrap();
     let mut adapter = active_adapter(&mapper);
@@ -301,7 +299,7 @@ fn modified_file_binds_only_its_final_existing_location() {
 fn deleted_file_settles_without_an_openable_location() {
     let root = TempRoot::new();
     let mapper = live_mapper(&root);
-    let path = root.0.join("deleted.md");
+    let path = root.path.join("deleted.md");
     std::fs::write(&path, "before\n").unwrap();
     let absolute = path
         .to_str()
@@ -363,7 +361,7 @@ fn deleted_file_settles_without_an_openable_location() {
 fn interrupted_file_change_never_publishes_an_openable_chip() {
     let root = TempRoot::new();
     let mapper = live_mapper(&root);
-    let path = root.0.join("interrupted.md");
+    let path = root.path.join("interrupted.md");
     std::fs::write(&path, "preexisting\n").unwrap();
     let absolute = path.to_str().unwrap();
     let mut adapter = active_adapter(&mapper);

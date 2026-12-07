@@ -1464,13 +1464,13 @@ fn subagent_permission_request_supports_approve_and_decline_and_blocks_unapprove
         h.runtime
             .resolve(allow_req_id, PermissionDecision::AllowOnce, "resolve allow");
     assert_eq!(allow_wire["id"], "perm-sub-1");
-    let completed = h.runtime.events(
+    let completed_events = h.runtime.events(
         update(SUB, completed("sub-allow")),
         &h.mapper,
         "approved subagent completion",
     );
-    assert!(has_spawn_state(&completed, "completed"));
-    assert!(!has_error(&completed));
+    assert!(has_spawn_state(&completed_events, "completed"));
+    assert!(!has_error(&completed_events));
 
     let perm_deny = spawn_subagent(
         &mut h,

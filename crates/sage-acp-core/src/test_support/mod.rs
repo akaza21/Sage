@@ -50,14 +50,7 @@ pub fn prompt_command_with(
     }
 }
 
-#[derive(Debug, Clone, Copy, Default)]
-pub struct ForeignResources;
-
-impl ResourceMapper for ForeignResources {
-    fn map_existing(&self, _: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
-        Err(UnavailableResourceReason::Foreign)
-    }
-}
+pub use crate::adapter::NoResources as ForeignResources;
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct UnsupportedResources;

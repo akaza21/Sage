@@ -53,7 +53,7 @@ impl Feed for CodexAdapter {
 
 #[track_caller]
 fn events(disposition: IngressDisposition) -> Vec<IncomingEvent> {
-    let events = events(disposition else {
+    let IngressDisposition::Events(events) = disposition else {
         panic!("expected events, got {disposition:?}")
     };
     events
@@ -119,7 +119,7 @@ fn initialize_result(id: u64) -> Vec<u8> {
 fn negotiate(adapter: &mut CodexAdapter) {
     let request = adapter.initialize(900).unwrap();
     assert!(!request.bytes.ends_with(b"\n"));
-    let IngressDisposition::Events(events) = adapter.raw_ok(&initialize_result(900)));
+    let events = events(adapter.raw_ok(&initialize_result(900)));
     assert!(matches!(events[0], IncomingEvent::Initialized { .. }));
     assert!(!adapter.initialized().unwrap().ends_with(b"\n"));
 }
@@ -934,9 +934,7 @@ fn turn_completed_keeps_the_active_turn_correlation() {
         }}))
         .unwrap(),
     );
-    let events = events(completed else {
-        panic!("completed turn must emit events")
-    };
+    let events = events(completed);
     let IncomingEvent::Turn { id, state } = &events[0] else {
         panic!("completed turn must emit a Turn event")
     };
@@ -1039,7 +1037,7 @@ fn permission_request_produces_only_a_decline_and_no_raw_authority() {
         "threadId":"thread-1","turnId":"turn-1","itemId":"item-1",
         "command":"dangerous secret command","cwd":"C:\\Users\\secret"
     }});
-    let IngressDisposition::Events(events) = adapter.feed_ok(&request));
+    let events = events(adapter.feed_ok(&request));
     let IncomingEvent::Permission {
         payload, denial, ..
     } = &events[0]
@@ -1164,9 +1162,7 @@ fn command_approval_receipt_never_projects_untrusted_command_text() {
         let request = json!({"id":format!("approval-{index}"),"method":"item/commandExecution/requestApproval","params":{
             "threadId":"thread-1","turnId":"turn-1","itemId":"item-1","command":command
         }});
-        let events = events(adapter.feed_ok(&request) else {
-            panic!("events")
-        };
+        let events = events(adapter.feed_ok(&request));
         let IncomingEvent::Permission {
             payload: NormalizedPayload::PermissionRequest { summary, .. },
             ..
@@ -1271,12 +1267,12 @@ fn paths_and_secrets_are_redacted_and_file_paths_require_native_mapping() {
         "threadId":"thread-1","turnId":"turn-1","itemId":"item-1",
         "delta":"read C:\\Users\\secret\\token and Bearer abc"
     }});
-    let IngressDisposition::Events(events) = adapter.feed_ok(&delta));
+    let delta_events = events(adapter.feed_ok(&delta));
     let IncomingEvent::Item {
         payload: NormalizedPayload::Text { text },
         update_mode: ItemUpdateMode::Append,
         ..
-    } = &events[0]
+    } = &delta_events[0]
     else {
         panic!()
     };
@@ -1290,11 +1286,11 @@ fn paths_and_secrets_are_redacted_and_file_paths_require_native_mapping() {
         "threadId":"thread-1","turnId":"turn-1","itemId":"item-2",
         "delta":"  keep\t(C:\\Users\\private\\x) `/home/private/x` file:///C:/private/x\n"
     }});
-    let events = events(adapter.feed_ok(&spaced));
+    let spaced_events = events(adapter.feed_ok(&spaced));
     let IncomingEvent::Item {
         payload: NormalizedPayload::Text { text },
         ..
-    } = &events[0]
+    } = &spaced_events[0]
     else {
         panic!()
     };

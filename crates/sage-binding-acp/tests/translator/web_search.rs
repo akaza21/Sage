@@ -1,20 +1,11 @@
 use serde_json::{Value, json};
 
-use super::{
-    profile::profile_for,
-    translator::{AdapterEvent, ResourceMapper, StandardAcpTranslator},
+use sage_acp_core::adapter::NoResources;
+use sage_acp_protocol::intent::{NormalizedPayload, ToolCategory};
+use sage_binding_acp::{
+    profile_for,
+    translator::{AdapterEvent, StandardAcpTranslator},
 };
-use sage_acp_protocol::intent::{
-    NormalizedPayload, SafeResourceRef, ToolCategory, UnavailableResourceReason,
-};
-
-struct NoResources;
-
-impl ResourceMapper for NoResources {
-    fn map_existing(&self, _: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
-        Err(UnavailableResourceReason::Foreign)
-    }
-}
 
 fn tool(harness: &str, call: Value) -> (ToolCategory, Option<String>) {
     let mut translator =

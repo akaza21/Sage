@@ -622,7 +622,7 @@ fn a_cli_that_starts_outside_the_picker_modes_fails_initialize() {
 }
 
 #[test]
-fn claudes_status_messages_become_notices_and_activities() {
+fn claude_codes_status_messages_become_notices_and_activities() {
     let mut bridge = prompted();
     let state = |inbound: &Inbound| match &inbound.session[..] {
         [SessionScopedEvent::Activity(activity)] => {
