@@ -221,15 +221,23 @@ export function workspaceLayeringErrors(
     }
     const allDeps = pkg.dependencies ?? [];
     for (const dep of allDeps) {
-      if (dep.name === "sage-db" && (dep.features ?? []).includes(STORE_SQL_FEATURE) && !(dep.kind === null && STORE_CRATES.has(pkg.name))) {
-        errors.push(`${pkg.name} may not enable sage-db's ${STORE_SQL_FEATURE} feature (only sage-acp-store and sage-workbench-store may).`);
+      if (
+        dep.name === "sage-db" &&
+        (dep.features ?? []).includes(STORE_SQL_FEATURE) &&
+        !(dep.kind === null && STORE_CRATES.has(pkg.name))
+      ) {
+        errors.push(
+          `${pkg.name} may not enable sage-db's ${STORE_SQL_FEATURE} feature (only sage-acp-store and sage-workbench-store may).`,
+        );
       }
     }
     for (const [feature, values] of Object.entries(pkg.features ?? {})) {
       if (pkg.name === "sage-db" && feature === STORE_SQL_FEATURE) continue;
       for (const value of values) {
         if (ENABLES_STORE_SQL.test(value)) {
-          errors.push(`${pkg.name}'s ${feature} feature may not enable ${value} (only sage-acp-store and sage-workbench-store may depend on sage-db/${STORE_SQL_FEATURE}).`);
+          errors.push(
+            `${pkg.name}'s ${feature} feature may not enable ${value} (only sage-acp-store and sage-workbench-store may depend on sage-db/${STORE_SQL_FEATURE}).`,
+          );
         }
       }
     }

@@ -135,7 +135,9 @@ function isSqlitePath(usePath) {
   return (
     /^(?:rusqlite|sage_db::(?:rusqlite|error))(?:$|::)/u.test(usePath) ||
     usePath === "sage_db::Connection" ||
-    /^sage_db::database::(?:WriteConnection|ReadConnection|PinnedReader|SearchReaderGuard)$/u.test(usePath)
+    /^sage_db::database::(?:WriteConnection|ReadConnection|PinnedReader|SearchReaderGuard)$/u.test(
+      usePath,
+    )
   );
 }
 
