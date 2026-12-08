@@ -129,10 +129,17 @@ fn title_lifecycle(scenario: Scenario) {
         let writes = Arc::new(Mutex::new(Vec::new()));
         let mailbox = Arc::new(DriverMailbox::new().unwrap());
         let completed = CompletedActivationDriverParts {
-            parts: IdleActivationParts::new(adapter,fixture.activation_journal,Mapper,ActivatedSession {
-                binding_digest:[0x11;32],project_id:fixture.project_id.clone(),chat_id:fixture.chat_id.clone(),
-                session_id:fixture.started.session_id.clone(),external_session_id:fixture.external_session.clone(),
-                runtime_epoch:fixture.epoch,capabilities:fixture.capabilities,models:Vec::new(),next_model_cursor:None }),
+            parts: IdleActivationParts::new(
+                adapter,
+                fixture.activation_journal,
+                Mapper,
+                ActivatedSession::for_test(
+                    fixture.owner.clone(),
+                    [0x11; 32],
+                    fixture.external_session.clone(),
+                    fixture.capabilities,
+                ),
+            ),
             idle_decoder:IncrementalFrameDecoder::new(),transport:CatalogTransport::new(&writes,Arc::clone(&mailbox),None),
             control:NoChildProcessControl {zero_checks:Arc::new(AtomicUsize::new(0)),harness_error:None},
             owner:fixture.owner.clone(),clock:Arc::new(SystemDriverClock),

@@ -109,12 +109,11 @@ mod tests {
     use crate::ActivationPumpError;
 
     fn snapshot(version: &str) -> CapabilitySnapshotV1 {
-        CapabilitySnapshotV1 {
-            protocol_version: RequiredText::new("protocolVersion", version).unwrap(),
-            resume_session: true,
-            load_session: true,
-            ..sage_acp_core::test_support::default_capabilities()
-        }
+        sage_acp_core::test_support::capabilities_with(|capabilities| {
+            capabilities.protocol_version = RequiredText::new("protocolVersion", version).unwrap();
+            capabilities.resume_session = true;
+            capabilities.load_session = true;
+        })
     }
 
     #[test]

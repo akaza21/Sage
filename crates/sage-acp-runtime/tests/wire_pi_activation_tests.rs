@@ -12,7 +12,6 @@ use sage_acp_protocol::{
         ProjectionRevision, RequiredText, RuntimeEpoch, SageAgentSessionId, SageChatId,
         SageProjectId,
     },
-    intent::CapabilitySnapshotV1,
     lifecycle::TurnState,
 };
 use sage_acp_runtime::{
@@ -43,7 +42,16 @@ fn pi_fixture_wire_activation_and_idless_idle_discovery_preserve_the_next_prompt
                 )
                 .unwrap(),
             );
-            let ceiling = capabilities();
+            let ceiling = sage_acp_core::test_support::capabilities_with(|c| {
+                c.protocol_version = RequiredText::new(
+                    "protocolVersion",
+                    format!("pi-rpc-{}", sage_binding_pi::PI_VERSION),
+                )
+                .unwrap();
+                c.close_session = false;
+                c.model_count = 2;
+                c.config_count = 2;
+            });
             let mut pump = ActivationPump::new_retained(
                 adapter,
                 Journal(None),
@@ -236,19 +244,5 @@ impl ActivationJournal for Journal {
                 projection_revision: ProjectionRevision::new(1).unwrap(),
             })
         })
-    }
-}
-
-fn capabilities() -> CapabilitySnapshotV1 {
-    CapabilitySnapshotV1 {
-        protocol_version: RequiredText::new(
-            "protocolVersion",
-            format!("pi-rpc-{}", sage_binding_pi::PI_VERSION),
-        )
-        .unwrap(),
-        close_session: false,
-        model_count: 2,
-        config_count: 2,
-        ..sage_acp_core::test_support::default_capabilities()
     }
 }

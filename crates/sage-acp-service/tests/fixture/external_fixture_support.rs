@@ -6,7 +6,7 @@ use std::{
 
 use sage_acp_core::{TreeControl, TreeExit};
 use sage_acp_protocol::{
-    contract::{ClientIntentId, RequiredText, SafeText, SageChatId, SageProjectId},
+    contract::{SageChatId, SageProjectId},
     scheduler::Scheduler,
 };
 use sage_acp_runtime::{BoundedThread, JournalHandle, SessionCoordinator, ThreadWaitError};
@@ -76,17 +76,14 @@ pub(super) async fn prepare_fixture_environment(
     .unwrap();
     let started = tokio::time::timeout(
         deadline.operation_before_cleanup(),
-        sessions.start_session(StartSessionCommand {
-            project_id: project_id.clone(),
-            chat_id: chat_id.clone(),
-            expected_projection_revision: initial.projection_revision,
-            client_intent_id: ClientIntentId::parse(start_intent).unwrap(),
-            binding_id: RequiredText::new("binding", "fixture-binding").unwrap(),
-            binding_digest: hex(&FIXTURE_BINDING_DIGEST),
-            harness_version: Some(SafeText::new("harnessVersion", "fixture-1").unwrap()),
-            model_id: None,
-            now_millis,
-        }),
+        sessions.start_session(
+            StartSessionCommand::for_test(project_id.clone(), chat_id.clone(), "fixture-binding")
+                .revision(initial.projection_revision)
+                .intent_str(start_intent)
+                .digest(hex(&FIXTURE_BINDING_DIGEST))
+                .harness_version("fixture-1")
+                .now(now_millis),
+        ),
     )
     .await
     .expect("fixture session start timed out")

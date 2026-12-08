@@ -26,7 +26,6 @@ tokio.workspace = true
 [dev-dependencies]
 sage-test-support.workspace = true
 sage-workspace = { workspace = true, features = ["test-support"] }
-serde_json.workspace = true
 url.workspace = true
 uuid.workspace = true
 

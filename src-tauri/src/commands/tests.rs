@@ -216,17 +216,10 @@ async fn seed_internal_opencode_session(
         .start_session(
             admitted,
             &project_root,
-            StartSessionCommand {
-                project_id: project_id.clone(),
-                chat_id: chat_id.clone(),
-                expected_projection_revision: page.projection_revision,
-                client_intent_id: ClientIntentId::new(),
-                binding_id: BindingId::new("bindingId", "opencode-acp").unwrap(),
-                binding_digest: String::new(),
-                harness_version: None,
-                model_id: None,
-                now_millis: sage_core::time::now_millis(),
-            },
+            StartSessionCommand::for_test(project_id.clone(), chat_id.clone(), "opencode-acp")
+                .revision(page.projection_revision)
+                .digest(String::new())
+                .now(sage_core::time::now_millis()),
         )
         .await
         .unwrap()
@@ -2114,17 +2107,14 @@ fn admitted_claude_default_access_sends_without_requiring_a_preference_change() 
             .start_session(
                 admitted,
                 &project_root,
-                StartSessionCommand {
-                    project_id: project_id.clone(),
-                    chat_id: chat_id.clone(),
-                    expected_projection_revision: page.projection_revision,
-                    client_intent_id: ClientIntentId::new(),
-                    binding_id: BindingId::new("bindingId", "claude-code-sdk").unwrap(),
-                    binding_digest: String::new(),
-                    harness_version: None,
-                    model_id: None,
-                    now_millis: sage_core::time::now_millis(),
-                },
+                StartSessionCommand::for_test(
+                    project_id.clone(),
+                    chat_id.clone(),
+                    "claude-code-sdk",
+                )
+                .revision(page.projection_revision)
+                .digest(String::new())
+                .now(sage_core::time::now_millis()),
             )
             .await
             .unwrap()

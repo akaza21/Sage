@@ -8,16 +8,10 @@ use super::*;
 
 mod file_change_tests;
 
+use sage_acp_core::test_support::UnsupportedResources as UnusedMapper;
+
 const PNG_1X1: &str =
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
-
-struct UnusedMapper;
-
-impl ResourceMapper for UnusedMapper {
-    fn map_existing(&self, _: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
-        Err(UnavailableResourceReason::Unsupported)
-    }
-}
 
 struct MappedResource;
 

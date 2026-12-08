@@ -899,16 +899,16 @@ fn session_id() -> SageAgentSessionId {
 }
 
 fn capabilities(prompt: bool, cancel: bool) -> CapabilitySnapshotV1 {
-    CapabilitySnapshotV1 {
-        protocol_version: RequiredText::new("protocolVersion", "acp-test-v1").unwrap(),
-        resume_session: true,
-        load_session: true,
-        close_session: false,
-        prompt,
-        cancel,
-        model_count: 128,
-        ..sage_acp_core::test_support::default_capabilities()
-    }
+    sage_acp_core::test_support::capabilities_with(|capabilities| {
+        capabilities.protocol_version =
+            RequiredText::new("protocolVersion", "acp-test-v1").unwrap();
+        capabilities.resume_session = true;
+        capabilities.load_session = true;
+        capabilities.close_session = false;
+        capabilities.prompt = prompt;
+        capabilities.cancel = cancel;
+        capabilities.model_count = 128;
+    })
 }
 
 fn runtime() -> tokio::runtime::Runtime {

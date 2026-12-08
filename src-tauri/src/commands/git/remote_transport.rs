@@ -1,6 +1,6 @@
 use tauri::State;
 
-use super::repository_mutation_ops::transport_git_remote_inner;
+use super::repository_mutation_common::run_git_remote_transport;
 use crate::state::AppState;
 use sage_domain::file_operations::{
     GitFileMutationCommandError, GitRepositoryRemoteTransportRequest,
@@ -13,7 +13,7 @@ pub(crate) async fn fetch_git_remote(
     request: GitRepositoryRemoteTransportRequest,
     expected_transition_epoch: u64,
 ) -> Result<GitRepositoryRemoteTransportResult, GitFileMutationCommandError> {
-    transport_git_remote_inner(&state, request, expected_transition_epoch, false).await
+    run_git_remote_transport(&state, request, expected_transition_epoch, false).await
 }
 
 #[tauri::command]
@@ -22,5 +22,5 @@ pub(crate) async fn push_git_remote(
     request: GitRepositoryRemoteTransportRequest,
     expected_transition_epoch: u64,
 ) -> Result<GitRepositoryRemoteTransportResult, GitFileMutationCommandError> {
-    transport_git_remote_inner(&state, request, expected_transition_epoch, true).await
+    run_git_remote_transport(&state, request, expected_transition_epoch, true).await
 }

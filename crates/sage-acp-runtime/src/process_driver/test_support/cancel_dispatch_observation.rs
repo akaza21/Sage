@@ -70,15 +70,11 @@ pub fn observe_process_live_port_cancel_at_capacity(
         )
         .await;
         let database = seeded.database;
-        let project_id = seeded.project_id;
-        let chat_id = seeded.chat_id;
         let now_millis = seeded.now_millis;
         let publisher = seeded.publisher;
         let journal = seeded.journal;
         let journal_task = seeded.journal_task;
         let scheduler = seeded.scheduler;
-        let started = seeded.started;
-        let epoch = seeded.epoch;
         let capabilities = seeded.capabilities;
         let external_session = seeded.external_session;
         let activation_journal = seeded.activation_journal;
@@ -92,17 +88,12 @@ pub fn observe_process_live_port_cancel_at_capacity(
                 cancel_adapter(Arc::clone(&cancel_count)),
                 activation_journal,
                 Mapper,
-                ActivatedSession {
-                    binding_digest: [0x11; 32],
-                    project_id: project_id.clone(),
-                    chat_id: chat_id.clone(),
-                    session_id: started.session_id.clone(),
-                    external_session_id: external_session,
-                    runtime_epoch: epoch,
+                ActivatedSession::for_test(
+                    owner.clone(),
+                    [0x11; 32],
+                    external_session,
                     capabilities,
-                    models: Vec::new(),
-                    next_model_cursor: None,
-                },
+                ),
             ),
             idle_decoder: IncrementalFrameDecoder::new(),
             transport: CancelTransport {

@@ -1,17 +1,10 @@
 use super::*;
-use sage_acp_core::ResourceMapper;
+use sage_acp_core::test_support::MissingResources as NoopMapper;
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId},
-    intent::{NormalizedPlanState, SafeResourceRef, UnavailableResourceReason},
+    intent::NormalizedPlanState,
 };
 use serde_json::json;
-
-struct NoopMapper;
-impl ResourceMapper for NoopMapper {
-    fn map_existing(&self, _path: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
-        Err(UnavailableResourceReason::Missing)
-    }
-}
 
 #[test]
 fn repeated_plans_reuse_one_stable_id_and_thoughts_close_before_tools() {

@@ -113,17 +113,14 @@ fn private_chat_fixture_answer_reaches_the_view_after_command_creates_its_worksp
                     .resolve("codex-app-server")
                     .unwrap(),
                 &native_root,
-                StartSessionCommand {
-                    project_id: project_id.clone(),
-                    chat_id: chat_id.clone(),
-                    expected_projection_revision: page().projection_revision,
-                    client_intent_id: ClientIntentId::new(),
-                    binding_id: BindingId::new("bindingId", "codex-app-server").unwrap(),
-                    binding_digest: String::new(),
-                    harness_version: None,
-                    model_id: None,
-                    now_millis: sage_core::time::now_millis(),
-                },
+                StartSessionCommand::for_test(
+                    project_id.clone(),
+                    chat_id.clone(),
+                    "codex-app-server",
+                )
+                .revision(page().projection_revision)
+                .digest(String::new())
+                .now(sage_core::time::now_millis()),
             )
             .await
             .unwrap();

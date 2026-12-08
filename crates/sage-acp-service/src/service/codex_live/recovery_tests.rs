@@ -16,10 +16,7 @@ use crate::service::{AcpService, CodexSessionError};
 use crate::test_support::ProjectCreateStore;
 use crate::test_support::WorkbenchStore;
 use crate::test_support::runtime::*;
-use sage_acp_protocol::{
-    contract::{ClientIntentId, RuntimeEpoch, SageChatId, SageProjectId},
-    intent::BindingId,
-};
+use sage_acp_protocol::contract::{ClientIntentId, RuntimeEpoch, SageChatId, SageProjectId};
 use sage_acp_runtime::{
     CoordinatorActivationJournal, DriverMailbox, LiveRunnerHandle, RuntimeHost,
 };
@@ -179,17 +176,12 @@ async fn activating_session_fixture(
     let started = service
         .lane_at(0)
         .sessions
-        .start_session(StartSessionCommand {
-            project_id: project_id.clone(),
-            chat_id: chat_id.clone(),
-            expected_projection_revision: revision,
-            client_intent_id: ClientIntentId::new(),
-            binding_id: BindingId::new("bindingId", label).unwrap(),
-            binding_digest: "11".repeat(32),
-            harness_version: None,
-            model_id: None,
-            now_millis: sage_core::time::now_millis(),
-        })
+        .start_session(
+            StartSessionCommand::for_test(project_id.clone(), chat_id.clone(), label)
+                .revision(revision)
+                .digest("11".repeat(32))
+                .now(sage_core::time::now_millis()),
+        )
         .await
         .unwrap();
     let owner = RuntimeOwner {
@@ -950,17 +942,16 @@ async fn projection_start_fixture(
     let started = service
         .lane_at(0)
         .sessions
-        .start_session(StartSessionCommand {
-            project_id: project_id.clone(),
-            chat_id: chat_id.clone(),
-            expected_projection_revision: revision,
-            client_intent_id: ClientIntentId::new(),
-            binding_id: BindingId::new("bindingId", "projection-recovery").unwrap(),
-            binding_digest: "41".repeat(32),
-            harness_version: None,
-            model_id: None,
-            now_millis: sage_core::time::now_millis(),
-        })
+        .start_session(
+            StartSessionCommand::for_test(
+                project_id.clone(),
+                chat_id.clone(),
+                "projection-recovery",
+            )
+            .revision(revision)
+            .digest("41".repeat(32))
+            .now(sage_core::time::now_millis()),
+        )
         .await
         .unwrap();
     let owner = RuntimeOwner {
@@ -1320,12 +1311,11 @@ fn idle_runtime_fixture_with(
     completed_turn: bool,
     runtime: TestRuntime,
 ) -> (AcpService, RuntimeOwner) {
-    let capabilities = sage_acp_protocol::intent::CapabilitySnapshotV1 {
-        resume_session: resumable,
-        native_background_terminals: runtime.terminals.is_some(),
-        background_task_output_read: false,
-        ..test_capabilities()
-    };
+    let capabilities = sage_acp_core::test_support::capabilities_with(|c| {
+        c.resume_session = resumable;
+        c.native_background_terminals = runtime.terminals.is_some();
+        c.background_task_output_read = false;
+    });
     let (service, owner) =
         crate::test_support::block_on(ready_runtime_fixture_with(label, capabilities));
     if completed_turn {

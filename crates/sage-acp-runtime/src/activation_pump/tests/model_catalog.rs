@@ -51,17 +51,18 @@ fn idle_catalog_accepts_exact_shared_model_limit_and_rejects_one_more_before_mut
         is_default: false,
     };
     let limit = LIMITS.wire.models_or_config_entries as usize;
-    let session = ActivatedSession {
-        binding_digest: activation.binding_digest,
-        project_id: activation.project_id,
-        chat_id: activation.chat_id,
-        session_id: activation.session_id,
-        external_session_id: ExternalId::new("thread", "thread-catalog").unwrap(),
-        runtime_epoch: activation.runtime_epoch,
-        capabilities: advertised.clone(),
-        models: (0..limit - 1).map(model).collect(),
-        next_model_cursor: None,
-    };
+    let session = ActivatedSession::for_test(
+        RuntimeOwner {
+            project_id: activation.project_id,
+            chat_id: activation.chat_id,
+            session_id: activation.session_id,
+            runtime_epoch: activation.runtime_epoch,
+        },
+        activation.binding_digest,
+        ExternalId::new("thread", "thread-catalog").unwrap(),
+        advertised.clone(),
+    )
+    .with_models((0..limit - 1).map(model).collect());
     let mut idle =
         IdleActivationParts::new(adapter(advertised, vec![]), (), no_resources("17"), session);
     let mut transport = IdleCatalogTransport(0);

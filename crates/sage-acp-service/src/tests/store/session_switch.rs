@@ -3,10 +3,9 @@ use crate::test_support::WorkbenchStore;
 use crate::{service::handoff_context::attach_harness_switch_context, transcript_quote::Prompt};
 use sage_acp_protocol::{
     contract::{
-        ClientIntentId, ProjectGeneration, ProjectionRevision, RequiredText, RuntimeEpoch,
-        SageChatId, SageProjectId,
+        ClientIntentId, ProjectGeneration, RequiredText, RuntimeEpoch, SageChatId, SageProjectId,
     },
-    intent::{BindingId, CapabilitySnapshotV1, ExternalId, ModelId},
+    intent::{CapabilitySnapshotV1, ExternalId},
 };
 use sage_acp_store::{
     ActivateSessionCommand, CompleteActivationCommand, PrepareTurnCommand, StartSessionCommand,
@@ -39,17 +38,11 @@ fn replace_session_head_closes_idle_head_records_switch_and_carries_redacted_con
     let digest = "a".repeat(64);
     let first = start_session(
         &mut conn,
-        StartSessionCommand {
-            project_id: project_id.clone(),
-            chat_id: chat_id.clone(),
-            expected_projection_revision: ProjectionRevision::ZERO,
-            client_intent_id: ClientIntentId::parse("first-start").unwrap(),
-            binding_id: BindingId::new("binding", "antigravity-acp").unwrap(),
-            binding_digest: digest.clone(),
-            harness_version: None,
-            model_id: Some(ModelId::new("model", "gemini-4-neon").unwrap()),
-            now_millis: 10,
-        },
+        StartSessionCommand::for_test(project_id.clone(), chat_id.clone(), "antigravity-acp")
+            .intent_str("first-start")
+            .digest(digest.clone())
+            .model("gemini-4-neon")
+            .now(10),
     )
     .unwrap();
     let epoch = RuntimeEpoch::new(1).unwrap();
@@ -107,17 +100,16 @@ fn replace_session_head_closes_idle_head_records_switch_and_carries_redacted_con
     let blocked = replace_session_head(
         &mut conn,
         ReplaceSessionHeadCommand {
-            start: StartSessionCommand {
-                project_id: project_id.clone(),
-                chat_id: chat_id.clone(),
-                expected_projection_revision: prepared.projection_revision,
-                client_intent_id: ClientIntentId::parse("blocked-switch").unwrap(),
-                binding_id: BindingId::new("binding", "claude-code-sdk").unwrap(),
-                binding_digest: digest.clone(),
-                harness_version: None,
-                model_id: Some(ModelId::new("model", "opus-5.5").unwrap()),
-                now_millis: 14,
-            },
+            start: StartSessionCommand::for_test(
+                project_id.clone(),
+                chat_id.clone(),
+                "claude-code-sdk",
+            )
+            .revision(prepared.projection_revision)
+            .intent_str("blocked-switch")
+            .digest(digest.clone())
+            .model("opus-5.5")
+            .now(14),
             carry_context: true,
         },
     );
@@ -154,17 +146,16 @@ fn replace_session_head_closes_idle_head_records_switch_and_carries_redacted_con
     let switched = replace_session_head(
         &mut conn,
         ReplaceSessionHeadCommand {
-            start: StartSessionCommand {
-                project_id: project_id.clone(),
-                chat_id: chat_id.clone(),
-                expected_projection_revision: prepared.projection_revision,
-                client_intent_id: ClientIntentId::parse("switch-to-claude").unwrap(),
-                binding_id: BindingId::new("binding", "claude-code-sdk").unwrap(),
-                binding_digest: digest.clone(),
-                harness_version: None,
-                model_id: Some(ModelId::new("model", "opus-5.5").unwrap()),
-                now_millis: 16,
-            },
+            start: StartSessionCommand::for_test(
+                project_id.clone(),
+                chat_id.clone(),
+                "claude-code-sdk",
+            )
+            .revision(prepared.projection_revision)
+            .intent_str("switch-to-claude")
+            .digest(digest.clone())
+            .model("opus-5.5")
+            .now(16),
             carry_context: true,
         },
     )

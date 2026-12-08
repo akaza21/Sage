@@ -14,10 +14,7 @@ use sage_acp_core::{
     BackgroundTerminal, GoalSnapshot, GoalState, GoalStatus, NativeRpcIntent, NativeRpcReply,
     TerminalAction,
 };
-use sage_acp_protocol::{
-    contract::{RequiredText, SchemaVersionV1},
-    intent::{BindingId, CapabilitySnapshotV1, ExternalId},
-};
+use sage_acp_protocol::{contract::RequiredText, intent::ExternalId};
 use sage_acp_runtime::{
     HostError, NativeRpcCompletionSink, RuntimeHost, StubEngine, StubRuntimeEngine,
 };
@@ -124,17 +121,9 @@ fn fixture_with_observation(
         let mut connection = state.database.connection();
         start_session(
             &mut connection,
-            StartSessionCommand {
-                project_id: project_id.clone(),
-                chat_id: chat_id.clone(),
-                expected_projection_revision: revision,
-                client_intent_id: ClientIntentId::parse("goal-start").unwrap(),
-                binding_id: BindingId::new("binding", "goal-test").unwrap(),
-                binding_digest: "a".repeat(64),
-                harness_version: None,
-                model_id: None,
-                now_millis: 1,
-            },
+            StartSessionCommand::for_test(project_id.clone(), chat_id.clone(), "goal-test")
+                .revision(revision)
+                .intent_str("goal-start"),
         )
         .unwrap()
     };
@@ -170,44 +159,20 @@ fn fixture_with_observation(
                 binding_digest: "a".repeat(64),
                 artifact_digest: "a".repeat(64),
                 external_session_id: ExternalId::new("session", "goal-native").unwrap(),
-                capabilities_json: serde_json::to_string(&CapabilitySnapshotV1 {
-                    schema_version: SchemaVersionV1,
-                    protocol_version: RequiredText::new(
+                capabilities_json: sage_acp_core::test_support::capabilities_json_with(|c| {
+                    c.protocol_version = RequiredText::new(
                         "protocol",
                         sage_acp_protocol::codex_protocol::OBSERVED_PROTOCOL_IDENTITY,
                     )
-                    .unwrap(),
-                    new_session: true,
-                    resume_session: false,
-                    load_session: false,
-                    close_session: true,
-                    prompt: true,
-                    cancel: true,
-                    rewind: sage_acp_protocol::intent::RewindCapability::latest_fork(false),
-                    native_session_compact: false,
-                    native_session_import: false,
-                    native_review: false,
-                    native_background_terminals: false,
-                    background_task_output_read: false,
-                    goal: sage_acp_protocol::intent::GoalCapabilities {
+                    .unwrap();
+                    c.goal = sage_acp_protocol::intent::GoalCapabilities {
                         observes,
                         pause: true,
                         clear: true,
                         ..Default::default()
-                    },
-                    active_turn_steer: false,
-                    child_conversation_projection: false,
-                    child_transcript_read: false,
-                    permission_reject_reason: false,
-                    model_change_during_turn: false,
-                    collaboration_event_projection: false,
-                    multi_root_extension_schema_id: None,
-                    model_count: 1,
-                    prompt_resources: false,
-                    prompt_images: false,
-                    config_count: 0,
-                })
-                .unwrap(),
+                    };
+                    c.model_count = 1;
+                }),
                 now_millis: 3,
             },
         )

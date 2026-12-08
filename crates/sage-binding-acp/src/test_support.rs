@@ -3,9 +3,10 @@ mod opencode;
 
 pub use agy::*;
 pub use opencode::*;
+pub use sage_acp_core::test_support::UnsupportedResources as Mapper;
 use sage_acp_core::{
     AdapterCommand, AdapterEgress, AdapterEvent, CustomAcpAgent, EgressResolution, Frame,
-    HarnessAdapter, IncrementalFrameDecoder, NativeRuntime, ResourceMapper, RuntimeFactory,
+    HarnessAdapter, IncrementalFrameDecoder, NativeRuntime, RuntimeFactory,
 };
 use sage_acp_protocol::contract::{
     ProjectGeneration, RuntimeEpoch, SageAgentSessionId, SageProjectId, SageRootId,
@@ -27,20 +28,6 @@ pub struct Fixture {
     pub registration: Arc<CustomAcpRegistration>,
     pub runtime: NativeRuntime,
     _guard: Option<Box<dyn Any + Send + Sync>>,
-}
-
-pub struct Mapper;
-
-impl ResourceMapper for Mapper {
-    fn map_existing(
-        &self,
-        _: &str,
-    ) -> Result<
-        sage_acp_protocol::intent::SafeResourceRef,
-        sage_acp_protocol::intent::UnavailableResourceReason,
-    > {
-        Err(sage_acp_protocol::intent::UnavailableResourceReason::Unsupported)
-    }
 }
 
 pub fn frame(value: Value) -> Frame {

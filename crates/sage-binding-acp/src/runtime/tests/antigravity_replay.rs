@@ -28,8 +28,8 @@ use sage_acp_protocol::{
         SageProjectId, SageRootId, SageServerRequestId, SageTurnId,
     },
     intent::{
-        CapabilitySnapshotV1, ExternalId, NormalizedPayload, SafeResourceRef,
-        UnavailableResourceReason, session_event::SessionScopedEvent, user_input::UserInputAnswers,
+        ExternalId, NormalizedPayload, SafeResourceRef, UnavailableResourceReason,
+        session_event::SessionScopedEvent, user_input::UserInputAnswers,
     },
     lifecycle::{ItemLifecycle, TurnState, TurnTerminalReason},
     permissions::PermissionDecision,
@@ -769,14 +769,12 @@ fn replay_scenario_6_usage_limit_429_banner_and_durable_sqlite_row() {
     let (mut conn, _) = sage_acp_store::open_or_migrate(Path::new(":memory:"))
         .expect("migrated db")
         .into_parts();
-    let caps_json = serde_json::to_string(&CapabilitySnapshotV1 {
-        resume_session: true,
-        load_session: true,
-        native_session_import: true,
-        prompt_images: true,
-        ..sage_acp_core::test_support::default_capabilities()
-    })
-    .unwrap();
+    let caps_json = sage_acp_core::test_support::capabilities_json_with(|c| {
+        c.resume_session = true;
+        c.load_session = true;
+        c.native_session_import = true;
+        c.prompt_images = true;
+    });
     conn.execute_batch(&format!(
         "INSERT INTO projects(id,name,created_at,updated_at,last_opened_at) VALUES('p-lim','Lim',1,1,1);
          INSERT INTO project_roots(id,project_id,absolute_path,canonical_key,ordinal) VALUES('r-lim','p-lim','C:/repo','c:/repo',0);

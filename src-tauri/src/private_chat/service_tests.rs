@@ -1,9 +1,8 @@
 use crate::project_registry::ProjectRootAuthorityStore;
 use crate::workbench::persistence::store::WorkbenchStore;
 use sage_acp_core::ActivationMode;
-use sage_acp_protocol::{
-    contract::{ClientIntentId, ProjectGeneration, RuntimeEpoch, SageChatId, SageProjectId},
-    intent::BindingId,
+use sage_acp_protocol::contract::{
+    ClientIntentId, ProjectGeneration, RuntimeEpoch, SageChatId, SageProjectId,
 };
 use sage_acp_service::*;
 use sage_acp_service::{BindingProjectRoot, BindingRegistry};
@@ -65,17 +64,14 @@ fn private_chat_session_uses_its_registered_folder_and_freezes_scope_before_a_tu
                     .resolve("claude-code-sdk")
                     .unwrap(),
                 &BindingProjectRoot::Claude(authority),
-                StartSessionCommand {
-                    project_id: project_id.clone(),
-                    chat_id: chat_id.clone(),
-                    expected_projection_revision: revision,
-                    client_intent_id: ClientIntentId::new(),
-                    binding_id: BindingId::new("bindingId", "claude-code-sdk").unwrap(),
-                    binding_digest: "test".into(),
-                    harness_version: None,
-                    model_id: None,
-                    now_millis: sage_core::time::now_millis(),
-                },
+                StartSessionCommand::for_test(
+                    project_id.clone(),
+                    chat_id.clone(),
+                    "claude-code-sdk",
+                )
+                .revision(revision)
+                .digest("test")
+                .now(sage_core::time::now_millis()),
             )
             .await
             .unwrap();
