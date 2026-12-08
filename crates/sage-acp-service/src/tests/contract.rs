@@ -847,11 +847,10 @@ fn native_chat_page_serializes_the_typescript_wire_shape() {
         runtime_epoch: None,
         next_runtime_epoch: None,
         permission_requests: false,
-        capabilities: CapabilitySnapshotV1 {
-            protocol_version: RequiredText::new("protocolVersion", "fixture-v1").unwrap(),
-            model_count: 1,
-            ..sage_acp_core::test_support::default_capabilities()
-        },
+        capabilities: sage_acp_core::test_support::capabilities_with(|c| {
+            c.protocol_version = RequiredText::new("protocolVersion", "fixture-v1").unwrap();
+            c.model_count = 1;
+        }),
         revision: EntityRevision::new(3).unwrap(),
         projection_revision: ProjectionRevision::new(4).unwrap(),
         legacy: false,

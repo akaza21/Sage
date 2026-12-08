@@ -44,11 +44,8 @@ const PNG_PIXEL: &str =
 
 #[test]
 fn advertised_pi_read_only_policy_emits_only_admitted_prompt() {
-    let capabilities = sage_acp_core::admitted_modes(
-        "pi-rpc",
-        true,
-        Err(crate::bridge::install::Unavailable::Missing),
-    );
+    let capabilities =
+        sage_acp_core::admitted_modes("pi-rpc", true, Err(sage_acp_core::Unavailable::Missing));
     assert_eq!(capabilities.len(), 1);
     assert_eq!(capabilities[0].id, SessionAccessMode::ReadOnly);
     let mut runtime = fixture_runtime(31);

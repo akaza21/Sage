@@ -72,9 +72,26 @@ fn stalled_optional_snapshots_keep_their_slots_until_actual_worker_exit() {
 
 #[test]
 fn staging_never_charges_more_than_the_reserved_payload_even_for_fallback() {
+    #[derive(Debug)]
+    struct TestAnchor;
+    impl sage_db::database::PathAnchor for TestAnchor {
+        fn verify_path(&self, _: &std::path::Path) -> sage_core::error::AppResult<()> {
+            Ok(())
+        }
+    }
     let connection = rusqlite::Connection::open_in_memory().unwrap();
     connection.execute_batch("CREATE TABLE acp_turn_workspace_changes(session_id TEXT,client_intent_id TEXT,root_path TEXT,root_id TEXT,baseline_json TEXT,terminal_json TEXT,result_json TEXT,payload_bytes INTEGER);").unwrap();
     connection.execute("INSERT INTO acp_turn_workspace_changes VALUES('session','intent','root','root',?1,NULL,NULL,100)",["x".repeat(92)]).unwrap();
+    let database = sage_db::database::Database::open(
+        std::path::Path::new(":memory:"),
+        connection,
+        TestAnchor,
+        sage_db::database::DatabaseOptions {
+            reader_busy_timeout: Duration::from_millis(250),
+            storage_limits: sage_db::physical_storage::StorageLimits::production(),
+        },
+    )
+    .unwrap();
     let job = CaptureJob {
         session: "session".to_owned(),
         key: "intent".to_owned(),
@@ -86,13 +103,13 @@ fn staging_never_charges_more_than_the_reserved_payload_even_for_fallback() {
         skip_capture: false,
     };
     sage_acp_store::save_terminal_workspace_json(
-        &connection,
+        &database,
         &job.session,
         &job.key,
         "{}",
         &untracked_json().unwrap(),
     )
     .unwrap();
-    let result: (bool,i64) = connection.query_row("SELECT terminal_json IS NULL,length(baseline_json)+length(root_path)+length(root_id)+coalesce(length(terminal_json),0) FROM acp_turn_workspace_changes",[],|row| Ok((row.get(0)?,row.get(1)?))).unwrap();
+    let result: (bool,i64) = database.connection().query_row("SELECT terminal_json IS NULL,length(baseline_json)+length(root_path)+length(root_id)+coalesce(length(terminal_json),0) FROM acp_turn_workspace_changes",[],|row| Ok((row.get(0)?,row.get(1)?))).unwrap();
     assert_eq!(result, (true, 100));
 }

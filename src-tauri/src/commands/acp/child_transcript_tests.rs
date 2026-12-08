@@ -18,10 +18,7 @@ use std::{
 use sage_acp_core::{
     GoalState, NativeRead, NativeRpcIntent, NativeRpcReply, NativeRpcRequest, NativeTurnsPage,
 };
-use sage_acp_protocol::{
-    contract::{ClientIntentId, RequiredText, SafeText},
-    intent::{BindingId, CapabilitySnapshotV1},
-};
+use sage_acp_protocol::contract::{ClientIntentId, RequiredText, SafeText};
 use sage_acp_runtime::{
     HostError, NativeRpcCompletionSink, RuntimeHost, StubEngine, StubRuntimeEngine,
 };
@@ -151,25 +148,17 @@ async fn child_ipc_journey(
         let mut connection = state.database.connection();
         start_session(
             &mut connection,
-            StartSessionCommand {
-                project_id: project_id.clone(),
-                chat_id: chat_id.clone(),
-                expected_projection_revision: revision,
-                client_intent_id: ClientIntentId::parse("child-start").unwrap(),
-                binding_id: BindingId::new(
-                    "binding",
-                    if protocol == STORED_ONLY {
-                        STORED_ONLY
-                    } else {
-                        "sage-simulator"
-                    },
-                )
-                .unwrap(),
-                binding_digest: "a".repeat(64),
-                harness_version: None,
-                model_id: None,
-                now_millis: 1,
-            },
+            StartSessionCommand::for_test(
+                project_id.clone(),
+                chat_id.clone(),
+                if protocol == STORED_ONLY {
+                    STORED_ONLY
+                } else {
+                    "sage-simulator"
+                },
+            )
+            .revision(revision)
+            .intent_str("child-start"),
         )
         .unwrap()
     };
@@ -195,12 +184,11 @@ async fn child_ipc_journey(
             },
         )
         .unwrap();
-        let capabilities = CapabilitySnapshotV1 {
-            protocol_version: RequiredText::new("protocol", protocol).unwrap(),
-            child_transcript_read: true,
-            model_count: 1,
-            ..sage_acp_core::test_support::default_capabilities()
-        };
+        let capabilities_json = sage_acp_core::test_support::capabilities_json_with(|c| {
+            c.protocol_version = RequiredText::new("protocol", protocol).unwrap();
+            c.child_transcript_read = true;
+            c.model_count = 1;
+        });
         complete_activation(
             &mut connection,
             CompleteActivationCommand {
@@ -211,7 +199,7 @@ async fn child_ipc_journey(
                 binding_digest: "a".repeat(64),
                 artifact_digest: "a".repeat(64),
                 external_session_id: ExternalId::new("session", "adapter-session").unwrap(),
-                capabilities_json: serde_json::to_string(&capabilities).unwrap(),
+                capabilities_json,
                 now_millis: 3,
             },
         )
@@ -272,8 +260,7 @@ async fn child_ipc_journey(
             child_thread_id: "child-one".into(),
             parent_thread_id: "adapter-session".into(),
         };
-        sage_acp_store::persist_snapshot(&mut state.database.connection(), &scope, &snapshot, 5)
-            .unwrap();
+        sage_acp_store::persist_snapshot(&state.database, &scope, &snapshot, 5).unwrap();
         let request = ChildTranscriptRequest {
             project_id,
             project_generation: projection_generation,
@@ -407,7 +394,7 @@ async fn child_ipc_journey(
     let mut foreign_owner = scope.clone();
     foreign_owner.owner.session_id = SageAgentSessionId::parse("foreign-session").unwrap();
     assert!(
-        sage_acp_store::load_earlier_snapshot(&state.database.connection(), &foreign_owner,)
+        sage_acp_store::load_earlier_snapshot(&state.database, &foreign_owner)
             .unwrap()
             .is_none()
     );
@@ -415,41 +402,51 @@ async fn child_ipc_journey(
         let connection = state.database.connection();
         connection.execute("UPDATE session_runtime_epochs SET state='terminating' WHERE session_id=?1 AND runtime_epoch=1", [request.session_id.as_str()]).unwrap();
         assert!(sage_acp_store::verify_current_binding(&connection, &scope).is_err());
-        assert!(
-            sage_acp_store::load_earlier_snapshot(&connection, &scope)
-                .unwrap()
-                .is_none()
-        );
-        connection.execute("UPDATE session_runtime_epochs SET state='exited',terminal_at=12,exit_kind='processExit' WHERE session_id=?1 AND runtime_epoch=1", [request.session_id.as_str()]).unwrap();
-        assert_eq!(
-            sage_acp_store::load_earlier_snapshot(&connection, &scope).unwrap(),
-            Some(snapshot)
-        );
-        if let Some(path) = export_path.as_ref() {
-            let mut export = rusqlite::Connection::open(path).unwrap();
-            rusqlite::backup::Backup::new(&connection, &mut export)
-                .unwrap()
-                .run_to_completion(256, std::time::Duration::ZERO, None)
-                .unwrap();
-        }
-        connection
-            .execute(
-                "DELETE FROM chat_session_heads WHERE session_id=?1",
-                [request.session_id.as_str()],
-            )
-            .unwrap();
-        assert!(
-            sage_acp_store::load_earlier_snapshot(&connection, &scope)
-                .unwrap()
-                .is_none()
-        );
-        connection.execute("UPDATE agent_sessions SET state='failed',residency='cold',terminal_at=13 WHERE id=?1", [request.session_id.as_str()]).unwrap();
-        assert!(
-            sage_acp_store::load_earlier_snapshot(&connection, &scope)
-                .unwrap()
-                .is_none()
-        );
     }
+    assert!(
+        sage_acp_store::load_earlier_snapshot(&state.database, &scope)
+            .unwrap()
+            .is_none()
+    );
+    state.database.connection().execute("UPDATE session_runtime_epochs SET state='exited',terminal_at=12,exit_kind='processExit' WHERE session_id=?1 AND runtime_epoch=1", [request.session_id.as_str()]).unwrap();
+    assert_eq!(
+        sage_acp_store::load_earlier_snapshot(&state.database, &scope).unwrap(),
+        Some(snapshot)
+    );
+    if let Some(path) = export_path.as_ref() {
+        let connection = state.database.connection();
+        let mut export = rusqlite::Connection::open(path).unwrap();
+        rusqlite::backup::Backup::new(&connection, &mut export)
+            .unwrap()
+            .run_to_completion(256, std::time::Duration::ZERO, None)
+            .unwrap();
+    }
+    state
+        .database
+        .connection()
+        .execute(
+            "DELETE FROM chat_session_heads WHERE session_id=?1",
+            [request.session_id.as_str()],
+        )
+        .unwrap();
+    assert!(
+        sage_acp_store::load_earlier_snapshot(&state.database, &scope)
+            .unwrap()
+            .is_none()
+    );
+    state
+        .database
+        .connection()
+        .execute(
+            "UPDATE agent_sessions SET state='failed',residency='cold',terminal_at=13 WHERE id=?1",
+            [request.session_id.as_str()],
+        )
+        .unwrap();
+    assert!(
+        sage_acp_store::load_earlier_snapshot(&state.database, &scope)
+            .unwrap()
+            .is_none()
+    );
     state.acp.shutdown_blocking().unwrap();
     if export_path.is_none() {
         std::fs::remove_dir_all(root).unwrap();

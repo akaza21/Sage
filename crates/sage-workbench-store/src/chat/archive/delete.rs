@@ -22,8 +22,9 @@ impl ArchivedChatDeleteStore for Database {
     }
 }
 
-pub fn is_archived_chat(connection: &Connection, project: &str, chat: &str) -> AppResult<bool> {
-    connection
+pub fn is_archived_chat(database: &Database, project: &str, chat: &str) -> AppResult<bool> {
+    database
+        .connection()
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM chats WHERE project_id=?1 AND id=?2)
            AND NOT EXISTS(SELECT 1 FROM chat_tabs WHERE chat_id=?2)

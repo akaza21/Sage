@@ -1,4 +1,5 @@
 mod chat_title;
+mod db;
 mod migration;
 mod persisted_limits;
 mod project_migration;
@@ -14,20 +15,29 @@ pub mod test_database;
 
 pub use chat_title::auto_title::auto_title_first_prompt_in;
 pub use chat_title::title_source::{apply_harness_title_in, clear_harness_title_in};
+pub use db::{
+    SnapshotPin, chat_is_temporary, load_ended_head, load_pending_thread_rewind,
+    load_project_pause, load_rewind_target, load_stored_session_config_choices,
+    load_unstarted_continuation, open_migrated_database, pin_snapshot,
+    remember_start_session_config_choice, store_session_config_choice,
+};
 #[cfg(all(any(test, feature = "test-support"), not(windows)))]
 pub use migration::complete_v4_upgrade_for_test;
 #[cfg(any(test, feature = "test-support"))]
 pub use migration::fingerprint::CURRENT_SCHEMA_VERSION;
-#[cfg(any(test, feature = "test-support"))]
-pub use migration::fixture_observation::fixture_insufficient_space_observation;
-#[cfg(all(any(test, feature = "test-support"), all(windows, feature = "fixture")))]
+#[cfg(all(any(test, feature = "test-support"), windows, feature = "fixture"))]
 pub use migration::fixture_observation::{
-    FIXTURE_RETIREMENT_FAILPOINTS, fixture_backup_failpoint_observation,
-    fixture_retirement_observation,
+    FIXTURE_RETIREMENT_FAILPOINTS, FixtureBackupFailpointObservation, FixtureRetirementObservation,
+    fixture_backup_failpoint_observation, fixture_retirement_observation,
+};
+#[cfg(any(test, feature = "test-support"))]
+pub use migration::fixture_observation::{
+    FixtureInsufficientSpaceObservation, fixture_insufficient_space_observation,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use migration::legacy_binding_digest;
 pub use migration::open_or_migrate;
+pub use migration::opened::{LivePathAnchor, OpenedDatabase};
 pub use migration::schema_upgrade::item_kind::apply_through_v18;
 #[cfg(any(test, feature = "test-support"))]
 pub use migration::test_schema::{create_v4, rollback_to_version};
@@ -43,18 +53,18 @@ pub use project_seed::{
 pub use projection::browser_operation::BrowserOperationProjection;
 pub use projection::item_roles::{ItemOrigin, TextRole};
 pub use projection::permission_source::PermissionRequestSource;
+pub use projection::session_activity::TurnSessionActivityProjection;
 pub use projection::{
-    AcpChatPage, FileChangeProjection, FileOperation, FilePairState, ItemContent, ItemProjection,
-    PlanEntryState, SessionProjection, ToolPresentation, TurnProjection,
-    TurnTerminalReasonProjection,
+    AcpChatPage, ActivityProjection, FileChangeProjection, FileOperation, FilePairState,
+    ItemContent, ItemProjection, PlanEntry, PlanEntryState, SessionProjection, ToolPresentation,
+    TurnProjection, TurnTerminalReasonProjection, TurnUsageProjection,
 };
 pub use recovery::{RecoveryReport, recover_after_restart};
 pub use session_config::choices::{
     Awaiting, RestoredSessionConfig, get as session_config_choice,
     load as load_session_config_choices, record as record_session_config_choice,
     replace_if_stored as replace_session_config_if_stored, restored as restored_session_config,
-    save_snapshot as save_session_config_snapshot, seed_snapshot as seed_session_config_snapshot,
-    stored_only as stored_session_config_only,
+    save_snapshot as save_session_config_snapshot, stored_only as stored_session_config_only,
 };
 pub use session_config::notices::{
     NoticeReason, SessionConfigNotice, clear as clear_session_config_notice,
@@ -66,7 +76,9 @@ pub use store::activation_outcome::abort::{
 pub use store::activation_outcome::{
     CompleteActivationCommand, FailActivationCommand, complete_activation,
 };
-pub use store::activity_ingress::{ActivityIngressCommand, apply_activity_ingress};
+pub use store::activity_ingress::{
+    ActivityIngressCommand, ActivityIngressMutation, apply_activity_ingress,
+};
 #[cfg(any(test, feature = "test-support"))]
 pub use store::adapter_batch::apply_adapter_inbound_batch;
 pub use store::adapter_batch::terminal_reason::TurnTerminalReasonCommand;
@@ -104,32 +116,34 @@ pub use store::facts::{append_fact_payload, hex_digest};
 pub use store::harness_turn::open_harness_turn;
 pub use store::history::{load_chat_page_reserving, load_fork_history};
 pub use store::history_sessions::permission_requests_supported;
-pub use store::item_ingress::{EncodedItemPayload, ItemIngressCommand, apply_item_ingress};
+pub use store::item_ingress::{
+    EncodedItemPayload, ItemIngressCommand, ItemIngressMutation, apply_item_ingress,
+};
 #[cfg(any(test, feature = "test-support"))]
 pub use store::kept_answers::read_for_tests as kept_answers_for_tests;
 pub use store::legacy_welcome::{SIMULATOR_ID, turn_id as legacy_welcome_turn_id};
 pub use store::mutations::{StoreMutation, StoreMutationResult};
 pub use store::native_import::{
-    HELD_THREADS, held_threads, import_lister, imported_session, imported_threads, install_import,
+    HELD_THREADS, ImportedSession, held_threads, import_lister, imported_session, imported_threads,
+    install_import,
 };
 pub use store::projection_decode::decode_payload;
 pub use store::projection_delta::{ProjectionDeltaTracker, ProjectionDeltaV1};
-pub use store::prompt_metadata::load_prompt_metadata;
+pub use store::prompt_metadata::{PromptMetadata, load_prompt_metadata};
 pub use store::queries::{
-    ChatStatus, background_output_session, background_output_tool_payload, child_thread_parent_id,
-    delegated_subthread_lineage, latest_active_turn_for_chat, load_chat_status, session_binding_id,
-    session_capabilities_json, session_is_live, terminal_visible_turn_intent,
-    turn_client_intent_id,
+    ChatStatus, TurnStatus, background_output_session_and_activity, background_output_tool_payload,
+    child_thread_parent_id, delegated_subthread_lineage, latest_active_turn_for_chat,
+    load_chat_status, load_chat_statuses, session_binding_id, session_binding_ids,
+    session_capabilities_json, session_is_live, turn_client_intent_id, undoable_turn_capabilities,
 };
 pub use store::renderer_recreation::RendererRecreationNativeSnapshot;
 pub use store::repository_pause::{
     RepositoryLeaseOutcome, RepositoryPause, TURN_BLOCKED, acquire_repository_lease,
-    clear_repository_lease, ensure_registered_roots_within_limit, mark_repository_lease_kept,
-    project_pause, registered_project_roots,
+    clear_repository_lease, mark_repository_lease_kept, project_pause, registered_project_roots,
 };
 pub use store::request_terminal::apply_request_state;
 #[cfg(any(test, feature = "test-support"))]
-pub use store::requests::DenyOnlyPermissionJournal;
+pub use store::requests::{DenyOnlyPermissionJournal, PermissionDecisionJournal};
 pub use store::residency::{ParkSessionCommand, park_session_after_zero_process};
 pub use store::rewind::{
     has_identity as rewind_has_identity, record_native_turn, suffix as rewind_suffix,
@@ -139,21 +153,20 @@ pub use store::send::parse_turn_state;
 #[cfg(any(test, feature = "test-support"))]
 pub use store::send::{begin_send, record_send_observation};
 pub use store::service_queries::session::{
-    chat_intent_snapshot_row, chat_projection_revision, durable_session_row,
-    external_session_capabilities_json, pending_permission_payload_json, retry_origin_row,
-    session_binding_and_external, session_capabilities_by_id, session_latest_runtime_epoch,
-    session_max_runtime_epoch, session_rewind_meta, session_runtime_has_completed_turn,
+    ColdRewindPlan, DurableSessionRow, chat_intent_snapshot_row, chat_projection_revision,
+    durable_session_row, external_session_capabilities_json, load_cold_rewind_plan,
+    pending_permission_payload_json, retry_origin_row, session_binding_and_external,
+    session_capabilities_by_id, session_max_runtime_epoch, session_runtime_has_completed_turn,
 };
 pub use store::service_queries::{
     browser_mcp_session_state_row, browser_turn_is_live, current_browser_owner_row,
-    prior_session_text_items, server_request_kind, session_binding_id_scoped, session_has_turns,
-    session_switch_carry_context, snapshot_project_roots, verify_diff_snapshot_owner,
+    load_handoff_text_items, probe_child_transcript, read_file_snapshot, server_request_kind,
     visible_text_item_payload,
 };
 pub use store::session_close::{
     FinalizeCloseCommand, close_session, finalize_close_after_zero_process,
 };
-pub use store::session_head::{ended_head, preceding_session, runs_next_send};
+pub use store::session_head::{EndedHead, ended_head, preceding_session, runs_next_send};
 pub use store::session_notice::{SessionNoticeCommand, record_session_notice};
 pub use store::session_restart::{RestartSessionCommand, restart_undone_session};
 pub use store::session_resume::{
@@ -188,13 +201,14 @@ pub use store::turn_undo::recovery::{
     RECOVER_PARKED_SQL as TURN_UNDO_RECOVER_PARKED_SQL, recover_parked as recover_parked_turn_undos,
 };
 pub use store::turn_undo::{
-    RecordedUndo, TurnUndoneCommand, UndoneThread, pending_thread_rewind, record_turn_undone,
-    undo_withheld,
+    RecordedUndo, ThreadRewind, TurnUndoneCommand, UndoneThread, pending_thread_rewind,
+    record_turn_undone, undo_withheld,
 };
 pub use store::workspace_queries::{
-    PendingWorkspaceCaptureRow, TurnEditScopeInputs, discard_terminal_workspace_staging,
-    has_active_turn_for_capture, pending_workspace_captures, save_terminal_workspace_json,
-    turn_edit_scope_inputs, turn_has_structured_diff, turn_has_tool_items, turn_tool_edit_rows,
+    ActiveWorkspaceCapture, PendingWorkspaceCaptureRow, TurnEditScopeInputs,
+    discard_terminal_workspace_staging_scopes, load_turn_workspace_context,
+    pending_workspace_captures, pending_workspace_captures_for_active_turn,
+    save_terminal_workspace_json, turn_edit_scope_inputs,
 };
 pub use store::workspace_settle::{
     MAX_ACTIVE_BASELINES, TurnWorkspaceChange, TurnWorkspaceChanges, TurnWorkspaceOperation,

@@ -87,7 +87,7 @@ export function percentile(samples, ratio) {
 
 export function loadRuntimeBudgets(
   budgetPath = defaultBudgetPath,
-  { platform } = {},
+  { allowPlatformOverride } = {},
 ) {
   const parsed = JSON.parse(readFileSync(budgetPath, "utf8"));
   const runtime = parsed?.runtime;
@@ -102,9 +102,15 @@ export function loadRuntimeBudgets(
     }
     budgets[key] = value;
   }
-  if (platform !== undefined && platform !== null && platform !== "") {
-    if (platform !== "windowsWebView2") {
-      throw new Error(`unsupported runtime budget platform: ${platform}`);
+  if (
+    allowPlatformOverride !== undefined &&
+    allowPlatformOverride !== null &&
+    allowPlatformOverride !== ""
+  ) {
+    if (allowPlatformOverride !== "windowsWebView2") {
+      throw new Error(
+        `unsupported runtime budget platform override: ${allowPlatformOverride}`,
+      );
     }
     const override = parsed?.platformRuntimeOverrides?.windowsWebView2;
     const supersedes = Array.isArray(override?.supersedes)
@@ -216,6 +222,12 @@ async function runCli() {
   );
   const metricsPath = flag("metrics");
   const metricsOnly = args.includes("--metrics-only");
+  const hasPlatformOverrideFlag = args.some(
+    (a) =>
+      a === "--allow-platform-override" ||
+      a.startsWith("--allow-platform-override="),
+  );
+  const allowPlatformOverride = flag("allow-platform-override");
   const budgetsPath = flag("budgets")
     ? resolve(repo, flag("budgets"))
     : defaultBudgetPath;
@@ -423,6 +435,14 @@ async function runCli() {
     if (hasMetricsFlag && (!metricsPath || metricsPath.trim().length === 0)) {
       throw new Error("--metrics requires a non-empty file path");
     }
+    if (
+      hasPlatformOverrideFlag &&
+      (!allowPlatformOverride || allowPlatformOverride.trim().length === 0)
+    ) {
+      throw new Error(
+        "--allow-platform-override requires a non-empty platform name",
+      );
+    }
     if (metricsOnly && !hasMetricsFlag) {
       throw new Error("--metrics-only requires --metrics=<path>");
     }
@@ -432,11 +452,17 @@ async function runCli() {
         throw new Error(`metrics file is empty: ${metricsPath}`);
       }
       const metrics = JSON.parse(rawMetrics);
-      const metricsPlatform =
-        flag("platform") ??
-        (typeof metrics?.platform === "string" ? metrics.platform : undefined);
+      if (
+        allowPlatformOverride &&
+        typeof metrics?.platform === "string" &&
+        metrics.platform !== allowPlatformOverride
+      ) {
+        throw new Error(
+          `--allow-platform-override ${allowPlatformOverride} does not match metrics platform ${metrics.platform}`,
+        );
+      }
       const runtimeBudgets = loadRuntimeBudgets(budgetsPath, {
-        platform: metricsPlatform,
+        allowPlatformOverride,
       });
       budgetEvaluation = evaluateRuntimeBudgets(metrics, runtimeBudgets, {
         requireAll: true,
@@ -521,6 +547,7 @@ async function runCli() {
     misses,
     requiredMisses,
     errors,
+    appliedPlatformOverride: allowPlatformOverride ?? null,
     budgetEvaluation,
     budgetViolations,
     fatal,

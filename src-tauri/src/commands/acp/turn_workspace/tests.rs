@@ -1,6 +1,5 @@
 use super::*;
 use crate::workbench::persistence::store::WorkbenchStore;
-use sage_acp_protocol::{contract::ProjectionRevision, intent::BindingId};
 use sage_acp_store::{StartSessionCommand, start_session};
 use sage_workbench_store::ChatCreateStore;
 use sage_workbench_store::ProjectCreateStore;
@@ -16,17 +15,7 @@ async fn optional_baseline_releases_transition_before_waiting_and_never_blocks_s
     let chat_id = SageChatId::parse(snapshot.active_tab_id.unwrap()).unwrap();
     let session = start_session(
         &mut database.connection(),
-        StartSessionCommand {
-            project_id: project_id.clone(),
-            chat_id,
-            expected_projection_revision: ProjectionRevision::ZERO,
-            client_intent_id: ClientIntentId::new(),
-            binding_id: BindingId::new("binding", "simulator").unwrap(),
-            binding_digest: "a".repeat(64),
-            harness_version: None,
-            model_id: None,
-            now_millis: 1,
-        },
+        StartSessionCommand::for_test(project_id.clone(), chat_id, "simulator"),
     )
     .unwrap();
     let state = AppState::new(database);
@@ -138,17 +127,7 @@ async fn an_archive_during_the_unlocked_capture_fails_the_send_as_stale() {
     let chat_id = SageChatId::parse(chat.clone()).unwrap();
     let session = start_session(
         &mut database.connection(),
-        StartSessionCommand {
-            project_id: project_id.clone(),
-            chat_id,
-            expected_projection_revision: ProjectionRevision::ZERO,
-            client_intent_id: ClientIntentId::new(),
-            binding_id: BindingId::new("binding", "simulator").unwrap(),
-            binding_digest: "a".repeat(64),
-            harness_version: None,
-            model_id: None,
-            now_millis: 1,
-        },
+        StartSessionCommand::for_test(project_id.clone(), chat_id, "simulator"),
     )
     .unwrap();
     let archive = sage_domain::chat::ChatLifecycleRequest {
@@ -237,41 +216,34 @@ fn read_only_and_plan_turns_never_claim_untracked_workspace_edits() {
     let chat_id = SageChatId::parse(snapshot.active_tab_id.unwrap()).unwrap();
     let session = start_session(
         &mut database.connection(),
-        StartSessionCommand {
-            project_id: project_id.clone(),
-            chat_id: chat_id.clone(),
-            expected_projection_revision: ProjectionRevision::ZERO,
-            client_intent_id: ClientIntentId::new(),
-            binding_id: BindingId::new("binding", "simulator").unwrap(),
-            binding_digest: "a".repeat(64),
-            harness_version: None,
-            model_id: None,
-            now_millis: 1,
-        },
+        StartSessionCommand::for_test(project_id.clone(), chat_id.clone(), "simulator"),
     )
     .unwrap();
-    let connection = database.connection();
-    connection
-        .execute(
-            "INSERT INTO session_runtime_epochs(project_id,chat_id,session_id,runtime_epoch,state,started_at)
-             VALUES(?1,?2,?3,1,'running',1)",
-            rusqlite::params![project_id.as_str(), chat_id.as_str(), session.session_id.as_str()],
-        )
-        .unwrap();
-    connection
-        .execute(
-            "INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,client_intent_id,state,delivery_state,created_at,updated_at,terminal_at)
-             VALUES('turn-1',?1,?2,?3,1,0,'intent-1','completed','correlated',1,2,2)",
-            rusqlite::params![project_id.as_str(), chat_id.as_str(), session.session_id.as_str()],
-        )
-        .unwrap();
+    {
+        let connection = database.connection();
+        connection
+            .execute(
+                "INSERT INTO session_runtime_epochs(project_id,chat_id,session_id,runtime_epoch,state,started_at)
+                 VALUES(?1,?2,?3,1,'running',1)",
+                rusqlite::params![project_id.as_str(), chat_id.as_str(), session.session_id.as_str()],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,client_intent_id,state,delivery_state,created_at,updated_at,terminal_at)
+                 VALUES('turn-1',?1,?2,?3,1,0,'intent-1','completed','correlated',1,2,2)",
+                rusqlite::params![project_id.as_str(), chat_id.as_str(), session.session_id.as_str()],
+            )
+            .unwrap();
+    }
     let insert_item = |id: &str,
                        ordinal: i64,
                        kind: &str,
                        tool_state: Option<&str>,
                        payload: &str| {
         let digest = "0".repeat(64);
-        connection
+        database
+            .connection()
             .execute(
                 "INSERT INTO items(id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,origin,activity_id,kind,lifecycle,tool_state,external_item_id,payload_json,payload_bytes,payload_digest,revision,created_at,updated_at,terminal_at)
                  VALUES(?1,?2,?3,?4,'turn-1',1,?5,'primary',NULL,?6,'completed',?7,NULL,?8,?9,?10,1,1,2,2)",
@@ -313,7 +285,7 @@ fn read_only_and_plan_turns_never_claim_untracked_workspace_edits() {
     );
     assert!(
         !turn_may_have_untracked_workspace_edits(
-            &connection,
+            &database,
             project_id.as_str(),
             chat_id.as_str(),
             session.session_id.as_str(),
@@ -330,7 +302,7 @@ fn read_only_and_plan_turns_never_claim_untracked_workspace_edits() {
     );
     assert!(
         turn_may_have_untracked_workspace_edits(
-            &connection,
+            &database,
             project_id.as_str(),
             chat_id.as_str(),
             session.session_id.as_str(),
@@ -338,7 +310,7 @@ fn read_only_and_plan_turns_never_claim_untracked_workspace_edits() {
         )
         .unwrap()
     );
-    drop(connection);
+    drop(database);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -390,17 +362,7 @@ impl BackgroundTurnFixture {
         let chat_id = SageChatId::parse(snapshot.active_tab_id.unwrap()).unwrap();
         let session = start_session(
             &mut database.connection(),
-            StartSessionCommand {
-                project_id: project_id.clone(),
-                chat_id: chat_id.clone(),
-                expected_projection_revision: ProjectionRevision::ZERO,
-                client_intent_id: ClientIntentId::new(),
-                binding_id: BindingId::new("binding", "simulator").unwrap(),
-                binding_digest: "a".repeat(64),
-                harness_version: None,
-                model_id: None,
-                now_millis: 1,
-            },
+            StartSessionCommand::for_test(project_id.clone(), chat_id.clone(), "simulator"),
         )
         .unwrap();
         Self {
@@ -822,14 +784,13 @@ async fn dirty_41_file_repo_returns_identical_this_turn_and_turn_card_file_list(
 }
 
 fn turn_may_have_untracked_workspace_edits(
-    connection: &rusqlite::Connection,
+    database: &sage_db::database::Database,
     project_id: &str,
     chat_id: &str,
     session_id: &str,
     turn_id: &str,
 ) -> Result<bool, sage_acp_store::StoreError> {
-    let inputs = sage_acp_store::turn_edit_scope_inputs(
-        connection, project_id, chat_id, session_id, turn_id,
-    )?;
+    let inputs =
+        sage_acp_store::turn_edit_scope_inputs(database, project_id, chat_id, session_id, turn_id)?;
     Ok(turn_workspace::classify_edit_scope(inputs) != turn_workspace::TurnUntrackedEditScope::None)
 }

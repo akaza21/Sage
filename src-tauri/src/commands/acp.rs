@@ -74,7 +74,7 @@ pub(crate) async fn get_acp_chat_page_inner(
     let authoritative_bootstrap = request.cursor.is_none();
     if let Some(child) = request.fork_history_for {
         return sage_acp_store::load_fork_history(
-            &state.database.read_connection(),
+            &state.database,
             request.project_id,
             request.chat_id,
             child,

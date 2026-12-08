@@ -180,7 +180,7 @@ pub fn set_project(
             ));
         }
         if let Some(target) = target {
-            require_user_target(&transaction, target)?;
+            require_user_target_in(&transaction, target)?;
         }
         crate::side_chat_storage::refuse_persistence(&transaction, chat)?;
         persist_layout_in(&transaction, current)?;
@@ -260,7 +260,11 @@ pub(crate) fn is_internal(connection: &rusqlite::Connection, project: &str) -> A
         .db()
 }
 
-pub fn require_user_target(connection: &rusqlite::Connection, target: &str) -> AppResult<()> {
+pub fn require_user_target(database: &Database, target: &str) -> AppResult<()> {
+    require_user_target_in(&database.connection(), target)
+}
+
+fn require_user_target_in(connection: &rusqlite::Connection, target: &str) -> AppResult<()> {
     let user: bool = connection
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1 AND kind='user')",

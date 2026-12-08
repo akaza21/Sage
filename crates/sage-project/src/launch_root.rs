@@ -89,7 +89,8 @@ impl ProjectRootAuthority {
         let canonical = self.canonical_path.canonicalize().map_err(|_| {
             AppError::InvalidRequest("selected project root is missing or unavailable".into())
         })?;
-        if super::authority_path_key(&canonical) != super::authority_path_key(&self.canonical_path)
+        if sage_core::win32_path::authority_path_key(&canonical)
+            != sage_core::win32_path::authority_path_key(&self.canonical_path)
             || !canonical.is_dir()
         {
             return Err(AppError::InvalidRequest(

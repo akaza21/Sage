@@ -14,7 +14,7 @@ mod harness;
 mod prepare;
 mod turn_control;
 
-pub(crate) use prepare::{PrepareFailure, PrepareRecovery};
+pub use prepare::{AmbiguousTurnReservation, PrepareFailure, PrepareRecovery};
 use prepare::{build_active_dispatch, one_prepared, prepare_failure, publish};
 
 use super::{

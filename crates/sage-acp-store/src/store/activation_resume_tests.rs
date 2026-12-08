@@ -268,7 +268,7 @@ fn fork_admission_follows_the_latest_negotiation_in_both_directions() {
     )
     .unwrap();
     tx.commit().unwrap();
-    let source = chat_fork::fork_source(&connection, &project(), &chat(), &turn).unwrap();
+    let source = chat_fork::fork_source_in(&connection, &project(), &chat(), &turn).unwrap();
     assert_eq!(source.session_id, session);
     assert_eq!(source.runtime_epoch, RuntimeEpoch::new(2).unwrap());
 
@@ -283,7 +283,7 @@ fn fork_admission_follows_the_latest_negotiation_in_both_directions() {
     )
     .unwrap();
     assert!(matches!(
-        chat_fork::fork_source(&connection, &project(), &chat(), &turn),
+        chat_fork::fork_source_in(&connection, &project(), &chat(), &turn),
         Err(StoreError::Conflict {
             resource: "forkCapability"
         })

@@ -13,7 +13,7 @@ pub enum CredentialDbError {
     Sqlite(#[from] rusqlite::Error),
 }
 
-pub type CredentialDbResult<T> = Result<T, CredentialDbError>;
+type CredentialDbResult<T> = Result<T, CredentialDbError>;
 
 pub struct CredentialRow {
     pub id: String,

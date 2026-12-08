@@ -21,6 +21,7 @@ use super::{AuthProvider, ModelProvider, RegistryAdmissionUnavailable, WireIdent
 
 pub use super::record_root::BindingProjectRoot;
 pub(super) use super::record_root::RootPolicy;
+pub use models::LaunchEffortChoice;
 
 type LaunchFactory =
     fn(AdmittedBinding, BindingProjectRoot, sage_acp_core::McpAdmission) -> Box<dyn RuntimeFactory>;
@@ -251,8 +252,9 @@ impl AdmittedBindingRecord<'_> {
 
     pub fn supported_capabilities(
         &self,
-    ) -> Result<CapabilitySnapshotV1, RegistryAdmissionUnavailable> {
+    ) -> Result<CapabilitySnapshotV1, crate::service::CodexAdmissionRefusal> {
         (self.record.supported_capabilities)(&self.binding)
+            .map_err(|reason| sage_binding_codex::CodexAdmissionUnavailable::from(reason).into())
     }
 
     pub(crate) fn dispatch_turn(

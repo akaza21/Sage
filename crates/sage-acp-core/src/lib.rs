@@ -56,8 +56,8 @@ mod transport;
 mod wire;
 
 pub use access_policy::{
-    BRIDGE_PI_VERSION, CLAUDE_SDK_ACCESS_MODES, CODEX_ASK_NATIVE_APPROVAL_PROVEN, Unavailable,
-    admitted_modes, effective_among, native_access_modes, session_mode, turn_among,
+    BRIDGE_PI_VERSION, CLAUDE_SDK_ACCESS_MODES, CODEX_ASK_NATIVE_APPROVAL_PROVEN, NativeAccessMode,
+    Unavailable, admitted_modes, effective_among, native_access_modes, session_mode, turn_among,
 };
 pub use adapter::{
     AdapterActivityItem, AdapterBatch, AdapterBatchBuilder, AdapterCommand, AdapterEgress,
@@ -67,15 +67,16 @@ pub use adapter::{
     TRUNCATED_PAYLOAD_SUFFIX, catalog_response_id, response_id_for_discard,
     write_bounded_json_preview,
 };
-pub use artifacts::mcp_tools::execute_artifact_tool;
+pub use artifact_types::{ArtifactKindDto, ArtifactVersionSummaryDto};
+pub use artifacts::mcp_tools::{ArtifactMutationEvent, execute_artifact_tool};
 pub use artifacts::{
     ARTIFACT_MCP_FRAME_BYTES, ARTIFACT_STREAM_EVENT, ARTIFACT_UPDATED_EVENT, ArtifactAnnotationDto,
     ArtifactRecordDto, ArtifactStreamEventV1, ArtifactStreamTracker, ArtifactSummaryDto,
     ArtifactUpdatedEventV1, artifact_mcp_tools, canonical_artifact_tool_name, is_artifact_tool,
 };
 pub use background_output::{
-    OutputChunk, OutputReadError, OutputSource, file_identity, forget_session, read_file,
-    read_text, remember, source,
+    FileIdentity, OutputChunk, OutputReadError, OutputSource, file_identity, forget_session,
+    read_file, read_text, remember, source,
 };
 pub use background_terminals::{
     BackgroundTerminal, MAX_BACKGROUND_TERMINALS, TERMINAL_COMMAND_BYTES, TerminalAction,
@@ -95,7 +96,8 @@ pub use chat_title::{
     harness_title, placeholder_chat_title, prompt_title,
 };
 pub use command_list::placement::{
-    KnownCommandTable, NativeControl, TerminalMetadata, place_commands,
+    CommandPlacement, CommandSection, KnownCommandTable, NativeControl, TerminalHandoff,
+    TerminalMetadata, place_commands,
 };
 pub use command_list::surface::{panel, update_commands};
 pub use command_list::{
@@ -106,15 +108,16 @@ pub use command_list::{
 pub use command_summary::{
     CommandSummaryError, escape_hidden_format, is_hidden_format, sanitize_command_summary,
 };
-pub use config_channel::{ChoiceRecorder, ConfigChannel, NoticeSink, SnapshotRecorder};
+pub use config_channel::{
+    ChoiceRecorder, ConfigChannel, ConfigChannelError, NoticeSink, SnapshotRecorder,
+};
 pub use custom_agent::{CustomAcpAgent, MAX_CUSTOM_ACP_AGENTS, custom_acp_id, custom_acp_number};
 pub use elicitation::{
     ELICITATION_CREATE, Elicitation, accepted, admit, client_capability, refused,
 };
 pub use elicitation_form::{display, form_request, plain_options, question_payload, url_request};
-pub use error_format::{ErrorCategory, format_provider_error};
+pub use error_format::{ErrorCategory, FormattedError, format_provider_error};
 pub use errors::SessionControlError;
-#[cfg(any(not(windows), windows))]
 pub use fixture_selection::is_local_absolute;
 pub use fixture_selection::{
     CodexFixtureSelection, FixtureSelection, PROFILE_MARKER_BYTES, PROFILE_MARKER_NAME,
@@ -122,9 +125,9 @@ pub use fixture_selection::{
     verify_fixture_artifact,
 };
 pub use goal::{
-    GoalAction, GoalChannel, GoalCommand, GoalNoticeSink, GoalProgress, GoalSnapshot, GoalState,
-    GoalStatus, NativeRead, NativeRpcIntent, NativeRpcReply, NativeRpcRequest,
-    NativeSessionSummary, NativeSessionsPage, NativeTurnsPage, valid_objective,
+    GoalAction, GoalChangedV1, GoalChannel, GoalCommand, GoalNoticeSink, GoalProgress,
+    GoalSnapshot, GoalState, GoalStatus, NativeRead, NativeRpcIntent, NativeRpcReply,
+    NativeRpcRequest, NativeSessionSummary, NativeSessionsPage, NativeTurnsPage, valid_objective,
 };
 pub use harness_discovery::claude::node_candidates;
 #[cfg(unix)]
@@ -134,15 +137,18 @@ pub use harness_discovery::npm_package_bin;
 #[cfg(any(windows, test, feature = "test-support"))]
 pub use harness_discovery::npm_package_bin_from_manifest;
 pub use harness_discovery::validation::authentic_descendant_file;
-pub use harness_discovery::version_probe::run_bounded_command;
+pub use harness_discovery::version_probe::{
+    StreamOutput, VersionCommandOutput, run_bounded_command,
+};
 pub use harness_discovery::{
-    DiscoveredPiLaunch, DiscoverySource, DisplayVersionCache, InstalledHarness,
-    KNOWN_HARNESS_SPECS, KnownHarnessSignIn, KnownHarnessSpec, PATH_BYTES_MAX, PI_PACKAGE,
-    PiLaunchDiscovery, ProbeLimits, authentic_harness_file, authentic_npm_global_descendant,
-    authentic_regular_file, cached_sha256_file, claude_sdk_executable, clean_display_path,
-    discover_installed_harness_presence_with_overrides, discover_pi_launch_near,
-    enrich_installed_harness_versions_each_with_sources, is_local_probe_root, known_harness_spec,
-    path_candidates_for_basename, revalidate_harness_version, validate_override_file,
+    DiscoveredPiLaunch, DiscoverySource, DisplayVersionCache, HarnessExecutable, InstallLayout,
+    InstalledHarness, KNOWN_HARNESS_SPECS, KnownHarnessSignIn, KnownHarnessSpec, PATH_BYTES_MAX,
+    PI_PACKAGE, PiLaunchDiscovery, ProbeLimits, authentic_harness_file,
+    authentic_npm_global_descendant, authentic_regular_file, cached_sha256_file,
+    claude_sdk_executable, clean_display_path, discover_installed_harness_presence_with_overrides,
+    discover_pi_launch_near, enrich_installed_harness_versions_each_with_sources,
+    is_local_probe_root, known_harness_spec, path_candidates_for_basename,
+    revalidate_harness_version, validate_override_file,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use harness_discovery::{discover_pi_launch, enrich_installed_harness_versions, sha256_file};
@@ -156,13 +162,14 @@ pub use host_tools::{
     HELPER_ARGUMENT, is_agents_tool,
 };
 pub use intent_validation::{IntentError, IntentSnapshot, validate_base_intent};
-pub use later_permission::resolve_later_permission;
+pub use later_permission::{LaterPermissionError, resolve_later_permission};
 pub use mcp::inventory::{
-    CodexMcpPage, MAX_LISTED_SERVERS, McpAuth, McpAuthUrl, McpConnection, McpInventory,
+    CodexMcpPage, MAX_LISTED_SERVERS, McpActions, McpAuth, McpAuthUrl, McpConnection, McpInventory,
+    McpServer,
 };
 pub use mcp::{
-    JsonRpcEnvelope, McpAdmission, McpChangedV1, McpChannel, McpDescriptorError, McpEnv, McpHeader,
-    McpNoticeSink, McpServerDescriptor,
+    BrowserStdio, JsonRpcEnvelope, McpAdmission, McpChangedV1, McpChannel, McpDescriptorError,
+    McpEnv, McpHeader, McpNoticeSink, McpServerDescriptor,
 };
 pub use native_launch::{
     MAX_ADDITIONAL_DIRS, contained_launch_spec, digest_identity, present_environment,
@@ -190,26 +197,23 @@ pub use process::graceful_exit::{
 pub use process::launch_shell_for_test;
 pub use process::{
     ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchFailure, LaunchRecovery,
-    LaunchSpec, ManifestExpectation, PlatformSupervisor, RequiredContainment, RunningTree,
-    StdinEndpoint, StdoutEndpoint, TreeCapacityLease, TreeCapacityPool, TreeControl, TreeExit,
-    ZeroProcessToken,
+    LaunchSpec, ManifestExpectation, ManifestGuard, PlatformSupervisor, ProcessDeadlines,
+    RequiredContainment, RunningTree, StdinEndpoint, StdoutEndpoint, TreeCapacityLease,
+    TreeCapacityPool, TreeControl, TreeExit, TreeLimits, ZeroProcessToken,
 };
 #[cfg(windows)]
 pub use process::{
     PreviewLaunchFailure, PreviewLaunchRecovery, PreviewWindowsProcess, SpawnTimingReceipt,
     monotonic_tick, windows_command_line, windows_environment_block, windows_wide_z,
 };
-#[cfg(any(
-    all(any(test, feature = "test-support"), not(windows)),
-    all(any(test, feature = "test-support"), windows)
-))]
+#[cfg(any(test, feature = "test-support"))]
 pub use process::{launch_exiting_for_test, launch_fixture_for_test};
 #[cfg(all(any(test, feature = "test-support"), windows))]
 pub use process::{launch_script_for_test, retained_preview_recovery_with_retry_fault_for_test};
 pub use projection_events::{ChildProjectionChangedV1, ProjectionChangedV1};
 pub use prompt::{
-    Mention, Mentions, Prompt, PromptContext, Resource, Resources, is_leading_slash_command,
-    prompt_blocks, prompt_blocks_with_text,
+    Mention, Mentions, Prompt, PromptBlocksError, PromptContext, Resource, Resources,
+    is_leading_slash_command, prompt_blocks, prompt_blocks_with_text,
 };
 pub use prompt_images::{ImagePreview, ImageRefusal, PromptImage, PromptImages, admit_sizes};
 pub use prompt_secrets::{is_secret, path_is_secret};
@@ -218,7 +222,7 @@ pub use prompt_send::{PromptDispatch, PromptSendError};
 pub use redaction::SensitiveBytes;
 pub use redaction::text::credentials::redact_token;
 pub use redaction::text::home::{HomePrefix, load_folders_beside_home};
-pub use redaction::text::paths::absolute_path;
+pub use redaction::text::paths::{PathKind, absolute_path};
 pub use redaction::text::{
     Mode, ReplyStream, clip_display, neutralized, redact, redact_complete_arguments,
     redact_prose_hiding_paths, redact_reply, reply_text,
@@ -247,7 +251,9 @@ pub use semantic_ingress::{SemanticIngressError, validate_models};
 pub use semantic_ingress::{
     decode_capability_token, validate_metadata, validate_permission_payload,
 };
-pub use session_action::{REVIEW_ACCESS_REFUSED, ReviewTarget, SessionAction};
+pub use session_action::{
+    Branch, Instructions, REVIEW_ACCESS_REFUSED, ReviewTarget, SessionAction, Sha,
+};
 pub use session_title::{harness_title_cleared, harness_title_event};
 pub use system_browser::{BrowserError, available, open_dev_bridge, open_https};
 pub use terminal_detail::{
@@ -260,8 +266,9 @@ pub use title_process::{
 };
 pub use transport::{
     BoundedMethodTag, CommandWirePath, Frame, FrameError, FrameFailure, FrameFailureKind,
-    FrameWriteOutcome, IncrementalFrameDecoder, OutboundFrame, OutboundFrameClass, QueueError,
-    ReservedQueue, StructuralError, extract_wire_tag, request_payload_digest, request_value_digest,
+    FrameWriteError, FrameWriteOutcome, IncrementalFrameDecoder, OutboundFrame, OutboundFrameClass,
+    QueueError, ReservedQueue, StructuralError, extract_wire_tag, request_payload_digest,
+    request_value_digest,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use transport::{EgressQueue, FrameReader, validate_structure};

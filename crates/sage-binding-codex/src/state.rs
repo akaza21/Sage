@@ -39,7 +39,8 @@ mod turn_prompt;
 mod turn_starts;
 mod turns;
 
-pub(crate) use errors::{AdapterError, TurnStartedRejection};
+pub use errors::AdapterError;
+pub(crate) use errors::TurnStartedRejection;
 
 use command_snapshots::CommandItemSnapshots;
 pub(crate) use command_snapshots::MaterializedCommandItem;

@@ -1,9 +1,13 @@
+use std::collections::{HashMap, HashSet};
+
 use rusqlite::{Connection, OptionalExtension, params};
 use sage_acp_protocol::{
     contract::{SafeText, SageChatId, SageProjectId},
+    intent::ExternalId,
     lifecycle::TurnState,
     scheduler::RuntimeOwner,
 };
+use sage_db::database::Database;
 use serde::Serialize;
 
 use super::{StoreError, parse_turn_state, session_surface};
@@ -31,10 +35,11 @@ pub struct TurnStatus {
 }
 
 pub fn session_binding_id(
-    connection: &Connection,
+    database: &Database,
     session_id: &str,
 ) -> Result<Option<String>, StoreError> {
-    Ok(connection
+    Ok(database
+        .connection()
         .query_row(
             "SELECT binding_id FROM agent_sessions WHERE id=?1",
             [session_id],
@@ -43,13 +48,34 @@ pub fn session_binding_id(
         .optional()?)
 }
 
+pub fn session_binding_ids<'a>(
+    database: &Database,
+    session_ids: impl IntoIterator<Item = &'a str>,
+) -> HashMap<String, String> {
+    let connection = database.connection();
+    let mut out = HashMap::new();
+    for id in session_ids {
+        if let Ok(Some(b)) = connection
+            .query_row(
+                "SELECT binding_id FROM agent_sessions WHERE id=?1",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()
+        {
+            out.insert(id.to_owned(), b);
+        }
+    }
+    out
+}
+
 pub fn session_is_live(
-    connection: &Connection,
+    database: &Database,
     project_id: &str,
     chat_id: &str,
     session_id: &str,
 ) -> Result<bool, StoreError> {
-    Ok(connection.query_row(
+    Ok(database.connection().query_row(
         "SELECT EXISTS(SELECT 1 FROM agent_sessions
          WHERE project_id=?1 AND chat_id=?2 AND id=?3
            AND state IN ('created','starting','recovering','ready','active'))",
@@ -59,11 +85,12 @@ pub fn session_is_live(
 }
 
 pub fn latest_active_turn_for_chat(
-    connection: &Connection,
+    database: &Database,
     project_id: &str,
     chat_id: &str,
 ) -> Result<Option<(String, String, u64, String)>, StoreError> {
-    Ok(connection
+    Ok(database
+        .connection()
         .query_row(
             "SELECT s.binding_id, t.session_id, t.runtime_epoch, t.id
              FROM turns t
@@ -85,12 +112,13 @@ pub fn latest_active_turn_for_chat(
 }
 
 pub fn session_capabilities_json(
-    connection: &Connection,
+    database: &Database,
     session_id: &str,
     project_id: &str,
     chat_id: &str,
 ) -> Result<Option<String>, StoreError> {
-    Ok(connection
+    Ok(database
+        .connection()
         .query_row(
             "SELECT capabilities_json FROM agent_sessions WHERE id=?1 AND project_id=?2 AND chat_id=?3",
             [session_id, project_id, chat_id],
@@ -99,12 +127,36 @@ pub fn session_capabilities_json(
         .optional()?)
 }
 
+pub fn undoable_turn_capabilities(
+    database: &Database,
+    project: &str,
+    chat: &str,
+    session: &str,
+    turn: &str,
+) -> Result<Option<String>, StoreError> {
+    let connection = database.connection();
+    crate::store::turn_undo::intent::ensure_settled_in(&connection, project, chat)?;
+    if !crate::is_undoable_turn(&connection, project, chat, session, turn)? {
+        return Ok(None);
+    }
+    connection
+        .query_row(
+            "SELECT capabilities_json FROM agent_sessions WHERE id=?1 AND project_id=?2 AND chat_id=?3",
+            [session, project, chat],
+            |row| row.get(0),
+        )
+        .optional()?
+        .ok_or(StoreError::Conflict { resource: "session" })
+        .map(Some)
+}
+
 pub fn delegated_subthread_lineage(
-    connection: &Connection,
+    database: &Database,
     project_id: &str,
     child_chat_id: &str,
 ) -> Result<Option<(String, String)>, StoreError> {
-    Ok(connection
+    Ok(database
+        .connection()
         .query_row(
             "SELECT parent_chat_id, root_chat_id FROM delegated_subthreads
              WHERE project_id=?1 AND child_chat_id=?2",
@@ -115,7 +167,7 @@ pub fn delegated_subthread_lineage(
 }
 
 pub fn child_thread_parent_id(
-    connection: &Connection,
+    database: &Database,
     item_id: &str,
     project_id: &str,
     chat_id: &str,
@@ -123,7 +175,8 @@ pub fn child_thread_parent_id(
     runtime_epoch: i64,
     agent_key: &str,
 ) -> Result<Option<String>, StoreError> {
-    Ok(connection
+    Ok(database
+        .connection()
         .query_row(
             "SELECT o.parent_thread_id FROM acp_child_thread_bindings b
          JOIN acp_child_thread_owners o ON o.native_child_thread_id=b.native_child_thread_id
@@ -147,11 +200,12 @@ pub fn child_thread_parent_id(
 }
 
 pub fn turn_client_intent_id(
-    connection: &Connection,
+    database: &Database,
     session_id: &str,
     turn_id: &str,
 ) -> Result<Option<String>, StoreError> {
-    Ok(connection
+    Ok(database
+        .connection()
         .query_row(
             "SELECT client_intent_id FROM turns WHERE session_id=?1 AND id=?2",
             params![session_id, turn_id],
@@ -160,53 +214,42 @@ pub fn turn_client_intent_id(
         .optional()?)
 }
 
-pub fn terminal_visible_turn_intent(
-    connection: &Connection,
-    project_id: &str,
-    chat_id: &str,
-    turn_id: &str,
-) -> Result<Option<(String, String)>, StoreError> {
-    Ok(connection
-        .query_row(
-            concat!(
-                "SELECT t.client_intent_id,t.session_id FROM turns t
-                 WHERE t.project_id=?1 AND t.chat_id=?2 AND t.id=?3 AND t.terminal_at IS NOT NULL AND ",
-                crate::store::turn_undo::visible_turn!("t.session_id", "t.id")
-            ),
-            params![project_id, chat_id, turn_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?)
-}
-
-pub fn background_output_session(
-    connection: &Connection,
+pub fn background_output_session_and_activity(
+    database: &Database,
     owner: &RuntimeOwner,
-) -> Result<Option<(String, String)>, StoreError> {
-    Ok(connection
+    task: &str,
+) -> Result<Option<(String, String, Option<ExternalId>)>, StoreError> {
+    let connection = database.connection();
+    let (s, p, c) = (
+        owner.session_id.as_str(),
+        owner.project_id.as_str(),
+        owner.chat_id.as_str(),
+    );
+    let Some((external, capabilities)) = connection
         .query_row(
-            "SELECT external_session_id, capabilities_json FROM agent_sessions
-             WHERE id=?1 AND project_id=?2 AND chat_id=?3",
-            params![
-                owner.session_id.as_str(),
-                owner.project_id.as_str(),
-                owner.chat_id.as_str()
-            ],
-            |row| {
-                row.get::<_, Option<String>>(0)
-                    .map(|id| id.zip(row.get(1).ok()))
-            },
+            "SELECT external_session_id, capabilities_json FROM agent_sessions WHERE id=?1 AND project_id=?2 AND chat_id=?3",
+            params![s, p, c],
+            |row| row.get::<_, Option<String>>(0).map(|id| id.zip(row.get(1).ok())),
         )
         .optional()?
-        .flatten())
+        .flatten()
+    else {
+        return Ok(None);
+    };
+    let activity = session_surface::read(&connection, p, c, s)
+        .ok()
+        .flatten()
+        .and_then(|(surface, _)| surface.activity_id(task).cloned());
+    Ok(Some((external, capabilities, activity)))
 }
 
 pub fn background_output_tool_payload(
-    connection: &Connection,
+    database: &Database,
     owner: &RuntimeOwner,
     external_item_id: &str,
 ) -> Result<Option<String>, StoreError> {
-    Ok(connection
+    Ok(database
+        .connection()
         .query_row(
             "SELECT payload_json FROM items
              WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND runtime_epoch=?4
@@ -222,6 +265,28 @@ pub fn background_output_tool_payload(
             |row| row.get(0),
         )
         .optional()?)
+}
+
+pub fn load_chat_statuses(
+    database: &Database,
+    project_id: SageProjectId,
+    chat_ids: Vec<SageChatId>,
+) -> Result<Vec<ChatStatus>, StoreError> {
+    let connection = database.read_connection();
+    let mut seen = HashSet::with_capacity(chat_ids.len());
+    let mut statuses = Vec::with_capacity(chat_ids.len());
+    for chat_id in chat_ids {
+        if !seen.insert(chat_id.as_str().to_owned()) {
+            continue;
+        }
+        let welcome = crate::legacy_welcome_turn_id(&connection, chat_id.as_str())?;
+        match load_chat_status(&connection, project_id.clone(), chat_id, welcome.as_deref()) {
+            Ok(status) => statuses.push(status),
+            Err(StoreError::Conflict { resource: "chat" }) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(statuses)
 }
 
 pub fn load_chat_status(
@@ -274,7 +339,7 @@ pub fn load_chat_status(
             Ok::<_, StoreError>(TurnStatus {
                 sign_in: state == TurnState::Failed && signed_out(connection, turn, session)?,
                 background: row.4.is_some()
-                    && session_surface::runs_background_work(
+                    && session_surface::runs_background_work_in(
                         connection,
                         project_id.as_str(),
                         chat_id.as_str(),

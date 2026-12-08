@@ -129,15 +129,15 @@ export const SQLITE_OWNER_CRATES = new Set([
 ]);
 
 const DIRECT_SQLITE_PATH =
-  /(?<![\w:])(?:::)?rusqlite\b|\bsage_db\s*::\s*(?:rusqlite\b|Connection\b)/u;
+  /(?<![\w:])(?:::)?rusqlite\b|\bsage_db\s*::\s*(?:rusqlite\b|Connection\b|error\b)|(?:\.\s*(?:connection|write_connection|read_connection|try_pooled_read_connection|pinned_reader|chat_search_reader)\s*\()|\bDatabase\s*::\s*open\s*\(|\b(?:WriteConnection|ReadConnection|PinnedReader|SearchReaderGuard)\b/u;
 
 function isSqlitePath(usePath) {
   return (
-    usePath === "rusqlite" ||
-    usePath.startsWith("rusqlite::") ||
-    usePath === "sage_db::rusqlite" ||
-    usePath.startsWith("sage_db::rusqlite::") ||
-    usePath === "sage_db::Connection"
+    /^(?:rusqlite|sage_db::(?:rusqlite|error))(?:$|::)/u.test(usePath) ||
+    usePath === "sage_db::Connection" ||
+    /^sage_db::database::(?:WriteConnection|ReadConnection|PinnedReader|SearchReaderGuard)$/u.test(
+      usePath,
+    )
   );
 }
 

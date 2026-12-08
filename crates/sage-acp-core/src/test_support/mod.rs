@@ -2,7 +2,10 @@ pub mod factories;
 mod intercepting_adapter;
 mod scripted_adapter;
 
-pub use factories::{default_capabilities, idle_intent_snapshot, test_owner};
+pub use factories::{
+    capabilities_json_with, capabilities_with, default_capabilities, idle_intent_snapshot,
+    test_owner,
+};
 pub use intercepting_adapter::InterceptingAdapter;
 pub use scripted_adapter::ScriptedAdapter;
 
@@ -70,6 +73,15 @@ impl ResourceMapper for UnsupportedResources {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+pub struct MissingResources;
+
+impl ResourceMapper for MissingResources {
+    fn map_existing(&self, _: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
+        Err(UnavailableResourceReason::Missing)
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct FixedMapper {
     pub native_path: &'static str,
@@ -128,6 +140,10 @@ mod tests {
         assert_eq!(
             UnsupportedResources.map_existing("x").err(),
             Some(UnavailableResourceReason::Unsupported)
+        );
+        assert_eq!(
+            MissingResources.map_existing("x").err(),
+            Some(UnavailableResourceReason::Missing)
         );
     }
 

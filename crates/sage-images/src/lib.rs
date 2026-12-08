@@ -21,7 +21,7 @@ mod work;
 pub use files::remove_image_file;
 pub use gc::{artifact_files_intact, sweep_artifact_directory};
 pub use normalize::{
-    Bounds, PREVIEW as PREVIEW_IMAGE_BOUNDS, PROMPT as PROMPT_IMAGE_BOUNDS, byte_size,
+    Bounds, Normalized, PREVIEW as PREVIEW_IMAGE_BOUNDS, PROMPT as PROMPT_IMAGE_BOUNDS,
     normalize as normalize_image,
 };
 pub use store::{

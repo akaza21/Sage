@@ -689,37 +689,102 @@ test("app-smoke CLI fails closed on malformed, empty, partial, missing, or omitt
   );
 });
 
-test("app-smoke CLI accepts space-separated --metrics and applies windowsWebView2 overrides", async (t) => {
-  const wvBudgets = loadRuntimeBudgets(undefined, {
+test("NEW-0812-4: app-smoke defaults to strict runtime caps even for windowsWebView2 metrics and requires explicit --allow-platform-override", async (t) => {
+  const strictBudgets = loadRuntimeBudgets();
+  assert.equal(strictBudgets.idleWorkbenchRssP95Mb, 180);
+  assert.equal(strictBudgets.activeLargeChatRssP95Mb, 230);
+
+  // Passing { platform: "windowsWebView2" } without allowPlatformOverride MUST NOT loosen caps.
+  const ignoredPlatform = loadRuntimeBudgets(undefined, {
     platform: "windowsWebView2",
   });
+  assert.deepEqual(ignoredPlatform, strictBudgets);
+
+  const wvBudgets = loadRuntimeBudgets(undefined, {
+    allowPlatformOverride: "windowsWebView2",
+  });
+  assert.ok(
+    wvBudgets.idleWorkbenchRssP95Mb > strictBudgets.idleWorkbenchRssP95Mb,
+  );
+  assert.ok(
+    wvBudgets.activeLargeChatRssP95Mb > strictBudgets.activeLargeChatRssP95Mb,
+  );
+
   const scratch = mkdtempSync(resolve(tmpdir(), "sage-smoke-wv-"));
   t.after(() => rmSync(scratch, { recursive: true, force: true }));
 
-  const wvPassPath = resolve(scratch, "wv-pass.json");
+  // Values above strict defaults (180/230) but within windowsWebView2 override (240/253).
+  const wvMetricsPath = resolve(scratch, "wv-metrics.json");
   writeFileSync(
-    wvPassPath,
+    wvMetricsPath,
     JSON.stringify({
       platform: "windowsWebView2",
-      backgroundHostRssP95Mb: wvBudgets.backgroundHostRssP95Mb - 1,
-      idleWorkbenchRssP95Mb: wvBudgets.idleWorkbenchRssP95Mb - 1,
-      activeLargeChatRssP95Mb: wvBudgets.activeLargeChatRssP95Mb - 1,
-      idleCpuSingleCorePercent: wvBudgets.idleCpuSingleCorePercent / 2,
-      warmWindowP50Ms: wvBudgets.warmWindowP50Ms - 10,
-      warmWindowP95Ms: wvBudgets.warmWindowP95Ms - 10,
+      backgroundHostRssP95Mb: strictBudgets.backgroundHostRssP95Mb - 1,
+      idleWorkbenchRssP95Mb: strictBudgets.idleWorkbenchRssP95Mb + 20,
+      activeLargeChatRssP95Mb: strictBudgets.activeLargeChatRssP95Mb + 15,
+      idleCpuSingleCorePercent: strictBudgets.idleCpuSingleCorePercent / 2,
+      warmWindowP50Ms: strictBudgets.warmWindowP50Ms - 10,
+      warmWindowP95Ms: strictBudgets.warmWindowP95Ms - 10,
     }),
   );
-  const wvPassRun = await runSmoke(t, [
+
+  // Without --allow-platform-override, strict default caps (180/230) MUST fail!
+  const defaultStrictRun = await runSmoke(t, [
     "--metrics",
-    wvPassPath,
+    wvMetricsPath,
     "--metrics-only",
   ]);
-  assert.equal(wvPassRun.code, 0);
-  assert.equal(wvPassRun.summary.fatal, null);
-  assert.deepEqual(wvPassRun.summary.budgetViolations, []);
+  assert.equal(defaultStrictRun.code, 1);
+  assert.equal(defaultStrictRun.summary.fatal, null);
+  assert.equal(defaultStrictRun.summary.appliedPlatformOverride, null);
+  assert.deepEqual(
+    defaultStrictRun.summary.budgetViolations.map((entry) => entry.key).sort(),
+    ["activeLargeChatRssP95Mb", "idleWorkbenchRssP95Mb"],
+  );
+
+  // Only with explicit --allow-platform-override windowsWebView2 does it pass.
+  const optedInRun = await runSmoke(t, [
+    "--metrics",
+    wvMetricsPath,
+    "--metrics-only",
+    "--allow-platform-override",
+    "windowsWebView2",
+  ]);
+  assert.equal(optedInRun.code, 0);
+  assert.equal(optedInRun.summary.fatal, null);
+  assert.equal(optedInRun.summary.appliedPlatformOverride, "windowsWebView2");
+  assert.deepEqual(optedInRun.summary.budgetViolations, []);
+
+  // Empty or unsupported --allow-platform-override fails closed.
+  const emptyOverrideRun = await runSmoke(t, [
+    "--metrics",
+    wvMetricsPath,
+    "--metrics-only",
+    "--allow-platform-override=",
+  ]);
+  assert.equal(emptyOverrideRun.code, 1);
+  assert.match(
+    emptyOverrideRun.summary.fatal,
+    /--allow-platform-override requires/u,
+  );
+
+  const badOverrideRun = await runSmoke(t, [
+    "--metrics",
+    wvMetricsPath,
+    "--metrics-only",
+    "--allow-platform-override=unsupportedPlatform",
+  ]);
+  assert.equal(badOverrideRun.code, 1);
+  assert.match(
+    badOverrideRun.summary.fatal,
+    /does not match metrics platform|unsupported runtime budget platform override/u,
+  );
 
   assert.throws(
-    () => loadRuntimeBudgets(undefined, { platform: "unsupportedPlatform" }),
-    /unsupported runtime budget platform/u,
+    () =>
+      loadRuntimeBudgets(undefined, {
+        allowPlatformOverride: "unsupportedPlatform",
+      }),
+    /unsupported runtime budget platform override/u,
   );
 });

@@ -20,15 +20,16 @@ fn admitted_png_is_retrievable_only_by_its_chat_owner() {
         std::env::temp_dir().join(format!("sage-image-ingest-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir(&directory).unwrap();
     let database = crate::database::open_database(&directory.join("sage.db")).unwrap();
-    let connection = database.connection();
-    connection.execute("INSERT INTO projects(id,name,created_at,updated_at,last_opened_at) VALUES('p','P',1,1,1)", []).unwrap();
-    connection.execute("INSERT INTO chats(id,project_id,ordinal,title,created_at,updated_at) VALUES('c','p',0,'C',1,1)", []).unwrap();
+    {
+        let connection = database.connection();
+        connection.execute("INSERT INTO projects(id,name,created_at,updated_at,last_opened_at) VALUES('p','P',1,1,1)", []).unwrap();
+        connection.execute("INSERT INTO chats(id,project_id,ordinal,title,created_at,updated_at) VALUES('c','p',0,'C',1,1)", []).unwrap();
+    }
     let bytes = STANDARD.decode(PNG_1X1).unwrap();
     let root = database.image_artifact_root().unwrap();
 
     let image = ingest_image(
-        &connection,
-        root,
+        &database,
         "p",
         "c",
         ImageMediaType::Png,
@@ -40,14 +41,13 @@ fn admitted_png_is_retrievable_only_by_its_chat_owner() {
     assert_eq!(image.width, 1);
     assert_eq!(image.height, 1);
     assert_eq!(
-        verify_image_reference(&connection, root, "p", "c", &image).unwrap(),
+        verify_image_reference(&database.connection(), root, "p", "c", &image).unwrap(),
         bytes
     );
-    assert!(verify_image_reference(&connection, root, "p", "other", &image).is_err());
+    assert!(verify_image_reference(&database.connection(), root, "p", "other", &image).is_err());
     assert!(
         ingest_image(
-            &connection,
-            root,
+            &database,
             "p",
             "c",
             ImageMediaType::Jpeg,
@@ -56,13 +56,13 @@ fn admitted_png_is_retrievable_only_by_its_chat_owner() {
         )
         .is_err()
     );
-    let count: i64 = connection
+    let count: i64 = database
+        .connection()
         .query_row("SELECT COUNT(*) FROM chat_image_artifacts", [], |row| {
             row.get(0)
         })
         .unwrap();
     assert_eq!(count, 1);
-    drop(connection);
     drop(database);
     std::fs::remove_dir_all(directory).unwrap();
 }
@@ -72,9 +72,11 @@ fn a_large_png_keeps_its_full_image_and_its_owner_reads_a_chip_thumbnail() {
     let directory = std::env::temp_dir().join(format!("sage-image-large-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir(&directory).unwrap();
     let database = crate::database::open_database(&directory.join("sage.db")).unwrap();
-    let connection = database.connection();
-    connection.execute("INSERT INTO projects(id,name,created_at,updated_at,last_opened_at) VALUES('p','P',1,1,1)", []).unwrap();
-    connection.execute("INSERT INTO chats(id,project_id,ordinal,title,created_at,updated_at) VALUES('c','p',0,'C',1,1)", []).unwrap();
+    {
+        let connection = database.connection();
+        connection.execute("INSERT INTO projects(id,name,created_at,updated_at,last_opened_at) VALUES('p','P',1,1,1)", []).unwrap();
+        connection.execute("INSERT INTO chats(id,project_id,ordinal,title,created_at,updated_at) VALUES('c','p',0,'C',1,1)", []).unwrap();
+    }
     let mut pixels = vec![0; 512 * 512 * 3];
     for (index, byte) in pixels.iter_mut().enumerate() {
         *byte = (index.wrapping_mul(97).wrapping_add(index / 31) % 251) as u8;
@@ -94,8 +96,7 @@ fn a_large_png_keeps_its_full_image_and_its_owner_reads_a_chip_thumbnail() {
     let root = database.image_artifact_root().unwrap();
 
     let image = ingest_image(
-        &connection,
-        root,
+        &database,
         "p",
         "c",
         ImageMediaType::Png,
@@ -105,28 +106,28 @@ fn a_large_png_keeps_its_full_image_and_its_owner_reads_a_chip_thumbnail() {
     .unwrap();
 
     assert_eq!(
-        verify_image_reference(&connection, root, "p", "c", &image).unwrap(),
+        verify_image_reference(&database.connection(), root, "p", "c", &image).unwrap(),
         bytes
     );
-    let thumbnail = read_image_thumbnail(&connection, root, "p", "c", &image.artifact_id).unwrap();
+    let thumbnail = read_image_thumbnail(&database, "p", "c", &image.artifact_id).unwrap();
     let thumbnail = png::Decoder::new(std::io::Cursor::new(thumbnail))
         .read_info()
         .unwrap();
     assert_eq!((thumbnail.info().width, thumbnail.info().height), (48, 48));
-    assert!(read_image_thumbnail(&connection, root, "p", "other", &image.artifact_id).is_err());
+    assert!(read_image_thumbnail(&database, "p", "other", &image.artifact_id).is_err());
     for (lifecycle, queue_id) in [("queued", Some("q")), ("retired", None)] {
-        connection
+        database
+            .connection()
             .execute(
                 "UPDATE chat_image_artifacts SET lifecycle=?1, queue_id=?2 WHERE id=?3",
                 rusqlite::params![lifecycle, queue_id, image.artifact_id],
             )
             .unwrap();
         assert!(
-            read_image_thumbnail(&connection, root, "p", "c", &image.artifact_id).is_err(),
+            read_image_thumbnail(&database, "p", "c", &image.artifact_id).is_err(),
             "{lifecycle} image has no chip"
         );
     }
-    drop(connection);
     drop(database);
     std::fs::remove_dir_all(directory).unwrap();
 }
@@ -136,15 +137,16 @@ fn admitted_jpeg_is_retrievable_with_its_declared_dimensions() {
     let directory = std::env::temp_dir().join(format!("sage-image-jpeg-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir(&directory).unwrap();
     let database = crate::database::open_database(&directory.join("sage.db")).unwrap();
-    let connection = database.connection();
-    connection.execute("INSERT INTO projects(id,name,created_at,updated_at,last_opened_at) VALUES('p','P',1,1,1)", []).unwrap();
-    connection.execute("INSERT INTO chats(id,project_id,ordinal,title,created_at,updated_at) VALUES('c','p',0,'C',1,1)", []).unwrap();
+    {
+        let connection = database.connection();
+        connection.execute("INSERT INTO projects(id,name,created_at,updated_at,last_opened_at) VALUES('p','P',1,1,1)", []).unwrap();
+        connection.execute("INSERT INTO chats(id,project_id,ordinal,title,created_at,updated_at) VALUES('c','p',0,'C',1,1)", []).unwrap();
+    }
     let bytes = STANDARD.decode(JPEG_1X1).unwrap();
     let root = database.image_artifact_root().unwrap();
 
     let image = ingest_image(
-        &connection,
-        root,
+        &database,
         "p",
         "c",
         ImageMediaType::Jpeg,
@@ -155,10 +157,9 @@ fn admitted_jpeg_is_retrievable_with_its_declared_dimensions() {
 
     assert_eq!((image.width, image.height), (1, 1));
     assert_eq!(
-        verify_image_reference(&connection, root, "p", "c", &image).unwrap(),
+        verify_image_reference(&database.connection(), root, "p", "c", &image).unwrap(),
         bytes
     );
-    drop(connection);
     drop(database);
     std::fs::remove_dir_all(directory).unwrap();
 }
@@ -196,14 +197,15 @@ fn pending_image_can_be_removed_only_by_its_chat_owner() {
         std::env::temp_dir().join(format!("sage-image-remove-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir(&directory).unwrap();
     let database = crate::database::open_database(&directory.join("sage.db")).unwrap();
-    let connection = database.connection();
-    connection.execute("INSERT INTO projects(id,name,created_at,updated_at,last_opened_at) VALUES('p','P',1,1,1)", []).unwrap();
-    connection.execute("INSERT INTO chats(id,project_id,ordinal,title,created_at,updated_at) VALUES('c','p',0,'C',1,1)", []).unwrap();
+    {
+        let connection = database.connection();
+        connection.execute("INSERT INTO projects(id,name,created_at,updated_at,last_opened_at) VALUES('p','P',1,1,1)", []).unwrap();
+        connection.execute("INSERT INTO chats(id,project_id,ordinal,title,created_at,updated_at) VALUES('c','p',0,'C',1,1)", []).unwrap();
+    }
     let root = database.image_artifact_root().unwrap();
     let bytes = STANDARD.decode(PNG_1X1).unwrap();
     let image = ingest_image(
-        &connection,
-        root,
+        &database,
         "p",
         "c",
         ImageMediaType::Png,
@@ -212,16 +214,15 @@ fn pending_image_can_be_removed_only_by_its_chat_owner() {
     )
     .unwrap();
 
-    assert!(remove_pending_image(&connection, root, "p", "foreign", &image.artifact_id).is_err());
+    assert!(remove_pending_image(&database, "p", "foreign", &image.artifact_id).is_err());
     assert_eq!(
-        verify_image_reference(&connection, root, "p", "c", &image).unwrap(),
+        verify_image_reference(&database.connection(), root, "p", "c", &image).unwrap(),
         bytes
     );
-    remove_pending_image(&connection, root, "p", "c", &image.artifact_id).unwrap();
-    assert!(verify_image_reference(&connection, root, "p", "c", &image).is_err());
+    remove_pending_image(&database, "p", "c", &image.artifact_id).unwrap();
+    assert!(verify_image_reference(&database.connection(), root, "p", "c", &image).is_err());
     assert!(!root.join(format!("{}.full", image.artifact_id)).exists());
     assert!(!root.join(format!("{}.thumb", image.artifact_id)).exists());
-    drop(connection);
     drop(database);
     std::fs::remove_dir_all(directory).unwrap();
 }
@@ -231,9 +232,11 @@ fn exact_four_mib_png_is_kept_as_uploaded_and_larger_ones_are_normalised() {
     let directory = std::env::temp_dir().join(format!("sage-image-limit-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir(&directory).unwrap();
     let database = crate::database::open_database(&directory.join("sage.db")).unwrap();
-    let connection = database.connection();
-    connection.execute("INSERT INTO projects(id,name,created_at,updated_at,last_opened_at) VALUES('p','P',1,1,1)", []).unwrap();
-    connection.execute("INSERT INTO chats(id,project_id,ordinal,title,created_at,updated_at) VALUES('c','p',0,'C',1,1)", []).unwrap();
+    {
+        let connection = database.connection();
+        connection.execute("INSERT INTO projects(id,name,created_at,updated_at,last_opened_at) VALUES('p','P',1,1,1)", []).unwrap();
+        connection.execute("INSERT INTO chats(id,project_id,ordinal,title,created_at,updated_at) VALUES('c','p',0,'C',1,1)", []).unwrap();
+    }
     let original = STANDARD.decode(PNG_1X1).unwrap();
     let filler = vec![0; 4 * 1024 * 1024 - original.len() - 12];
     let mut bytes = original[..33].to_vec();
@@ -253,8 +256,7 @@ fn exact_four_mib_png_is_kept_as_uploaded_and_larger_ones_are_normalised() {
     let root = database.image_artifact_root().unwrap();
 
     let image = ingest_image(
-        &connection,
-        root,
+        &database,
         "p",
         "c",
         ImageMediaType::Png,
@@ -263,13 +265,12 @@ fn exact_four_mib_png_is_kept_as_uploaded_and_larger_ones_are_normalised() {
     )
     .unwrap();
     assert_eq!(
-        verify_image_reference(&connection, root, "p", "c", &image).unwrap(),
+        verify_image_reference(&database.connection(), root, "p", "c", &image).unwrap(),
         bytes
     );
     bytes.push(0);
     let normalized = ingest_image(
-        &connection,
-        root,
+        &database,
         "p",
         "c",
         ImageMediaType::Png,
@@ -282,8 +283,7 @@ fn exact_four_mib_png_is_kept_as_uploaded_and_larger_ones_are_normalised() {
     bytes.resize(sage_core::limits::IMAGE_UPLOAD_BYTES + 1, 0);
     assert!(
         ingest_image(
-            &connection,
-            root,
+            &database,
             "p",
             "c",
             ImageMediaType::Png,
@@ -292,7 +292,6 @@ fn exact_four_mib_png_is_kept_as_uploaded_and_larger_ones_are_normalised() {
         )
         .is_err()
     );
-    drop(connection);
     drop(database);
     std::fs::remove_dir_all(directory).unwrap();
 }
@@ -302,33 +301,31 @@ fn a_4k_screenshot_is_normalised_at_upload_and_retired_once_sent() {
     let directory = std::env::temp_dir().join(format!("sage-image-sent-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir(&directory).unwrap();
     let database = crate::database::open_database(&directory.join("sage.db")).unwrap();
-    let connection = database.connection();
-    connection.execute("INSERT INTO projects(id,name,created_at,updated_at,last_opened_at) VALUES('p','P',1,1,1)", []).unwrap();
-    connection.execute("INSERT INTO chats(id,project_id,ordinal,title,created_at,updated_at) VALUES('c','p',0,'C',1,1)", []).unwrap();
+    {
+        let connection = database.connection();
+        connection.execute("INSERT INTO projects(id,name,created_at,updated_at,last_opened_at) VALUES('p','P',1,1,1)", []).unwrap();
+        connection.execute("INSERT INTO chats(id,project_id,ordinal,title,created_at,updated_at) VALUES('c','p',0,'C',1,1)", []).unwrap();
+    }
     let root = database.image_artifact_root().unwrap();
 
     let screenshot = sage_images::screenshot_png(3840, 2160);
-    let image =
-        sage_workbench_store::ingest_test_image(&connection, root, "p", "c", &screenshot).unwrap();
+    let image = sage_workbench_store::ingest_test_image(&database, "p", "c", &screenshot).unwrap();
     assert_eq!((image.width, image.height), (2048, 1152));
     assert_eq!(image.media_type, ImageMediaType::Png);
-    let stored = verify_image_reference(&connection, root, "p", "c", &image).unwrap();
+    let stored = verify_image_reference(&database.connection(), root, "p", "c", &image).unwrap();
     assert_eq!(sage_images::png_dimensions(&stored), (2048, 1152));
 
     let noise = sage_images::noise_png(2100, 1600);
-    let noise =
-        sage_workbench_store::ingest_test_image(&connection, root, "p", "c", &noise).unwrap();
+    let noise = sage_workbench_store::ingest_test_image(&database, "p", "c", &noise).unwrap();
     assert_eq!(
         (noise.width, noise.height, noise.media_type),
         (2048, 1561, ImageMediaType::Jpeg)
     );
     assert!(noise.byte_length as usize <= sage_core::limits::STORED_IMAGE_BYTES);
 
-    sage_workbench_store::retire_sent_images(&connection, root, "p", "c", &[&image.artifact_id])
-        .unwrap();
-    assert!(verify_image_reference(&connection, root, "p", "c", &image).is_err());
+    sage_workbench_store::retire_sent_images(&database, "p", "c", &[&image.artifact_id]).unwrap();
+    assert!(verify_image_reference(&database.connection(), root, "p", "c", &image).is_err());
     assert!(!root.join(format!("{}.full", image.artifact_id)).exists());
-    drop(connection);
     drop(database);
     std::fs::remove_dir_all(directory).unwrap();
 }
@@ -395,28 +392,32 @@ fn reconciliation_removes_owned_orphans_and_counts_live_corruption() {
     use sage_workbench_store::reconcile_image_artifacts;
     use std::fs;
 
-    let opened = sage_acp_store::open_or_migrate(std::path::Path::new(":memory:")).unwrap();
-    let (connection, _) = opened.into_parts();
-    connection.execute("INSERT INTO projects(id,name,created_at,updated_at,last_opened_at) VALUES('p','P',1,1,1)", []).unwrap();
-    connection.execute("INSERT INTO chats(id,project_id,ordinal,title,created_at,updated_at) VALUES('c','p',0,'C',1,1)", []).unwrap();
+    let database = crate::database::open_database(std::path::Path::new(":memory:")).unwrap();
     let root = std::env::temp_dir()
         .join(format!("sage-image-gc-{}", uuid::Uuid::new_v4()))
         .join("image-artifacts");
-    let image = sage_workbench_store::insert_test_image(&connection, &root, "p", "c", "image.png");
-    connection
-        .execute(
-            "UPDATE chat_image_artifacts SET lifecycle='queued',queue_id='q1' WHERE id=?1",
-            [&image.artifact_id],
-        )
-        .unwrap();
+    let image = {
+        let connection = database.connection();
+        connection.execute("INSERT INTO projects(id,name,created_at,updated_at,last_opened_at) VALUES('p','P',1,1,1)", []).unwrap();
+        connection.execute("INSERT INTO chats(id,project_id,ordinal,title,created_at,updated_at) VALUES('c','p',0,'C',1,1)", []).unwrap();
+        let image =
+            sage_workbench_store::insert_test_image(&connection, &root, "p", "c", "image.png");
+        connection
+            .execute(
+                "UPDATE chat_image_artifacts SET lifecycle='queued',queue_id='q1' WHERE id=?1",
+                [&image.artifact_id],
+            )
+            .unwrap();
+        image
+    };
     let orphan = full_path(&root, &uuid::Uuid::new_v4().to_string());
     fs::write(&orphan, b"orphan").unwrap();
-    assert_eq!(reconcile_image_artifacts(&connection, &root).unwrap(), 0);
+    assert_eq!(reconcile_image_artifacts(&database, &root).unwrap(), 0);
     assert!(!orphan.exists());
     fs::write(full_path(&root, &image.artifact_id), b"tampered").unwrap();
     let late_orphan = full_path(&root, &uuid::Uuid::new_v4().to_string());
     fs::write(&late_orphan, b"orphan").unwrap();
-    assert_eq!(reconcile_image_artifacts(&connection, &root).unwrap(), 1);
+    assert_eq!(reconcile_image_artifacts(&database, &root).unwrap(), 1);
     assert!(!late_orphan.exists());
     fs::remove_file(full_path(&root, &image.artifact_id)).unwrap();
     fs::remove_file(thumb_path(&root, &image.artifact_id)).unwrap();

@@ -35,7 +35,7 @@ mod frames;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use catalog::CodexModelCatalog;
+pub use catalog::CodexModelCatalog;
 
 const EXIT_GRACE: Duration = Duration::from_secs(2);
 const SETTLE_POLL: Duration = Duration::from_millis(5);

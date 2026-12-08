@@ -266,17 +266,17 @@ fn idle_catalog_keeps_exact_aggregate_limits_and_ignores_one_more_model_without_
                 ready_runtime(&external_session),
                 (),
                 Mapper,
-                ActivatedSession {
-                    binding_digest: [0x11; 32],
-                    project_id: project_id.clone(),
-                    chat_id: chat_id.clone(),
-                    session_id: session_id.clone(),
-                    external_session_id: external_session,
-                    runtime_epoch,
-                    capabilities: capabilities(),
-                    models: Vec::new(),
-                    next_model_cursor: None,
-                },
+                ActivatedSession::for_test(
+                    RuntimeOwner {
+                        project_id: project_id.clone(),
+                        chat_id: chat_id.clone(),
+                        session_id: session_id.clone(),
+                        runtime_epoch,
+                    },
+                    [0x11; 32],
+                    external_session,
+                    capabilities(),
+                ),
             ),
             idle_decoder: sage_acp_core::IncrementalFrameDecoder::new(),
             transport: CatalogTransport::new(

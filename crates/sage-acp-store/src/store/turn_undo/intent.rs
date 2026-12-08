@@ -1,5 +1,6 @@
 use super::*;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use sage_db::database::Database;
 
 fn settlement_facts(command: &TurnUndoneCommand) -> i64 {
     2 + command.rewind_turns.len().max(1) as i64
@@ -43,7 +44,11 @@ pub(crate) struct PendingUndo {
     pub command: TurnUndoneCommand,
 }
 
-pub fn ensure_settled(
+pub fn ensure_settled(database: &Database, project: &str, chat: &str) -> Result<(), StoreError> {
+    ensure_settled_in(&database.connection(), project, chat)
+}
+
+pub(crate) fn ensure_settled_in(
     connection: &Connection,
     project: &str,
     chat: &str,
@@ -118,7 +123,10 @@ pub(crate) fn pending(
 }
 
 /// Commit the validated plan and reserve completion and recovery facts before native IO.
-pub fn start(connection: &mut Connection, command: &TurnUndoneCommand) -> Result<(), StoreError> {
+pub fn start(database: &Database, command: &TurnUndoneCommand) -> Result<(), StoreError> {
+    let mut connection = database
+        .write_connection()
+        .map_err(|_| StoreError::Corrupt("turn undo storage"))?;
     let tx = connection.transaction()?;
     let (project, chat, session, turn) = (
         command.project_id.as_str(),
@@ -138,7 +146,8 @@ pub fn start(connection: &mut Connection, command: &TurnUndoneCommand) -> Result
         || !(if command.rewind_turns.is_empty() {
             super::super::session_surface::is_undoable_turn(&tx, project, chat, session, turn)?
         } else {
-            super::super::rewind::suffix(&tx, project, chat, session, turn)? == command.rewind_turns
+            super::super::rewind::suffix_in(&tx, project, chat, session, turn)?
+                == command.rewind_turns
         })
     {
         return Err(StoreError::Conflict {
@@ -174,10 +183,10 @@ pub fn start(connection: &mut Connection, command: &TurnUndoneCommand) -> Result
     tx.commit().map_err(|_| StoreError::CommitUnknown)
 }
 
-pub fn rollback(
-    connection: &mut Connection,
-    command: &TurnUndoneCommand,
-) -> Result<(), StoreError> {
+pub fn rollback(database: &Database, command: &TurnUndoneCommand) -> Result<(), StoreError> {
+    let mut connection = database
+        .write_connection()
+        .map_err(|_| StoreError::Corrupt("turn undo storage"))?;
     let tx = connection.transaction()?;
     rollback_in(&tx, command)?;
     tx.commit().map_err(|_| StoreError::CommitUnknown)

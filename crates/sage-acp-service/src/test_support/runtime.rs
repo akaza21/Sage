@@ -13,7 +13,6 @@ use super::{ChatCreateStore, ProjectCreateStore, WorkbenchStore};
 use crate::service::AcpService;
 use sage_acp_protocol::{
     contract::{ClientIntentId, RuntimeEpoch, SageChatId, SageProjectId},
-    intent::BindingId,
     scheduler::RuntimeOwner,
 };
 use sage_acp_store::{ActivateSessionCommand, StartSessionCommand};
@@ -41,17 +40,16 @@ pub async fn seat_ready_session_with(
     let started = service
         .lane_at(0)
         .sessions
-        .start_session(StartSessionCommand {
-            project_id: project_id.clone(),
-            chat_id: chat_id.clone(),
-            expected_projection_revision: revision,
-            client_intent_id: ClientIntentId::new(),
-            binding_id: BindingId::new("bindingId", format!("{label}-recovery")).unwrap(),
-            binding_digest: "31".repeat(32),
-            harness_version: None,
-            model_id: None,
-            now_millis: sage_core::time::now_millis(),
-        })
+        .start_session(
+            StartSessionCommand::for_test(
+                project_id.clone(),
+                chat_id.clone(),
+                &format!("{label}-recovery"),
+            )
+            .revision(revision)
+            .digest("31".repeat(32))
+            .now(sage_core::time::now_millis()),
+        )
         .await
         .unwrap();
     let owner = RuntimeOwner {

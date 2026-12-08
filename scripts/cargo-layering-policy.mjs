@@ -13,6 +13,8 @@ const NO_DIRECT_SQL_CRATES = new Set([
 ]);
 const BINDING_PREFIX = "sage-binding-";
 const STORE_CRATES = new Set(["sage-acp-store", "sage-workbench-store"]);
+const STORE_SQL_FEATURE = "store-sql";
+const ENABLES_STORE_SQL = /(?:^|\/)store-sql$/u;
 
 // The docs/architecture.md section 7 layer table. Every workspace member must
 // be listed here; a normal dependency may only point to the same or a lower
@@ -217,9 +219,30 @@ export function workspaceLayeringErrors(
         `${pkg.name} is not listed in the docs/architecture.md section 7 layer table (add it to CRATE_LAYERS in scripts/cargo-layering-policy.mjs).`,
       );
     }
-    const normalDeps = (pkg.dependencies ?? []).filter(
-      (dep) => dep.kind === null,
-    );
+    const allDeps = pkg.dependencies ?? [];
+    for (const dep of allDeps) {
+      if (
+        dep.name === "sage-db" &&
+        (dep.features ?? []).includes(STORE_SQL_FEATURE) &&
+        !(dep.kind === null && STORE_CRATES.has(pkg.name))
+      ) {
+        errors.push(
+          `${pkg.name} may not enable sage-db's ${STORE_SQL_FEATURE} feature (only sage-acp-store and sage-workbench-store may).`,
+        );
+      }
+    }
+    for (const [feature, values] of Object.entries(pkg.features ?? {})) {
+      if (pkg.name === "sage-db" && feature === STORE_SQL_FEATURE) continue;
+      for (const value of values) {
+        if (ENABLES_STORE_SQL.test(value)) {
+          errors.push(
+            `${pkg.name}'s ${feature} feature may not enable ${value} (only sage-acp-store and sage-workbench-store may depend on sage-db/${STORE_SQL_FEATURE}).`,
+          );
+        }
+      }
+    }
+
+    const normalDeps = allDeps.filter((dep) => dep.kind === null);
     const directTauriHits = new Set();
 
     for (const dep of normalDeps) {

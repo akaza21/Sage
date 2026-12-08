@@ -1,11 +1,14 @@
 use std::path::{Component, Path, PathBuf};
 
 use rusqlite::{Connection, params};
-use sage_core::error::{AppError, AppResult};
+use sage_core::{
+    error::{AppError, AppResult},
+    win32_path::authority_path_key,
+};
 use sage_db::error::SqliteResultExt;
 
 use crate::persisted_limits::{MAX_TOTAL_DIRTY_BYTES, MAX_TOTAL_DIRTY_METADATA_BYTES};
-use sage_project::{RootRecord, authority_path_key, conservative_overlap_key};
+use sage_project::{RootRecord, conservative_overlap_key};
 use sage_workspace::validate_contract_path;
 
 const PROJECT_BYTES: i64 = 2 * 1024 * 1024;

@@ -42,7 +42,7 @@ pub fn write_image_files(
     if bytes.is_empty() || bytes.len() > IMAGE_UPLOAD_BYTES {
         return Err(AppError::InvalidRequest(format!(
             "image is larger than the {} upload limit",
-            super::normalize::byte_size(IMAGE_UPLOAD_BYTES)
+            sage_core::limits::byte_size(IMAGE_UPLOAD_BYTES)
         )));
     }
     if label.is_empty()

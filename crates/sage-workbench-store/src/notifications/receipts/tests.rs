@@ -1,4 +1,8 @@
-use super::*;
+use super::{
+    Event, OpenChat, claim_in as claim, retire_pending_in as retire_pending, target_in as target,
+};
+use rusqlite::Connection;
+use sage_acp_core::ProjectionChangedV1;
 use sage_acp_protocol::contract::{
     ProjectionRevision, SageAgentSessionId, SageChatId, SageProjectId,
 };

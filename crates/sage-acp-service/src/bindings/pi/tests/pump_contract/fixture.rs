@@ -99,17 +99,12 @@ pub(super) fn activation_with(mut adapter: ObservedPi, reset: bool) -> Activatio
             )
             .unwrap();
     }
-    let session = ActivatedSession {
-        binding_digest: [7; 32],
-        project_id: owner().project_id,
-        chat_id: owner().chat_id,
-        session_id: owner().session_id,
-        external_session_id: external_session(&adapter.inner).unwrap(),
-        runtime_epoch: owner().runtime_epoch,
-        capabilities: adapter.capabilities().unwrap(),
-        models: Vec::new(),
-        next_model_cursor: None,
-    };
+    let session = ActivatedSession::for_test(
+        owner(),
+        [7; 32],
+        external_session(&adapter.inner).unwrap(),
+        adapter.capabilities().unwrap(),
+    );
     ActivationIdle {
         parts: IdleActivationParts::new(adapter, (), Mapper, session),
         idle_decoder: IncrementalFrameDecoder::new(),

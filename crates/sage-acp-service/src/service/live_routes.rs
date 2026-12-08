@@ -74,7 +74,7 @@ impl AcpService {
         turn_id: &sage_acp_protocol::contract::SageTurnId,
     ) -> bool {
         sage_acp_store::turn_is_terminal(
-            &self.database.connection(),
+            &self.database,
             &owner.project_id,
             &owner.chat_id,
             &owner.session_id,
@@ -109,7 +109,7 @@ impl AcpService {
         project: &sage_acp_protocol::contract::SageProjectId,
         chat: &sage_acp_protocol::contract::SageChatId,
     ) -> Result<(), CodexSessionError> {
-        if !sage_acp_store::is_temporary(&self.database.connection(), chat.as_str())
+        if !sage_acp_store::chat_is_temporary(&self.database, chat.as_str())
             .map_err(|_| CodexSessionError::Recovery)?
         {
             return Err(CodexSessionError::Intent);

@@ -30,6 +30,7 @@ pub mod watch;
 #[cfg(windows)]
 mod windows;
 
+pub use batch::WorkspaceNotifyBatch;
 pub use watch::relative_from_notify_name;
 
 const MAX_IDENTIFIER_BYTES: usize = 512;

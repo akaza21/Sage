@@ -1,6 +1,6 @@
 use super::*;
 use crate::workbench::persistence::store::WorkbenchStore;
-use sage_acp_protocol::{contract::*, intent::BindingId};
+use sage_acp_protocol::contract::*;
 use sage_acp_store::{RefusalCommand, StartSessionCommand, start_session};
 use sage_db::{
     database::{Database, DatabaseOptions},
@@ -23,17 +23,13 @@ fn storage_gate_blocks_refusal_evidence_without_hiding_the_sign_in_error() {
         .unwrap();
     let session = start_session(
         &mut database.write_connection().unwrap(),
-        StartSessionCommand {
-            project_id: SageProjectId::parse(&project.id).unwrap(),
-            chat_id: SageChatId::parse(&chat).unwrap(),
-            expected_projection_revision: ProjectionRevision::ZERO,
-            client_intent_id: ClientIntentId::parse("start").unwrap(),
-            binding_id: BindingId::new("binding", "fixture").unwrap(),
-            binding_digest: "a".repeat(64),
-            harness_version: None,
-            model_id: None,
-            now_millis: 10,
-        },
+        StartSessionCommand::for_test(
+            SageProjectId::parse(&project.id).unwrap(),
+            SageChatId::parse(&chat).unwrap(),
+            "fixture",
+        )
+        .intent_str("start")
+        .now(10),
     )
     .unwrap()
     .session_id;

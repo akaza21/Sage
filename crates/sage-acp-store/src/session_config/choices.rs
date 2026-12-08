@@ -7,7 +7,11 @@ use sage_acp_protocol::contract::{BoundedVec, SageAgentSessionId};
 use sage_acp_protocol::session_config::{
     ConfigId, ConfigKind, ConfigMutation, ConfigValue, SessionConfig,
 };
-use sage_core::limits::{LIMITS, SESSION_CONFIG_CHOICE_BYTES, SESSION_CONFIG_CHOICES_PER_SESSION};
+use sage_core::{
+    error::AppResult,
+    limits::{LIMITS, SESSION_CONFIG_CHOICE_BYTES, SESSION_CONFIG_CHOICES_PER_SESSION},
+};
+use sage_db::{database::Database, error::SqliteResultExt};
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -121,27 +125,16 @@ pub(crate) fn copy(
 
 /// A config past the live bound is not stored.
 pub fn save_snapshot(
-    connection: &Connection,
+    database: &Database,
     session: &SageAgentSessionId,
     config: &SessionConfig,
     now_millis: i64,
-) -> rusqlite::Result<()> {
-    write_snapshot(connection, session, config, now_millis, true)
+) -> AppResult<()> {
+    let connection = database.write_connection()?;
+    write_snapshot(&connection, session, config, now_millis, true).db()
 }
 
-/// What a session that has reported nothing yet is shown as offering: kept
-/// only while it has no snapshot, and replaced by the first config it
-/// reports.
-pub fn seed_snapshot(
-    connection: &Connection,
-    session: &SageAgentSessionId,
-    config: &SessionConfig,
-    now_millis: i64,
-) -> rusqlite::Result<()> {
-    write_snapshot(connection, session, config, now_millis, false)
-}
-
-fn write_snapshot(
+pub(crate) fn write_snapshot(
     connection: &Connection,
     session: &SageAgentSessionId,
     config: &SessionConfig,
@@ -172,28 +165,30 @@ fn write_snapshot(
 /// no snapshot, each stored option shows only its own value. `None` when
 /// nothing is stored.
 pub fn restored(
-    connection: &Connection,
+    database: &Database,
     session: &SageAgentSessionId,
-) -> rusqlite::Result<Option<SessionConfig>> {
+) -> AppResult<Option<SessionConfig>> {
+    let connection = database.read_connection();
     let snapshot = connection
         .query_row(
             "SELECT config_json FROM acp_session_config_snapshots WHERE session_id=?1",
             [session.as_str()],
             |row| row.get::<_, String>(0),
         )
-        .optional()?
+        .optional()
+        .db()?
         .and_then(|json| serde_json::from_str::<SessionConfig>(&json).ok())
         .filter(|config| config.validate().is_ok());
-    with_stored(connection, session, snapshot)
+    with_stored(&connection, session, snapshot).db()
 }
 
 /// Only the stored choices, each shown with its own value: the smaller view
 /// a page shows when the full snapshot does not fit its budget.
 pub fn stored_only(
-    connection: &Connection,
+    database: &Database,
     session: &SageAgentSessionId,
-) -> rusqlite::Result<Option<SessionConfig>> {
-    with_stored(connection, session, None)
+) -> AppResult<Option<SessionConfig>> {
+    with_stored(&database.read_connection(), session, None).db()
 }
 
 fn with_stored(
@@ -213,6 +208,14 @@ fn with_stored(
 }
 
 pub fn get(
+    database: &Database,
+    session: &SageAgentSessionId,
+    choice: &ConfigMutation,
+) -> AppResult<Option<ConfigMutation>> {
+    get_in(&database.connection(), session, choice).db()
+}
+
+pub(crate) fn get_in(
     connection: &Connection,
     session: &SageAgentSessionId,
     choice: &ConfigMutation,
@@ -234,47 +237,52 @@ pub fn get(
 /// about it and sets `notice`, all in one transaction. A newer pick stored
 /// meanwhile is left as it is. Returns whether `expected` was replaced.
 pub fn replace_if_stored(
-    connection: &mut Connection,
+    database: &Database,
     session: &SageAgentSessionId,
     expected: &ConfigMutation,
     new: Option<&ConfigMutation>,
     notice: Option<&super::notices::SessionConfigNotice>,
     now_millis: i64,
-) -> rusqlite::Result<bool> {
+) -> AppResult<bool> {
     let (kind, config_id, value) = columns(expected);
     let expected_json = value.wire().to_string();
-    let transaction = connection.transaction()?;
+    let mut connection = database.write_connection()?;
+    let transaction = connection.transaction().db()?;
     let replaced = match new.map(columns) {
         Some((new_kind, new_id, new_value)) => {
             if (new_kind, new_id) != (kind, config_id) {
                 return Ok(false);
             }
-            transaction.execute(
-                "UPDATE acp_session_config_choices SET value_json=?5,updated_at=?6
-                 WHERE session_id=?1 AND kind=?2 AND config_id=?3 AND value_json=?4",
-                params![
-                    session.as_str(),
-                    kind,
-                    config_id,
-                    expected_json,
-                    new_value.wire().to_string(),
-                    now_millis
-                ],
-            )?
+            transaction
+                .execute(
+                    "UPDATE acp_session_config_choices SET value_json=?5,updated_at=?6
+                     WHERE session_id=?1 AND kind=?2 AND config_id=?3 AND value_json=?4",
+                    params![
+                        session.as_str(),
+                        kind,
+                        config_id,
+                        expected_json,
+                        new_value.wire().to_string(),
+                        now_millis
+                    ],
+                )
+                .db()?
         }
-        None => transaction.execute(
-            "DELETE FROM acp_session_config_choices
-             WHERE session_id=?1 AND kind=?2 AND config_id=?3 AND value_json=?4",
-            params![session.as_str(), kind, config_id, expected_json],
-        )?,
+        None => transaction
+            .execute(
+                "DELETE FROM acp_session_config_choices
+                 WHERE session_id=?1 AND kind=?2 AND config_id=?3 AND value_json=?4",
+                params![session.as_str(), kind, config_id, expected_json],
+            )
+            .db()?,
     } > 0;
     if replaced {
-        super::notices::clear(&transaction, session, expected)?;
+        super::notices::clear(&transaction, session, expected).db()?;
         if let Some(notice) = notice {
-            super::notices::set(&transaction, session, notice, now_millis)?;
+            super::notices::set(&transaction, session, notice, now_millis).db()?;
         }
     }
-    transaction.commit()?;
+    transaction.commit().db()?;
     Ok(replaced)
 }
 
@@ -397,7 +405,7 @@ mod tests {
     fn a_session_keeps_one_row_per_option_up_to_the_cap() {
         let database =
             crate::test_database::open_database(std::path::Path::new(":memory:")).unwrap();
-        let mut connection = database.connection();
+        let connection = database.connection();
         connection.execute_batch("INSERT INTO projects(id,name,created_at,updated_at,last_opened_at) VALUES('project','Project',1,1,1);
             INSERT INTO chats(id,project_id,ordinal,title,created_at,updated_at) VALUES('chat','project',0,'Chat',1,1);").unwrap();
         connection.execute("INSERT INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,binding_digest,capabilities_json,state,residency,created_at,updated_at) VALUES('session','project','chat',0,'binding',?1,'{}','created','cold',1,1)", [&"a".repeat(64)]).unwrap();
@@ -416,12 +424,10 @@ mod tests {
         let stored = load(&connection, &session).unwrap();
         assert_eq!(stored.len(), SESSION_CONFIG_CHOICES_PER_SESSION);
         assert_eq!(stored.last(), Some(&select("o0", "b")));
+        drop(connection);
+        assert!(replace_if_stored(&database, &session, &select("o0", "b"), None, None, 4).unwrap());
         assert!(
-            replace_if_stored(&mut connection, &session, &select("o0", "b"), None, None, 4)
-                .unwrap()
-        );
-        assert!(
-            !load(&connection, &session)
+            !load(&database.connection(), &session)
                 .unwrap()
                 .contains(&select("o0", "b"))
         );
@@ -431,7 +437,7 @@ mod tests {
     fn a_fork_starts_with_its_parents_choices() {
         let database =
             crate::test_database::open_database(std::path::Path::new(":memory:")).unwrap();
-        let mut connection = database.connection();
+        let connection = database.connection();
         connection.execute_batch("INSERT INTO projects(id,name,created_at,updated_at,last_opened_at) VALUES('project','Project',1,1,1);
             INSERT INTO chats(id,project_id,ordinal,title,created_at,updated_at) VALUES('parent','project',0,'Parent',1,1),('child','project',1,'Child',1,1);").unwrap();
         for (id, chat) in [("session", "parent"), ("fork", "child")] {
@@ -448,15 +454,20 @@ mod tests {
         assert!(record(&connection, &parent, &fast, 2).unwrap());
         copy(&connection, &parent, &fork).unwrap();
         assert_eq!(load(&connection, &fork).unwrap(), [mode.clone(), fast]);
-        assert!(replace_if_stored(&mut connection, &fork, &mode, None, None, 3).unwrap());
-        assert!(load(&connection, &parent).unwrap().contains(&mode));
+        drop(connection);
+        assert!(replace_if_stored(&database, &fork, &mode, None, None, 3).unwrap());
+        assert!(
+            load(&database.connection(), &parent)
+                .unwrap()
+                .contains(&mode)
+        );
     }
 
     #[test]
     fn a_compare_and_set_leaves_a_newer_value_and_its_notice_alone() {
         let database =
             crate::test_database::open_database(std::path::Path::new(":memory:")).unwrap();
-        let mut connection = database.connection();
+        let connection = database.connection();
         connection.execute_batch("INSERT INTO projects(id,name,created_at,updated_at,last_opened_at) VALUES('project','Project',1,1,1);
             INSERT INTO chats(id,project_id,ordinal,title,created_at,updated_at) VALUES('chat','project',0,'Chat',1,1);").unwrap();
         connection.execute("INSERT INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,binding_digest,capabilities_json,state,residency,created_at,updated_at) VALUES('session','project','chat',0,'binding',?1,'{}','created','cold',1,1)", [&"a".repeat(64)]).unwrap();
@@ -476,9 +487,10 @@ mod tests {
         record(&connection, &session, &model("b"), 1).unwrap();
         super::super::notices::set(&connection, &session, &notice("old"), 1).unwrap();
         let stale = model("retired");
+        drop(connection);
         assert!(
             !replace_if_stored(
-                &mut connection,
+                &database,
                 &session,
                 &stale,
                 Some(&model("a")),
@@ -487,24 +499,23 @@ mod tests {
             )
             .unwrap()
         );
-        assert!(!replace_if_stored(&mut connection, &session, &stale, None, None, 2).unwrap());
-        assert_eq!(load(&connection, &session).unwrap(), [model("b")]);
-        let kept = super::super::notices::load(&connection, &session).unwrap();
+        assert!(!replace_if_stored(&database, &session, &stale, None, None, 2).unwrap());
+        assert_eq!(
+            load(&database.connection(), &session).unwrap(),
+            [model("b")]
+        );
+        let kept = super::super::notices::load(&database, &session).unwrap();
         assert_eq!(kept.unwrap().saved.as_str(), "old");
         assert!(
-            replace_if_stored(
-                &mut connection,
-                &session,
-                &model("b"),
-                Some(&model("a")),
-                None,
-                3
-            )
-            .unwrap()
+            replace_if_stored(&database, &session, &model("b"), Some(&model("a")), None, 3)
+                .unwrap()
         );
-        assert_eq!(load(&connection, &session).unwrap(), [model("a")]);
         assert_eq!(
-            super::super::notices::load(&connection, &session).unwrap(),
+            load(&database.connection(), &session).unwrap(),
+            [model("a")]
+        );
+        assert_eq!(
+            super::super::notices::load(&database, &session).unwrap(),
             None
         );
     }

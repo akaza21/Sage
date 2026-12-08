@@ -124,14 +124,10 @@ impl TitleScheduler {
         } else {
             self.admission.acquire()
         };
-        let Ok(mut connection) = self.database.write_connection() else {
-            self.considered = true;
-            return;
-        };
         let claim = if parallel {
-            claim_started_title(&mut connection, owner, turn_id, admission.is_some())
+            claim_started_title(&self.database, owner, turn_id, admission.is_some())
         } else {
-            claim_title_attempt(&mut connection, owner, turn_id, admission.is_some())
+            claim_title_attempt(&self.database, owner, turn_id, admission.is_some())
         };
         let attempt = match claim {
             Ok(TitleClaim::Started(attempt)) => attempt,
@@ -147,7 +143,6 @@ impl TitleScheduler {
             }
         };
         self.considered = true;
-        drop(connection);
         tracing::info!(parallel, "Auxiliary chat title attempt claimed");
         let Some((lease, foreground)) = admission else {
             return;
@@ -172,8 +167,7 @@ impl TitleScheduler {
         if let Err(error) = adapter.start_title(&attempt.input) {
             tracing::info!(?error, "Auxiliary chat title unavailable");
             if !preempt_on_foreground
-                && let Ok(mut connection) = self.database.write_connection()
-                && preempt_title_attempt(&mut connection, &attempt).unwrap_or(false)
+                && preempt_title_attempt(&self.database, &attempt).unwrap_or(false)
             {
                 self.considered = false;
             }
@@ -214,8 +208,7 @@ impl TitleLane for TitleScheduler {
             if !active.cancelled {
                 tracing::info!("Auxiliary chat title preempted by foreground work");
                 active.retry = Instant::now() < active.deadline
-                    && valid_title_attempt(&self.database.connection(), &active.attempt)
-                        .unwrap_or(false)
+                    && valid_title_attempt(&self.database, &active.attempt).unwrap_or(false)
                     && !failed_result(self.capability, &adapter.take_title_result());
             }
             active.cancelled = true;
@@ -228,8 +221,7 @@ impl TitleLane for TitleScheduler {
         let prior_result = adapter.take_title_result();
         if !active.cancelled
             && (Instant::now() >= active.deadline
-                || !valid_title_attempt(&self.database.connection(), &active.attempt)
-                    .unwrap_or(false))
+                || !valid_title_attempt(&self.database, &active.attempt).unwrap_or(false))
         {
             active.cancelled = true;
             adapter.cancel_title();
@@ -251,13 +243,13 @@ impl TitleLane for TitleScheduler {
         if let Some(Some(title)) = result
             && !active.cancelled
             && Instant::now() < active.deadline
-            && let Ok(mut connection) = self.database.write_connection()
-            && let Ok(Some(revision)) = match self.capability {
-                TitleCapability::ReadExisting => {
-                    apply_existing_title(&mut connection, &active.attempt, &title)
-                }
-                _ => apply_title_attempt(&mut connection, &active.attempt, &title),
-            }
+            && let Some(revision) = (if self.capability == TitleCapability::ReadExisting {
+                apply_existing_title(&self.database, &active.attempt, &title)
+            } else {
+                apply_title_attempt(&self.database, &active.attempt, &title)
+            })
+            .ok()
+            .flatten()
         {
             let _ = self
                 .publisher
@@ -280,14 +272,13 @@ impl TitleLane for TitleScheduler {
             }
             if active.retry
                 && !adapter.title_requires_teardown()
-                && let Ok(mut connection) = self.database.write_connection()
-                && preempt_title_attempt(&mut connection, &active.attempt).unwrap_or(false)
+                && preempt_title_attempt(&self.database, &active.attempt).unwrap_or(false)
             {
                 self.considered = false;
-                followup = next_title_completion(&connection, &active.attempt)
+                let next_turn = next_title_completion(&self.database, &active.attempt)
                     .ok()
-                    .flatten()
-                    .map(|turn| (active.attempt.owner.clone(), turn));
+                    .flatten();
+                followup = next_turn.map(|turn| (active.attempt.owner.clone(), turn));
             }
             self.active = None;
         }

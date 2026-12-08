@@ -1,5 +1,3 @@
-use tauri::State;
-
 use super::repository_mutation_common::{GitCommandLabels, run_git_root_command};
 use crate::state::AppState;
 use sage_domain::file_operations::{
@@ -15,7 +13,7 @@ const LABELS: GitCommandLabels<'static> = GitCommandLabels::new(
 
 #[tauri::command]
 pub(crate) async fn continue_git_cherry_pick(
-    state: State<'_, AppState>,
+    state: tauri::State<'_, AppState>,
     request: GitRepositoryCherryPickContinueRequest,
     expected_transition_epoch: u64,
 ) -> Result<GitRepositoryCherryPickContinueResult, GitFileMutationCommandError> {

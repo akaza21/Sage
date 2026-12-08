@@ -6,9 +6,7 @@ use sage_acp_protocol::contract::{
     EntityRevision, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId,
 };
 use sage_acp_service::{ACP_PROJECTION_CHANGED_EVENT, AcpIpcError, AcpMutationResponse};
-use sage_acp_store::{
-    AgentEditDisposition, AgentEditDispositionState, record_agent_edit_disposition_in,
-};
+use sage_acp_store::{AgentEditDisposition, AgentEditDispositionState};
 
 use super::{
     errors::{internal_error, store_error},
@@ -50,22 +48,19 @@ fn record_agent_edit_disposition_inner(
 ) -> Result<AcpMutationResponse, AcpIpcError> {
     let project_id = request.project_id.clone();
     let chat_id = request.chat_id.clone();
-    {
-        let mut connection = state.database.connection();
-        record_agent_edit_disposition_in(
-            &mut connection,
-            &AgentEditDisposition {
-                project_id: request.project_id,
-                chat_id: request.chat_id,
-                session_id: request.session_id,
-                turn_id: request.turn_id,
-                expected_revision: request.expected_revision,
-                state: request.state,
-            },
-            sage_core::time::now_millis(),
-        )
-        .map_err(store_error)?;
-    }
+    sage_acp_store::record_agent_edit_disposition_in(
+        &state.database,
+        &AgentEditDisposition {
+            project_id: request.project_id,
+            chat_id: request.chat_id,
+            session_id: request.session_id,
+            turn_id: request.turn_id,
+            expected_revision: request.expected_revision,
+            state: request.state,
+        },
+        sage_core::time::now_millis(),
+    )
+    .map_err(store_error)?;
     mutation_response(state, project_id, chat_id)
 }
 
@@ -95,8 +90,8 @@ mod tests {
     use crate::workbench::persistence::store::WorkbenchStore;
     use sage_acp_core::Prompt;
     use sage_acp_protocol::{
-        contract::{ClientIntentId, ProjectGeneration, RequiredText, RuntimeEpoch},
-        intent::{BindingId, CapabilitySnapshotV1, ExternalId},
+        contract::{ClientIntentId, ProjectGeneration, RuntimeEpoch},
+        intent::ExternalId,
     };
     use sage_acp_store::PrepareTurnStore;
     use sage_acp_store::{
@@ -128,17 +123,13 @@ mod tests {
             let mut connection = state.database.connection();
             start_session(
                 &mut connection,
-                StartSessionCommand {
-                    project_id: project_id.clone(),
-                    chat_id: chat_id.clone(),
-                    expected_projection_revision,
-                    client_intent_id: ClientIntentId::parse("edit-disposition-start").unwrap(),
-                    binding_id: BindingId::new("binding", "edit-disposition").unwrap(),
-                    binding_digest: "a".repeat(64),
-                    harness_version: None,
-                    model_id: None,
-                    now_millis: 1,
-                },
+                StartSessionCommand::for_test(
+                    project_id.clone(),
+                    chat_id.clone(),
+                    "edit-disposition",
+                )
+                .revision(expected_projection_revision)
+                .intent_str("edit-disposition-start"),
             )
             .unwrap()
         };
@@ -175,12 +166,7 @@ mod tests {
                     binding_digest: "a".repeat(64),
                     artifact_digest: "a".repeat(64),
                     external_session_id: ExternalId::new("session", "disposition-refresh").unwrap(),
-                    capabilities_json: serde_json::to_string(&CapabilitySnapshotV1 {
-                        protocol_version: RequiredText::new("protocol", "fixture-v1").unwrap(),
-                        model_count: 1,
-                        ..sage_acp_core::test_support::default_capabilities()
-                    })
-                    .unwrap(),
+                    capabilities_json: sage_acp_store::test_fixtures::capabilities(),
                     now_millis: 3,
                 },
             )

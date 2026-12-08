@@ -8,7 +8,7 @@ use sage_acp_service::{
     AcpIpcError, AcpMutationResponse, AttachedContexts, CodexLaunchSetupError, CodexSessionError,
     SendAcpTurnRequest,
 };
-use sage_acp_store::{StoreError, read_snapshot};
+use sage_acp_store::StoreError;
 use sage_project::ProjectRootAcquisitionError;
 
 use super::errors::{
@@ -151,10 +151,9 @@ fn validate_attached_context(
     }
     let roots = sage_workbench_store::project_root_ids(&state.database, project_id.as_str())
         .map_err(|_| internal_error())?;
-    let connection = state.database.connection();
     sage_acp_service::validate_quote_sources(contexts, |turn_id, item_id| {
         sage_acp_store::visible_text_item_payload(
-            &connection,
+            &state.database,
             project_id.as_str(),
             turn_id,
             item_id,
@@ -179,32 +178,36 @@ fn validate_attached_context(
                 message: safe_message("Attached context belongs to a different project or Chat."),
             });
         }
-        let snapshot =
-            sage_acp_store::verify_diff_snapshot_owner(&connection, expected_revision, reference)
-                .and_then(|()| read_snapshot(&connection, reference, &roots))
-                .map_err(|error| match error {
-                    sage_acp_protocol::file_diff::SnapshotReadError::Stale
-                    | sage_acp_protocol::file_diff::SnapshotReadError::Unavailable => {
-                        AcpIpcError::Conflict {
-                            resource: sage_acp_service::AcpConflictResource::Session,
-                            message: safe_message(
-                                "Attached context belongs to an unavailable file snapshot.",
-                            ),
-                        }
-                    }
-                    sage_acp_protocol::file_diff::SnapshotReadError::Forbidden => {
-                        AcpIpcError::InvalidRequest {
-                            message: safe_message(
-                                "Attached context is not available to the current owner.",
-                            ),
-                        }
-                    }
-                    sage_acp_protocol::file_diff::SnapshotReadError::Corrupt => {
-                        AcpIpcError::RecoveryRequired {
-                            message: safe_message("Attached context failed its integrity check."),
-                        }
-                    }
-                })?;
+        let snapshot = sage_acp_store::read_file_snapshot(
+            &state.database,
+            project_id,
+            expected_revision,
+            reference,
+            Some(&roots),
+        )
+        .map_err(|error| match error {
+            sage_acp_protocol::file_diff::SnapshotReadError::Stale
+            | sage_acp_protocol::file_diff::SnapshotReadError::Unavailable => {
+                AcpIpcError::Conflict {
+                    resource: sage_acp_service::AcpConflictResource::Session,
+                    message: safe_message(
+                        "Attached context belongs to an unavailable file snapshot.",
+                    ),
+                }
+            }
+            sage_acp_protocol::file_diff::SnapshotReadError::Forbidden => {
+                AcpIpcError::InvalidRequest {
+                    message: safe_message(
+                        "Attached context is not available to the current owner.",
+                    ),
+                }
+            }
+            sage_acp_protocol::file_diff::SnapshotReadError::Corrupt => {
+                AcpIpcError::RecoveryRequired {
+                    message: safe_message("Attached context failed its integrity check."),
+                }
+            }
+        })?;
         context
             .validate_line_exists(&snapshot.old_text, &snapshot.new_text)
             .map_err(|_| AcpIpcError::InvalidRequest {
@@ -243,11 +246,10 @@ pub(super) fn durable_binding_id(
     state: &AppState,
     session_id: &SageAgentSessionId,
 ) -> Result<BindingId, StoreError> {
-    let binding_id =
-        sage_acp_store::session_binding_id(&state.database.connection(), session_id.as_str())?
-            .ok_or(StoreError::Conflict {
-                resource: "session",
-            })?;
+    let binding_id = sage_acp_store::session_binding_id(&state.database, session_id.as_str())?
+        .ok_or(StoreError::Conflict {
+            resource: "session",
+        })?;
     BindingId::new("bindingId", binding_id)
         .map_err(|_| StoreError::Corrupt("session binding identity"))
 }
@@ -258,7 +260,7 @@ pub(super) fn refuse_archived_chat(
     chat_id: &SageChatId,
 ) -> Result<(), AcpIpcError> {
     match sage_workbench_store::is_archived_chat(
-        &state.database.connection(),
+        &state.database,
         project_id.as_str(),
         chat_id.as_str(),
     ) {
@@ -275,7 +277,7 @@ pub(super) fn session_capabilities(
     session_id: &SageAgentSessionId,
 ) -> Result<Option<CapabilitySnapshotV1>, StoreError> {
     let capabilities = sage_acp_store::session_capabilities_json(
-        &state.database.connection(),
+        &state.database,
         session_id.as_str(),
         project_id.as_str(),
         chat_id.as_str(),

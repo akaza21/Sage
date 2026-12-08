@@ -3,10 +3,9 @@ use crate::test_support::WorkbenchStore;
 use crate::{service::handoff_context::attach_harness_switch_context, transcript_quote::Prompt};
 use sage_acp_protocol::{
     contract::{
-        ClientIntentId, ProjectGeneration, ProjectionRevision, RequiredText, RuntimeEpoch,
-        SageChatId, SageProjectId,
+        ClientIntentId, ProjectGeneration, RequiredText, RuntimeEpoch, SageChatId, SageProjectId,
     },
-    intent::{BindingId, CapabilitySnapshotV1, ExternalId, ModelId},
+    intent::{CapabilitySnapshotV1, ExternalId},
 };
 use sage_acp_store::{
     ActivateSessionCommand, CompleteActivationCommand, PrepareTurnCommand, StartSessionCommand,
@@ -39,17 +38,11 @@ fn replace_session_head_closes_idle_head_records_switch_and_carries_redacted_con
     let digest = "a".repeat(64);
     let first = start_session(
         &mut conn,
-        StartSessionCommand {
-            project_id: project_id.clone(),
-            chat_id: chat_id.clone(),
-            expected_projection_revision: ProjectionRevision::ZERO,
-            client_intent_id: ClientIntentId::parse("first-start").unwrap(),
-            binding_id: BindingId::new("binding", "antigravity-acp").unwrap(),
-            binding_digest: digest.clone(),
-            harness_version: None,
-            model_id: Some(ModelId::new("model", "gemini-4-neon").unwrap()),
-            now_millis: 10,
-        },
+        StartSessionCommand::for_test(project_id.clone(), chat_id.clone(), "antigravity-acp")
+            .intent_str("first-start")
+            .digest(digest.clone())
+            .model("gemini-4-neon")
+            .now(10),
     )
     .unwrap();
     let epoch = RuntimeEpoch::new(1).unwrap();
@@ -104,20 +97,20 @@ fn replace_session_head_closes_idle_head_records_switch_and_carries_redacted_con
         },
     )
     .unwrap();
+    drop(conn);
     let blocked = replace_session_head(
-        &mut conn,
+        &database,
         ReplaceSessionHeadCommand {
-            start: StartSessionCommand {
-                project_id: project_id.clone(),
-                chat_id: chat_id.clone(),
-                expected_projection_revision: prepared.projection_revision,
-                client_intent_id: ClientIntentId::parse("blocked-switch").unwrap(),
-                binding_id: BindingId::new("binding", "claude-code-sdk").unwrap(),
-                binding_digest: digest.clone(),
-                harness_version: None,
-                model_id: Some(ModelId::new("model", "opus-5.5").unwrap()),
-                now_millis: 14,
-            },
+            start: StartSessionCommand::for_test(
+                project_id.clone(),
+                chat_id.clone(),
+                "claude-code-sdk",
+            )
+            .revision(prepared.projection_revision)
+            .intent_str("blocked-switch")
+            .digest(digest.clone())
+            .model("opus-5.5")
+            .now(14),
             carry_context: true,
         },
     );
@@ -128,43 +121,45 @@ fn replace_session_head_closes_idle_head_records_switch_and_carries_redacted_con
         })
     ));
 
-    for next_state in ["sending", "running"] {
+    {
+        let conn = database.write_connection().unwrap();
+        for next_state in ["sending", "running"] {
+            conn.execute(
+                "UPDATE turns SET state=?1,updated_at=14 WHERE id=?2",
+                rusqlite::params![next_state, prepared.turn_id.as_str()],
+            )
+            .unwrap();
+        }
         conn.execute(
-            "UPDATE turns SET state=?1,updated_at=14 WHERE id=?2",
-            rusqlite::params![next_state, prepared.turn_id.as_str()],
+            "UPDATE turns SET state='completed',terminal_at=15,updated_at=15 WHERE id=?1",
+            [prepared.turn_id.as_str()],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE session_runtime_epochs SET state='exited',terminal_at=15 WHERE session_id=?1",
+            [first.session_id.as_str()],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE agent_sessions SET state='ready',residency='cold' WHERE id=?1",
+            [first.session_id.as_str()],
         )
         .unwrap();
     }
-    conn.execute(
-        "UPDATE turns SET state='completed',terminal_at=15,updated_at=15 WHERE id=?1",
-        [prepared.turn_id.as_str()],
-    )
-    .unwrap();
-    conn.execute(
-        "UPDATE session_runtime_epochs SET state='exited',terminal_at=15 WHERE session_id=?1",
-        [first.session_id.as_str()],
-    )
-    .unwrap();
-    conn.execute(
-        "UPDATE agent_sessions SET state='ready',residency='cold' WHERE id=?1",
-        [first.session_id.as_str()],
-    )
-    .unwrap();
 
     let switched = replace_session_head(
-        &mut conn,
+        &database,
         ReplaceSessionHeadCommand {
-            start: StartSessionCommand {
-                project_id: project_id.clone(),
-                chat_id: chat_id.clone(),
-                expected_projection_revision: prepared.projection_revision,
-                client_intent_id: ClientIntentId::parse("switch-to-claude").unwrap(),
-                binding_id: BindingId::new("binding", "claude-code-sdk").unwrap(),
-                binding_digest: digest.clone(),
-                harness_version: None,
-                model_id: Some(ModelId::new("model", "opus-5.5").unwrap()),
-                now_millis: 16,
-            },
+            start: StartSessionCommand::for_test(
+                project_id.clone(),
+                chat_id.clone(),
+                "claude-code-sdk",
+            )
+            .revision(prepared.projection_revision)
+            .intent_str("switch-to-claude")
+            .digest(digest.clone())
+            .model("opus-5.5")
+            .now(16),
             carry_context: true,
         },
     )
@@ -172,7 +167,8 @@ fn replace_session_head_closes_idle_head_records_switch_and_carries_redacted_con
     assert_eq!(switched.disposition, MutationDisposition::Applied);
     assert_ne!(switched.session_id, first.session_id);
 
-    let old_state: String = conn
+    let old_state: String = database
+        .connection()
         .query_row(
             "SELECT state FROM agent_sessions WHERE id=?1",
             [first.session_id.as_str()],
@@ -181,7 +177,6 @@ fn replace_session_head_closes_idle_head_records_switch_and_carries_redacted_con
         .unwrap();
     assert_eq!(old_state, "closed");
 
-    drop(conn);
     let user_prompt = Prompt::new("prompt", "Now refactor auth.ts cleanly").unwrap();
     let carried = attach_harness_switch_context(
         &database,

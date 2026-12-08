@@ -54,15 +54,10 @@ impl AcpService {
                 .err()
                 .unwrap_or(StoreError::Corrupt("recovery journal result")));
         }
-        {
-            let mut connection = database
-                .write_connection()
-                .map_err(|_| StoreError::Corrupt("browser recovery storage"))?;
-            sage_acp_store::recover_started_browser_operations(
-                &mut connection,
-                sage_core::time::now_millis(),
-            )?;
-        }
+        sage_acp_store::recover_started_browser_operations(
+            &database,
+            sage_core::time::now_millis(),
+        )?;
         let session_starts =
             SessionCoordinator::new(journal.clone(), Scheduler::new(), Arc::clone(&publisher));
         let lanes = (0..super::LIVE_RUNTIME_LANES)

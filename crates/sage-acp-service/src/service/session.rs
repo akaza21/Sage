@@ -63,11 +63,9 @@ impl AcpService {
         project_root
             .revalidate()
             .map_err(|_| CodexSessionError::Intent)?;
-        let model_discovery = admitted.has_model_discovery().map_err(|error| {
-            CodexSessionError::Binding(
-                sage_binding_codex::CodexAdmissionUnavailable::from(error).into(),
-            )
-        })?;
+        let model_discovery = admitted
+            .has_model_discovery()
+            .map_err(CodexSessionError::Binding)?;
         if model_discovery {
             self.codex_discovery
                 .validate_session_model(
@@ -184,11 +182,9 @@ impl AcpService {
             .map_err(|_| CodexSessionError::Intent)?;
         let rewind_at = pending_cut(&self.database, &owner)?;
         let mode = activation_mode(session, native_root, model, rewind_at)?;
-        let ceiling = admitted.supported_capabilities().map_err(|error| {
-            CodexSessionError::Binding(
-                sage_binding_codex::CodexAdmissionUnavailable::from(error).into(),
-            )
-        })?;
+        let ceiling = admitted
+            .supported_capabilities()
+            .map_err(CodexSessionError::Binding)?;
         command.artifact_digest = identity.artifact_digest.to_owned();
         let intent = ActivationIntent {
             binding_digest: identity.binding_digest,
@@ -250,7 +246,7 @@ fn load_durable_session(
     session_id: &sage_acp_protocol::contract::SageAgentSessionId,
 ) -> Result<DurableSession, CodexSessionError> {
     let row = sage_acp_store::durable_session_row(
-        &database.connection(),
+        database,
         project_id.as_str(),
         chat_id.as_str(),
         session_id.as_str(),
@@ -273,9 +269,8 @@ fn pending_cut(
     database: &sage_db::database::Database,
     owner: &RuntimeOwner,
 ) -> Result<Option<String>, CodexSessionError> {
-    let rewind =
-        sage_acp_store::pending_thread_rewind(&database.connection(), owner.session_id.as_str())
-            .map_err(|_| CodexSessionError::Intent)?;
+    let rewind = sage_acp_store::load_pending_thread_rewind(database, owner.session_id.as_str())
+        .map_err(|_| CodexSessionError::Intent)?;
     rewind
         .filter(|rewind| rewind.thread == sage_acp_store::UndoneThread::Cut)
         .map(|rewind| rewind.cut_at.ok_or(CodexSessionError::RewindUnavailable))

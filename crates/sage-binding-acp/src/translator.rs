@@ -47,7 +47,8 @@ use decode::{
 mod events;
 pub use error::TranslationError;
 pub use events::AdapterEvent;
-pub(crate) use terminal::PromptTerminal;
+pub use terminal::PromptTerminal;
+pub use usage::UsageLimitClassification;
 
 pub(super) const MAX_EVENTS_PER_FRAME: usize = 16;
 const MAX_TRACKED_TOOLS: usize = 512;

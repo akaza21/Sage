@@ -26,8 +26,7 @@ pub(crate) mod test_db;
 pub mod test_support;
 
 pub use browser_credentials::{
-    CredentialCounts, CredentialDb, CredentialDbError, CredentialDbResult, CredentialRow,
-    CredentialTransaction,
+    CredentialCounts, CredentialDb, CredentialDbError, CredentialRow, CredentialTransaction,
 };
 pub use browser_history::{
     Cursor, FrequentSite, HistoryDb, HistoryHighlights, MAX_HIGHLIGHTS, MAX_PAGE, MAX_REMOVE,
@@ -50,8 +49,8 @@ pub use chat::move_chat::ChatMoveStore;
 pub use chat::pin::ChatPinStore;
 pub use chat::read_state::mark_read;
 pub use chat::search::{
-    ProjectChatSearchRequest, ProjectChatSearchResponse, READER_BUSY_TIMEOUT, search_project_chats,
-    validate_chat_search_request,
+    ProjectChatSearchRequest, ProjectChatSearchResponse, ProjectChatSearchResult,
+    READER_BUSY_TIMEOUT, search_project_chats, validate_chat_search_request,
 };
 pub use chat_queries::{
     app_preview_session_admitted, chat_exists, chat_is_live_in_active_project,
@@ -66,7 +65,7 @@ pub use chat_rows::validate_chat_identifier;
 pub use data_cleanup::{CleanupOutcome, CleanupScope, DataCleanupStore, MAX_RELEASED_CHATS};
 pub use data_cleanup_stale::{StaleChatStore, stale_scope};
 pub use delegation::store::{
-    CreateSubthreadInput, chat_delegation_depth, create_delegated_subthread,
+    CreateSubthreadInput, CreatedSubthread, chat_delegation_depth, create_delegated_subthread,
     ensure_subthread_tab_open,
 };
 pub use delegation::store_queries::{
@@ -88,7 +87,7 @@ pub use file_operations::{
 };
 pub use image_artifacts::{
     ingest_image, read_image_thumbnail, reconcile_image_artifacts, remove_pending_image,
-    retire_sent_images, verify_image_reference,
+    retire_sent_images, verify_image_reference, verify_image_references,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use image_artifacts::{ingest_test_image, insert_test_image};
@@ -110,7 +109,7 @@ pub use session_events::store::legacy_welcome_fixture::seed_legacy_welcome;
 pub use settings_store::SettingsStore;
 pub use settings_store::access::SessionAccessModes;
 pub use settings_store::agent_chat_split::AgentChatSplit;
-pub use settings_store::agent_rail_view::AgentRailView;
+pub use settings_store::agent_rail_view::{AgentRailOrdering, AgentRailOrganize, AgentRailView};
 pub use settings_store::artifact_preferences::ArtifactPreferences;
 pub use settings_store::browser_developer::{ALLOWED_CDP_METHODS, CdpAuditRecord};
 pub use settings_store::browser_download_folder::DownloadFolderRecord;
@@ -123,10 +122,13 @@ pub use settings_store::editor_settings::{EditorSettings, EditorValue};
 pub use settings_store::harness_overrides::HarnessOverride;
 pub use settings_store::new_chat_defaults::NewChatDefaults;
 pub use settings_store::notifications::NotificationPreference;
-pub use settings_store::ui_appearance::{UiAppearance, UiTheme};
+pub use settings_store::ui_appearance::{
+    ConversationSteps, ConversationWidth, ThemeColors, UiAppearance, UiContrast, UiDensity,
+    UiFontFamily, UiTheme,
+};
 pub use settings_store::voice_preferences::VoicePreferences;
 pub use settings_store::window_placement::WindowPlacement;
-pub use settings_store::workbench_layout::WorkbenchLayout;
+pub use settings_store::workbench_layout::{WorkbenchLayout, WorkbenchWindowMode};
 pub use side_chat_storage::SideChatStore;
 pub use workbench::persistence::bootstrap::BrowserTabNumberStore;
 pub use workbench::persistence::harness_catalog::HarnessCatalogRestore;

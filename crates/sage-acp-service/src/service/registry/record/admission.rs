@@ -107,7 +107,7 @@ impl BindingRecord {
         )
     }
 
-    pub fn admit(&self) -> Result<AdmittedBindingRecord<'_>, RegistryAdmissionUnavailable> {
+    pub(crate) fn admit(&self) -> Result<AdmittedBindingRecord<'_>, RegistryAdmissionUnavailable> {
         let binding = match &self.admission {
             #[cfg(all(windows, feature = "fixture", debug_assertions))]
             Admission::Pi(binding) => {

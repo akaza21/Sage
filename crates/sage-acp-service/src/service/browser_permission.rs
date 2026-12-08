@@ -103,7 +103,7 @@ impl super::AcpService {
             });
         let turn_id = active.as_ref().and_then(|active| active.turn_id.as_ref());
         let (turn_id, epoch, digest) = sage_acp_store::current_browser_owner_row(
-            &self.database.connection(),
+            &self.database,
             project_id.as_str(),
             chat_id.as_str(),
             session_id.as_str(),
@@ -126,7 +126,7 @@ impl super::AcpService {
         request_id: &SageServerRequestId,
     ) -> Result<String, sage_acp_runtime::HostError> {
         sage_acp_store::server_request_kind(
-            &self.database.connection(),
+            &self.database,
             owner.project_id.as_str(),
             owner.chat_id.as_str(),
             owner.session_id.as_str(),
@@ -297,7 +297,7 @@ impl super::AcpService {
 
     fn browser_turn_live(&self, owner: &BrowserPermissionOwner) -> bool {
         sage_acp_store::browser_turn_is_live(
-            &self.database.connection(),
+            &self.database,
             owner.project_id.as_str(),
             owner.chat_id.as_str(),
             owner.session_id.as_str(),

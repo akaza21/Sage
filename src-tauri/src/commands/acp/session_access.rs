@@ -111,7 +111,7 @@ pub(super) fn carry_chat_access(
             .map_err(|_| access_unreadable())?;
         let earlier = match held {
             Some(_) => None,
-            None => sage_acp_store::preceding_session(&state.database.connection(), last)
+            None => sage_acp_store::preceding_session(&state.database, last)
                 .map_err(|_| access_unreadable())?,
         };
         let Some(earlier) = earlier else {

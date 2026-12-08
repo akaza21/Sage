@@ -23,11 +23,9 @@ impl AcpService {
         project_root
             .revalidate()
             .map_err(|_| CodexSessionError::Intent)?;
-        let model_discovery = admitted.has_model_discovery().map_err(|error| {
-            CodexSessionError::Binding(
-                sage_binding_codex::CodexAdmissionUnavailable::from(error).into(),
-            )
-        })?;
+        let model_discovery = admitted
+            .has_model_discovery()
+            .map_err(CodexSessionError::Binding)?;
         if model_discovery {
             self.codex_discovery
                 .validate_session_model(
@@ -69,7 +67,7 @@ impl AcpService {
         }
 
         let current_rev = sage_acp_store::chat_projection_revision(
-            &self.database.connection(),
+            &self.database,
             command.project_id.as_str(),
             command.chat_id.as_str(),
         )
@@ -83,12 +81,8 @@ impl AcpService {
 
         let project_id = command.project_id.clone();
         let chat_id = command.chat_id.clone();
-        let mut connection = self
-            .database
-            .write_connection()
-            .map_err(|_| CodexSessionError::Intent)?;
         let mutation = replace_session_head(
-            &mut connection,
+            &self.database,
             ReplaceSessionHeadCommand {
                 start: command,
                 carry_context,

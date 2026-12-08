@@ -71,7 +71,7 @@ impl AcpService {
         pinned: Option<&ImportLister>,
     ) -> Result<(RuntimeOwner, Arc<RuntimeHost>), NativeReadError> {
         let pinned = pinned.map(|lister| (&lister.session_id, lister.runtime_epoch));
-        let owner = import_lister(&self.database.connection(), project, pinned)
+        let owner = import_lister(&self.database, project, pinned)
             .map_err(|_| NativeReadError::RecoveryRequired)?
             .ok_or(NativeReadError::Unavailable)?;
         let host = self
@@ -87,7 +87,7 @@ impl AcpService {
         lister: Option<&ImportLister>,
     ) -> Result<ListedSessions, NativeReadError> {
         let (owner, host) = self.import_runtime(project, lister)?;
-        let excluded = imported_threads(&self.database.connection(), project)
+        let excluded = imported_threads(&self.database, project)
             .map_err(|_| NativeReadError::RecoveryRequired)?;
         let read = NativeRead::ImportableSessions { cursor, excluded };
         match self.native_page(&owner, &host, read)? {
@@ -97,7 +97,7 @@ impl AcpService {
                     .iter()
                     .map(|session| session.thread_id.as_str())
                     .collect();
-                let held = held_threads(&self.database.connection(), project, &listed)
+                let held = held_threads(&self.database, project, &listed)
                     .map_err(|_| NativeReadError::RecoveryRequired)?;
                 page.sessions
                     .retain(|session| !held.contains(&session.thread_id));

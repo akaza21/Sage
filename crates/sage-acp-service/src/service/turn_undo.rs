@@ -19,7 +19,7 @@ impl AcpService {
             return Ok(None);
         };
         let withheld = sage_acp_store::undo_withheld(
-            &self.database.connection(),
+            &self.database,
             owner.session_id.as_str(),
             turn,
             capabilities
@@ -40,18 +40,16 @@ impl AcpService {
             owner.chat_id.as_str(),
             owner.session_id.as_str(),
         );
-        let connection = self.database.connection();
-        sage_acp_store::ensure_turn_undo_settled(&connection, project, chat)?;
-        if !sage_acp_store::is_undoable_turn(&connection, project, chat, session, turn.as_str())? {
+        let Some(capabilities) = sage_acp_store::undoable_turn_capabilities(
+            &self.database,
+            project,
+            chat,
+            session,
+            turn.as_str(),
+        )?
+        else {
             return Ok(None);
-        }
-        let capabilities =
-            sage_acp_store::session_capabilities_json(&connection, session, project, chat)?.ok_or(
-                StoreError::Conflict {
-                    resource: "session",
-                },
-            )?;
-        drop(connection);
+        };
         let capabilities = serde_json::from_str(&capabilities)
             .map_err(|_| StoreError::Corrupt("rewind capabilities"))?;
         self.turn_undo(owner, &capabilities, turn.as_str())
@@ -85,7 +83,7 @@ impl AcpService {
     ) -> Result<Option<sage_acp_protocol::contract::SafeText<512>>, SessionControlError> {
         let claim = self.claim_undo_lane(owner)?;
         sage_acp_store::ensure_turn_undo_settled(
-            &self.database.connection(),
+            &self.database,
             owner.project_id.as_str(),
             owner.chat_id.as_str(),
         )
@@ -93,7 +91,7 @@ impl AcpService {
 
         let undo = if let Rewind::Conversation { files } = mode {
             let json = sage_acp_store::session_capabilities_by_id(
-                &self.database.connection(),
+                &self.database,
                 owner.session_id.as_str(),
             )
             .map_err(|_| SessionControlError::RecoveryRequired(None))?
@@ -116,12 +114,10 @@ impl AcpService {
                 .map_err(|_| SessionControlError::RecoveryRequired(None))?
                 .ok_or(SessionControlError::Unavailable)?
         };
-        let (binding, external) = sage_acp_store::session_binding_and_external(
-            &self.database.connection(),
-            owner.session_id.as_str(),
-        )
-        .map_err(|_| SessionControlError::RecoveryRequired(None))?
-        .ok_or(SessionControlError::RecoveryRequired(None))?;
+        let (binding, external) =
+            sage_acp_store::session_binding_and_external(&self.database, owner.session_id.as_str())
+                .map_err(|_| SessionControlError::RecoveryRequired(None))?
+                .ok_or(SessionControlError::RecoveryRequired(None))?;
         let binding = sage_acp_protocol::intent::BindingId::new("bindingId", binding)
             .map_err(|_| SessionControlError::RecoveryRequired(None))?;
         let resolve_cut = || {
@@ -140,13 +136,7 @@ impl AcpService {
                 resolve_cut,
             )
             .await?;
-        let recorded = self
-            .database
-            .write_connection()
-            .ok()
-            .and_then(|mut connection| {
-                sage_acp_store::record_turn_undone(&mut connection, &command).ok()
-            });
+        let recorded = sage_acp_store::record_turn_undone(&self.database, &command).ok();
         let Some(recorded) = recorded else {
             self.recover_undo_runtime(owner);
             return Err(file_rewind::staged_error(
@@ -188,8 +178,8 @@ impl AcpService {
         SessionControlError,
     > {
         let control = if conversation_only {
-            let target = sage_acp_store::rewind_target(
-                &self.database.connection(),
+            let target = sage_acp_store::load_rewind_target(
+                &self.database,
                 owner.project_id.as_str(),
                 owner.chat_id.as_str(),
                 owner.session_id.as_str(),
@@ -229,14 +219,7 @@ impl AcpService {
         if matches!(
             error,
             SessionControlError::Refused(_) | SessionControlError::Unavailable
-        ) && self
-            .database
-            .write_connection()
-            .ok()
-            .and_then(|mut connection| {
-                sage_acp_store::rollback_turn_undo_intent(&mut connection, command).ok()
-            })
-            .is_some()
+        ) && sage_acp_store::rollback_turn_undo_intent(&self.database, command).is_ok()
         {
             return error;
         }
@@ -254,20 +237,18 @@ impl AcpService {
 
     pub fn holds_undone_turn(&self, owner: &RuntimeOwner) -> Result<bool, StoreError> {
         sage_acp_store::ensure_turn_undo_settled(
-            &self.database.connection(),
+            &self.database,
             owner.project_id.as_str(),
             owner.chat_id.as_str(),
         )?;
-        let rewind = sage_acp_store::pending_thread_rewind(
-            &self.database.connection(),
-            owner.session_id.as_str(),
-        )?;
+        let rewind =
+            sage_acp_store::load_pending_thread_rewind(&self.database, owner.session_id.as_str())?;
         Ok(rewind.is_some_and(|rewind| rewind.held_by(owner.runtime_epoch)))
     }
 
     fn runs_background_tasks(&self, owner: &RuntimeOwner) -> bool {
         sage_acp_store::session_surface_view(
-            &self.database.connection(),
+            &self.database,
             owner.project_id.as_str(),
             owner.chat_id.as_str(),
             owner.session_id.as_str(),
