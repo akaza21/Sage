@@ -1,12 +1,23 @@
 // Pure comparison helpers for non-ratchet guardrails checked by
 // scripts/baseline-diff-check.mjs: performance budget caps, dependency-cruiser
-// and ESLint error rules, check-policy productionLineExceptions, and
-// eslint-disable comment counts in src/.
+// and ESLint error rules, bundle guard constants, fe-store-api-ratchet
+// allow-lists, check-policy productionLineExceptions, and eslint-disable
+// comment counts in src/.
 
-import { createRequire } from "node:module";
+import {
+  extractStaticStrings,
+  isRegexPatternSubset,
+  normalizeNodeText,
+  propertyNameText,
+  ts,
+  unwrapParens,
+} from "./guardrail-patterns.mjs";
 
-const require = createRequire(import.meta.url);
-const ts = require("typescript");
+export {
+  bundleGuardConstantRegressions,
+  extractNumericConstants,
+  feStoreApiRatchetRegressions,
+} from "./guardrail-fe-ratchet.mjs";
 
 function collectNumericCaps(value, prefix, out) {
   if (typeof value === "number" && Number.isFinite(value)) {
@@ -19,6 +30,24 @@ function collectNumericCaps(value, prefix, out) {
   }
 }
 
+function lazyChunkKey(chunk) {
+  if (!chunk || typeof chunk !== "object") return null;
+  if (typeof chunk.entry === "string") return chunk.entry;
+  if (typeof chunk.group === "string") return chunk.group;
+  return null;
+}
+
+export function extractLazyChunkEntries(json) {
+  const entries = new Set();
+  const list = json?.bundle?.lazyFeatureChunks;
+  if (!Array.isArray(list)) return entries;
+  for (const chunk of list) {
+    const key = lazyChunkKey(chunk);
+    if (key) entries.add(key);
+  }
+  return entries;
+}
+
 export function extractBudgetCaps(json) {
   if (!json || typeof json !== "object") return {};
   const caps = {};
@@ -26,13 +55,14 @@ export function extractBudgetCaps(json) {
     for (const [key, value] of Object.entries(json.bundle)) {
       if (key === "lazyFeatureChunks" && Array.isArray(value)) {
         for (const chunk of value) {
-          if (!chunk || typeof chunk.entry !== "string") continue;
+          const id = lazyChunkKey(chunk);
+          if (!id) continue;
           if (typeof chunk.maxGzipBytes === "number") {
-            caps[`bundle.lazyFeatureChunks[${chunk.entry}].maxGzipBytes`] =
+            caps[`bundle.lazyFeatureChunks[${id}].maxGzipBytes`] =
               chunk.maxGzipBytes;
           }
           if (typeof chunk.maxCssGzipBytes === "number") {
-            caps[`bundle.lazyFeatureChunks[${chunk.entry}].maxCssGzipBytes`] =
+            caps[`bundle.lazyFeatureChunks[${id}].maxCssGzipBytes`] =
               chunk.maxCssGzipBytes;
           }
         }
@@ -61,25 +91,136 @@ export function budgetCapIncreases(baseJson, headJson) {
   if (!baseJson || !headJson) return [];
   const base = extractBudgetCaps(baseJson);
   const head = extractBudgetCaps(headJson);
+  const baseLazy = extractLazyChunkEntries(baseJson);
+  const headLazy = extractLazyChunkEntries(headJson);
+  const removedLazy = new Set();
   const issues = [];
+
   for (const [name, baseValue] of Object.entries(base)) {
     const headValue = head[name];
-    if (typeof headValue === "number" && headValue > baseValue) {
+    if (typeof headValue === "number") {
+      if (headValue > baseValue) {
+        issues.push(
+          `docs/performance/budgets.json: ${name} grew ${baseValue} -> ${headValue} (+${headValue - baseValue})`,
+        );
+      }
+      continue;
+    }
+    const lazyMatch = /^bundle\.lazyFeatureChunks\[(.+)\]\.[^.]+$/u.exec(name);
+    if (
+      lazyMatch &&
+      baseLazy.has(lazyMatch[1]) &&
+      !headLazy.has(lazyMatch[1])
+    ) {
+      removedLazy.add(lazyMatch[1]);
+      continue;
+    }
+    issues.push(
+      `docs/performance/budgets.json: ${name} cap was removed (was ${baseValue})`,
+    );
+  }
+
+  for (const entry of baseLazy) {
+    if (!headLazy.has(entry) || removedLazy.has(entry)) {
       issues.push(
-        `docs/performance/budgets.json: ${name} grew ${baseValue} -> ${headValue} (+${headValue - baseValue})`,
+        `docs/performance/budgets.json: bundle.lazyFeatureChunks entry "${entry}" was removed`,
+      );
+    }
+  }
+  for (const entry of headLazy) {
+    if (!baseLazy.has(entry)) {
+      issues.push(
+        `docs/performance/budgets.json: bundle.lazyFeatureChunks entry "${entry}" was added (lowers core total)`,
       );
     }
   }
   return issues;
 }
 
-function propertyNameText(node) {
-  if (ts.isIdentifier(node) || ts.isStringLiteral(node)) return node.text;
-  return null;
+function extractMatcherSide(node, sf) {
+  const expr = unwrapParens(node);
+  if (!expr || !ts.isObjectLiteralExpression(expr)) {
+    return {
+      path: null,
+      pathNot: null,
+      dependencyTypesNot: null,
+      otherProps: new Map(),
+      opaque: expr ? normalizeNodeText(expr, sf) : null,
+    };
+  }
+  let pathSpec = null;
+  let pathNotSpec = null;
+  let depTypesNotSpec = null;
+  const otherProps = new Map();
+  for (const prop of expr.properties) {
+    if (!ts.isPropertyAssignment(prop)) {
+      otherProps.set(
+        `__spread_${otherProps.size}`,
+        normalizeNodeText(prop, sf),
+      );
+      continue;
+    }
+    const key = propertyNameText(prop.name);
+    if (!key) continue;
+    if (key === "path") {
+      pathSpec = extractStaticStrings(prop.initializer);
+    } else if (key === "pathNot") {
+      pathNotSpec = extractStaticStrings(prop.initializer);
+    } else if (key === "dependencyTypesNot") {
+      depTypesNotSpec = extractStaticStrings(prop.initializer);
+    } else {
+      otherProps.set(key, normalizeNodeText(prop.initializer, sf));
+    }
+  }
+  return {
+    path: pathSpec,
+    pathNot: pathNotSpec,
+    dependencyTypesNot: depTypesNotSpec,
+    otherProps,
+    opaque: null,
+  };
 }
 
-export function extractDepcruiseRuleSeverities(source) {
-  if (typeof source !== "string") return new Map();
+function extractOptionPatternSpec(node, sf) {
+  const expr = unwrapParens(node);
+  if (!expr) return null;
+  if (ts.isObjectLiteralExpression(expr)) {
+    let pathSpec = null;
+    const extra = new Map();
+    for (const prop of expr.properties) {
+      if (!ts.isPropertyAssignment(prop))
+        return { static: false, raw: normalizeNodeText(expr, sf) };
+      const key = propertyNameText(prop.name);
+      if (key === "path") {
+        pathSpec = extractStaticStrings(prop.initializer);
+      } else if (key) {
+        extra.set(key, normalizeNodeText(prop.initializer, sf));
+      }
+    }
+    if (!pathSpec || !pathSpec.static || extra.size > 0) {
+      return { static: false, raw: normalizeNodeText(expr, sf) };
+    }
+    return {
+      static: true,
+      values: pathSpec.values,
+      raw: normalizeNodeText(expr, sf),
+    };
+  }
+  const direct = extractStaticStrings(expr);
+  if (direct.static) {
+    return {
+      static: true,
+      values: direct.values,
+      raw: normalizeNodeText(expr, sf),
+    };
+  }
+  return { static: false, raw: normalizeNodeText(expr, sf) };
+}
+
+function extractDepcruiseConfig(source) {
+  if (typeof source !== "string") {
+    return { rules: new Map(), exclude: null, doNotFollow: null };
+  }
   const sf = ts.createSourceFile(
     ".dependency-cruiser.cjs",
     source,
@@ -87,6 +228,8 @@ export function extractDepcruiseRuleSeverities(source) {
     true,
   );
   const rules = new Map();
+  let exclude = null;
+  let doNotFollow = null;
   function visit(node) {
     if (
       ts.isPropertyAssignment(node) &&
@@ -97,6 +240,8 @@ export function extractDepcruiseRuleSeverities(source) {
         if (!ts.isObjectLiteralExpression(el)) continue;
         let name = null;
         let severity = null;
+        let from = null;
+        let to = null;
         for (const prop of el.properties) {
           if (!ts.isPropertyAssignment(prop)) continue;
           const key = propertyNameText(prop.name);
@@ -107,31 +252,167 @@ export function extractDepcruiseRuleSeverities(source) {
             ts.isStringLiteral(prop.initializer)
           ) {
             severity = prop.initializer.text;
+          } else if (key === "from") {
+            from = extractMatcherSide(prop.initializer, sf);
+          } else if (key === "to") {
+            to = extractMatcherSide(prop.initializer, sf);
           }
         }
-        if (name) rules.set(name, severity ?? "warn");
+        if (name) {
+          rules.set(name, { severity: severity ?? "warn", from, to });
+        }
+      }
+    } else if (
+      ts.isPropertyAssignment(node) &&
+      propertyNameText(node.name) === "options" &&
+      ts.isObjectLiteralExpression(node.initializer)
+    ) {
+      for (const prop of node.initializer.properties) {
+        if (!ts.isPropertyAssignment(prop)) continue;
+        const key = propertyNameText(prop.name);
+        if (key === "exclude") {
+          exclude = extractOptionPatternSpec(prop.initializer, sf);
+        } else if (key === "doNotFollow") {
+          doNotFollow = extractOptionPatternSpec(prop.initializer, sf);
+        }
       }
     }
     ts.forEachChild(node, visit);
   }
   visit(sf);
-  return rules;
+  return { rules, exclude, doNotFollow };
+}
+
+export function extractDepcruiseRuleSeverities(source) {
+  const { rules } = extractDepcruiseConfig(source);
+  const severities = new Map();
+  for (const [name, spec] of rules) {
+    severities.set(name, spec.severity);
+  }
+  return severities;
+}
+
+function compareMatcherSide(ruleName, sideName, baseSide, headSide, issues) {
+  if (!baseSide && !headSide) return;
+  if (baseSide && !headSide) {
+    issues.push(
+      `.dependency-cruiser.cjs: error rule "${ruleName}" removed "${sideName}" matcher`,
+    );
+    return;
+  }
+  if (!baseSide && headSide) {
+    issues.push(
+      `.dependency-cruiser.cjs: error rule "${ruleName}" added "${sideName}" matcher restriction`,
+    );
+    return;
+  }
+  if (baseSide.opaque !== null || headSide.opaque !== null) {
+    if (baseSide.opaque !== headSide.opaque) {
+      issues.push(
+        `.dependency-cruiser.cjs: error rule "${ruleName}" modified ${sideName} matcher`,
+      );
+    }
+    return;
+  }
+  // pathNot: adding/widening exclusions weakens the rule.
+  if (headSide.pathNot) {
+    const baseValues = baseSide.pathNot?.static ? baseSide.pathNot.values : [];
+    const widened =
+      !headSide.pathNot.static ||
+      (baseSide.pathNot && !baseSide.pathNot.static) ||
+      !isRegexPatternSubset(baseValues, headSide.pathNot.values);
+    if (widened) {
+      issues.push(
+        `.dependency-cruiser.cjs: error rule "${ruleName}" widened ${sideName}.pathNot`,
+      );
+    }
+  }
+  // dependencyTypesNot: adding new excluded dependency types weakens the rule.
+  if (headSide.dependencyTypesNot) {
+    if (
+      !headSide.dependencyTypesNot.static ||
+      (baseSide.dependencyTypesNot && !baseSide.dependencyTypesNot.static)
+    ) {
+      issues.push(
+        `.dependency-cruiser.cjs: error rule "${ruleName}" widened ${sideName}.dependencyTypesNot`,
+      );
+    } else {
+      const baseSet = new Set(baseSide.dependencyTypesNot?.values ?? []);
+      const added = headSide.dependencyTypesNot.values.filter(
+        (item) => !baseSet.has(item),
+      );
+      if (added.length > 0) {
+        issues.push(
+          `.dependency-cruiser.cjs: error rule "${ruleName}" widened ${sideName}.dependencyTypesNot (added ${added.join(", ")})`,
+        );
+      }
+    }
+  }
+  // path: positive scope; narrowing or removing path weakens the rule.
+  if (baseSide.path && !headSide.path) {
+    issues.push(
+      `.dependency-cruiser.cjs: error rule "${ruleName}" removed ${sideName}.path`,
+    );
+  } else if (!baseSide.path && headSide.path) {
+    issues.push(
+      `.dependency-cruiser.cjs: error rule "${ruleName}" narrowed ${sideName}.path`,
+    );
+  } else if (baseSide.path && headSide.path) {
+    const narrowed =
+      !baseSide.path.static ||
+      !headSide.path.static ||
+      !isRegexPatternSubset(headSide.path.values, baseSide.path.values);
+    if (narrowed) {
+      issues.push(
+        `.dependency-cruiser.cjs: error rule "${ruleName}" narrowed ${sideName}.path`,
+      );
+    }
+  }
+  // Any other matcher property change on from/to fails closed.
+  const otherKeys = new Set([
+    ...baseSide.otherProps.keys(),
+    ...headSide.otherProps.keys(),
+  ]);
+  for (const key of otherKeys) {
+    if (baseSide.otherProps.get(key) !== headSide.otherProps.get(key)) {
+      issues.push(
+        `.dependency-cruiser.cjs: error rule "${ruleName}" modified ${sideName}.${key}`,
+      );
+    }
+  }
 }
 
 export function depcruiseRuleRegressions(baseSource, headSource) {
   if (baseSource === null || headSource === null) return [];
-  const base = extractDepcruiseRuleSeverities(baseSource);
-  const head = extractDepcruiseRuleSeverities(headSource);
+  const base = extractDepcruiseConfig(baseSource);
+  const head = extractDepcruiseConfig(headSource);
   const issues = [];
-  for (const [name, severity] of base) {
-    if (severity !== "error") continue;
-    const next = head.get(name);
-    if (!next) {
+  for (const [name, baseRule] of base.rules) {
+    if (baseRule.severity !== "error") continue;
+    const headRule = head.rules.get(name);
+    if (!headRule) {
       issues.push(`.dependency-cruiser.cjs: error rule "${name}" was removed`);
-    } else if (next !== "error") {
+    } else if (headRule.severity !== "error") {
       issues.push(
-        `.dependency-cruiser.cjs: error rule "${name}" was downgraded ("error" -> "${next}")`,
+        `.dependency-cruiser.cjs: error rule "${name}" was downgraded ("error" -> "${headRule.severity}")`,
       );
+    } else {
+      compareMatcherSide(name, "from", baseRule.from, headRule.from, issues);
+      compareMatcherSide(name, "to", baseRule.to, headRule.to, issues);
+    }
+  }
+  for (const [optionName, baseOpt, headOpt] of [
+    ["options.exclude", base.exclude, head.exclude],
+    ["options.doNotFollow", base.doNotFollow, head.doNotFollow],
+  ]) {
+    if (!headOpt) continue;
+    if (baseOpt && baseOpt.raw === headOpt.raw) continue;
+    const widened =
+      !headOpt.static ||
+      (baseOpt && !baseOpt.static) ||
+      !isRegexPatternSubset(baseOpt?.values ?? [], headOpt.values);
+    if (widened) {
+      issues.push(`.dependency-cruiser.cjs: ${optionName} was widened`);
     }
   }
   return issues;

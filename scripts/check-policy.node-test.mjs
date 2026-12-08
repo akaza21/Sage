@@ -139,6 +139,7 @@ test("package resources admit only the pinned Pi bridge bytes", async () => {
 const {
   crateUntypedResultErrors,
   isPureDataModule,
+  rustProductionCapLineCount,
   SMALL_TS_FILE_LINE_THRESHOLD,
   sourceSecurityErrors,
   testDoubleStructErrors,
@@ -1310,4 +1311,44 @@ test("targetDependencyErrors accepts the current workspace manifests", () => {
     ),
   );
   assert.deepEqual(targetDependencyErrors(metadata, readMemberRustSources), []);
+});
+
+test("NEW-0812-1: 400-line production cap strips only strict #[cfg(test)] items and keeps feature-gated code counted", () => {
+  const source = [
+    "pub fn prod_fn() {",
+    "    let x = 1;",
+    "}",
+    '#[cfg(feature = "test-support")]',
+    "pub fn test_support_fn() {",
+    "    let a = 1;",
+    "    let b = 2;",
+    "}",
+    '#[cfg(feature = "fixture")]',
+    "pub fn fixture_fn() {",
+    "    let c = 3;",
+    "}",
+    '#[cfg(any(test, feature = "test-support"))]',
+    "pub fn shared_fn() {",
+    "    let d = 4;",
+    "}",
+    '#[cfg(all(windows, feature = "acp-fixture"))]',
+    "pub fn acp_fixture_fn() {",
+    "    let e = 5;",
+    "}",
+    "#[cfg(test)]",
+    "mod unit_tests {",
+    "    #[test]",
+    "    fn stripped_unit_test() {",
+    "        assert_eq!(1, 1);",
+    "    }",
+    "}",
+    '#[cfg(all(test, feature = "fixture"))]',
+    "fn stripped_test_only_helper() {",
+    "    let f = 6;",
+    "}",
+  ].join("\n");
+
+  // prod_fn (3) + test_support_fn (5) + fixture_fn (4) + shared_fn (4) + acp_fixture_fn (4) = 20 lines.
+  // unit_tests (7 lines) and all(test, feature="fixture") (4 lines) are stripped.
+  assert.equal(rustProductionCapLineCount(source), 20);
 });
