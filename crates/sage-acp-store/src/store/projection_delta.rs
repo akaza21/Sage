@@ -38,7 +38,6 @@ const MAX_DELTA_BYTES: usize = 256 * 1024;
 struct StreamState {
     turn_id: String,
     activity_count: i64,
-    last_updated_at: i64,
     item_revisions: HashMap<String, i64>,
 }
 
@@ -97,29 +96,21 @@ impl ProjectionDeltaTracker {
             .ok()
             .and_then(|mut stmt| stmt.query_row([&turn_id_str], |row| row.get(0)).ok())
             .unwrap_or(0);
-        let previous_same_turn = self
-            .streams
-            .get(&key)
-            .filter(|prev| prev.turn_id == turn_id_str && prev.activity_count == activity_count)
-            .map(|prev| prev.last_updated_at);
+        let same_turn = self.streams.get(&key).is_some_and(|prev| {
+            prev.turn_id == turn_id_str && prev.activity_count == activity_count
+        });
         let current_items = load_item_revisions(
             connection,
             event.project_id.as_str(),
             event.chat_id.as_str(),
             event.session_id.as_str(),
             &turn_id_str,
-            previous_same_turn,
         )
         .ok()?;
-        let max_updated = current_items
-            .iter()
-            .map(|(_, _, _, updated_at)| *updated_at)
-            .max()
-            .unwrap_or(previous_same_turn.unwrap_or(0));
 
-        if previous_same_turn.is_none() {
+        if !same_turn {
             let mut next_revisions = HashMap::with_capacity(current_items.len());
-            for (id, rev, _, _) in &current_items {
+            for (id, rev, _) in &current_items {
                 next_revisions.insert(id.clone(), *rev);
             }
             if self.streams.len() >= MAX_TRACKED_STREAMS && !self.streams.contains_key(&key) {
@@ -130,7 +121,6 @@ impl ProjectionDeltaTracker {
                 StreamState {
                     turn_id: turn_id_str,
                     activity_count,
-                    last_updated_at: max_updated,
                     item_revisions: next_revisions,
                 },
             );
@@ -138,10 +128,9 @@ impl ProjectionDeltaTracker {
         }
 
         let state = self.streams.get_mut(&key).expect("same_turn implies Some");
-        state.last_updated_at = state.last_updated_at.max(max_updated);
         let mut changed_ids = Vec::new();
         let mut ineligible_or_overflow = false;
-        for (id, rev, kind, _) in &current_items {
+        for (id, rev, kind) in &current_items {
             if state.item_revisions.get(id).copied() == Some(*rev) {
                 continue;
             }
@@ -156,9 +145,6 @@ impl ProjectionDeltaTracker {
             changed_ids.push(id.clone());
         }
         if ineligible_or_overflow || changed_ids.is_empty() {
-            if changed_ids.is_empty() {
-                self.streams.remove(&key);
-            }
             return None;
         }
 
@@ -207,36 +193,18 @@ fn load_item_revisions(
     chat_id: &str,
     session_id: &str,
     turn_id: &str,
-    since_updated_at: Option<i64>,
-) -> Result<Vec<(String, i64, String, i64)>, StoreError> {
+) -> Result<Vec<(String, i64, String)>, StoreError> {
+    let mut statement = connection.prepare_cached(
+        "SELECT id, revision, kind FROM items
+         WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND turn_id=?4 AND origin='primary'
+         ORDER BY ordinal ASC, id ASC",
+    )?;
+    let rows = statement.query_map(params![project_id, chat_id, session_id, turn_id], |row| {
+        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+    })?;
     let mut result = Vec::new();
-    if let Some(since) = since_updated_at {
-        let mut statement = connection.prepare_cached(
-            "SELECT id, revision, kind, updated_at FROM items
-             WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND turn_id=?4
-               AND origin='primary' AND updated_at>=?5
-             ORDER BY ordinal ASC, id ASC",
-        )?;
-        let rows = statement.query_map(
-            params![project_id, chat_id, session_id, turn_id, since],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-        )?;
-        for row in rows {
-            result.push(row?);
-        }
-    } else {
-        let mut statement = connection.prepare_cached(
-            "SELECT id, revision, kind, updated_at FROM items
-             WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND turn_id=?4 AND origin='primary'
-             ORDER BY ordinal ASC, id ASC",
-        )?;
-        let rows = statement
-            .query_map(params![project_id, chat_id, session_id, turn_id], |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
-            })?;
-        for row in rows {
-            result.push(row?);
-        }
+    for row in rows {
+        result.push(row?);
     }
     Ok(result)
 }

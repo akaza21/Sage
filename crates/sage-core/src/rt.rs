@@ -14,9 +14,8 @@ fn runtime() -> &'static Runtime {
     RUNTIME.get_or_init(|| {
         Builder::new_multi_thread()
             .worker_threads(4)
-            .max_blocking_threads(16)
+            .max_blocking_threads(128)
             .thread_keep_alive(Duration::from_secs(5))
-            .thread_stack_size(1024 * 1024)
             .enable_all()
             .build()
             .expect("Tokio runtime")

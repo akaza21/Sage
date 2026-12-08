@@ -227,7 +227,11 @@ impl MessagePipe for Pipe {
             return Ok(None);
         }
         self.idle_ms = 10;
-        let pending = (left_in_message as usize).max(available as usize);
+        let pending = if left_in_message > 0 {
+            left_in_message as usize
+        } else {
+            available as usize
+        };
         if pending > maximum {
             return Err(BrowserMcpError::Capacity);
         }

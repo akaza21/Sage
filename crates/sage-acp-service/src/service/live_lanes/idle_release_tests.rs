@@ -51,8 +51,8 @@ fn under_memory_pressure_uses_tighter_idle_limits() {
     };
     let s = Duration::from_secs;
     assert!(!view.due_with(&chat("hidden"), start, start + s(10), PRESSURE_IDLE_LIMITS));
-    assert!(!view.due_with(&chat("hidden"), start, start + s(24), PRESSURE_IDLE_LIMITS));
-    assert!(view.due_with(&chat("hidden"), start, start + s(25), PRESSURE_IDLE_LIMITS));
-    assert!(!view.due_with(&chat("shown"), start, start + s(59), PRESSURE_IDLE_LIMITS));
-    assert!(view.due_with(&chat("shown"), start, start + s(60), PRESSURE_IDLE_LIMITS));
+    assert!(!view.due_with(&chat("hidden"), start, start + s(39), PRESSURE_IDLE_LIMITS));
+    assert!(view.due_with(&chat("hidden"), start, start + s(40), PRESSURE_IDLE_LIMITS));
+    assert!(!view.due_with(&chat("shown"), start, start + s(179), PRESSURE_IDLE_LIMITS));
+    assert!(view.due_with(&chat("shown"), start, start + s(180), PRESSURE_IDLE_LIMITS));
 }

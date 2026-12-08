@@ -11,7 +11,7 @@ use crate::state::AppState;
 const HEAP_COMPACT_COOLDOWN: Duration = Duration::from_secs(60);
 const PATH_INDEX_IDLE_EVICT: Duration = Duration::from_secs(120);
 #[cfg(any(windows, target_os = "linux"))]
-const LOW_AVAIL_RAM_BYTES: u64 = 1_536 * 1024 * 1024;
+const LOW_AVAIL_RAM_BYTES: u64 = 768 * 1024 * 1024;
 #[cfg(windows)]
 const SMALL_HOST_RAM_BYTES: u64 = 9 * 1024 * 1024 * 1024;
 
@@ -28,8 +28,8 @@ pub(crate) fn is_under_memory_pressure() -> bool {
             return false;
         }
         status.ullAvailPhys < LOW_AVAIL_RAM_BYTES
-            || status.dwMemoryLoad >= 85
-            || (status.ullTotalPhys <= SMALL_HOST_RAM_BYTES && status.dwMemoryLoad >= 78)
+            || status.dwMemoryLoad >= 92
+            || (status.ullTotalPhys <= SMALL_HOST_RAM_BYTES && status.dwMemoryLoad >= 88)
     }
     #[cfg(target_os = "linux")]
     {
@@ -200,7 +200,7 @@ mod native {
     use std::{cell::RefCell, collections::BTreeMap};
 
     use tauri::{AppHandle, Manager, Webview, WindowEvent};
-    use tracing::{debug, info, warn};
+    use tracing::{debug, warn};
     use webview2_com::{
         Microsoft::Web::WebView2::Win32::{
             COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
@@ -228,9 +228,15 @@ mod native {
                 return;
             }
         };
-        if let Some(target) = created_webview_target(minimized) {
+        if let Some(target) = created_webview_target(minimized)
+            && webview.label() == label
+        {
             LAST_TARGETS.with_borrow_mut(|targets| targets.insert(label.to_owned(), target));
-            apply_memory_target(&webview, label, target, webview.label() == label);
+            let allow_suspend = !window
+                .app_handle()
+                .try_state::<crate::state::AppState>()
+                .is_some_and(|state| state.acp.has_active_lanes());
+            apply_memory_target(&webview, label, target, allow_suspend);
             schedule_idle_memory_reclaim(window.app_handle(), true, true);
         }
     }
@@ -262,26 +268,28 @@ mod native {
             targets.insert(label.to_owned(), target);
             Some(target)
         });
+        if !minimized
+            && target.is_none()
+            && let Some(main_webview) = app.get_webview(label)
+        {
+            ensure_main_visible_and_resumed(&main_webview);
+        }
         if let Some(target) = target {
-            let mut applied_main = false;
-            if let Some(main_webview) = app.get_webview(label) {
-                apply_memory_target(&main_webview, label, target, true);
-                applied_main = true;
-            }
-            for webview in window.webviews() {
-                let is_main = webview.label() == label;
-                if is_main && applied_main {
-                    continue;
-                }
-                if target == MemoryTarget::Normal && !is_main {
-                    continue;
-                }
-                apply_memory_target(&webview, label, target, is_main);
-            }
-            info!(
+            let allow_suspend = target == MemoryTarget::Low
+                && !app
+                    .try_state::<crate::state::AppState>()
+                    .is_some_and(|state| state.acp.has_active_lanes());
+            let applied_main = if let Some(main_webview) = app.get_webview(label) {
+                apply_memory_target(&main_webview, label, target, allow_suspend);
+                true
+            } else {
+                false
+            };
+            debug!(
                 window = label,
                 ?target,
                 applied_main,
+                allow_suspend,
                 "window memory target updated"
             );
             sage_acp_core::visibility::set_window_minimized(target == MemoryTarget::Low);
@@ -299,11 +307,26 @@ mod native {
         });
     }
 
+    fn ensure_main_visible_and_resumed(webview: &Webview) {
+        let _ = webview.with_webview(|platform| {
+            let controller = platform.controller();
+            // SAFETY: `with_webview` runs this closure on the GUI STA thread that owns `controller`.
+            unsafe {
+                let _ = controller.SetIsVisible(true);
+                if let Ok(core) = controller.CoreWebView2()
+                    && let Ok(core3) = core.cast::<ICoreWebView2_3>()
+                {
+                    let _ = core3.Resume();
+                }
+            }
+        });
+    }
+
     fn apply_memory_target(
         webview: &Webview,
         window_label: &str,
         target: MemoryTarget,
-        toggle_visibility_and_suspend: bool,
+        allow_suspend: bool,
     ) {
         let label = webview.label().to_owned();
         let callback_window_label = window_label.to_owned();
@@ -322,7 +345,7 @@ mod native {
                     return;
                 }
             };
-            if toggle_visibility_and_suspend && target == MemoryTarget::Normal {
+            if target == MemoryTarget::Normal {
                 // SAFETY: `controller` and `core` are live COM interfaces on the GUI STA thread.
                 unsafe {
                     let _ = controller.SetIsVisible(true);
@@ -348,16 +371,17 @@ mod native {
             } else {
                 debug!(webview = label, "WebView2 runtime lacks memory targets");
             }
-            if toggle_visibility_and_suspend && target == MemoryTarget::Low {
+            if target == MemoryTarget::Low {
                 let suspend_label = label.clone();
                 // SAFETY: `controller` and `core` are live COM interfaces on the GUI STA thread;
-                // setting invisible before TrySuspend stops compositor/timer ticks while minimized.
+                // setting invisible stops compositor/timer ticks while minimized, and TrySuspend only
+                // runs when no live ACP lane can emit IPC events into the browser queue.
                 unsafe {
                     let _ = controller.SetIsVisible(false);
-                    if let Ok(core3) = core.cast::<ICoreWebView2_3>() {
+                    if allow_suspend && let Ok(core3) = core.cast::<ICoreWebView2_3>() {
                         let handler =
                             TrySuspendCompletedHandler::create(Box::new(move |hr, ok| {
-                                info!(
+                                debug!(
                                     webview = suspend_label,
                                     ok,
                                     hr = ?hr,

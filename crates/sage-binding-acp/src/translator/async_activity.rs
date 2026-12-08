@@ -189,10 +189,7 @@ impl StandardAcpTranslator {
             &["label", "title", "description", "summary", "name"],
         );
         let raw_command = first_str(update, &["command", "commandLine", "command_line", "cmd"]);
-        let raw_progress = first_str(
-            update,
-            &["progress", "message", "summary", "output", "error"],
-        );
+        let raw_progress = first_str(update, &["progress", "message", "output", "error"]);
 
         let existing = self.async_activity.tasks.get(raw_id).cloned();
         let label = raw_label
@@ -267,6 +264,8 @@ impl StandardAcpTranslator {
         let raw_model = first_str(update, &["model", "Model"]);
         let raw_progress = first_str(update, &["progress", "summary", "error"]);
 
+        let known_before = self.async_activity.subagent_aliases.contains_key(raw_id)
+            || self.structural.collaborations.tracks.contains_key(raw_id);
         let track_key = self
             .async_activity
             .subagent_aliases
@@ -280,18 +279,29 @@ impl StandardAcpTranslator {
                     .then(|| raw_id.to_owned())
             })
             .or_else(|| {
-                self.structural
+                let mut unclaimed = self
+                    .structural
                     .collaborations
                     .tracks
                     .iter()
-                    .find(|(_, track)| track.async_launched)
-                    .map(|(id, _)| id.clone())
+                    .filter(|(id, track)| {
+                        track.async_launched
+                            && !self
+                                .async_activity
+                                .subagent_aliases
+                                .values()
+                                .any(|mapped| mapped == *id)
+                    })
+                    .map(|(id, _)| id.clone());
+                let first = unclaimed.next()?;
+                unclaimed.next().is_none().then_some(first)
             })
             .unwrap_or_else(|| raw_id.to_owned());
-        if track_key != raw_id {
-            self.async_activity
-                .remember_subagent_alias(raw_id.to_owned(), track_key.clone());
+        if self.terminal.is_some() && !known_before {
+            return Ok(vec![AdapterEvent::Absorbed]);
         }
+        self.async_activity
+            .remember_subagent_alias(raw_id.to_owned(), track_key.clone());
 
         let Some(external_id) = clipped_required::<512>("externalItemId", &track_key) else {
             return Ok(vec![AdapterEvent::Absorbed]);
@@ -303,6 +313,17 @@ impl StandardAcpTranslator {
         let next_tool_state = tool_state_for_activity(state);
         let message = raw_prompt.and_then(|s| normalized_label_text::<16384>("message", s).ok());
         let model = raw_model.and_then(|s| normalized_label_text::<256>("model", s).ok());
+        let track_exists = self
+            .structural
+            .collaborations
+            .tracks
+            .contains_key(&track_key);
+        if !track_exists
+            && self.structural.collaborations.tracks.len() >= MAX_TRACKED_ASYNC
+            && let Some(oldest) = self.structural.collaborations.tracks.keys().next().cloned()
+        {
+            self.structural.collaborations.tracks.remove(&oldest);
+        }
         let track = {
             let entry = self
                 .structural
@@ -537,5 +558,58 @@ mod tests {
                 if a.kind.as_str() == "focus"
                 && a.label.as_str() == "Auditing ACP async tasks"
         )));
+    }
+
+    #[test]
+    fn concurrent_subagents_do_not_alias_onto_first_track() {
+        let profile = profile_for("antigravity").expect("antigravity profile");
+        let mut tr = StandardAcpTranslator::new(profile, "sess-1").unwrap();
+        tr.begin_prompt("req-1").unwrap();
+
+        let first = tr
+            .translate_notification_value(
+                json!({
+                    "method": "session/update",
+                    "params": {
+                        "sessionId": "sess-1",
+                        "update": {
+                            "sessionUpdate": "subagent_spawned",
+                            "subagentId": "sub-a",
+                            "role": "Auditor A"
+                        }
+                    }
+                }),
+                &DummyMapper,
+            )
+            .unwrap();
+        let second = tr
+            .translate_notification_value(
+                json!({
+                    "method": "session/update",
+                    "params": {
+                        "sessionId": "sess-1",
+                        "update": {
+                            "sessionUpdate": "subagent_spawned",
+                            "subagentId": "sub-b",
+                            "role": "Auditor B"
+                        }
+                    }
+                }),
+                &DummyMapper,
+            )
+            .unwrap();
+        let first_id = first.iter().find_map(|e| match e {
+            AdapterEvent::Session(SessionScopedEvent::Activity(a)) => {
+                Some(a.id.as_str().to_owned())
+            }
+            _ => None,
+        });
+        let second_id = second.iter().find_map(|e| match e {
+            AdapterEvent::Session(SessionScopedEvent::Activity(a)) => {
+                Some(a.id.as_str().to_owned())
+            }
+            _ => None,
+        });
+        assert_ne!(first_id, second_id);
     }
 }

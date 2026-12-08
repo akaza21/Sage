@@ -89,11 +89,10 @@ impl StandardAcpRuntime {
             }
             if let Some(focus) = value["params"]["update"]
                 .get("focus")
-                .or_else(|| value["params"]["update"].get("status"))
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|text| !text.is_empty())
-                && let Ok(events) = super::super::super::translator::focus_activity_event(
+                && let Ok(events) = crate::translator::focus_activity_event(
                     focus,
                     sage_acp_protocol::intent::session_event::SessionActivityState::Running,
                 )

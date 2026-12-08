@@ -195,7 +195,7 @@ export function mermaidPrunePlugin(): Plugin {
       if (!id.startsWith(MERMAID_STUB_PREFIX)) return;
       const kind = id.slice(MERMAID_STUB_PREFIX.length);
       if (kind === "katex") {
-        return "export default { renderToString: (s) => s };";
+        return 'const E={"&":"&amp;","<":"&lt;",">":"&gt;","\\"":"&quot;","\'":"&#39;"};export default{renderToString:(s)=>String(s).replace(/[&<>"\']/g,(c)=>E[c])};';
       }
       if (kind === "layout") {
         if (dagreChunkPath) {

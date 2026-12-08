@@ -15,7 +15,9 @@ use super::diffs::DiffStore;
 use super::{SdkTranslator, TurnIds, map_locations};
 use sage_acp_core::ReplyStream;
 use sage_acp_core::{AdapterEvent, AdapterRuntimeError, ResourceMapper, sanitize_command_summary};
-use sage_acp_core::{normalized_label_text, sanitized_command_output, sanitized_content_output};
+use sage_acp_core::{
+    normalized_label_text, normalized_text, sanitized_command_output, sanitized_content_output,
+};
 
 #[derive(Debug)]
 struct ChildTool {
@@ -83,7 +85,8 @@ impl SdkTranslator {
                 }
                 let mut stream = ReplyStream::new(&text);
                 let shown = stream.finished();
-                let safe = SafeText::new("text", shown).map_err(|_| AdapterRuntimeError::Frame)?;
+                let safe = normalized_text::<262_144>("text", &shown)
+                    .map_err(|_| AdapterRuntimeError::Frame)?;
                 out.push(child_live(
                     &key,
                     &item_id,
@@ -99,8 +102,8 @@ impl SdkTranslator {
                 }
                 let mut stream = ReplyStream::new(&text);
                 let shown = stream.finished();
-                let safe =
-                    SafeText::new("thought", shown).map_err(|_| AdapterRuntimeError::Frame)?;
+                let safe = normalized_text::<262_144>("thought", &shown)
+                    .map_err(|_| AdapterRuntimeError::Frame)?;
                 out.push(child_live(
                     &key,
                     &item_id,

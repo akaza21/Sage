@@ -14,8 +14,8 @@ use crate::service::background_terminals::TerminalsError;
 
 const HIDDEN_IDLE: Duration = Duration::from_secs(2 * 60);
 const SHOWN_IDLE: Duration = Duration::from_secs(5 * 60);
-const PRESSURE_HIDDEN_IDLE: Duration = Duration::from_secs(15);
-const PRESSURE_SHOWN_IDLE: Duration = Duration::from_secs(60);
+const PRESSURE_HIDDEN_IDLE: Duration = Duration::from_secs(30);
+const PRESSURE_SHOWN_IDLE: Duration = Duration::from_secs(3 * 60);
 
 #[derive(Clone, Copy)]
 struct IdleLimits {

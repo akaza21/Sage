@@ -199,10 +199,12 @@ export function ChatMarkdown({
     if (!hasPrUrl) return;
     let off: (() => void) | undefined;
     let live = true;
-    void import("../../../../shared/state/overviewStore").then((m) => {
-      if (live)
-        off = m.subscribePrLookup((fn) => live && setLookupPr(() => fn));
-    });
+    void import("../../../../shared/state/overviewStore")
+      .then((m) => {
+        if (live)
+          off = m.subscribePrLookup((fn) => live && setLookupPr(() => fn));
+      })
+      .catch(() => undefined);
     return () => {
       live = false;
       off?.();

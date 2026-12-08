@@ -54,12 +54,16 @@ export function writeCachedDiff(
   }
 }
 
-export function clearChangesFileDiffCacheForTest(): void {
+function clearChangesFileDiffCache(): void {
   diffCache.clear();
   diffCacheBytes = 0;
 }
 
-onHiddenReclaim(clearChangesFileDiffCacheForTest);
+export function clearChangesFileDiffCacheForTest(): void {
+  clearChangesFileDiffCache();
+}
+
+onHiddenReclaim(clearChangesFileDiffCache);
 
 const emptySubscribe = () => () => {};
 

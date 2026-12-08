@@ -62,15 +62,14 @@ pub(super) fn build_main_window(
     let main_window = main_window.additional_browser_args(
         "--disable-gpu \
          --num-raster-threads=1 \
-         --disable-features=msSmartScreenProtection,Translate,OptimizationHints,MediaRouter,AutofillServerCommunication,BackForwardCache,PaintHolding \
+         --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,OptimizationHints,MediaRouter,AutofillServerCommunication,BackForwardCache,PaintHolding \
          --disable-background-networking \
          --disable-component-update \
          --disable-domain-reliability \
          --disable-sync \
          --metrics-recording-only \
          --no-pings \
-         --renderer-process-limit=1 \
-         --js-flags=\"--optimize-for-size --max-old-space-size=320\"",
+         --js-flags=\"--max-old-space-size=320\"",
     );
     #[cfg(windows)]
     let main_window = if main_window_config.decorations {

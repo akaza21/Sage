@@ -14,7 +14,16 @@ import {
 import { useAgentRailStatus } from "./useAgentRailStatus";
 import { chatTab } from "../../test/__tests__/factories";
 
-vi.mock("../../ports/desktopRuntime", () => ({ isTauriRuntime: () => true }));
+const nativeListeners = new Map<string, (e: { payload: unknown }) => void>();
+vi.mock("../../ports/desktopRuntime", () => ({
+  isTauriRuntime: () => true,
+  listenNative: async (name: string, cb: (e: { payload: unknown }) => void) => {
+    nativeListeners.set(name, cb);
+    return () => {
+      nativeListeners.delete(name);
+    };
+  },
+}));
 const initial = useWorkbenchStore.getState();
 afterEach(() => {
   vi.useRealTimers();
@@ -286,4 +295,87 @@ it("does not drop overflow events or keep polling after a rescan's tabs disappea
   await act(async () => vi.advanceTimersByTimeAsync(20000));
   expect(vi.getTimerCount()).toBe(0);
   second.unmount();
+});
+
+it("skips rail refreshes for streaming deltas while working, then refreshes on turn completion", async () => {
+  vi.useFakeTimers();
+  seed();
+  let emitChange!: (event: AcpProjectionChangedEvent) => void;
+  vi.spyOn(acpDesktop, "subscribeProjectionChanges").mockImplementation(
+    async (cb) => {
+      emitChange = cb;
+      return () => undefined;
+    },
+  );
+  let currentTurnState: "running" | "completed" = "running";
+  const load = vi
+    .spyOn(acpDesktop, "getChatStatuses")
+    .mockImplementation(async (request) =>
+      request.chatIds.map((chatId) => ({
+        ...status(currentTurnState),
+        chatId,
+      })),
+    );
+  const hook = renderHook(() => useAgentRailStatus(true));
+  await act(async () => {});
+  await act(async () => vi.advanceTimersByTimeAsync(300));
+  expect(load).toHaveBeenCalledTimes(1);
+  expect(useWorkbenchStore.getState().tabs[0].status).toBe("working");
+
+  // Record a delta at rev 5 via the real native delta event edge.
+  const deltaSub = await acpDesktop.subscribeProjectionDeltas(() => undefined);
+  const deltaItem = {
+    id: "item-1",
+    projectId: "project-1",
+    chatId: "chat-1",
+    sessionId: "session-1",
+    turnId: "turn-1",
+    runtimeEpoch: "2",
+    ordinal: 0,
+    origin: "primary",
+    activityId: null,
+    kind: "text",
+    lifecycle: "streaming",
+    toolState: null,
+    revision: "1",
+    createdAt: 1,
+    updatedAt: 2,
+    terminalAt: null,
+    payload: { role: "assistant", text: "streaming..." },
+  };
+  nativeListeners.get("acp-projection-delta-v1")?.({
+    payload: {
+      projectId: "project-1",
+      chatId: "chat-1",
+      sessionId: "session-1",
+      projectionRevision: "5",
+      turnId: "turn-1",
+      items: [deltaItem],
+    },
+  });
+  // Matching rev 5 change while already working -> skipped (no status refetch).
+  const rev5 = {
+    projectId: "project-1",
+    chatId: "chat-1",
+    sessionId: "session-1",
+    projectionRevision: "5",
+  } as AcpProjectionChangedEvent;
+  act(() => emitChange(rev5));
+  await act(async () => vi.advanceTimersByTimeAsync(300));
+  expect(load).toHaveBeenCalledTimes(1);
+
+  // Turn completes at rev 6 with no delta -> rail MUST refresh and leave "working".
+  currentTurnState = "completed";
+  act(() =>
+    emitChange({
+      ...rev5,
+      projectionRevision:
+        "6" as AcpProjectionChangedEvent["projectionRevision"],
+    }),
+  );
+  await act(async () => vi.advanceTimersByTimeAsync(300));
+  expect(load).toHaveBeenCalledTimes(2);
+  expect(useWorkbenchStore.getState().tabs[0].status).toBe("complete");
+  deltaSub();
+  hook.unmount();
 });

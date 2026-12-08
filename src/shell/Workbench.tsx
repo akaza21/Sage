@@ -24,7 +24,6 @@ import { useAgentSettingsState } from "../shared/state/agentSettingsState";
 import { assertFeatureAdaptersRegistered } from "../shared/state/featureAdapters";
 import { isTauriRuntime } from "../ports/nativeInvoke";
 import {
-  bindWindowBlurPause,
   useDocumentVisible,
   useRetainedElement,
   whenIdle,
@@ -67,7 +66,6 @@ import {
 registerWorkbenchSurfaces();
 registerShellWorkbenchSlots();
 assertFeatureAdaptersRegistered();
-bindWindowBlurPause();
 
 const loadAgentWorkbenchBody = () => import("./agent/AgentWorkbenchBody");
 const loadRailStatus = () => import("./navigation/useAgentRailStatus");

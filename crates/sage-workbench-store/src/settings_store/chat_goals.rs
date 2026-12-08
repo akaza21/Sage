@@ -133,6 +133,17 @@ impl SettingsStore {
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if matches!(status, "active" | "paused") {
+            connection
+                .execute(
+                    "UPDATE chat_goals
+                     SET status = 'cancelled',
+                         completed_at_ms = COALESCE(completed_at_ms, ?3)
+                     WHERE chat_id = ?1 AND goal_id != ?2 AND status IN ('active', 'paused')",
+                    params![chat_id, goal_id, record.created_at_ms],
+                )
+                .db()?;
+        }
         connection
             .execute(
                 "INSERT INTO chat_goals (
@@ -143,8 +154,14 @@ impl SettingsStore {
                    objective = excluded.objective,
                    status = excluded.status,
                    iterations = excluded.iterations,
-                   completed_at_ms = COALESCE(excluded.completed_at_ms, chat_goals.completed_at_ms),
-                   last_reason = COALESCE(excluded.last_reason, chat_goals.last_reason)",
+                   completed_at_ms = CASE
+                     WHEN excluded.status IN ('active', 'paused') THEN NULL
+                     ELSE COALESCE(excluded.completed_at_ms, chat_goals.completed_at_ms)
+                   END,
+                   last_reason = CASE
+                     WHEN excluded.status IN ('active', 'paused') THEN NULL
+                     ELSE COALESCE(excluded.last_reason, chat_goals.last_reason)
+                   END",
                 params![
                     chat_id,
                     goal_id,

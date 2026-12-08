@@ -42,40 +42,30 @@ export function useClearOnSuspend(clear: () => void) {
   useEffect(() => clear, [clear]);
 }
 
-function subscribe(notify: () => void) {
+export function subscribeDocumentVisibility(notify: () => void) {
   document.addEventListener("visibilitychange", notify);
   return () => document.removeEventListener("visibilitychange", notify);
 }
 
 export function useDocumentVisible() {
   return useSyncExternalStore(
-    subscribe,
+    subscribeDocumentVisibility,
     () => document.visibilityState !== "hidden",
   );
 }
 
 const reclaimers: (() => void)[] = [];
-export const onHiddenReclaim = (fn: () => void) => reclaimers.push(fn);
+let reclaimBound = false;
+let reclaimTimer: ReturnType<typeof setTimeout> | undefined;
 
-let bound = false;
-export function bindWindowBlurPause(): void {
-  if (bound) return;
-  bound = true;
-  let b: ReturnType<typeof setTimeout> | undefined;
-  let h: ReturnType<typeof setTimeout> | undefined;
-  const ds = document.documentElement.dataset;
-  addEventListener("focus", () => {
-    clearTimeout(b);
-    delete ds.windowBlurred;
-  });
-  addEventListener("blur", () => {
-    clearTimeout(b);
-    b = setTimeout(() => (ds.windowBlurred = "true"), 3_000);
-  });
+export function onHiddenReclaim(fn: () => void): void {
+  reclaimers.push(fn);
+  if (reclaimBound || typeof document === "undefined") return;
+  reclaimBound = true;
   document.addEventListener("visibilitychange", () => {
-    clearTimeout(h);
+    clearTimeout(reclaimTimer);
     if (document.visibilityState === "hidden")
-      h = setTimeout(() => reclaimers.forEach((f) => f()), 60_000);
+      reclaimTimer = setTimeout(() => reclaimers.forEach((f) => f()), 300_000);
   });
 }
 

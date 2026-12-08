@@ -81,8 +81,7 @@ pub(super) enum DeferredIngressState {
 
 pub(super) struct PendingIngress {
     facts: Vec<PendingFact>,
-    deadline_millis: Option<i64>,
-    flush_payload_bytes: usize,
+    first_queued_millis: Option<i64>,
     retained_payload_bytes: usize,
     pending_delta_bytes: usize,
     actual_bytes: usize,
@@ -93,8 +92,7 @@ impl PendingIngress {
     pub(super) fn new() -> Self {
         Self {
             facts: Vec::new(),
-            deadline_millis: None,
-            flush_payload_bytes: FLUSH_PAYLOAD_BYTES,
+            first_queued_millis: None,
             retained_payload_bytes: 0,
             pending_delta_bytes: 0,
             actual_bytes: 0,
@@ -106,15 +104,27 @@ impl PendingIngress {
         self.facts.is_empty()
     }
 
+    fn effective_cadence(&self) -> (i64, usize) {
+        let visible = self
+            .facts
+            .iter()
+            .any(|pending| event_chat_visible(&pending.fact.event));
+        flush_cadence(visible)
+    }
+
     pub(super) fn deadline_millis(&self) -> Option<i64> {
-        self.deadline_millis
+        let first = self.first_queued_millis?;
+        let (interval_millis, _) = self.effective_cadence();
+        Some(first.saturating_add(interval_millis))
     }
 
     pub(super) fn state(&self, now_millis: i64) -> DeferredIngressState {
-        let Some(deadline_millis) = self.deadline_millis else {
+        let Some(first) = self.first_queued_millis else {
             return DeferredIngressState::Empty;
         };
-        if self.pending_delta_bytes >= self.flush_payload_bytes || now_millis >= deadline_millis {
+        let (interval_millis, byte_threshold) = self.effective_cadence();
+        let deadline_millis = first.saturating_add(interval_millis);
+        if self.pending_delta_bytes >= byte_threshold || now_millis >= deadline_millis {
             DeferredIngressState::FlushNeeded {
                 deadline_millis,
                 retained_payload_bytes: self.retained_payload_bytes,
@@ -190,14 +200,8 @@ impl PendingIngress {
             accepted_any = true;
         }
         if accepted_any {
-            let visible = self
-                .facts
-                .last()
-                .is_none_or(|pending| event_chat_visible(&pending.fact.event));
-            let (interval_millis, byte_threshold) = flush_cadence(visible);
-            self.flush_payload_bytes = byte_threshold;
-            if self.deadline_millis.is_none() {
-                self.deadline_millis = Some(now_millis.saturating_add(interval_millis));
+            if self.first_queued_millis.is_none() {
+                self.first_queued_millis = Some(now_millis);
             }
             self.actual_bytes += source_bytes;
         }
@@ -207,7 +211,7 @@ impl PendingIngress {
     pub(super) fn take(&mut self) -> Result<(Vec<DurableAdapterEvent>, usize), AdapterPumpError> {
         let actual_bytes = self.actual_bytes;
         let mut facts = std::mem::take(&mut self.facts);
-        self.deadline_millis = None;
+        self.first_queued_millis = None;
         self.retained_payload_bytes = 0;
         self.pending_delta_bytes = 0;
         self.actual_bytes = 0;
@@ -263,7 +267,7 @@ impl PendingIngress {
 
     pub(super) fn clear(&mut self) {
         self.facts.clear();
-        self.deadline_millis = None;
+        self.first_queued_millis = None;
         self.retained_payload_bytes = 0;
         self.pending_delta_bytes = 0;
         self.actual_bytes = 0;

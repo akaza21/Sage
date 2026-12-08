@@ -80,6 +80,7 @@ impl AppState {
             let mut sweeps =
                 tokio::time::interval_at(tokio::time::Instant::now() + interval, interval);
             sweeps.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            let mut pressure_streak: u8 = 0;
             loop {
                 sweeps.tick().await;
                 let state = app.state::<AppState>();
@@ -90,28 +91,41 @@ impl AppState {
                     .try_state::<crate::voice_input::VoiceInputState>()
                     .is_some_and(|voice| voice.has_worker());
                 if !voice_running && !state.acp.has_active_lanes() {
+                    pressure_streak = 0;
                     continue;
                 }
                 let app = app.clone();
+                let current_streak = pressure_streak;
                 let swept = tauri::async_runtime::spawn_blocking(move || {
                     let now = std::time::Instant::now();
                     if let Some(voice) = app.try_state::<crate::voice_input::VoiceInputState>() {
                         voice.sweep_idle(&app);
                     }
-                    let pressure = crate::window::memory::is_under_memory_pressure();
-                    if pressure {
+                    let raw_pressure = crate::window::memory::is_under_memory_pressure();
+                    let next_streak = if raw_pressure {
+                        current_streak.saturating_add(1)
+                    } else {
+                        0
+                    };
+                    let sustained_pressure = next_streak >= 2;
+                    if sustained_pressure {
                         crate::window::memory::reclaim_on_pressure(&app);
                     }
-                    app.state::<AppState>()
+                    let parked = app
+                        .state::<AppState>()
                         .acp
-                        .release_idle_runtimes_with_pressure(now, pressure)
+                        .release_idle_runtimes_with_pressure(now, sustained_pressure);
+                    (parked, next_streak)
                 })
                 .await;
                 match swept {
-                    Ok(Some(0)) => {}
-                    Ok(Some(parked)) => tracing::info!(parked, "released idle Chats' runtimes"),
+                    Ok((Some(0), next_streak)) => pressure_streak = next_streak,
+                    Ok((Some(parked), next_streak)) => {
+                        pressure_streak = next_streak;
+                        tracing::info!(parked, "released idle Chats' runtimes");
+                    }
                     Err(_) => tracing::warn!("an idle-release sweep failed"),
-                    Ok(None) => break,
+                    Ok((None, _)) => break,
                 }
             }
         });
