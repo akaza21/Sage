@@ -91,8 +91,7 @@ pub(crate) async fn read_chat_image_thumbnail(
             ));
         }
         read_image_thumbnail(
-            &database.connection(),
-            database.image_artifact_root()?,
+            &database,
             &request.project_id,
             &request.chat_id,
             &request.artifact_id,
@@ -120,10 +119,8 @@ pub(crate) async fn remove_chat_image(
                 "image project is not active".into(),
             ));
         }
-        let connection = database.write_connection()?;
         remove_pending_image(
-            &connection,
-            database.image_artifact_root()?,
+            &database,
             &request.project_id,
             &request.chat_id,
             &request.artifact_id,

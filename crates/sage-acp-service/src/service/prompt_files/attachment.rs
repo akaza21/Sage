@@ -45,7 +45,7 @@ pub fn retry_origin(
     chat: &str,
     turn: &str,
 ) -> Result<Option<super::RetryOrigin>, sage_acp_store::StoreError> {
-    let row = sage_acp_store::retry_origin_row(&database.connection(), project, chat, turn)?;
+    let row = sage_acp_store::retry_origin_row(database, project, chat, turn)?;
     Ok(row.map(|(client_intent_id, payload)| super::RetryOrigin {
         client_intent_id,
         attachments: payload.as_deref().and_then(attachment_count),

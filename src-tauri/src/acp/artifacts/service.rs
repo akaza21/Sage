@@ -61,12 +61,10 @@ impl SessionArtifactCapability {
     fn resolve_harness_label(&self, state: &AppState) -> String {
         self.harness_label
             .get_or_init(|| {
-                let binding_id = sage_acp_store::session_binding_id(
-                    &state.database.connection(),
-                    self.session_id.as_str(),
-                )
-                .ok()
-                .flatten();
+                let binding_id =
+                    sage_acp_store::session_binding_id(&state.database, self.session_id.as_str())
+                        .ok()
+                        .flatten();
                 binding_id
                     .as_deref()
                     .map(harness_label_for_binding)

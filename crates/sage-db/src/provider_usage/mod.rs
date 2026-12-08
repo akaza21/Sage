@@ -289,7 +289,7 @@ impl ProviderUsageStore {
         Ok(())
     }
 
-    pub fn backfill_from_sage_connection(
+    pub(crate) fn backfill_from_sage_connection(
         &self,
         sage_conn: &Connection,
         now_ms: i64,

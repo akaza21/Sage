@@ -10,8 +10,15 @@ use std::{
 use rusqlite::Connection;
 use sage_core::error::AppResult;
 
+#[cfg(any(test, feature = "store-sql", feature = "test-support"))]
 const READ_POOL_SIZE: usize = 4;
 
+#[cfg(any(test, feature = "store-sql", feature = "test-support"))]
+use crate::database_guards::ReadConnectionInner;
+#[cfg(any(test, feature = "store-sql", feature = "test-support"))]
+pub use crate::database_guards::{
+    PinnedReader, ReadConnection, SearchReaderGuard, WriteConnection,
+};
 #[cfg(any(feature = "test-support", all(windows, feature = "fixture")))]
 use crate::physical_storage::WalConvergenceReceipt;
 use crate::{
@@ -34,12 +41,13 @@ pub struct DatabaseOptions {
 }
 
 #[derive(Debug)]
-struct ReadPool {
+pub(crate) struct ReadPool {
     idle: Mutex<Vec<Connection>>,
     available: Condvar,
     closed: AtomicBool,
 }
 
+#[cfg(any(test, feature = "store-sql", feature = "test-support"))]
 impl ReadPool {
     fn open(
         path: &Path,
@@ -98,7 +106,7 @@ impl ReadPool {
         idle.pop()
     }
 
-    fn release(&self, connection: Connection) {
+    pub(crate) fn release(&self, connection: Connection) {
         if self.closed.load(Ordering::Acquire) {
             drop(connection);
             return;
@@ -114,7 +122,9 @@ impl ReadPool {
         idle.push(connection);
         self.available.notify_one();
     }
+}
 
+impl ReadPool {
     fn close(&self) {
         self.closed.store(true, Ordering::Release);
         let mut idle = self
@@ -143,6 +153,7 @@ impl Database {
     /// Takes the connection the migration brought up to date (after the
     /// app's crash recovery has run on it), applies the connection settings
     /// and storage limits, and opens the bounded read-only pool and chat search reader.
+    #[cfg(any(test, feature = "store-sql", feature = "test-support"))]
     pub fn open(
         path: &Path,
         connection: Connection,
@@ -254,33 +265,20 @@ impl Database {
     /// A read-only connection holding an open read transaction, so it keeps
     /// seeing the store as it was at this call while writers go on. Cheap: it
     /// only fixes the WAL snapshot. `None` for an in-memory store.
+    #[cfg(any(test, feature = "store-sql", feature = "test-support"))]
     pub fn pinned_reader(&self) -> AppResult<Option<PinnedReader>> {
-        let Some(path) = self.physical_storage.path() else {
-            return Ok(None);
-        };
-        self.live_path_anchor.verify_path(path)?;
-        let reader = Connection::open_with_flags(
-            path,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )
-        .db()?;
-        self.live_path_anchor.verify_path(path)?;
-        // A deferred transaction takes its snapshot at the first read.
-        reader
-            .execute_batch("BEGIN; SELECT count(*) FROM sqlite_schema;")
-            .db()?;
-        Ok(Some(PinnedReader(reader)))
+        Ok(self.open_pinned_connection()?.map(PinnedReader))
     }
 
+    #[cfg(any(test, feature = "store-sql", feature = "test-support"))]
     pub fn connection(&self) -> std::sync::MutexGuard<'_, Connection> {
-        self.connection
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.lock_connection()
     }
 
     /// Borrows a read-only SQLite connection from the bounded read pool so page
     /// loads and status queries never block behind writers. Falls back to the
     /// primary connection for `:memory:` stores or after shutdown.
+    #[cfg(any(test, feature = "store-sql", feature = "test-support"))]
     pub fn read_connection(&self) -> ReadConnection<'_> {
         if let Some(pool) = self.read_pool.as_deref()
             && let Some(connection) = pool.acquire()
@@ -290,9 +288,10 @@ impl Database {
                 connection: Some(connection),
             });
         }
-        ReadConnection(ReadConnectionInner::Fallback(self.connection()))
+        ReadConnection(ReadConnectionInner::Fallback(self.lock_connection()))
     }
 
+    #[cfg(any(test, feature = "store-sql", feature = "test-support"))]
     pub fn try_pooled_read_connection(&self) -> Option<ReadConnection<'_>> {
         let pool = self.read_pool.as_deref()?;
         let connection = pool.try_acquire()?;
@@ -302,6 +301,7 @@ impl Database {
         }))
     }
 
+    #[cfg(any(test, feature = "store-sql", feature = "test-support"))]
     pub fn chat_search_reader(&self) -> AppResult<Option<SearchReaderGuard<'_>>> {
         let Some(reader) = self.search_reader.as_ref() else {
             return Ok(None);
@@ -330,7 +330,7 @@ impl Database {
         }
         if self.physical_storage.path().is_some() {
             self.chat_search_index.checkpoint_and_close();
-            let connection = self.connection();
+            let connection = self.lock_connection();
             let _: (i64, i64, i64) = connection
                 .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
                     Ok((row.get(0)?, row.get(1)?, row.get(2)?))
@@ -356,8 +356,9 @@ impl Database {
         self.physical_storage.recovery_required()
     }
 
+    #[cfg(any(test, feature = "store-sql", feature = "test-support"))]
     pub fn write_connection(&self) -> AppResult<WriteConnection<'_>> {
-        let connection = self.connection();
+        let connection = self.lock_connection();
         self.physical_storage.admit_write(&connection)?;
         Ok(WriteConnection {
             connection,
@@ -367,94 +368,48 @@ impl Database {
 
     #[cfg(any(feature = "test-support", all(windows, feature = "fixture")))]
     pub fn converge_wal_for_observation(&self) -> AppResult<WalConvergenceReceipt> {
-        let connection = self.connection();
+        let connection = self.lock_connection();
         self.physical_storage.converge_for_observation(&connection)
     }
-}
 
-pub struct WriteConnection<'a> {
-    connection: std::sync::MutexGuard<'a, Connection>,
-    physical_storage: &'a PhysicalStorage,
-}
-
-impl std::ops::Deref for WriteConnection<'_> {
-    type Target = Connection;
-
-    fn deref(&self) -> &Self::Target {
-        &self.connection
-    }
-}
-
-impl std::ops::DerefMut for WriteConnection<'_> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.connection
-    }
-}
-
-impl Drop for WriteConnection<'_> {
-    fn drop(&mut self) {
-        self.physical_storage.observe_after_write(&self.connection);
-    }
-}
-
-pub struct PinnedReader(Connection);
-
-impl std::ops::Deref for PinnedReader {
-    type Target = Connection;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-pub struct ReadConnection<'a>(ReadConnectionInner<'a>);
-
-enum ReadConnectionInner<'a> {
-    Pooled {
-        pool: &'a ReadPool,
-        connection: Option<Connection>,
-    },
-    Fallback(std::sync::MutexGuard<'a, Connection>),
-}
-
-impl std::ops::Deref for ReadConnection<'_> {
-    type Target = Connection;
-
-    fn deref(&self) -> &Self::Target {
-        match &self.0 {
-            ReadConnectionInner::Pooled { connection, .. } => {
-                connection.as_ref().expect("pooled connection present")
+    pub fn backfill_provider_usage(&self, now_ms: i64) {
+        let Ok(pinned) = self.open_pinned_connection() else {
+            return;
+        };
+        let guard;
+        let conn = match &pinned {
+            Some(reader) => reader,
+            None => {
+                guard = self.lock_connection();
+                &*guard
             }
-            ReadConnectionInner::Fallback(guard) => guard,
-        }
+        };
+        let _ = self
+            .provider_usage
+            .backfill_from_sage_connection(conn, now_ms);
     }
-}
 
-impl Drop for ReadConnection<'_> {
-    fn drop(&mut self) {
-        if let ReadConnectionInner::Pooled { pool, connection } = &mut self.0
-            && let Some(connection) = connection.take()
-        {
-            pool.release(connection);
-        }
+    fn open_pinned_connection(&self) -> AppResult<Option<Connection>> {
+        let Some(path) = self.physical_storage.path() else {
+            return Ok(None);
+        };
+        self.live_path_anchor.verify_path(path)?;
+        let reader = Connection::open_with_flags(
+            path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .db()?;
+        self.live_path_anchor.verify_path(path)?;
+        reader
+            .execute_batch("BEGIN; SELECT count(*) FROM sqlite_schema;")
+            .db()?;
+        Ok(Some(reader))
     }
-}
 
-pub struct SearchReaderGuard<'a> {
-    connection: std::sync::MutexGuard<'a, Option<Connection>>,
-}
-
-impl std::ops::Deref for SearchReaderGuard<'_> {
-    type Target = Connection;
-
-    fn deref(&self) -> &Self::Target {
-        self.connection.as_ref().expect("search reader present")
-    }
-}
-
-impl std::ops::DerefMut for SearchReaderGuard<'_> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        self.connection.as_mut().expect("search reader present")
+    fn lock_connection(&self) -> std::sync::MutexGuard<'_, Connection> {
+        self.connection
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 

@@ -2,6 +2,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use sage_acp_protocol::contract::SageAgentSessionId;
 use sage_acp_protocol::session_config::{ConfigId, ConfigMutation};
+use sage_core::error::AppResult;
+use sage_db::{database::Database, error::SqliteResultExt};
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -71,10 +73,11 @@ pub fn clear(
 
 /// A row this build cannot read is left out.
 pub fn load(
-    connection: &Connection,
+    database: &Database,
     session: &SageAgentSessionId,
-) -> rusqlite::Result<Option<SessionConfigNotice>> {
-    let row = connection
+) -> AppResult<Option<SessionConfigNotice>> {
+    let row = database
+        .connection()
         .query_row(
             "SELECT config_id,saved,current,reason FROM acp_session_config_notices
              WHERE session_id=?1",
@@ -88,7 +91,8 @@ pub fn load(
                 ))
             },
         )
-        .optional()?;
+        .optional()
+        .db()?;
     Ok(row.and_then(|(config_id, saved, current, reason)| {
         Some(SessionConfigNotice {
             config_id: ConfigId::new("configId", config_id).ok()?,

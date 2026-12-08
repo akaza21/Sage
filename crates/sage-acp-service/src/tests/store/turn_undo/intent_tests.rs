@@ -71,62 +71,68 @@ fn upgrading_a_populated_ledger_seeks_undo_intents_and_recovers_only_the_unsettl
             .unwrap();
         }
         tx.commit().unwrap();
-        ensure_turn_undo_settled(&connection, fixture.project.as_str(), fixture.chat.as_str())
-            .unwrap();
-        start_turn_undo_intent(&mut connection, &command).unwrap();
-        rollback_turn_undo_intent(&mut connection, &command).unwrap();
-        start_turn_undo_intent(&mut connection, &command).unwrap();
-        sage_acp_store::park_session_after_zero_process(
-            &mut connection,
-            sage_acp_store::ParkSessionCommand {
-                project_id: fixture.project.clone(),
-                chat_id: fixture.chat.clone(),
-                session_id: command.session_id.clone(),
-                runtime_epoch: command.runtime_epoch,
-                exit_kind: sage_acp_protocol::contract::RequiredText::new("exitKind", "shutdown")
-                    .unwrap(),
-                now_millis: 60,
-            },
-        )
-        .unwrap();
     }
+    ensure_turn_undo_settled(
+        &fixture.database,
+        fixture.project.as_str(),
+        fixture.chat.as_str(),
+    )
+    .unwrap();
+    start_turn_undo_intent(&fixture.database, &command).unwrap();
+    rollback_turn_undo_intent(&fixture.database, &command).unwrap();
+    start_turn_undo_intent(&fixture.database, &command).unwrap();
+    sage_acp_store::park_session_after_zero_process(
+        &fixture.database,
+        sage_acp_store::ParkSessionCommand {
+            project_id: fixture.project.clone(),
+            chat_id: fixture.chat.clone(),
+            session_id: command.session_id.clone(),
+            runtime_epoch: command.runtime_epoch,
+            exit_kind: sage_acp_protocol::contract::RequiredText::new("exitKind", "shutdown")
+                .unwrap(),
+            now_millis: 60,
+        },
+    )
+    .unwrap();
     let reopened = crate::test_support::open_database(&fixture.root.join("sage.db")).unwrap();
-    let mut connection = reopened.connection();
-    connection.execute_batch("ANALYZE").unwrap();
+    reopened.connection().execute_batch("ANALYZE").unwrap();
     assert!(matches!(
-        ensure_turn_undo_settled(&connection, fixture.project.as_str(), fixture.chat.as_str()),
+        ensure_turn_undo_settled(&reopened, fixture.project.as_str(), fixture.chat.as_str()),
         Err(StoreError::Conflict {
             resource: "unsettledUndo"
         })
     ));
-    assert_fact_seeks(
-        &connection,
-        TURN_UNDO_PENDING_SQL,
-        &[&fixture.project.as_str(), &fixture.chat.as_str()],
-        &[
-            (
-                "s",
-                "idx_session_facts_undo_start",
-                "project_id=? AND chat_id=?",
-            ),
-            ("f", "idx_session_facts_undo_settled", "<expr>=?"),
-        ],
-    );
-    assert_fact_seeks(
-        &connection,
-        TURN_UNDO_RECOVER_PARKED_SQL,
-        &[],
-        &[
-            ("f", "idx_session_facts_undo_recovery", "kind=?"),
-            ("s", "idx_session_facts_undo_settled", "<expr>=?"),
-        ],
-    );
-    assert_eq!(recover_parked_turn_undos(&mut connection, 70).unwrap().0, 1);
-    assert_eq!(recover_parked_turn_undos(&mut connection, 80).unwrap().0, 0);
-    ensure_turn_undo_settled(&connection, fixture.project.as_str(), fixture.chat.as_str()).unwrap();
+    {
+        let mut connection = reopened.connection();
+        assert_fact_seeks(
+            &connection,
+            TURN_UNDO_PENDING_SQL,
+            &[&fixture.project.as_str(), &fixture.chat.as_str()],
+            &[
+                (
+                    "s",
+                    "idx_session_facts_undo_start",
+                    "project_id=? AND chat_id=?",
+                ),
+                ("f", "idx_session_facts_undo_settled", "<expr>=?"),
+            ],
+        );
+        assert_fact_seeks(
+            &connection,
+            TURN_UNDO_RECOVER_PARKED_SQL,
+            &[],
+            &[
+                ("f", "idx_session_facts_undo_recovery", "kind=?"),
+                ("s", "idx_session_facts_undo_settled", "<expr>=?"),
+            ],
+        );
+        assert_eq!(recover_parked_turn_undos(&mut connection, 70).unwrap().0, 1);
+        assert_eq!(recover_parked_turn_undos(&mut connection, 80).unwrap().0, 0);
+    }
+    ensure_turn_undo_settled(&reopened, fixture.project.as_str(), fixture.chat.as_str()).unwrap();
     assert_eq!(fixture.page_turns(), ["turn-1"]);
     let page = sage_acp_store::load_chat_page(
-        &connection,
+        &reopened.connection(),
         fixture.project.clone(),
         fixture.chat.clone(),
         None,

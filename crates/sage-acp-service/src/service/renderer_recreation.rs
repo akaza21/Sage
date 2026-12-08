@@ -2,7 +2,7 @@ use super::AcpService;
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 pub(crate) use sage_acp_store::RendererRecreationNativeSnapshot;
 use sage_acp_store::StoreError;
-use sage_db::database::PinnedReader;
+use sage_acp_store::db::SnapshotPin;
 
 #[derive(Debug, Clone, Copy)]
 pub struct RendererRecreationUsage {
@@ -33,24 +33,19 @@ impl AcpService {
 
     pub fn renderer_recreation_snapshot_on(
         &self,
-        pinned: Option<&PinnedReader>,
+        pinned: Option<&SnapshotPin>,
         project_id: &SageProjectId,
         chat_id: &SageChatId,
         usage: RendererRecreationUsage,
     ) -> Result<RendererRecreationNativeSnapshot, StoreError> {
-        let capture = |connection: &_| {
-            RendererRecreationNativeSnapshot::capture(
-                connection,
-                project_id,
-                chat_id,
-                usage.runtime_slot_active,
-                usage.live_trees,
-                usage.live_descendants,
-            )
-        };
-        match pinned {
-            Some(reader) => capture(&**reader),
-            None => capture(&*self.database.connection()),
-        }
+        RendererRecreationNativeSnapshot::capture(
+            &self.database,
+            pinned,
+            project_id,
+            chat_id,
+            usage.runtime_slot_active,
+            usage.live_trees,
+            usage.live_descendants,
+        )
     }
 }

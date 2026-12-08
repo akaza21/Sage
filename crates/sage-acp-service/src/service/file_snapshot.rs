@@ -43,10 +43,7 @@ fn read_snapshot(
     expected_revision: sage_acp_protocol::contract::ProjectionRevision,
     diff_ref: &DiffRef,
 ) -> Result<SnapshotData, SnapshotReadError> {
-    let connection = database.connection();
-    sage_acp_store::verify_diff_snapshot_owner(&connection, expected_revision, diff_ref)?;
-    let roots = sage_acp_store::snapshot_project_roots(&connection, project_id)?;
-    sage_acp_store::read_snapshot(&connection, diff_ref, &roots)
+    sage_acp_store::read_file_snapshot(database, project_id, expected_revision, diff_ref, None)
 }
 
 #[cfg(test)]
@@ -55,7 +52,6 @@ mod tests {
 
     use super::*;
     use sage_acp_protocol::page_admission::PageReadAdmission;
-    use sage_acp_store::verify_diff_snapshot_owner as verify_current_owner;
 
     #[test]
     fn snapshot_database_work_does_not_run_on_the_async_executor_thread() {
@@ -135,6 +131,13 @@ mod tests {
 
     #[test]
     fn snapshot_owner_check_requires_current_head_and_exact_projection() {
+        #[derive(Debug)]
+        struct TestAnchor;
+        impl sage_db::database::PathAnchor for TestAnchor {
+            fn verify_path(&self, _: &std::path::Path) -> sage_core::error::AppResult<()> {
+                Ok(())
+            }
+        }
         let connection = rusqlite::Connection::open_in_memory().unwrap();
         connection
             .execute_batch(
@@ -144,6 +147,30 @@ mod tests {
             INSERT INTO chat_session_heads VALUES('project','chat','session');",
             )
             .unwrap();
+        let database = sage_db::database::Database::open(
+            std::path::Path::new(":memory:"),
+            connection,
+            TestAnchor,
+            sage_db::database::DatabaseOptions {
+                reader_busy_timeout: Duration::from_millis(250),
+                storage_limits: sage_db::physical_storage::StorageLimits::production(),
+            },
+        )
+        .unwrap();
+        let project = SageProjectId::parse("project").unwrap();
+        let verify_current_owner = |revision: sage_acp_protocol::contract::ProjectionRevision,
+                                    diff_ref: &DiffRef| {
+            match sage_acp_store::read_file_snapshot(
+                &database,
+                &project,
+                revision,
+                diff_ref,
+                Some(&[]),
+            ) {
+                Err(SnapshotReadError::Stale) => Err(SnapshotReadError::Stale),
+                _ => Ok(()),
+            }
+        };
         let reference = DiffRef {
             project_id: "project".into(),
             chat_id: "chat".into(),
@@ -158,7 +185,7 @@ mod tests {
             content_digest: "a".repeat(64),
         };
         let revision = sage_acp_protocol::contract::ProjectionRevision::new(7).unwrap();
-        assert!(verify_current_owner(&connection, revision, &reference).is_ok());
+        assert!(verify_current_owner(revision, &reference).is_ok());
         for field in ["project", "chat", "session"] {
             let mut forged = reference.clone();
             match field {
@@ -167,23 +194,23 @@ mod tests {
                 _ => forged.session_id = "foreign".into(),
             }
             assert_eq!(
-                verify_current_owner(&connection, revision, &forged),
+                verify_current_owner(revision, &forged),
                 Err(SnapshotReadError::Stale)
             );
         }
         assert_eq!(
             verify_current_owner(
-                &connection,
                 sage_acp_protocol::contract::ProjectionRevision::new(6).unwrap(),
                 &reference
             ),
             Err(SnapshotReadError::Stale)
         );
-        connection
+        database
+            .connection()
             .execute("UPDATE chat_session_heads SET session_id='replacement'", [])
             .unwrap();
         assert_eq!(
-            verify_current_owner(&connection, revision, &reference),
+            verify_current_owner(revision, &reference),
             Err(SnapshotReadError::Stale)
         );
     }

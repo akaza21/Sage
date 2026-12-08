@@ -178,13 +178,13 @@ fn an_earlier_rewind_atomically_hides_the_exact_suffix_and_survives_restart() {
     );
     assert!(
         sage_acp_store::ensure_turn_undo_settled(
-            &fixture.database.connection(),
+            &fixture.database,
             fixture.project.as_str(),
             fixture.chat.as_str()
         )
         .is_err()
     );
-    record_turn_undone(&mut fixture.database.connection(), &command).unwrap();
+    record_turn_undone(&fixture.database, &command).unwrap();
     assert_eq!(fixture.page_turns(), [history.turns[0].as_str()]);
     assert_eq!(
         fixture.pending(),
@@ -200,7 +200,7 @@ fn an_earlier_rewind_atomically_hides_the_exact_suffix_and_survives_restart() {
         history.turns[1].as_str()
     );
     assert!(
-        record_turn_undone(&mut reopened.connection(), &command)
+        record_turn_undone(&reopened, &command)
             .unwrap()
             .published
             .is_none()

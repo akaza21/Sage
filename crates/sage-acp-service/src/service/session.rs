@@ -250,7 +250,7 @@ fn load_durable_session(
     session_id: &sage_acp_protocol::contract::SageAgentSessionId,
 ) -> Result<DurableSession, CodexSessionError> {
     let row = sage_acp_store::durable_session_row(
-        &database.connection(),
+        database,
         project_id.as_str(),
         chat_id.as_str(),
         session_id.as_str(),
@@ -273,9 +273,8 @@ fn pending_cut(
     database: &sage_db::database::Database,
     owner: &RuntimeOwner,
 ) -> Result<Option<String>, CodexSessionError> {
-    let rewind =
-        sage_acp_store::pending_thread_rewind(&database.connection(), owner.session_id.as_str())
-            .map_err(|_| CodexSessionError::Intent)?;
+    let rewind = sage_acp_store::db::pending_thread_rewind(database, owner.session_id.as_str())
+        .map_err(|_| CodexSessionError::Intent)?;
     rewind
         .filter(|rewind| rewind.thread == sage_acp_store::UndoneThread::Cut)
         .map(|rewind| rewind.cut_at.ok_or(CodexSessionError::RewindUnavailable))

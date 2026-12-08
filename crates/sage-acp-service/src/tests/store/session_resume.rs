@@ -97,7 +97,7 @@ impl Fixture {
     fn link(&self) -> Result<SessionMutation, StoreError> {
         let expected_projection_revision = self.revision();
         link_resumed_session(
-            &mut self.database.connection(),
+            &self.database,
             ResumeEarlierSessionCommand {
                 project_id: self.project.clone(),
                 chat_id: self.chat.clone(),
@@ -192,7 +192,7 @@ fn an_earlier_session_continues_in_a_linked_head_that_fills_the_same_thread() {
     let linked = fixture.link().unwrap();
     assert_eq!(linked.disposition, MutationDisposition::Applied);
     assert_eq!(
-        sage_acp_store::preceding_session(&fixture.database.connection(), &linked.session_id)
+        sage_acp_store::preceding_session(&fixture.database, &linked.session_id)
             .unwrap()
             .as_ref()
             .map(SageAgentSessionId::as_str),

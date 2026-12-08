@@ -13,8 +13,7 @@ use sage_acp_protocol::{
 
 use super::settled::{Observed, record_child_state, turn_state};
 use super::{
-    ChildTranscriptScope, ChildTranscriptStoreError, load_snapshot, verify_current_binding,
-    write_snapshot_in,
+    ChildTranscriptScope, ChildTranscriptStoreError, verify_current_binding, write_snapshot_in,
 };
 
 /// A changed child snapshot advances the chat's child projection epoch (its
@@ -89,7 +88,7 @@ fn store_live_item_in(
         parent_thread_id: owner.external_session_id.as_str().to_owned(),
     };
     verify_current_binding(transaction, &scope).map_err(store_error)?;
-    let mut snapshot = load_snapshot(transaction, &scope)
+    let mut snapshot = super::load_snapshot_in(transaction, &scope)
         .map_err(store_error)?
         .unwrap_or_else(|| ChildTranscriptSnapshot {
             child_thread_id: scope.child_thread_id.clone(),
@@ -260,7 +259,7 @@ fn store_turn_status_in(
         parent_thread_id: owner.external_session_id.as_str().to_owned(),
     };
     verify_current_binding(transaction, &scope).map_err(store_error)?;
-    let mut snapshot = load_snapshot(transaction, &scope)
+    let mut snapshot = super::load_snapshot_in(transaction, &scope)
         .map_err(store_error)?
         .unwrap_or_else(|| ChildTranscriptSnapshot {
             child_thread_id: scope.child_thread_id.clone(),

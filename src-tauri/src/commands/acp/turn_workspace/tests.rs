@@ -250,28 +250,31 @@ fn read_only_and_plan_turns_never_claim_untracked_workspace_edits() {
         },
     )
     .unwrap();
-    let connection = database.connection();
-    connection
-        .execute(
-            "INSERT INTO session_runtime_epochs(project_id,chat_id,session_id,runtime_epoch,state,started_at)
-             VALUES(?1,?2,?3,1,'running',1)",
-            rusqlite::params![project_id.as_str(), chat_id.as_str(), session.session_id.as_str()],
-        )
-        .unwrap();
-    connection
-        .execute(
-            "INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,client_intent_id,state,delivery_state,created_at,updated_at,terminal_at)
-             VALUES('turn-1',?1,?2,?3,1,0,'intent-1','completed','correlated',1,2,2)",
-            rusqlite::params![project_id.as_str(), chat_id.as_str(), session.session_id.as_str()],
-        )
-        .unwrap();
+    {
+        let connection = database.connection();
+        connection
+            .execute(
+                "INSERT INTO session_runtime_epochs(project_id,chat_id,session_id,runtime_epoch,state,started_at)
+                 VALUES(?1,?2,?3,1,'running',1)",
+                rusqlite::params![project_id.as_str(), chat_id.as_str(), session.session_id.as_str()],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,client_intent_id,state,delivery_state,created_at,updated_at,terminal_at)
+                 VALUES('turn-1',?1,?2,?3,1,0,'intent-1','completed','correlated',1,2,2)",
+                rusqlite::params![project_id.as_str(), chat_id.as_str(), session.session_id.as_str()],
+            )
+            .unwrap();
+    }
     let insert_item = |id: &str,
                        ordinal: i64,
                        kind: &str,
                        tool_state: Option<&str>,
                        payload: &str| {
         let digest = "0".repeat(64);
-        connection
+        database
+            .connection()
             .execute(
                 "INSERT INTO items(id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,origin,activity_id,kind,lifecycle,tool_state,external_item_id,payload_json,payload_bytes,payload_digest,revision,created_at,updated_at,terminal_at)
                  VALUES(?1,?2,?3,?4,'turn-1',1,?5,'primary',NULL,?6,'completed',?7,NULL,?8,?9,?10,1,1,2,2)",
@@ -313,7 +316,7 @@ fn read_only_and_plan_turns_never_claim_untracked_workspace_edits() {
     );
     assert!(
         !turn_may_have_untracked_workspace_edits(
-            &connection,
+            &database,
             project_id.as_str(),
             chat_id.as_str(),
             session.session_id.as_str(),
@@ -330,7 +333,7 @@ fn read_only_and_plan_turns_never_claim_untracked_workspace_edits() {
     );
     assert!(
         turn_may_have_untracked_workspace_edits(
-            &connection,
+            &database,
             project_id.as_str(),
             chat_id.as_str(),
             session.session_id.as_str(),
@@ -338,7 +341,7 @@ fn read_only_and_plan_turns_never_claim_untracked_workspace_edits() {
         )
         .unwrap()
     );
-    drop(connection);
+    drop(database);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -822,14 +825,13 @@ async fn dirty_41_file_repo_returns_identical_this_turn_and_turn_card_file_list(
 }
 
 fn turn_may_have_untracked_workspace_edits(
-    connection: &rusqlite::Connection,
+    database: &sage_db::database::Database,
     project_id: &str,
     chat_id: &str,
     session_id: &str,
     turn_id: &str,
 ) -> Result<bool, sage_acp_store::StoreError> {
-    let inputs = sage_acp_store::turn_edit_scope_inputs(
-        connection, project_id, chat_id, session_id, turn_id,
-    )?;
+    let inputs =
+        sage_acp_store::turn_edit_scope_inputs(database, project_id, chat_id, session_id, turn_id)?;
     Ok(turn_workspace::classify_edit_scope(inputs) != turn_workspace::TurnUntrackedEditScope::None)
 }

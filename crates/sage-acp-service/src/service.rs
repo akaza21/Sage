@@ -17,7 +17,7 @@ use sage_acp_runtime::{
     BoundedThread, JournalHandle, ProjectionNotifier, ProjectionPublisher, SessionCoordinator,
     ThreadWaitError,
 };
-use sage_acp_store::{AcpChatPage, StoreError, load_chat_page};
+use sage_acp_store::{AcpChatPage, StoreError};
 use sage_db::database::Database;
 
 use sage_acp_core::SessionControlError;
@@ -361,17 +361,18 @@ impl AcpService {
         cursor: Option<PageCursor>,
     ) -> Result<AcpChatPage, StoreError> {
         sage_core::blocking::in_place(|| {
-            let mut page = load_chat_page(
-                &self.database.read_connection(),
+            let mut page = sage_acp_store::load_chat_page_reserving(
+                &self.database,
                 project_id.clone(),
                 chat_id.clone(),
                 cursor.clone(),
+                0,
             )?;
             self.compose_session_config(&mut page)?;
             let mut size = PageBytes::measure(&page)?;
             if let Some(reserve) = session_config::config_reserve(&mut page, &size)? {
                 page = sage_acp_store::load_chat_page_reserving(
-                    &self.database.read_connection(),
+                    &self.database,
                     project_id,
                     chat_id,
                     cursor,

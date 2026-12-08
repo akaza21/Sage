@@ -7,11 +7,13 @@ use sage_acp_protocol::{
     },
 };
 use sage_acp_store::{
-    NoticeReason, SessionConfigNotice, clear_session_config_notice, load_session_config_choices,
-    record_session_config_choice, replace_session_config_if_stored, seed_session_config_snapshot,
-    session_config_choice,
+    NoticeReason, SessionConfigNotice,
+    db::{
+        load_session_config_choices, remember_start_session_config_choice,
+        store_session_config_choice,
+    },
+    replace_session_config_if_stored, session_config_choice,
 };
-use sage_db::error::SqliteResultExt;
 
 use super::AcpService;
 
@@ -53,18 +55,13 @@ pub(super) fn remember(
     owner: &RuntimeOwner,
     choice: &ConfigMutation,
 ) {
-    let stored = database.write_connection().and_then(|mut connection| {
-        let transaction = connection.transaction().db()?;
-        clear_session_config_notice(&transaction, &owner.session_id, choice).db()?;
-        record_session_config_choice(
-            &transaction,
-            &owner.session_id,
-            choice,
-            sage_core::time::now_millis(),
-        )
-        .db()?;
-        transaction.commit().db()
-    });
+    let stored = store_session_config_choice(
+        database,
+        &owner.session_id,
+        choice,
+        sage_core::time::now_millis(),
+        false,
+    );
     if let Err(error) = stored {
         tracing::warn!(?error, "session config choice was not stored");
     }
@@ -83,34 +80,22 @@ impl AcpService {
                 config_options,
                 ..SessionConfig::default()
             });
-        self.database
-            .write_connection()
-            .and_then(|mut connection| {
-                let transaction = connection.transaction().db()?;
-                if session_config_choice(&transaction, session, choice)
-                    .db()?
-                    .is_some()
-                {
-                    return Ok(true);
-                }
-                let now = sage_core::time::now_millis();
-                let written =
-                    record_session_config_choice(&transaction, session, choice, now).db()?;
-                if written && let Some(shown) = &shown {
-                    seed_session_config_snapshot(&transaction, session, shown, now).db()?;
-                }
-                transaction.commit().db()?;
-                Ok(written)
-            })
-            .inspect_err(|error| tracing::warn!(?error, "starting config choice was not stored"))
-            .unwrap_or(false)
+        remember_start_session_config_choice(
+            &self.database,
+            session,
+            choice,
+            shown.as_ref(),
+            sage_core::time::now_millis(),
+        )
+        .inspect_err(|error| tracing::warn!(?error, "starting config choice was not stored"))
+        .unwrap_or(false)
     }
 
     pub(in crate::service) fn launch_choices(
         &self,
         session: &sage_acp_protocol::contract::SageAgentSessionId,
     ) -> Vec<ConfigMutation> {
-        load_session_config_choices(&self.database.connection(), session)
+        load_session_config_choices(&self.database, session)
             .inspect_err(|error| tracing::warn!(?error, "stored session config was not read"))
             .unwrap_or_default()
     }
@@ -135,20 +120,16 @@ impl AcpService {
         new: Option<&ConfigMutation>,
         notice: Option<&SessionConfigNotice>,
     ) -> bool {
-        let replaced = self.database.write_connection().and_then(|mut connection| {
-            replace_session_config_if_stored(
-                &mut connection,
-                &owner.session_id,
-                expected,
-                new,
-                notice,
-                sage_core::time::now_millis(),
-            )
-            .db()
-        });
-        replaced
-            .inspect_err(|error| tracing::warn!(?error, "session config choice was not stored"))
-            .unwrap_or(false)
+        replace_session_config_if_stored(
+            &self.database,
+            &owner.session_id,
+            expected,
+            new,
+            notice,
+            sage_core::time::now_millis(),
+        )
+        .inspect_err(|error| tracing::warn!(?error, "session config choice was not stored"))
+        .unwrap_or(false)
     }
 
     pub(super) fn confirm_restored(&self, owner: &RuntimeOwner, choice: &ConfigMutation) {
@@ -176,7 +157,7 @@ impl AcpService {
     }
 
     pub(super) fn still_stored(&self, owner: &RuntimeOwner, choice: &ConfigMutation) -> bool {
-        session_config_choice(&self.database.connection(), &owner.session_id, choice)
+        session_config_choice(&self.database, &owner.session_id, choice)
             .inspect_err(|error| tracing::warn!(?error, "stored session config was not read"))
             .ok()
             .flatten()

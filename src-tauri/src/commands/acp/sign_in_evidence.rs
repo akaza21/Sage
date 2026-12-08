@@ -19,12 +19,8 @@ pub(crate) async fn send_acp_turn_inner(
             client_intent_id, ..
         } => (client_intent_id.clone(), None),
     };
-    let pause = sage_acp_store::project_pause(&state.database.connection(), project.as_str())
-        .map_err(|error| {
-            session_operations::prompt_not_dispatched(errors::store_error(
-                sage_acp_store::StoreError::Database(error),
-            ))
-        })?;
+    let pause = sage_acp_store::db::project_pause(&state.database, project.as_str())
+        .map_err(|error| session_operations::prompt_not_dispatched(errors::store_error(error)))?;
     if let Some(pause) = pause {
         return Err(session_operations::prompt_not_dispatched(
             errors::store_error(sage_acp_store::StoreError::RepositoryBusy(pause)),

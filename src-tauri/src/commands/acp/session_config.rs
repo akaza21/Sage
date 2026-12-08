@@ -210,8 +210,8 @@ pub(crate) async fn queue_acp_session_config_choice(
     .map_err(intent_error)?;
     let target = match snapshot.session_id.clone() {
         Some(head) => Some(head),
-        None => sage_acp_store::ended_head(
-            &state.database.connection(),
+        None => sage_acp_store::db::ended_head(
+            &state.database,
             request.project_id.as_str(),
             request.chat_id.as_str(),
         )

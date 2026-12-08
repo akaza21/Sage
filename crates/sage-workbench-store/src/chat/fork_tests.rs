@@ -37,7 +37,7 @@ fn inherited_history_keeps_the_parent_ledger_position_when_the_parent_is_rewound
         cut_at: None,
         now_millis: 50,
     };
-    record_turn_undone(&mut fixture.database.connection(), &command).unwrap();
+    record_turn_undone(&fixture.database, &command).unwrap();
     assert!(
         load_chat_page(
             &fixture.database.connection(),
@@ -51,7 +51,7 @@ fn inherited_history_keeps_the_parent_ledger_position_when_the_parent_is_rewound
         .is_empty()
     );
     let inherited = load_fork_history(
-        &fixture.database.connection(),
+        &fixture.database,
         project,
         parent,
         SageChatId::parse(child).unwrap(),
@@ -162,7 +162,7 @@ impl Fixture {
     fn source(&self, turn: &str) -> Result<ForkSource, sage_acp_store::StoreError> {
         let (project, chat) = self.ids();
         fork_source(
-            &self.database.connection(),
+            &self.database,
             &project,
             &chat,
             &SageTurnId::parse(turn.to_owned()).unwrap(),
@@ -419,7 +419,7 @@ fn fork_fails_closed_without_the_capability_or_an_idle_completed_anchor() {
     let (project, _) = fixture.ids();
     assert!(
         fork_source(
-            &fixture.database.connection(),
+            &fixture.database,
             &project,
             &SageChatId::parse("side-temporary").unwrap(),
             &SageTurnId::parse("turn-1".to_owned()).unwrap(),
@@ -533,7 +533,7 @@ fn an_imported_session_becomes_a_resumable_chat_once_per_thread() {
     let fixture = Fixture::new(&forkable());
     let (project, _) = fixture.ids();
     assert!(
-        import_lister(&fixture.database.connection(), &project, None)
+        import_lister(&fixture.database, &project, None)
             .unwrap()
             .is_none(),
         "a runtime without the capability does not list sessions"
@@ -544,7 +544,7 @@ fn an_imported_session_becomes_a_resumable_chat_once_per_thread() {
     );
     let fixture = Fixture::new(&importable);
     let (project, parent) = fixture.ids();
-    let lister = import_lister(&fixture.database.connection(), &project, None)
+    let lister = import_lister(&fixture.database, &project, None)
         .unwrap()
         .expect("the hot Codex chat lists sessions");
     assert_eq!(lister.chat_id, parent);
@@ -602,16 +602,16 @@ fn an_imported_session_becomes_a_resumable_chat_once_per_thread() {
             .unwrap()
             .imported_history
     );
-    let imported = imported_session(&connection, &project, &chat_id, true)
+    drop(connection);
+    let imported = imported_session(&fixture.database, &project, &chat_id, true)
         .unwrap()
         .unwrap();
     assert_eq!(imported.history_json.as_deref(), Some(history));
     assert_eq!(imported.runtime_epoch, 1, "shown under its first runtime");
     assert_eq!(
-        imported_threads(&connection, &project).unwrap(),
+        imported_threads(&fixture.database, &project).unwrap(),
         ["thread-cli"]
     );
-    drop(connection);
     for held in ["thread-cli", "thread-parent"] {
         assert!(
             import(held).is_err(),
@@ -629,7 +629,7 @@ fn a_listing_leaves_out_every_thread_the_project_holds() {
     );
     let fixture = Fixture::new(&importable);
     let (project, _) = fixture.ids();
-    let lister = import_lister(&fixture.database.connection(), &project, None)
+    let lister = import_lister(&fixture.database, &project, None)
         .unwrap()
         .expect("the hot Codex chat lists sessions");
     let thread = ExternalId::new("externalSessionId", "thread-cli".to_owned()).unwrap();
@@ -643,18 +643,18 @@ fn a_listing_leaves_out_every_thread_the_project_holds() {
             r#"{"turns":[],"retentionLimited":false}"#,
         )
         .expect("import");
-    let connection = fixture.database.connection();
 
     assert_eq!(
-        imported_threads(&connection, &project).unwrap(),
+        imported_threads(&fixture.database, &project).unwrap(),
         ["thread-cli"]
     );
     let held = held_threads(
-        &connection,
+        &fixture.database,
         &project,
         &["thread-cli", "thread-parent", "thread-new"],
     )
     .unwrap();
+    let connection = fixture.database.connection();
     assert_eq!(
         held,
         ["thread-cli", "thread-parent"]
@@ -700,18 +700,19 @@ fn an_import_reads_only_on_the_runtime_that_listed_it() {
                NULL,1,NULL,NULL FROM agent_sessions WHERE chat_id='{other}';"
         ))
         .unwrap();
-    let connection = fixture.database.connection();
-    let newest = import_lister(&connection, &project, None).unwrap().unwrap();
+    let newest = import_lister(&fixture.database, &project, None)
+        .unwrap()
+        .unwrap();
     assert_eq!(newest.chat_id.as_str(), other);
     let session = SageAgentSessionId::parse("session-parent").unwrap();
     let epoch = RuntimeEpoch::new(1).unwrap();
-    let pinned = import_lister(&connection, &project, Some((&session, epoch)))
+    let pinned = import_lister(&fixture.database, &project, Some((&session, epoch)))
         .unwrap()
         .expect("the listing runtime still reads");
     assert_eq!(pinned.chat_id, parent);
     let restarted = RuntimeEpoch::new(2).unwrap();
     assert!(
-        import_lister(&connection, &project, Some((&session, restarted)))
+        import_lister(&fixture.database, &project, Some((&session, restarted)))
             .unwrap()
             .is_none(),
         "a restarted runtime never listed the session"

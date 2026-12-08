@@ -3,9 +3,10 @@
 //! recorded only for sessions whose file rewinds read it.
 use std::collections::HashMap;
 
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 use sage_acp_protocol::intent::SafeResourceRef;
 use sage_core::limits::LIMITS;
+use sage_db::database::Database;
 
 use super::{AdapterStoreOwner, StoreError};
 
@@ -84,7 +85,8 @@ pub fn record(
 /// Every file's latest agent write, from turns still in the conversation, in
 /// one bounded query. A write from a cut turn is absent: nothing older is
 /// kept, so that file cannot be verified.
-pub fn last_writes(connection: &Connection, session: &str) -> Result<LastWrites, StoreError> {
+pub fn last_writes(database: &Database, session: &str) -> Result<LastWrites, StoreError> {
+    let connection = database.connection();
     let mut statement = connection.prepare(concat!(
         "SELECT w.root_id, w.relative_path, w.digest FROM acp_agent_file_writes w
          WHERE w.session_id=?1 AND ",

@@ -220,7 +220,7 @@ fn undo_is_withheld_from_a_turn_the_harness_started_on_its_own() {
 }
 
 fn withheld(fixture: &Fixture, turn: &str) -> bool {
-    sage_acp_store::undo_withheld(&fixture.database.connection(), "session-a", turn, None).unwrap()
+    sage_acp_store::undo_withheld(&fixture.database, "session-a", turn, None).unwrap()
 }
 
 #[test]
@@ -254,7 +254,7 @@ fn a_restart_replaces_the_parked_head_with_a_fresh_one_on_the_same_binding() {
             session_id: SageAgentSessionId::parse("session-a".to_owned()).unwrap(),
             now_millis: 60,
         };
-        restart_undone_session(&mut fixture.database.connection(), command)
+        restart_undone_session(&fixture.database, command)
     };
     assert!(restart().is_err(), "no restart is pending");
     fixture.undo("turn-1", false);
@@ -299,7 +299,7 @@ fn a_restart_replaces_the_parked_head_with_a_fresh_one_on_the_same_binding() {
     );
     assert_eq!(row("session-a").0, "closed");
     assert_eq!(
-        sage_acp_store::preceding_session(&fixture.database.connection(), &restarted.session_id)
+        sage_acp_store::preceding_session(&fixture.database, &restarted.session_id)
             .unwrap()
             .as_ref()
             .map(SageAgentSessionId::as_str),

@@ -3,7 +3,7 @@ use sage_acp_core::ProjectionChangedV1;
 use sage_acp_protocol::codex_protocol::ChildTranscriptSnapshot;
 use sage_acp_store::{
     ChildTranscriptScope, ChildTranscriptStoreError, load_earlier_snapshot, load_snapshot,
-    persist_snapshot, verify_current_binding,
+    persist_snapshot, probe_child_transcript,
 };
 
 use super::{AcpService, native_read::NativeReadError};
@@ -33,40 +33,23 @@ impl AcpService {
         &self,
         scope: ChildTranscriptScope,
     ) -> Result<ChildTranscriptRead, ChildTranscriptReadError> {
-        let (native, stored, running) = {
-            let connection = self.database.connection();
-            let native = observed_protocol(
-                sage_acp_store::session_capabilities_json(
-                    &connection,
-                    scope.owner.session_id.as_str(),
-                    scope.owner.project_id.as_str(),
-                    scope.owner.chat_id.as_str(),
-                )
-                .map_err(|_| ChildTranscriptReadError::RecoveryRequired)?,
-            )?;
-            let stored = stores_children(
-                sage_acp_store::session_binding_id_scoped(
-                    &connection,
-                    scope.owner.session_id.as_str(),
-                    scope.owner.project_id.as_str(),
-                    scope.owner.chat_id.as_str(),
-                )
-                .map_err(|_| ChildTranscriptReadError::RecoveryRequired)?,
-            );
-            let running = match verify_current_binding(&connection, &scope) {
-                Ok(()) => true,
-                Err(ChildTranscriptStoreError::Stale) => false,
+        let (capabilities_json, binding_id, running) =
+            match probe_child_transcript(&self.database, &scope) {
+                Ok(probe) => probe,
+                Err(ChildTranscriptStoreError::Projection(_)) => {
+                    return Err(ChildTranscriptReadError::RecoveryRequired);
+                }
                 Err(error) => return Err(error.into()),
             };
-            (native, stored, running)
-        };
+        let native = observed_protocol(capabilities_json)?;
+        let stored = stores_children(binding_id);
         if !running {
-            return load_earlier_snapshot(&self.database.connection(), &scope)?
+            return load_earlier_snapshot(&self.database, &scope)?
                 .map(ChildTranscriptRead::FromEarlierSession)
                 .ok_or(ChildTranscriptReadError::Unavailable);
         }
         if stored && !native {
-            return load_snapshot(&self.database.connection(), &scope)?
+            return load_snapshot(&self.database, &scope)?
                 .map(ChildTranscriptRead::Current)
                 .ok_or(ChildTranscriptReadError::Unavailable);
         }
@@ -93,7 +76,7 @@ impl AcpService {
             Ok(snapshot) if !snapshot.within_bounds() => Ok(ChildTranscriptRead::TooLarge),
             Ok(snapshot) => {
                 match persist_snapshot(
-                    &mut self.database.connection(),
+                    &self.database,
                     &scope,
                     &snapshot,
                     sage_core::time::now_millis(),
@@ -116,7 +99,7 @@ impl AcpService {
                     }
                     Err(error) => return Err(ChildTranscriptReadError::Store(error)),
                 }
-                let merged = load_snapshot(&self.database.connection(), &scope)?
+                let merged = load_snapshot(&self.database, &scope)?
                     .ok_or(ChildTranscriptReadError::RecoveryRequired)?;
                 Ok(ChildTranscriptRead::Current(merged))
             }

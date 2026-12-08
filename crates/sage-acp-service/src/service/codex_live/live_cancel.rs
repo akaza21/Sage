@@ -14,7 +14,7 @@ impl Lane<'_> {
         project: &sage_acp_protocol::contract::SageProjectId,
         chat: &sage_acp_protocol::contract::SageChatId,
     ) -> Result<(), CodexSessionError> {
-        if !sage_acp_store::is_temporary(&self.database.connection(), chat.as_str())
+        if !sage_acp_store::db::is_temporary(&self.database, chat.as_str())
             .map_err(|_| CodexSessionError::Recovery)?
         {
             return Err(CodexSessionError::Intent);
@@ -128,7 +128,7 @@ impl Lane<'_> {
 
     fn runtime_has_completed_turn(&self, owner: &RuntimeOwner) -> bool {
         sage_acp_store::session_runtime_has_completed_turn(
-            &self.database.connection(),
+            &self.database,
             owner.session_id.as_str(),
             owner.runtime_epoch.get() as i64,
         )
@@ -144,7 +144,7 @@ impl Lane<'_> {
         #[cfg(all(test, windows))]
         self.record_cancel_stage("park-store");
         sage_acp_store::park_session_after_zero_process(
-            &mut self.database.connection(),
+            &self.database,
             sage_acp_store::ParkSessionCommand {
                 project_id: owner.project_id.clone(),
                 chat_id: owner.chat_id.clone(),

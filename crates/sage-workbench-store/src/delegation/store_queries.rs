@@ -6,11 +6,19 @@ use sage_core::{
     error::{AppError, AppResult},
     time::now_millis,
 };
-use sage_db::error::SqliteResultExt;
+use sage_db::{database::Database, error::SqliteResultExt};
 
 use super::{DelegatedSubthreadRead, DelegatedSubthreadSummary, MAX_READ_OUTPUT_BYTES};
 
 pub fn list_delegated_subthreads(
+    database: &Database,
+    project_id: &str,
+    parent_chat_id: Option<&str>,
+) -> AppResult<Vec<DelegatedSubthreadSummary>> {
+    list_delegated_subthreads_in(&database.connection(), project_id, parent_chat_id)
+}
+
+fn list_delegated_subthreads_in(
     connection: &Connection,
     project_id: &str,
     parent_chat_id: Option<&str>,
@@ -125,12 +133,13 @@ fn derive_status(
 }
 
 pub fn verify_parent_owns_child(
-    connection: &Connection,
+    database: &Database,
     project_id: &str,
     parent_chat_id: &str,
     child_chat_id: &str,
 ) -> AppResult<bool> {
-    connection
+    database
+        .connection()
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM delegated_subthreads
              WHERE project_id=?1 AND parent_chat_id=?2 AND child_chat_id=?3)",
@@ -141,13 +150,14 @@ pub fn verify_parent_owns_child(
 }
 
 pub fn read_delegated_subthread(
-    connection: &Connection,
+    database: &Database,
     project_id: &str,
     parent_chat_id: &str,
     child_chat_id: &str,
     artifacts: Vec<String>,
 ) -> AppResult<DelegatedSubthreadRead> {
-    let list = list_delegated_subthreads(connection, project_id, Some(parent_chat_id))?;
+    let connection = database.connection();
+    let list = list_delegated_subthreads_in(&connection, project_id, Some(parent_chat_id))?;
     let summary = list
         .into_iter()
         .find(|item| item.child_chat_id == child_chat_id)
@@ -215,12 +225,13 @@ pub fn read_delegated_subthread(
 }
 
 pub fn mark_subthread_lifecycle(
-    connection: &Connection,
+    database: &Database,
     project_id: &str,
     child_chat_id: &str,
     lifecycle: &str,
 ) -> AppResult<()> {
-    connection
+    database
+        .connection()
         .execute(
             "UPDATE delegated_subthreads SET lifecycle=?3, updated_at=?4
              WHERE project_id=?1 AND child_chat_id=?2",
@@ -231,10 +242,11 @@ pub fn mark_subthread_lifecycle(
 }
 
 pub fn active_descendant_chat_ids(
-    connection: &Connection,
+    database: &Database,
     project_id: &str,
     parent_chat_id: &str,
 ) -> Vec<String> {
+    let connection = database.connection();
     let Ok(mut stmt) = connection.prepare(
         "SELECT child_chat_id FROM delegated_subthreads
          WHERE project_id=?1 AND (parent_chat_id=?2 OR root_chat_id=?2) AND lifecycle='active'

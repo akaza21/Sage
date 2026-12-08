@@ -45,13 +45,25 @@ fn spawn_row_reporting(owner: &AdapterStoreOwner, state: &str) -> AdapterInbound
     }
 }
 
+struct DbFixture {
+    database: sage_db::database::Database,
+    owner: AdapterStoreOwner,
+}
+
+fn wrap(fixture: Fixture) -> DbFixture {
+    DbFixture {
+        database: crate::store::wrap_in_memory(fixture.connection),
+        owner: fixture.owner,
+    }
+}
+
 /// A fixture whose spawn turn has ended with its row reporting the child live.
-fn ended_spawn_turn() -> Fixture {
+fn ended_spawn_turn() -> DbFixture {
     ended_spawn_turn_reporting("running")
 }
 
-fn ended_spawn_turn_reporting(state: &str) -> Fixture {
-    let mut fixture = migrated_fixture();
+fn ended_spawn_turn_reporting(state: &str) -> DbFixture {
+    let mut fixture = wrap(migrated_fixture());
     let ended = AdapterInboundEvent::Turn {
         native_turn_id: None,
         state: TurnState::Completed,
@@ -62,14 +74,15 @@ fn ended_spawn_turn_reporting(state: &str) -> Fixture {
     fixture
 }
 
-fn apply(fixture: &mut Fixture, events: Vec<AdapterInboundEvent>) -> ProjectionRevision {
-    apply_adapter_inbound_batch(&mut fixture.connection, batch(&fixture.owner, events))
+fn apply(fixture: &mut DbFixture, events: Vec<AdapterInboundEvent>) -> ProjectionRevision {
+    let mut connection = fixture.database.connection();
+    apply_adapter_inbound_batch(&mut connection, batch(&fixture.owner, events))
         .unwrap()
         .projection_revision
 }
 
-fn settle(fixture: &mut Fixture, turn: &str, status: TurnState, now_millis: i64) -> bool {
-    let before = projection(&fixture.connection);
+fn settle(fixture: &mut DbFixture, turn: &str, status: TurnState, now_millis: i64) -> bool {
+    let before = projection(&fixture.database.connection());
     let event = AdapterInboundEvent::ChildTurnStatus {
         child_thread_id: ExternalId::new("native child", "child-one").unwrap(),
         child_turn_id: ExternalId::new("turn", turn).unwrap(),
@@ -77,17 +90,17 @@ fn settle(fixture: &mut Fixture, turn: &str, status: TurnState, now_millis: i64)
         now_millis,
     };
     let published = apply(fixture, vec![event]);
-    assert_eq!(published, projection(&fixture.connection));
+    assert_eq!(published, projection(&fixture.database.connection()));
     published > before
 }
 
-fn start(fixture: &mut Fixture, turn: &str, now_millis: i64) -> bool {
+fn start(fixture: &mut DbFixture, turn: &str, now_millis: i64) -> bool {
     delta(fixture, turn, &format!("{turn}-thought"), now_millis)
 }
 
 /// Streams one child item of `turn`; true when the parent projection moved.
-fn delta(fixture: &mut Fixture, turn: &str, item: &str, now_millis: i64) -> bool {
-    let before = projection(&fixture.connection);
+fn delta(fixture: &mut DbFixture, turn: &str, item: &str, now_millis: i64) -> bool {
+    let before = projection(&fixture.database.connection());
     let event = AdapterInboundEvent::ChildLiveItem(ChildLiveItemCommand {
         child_thread_id: ExternalId::new("child", "child-one").unwrap(),
         child_turn_id: ExternalId::new("turn", turn).unwrap(),
@@ -103,7 +116,8 @@ fn delta(fixture: &mut Fixture, turn: &str, item: &str, now_millis: i64) -> bool
     apply(fixture, vec![event]) > before
 }
 
-fn scope(connection: &rusqlite::Connection) -> ChildTranscriptScope {
+fn scope(database: &sage_db::database::Database) -> ChildTranscriptScope {
+    let connection = database.connection();
     ChildTranscriptScope {
         owner: RuntimeOwner {
             project_id: project(),
@@ -170,8 +184,9 @@ fn page_states(page: &AcpChatPage) -> Vec<String> {
 }
 
 /// The spawn row's end time, and the children it claims no end time for.
-fn spawn_times(connection: &rusqlite::Connection) -> (i64, Vec<String>) {
-    let page = load_chat_page(connection, project(), chat(), None).unwrap();
+fn spawn_times(database: &sage_db::database::Database) -> (i64, Vec<String>) {
+    let connection = database.connection();
+    let page = load_chat_page(&connection, project(), chat(), None).unwrap();
     page.turns
         .as_slice()
         .iter()
@@ -189,17 +204,18 @@ fn spawn_times(connection: &rusqlite::Connection) -> (i64, Vec<String>) {
         .unwrap()
 }
 
-fn spawn_state(connection: &rusqlite::Connection) -> String {
-    page_states(&load_chat_page(connection, project(), chat(), None).unwrap()).join(",")
+fn spawn_state(database: &sage_db::database::Database) -> String {
+    let connection = database.connection();
+    page_states(&load_chat_page(&connection, project(), chat(), None).unwrap()).join(",")
 }
 
 #[test]
 fn a_child_settling_after_its_spawn_turn_ended_reprojects_the_spawn_row_once() {
     let mut fixture = ended_spawn_turn();
-    assert_eq!(spawn_state(&fixture.connection), "running");
+    assert_eq!(spawn_state(&fixture.database), "running");
 
     assert!(settle(&mut fixture, "child-turn", TurnState::Completed, 30));
-    assert_eq!(spawn_state(&fixture.connection), "completed");
+    assert_eq!(spawn_state(&fixture.database), "completed");
     assert!(!settle(
         &mut fixture,
         "child-turn",
@@ -207,26 +223,27 @@ fn a_child_settling_after_its_spawn_turn_ended_reprojects_the_spawn_row_once() {
         31
     ));
     assert_eq!(
-        spawn_times(&fixture.connection),
+        spawn_times(&fixture.database),
         (30, Vec::new()),
         "the end is dated when it was observed"
     );
 
     // The settled state is read back without the child's transcript.
     fixture
-        .connection
+        .database
+        .connection()
         .execute("DELETE FROM acp_child_thread_transcripts", [])
         .unwrap();
-    assert_eq!(spawn_state(&fixture.connection), "completed");
+    assert_eq!(spawn_state(&fixture.database), "completed");
 }
 
 #[test]
 fn a_child_settling_inside_its_running_spawn_turn_leaves_the_row_to_the_runtime() {
-    let mut fixture = migrated_fixture();
+    let mut fixture = wrap(migrated_fixture());
     let spawn = spawn_row(&fixture.owner);
     apply(&mut fixture, vec![spawn]);
     assert!(!settle(&mut fixture, "child-turn", TurnState::Failed, 30));
-    assert_eq!(spawn_state(&fixture.connection), "running");
+    assert_eq!(spawn_state(&fixture.database), "running");
 }
 
 #[test]
@@ -237,56 +254,56 @@ fn a_child_turn_after_its_spawn_turn_ended_moves_the_row_both_ways() {
         "the row already shows it running"
     );
     assert!(settle(&mut fixture, "first", TurnState::Completed, 30));
-    assert_eq!(spawn_state(&fixture.connection), "completed");
+    assert_eq!(spawn_state(&fixture.database), "completed");
 
     assert!(start(&mut fixture, "second", 40));
-    assert_eq!(spawn_state(&fixture.connection), "running");
+    assert_eq!(spawn_state(&fixture.database), "running");
     assert!(!start(&mut fixture, "second", 41));
     assert!(settle(&mut fixture, "second", TurnState::Interrupted, 50));
-    assert_eq!(spawn_state(&fixture.connection), "interrupted");
+    assert_eq!(spawn_state(&fixture.database), "interrupted");
     assert!(!settle(&mut fixture, "first", TurnState::Completed, 51));
-    assert_eq!(spawn_state(&fixture.connection), "interrupted");
+    assert_eq!(spawn_state(&fixture.database), "interrupted");
 }
 
 #[test]
 fn a_history_read_behind_a_live_turn_keeps_that_turn_current() {
     let mut fixture = ended_spawn_turn();
-    let scope = scope(&fixture.connection);
+    let scope = scope(&fixture.database);
     assert!(!start(&mut fixture, "second", 21));
     let read = snapshot(vec![
         turn("first", "completed", Vec::new()),
         turn("second", "inProgress", Vec::new()),
     ]);
     assert_eq!(
-        persist_snapshot(&mut fixture.connection, &scope, &read, 25).unwrap(),
+        persist_snapshot(&fixture.database, &scope, &read, 25).unwrap(),
         None
     );
-    assert_eq!(spawn_state(&fixture.connection), "running");
-    let stored = load_snapshot(&fixture.connection, &scope).unwrap().unwrap();
+    assert_eq!(spawn_state(&fixture.database), "running");
+    let stored = load_snapshot(&fixture.database, &scope).unwrap().unwrap();
     let order: Vec<&str> = stored.turns.iter().map(|turn| turn.id.as_str()).collect();
     assert_eq!(order, ["first", "second"]);
 
     assert!(settle(&mut fixture, "second", TurnState::Failed, 30));
-    assert_eq!(spawn_state(&fixture.connection), "errored");
+    assert_eq!(spawn_state(&fixture.database), "errored");
 }
 
 #[test]
 fn a_native_read_that_settles_the_child_publishes_the_spawn_row() {
-    let mut fixture = ended_spawn_turn();
-    let scope = scope(&fixture.connection);
+    let fixture = ended_spawn_turn();
+    let scope = scope(&fixture.database);
     let running = snapshot(vec![turn("child-turn", "inProgress", Vec::new())]);
     assert_eq!(
-        persist_snapshot(&mut fixture.connection, &scope, &running, 25).unwrap(),
+        persist_snapshot(&fixture.database, &scope, &running, 25).unwrap(),
         None
     );
-    let before = projection(&fixture.connection);
+    let before = projection(&fixture.database.connection());
     let ended = snapshot(vec![turn("child-turn", "failed", Vec::new())]);
-    let published = persist_snapshot(&mut fixture.connection, &scope, &ended, 30).unwrap();
+    let published = persist_snapshot(&fixture.database, &scope, &ended, 30).unwrap();
     assert!(published.is_some_and(|revision| revision > before));
-    assert_eq!(published, Some(projection(&fixture.connection)));
-    assert_eq!(spawn_state(&fixture.connection), "errored");
+    assert_eq!(published, Some(projection(&fixture.database.connection())));
+    assert_eq!(spawn_state(&fixture.database), "errored");
     assert_eq!(
-        spawn_times(&fixture.connection).1,
+        spawn_times(&fixture.database).1,
         ["child-one"],
         "a read learns no end time"
     );
@@ -295,19 +312,19 @@ fn a_native_read_that_settles_the_child_publishes_the_spawn_row() {
 #[test]
 fn a_child_end_past_the_turn_cap_still_settles_the_spawn_row() {
     let mut fixture = ended_spawn_turn();
-    let scope = scope(&fixture.connection);
-    persist_snapshot(&mut fixture.connection, &scope, &capped_transcript(), 25).unwrap();
-    assert_eq!(spawn_state(&fixture.connection), "running");
+    let scope = scope(&fixture.database);
+    persist_snapshot(&fixture.database, &scope, &capped_transcript(), 25).unwrap();
+    assert_eq!(spawn_state(&fixture.database), "running");
 
     assert!(settle(&mut fixture, "turn-128", TurnState::Failed, 30));
-    assert_eq!(spawn_state(&fixture.connection), "errored");
+    assert_eq!(spawn_state(&fixture.database), "errored");
     assert!(start(&mut fixture, "turn-129", 40));
-    assert_eq!(spawn_state(&fixture.connection), "running");
+    assert_eq!(spawn_state(&fixture.database), "running");
     assert!(settle(&mut fixture, "turn-129", TurnState::Completed, 50));
-    assert_eq!(spawn_state(&fixture.connection), "completed");
+    assert_eq!(spawn_state(&fixture.database), "completed");
     for (turn, now) in [("turn-129", 60), ("turn-128", 61)] {
         assert!(!start(&mut fixture, turn, now), "{turn} never runs again");
-        assert_eq!(spawn_state(&fixture.connection), "completed");
+        assert_eq!(spawn_state(&fixture.database), "completed");
     }
 }
 
@@ -322,21 +339,22 @@ fn capped_transcript() -> ChildTranscriptSnapshot {
 #[test]
 fn a_delayed_read_never_reopens_a_turn_the_record_moved_past() {
     let mut fixture = ended_spawn_turn();
-    let scope = scope(&fixture.connection);
+    let scope = scope(&fixture.database);
     let read = capped_transcript();
-    persist_snapshot(&mut fixture.connection, &scope, &read, 25).unwrap();
+    persist_snapshot(&fixture.database, &scope, &read, 25).unwrap();
     assert!(settle(&mut fixture, "turn-128", TurnState::Failed, 30));
-    assert_eq!(spawn_state(&fixture.connection), "errored");
+    assert_eq!(spawn_state(&fixture.database), "errored");
 
     // The same read, issued while turn-127 still ran, lands after turn-128
     // ended; the transcript is full and never held turn-128.
     assert_eq!(
-        persist_snapshot(&mut fixture.connection, &scope, &read, 35).unwrap(),
+        persist_snapshot(&fixture.database, &scope, &read, 35).unwrap(),
         None
     );
-    assert_eq!(spawn_state(&fixture.connection), "errored");
+    assert_eq!(spawn_state(&fixture.database), "errored");
     let recorded: (String, i64) = fixture
-        .connection
+        .database
+        .connection()
         .query_row(
             "SELECT turn_id,turn_ordinal FROM acp_child_thread_states",
             [],
@@ -348,36 +366,33 @@ fn a_delayed_read_never_reopens_a_turn_the_record_moved_past() {
 
 #[test]
 fn a_read_naming_a_turn_twice_is_rejected() {
-    let mut fixture = ended_spawn_turn();
-    let scope = scope(&fixture.connection);
+    let fixture = ended_spawn_turn();
+    let scope = scope(&fixture.database);
     let twice = snapshot(vec![
         turn("first", "completed", Vec::new()),
         turn("first", "failed", Vec::new()),
     ]);
     assert!(matches!(
-        persist_snapshot(&mut fixture.connection, &scope, &twice, 25),
+        persist_snapshot(&fixture.database, &scope, &twice, 25),
         Err(ChildTranscriptStoreError::Corrupt)
     ));
-    assert!(
-        load_snapshot(&fixture.connection, &scope)
-            .unwrap()
-            .is_none()
-    );
+    assert!(load_snapshot(&fixture.database, &scope).unwrap().is_none());
 
     let once = snapshot(vec![turn("first", "inProgress", Vec::new())]);
-    persist_snapshot(&mut fixture.connection, &scope, &once, 26).unwrap();
+    persist_snapshot(&fixture.database, &scope, &once, 26).unwrap();
     assert!(matches!(
-        persist_snapshot(&mut fixture.connection, &scope, &twice, 27),
+        persist_snapshot(&fixture.database, &scope, &twice, 27),
         Err(ChildTranscriptStoreError::Corrupt)
     ));
-    let stored = load_snapshot(&fixture.connection, &scope).unwrap().unwrap();
+    let stored = load_snapshot(&fixture.database, &scope).unwrap().unwrap();
     assert_eq!(stored.turns, once.turns);
-    assert_eq!(spawn_state(&fixture.connection), "running");
+    assert_eq!(spawn_state(&fixture.database), "running");
 }
 
 /// The children the spawn row shows in their recorded current state.
-fn current_agents(connection: &rusqlite::Connection) -> Vec<String> {
-    let page = load_chat_page(connection, project(), chat(), None).unwrap();
+fn current_agents(database: &sage_db::database::Database) -> Vec<String> {
+    let connection = database.connection();
+    let page = load_chat_page(&connection, project(), chat(), None).unwrap();
     page.turns
         .as_slice()
         .iter()
@@ -396,7 +411,7 @@ fn current_agents(connection: &rusqlite::Connection) -> Vec<String> {
 
 #[test]
 fn a_child_resumed_after_its_spawn_turn_ended_is_shown_as_its_current_state() {
-    let mut fixture = migrated_fixture();
+    let mut fixture = wrap(migrated_fixture());
     let spawn = spawn_row(&fixture.owner);
     apply(&mut fixture, vec![spawn]);
     assert!(!settle(&mut fixture, "first", TurnState::Completed, 21));
@@ -407,12 +422,12 @@ fn a_child_resumed_after_its_spawn_turn_ended_is_shown_as_its_current_state() {
         now_millis: 30,
     };
     apply(&mut fixture, vec![closed, ended]);
-    assert_eq!(spawn_state(&fixture.connection), "completed");
-    assert!(current_agents(&fixture.connection).is_empty());
+    assert_eq!(spawn_state(&fixture.database), "completed");
+    assert!(current_agents(&fixture.database).is_empty());
 
     assert!(start(&mut fixture, "second", 40));
-    assert_eq!(spawn_state(&fixture.connection), "running");
-    assert_eq!(current_agents(&fixture.connection), ["child-one"]);
+    assert_eq!(spawn_state(&fixture.database), "running");
+    assert_eq!(current_agents(&fixture.database), ["child-one"]);
 }
 
 #[test]
@@ -424,13 +439,13 @@ fn a_late_delta_of_an_ended_turn_never_changes_the_spawn_row() {
     assert!(settle(&mut fixture, "second", TurnState::Failed, 24));
     for (turn, now) in [("first", 25), ("second", 26)] {
         assert!(!delta(&mut fixture, turn, &format!("{turn}-late"), now));
-        assert_eq!(spawn_state(&fixture.connection), "errored");
+        assert_eq!(spawn_state(&fixture.database), "errored");
     }
 }
 
 #[test]
 fn a_spawn_row_closed_after_a_later_child_turn_began_keeps_its_own_state() {
-    let mut fixture = migrated_fixture();
+    let mut fixture = wrap(migrated_fixture());
     let spawn = spawn_row(&fixture.owner);
     apply(&mut fixture, vec![spawn]);
     assert!(!start(&mut fixture, "first", 21));
@@ -445,23 +460,24 @@ fn a_spawn_row_closed_after_a_later_child_turn_began_keeps_its_own_state() {
         now_millis: 30,
     };
     apply(&mut fixture, vec![closed, ended]);
-    assert_eq!(spawn_state(&fixture.connection), "completed");
+    assert_eq!(spawn_state(&fixture.database), "completed");
 }
 
 /// The spawn row, written as `completed`, after an upgrade that found the
 /// child's transcript already holding `turns`.
 fn upgraded_spawn_state(turns: Vec<ChildTurn>) -> String {
-    let mut fixture = ended_spawn_turn_reporting("completed");
-    let scope = scope(&fixture.connection);
-    persist_snapshot(&mut fixture.connection, &scope, &snapshot(turns), 25).unwrap();
+    let fixture = ended_spawn_turn_reporting("completed");
+    let scope = scope(&fixture.database);
+    persist_snapshot(&fixture.database, &scope, &snapshot(turns), 25).unwrap();
     fixture
-        .connection
+        .database
+        .connection()
         .execute_batch(&format!(
             "DROP TABLE acp_child_thread_states; {}",
             include_str!("../../../migrations/031_acp_child_thread_states.sql")
         ))
         .unwrap();
-    spawn_state(&fixture.connection)
+    spawn_state(&fixture.database)
 }
 
 #[test]
@@ -483,53 +499,53 @@ fn an_upgrade_shows_a_child_turn_that_ended_after_the_one_its_row_reports() {
 #[test]
 fn a_child_turn_after_its_row_was_rewritten_settled_still_shows_running() {
     let mut fixture = ended_spawn_turn_reporting("completed");
-    assert_eq!(spawn_state(&fixture.connection), "completed");
+    assert_eq!(spawn_state(&fixture.database), "completed");
     // The clock stepped back below the row's own time: order, not time, counts.
     assert!(start(&mut fixture, "second", 5));
-    assert_eq!(spawn_state(&fixture.connection), "running");
+    assert_eq!(spawn_state(&fixture.database), "running");
     assert!(settle(&mut fixture, "second", TurnState::Failed, 6));
-    assert_eq!(spawn_state(&fixture.connection), "errored");
+    assert_eq!(spawn_state(&fixture.database), "errored");
 }
 
 #[test]
 fn a_child_turn_past_the_item_cap_moves_the_spawn_row_both_ways() {
     let mut fixture = ended_spawn_turn();
-    let scope = scope(&fixture.connection);
+    let scope = scope(&fixture.database);
     let items = (0..MAX_ITEMS).map(|id| text_item(id, 1)).collect();
     let full = snapshot(vec![turn("first", "completed", items)]);
-    persist_snapshot(&mut fixture.connection, &scope, &full, 25).unwrap();
-    assert_eq!(spawn_state(&fixture.connection), "completed");
+    persist_snapshot(&fixture.database, &scope, &full, 25).unwrap();
+    assert_eq!(spawn_state(&fixture.database), "completed");
 
     assert!(start(&mut fixture, "second", 30));
-    assert_eq!(spawn_state(&fixture.connection), "running");
+    assert_eq!(spawn_state(&fixture.database), "running");
     assert!(settle(&mut fixture, "second", TurnState::Completed, 40));
-    assert_eq!(spawn_state(&fixture.connection), "completed");
+    assert_eq!(spawn_state(&fixture.database), "completed");
     assert!(!start(&mut fixture, "first", 50), "first never runs again");
-    assert_eq!(spawn_state(&fixture.connection), "completed");
+    assert_eq!(spawn_state(&fixture.database), "completed");
 }
 
 #[test]
 fn a_child_turn_past_the_byte_cap_moves_the_spawn_row_both_ways() {
     let mut fixture = ended_spawn_turn();
-    let scope = scope(&fixture.connection);
+    let scope = scope(&fixture.database);
     let mut items: Vec<ChildItem> = (0..16).map(|id| text_item(id, 250_000)).collect();
     items.push(text_item(16, 0));
     let mut full = snapshot(vec![turn("first", "completed", items)]);
     let spare = MAX_SNAPSHOT_BYTES - 64 - serde_json::to_vec(&full).unwrap().len();
     full.turns[0].items[16] = text_item(16, spare - 8);
-    persist_snapshot(&mut fixture.connection, &scope, &full, 25).unwrap();
-    assert_eq!(spawn_state(&fixture.connection), "completed");
+    persist_snapshot(&fixture.database, &scope, &full, 25).unwrap();
+    assert_eq!(spawn_state(&fixture.database), "completed");
 
     assert!(start(&mut fixture, "second", 30));
-    assert_eq!(spawn_state(&fixture.connection), "running");
+    assert_eq!(spawn_state(&fixture.database), "running");
     assert!(settle(&mut fixture, "second", TurnState::Failed, 40));
-    assert_eq!(spawn_state(&fixture.connection), "errored");
+    assert_eq!(spawn_state(&fixture.database), "errored");
 }
 
 #[test]
 fn a_live_child_of_an_ended_turn_reads_unknown_once_nothing_can_run_it() {
     let fixture = ended_spawn_turn();
-    let mut page = load_chat_page(&fixture.connection, project(), chat(), None).unwrap();
+    let mut page = load_chat_page(&fixture.database.connection(), project(), chat(), None).unwrap();
     let mut held = page.clone();
     settle_lost_children(&mut held, |owner| owner.runtime_epoch.get() == 1).unwrap();
     assert_eq!(page_states(&held), ["running"]);
@@ -540,14 +556,16 @@ fn a_live_child_of_an_ended_turn_reads_unknown_once_nothing_can_run_it() {
 
     // A recovery that ends the epoch durably settles it while still held.
     fixture
-        .connection
+        .database
+        .connection()
         .execute(
             "UPDATE session_runtime_epochs SET state='exited',terminal_at=40,exit_kind='processExit'
                WHERE session_id='session-one' AND runtime_epoch=1",
             [],
         )
         .unwrap();
-    let mut ended = load_chat_page(&fixture.connection, project(), chat(), None).unwrap();
+    let mut ended =
+        load_chat_page(&fixture.database.connection(), project(), chat(), None).unwrap();
     settle_lost_children(&mut ended, |_| true).unwrap();
     assert_eq!(page_states(&ended), ["unknown"]);
 }
@@ -555,7 +573,7 @@ fn a_live_child_of_an_ended_turn_reads_unknown_once_nothing_can_run_it() {
 #[test]
 fn a_live_child_of_an_earlier_session_reads_unknown() {
     let fixture = ended_spawn_turn();
-    fixture.connection.execute_batch(&format!(
+    fixture.database.connection().execute_batch(&format!(
         "DELETE FROM chat_session_heads WHERE chat_id='chat-one';
          UPDATE session_runtime_epochs SET state='exited',terminal_at=40,exit_kind='processExit'
            WHERE session_id='session-one';
@@ -567,7 +585,7 @@ fn a_live_child_of_an_earlier_session_reads_unknown() {
            VALUES('project-one','chat-one','session-two',0,60);",
         capabilities(),
     )).unwrap();
-    let mut page = load_chat_page(&fixture.connection, project(), chat(), None).unwrap();
+    let mut page = load_chat_page(&fixture.database.connection(), project(), chat(), None).unwrap();
     assert_eq!(
         page.current_session_id.as_ref().map(|id| id.as_str()),
         Some("session-two")

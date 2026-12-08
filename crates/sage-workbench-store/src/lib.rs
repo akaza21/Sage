@@ -88,7 +88,7 @@ pub use file_operations::{
 };
 pub use image_artifacts::{
     ingest_image, read_image_thumbnail, reconcile_image_artifacts, remove_pending_image,
-    retire_sent_images, verify_image_reference,
+    retire_sent_images, verify_image_reference, verify_image_references,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use image_artifacts::{ingest_test_image, insert_test_image};

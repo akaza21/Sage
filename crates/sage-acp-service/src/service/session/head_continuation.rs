@@ -19,8 +19,8 @@ impl AcpService {
             &command.session_id,
         )?;
         let continued = if session.state == "closed" {
-            let head = sage_acp_store::unstarted_continuation(
-                &self.database.connection(),
+            let head = sage_acp_store::db::unstarted_continuation(
+                &self.database,
                 command.project_id.as_str(),
                 command.chat_id.as_str(),
                 command.session_id.as_str(),
@@ -35,12 +35,8 @@ impl AcpService {
             identity.harness_version,
         ) && resumes_sessions(admitted)?
         {
-            let mut connection = self
-                .database
-                .write_connection()
-                .map_err(|_| CodexSessionError::Intent)?;
             sage_acp_store::link_resumed_session(
-                &mut connection,
+                &self.database,
                 sage_acp_store::ResumeEarlierSessionCommand {
                     project_id: command.project_id.clone(),
                     chat_id: command.chat_id.clone(),
@@ -54,12 +50,8 @@ impl AcpService {
             )
             .map_err(store_error)?
         } else if restarts_after_undo(&self.database, &session, &command.session_id)? {
-            let mut connection = self
-                .database
-                .write_connection()
-                .map_err(|_| CodexSessionError::Intent)?;
             sage_acp_store::restart_undone_session(
-                &mut connection,
+                &self.database,
                 sage_acp_store::RestartSessionCommand {
                     project_id: command.project_id.clone(),
                     chat_id: command.chat_id.clone(),
@@ -91,9 +83,8 @@ pub(crate) fn next_runtime_epoch(
     database: &sage_db::database::Database,
     session: &sage_acp_protocol::contract::SageAgentSessionId,
 ) -> Result<sage_acp_protocol::contract::RuntimeEpoch, CodexSessionError> {
-    let latest =
-        sage_acp_store::session_max_runtime_epoch(&database.connection(), session.as_str())
-            .map_err(|_| CodexSessionError::Intent)?;
+    let latest = sage_acp_store::session_max_runtime_epoch(database, session.as_str())
+        .map_err(|_| CodexSessionError::Intent)?;
     latest
         .checked_add(1)
         .and_then(|next| u64::try_from(next).ok())
@@ -138,7 +129,7 @@ pub(super) fn restarts_after_undo(
     if session.state != "ready" || session.residency != "cold" {
         return Ok(false);
     }
-    let rewind = sage_acp_store::pending_thread_rewind(&database.connection(), session_id.as_str())
+    let rewind = sage_acp_store::db::pending_thread_rewind(database, session_id.as_str())
         .map_err(store_error)?;
     Ok(rewind.is_some_and(|rewind| rewind.thread == sage_acp_store::UndoneThread::Restart))
 }

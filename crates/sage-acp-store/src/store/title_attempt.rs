@@ -6,6 +6,7 @@
 //! explicitly returns a claim to pending.
 use rusqlite::{Connection, OptionalExtension, params};
 use sage_acp_protocol::{contract::SageTurnId, scheduler::RuntimeOwner};
+use sage_db::database::Database;
 
 use super::{StoreError, facts};
 
@@ -49,13 +50,13 @@ pub enum TitleClaim {
 }
 
 pub fn claim_started(
-    connection: &mut Connection,
+    database: &Database,
     owner: RuntimeOwner,
     started_turn: SageTurnId,
     admitted: bool,
 ) -> Result<TitleClaim, StoreError> {
     claim_with_timing(
-        connection,
+        database,
         owner,
         started_turn,
         admitted,
@@ -64,13 +65,13 @@ pub fn claim_started(
 }
 
 pub fn claim(
-    connection: &mut Connection,
+    database: &Database,
     owner: RuntimeOwner,
     completed_turn: SageTurnId,
     admitted: bool,
 ) -> Result<TitleClaim, StoreError> {
     claim_with_timing(
-        connection,
+        database,
         owner,
         completed_turn,
         admitted,
@@ -79,12 +80,15 @@ pub fn claim(
 }
 
 fn claim_with_timing(
-    connection: &mut Connection,
+    database: &Database,
     owner: RuntimeOwner,
     turn_id: SageTurnId,
     admitted: bool,
     timing: ClaimTiming,
 ) -> Result<TitleClaim, StoreError> {
+    let mut connection = database
+        .write_connection()
+        .map_err(|_| StoreError::Corrupt("title storage"))?;
     let transaction =
         connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let row: Option<(String, String)> = transaction
@@ -272,10 +276,13 @@ fn append_state(
     Ok(())
 }
 
-pub fn preempt(connection: &mut Connection, attempt: &TitleAttempt) -> Result<bool, StoreError> {
+pub fn preempt(database: &Database, attempt: &TitleAttempt) -> Result<bool, StoreError> {
+    let mut connection = database
+        .write_connection()
+        .map_err(|_| StoreError::Corrupt("title storage"))?;
     let transaction =
         connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    let pending = attempt.tries < 3 && valid(&transaction, attempt)?;
+    let pending = attempt.tries < 3 && valid_in(&transaction, attempt)?;
     if pending {
         append_state(&transaction, attempt, "pending")?;
     }
@@ -286,7 +293,7 @@ pub fn preempt(connection: &mut Connection, attempt: &TitleAttempt) -> Result<bo
 /// A following turn may finish while cancellation is still cleaning up.
 /// Its durable completion is the retry signal; no waiting intent is retained.
 pub fn next_completion(
-    connection: &Connection,
+    database: &Database,
     attempt: &TitleAttempt,
 ) -> Result<Option<SageTurnId>, StoreError> {
     let sql = if attempt.requires_completed {
@@ -298,7 +305,8 @@ pub fn next_completion(
          AND ordinal >= (SELECT ordinal FROM turns WHERE id=?3)
          ORDER BY ordinal DESC LIMIT 1"
     };
-    let next: Option<String> = connection
+    let next: Option<String> = database
+        .connection()
         .query_row(
             sql,
             params![
@@ -356,7 +364,11 @@ fn anchor_valid(connection: &Connection, attempt: &TitleAttempt) -> Result<bool,
     )?)
 }
 
-pub fn valid(connection: &Connection, attempt: &TitleAttempt) -> Result<bool, StoreError> {
+pub fn valid(database: &Database, attempt: &TitleAttempt) -> Result<bool, StoreError> {
+    valid_in(&database.connection(), attempt)
+}
+
+fn valid_in(connection: &Connection, attempt: &TitleAttempt) -> Result<bool, StoreError> {
     Ok(anchor_valid(connection, attempt)?
         && latest(connection, &attempt.owner, attempt.anchor.as_str())?.is_some_and(|state| {
             state.session == attempt.owner.session_id.as_str()
@@ -366,27 +378,30 @@ pub fn valid(connection: &Connection, attempt: &TitleAttempt) -> Result<bool, St
 }
 
 pub fn apply(
-    connection: &mut Connection,
+    database: &Database,
     attempt: &TitleAttempt,
     raw: &str,
 ) -> Result<Option<sage_acp_protocol::contract::ProjectionRevision>, StoreError> {
     let Some(title) = sage_acp_core::generated_title(raw) else {
         return Ok(None);
     };
-    apply_existing(connection, attempt, &title)
+    apply_existing(database, attempt, &title)
 }
 
 pub fn apply_existing(
-    connection: &mut Connection,
+    database: &Database,
     attempt: &TitleAttempt,
     raw: &str,
 ) -> Result<Option<sage_acp_protocol::contract::ProjectionRevision>, StoreError> {
     let Some(title) = sage_acp_core::harness_title(raw) else {
         return Ok(None);
     };
+    let mut connection = database
+        .write_connection()
+        .map_err(|_| StoreError::Corrupt("title storage"))?;
     let transaction =
         connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    if !valid(&transaction, attempt)? {
+    if !valid_in(&transaction, attempt)? {
         return Ok(None);
     }
     let now = sage_core::time::now_millis();

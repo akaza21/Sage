@@ -1,4 +1,5 @@
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{OptionalExtension, Transaction, params};
+use sage_db::database::Database;
 use serde::{Deserialize, Serialize};
 
 use crate::projection::BrowserOperationProjection;
@@ -26,7 +27,7 @@ pub(super) struct TerminalFact {
 }
 
 pub fn start(
-    connection: &mut Connection,
+    database: &Database,
     epoch: RuntimeEpoch,
     record: &BrowserOperationProjection,
 ) -> Result<(), StoreError> {
@@ -36,6 +37,9 @@ pub fn start(
             resource: "browserOperation",
         });
     }
+    let mut connection = database
+        .write_connection()
+        .map_err(|_| StoreError::Corrupt("browser operation storage"))?;
     let tx = connection.transaction()?;
     let live: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM turns t JOIN agent_sessions s ON s.id=t.session_id
@@ -127,16 +131,16 @@ pub fn start(
     tx.commit().map_err(|_| StoreError::CommitUnknown)
 }
 
-pub fn finish(
-    connection: &mut Connection,
-    record: &BrowserOperationProjection,
-) -> Result<(), StoreError> {
+pub fn finish(database: &Database, record: &BrowserOperationProjection) -> Result<(), StoreError> {
     validate(record)?;
     if record.phase == "started" {
         return Err(StoreError::InvalidTransition {
             resource: "browserOperation",
         });
     }
+    let mut connection = database
+        .write_connection()
+        .map_err(|_| StoreError::Corrupt("browser operation storage"))?;
     let tx = connection.transaction()?;
     let row: Option<(i64, String)> = tx
         .query_row(
@@ -211,7 +215,10 @@ pub(super) const RECOVER_SQL: &str = "SELECT start.session_id,start.sequence,sta
          AND json_extract(terminal.payload_json,'$.s')=+start.sequence)
      ORDER BY start.session_id,start.sequence LIMIT 512";
 
-pub fn recover_started(connection: &mut Connection, now: i64) -> Result<u64, StoreError> {
+pub fn recover_started(database: &Database, now: i64) -> Result<u64, StoreError> {
+    let mut connection = database
+        .write_connection()
+        .map_err(|_| StoreError::Corrupt("browser recovery storage"))?;
     let tx = connection.transaction()?;
     let mut cursor_session = String::new();
     let mut cursor_sequence = 0_i64;

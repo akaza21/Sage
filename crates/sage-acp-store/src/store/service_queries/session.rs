@@ -1,4 +1,6 @@
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{OptionalExtension, params};
+use sage_acp_protocol::contract::SageTurnId;
+use sage_db::database::Database;
 
 use super::StoreError;
 
@@ -24,11 +26,12 @@ pub struct DurableSessionRow {
 }
 
 pub fn chat_intent_snapshot_row(
-    connection: &Connection,
+    database: &Database,
     project_id: &str,
     chat_id: &str,
 ) -> Result<Option<ChatIntentSnapshotRow>, StoreError> {
-    Ok(connection
+    Ok(database
+        .read_connection()
         .query_row(
             "SELECT c.projection_revision,c.intent_revision,h.session_id,e.runtime_epoch,t.id,t.state,t.revision
              FROM chats c
@@ -59,12 +62,13 @@ pub fn chat_intent_snapshot_row(
 }
 
 pub fn external_session_capabilities_json(
-    connection: &Connection,
+    database: &Database,
     project_id: &str,
     chat_id: &str,
     session_id: &str,
 ) -> Result<Option<String>, StoreError> {
-    Ok(connection
+    Ok(database
+        .connection()
         .query_row(
             "SELECT capabilities_json FROM agent_sessions WHERE project_id=?1 AND chat_id=?2 AND id=?3 AND external_session_id IS NOT NULL",
             params![project_id, chat_id, session_id],
@@ -74,7 +78,7 @@ pub fn external_session_capabilities_json(
 }
 
 pub fn pending_permission_payload_json(
-    connection: &Connection,
+    database: &Database,
     request_id: &str,
     project_id: &str,
     chat_id: &str,
@@ -82,7 +86,8 @@ pub fn pending_permission_payload_json(
     turn_id: &str,
     runtime_epoch: i64,
 ) -> Result<Option<String>, StoreError> {
-    Ok(connection
+    Ok(database
+        .connection()
         .query_row(
             "SELECT normalized_payload_json FROM server_requests WHERE id=?1 AND project_id=?2 AND chat_id=?3 AND session_id=?4 AND turn_id=?5 AND runtime_epoch=?6 AND kind='permission' AND state IN ('received','asked')",
             params![
@@ -99,11 +104,12 @@ pub fn pending_permission_payload_json(
 }
 
 pub fn chat_projection_revision(
-    connection: &Connection,
+    database: &Database,
     project_id: &str,
     chat_id: &str,
 ) -> Result<Option<i64>, StoreError> {
-    Ok(connection
+    Ok(database
+        .connection()
         .query_row(
             "SELECT projection_revision FROM chats WHERE project_id=?1 AND id=?2",
             params![project_id, chat_id],
@@ -113,12 +119,13 @@ pub fn chat_projection_revision(
 }
 
 pub fn durable_session_row(
-    connection: &Connection,
+    database: &Database,
     project_id: &str,
     chat_id: &str,
     session_id: &str,
 ) -> Result<Option<DurableSessionRow>, StoreError> {
-    Ok(connection
+    Ok(database
+        .connection()
         .query_row(
             "SELECT s.binding_id,s.binding_digest,s.harness_version,s.model_id,
                     s.external_session_id,s.state,s.residency,earlier.external_session_id
@@ -143,10 +150,11 @@ pub fn durable_session_row(
 }
 
 pub fn session_capabilities_by_id(
-    connection: &Connection,
+    database: &Database,
     session_id: &str,
 ) -> Result<Option<String>, StoreError> {
-    Ok(connection
+    Ok(database
+        .connection()
         .query_row(
             "SELECT capabilities_json FROM agent_sessions WHERE id=?1",
             [session_id],
@@ -156,10 +164,11 @@ pub fn session_capabilities_by_id(
 }
 
 pub fn session_binding_and_external(
-    connection: &Connection,
+    database: &Database,
     session_id: &str,
 ) -> Result<Option<(String, String)>, StoreError> {
-    Ok(connection
+    Ok(database
+        .connection()
         .query_row(
             "SELECT binding_id,external_session_id FROM agent_sessions WHERE id=?1",
             [session_id],
@@ -168,28 +177,41 @@ pub fn session_binding_and_external(
         .optional()?)
 }
 
-pub fn session_rewind_meta(
-    connection: &Connection,
+pub type ColdRewindPlan = (String, String, Vec<SageTurnId>, i64);
+
+pub fn load_cold_rewind_plan<E>(
+    database: &Database,
     project_id: &str,
     chat_id: &str,
     session_id: &str,
-) -> Result<Option<(String, String, String)>, StoreError> {
-    Ok(connection
+    before: &str,
+    validate: impl FnOnce(&str) -> Result<(), E>,
+) -> Result<Result<ColdRewindPlan, E>, StoreError> {
+    let connection = database.connection();
+    crate::store::turn_undo::intent::ensure_settled_in(&connection, project_id, chat_id)?;
+    let Some((capabilities_json, binding_id, external_session_id)): Option<(
+        String,
+        String,
+        String,
+    )> = connection
         .query_row(
             "SELECT capabilities_json, binding_id, external_session_id
-             FROM agent_sessions
-             WHERE project_id=?1 AND chat_id=?2 AND id=?3",
+                 FROM agent_sessions WHERE project_id=?1 AND chat_id=?2 AND id=?3",
             params![project_id, chat_id, session_id],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
-        .optional()?)
-}
-
-pub fn session_latest_runtime_epoch(
-    connection: &Connection,
-    session_id: &str,
-) -> Result<i64, StoreError> {
-    Ok(connection.query_row(
+        .optional()?
+    else {
+        return Err(StoreError::Conflict {
+            resource: "session",
+        });
+    };
+    if let Err(err) = validate(&capabilities_json) {
+        return Ok(Err(err));
+    }
+    let rewind_turns =
+        crate::store::rewind::suffix_in(&connection, project_id, chat_id, session_id, before)?;
+    let latest_epoch: i64 = connection.query_row(
         "SELECT MAX(e) FROM (
             SELECT COALESCE(MAX(runtime_epoch), 0) AS e FROM turns WHERE session_id=?1
             UNION ALL
@@ -197,14 +219,17 @@ pub fn session_latest_runtime_epoch(
         )",
         [session_id],
         |row| row.get(0),
-    )?)
+    )?;
+    Ok(Ok((
+        binding_id,
+        external_session_id,
+        rewind_turns,
+        latest_epoch,
+    )))
 }
 
-pub fn session_max_runtime_epoch(
-    connection: &Connection,
-    session_id: &str,
-) -> Result<i64, StoreError> {
-    Ok(connection.query_row(
+pub fn session_max_runtime_epoch(database: &Database, session_id: &str) -> Result<i64, StoreError> {
+    Ok(database.connection().query_row(
         "SELECT COALESCE(MAX(runtime_epoch),0) FROM session_runtime_epochs WHERE session_id=?1",
         [session_id],
         |row| row.get(0),
@@ -212,11 +237,11 @@ pub fn session_max_runtime_epoch(
 }
 
 pub fn session_runtime_has_completed_turn(
-    connection: &Connection,
+    database: &Database,
     session_id: &str,
     runtime_epoch: i64,
 ) -> Result<bool, StoreError> {
-    Ok(connection.query_row(
+    Ok(database.connection().query_row(
         "SELECT EXISTS(SELECT 1 FROM turns WHERE session_id=?1 AND runtime_epoch=?2 AND state='completed')",
         params![session_id, runtime_epoch],
         |row| row.get::<_, i64>(0),
@@ -224,12 +249,13 @@ pub fn session_runtime_has_completed_turn(
 }
 
 pub fn retry_origin_row(
-    connection: &Connection,
+    database: &Database,
     project_id: &str,
     chat_id: &str,
     turn_id: &str,
 ) -> Result<Option<(String, Option<String>)>, StoreError> {
-    Ok(connection
+    Ok(database
+        .connection()
         .query_row(
             concat!(
                 "SELECT t.client_intent_id, i.payload_json

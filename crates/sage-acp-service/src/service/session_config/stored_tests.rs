@@ -235,7 +235,7 @@ fn a_session_started_on_another_model_or_binding_takes_no_choices_over() {
 fn the_session_started_after_a_failure_goes_on_from_it_on_the_same_binding_only() {
     let preceding = |service: &AcpService, binding| {
         let next = start_next_session(service, binding, Some("other-model"));
-        sage_acp_store::preceding_session(&service.database.connection(), &next)
+        sage_acp_store::preceding_session(&service.database, &next)
             .unwrap()
             .map(|session| session.as_str().to_owned())
     };

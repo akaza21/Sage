@@ -121,7 +121,7 @@ pub(super) fn standalone_commit(
             super::finalize_close_after_zero_process(connection, command.clone())?,
         ),
         StoreMutation::ParkSession(command) => StoreMutationResult::Session(
-            super::park_session_after_zero_process(connection, command.clone())?,
+            super::residency::park_session_after_zero_process_in(connection, command.clone())?,
         ),
         StoreMutation::ReceivePermission { intent, now_millis } => StoreMutationResult::Entity(
             super::receive_permission_request(connection, intent, *now_millis)?,

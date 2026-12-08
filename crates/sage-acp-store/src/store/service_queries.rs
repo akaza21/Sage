@@ -1,21 +1,24 @@
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{OptionalExtension, params};
 use sage_acp_protocol::{
     contract::{ProjectionRevision, SageProjectId, SageRootId},
-    file_diff::{DiffRef, SnapshotReadError},
+    file_diff::{DiffRef, SnapshotData, SnapshotReadError},
     scheduler::RuntimeOwner,
 };
+use sage_db::database::Database;
 
 use super::StoreError;
+use crate::{ChildTranscriptScope, ChildTranscriptStoreError};
 
 pub(crate) mod session;
 
 pub fn visible_text_item_payload(
-    connection: &Connection,
+    database: &Database,
     project_id: &str,
     turn_id: &str,
     item_id: &str,
 ) -> Result<Option<String>, StoreError> {
-    Ok(connection
+    Ok(database
+        .connection()
         .query_row(
             concat!(
                 "SELECT i.payload_json FROM items i
@@ -29,10 +32,11 @@ pub fn visible_text_item_payload(
 }
 
 pub fn browser_mcp_session_state_row(
-    connection: &Connection,
+    database: &Database,
     owner: &RuntimeOwner,
 ) -> Result<Option<(String, Option<String>)>, StoreError> {
-    Ok(connection
+    Ok(database
+        .connection()
         .query_row(
             "SELECT s.state,e.state FROM agent_sessions s
              LEFT JOIN session_runtime_epochs e ON e.session_id=s.id AND e.runtime_epoch=?4
@@ -49,13 +53,14 @@ pub fn browser_mcp_session_state_row(
 }
 
 pub fn current_browser_owner_row(
-    connection: &Connection,
+    database: &Database,
     project_id: &str,
     chat_id: &str,
     session_id: &str,
     turn_id: Option<&str>,
 ) -> Result<Option<(String, i64, String)>, StoreError> {
-    Ok(connection
+    Ok(database
+        .connection()
         .query_row(
             "SELECT t.id,t.runtime_epoch,s.binding_digest FROM turns t
              JOIN agent_sessions s ON s.id=t.session_id
@@ -73,7 +78,7 @@ pub fn current_browser_owner_row(
 }
 
 pub fn server_request_kind(
-    connection: &Connection,
+    database: &Database,
     project_id: &str,
     chat_id: &str,
     session_id: &str,
@@ -81,7 +86,8 @@ pub fn server_request_kind(
     runtime_epoch: i64,
     request_id: &str,
 ) -> Result<Option<String>, StoreError> {
-    Ok(connection
+    Ok(database
+        .connection()
         .query_row(
             "SELECT kind FROM server_requests WHERE project_id=?1 AND chat_id=?2 AND session_id=?3
              AND turn_id=?4 AND runtime_epoch=?5 AND id=?6",
@@ -99,7 +105,7 @@ pub fn server_request_kind(
 }
 
 pub fn browser_turn_is_live(
-    connection: &Connection,
+    database: &Database,
     project_id: &str,
     chat_id: &str,
     session_id: &str,
@@ -107,7 +113,7 @@ pub fn browser_turn_is_live(
     runtime_epoch: i64,
     binding_digest: &str,
 ) -> Result<bool, StoreError> {
-    Ok(connection.query_row(
+    Ok(database.connection().query_row(
         "SELECT EXISTS(SELECT 1 FROM turns t JOIN agent_sessions s ON s.id=t.session_id
          JOIN session_runtime_epochs e ON e.session_id=t.session_id AND e.runtime_epoch=t.runtime_epoch
          WHERE t.project_id=?1 AND t.chat_id=?2 AND t.session_id=?3 AND t.id=?4 AND t.runtime_epoch=?5
@@ -125,26 +131,41 @@ pub fn browser_turn_is_live(
     )?)
 }
 
-pub fn session_binding_id_scoped(
-    connection: &Connection,
-    session_id: &str,
-    project_id: &str,
-    chat_id: &str,
-) -> Result<Option<String>, StoreError> {
-    Ok(connection
+pub fn probe_child_transcript(
+    database: &Database,
+    scope: &ChildTranscriptScope,
+) -> Result<(Option<String>, Option<String>, bool), ChildTranscriptStoreError> {
+    let connection = database.connection();
+    let row: Option<(String, String)> = connection
         .query_row(
-            "SELECT binding_id FROM agent_sessions WHERE id=?1 AND project_id=?2 AND chat_id=?3",
-            params![session_id, project_id, chat_id],
-            |row| row.get(0),
+            "SELECT capabilities_json, binding_id FROM agent_sessions WHERE id=?1 AND project_id=?2 AND chat_id=?3",
+            params![
+                scope.owner.session_id.as_str(),
+                scope.owner.project_id.as_str(),
+                scope.owner.chat_id.as_str()
+            ],
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
-        .optional()?)
+        .optional()
+        .map_err(|e| ChildTranscriptStoreError::Projection(e.into()))?;
+    let running = match crate::verify_current_binding(&connection, scope) {
+        Ok(()) => true,
+        Err(ChildTranscriptStoreError::Stale) => false,
+        Err(error) => return Err(error),
+    };
+    let (capabilities_json, binding_id) = row.unzip();
+    Ok((capabilities_json, binding_id, running))
 }
 
-pub fn verify_diff_snapshot_owner(
-    connection: &Connection,
+pub fn read_file_snapshot(
+    database: &Database,
+    project_id: &SageProjectId,
     expected_revision: ProjectionRevision,
     diff_ref: &DiffRef,
-) -> Result<(), SnapshotReadError> {
+    roots: Option<&[SageRootId]>,
+) -> Result<SnapshotData, SnapshotReadError> {
+    let corrupt = |_| SnapshotReadError::Corrupt;
+    let connection = database.connection();
     let current: bool = connection
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM chats c JOIN chat_session_heads h
@@ -158,54 +179,46 @@ pub fn verify_diff_snapshot_owner(
             ],
             |row| row.get(0),
         )
-        .map_err(|_| SnapshotReadError::Corrupt)?;
+        .map_err(corrupt)?;
     if !current {
         return Err(SnapshotReadError::Stale);
     }
-    Ok(())
-}
-
-pub fn snapshot_project_roots(
-    connection: &Connection,
-    project_id: &SageProjectId,
-) -> Result<Vec<SageRootId>, SnapshotReadError> {
+    if let Some(roots) = roots {
+        return crate::read_snapshot(&connection, diff_ref, roots);
+    }
     let mut statement = connection
         .prepare("SELECT id FROM project_roots WHERE project_id=?1 ORDER BY ordinal,id LIMIT 9")
-        .map_err(|_| SnapshotReadError::Corrupt)?;
-    let roots = statement
+        .map_err(corrupt)?;
+    let loaded = statement
         .query_map([project_id.as_str()], |row| row.get::<_, String>(0))
-        .map_err(|_| SnapshotReadError::Corrupt)?
+        .map_err(corrupt)?
         .collect::<Result<Vec<_>, _>>()
-        .map_err(|_| SnapshotReadError::Corrupt)?;
-    if roots.is_empty() || roots.len() > 8 {
+        .map_err(corrupt)?;
+    if loaded.is_empty() || loaded.len() > 8 {
         return Err(SnapshotReadError::Corrupt);
     }
-    roots
+    let parsed = loaded
         .into_iter()
         .map(|root| SageRootId::parse(root).map_err(|_| SnapshotReadError::Corrupt))
-        .collect()
+        .collect::<Result<Vec<_>, _>>()?;
+    crate::read_snapshot(&connection, diff_ref, &parsed)
 }
 
-pub fn session_has_turns(
-    connection: &Connection,
+pub fn load_handoff_text_items(
+    database: &Database,
     project_id: &str,
     chat_id: &str,
     session_id: &str,
-) -> Result<bool, StoreError> {
-    Ok(connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM turns WHERE project_id=?1 AND chat_id=?2 AND session_id=?3)",
-        params![project_id, chat_id, session_id],
-        |row| row.get(0),
-    )?)
-}
-
-pub fn session_switch_carry_context(
-    connection: &Connection,
-    project_id: &str,
-    chat_id: &str,
-    session_id: &str,
-) -> Result<Option<i64>, StoreError> {
-    Ok(connection
+) -> Result<Option<Vec<(String, String)>>, StoreError> {
+    let connection = database.connection();
+    let has_turns: bool = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM turns WHERE project_id=?1 AND chat_id=?2 AND session_id=?3)",
+            params![project_id, chat_id, session_id],
+            |row| row.get(0),
+        )
+        .unwrap_or(true);
+    let carry: Option<i64> = connection
         .query_row(
             "SELECT json_extract(payload_json, '$.carryContext')
              FROM session_facts
@@ -214,15 +227,12 @@ pub fn session_switch_carry_context(
             params![project_id, chat_id, session_id],
             |row| row.get(0),
         )
-        .optional()?)
-}
-
-pub fn prior_session_text_items(
-    connection: &Connection,
-    project_id: &str,
-    chat_id: &str,
-    current_session_id: &str,
-) -> Result<Vec<(String, String)>, StoreError> {
+        .optional()
+        .ok()
+        .flatten();
+    if has_turns || carry != Some(1) {
+        return Ok(None);
+    }
     let mut statement = connection.prepare(concat!(
         "SELECT i.kind, i.payload_json
          FROM items i
@@ -236,9 +246,9 @@ pub fn prior_session_text_items(
         " ORDER BY s.ordinal DESC, t.ordinal DESC, i.ordinal DESC LIMIT 24"
     ))?;
     let rows = statement
-        .query_map(params![project_id, chat_id, current_session_id], |row| {
+        .query_map(params![project_id, chat_id, session_id], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(rows)
+    Ok(Some(rows))
 }

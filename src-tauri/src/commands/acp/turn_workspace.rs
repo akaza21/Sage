@@ -29,13 +29,10 @@ pub(super) fn cancel_for_turn(
     session: &SageAgentSessionId,
     turn_id: &sage_acp_protocol::contract::SageTurnId,
 ) {
-    let intent = sage_acp_store::turn_client_intent_id(
-        &state.database.connection(),
-        session.as_str(),
-        turn_id.as_str(),
-    )
-    .ok()
-    .flatten();
+    let intent =
+        sage_acp_store::turn_client_intent_id(&state.database, session.as_str(), turn_id.as_str())
+            .ok()
+            .flatten();
     if let Some(intent) = intent {
         turn_workspace::cancel_background_capture(session.as_str(), &intent);
     }

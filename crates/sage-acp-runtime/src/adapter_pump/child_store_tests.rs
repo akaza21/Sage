@@ -14,9 +14,9 @@ fn observed_child_wire(request_id: u64) -> Vec<u8> {
     }}))
 }
 
-fn sqlite_child_owner(path: &std::path::Path) -> rusqlite::Connection {
-    let (connection, _) = sage_acp_store::open_or_migrate(path).unwrap().into_parts();
-    connection.execute_batch(
+fn sqlite_child_owner(path: &std::path::Path) -> sage_db::database::Database {
+    let database = sage_acp_store::test_database::open_database(path).unwrap();
+    database.connection().execute_batch(
         "INSERT INTO projects(id,name,created_at,updated_at,last_opened_at) VALUES('project-one','Project',1,1,1);
          INSERT INTO project_roots(id,project_id,absolute_path,canonical_key,ordinal) VALUES('root-one','project-one','C:/project','c:/project',0);
          INSERT INTO chats(id,project_id,ordinal,title,projection_revision,created_at,updated_at) VALUES('chat-one','project-one',0,'Chat',0,1,1);
@@ -28,7 +28,7 @@ fn sqlite_child_owner(path: &std::path::Path) -> rusqlite::Connection {
          INSERT INTO acp_child_thread_owners(native_child_thread_id,project_id,chat_id,session_id,runtime_epoch,parent_thread_id,source,created_at) VALUES('child-one','project-one','chat-one','session-one',1,'thread-1','codexSubAgentActivity',1);
          INSERT INTO acp_child_thread_bindings(item_id,project_id,chat_id,session_id,turn_id,runtime_epoch,native_child_thread_id,created_at) VALUES('item-one','project-one','chat-one','session-one','turn-one',1,'child-one',1);",
     ).unwrap();
-    connection
+    database
 }
 
 fn scope() -> ChildTranscriptScope {
@@ -67,39 +67,39 @@ fn observed_wire_pump_snapshot_survives_reopen_without_mutating_parent_turn() {
         let directory = std::env::temp_dir().join(format!("sage-cp18d-wire-store-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&directory).unwrap();
         let path = directory.join("sage.db");
-        let mut connection = sqlite_child_owner(&path);
-        let parent_before: (String, i64, i64) = connection.query_row(
+        let database = sqlite_child_owner(&path);
+        let parent_before: (String, i64, i64) = database.connection().query_row(
             "SELECT state,revision,(SELECT COUNT(*) FROM items WHERE turn_id='turn-one') FROM turns WHERE id='turn-one'",
             [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         ).unwrap();
         let scope = scope();
-        connection.execute("DELETE FROM chat_session_heads WHERE chat_id='chat-one'", []).unwrap();
-        assert!(persist_snapshot(&mut connection, &scope, &snapshot, 9).is_err(),
+        database.connection().execute("DELETE FROM chat_session_heads WHERE chat_id='chat-one'", []).unwrap();
+        assert!(persist_snapshot(&database, &scope, &snapshot, 9).is_err(),
             "a session-head transition between native reply and store commit must reject the write");
-        connection.execute("INSERT INTO chat_session_heads(project_id,chat_id,session_id,installed_revision,installed_at) VALUES('project-one','chat-one','session-one',0,1)", []).unwrap();
-        persist_snapshot(&mut connection, &scope, &snapshot, 10).unwrap();
+        database.connection().execute("INSERT INTO chat_session_heads(project_id,chat_id,session_id,installed_revision,installed_at) VALUES('project-one','chat-one','session-one',0,1)", []).unwrap();
+        persist_snapshot(&database, &scope, &snapshot, 10).unwrap();
         let mut foreign = scope.clone();
         foreign.parent_thread_id = "other-parent".into();
-        assert!(persist_snapshot(&mut connection, &foreign, &snapshot, 11).is_err());
-        drop(connection);
+        assert!(persist_snapshot(&database, &foreign, &snapshot, 11).is_err());
+        drop(database);
 
-        let (mut reopened, _) = sage_acp_store::open_or_migrate(&path).unwrap().into_parts();
+        let reopened = sage_acp_store::test_database::open_database(&path).unwrap();
         assert_eq!(load_snapshot(&reopened, &scope).unwrap(), Some(snapshot.clone()));
-        let parent_after: (String, i64, i64) = reopened.query_row(
+        let parent_after: (String, i64, i64) = reopened.connection().query_row(
             "SELECT state,revision,(SELECT COUNT(*) FROM items WHERE turn_id='turn-one') FROM turns WHERE id='turn-one'",
             [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         ).unwrap();
         assert_eq!(parent_before, parent_after);
-        reopened.execute("UPDATE session_runtime_epochs SET state='terminating' WHERE session_id='session-one' AND runtime_epoch=1", []).unwrap();
-        assert!(persist_snapshot(&mut reopened, &scope, &snapshot, 12).is_err(),
+        reopened.connection().execute("UPDATE session_runtime_epochs SET state='terminating' WHERE session_id='session-one' AND runtime_epoch=1", []).unwrap();
+        assert!(persist_snapshot(&reopened, &scope, &snapshot, 12).is_err(),
             "an epoch transition after native reply must reject a later write");
-        reopened.execute("UPDATE session_runtime_epochs SET state='exited',terminal_at=12,exit_kind='processExit' WHERE session_id='session-one' AND runtime_epoch=1", []).unwrap();
-        assert!(persist_snapshot(&mut reopened, &scope, &snapshot, 13).is_err());
+        reopened.connection().execute("UPDATE session_runtime_epochs SET state='exited',terminal_at=12,exit_kind='processExit' WHERE session_id='session-one' AND runtime_epoch=1", []).unwrap();
+        assert!(persist_snapshot(&reopened, &scope, &snapshot, 13).is_err());
         drop(reopened);
-        let (restarted, _) = sage_acp_store::open_or_migrate(&path).unwrap().into_parts();
+        let restarted = sage_acp_store::test_database::open_database(&path).unwrap();
         assert_eq!(load_earlier_snapshot(&restarted, &scope).unwrap(), Some(snapshot));
         assert!(load_earlier_snapshot(&restarted, &foreign).unwrap().is_none());
-        restarted.execute("DELETE FROM chat_session_heads WHERE chat_id='chat-one'", []).unwrap();
+        restarted.connection().execute("DELETE FROM chat_session_heads WHERE chat_id='chat-one'", []).unwrap();
         assert!(load_earlier_snapshot(&restarted, &scope).unwrap().is_none());
         drop(restarted);
         std::fs::remove_dir_all(directory).unwrap();
@@ -117,7 +117,7 @@ fn synthetic_child_item_flood_marks_retention_limit_without_dropping_admitted_it
     let directory = std::env::temp_dir().join(format!("sage-cp18e-cap-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&directory).unwrap();
     let path = directory.join("sage.db");
-    let mut connection = sqlite_child_owner(&path);
+    let database = sqlite_child_owner(&path);
     let scope = scope();
     let text = SafeText::new("text", "retained").unwrap();
     let snapshot = ChildTranscriptSnapshot {
@@ -139,7 +139,7 @@ fn synthetic_child_item_flood_marks_retention_limit_without_dropping_admitted_it
         }],
         retention_limited: false,
     };
-    persist_snapshot(&mut connection, &scope, &snapshot, 1).unwrap();
+    persist_snapshot(&database, &scope, &snapshot, 1).unwrap();
     let owner = AdapterStoreOwner {
         project_id: scope.owner.project_id.clone(),
         chat_id: scope.owner.chat_id.clone(),
@@ -161,10 +161,13 @@ fn synthetic_child_item_flood_marks_retention_limit_without_dropping_admitted_it
         },
         now_millis: 2,
     };
-    let transaction = connection.transaction().unwrap();
-    assert!(sage_acp_store::persist_live_item_in(&transaction, &owner, &command).unwrap());
-    transaction.commit().unwrap();
-    let limited = load_snapshot(&connection, &scope).unwrap().unwrap();
+    {
+        let mut connection = database.connection();
+        let transaction = connection.transaction().unwrap();
+        assert!(sage_acp_store::persist_live_item_in(&transaction, &owner, &command).unwrap());
+        transaction.commit().unwrap();
+    }
+    let limited = load_snapshot(&database, &scope).unwrap().unwrap();
     assert!(limited.retention_limited);
     assert_eq!(limited.turns[0].items.len(), 1024);
     assert!(
@@ -175,18 +178,21 @@ fn synthetic_child_item_flood_marks_retention_limit_without_dropping_admitted_it
     );
     let mut foreign = owner.clone();
     foreign.external_session_id = ExternalId::new("parent", "foreign-parent").unwrap();
-    let transaction = connection.transaction().unwrap();
-    assert!(sage_acp_store::persist_live_item_in(&transaction, &foreign, &command).is_err());
-    transaction.rollback().unwrap();
-    connection.execute("UPDATE session_runtime_epochs SET state='exited',terminal_at=3,exit_kind='processExit' WHERE session_id='session-one' AND runtime_epoch=1", []).unwrap();
-    let transaction = connection.transaction().unwrap();
-    assert!(sage_acp_store::persist_live_item_in(&transaction, &owner, &command).is_err());
-    transaction.rollback().unwrap();
+    {
+        let mut connection = database.connection();
+        let transaction = connection.transaction().unwrap();
+        assert!(sage_acp_store::persist_live_item_in(&transaction, &foreign, &command).is_err());
+        transaction.rollback().unwrap();
+        connection.execute("UPDATE session_runtime_epochs SET state='exited',terminal_at=3,exit_kind='processExit' WHERE session_id='session-one' AND runtime_epoch=1", []).unwrap();
+        let transaction = connection.transaction().unwrap();
+        assert!(sage_acp_store::persist_live_item_in(&transaction, &owner, &command).is_err());
+        transaction.rollback().unwrap();
+    }
     assert_eq!(
-        load_earlier_snapshot(&connection, &scope).unwrap(),
+        load_earlier_snapshot(&database, &scope).unwrap(),
         Some(limited)
     );
-    drop(connection);
+    drop(database);
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -201,7 +207,7 @@ fn live_command_before_read_message_keeps_witnessed_order() {
     let directory = std::env::temp_dir().join(format!("sage-cp18e-order-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&directory).unwrap();
     let path = directory.join("sage.db");
-    let mut connection = sqlite_child_owner(&path);
+    let database = sqlite_child_owner(&path);
     let scope = scope();
     let retained = ChildTranscriptSnapshot {
         child_thread_id: "child-one".into(),
@@ -228,7 +234,7 @@ fn live_command_before_read_message_keeps_witnessed_order() {
         }],
         retention_limited: false,
     };
-    persist_snapshot(&mut connection, &scope, &retained, 1).unwrap();
+    persist_snapshot(&database, &scope, &retained, 1).unwrap();
     let read = ChildTranscriptSnapshot {
         turns: vec![ChildTurn {
             id: "child-turn-1".into(),
@@ -264,8 +270,8 @@ fn live_command_before_read_message_keeps_witnessed_order() {
         }],
         ..retained
     };
-    persist_snapshot(&mut connection, &scope, &read, 2).unwrap();
-    let stored = load_snapshot(&connection, &scope).unwrap().unwrap();
+    persist_snapshot(&database, &scope, &read, 2).unwrap();
+    let stored = load_snapshot(&database, &scope).unwrap().unwrap();
     assert_eq!(
         stored.turns[0]
             .items
@@ -277,7 +283,7 @@ fn live_command_before_read_message_keeps_witnessed_order() {
     assert!(matches!(&stored.turns[0].items[0].payload,
         NormalizedPayload::ToolCall { output_summary: Some(summary), .. }
             if summary.as_str() == "rich live output"));
-    drop(connection);
+    drop(database);
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -291,8 +297,9 @@ fn terminal_parent_turn_does_not_stop_bound_child_retention() {
     ));
     std::fs::create_dir_all(&directory).unwrap();
     let path = directory.join("sage.db");
-    let mut connection = sqlite_child_owner(&path);
-    connection
+    let database = sqlite_child_owner(&path);
+    database
+        .connection()
         .execute(
             "UPDATE turns SET state='completed',terminal_at=2 WHERE id='turn-one'",
             [],
@@ -320,14 +327,17 @@ fn terminal_parent_turn_does_not_stop_bound_child_retention() {
         },
         now_millis: 3,
     };
-    let transaction = connection.transaction().unwrap();
-    assert!(sage_acp_store::persist_live_item_in(&transaction, &owner, &command).unwrap());
-    transaction.commit().unwrap();
+    {
+        let mut connection = database.connection();
+        let transaction = connection.transaction().unwrap();
+        assert!(sage_acp_store::persist_live_item_in(&transaction, &owner, &command).unwrap());
+        transaction.commit().unwrap();
+    }
     assert_eq!(
-        load_snapshot(&connection, &scope).unwrap().unwrap().turns[0].items[0].id,
+        load_snapshot(&database, &scope).unwrap().unwrap().turns[0].items[0].id,
         "late-command"
     );
-    drop(connection);
+    drop(database);
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -342,7 +352,7 @@ fn byte_limit_keeps_admitted_prefix_when_later_item_is_small() {
         std::env::temp_dir().join(format!("sage-cp18e-byte-prefix-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&directory).unwrap();
     let path = directory.join("sage.db");
-    let mut connection = sqlite_child_owner(&path);
+    let database = sqlite_child_owner(&path);
     let scope = scope();
     let text = SafeText::new("text", "x".repeat(250_000)).unwrap();
     let snapshot = ChildTranscriptSnapshot {
@@ -364,7 +374,7 @@ fn byte_limit_keeps_admitted_prefix_when_later_item_is_small() {
         }],
         retention_limited: false,
     };
-    persist_snapshot(&mut connection, &scope, &snapshot, 1).unwrap();
+    persist_snapshot(&database, &scope, &snapshot, 1).unwrap();
     let owner = AdapterStoreOwner {
         project_id: scope.owner.project_id.clone(),
         chat_id: scope.owner.chat_id.clone(),
@@ -390,6 +400,7 @@ fn byte_limit_keeps_admitted_prefix_when_later_item_is_small() {
             },
             now_millis: 2,
         };
+        let mut connection = database.connection();
         let transaction = connection.transaction().unwrap();
         assert_eq!(
             sage_acp_store::persist_live_item_in(&transaction, &owner, &command).unwrap(),
@@ -397,10 +408,10 @@ fn byte_limit_keeps_admitted_prefix_when_later_item_is_small() {
         );
         transaction.commit().unwrap();
     }
-    let stored = load_snapshot(&connection, &scope).unwrap().unwrap();
+    let stored = load_snapshot(&database, &scope).unwrap().unwrap();
     assert!(stored.retention_limited);
     assert_eq!(stored.turns[0].items.len(), 16);
-    drop(connection);
+    drop(database);
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -415,7 +426,7 @@ fn child_turn_status_beyond_turn_cap_marks_retention_limited() {
         std::env::temp_dir().join(format!("sage-cp18e-turn-cap-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&directory).unwrap();
     let path = directory.join("sage.db");
-    let mut connection = sqlite_child_owner(&path);
+    let database = sqlite_child_owner(&path);
     let scope = scope();
     let snapshot = ChildTranscriptSnapshot {
         child_thread_id: "child-one".into(),
@@ -429,7 +440,7 @@ fn child_turn_status_beyond_turn_cap_marks_retention_limited() {
             .collect(),
         retention_limited: false,
     };
-    persist_snapshot(&mut connection, &scope, &snapshot, 1).unwrap();
+    persist_snapshot(&database, &scope, &snapshot, 1).unwrap();
     let owner = AdapterStoreOwner {
         project_id: scope.owner.project_id.clone(),
         chat_id: scope.owner.chat_id.clone(),
@@ -439,23 +450,26 @@ fn child_turn_status_beyond_turn_cap_marks_retention_limited() {
         binding_digest: "a".repeat(64),
         external_session_id: ExternalId::new("parent", "thread-1").unwrap(),
     };
-    let transaction = connection.transaction().unwrap();
-    assert!(
-        sage_acp_store::persist_turn_status_in(
-            &transaction,
-            &owner,
-            &ExternalId::new("child", "child-one").unwrap(),
-            &ExternalId::new("turn", "turn-129").unwrap(),
-            TurnState::Completed,
-            2,
-        )
-        .unwrap()
-    );
-    transaction.commit().unwrap();
-    let stored = load_snapshot(&connection, &scope).unwrap().unwrap();
+    {
+        let mut connection = database.connection();
+        let transaction = connection.transaction().unwrap();
+        assert!(
+            sage_acp_store::persist_turn_status_in(
+                &transaction,
+                &owner,
+                &ExternalId::new("child", "child-one").unwrap(),
+                &ExternalId::new("turn", "turn-129").unwrap(),
+                TurnState::Completed,
+                2,
+            )
+            .unwrap()
+        );
+        transaction.commit().unwrap();
+    }
+    let stored = load_snapshot(&database, &scope).unwrap().unwrap();
     assert_eq!(stored.turns.len(), 128);
     assert!(stored.retention_limited);
-    drop(connection);
+    drop(database);
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -472,7 +486,8 @@ fn live_owner() -> sage_acp_store::AdapterStoreOwner {
     }
 }
 
-fn projection_state(connection: &rusqlite::Connection) -> (i64, i64, i64, u64) {
+fn projection_state(database: &sage_db::database::Database) -> (i64, i64, i64, u64) {
+    let connection = database.connection();
     let (chat, session, updated): (i64, i64, i64) = connection
         .query_row(
             "SELECT (SELECT projection_revision FROM chats WHERE id='chat-one'),
@@ -483,7 +498,7 @@ fn projection_state(connection: &rusqlite::Connection) -> (i64, i64, i64, u64) {
         )
         .unwrap();
     let epoch =
-        sage_acp_store::child_projection_epoch(connection, "project-one", "chat-one").unwrap();
+        sage_acp_store::child_projection_epoch(&connection, "project-one", "chat-one").unwrap();
     (chat, session, updated, epoch)
 }
 
@@ -494,7 +509,7 @@ fn a_changed_live_child_item_advances_only_the_child_projection_epoch() {
 
     let directory = std::env::temp_dir().join(format!("sage-w8sub-epoch-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&directory).unwrap();
-    let mut connection = sqlite_child_owner(&directory.join("sage.db"));
+    let database = sqlite_child_owner(&directory.join("sage.db"));
     let owner = live_owner();
     let command = |lifecycle, now_millis| ChildLiveItemCommand {
         child_thread_id: ExternalId::new("child", "child-one").unwrap(),
@@ -508,45 +523,47 @@ fn a_changed_live_child_item_advances_only_the_child_projection_epoch() {
         },
         now_millis,
     };
-    let apply = |connection: &mut rusqlite::Connection, command: &ChildLiveItemCommand| {
+    let apply = |database: &sage_db::database::Database, command: &ChildLiveItemCommand| {
+        let mut connection = database.connection();
         let transaction = connection.transaction().unwrap();
         let changed = sage_acp_store::persist_live_item_in(&transaction, &owner, command).unwrap();
         transaction.commit().unwrap();
         changed
     };
-    assert_eq!(projection_state(&connection), (0, 0, 1, 0));
-    assert!(apply(&mut connection, &command(ItemLifecycle::Started, 2)));
-    assert_eq!(projection_state(&connection), (0, 0, 1, 2));
-    assert!(!apply(&mut connection, &command(ItemLifecycle::Started, 3)));
+    assert_eq!(projection_state(&database), (0, 0, 1, 0));
+    assert!(apply(&database, &command(ItemLifecycle::Started, 2)));
+    assert_eq!(projection_state(&database), (0, 0, 1, 2));
+    assert!(!apply(&database, &command(ItemLifecycle::Started, 3)));
     assert_eq!(
-        projection_state(&connection),
+        projection_state(&database),
         (0, 0, 1, 2),
         "a duplicate child observation must not wake the parent"
     );
-    assert!(apply(
-        &mut connection,
-        &command(ItemLifecycle::Completed, 2)
-    ));
-    assert_eq!(projection_state(&connection), (0, 0, 1, 3));
-    let transaction = connection.transaction().unwrap();
-    for _ in 0..2 {
-        sage_acp_store::persist_turn_status_in(
-            &transaction,
-            &owner,
-            &ExternalId::new("child", "child-one").unwrap(),
-            &ExternalId::new("turn", "child-turn-1").unwrap(),
-            TurnState::Completed,
-            5,
-        )
-        .unwrap();
+    assert!(apply(&database, &command(ItemLifecycle::Completed, 2)));
+    assert_eq!(projection_state(&database), (0, 0, 1, 3));
+    {
+        let mut connection = database.connection();
+        let transaction = connection.transaction().unwrap();
+        for _ in 0..2 {
+            sage_acp_store::persist_turn_status_in(
+                &transaction,
+                &owner,
+                &ExternalId::new("child", "child-one").unwrap(),
+                &ExternalId::new("turn", "child-turn-1").unwrap(),
+                TurnState::Completed,
+                5,
+            )
+            .unwrap();
+        }
+        transaction.commit().unwrap();
     }
-    transaction.commit().unwrap();
-    assert_eq!(projection_state(&connection), (0, 0, 1, 5));
+    assert_eq!(projection_state(&database), (0, 0, 1, 5));
     let scope = scope();
-    let read = load_snapshot(&connection, &scope).unwrap().unwrap();
-    persist_snapshot(&mut connection, &scope, &read, 99).unwrap();
-    assert_eq!(projection_state(&connection), (0, 0, 1, 5));
-    let parent: (String, i64) = connection
+    let read = load_snapshot(&database, &scope).unwrap().unwrap();
+    persist_snapshot(&database, &scope, &read, 99).unwrap();
+    assert_eq!(projection_state(&database), (0, 0, 1, 5));
+    let parent: (String, i64) = database
+        .connection()
         .query_row(
             "SELECT state,revision FROM turns WHERE id='turn-one'",
             [],
@@ -554,7 +571,7 @@ fn a_changed_live_child_item_advances_only_the_child_projection_epoch() {
         )
         .unwrap();
     assert_eq!(parent, ("running".into(), 0));
-    drop(connection);
+    drop(database);
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -564,7 +581,7 @@ fn the_latest_spawn_for_a_child_supplies_only_its_wire_model() {
 
     let directory = std::env::temp_dir().join(format!("sage-w8sub-model-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&directory).unwrap();
-    let connection = sqlite_child_owner(&directory.join("sage.db"));
+    let database = sqlite_child_owner(&directory.join("sage.db"));
     let insert = |id: &str, child: &str, model: Option<&str>, effort: Option<&str>| {
         let payload = NormalizedPayload::Collaboration {
             label: SafeText::new("label", "spawnAgent").unwrap(),
@@ -583,14 +600,14 @@ fn the_latest_spawn_for_a_child_supplies_only_its_wire_model() {
         };
         let encoded = serde_json::to_string(&payload).unwrap();
         let digest = format!("{:x}", sha2::Sha256::digest(encoded.as_bytes()));
-        connection.execute(
+        database.connection().execute(
             "INSERT INTO items(id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,origin,activity_id,kind,lifecycle,tool_state,external_item_id,payload_json,payload_bytes,payload_digest,revision,created_at,updated_at,terminal_at) VALUES(?1,'project-one','chat-one','session-one','turn-one',1,(SELECT COUNT(*) FROM items),'primary',NULL,'collaboration','started',NULL,?1,?2,?3,?4,0,1,1,NULL)",
             rusqlite::params![id, encoded, encoded.len() as i64, digest],
         ).unwrap();
     };
     let owner = scope().owner;
     let read = |child: &str| {
-        sage_acp_store::load_spawn_model(&connection, &owner, child)
+        sage_acp_store::load_spawn_model(&database, &owner, child)
             .unwrap()
             .map(|model| (model.model, model.reasoning_effort))
     };
@@ -614,14 +631,15 @@ fn the_latest_spawn_for_a_child_supplies_only_its_wire_model() {
         None,
         "the latest spawn's absent model is never filled from an older spawn"
     );
-    connection
+    database
+        .connection()
         .execute(
             "UPDATE items SET payload_digest=printf('%064d', 0) WHERE id='spawn-new'",
             [],
         )
         .unwrap();
-    assert!(sage_acp_store::load_spawn_model(&connection, &owner, "child-one").is_err());
-    drop(connection);
+    assert!(sage_acp_store::load_spawn_model(&database, &owner, "child-one").is_err());
+    drop(database);
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -634,7 +652,8 @@ fn an_upgrade_keeps_the_end_each_stored_child_transcript_reached() {
     std::fs::create_dir_all(&directory).unwrap();
     let path = directory.join("sage.db");
     {
-        let connection = sqlite_child_owner(&path);
+        let database = sqlite_child_owner(&path);
+        let connection = database.connection();
         connection
             .execute(
                 "INSERT INTO acp_child_thread_transcripts

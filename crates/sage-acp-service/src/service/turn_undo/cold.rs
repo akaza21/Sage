@@ -38,51 +38,36 @@ impl AcpService {
         before: SageTurnId,
         resolve_cut: impl FnOnce(&BindingId, &str, &str) -> Result<Option<String>, E>,
     ) -> Result<Option<SafeText<512>>, SessionControlError> {
-        let connection = self.database.connection();
-        sage_acp_store::ensure_turn_undo_settled(
-            &connection,
-            project_id.as_str(),
-            chat_id.as_str(),
-        )
-        .map_err(|_| SessionControlError::RecoveryRequired(None))?;
-
-        let (caps_json, binding, external) = sage_acp_store::session_rewind_meta(
-            &connection,
-            project_id.as_str(),
-            chat_id.as_str(),
-            session_id.as_str(),
-        )
-        .map_err(|_| SessionControlError::Unavailable)?
-        .ok_or(SessionControlError::Unavailable)?;
-
-        let capabilities: CapabilitySnapshotV1 =
-            serde_json::from_str(&caps_json).map_err(|_| SessionControlError::Unavailable)?;
-        let offer = capabilities.rewind;
-        if !offer.effects.conversation
-            || !offer.on_resume
-            || offer.targets == RewindTargets::LatestTurn
-        {
-            return Err(SessionControlError::Unavailable);
-        }
-
-        let rewind_turns = sage_acp_store::rewind_suffix(
-            &connection,
-            project_id.as_str(),
-            chat_id.as_str(),
-            session_id.as_str(),
-            before.as_str(),
-        )
-        .map_err(|error| match error {
-            StoreError::RewindUnavailable { reason } => {
-                SessionControlError::Refused(SafeText::new("controlSummary", reason).ok())
-            }
-            _ => SessionControlError::Unavailable,
-        })?;
-
-        let latest_epoch =
-            sage_acp_store::session_latest_runtime_epoch(&connection, session_id.as_str())
-                .map_err(|_| SessionControlError::RecoveryRequired(None))?;
-        drop(connection);
+        let (binding, external, rewind_turns, latest_epoch) =
+            sage_acp_store::load_cold_rewind_plan(
+                &self.database,
+                project_id.as_str(),
+                chat_id.as_str(),
+                session_id.as_str(),
+                before.as_str(),
+                |capabilities_json| {
+                    let capabilities: CapabilitySnapshotV1 =
+                        serde_json::from_str(capabilities_json)
+                            .map_err(|_| SessionControlError::Unavailable)?;
+                    let offer = capabilities.rewind;
+                    if !offer.effects.conversation
+                        || !offer.on_resume
+                        || offer.targets == RewindTargets::LatestTurn
+                    {
+                        return Err(SessionControlError::Unavailable);
+                    }
+                    Ok(())
+                },
+            )
+            .map_err(|error| match error {
+                StoreError::RewindUnavailable { reason } => {
+                    SessionControlError::Refused(SafeText::new("controlSummary", reason).ok())
+                }
+                StoreError::Conflict {
+                    resource: "session",
+                } => SessionControlError::Unavailable,
+                _ => SessionControlError::RecoveryRequired(None),
+            })??;
 
         let runtime_epoch = RuntimeEpoch::new(u64::try_from(latest_epoch.max(1)).unwrap_or(1))
             .map_err(|_| SessionControlError::RecoveryRequired(None))?;
@@ -102,12 +87,8 @@ impl AcpService {
             cut_at,
             now_millis: sage_core::time::now_millis(),
         };
-        let recorded = self
-            .database
-            .write_connection()
-            .ok()
-            .and_then(|mut write| sage_acp_store::record_turn_undone(&mut write, &command).ok())
-            .ok_or(SessionControlError::RecoveryRequired(None))?;
+        let recorded = sage_acp_store::record_turn_undone(&self.database, &command)
+            .map_err(|_| SessionControlError::RecoveryRequired(None))?;
 
         if let Some(projection_revision) = recorded.published {
             let _ = self.publisher.publish_committed(ProjectionChangedV1 {

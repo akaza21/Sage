@@ -46,7 +46,7 @@ fn a_parked_head_resumes_cut_before_an_undone_turn_or_restarts_without_history()
         session_id: parked,
         now_millis: 70,
     };
-    let restarted = restart_undone_session(&mut fixture.database.connection(), command)
+    let restarted = restart_undone_session(&fixture.database, command)
         .unwrap()
         .session_id;
     assert!(matches!(mode(&restarted), ActivationMode::New { .. }));

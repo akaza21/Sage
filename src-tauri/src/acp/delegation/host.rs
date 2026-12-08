@@ -112,12 +112,10 @@ impl AgentsOrchestrationPort for ServiceAgentsPort {
             .and_then(WorkspaceMode::parse)
             .unwrap_or(WorkspaceMode::ReadOnly);
 
-        let fallback_binding = sage_acp_store::session_binding_id(
-            &state.database.connection(),
-            self.owner.session_id.as_str(),
-        )
-        .ok()
-        .flatten();
+        let fallback_binding =
+            sage_acp_store::session_binding_id(&state.database, self.owner.session_id.as_str())
+                .ok()
+                .flatten();
         use DelegationPortError::Rejected as R;
         let binding_str = args
             .harness_id
@@ -141,24 +139,21 @@ impl AgentsOrchestrationPort for ServiceAgentsPort {
         let prompt =
             Prompt::new("prompt", args.prompt).map_err(|_| R("Prompt is empty or too large"))?;
 
-        let created = {
-            let mut conn = state.database.write_connection().map_err(port_err)?;
-            create_delegated_subthread(
-                &mut conn,
-                CreateSubthreadInput {
-                    project_id: self.owner.project_id.as_str(),
-                    parent_chat_id: self.owner.chat_id.as_str(),
-                    parent_turn_id: None,
-                    title: &args.title,
-                    role: args.role.as_deref().unwrap_or(""),
-                    binding_id: Some(binding_str.as_str()),
-                    model_id: args.model_id.as_deref(),
-                    access_mode: access_mode_wire(effective_mode),
-                    workspace_mode,
-                },
-            )
-            .map_err(port_err)?
-        };
+        let created = create_delegated_subthread(
+            &state.database,
+            CreateSubthreadInput {
+                project_id: self.owner.project_id.as_str(),
+                parent_chat_id: self.owner.chat_id.as_str(),
+                parent_turn_id: None,
+                title: &args.title,
+                role: args.role.as_deref().unwrap_or(""),
+                binding_id: Some(binding_str.as_str()),
+                model_id: args.model_id.as_deref(),
+                access_mode: access_mode_wire(effective_mode),
+                workspace_mode,
+            },
+        )
+        .map_err(port_err)?;
         if !effective_mode.needs_confirmation() {
             let _ = state.settings.set_chat_access(
                 &created.child_chat_id,
@@ -188,7 +183,7 @@ impl AgentsOrchestrationPort for ServiceAgentsPort {
             if let Err(err) = ok {
                 tracing::warn!(%err, child_chat_id = %child_id, "delegated subthread launch failed");
                 let _ = mark_subthread_lifecycle(
-                    &state.database.connection(),
+                    &state.database,
                     project_id.as_str(),
                     &child_id,
                     "failed",
@@ -206,7 +201,7 @@ impl AgentsOrchestrationPort for ServiceAgentsPort {
         });
 
         let list = list_delegated_subthreads(
-            &state.database.connection(),
+            &state.database,
             self.owner.project_id.as_str(),
             Some(self.owner.chat_id.as_str()),
         )
@@ -222,7 +217,7 @@ impl AgentsOrchestrationPort for ServiceAgentsPort {
     ) -> Result<DelegatedSubthreadSummary, DelegationPortError> {
         let state = self.app.state::<AppState>();
         let owned = verify_parent_owns_child(
-            &state.database.connection(),
+            &state.database,
             self.owner.project_id.as_str(),
             self.owner.chat_id.as_str(),
             &args.subthread_id,
@@ -249,7 +244,7 @@ impl AgentsOrchestrationPort for ServiceAgentsPort {
     fn list_subthreads(&self) -> Result<Vec<DelegatedSubthreadSummary>, DelegationPortError> {
         let state = self.app.state::<AppState>();
         list_delegated_subthreads(
-            &state.database.connection(),
+            &state.database,
             self.owner.project_id.as_str(),
             Some(self.owner.chat_id.as_str()),
         )
@@ -268,7 +263,7 @@ impl AgentsOrchestrationPort for ServiceAgentsPort {
             .map(|items| items.into_iter().map(|a| a.title).collect())
             .unwrap_or_default();
         read_delegated_subthread(
-            &state.database.connection(),
+            &state.database,
             self.owner.project_id.as_str(),
             self.owner.chat_id.as_str(),
             subthread_id,
@@ -312,7 +307,7 @@ impl AgentsOrchestrationPort for ServiceAgentsPort {
     ) -> Result<DelegatedSubthreadSummary, DelegationPortError> {
         let state = self.app.state::<AppState>();
         let owned = verify_parent_owns_child(
-            &state.database.connection(),
+            &state.database,
             self.owner.project_id.as_str(),
             self.owner.chat_id.as_str(),
             subthread_id,
@@ -337,11 +332,8 @@ pub(crate) fn attach_agents_mcp(
     owner: &RuntimeOwner,
     admission: &mut McpAdmission,
 ) -> Option<sage_acp_service::McpListenerGuard> {
-    if chat_delegation_depth(
-        &database.connection(),
-        owner.project_id.as_str(),
-        owner.chat_id.as_str(),
-    ) >= MAX_DELEGATION_DEPTH
+    if chat_delegation_depth(database, owner.project_id.as_str(), owner.chat_id.as_str())
+        >= MAX_DELEGATION_DEPTH
     {
         return None;
     }
@@ -373,7 +365,7 @@ pub(crate) fn attach_agents_mcp(
         .spawn(move || {
             host.serve(server, stop_bg, move || {
                 sage_acp_store::session_is_live(
-                    &db.connection(),
+                    &db,
                     check_owner.project_id.as_str(),
                     check_owner.chat_id.as_str(),
                     check_owner.session_id.as_str(),

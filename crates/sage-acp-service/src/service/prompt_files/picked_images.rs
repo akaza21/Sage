@@ -78,14 +78,8 @@ pub fn store(
 }
 
 pub fn unstore(database: &Database, project: &str, chat: &str, images: &[ImageAttachedContext]) {
-    let Ok(connection) = database.write_connection() else {
-        return;
-    };
-    let Ok(root) = database.image_artifact_root() else {
-        return;
-    };
     for image in images {
-        let _ = remove_pending_image(&connection, root, project, chat, &image.artifact_id);
+        let _ = remove_pending_image(database, project, chat, &image.artifact_id);
     }
 }
 
@@ -151,10 +145,8 @@ pub fn store_image(
             "image project is not active".into(),
         ));
     }
-    let connection = database.write_connection()?;
     ingest_image(
-        &connection,
-        database.image_artifact_root()?,
+        database,
         project_id,
         chat_id,
         image.media_type,

@@ -12,7 +12,7 @@ use sage_db::{
     physical_storage::StorageLimits,
 };
 
-use sage_acp_store::open_or_migrate;
+use sage_acp_store::db::open_migrated_database;
 use sage_workbench_store::SideChatStore;
 
 #[cfg(any(test, feature = "native-lane"))]
@@ -32,7 +32,7 @@ pub(crate) fn reconcile_image_artifacts_for(database: &Database) {
     // and fail closed, so a missing, unreadable or damaged store only costs
     // those images.
     if let Ok(root) = database.image_artifact_root() {
-        match sage_workbench_store::reconcile_image_artifacts(&database.connection(), root) {
+        match sage_workbench_store::reconcile_image_artifacts(database, root) {
             Ok(0) => {}
             Ok(damaged) => tracing::warn!(damaged, "image artifacts missing or corrupt"),
             Err(error) => tracing::warn!(?error, "image artifact reconcile skipped"),
@@ -57,14 +57,8 @@ fn open_database_inner(
     storage_limits: StorageLimits,
     reconcile_images: bool,
 ) -> AppResult<Database> {
-    let (connection, live_path_anchor) = open_or_migrate(path)?.into_parts();
-    sage_acp_store::invalidate_active(&connection).map_err(|_| {
-        sage_core::error::AppError::InvalidRequest("workspace summary recovery failed".into())
-    })?;
-    let database = Database::open(
+    let database = open_migrated_database(
         path,
-        connection,
-        live_path_anchor,
         DatabaseOptions {
             reader_busy_timeout: sage_workbench_store::READER_BUSY_TIMEOUT,
             storage_limits,

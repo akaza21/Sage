@@ -1,5 +1,6 @@
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use sage_core::limits::LIMITS;
+use sage_db::database::Database;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -119,13 +120,24 @@ pub fn invalidate_active(connection: &Connection) -> Result<(), StoreError> {
 }
 
 pub fn remember_serialized(
-    connection: &mut Connection,
+    database: &Database,
+    admitted: bool,
     session: &str,
     key: &str,
     root_id: &str,
     root: &Path,
     baseline_json: Option<String>,
 ) -> Result<bool, StoreError> {
+    let (mut w, mut p);
+    let connection: &mut Connection = if admitted {
+        w = database
+            .write_connection()
+            .map_err(|_| StoreError::Corrupt("workspace baseline storage"))?;
+        &mut w
+    } else {
+        p = database.connection();
+        &mut p
+    };
     let transaction = connection.transaction()?;
     let exists: bool = transaction.query_row(
         "SELECT EXISTS(SELECT 1 FROM acp_turn_workspace_changes WHERE session_id=?1 AND client_intent_id=?2)",
@@ -181,14 +193,14 @@ pub fn remember_serialized(
 }
 
 pub fn publish_baseline_serialized(
-    connection: &Connection,
+    database: &Database,
     session: &str,
     key: &str,
     baseline_json: Option<String>,
     failed_baseline_json: &str,
 ) -> Result<(), StoreError> {
     let json = baseline_json.filter(|json| json.len() <= MAX_PAYLOAD_BYTES / 2);
-    connection.execute(
+    database.connection().execute(
         "UPDATE acp_turn_workspace_changes
          SET baseline_json = CASE
              WHEN ?3 IS NOT NULL AND EXISTS(
@@ -218,12 +230,12 @@ pub fn publish_baseline_serialized(
 }
 
 pub fn publish_baseline_failure(
-    connection: &Connection,
+    database: &Database,
     session: &str,
     key: &str,
     failed_baseline_json: &str,
 ) -> Result<(), StoreError> {
-    connection.execute(
+    database.connection().execute(
         "UPDATE acp_turn_workspace_changes SET baseline_json=?3 WHERE session_id=?1 AND client_intent_id=?2 AND result_json IS NULL AND terminal_json IS NULL",
         params![session, key, failed_baseline_json],
     )?;
@@ -231,11 +243,11 @@ pub fn publish_baseline_failure(
 }
 
 pub fn forget_unprepared(
-    connection: &Connection,
+    database: &Database,
     session: &str,
     key: &str,
 ) -> Result<bool, StoreError> {
-    let deleted = connection.execute(
+    let deleted = database.connection().execute(
         "DELETE FROM acp_turn_workspace_changes WHERE session_id=?1 AND client_intent_id=?2 AND NOT EXISTS(SELECT 1 FROM turns WHERE session_id=?1 AND client_intent_id=?2)",
         params![session, key],
     )?;
@@ -243,6 +255,15 @@ pub fn forget_unprepared(
 }
 
 pub fn load_workspace_changes(
+    database: &Database,
+    session: &str,
+    key: &str,
+    root_id: &str,
+) -> Result<TurnWorkspaceChanges, StoreError> {
+    load_workspace_changes_in(&database.connection(), session, key, root_id)
+}
+
+pub(crate) fn load_workspace_changes_in(
     connection: &Connection,
     session: &str,
     key: &str,

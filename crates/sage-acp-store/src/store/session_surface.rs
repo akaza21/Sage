@@ -4,6 +4,7 @@
 //! with the number of events.
 
 use rusqlite::{OptionalExtension, Transaction, params};
+use sage_db::database::Database;
 
 use sage_acp_protocol::{
     contract::{EntityRevision, ProjectionRevision, RequiredText},
@@ -205,26 +206,29 @@ fn bounded_json(surface: &mut SessionSurface) -> Result<String, StoreError> {
 }
 
 pub fn view(
-    connection: &rusqlite::Connection,
+    database: &Database,
     project: &str,
     chat: &str,
     session: &str,
     runtime_epoch: Option<u64>,
 ) -> Result<Option<SessionSurfaceView>, StoreError> {
-    Ok(read(connection, project, chat, session)?.map(|(surface, _)| surface.view(runtime_epoch)))
+    Ok(read(&database.connection(), project, chat, session)?
+        .map(|(surface, _)| surface.view(runtime_epoch)))
 }
 
 /// Composes the active session's live surface view together with retained
 /// background tasks from earlier sessions in the same chat so Overview and `+`
 /// keep background task visibility across harness switches.
 pub fn chat_view(
-    connection: &rusqlite::Connection,
+    database: &Database,
     project: &str,
     chat: &str,
     current_session: &str,
     runtime_epoch: Option<u64>,
 ) -> Result<Option<SessionSurfaceView>, StoreError> {
-    let mut base = view(connection, project, chat, current_session, runtime_epoch)?;
+    let connection = database.connection();
+    let mut base = read(&connection, project, chat, current_session)?
+        .map(|(surface, _)| surface.view(runtime_epoch));
     let mut statement = connection.prepare(
         "SELECT session_id, surface_json FROM acp_session_surfaces
          WHERE project_id=?1 AND chat_id=?2 AND session_id!=?3
@@ -274,6 +278,15 @@ pub fn chat_view(
 /// background task, or a running subagent that can still be stopped, as
 /// Resources lists them. The rail status and the idle sweep both ask this.
 pub fn runs_background_work(
+    database: &Database,
+    project: &str,
+    chat: &str,
+    session: &str,
+) -> Result<bool, StoreError> {
+    runs_background_work_in(&database.connection(), project, chat, session)
+}
+
+pub(super) fn runs_background_work_in(
     connection: &rusqlite::Connection,
     project: &str,
     chat: &str,
@@ -288,26 +301,26 @@ pub fn runs_background_work(
     let Some(epoch) = epoch.and_then(|epoch| u64::try_from(epoch).ok()) else {
         return Ok(false);
     };
-    Ok(
-        view(connection, project, chat, session, Some(epoch))?.is_some_and(|view| {
+    Ok(read(connection, project, chat, session)?
+        .map(|(surface, _)| surface.view(Some(epoch)))
+        .is_some_and(|view| {
             view.activities.iter().any(|activity| {
                 !activity.state.is_terminal()
                     && (activity.kind.as_str() == "backgroundTask"
                         || (activity.kind.as_str() == "subagent" && activity.stoppable))
             })
-        }),
-    )
+        }))
 }
 
 /// The harness id of a live activity, named by its view key.
 pub fn activity_id(
-    connection: &rusqlite::Connection,
+    database: &Database,
     project: &str,
     chat: &str,
     session: &str,
     key: &str,
 ) -> Result<Option<ExternalId>, StoreError> {
-    Ok(read(connection, project, chat, session)?
+    Ok(read(&database.connection(), project, chat, session)?
         .and_then(|(surface, _)| surface.activity_id(key).cloned()))
 }
 
@@ -334,7 +347,7 @@ pub fn is_undoable_turn(
         .is_some_and(|(id, owner, terminal)| id == turn && owner == session && terminal.is_some()))
 }
 
-pub(super) fn read(
+pub(crate) fn read(
     connection: &rusqlite::Connection,
     project: &str,
     chat: &str,
