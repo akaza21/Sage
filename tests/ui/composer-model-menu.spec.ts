@@ -4,7 +4,7 @@ async function seedTwoHarnessesWithEffort(page: Page) {
   await page.evaluate(async () => {
     const { useWorkbenchStore } = await import("/src/app/store.ts");
     const { rememberHarnessModels, harnessModelIdentity } =
-      await import("/src/app/harnessModelCache.ts");
+      await import("/src/features/harness/state/harnessModelCache.ts");
 
     const claude = {
       id: "claude",

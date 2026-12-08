@@ -6,7 +6,7 @@
     "ts6k": {
       "kind": "ts6k",
       "mounted": {
-        "mountMs": 21.6,
+        "mountMs": 23.9,
         "lines": 6001,
         "bytes": 204256
       },
@@ -15,17 +15,17 @@
       "finalScrollTop": 48060,
       "scrollHeight": 129425,
       "domNodes": 736,
-      "layoutDurationMs": 68.69,
-      "recalcStyleDurationMs": 54.76,
+      "layoutDurationMs": 69.25,
+      "recalcStyleDurationMs": 53.74,
       "layoutCount": 75,
       "recalcStyleCount": 149,
-      "stepP95Ms": 38.21,
-      "stepAvgMs": 33.55
+      "stepP95Ms": 38.2,
+      "stepAvgMs": 33.25
     },
     "huge": {
       "kind": "huge",
       "mounted": {
-        "mountMs": 128.7,
+        "mountMs": 139.7,
         "lines": 595001,
         "bytes": 52521594
       },
@@ -34,11 +34,11 @@
       "finalScrollTop": 53095,
       "scrollHeight": 7000776,
       "domNodes": 213,
-      "layoutDurationMs": 100.41,
-      "recalcStyleDurationMs": 32.34,
+      "layoutDurationMs": 110.18,
+      "recalcStyleDurationMs": 39.22,
       "layoutCount": 150,
       "recalcStyleCount": 224,
-      "stepP95Ms": 37.15,
+      "stepP95Ms": 37.79,
       "stepAvgMs": 33.31
     }
   },
@@ -52,9 +52,9 @@
       "maxCommitsPerStreamingUpdate": 1
     },
     "measured": {
-      "chatSwitchP95Ms": 54.4,
-      "inputToPaintP95Ms": 17.7,
-      "commitsPerScrollFrame": 0,
+      "chatSwitchP95Ms": 34.4,
+      "inputToPaintP95Ms": 17.5,
+      "commitsPerScrollFrame": 0.033,
       "commitsPerKeystroke": 1,
       "commitsPerStreamingUpdate": 1
     }

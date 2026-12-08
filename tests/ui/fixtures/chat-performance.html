@@ -85,15 +85,15 @@
       import {
         AgentSessionChromeContext,
         pinAgentChatOwner,
-      } from "/src/app/chat/agentChatOwner.ts";
+      } from "/src/shared/state/agentChatOwner.ts";
       import {
         acpProjectionStoreFor,
         clearAcpProjectionRegistry,
         pinAcpProjectionIds,
-      } from "/src/app/acp/acpProjectionRegistry.ts";
-      import { useSessionAccessModeStore } from "/src/app/chat/sessionAccessModeStore.ts";
+      } from "/src/features/chat/acp/state/acpProjectionRegistry.ts";
+      import { useSessionAccessModeStore } from "/src/shared/state/sessionAccessModeStore.ts";
       import { useWorkbenchStore } from "/src/app/store.ts";
-      import { useSubagentPaneStore } from "/src/app/subagentPaneStore.ts";
+      import { useSubagentPaneStore } from "/src/shared/state/subagentPaneStore.ts";
       import { ChatSurface } from "/src/features/chat/ChatSurface.tsx";
       import { AcpChatProjection } from "/src/features/chat/acp/projection/AcpChatProjection.tsx";
       import { AcpProjectionOwnerContext } from "/src/features/chat/acp/acpChatPresentationTypes.ts";
