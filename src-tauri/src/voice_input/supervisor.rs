@@ -60,6 +60,10 @@ impl Default for WorkerSupervisor {
 }
 
 impl WorkerSupervisor {
+    pub(crate) fn has_worker(&self) -> bool {
+        self.lock_inner().worker.is_some()
+    }
+
     pub(crate) fn runtime_info(&self) -> WorkerRuntimeInfo {
         let mut guard = self.lock_inner();
         guard.reap_if_exited();

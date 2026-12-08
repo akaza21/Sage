@@ -8,7 +8,7 @@ export interface CachedAcpProjection {
 }
 
 export const MAX_CACHED_ACP_PAGES = 10;
-const MAX_CACHED_ACP_BYTES = 24 * 1024 * 1024;
+const MAX_CACHED_ACP_BYTES = 12 * 1024 * 1024;
 
 const recentPages = new Map<string, CachedAcpProjection>();
 let totalCachedBytes = 0;

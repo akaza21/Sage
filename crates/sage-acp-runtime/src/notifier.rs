@@ -189,6 +189,15 @@ impl ProjectionNotifier {
                     let outcome = match state.greatest_revisions.get(&key) {
                         Some(&revision) if incoming <= revision => PublishOutcome::Coalesced,
                         _ => {
+                            if state.greatest_revisions.len() >= 256
+                                && !state.greatest_revisions.contains_key(&key)
+                            {
+                                let state = &mut *state;
+                                let pending = &state.pending;
+                                state
+                                    .greatest_revisions
+                                    .retain(|k, _| pending.contains_key(k));
+                            }
                             state.greatest_revisions.insert(key.clone(), incoming);
                             if state.pending.insert(key, event).is_some() {
                                 PublishOutcome::Coalesced

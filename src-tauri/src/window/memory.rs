@@ -1,8 +1,17 @@
-#[cfg(any(windows, test))]
-use std::time::{Duration, Instant};
+use std::{
+    sync::{Mutex, OnceLock},
+    time::{Duration, Instant},
+};
 
-#[cfg(any(windows, test))]
+use tauri::{AppHandle, Manager, WindowEvent};
+use tracing::debug;
+
+use crate::state::AppState;
+
 const HEAP_COMPACT_COOLDOWN: Duration = Duration::from_secs(60);
+const PATH_INDEX_IDLE_EVICT: Duration = Duration::from_secs(120);
+
+static LAST_HEAP_COMPACT: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
 
 #[cfg(any(windows, test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -11,7 +20,6 @@ enum MemoryTarget {
     Normal,
 }
 
-#[cfg(any(windows, test))]
 fn should_compact_heap(idle_rest: bool, now: Instant, last_compact: Option<Instant>) -> bool {
     if !idle_rest {
         return false;
@@ -36,15 +44,103 @@ fn created_webview_target(minimized: bool) -> Option<MemoryTarget> {
     minimized.then_some(MemoryTarget::Low)
 }
 
-#[cfg(windows)]
-pub(crate) use native::handle_window_event;
+fn trim_os_allocator(trim_working_set: bool) {
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Memory::{GetProcessHeap, HEAP_FLAGS, HeapCompact};
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
+        // SAFETY: `GetProcessHeap()` returns the calling process's valid default heap handle.
+        if let Ok(heap) = unsafe { GetProcessHeap() } {
+            // SAFETY: `heap` is the valid default process heap returned by `GetProcessHeap()`.
+            let _ = unsafe { HeapCompact(heap, HEAP_FLAGS(0)) };
+        }
+        if trim_working_set {
+            // SAFETY: `GetCurrentProcess()` returns the valid pseudo-handle for this process;
+            // passing `usize::MAX` for min/max asks Windows to trim the working set.
+            unsafe {
+                let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+            }
+        }
+    }
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        let _ = trim_working_set;
+        // SAFETY: `malloc_trim(0)` takes no pointers and returns free glibc heap pages to the OS.
+        unsafe {
+            libc::malloc_trim(0);
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = trim_working_set;
+        unsafe extern "C" {
+            fn malloc_zone_pressure_relief(
+                zone: *mut libc::c_void,
+                goal: libc::size_t,
+            ) -> libc::size_t;
+        }
+        // SAFETY: Passing NULL for `zone` and `0` for `goal` is documented by Apple libmalloc to
+        // relieve pressure across all malloc zones.
+        unsafe {
+            let _ = malloc_zone_pressure_relief(std::ptr::null_mut(), 0);
+        }
+    }
+    #[cfg(not(any(
+        windows,
+        all(target_os = "linux", target_env = "gnu"),
+        target_os = "macos"
+    )))]
+    let _ = trim_working_set;
+}
 
-#[cfg(not(windows))]
-pub(crate) fn handle_window_event(
-    _app: &tauri::AppHandle,
-    _label: &str,
-    _event: &tauri::WindowEvent,
-) {
+fn compact_process_memory_now(app: AppHandle, aggressive: bool) {
+    if let Some(state) = app.try_state::<AppState>() {
+        state.database.shrink_memory();
+        state.settings.shrink_memory();
+    }
+    if aggressive {
+        sage_workspace::path_index::evict_now();
+    } else {
+        sage_workspace::path_index::evict_if_idle(PATH_INDEX_IDLE_EVICT);
+    }
+    trim_os_allocator(aggressive);
+    debug!(
+        aggressive,
+        "reclaimed SQLite caches, Quick Open index, and OS allocator memory"
+    );
+}
+
+fn schedule_idle_memory_reclaim(app: &AppHandle, idle_rest: bool, aggressive: bool) {
+    let now = Instant::now();
+    let tracker = LAST_HEAP_COMPACT.get_or_init(|| Mutex::new(None));
+    let Ok(mut last) = tracker.lock() else {
+        return;
+    };
+    if !aggressive && !should_compact_heap(idle_rest, now, *last) {
+        return;
+    }
+    *last = Some(now);
+    drop(last);
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || compact_process_memory_now(app, aggressive));
+}
+
+pub(crate) fn handle_window_event(app: &AppHandle, label: &str, event: &WindowEvent) {
+    #[cfg(windows)]
+    {
+        native::handle_window_event(app, label, event);
+    }
+    #[cfg(not(windows))]
+    {
+        if matches!(event, WindowEvent::Focused(false)) {
+            schedule_idle_memory_reclaim(app, true, false);
+        } else if matches!(event, WindowEvent::Resized(_))
+            && let Some(window) = app.get_window(label)
+            && window.is_minimized().unwrap_or(false)
+        {
+            schedule_idle_memory_reclaim(app, true, true);
+        }
+    }
 }
 
 pub(crate) fn init() -> tauri::plugin::TauriPlugin<tauri::Wry> {
@@ -56,57 +152,25 @@ pub(crate) fn init() -> tauri::plugin::TauriPlugin<tauri::Wry> {
 
 #[cfg(windows)]
 mod native {
-    use std::{
-        cell::RefCell,
-        collections::BTreeMap,
-        sync::{Mutex, OnceLock},
-        time::Instant,
-    };
+    use std::{cell::RefCell, collections::BTreeMap};
 
     use tauri::{AppHandle, Manager, Webview, WindowEvent};
-    use tracing::{debug, warn};
-    use webview2_com::Microsoft::Web::WebView2::Win32::{
-        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
-        ICoreWebView2_19,
+    use tracing::{debug, info, warn};
+    use webview2_com::{
+        Microsoft::Web::WebView2::Win32::{
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL, ICoreWebView2_3, ICoreWebView2_19,
+        },
+        TrySuspendCompletedHandler,
     };
-    use windows::Win32::System::Memory::{GetProcessHeap, HEAP_FLAGS, HeapCompact};
     use windows_core::Interface;
 
-    use super::{MemoryTarget, created_webview_target, next_memory_target, should_compact_heap};
-
-    static LAST_HEAP_COMPACT: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
+    use super::{
+        MemoryTarget, created_webview_target, next_memory_target, schedule_idle_memory_reclaim,
+    };
 
     thread_local! {
         static LAST_TARGETS: RefCell<BTreeMap<String, MemoryTarget>> = const { RefCell::new(BTreeMap::new()) };
-    }
-
-    fn compact_process_heap_now() {
-        // SAFETY: `GetProcessHeap()` returns the calling process's default heap handle,
-        // which remains valid for the entire lifetime of the process.
-        let Ok(heap) = (unsafe { GetProcessHeap() }) else {
-            return;
-        };
-        // SAFETY: `heap` is the valid default process heap returned by `GetProcessHeap()`,
-        // and `HEAP_FLAGS(0)` uses normal serialized coalescing of free heap blocks.
-        let largest_free = unsafe { HeapCompact(heap, HEAP_FLAGS(0)) };
-        debug!(
-            largest_free,
-            "compacted Windows process heap on idle transition"
-        );
-    }
-
-    fn schedule_idle_heap_compact(idle_rest: bool) {
-        let now = Instant::now();
-        let tracker = LAST_HEAP_COMPACT.get_or_init(|| Mutex::new(None));
-        let Ok(mut last) = tracker.lock() else {
-            return;
-        };
-        if !should_compact_heap(idle_rest, now, *last) {
-            return;
-        }
-        *last = Some(now);
-        drop(last);
-        tauri::async_runtime::spawn_blocking(compact_process_heap_now);
     }
 
     pub(super) fn handle_webview_ready(webview: Webview) {
@@ -121,18 +185,18 @@ mod native {
         };
         if let Some(target) = created_webview_target(minimized) {
             LAST_TARGETS.with_borrow_mut(|targets| targets.insert(label.to_owned(), target));
-            apply_memory_target(&webview, label, target);
-            schedule_idle_heap_compact(true);
+            apply_memory_target(&webview, label, target, webview.label() == label);
+            schedule_idle_memory_reclaim(window.app_handle(), true, true);
         }
     }
 
-    pub(crate) fn handle_window_event(app: &AppHandle, label: &str, event: &WindowEvent) {
+    pub(super) fn handle_window_event(app: &AppHandle, label: &str, event: &WindowEvent) {
         if matches!(event, WindowEvent::Destroyed) {
             LAST_TARGETS.with_borrow_mut(|targets| targets.remove(label));
             return;
         }
         if matches!(event, WindowEvent::Focused(false)) {
-            schedule_idle_heap_compact(true);
+            schedule_idle_memory_reclaim(app, true, false);
             return;
         }
         if !matches!(event, WindowEvent::Resized(_)) {
@@ -154,11 +218,29 @@ mod native {
             Some(target)
         });
         if let Some(target) = target {
-            for webview in window.webviews() {
-                apply_memory_target(&webview, label, target);
+            let mut applied_main = false;
+            if let Some(main_webview) = app.get_webview(label) {
+                apply_memory_target(&main_webview, label, target, true);
+                applied_main = true;
             }
+            for webview in window.webviews() {
+                let is_main = webview.label() == label;
+                if is_main && applied_main {
+                    continue;
+                }
+                if target == MemoryTarget::Normal && !is_main {
+                    continue;
+                }
+                apply_memory_target(&webview, label, target, is_main);
+            }
+            info!(
+                window = label,
+                ?target,
+                applied_main,
+                "window memory target updated"
+            );
             if target == MemoryTarget::Low {
-                schedule_idle_heap_compact(true);
+                schedule_idle_memory_reclaim(app, true, true);
             }
         }
     }
@@ -171,12 +253,18 @@ mod native {
         });
     }
 
-    fn apply_memory_target(webview: &Webview, window_label: &str, target: MemoryTarget) {
+    fn apply_memory_target(
+        webview: &Webview,
+        window_label: &str,
+        target: MemoryTarget,
+        toggle_visibility_and_suspend: bool,
+    ) {
         let label = webview.label().to_owned();
         let callback_window_label = window_label.to_owned();
         if let Err(error) = webview.with_webview(move |platform| {
+            let controller = platform.controller();
             // SAFETY: `with_webview` runs this closure on the GUI thread that owns the controller.
-            let core = match unsafe { platform.controller().CoreWebView2() } {
+            let core = match unsafe { controller.CoreWebView2() } {
                 Ok(core) => core,
                 Err(error) => {
                     clear_failed_target(&callback_window_label, target);
@@ -188,22 +276,52 @@ mod native {
                     return;
                 }
             };
-            let Ok(core) = core.cast::<ICoreWebView2_19>() else {
+            if toggle_visibility_and_suspend && target == MemoryTarget::Normal {
+                // SAFETY: `controller` and `core` are live COM interfaces on the GUI STA thread.
+                unsafe {
+                    let _ = controller.SetIsVisible(true);
+                    if let Ok(core3) = core.cast::<ICoreWebView2_3>() {
+                        let _ = core3.Resume();
+                    }
+                }
+            }
+            if let Ok(core19) = core.cast::<ICoreWebView2_19>() {
+                let level = match target {
+                    MemoryTarget::Low => COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+                    MemoryTarget::Normal => COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+                };
+                // SAFETY: `core19` is a live CoreWebView2 used on its owning GUI thread.
+                if let Err(error) = unsafe { core19.SetMemoryUsageTargetLevel(level) } {
+                    clear_failed_target(&callback_window_label, target);
+                    warn!(
+                        webview = label,
+                        ?error,
+                        "WebView2 memory target update failed"
+                    );
+                }
+            } else {
                 debug!(webview = label, "WebView2 runtime lacks memory targets");
-                return;
-            };
-            let level = match target {
-                MemoryTarget::Low => COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
-                MemoryTarget::Normal => COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
-            };
-            // SAFETY: `core` is a live CoreWebView2 used on its owning GUI thread.
-            if let Err(error) = unsafe { core.SetMemoryUsageTargetLevel(level) } {
-                clear_failed_target(&callback_window_label, target);
-                warn!(
-                    webview = label,
-                    ?error,
-                    "WebView2 memory target update failed"
-                );
+            }
+            if toggle_visibility_and_suspend && target == MemoryTarget::Low {
+                let suspend_label = label.clone();
+                // SAFETY: `controller` and `core` are live COM interfaces on the GUI STA thread;
+                // setting invisible before TrySuspend stops compositor/timer ticks while minimized.
+                unsafe {
+                    let _ = controller.SetIsVisible(false);
+                    if let Ok(core3) = core.cast::<ICoreWebView2_3>() {
+                        let handler =
+                            TrySuspendCompletedHandler::create(Box::new(move |hr, ok| {
+                                info!(
+                                    webview = suspend_label,
+                                    ok,
+                                    hr = ?hr,
+                                    "WebView2 TrySuspend completed"
+                                );
+                                Ok(())
+                            }));
+                        let _ = core3.TrySuspend(&handler);
+                    }
+                }
             }
         }) {
             clear_failed_target(window_label, target);

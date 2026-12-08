@@ -28,6 +28,7 @@ function subscribeMinute(listener: () => void) {
   if (!minuteTimer) {
     minuteNow = Date.now();
     minuteTimer = setInterval(() => {
+      if (document.hidden) return;
       minuteNow = Date.now();
       minuteListeners.forEach((notify) => notify());
     }, 60_000);

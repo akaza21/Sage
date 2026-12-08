@@ -4,7 +4,7 @@ use super::AppState;
 use tauri::Manager;
 
 const FIRST_PAINT_WAIT_FALLBACK: Duration = Duration::from_millis(1_500);
-const MAX_CONCURRENT_PREWARM_PROBES: usize = 2;
+const MAX_CONCURRENT_PREWARM_PROBES: usize = 1;
 
 impl AppState {
     pub(crate) fn refresh_harnesses_after_window_shown(app: tauri::AppHandle) {
@@ -20,7 +20,17 @@ impl AppState {
         use tauri::Emitter;
 
         let state = app.state::<AppState>();
-        let harness_ids = state.harnesses.available_harness_ids();
+        let harness_ids: Vec<String> = state
+            .harnesses
+            .available_harness_ids()
+            .into_iter()
+            .filter(|id| {
+                state
+                    .settings
+                    .remembered_harness_models(id)
+                    .map_or(true, |cached| cached.is_empty())
+            })
+            .collect();
         if harness_ids.is_empty() {
             return;
         }

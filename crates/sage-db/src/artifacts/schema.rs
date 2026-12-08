@@ -75,7 +75,10 @@ pub(super) fn configure_connection(connection: &Connection) -> AppResult<()> {
             "PRAGMA journal_mode = WAL;
              PRAGMA synchronous = NORMAL;
              PRAGMA busy_timeout = 5000;
-             PRAGMA foreign_keys = ON;",
+             PRAGMA foreign_keys = ON;
+             PRAGMA cache_size = -512;
+             PRAGMA wal_autocheckpoint = 256;
+             PRAGMA journal_size_limit = 8388608;",
         )
         .db()?;
     connection.execute_batch(SCHEMA_SQL).db()?;

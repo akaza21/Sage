@@ -58,6 +58,10 @@ export function reconcileNativeClosedBrowserTabs(
   for (const id of closedIds) {
     const tab = tabs.find((candidate) => candidate.id === id);
     if (tab?.kind !== "browser") continue;
+    if (browsersAlreadyClosed.size >= 64) {
+      const oldest = browsersAlreadyClosed.values().next().value;
+      if (oldest !== undefined) browsersAlreadyClosed.delete(oldest);
+    }
     browsersAlreadyClosed.add(id);
     forgetTabStores(id);
     const result = closeTabState(tabs, activeTabId ?? "", id);

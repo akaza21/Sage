@@ -61,6 +61,12 @@ impl ProviderUsageStore {
         })
     }
 
+    pub fn shrink_memory(&self) {
+        if let Ok(conn) = self.connection.try_lock() {
+            let _ = conn.execute_batch("PRAGMA shrink_memory;");
+        }
+    }
+
     pub fn record_harness_quota(&self, record: &HarnessQuotaRecord) -> AppResult<()> {
         let harness_id = truncate_utf8(&record.harness_id, 128);
         if harness_id.is_empty() {

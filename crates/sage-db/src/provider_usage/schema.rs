@@ -65,8 +65,12 @@ pub(super) fn reject_sidecar_aliases(usage_path: &Path) -> AppResult<()> {
 
 pub(super) fn configure_connection(connection: &Connection) -> AppResult<()> {
     connection.pragma_update(None, "journal_mode", "WAL").db()?;
+    connection
+        .pragma_update(None, "synchronous", "NORMAL")
+        .db()?;
     connection.pragma_update(None, "foreign_keys", "ON").db()?;
     connection.pragma_update(None, "busy_timeout", 5_000).db()?;
+    connection.pragma_update(None, "cache_size", -512).db()?;
     connection
         .pragma_update(None, "wal_autocheckpoint", 256)
         .db()?;

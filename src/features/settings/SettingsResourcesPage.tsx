@@ -128,7 +128,9 @@ export function SettingsResourcesPage() {
     const sampleTimer = window.setInterval(() => {
       if (document.visibilityState === "visible") void poll(false);
     }, SAMPLE_INTERVAL_MS);
-    const clockTimer = window.setInterval(() => setNowMs(Date.now()), 1_000);
+    const clockTimer = window.setInterval(() => {
+      if (document.visibilityState === "visible") setNowMs(Date.now());
+    }, 1_000);
     return () => {
       alive = false;
       window.clearInterval(sampleTimer);

@@ -96,7 +96,14 @@ impl VoiceInputState {
         }
     }
 
+    pub(crate) fn has_worker(&self) -> bool {
+        self.supervisor.has_worker()
+    }
+
     pub(crate) fn sweep_idle(&self, app: &AppHandle) {
+        if !self.supervisor.has_worker() {
+            return;
+        }
         let timeout = app
             .try_state::<AppState>()
             .and_then(|state| state.settings.voice_preferences().ok())

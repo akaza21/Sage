@@ -67,7 +67,7 @@ jpeg-encoder = { version = "=0.7.1", default-features = false, features = ["std"
 # regex, ignore and serde_json, so it adds no new code to the build.
 memchr = "=2.8.3"
 rusqlite = { version = "=0.41.0", features = ["backup", "bundled", "hooks", "modern_sqlite"] }
-regex = "=1.13.1"
+regex = { version = "=1.13.1", default-features = false, features = ["std", "perf", "unicode-case", "unicode-gencat", "unicode-perl"] }
 # Process-tree CPU, memory and I/O telemetry (`crates/sage-resource-monitor`).
 # Only the `system` feature (no disk/network/component/user enumeration); runs
 # only while the resource monitor is open and holds nothing when idle.
@@ -242,7 +242,7 @@ opt-level = 3
 
 [profile.release]
 codegen-units = 1
-lto = "thin"
-opt-level = "s"
-panic = "unwind"
+lto = "fat"
+opt-level = "z"
+panic = "abort"
 strip = true

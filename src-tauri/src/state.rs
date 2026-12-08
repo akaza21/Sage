@@ -82,6 +82,16 @@ impl AppState {
             sweeps.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
                 sweeps.tick().await;
+                let state = app.state::<AppState>();
+                if state.acp.is_idle_release_stopped() {
+                    break;
+                }
+                let voice_running = app
+                    .try_state::<crate::voice_input::VoiceInputState>()
+                    .is_some_and(|voice| voice.has_worker());
+                if !voice_running && !state.acp.has_active_lanes() {
+                    continue;
+                }
                 let app = app.clone();
                 let swept = tauri::async_runtime::spawn_blocking(move || {
                     let now = std::time::Instant::now();
@@ -242,12 +252,21 @@ impl AppState {
             harnesses.apply_presence(Vec::new());
         }
         sage_workbench_store::forget_removed_chat_access(&database, &settings);
+        let harness_version_cache = database
+            .profile_directory()
+            .ok()
+            .map(|dir| {
+                sage_acp_core::DisplayVersionCache::open_persisted(
+                    dir.join("harness-display-versions-v1.json"),
+                )
+            })
+            .unwrap_or_default();
         Ok(Self {
             database,
             settings,
             acp,
             harnesses,
-            harness_version_cache: sage_acp_core::DisplayVersionCache::default(),
+            harness_version_cache,
             editor_operations: EditorOperationCoordinator::default(),
             project_transitions: ProjectTransitionLock::new(transition_epoch),
             startup_recovery_notice: trash_recovery.map(|recovery| recovery.notice),

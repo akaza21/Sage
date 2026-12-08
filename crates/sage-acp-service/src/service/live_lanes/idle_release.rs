@@ -76,6 +76,16 @@ impl AcpService {
         view.shown = Some(shown);
     }
 
+    pub fn has_active_lanes(&self) -> bool {
+        self.lanes
+            .iter()
+            .any(|lane| lane.scheduler.active().is_some())
+    }
+
+    pub fn is_idle_release_stopped(&self) -> bool {
+        self.idle_release.is_stopped()
+    }
+
     pub fn release_idle_runtimes(&self, now: Instant) -> Option<usize> {
         let release = &self.idle_release;
         let _sweep = release.sweep.lock().unwrap_or_else(PoisonError::into_inner);

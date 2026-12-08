@@ -3,9 +3,9 @@ import { acpProjectionStoreFor } from "../chat";
 import type { AcpChatPage } from "../../domain/acp/acpProjection";
 import type { FileDiff } from "../../domain/editor";
 
-const MAX_ENTRIES = 64;
-const MAX_BYTES = 24 * 1024 * 1024;
-const MAX_ENTRY_BYTES = 8 * 1024 * 1024;
+const MAX_ENTRIES = 32;
+const MAX_BYTES = 12 * 1024 * 1024;
+const MAX_ENTRY_BYTES = 4 * 1024 * 1024;
 
 const diffCache = new Map<string, { diff: FileDiff; bytes: number }>();
 let diffCacheBytes = 0;

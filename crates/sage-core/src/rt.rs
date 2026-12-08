@@ -1,17 +1,26 @@
 //! The app hands this runtime to Tauri at startup (`tauri::async_runtime::set`),
 //! before anything touches Tauri's runtime, so the process keeps one runtime.
 
-use std::{future::Future, sync::OnceLock};
+use std::{future::Future, sync::OnceLock, time::Duration};
 
 use tokio::{
-    runtime::{Handle, Runtime},
+    runtime::{Builder, Handle, Runtime},
     task::JoinHandle,
 };
 
 static RUNTIME: OnceLock<Runtime> = OnceLock::new();
 
 fn runtime() -> &'static Runtime {
-    RUNTIME.get_or_init(|| Runtime::new().expect("Tokio runtime"))
+    RUNTIME.get_or_init(|| {
+        Builder::new_multi_thread()
+            .worker_threads(4)
+            .max_blocking_threads(16)
+            .thread_keep_alive(Duration::from_secs(5))
+            .thread_stack_size(1024 * 1024)
+            .enable_all()
+            .build()
+            .expect("Tokio runtime")
+    })
 }
 
 pub fn handle() -> &'static Handle {

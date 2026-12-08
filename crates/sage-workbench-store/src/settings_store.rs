@@ -46,7 +46,17 @@ impl SettingsStore {
     pub fn open(path: &Path) -> AppResult<Self> {
         let mut connection = Connection::open(path).db()?;
         connection.pragma_update(None, "journal_mode", "WAL").db()?;
+        connection
+            .pragma_update(None, "synchronous", "NORMAL")
+            .db()?;
         connection.pragma_update(None, "busy_timeout", 5_000).db()?;
+        connection.pragma_update(None, "cache_size", -512).db()?;
+        connection
+            .pragma_update(None, "wal_autocheckpoint", 256)
+            .db()?;
+        connection
+            .pragma_update(None, "journal_size_limit", 4 * 1024 * 1024)
+            .db()?;
         {
             let migration = connection.transaction().db()?;
             migration
@@ -119,6 +129,12 @@ impl SettingsStore {
     #[cfg(any(test, feature = "test-support"))]
     pub fn in_memory() -> AppResult<Self> {
         Self::open(Path::new(":memory:"))
+    }
+
+    pub fn shrink_memory(&self) {
+        if let Ok(conn) = self.0.try_lock() {
+            let _ = conn.execute_batch("PRAGMA shrink_memory;");
+        }
     }
 }
 

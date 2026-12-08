@@ -137,6 +137,12 @@ pub(crate) fn stop_watch(resource: &ResourceRef) -> AppResult<()> {
     Ok(())
 }
 
+pub(crate) fn stop_all_watches() {
+    for (_, entry) in watches().drain() {
+        entry.cancelled.store(true, Ordering::Release);
+    }
+}
+
 fn watch_control(resource: &ResourceRef, generation: u32) -> Option<Arc<AtomicBool>> {
     watches()
         .get(&WatchKey::from_resource(resource))
