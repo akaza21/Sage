@@ -692,3 +692,44 @@ test("app-smoke runtime budget evaluator passes within budget and fails over bud
     );
   }
 });
+
+test("NEW-0812-4: app-smoke defaults to strict budgets.json runtime caps and never silently loosens on metrics.platform", () => {
+  const strict = loadRuntimeBudgets(budgetsPath);
+  const parsed = JSON.parse(readFileSync(budgetsPath, "utf8"));
+  assert.equal(
+    strict.idleWorkbenchRssP95Mb,
+    parsed.runtime.idleWorkbenchRssP95Mb,
+  );
+  assert.equal(
+    strict.activeLargeChatRssP95Mb,
+    parsed.runtime.activeLargeChatRssP95Mb,
+  );
+  // Passing a platform hint alone must not override strict caps.
+  assert.deepEqual(
+    loadRuntimeBudgets(budgetsPath, { platform: "windowsWebView2" }),
+    strict,
+  );
+  // Explicit allowPlatformOverride opts into the override caps.
+  const overridden = loadRuntimeBudgets(budgetsPath, {
+    allowPlatformOverride: "windowsWebView2",
+  });
+  assert.equal(
+    overridden.idleWorkbenchRssP95Mb,
+    parsed.platformRuntimeOverrides.windowsWebView2.idle.absolutePrivateP95Mb,
+  );
+  assert.equal(
+    overridden.activeLargeChatRssP95Mb,
+    parsed.platformRuntimeOverrides.windowsWebView2.active.absolutePrivateP95Mb,
+  );
+
+  // Guard app-smoke.mjs source against regressing back to silent metrics.platform auto-loosening.
+  const smokeSource = stripComments(
+    readFileSync(resolve(repositoryRoot, "scripts", "app-smoke.mjs"), "utf8"),
+    "scripts/app-smoke.mjs",
+  );
+  assert.match(smokeSource, /allow-platform-override/u);
+  assert.doesNotMatch(
+    smokeSource,
+    /loadRuntimeBudgets\([^)]*platform\s*:\s*metricsPlatform/u,
+  );
+});

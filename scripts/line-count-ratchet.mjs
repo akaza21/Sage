@@ -147,13 +147,8 @@ async function discoverCandidateFiles(rootDir) {
   return files;
 }
 
-// Counts non-empty lines per area. Generated files (`// @generated`) are
-// skipped. Rust modules that compile only for tests (test paths, fixture and
-// test-support trees, cfg(test)-declared modules and their children, files
-// with no production items) count as test; elsewhere inline cfg(test) items
-// count as test and the rest as production.
-export async function measureAreas(rootDir) {
-  const areas = {
+function emptyAreas() {
+  return {
     "rust-app": { production: 0, test: 0 },
     "rust-crates": { production: 0, test: 0 },
     "frontend-src": { production: 0, test: 0 },
@@ -161,19 +156,10 @@ export async function measureAreas(rootDir) {
     playwright: { production: 0, test: 0 },
     scripts: { production: 0, test: 0 },
   };
-  const measured = [];
-  for (const rel of await discoverCandidateFiles(rootDir)) {
-    const info = classifyFile(rel);
-    if (!info) continue;
-    let source;
-    try {
-      source = await readFile(path.join(rootDir, rel), "utf8");
-    } catch {
-      continue;
-    }
-    if (isGeneratedSource(source)) continue;
-    measured.push({ rel: normalizePath(rel), info, source });
-  }
+}
+
+function measureFromEntries(measured) {
+  const areas = emptyAreas();
   const rustTestOnly = rustTestOnlyFiles(
     measured
       .filter(({ rel }) => rel.endsWith(".rs"))
@@ -197,6 +183,195 @@ export async function measureAreas(rootDir) {
     totalTest += counts.test;
   }
   return { areas, totalProduction, totalTest };
+}
+
+// Counts non-empty lines per area. Generated files (`// @generated`) are
+// skipped. Rust modules that compile only for tests (test paths, fixture and
+// test-support trees, cfg(test)-declared modules and their children, files
+// with no production items) count as test; elsewhere inline cfg(test) items
+// count as test and the rest as production.
+export async function measureAreas(rootDir) {
+  const measured = [];
+  for (const rel of await discoverCandidateFiles(rootDir)) {
+    const info = classifyFile(rel);
+    if (!info) continue;
+    let source;
+    try {
+      source = await readFile(path.join(rootDir, rel), "utf8");
+    } catch {
+      continue;
+    }
+    if (isGeneratedSource(source)) continue;
+    measured.push({ rel: normalizePath(rel), info, source });
+  }
+  return measureFromEntries(measured);
+}
+
+// Measures tracked source files at `gitRef` using the current HEAD classifier
+// so comparisons against a base commit report true code-only deltas unaffected
+// by classifier changes.
+export function measureAreasAtRef(rootDir, gitRef) {
+  try {
+    execFileSync(
+      "git",
+      ["rev-parse", "--verify", "--quiet", `${gitRef}^{commit}`],
+      {
+        cwd: rootDir,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+  } catch {
+    throw new Error(
+      `base ref ${gitRef} is not a commit in this checkout; fetch it first`,
+    );
+  }
+  const treeRaw = execFileSync(
+    "git",
+    ["ls-tree", "-r", "-z", gitRef, "--", ...TRACKED_ROOTS],
+    {
+      cwd: rootDir,
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
+  const matching = [];
+  for (const entry of treeRaw.split("\0")) {
+    if (!entry) continue;
+    const tab = entry.indexOf("\t");
+    if (tab === -1) continue;
+    const meta = entry.slice(0, tab).split(" ");
+    const type = meta[1];
+    const oid = meta[2];
+    const rel = normalizePath(entry.slice(tab + 1));
+    if (type !== "blob" || !oid) continue;
+    const info = classifyFile(rel);
+    if (!info) continue;
+    matching.push({ oid, rel, info });
+  }
+  if (matching.length === 0) {
+    return measureFromEntries([]);
+  }
+  const batchInput = `${matching.map((item) => item.oid).join("\n")}\n`;
+  const batch = execFileSync("git", ["cat-file", "--batch"], {
+    cwd: rootDir,
+    input: batchInput,
+    maxBuffer: 256 * 1024 * 1024,
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  const measured = [];
+  let offset = 0;
+  for (const item of matching) {
+    const nl = batch.indexOf(0x0a, offset);
+    if (nl === -1) {
+      throw new Error(
+        `unexpected end of git cat-file --batch output for ${item.rel}`,
+      );
+    }
+    const header = batch.subarray(offset, nl).toString("utf8").trim();
+    const parts = header.split(" ");
+    if (parts[1] === "missing") {
+      offset = nl + 1;
+      continue;
+    }
+    const byteSize = Number(parts[2]);
+    if (!Number.isInteger(byteSize) || byteSize < 0) {
+      throw new Error(
+        `malformed git cat-file --batch header for ${item.rel}: ${header}`,
+      );
+    }
+    const start = nl + 1;
+    const source = batch.subarray(start, start + byteSize).toString("utf8");
+    offset = start + byteSize + 1;
+    if (isGeneratedSource(source)) continue;
+    measured.push({ rel: item.rel, info: item.info, source });
+  }
+  return measureFromEntries(measured);
+}
+
+// Compares HEAD against a base commit both measured with the HEAD classifier.
+// Shrinking below base is always allowed; growth past `maxGrowth` requires
+// `allowIncrease` (SAGE_ALLOW_LOC_INCREASE=1).
+export function evaluateBaseDelta(
+  head,
+  base,
+  { allowIncrease = false, maxGrowth = MAX_PRODUCTION_GROWTH } = {},
+) {
+  const errors = [];
+  const optIn =
+    "Set SAGE_ALLOW_LOC_INCREASE=1 (or apply the loc-increase label) or trim production lines.";
+  const areaNames = [
+    ...new Set([
+      ...Object.keys(head.areas ?? {}),
+      ...Object.keys(base.areas ?? {}),
+    ]),
+  ].sort();
+  const rustAreas = new Set(["rust-app", "rust-crates"]);
+  const hasRustAreas =
+    areaNames.includes("rust-app") && areaNames.includes("rust-crates");
+  const areaDeltas = {};
+  if (hasRustAreas) {
+    const rustHead =
+      (head.areas?.["rust-app"]?.production ?? 0) +
+      (head.areas?.["rust-crates"]?.production ?? 0);
+    const rustBase =
+      (base.areas?.["rust-app"]?.production ?? 0) +
+      (base.areas?.["rust-crates"]?.production ?? 0);
+    const rustDelta = rustHead - rustBase;
+    areaDeltas.rust = { base: rustBase, head: rustHead, delta: rustDelta };
+    if (!allowIncrease && rustDelta > maxGrowth) {
+      errors.push(
+        `rust (rust-app + rust-crates) true production lines grew by +${rustDelta} vs base (${rustBase} -> ${rustHead}, max +${maxGrowth} per area). ${optIn}`,
+      );
+    }
+  }
+  for (const area of areaNames) {
+    if (hasRustAreas && rustAreas.has(area)) continue;
+    const now = head.areas?.[area]?.production ?? 0;
+    const prev = base.areas?.[area]?.production ?? 0;
+    const delta = now - prev;
+    areaDeltas[area] = { base: prev, head: now, delta };
+    if (!allowIncrease && delta > maxGrowth) {
+      errors.push(
+        `${area} true production lines grew by +${delta} vs base (${prev} -> ${now}, max +${maxGrowth} per area). ${optIn}`,
+      );
+    }
+  }
+  const prodDelta = head.totalProduction - base.totalProduction;
+  if (!allowIncrease && errors.length === 0 && prodDelta > maxGrowth) {
+    errors.push(
+      `Total true production lines grew by +${prodDelta} vs base (${base.totalProduction} -> ${head.totalProduction}, max +${maxGrowth}). ${optIn}`,
+    );
+  }
+  return {
+    errors,
+    areaDeltas,
+    prodDelta,
+    testDelta: head.totalTest - base.totalTest,
+  };
+}
+
+export async function compareBase(
+  rootDir,
+  baseRef,
+  {
+    allowIncrease = process.env.SAGE_ALLOW_LOC_INCREASE === "1",
+    maxGrowth = MAX_PRODUCTION_GROWTH,
+  } = {},
+) {
+  const base = measureAreasAtRef(rootDir, baseRef);
+  const head = await measureAreas(rootDir);
+  const evaluation = evaluateBaseDelta(head, base, {
+    allowIncrease,
+    maxGrowth,
+  });
+  return {
+    base,
+    head,
+    report: formatDeltaReport(head, base),
+    ...evaluation,
+  };
 }
 
 // Production lines may grow by at most `maxGrowth` in every area and in
@@ -342,37 +517,88 @@ const isMain =
   path.resolve(process.argv[1]) ===
     path.resolve(fileURLToPath(import.meta.url));
 
+function readFlagValue(argv, name) {
+  const exact = `--${name}`;
+  const prefix = `${exact}=`;
+  for (let i = 0; i < argv.length; i += 1) {
+    if (argv[i].startsWith(prefix)) {
+      const value = argv[i].slice(prefix.length);
+      if (!value) throw new Error(`${exact} requires a value`);
+      return value;
+    }
+    if (argv[i] === exact) {
+      const next = argv[i + 1];
+      if (!next || next.startsWith("--")) {
+        throw new Error(`${exact} requires a value`);
+      }
+      return next;
+    }
+  }
+  return undefined;
+}
+
 if (isMain) {
   const rootDir = process.cwd();
-  const args = new Set(process.argv.slice(2));
-  const current = await measureAreas(rootDir);
-  const baselinePath = path.join(rootDir, BASELINE_FILE);
-  if (args.has("--update") || args.has("--tighten")) {
-    let next = current;
-    if (args.has("--tighten") && existsSync(baselinePath)) {
-      const prev = JSON.parse(await readFile(baselinePath, "utf8"));
-      next = tightenBaseline(current, prev);
+  const argv = process.argv.slice(2);
+  const args = new Set(argv);
+  const compareBaseRef = readFlagValue(argv, "compare-base");
+  if (compareBaseRef !== undefined) {
+    const rawMaxGrowth = readFlagValue(argv, "max-growth");
+    const maxGrowth =
+      rawMaxGrowth === undefined ? MAX_PRODUCTION_GROWTH : Number(rawMaxGrowth);
+    if (!Number.isInteger(maxGrowth) || maxGrowth < 0) {
+      throw new Error("--max-growth must be a non-negative integer");
     }
-    await writeFile(baselinePath, `${JSON.stringify(next, null, 2)}\n`, "utf8");
-    console.log(`Updated ${BASELINE_FILE}`);
-    console.log(formatDeltaReport(current, next));
-  } else {
-    const baseline = JSON.parse(await readFile(baselinePath, "utf8"));
-    const report = formatDeltaReport(current, baseline);
-    if (args.has("--diff")) {
-      console.log(report);
-    }
-    const { errors } = evaluateRatchet(current, baseline, {
+    const result = await compareBase(rootDir, compareBaseRef, {
       allowIncrease: process.env.SAGE_ALLOW_LOC_INCREASE === "1",
+      maxGrowth,
     });
-    if (errors.length > 0) {
-      if (!args.has("--diff")) console.error(report);
-      for (const error of errors) console.error(`line-ratchet: ${error}`);
+    if (result.errors.length > 0) {
+      console.error(result.report);
+      for (const error of result.errors) {
+        console.error(`line-ratchet: ${error}`);
+      }
       process.exitCode = 1;
-    } else if (!args.has("--diff")) {
+    } else {
+      console.log(result.report);
       console.log(
-        `line-ratchet: passed (prod ${current.totalProduction}, delta ${current.totalProduction - baseline.totalProduction}, test ${current.totalTest})`,
+        `line-ratchet (--compare-base ${compareBaseRef}): passed (base prod ${result.base.totalProduction}, head prod ${result.head.totalProduction}, true delta ${result.prodDelta >= 0 ? `+${result.prodDelta}` : result.prodDelta}, test delta ${result.testDelta >= 0 ? `+${result.testDelta}` : result.testDelta})`,
       );
+    }
+  } else {
+    const current = await measureAreas(rootDir);
+    const baselinePath = path.join(rootDir, BASELINE_FILE);
+    if (args.has("--update") || args.has("--tighten")) {
+      let next = current;
+      if (args.has("--tighten") && existsSync(baselinePath)) {
+        const prev = JSON.parse(await readFile(baselinePath, "utf8"));
+        next = tightenBaseline(current, prev);
+      }
+      await writeFile(
+        baselinePath,
+        `${JSON.stringify(next, null, 2)}\n`,
+        "utf8",
+      );
+      console.log(`Updated ${BASELINE_FILE}`);
+      console.log(formatDeltaReport(current, next));
+    } else {
+      const baseline = JSON.parse(await readFile(baselinePath, "utf8"));
+      const report = formatDeltaReport(current, baseline);
+      if (args.has("--diff")) {
+        console.log(report);
+      }
+      const { errors } = evaluateRatchet(current, baseline, {
+        allowIncrease: process.env.SAGE_ALLOW_LOC_INCREASE === "1",
+      });
+      if (errors.length > 0) {
+        if (!args.has("--diff")) console.error(report);
+        for (const error of errors) console.error(`line-ratchet: ${error}`);
+        process.exitCode = 1;
+      } else if (!args.has("--diff")) {
+        console.log(
+          `line-ratchet: passed (prod ${current.totalProduction}, delta ${current.totalProduction - baseline.totalProduction}, test ${current.totalTest})`,
+        );
+      }
     }
   }
 }

@@ -16,11 +16,14 @@ import { fileURLToPath } from "node:url";
 
 import {
   budgetCapIncreases,
+  bundleGuardConstantRegressions,
   countEslintDisablesInSource,
   depcruiseRuleRegressions,
   eslintRuleRegressions,
+  feStoreApiRatchetRegressions,
   productionLineExceptionAdditions,
 } from "./lib/guardrail-diff.mjs";
+import { compareBase, MAX_PRODUCTION_GROWTH } from "./line-count-ratchet.mjs";
 
 const LOC_OPT_IN = "SAGE_ALLOW_LOC_INCREASE";
 const BASELINE_OPT_IN = "SAGE_ALLOW_BASELINE_INCREASE";
@@ -318,6 +321,64 @@ export async function baselineDiffCheck(rootDir, baseRef, env = process.env) {
     .map(({ spec }) => spec.file);
   const baselineResult = evaluateBaselineDiff(pairs, env);
 
+  const locComparison = await compareBase(rootDir, baseRef, {
+    allowIncrease: false,
+    maxGrowth: MAX_PRODUCTION_GROWTH,
+  });
+  const locErrors = [];
+  const locAllowed = [];
+  for (const message of locComparison.errors) {
+    if (env[LOC_OPT_IN] === "1") locAllowed.push(message);
+    else locErrors.push(message);
+  }
+  const lineCountPair = pairs.find(
+    ({ spec }) => spec.file === "scripts/line-count-baseline.json",
+  );
+  if (
+    lineCountPair &&
+    lineCountPair.baseJson !== null &&
+    lineCountPair.headJson !== null &&
+    baselineIncreases(
+      lineCountPair.spec,
+      lineCountPair.baseJson,
+      lineCountPair.headJson,
+    ).length === 0
+  ) {
+    const baseCounts = lineCountPair.spec.counts(lineCountPair.baseJson);
+    const headCounts = lineCountPair.spec.counts(lineCountPair.headJson);
+    const singleClassifierBaseCounts = lineCountPair.spec.counts(
+      locComparison.base,
+    );
+    let untouchedHeadroom = 0;
+    for (const [name, headVal] of Object.entries(headCounts)) {
+      if (name === "total production lines") continue;
+      if (headVal === baseCounts[name]) {
+        const scBase = singleClassifierBaseCounts[name] ?? 0;
+        if (headVal > scBase) untouchedHeadroom += headVal - scBase;
+      }
+    }
+    for (const increase of baselineIncreases(
+      lineCountPair.spec,
+      locComparison.base,
+      lineCountPair.headJson,
+    )) {
+      if (headCounts[increase.name] === baseCounts[increase.name]) continue;
+      if (
+        increase.name === "total production lines" &&
+        increase.head <= increase.base + untouchedHeadroom
+      ) {
+        continue;
+      }
+      const message = `${increase.file} (single-classifier vs ${baseRef}): ${increase.name} grew ${increase.base} -> ${increase.head} (+${increase.head - increase.base})`;
+      if (env[LOC_OPT_IN] === "1") locAllowed.push(message);
+      else {
+        locErrors.push(
+          `${message}. Remove the new debt, or opt in with ${LOC_OPT_IN}=1 (the loc-increase label).`,
+        );
+      }
+    }
+  }
+
   const guardrailIssues = [
     ...budgetCapIncreases(
       readBaseJson(rootDir, baseRef, "docs/performance/budgets.json"),
@@ -335,6 +396,20 @@ export async function baselineDiffCheck(rootDir, baseRef, env = process.env) {
       readBaseText(rootDir, baseRef, "scripts/check-policy.mjs"),
       await readHeadText(rootDir, "scripts/check-policy.mjs"),
     ),
+    ...bundleGuardConstantRegressions(
+      readBaseText(rootDir, baseRef, "scripts/verify-web-bundle.mjs"),
+      await readHeadText(rootDir, "scripts/verify-web-bundle.mjs"),
+      "scripts/verify-web-bundle.mjs",
+    ),
+    ...bundleGuardConstantRegressions(
+      readBaseText(rootDir, baseRef, "scripts/web-bundle-lazy-features.mjs"),
+      await readHeadText(rootDir, "scripts/web-bundle-lazy-features.mjs"),
+      "scripts/web-bundle-lazy-features.mjs",
+    ),
+    ...feStoreApiRatchetRegressions(
+      readBaseText(rootDir, baseRef, "scripts/fe-store-api-ratchet.mjs"),
+      await readHeadText(rootDir, "scripts/fe-store-api-ratchet.mjs"),
+    ),
   ];
 
   const baseDisables = countBaseSrcEslintDisables(rootDir, baseRef);
@@ -351,9 +426,14 @@ export async function baselineDiffCheck(rootDir, baseRef, env = process.env) {
 
   const guardrailResult = evaluateGuardrailDiff(guardrailIssues, env);
   return {
-    errors: [...baselineResult.errors, ...guardrailResult.errors],
-    allowed: [...baselineResult.allowed, ...guardrailResult.allowed],
+    errors: [...baselineResult.errors, ...locErrors, ...guardrailResult.errors],
+    allowed: [
+      ...baselineResult.allowed,
+      ...locAllowed,
+      ...guardrailResult.allowed,
+    ],
     introduced,
+    locComparison,
   };
 }
 
@@ -373,9 +453,11 @@ const isMain =
 
 async function main() {
   const baseRef = parseBase(process.argv.slice(2));
-  const { errors, allowed, introduced } = await baselineDiffCheck(
-    process.cwd(),
-    baseRef,
+  const { errors, allowed, introduced, locComparison } =
+    await baselineDiffCheck(process.cwd(), baseRef);
+  const fmt = (delta) => (delta > 0 ? `+${delta}` : `${delta}`);
+  console.log(
+    `baseline-diff: single-classifier LOC delta vs ${baseRef}: prod ${fmt(locComparison.prodDelta)} (${locComparison.base.totalProduction} -> ${locComparison.head.totalProduction}), test ${fmt(locComparison.testDelta)}`,
   );
   for (const file of introduced) {
     console.log(

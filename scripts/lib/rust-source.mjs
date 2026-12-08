@@ -84,10 +84,10 @@ const FALSE = 0;
 const UNKNOWN = 1;
 const TRUE = 2;
 
-// Evaluates a cfg predicate in Kleene logic with every test gate (`test` and
-// the TEST_GATE_FEATURES) off and every other option unknown. FALSE means the
-// gated code compiles only in test or fixture builds.
-function evaluateCfgTokens(tokens) {
+// Evaluates a cfg predicate in Kleene logic with `test` (and, when
+// `includeTestFeatures` is true, TEST_GATE_FEATURES) off and every other
+// option unknown. FALSE means the gated code compiles only under those gates.
+function evaluateCfgTokens(tokens, { includeTestFeatures = true } = {}) {
   let index = 0;
   function predicate() {
     const head = tokens[index];
@@ -98,7 +98,9 @@ function evaluateCfgTokens(tokens) {
       const value = tokens[index];
       if (value?.string === undefined) throw new Error("cfg: expected string");
       index += 1;
-      return head.ident === "feature" && TEST_GATE_FEATURES.has(value.string)
+      return includeTestFeatures &&
+        head.ident === "feature" &&
+        TEST_GATE_FEATURES.has(value.string)
         ? FALSE
         : UNKNOWN;
     }
@@ -126,23 +128,40 @@ function evaluateCfgTokens(tokens) {
 // True when a cfg predicate (the text inside `cfg(...)`) holds only in test
 // or fixture builds: `test`, `any(test, feature = "test-support")`,
 // `feature = "fixture"`, `all(windows, feature = "fixture")`, and so on.
-export function isTestOnlyCfgPredicate(text) {
+export function isTestOnlyCfgPredicate(
+  text,
+  { includeTestFeatures = true } = {},
+) {
   const tokens = tokenizeCfg(text);
   if (!tokens || tokens.length === 0) return false;
   try {
-    return evaluateCfgTokens(tokens) === FALSE;
+    return evaluateCfgTokens(tokens, { includeTestFeatures }) === FALSE;
   } catch {
     return false;
   }
+}
+
+export function isStrictCfgTestPredicate(text) {
+  return isTestOnlyCfgPredicate(text, { includeTestFeatures: false });
 }
 
 const CFG_ATTRIBUTE = /^#\s*!?\s*\[\s*cfg\s*\(([\s\S]*)\)\s*\]$/u;
 
 // True for a `#[cfg(...)]` or `#![cfg(...)]` attribute whose predicate is
 // test-only. `cfg_attr` and every other attribute return false.
-export function isTestOnlyCfgAttribute(attribute) {
+export function isTestOnlyCfgAttribute(
+  attribute,
+  { includeTestFeatures = true } = {},
+) {
   const predicate = CFG_ATTRIBUTE.exec(attribute.trim())?.[1];
-  return predicate !== undefined && isTestOnlyCfgPredicate(predicate);
+  return (
+    predicate !== undefined &&
+    isTestOnlyCfgPredicate(predicate, { includeTestFeatures })
+  );
+}
+
+export function isStrictCfgTestAttribute(attribute) {
+  return isTestOnlyCfgAttribute(attribute, { includeTestFeatures: false });
 }
 
 const ATTRIBUTE = String.raw`#\s*\[[^\]]*\]`;
@@ -187,8 +206,14 @@ function itemEnd(masked, start) {
 // modules and items gated by a test-only cfg (see isTestOnlyCfgPredicate)
 // count as test code; production code that follows them stays production.
 // Cfg predicates are read from `source`, so pass unmasked source.
-export function splitRustTestItems(source) {
+export function splitRustTestItems(
+  source,
+  { includeTestFeatures = true } = {},
+) {
   const masked = maskRustLiteralsAndComments(source);
+  const isTestAttr = includeTestFeatures
+    ? isTestOnlyCfgAttribute
+    : isStrictCfgTestAttribute;
   let production = "";
   let test = "";
   let previous = 0;
@@ -198,7 +223,7 @@ export function splitRustTestItems(source) {
       match.index,
       match.index + match[1].length,
     );
-    if (!attributesIn(attributeText).some(isTestOnlyCfgAttribute)) continue;
+    if (!attributesIn(attributeText).some(isTestAttr)) continue;
     const end = itemEnd(masked, match.index + match[0].length);
     production += source.slice(previous, match.index);
     test += `\n${source.slice(match.index, end)}`;
@@ -206,6 +231,14 @@ export function splitRustTestItems(source) {
   }
   production += source.slice(previous);
   return { production, test };
+}
+
+// Strips only strictly `#[cfg(test)]`-gated items (leaving code compiled under
+// `feature = "test-support"`, `feature = "fixture"`, `feature = "acp-fixture"`,
+// or `any(test, feature = ...)` in `production` so the 400-line production cap
+// still applies to feature-gated production modules).
+export function splitRustCfgTestItems(source) {
+  return splitRustTestItems(source, { includeTestFeatures: false });
 }
 
 // Production source with comments and literals masked and cfg(test) items

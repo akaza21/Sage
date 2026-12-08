@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -6,9 +7,12 @@ import test from "node:test";
 
 import {
   classifyFile,
+  compareBase,
+  evaluateBaseDelta,
   evaluateRatchet,
   formatDeltaReport,
   measureAreas,
+  measureAreasAtRef,
   splitRustInlineTests,
   tightenBaseline,
 } from "./line-count-ratchet.mjs";
@@ -460,6 +464,99 @@ test("measureAreas counts modules declared behind test-support or fixture cfgs a
     // lib.rs 4 + devtools.rs 2 + cdp_lane 2 + characterization 2 + nested 1
     // + native_cases 1 + inner_gated 2.
     assert.equal(measured.areas["rust-crates"].test, 14);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("NEW-DD-6: compareBase measures both base ref and HEAD with the HEAD classifier", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "sage-loc-compare-base-"));
+  const git = (...args) =>
+    execFileSync("git", args, { cwd: dir, encoding: "utf8" });
+  const write = (rel, text) => {
+    mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+    writeFileSync(path.join(dir, rel), text);
+  };
+  try {
+    git("init", "--quiet");
+    git("config", "user.email", "ratchet@example.invalid");
+    git("config", "user.name", "Ratchet Test");
+    git("config", "commit.gpgsign", "false");
+    write(
+      "crates/sage-demo/src/lib.rs",
+      [
+        "pub fn prod() {}",
+        '#[cfg(any(test, feature = "test-support"))]',
+        "pub fn helper() {",
+        "    let x = 1;",
+        "}",
+      ].join("\n") + "\n",
+    );
+    write("src/app.ts", "export const x = 1;\n");
+    git("add", ".");
+    git("commit", "--quiet", "-m", "base");
+    const base = git("rev-parse", "HEAD").trim();
+
+    // Even though base commit has feature="test-support" lines, HEAD classifier
+    // classifies them identically at base and HEAD -> true delta is 0!
+    const baseMeasured = measureAreasAtRef(dir, base);
+    assert.equal(baseMeasured.areas["rust-crates"].production, 1);
+    assert.equal(baseMeasured.areas["rust-crates"].test, 4);
+    assert.equal(baseMeasured.areas["frontend-src"].production, 1);
+
+    const same = await compareBase(dir, base);
+    assert.equal(same.prodDelta, 0);
+    assert.deepEqual(same.errors, []);
+
+    // Shrinking below base by >200 lines is NOT an error in compareBase.
+    assert.deepEqual(
+      evaluateBaseDelta(
+        {
+          areas: { "frontend-src": { production: 100, test: 0 } },
+          totalProduction: 100,
+          totalTest: 0,
+        },
+        {
+          areas: { "frontend-src": { production: 600, test: 0 } },
+          totalProduction: 600,
+          totalTest: 0,
+        },
+      ).errors,
+      [],
+    );
+
+    // Growing true production code by +205 lines fails without opt-in and passes with allowIncrease.
+    write(
+      "src/app.ts",
+      Array.from({ length: 206 }, (_, i) => `export const v${i} = ${i};`).join(
+        "\n",
+      ) + "\n",
+    );
+    const grown = await compareBase(dir, base, { allowIncrease: false });
+    assert.equal(grown.prodDelta, 205);
+    assert.equal(grown.errors.length, 1);
+    assert.match(
+      grown.errors[0],
+      /frontend-src true production lines grew by \+205/u,
+    );
+
+    const allowed = await compareBase(dir, base, { allowIncrease: true });
+    assert.deepEqual(allowed.errors, []);
+
+    // CLI --compare-base <ref> works end-to-end.
+    const cliOut = execFileSync(
+      process.execPath,
+      [
+        path.resolve("scripts/line-count-ratchet.mjs"),
+        "--compare-base",
+        base,
+        "--max-growth",
+        "250",
+      ],
+      { cwd: dir, encoding: "utf8" },
+    );
+    assert.match(cliOut, /line-ratchet \(--compare-base /u);
+    assert.match(cliOut, /true delta \+205/u);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
