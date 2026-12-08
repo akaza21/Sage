@@ -65,7 +65,15 @@ export function onHiddenReclaim(fn: () => void): void {
   document.addEventListener("visibilitychange", () => {
     clearTimeout(reclaimTimer);
     if (document.visibilityState === "hidden")
-      reclaimTimer = setTimeout(() => reclaimers.forEach((f) => f()), 300_000);
+      reclaimTimer = setTimeout(() => {
+        for (const fn of reclaimers) {
+          try {
+            fn();
+          } catch {
+            // Keep remaining reclaimers running.
+          }
+        }
+      }, 300_000);
   });
 }
 

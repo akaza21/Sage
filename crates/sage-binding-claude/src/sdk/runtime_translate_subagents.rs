@@ -41,6 +41,18 @@ pub(super) struct ChildTranslator {
     children: BTreeMap<String, ChildRow>,
 }
 
+fn clip_child_text(input: &str) -> &str {
+    const MAX: usize = 262_144;
+    if input.len() <= MAX {
+        return input;
+    }
+    let mut end = MAX;
+    while end > 0 && !input.is_char_boundary(end) {
+        end -= 1;
+    }
+    &input[..end]
+}
+
 impl SdkTranslator {
     pub(in crate::sdk) fn translate_child_event(
         &mut self,
@@ -85,7 +97,7 @@ impl SdkTranslator {
                 }
                 let mut stream = ReplyStream::new(&text);
                 let shown = stream.finished();
-                let safe = normalized_text::<262_144>("text", &shown)
+                let safe = normalized_text::<262_144>("text", clip_child_text(&shown))
                     .map_err(|_| AdapterRuntimeError::Frame)?;
                 out.push(child_live(
                     &key,
@@ -102,7 +114,7 @@ impl SdkTranslator {
                 }
                 let mut stream = ReplyStream::new(&text);
                 let shown = stream.finished();
-                let safe = normalized_text::<262_144>("thought", &shown)
+                let safe = normalized_text::<262_144>("thought", clip_child_text(&shown))
                     .map_err(|_| AdapterRuntimeError::Frame)?;
                 out.push(child_live(
                     &key,

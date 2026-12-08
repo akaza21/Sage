@@ -133,21 +133,12 @@ pub(super) fn parse_activity_state(
     }
 }
 
-fn tool_state_for_activity(state: SessionActivityState) -> ToolState {
+fn states_for_activity(state: SessionActivityState) -> (ToolState, TurnState) {
     match state {
-        SessionActivityState::Running => ToolState::InProgress,
-        SessionActivityState::Completed => ToolState::Completed,
-        SessionActivityState::Failed => ToolState::Failed,
-        SessionActivityState::Cancelled => ToolState::Cancelled,
-    }
-}
-
-fn turn_state_for_activity(state: SessionActivityState) -> TurnState {
-    match state {
-        SessionActivityState::Running => TurnState::Running,
-        SessionActivityState::Completed => TurnState::Completed,
-        SessionActivityState::Failed => TurnState::Failed,
-        SessionActivityState::Cancelled => TurnState::Cancelled,
+        SessionActivityState::Running => (ToolState::InProgress, TurnState::Running),
+        SessionActivityState::Completed => (ToolState::Completed, TurnState::Completed),
+        SessionActivityState::Failed => (ToolState::Failed, TurnState::Failed),
+        SessionActivityState::Cancelled => (ToolState::Cancelled, TurnState::Cancelled),
     }
 }
 
@@ -264,8 +255,6 @@ impl StandardAcpTranslator {
         let raw_model = first_str(update, &["model", "Model"]);
         let raw_progress = first_str(update, &["progress", "summary", "error"]);
 
-        let known_before = self.async_activity.subagent_aliases.contains_key(raw_id)
-            || self.structural.collaborations.tracks.contains_key(raw_id);
         let track_key = self
             .async_activity
             .subagent_aliases
@@ -297,7 +286,14 @@ impl StandardAcpTranslator {
                 unclaimed.next().is_none().then_some(first)
             })
             .unwrap_or_else(|| raw_id.to_owned());
-        if self.terminal.is_some() && !known_before {
+        let resolved_existing = track_key != raw_id
+            || self.async_activity.subagent_aliases.contains_key(raw_id)
+            || self
+                .structural
+                .collaborations
+                .tracks
+                .contains_key(&track_key);
+        if self.terminal.is_some() && !resolved_existing {
             return Ok(vec![AdapterEvent::Absorbed]);
         }
         self.async_activity
@@ -310,25 +306,25 @@ impl StandardAcpTranslator {
             .and_then(|s| normalized_label_text::<512>("label", s).ok())
             .or_else(|| self.structural.collaborations.label(&track_key).cloned())
             .unwrap_or_else(|| SafeText::new("label", "Subagent").expect("valid"));
-        let next_tool_state = tool_state_for_activity(state);
+        let (next_tool_state, next_turn_state) = states_for_activity(state);
         let message = raw_prompt.and_then(|s| normalized_label_text::<16384>("message", s).ok());
         let model = raw_model.and_then(|s| normalized_label_text::<256>("model", s).ok());
-        let track_exists = self
-            .structural
-            .collaborations
-            .tracks
-            .contains_key(&track_key);
-        if !track_exists
-            && self.structural.collaborations.tracks.len() >= MAX_TRACKED_ASYNC
-            && let Some(oldest) = self.structural.collaborations.tracks.keys().next().cloned()
+        let tracks = &mut self.structural.collaborations.tracks;
+        if !tracks.contains_key(&track_key)
+            && tracks.len() >= MAX_TRACKED_ASYNC
+            && let Some(evicted) = tracks
+                .iter()
+                .find(|(_, t)| !t.async_launched)
+                .map(|(k, _)| k.clone())
+                .or_else(|| tracks.keys().next().cloned())
         {
-            self.structural.collaborations.tracks.remove(&oldest);
+            tracks.remove(&evicted);
+            self.async_activity
+                .subagent_aliases
+                .retain(|_, mapped| mapped != &evicted);
         }
         let track = {
-            let entry = self
-                .structural
-                .collaborations
-                .tracks
+            let entry = tracks
                 .entry(track_key.clone())
                 .or_insert_with(|| CollaborationTrack {
                     state: next_tool_state,
@@ -374,7 +370,7 @@ impl StandardAcpTranslator {
         events.push(AdapterEvent::ChildTurnStatus {
             child_thread_id: external_id.clone(),
             child_turn_id: turn_id,
-            status: turn_state_for_activity(state),
+            status: next_turn_state,
         });
         if let Some(activity_id) =
             clipped_required::<512>("activityId", &format!("subagent:{track_key}"))

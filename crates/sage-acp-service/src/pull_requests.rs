@@ -158,7 +158,7 @@ fn fetch_via_gh(pr_ref: &PullRequestRef) -> Option<ChatPullRequest> {
         let mut buf = Vec::with_capacity(4096);
         let mut limited = (&mut stdout).take(MAX_STDOUT_BYTES as u64);
         let _ = limited.read_to_end(&mut buf);
-        let _ = std::io::copy(&mut stdout, &mut std::io::sink());
+        drop(stdout);
         buf
     });
     let deadline = Instant::now() + GH_TIMEOUT;

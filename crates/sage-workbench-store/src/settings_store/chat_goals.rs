@@ -133,65 +133,83 @@ impl SettingsStore {
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let tx = connection.unchecked_transaction().db()?;
         if matches!(status, "active" | "paused") {
-            connection
-                .execute(
-                    "UPDATE chat_goals
-                     SET status = 'cancelled',
-                         completed_at_ms = COALESCE(completed_at_ms, ?3)
-                     WHERE chat_id = ?1 AND goal_id != ?2 AND status IN ('active', 'paused')",
-                    params![chat_id, goal_id, record.created_at_ms],
-                )
-                .db()?;
+            tx.execute(
+                "UPDATE chat_goals
+                 SET status = 'cancelled',
+                     completed_at_ms = COALESCE(completed_at_ms, ?3)
+                 WHERE chat_id = ?1 AND goal_id != ?2 AND status IN ('active', 'paused')",
+                params![chat_id, goal_id, record.created_at_ms],
+            )
+            .db()?;
         }
-        connection
-            .execute(
-                "INSERT INTO chat_goals (
-                   chat_id, goal_id, objective, status, iterations, created_at_ms, completed_at_ms, last_reason
-                 )
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-                 ON CONFLICT(chat_id, goal_id) DO UPDATE SET
-                   objective = excluded.objective,
-                   status = excluded.status,
-                   iterations = excluded.iterations,
-                   completed_at_ms = CASE
-                     WHEN excluded.status IN ('active', 'paused') THEN NULL
-                     ELSE COALESCE(excluded.completed_at_ms, chat_goals.completed_at_ms)
-                   END,
-                   last_reason = CASE
-                     WHEN excluded.status IN ('active', 'paused') THEN NULL
-                     ELSE COALESCE(excluded.last_reason, chat_goals.last_reason)
-                   END",
-                params![
-                    chat_id,
-                    goal_id,
-                    objective,
-                    status,
-                    i64::from(record.iterations),
-                    record.created_at_ms,
-                    record.completed_at_ms,
-                    last_reason,
-                ],
-            )
-            .db()?;
-        connection
-            .execute(
-                "DELETE FROM chat_goals
-                 WHERE chat_id = ?1 AND goal_id IN (
-                   SELECT goal_id FROM chat_goals
-                   WHERE chat_id = ?1
-                   ORDER BY created_at_ms DESC
-                   LIMIT -1 OFFSET ?2
-                 )",
-                params![chat_id, MAX_GOALS_PER_CHAT as i64],
-            )
-            .db()?;
+        tx.execute(
+            "INSERT INTO chat_goals (
+               chat_id, goal_id, objective, status, iterations, created_at_ms, completed_at_ms, last_reason
+             )
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT(chat_id, goal_id) DO UPDATE SET
+               objective = excluded.objective,
+               status = excluded.status,
+               iterations = excluded.iterations,
+               completed_at_ms = CASE
+                 WHEN excluded.status IN ('active', 'paused') THEN NULL
+                 ELSE COALESCE(excluded.completed_at_ms, chat_goals.completed_at_ms)
+               END,
+               last_reason = CASE
+                 WHEN excluded.status IN ('active', 'paused') THEN excluded.last_reason
+                 ELSE COALESCE(excluded.last_reason, chat_goals.last_reason)
+               END",
+            params![
+                chat_id,
+                goal_id,
+                objective,
+                status,
+                i64::from(record.iterations),
+                record.created_at_ms,
+                record.completed_at_ms,
+                last_reason,
+            ],
+        )
+        .db()?;
+        tx.execute(
+            "DELETE FROM chat_goals
+             WHERE chat_id = ?1 AND goal_id IN (
+               SELECT goal_id FROM chat_goals
+               WHERE chat_id = ?1
+               ORDER BY created_at_ms DESC
+               LIMIT -1 OFFSET ?2
+             )",
+            params![chat_id, MAX_GOALS_PER_CHAT as i64],
+        )
+        .db()?;
+        tx.commit().db()?;
         Ok(())
+    }
+
+    pub fn cancel_active_chat_goals(
+        &self,
+        chat_id: &str,
+        completed_at_ms: i64,
+        reason: Option<&str>,
+    ) -> AppResult<()> {
+        self.settle_active_chat_goals(chat_id, "cancelled", completed_at_ms, reason)
     }
 
     pub fn complete_active_chat_goals(
         &self,
         chat_id: &str,
+        completed_at_ms: i64,
+        reason: Option<&str>,
+    ) -> AppResult<()> {
+        self.settle_active_chat_goals(chat_id, "completed", completed_at_ms, reason)
+    }
+
+    fn settle_active_chat_goals(
+        &self,
+        chat_id: &str,
+        status: &'static str,
         completed_at_ms: i64,
         reason: Option<&str>,
     ) -> AppResult<()> {
@@ -206,13 +224,50 @@ impl SettingsStore {
         connection
             .execute(
                 "UPDATE chat_goals
-                 SET status = 'completed',
+                 SET status = ?4,
                      completed_at_ms = COALESCE(completed_at_ms, ?2),
                      last_reason = COALESCE(?3, last_reason)
                  WHERE chat_id = ?1 AND status IN ('active', 'paused')",
-                params![chat_id, completed_at_ms, reason],
+                params![chat_id, completed_at_ms, reason, status],
             )
             .db()?;
+        Ok(())
+    }
+
+    pub fn retain_overview_chats<F>(&self, mut exists: F) -> AppResult<()>
+    where
+        F: FnMut(&str) -> AppResult<bool>,
+    {
+        let connection = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut stmt = connection
+            .prepare(
+                "SELECT chat_id FROM chat_goals
+                 UNION SELECT chat_id FROM chat_pull_requests
+                 UNION SELECT chat_id FROM agent_overview_state",
+            )
+            .db()?;
+        let ids: Vec<String> = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .db()?
+            .collect::<Result<Vec<_>, _>>()
+            .db()?;
+        drop(stmt);
+        for chat_id in ids {
+            if !exists(&chat_id)? {
+                let _ = connection.execute("DELETE FROM chat_goals WHERE chat_id=?1", [&chat_id]);
+                let _ = connection.execute(
+                    "DELETE FROM chat_pull_requests WHERE chat_id=?1",
+                    [&chat_id],
+                );
+                let _ = connection.execute(
+                    "DELETE FROM agent_overview_state WHERE chat_id=?1",
+                    [&chat_id],
+                );
+            }
+        }
         Ok(())
     }
 }
@@ -251,5 +306,23 @@ mod tests {
         let after = store.list_chat_goals("chat-g").unwrap();
         assert_eq!(after[0].status, "completed");
         assert_eq!(after[0].completed_at_ms, Some(9_999));
+
+        store
+            .upsert_chat_goal(
+                "chat-g",
+                ChatGoalRecord {
+                    id: "goal-pause".into(),
+                    objective: "Ship cleanly".into(),
+                    status: "paused".into(),
+                    iterations: 2,
+                    created_at_ms: 10_000,
+                    completed_at_ms: None,
+                    last_reason: Some("budget limit".into()),
+                },
+            )
+            .unwrap();
+        let paused = store.list_chat_goals("chat-g").unwrap();
+        assert_eq!(paused[0].id, "goal-pause");
+        assert_eq!(paused[0].last_reason.as_deref(), Some("budget limit"));
     }
 }

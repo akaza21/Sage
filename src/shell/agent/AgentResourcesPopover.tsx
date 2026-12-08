@@ -30,9 +30,15 @@ import { OverviewProgressSection } from "./OverviewProgressSection";
 import { projectTaskProgress } from "./taskResourceProjection";
 import type * as OverviewExtChunk from "./OverviewQuickNav";
 
-const OverviewExtPart = lazyParts<typeof OverviewExtChunk>(
-  () => import("./OverviewQuickNav"),
+type OverviewExtComponents = Omit<
+  typeof OverviewExtChunk,
+  "subscribeOverviewPanel"
+>;
+const loadOverviewExt = () => import("./OverviewQuickNav");
+const OverviewExtPart = lazyParts<OverviewExtComponents>(
+  loadOverviewExt as () => Promise<OverviewExtComponents>,
 );
+const noopDismiss = () => {};
 
 export { AgentPaneLauncher } from "../artifacts/AgentPaneLauncher";
 export { AgentPaneAskPill } from "../artifacts/AgentPaneAskPill";
@@ -63,14 +69,14 @@ export function AgentResourcesPopover({
   useEffect(() => {
     let live = true;
     let dispose: (() => void) | undefined;
-    void import("../../shared/state/overviewStore")
+    void loadOverviewExt()
       .then(({ subscribeOverviewPanel }) => {
         if (live) {
           dispose = subscribeOverviewPanel(
             chatId,
             docked,
-            (p) => live && setPrefs(p),
-            (d) => live && setIsDocked(d),
+            setPrefs,
+            setIsDocked,
           );
         }
       })
@@ -126,22 +132,24 @@ export function AgentResourcesPopover({
         <span>{label}</span>
       </span>
     );
-    const hasSessionDetails =
-      sc.harnesses.length > 0 ||
-      Boolean(ws) ||
-      sc.tools.length > 0 ||
-      changes.length > 0 ||
-      chatArtifacts.length > 0 ||
-      outputs.length > 0 ||
-      prs.length > 0 ||
-      sources.length > 0 ||
-      progress.totalCount > 0;
+    const hasAny = Boolean(
+      ws ||
+      sc.harnesses[0] ||
+      sc.tools[0] ||
+      changes[0] ||
+      chatArtifacts[0] ||
+      outputs[0] ||
+      prs[0] ||
+      sources[0] ||
+      progress.totalCount,
+    );
+    const rp = renderValidPage ? renderPage : null;
     return [
       <>
         <OverviewExtPart
           part="OverviewQuickNav"
           chatId={chatId}
-          page={renderValidPage ? renderPage : null}
+          page={rp}
           changes={changes}
           changesCount={changesCount}
           launch={launch}
@@ -151,10 +159,10 @@ export function AgentResourcesPopover({
           <OverviewExtPart
             part="OverviewGoalsSection"
             chatId={chatId}
-            page={renderValidPage ? renderPage : null}
+            page={rp}
           />
         ) : null}
-        {!renderValidPage && !hasSessionDetails ? (
+        {!renderValidPage && !hasAny ? (
           <p className="agent-overview__empty">
             Start a prompt to see session details.
           </p>
@@ -283,6 +291,7 @@ export function AgentResourcesPopover({
     ];
   };
 
+  const done = isDocked ? noopDismiss : onDismiss;
   const content = (
     <>
       <OverviewExtPart
@@ -296,13 +305,13 @@ export function AgentResourcesPopover({
         <OverviewProgressSection
           chatId={chatId}
           progress={progress}
-          onDone={onDismiss}
+          onDone={done}
         />
       ) : null}
       <AgentOverviewEntries
         chatId={chatId}
-        onDone={isDocked ? () => {} : onDismiss}
-        focusReturn={resourcesTriggerRef}
+        onDone={done}
+        focusReturn={isDocked ? undefined : resourcesTriggerRef}
         sectionVisibility={{
           subagents: prefs?.subagents !== false,
           backgroundTasks: prefs?.backgroundTasks !== false,
@@ -319,11 +328,12 @@ export function AgentResourcesPopover({
     </>
   );
 
+  const panelClass = "agent-task-header__resource-panel agent-overview";
   if (isDocked) {
     return (
       <aside
         id={resourcesId}
-        className="agent-task-header__resource-panel agent-overview agent-overview--docked"
+        className={`${panelClass} agent-overview--docked`}
         aria-label="Overview"
       >
         {content}
@@ -334,7 +344,7 @@ export function AgentResourcesPopover({
   return (
     <MenuPopover
       id={resourcesId}
-      className="agent-task-header__resource-panel agent-overview"
+      className={panelClass}
       role="dialog"
       ariaLabel="Overview"
       open

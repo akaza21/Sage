@@ -197,7 +197,10 @@ pub(crate) fn init() -> tauri::plugin::TauriPlugin<tauri::Wry> {
 
 #[cfg(windows)]
 mod native {
-    use std::{cell::RefCell, collections::BTreeMap};
+    use std::{
+        cell::{Cell, RefCell},
+        collections::BTreeMap,
+    };
 
     use tauri::{AppHandle, Manager, Webview, WindowEvent};
     use tracing::{debug, warn};
@@ -216,6 +219,7 @@ mod native {
 
     thread_local! {
         static LAST_TARGETS: RefCell<BTreeMap<String, MemoryTarget>> = const { RefCell::new(BTreeMap::new()) };
+        static MAIN_HIDDEN_OR_SUSPENDED: Cell<bool> = const { Cell::new(false) };
     }
 
     pub(super) fn handle_webview_ready(webview: Webview) {
@@ -270,6 +274,7 @@ mod native {
         });
         if !minimized
             && target.is_none()
+            && MAIN_HIDDEN_OR_SUSPENDED.get()
             && let Some(main_webview) = app.get_webview(label)
         {
             ensure_main_visible_and_resumed(&main_webview);
@@ -308,6 +313,7 @@ mod native {
     }
 
     fn ensure_main_visible_and_resumed(webview: &Webview) {
+        MAIN_HIDDEN_OR_SUSPENDED.set(false);
         let _ = webview.with_webview(|platform| {
             let controller = platform.controller();
             // SAFETY: `with_webview` runs this closure on the GUI STA thread that owns `controller`.
@@ -346,6 +352,7 @@ mod native {
                 }
             };
             if target == MemoryTarget::Normal {
+                MAIN_HIDDEN_OR_SUSPENDED.set(false);
                 // SAFETY: `controller` and `core` are live COM interfaces on the GUI STA thread.
                 unsafe {
                     let _ = controller.SetIsVisible(true);
@@ -372,6 +379,7 @@ mod native {
                 debug!(webview = label, "WebView2 runtime lacks memory targets");
             }
             if target == MemoryTarget::Low {
+                MAIN_HIDDEN_OR_SUSPENDED.set(true);
                 let suspend_label = label.clone();
                 // SAFETY: `controller` and `core` are live COM interfaces on the GUI STA thread;
                 // setting invisible stops compositor/timer ticks while minimized, and TrySuspend only

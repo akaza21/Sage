@@ -774,8 +774,8 @@
       },
       {
         "group": "overview-store",
-        "maxGzipBytes": 1600,
-        "reason": "Lazy Zustand store for Overview preferences, per-chat open state, header bindings, goals history, background terminals, and GitHub PR metadata."
+        "maxGzipBytes": 2450,
+        "reason": "Lazy Zustand store + validated IPC client for Overview preferences, per-chat open state, header bindings, goals history, background terminals, and GitHub PR metadata. Measured 2252 B."
       }
     ],
     "windowsInstallerMb": 45,

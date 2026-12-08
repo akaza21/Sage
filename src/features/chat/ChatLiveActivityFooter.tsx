@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AcpChatPage } from "../../domain/acp/acpProjection";
+import type { SessionActivity } from "../../domain/acp/acpSessionSurface";
 import { decodeSessionSurface } from "../../services/acpSessionSurface";
 import { openSubagentTab } from "./state/agentArtifactOwnerCurrent";
 import {
@@ -11,9 +12,18 @@ import "./chat-live-activity.css";
 function extractRunningSubagents(
   page: AcpChatPage | null,
 ): RunningSubagentEntry[] {
-  if (!page) return [];
+  if (!page || !page.currentSessionId) return [];
+  const currentSession = page.sessions.find(
+    (s) => s.id === page.currentSessionId,
+  );
+  if (
+    !currentSession ||
+    (currentSession.state !== "active" && currentSession.state !== "ready")
+  )
+    return [];
   const byKey = new Map<string, RunningSubagentEntry & { running: boolean }>();
   for (const turn of page.turns.slice(-64)) {
+    if (turn.sessionId !== page.currentSessionId) continue;
     for (const item of turn.items) {
       if (item.kind !== "collaboration") continue;
       const states = new Map(item.payload.agentStates ?? []);
@@ -23,8 +33,7 @@ function extractRunningSubagents(
         const state = states.get(agentKey);
         const running =
           state === "running" ||
-          state === "pending" ||
-          state === "starting" ||
+          state === "pendingInit" ||
           (!state && item.lifecycle === "streaming");
         byKey.set(agentKey, {
           key: agentKey,
@@ -72,9 +81,6 @@ export function ChatLiveActivityFooter({
   page: AcpChatPage | null;
 }) {
   const [showFooter, setShowFooter] = useState(true);
-  const [open, setOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement | null>(null);
-  const hoverTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -96,22 +102,6 @@ export function ChatLiveActivityFooter({
       unsubscribe?.();
     };
   }, []);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (event: PointerEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
-    };
-    window.addEventListener("pointerdown", onDown);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("pointerdown", onDown);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
 
   const runningTasks = useMemo(() => {
     const surface = decodeSessionSurface(page?.sessionSurface);
@@ -144,6 +134,59 @@ export function ChatLiveActivityFooter({
 
   if (!chatId || !showFooter || totalCount === 0) return null;
 
+  return (
+    <ChatLiveActivityFooterBody
+      chatId={chatId}
+      runningTasks={runningTasks}
+      runningSubagents={runningSubagents}
+      activeGoalObjective={activeGoalObjective}
+      readableOutput={readableOutput}
+    />
+  );
+}
+
+function ChatLiveActivityFooterBody({
+  chatId,
+  runningTasks,
+  runningSubagents,
+  activeGoalObjective,
+  readableOutput,
+}: {
+  chatId: string;
+  runningTasks: readonly SessionActivity[];
+  runningSubagents: readonly RunningSubagentEntry[];
+  activeGoalObjective: string | null;
+  readableOutput: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const hoverTimerRef = useRef<number | null>(null);
+  const openedByHoverRef = useRef(false);
+
+  useEffect(
+    () => () => {
+      if (hoverTimerRef.current !== null)
+        window.clearTimeout(hoverTimerRef.current);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (event: PointerEvent) => {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("pointerdown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
   const label = summaryText(
     runningTasks.length,
     runningSubagents.length,
@@ -169,11 +212,17 @@ export function ChatLiveActivityFooter({
       className="chat-live-activity"
       onMouseEnter={() => {
         clearHover();
-        hoverTimerRef.current = window.setTimeout(() => setOpen(true), 150);
+        hoverTimerRef.current = window.setTimeout(() => {
+          openedByHoverRef.current = true;
+          setOpen(true);
+        }, 150);
       }}
       onMouseLeave={() => {
         clearHover();
-        setOpen(false);
+        if (openedByHoverRef.current) {
+          openedByHoverRef.current = false;
+          setOpen(false);
+        }
       }}
     >
       <button
@@ -189,9 +238,15 @@ export function ChatLiveActivityFooter({
               agentKey: singleSubagent.agentKey,
               label: singleSubagent.label,
             });
+            openedByHoverRef.current = false;
             setOpen(false);
             return;
           }
+          if (open && openedByHoverRef.current) {
+            openedByHoverRef.current = false;
+            return;
+          }
+          openedByHoverRef.current = false;
           setOpen((prev) => !prev);
         }}
       >

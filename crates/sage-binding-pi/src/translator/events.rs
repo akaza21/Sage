@@ -321,7 +321,6 @@ impl PiTranslator {
         let output = tool_text(value.get("result"))?;
         let exit_code = tool_exit_code(value.get("result"));
         let images = tool_images(value.get("result"))?;
-        let plan = super::plan::tool_end_plan(value);
         let state = self
             .live_turn()?
             .tools
@@ -342,9 +341,6 @@ impl PiTranslator {
                     output,
                     exit_code,
                 }];
-                if let Some(entries) = plan {
-                    outputs.push(AdapterOutput::Plan(entries));
-                }
                 outputs.extend(images);
                 Ok(outputs)
             }

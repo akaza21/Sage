@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ChevronRight, FileDiff, Files } from "../../ui/leanIcons";
 import type { AcpChatPage, ProjectGeneration } from "../../domain/acp";
 import type { McpServer } from "../../domain/acp/acpMcp";
 import { acpMcpDesktop } from "../../services/acpMcpDesktop";
 import { useProjectGeneration } from "../../app/workbenchReads";
+import type { OverviewSectionPreferences } from "../../services/overviewPreferences";
 import type { AgentTool } from "./AgentToolsProvider";
 import type { TaskChange } from "./taskResourceProjection";
 import "./overview-extensions.css";
@@ -11,6 +12,32 @@ export { OverviewBackgroundTasks } from "./OverviewBackgroundTasks";
 export { OverviewCustomizeMenu, OverviewHeader } from "./OverviewCustomizeMenu";
 export { OverviewGoalsSection } from "./OverviewGoalsSection";
 export { OverviewPullRequestsSection } from "./OverviewPullRequestsSection";
+
+export function subscribeOverviewPanel(
+  chatId: string,
+  allowDock: boolean,
+  onPrefs: (prefs: OverviewSectionPreferences) => void,
+  onDocked: (docked: boolean) => void,
+): () => void {
+  let live = true;
+  let dispose: (() => void) | undefined;
+  void import("../../shared/state/overviewStore")
+    .then((mod) => {
+      if (live) {
+        dispose = mod.subscribeOverviewPanel(
+          chatId,
+          allowDock,
+          onPrefs,
+          onDocked,
+        );
+      }
+    })
+    .catch(() => undefined);
+  return () => {
+    live = false;
+    dispose?.();
+  };
+}
 
 function sumDelta(changes: readonly TaskChange[]) {
   let added = 0;
@@ -21,6 +48,10 @@ function sumDelta(changes: readonly TaskChange[]) {
   }
   return { added, removed };
 }
+
+type McpLoadResult =
+  | { scopeKey: string; kind: "error" }
+  | { scopeKey: string; kind: "ready"; servers: readonly McpServer[] };
 
 export function OverviewQuickNav({
   chatId,
@@ -38,35 +69,70 @@ export function OverviewQuickNav({
   finish: (run: () => void) => void;
 }) {
   const [pluginsOpen, setPluginsOpen] = useState(false);
-  const [servers, setServers] = useState<readonly McpServer[] | null>(null);
+  const [mcpResult, setMcpResult] = useState<McpLoadResult | null>(null);
+  const [retryNonce, setRetryNonce] = useState(0);
   const projectGeneration = useProjectGeneration();
   const { added, removed } = sumDelta(changes);
   const currentSession = page?.sessions.find(
     (s) => s.id === page.currentSessionId,
   );
+  const hasSessionScope = Boolean(
+    page?.projectId &&
+    projectGeneration != null &&
+    currentSession?.id &&
+    currentSession.runtimeEpoch,
+  );
+  const scopeKey = `${chatId}:${currentSession?.id ?? ""}:${currentSession?.runtimeEpoch ?? ""}`;
+  const activeResult = mcpResult?.scopeKey === scopeKey ? mcpResult : null;
+
+  useEffect(() => {
+    if (
+      !pluginsOpen ||
+      activeResult !== null ||
+      !page?.projectId ||
+      projectGeneration == null ||
+      !currentSession?.id ||
+      !currentSession.runtimeEpoch
+    )
+      return;
+    let live = true;
+    void acpMcpDesktop
+      .read({
+        projectId: page.projectId,
+        projectGeneration: String(projectGeneration) as ProjectGeneration,
+        chatId: page.chatId,
+        sessionId: currentSession.id,
+        runtimeEpoch: currentSession.runtimeEpoch,
+      })
+      .then((inv) => {
+        if (live)
+          setMcpResult({ scopeKey, kind: "ready", servers: inv.servers });
+      })
+      .catch(() => {
+        if (live) setMcpResult({ scopeKey, kind: "error" });
+      });
+    return () => {
+      live = false;
+    };
+  }, [
+    pluginsOpen,
+    scopeKey,
+    retryNonce,
+    activeResult,
+    page?.projectId,
+    page?.chatId,
+    projectGeneration,
+    currentSession?.id,
+    currentSession?.runtimeEpoch,
+  ]);
 
   const togglePlugins = () => {
     const next = !pluginsOpen;
-    setPluginsOpen(next);
-    if (
-      next &&
-      servers === null &&
-      page?.projectId &&
-      projectGeneration &&
-      currentSession?.id &&
-      currentSession.runtimeEpoch
-    ) {
-      void acpMcpDesktop
-        .read({
-          projectId: page.projectId,
-          projectGeneration: String(projectGeneration) as ProjectGeneration,
-          chatId: page.chatId,
-          sessionId: currentSession.id,
-          runtimeEpoch: currentSession.runtimeEpoch,
-        })
-        .then((inv) => setServers(inv.servers))
-        .catch(() => setServers([]));
+    if (next && activeResult?.kind === "error") {
+      setMcpResult(null);
+      setRetryNonce((n) => n + 1);
     }
+    setPluginsOpen(next);
   };
 
   return (
@@ -150,17 +216,28 @@ export function OverviewQuickNav({
           role="region"
           aria-label="Connected MCP servers"
         >
-          {servers === null ? (
+          {!hasSessionScope ? (
             <span className="agent-overview__mcp-row">
               No active session MCP servers.
             </span>
-          ) : servers.length === 0 ? (
+          ) : activeResult === null ? (
+            <span className="agent-overview__mcp-row">
+              Loading MCP servers…
+            </span>
+          ) : activeResult.kind === "error" ? (
+            <span className="agent-overview__mcp-row">
+              Could not read MCP servers.
+            </span>
+          ) : activeResult.servers.length === 0 ? (
             <span className="agent-overview__mcp-row">
               No MCP servers connected.
             </span>
           ) : (
-            servers.slice(0, 12).map((server) => (
-              <div key={server.name} className="agent-overview__mcp-row">
+            activeResult.servers.slice(0, 12).map((server, idx) => (
+              <div
+                key={`${server.name}:${idx}`}
+                className="agent-overview__mcp-row"
+              >
                 <span>{server.title || server.name}</span>
                 <span>{server.connection}</span>
               </div>

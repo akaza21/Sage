@@ -16,9 +16,16 @@ export function OverviewGoalsSection({
 }) {
   const [collapsed, setCollapsed] = useState(false);
   const [showAll, setShowAll] = useState(false);
-  const [stored, setStored] = useState<readonly ChatGoalRecord[] | undefined>(
-    undefined,
-  );
+  const [storedState, setStoredState] = useState<{
+    chatId: string;
+    list: readonly ChatGoalRecord[] | undefined;
+  }>({ chatId: "", list: undefined });
+
+  const pageGoal = page?.goal;
+  const goalKey =
+    pageGoal?.kind === "goal"
+      ? `${pageGoal.snapshot.objective}:${pageGoal.snapshot.status}:${pageGoal.snapshot.progress?.iterations ?? 0}`
+      : (pageGoal?.kind ?? "");
 
   useEffect(() => {
     if (!chatId) return;
@@ -27,9 +34,12 @@ export function OverviewGoalsSection({
     void import("../../shared/state/overviewStore")
       .then(({ useOverviewStore }) => {
         if (!live) return;
-        setStored(useOverviewStore.getState().goalsByChat[chatId]);
+        setStoredState({
+          chatId,
+          list: useOverviewStore.getState().goalsByChat[chatId],
+        });
         unsub = useOverviewStore.subscribe((s) => {
-          if (live) setStored(s.goalsByChat[chatId]);
+          if (live) setStoredState({ chatId, list: s.goalsByChat[chatId] });
         });
         void useOverviewStore.getState().refreshChatGoals(chatId);
       })
@@ -38,9 +48,8 @@ export function OverviewGoalsSection({
       live = false;
       unsub?.();
     };
-  }, [chatId, page?.goal]);
-
-  const pageGoal = page?.goal;
+  }, [chatId, goalKey]);
+  const stored = storedState.chatId === chatId ? storedState.list : undefined;
   const goals = useMemo<readonly ChatGoalRecord[]>(() => {
     const list = [...(stored ?? [])];
     if (pageGoal?.kind === "goal") {

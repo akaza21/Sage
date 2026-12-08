@@ -65,9 +65,28 @@ export interface ChatGoalRecord {
   lastReason?: string | null;
 }
 
+const PR_URL_RE =
+  /^https?:\/\/github\.com\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/pull\/([1-9]\d*)(?:[/?#]|$)/i;
+const PR_STATES = new Set<PullRequestState>([
+  "open",
+  "merged",
+  "draft",
+  "closed",
+  "unknown",
+]);
+const MAX_OVERVIEW_ITEMS = 64;
+const MAX_PR_REQUEST_URLS = 32;
+
+export function normalizePrUrl(raw: string): string | null {
+  const m = PR_URL_RE.exec(raw.trim());
+  return m
+    ? `https://github.com/${m[1]!.toLowerCase()}/${m[2]!.toLowerCase()}/pull/${Number(m[3])}`
+    : null;
+}
+
 function coercePrefs(value: unknown): OverviewSectionPreferences {
-  if (!isRecord(value)) return DEFAULT_OVERVIEW_SECTION_PREFERENCES;
   const out = { ...DEFAULT_OVERVIEW_SECTION_PREFERENCES };
+  if (!isRecord(value)) return out;
   for (const key of Object.keys(
     DEFAULT_OVERVIEW_SECTION_PREFERENCES,
   ) as (keyof OverviewSectionPreferences)[]) {
@@ -76,14 +95,13 @@ function coercePrefs(value: unknown): OverviewSectionPreferences {
   return out;
 }
 
-export async function getOverviewSectionPreferences(): Promise<OverviewSectionPreferences> {
-  if (!isTauriRuntime()) return DEFAULT_OVERVIEW_SECTION_PREFERENCES;
+export async function getOverviewSectionPreferences(): Promise<OverviewSectionPreferences | null> {
+  if (!isTauriRuntime()) return { ...DEFAULT_OVERVIEW_SECTION_PREFERENCES };
   try {
-    return coercePrefs(
-      await invokeNative<unknown>("get_overview_section_preferences"),
-    );
+    const raw = await invokeNative<unknown>("get_overview_section_preferences");
+    return isRecord(raw) ? coercePrefs(raw) : null;
   } catch {
-    return DEFAULT_OVERVIEW_SECTION_PREFERENCES;
+    return null;
   }
 }
 
@@ -91,11 +109,10 @@ export async function setOverviewSectionPreferences(
   preferences: OverviewSectionPreferences,
 ): Promise<OverviewSectionPreferences> {
   if (!isTauriRuntime()) return preferences;
-  return coercePrefs(
-    await invokeNative<unknown>("set_overview_section_preferences", {
-      preferences,
-    }),
-  );
+  const raw = await invokeNative<unknown>("set_overview_section_preferences", {
+    preferences,
+  });
+  return isRecord(raw) ? coercePrefs(raw) : preferences;
 }
 
 export async function getAgentOverviewOpen(
@@ -131,8 +148,42 @@ export async function setAgentOverviewOpen(
 export async function listChatGoals(chatId: string): Promise<ChatGoalRecord[]> {
   if (!isTauriRuntime() || !chatId) return [];
   try {
-    const value = await invokeNative<unknown>("list_chat_goals", { chatId });
-    return Array.isArray(value) ? (value as ChatGoalRecord[]) : [];
+    const raw = await invokeNative<unknown>("list_chat_goals", { chatId });
+    if (!Array.isArray(raw)) return [];
+    const out: ChatGoalRecord[] = [];
+    for (const entry of raw.slice(0, MAX_OVERVIEW_ITEMS)) {
+      if (!isRecord(entry)) continue;
+      const id = safeText(entry.id, 128);
+      const objective = safeText(entry.objective, 1024);
+      const status = safeText(entry.status, 32);
+      if (
+        !id ||
+        !objective ||
+        !status ||
+        typeof entry.iterations !== "number" ||
+        !Number.isFinite(entry.iterations) ||
+        typeof entry.createdAtMs !== "number" ||
+        !Number.isFinite(entry.createdAtMs)
+      )
+        continue;
+      out.push({
+        id,
+        objective,
+        status,
+        iterations: Math.max(0, Math.floor(entry.iterations)),
+        createdAtMs: entry.createdAtMs,
+        completedAtMs:
+          typeof entry.completedAtMs === "number" &&
+          Number.isFinite(entry.completedAtMs)
+            ? entry.completedAtMs
+            : null,
+        lastReason:
+          typeof entry.lastReason === "string"
+            ? safeText(entry.lastReason, 512)
+            : null,
+      });
+    }
+    return out;
   } catch {
     return [];
   }
@@ -143,12 +194,70 @@ export async function resolveChatPullRequests(
   urls: readonly string[],
 ): Promise<ChatPullRequest[]> {
   if (!isTauriRuntime() || !chatId) return [];
+  const bounded: string[] = [];
+  const seen = new Set<string>();
+  for (const rawUrl of urls) {
+    const canon = normalizePrUrl(rawUrl);
+    if (!canon || seen.has(canon)) continue;
+    seen.add(canon);
+    bounded.push(canon);
+    if (bounded.length >= MAX_PR_REQUEST_URLS) break;
+  }
+  if (!bounded.length) return [];
   try {
-    const value = await invokeNative<unknown>("resolve_chat_pull_requests", {
+    const raw = await invokeNative<unknown>("resolve_chat_pull_requests", {
       chatId,
-      urls: [...urls],
+      urls: bounded,
     });
-    return Array.isArray(value) ? (value as ChatPullRequest[]) : [];
+    if (!Array.isArray(raw)) return [];
+    const out: ChatPullRequest[] = [];
+    for (const entry of raw.slice(0, MAX_OVERVIEW_ITEMS)) {
+      if (!isRecord(entry)) continue;
+      const canonUrl =
+        typeof entry.url === "string" ? normalizePrUrl(entry.url) : null;
+      const repo = safeText(entry.repo, 128);
+      const state =
+        typeof entry.state === "string" &&
+        PR_STATES.has(entry.state as PullRequestState)
+          ? (entry.state as PullRequestState)
+          : "unknown";
+      if (
+        !canonUrl ||
+        !repo ||
+        typeof entry.number !== "number" ||
+        !Number.isSafeInteger(entry.number) ||
+        entry.number <= 0
+      )
+        continue;
+      out.push({
+        number: entry.number,
+        repo,
+        url: canonUrl,
+        title:
+          typeof entry.title === "string" ? safeText(entry.title, 512) : null,
+        state,
+        headRef:
+          typeof entry.headRef === "string"
+            ? safeText(entry.headRef, 256)
+            : null,
+        baseRef:
+          typeof entry.baseRef === "string"
+            ? safeText(entry.baseRef, 256)
+            : null,
+        author:
+          typeof entry.author === "string" ? safeText(entry.author, 128) : null,
+        bodyPreview:
+          typeof entry.bodyPreview === "string"
+            ? safeText(entry.bodyPreview, 1024)
+            : null,
+        fetchedAtMs:
+          typeof entry.fetchedAtMs === "number" &&
+          Number.isFinite(entry.fetchedAtMs)
+            ? entry.fetchedAtMs
+            : null,
+      });
+    }
+    return out;
   } catch {
     return [];
   }
@@ -159,9 +268,9 @@ export async function listOverviewTerminals(
 ): Promise<OverviewBackgroundTerminal[]> {
   try {
     const raw = await invokeAcp("get_background_terminals", runtime);
-    if (!Array.isArray(raw) || raw.length > 32) return [];
+    if (!Array.isArray(raw)) return [];
     const out: OverviewBackgroundTerminal[] = [];
-    for (const entry of raw) {
+    for (const entry of raw.slice(0, 32)) {
       if (!isRecord(entry)) continue;
       const handle = safeText(entry.handle, 128);
       const command = safeText(entry.command, 4_096);

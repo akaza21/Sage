@@ -9,22 +9,26 @@ import { openPaneBrowser } from "../../features/chat";
 import type { TaskPullRequest } from "./taskResourceProjection";
 import "./overview-extensions.css";
 
+const MAX_COLLAPSED = 4;
+const PR_URL_RE =
+  /^https?:\/\/(?:www\.)?github\.com\/([A-Za-z0-9._-]+\/[A-Za-z0-9._-]+)\/pull\/(\d+)(?:\/.*|[?#].*)?$/i;
+
 function normalizePrUrl(raw: string): string | null {
-  const match =
-    /^https?:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/pull\/(\d+)/i.exec(
-      raw.trim(),
-    );
-  return match ? `https://github.com/${match[1]}/pull/${match[2]}` : null;
+  const m = PR_URL_RE.exec(raw.trim());
+  return m
+    ? `https://github.com/${m[1]!.toLowerCase()}/pull/${Number(m[2])}`
+    : null;
 }
 
-const MAX_COLLAPSED = 4;
-
-function parseFallbackPr(pr: TaskPullRequest): ChatPullRequest {
-  const match = /github\.com\/([^/\s]+\/[^/\s]+)\/pull\/(\d+)/i.exec(pr.url);
+function parseFallbackPr(pr: TaskPullRequest): ChatPullRequest | null {
+  const m = PR_URL_RE.exec(pr.url.trim());
+  if (!m) return null;
+  const repo = m[1]!.toLowerCase();
+  const number = Number(m[2]);
   return {
-    number: match ? Number(match[2]) : 0,
-    repo: match ? match[1]! : pr.label,
-    url: pr.url,
+    number,
+    repo,
+    url: `https://github.com/${repo}/pull/${number}`,
     title: null,
     state: "unknown",
   };
@@ -57,57 +61,72 @@ export function OverviewPullRequestsSection({
   const [collapsed, setCollapsed] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const [hovered, setHovered] = useState<{
+    chatId: string;
     pr: ChatPullRequest;
     left: number;
     top: number;
   } | null>(null);
 
-  const [cachedPrs, setCachedPrs] = useState<
-    readonly ChatPullRequest[] | undefined
-  >(undefined);
+  const [cachedState, setCachedState] = useState<{
+    chatId: string;
+    list: readonly ChatPullRequest[] | undefined;
+  }>({ chatId: "", list: undefined });
 
-  const urlListKey = useMemo(() => prs.map((p) => p.url).join("\n"), [prs]);
+  const urlListKey = useMemo(
+    () =>
+      prs
+        .map((p) => normalizePrUrl(p.url))
+        .filter((u): u is string => u !== null)
+        .join("\n"),
+    [prs],
+  );
 
   useEffect(() => {
-    if (!chatId || prs.length === 0) return;
+    if (!chatId || !urlListKey) return;
+    const urls = urlListKey.split("\n");
     let live = true;
     let unsub: (() => void) | undefined;
     void import("../../shared/state/overviewStore")
       .then(({ useOverviewStore }) => {
         if (!live) return;
-        setCachedPrs(useOverviewStore.getState().prsByChat[chatId]);
-        unsub = useOverviewStore.subscribe((s) => {
-          if (live) setCachedPrs(s.prsByChat[chatId]);
-        });
-        void useOverviewStore.getState().refreshChatPullRequests(
+        setCachedState({
           chatId,
-          prs.map((p) => p.url),
-        );
+          list: useOverviewStore.getState().prsByChat[chatId],
+        });
+        unsub = useOverviewStore.subscribe((s) => {
+          if (live) setCachedState({ chatId, list: s.prsByChat[chatId] });
+        });
+        void useOverviewStore.getState().refreshChatPullRequests(chatId, urls);
       })
       .catch(() => undefined);
     return () => {
       live = false;
       unsub?.();
     };
-  }, [chatId, urlListKey, prs]);
+  }, [chatId, urlListKey]);
+
+  const cachedPrs =
+    cachedState.chatId === chatId ? cachedState.list : undefined;
+  const activeHovered = hovered?.chatId === chatId ? hovered : null;
 
   const merged = useMemo<readonly ChatPullRequest[]>(() => {
     const byUrl = new Map<string, ChatPullRequest>();
     for (const item of cachedPrs ?? []) {
-      const key = normalizePrUrl(item.url) ?? item.url;
-      byUrl.set(key, item);
+      const key = normalizePrUrl(item.url);
+      if (key) byUrl.set(key, item);
     }
     const out: ChatPullRequest[] = [];
     const seen = new Set<string>();
     for (const item of prs) {
-      const key = normalizePrUrl(item.url) ?? item.url;
-      if (seen.has(key)) continue;
+      const key = normalizePrUrl(item.url);
+      if (!key || seen.has(key)) continue;
       seen.add(key);
-      out.push(byUrl.get(key) ?? parseFallbackPr(item));
+      const resolved = byUrl.get(key) ?? parseFallbackPr(item);
+      if (resolved) out.push(resolved);
     }
     for (const item of cachedPrs ?? []) {
-      const key = normalizePrUrl(item.url) ?? item.url;
-      if (seen.has(key)) continue;
+      const key = normalizePrUrl(item.url);
+      if (!key || seen.has(key)) continue;
       seen.add(key);
       out.push(item);
     }
@@ -145,7 +164,7 @@ export function OverviewPullRequestsSection({
                 : `${pr.repo}#${pr.number}`;
               const showCard = (el: HTMLElement) => {
                 const pos = clampHoverPos(el.getBoundingClientRect());
-                setHovered({ pr, ...pos });
+                setHovered({ chatId, pr, ...pos });
               };
               return (
                 <div
@@ -193,43 +212,45 @@ export function OverviewPullRequestsSection({
           ) : null}
         </>
       ) : null}
-      {hovered ? (
+      {activeHovered ? (
         <div
           className="overview-hover-card"
           role="tooltip"
-          style={{ left: hovered.left, top: hovered.top }}
+          style={{ left: activeHovered.left, top: activeHovered.top }}
         >
           <div className="overview-pr-card__top">
-            <PrStateIcon state={hovered.pr.state} />
+            <PrStateIcon state={activeHovered.pr.state} />
             <span>
-              {hovered.pr.repo}#{hovered.pr.number}
+              {activeHovered.pr.repo}#{activeHovered.pr.number}
             </span>
             <span
               className="overview-pr-card__pill"
-              data-state={hovered.pr.state}
+              data-state={activeHovered.pr.state}
             >
-              {hovered.pr.state}
+              {activeHovered.pr.state}
             </span>
           </div>
           <strong className="overview-pr-card__title">
-            {hovered.pr.title ?? `Pull request #${hovered.pr.number}`}
+            {activeHovered.pr.title ??
+              `Pull request #${activeHovered.pr.number}`}
           </strong>
           <div className="overview-pr-card__meta">
-            {hovered.pr.headRef || hovered.pr.baseRef ? (
+            {activeHovered.pr.headRef || activeHovered.pr.baseRef ? (
               <span>
                 Branch:{" "}
                 <code>
-                  {hovered.pr.headRef ?? "?"} → {hovered.pr.baseRef ?? "?"}
+                  {activeHovered.pr.headRef ?? "?"} →{" "}
+                  {activeHovered.pr.baseRef ?? "?"}
                 </code>
               </span>
             ) : null}
-            {hovered.pr.author ? (
-              <span>Author: @{hovered.pr.author}</span>
+            {activeHovered.pr.author ? (
+              <span>Author: @{activeHovered.pr.author}</span>
             ) : null}
           </div>
-          {hovered.pr.bodyPreview ? (
+          {activeHovered.pr.bodyPreview ? (
             <div className="overview-pr-card__body">
-              {hovered.pr.bodyPreview}
+              {activeHovered.pr.bodyPreview}
             </div>
           ) : null}
         </div>

@@ -351,14 +351,14 @@ export function SettingsResourcesPage() {
         <h4>Live Activity</h4>
         <div className="agent-settings__card">
           <SettingsRow
-            title="Show active tasks below prompt"
+            title="Show active tasks above prompt"
             description="Show a compact live activity bar above the composer while tasks, subagents, or goals are running."
           >
             <input
               className="switch"
               type="checkbox"
               role="switch"
-              aria-label="Show active tasks below prompt"
+              aria-label="Show active tasks above prompt"
               checked={showActiveTasksFooter}
               onChange={(event) => {
                 const next = event.target.checked;

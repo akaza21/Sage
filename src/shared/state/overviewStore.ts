@@ -5,6 +5,7 @@ import {
   getOverviewSectionPreferences,
   listChatGoals,
   listOverviewTerminals,
+  normalizePrUrl,
   resolveChatPullRequests,
   setAgentOverviewOpen,
   setOverviewSectionPreferences,
@@ -15,27 +16,27 @@ import {
   type OverviewSectionPreferences,
 } from "../../services/overviewPreferences";
 
-export { listOverviewTerminals, stopOverviewTerminal };
+export { listOverviewTerminals, normalizePrUrl, stopOverviewTerminal };
 export type { OverviewBackgroundTerminal };
 
 const MAX_CACHED_CHATS = 32;
+const MAX_CACHED_PRS = 256;
 
-function trimRecord<T>(map: Record<string, T>): Record<string, T> {
-  const keys = Object.keys(map);
-  if (keys.length <= MAX_CACHED_CHATS) return map;
+function setBounded<T>(
+  map: Record<string, T>,
+  key: string,
+  value: T,
+  max = MAX_CACHED_CHATS,
+): Record<string, T> {
   const next: Record<string, T> = {};
-  for (const key of keys.slice(keys.length - MAX_CACHED_CHATS)) {
-    next[key] = map[key]!;
+  const keys = Object.keys(map).filter((k) => k !== key);
+  const start = Math.max(0, keys.length - (max - 1));
+  for (let i = start; i < keys.length; i += 1) {
+    const k = keys[i]!;
+    next[k] = map[k]!;
   }
+  next[key] = value;
   return next;
-}
-
-export function normalizePrUrl(raw: string): string | null {
-  const match =
-    /^https?:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/pull\/(\d+)/i.exec(
-      raw.trim(),
-    );
-  return match ? `https://github.com/${match[1]}/pull/${match[2]}` : null;
 }
 
 export function subscribePrLookup(
@@ -46,9 +47,17 @@ export function subscribePrLookup(
     const pr = key ? map[key] : undefined;
     return pr && pr.state !== "unknown" ? pr : undefined;
   };
-  onChange(make(useOverviewStore.getState().prByUrl));
-  return useOverviewStore.subscribe((s) => onChange(make(s.prByUrl)));
+  let prev = useOverviewStore.getState().prByUrl;
+  onChange(make(prev));
+  return useOverviewStore.subscribe((s) => {
+    if (s.prByUrl === prev) return;
+    prev = s.prByUrl;
+    onChange(make(prev));
+  });
 }
+
+let prefSeq = 0;
+let prefsInFlight: Promise<void> | null = null;
 
 interface OverviewStoreState {
   loadedPreferences: boolean;
@@ -72,7 +81,7 @@ interface OverviewStoreState {
 
 export const useOverviewStore = create<OverviewStoreState>((set, get) => ({
   loadedPreferences: false,
-  preferences: DEFAULT_OVERVIEW_SECTION_PREFERENCES,
+  preferences: { ...DEFAULT_OVERVIEW_SECTION_PREFERENCES },
   openByChat: {},
   goalsByChat: {},
   prsByChat: {},
@@ -80,19 +89,28 @@ export const useOverviewStore = create<OverviewStoreState>((set, get) => ({
 
   async loadPreferences() {
     if (get().loadedPreferences) return;
-    set({ loadedPreferences: true });
-    const preferences = await getOverviewSectionPreferences();
-    set({ preferences });
+    if (prefsInFlight) return prefsInFlight;
+    const seq = prefSeq;
+    prefsInFlight = (async () => {
+      const preferences = await getOverviewSectionPreferences();
+      if (!preferences) return;
+      if (prefSeq === seq) set({ preferences, loadedPreferences: true });
+      else set({ loadedPreferences: true });
+    })().finally(() => {
+      prefsInFlight = null;
+    });
+    return prefsInFlight;
   },
 
   async updatePreferences(patch) {
+    const seq = ++prefSeq;
     const next = { ...get().preferences, ...patch };
     set({ preferences: next, loadedPreferences: true });
     try {
       const saved = await setOverviewSectionPreferences(next);
-      set({ preferences: saved });
+      if (prefSeq === seq) set({ preferences: saved });
     } catch {
-      // Keep optimistic state when running outside Tauri.
+      // Keep optimistic state if write fails.
     }
   },
 
@@ -102,17 +120,19 @@ export const useOverviewStore = create<OverviewStoreState>((set, get) => ({
     if (cached !== undefined) return cached;
     const saved = await getAgentOverviewOpen(chatId);
     if (saved !== null) {
-      set((state) => ({
-        openByChat: trimRecord({ ...state.openByChat, [chatId]: saved }),
-      }));
+      set((state) =>
+        state.openByChat[chatId] !== undefined
+          ? state
+          : { openByChat: setBounded(state.openByChat, chatId, saved) },
+      );
     }
-    return saved;
+    return get().openByChat[chatId] ?? saved;
   },
 
   async setChatOverviewOpen(chatId, open) {
     if (!chatId) return;
     set((state) => ({
-      openByChat: trimRecord({ ...state.openByChat, [chatId]: open }),
+      openByChat: setBounded(state.openByChat, chatId, open),
     }));
     await setAgentOverviewOpen(chatId, open);
   },
@@ -121,7 +141,7 @@ export const useOverviewStore = create<OverviewStoreState>((set, get) => ({
     if (!chatId) return;
     const goals = await listChatGoals(chatId);
     set((state) => ({
-      goalsByChat: trimRecord({ ...state.goalsByChat, [chatId]: goals }),
+      goalsByChat: setBounded(state.goalsByChat, chatId, goals),
     }));
   },
 
@@ -130,21 +150,21 @@ export const useOverviewStore = create<OverviewStoreState>((set, get) => ({
     const prs = await resolveChatPullRequests(chatId, urls);
     if (!prs.length) return;
     set((state) => {
-      const nextByUrl = { ...state.prByUrl };
+      let nextByUrl = state.prByUrl;
       for (const pr of prs) {
         const key = normalizePrUrl(pr.url);
-        if (key) nextByUrl[key] = pr;
+        if (key) nextByUrl = setBounded(nextByUrl, key, pr, MAX_CACHED_PRS);
       }
       return {
-        prsByChat: trimRecord({ ...state.prsByChat, [chatId]: prs }),
-        prByUrl: trimRecord(nextByUrl),
+        prsByChat: setBounded(state.prsByChat, chatId, prs),
+        prByUrl: nextByUrl,
       };
     });
   },
 }));
 
 export function subscribeOverviewPanel(
-  chatId: string,
+  _chatId: string,
   allowDock: boolean,
   onPrefs: (prefs: OverviewSectionPreferences) => void,
   onDocked: (docked: boolean) => void,
@@ -153,8 +173,6 @@ export function subscribeOverviewPanel(
     allowDock &&
     innerWidth >= 1100 &&
     !document.querySelector(".agent-right-pane");
-  if (chatId)
-    void useOverviewStore.getState().setChatOverviewOpen(chatId, true);
   onPrefs(useOverviewStore.getState().preferences);
   onDocked(checkDock());
   const unsub = useOverviewStore.subscribe((s) => onPrefs(s.preferences));
@@ -172,8 +190,9 @@ export function attachOverviewHeader(
   draft: boolean,
   setOpen: (updater: boolean | ((prev: boolean) => boolean)) => void,
 ): () => void {
+  if (!chatId) return () => undefined;
   let live = true;
-  if (chatId && !draft) {
+  if (!draft) {
     void useOverviewStore
       .getState()
       .loadChatOverviewOpen(chatId)
@@ -184,23 +203,23 @@ export function attachOverviewHeader(
   }
   const onKeyDown = (event: KeyboardEvent) => {
     if (
-      (event.ctrlKey || event.metaKey) &&
-      event.altKey &&
-      event.key.toLowerCase() === "o"
-    ) {
-      event.preventDefault();
-      setOpen((prev) => {
-        const next = !prev;
-        if (chatId) {
-          void useOverviewStore.getState().setChatOverviewOpen(chatId, next);
-        }
-        return next;
-      });
-    }
+      event.repeat ||
+      event.isComposing ||
+      event.getModifierState("AltGraph") ||
+      !(event.ctrlKey || event.metaKey) ||
+      !event.altKey ||
+      event.key.toLowerCase() !== "o"
+    )
+      return;
+    event.preventDefault();
+    const cur = useOverviewStore.getState().openByChat[chatId] ?? false;
+    const next = !cur;
+    setOpen(next);
+    void useOverviewStore.getState().setChatOverviewOpen(chatId, next);
   };
   const onOpen = (event: Event) => {
-    const id = (event as CustomEvent<string>).detail;
-    if (!id || id === chatId) setOpen(true);
+    const id = (event as CustomEvent<unknown>).detail;
+    if (typeof id === "string" && id === chatId) setOpen(true);
   };
   addEventListener("keydown", onKeyDown);
   addEventListener("sage:open-overview", onOpen);

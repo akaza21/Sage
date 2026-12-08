@@ -42,7 +42,8 @@ function subscribeMinute(listener: () => void) {
     minuteListeners.delete(listener);
     if (!minuteListeners.size) {
       minuteTimer = void clearInterval(minuteTimer);
-      unsubVisibility = unsubVisibility?.() as undefined;
+      unsubVisibility?.();
+      unsubVisibility = undefined;
     }
   };
 }

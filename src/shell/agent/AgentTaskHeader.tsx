@@ -102,10 +102,12 @@ export function AgentTaskHeader({
   useEffect(() => {
     let live = true;
     let off: (() => void) | undefined;
-    void import("../../shared/state/overviewStore").then((m) => {
-      if (live)
-        off = m.attachOverviewHeader(overviewChatId, draft, setResourcesOpen);
-    });
+    void import("../../shared/state/overviewStore")
+      .then((m) => {
+        if (live)
+          off = m.attachOverviewHeader(overviewChatId, draft, setResourcesOpen);
+      })
+      .catch(() => undefined);
     return () => {
       live = false;
       off?.();

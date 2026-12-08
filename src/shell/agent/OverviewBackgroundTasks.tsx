@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { AcpChatPage, ProjectGeneration } from "../../domain/acp";
 import type { OverviewBackgroundTerminal } from "../../services/overviewPreferences";
 import {
@@ -31,10 +31,12 @@ export function OverviewBackgroundTasks({
   const [collapsed, setCollapsed] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const [stopping, setStopping] = useState(false);
-  const [terminals, setTerminals] = useState<
-    readonly OverviewBackgroundTerminal[]
-  >([]);
+  const [termState, setTermState] = useState<{
+    key: string;
+    list: readonly OverviewBackgroundTerminal[];
+  }>({ key: "", list: [] });
   const [tip, setTip] = useState<{
+    key: string;
     cmd: string;
     progress?: string | null;
     x: number;
@@ -51,7 +53,7 @@ export function OverviewBackgroundTasks({
 
   const requestScope =
     page?.projectId &&
-    projectGeneration &&
+    projectGeneration != null &&
     currentSession?.id &&
     currentSession.runtimeEpoch
       ? {
@@ -63,22 +65,27 @@ export function OverviewBackgroundTasks({
         }
       : null;
 
+  const scopeKey =
+    nativeTerminals && requestScope
+      ? `${requestScope.projectId}:${requestScope.projectGeneration}:${requestScope.chatId}:${requestScope.sessionId}:${requestScope.runtimeEpoch}`
+      : "";
+
   useEffect(() => {
-    if (!nativeTerminals || !requestScope) return;
+    if (!scopeKey || !requestScope) return;
     let live = true;
     void loadOverviewStore()
       .then(({ listOverviewTerminals }) => listOverviewTerminals(requestScope))
       .then((list) => {
-        if (live) setTerminals(list);
+        if (live) setTermState({ key: scopeKey, list });
       })
       .catch(() => {
-        if (live) setTerminals([]);
+        if (live) setTermState({ key: scopeKey, list: [] });
       });
     return () => {
       live = false;
     };
   }, [
-    nativeTerminals,
+    scopeKey,
     requestScope?.projectId,
     requestScope?.projectGeneration,
     requestScope?.chatId,
@@ -86,7 +93,13 @@ export function OverviewBackgroundTasks({
     requestScope?.runtimeEpoch,
   ]);
 
-  const decoded = decodeSessionSurface(page?.sessionSurface);
+  const terminals = termState.key === scopeKey ? termState.list : [];
+  const activeTip = tip?.key === scopeKey ? tip : null;
+
+  const decoded = useMemo(
+    () => decodeSessionSurface(page?.sessionSurface),
+    [page?.sessionSurface],
+  );
   const surfaceTasks =
     decoded?.activities.filter(
       (activity) =>
@@ -129,7 +142,14 @@ export function OverviewBackgroundTasks({
       if (item.handle) {
         const { stopOverviewTerminal } = await loadOverviewStore();
         await stopOverviewTerminal(requestScope, item.handle);
-        setTerminals((prev) => prev.filter((t) => t.handle !== item.handle));
+        setTermState((prev) =>
+          prev.key === scopeKey
+            ? {
+                key: scopeKey,
+                list: prev.list.filter((t) => t.handle !== item.handle),
+              }
+            : prev,
+        );
       } else {
         await controlAcpSession({
           ...requestScope,
@@ -161,10 +181,7 @@ export function OverviewBackgroundTasks({
       </button>
       {collapsed ? null : (
         <>
-          <ul
-            className="acp-session-surface__activities acp-bg-list"
-            aria-label="Background tasks"
-          >
+          <ul className="acp-session-surface__activities acp-bg-list">
             {visible.map((activity) => {
               const title =
                 activity.kind === "subagent"
@@ -179,6 +196,7 @@ export function OverviewBackgroundTasks({
                 if (!cmd) return;
                 const r = el.getBoundingClientRect();
                 setTip({
+                  key: scopeKey,
                   cmd,
                   progress: activity.progress,
                   x: r.left,
@@ -253,19 +271,22 @@ export function OverviewBackgroundTasks({
               {showAll ? "Show less" : "See all"}
             </button>
           ) : null}
-          {tip ? (
+          {activeTip ? (
             <div
               className="acp-task-hover-card"
               role="tooltip"
               style={{
-                left: Math.max(12, tip.x - 332),
-                top: Math.max(48, Math.min(window.innerHeight - 180, tip.y)),
+                left: Math.max(12, activeTip.x - 332),
+                top: Math.max(
+                  48,
+                  Math.min(window.innerHeight - 180, activeTip.y),
+                ),
               }}
             >
-              <div>$ {tip.cmd}</div>
-              {tip.progress ? (
+              <div>$ {activeTip.cmd}</div>
+              {activeTip.progress ? (
                 <div className="acp-task-hover-card__progress">
-                  {tip.progress}
+                  {activeTip.progress}
                 </div>
               ) : null}
             </div>
