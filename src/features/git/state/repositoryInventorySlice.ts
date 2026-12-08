@@ -25,6 +25,8 @@ const CLEARED_INVENTORY = {
   ...CLEARED_REPO_STATUS,
 };
 
+const repoPorts = () => getWorkbenchPorts().repository;
+
 function projectScope(s: WorkbenchState): string | null {
   if (!s.project) return null;
   return `${s.project.id}\0${s.project.roots.map((r) => `${r.id}:${r.availability}`).join(",")}`;
@@ -81,12 +83,11 @@ export const createRepositoryInventorySlice: StateCreator<
       repositoryInventoryRequestGeneration: reqGen,
     });
     try {
-      const result =
-        await getWorkbenchPorts().repository.discoverProjectRepositories({
-          projectId,
-          projectGeneration: gen,
-          expectedTransitionEpoch: epoch,
-        });
+      const result = await repoPorts().discoverProjectRepositories({
+        projectId,
+        projectGeneration: gen,
+        expectedTransitionEpoch: epoch,
+      });
       const s = get();
       if (
         !isCurrent(s) ||
@@ -160,13 +161,12 @@ export const createRepositoryInventorySlice: StateCreator<
     );
     if (isRootRepository(repository)) return;
     try {
-      const result =
-        await getWorkbenchPorts().repository.getNestedRepositoryStatus({
-          projectId,
-          projectGeneration: gen,
-          expectedTransitionEpoch: epoch,
-          ref: repository,
-        });
+      const result = await repoPorts().getNestedRepositoryStatus({
+        projectId,
+        projectGeneration: gen,
+        expectedTransitionEpoch: epoch,
+        ref: repository,
+      });
       if (
         !isCurrent() ||
         result.projectId !== projectId ||

@@ -80,10 +80,7 @@ export function BrowserSiteSettings({ describedBy }: { describedBy: string }) {
         const loaded = await browserSiteSettings();
         if (!isLive() || seen !== events.current) return;
         show(loaded);
-        if (clearError) {
-          setReady(true);
-          setError(null);
-        }
+        if (clearError) setError(null);
       } catch {
         if (isLive() && seen === events.current) setError(LOAD_FAILURE);
       }

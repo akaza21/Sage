@@ -281,7 +281,7 @@ export function MenuPopover({
   useEffect(
     () => () => {
       if (typeaheadTimerRef.current !== null)
-        window.clearTimeout(typeaheadTimerRef.current);
+        clearTimeout(typeaheadTimerRef.current);
     },
     [],
   );
@@ -345,7 +345,7 @@ export function MenuPopover({
       return;
     typeaheadRef.current += event.key.toLocaleLowerCase();
     if (typeaheadTimerRef.current !== null)
-      window.clearTimeout(typeaheadTimerRef.current);
+      clearTimeout(typeaheadTimerRef.current);
     typeaheadTimerRef.current = window.setTimeout(() => {
       typeaheadRef.current = "";
       typeaheadTimerRef.current = null;

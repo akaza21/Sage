@@ -1,7 +1,15 @@
 import type { ProjectRepositoryStatus } from "../domain/repository";
+import { isTauriRuntime } from "../ports/desktopRuntime";
+import { recordLoadingTrace } from "../ports/workbenchNativePort";
 import { perfDiagnosticsHooks } from "../shared/state/featureAdapters";
+import {
+  registerLoadingTraceSink,
+  type LoadingTraceEvent,
+} from "../ui/LazyModuleBoundary";
 
-export const MAX_PERF_SAMPLES = 32;
+export type { LoadingTraceEvent };
+
+const MAX_PERF_SAMPLES = 32;
 
 export interface LongTaskSample {
   durationMs: number;
@@ -20,12 +28,9 @@ export interface PerfDiagnosticsSnapshot {
   longTaskMaxMs: number;
   longTaskP95Ms: number | null;
   longTaskSamples: readonly LongTaskSample[];
-}
-
-/** How the overlay reads the samples without importing its own loader. */
-export interface PerfDiagnosticsSource {
-  read: () => PerfDiagnosticsSnapshot;
-  subscribe: (listener: () => void) => () => void;
+  loadingTraceCount: number;
+  loadingTraceMaxMs: number;
+  loadingTraceSamples: readonly LoadingTraceEvent[];
 }
 
 export interface GitStatusSample {
@@ -37,6 +42,8 @@ export interface GitStatusSample {
 export const perfDiagnosticsData = {
   gitStatusSamples: [] as GitStatusSample[],
   gitStatusCount: 0,
+  loadingTraceSamples: [] as LoadingTraceEvent[],
+  loadingTraceCount: 0,
   listeners: new Set<() => void>(),
 };
 
@@ -44,10 +51,14 @@ export function notifyPerfDiagnostics(): void {
   for (const listener of perfDiagnosticsData.listeners) listener();
 }
 
+export function pushBounded<T>(list: T[], item: T): void {
+  if (list.push(item) > MAX_PERF_SAMPLES) list.shift();
+}
+
 function recordGitStatusElapsed(status: ProjectRepositoryStatus): void {
   if (!Number.isFinite(status.elapsedMs)) return;
   perfDiagnosticsData.gitStatusCount += 1;
-  perfDiagnosticsData.gitStatusSamples.push({
+  pushBounded(perfDiagnosticsData.gitStatusSamples, {
     elapsedMs: status.elapsedMs,
     roots: status.roots.map((root) => ({
       rootId: root.rootId,
@@ -55,13 +66,14 @@ function recordGitStatusElapsed(status: ProjectRepositoryStatus): void {
     })),
     at: Date.now(),
   });
-  if (perfDiagnosticsData.gitStatusSamples.length > MAX_PERF_SAMPLES) {
-    perfDiagnosticsData.gitStatusSamples.splice(
-      0,
-      perfDiagnosticsData.gitStatusSamples.length - MAX_PERF_SAMPLES,
-    );
-  }
   notifyPerfDiagnostics();
 }
 
 perfDiagnosticsHooks.recordGitStatusElapsed = recordGitStatusElapsed;
+
+registerLoadingTraceSink((event) => {
+  perfDiagnosticsData.loadingTraceCount += 1;
+  pushBounded(perfDiagnosticsData.loadingTraceSamples, event);
+  notifyPerfDiagnostics();
+  if (isTauriRuntime()) void recordLoadingTrace(event).catch(() => {});
+});

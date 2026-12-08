@@ -1,49 +1,50 @@
-import type { PerfDiagnosticsSource } from "./perfDiagnosticsStore";
-
-const ASIDE_STYLE =
-  "position:fixed;right:12px;bottom:12px;z-index:9999;width:300px;max-width:calc(100vw - 24px);padding:10px 12px;border-radius:8px;border:1px solid var(--border-subtle,rgba(128,128,128,.35));background:var(--bg-elevated,var(--surface-bg,#18181b));color:var(--fg-primary,var(--text-primary,#f4f4f5));font-family:var(--font-mono,ui-monospace,monospace);font-size:11px;line-height:1.45;box-shadow:0 8px 24px rgba(0,0,0,.3)";
+import type { PerfDiagnosticsSnapshot } from "./perfDiagnosticsStore";
 
 const formatMs = (v: number | null) => (v === null ? "—" : `${v} ms`);
 
+const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string) => {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  return node;
+};
+
 export function mountPerfDiagnosticsPanel(
   onClose: () => void,
-  source: PerfDiagnosticsSource,
+  read: () => PerfDiagnosticsSnapshot,
+  subscribe: (listener: () => void) => () => void,
 ): () => void {
-  const host = document.createElement("div");
+  const host = el("div");
   host.dataset.perfDiagnosticsHost = "true";
-  const aside = document.createElement("aside");
+  const aside = el("aside", "perf-diag");
   aside.setAttribute("role", "region");
   aside.setAttribute("aria-label", "Performance diagnostics");
   aside.dataset.perfDiagnosticsOverlay = "true";
-  aside.style.cssText = ASIDE_STYLE;
 
-  const head = document.createElement("div");
-  head.style.cssText =
-    "display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-weight:600";
-  const title = document.createElement("span");
+  const head = el("div", "perf-diag__head");
+  const title = el("span");
   title.textContent = "Sage Perf Diagnostics";
-  const close = document.createElement("button");
+  const close = el("button", "perf-diag__close");
   close.type = "button";
   close.setAttribute("aria-label", "Close performance diagnostics");
   close.textContent = "Close";
-  close.style.cssText =
-    "background:transparent;border:none;color:inherit;cursor:pointer;padding:2px 4px;font-size:11px";
   close.addEventListener("click", onClose);
   head.append(title, close);
 
-  const gitRow = document.createElement("div");
-  const rootsRow = document.createElement("div");
-  rootsRow.style.cssText = "opacity:.8;margin-top:2px";
-  const taskRow = document.createElement("div");
-  taskRow.style.marginTop = "6px";
-  aside.append(head, gitRow, rootsRow, taskRow);
+  const [gitRow, rootsRow, taskRow, loadRow, loadDetailRow] = [
+    "",
+    "perf-diag__sub",
+    "perf-diag__row",
+    "perf-diag__row",
+    "perf-diag__sub",
+  ].map((cls) => el("div", cls));
+  aside.append(head, gitRow, rootsRow, taskRow, loadRow, loadDetailRow);
   host.append(aside);
 
   const render = () => {
-    const s = source.read();
+    const s = read();
     gitRow.textContent = `Git status (${s.gitStatusCount} refreshes): last ${formatMs(s.gitStatusLatestMs)} · p50 ${formatMs(s.gitStatusP50Ms)} · p95 ${formatMs(s.gitStatusP95Ms)}`;
     const roots = s.gitStatusSamples.at(-1)?.roots ?? [];
-    rootsRow.hidden = roots.length === 0;
+    rootsRow.hidden = !roots.length;
     rootsRow.textContent = roots.length
       ? `Roots: ${roots
           .slice(0, 4)
@@ -55,11 +56,17 @@ export function mountPerfDiagnosticsPanel(
         ? `${s.longTaskCount} total · max ${s.longTaskMaxMs} ms · p95 ${formatMs(s.longTaskP95Ms)}`
         : "unsupported"
     }`;
+    loadRow.textContent = `Loading states: ${s.loadingTraceCount} · max ${s.loadingTraceMaxMs} ms`;
+    const recentLoads = s.loadingTraceSamples.slice(-3);
+    loadDetailRow.hidden = !recentLoads.length;
+    loadDetailRow.textContent = recentLoads
+      .map((e) => `${e.surface}(${e.trigger}:${e.visibleMs}ms)`)
+      .join(", ");
   };
 
   render();
   document.body.appendChild(host);
-  const unsubscribe = source.subscribe(render);
+  const unsubscribe = subscribe(render);
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key === "Escape") onClose();
   };

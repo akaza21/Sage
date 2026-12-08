@@ -1,4 +1,5 @@
 .workbench {
+  position: relative;
   display: grid;
   width: 100%;
   height: 100%;
@@ -20,6 +21,36 @@
   font-family: var(--font-family-agent);
   /* Agent has no status bar; the toolbar row carries its controls. */
   grid-template-rows: var(--chrome-row-height) minmax(0, 1fr);
+}
+.workbench__transition-bar {
+  position: absolute;
+  inset: 0 0 auto 0;
+  z-index: var(--z-overlay);
+  height: 2px;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--color-accent),
+    transparent
+  );
+  background-size: 40% 100%;
+  background-repeat: no-repeat;
+  animation: sage-transition-bar 0.9s ease-in-out infinite;
+}
+@keyframes sage-transition-bar {
+  from {
+    background-position-x: -40%;
+  }
+  to {
+    background-position-x: 140%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .workbench__transition-bar {
+    background: var(--color-accent);
+    animation: none;
+  }
 }
 .title-bar {
   display: grid;

@@ -9,6 +9,7 @@ import {
   type ComponentType,
 } from "react";
 import { AgentToolsContext } from "../../shared/state/chatArtifactsStore";
+import { TracedFallback } from "../../ui/LazyModuleBoundary";
 import { useBrowserAgentPresence } from "./state/browserAgentActivityStore";
 import type { WorkbenchTab } from "../../domain/chat";
 import {
@@ -338,7 +339,7 @@ function LiveBrowserSurface({ tab }: { tab: WorkbenchTab }) {
       ) : null}
       <BrowserSitePermissions tabId={tabId} />
       {historyOpen ? (
-        <Suspense fallback={<p role="status">Loading history…</p>}>
+        <Suspense fallback={<TracedFallback surface="history" />}>
           <BrowserHistoryPage
             onNavigate={navigateTo}
             onClose={() => {
@@ -348,7 +349,7 @@ function LiveBrowserSurface({ tab }: { tab: WorkbenchTab }) {
           />
         </Suspense>
       ) : newTab ? (
-        <Suspense fallback={<p role="status">Loading new tab…</p>}>
+        <Suspense fallback={<TracedFallback surface="new tab" />}>
           <BrowserNewTabPage
             scope={suggestionScope}
             onNavigate={navigateTo}

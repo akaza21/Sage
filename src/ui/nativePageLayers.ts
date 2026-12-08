@@ -6,14 +6,32 @@ type Coverage = "overlap" | "window";
 const layerState = create(() => ({
   layers: [] as { element: HTMLElement; coverage: Coverage }[],
   overflow: 0,
+  dragCover: 0,
 }));
 
 export const subscribeNativePageLayers = layerState.subscribe;
 
+export const isNativePageDragCovered = () =>
+  layerState.getState().dragCover > 0;
+
+const stepDragCover = (delta: number) =>
+  layerState.setState((s) => ({ dragCover: Math.max(0, s.dragCover + delta) }));
+
+export function beginNativePageDragCover(): () => void {
+  stepDragCover(1);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    stepDragCover(-1);
+  };
+}
+
 export function nativePageOverlapped(page: DOMRectReadOnly): boolean {
-  const { layers, overflow } = layerState.getState();
+  const { layers, overflow, dragCover } = layerState.getState();
   return (
     overflow > 0 ||
+    dragCover > 0 ||
     layers.some(({ element, coverage }) => {
       if (!element.isConnected) return false;
       const st = getComputedStyle(element);

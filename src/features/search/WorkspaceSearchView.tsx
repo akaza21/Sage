@@ -1,10 +1,9 @@
 import { LoaderCircle, RefreshCw, Replace } from "../../ui/leanIcons";
 import { lucideIcon } from "../../ui/leanIconCore";
 
-const ChevronsUpDown = /* @__PURE__ */ lucideIcon("chevrons-up-down", [
-  "m7 15 5 5 5-5",
-  "m7 9 5-5 5 5",
-]);
+const ChevronsUpDown = /* @__PURE__ */ lucideIcon(
+  "chevrons-up-down|m7 15 5 5 5-5|m7 9 5-5 5 5",
+);
 
 import {
   useEffect,

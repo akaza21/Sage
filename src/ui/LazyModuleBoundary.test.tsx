@@ -3,7 +3,12 @@ import { lazy, StrictMode, useState, type ComponentType } from "react";
 import { renderToString } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 
-import { LazyModuleBoundary } from "./LazyModuleBoundary";
+import {
+  LazyModuleBoundary,
+  preloadLazyModule,
+  registerLoadingTraceSink,
+  type LoadingTraceEvent,
+} from "./LazyModuleBoundary";
 
 it("retries a rejected module by invoking a fresh lazy loader", async () => {
   const load = vi
@@ -230,4 +235,49 @@ it("starts a cold import before any commit and renders the resolved feature", as
   render(boundary);
   expect(screen.getByText("Cold feature ready")).toBeVisible();
   expect(screen.queryByRole("status")).toBeNull();
+});
+
+it("records loading-state trace when a fallback mounts and skips it when preloaded", async () => {
+  const events: LoadingTraceEvent[] = [];
+  registerLoadingTraceSink((event) => events.push(event));
+  try {
+    let resolveFirst!: (value: { default: ComponentType<object> }) => void;
+    const loadFirst = () =>
+      new Promise<{ default: ComponentType<object> }>((resolve) => {
+        resolveFirst = resolve;
+      });
+    render(
+      <LazyModuleBoundary
+        label="Traced feature"
+        load={loadFirst}
+        render={(Surface) => <Surface />}
+      />,
+    );
+    await waitFor(() => expect(resolveFirst).toBeTypeOf("function"));
+    await act(async () => resolveFirst({ default: () => <p>Traced ready</p> }));
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      surface: "Traced feature",
+      trigger: "lazy-module",
+    });
+    expect(events[0]!.visibleMs).toBeGreaterThanOrEqual(0);
+
+    events.length = 0;
+    const loadPreloaded = vi.fn(async () => ({
+      default: () => <p>Preloaded ready</p>,
+    }));
+    preloadLazyModule(loadPreloaded);
+    await new Promise((r) => setTimeout(r, 0));
+    render(
+      <LazyModuleBoundary
+        label="Preloaded feature"
+        load={loadPreloaded}
+        render={(Surface) => <Surface />}
+      />,
+    );
+    expect(screen.getByText("Preloaded ready")).toBeVisible();
+    expect(events).toHaveLength(0);
+  } finally {
+    registerLoadingTraceSink(null);
+  }
 });

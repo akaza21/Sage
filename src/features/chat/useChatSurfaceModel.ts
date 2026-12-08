@@ -289,24 +289,40 @@ export function useChatSurfaceModel({
       c.currentSessionId === origin.sessionId
     );
   };
-  const openResource = useCallback(
+  const openTarget = useCallback(
     (
+      mode: "pane" | "editor",
       resource: ResourceRef,
       target: OpenResourceTarget,
       origin?: Parameters<typeof matchesOrigin>[0],
       diffRef?: AgentDiffRef,
     ) => {
       if (!matchesOrigin(origin)) return;
-      void import("./state/openAgentArtifact").then(({ openAgentArtifact }) =>
-        openAgentArtifact({
-          owner: origin,
-          target,
-          resource,
-          ...(diffRef ? { diffRef } : {}),
-        }),
-      );
+      const base = {
+        owner: origin,
+        target,
+        resource,
+        ...(diffRef && { diffRef }),
+      };
+      if (mode === "pane")
+        void import("./state/openAgentArtifact").then(({ openAgentArtifact }) =>
+          openAgentArtifact(base),
+        );
+      else
+        void import("./state/openAgentInEditor").then(({ openAgentInEditor }) =>
+          openAgentInEditor({ kind: "artifact", ...base }),
+        );
     },
     [],
+  );
+  const openResource = useCallback(
+    (
+      resource: ResourceRef,
+      target: OpenResourceTarget,
+      origin?: Parameters<typeof matchesOrigin>[0],
+      diffRef?: AgentDiffRef,
+    ) => openTarget("pane", resource, target, origin, diffRef),
+    [openTarget],
   );
   const openResourceInEditor = useCallback(
     (
@@ -314,19 +330,8 @@ export function useChatSurfaceModel({
       target: OpenResourceTarget,
       origin?: Parameters<typeof matchesOrigin>[0],
       diffRef?: AgentDiffRef,
-    ) => {
-      if (!matchesOrigin(origin)) return;
-      void import("./state/openAgentInEditor").then(({ openAgentInEditor }) =>
-        openAgentInEditor({
-          kind: "artifact",
-          owner: origin,
-          target,
-          resource,
-          ...(diffRef ? { diffRef } : {}),
-        }),
-      );
-    },
-    [],
+    ) => openTarget("editor", resource, target, origin, diffRef),
+    [openTarget],
   );
   // A chat with no head session, or one switching harness/model mid-chat:
   // the next send starts a new session, so access and effort draft against

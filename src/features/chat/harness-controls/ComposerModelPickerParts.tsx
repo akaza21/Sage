@@ -11,7 +11,7 @@ import {
 } from "../../../domain/acp/acpSessionConfigControls";
 import type { HarnessDefinition } from "../../../domain/harness";
 import { formatModelDisplayName } from "../../../domain/modelDisplayName";
-import { capitalizeLabel } from "../../../domain/text";
+import { formatEffortLabel } from "../../../domain/text";
 import { lucideIcon } from "../../../ui/leanIconCore";
 import {
   PickerOption,
@@ -26,9 +26,9 @@ import { toggleModelStarred, useAllStarredModels } from "./starredModelsStore";
 
 export const MAX_VISIBLE_MODELS = 200;
 
-export const StarIcon = lucideIcon("star", [
-  "M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z",
-]);
+export const StarIcon = lucideIcon(
+  "star|M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z",
+);
 
 export function moveHorizontalFocus(
   e: KeyboardEvent<HTMLElement>,
@@ -59,12 +59,6 @@ export function moveHorizontalFocus(
   }
   return t ?? null;
 }
-
-const effortChipLabel = (value: string, name = value) =>
-  value.trim().toLowerCase() === "xhigh" ||
-  name.trim().toLowerCase() === "xhigh"
-    ? "Extra"
-    : capitalizeLabel(name);
 
 export function UnifiedEffortSection({
   menu,
@@ -149,7 +143,7 @@ export function UnifiedEffortSection({
             className="composer-unified__effort-pill"
             onClick={() => pick(c.value)}
           >
-            {effortChipLabel(c.value, c.name)}
+            {formatEffortLabel(c.value, c.name)}
           </button>
         ))}
       </div>

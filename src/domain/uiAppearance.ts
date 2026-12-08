@@ -77,14 +77,15 @@ export const DEFAULT_UI_APPEARANCE: UiAppearance = {
 const pick = <T>(list: readonly T[], value: unknown, fallback: T): T =>
   list.includes(value as T) ? (value as T) : fallback;
 
+const asRecord = (v: unknown): Record<string, unknown> =>
+  typeof v === "object" && v !== null ? (v as Record<string, unknown>) : {};
+
 export function normalizeHex(value: unknown): string | null {
   if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  const short = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/i.exec(trimmed);
-  if (short) {
-    return `#${short[1]}${short[1]}${short[2]}${short[2]}${short[3]}${short[3]}`.toUpperCase();
-  }
-  return /^#[0-9a-f]{6}$/i.test(trimmed) ? trimmed.toUpperCase() : null;
+  const hex = value
+    .trim()
+    .replace(/^#([0-9a-f])([0-9a-f])([0-9a-f])$/i, "#$1$1$2$2$3$3");
+  return /^#[0-9a-f]{6}$/i.test(hex) ? hex.toUpperCase() : null;
 }
 
 export function isDefaultThemeColors(
@@ -100,10 +101,7 @@ export function isDefaultThemeColors(
 }
 
 function admitThemeColors(input: unknown, fallback: ThemeColors): ThemeColors {
-  const s =
-    typeof input === "object" && input !== null
-      ? (input as Record<string, unknown>)
-      : {};
+  const s = asRecord(input);
   const rawPreset = typeof s.preset === "string" ? s.preset.trim() : "";
   const preset =
     rawPreset.length > 0 &&
@@ -127,38 +125,30 @@ export function resolveUiTheme(
 }
 
 export function admitUiAppearance(input: unknown): UiAppearance {
-  const s =
-    typeof input === "object" && input !== null
-      ? (input as Record<string, unknown>)
-      : {};
+  const s = asRecord(input);
+  const d = DEFAULT_UI_APPEARANCE;
   return {
-    fontSize: pick(UI_FONT_SIZES, s.fontSize, DEFAULT_UI_APPEARANCE.fontSize),
-    density: pick(UI_DENSITIES, s.density, DEFAULT_UI_APPEARANCE.density),
-    theme: pick(UI_THEMES, s.theme, DEFAULT_UI_APPEARANCE.theme),
-    contrast: pick(UI_CONTRASTS, s.contrast, DEFAULT_UI_APPEARANCE.contrast),
-    fontFamily: pick(
-      UI_FONT_FAMILIES,
-      s.fontFamily,
-      DEFAULT_UI_APPEARANCE.fontFamily,
-    ),
+    fontSize: pick(UI_FONT_SIZES, s.fontSize, d.fontSize),
+    density: pick(UI_DENSITIES, s.density, d.density),
+    theme: pick(UI_THEMES, s.theme, d.theme),
+    contrast: pick(UI_CONTRASTS, s.contrast, d.contrast),
+    fontFamily: pick(UI_FONT_FAMILIES, s.fontFamily, d.fontFamily),
     conversationSteps: pick(
       CONVERSATION_STEPS,
       s.conversationSteps,
-      DEFAULT_UI_APPEARANCE.conversationSteps,
+      d.conversationSteps,
     ),
     conversationWidth: pick(
       CONVERSATION_WIDTHS,
       s.conversationWidth,
-      DEFAULT_UI_APPEARANCE.conversationWidth,
+      d.conversationWidth,
     ),
     showContextUsage:
       typeof s.showContextUsage === "boolean"
         ? s.showContextUsage
-        : DEFAULT_UI_APPEARANCE.showContextUsage,
+        : d.showContextUsage,
     reducedMotion:
-      typeof s.reducedMotion === "boolean"
-        ? s.reducedMotion
-        : DEFAULT_UI_APPEARANCE.reducedMotion,
+      typeof s.reducedMotion === "boolean" ? s.reducedMotion : d.reducedMotion,
     darkTheme: admitThemeColors(s.darkTheme, DEFAULT_DARK_THEME),
     lightTheme: admitThemeColors(s.lightTheme, DEFAULT_LIGHT_THEME),
   };

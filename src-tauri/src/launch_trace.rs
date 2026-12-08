@@ -132,12 +132,19 @@ pub(crate) fn mark(milestone: LaunchMilestone) {
     ) {
         notify_first_paint();
     }
-    let summary = {
+    let (elapsed_ms, summary) = {
         let Ok(mut guard) = state().lock() else {
             return;
         };
-        guard.record(milestone)
+        let elapsed_ms = guard.origin.elapsed().as_millis() as u64;
+        (elapsed_ms, guard.record(milestone))
     };
+    tracing::info!(
+        target: "sage_launch",
+        milestone = ?milestone,
+        elapsed_ms,
+        "launch_trace milestone"
+    );
     if let Some(snapshot) = summary {
         tracing::info!(
             process_age_ms = snapshot.process_age_before_rust_ms,

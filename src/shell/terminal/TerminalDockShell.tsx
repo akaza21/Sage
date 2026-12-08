@@ -111,7 +111,9 @@ export default function TerminalDockForWorkbench({
           open={open}
         />
       ))}
-      {!currentOwner && visible ? (
+      {!currentOwner &&
+      visible &&
+      !readWorkbenchNavigationSnapshot().projectTransitioning ? (
         <section className="terminal-dock" aria-label="Terminal" inert={inert}>
           <div className="terminal-dock__header">Terminal</div>
           <p className="terminal-dock__message" role="status">

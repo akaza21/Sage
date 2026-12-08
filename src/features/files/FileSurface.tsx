@@ -1,4 +1,5 @@
 import { dispatchCloseTab } from "../../app/workbenchReads";
+import { TracedFallback } from "../../ui/LazyModuleBoundary";
 import type { EditorView } from "@codemirror/view";
 import {
   lazy,
@@ -84,7 +85,7 @@ export function FileSurface(props: {
     return <TextFileSurface {...props} />;
   }
   return (
-    <Suspense fallback={<p role="status">Loading image preview...</p>}>
+    <Suspense fallback={<TracedFallback surface="image preview" />}>
       <ImageFileSurface
         key={`${resource.rootId}\0${resource.relativePath}`}
         resource={resource}

@@ -1,7 +1,8 @@
-import { act, fireEvent, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { ProjectRepositoryStatus } from "../domain/repository";
+import { ResourceStateNotice } from "../ui/ResourceStateNotice";
 import {
   installPerfDiagnosticsShortcut,
   resetPerfDiagnosticsForTest,
@@ -9,6 +10,13 @@ import {
 } from "./perfDiagnostics";
 import type { PerfDiagnosticsSnapshot } from "./perfDiagnosticsStore";
 import { shareRepositoryStatus } from "../shared/state/shareRepositoryStatus";
+
+const readSnapshot = () =>
+  (
+    window as unknown as {
+      __sagePerfDiagnostics: () => PerfDiagnosticsSnapshot;
+    }
+  ).__sagePerfDiagnostics();
 
 function repoStatus(elapsedMs: number): ProjectRepositoryStatus {
   return {
@@ -41,12 +49,7 @@ describe("perfDiagnostics overlay (Guardrail 4)", () => {
 
     const uninstall = installPerfDiagnosticsShortcut();
     try {
-      const readSnapshot = (
-        window as Window & {
-          __sagePerfDiagnostics?: () => PerfDiagnosticsSnapshot;
-        }
-      ).__sagePerfDiagnostics;
-      const snapshot = readSnapshot!();
+      const snapshot = readSnapshot();
       expect(snapshot.gitStatusCount).toBe(1);
       expect(snapshot.gitStatusLatestMs).toBe(18);
       expect(snapshot.gitStatusP50Ms).toBe(18);
@@ -76,6 +79,33 @@ describe("perfDiagnostics overlay (Guardrail 4)", () => {
       expect(
         screen.queryByRole("region", { name: "Performance diagnostics" }),
       ).toBeNull();
+    } finally {
+      uninstall();
+    }
+  });
+
+  it("captures ResourceStateNotice loading visibility in perf diagnostics and overlay", async () => {
+    const uninstall = installPerfDiagnosticsShortcut();
+    try {
+      const { unmount } = render(
+        <ResourceStateNotice state="loading" title="Loading diff…" />,
+      );
+      unmount();
+
+      const snapshot = readSnapshot();
+      expect(snapshot.loadingTraceCount).toBe(1);
+      expect(snapshot.loadingTraceSamples[0]).toMatchObject({
+        surface: "Loading diff…",
+        trigger: "resource-loading",
+      });
+      await act(async () => {
+        await togglePerfDiagnosticsOverlay(true);
+      });
+      const region = await screen.findByRole("region", {
+        name: "Performance diagnostics",
+      });
+      expect(region).toHaveTextContent("Loading states: 1");
+      expect(region).toHaveTextContent("Loading diff…");
     } finally {
       uninstall();
     }

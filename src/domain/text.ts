@@ -6,6 +6,13 @@ export function capitalizeLabel(value: string): string {
   return first.toLocaleUpperCase() + value.slice(first.length);
 }
 
+export function formatEffortLabel(value: string, name = value): string {
+  return value.trim().toLowerCase() === "xhigh" ||
+    name.trim().toLowerCase() === "xhigh"
+    ? "Extra"
+    : capitalizeLabel(name);
+}
+
 export function utf8Bytes(value: string): Uint8Array {
   return encoder.encode(value);
 }

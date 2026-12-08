@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useId, useState } from "react";
 import type { AgentTool } from "../../shared/state/chatArtifactsStore";
 import { BrowserFavicon } from "../../ui/browserFavicon";
+import { TracedFallback } from "../../ui/LazyModuleBoundary";
 import {
   browserNewTabData,
   type BrowserNewTabHistory,
@@ -174,7 +175,7 @@ export function BrowserNewTabPage({
     history && (history.frequent.length > 0 || history.recent.length > 0),
   );
   return (
-    <Suspense fallback={<p role="status">Loading new tab…</p>}>
+    <Suspense fallback={<TracedFallback surface="new tab" />}>
       <BrowserNewTab
         suggestions={suggestions}
         onNavigate={onNavigate}

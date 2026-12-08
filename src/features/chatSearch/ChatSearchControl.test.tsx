@@ -163,7 +163,7 @@ describe("ChatSearchControl", () => {
     );
     expect(screen.queryByRole("dialog", { name: "Search chats" })).toBeNull();
     expect(creation).toBeInTheDocument();
-    await screen.findByText("Opening Sage...");
+    expect(screen.queryByText("Opening Sage...")).toBeNull();
     expect(creation).toBeInTheDocument();
     await act(async () => pending.reject(new Error("Native creation failed")));
     expect(await within(creation).findByRole("alert")).toHaveTextContent(

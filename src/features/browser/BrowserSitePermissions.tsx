@@ -8,19 +8,15 @@ import {
   type BrowserPermissionSnapshot,
 } from "../../ports/nativeBrowserPort";
 import { isTauriRuntime } from "../../ports/nativeInvoke";
+import { SITE_PERMISSION_LABELS } from "./browserSiteSettingsModel";
 import {
   browserErrorMessage,
   subscribeLatestBrowserTab,
   useTabError,
 } from "./browserTabEvents";
 
-const labels: Record<BrowserPermissionKind, string> = {
-  camera: "camera",
-  microphone: "microphone",
-  geolocation: "location",
-  notifications: "notifications",
-  clipboardRead: "clipboard",
-};
+const labelOf = (kind: BrowserPermissionKind) =>
+  SITE_PERMISSION_LABELS[kind].toLowerCase();
 
 export function BrowserSitePermissions({
   tabId,
@@ -91,7 +87,7 @@ export function BrowserSitePermissions({
   return (
     <aside className="browser-site-permissions" aria-label="Site permissions">
       {snapshot?.pending.map((prompt) => {
-        const label = labels[prompt.kind];
+        const label = labelOf(prompt.kind);
         return (
           <div className="browser-site-permissions__prompt" key={prompt.id}>
             <span>
@@ -128,7 +124,7 @@ export function BrowserSitePermissions({
               <p>Saved for this site. Revoking an Allow reloads the site.</p>
               <ul>
                 {snapshot.decisions.map((decision) => {
-                  const label = labels[decision.kind];
+                  const label = labelOf(decision.kind);
                   return (
                     <li key={`${decision.origin}:${decision.kind}`}>
                       <span>

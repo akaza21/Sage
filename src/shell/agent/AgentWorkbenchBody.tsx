@@ -3,6 +3,7 @@ import {
   acpProjectionStoreFor,
   loadOpenAgentInEditor,
   loadRendererRecreationPacket,
+  preloadMarkdown,
 } from "../../features/chat";
 import {
   dispatchActivateTab,
@@ -27,6 +28,7 @@ import BodyView from "./AgentWorkbenchBodyView";
 import { registerAgentWorkbenchSlots } from "../registerAgentWorkbenchSlots";
 
 registerAgentWorkbenchSlots();
+preloadMarkdown();
 const Presentation = memo(BodyView);
 
 export default function AgentWorkbenchHost({

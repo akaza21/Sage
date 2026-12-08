@@ -129,22 +129,18 @@ function option(v: unknown): AcpConfigOption | null {
     id: v.id,
     name: v.name,
     ...desc,
-    ...(v.category === undefined ? {} : { category: v.category as string }),
+    ...(v.category !== undefined && { category: v.category as string }),
   };
   if (v.type === "boolean" && typeof v.currentValue === "boolean")
     return { ...base, type: "boolean", currentValue: v.currentValue };
-  if (v.type === "unsupported")
+  if (v.type !== "select") {
+    const kind = v.type === "unsupported" ? v.kind : v.type;
     return {
       ...base,
       type: "unsupported",
-      kind: text(v.kind, 1024, false) ? v.kind : "",
+      kind: text(kind, 1024, false) ? kind : "",
     };
-  if (v.type !== "select")
-    return {
-      ...base,
-      type: "unsupported",
-      kind: text(v.type, 1024, false) ? v.type : "",
-    };
+  }
   if (!text(v.currentValue) || !array(v.options)) return null;
   let options: AcpConfigChoice[] | AcpConfigGroup[];
   let values: string[];
@@ -182,9 +178,8 @@ function option(v: unknown): AcpConfigOption | null {
     type: "select",
     currentValue: v.currentValue,
     options,
-    ...(text(v.defaultValue) && values.includes(v.defaultValue)
-      ? { defaultValue: v.defaultValue }
-      : {}),
+    ...(text(v.defaultValue) &&
+      values.includes(v.defaultValue) && { defaultValue: v.defaultValue }),
   };
 }
 function modes(v: unknown): AcpSessionModes | null {
@@ -251,17 +246,15 @@ export function decodeSessionConfig(v: unknown): AcpSessionConfig | null {
   const payload = {
     modes: decodedModes,
     configOptions: options,
-    ...(confirmedEffort === undefined ? {} : { confirmedEffort }),
-    ...(confirmedModel === undefined
-      ? {}
-      : {
-          confirmedModel: {
-            id: confirmedModel.id as string,
-            ...(confirmedModel.name === undefined
-              ? {}
-              : { name: confirmedModel.name as string }),
-          },
+    ...(confirmedEffort !== undefined && { confirmedEffort }),
+    ...(confirmedModel !== undefined && {
+      confirmedModel: {
+        id: confirmedModel.id as string,
+        ...(confirmedModel.name !== undefined && {
+          name: confirmedModel.name as string,
         }),
+      },
+    }),
   };
   if (entries > 128 || utf8ByteLength(JSON.stringify(payload)) > 131072)
     return null;
@@ -269,7 +262,7 @@ export function decodeSessionConfig(v: unknown): AcpSessionConfig | null {
     sageAgentSessionId: v.sageAgentSessionId,
     runtimeEpoch: v.runtimeEpoch,
     configRevision: v.configRevision,
-    ...(removed ? { removed: true } : {}),
+    ...(removed && { removed: true }),
     ...payload,
   };
 }

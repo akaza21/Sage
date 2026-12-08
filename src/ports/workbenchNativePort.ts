@@ -49,5 +49,15 @@ export const clearAgentChatSplitNative = /*#__PURE__*/ withArg<string>(
   "clear_agent_chat_split",
   "projectId",
 );
+export const recordLoadingTrace = (event: {
+  surface: string;
+  trigger: string;
+  shownAt: number;
+  visibleMs: number;
+}): Promise<void> =>
+  invokeNative<void>(
+    "record_loading_trace",
+    event as unknown as Record<string, unknown>,
+  );
 export const readTerminalClipboardText = (): Promise<string> =>
   invokeNative<string>("read_terminal_clipboard_text");

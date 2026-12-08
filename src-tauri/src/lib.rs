@@ -1,4 +1,5 @@
 mod acp;
+mod app_log;
 mod app_run_events;
 #[cfg_attr(
     not(windows),

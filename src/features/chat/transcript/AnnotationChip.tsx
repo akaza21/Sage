@@ -24,21 +24,18 @@ import { WorkbenchSentBrowserContext as SentBrowserContext } from "../../../shar
 import "./transcript-interactions.css";
 import { requestAnnotation, useAnnotationRequest } from "./transcriptSelection";
 
-const CommentSquare = leanIcon("annotation-comment-square", [
-  [
-    "path",
-    {
-      d: "M7 4h10a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-3l-2 3-2-3H7a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3Z",
-    },
-  ],
-  ["path", { d: "M8 9h8M8 13h5" }],
-]);
-const AnnotationPencil = leanIcon("annotation-pencil", [
-  ["path", { d: "m16 3 5 5M3 21l5-1L21 7a2 2 0 0 0-5-5L3 15Z" }],
-]);
-const AnnotationTrash = leanIcon("annotation-trash", [
-  ["path", { d: "M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7" }],
-]);
+const CommentSquare = leanIcon(
+  "annotation-comment-square",
+  "M7 4h10a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-3l-2 3-2-3H7a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3Z|M8 9h8M8 13h5",
+);
+const AnnotationPencil = leanIcon(
+  "annotation-pencil",
+  "m16 3 5 5M3 21l5-1L21 7a2 2 0 0 0-5-5L3 15Z",
+);
+const AnnotationTrash = leanIcon(
+  "annotation-trash",
+  "M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7",
+);
 
 const HIDE_DELAY_MS = 150;
 const CARD_WIDTH = 342;

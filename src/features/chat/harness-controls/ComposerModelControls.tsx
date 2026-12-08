@@ -20,7 +20,7 @@ import {
   flattenChoices,
   selectedConfigChoice,
 } from "../../../domain/acp/acpSessionConfigControls";
-import { capitalizeLabel } from "../../../domain/text";
+import { formatEffortLabel } from "../../../domain/text";
 import { ComposerMenuLoading } from "../commands/ComposerMenuLoading";
 import type {
   ComposerEffortMenuProps,
@@ -61,12 +61,7 @@ function ComposerEffortControl({
   onLabel?: (label: string | null) => void;
 }) {
   const choice = selectedConfigChoice(props.option);
-  const label = choice
-    ? choice.value.trim().toLowerCase() === "xhigh" ||
-      choice.name.trim().toLowerCase() === "xhigh"
-      ? "Extra"
-      : capitalizeLabel(choice.name)
-    : null;
+  const label = choice ? formatEffortLabel(choice.value, choice.name) : null;
   useLayoutEffect(() => {
     if (mode === "label") onLabel?.(label);
   }, [label, mode, onLabel]);

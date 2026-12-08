@@ -25,6 +25,29 @@ const aliases = {
 };
 const BARREL_FILES = 4;
 
+const PRIMITIVE_SPECS = [
+  ["c", "circle", ["cx", "cy", "r"]],
+  ["l", "line", ["x1", "x2", "y1", "y2"]],
+  ["r", "rect", ["width", "height", "x", "y", "rx", "ry"]],
+  ["x", "rect", ["x", "y", "width", "height", "rx", "ry"]],
+];
+
+function encodeNode(tag, attributes) {
+  const keys = Object.keys(attributes);
+  if (tag === "path" && keys.length === 1 && keys[0] === "d")
+    return attributes.d;
+  for (const [code, name, order] of PRIMITIVE_SPECS) {
+    if (
+      tag === name &&
+      keys.length <= order.length &&
+      keys.every((k, i) => k === order[i])
+    ) {
+      return `${code}:${keys.map((k) => attributes[k]).join(",")}`;
+    }
+  }
+  return [tag, attributes];
+}
+
 function source(name) {
   const markup = renderToStaticMarkup(createElement(Lucide[name]));
   const svg = new JSDOM(markup, { contentType: "image/svg+xml" }).window
@@ -39,12 +62,13 @@ function source(name) {
         attribute.value,
       ]),
     );
-    const keys = Object.keys(attributes);
-    return element.localName === "path" && keys.length === 1 && keys[0] === "d"
-      ? attributes.d
-      : [element.localName, attributes];
+    return encodeNode(element.localName, attributes);
   });
-  return `export const ${name} = /* @__PURE__ */ leanIcon(${JSON.stringify(cssClass)}, ${JSON.stringify(nodes)});`;
+  const packed = nodes.every((n) => typeof n === "string" && !n.includes("|"))
+    ? `${cssClass}|${nodes.join("|")}`
+    : null;
+  if (packed === null) throw new Error(`Unsupported icon nodes for ${name}`);
+  return `export const ${name} = /* @__PURE__ */ leanIcon(${JSON.stringify(packed)});`;
 }
 
 const barrel = names.filter((name) => !lazy.has(name));

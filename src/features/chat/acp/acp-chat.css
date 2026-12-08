@@ -49,6 +49,7 @@
   display: grid;
   min-width: 0;
   grid-template-columns: minmax(0, 1fr);
+  contain: layout style;
 }
 
 .acp-turn + .acp-turn {

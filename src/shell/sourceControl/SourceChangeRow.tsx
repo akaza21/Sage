@@ -15,7 +15,7 @@ import { FileText, Plus, RotateCcw } from "../../ui/leanIcons";
 import { lucideIcon } from "../../ui/leanIconCore";
 import { FileKindIcon } from "../../features/files";
 
-export const Minus = /* @__PURE__ */ lucideIcon("minus", ["M5 12h14"]);
+export const Minus = /* @__PURE__ */ lucideIcon("minus|M5 12h14");
 
 interface SourceChangeRowProps {
   change: FileChange;

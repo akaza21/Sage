@@ -50,7 +50,8 @@ import {
   type WorkbenchWindowMode,
 } from "../../shared/state/workbenchWindowMode";
 
-const TitleBarEditorSlot = lazy(() => import("./TitleBarEditorControls"));
+const loadTitleBarEditorSlot = () => import("./TitleBarEditorControls");
+const TitleBarEditorSlot = lazy(loadTitleBarEditorSlot);
 
 const modeLabels: Record<WorkbenchWindowMode, string> = {
   agent: "Agent",
@@ -61,6 +62,7 @@ export function TitleBar({
   inert = false,
   mode,
   onModeChange,
+  onPreloadMode,
   agentNavigationCollapsed = false,
   onToggleAgentNavigation,
   chatSlotRef,
@@ -70,6 +72,7 @@ export function TitleBar({
   inert?: boolean;
   mode: WorkbenchWindowMode;
   onModeChange: (mode: WorkbenchWindowMode) => void;
+  onPreloadMode?: (mode: WorkbenchWindowMode) => void;
   agentNavigationCollapsed?: boolean;
   onToggleAgentNavigation?: () => void;
   /** Agent only: where the shown chat's header renders. */
@@ -180,6 +183,10 @@ export function TitleBar({
     >
       {WORKBENCH_WINDOW_MODES.map((value, idx) => {
         const active = mode === value;
+        const warm = () => {
+          if (value === "editor") void loadTitleBarEditorSlot().catch(() => {});
+          onPreloadMode?.(value);
+        };
         return (
           <button
             key={value}
@@ -195,6 +202,8 @@ export function TitleBar({
             className={`title-bar__mode${
               active ? " title-bar__mode--active" : ""
             }`}
+            onPointerEnter={warm}
+            onFocus={warm}
             onClick={() => selectMode(value)}
             onKeyDown={(e) => {
               if (!e.key.startsWith("Arrow")) return;

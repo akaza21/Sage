@@ -35,13 +35,14 @@ function arrivalFocusAllowed(
   );
 }
 
-const cardsByRequest = new Map<string, string>();
+let cardsByRequest: Map<string, string> | undefined;
 
 export function logCardArrival(
   item: { id: string; payload: { requestId: string } },
   card: HTMLElement | null,
 ) {
   if (!import.meta.env.DEV) return;
+  cardsByRequest ??= new Map();
   const { requestId } = item.payload;
   const previous = cardsByRequest.get(requestId);
   const arrival =

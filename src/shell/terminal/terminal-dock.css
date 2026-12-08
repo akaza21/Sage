@@ -5,6 +5,10 @@
   min-width: 0;
 }
 
+.center-region__dock--open:empty {
+  height: max(180px, 28vh);
+}
+
 .terminal-dock[hidden] {
   display: none;
 }

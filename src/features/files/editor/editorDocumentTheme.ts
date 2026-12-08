@@ -9,50 +9,50 @@ import { MAX_MARKDOWN_PREVIEW_BLOCK_CHARS } from "../markdown/markdownLimits";
 import { EditorView } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 
+const tok = (name: string) => `var(--doc-syntax-${name})`;
+
 /*
  * Same order as the default highlight table's specs; null keeps a spec without
  * color. tests/ui/editor-syntax.visual.ts catches dependency drift.
  */
 const DOCUMENT_SYNTAX_TOKENS_BY_SPEC_INDEX: readonly (string | null)[] = [
-  "var(--doc-syntax-meta)",
+  "meta",
   null,
   null,
   null,
   null,
   null,
-  "var(--doc-syntax-keyword)",
-  "var(--doc-syntax-atom)",
-  "var(--doc-syntax-literal)",
-  "var(--doc-syntax-string)",
-  "var(--doc-syntax-regexp)",
-  "var(--doc-syntax-variable-definition)",
-  "var(--doc-syntax-variable-local)",
-  "var(--doc-syntax-type)",
-  "var(--doc-syntax-class)",
-  "var(--doc-syntax-variable-special)",
-  "var(--doc-syntax-property-definition)",
-  "var(--doc-syntax-comment)",
-  "var(--doc-syntax-invalid)",
+  "keyword",
+  "atom",
+  "literal",
+  "string",
+  "regexp",
+  "variable-definition",
+  "variable-local",
+  "type",
+  "class",
+  "variable-special",
+  "property-definition",
+  "comment",
+  "invalid",
 ];
 
 export const documentSyntaxHighlightStyle = HighlightStyle.define([
   ...defaultHighlightStyle.specs.map((spec, index) => {
     const token = DOCUMENT_SYNTAX_TOKENS_BY_SPEC_INDEX[index];
-    if (token == null) {
-      return spec;
-    }
+    if (token == null) return spec;
     const { color: _replacedDefaultColor, ...rest } = spec;
     void _replacedDefaultColor;
-    return { ...rest, color: token };
+    return { ...rest, color: tok(token) };
   }),
   // Differentiate JSON keys/object properties, function calls, operators, and Markdown inline code.
-  { tag: tags.propertyName, color: "var(--doc-syntax-variable-special)" },
+  { tag: tags.propertyName, color: tok("variable-special") },
   {
     tag: [tags.function(tags.variableName), tags.function(tags.propertyName)],
-    color: "var(--doc-syntax-variable-definition)",
+    color: tok("variable-definition"),
   },
-  { tag: tags.monospace, color: "var(--doc-syntax-literal)" },
-  { tag: tags.operator, color: "var(--doc-syntax-variable-special)" },
+  { tag: tags.monospace, color: tok("literal") },
+  { tag: tags.operator, color: tok("variable-special") },
 ]);
 
 /** Through CodeMirror's theme so the colors outrank its base theme. */

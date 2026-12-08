@@ -40,6 +40,19 @@ export const createChatOwnershipSlice: StateCreator<
     ownsChat,
     activeChatId,
   });
+  const makeIntent = (
+    s: WorkbenchState,
+    chatId: string,
+    draft?: ChatOwnershipIntent["draft"],
+  ): ChatOwnershipIntent => ({
+    projectId: s.project!.id,
+    ownershipEpoch: s.chatOwnershipEpoch,
+    chatId,
+    projectGeneration: s.projectGeneration,
+    transitionEpoch: s.nativeTransitionEpoch,
+    ...(draft && { draft }),
+  });
+
   const updateChatUi = (
     s: WorkbenchState,
     chatId: string,
@@ -50,6 +63,9 @@ export const createChatOwnershipSlice: StateCreator<
       chatUiById: { ...s.chatUiById, [chatId]: next },
       ...(activeExtra && activeChatId(s) === chatId ? activeExtra : {}),
     });
+
+  const boundErr = (e: string | null) =>
+    e === null ? null : boundedChatError(e);
 
   const applyComposerText = (
     s: WorkbenchState,
@@ -86,14 +102,7 @@ export const createChatOwnershipSlice: StateCreator<
       const s = get();
       const chatId = requestedChatId ?? activeChatId(s);
       if (!chatId || !s.project) return null;
-      const intent: ChatOwnershipIntent = {
-        projectId: s.project.id,
-        ownershipEpoch: s.chatOwnershipEpoch,
-        chatId,
-        projectGeneration: s.projectGeneration,
-        transitionEpoch: s.nativeTransitionEpoch,
-        ...(draft ? { draft } : {}),
-      };
+      const intent = makeIntent(s, chatId, draft);
       return ownsChat(s, intent) ? intent : null;
     },
     setChatHarnessSelection: (intent, selection) => {
@@ -132,25 +141,17 @@ export const createChatOwnershipSlice: StateCreator<
       const updated = {
         ...entry,
         sending: actionState.sending,
-        error:
-          actionState.error === null
-            ? null
-            : boundedChatError(actionState.error),
-        ...(actionState.errorKind === undefined
-          ? {}
-          : {
-              errorKind: actionState.errorKind,
-              errorUnavailableReason:
-                actionState.errorUnavailableReason ?? null,
-              errorBindingId: actionState.errorBindingId ?? null,
-              errorReceivedAt: actionState.errorReceivedAt ?? null,
-            }),
+        error: boundErr(actionState.error),
+        ...(actionState.errorKind !== undefined && {
+          errorKind: actionState.errorKind,
+          errorUnavailableReason: actionState.errorUnavailableReason ?? null,
+          errorBindingId: actionState.errorBindingId ?? null,
+          errorReceivedAt: actionState.errorReceivedAt ?? null,
+        }),
         modeError:
           actionState.modeError === undefined
             ? entry.modeError
-            : actionState.modeError === null
-              ? null
-              : boundedChatError(actionState.modeError),
+            : boundErr(actionState.modeError),
         modeErrorOwner:
           actionState.modeErrorOwner === undefined
             ? entry.modeErrorOwner
@@ -199,29 +200,24 @@ export const createChatOwnershipSlice: StateCreator<
       const requestGeneration = nextProjectGeneration(
         currentEntry.requestGeneration,
       );
-      const owner: ChatOwnershipIntent = {
-        projectId: s.project.id,
-        ownershipEpoch: s.chatOwnershipEpoch,
+      const owner = makeIntent(s, chatId);
+      updateChatUi(
+        s,
         chatId,
-        projectGeneration: s.projectGeneration,
-        transitionEpoch: s.nativeTransitionEpoch,
-      };
-      set({
-        chatUiById: {
-          ...s.chatUiById,
-          [chatId]: {
-            ...currentEntry,
-            composerText: "",
-            sending: true,
-            error: null,
-            requestGeneration,
-          },
+        {
+          ...currentEntry,
+          composerText: "",
+          sending: true,
+          error: null,
+          requestGeneration,
         },
-        composerText: "",
-        sending: true,
-        chatError: null,
-        sendRequestGeneration: requestGeneration,
-      });
+        {
+          composerText: "",
+          sending: true,
+          chatError: null,
+          sendRequestGeneration: requestGeneration,
+        },
+      );
       const finishPrompt = (
         update: (owned: ChatOwnershipEntry) => ChatOwnershipEntry,
         activeExtra?: Partial<WorkbenchState>,

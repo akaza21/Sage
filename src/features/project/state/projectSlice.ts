@@ -29,10 +29,10 @@ export const createProjectSlice: StateCreator<
   [],
   ProjectSlice
 > = (set, get) => {
+  const projectPorts = () => getWorkbenchPorts().project;
+
   const beginProjectTransition = () => {
-    if (hasFileMoveOrTransition(get())) {
-      return false;
-    }
+    if (hasFileMoveOrTransition(get())) return false;
     set({ projectTransitioning: true, error: null });
     return true;
   };
@@ -41,7 +41,7 @@ export const createProjectSlice: StateCreator<
     await get().flushActiveEditor();
     const request = layout(get());
     if (request) {
-      await getWorkbenchPorts().project.persistProjectLayout(
+      await projectPorts().persistProjectLayout(
         request,
         get().nativeTransitionEpoch,
       );
@@ -86,8 +86,7 @@ export const createProjectSlice: StateCreator<
       attempt += 1
     ) {
       try {
-        const snapshot =
-          await getWorkbenchPorts().project.getBootstrapSnapshot();
+        const snapshot = await projectPorts().getBootstrapSnapshot();
         const outcome = classify(snapshot);
         if (!outcome) throw new Error(mismatchError);
         await loadProjectProjection(
@@ -163,7 +162,6 @@ export const createProjectSlice: StateCreator<
     try {
       await (spec.prepare ? spec.prepare() : persistCurrentLayout());
       const generation = spec.preInvalidate ? invalidateProjectIntents() : null;
-      set({ phase: "booting" });
       mutationInvoked = true;
       const result = await spec.invoke(expectedTransitionEpoch);
       validateTransitionIntent(result, expectedTransitionEpoch);
@@ -216,10 +214,13 @@ export const createProjectSlice: StateCreator<
     initialize: async () => {
       if (!beginProjectTransition()) return;
       const generation = invalidateProjectIntents();
-      set({ phase: "booting", error: null });
+      set(
+        get().phase === "ready"
+          ? { error: null }
+          : { phase: "booting", error: null },
+      );
       try {
-        const snapshot =
-          await getWorkbenchPorts().project.getBootstrapSnapshot();
+        const snapshot = await projectPorts().getBootstrapSnapshot();
         const draft = get().newChatDraft;
         const creation =
           draft?.submission.status === "submitting"
@@ -256,54 +257,54 @@ export const createProjectSlice: StateCreator<
     },
 
     createProject: (request) => {
-      const previousProjectId = get().project?.id ?? null;
+      const prev = get().project?.id ?? null;
       return runNativeTransition({
-        invoke: (epoch) =>
-          getWorkbenchPorts().project.createProject(
-            request,
-            previousProjectId,
-            epoch,
-          ),
-        validateCommitted: (snapshot) =>
-          snapshot.project !== null &&
-          snapshot.project.id !== previousProjectId,
-        classifyUnknown: (snapshot) =>
-          snapshot.project?.id === previousProjectId
-            ? "unchanged"
-            : snapshot.project || previousProjectId === null
-              ? snapshot.project
-                ? "committed"
-                : "unchanged"
-              : null,
+        invoke: (epoch) => projectPorts().createProject(request, prev, epoch),
+        validateCommitted: ({ project }) => !!project && project.id !== prev,
+        classifyUnknown: ({ project }) =>
+          !project
+            ? prev === null
+              ? "unchanged"
+              : null
+            : project.id === prev
+              ? "unchanged"
+              : "committed",
         preserveChatOwnership: false,
       });
     },
 
     ensureLocalProject: async () => {
-      await runNativeTransition(
-        localProjectTransitionSpec(get().project?.id ?? null),
-      );
+      const prev = get().project?.id ?? null;
+      await runNativeTransition({
+        invoke: (epoch) => projectPorts().ensureLocalProject(epoch),
+        validateCommitted: ({ project }) =>
+          !!project &&
+          (prev === null || project.id !== prev || project.roots.length === 0),
+        classifyUnknown: ({ project }) =>
+          project?.roots.length === 0
+            ? "committed"
+            : project?.id === prev || prev === null
+              ? "unchanged"
+              : null,
+        preserveChatOwnership: false,
+      });
     },
 
     addProjectRoot: async () => {
       const project = get().project;
       if (!project) return;
-      const previousRootCount = project.roots.length;
+      const prevCount = project.roots.length;
       await runNativeTransition({
         invoke: (epoch) =>
-          getWorkbenchPorts().project.addProjectRootFromPicker(
-            project.id,
-            epoch,
-          ),
-        validateCommitted: (snapshot) =>
-          snapshot.project?.id === project.id &&
-          snapshot.project.roots.length > previousRootCount,
-        classifyUnknown: (snapshot) =>
-          snapshot.project?.id !== project.id
+          projectPorts().addProjectRootFromPicker(project.id, epoch),
+        validateCommitted: ({ project: next }) =>
+          next?.id === project.id && next.roots.length > prevCount,
+        classifyUnknown: ({ project: next }) =>
+          next?.id !== project.id
             ? null
-            : snapshot.project.roots.length > previousRootCount
+            : next.roots.length > prevCount
               ? "committed"
-              : snapshot.project.roots.length === previousRootCount
+              : next.roots.length === prevCount
                 ? "unchanged"
                 : null,
         preserveChatOwnership: true,
@@ -325,57 +326,23 @@ export const createProjectSlice: StateCreator<
       ) {
         return;
       }
-      await runNativeTransition(
-        switchProjectTransitionSpec(projectId, current.projectId, get),
-      );
+      await runNativeTransition({
+        preInvalidate: true,
+        prepare: () => get().flushActiveEditor(),
+        invoke: (epoch) =>
+          projectPorts().switchProject(
+            { targetProjectId: projectId, currentLayout: layout(get())! },
+            epoch,
+          ),
+        validateCommitted: ({ project }) => project?.id === projectId,
+        classifyUnknown: ({ project }) =>
+          project?.id === projectId
+            ? "committed"
+            : project?.id === current.projectId
+              ? "unchanged"
+              : null,
+        preserveChatOwnership: false,
+      });
     },
   };
 };
-
-function localProjectTransitionSpec(previousProjectId: string | null) {
-  return {
-    invoke: (expectedTransitionEpoch: number) =>
-      getWorkbenchPorts().project.ensureLocalProject(expectedTransitionEpoch),
-    validateCommitted: (snapshot: BootstrapSnapshot) =>
-      snapshot.project !== null &&
-      (previousProjectId === null ||
-        snapshot.project.id !== previousProjectId ||
-        snapshot.project.roots.length === 0),
-    classifyUnknown: (snapshot: BootstrapSnapshot) =>
-      snapshot.project?.roots.length === 0
-        ? ("committed" as const)
-        : snapshot.project?.id === previousProjectId ||
-            previousProjectId === null
-          ? ("unchanged" as const)
-          : null,
-    preserveChatOwnership: false,
-  };
-}
-
-function switchProjectTransitionSpec(
-  projectId: string,
-  previousProjectId: string,
-  get: () => WorkbenchState,
-) {
-  return {
-    preInvalidate: true,
-    prepare: () => get().flushActiveEditor(),
-    invoke: (expectedTransitionEpoch: number) =>
-      getWorkbenchPorts().project.switchProject(
-        {
-          targetProjectId: projectId,
-          currentLayout: layout(get())!,
-        },
-        expectedTransitionEpoch,
-      ),
-    validateCommitted: (snapshot: BootstrapSnapshot) =>
-      snapshot.project?.id === projectId,
-    classifyUnknown: (snapshot: BootstrapSnapshot) =>
-      snapshot.project?.id === projectId
-        ? ("committed" as const)
-        : snapshot.project?.id === previousProjectId
-          ? ("unchanged" as const)
-          : null,
-    preserveChatOwnership: false,
-  };
-}

@@ -1,248 +1,186 @@
-import type { SimulatorTurnResult } from "../domain/chat";
-import type { ModelOption } from "../domain/harness";
-import { type AgentPort, type SendPromptRequest } from "./workbenchPorts";
-import { type EditorSettings } from "../domain/editorSettingsCatalogue";
-import {
-  type NewChatDefaults,
-  type NewChatDefaultsState,
-} from "../domain/projectNameOption";
-import { type SessionAccessModes } from "../domain/sessionAccessMode";
-import { type UiAppearance } from "../domain/uiAppearance";
-import { type SettingsPort } from "./workbenchPorts";
 import type {
+  AgentPort,
   ChatPort,
   EditorPort,
   ProjectPort,
   RepositoryPort,
+  SendPromptRequest,
+  SettingsPort,
   WorkbenchPorts,
 } from "./workbenchPorts";
 import { invokeNative } from "./nativeInvoke";
-import type { EditorWatchSubscription } from "../domain/editorWatch";
-import type {
-  CreateProjectRequest,
-  ProjectSourceFolder,
-  ProjectTransitionResult,
-} from "../domain/project";
-import type { ResourceRef } from "../domain/resource";
 
-const resourceCommand =
-  <Result>(command: string) =>
-  (resource: ResourceRef): Promise<Result> =>
-    invokeNative(command, { resource });
+const toSnake = (name: string) =>
+  name.replace(/[A-Z]/g, (ch) => `_${ch.toLowerCase()}`);
 
-const requestCommand =
-  <Request, Result>(command: string) =>
-  (request: Request): Promise<Result> =>
-    invokeNative(command, { request });
+const bareCommand = (command: string) => () => invokeNative(command);
+
+const fieldCommand = (command: string, field: string) => (value: unknown) =>
+  invokeNative(command, { [field]: value });
+
+const resourceCommand = (command: string) => fieldCommand(command, "resource");
+const requestCommand = (command: string) => fieldCommand(command, "request");
 
 /** A request that runs only in the transition epoch its caller saw. */
 const epochCommand =
-  <Request, Result>(command: string) =>
-  (request: Request, expectedTransitionEpoch: number): Promise<Result> =>
+  (command: string) => (request: unknown, expectedTransitionEpoch: number) =>
     invokeNative(command, { request, expectedTransitionEpoch });
 
-const project: ProjectPort = {
-  getBootstrapSnapshot() {
-    return invokeNative("get_bootstrap_snapshot");
-  },
-  getProjectChatQueuedPrompts(projectId) {
-    return invokeNative("get_project_chat_queued_prompts", { projectId });
-  },
-  replaceChatQueuedPrompts(projectId, chatId, prompts) {
-    return invokeNative("replace_chat_queued_prompts", {
-      projectId,
-      chatId,
-      prompts,
-    });
-  },
-  pickProjectSourceFolder(): Promise<ProjectSourceFolder | null> {
-    return invokeNative("pick_project_source_folder");
-  },
-  createProject(
-    request: CreateProjectRequest,
+const mapCommands = (
+  names: string,
+  make: (command: string) => (...args: never[]) => Promise<unknown>,
+) =>
+  Object.fromEntries(
+    names.split(" ").map((name) => [name, make(toSnake(name))]),
+  );
+
+const mapFields = (entries: Record<string, string>) =>
+  Object.fromEntries(
+    Object.entries(entries).map(([name, field]) => [
+      name,
+      fieldCommand(toSnake(name), field),
+    ]),
+  );
+
+const project = {
+  ...mapCommands("getBootstrapSnapshot pickProjectSourceFolder", bareCommand),
+  ...mapFields({
+    getProjectChatQueuedPrompts: "projectId",
+    ensureLocalProject: "expectedTransitionEpoch",
+    watchWorkspaceNotify: "value",
+    unwatchWorkspaceNotify: "value",
+  }),
+  ...mapCommands("listDirectory", resourceCommand),
+  ...mapCommands(
+    "createProjectFile createProjectFolder renameProjectFile renameProjectFolder trashProjectResource",
+    requestCommand,
+  ),
+  ...mapCommands(
+    "persistProjectLayout persistProjectLayoutAndClose switchProject",
+    epochCommand,
+  ),
+  replaceChatQueuedPrompts: (
+    projectId: string,
+    chatId: string,
+    prompts: unknown,
+  ) =>
+    invokeNative("replace_chat_queued_prompts", { projectId, chatId, prompts }),
+  createProject: (
+    request: unknown,
     expectedActiveProjectId: string | null,
     expectedTransitionEpoch: number,
-  ): Promise<ProjectTransitionResult> {
-    return invokeNative("create_project", {
+  ) =>
+    invokeNative("create_project", {
       request,
       expectedActiveProjectId,
       expectedTransitionEpoch,
-    });
-  },
-  addProjectRootFromPicker(
+    }),
+  addProjectRootFromPicker: (
     projectId: string,
     expectedTransitionEpoch: number,
-  ): Promise<ProjectTransitionResult> {
-    return invokeNative("add_project_root_from_picker", {
+  ) =>
+    invokeNative("add_project_root_from_picker", {
       projectId,
       expectedTransitionEpoch,
-    });
-  },
-  persistProjectLayout: epochCommand("persist_project_layout"),
-  persistProjectLayoutAndClose: epochCommand(
-    "persist_project_layout_and_close",
-  ),
-  switchProject: epochCommand("switch_project"),
-  ensureLocalProject(expectedTransitionEpoch) {
-    return invokeNative("ensure_local_project", { expectedTransitionEpoch });
-  },
-  listDirectory: resourceCommand("list_directory"),
-  createProjectFile: requestCommand("create_project_file"),
-  createProjectFolder: requestCommand("create_project_folder"),
-  renameProjectFile: requestCommand("rename_project_file"),
-  renameProjectFolder: requestCommand("rename_project_folder"),
-  trashProjectResource: requestCommand("trash_project_resource"),
-  watchWorkspaceNotify(input) {
-    return invokeNative("watch_workspace_notify", { value: input });
-  },
-  unwatchWorkspaceNotify(input) {
-    return invokeNative("unwatch_workspace_notify", { value: input });
-  },
-};
+    }),
+} as unknown as ProjectPort;
 
-const editor: EditorPort = {
-  readTextFile: resourceCommand("read_text_file"),
-  openEditorDocument: resourceCommand("open_editor_document"),
-  snapshotEditorBuffer: requestCommand("snapshot_editor_buffer"),
-  saveEditorDocument: resourceCommand("save_editor_document"),
-  discardEditorBuffer: (resource, keepIfAbsent) =>
+const editor = {
+  ...mapCommands(
+    "readTextFile openEditorDocument saveEditorDocument",
+    resourceCommand,
+  ),
+  ...mapCommands("snapshotEditorBuffer rebaseEditorBuffer", requestCommand),
+  discardEditorBuffer: (resource: unknown, keepIfAbsent?: boolean) =>
     invokeNative("discard_editor_buffer", { resource, keepIfAbsent }),
-  rebaseEditorBuffer: requestCommand("rebase_editor_buffer"),
   async watchEditorDocument(
-    resource: ResourceRef,
-  ): Promise<EditorWatchSubscription> {
+    resource: Parameters<EditorPort["watchEditorDocument"]>[0],
+  ) {
     const { startNativeEditorWatchSession } =
       await import("./editorWatchSession");
     return startNativeEditorWatchSession(resource);
   },
-};
+} as unknown as EditorPort;
 
-const repository: RepositoryPort = {
-  getRepositoryStatus: () => invokeNative("get_repository_status"),
-  getRepositoryChangeStamp: () => invokeNative("get_repository_change_stamp"),
-  getFileDiff(resource, scope) {
-    return invokeNative("get_file_diff", {
-      resource,
-      ...(scope ? { scope } : {}),
-    });
-  },
-  getFileGitBase(resource, knownOid) {
-    return invokeNative("get_file_git_base", { resource, knownOid });
-  },
-  mutateGitFile: epochCommand("mutate_git_file"),
-  stageGitPaths: epochCommand("stage_git_paths"),
-  unstageGitPaths: epochCommand("unstage_git_paths"),
-  discardGitPaths: epochCommand("discard_git_paths"),
-  abortGitInProgress: epochCommand("abort_git_in_progress"),
-  commitGitRepository: epochCommand("commit_git_repository"),
-  checkoutGitLocalBranch: epochCommand("checkout_git_local_branch"),
-  continueGitCherryPick: epochCommand("continue_git_cherry_pick"),
-  continueGitRebase: epochCommand("continue_git_rebase"),
-  continueGitRevert: epochCommand("continue_git_revert"),
-  createGitLocalBranch: epochCommand("create_git_local_branch"),
-  deleteGitLocalBranch: epochCommand("delete_git_local_branch"),
-  fetchGitRemote: epochCommand("fetch_git_remote"),
-  pullGitRepository: epochCommand("pull_git_repository"),
-  discoverProjectRepositories: requestCommand("discover_project_repositories"),
-  resolveResourceRepository: requestCommand("resolve_resource_repository"),
+const repository = {
+  ...mapCommands("getRepositoryStatus getRepositoryChangeStamp", bareCommand),
+  ...mapCommands(
+    "mutateGitFile stageGitPaths unstageGitPaths discardGitPaths abortGitInProgress commitGitRepository checkoutGitLocalBranch continueGitCherryPick continueGitRebase continueGitRevert createGitLocalBranch deleteGitLocalBranch fetchGitRemote pullGitRepository pushGitRemote renameGitLocalBranch",
+    epochCommand,
+  ),
+  ...mapCommands(
+    "discoverProjectRepositories resolveResourceRepository",
+    requestCommand,
+  ),
   getNestedRepositoryStatus: requestCommand("get_repository_ref_status"),
   getNestedRepositoryFileDiff: requestCommand("get_repository_ref_file_diff"),
-  pushGitRemote: epochCommand("push_git_remote"),
-  renameGitLocalBranch: epochCommand("rename_git_local_branch"),
-};
+  getFileDiff: (resource: unknown, scope?: unknown) =>
+    invokeNative("get_file_diff", {
+      resource,
+      ...(scope ? { scope } : {}),
+    }),
+  getFileGitBase: (resource: unknown, knownOid?: string | null) =>
+    invokeNative("get_file_git_base", { resource, knownOid }),
+} as unknown as RepositoryPort;
 
-const chat: ChatPort = {
-  setChatProject(
-    currentLayout,
-    expectedTransitionEpoch,
-    chatId,
-    targetProjectId,
-  ) {
-    return invokeNative("set_chat_project", {
+const chat = {
+  ...mapCommands(
+    "renameChat archiveChat restoreChat deleteChat moveChat pinChat",
+    epochCommand,
+  ),
+  setChatProject: (
+    currentLayout: unknown,
+    expectedTransitionEpoch: number,
+    chatId: string,
+    targetProjectId: string | null,
+  ) =>
+    invokeNative("set_chat_project", {
       currentLayout,
       expectedTransitionEpoch,
       chatId,
       targetProjectId,
-    });
-  },
-  forkChat(request) {
-    return invokeNative("fork_chat", { ...request });
-  },
-  createChat(currentLayout, expectedTransitionEpoch, projectId, chatId) {
-    return invokeNative("create_chat", {
+    }),
+  forkChat: (request: Record<string, unknown>) =>
+    invokeNative("fork_chat", { ...request }),
+  createChat: (
+    currentLayout: unknown,
+    expectedTransitionEpoch: number,
+    projectId?: string | null,
+    chatId?: string,
+  ) =>
+    invokeNative("create_chat", {
       currentLayout,
       expectedTransitionEpoch,
       ...(projectId ? { projectId } : {}),
       ...(chatId ? { chatId } : {}),
-    });
-  },
-  activateChat(currentLayout, expectedTransitionEpoch) {
-    return invokeNative("activate_chat", {
+    }),
+  activateChat: (currentLayout: unknown, expectedTransitionEpoch: number) =>
+    invokeNative("activate_chat", {
       currentLayout,
       expectedTransitionEpoch,
-    });
-  },
-  renameChat: epochCommand("rename_chat"),
-  archiveChat: epochCommand("archive_chat"),
-  restoreChat: epochCommand("restore_chat"),
-  deleteChat: epochCommand("delete_chat"),
-  moveChat: epochCommand("move_chat"),
-  pinChat: epochCommand("pin_chat"),
-};
+    }),
+} as unknown as ChatPort;
+
+const settings = {
+  ...mapCommands(
+    "getEditorSettings getNewChatDefaults getSessionAccessModes getUiAppearance",
+    bareCommand,
+  ),
+  ...mapFields({
+    setEditorSettings: "changes",
+    setNewChatDefaults: "defaults",
+    setSessionAccessModes: "modes",
+    setUiAppearance: "appearance",
+  }),
+} as unknown as SettingsPort;
+
+const agent = {
+  ...mapCommands("listHarnesses refreshHarnesses", bareCommand),
+  ...mapFields({ listHarnessModels: "harnessId" }),
+  sendPrompt: (request: SendPromptRequest) =>
+    invokeNative("send_simulated_prompt", { ...request }),
+} as unknown as AgentPort;
 
 export function createNativeWorkbenchPorts(): WorkbenchPorts {
-  return {
-    project,
-    editor,
-    repository,
-    chat,
-    agent: nativeWorkbenchAgentPort,
-    settings: nativeSettingsPort,
-  };
+  return { project, editor, repository, chat, agent, settings };
 }
-
-const nativeSettingsPort: SettingsPort = {
-  getEditorSettings(): Promise<Record<string, unknown>> {
-    return invokeNative("get_editor_settings");
-  },
-  setEditorSettings(
-    changes: Partial<EditorSettings>,
-  ): Promise<Record<string, unknown>> {
-    return invokeNative("set_editor_settings", { changes });
-  },
-  getNewChatDefaults(): Promise<NewChatDefaultsState> {
-    return invokeNative("get_new_chat_defaults");
-  },
-  setNewChatDefaults(defaults: NewChatDefaults): Promise<NewChatDefaultsState> {
-    return invokeNative("set_new_chat_defaults", { defaults });
-  },
-  getSessionAccessModes(): Promise<SessionAccessModes> {
-    return invokeNative("get_session_access_modes");
-  },
-  setSessionAccessModes(
-    modes: SessionAccessModes,
-  ): Promise<SessionAccessModes> {
-    return invokeNative("set_session_access_modes", { modes });
-  },
-  getUiAppearance(): Promise<UiAppearance> {
-    return invokeNative("get_ui_appearance");
-  },
-  setUiAppearance(appearance: UiAppearance): Promise<UiAppearance> {
-    return invokeNative("set_ui_appearance", { appearance });
-  },
-};
-
-const nativeWorkbenchAgentPort: AgentPort = {
-  listHarnesses() {
-    return invokeNative("list_harnesses");
-  },
-  refreshHarnesses() {
-    return invokeNative("refresh_harnesses");
-  },
-  listHarnessModels(harnessId: string): Promise<ModelOption[]> {
-    return invokeNative("list_harness_models", { harnessId });
-  },
-  sendPrompt(request: SendPromptRequest): Promise<SimulatorTurnResult> {
-    return invokeNative("send_simulated_prompt", { ...request });
-  },
-};

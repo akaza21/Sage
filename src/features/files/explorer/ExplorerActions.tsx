@@ -23,10 +23,9 @@ import {
   useWorkbenchTabs,
 } from "../../../app/workbenchReads";
 
-const CollapseAllIcon = lucideIcon("chevrons-down-up", [
-  "m7 20 5-5 5 5",
-  "m7 4 5 5 5-5",
-]);
+const CollapseAllIcon = lucideIcon(
+  "chevrons-down-up|m7 20 5-5 5 5|m7 4 5 5 5-5",
+);
 
 export function ExplorerActions() {
   const project = useOpenProject();
