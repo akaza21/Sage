@@ -52,6 +52,7 @@ vi.mock("../../app/store", () => ({
     getState: () => fake.state,
     setState: (patch: Partial<typeof fake.state>) =>
       Object.assign(fake.state, patch),
+    subscribe: () => () => {},
   },
 }));
 const nativeInvokeMock = await vi.hoisted(async () =>
