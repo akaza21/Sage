@@ -7,50 +7,51 @@ import {
 } from "./perfDiagnosticsStore";
 import { mountPerfDiagnosticsPanel } from "./PerfDiagnosticsOverlay";
 
-const STORAGE_FLAG = "sage:perf-overlay";
-
 const longTaskSamples: LongTaskSample[] = [];
 let longTaskCount = 0;
 let longTaskMaxMs = 0;
 let observerStarted = false;
 let longTaskSupported = false;
+let unmountOverlay: (() => void) | null = null;
+
+const round1 = (n: number) => Math.round(n * 10) / 10;
 
 function percentile(values: readonly number[], p: number): number | null {
-  if (values.length === 0) return null;
+  if (!values.length) return null;
   const sorted = [...values].sort((a, b) => a - b);
-  const index = Math.min(
-    sorted.length - 1,
-    Math.max(0, Math.ceil((p / 100) * sorted.length) - 1),
+  return round1(
+    sorted[
+      Math.min(
+        sorted.length - 1,
+        Math.max(0, Math.ceil((p / 100) * sorted.length) - 1),
+      )
+    ]!,
   );
-  return Math.round(sorted[index]! * 10) / 10;
 }
 
 function ensureLongTaskObserver(): void {
   if (observerStarted || typeof PerformanceObserver === "undefined") return;
   observerStarted = true;
-  const supported = PerformanceObserver.supportedEntryTypes ?? [];
-  if (!supported.includes("longtask")) {
+  if (!(PerformanceObserver.supportedEntryTypes ?? []).includes("longtask")) {
     longTaskSupported = false;
     return;
   }
   longTaskSupported = true;
   try {
-    const observer = new PerformanceObserver((list) => {
-      for (const entry of list.getEntries()) {
+    new PerformanceObserver((list) => {
+      for (const e of list.getEntries()) {
         longTaskCount += 1;
-        if (entry.duration > longTaskMaxMs) longTaskMaxMs = entry.duration;
+        if (e.duration > longTaskMaxMs) longTaskMaxMs = e.duration;
         longTaskSamples.push({
-          durationMs: Math.round(entry.duration * 10) / 10,
-          startTime: Math.round(entry.startTime),
-          name: entry.name || "self",
+          durationMs: round1(e.duration),
+          startTime: Math.round(e.startTime),
+          name: e.name || "self",
         });
-        if (longTaskSamples.length > MAX_PERF_SAMPLES) {
+        if (longTaskSamples.length > MAX_PERF_SAMPLES)
           longTaskSamples.splice(0, longTaskSamples.length - MAX_PERF_SAMPLES);
-        }
       }
-      if (perfDiagnosticsData.listeners.size > 0) notifyPerfDiagnostics();
-    });
-    observer.observe({ type: "longtask", buffered: true });
+      if (perfDiagnosticsData.listeners.size) notifyPerfDiagnostics();
+    }).observe({ type: "longtask", buffered: true });
   } catch {
     longTaskSupported = false;
   }
@@ -58,18 +59,18 @@ function ensureLongTaskObserver(): void {
 
 function getPerfDiagnosticsSnapshot(): PerfDiagnosticsSnapshot {
   const { gitStatusSamples, gitStatusCount } = perfDiagnosticsData;
-  const gitValues = gitStatusSamples.map((sample) => sample.elapsedMs);
-  const taskValues = longTaskSamples.map((sample) => sample.durationMs);
+  const git = gitStatusSamples.map((s) => s.elapsedMs);
+  const task = longTaskSamples.map((s) => s.durationMs);
   return {
     gitStatusCount,
     gitStatusLatestMs: gitStatusSamples.at(-1)?.elapsedMs ?? null,
-    gitStatusP50Ms: percentile(gitValues, 50),
-    gitStatusP95Ms: percentile(gitValues, 95),
+    gitStatusP50Ms: percentile(git, 50),
+    gitStatusP95Ms: percentile(git, 95),
     gitStatusSamples: [...gitStatusSamples],
     longTaskSupported,
     longTaskCount,
-    longTaskMaxMs: Math.round(longTaskMaxMs * 10) / 10,
-    longTaskP95Ms: percentile(taskValues, 95),
+    longTaskMaxMs: round1(longTaskMaxMs),
+    longTaskP95Ms: percentile(task, 95),
     longTaskSamples: [...longTaskSamples],
   };
 }
@@ -91,26 +92,20 @@ export function resetPerfDiagnosticsForTest(): void {
   notifyPerfDiagnostics();
 }
 
-let overlayMounted = false;
-let unmountOverlay: (() => void) | null = null;
-
 export async function togglePerfDiagnosticsOverlay(
   force?: boolean,
 ): Promise<boolean> {
-  const next = force ?? !overlayMounted;
-  if (next === overlayMounted) return overlayMounted;
+  const open = unmountOverlay !== null;
+  const next = force ?? !open;
+  if (next === open) return open;
   if (!next) {
     unmountOverlay?.();
     unmountOverlay = null;
-    overlayMounted = false;
     return false;
   }
-  overlayMounted = true;
   ensureLongTaskObserver();
   unmountOverlay = mountPerfDiagnosticsPanel(
-    () => {
-      void togglePerfDiagnosticsOverlay(false);
-    },
+    () => void togglePerfDiagnosticsOverlay(false),
     { read: getPerfDiagnosticsSnapshot, subscribe: subscribePerfDiagnostics },
   );
   return true;
@@ -124,23 +119,21 @@ export function installPerfDiagnosticsShortcut(): () => void {
   };
   win.__sagePerfDiagnostics = getPerfDiagnosticsSnapshot;
   win.__sageTogglePerfOverlay = togglePerfDiagnosticsOverlay;
-
-  const onKeyDown = (event: KeyboardEvent) => {
+  const onKeyDown = (e: KeyboardEvent) => {
     if (
-      (event.ctrlKey || event.metaKey) &&
-      event.shiftKey &&
-      event.altKey &&
-      event.key.toLowerCase() === "d"
+      (e.ctrlKey || e.metaKey) &&
+      e.shiftKey &&
+      e.altKey &&
+      e.key.toLowerCase() === "d"
     ) {
-      event.preventDefault();
+      e.preventDefault();
       void togglePerfDiagnosticsOverlay();
     }
   };
   window.addEventListener("keydown", onKeyDown);
   try {
-    if (localStorage.getItem(STORAGE_FLAG) === "1") {
+    if (localStorage.getItem("sage:perf-overlay") === "1")
       void togglePerfDiagnosticsOverlay(true);
-    }
   } catch {
     // Ignore storage access failures.
   }

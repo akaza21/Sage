@@ -1,6 +1,8 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
 
+import { useAcpStructuralPage } from "../../../app/acp/acpPageSelectors";
+
 import type { HarnessDiscoveryPhase } from "../../harness";
 import { preferredModelId } from "../../../domain/harness";
 import {
@@ -72,6 +74,8 @@ export function useComposerPopovers(
   };
 }
 
+const noPageRead = () => null;
+
 export function useChatHarnessSelection(chatId?: string): {
   page: AcpChatPage | null;
   selectedHarnessId: string | null;
@@ -107,10 +111,16 @@ export function useChatHarnessSelection(chatId?: string): {
   );
   const harnessDefinition =
     harnesses.find((harness) => harness.id === selectedHarnessId) ?? null;
-  const page = useAcpChatProjection(
-    chatId !== undefined || harnessDefinition?.transport === "acp",
+  const projectionEnabled =
+    chatId !== undefined || harnessDefinition?.transport === "acp";
+  const mockedPage = useAcpChatProjection<AcpChatPage | null>(
+    projectionEnabled,
     chatId,
+    "read",
+    noPageRead,
   );
+  const structuralPage = useAcpStructuralPage(chatId);
+  const page = projectionEnabled ? (mockedPage ?? structuralPage) : null;
   const modelIdentity = harnessModelIdentity(harnessDefinition);
   const cachedModels = useStore(harnessModelCache, () =>
     cachedHarnessModels(modelIdentity),

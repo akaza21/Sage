@@ -1,3 +1,6 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, test, type CDPSession, type Page } from "@playwright/test";
 
 declare global {
@@ -115,7 +118,14 @@ test("CodeMirror real Chromium wheel scroll stays under 200ms LayoutDuration ove
   const ts6k = await profileWheelScroll(page, cdp, "ts6k", 150, 320);
   const huge = await profileWheelScroll(page, cdp, "huge", 150, 640);
 
-  console.log(JSON.stringify({ pf6ChromiumProfile: { ts6k, huge } }, null, 2));
+  const report = { pf6ChromiumProfile: { ts6k, huge } };
+  const outFile = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    "../../work/perf/editor-scroll-budget.json",
+  );
+  mkdirSync(path.dirname(outFile), { recursive: true });
+  writeFileSync(outFile, `${JSON.stringify(report, null, 2)}\n`);
+  console.log(JSON.stringify(report, null, 2));
 
   // Verify real scrolling actually advanced across both documents.
   expect(ts6k.mounted.lines).toBeGreaterThanOrEqual(6_000);
@@ -124,7 +134,7 @@ test("CodeMirror real Chromium wheel scroll stays under 200ms LayoutDuration ove
   expect(ts6k.layoutDurationMs).toBeLessThan(200);
 
   expect(huge.mounted.lines).toBeGreaterThanOrEqual(200_000);
-  expect(huge.mounted.bytes).toBeGreaterThan(12 * 1024 * 1024);
+  expect(huge.mounted.bytes).toBeGreaterThanOrEqual(48 * 1024 * 1024);
   expect(huge.scrolledPx).toBeGreaterThan(40_000);
   expect(huge.domNodes).toBeLessThan(3_000);
   expect(huge.layoutDurationMs).toBeLessThan(200);

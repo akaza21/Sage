@@ -367,7 +367,7 @@ describe("Unified Harness + Model + Effort picker", () => {
       bindingId: "opencode-acp",
       brand: "opencode",
     };
-    const { visibleTabHarnesses } = await import("./ComposerModelPickerParts");
+    const { visibleTabHarnesses } = await import("./ComposerModelMenu");
     const tabs = visibleTabHarnesses(
       [piHarness, codex, openCodeHarness, claude],
       null,

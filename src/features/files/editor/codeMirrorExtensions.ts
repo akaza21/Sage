@@ -1,15 +1,20 @@
 import { indentUnit } from "@codemirror/language";
-import { EditorState, type Extension, type Text } from "@codemirror/state";
+import {
+  EditorSelection,
+  EditorState,
+  type Extension,
+  type Text,
+} from "@codemirror/state";
 import {
   EditorView,
   highlightActiveLine,
   highlightActiveLineGutter,
   highlightWhitespace,
+  keymap,
   lineNumbers,
 } from "@codemirror/view";
 import type { EditorAppearance } from "../../../domain/editorAppearance";
 import type { EditorContent } from "./editorContent";
-import type * as EditingFeatures from "./editorEditing";
 import type { CachedEditorDocumentBase } from "./editorStateCache";
 
 export interface EditableExtensionProps {
@@ -70,7 +75,7 @@ const FONTS: Record<string, string> = {
 export function appearanceExtensions(
   appearance: EditorAppearance,
   largeFile: boolean,
-  editingModule: typeof EditingFeatures | null,
+  editingModule: { indentGuides(tabSize: number): Extension } | null,
 ): Extension {
   const font = FONTS[appearance.fontFamily];
   return [
@@ -125,4 +130,102 @@ export function sameEditableConfiguration(
     left.disabled === right.disabled &&
     left.maxContentLength === right.maxContentLength
   );
+}
+
+const CLOSE_PAIRS: Readonly<Record<string, string>> = {
+  "(": ")",
+  "[": "]",
+  "{": "}",
+  '"': '"',
+  "'": "'",
+  "`": "`",
+};
+
+export function closeBracketsExtension(): Extension {
+  return [
+    EditorView.inputHandler.of((view, from, to, text) => {
+      if (view.composing || view.state.readOnly || text.length !== 1)
+        return false;
+      const close = CLOSE_PAIRS[text];
+      const isClose = ")]}".includes(text);
+      if (!close && !isClose) return false;
+      const { state } = view;
+      const sel = state.selection;
+      if (
+        sel.ranges.length !== 1 ||
+        sel.main.from !== from ||
+        sel.main.to !== to
+      )
+        return false;
+      const next = state.sliceDoc(to, to + 1);
+      if (from === to && (isClose || close === text) && next === text) {
+        view.dispatch({
+          selection: EditorSelection.cursor(to + 1),
+          userEvent: "input.type",
+          scrollIntoView: true,
+        });
+        return true;
+      }
+      if (!close) return false;
+      if (from !== to) {
+        view.dispatch({
+          changes: [
+            { from, insert: text },
+            { from: to, insert: close },
+          ],
+          selection: EditorSelection.range(from + 1, to + 1),
+          userEvent: "input.type",
+          scrollIntoView: true,
+        });
+        return true;
+      }
+      if (
+        !/^[\s)\]},;:.>]?$/u.test(next) ||
+        (close === text &&
+          from > 0 &&
+          /[\w$]/u.test(state.sliceDoc(from - 1, from)))
+      )
+        return false;
+      view.dispatch({
+        changes: { from, to, insert: text + close },
+        selection: EditorSelection.cursor(from + 1),
+        userEvent: "input.type",
+        scrollIntoView: true,
+      });
+      return true;
+    }),
+    keymap.of([
+      {
+        key: "Backspace",
+        run(view) {
+          if (view.state.readOnly) return false;
+          const { state } = view;
+          let matched = false;
+          const tr = state.changeByRange((r) => {
+            if (
+              r.empty &&
+              r.from > 0 &&
+              CLOSE_PAIRS[state.sliceDoc(r.from - 1, r.from)] ===
+                state.sliceDoc(r.from, r.from + 1)
+            ) {
+              matched = true;
+              return {
+                changes: { from: r.from - 1, to: r.from + 1 },
+                range: EditorSelection.cursor(r.from - 1),
+              };
+            }
+            return { range: r };
+          });
+          if (!matched) return false;
+          view.dispatch(
+            state.update(tr, {
+              userEvent: "delete.backward",
+              scrollIntoView: true,
+            }),
+          );
+          return true;
+        },
+      },
+    ]),
+  ];
 }

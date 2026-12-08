@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { hideBrowser } from "../../ports/nativeBrowserPort";
 import { isTauriRuntime } from "../../ports/nativeInvoke";
 import { useStore } from "zustand";
+import { useAcpStructuralPage } from "../../app/acp/acpPageSelectors";
 import { acpProjectionStoreFor } from "../../app/acp/acpProjectionRegistry";
 import { useAgentArtifactAdmissionStore } from "../../app/chat/agentArtifactAdmissionStore";
 import { useAgentArtifactFollowStore } from "../../app/chat/agentArtifactFollowStore";
@@ -266,7 +267,7 @@ export function AgentToolPanel({
     };
   }, [browserId]);
   const projectionStore = acpProjectionStoreFor(request.chatId);
-  const page = useStore(projectionStore, (value) => value.page);
+  const page = useAcpStructuralPage(request.chatId);
   const scope = useStore(projectionStore, (value) => value.scope);
   const admissions = useAgentArtifactAdmissionStore(
     (value) => value.admissions,

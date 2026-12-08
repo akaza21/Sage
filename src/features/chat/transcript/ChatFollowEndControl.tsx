@@ -1,8 +1,11 @@
 import { memo, useEffect, type RefObject } from "react";
+import { useAcpPageSelect } from "../../../app/acp/acpPageSelectors";
 import { ArrowDown } from "../../../ui/leanIcons";
 import { useFollowEnd } from "./useFollowEnd";
 
 export const ChatFollowEndControl = memo(function ChatFollowEndControl({
+  chatId,
+  useNativeAcp = false,
   ownerKey,
   revision,
   sendKey,
@@ -11,6 +14,8 @@ export const ChatFollowEndControl = memo(function ChatFollowEndControl({
   contentRef,
   endRef,
 }: {
+  chatId?: string;
+  useNativeAcp?: boolean;
   ownerKey: string;
   revision: string | number | undefined;
   sendKey?: string | number | null;
@@ -19,9 +24,16 @@ export const ChatFollowEndControl = memo(function ChatFollowEndControl({
   contentRef: RefObject<HTMLDivElement | null>;
   endRef: RefObject<HTMLDivElement | null>;
 }) {
+  const liveRevision = useAcpPageSelect(chatId, (page) =>
+    useNativeAcp ? (page?.projectionRevision ?? "") : "",
+  );
+  const effectiveRevision =
+    useNativeAcp && liveRevision
+      ? `${revision ?? ""}:${liveRevision}`
+      : revision;
   const { showJumpToLatest, updateFollowEnd, jumpToLatest } = useFollowEnd({
     ownerKey,
-    revision,
+    revision: effectiveRevision,
     sendKey,
     running,
     transcriptRef,

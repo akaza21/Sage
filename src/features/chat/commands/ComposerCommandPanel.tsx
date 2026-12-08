@@ -20,7 +20,7 @@ import {
   chatAccessEffective,
 } from "../harness-controls/chatAccessMode";
 import { confirmedComposerModel } from "../harness-controls/inheritedComposerModel";
-import type * as McpChunk from "./ComposerMcpServers";
+import { ComposerMcpServers } from "./ComposerMcpServers";
 import type * as LimitsChunk from "../composer/ComposerUsageLimits";
 import { lazyParts } from "../../../ui/lazyPartsFactory";
 
@@ -29,7 +29,6 @@ export {
   ProviderUsagePopover,
 } from "../composer/ProviderUsageRings";
 
-const Mcp = lazyParts<typeof McpChunk>(() => import("./ComposerMcpServers"));
 const Usage = lazyParts<typeof LimitsChunk>(
   () => import("../composer/ComposerUsageLimits"),
 );
@@ -88,7 +87,7 @@ export function ComposerCommandPanel({
       {!isMcp ? (
         <SessionStatus chatId={boundChatId} request={request} />
       ) : request || !notices ? (
-        <Mcp part="ComposerMcpServers" request={request} />
+        <ComposerMcpServers request={request} />
       ) : (
         <p role="status">
           Start a session to sign in or reconnect MCP servers.

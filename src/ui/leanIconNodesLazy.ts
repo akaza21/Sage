@@ -99,10 +99,10 @@ export const Target = /* @__PURE__ */ leanIcon("target", [
   ["circle", { cx: "12", cy: "12", r: "6" }],
   ["circle", { cx: "12", cy: "12", r: "2" }],
 ]);
-export const Unlink2 = leanIcon("unlink2 lucide-unlink-2", [
+export const Unlink2 = /* @__PURE__ */ leanIcon("unlink2 lucide-unlink-2", [
   "M15 7h2a5 5 0 0 1 0 10h-2m-6 0H7A5 5 0 0 1 7 7h2",
 ]);
-export const Workflow = leanIcon("workflow", [
+export const Workflow = /* @__PURE__ */ leanIcon("workflow", [
   ["rect", { width: "8", height: "8", x: "3", y: "3", rx: "2" }],
   "M7 11v4a2 2 0 0 0 2 2h4",
   ["rect", { width: "8", height: "8", x: "13", y: "13", rx: "2" }],

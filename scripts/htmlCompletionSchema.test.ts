@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import {
   htmlCompletionSchemaPlugin,
   isolateHtmlCompletionSchema,
+  lezerClassHighlighterPlugin,
 } from "./htmlCompletionSchema";
 
 const source = readFileSync(
@@ -300,6 +301,68 @@ describe("guarded HTML completion schema", () => {
     );
     await expect(runBuild(plugin, [entryId, entryId])).rejects.toThrow(
       /HTML completion schema transform must apply exactly once.*got 2/,
+    );
+  });
+});
+
+describe("guarded Lezer classHighlighter pure annotation", () => {
+  const highlightEntryId = path.resolve(
+    "node_modules/@lezer/highlight/dist/index.js",
+  );
+  const highlightSource = readFileSync(highlightEntryId, "utf8");
+
+  it("annotates classHighlighter only on the pinned @lezer/highlight ESM entry and fails closed on drift", async () => {
+    const plugin = lezerClassHighlighterPlugin();
+    expect(plugin.apply).toBe("build");
+    const transform = plugin.transform;
+    if (typeof transform !== "function")
+      throw new Error("Expected a Lezer transform hook");
+
+    expect(
+      await transform.call({} as never, highlightSource, "src/index.ts"),
+    ).toBeUndefined();
+    const out = await transform.call(
+      {} as never,
+      highlightSource,
+      highlightEntryId,
+    );
+    expect(out).toMatchObject({
+      code: expect.stringContaining(
+        "const classHighlighter = /*@__PURE__*/tagHighlighter([",
+      ),
+    });
+    expect(() =>
+      transform.call({} as never, `${highlightSource}\n`, highlightEntryId),
+    ).toThrow(/content drift/);
+  });
+
+  it("enforces exactly one guarded Lezer transformation per build", async () => {
+    const plugin = lezerClassHighlighterPlugin();
+    const context = {
+      error(message: string): never {
+        throw new Error(message);
+      },
+    };
+    const run = async (ids: string[]) => {
+      if (typeof plugin.buildStart === "function")
+        await plugin.buildStart.call(context as never, {} as never);
+      if (typeof plugin.transform === "function") {
+        for (const id of ids) {
+          await plugin.transform.call(context as never, highlightSource, id);
+        }
+      }
+      if (typeof plugin.generateBundle === "function")
+        await plugin.generateBundle.call(
+          context as never,
+          {} as never,
+          {},
+          false,
+        );
+    };
+    await expect(run([highlightEntryId])).resolves.toBeUndefined();
+    await expect(run([])).rejects.toThrow(/apply exactly once.*got 0/);
+    await expect(run([highlightEntryId, highlightEntryId])).rejects.toThrow(
+      /apply exactly once.*got 2/,
     );
   });
 });

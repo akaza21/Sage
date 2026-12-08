@@ -20,17 +20,60 @@ import {
   flattenChoices,
   selectedConfigChoice,
 } from "../../../domain/acp/acpSessionConfigControls";
+import { capitalizeLabel } from "../../../domain/text";
 import { ComposerMenuLoading } from "../commands/ComposerMenuLoading";
-import {
-  ComposerEffortControl,
-  type ComposerModelChoice,
-  type DraftEffort,
-} from "./ComposerEffortControl";
-import type { UnifiedHarnessPickerProps } from "../composer/chatComposerRegionProps";
+import type {
+  ComposerEffortMenuProps,
+  ComposerModelChoice,
+  DraftEffort,
+  UnifiedHarnessPickerProps,
+} from "../composer/chatComposerRegionProps";
 import {
   preloadChatAccess,
   preloadModelMenu,
 } from "../composer/composerLazyParts";
+
+export type { ComposerModelChoice, DraftEffort };
+
+const ModelMenu = lazy(preloadModelMenu);
+const EffortMenu = lazy(() =>
+  import("./ComposerAccessMenu").then((module) => ({
+    default: module.ComposerEffortMenu,
+  })),
+);
+const DraftEffortControl = lazy(() =>
+  preloadChatAccess().then((module) => ({
+    default: module.DraftEffortControl,
+  })),
+);
+
+/**
+ * A thinking-level option shows as the level beside the model name, and as a
+ * section of the model popover where it is changed. The label reports the
+ * level it shows so the model chip can describe it.
+ */
+function ComposerEffortControl({
+  mode,
+  onLabel,
+  ...props
+}: ComposerEffortMenuProps & {
+  mode: "label" | "panel";
+  onLabel?: (label: string | null) => void;
+}) {
+  const choice = selectedConfigChoice(props.option);
+  const label = choice ? capitalizeLabel(choice.name) : null;
+  useLayoutEffect(() => {
+    if (mode === "label") onLabel?.(label);
+  }, [label, mode, onLabel]);
+  if (!label) return null;
+  return mode === "label" ? (
+    <span className="composer__model-effort">{label}</span>
+  ) : (
+    <Suspense fallback={null}>
+      <EffortMenu {...props} />
+    </Suspense>
+  );
+}
 
 // Without a session model-select option but with a catalog, the unchanged
 // choice is the chat's own request (the confirmed model only if it requested
@@ -61,13 +104,6 @@ export function useComposerModelSelection(
     unchangedId: soleId ?? requestedId ?? sessionModel?.id ?? null,
   };
 }
-
-const ModelMenu = lazy(preloadModelMenu);
-const DraftEffortControl = lazy(() =>
-  preloadChatAccess().then((module) => ({
-    default: module.DraftEffortControl,
-  })),
-);
 
 /**
  * One trigger shows the model and its thinking level. Its popover lists the
@@ -154,6 +190,7 @@ export function ComposerModelControls({
     ) : draftLevels ? (
       <Suspense fallback={null}>
         <DraftEffortControl
+          Control={ComposerEffortControl}
           mode={mode}
           onLabel={setShownLevel}
           draft={draftLevels}

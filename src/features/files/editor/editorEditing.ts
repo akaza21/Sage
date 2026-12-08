@@ -3,7 +3,7 @@
  * CodeMirror's own fold gutter and match highlighter redo their work on every
  * change, doubling a keystroke's cost in a large File.
  */
-import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
+import { closeBracketsExtension } from "./codeMirrorExtensions";
 import {
   addCursorAbove,
   addCursorBelow,
@@ -346,9 +346,7 @@ export function editingExtensions(
           : event.ctrlKey,
     ),
     !largeFile && editing.matchBrackets ? bracketMatching() : [],
-    editing.autoClosingBrackets
-      ? [closeBrackets(), keymap.of(closeBracketsKeymap)]
-      : [],
+    editing.autoClosingBrackets ? closeBracketsExtension() : [],
     foldingEnabled ? foldGutter() : [],
     !largeFile && editing.occurrencesHighlight ? occurrences : [],
     keymap.of([
