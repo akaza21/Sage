@@ -46,7 +46,6 @@ sage-binding-acp = { workspace = true, features = ["test-support"] }
 sage-binding-codex = { workspace = true, features = ["test-support"] }
 sage-binding-pi = { workspace = true, features = ["test-support"] }
 sage-db = { workspace = true, features = ["test-support"] }
-sage-domain.workspace = true
 sage-git = { workspace = true, features = ["test-support"] }
 sage-project = { workspace = true, features = ["test-support"] }
 sage-test-fixtures = { workspace = true, features = ["fixture"] }

@@ -17,9 +17,8 @@ use sage_acp_core::{IntentSnapshot, Prompt};
 use sage_acp_protocol::{
     contract::{
         ClientIntentId, ProjectGeneration, RequiredText, RuntimeEpoch, SageChatId, SageProjectId,
-        SchemaVersionV1,
     },
-    intent::{CapabilitySnapshotV1, ExternalId},
+    intent::ExternalId,
     lifecycle::DeliveryState,
     scheduler::Scheduler,
 };
@@ -87,17 +86,17 @@ fn observe_partial_write(case: &FrozenCase) -> Value {
         .unwrap();
         let started = tokio::time::timeout(
             deadline.operation_before_cleanup(),
-            sessions.start_session(StartSessionCommand {
-                project_id: project_id.clone(),
-                chat_id: chat_id.clone(),
-                expected_projection_revision: initial.projection_revision,
-                client_intent_id: ClientIntentId::parse("fixture-start").unwrap(),
-                binding_id: RequiredText::new("binding", "fixture-binding").unwrap(),
-                binding_digest: "07".repeat(32),
-                harness_version: None,
-                model_id: None,
-                now_millis: now,
-            }),
+            sessions.start_session(
+                StartSessionCommand::for_test(
+                    project_id.clone(),
+                    chat_id.clone(),
+                    "fixture-binding",
+                )
+                .revision(initial.projection_revision)
+                .intent_str("fixture-start")
+                .digest("07".repeat(32))
+                .now(now),
+            ),
         )
             .await
             .expect("partial-write fixture session start timed out")
@@ -130,7 +129,9 @@ fn observe_partial_write(case: &FrozenCase) -> Value {
                 binding_digest: "07".repeat(32),
                 artifact_digest: "08".repeat(32),
                 external_session_id: external_session.clone(),
-                capabilities_json: serde_json::to_string(&capabilities()).unwrap(),
+                capabilities_json: sage_acp_core::test_support::capabilities_json_with(|c| {
+                c.protocol_version = RequiredText::new("protocol", "fixture-1").unwrap();
+            }),
                 now_millis: now + 2,
             }),
         )
@@ -320,37 +321,6 @@ impl ProjectionPublisher for Publisher {
         _event: ProjectionChangedV1,
     ) -> Result<ProjectionPublishStatus, ProjectionPublishError> {
         Ok(ProjectionPublishStatus::Published)
-    }
-}
-
-fn capabilities() -> CapabilitySnapshotV1 {
-    CapabilitySnapshotV1 {
-        schema_version: SchemaVersionV1,
-        protocol_version: RequiredText::new("protocol", "fixture-1").unwrap(),
-        new_session: true,
-        resume_session: false,
-        load_session: false,
-        close_session: true,
-        prompt: true,
-        cancel: true,
-        rewind: sage_acp_protocol::intent::RewindCapability::latest_fork(false),
-        native_session_compact: false,
-        native_session_import: false,
-        native_review: false,
-        native_background_terminals: false,
-        background_task_output_read: false,
-        goal: Default::default(),
-        active_turn_steer: false,
-        child_conversation_projection: false,
-        child_transcript_read: false,
-        permission_reject_reason: false,
-        model_change_during_turn: false,
-        collaboration_event_projection: false,
-        multi_root_extension_schema_id: None,
-        model_count: 0,
-        prompt_resources: false,
-        prompt_images: false,
-        config_count: 0,
     }
 }
 

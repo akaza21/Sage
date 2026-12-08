@@ -1,8 +1,5 @@
 use super::*;
-use sage_acp_protocol::{
-    contract::{ClientIntentId, ProjectionRevision, SageChatId, SageProjectId},
-    intent::BindingId,
-};
+use sage_acp_protocol::contract::{ProjectionRevision, SageChatId, SageProjectId};
 use sage_acp_store::{StartSessionCommand, load_chat_page, start_session};
 use sage_workbench_store::ChatCreateStore;
 use sage_workbench_store::ProjectCreateStore;
@@ -31,17 +28,14 @@ fn unknown_persisted_binding_restores_as_unavailable_without_losing_the_chat() {
         .unwrap();
     let started = start_session(
         &mut database.write_connection().unwrap(),
-        StartSessionCommand {
-            project_id: SageProjectId::parse(&project.id).unwrap(),
-            chat_id: SageChatId::parse(&chat_id).unwrap(),
-            expected_projection_revision: ProjectionRevision::new(revision as u64).unwrap(),
-            client_intent_id: ClientIntentId::parse("unknown-binding-start").unwrap(),
-            binding_id: BindingId::new("bindingId", "absent-binding").unwrap(),
-            binding_digest: "a".repeat(64),
-            harness_version: None,
-            model_id: None,
-            now_millis: sage_core::time::now_millis(),
-        },
+        StartSessionCommand::for_test(
+            SageProjectId::parse(&project.id).unwrap(),
+            SageChatId::parse(&chat_id).unwrap(),
+            "absent-binding",
+        )
+        .revision(ProjectionRevision::new(revision as u64).unwrap())
+        .intent_str("unknown-binding-start")
+        .now(sage_core::time::now_millis()),
     )
     .unwrap();
     drop(database);

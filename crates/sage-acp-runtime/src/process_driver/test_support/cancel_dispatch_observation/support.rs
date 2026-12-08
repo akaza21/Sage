@@ -18,17 +18,17 @@ use sage_acp_core::{EgressTransport, FrameWriteOutcome, OutboundFrame};
 #[cfg(feature = "fixture")]
 use sage_acp_protocol::{access_mode::SessionAccessMode, contract::SageTurnId};
 use sage_acp_protocol::{
-    contract::{
-        ClientIntentId, ProjectionRevision, RequiredText, RuntimeEpoch, SageChatId, SageProjectId,
-    },
+    contract::{ClientIntentId, ProjectionRevision, RuntimeEpoch, SageChatId, SageProjectId},
     intent::{CapabilitySnapshotV1, ExternalId},
     scheduler::{RuntimeOwner, Scheduler},
 };
 #[cfg(feature = "fixture")]
 use sage_acp_store::PrepareTurnCommand;
+#[cfg(test)]
+use sage_acp_store::SessionMutation;
 use sage_acp_store::{
-    AcpStore, ActivateSessionCommand, CompleteActivationCommand, SessionMutation,
-    StartSessionCommand, load_chat_page,
+    AcpStore, ActivateSessionCommand, CompleteActivationCommand, StartSessionCommand,
+    load_chat_page,
 };
 use sage_db::{database::Database, error::SqliteResultExt};
 #[cfg(feature = "fixture")]
@@ -272,7 +272,9 @@ pub(crate) fn mailbox_deadline(clock: &dyn DriverClock, timeout_millis: u64) -> 
 
 pub(crate) struct SeededActivatedSession {
     pub(crate) database: Database,
+    #[cfg(test)]
     pub(crate) project_id: SageProjectId,
+    #[cfg(test)]
     pub(crate) chat_id: SageChatId,
     pub(crate) now_millis: i64,
     pub(crate) publisher: Arc<ProjectionMailbox>,
@@ -281,7 +283,9 @@ pub(crate) struct SeededActivatedSession {
     pub(crate) scheduler: Scheduler,
     #[cfg(test)]
     pub(crate) sessions: SessionCoordinator,
+    #[cfg(test)]
     pub(crate) started: SessionMutation,
+    #[cfg(test)]
     pub(crate) epoch: RuntimeEpoch,
     pub(crate) activation_journal: CoordinatorActivationJournal,
     pub(crate) capabilities: CapabilitySnapshotV1,
@@ -339,17 +343,13 @@ pub(crate) async fn seed_activated_session<S: AcpStore + Send + 'static>(
     let binding_digest = binding_byte.repeat(32);
     let artifact_digest = artifact_byte.repeat(32);
     let started = sessions
-        .start_session(StartSessionCommand {
-            project_id: project_id.clone(),
-            chat_id: chat_id.clone(),
-            expected_projection_revision: initial.projection_revision,
-            client_intent_id: ClientIntentId::parse(start_intent).unwrap(),
-            binding_id: RequiredText::new("binding", binding_name).unwrap(),
-            binding_digest: binding_digest.clone(),
-            harness_version: None,
-            model_id: None,
-            now_millis,
-        })
+        .start_session(
+            StartSessionCommand::for_test(project_id.clone(), chat_id.clone(), binding_name)
+                .revision(initial.projection_revision)
+                .intent_str(start_intent)
+                .digest(binding_digest.clone())
+                .now(now_millis),
+        )
         .await
         .unwrap();
     let epoch = RuntimeEpoch::new(1).unwrap();
@@ -392,7 +392,9 @@ pub(crate) async fn seed_activated_session<S: AcpStore + Send + 'static>(
     };
     SeededActivatedSession {
         database,
+        #[cfg(test)]
         project_id,
+        #[cfg(test)]
         chat_id,
         now_millis,
         publisher,
@@ -401,7 +403,9 @@ pub(crate) async fn seed_activated_session<S: AcpStore + Send + 'static>(
         scheduler,
         #[cfg(test)]
         sessions,
+        #[cfg(test)]
         started,
+        #[cfg(test)]
         epoch,
         activation_journal,
         capabilities,

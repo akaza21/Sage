@@ -300,9 +300,9 @@ mod tests {
     use sage_acp_protocol::{
         contract::{
             ClientIntentId, EntityRevision, ProjectionRevision, RequiredText, RuntimeEpoch,
-            SafeText, SageTurnId,
+            SageTurnId,
         },
-        intent::{BindingId, ExternalId, ModelId},
+        intent::ExternalId,
         lifecycle::SessionState,
     };
     use sage_acp_store::{
@@ -934,17 +934,10 @@ mod tests {
     }
 
     fn start() -> StartSessionCommand {
-        StartSessionCommand {
-            project_id: project("one"),
-            chat_id: chat("one"),
-            expected_projection_revision: ProjectionRevision::ZERO,
-            client_intent_id: ClientIntentId::parse("start-one").unwrap(),
-            binding_id: BindingId::new("binding", "fixture").unwrap(),
-            binding_digest: "a".repeat(64),
-            harness_version: Some(SafeText::new("version", "1").unwrap()),
-            model_id: Some(ModelId::new("model", "fixture").unwrap()),
-            now_millis: 1,
-        }
+        StartSessionCommand::for_test(project("one"), chat("one"), "fixture")
+            .intent_str("start-one")
+            .harness_version("1.0.0")
+            .model("fixture")
     }
 
     fn activate() -> ActivateSessionCommand {

@@ -174,19 +174,6 @@ fn assert_native_activation(
         }
     }
 
-    struct Resources;
-    impl sage_acp_core::ResourceMapper for Resources {
-        fn map_existing(
-            &self,
-            _: &str,
-        ) -> Result<
-            sage_acp_protocol::intent::SafeResourceRef,
-            sage_acp_protocol::intent::UnavailableResourceReason,
-        > {
-            Err(sage_acp_protocol::intent::UnavailableResourceReason::Unsupported)
-        }
-    }
-
     let owner = sage_acp_protocol::scheduler::RuntimeOwner {
         project_id: SageProjectId::parse("fixture-project").unwrap(),
         chat_id: SageChatId::parse("fixture-chat").unwrap(),
@@ -205,7 +192,7 @@ fn assert_native_activation(
     let mut pump = ActivationPump::new(
         runtime,
         Journal(None),
-        Resources,
+        sage_acp_core::test_support::UnsupportedResources,
         ActivationIntent {
             binding_digest: binding.binding_digest(),
             artifact_digest: binding.artifact_digest().into(),

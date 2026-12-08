@@ -367,11 +367,19 @@ fn attached_context_rejects_prior_session_for_both_send_targets_before_dispatch(
         }
         let page = fixture.state.acp.load_chat_page(fixture.owner.project_id.clone(), fixture.owner.chat_id.clone(), None).unwrap();
         let binding = fixture.state.acp.codex_registration().refresh().unwrap();
-        fixture.owner.session_id = sage_acp_store::start_session(&mut fixture.state.database.connection(), sage_acp_store::StartSessionCommand {
-            project_id: fixture.owner.project_id.clone(), chat_id: fixture.owner.chat_id.clone(), expected_projection_revision: page.projection_revision,
-            client_intent_id: ClientIntentId::new(), binding_id: BindingId::new("binding", "codex-app-server").unwrap(),
-            binding_digest: binding.binding_digest_hex().to_owned(), harness_version: None, model_id: None, now_millis: 15,
-        }).unwrap().session_id;
+        fixture.owner.session_id = sage_acp_store::start_session(
+            &mut fixture.state.database.connection(),
+            sage_acp_store::StartSessionCommand::for_test(
+                fixture.owner.project_id.clone(),
+                fixture.owner.chat_id.clone(),
+                "codex-app-server",
+            )
+            .revision(page.projection_revision)
+            .digest(binding.binding_digest_hex())
+            .now(15),
+        )
+        .unwrap()
+        .session_id;
         let (owner, calls) = install_command_host(
             &fixture.state,
             &fixture.owner.project_id,

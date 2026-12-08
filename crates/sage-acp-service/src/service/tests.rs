@@ -15,7 +15,7 @@ use sage_acp_protocol::{
         ClientIntentId, ProjectGeneration, ProjectionRevision, RequiredText, RuntimeEpoch,
         SageAgentSessionId, SageChatId, SageProjectId, SageRootId, SageTurnId,
     },
-    intent::{CapabilitySnapshotV1, ExternalId},
+    intent::ExternalId,
     lifecycle::TurnState,
     scheduler::RuntimeOwner,
 };
@@ -84,21 +84,14 @@ fn admitted_claude_session_starts_and_prepares_activation_without_codex_admissio
                     .resolve("claude-code-sdk")
                     .unwrap(),
                 &BindingProjectRoot::Claude(root_authority),
-                StartSessionCommand {
-                    project_id: project_id.clone(),
-                    chat_id: chat_id.clone(),
-                    expected_projection_revision: revision,
-                    client_intent_id: ClientIntentId::new(),
-                    binding_id: sage_acp_protocol::intent::BindingId::new(
-                        "bindingId",
-                        "claude-code-sdk",
-                    )
-                    .unwrap(),
-                    binding_digest: "forged".into(),
-                    harness_version: None,
-                    model_id: None,
-                    now_millis: sage_core::time::now_millis(),
-                },
+                StartSessionCommand::for_test(
+                    project_id.clone(),
+                    chat_id.clone(),
+                    "claude-code-sdk",
+                )
+                .revision(revision)
+                .digest("forged")
+                .now(sage_core::time::now_millis()),
             )
             .await
             .unwrap();
@@ -170,7 +163,9 @@ fn legacy_claude_acp_sqlite_session_rebinds_cleanly_to_claude_sdk() {
                 .unwrap();
         {
             let connection = database.connection();
-            let capabilities_json = serde_json::to_string(&capabilities()).unwrap();
+            let capabilities_json =
+                serde_json::to_string(&sage_acp_core::test_support::default_capabilities())
+                    .unwrap();
             connection
                 .execute(
                     "INSERT INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,binding_digest,harness_version,model_id,external_session_id,capabilities_json,state,residency,legacy,revision,projection_revision,created_at,updated_at)
@@ -281,42 +276,31 @@ fn admitted_codex_session_start_persists_the_exact_curated_identity() {
         let first = service
             .start_codex_session(
                 &project_root,
-                StartSessionCommand {
-                    project_id: project_id.clone(),
-                    chat_id: chat_id.clone(),
-                    expected_projection_revision: revision,
-                    client_intent_id: client_intent_id.clone(),
-                    binding_id: sage_acp_protocol::intent::BindingId::new(
-                        "bindingId",
-                        "codex-app-server",
-                    )
-                    .unwrap(),
-                    binding_digest: "forged-digest".into(),
-                    harness_version: Some(SafeText::new("version", "forged-version").unwrap()),
-                    model_id: None,
-                    now_millis: sage_core::time::now_millis(),
-                },
+                StartSessionCommand::for_test(
+                    project_id.clone(),
+                    chat_id.clone(),
+                    "codex-app-server",
+                )
+                .revision(revision)
+                .intent(client_intent_id.clone())
+                .digest("forged-digest")
+                .harness_version("forged-version")
+                .now(sage_core::time::now_millis()),
             )
             .await
             .unwrap();
         let duplicate = service
             .start_codex_session(
                 &project_root,
-                StartSessionCommand {
-                    project_id: project_id.clone(),
-                    chat_id: chat_id.clone(),
-                    expected_projection_revision: revision,
-                    client_intent_id,
-                    binding_id: sage_acp_protocol::intent::BindingId::new(
-                        "bindingId",
-                        "codex-app-server",
-                    )
-                    .unwrap(),
-                    binding_digest: "different-forged-digest".into(),
-                    harness_version: None,
-                    model_id: None,
-                    now_millis: sage_core::time::now_millis(),
-                },
+                StartSessionCommand::for_test(
+                    project_id.clone(),
+                    chat_id.clone(),
+                    "codex-app-server",
+                )
+                .revision(revision)
+                .intent(client_intent_id)
+                .digest("different-forged-digest")
+                .now(sage_core::time::now_millis()),
             )
             .await
             .unwrap();
@@ -361,23 +345,11 @@ fn codex_start_rejects_a_model_without_current_scoped_discovery() {
         let result = service
             .start_codex_session(
                 &project_root,
-                StartSessionCommand {
-                    project_id,
-                    chat_id,
-                    expected_projection_revision: revision,
-                    client_intent_id: ClientIntentId::new(),
-                    binding_id: sage_acp_protocol::intent::BindingId::new(
-                        "bindingId",
-                        "codex-app-server",
-                    )
-                    .unwrap(),
-                    binding_digest: "forged".into(),
-                    harness_version: None,
-                    model_id: Some(
-                        sage_acp_protocol::intent::ModelId::new("modelId", "forged-model").unwrap(),
-                    ),
-                    now_millis: sage_core::time::now_millis(),
-                },
+                StartSessionCommand::for_test(project_id, chat_id, "codex-app-server")
+                    .revision(revision)
+                    .digest("forged")
+                    .model("forged-model")
+                    .now(sage_core::time::now_millis()),
             )
             .await;
         assert!(matches!(result, Err(super::CodexSessionError::Intent)));
@@ -482,21 +454,11 @@ fn codex_start_rejects_drift_before_any_durable_write() {
         let result = service
             .start_codex_session(
                 &project_root,
-                StartSessionCommand {
-                    project_id,
-                    chat_id,
-                    expected_projection_revision: revision,
-                    client_intent_id: ClientIntentId::new(),
-                    binding_id: sage_acp_protocol::intent::BindingId::new(
-                        "bindingId",
-                        "codex-app-server",
-                    )
-                    .unwrap(),
-                    binding_digest: "forged".into(),
-                    harness_version: Some(SafeText::new("version", "forged").unwrap()),
-                    model_id: None,
-                    now_millis: sage_core::time::now_millis(),
-                },
+                StartSessionCommand::for_test(project_id, chat_id, "codex-app-server")
+                    .revision(revision)
+                    .digest("forged")
+                    .harness_version("forged")
+                    .now(sage_core::time::now_millis()),
             )
             .await;
 
@@ -874,18 +836,12 @@ fn abort_activation_after_zero_restores_created_cold_and_is_idempotent() {
         let started = service
             .lane_at(0)
             .sessions
-            .start_session(StartSessionCommand {
-                project_id: project_id.clone(),
-                chat_id: chat_id.clone(),
-                expected_projection_revision: revision,
-                client_intent_id: ClientIntentId::new(),
-                binding_id: sage_acp_protocol::intent::BindingId::new("bindingId", "test-abort")
-                    .unwrap(),
-                binding_digest: "11".repeat(32),
-                harness_version: None,
-                model_id: None,
-                now_millis: sage_core::time::now_millis(),
-            })
+            .start_session(
+                StartSessionCommand::for_test(project_id.clone(), chat_id.clone(), "test-abort")
+                    .revision(revision)
+                    .digest("11".repeat(32))
+                    .now(sage_core::time::now_millis()),
+            )
             .await
             .unwrap();
         let owner = RuntimeOwner {
@@ -1014,24 +970,21 @@ fn abort_resume_restores_ready_cold_and_retains_external_identity() {
         let started = service
             .lane_at(0)
             .sessions
-            .start_session(StartSessionCommand {
-                project_id: project_id.clone(),
-                chat_id: chat_id.clone(),
-                expected_projection_revision: service
-                    .load_chat_page(project_id.clone(), chat_id.clone(), None)
-                    .unwrap()
-                    .projection_revision,
-                client_intent_id: ClientIntentId::new(),
-                binding_id: sage_acp_protocol::intent::BindingId::new(
-                    "bindingId",
+            .start_session(
+                StartSessionCommand::for_test(
+                    project_id.clone(),
+                    chat_id.clone(),
                     "test-resume-abort",
                 )
-                .unwrap(),
-                binding_digest: "33".repeat(32),
-                harness_version: None,
-                model_id: None,
-                now_millis: sage_core::time::now_millis(),
-            })
+                .revision(
+                    service
+                        .load_chat_page(project_id.clone(), chat_id.clone(), None)
+                        .unwrap()
+                        .projection_revision,
+                )
+                .digest("33".repeat(32))
+                .now(sage_core::time::now_millis()),
+            )
             .await
             .unwrap();
         let owner_one = RuntimeOwner {
@@ -1040,7 +993,8 @@ fn abort_resume_restores_ready_cold_and_retains_external_identity() {
             session_id: started.session_id.clone(),
             runtime_epoch: RuntimeEpoch::new(1).unwrap(),
         };
-        let capabilities = serde_json::to_string(&capabilities()).unwrap();
+        let capabilities =
+            serde_json::to_string(&sage_acp_core::test_support::default_capabilities()).unwrap();
         let ready = activate_and_park_for_test(
             &service,
             &owner_one,
@@ -1149,18 +1103,10 @@ pub(super) fn codex_start_command(
     chat_id: &SageChatId,
     revision: ProjectionRevision,
 ) -> StartSessionCommand {
-    StartSessionCommand {
-        project_id: project_id.clone(),
-        chat_id: chat_id.clone(),
-        expected_projection_revision: revision,
-        client_intent_id: ClientIntentId::new(),
-        binding_id: sage_acp_protocol::intent::BindingId::new("bindingId", "codex-app-server")
-            .unwrap(),
-        binding_digest: "forged".into(),
-        harness_version: None,
-        model_id: None,
-        now_millis: sage_core::time::now_millis(),
-    }
+    StartSessionCommand::for_test(project_id.clone(), chat_id.clone(), "codex-app-server")
+        .revision(revision)
+        .digest("forged")
+        .now(sage_core::time::now_millis())
 }
 
 #[test]
@@ -1447,17 +1393,17 @@ fn running_turn_terminal_after_project_switch_is_durable_but_cannot_touch_active
         let artifact = "22".repeat(32);
         let started = service
             .lane_at(0).sessions
-            .start_session(StartSessionCommand {
-                project_id: project_a_id.clone(),
-                chat_id: chat_a.clone(),
-                expected_projection_revision: initial_a.projection_revision,
-                client_intent_id: ClientIntentId::parse("intent-switch-start").unwrap(),
-                binding_id: RequiredText::new("binding", "binding-switch").unwrap(),
-                binding_digest: binding.clone(),
-                harness_version: None,
-                model_id: None,
-                now_millis: now + 1,
-            })
+            .start_session(
+                StartSessionCommand::for_test(
+                    project_a_id.clone(),
+                    chat_a.clone(),
+                    "binding-switch",
+                )
+                .revision(initial_a.projection_revision)
+                .intent_str("intent-switch-start")
+                .digest(binding.clone())
+                .now(now + 1),
+            )
             .await
             .unwrap();
         entered.await;
@@ -1486,7 +1432,10 @@ fn running_turn_terminal_after_project_switch_is_durable_but_cannot_touch_active
                 binding_digest: binding.clone(),
                 artifact_digest: artifact,
                 external_session_id: external_session.clone(),
-                capabilities_json: serde_json::to_string(&capabilities()).unwrap(),
+                capabilities_json: serde_json::to_string(
+                &sage_acp_core::test_support::default_capabilities(),
+            )
+            .unwrap(),
                 now_millis: now + 3,
             })
             .await
@@ -1637,8 +1586,4 @@ fn layout(snapshot: &crate::test_support::Bootstrap) -> ProjectLayoutRequest {
         selected_root_id: snapshot.selected_root_id.clone(),
         selected_resource: snapshot.selected_resource.clone(),
     }
-}
-
-fn capabilities() -> CapabilitySnapshotV1 {
-    sage_acp_core::test_support::default_capabilities()
 }

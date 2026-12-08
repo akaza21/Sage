@@ -1,14 +1,12 @@
 use tauri::State;
 
-use super::repository_mutation_ops::{commit_command_error, commit_git_repository_inner};
-#[cfg(test)]
-use super::repository_mutation_ops::{
-    commit_git_repository_inner_with_policy_override, commit_git_repository_inner_with_timeout,
-};
+use super::repository_mutation_common::{GitCommandLabels, command_error, run_validated_root_op};
 use crate::state::AppState;
 use sage_domain::file_operations::{
     GitFileMutationCommandError, GitRepositoryCommitRequest, GitRepositoryCommitResult,
 };
+
+const LABELS: GitCommandLabels<'static> = GitCommandLabels::same("Git commit", "commit");
 
 #[tauri::command]
 pub(crate) async fn commit_git_repository(
@@ -16,9 +14,16 @@ pub(crate) async fn commit_git_repository(
     request: GitRepositoryCommitRequest,
     expected_transition_epoch: u64,
 ) -> Result<GitRepositoryCommitResult, GitFileMutationCommandError> {
-    commit_git_repository_inner(&state, request, expected_transition_epoch)
-        .await
-        .map_err(commit_command_error)
+    run_validated_root_op(
+        &state,
+        request,
+        expected_transition_epoch,
+        &LABELS,
+        |message| sage_git::commit::normalize_message(&message),
+        |ws, message| async move { sage_git::commit::commit_staged(&ws, &message).await },
+    )
+    .await
+    .map_err(|error| command_error(error, sage_git::public_error::commit))
 }
 
 #[cfg(test)]

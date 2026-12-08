@@ -18,10 +18,7 @@ use std::{
 use sage_acp_core::{
     GoalState, NativeRead, NativeRpcIntent, NativeRpcReply, NativeRpcRequest, NativeTurnsPage,
 };
-use sage_acp_protocol::{
-    contract::{ClientIntentId, RequiredText, SafeText},
-    intent::{BindingId, CapabilitySnapshotV1},
-};
+use sage_acp_protocol::contract::{ClientIntentId, RequiredText, SafeText};
 use sage_acp_runtime::{
     HostError, NativeRpcCompletionSink, RuntimeHost, StubEngine, StubRuntimeEngine,
 };
@@ -151,25 +148,17 @@ async fn child_ipc_journey(
         let mut connection = state.database.connection();
         start_session(
             &mut connection,
-            StartSessionCommand {
-                project_id: project_id.clone(),
-                chat_id: chat_id.clone(),
-                expected_projection_revision: revision,
-                client_intent_id: ClientIntentId::parse("child-start").unwrap(),
-                binding_id: BindingId::new(
-                    "binding",
-                    if protocol == STORED_ONLY {
-                        STORED_ONLY
-                    } else {
-                        "sage-simulator"
-                    },
-                )
-                .unwrap(),
-                binding_digest: "a".repeat(64),
-                harness_version: None,
-                model_id: None,
-                now_millis: 1,
-            },
+            StartSessionCommand::for_test(
+                project_id.clone(),
+                chat_id.clone(),
+                if protocol == STORED_ONLY {
+                    STORED_ONLY
+                } else {
+                    "sage-simulator"
+                },
+            )
+            .revision(revision)
+            .intent_str("child-start"),
         )
         .unwrap()
     };
@@ -195,12 +184,11 @@ async fn child_ipc_journey(
             },
         )
         .unwrap();
-        let capabilities = CapabilitySnapshotV1 {
-            protocol_version: RequiredText::new("protocol", protocol).unwrap(),
-            child_transcript_read: true,
-            model_count: 1,
-            ..sage_acp_core::test_support::default_capabilities()
-        };
+        let capabilities_json = sage_acp_core::test_support::capabilities_json_with(|c| {
+            c.protocol_version = RequiredText::new("protocol", protocol).unwrap();
+            c.child_transcript_read = true;
+            c.model_count = 1;
+        });
         complete_activation(
             &mut connection,
             CompleteActivationCommand {
@@ -211,7 +199,7 @@ async fn child_ipc_journey(
                 binding_digest: "a".repeat(64),
                 artifact_digest: "a".repeat(64),
                 external_session_id: ExternalId::new("session", "adapter-session").unwrap(),
-                capabilities_json: serde_json::to_string(&capabilities).unwrap(),
+                capabilities_json,
                 now_millis: 3,
             },
         )

@@ -2,10 +2,10 @@ use std::sync::{Arc, Mutex};
 
 use sage_acp_protocol::{
     contract::{
-        ClientIntentId, EntityRevision, ProjectionRevision, RequiredText, RuntimeEpoch, SafeText,
+        ClientIntentId, EntityRevision, ProjectionRevision, RequiredText, RuntimeEpoch,
         SageAgentSessionId, SageChatId, SageProjectId, SageServerRequestId, SageTurnId,
     },
-    intent::{BindingId, ExternalId, ModelId},
+    intent::ExternalId,
     lifecycle::{DeliveryState, ServerRequestState, SessionState, TurnState},
     permissions::PermissionIntent,
 };
@@ -84,17 +84,12 @@ fn admitted_mutations() -> Vec<StoreMutation> {
     };
     let permission = permission(&project, &chat, &session, &turn, epoch);
     vec![
-        StoreMutation::StartSession(StartSessionCommand {
-            project_id: project.clone(),
-            chat_id: chat.clone(),
-            expected_projection_revision: ProjectionRevision::ZERO,
-            client_intent_id: ClientIntentId::parse("start-one").unwrap(),
-            binding_id: BindingId::new("binding", "fixture").unwrap(),
-            binding_digest: "a".repeat(64),
-            harness_version: Some(SafeText::new("version", "1.0.0").unwrap()),
-            model_id: Some(ModelId::new("model", "fixture").unwrap()),
-            now_millis: 1,
-        }),
+        StoreMutation::StartSession(
+            StartSessionCommand::for_test(project.clone(), chat.clone(), "fixture")
+                .intent_str("start-one")
+                .harness_version("1.0.0")
+                .model("fixture"),
+        ),
         StoreMutation::ActivateSession(ActivateSessionCommand {
             project_id: project.clone(),
             chat_id: chat.clone(),

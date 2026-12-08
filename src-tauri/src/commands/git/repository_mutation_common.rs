@@ -6,8 +6,10 @@ use sage_domain::{
         GitFileMutationCommandError, GitFileMutationError, GitFileMutationErrorKind,
         GitProcessState, GitRepositoryBranchRenameRequest, GitRepositoryCheckoutRequest,
         GitRepositoryCheckoutResult, GitRepositoryCherryPickContinueRequest,
-        GitRepositoryCommitResult, GitRepositoryPullRequest, GitRepositoryRebaseContinueRequest,
-        GitRepositoryRevertContinueRequest, GitRepositorySequenceAbortRequest,
+        GitRepositoryCommitRequest, GitRepositoryCommitResult, GitRepositoryPullRequest,
+        GitRepositoryRebaseContinueRequest, GitRepositoryRemoteTransportRequest,
+        GitRepositoryRemoteTransportResult, GitRepositoryRevertContinueRequest,
+        GitRepositorySequenceAbortRequest,
     },
     repository::ProjectRepositoryStatus,
 };
@@ -19,7 +21,7 @@ use sage_workbench_store::ProjectRegistryStore;
 
 pub(crate) const MAX_GIT_PROJECT_ID_BYTES: usize = 512;
 const MAX_GIT_ROOT_ID_BYTES: usize = 512;
-pub(super) const MAX_GIT_REMOTE_NAME_BYTES: usize = 255;
+const MAX_GIT_REMOTE_NAME_BYTES: usize = 255;
 
 pub(crate) struct GitCommandLabels<'a> {
     pub subject: &'a str,
@@ -29,11 +31,7 @@ pub(crate) struct GitCommandLabels<'a> {
 
 impl<'a> GitCommandLabels<'a> {
     pub(crate) const fn same(name: &'a str, outcome: &'a str) -> Self {
-        Self {
-            subject: name,
-            requested: name,
-            outcome,
-        }
+        Self::new(name, name, outcome)
     }
 
     pub(crate) const fn new(subject: &'a str, requested: &'a str, outcome: &'a str) -> Self {
@@ -68,6 +66,8 @@ macro_rules! impl_root_request {
 
 impl_root_request!(GitRepositoryCheckoutRequest => String, |r| r.branch);
 impl_root_request!(GitRepositoryBranchRenameRequest => (String, String), |r| (r.from, r.to));
+impl_root_request!(GitRepositoryCommitRequest => String, |r| r.message);
+impl_root_request!(GitRepositoryRemoteTransportRequest => String, |r| r.remote);
 impl_root_request!(
     GitRepositoryCherryPickContinueRequest,
     GitRepositoryPullRequest,
@@ -90,29 +90,23 @@ pub(crate) struct AdmittedRootOutcome {
     error: Option<GitFileMutationError>,
 }
 
-impl From<AdmittedRootOutcome> for GitRepositoryCheckoutResult {
-    fn from(outcome: AdmittedRootOutcome) -> Self {
-        Self {
-            project_id: outcome.project_id,
-            root_id: outcome.root_id,
-            transition_epoch: outcome.transition_epoch,
-            repositories: outcome.repositories,
-            error: outcome.error,
-        }
-    }
+macro_rules! impl_outcome_result {
+    ($($res:ty),+ $(,)?) => {
+        $(impl From<AdmittedRootOutcome> for $res {
+            fn from(o: AdmittedRootOutcome) -> Self {
+                Self {
+                    project_id: o.project_id,
+                    root_id: o.root_id,
+                    transition_epoch: o.transition_epoch,
+                    repositories: o.repositories,
+                    error: o.error,
+                }
+            }
+        })+
+    };
 }
 
-impl From<AdmittedRootOutcome> for GitRepositoryCommitResult {
-    fn from(outcome: AdmittedRootOutcome) -> Self {
-        Self {
-            project_id: outcome.project_id,
-            root_id: outcome.root_id,
-            transition_epoch: outcome.transition_epoch,
-            repositories: outcome.repositories,
-            error: outcome.error,
-        }
-    }
-}
+impl_outcome_result!(GitRepositoryCheckoutResult, GitRepositoryCommitResult);
 
 pub(crate) fn check_root_identity(
     project_id: &str,
@@ -198,42 +192,6 @@ pub(crate) async fn admit_root<'a>(
     })
 }
 
-pub(crate) async fn run_on_admitted_root<R, F, Fut>(
-    state: &AppState,
-    project_id: String,
-    root_id: String,
-    expected_transition_epoch: u64,
-    labels: &GitCommandLabels<'_>,
-    operation: F,
-) -> AppResult<R>
-where
-    R: From<AdmittedRootOutcome>,
-    F: FnOnce(Workspace) -> Fut,
-    Fut: Future<Output = AppResult<()>>,
-{
-    check_root_identity(&project_id, &root_id, labels)?;
-    let AdmittedGitRoot {
-        transition_epoch,
-        workspace,
-        repository_roots,
-    } = admit_root(
-        state,
-        &project_id,
-        &root_id,
-        expected_transition_epoch,
-        labels,
-    )
-    .await?;
-    let error = effect_unknown_error(operation(workspace).await, labels)?;
-    Ok(R::from(AdmittedRootOutcome {
-        project_id,
-        root_id,
-        transition_epoch: *transition_epoch,
-        repositories: sage_git::index_status::index_project_status(repository_roots).await,
-        error,
-    }))
-}
-
 pub(crate) fn effect_unknown_error(
     result: AppResult<()>,
     labels: &GitCommandLabels<'_>,
@@ -273,6 +231,45 @@ pub(crate) fn process_state(state: GitContainmentState) -> GitProcessState {
     }
 }
 
+pub(crate) async fn run_validated_root_op<Req, P, R, V, F, Fut>(
+    state: &AppState,
+    request: Req,
+    expected_transition_epoch: u64,
+    labels: &GitCommandLabels<'_>,
+    validate: V,
+    operation: F,
+) -> AppResult<R>
+where
+    Req: AdmittedRootRequest,
+    R: From<AdmittedRootOutcome>,
+    V: FnOnce(Req::Payload) -> AppResult<P>,
+    F: FnOnce(Workspace, P) -> Fut,
+    Fut: Future<Output = AppResult<()>>,
+{
+    let (project_id, root_id, raw) = request.into_root_parts();
+    check_root_identity(&project_id, &root_id, labels)?;
+    let payload = validate(raw)?;
+    let admitted = admit_root(
+        state,
+        &project_id,
+        &root_id,
+        expected_transition_epoch,
+        labels,
+    )
+    .await?;
+    let error = effect_unknown_error(
+        Box::pin(operation(admitted.workspace, payload)).await,
+        labels,
+    )?;
+    Ok(R::from(AdmittedRootOutcome {
+        project_id,
+        root_id,
+        transition_epoch: *admitted.transition_epoch,
+        repositories: sage_git::index_status::index_project_status(admitted.repository_roots).await,
+        error,
+    }))
+}
+
 pub(crate) async fn run_git_root_command<Req, R, F, Fut>(
     state: &AppState,
     request: Req,
@@ -287,17 +284,94 @@ where
     F: FnOnce(Workspace, Req::Payload) -> Fut,
     Fut: Future<Output = AppResult<()>>,
 {
-    let (project_id, root_id, payload) = request.into_root_parts();
-    run_on_admitted_root(
+    run_validated_root_op(
         state,
-        project_id,
-        root_id,
+        request,
         expected_transition_epoch,
         labels,
-        move |workspace| operation(workspace, payload),
+        Ok,
+        operation,
     )
     .await
     .map_err(|error| command_error(error, public_error))
+}
+
+pub(crate) fn checkout_command_error(error: AppError) -> GitFileMutationCommandError {
+    match error {
+        AppError::GitContainment {
+            state: GitContainmentState::PotentiallyRunning,
+            ..
+        } => GitFileMutationCommandError::Containment {
+            process_state: GitProcessState::PotentiallyRunning,
+            message: format!(
+                "A prior Git process may still be changing files in this repository. Restart Sage before retrying. {}",
+                sage_acp_runtime::repository_mutation_guard::LEASE_KEPT
+            ),
+        },
+        other => command_error(other, sage_git::public_error::checkout),
+    }
+}
+
+pub(crate) async fn run_git_remote_transport(
+    state: &AppState,
+    request: GitRepositoryRemoteTransportRequest,
+    expected_transition_epoch: u64,
+    push: bool,
+) -> Result<GitRepositoryRemoteTransportResult, GitFileMutationCommandError> {
+    let labels =
+        GitCommandLabels::same(if push { "Git push" } else { "Git fetch" }, "fetch or push");
+    run_validated_root_op(
+        state,
+        request,
+        expected_transition_epoch,
+        &labels,
+        |remote| {
+            if remote.is_empty() || remote.len() > MAX_GIT_REMOTE_NAME_BYTES {
+                return Err(AppError::InvalidRequest(
+                    "Git fetch and push require an exact listed remote name".into(),
+                ));
+            }
+            Ok(remote)
+        },
+        |ws, remote| async move {
+            if push {
+                sage_git::remote_transport::push_listed_remote(&ws, &remote).await
+            } else {
+                sage_git::remote_transport::fetch_listed_remote(&ws, &remote).await
+            }
+        },
+    )
+    .await
+    .map_err(|error| command_error(error, sage_git::public_error::remote_transport))
+}
+
+pub(crate) async fn run_git_checkout(
+    state: &AppState,
+    request: GitRepositoryCheckoutRequest,
+    expected_transition_epoch: u64,
+    before_checkout: impl Future<Output = ()>,
+) -> AppResult<GitRepositoryCheckoutResult> {
+    let labels = GitCommandLabels::same("Git checkout", "checkout");
+    run_validated_root_op(
+        state,
+        request,
+        expected_transition_epoch,
+        &labels,
+        Ok,
+        |ws, branch| async move {
+            sage_acp_runtime::repository_mutation_guard::with_idle_repository(
+                &state.database,
+                &ws,
+                sage_acp_runtime::repository_mutation_guard::RepositoryOperation::SWITCH_BRANCHES,
+                || async {
+                    before_checkout.await;
+                    sage_git::checkout::checkout_listed_local_branch(&ws, &branch).await
+                },
+            )
+            .await
+        },
+    )
+    .await
 }
 
 pub(crate) fn command_error(

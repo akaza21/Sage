@@ -146,21 +146,16 @@ fn durable_activation_admits_at_most_the_live_tree_limit() {
                 .projection_revision;
             let started = service
                 .session_starts
-                .start_session(StartSessionCommand {
-                    project_id: project_id.clone(),
-                    chat_id: chat_id.clone(),
-                    expected_projection_revision: revision,
-                    client_intent_id: ClientIntentId::new(),
-                    binding_id: sage_acp_protocol::intent::BindingId::new(
-                        "bindingId",
+                .start_session(
+                    StartSessionCommand::for_test(
+                        project_id.clone(),
+                        chat_id.clone(),
                         "test-lanes",
                     )
-                    .unwrap(),
-                    binding_digest: "11".repeat(32),
-                    harness_version: None,
-                    model_id: None,
-                    now_millis: sage_core::time::now_millis(),
-                })
+                    .revision(revision)
+                    .digest("11".repeat(32))
+                    .now(sage_core::time::now_millis()),
+                )
                 .await
                 .unwrap();
             let command = ActivateSessionCommand {

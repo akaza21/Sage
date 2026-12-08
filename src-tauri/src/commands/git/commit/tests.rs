@@ -1,8 +1,68 @@
 use std::{fs, path::Path, time::Duration};
 
+use super::super::repository_mutation_common::{command_error, run_validated_root_op};
 use super::*;
 use crate::state::AppState;
-use sage_core::error::{AppError, GitContainmentState};
+use sage_core::error::{AppError, AppResult, GitContainmentState};
+
+fn commit_command_error(error: AppError) -> GitFileMutationCommandError {
+    command_error(error, sage_git::public_error::commit)
+}
+
+async fn commit_git_repository_inner(
+    state: &AppState,
+    request: GitRepositoryCommitRequest,
+    expected_transition_epoch: u64,
+) -> AppResult<GitRepositoryCommitResult> {
+    commit_git_repository_inner_with_policy_override(
+        state,
+        request,
+        expected_transition_epoch,
+        None,
+    )
+    .await
+}
+
+async fn commit_git_repository_inner_with_timeout(
+    state: &AppState,
+    request: GitRepositoryCommitRequest,
+    expected_transition_epoch: u64,
+    mutation_timeout: Duration,
+) -> AppResult<GitRepositoryCommitResult> {
+    commit_git_repository_inner_with_policy_override(
+        state,
+        request,
+        expected_transition_epoch,
+        Some(sage_git::process::GitProcessPolicy::post_spawn_failure(
+            mutation_timeout,
+        )),
+    )
+    .await
+}
+
+async fn commit_git_repository_inner_with_policy_override(
+    state: &AppState,
+    request: GitRepositoryCommitRequest,
+    expected_transition_epoch: u64,
+    process_policy: Option<sage_git::process::GitProcessPolicy>,
+) -> AppResult<GitRepositoryCommitResult> {
+    run_validated_root_op(
+        state,
+        request,
+        expected_transition_epoch,
+        &LABELS,
+        |message| sage_git::commit::normalize_message(&message),
+        |ws, message| async move {
+            match process_policy {
+                Some(policy) => {
+                    sage_git::commit::commit_staged_with_policy(&ws, &message, policy).await
+                }
+                None => sage_git::commit::commit_staged(&ws, &message).await,
+            }
+        },
+    )
+    .await
+}
 use sage_git::test_fixture::git;
 use sage_workbench_store::ProjectCreateStore;
 use sage_workbench_store::ProjectRegistryStore;

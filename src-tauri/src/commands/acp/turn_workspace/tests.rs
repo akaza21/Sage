@@ -1,6 +1,5 @@
 use super::*;
 use crate::workbench::persistence::store::WorkbenchStore;
-use sage_acp_protocol::{contract::ProjectionRevision, intent::BindingId};
 use sage_acp_store::{StartSessionCommand, start_session};
 use sage_workbench_store::ChatCreateStore;
 use sage_workbench_store::ProjectCreateStore;
@@ -16,17 +15,7 @@ async fn optional_baseline_releases_transition_before_waiting_and_never_blocks_s
     let chat_id = SageChatId::parse(snapshot.active_tab_id.unwrap()).unwrap();
     let session = start_session(
         &mut database.connection(),
-        StartSessionCommand {
-            project_id: project_id.clone(),
-            chat_id,
-            expected_projection_revision: ProjectionRevision::ZERO,
-            client_intent_id: ClientIntentId::new(),
-            binding_id: BindingId::new("binding", "simulator").unwrap(),
-            binding_digest: "a".repeat(64),
-            harness_version: None,
-            model_id: None,
-            now_millis: 1,
-        },
+        StartSessionCommand::for_test(project_id.clone(), chat_id, "simulator"),
     )
     .unwrap();
     let state = AppState::new(database);
@@ -138,17 +127,7 @@ async fn an_archive_during_the_unlocked_capture_fails_the_send_as_stale() {
     let chat_id = SageChatId::parse(chat.clone()).unwrap();
     let session = start_session(
         &mut database.connection(),
-        StartSessionCommand {
-            project_id: project_id.clone(),
-            chat_id,
-            expected_projection_revision: ProjectionRevision::ZERO,
-            client_intent_id: ClientIntentId::new(),
-            binding_id: BindingId::new("binding", "simulator").unwrap(),
-            binding_digest: "a".repeat(64),
-            harness_version: None,
-            model_id: None,
-            now_millis: 1,
-        },
+        StartSessionCommand::for_test(project_id.clone(), chat_id, "simulator"),
     )
     .unwrap();
     let archive = sage_domain::chat::ChatLifecycleRequest {
@@ -237,17 +216,7 @@ fn read_only_and_plan_turns_never_claim_untracked_workspace_edits() {
     let chat_id = SageChatId::parse(snapshot.active_tab_id.unwrap()).unwrap();
     let session = start_session(
         &mut database.connection(),
-        StartSessionCommand {
-            project_id: project_id.clone(),
-            chat_id: chat_id.clone(),
-            expected_projection_revision: ProjectionRevision::ZERO,
-            client_intent_id: ClientIntentId::new(),
-            binding_id: BindingId::new("binding", "simulator").unwrap(),
-            binding_digest: "a".repeat(64),
-            harness_version: None,
-            model_id: None,
-            now_millis: 1,
-        },
+        StartSessionCommand::for_test(project_id.clone(), chat_id.clone(), "simulator"),
     )
     .unwrap();
     let connection = database.connection();
@@ -390,17 +359,7 @@ impl BackgroundTurnFixture {
         let chat_id = SageChatId::parse(snapshot.active_tab_id.unwrap()).unwrap();
         let session = start_session(
             &mut database.connection(),
-            StartSessionCommand {
-                project_id: project_id.clone(),
-                chat_id: chat_id.clone(),
-                expected_projection_revision: ProjectionRevision::ZERO,
-                client_intent_id: ClientIntentId::new(),
-                binding_id: BindingId::new("binding", "simulator").unwrap(),
-                binding_digest: "a".repeat(64),
-                harness_version: None,
-                model_id: None,
-                now_millis: 1,
-            },
+            StartSessionCommand::for_test(project_id.clone(), chat_id.clone(), "simulator"),
         )
         .unwrap();
         Self {

@@ -168,15 +168,12 @@ pub(super) fn migrated_database_with_session(
          UPDATE acp_store_usage SET chat_count=1,session_count=1,turn_count=1 WHERE singleton=1;",
         digest = "07".repeat(32),
         artifact = "d".repeat(64),
-        capabilities = serde_json::to_string(&pending_capabilities()).unwrap(),
+        capabilities = serde_json::to_string(&sage_acp_core::test_support::default_capabilities())
+            .unwrap(),
         turn_state = turn_state,
         delivery_state = if turn_state == "sending" { "completeBytes" } else { "correlated" },
     ))
     .unwrap();
     drop(connection);
     database
-}
-
-fn pending_capabilities() -> CapabilitySnapshotV1 {
-    sage_acp_core::test_support::default_capabilities()
 }
