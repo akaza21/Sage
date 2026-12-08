@@ -58,10 +58,8 @@ pub fn valid_page_context_tab_id(tab_id: &str) -> bool {
 
 pub use annotate::Frame as AnnotateFrame;
 pub use attachment::control::AgentControl;
-#[cfg(windows)]
 pub use attachment::developer::command::DeveloperCommand;
 pub use attachment::popup::AgentAction;
-#[cfg(windows)]
 pub use attachment::resources::developer::DeveloperScope;
 pub use attachment::resources::{DiagnosticOperation, DiagnosticScope};
 pub use attachment::types::MAX_AGENT_TABS_PER_SESSION;
