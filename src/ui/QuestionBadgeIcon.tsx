@@ -14,24 +14,25 @@ export function QuestionBadgeIcon({
       height={size}
       viewBox="0 0 18 18"
       fill="none"
+      stroke="currentColor"
+      strokeWidth="1.35"
+      strokeLinecap="round"
       className={className}
       aria-hidden="true"
     >
-      <path
-        d="M15.1 7.6A6.5 6.5 0 1 1 10.4 2.9"
-        stroke="currentColor"
-        strokeWidth="1.35"
-        strokeLinecap="round"
-      />
+      <path d="M15.1 7.6A6.5 6.5 0 1 1 10.4 2.9" />
       <path
         d="M7.15 7.1a1.85 1.85 0 0 1 3.55.65c0 1.15-1.7 1.45-1.7 2.45"
-        stroke="currentColor"
-        strokeWidth="1.35"
-        strokeLinecap="round"
         strokeLinejoin="round"
       />
-      <circle cx="9" cy="12.6" r="0.8" fill="currentColor" />
-      <circle cx="14.2" cy="3.8" r="2.2" fill="var(--color-accent)" />
+      <circle cx="9" cy="12.6" r="0.8" fill="currentColor" stroke="none" />
+      <circle
+        cx="14.2"
+        cy="3.8"
+        r="2.2"
+        fill="var(--color-accent)"
+        stroke="none"
+      />
     </svg>
   );
 }

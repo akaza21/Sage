@@ -19,10 +19,9 @@ import { pageConversationActions } from "./conversationActionAvailability";
 import { ConversationRequestContext } from "../home/newProjectChat";
 import { PromptPageContext } from "../acp/acpChatPresentationTypes";
 
-const Undo2 = lucideIcon("undo-2", [
-  "M9 14 4 9l5-5",
-  "M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11",
-]);
+const Undo2 = lucideIcon(
+  "undo-2|M9 14 4 9l5-5|M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11",
+);
 
 const ConversationPart = lazyParts<typeof ConversationChunk>(
   () => import("./ConversationActions"),

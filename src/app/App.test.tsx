@@ -408,4 +408,25 @@ describe("App harness selection after bootstrap", () => {
       expect(useWorkbenchStore.getState().selectedModelId).toBe("gpt-x");
     });
   });
+
+  it("keeps phase ready and never renders the launch screen during a project switch", async () => {
+    const view = render(<App />);
+    const phasesSeen: string[] = [];
+    const unsubscribe = useWorkbenchStore.subscribe((state) => {
+      phasesSeen.push(state.phase);
+    });
+    try {
+      await waitFor(() =>
+        expect(view.queryByText("Opening Sage...")).toBeNull(),
+      );
+      useWorkbenchStore.setState({ projectTransitioning: true });
+      expect(view.getByText("Workbench")).toBeInTheDocument();
+      expect(view.queryByText("Opening Sage...")).toBeNull();
+      expect(phasesSeen).not.toContain("booting");
+    } finally {
+      unsubscribe();
+      useWorkbenchStore.setState({ projectTransitioning: false });
+      view.unmount();
+    }
+  });
 });

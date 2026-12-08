@@ -127,7 +127,7 @@ async function cancelDelegatedSubthread(
   }
 }
 
-const SplitIcon = lucideIcon("columns-2", ["M3 3h18v18H3z", "M12 3v18"]);
+const SplitIcon = lucideIcon("columns-2|M3 3h18v18H3z|M12 3v18");
 
 export function SubthreadRailList({
   projectId,

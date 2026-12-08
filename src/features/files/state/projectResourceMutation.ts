@@ -54,21 +54,16 @@ export function projectResourceMutationState(
     state.directoryListings,
     result.source,
   );
+  delete directoryListings[parentKey];
   if (result.resourceConfirmed && result.parentListing) {
-    delete directoryListings[parentKey];
     directoryListings[parentKey] = {
       phase: "ready" as const,
       value: result.parentListing,
     };
-  } else {
-    delete directoryListings[parentKey];
   }
-  const diffs = options.extraDiffTarget
-    ? withoutResourceHierarchy(
-        withoutResourceHierarchy(state.diffs, result.source),
-        options.extraDiffTarget,
-      )
-    : withoutResourceHierarchy(state.diffs, result.source);
+  let diffs = withoutResourceHierarchy(state.diffs, result.source);
+  if (options.extraDiffTarget)
+    diffs = withoutResourceHierarchy(diffs, options.extraDiffTarget);
   const snapshot = result.snapshot;
   const snapshotHasRepositories =
     snapshot !== null &&
@@ -211,14 +206,11 @@ export async function projectResourceMutation<
     await get().flushActiveEditor();
     if (spec.preload) await spec.preload();
     if (!matches()) return false;
-    if (!spec.throwOnOpenBeforePersist && spec.hasOpenResource(get())) {
-      return false;
-    }
+    const hasOpen = spec.hasOpenResource(get());
+    if (!spec.throwOnOpenBeforePersist && hasOpen) return false;
     const currentLayout = currentProjectLayout(get());
     if (spec.throwOnOpenBeforePersist) {
-      if (!currentLayout || spec.hasOpenResource(get())) {
-        throw new Error(spec.openResourceError);
-      }
+      if (!currentLayout || hasOpen) throw new Error(spec.openResourceError);
     } else if (!currentLayout) {
       throw new Error("No active project layout is available.");
     }
@@ -312,7 +304,6 @@ export async function runTrashProjectResource(
     }),
     setError: (message) => ({ resourceTrashError: message }),
     setClearInFlight: () => ({ resourceTrashInFlight: false }),
-    preload: async () => undefined,
     execute: ({
       projectId,
       projectGeneration,

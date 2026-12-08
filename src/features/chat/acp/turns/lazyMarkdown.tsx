@@ -1,10 +1,17 @@
 import type { AgentArtifactOwner } from "../../../../domain/agentArtifact";
-import { LazyModuleBoundary } from "../../../../ui/LazyModuleBoundary";
+import {
+  LazyModuleBoundary,
+  preloadLazyModule,
+} from "../../../../ui/LazyModuleBoundary";
 
 const loadMarkdown = () =>
   import("./ChatMarkdown").then(({ ChatMarkdown }) => ({
     default: ChatMarkdown,
   }));
+
+export function preloadMarkdown(): void {
+  preloadLazyModule(loadMarkdown);
+}
 
 export function renderMarkdown(
   text: string,

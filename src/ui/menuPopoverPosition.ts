@@ -97,12 +97,10 @@ export function menuPopoverPosition(
     };
   }
   // The empty-chat introduction is content to preserve above a dock menu.
-  const home =
-    dock &&
-    origin
-      .closest(".chat-surface")
-      ?.querySelector(".chat-home")
-      ?.getBoundingClientRect();
+  const chatSurface = dock ? origin.closest(".chat-surface") : null;
+  const home = chatSurface
+    ?.querySelector(".chat-home")
+    ?.getBoundingClientRect();
   if (home && home.bottom <= anchor.top)
     topEdge = Math.max(topEdge, home.bottom + gap);
   const roomBelow = window.innerHeight - anchor.bottom - gap - GUTTER;
@@ -116,12 +114,9 @@ export function menuPopoverPosition(
     : anchor.bottom + gap;
   // A composer menu that opens upward clears the changed-files summary above
   // the composer instead of covering it.
-  const edits =
-    dock &&
-    origin
-      .closest(".chat-surface")
-      ?.querySelector(".chat-edit-summary-zone:not(:empty)")
-      ?.getBoundingClientRect();
+  const edits = chatSurface
+    ?.querySelector(".chat-edit-summary-zone:not(:empty)")
+    ?.getBoundingClientRect();
   if (edits && placeAbove && top < edits.bottom)
     top = Math.min(top, edits.top - surface.height - gap);
   return {
@@ -154,13 +149,13 @@ export function inFixedContainingBlock(
     depth += 1, node = node.parentElement
   ) {
     const style = getComputedStyle(node);
-    const set = (value: string | undefined) =>
-      Boolean(value) && value !== "none";
     if (
-      set(style.transform) ||
-      set(style.filter) ||
-      set(style.backdropFilter) ||
-      set(style.perspective) ||
+      [
+        style.transform,
+        style.filter,
+        style.backdropFilter,
+        style.perspective,
+      ].some((v) => v && v !== "none") ||
       /paint|layout|strict|content/.test(style.contain ?? "")
     ) {
       const box = node.getBoundingClientRect();

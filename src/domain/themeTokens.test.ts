@@ -63,7 +63,9 @@ describe("Sage Dark & Sage Light theme tokens and appearance admission", () => {
     );
     expect(css).toContain(':root[data-theme="light"]');
     expect(css).toContain("--term-bright-cyan:");
-    expect(css).toContain("--font-size-count: 11px;");
+    expect(css).toContain(
+      "--font-size-count: calc(var(--font-size-md) - 3px);",
+    );
 
     // Dark contrast checks (neutral charcoal + blue accent)
     expect(contrastRatio("#ffffff", "#111114")).toBeGreaterThanOrEqual(4.5);

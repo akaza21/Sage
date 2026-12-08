@@ -44,10 +44,14 @@ export const createHarnessSlice: StateCreator<
     projectId: string,
     reqGen: number,
     harnessId: string,
-  ) =>
-    matchesProjectIntent(get(), gen, projectId) &&
-    get().harnessRequestGeneration === reqGen &&
-    get().selectedHarnessId === harnessId;
+  ) => {
+    const s = get();
+    return (
+      matchesProjectIntent(s, gen, projectId) &&
+      s.harnessRequestGeneration === reqGen &&
+      s.selectedHarnessId === harnessId
+    );
+  };
 
   const list = async (
     harnessId: string,
@@ -179,15 +183,13 @@ export const createHarnessSlice: StateCreator<
   const changeAccount = accountChange(set, get);
 
   return {
+    ...READY_EMPTY,
     harnesses: [],
     selectedHarnessId: null,
-    models: [],
     selectedModelId: null,
     harnessRequestGeneration: 0,
     harnessDiscoveryPhase: "idle",
-    harnessDiscoveryError: null,
     harnessDiscoveryFailureReason: null,
-    harnessAccount: null,
     harnessAccountReadStartedAt: null,
     pendingHarnessSignIn: null,
     selectHarness: async (harnessId, refresh, preferredModel) => {
@@ -208,13 +210,14 @@ export const createHarnessSlice: StateCreator<
       );
     },
     applyHarnessDiscovery: async (harnesses) => {
-      const previous = get().harnesses.find(
-        (c) => c.id === get().selectedHarnessId,
+      const prev = get();
+      const previous = prev.harnesses.find(
+        (c) => c.id === prev.selectedHarnessId,
       );
       harnesses = [
         ...harnesses,
-        ...get()
-          .harnesses.filter((p) => !harnesses.some((n) => n.id === p.id))
+        ...prev.harnesses
+          .filter((p) => !harnesses.some((n) => n.id === p.id))
           .slice(0, MAX_ATTACHED_CHAT_OWNERSHIP_ENTRIES)
           .map((p): HarnessDefinition => ({
             ...p,
@@ -284,9 +287,10 @@ export const createHarnessSlice: StateCreator<
         await changeAccount(call, "signedIn", pending);
     },
     selectModel: (selectedModelId) => {
+      const s = get();
       if (
-        get().harnessDiscoveryPhase === "ready" &&
-        get().models.some((m) => m.id === selectedModelId)
+        s.harnessDiscoveryPhase === "ready" &&
+        s.models.some((m) => m.id === selectedModelId)
       )
         set({ selectedModelId });
     },

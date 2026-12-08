@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { CircleAlert, LoaderCircle } from "./leanIcons";
+import { useLoadingTrace } from "./LazyModuleBoundary";
 
 export function ResourceStateNotice({
   children,
@@ -12,6 +13,7 @@ export function ResourceStateNotice({
   state: "error" | "idle" | "loading";
   title: string;
 }) {
+  useLoadingTrace(state === "loading", title, "resource-loading");
   const error = state === "error";
   const idle = state === "idle";
   const Icon = error ? CircleAlert : LoaderCircle;

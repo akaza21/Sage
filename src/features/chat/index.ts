@@ -7,6 +7,7 @@ export {
   projectChatEditSummary,
   projectTurnEditSummary,
 } from "./acp/turns/chatEditSummary";
+export { preloadMarkdown } from "./acp/turns/lazyMarkdown";
 export { MermaidFigureBoundary } from "./acp/turns/MermaidFigureBoundary";
 export { currentOrLatestTurn } from "./acp/turns/statusSemantics";
 export { useTurnWorkspaceChanges } from "./acp/turns/turnWorkspaceBridge";

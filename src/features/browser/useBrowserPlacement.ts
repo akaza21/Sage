@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import {
+  isNativePageDragCovered,
   nativePageOverlapped,
   subscribeNativePageLayers,
 } from "../../ui/nativePageLayers";
@@ -76,6 +77,8 @@ export function useBrowserPlacement(
     let frameId = 0;
     let lastPlacement: string | undefined;
     let failed = false;
+    let positionInFlight = false;
+    let pendingPosition: [string, () => Promise<void>] | null = null;
     const setSnapshot = (value: string | null) =>
       setCoverSnapshot((prev) => {
         if (value === null) return prev === null ? prev : null;
@@ -83,13 +86,30 @@ export function useBrowserPlacement(
       });
     const remembered = lastCoverSnapshots.get(tabId);
     if (remembered) setSnapshot(remembered);
+    const applyCover = (snapshot: unknown) => {
+      if (
+        active &&
+        lastPlacement === "covered" &&
+        typeof snapshot === "string" &&
+        COVER_SNAPSHOT_RE.test(snapshot)
+      ) {
+        rememberCoverSnapshot(tabId, snapshot);
+        setSnapshot(snapshot);
+      }
+    };
     const update = (key: string, send: () => Promise<string | null | void>) => {
+      const isHide = key === "hidden" || key === "covered";
+      if (!isHide && positionInFlight) {
+        pendingPosition = [key, send as () => Promise<void>];
+        return;
+      }
       if (lastPlacement === key) return;
+      if (isHide) pendingPosition = null;
+      else positionInFlight = true;
       lastPlacement = key;
-      const queued =
-        key === "hidden" || key === "covered"
-          ? trackHide(tabId, send)
-          : afterPendingHide(tabId, send);
+      const queued = isHide
+        ? trackHide(tabId, send)
+        : afterPendingHide(tabId, send);
       void queued
         .then((result) => {
           if (!active) return;
@@ -97,34 +117,37 @@ export function useBrowserPlacement(
             failed = false;
             onError(null);
           }
-          if (key === "covered") {
-            if (
-              lastPlacement === "covered" &&
-              typeof result === "string" &&
-              COVER_SNAPSHOT_RE.test(result)
-            ) {
-              rememberCoverSnapshot(tabId, result);
-              setSnapshot(result);
-            }
-          } else if (lastPlacement === key) {
-            // Keep the last cover snapshot visible until positionBrowser resolves
-            // so returning to Agent mode never flashes an empty browser frame.
-            setSnapshot(null);
-          }
+          if (key === "covered") applyCover(result);
+          else if (lastPlacement === key && !pendingPosition) setSnapshot(null);
         })
         .catch((cause) => {
           if (lastPlacement === key) lastPlacement = undefined;
           if (!active) return;
           failed = true;
           onError(browserErrorMessage(cause));
+        })
+        .finally(() => {
+          if (isHide) return;
+          positionInFlight = false;
+          const next = pendingPosition;
+          pendingPosition = null;
+          if (
+            active &&
+            next &&
+            lastPlacement !== "hidden" &&
+            lastPlacement !== "covered"
+          )
+            update(next[0], next[1]);
         });
     };
     const place = () => {
       cancelAnimationFrame(frameId);
-      // The page is a native window above Sage's DOM, so it hides while the
-      // centre pane is hidden, and a resize must not show it again.
       if (center?.getAttribute("aria-hidden") === "true" || hiddenRef.current) {
         update("hidden", () => hideBrowser(tabId));
+        return;
+      }
+      if (isNativePageDragCovered()) {
+        update("covered", () => coverBrowser(tabId));
         return;
       }
       frameId = requestAnimationFrame(() => {
@@ -168,18 +191,7 @@ export function useBrowserPlacement(
       place();
     };
     placeRef.current = place;
-    if (liveSnapshotRef) {
-      liveSnapshotRef.current = (snapshot: string) => {
-        if (
-          active &&
-          lastPlacement === "covered" &&
-          COVER_SNAPSHOT_RE.test(snapshot)
-        ) {
-          rememberCoverSnapshot(tabId, snapshot);
-          setSnapshot(snapshot);
-        }
-      };
-    }
+    if (liveSnapshotRef) liveSnapshotRef.current = applyCover;
     watchResolution();
     const observer = new ResizeObserver(place);
     observer.observe(element);

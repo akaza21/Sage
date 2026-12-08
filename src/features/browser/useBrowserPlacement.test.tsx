@@ -7,6 +7,7 @@ import {
   positionBrowser,
 } from "../../ports/nativeBrowserPort";
 import {
+  beginNativePageDragCover,
   nativePageOverlapped,
   useNativePageLayer,
 } from "../../ui/nativePageLayers";
@@ -78,7 +79,7 @@ afterEach(() => {
 });
 
 describe("useBrowserPlacement", () => {
-  it("places the page again when the display scale changes", () => {
+  it("places the page again when the display scale changes", async () => {
     const frame = placeFrame();
     renderHook(() =>
       useBrowserPlacement("browser-1", frame, { current: null }, vi.fn()),
@@ -91,7 +92,7 @@ describe("useBrowserPlacement", () => {
     setDevicePixelRatio(2);
     for (const listener of [...queries[0].listeners]) listener();
 
-    expect(positionBrowser).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(positionBrowser).toHaveBeenCalledTimes(2));
     expect(positionBrowser).toHaveBeenLastCalledWith("browser-1", {
       x: 10,
       y: 20,
@@ -286,5 +287,58 @@ describe("useBrowserPlacement", () => {
     expect(nativePageOverlapped(page)).toBe(true);
     hover.unmount();
     expect(nativePageOverlapped(page)).toBe(false);
+  });
+
+  it("covers browser during splitter drag and re-places once on release while coalescing in-flight positionBrowser calls", async () => {
+    vi.mocked(coverBrowser).mockResolvedValue(
+      "data:image/jpeg;base64,/9j/4AAQ",
+    );
+    let releaseFirstPos!: () => void;
+    vi.mocked(positionBrowser)
+      .mockResolvedValueOnce(undefined)
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            releaseFirstPos = resolve;
+          }),
+      )
+      .mockResolvedValue(undefined);
+    const frame = placeFrame();
+    const surface = { current: null };
+    const onError = vi.fn();
+    const { unmount } = renderHook(() =>
+      useBrowserPlacement("browser-drag", frame, surface, onError),
+    );
+    await waitFor(() => expect(positionBrowser).toHaveBeenCalledTimes(1));
+
+    const endDrag = beginNativePageDragCover();
+    await waitFor(() =>
+      expect(coverBrowser).toHaveBeenCalledWith("browser-drag"),
+    );
+    // Geometry updates during drag must NOT send positionBrowser IPC.
+    frame.current!.getBoundingClientRect = () => new DOMRect(40, 60, 500, 400);
+    window.dispatchEvent(new Event("resize"));
+    await new Promise((r) => setTimeout(r, 25));
+    expect(positionBrowser).toHaveBeenCalledTimes(1);
+
+    // Releasing the drag places the browser once at the final width.
+    endDrag();
+    await waitFor(() => expect(positionBrowser).toHaveBeenCalledTimes(2));
+
+    // While call #2 is still in flight, two rapid resizes coalesce to one trailing call (#3).
+    frame.current!.getBoundingClientRect = () => new DOMRect(40, 60, 520, 400);
+    window.dispatchEvent(new Event("resize"));
+    await new Promise((r) => setTimeout(r, 25));
+    frame.current!.getBoundingClientRect = () => new DOMRect(40, 60, 560, 400);
+    window.dispatchEvent(new Event("resize"));
+    await new Promise((r) => setTimeout(r, 25));
+    expect(positionBrowser).toHaveBeenCalledTimes(2);
+
+    releaseFirstPos();
+    await waitFor(() => expect(positionBrowser).toHaveBeenCalledTimes(3));
+    expect(vi.mocked(positionBrowser).mock.calls[2]?.[1]).toMatchObject({
+      width: 560,
+    });
+    unmount();
   });
 });

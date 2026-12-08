@@ -81,9 +81,12 @@ export function browserPopupAbandon(
   });
 }
 
-export function closeBrowser(tabId: string): Promise<void> {
-  return invokeNative("browser_close", { tabId });
-}
+const tabCmd =
+  <T = void>(cmd: string, extra?: Record<string, unknown>) =>
+  (tabId: string): Promise<T> =>
+    invokeNative(cmd, { tabId, ...extra });
+
+export const closeBrowser = tabCmd("browser_close");
 
 export interface BrowserClearDataResult {
   closedTabIds: string[];
@@ -97,9 +100,8 @@ export interface BrowserClearDataCompletion {
   error: string | null;
 }
 
-export function browserClearData(): Promise<BrowserClearDataResult> {
-  return invokeNative("browser_clear_data");
-}
+export const browserClearData = (): Promise<BrowserClearDataResult> =>
+  invokeNative("browser_clear_data");
 
 export function positionBrowser(
   tabId: string,
@@ -108,14 +110,12 @@ export function positionBrowser(
   return invokeNative("browser_set_bounds", { tabId, ...bounds });
 }
 
-export function hideBrowser(tabId: string): Promise<void> {
-  return invokeNative("browser_hide", { tabId });
-}
+export const hideBrowser = tabCmd("browser_hide");
 
 /** Hides the page while a toolbar popover covers it; Annotate stays on. */
-export function coverBrowser(tabId: string): Promise<string | null | void> {
-  return invokeNative("browser_hide", { tabId, cover: true });
-}
+export const coverBrowser = tabCmd<string | null | void>("browser_hide", {
+  cover: true,
+});
 
 export interface BrowserNavigation {
   tabId: string;
@@ -145,24 +145,16 @@ export interface BrowserDevice {
   scalePercent: number;
 }
 
-export function browserStatus(tabId: string): Promise<BrowserNavigation> {
-  return invokeNative("browser_status", { tabId });
-}
-
-export function browserLiveTabs(): Promise<string[]> {
-  return invokeNative("browser_live_tabs");
-}
-
-export function browserPageContext(
+export const browserStatus = tabCmd<BrowserNavigation>("browser_status");
+export const browserLiveTabs = (): Promise<string[]> =>
+  invokeNative("browser_live_tabs");
+export const browserPageContext = (
   tabId: string,
   expectedRevision: string,
-): Promise<BrowserPageContext> {
-  return invokeNative("browser_page_context", { tabId, expectedRevision });
-}
-
-export function browserNavigate(tabId: string, url: string): Promise<void> {
-  return invokeNative("browser_navigate", { tabId, url });
-}
+): Promise<BrowserPageContext> =>
+  invokeNative("browser_page_context", { tabId, expectedRevision });
+export const browserNavigate = (tabId: string, url: string): Promise<void> =>
+  invokeNative("browser_navigate", { tabId, url });
 
 export type BrowserControlAction =
   | "back"
@@ -233,13 +225,8 @@ export function browserFind(
   return invokeNative("browser_find", { tabId, action, query });
 }
 
-export function browserOpenExternal(tabId: string): Promise<void> {
-  return invokeNative("browser_open_external", { tabId });
-}
-
-export function browserPrint(tabId: string): Promise<void> {
-  return invokeNative("browser_print", { tabId });
-}
+export const browserOpenExternal = tabCmd("browser_open_external");
+export const browserPrint = tabCmd("browser_print");
 
 export interface BrowserUserScreenshot {
   width: number;
@@ -280,11 +267,9 @@ export interface BrowserPermissionSnapshot {
   staleAccess: boolean;
 }
 
-export function browserPermissionStatus(
-  tabId: string,
-): Promise<BrowserPermissionSnapshot> {
-  return invokeNative("browser_permission_status", { tabId });
-}
+export const browserPermissionStatus = tabCmd<BrowserPermissionSnapshot>(
+  "browser_permission_status",
+);
 
 export function browserPermissionResolve(
   tabId: string,

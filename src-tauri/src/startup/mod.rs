@@ -1,30 +1,33 @@
 mod setup;
 mod window;
 
-#[cfg(any(debug_assertions, feature = "diagnostics"))]
 use tracing_subscriber::{Layer, layer::SubscriberExt, util::SubscriberInitExt};
 
-#[cfg(any(debug_assertions, feature = "diagnostics"))]
 fn initialize_tracing() {
-    let sage_targets = tracing_subscriber::filter::filter_fn(is_sage_target);
-    let formatter = tracing_subscriber::fmt::layer()
-        .with_target(false)
-        .with_filter(sage_targets);
-    let _ = tracing_subscriber::registry().with(formatter).try_init();
+    let file_layer = tracing_subscriber::fmt::layer()
+        .with_ansi(false)
+        .with_writer(crate::app_log::make_writer)
+        .with_filter(tracing_subscriber::filter::filter_fn(is_sage_target));
+    #[cfg(any(debug_assertions, feature = "diagnostics"))]
+    {
+        let stderr_layer = tracing_subscriber::fmt::layer()
+            .with_target(false)
+            .with_filter(tracing_subscriber::filter::filter_fn(is_sage_target));
+        let _ = tracing_subscriber::registry()
+            .with(file_layer)
+            .with(stderr_layer)
+            .try_init();
+    }
+    #[cfg(not(any(debug_assertions, feature = "diagnostics")))]
+    {
+        let _ = tracing_subscriber::registry().with(file_layer).try_init();
+    }
 }
 
-#[cfg(any(
-    debug_assertions,
-    feature = "diagnostics",
-    all(test, feature = "acp-fixture")
-))]
 fn is_sage_target(metadata: &tracing::Metadata<'_>) -> bool {
     let target = metadata.target();
-    target.starts_with("sage_")
+    target.starts_with("sage_") || target == "sage"
 }
-
-#[cfg(not(any(debug_assertions, feature = "diagnostics")))]
-fn initialize_tracing() {}
 
 pub(crate) fn share_async_runtime() {
     tauri::async_runtime::set(sage_core::rt::handle().clone());

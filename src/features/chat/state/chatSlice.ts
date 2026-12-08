@@ -8,7 +8,6 @@ import { getWorkbenchPorts } from "../../../ports/workbenchRuntime";
 import { currentProjectLayout } from "../../project";
 import type { WorkbenchState } from "../../../app/storeTypes";
 import {
-  commitIdentityChatResult,
   createChatTransitionContext,
   errorMessage,
   flushBeforeChatMutation,
@@ -28,20 +27,12 @@ export const createChatSlice: StateCreator<
   ChatSlice
 > = (set, get) => {
   const { chat } = getWorkbenchPorts();
-  const { applyProjection, loadAuthoritativeProjection, runChatTransition } =
-    createChatTransitionContext(set, get);
-  const commitIdentity = (
-    failedMessage: string,
-    invoke: Parameters<typeof commitIdentityChatResult>[0]["invoke"],
-  ) =>
-    commitIdentityChatResult({
-      set,
-      get,
-      applyProjection,
-      loadAuthoritativeProjection,
-      failedMessage,
-      invoke,
-    });
+  const {
+    applyProjection,
+    loadAuthoritativeProjection,
+    runChatTransition,
+    commitIdentityChat: commitIdentity,
+  } = createChatTransitionContext(set, get);
 
   return {
     setChatProject: async (targetProjectId, sourceLayout, sourceComposer) => {
@@ -182,12 +173,11 @@ export const createChatSlice: StateCreator<
     openRailChat: async (projectId, chatId) => {
       if (!validId(projectId) || !validId(chatId) || get().projectTransitioning)
         return;
-      if (get().project?.id === projectId) {
-        await get().activateTab(chatId);
-        return;
+      if (get().project?.id !== projectId) {
+        await get().switchProject(projectId);
+        if (get().project?.id !== projectId || get().projectTransitioning)
+          return;
       }
-      await get().switchProject(projectId);
-      if (get().project?.id !== projectId || get().projectTransitioning) return;
       await get().activateTab(chatId);
     },
 

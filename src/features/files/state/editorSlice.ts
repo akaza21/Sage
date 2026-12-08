@@ -71,14 +71,28 @@ export const createEditorSlice: StateCreator<
   const runEditorTransition = async <T>(
     action: "save" | "discard",
     fallback: T,
-    work: (generation: number, projectId: string) => Promise<T>,
+    work: (
+      controller: FileEditorController,
+      match: (resource: ResourceRef) => boolean,
+    ) => Promise<T>,
   ): Promise<T> => {
     const s = get();
     const generation = s.projectGeneration;
     const projectId = s.project?.id;
     if (!projectId || s.projectTransitioning) return fallback;
     try {
-      return await work(generation, projectId);
+      const controller = await loadEditorController();
+      return await enqueueEditorOperation(async () => {
+        const cur = get();
+        if (
+          cur.projectTransitioning ||
+          !matchesProjectIntent(cur, generation, projectId)
+        )
+          return fallback;
+        return work(controller, (resource) =>
+          activeFileMatches(generation, projectId, resource),
+        );
+      });
     } catch (error) {
       if (matchesProjectIntent(get(), generation, projectId))
         await reportFailure(error, action);
@@ -202,58 +216,40 @@ export const createEditorSlice: StateCreator<
         await ctrl.flush(editorState);
       }),
 
-    saveActiveEditor: () =>
-      runEditorTransition("save", false, async (generation, projectId) => {
-        const editorController = await loadEditorController();
-        const savedResource = await enqueueEditorOperation(async () => {
-          const s = get();
-          if (
-            s.projectTransitioning ||
-            !matchesProjectIntent(s, generation, projectId)
-          ) {
-            return null;
-          }
-          const result = await editorController.save(editorState, (resource) =>
-            activeFileMatches(generation, projectId, resource),
-          );
+    saveActiveEditor: async () => {
+      const savedResource = await runEditorTransition(
+        "save",
+        null as ResourceRef | null,
+        async (controller, match) => {
+          const result = await controller.save(editorState, match);
           return result && result.outcome !== "conflict"
             ? result.document.resource
             : null;
-        });
-        if (!savedResource) return false;
-        const parent = parentResource(savedResource);
-        set((state) => {
-          const directoryListings = { ...state.directoryListings };
-          const diffs = { ...state.diffs };
-          delete directoryListings[resourceKey(parent)];
-          delete diffs[resourceKey(savedResource)];
-          return { directoryListings, diffs };
-        });
-        const s = get();
-        // Return immediately after the disk write; Git status & directory
-        // listing refresh in the background so Ctrl+S stays < 30 ms.
-        void s.refreshRepository();
-        void s.loadDirectory(parent);
-        return true;
-      }),
+        },
+      );
+      if (!savedResource) return false;
+      const parent = parentResource(savedResource);
+      set((state) => {
+        const directoryListings = { ...state.directoryListings };
+        const diffs = { ...state.diffs };
+        delete directoryListings[resourceKey(parent)];
+        delete diffs[resourceKey(savedResource)];
+        return { directoryListings, diffs };
+      });
+      const s = get();
+      // Return immediately after the disk write; Git status & directory
+      // listing refresh in the background so Ctrl+S stays < 30 ms.
+      void s.refreshRepository();
+      void s.loadDirectory(parent);
+      return true;
+    },
 
     discardActiveEditor: () =>
-      runEditorTransition("discard", false, async (generation, projectId) => {
-        const editorController = await loadEditorController();
-        return enqueueEditorOperation(async () => {
-          const s = get();
-          if (
-            s.projectTransitioning ||
-            !matchesProjectIntent(s, generation, projectId)
-          ) {
-            return false;
-          }
-          const document = await editorController.discard(
-            editorState,
-            (resource) => activeFileMatches(generation, projectId, resource),
-          );
-          return document !== null;
-        });
-      }),
+      runEditorTransition(
+        "discard",
+        false,
+        async (controller, match) =>
+          (await controller.discard(editorState, match)) !== null,
+      ),
   };
 };

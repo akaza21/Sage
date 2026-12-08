@@ -9,6 +9,7 @@ macro_rules! app_commands {
             crate::user_terminal::ipc::terminal_read,
             crate::user_terminal::ipc::terminal_close,
             crate::launch_trace::mark_frontend_launch_milestone,
+            crate::app_log::record_loading_trace,
             crate::notifications::get_notification_preference,
             crate::notifications::set_notification_preference,
             crate::notifications::begin_notification_visibility,

@@ -3,10 +3,7 @@ import { Maximize2, Target } from "../../../ui/leanIconNodesLazy";
 
 import { lucideIcon } from "../../../ui/leanIconCore";
 
-const Pause = /* @__PURE__ */ lucideIcon("pause", [
-  ["rect", { x: "14", y: "3", width: "5", height: "18", rx: "1" }],
-  ["rect", { x: "5", y: "3", width: "5", height: "18", rx: "1" }],
-]);
+const Pause = /* @__PURE__ */ lucideIcon("pause|x:14,3,5,18,1|x:5,3,5,18,1");
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   AcpGoalCapabilities,

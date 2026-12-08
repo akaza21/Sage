@@ -10,6 +10,7 @@ import {
 } from "react";
 import { consumeEscape, useDismissOnOutsidePointer } from "./browserPopover";
 import { useNativePageLayer } from "../../ui/nativePageLayers";
+import { TracedFallback } from "../../ui/LazyModuleBoundary";
 import {
   activeDownloadProgress,
   isActiveDownload,
@@ -86,7 +87,7 @@ export function BrowserDownloadsControl({
           aria-label="Downloads"
           tabIndex={-1}
         >
-          <Suspense fallback={<p role="status">Loading downloads…</p>}>
+          <Suspense fallback={<TracedFallback surface="downloads" />}>
             <BrowserDownloadsPanel tabId={tabId} downloads={downloads} />
           </Suspense>
         </div>

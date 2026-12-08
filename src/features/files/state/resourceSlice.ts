@@ -161,16 +161,18 @@ export const createResourceSlice: StateCreator<
       const key = resourceKey(resource);
       const expanded = !s.expandedDirectories[key];
       set((state) => {
-        let next = { ...state.expandedDirectories };
-        if (expanded) {
-          next = boundedExpandedUpdate(next, [key], MAX_CACHED_DIRECTORIES);
-        } else if (state.directoryListings[key]?.phase === "loading") {
-          delete next[key];
+        const next = expanded
+          ? boundedExpandedUpdate(
+              { ...state.expandedDirectories },
+              [key],
+              MAX_CACHED_DIRECTORIES,
+            )
+          : { ...state.expandedDirectories };
+        if (!expanded) delete next[key];
+        if (!expanded && state.directoryListings[key]?.phase === "loading") {
           const directoryListings = { ...state.directoryListings };
           delete directoryListings[key];
           return { expandedDirectories: next, directoryListings };
-        } else {
-          delete next[key];
         }
         return { expandedDirectories: next };
       });

@@ -12,6 +12,7 @@ import {
   useChatEffortDraft,
 } from "../state/chatEffortDraft";
 import { useSessionAccessModeStore } from "../../../shared/state/sessionAccessModeStore";
+import { formatEffortLabel } from "../../../domain/text";
 import { ChatAccessView } from "./ChatAccessView";
 import type {
   AccessView,
@@ -149,7 +150,7 @@ export function DraftEffortControl({
         currentValue: current,
         options: values.map((value) => ({
           value,
-          name: value === "xhigh" ? "Extra" : value,
+          name: formatEffortLabel(value),
         })),
       }}
       onSetOption={async (_, value) => {

@@ -207,10 +207,14 @@ export function startRepositoryAutoRefresh(
       if (stampTimer !== null) scheduleStamp(STAMP_INTERVAL_MS);
     }
   });
-  document.addEventListener("visibilitychange", onVisibility);
-  window.addEventListener("focus", onFocus);
-  window.addEventListener("pagehide", onPageHide);
-  window.addEventListener("pageshow", onPageShow);
+  const events: [EventTarget, string, () => void][] = [
+    [document, "visibilitychange", onVisibility],
+    [window, "focus", onFocus],
+    [window, "pagehide", onPageHide],
+    [window, "pageshow", onPageShow],
+  ];
+  for (const [target, name, handler] of events)
+    target.addEventListener(name, handler);
   if (visible()) {
     void checkStamp();
     schedulePoll();
@@ -220,9 +224,7 @@ export function startRepositoryAutoRefresh(
     stopped = true;
     pause();
     stopNotices();
-    document.removeEventListener("visibilitychange", onVisibility);
-    window.removeEventListener("focus", onFocus);
-    window.removeEventListener("pagehide", onPageHide);
-    window.removeEventListener("pageshow", onPageShow);
+    for (const [target, name, handler] of events)
+      target.removeEventListener(name, handler);
   };
 }

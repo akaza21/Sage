@@ -1,6 +1,9 @@
 import { Activity, type CSSProperties, type ReactNode } from "react";
 import { ExplorerReleasesOpenFiles } from "../shared/state/workbenchSlots";
-import { LazyModuleBoundary } from "../ui/LazyModuleBoundary";
+import {
+  LazyModuleBoundary,
+  preloadLazyModule,
+} from "../ui/LazyModuleBoundary";
 import { RightSidebar } from "./chrome/RightSidebar";
 import type { TabStripProps } from "./tabs/TabStrip";
 import {
@@ -13,6 +16,11 @@ import { EDITOR_CANVAS_KINDS } from "../shared/state/workbenchWindowMode";
 const loadEditorCanvas = () => import("./ActiveEditorCanvas");
 // The Editor's tab strip stays off the Agent startup path.
 const loadTabStrip = () => import("./tabs/TabStrip");
+
+export function preloadEditorBody(): void {
+  preloadLazyModule(loadEditorCanvas);
+  preloadLazyModule(loadTabStrip);
+}
 
 function editorGridColumns(sidebarOpen: boolean, width: number): string {
   return `${sidebarOpen ? `${width + EDITOR_ACTIVITY_BAR_WIDTH}px 8px` : `${EDITOR_ACTIVITY_BAR_WIDTH}px 0`} minmax(0, 1fr)`;

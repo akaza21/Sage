@@ -84,11 +84,10 @@ export default function ClosedBrowserSurface({ tab }: { tab: WorkbenchTab }) {
   return (
     <section
       aria-label="Browser page"
+      aria-busy={restoring && !error ? true : undefined}
       className="browser-surface browser-surface--closed"
     >
-      {restoring && !error ? (
-        <p role="status">Restoring browser tab…</p>
-      ) : (
+      {restoring && !error ? null : (
         <>
           <p>This browser tab could not be restored automatically.</p>
           {error && <p role="alert">{error}</p>}

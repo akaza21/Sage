@@ -20,7 +20,10 @@ import { usePendingRepositoryChangesCount } from "../state/selectors";
 import { formatKeymapChords, keymapBinding } from "../../domain/keymapRegistry";
 import { usesMetaModifier } from "../../ui/shortcutLabel";
 import { renderRegisteredTool } from "../surfaceRegistry";
-import { registerWorkbenchSurfaces } from "../registeredSurfaces";
+import {
+  preloadToolSurface,
+  registerWorkbenchSurfaces,
+} from "../registeredSurfaces";
 
 registerWorkbenchSurfaces();
 
@@ -142,6 +145,7 @@ export function RightSidebar({ compact }: { compact: boolean }) {
           id === "sourceControl" && changesBadge > 0
             ? `${label} (${changesBadge} pending)`
             : label;
+        const warm = () => preloadToolSurface(id);
         return (
           <button
             className={`activity-rail__button ${
@@ -158,6 +162,8 @@ export function RightSidebar({ compact }: { compact: boolean }) {
             aria-expanded={compact ? active : undefined}
             aria-pressed={compact ? undefined : active}
             data-tooltip={label}
+            onPointerEnter={warm}
+            onFocus={warm}
             onClick={() => selectView(id)}
           >
             <Icon size={18} aria-hidden="true" />

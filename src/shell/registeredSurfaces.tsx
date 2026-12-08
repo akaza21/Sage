@@ -1,5 +1,3 @@
-import { useState } from "react";
-
 import type { WorkbenchTab } from "../domain/chat";
 import { loadBrowserSurface as loadBrowserSurfaceModule } from "../features/browser";
 import { loadChatSurface as loadChatSurfaceModule } from "../features/chat";
@@ -11,20 +9,18 @@ import {
 import { loadOutlineSurface as loadOutlineSurfaceModule } from "../features/outline";
 import { loadPreviewSurface as loadPreviewSurfaceModule } from "../features/preview";
 import { loadSearchSurface } from "../features/search";
-import { LazyModuleBoundary } from "../ui/LazyModuleBoundary";
+import {
+  LazyModuleBoundary,
+  preloadLazyModule,
+} from "../ui/LazyModuleBoundary";
+import type { SidebarView } from "../app/storeTypes";
 import {
   registerCanvasSurface,
   registerToolSurface,
   type CanvasSurfaceOptions,
 } from "./surfaceRegistry";
 
-// Explorer stays out of the startup bundle, which the Agent window shares.
-let explorerModule: { default: React.ComponentType } | null = null;
-const loadExplorerSurface = () =>
-  loadExplorerSurfaceModule().then((module) => {
-    explorerModule = module;
-    return module;
-  });
+const loadExplorerSurface = () => loadExplorerSurfaceModule();
 const loadChatSurface = () =>
   loadChatSurfaceModule().then(({ ChatSurface }) => ({
     default: ChatSurface,
@@ -97,56 +93,43 @@ function ChatCanvas({ tab }: { tab: WorkbenchTab }) {
   );
 }
 
-function ExplorerToolSurface() {
-  // Chosen once per mount, so Explorer never remounts (losing an open menu or
-  // dialog) when its module arrives while the fallback is showing.
-  const [loaded] = useState(() => explorerModule);
-  return loaded ? (
-    <loaded.default />
-  ) : (
-    <LazyToolSurface label="Explorer" load={loadExplorerSurface} />
-  );
-}
+const TOOL_LOADERS: Record<
+  SidebarView,
+  () => Promise<{ default: React.ComponentType }>
+> = {
+  explorer: loadExplorerSurface,
+  search: loadSearchSurface,
+  sourceControl: loadSourceControlView,
+  preview: loadPreviewSurface,
+  outline: loadOutlineSurface,
+};
+
+export const preloadToolSurface = (view: SidebarView) =>
+  preloadLazyModule(TOOL_LOADERS[view]);
 
 let registered = false;
 
 export function registerWorkbenchSurfaces(): void {
   if (registered) return;
   registerCanvasSurface("chat", ChatCanvas);
-  registerCanvasSurface("diff", ({ tab, readOnly, hostHeader }) => (
-    <LazyCanvasSurface
-      tab={tab}
-      readOnly={readOnly}
-      hostHeader={hostHeader}
-      label="Diff"
-      load={loadDiffSurface}
-    />
-  ));
-  registerCanvasSurface("file", ({ tab, readOnly, hostHeader }) => (
-    <LazyCanvasSurface
-      tab={tab}
-      readOnly={readOnly}
-      hostHeader={hostHeader}
-      label="File"
-      load={loadFileSurface}
-    />
-  ));
-  registerCanvasSurface("browser", ({ tab }) => (
-    <LazyCanvasSurface tab={tab} label="Browser" load={loadBrowserSurface} />
-  ));
+  for (const [kind, label, load] of [
+    ["diff", "Diff", loadDiffSurface],
+    ["file", "File", loadFileSurface],
+    ["browser", "Browser", loadBrowserSurface],
+  ] as const)
+    registerCanvasSurface(kind, (props) => (
+      <LazyCanvasSurface {...props} label={label} load={load} />
+    ));
   void loadExplorerSurface().catch(() => undefined);
-  registerToolSurface("explorer", ExplorerToolSurface);
-  registerToolSurface("search", () => (
-    <LazyToolSurface label="Search" load={loadSearchSurface} />
-  ));
-  registerToolSurface("sourceControl", () => (
-    <LazyToolSurface label="Source Control" load={loadSourceControlView} />
-  ));
-  registerToolSurface("preview", () => (
-    <LazyToolSurface label="Preview" load={loadPreviewSurface} />
-  ));
-  registerToolSurface("outline", () => (
-    <LazyToolSurface label="Outline" load={loadOutlineSurface} />
-  ));
+  for (const [id, label] of [
+    ["explorer", "Explorer"],
+    ["search", "Search"],
+    ["sourceControl", "Source Control"],
+    ["preview", "Preview"],
+    ["outline", "Outline"],
+  ] as const)
+    registerToolSurface(id, () => (
+      <LazyToolSurface label={label} load={TOOL_LOADERS[id]} />
+    ));
   registered = true;
 }

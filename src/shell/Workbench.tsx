@@ -1,6 +1,7 @@
 import {
   dispatchToggleSidebar,
   usePendingCloseTabId,
+  useProjectTransitioning,
   useSidebarOpen,
 } from "../app/workbenchReads";
 import {
@@ -27,7 +28,10 @@ import {
   useRetainedElement,
   whenIdle,
 } from "../ui/useRetainedElement";
-import { LazyModuleBoundary } from "../ui/LazyModuleBoundary";
+import {
+  LazyModuleBoundary,
+  preloadLazyModule,
+} from "../ui/LazyModuleBoundary";
 import "./agent/harness-browser-mode.css";
 import { registerWorkbenchSurfaces } from "./registeredSurfaces";
 import { registerShellWorkbenchSlots } from "./registerShellWorkbenchSlots";
@@ -50,7 +54,7 @@ import {
   writeWorkbenchLayout,
 } from "./workbenchLayoutStorage";
 import { EDITOR_ACTIVITY_BAR_WIDTH } from "./workbenchSidebarResize";
-import { WorkbenchEditorBody } from "./WorkbenchEditorBody";
+import { WorkbenchEditorBody, preloadEditorBody } from "./WorkbenchEditorBody";
 import {
   DEFAULT_WORKBENCH_WINDOW_MODE,
   isCompactDrawerOpen,
@@ -67,7 +71,10 @@ const loadAgentWorkbenchBody = () => import("./agent/AgentWorkbenchBody");
 const loadRailStatus = () => import("./navigation/useAgentRailStatus");
 const loadDirtyTabDialog = () => import("./tabs/DirtyTabDialog");
 const loadTerminalDock = () => import("./terminal/TerminalDockShell");
-const loadAgentSettings = () => loadAgentSettingsSurface();
+const preloadWindowMode = (next: WorkbenchWindowMode) =>
+  next === "editor"
+    ? preloadEditorBody()
+    : preloadLazyModule(loadAgentWorkbenchBody);
 
 const workbenchGeometryStyle = {
   "--editor-activity-width": `${EDITOR_ACTIVITY_BAR_WIDTH}px`,
@@ -79,6 +86,7 @@ export function Workbench() {
     (state) => state.page !== null,
   );
   const sidebarOpen = useSidebarOpen();
+  const projectTransitioning = useProjectTransitioning();
   const pendingClose = usePendingCloseTabId();
   const hasEditorTabs = useHasEditorTabs();
   const compact = useCompactWorkbenchLayout();
@@ -92,10 +100,7 @@ export function Workbench() {
   const [agentArtifactExpanded, changeAgentArtifact] = useState(false);
   const [artifactMaximized, setArtifactMaximized] = useState(false);
   if (!agentArtifactExpanded && artifactMaximized) setArtifactMaximized(false);
-  const rightPaneStateRef = useRef({
-    expanded: agentArtifactExpanded,
-    maximized: artifactMaximized,
-  });
+  const rightPaneStateRef = useRef({ expanded: false, maximized: false });
   useEffect(() => {
     rightPaneStateRef.current = {
       expanded: agentArtifactExpanded,
@@ -159,7 +164,10 @@ export function Workbench() {
   const resourceModal = agentVisible && agentLayout.artifactModal;
   const terminal = useTerminalDock(resourceModal);
   const [terminalVisited, setTerminalVisited] = useState(false);
-  if (terminal.visible && !terminalVisited) setTerminalVisited(true);
+  if (terminal.visible && !terminalVisited) {
+    setTerminalVisited(true);
+    preloadLazyModule(loadTerminalDock);
+  }
   const [editorToolRailWidth, setEditorToolRailWidth] = useState(
     initialLayout.editorToolRailWidth,
   );
@@ -167,12 +175,12 @@ export function Workbench() {
     void useEditorSettingsStore.getState().restore();
     void useSessionAccessModeStore.getState().restore();
     void useUiAppearanceStore.getState().restore();
+    return whenIdle(() => {
+      void import("../ui/tooltips").catch(() => {});
+      preloadLazyModule(loadTerminalDock);
+      preloadLazyModule(loadAgentSettingsSurface);
+    });
   }, []);
-  // The shared tooltip is not needed to paint the first frame.
-  useEffect(
-    () => whenIdle(() => void import("../ui/tooltips").catch(() => {})),
-    [],
-  );
   useWorkbenchKeys({
     resourceModal,
     windowMode,
@@ -205,19 +213,28 @@ export function Workbench() {
     useRetainedElement<HTMLDivElement>();
   const [editorTerminalContainer, editorTerminalSlotRef] =
     useRetainedElement<HTMLDivElement>();
-  const agentTerminalDockSlot = useMemo(
+  const editorToolMode = compact ? "overlay" : "docked";
+  const drawerOpen = isCompactDrawerOpen(compact, sidebarOpen, windowMode);
+  const terminalVisible =
+    terminal.visible &&
+    documentVisible &&
+    !agentSettingsPage &&
+    (windowMode === "agent" ? agentCenterVisible : !drawerOpen);
+  const dockSlotClass = `center-region__dock${terminalVisible ? " center-region__dock--open" : ""}`;
+  const [agentTerminalDockSlot, editorTerminalDockSlot] = useMemo(
     () =>
-      terminalVisited ? (
-        <div className="center-region__dock" ref={agentTerminalSlotRef} />
-      ) : null,
-    [terminalVisited, agentTerminalSlotRef],
-  );
-  const editorTerminalDockSlot = useMemo(
-    () =>
-      terminalVisited ? (
-        <div className="center-region__dock" ref={editorTerminalSlotRef} />
-      ) : null,
-    [terminalVisited, editorTerminalSlotRef],
+      terminalVisited
+        ? [
+            <div className={dockSlotClass} ref={agentTerminalSlotRef} />,
+            <div className={dockSlotClass} ref={editorTerminalSlotRef} />,
+          ]
+        : [null, null],
+    [
+      terminalVisited,
+      dockSlotClass,
+      agentTerminalSlotRef,
+      editorTerminalSlotRef,
+    ],
   );
   const terminalContainer =
     windowMode === "agent" ? agentTerminalContainer : editorTerminalContainer;
@@ -237,15 +254,15 @@ export function Workbench() {
       onArtifactMaximizedChange: setArtifactMaximized,
       artifactExpanded: agentArtifactExpanded,
       onArtifactExpandedChange: changeAgentArtifact,
-      onAgentLeftRailWidthChange: (width: number) =>
-        changeAgentSidebarWidth("left", width),
-      onAgentLeftRailWidthPreview: (width: number, splitter: HTMLDivElement) =>
-        previewAgentSidebarWidth("left", width, splitter.parentElement),
+      onAgentLeftRailWidthChange: (w: number) =>
+        changeAgentSidebarWidth("left", w),
+      onAgentLeftRailWidthPreview: (w: number, el: HTMLDivElement) =>
+        previewAgentSidebarWidth("left", w, el.parentElement),
       onOpenTerminal: terminal.open,
-      onAgentArtifactWidthChange: (width: number) =>
-        changeAgentSidebarWidth("artifact", width),
-      onAgentArtifactWidthPreview: (width: number, splitter: HTMLDivElement) =>
-        previewAgentSidebarWidth("artifact", width, splitter.parentElement),
+      onAgentArtifactWidthChange: (w: number) =>
+        changeAgentSidebarWidth("artifact", w),
+      onAgentArtifactWidthPreview: (w: number, el: HTMLDivElement) =>
+        previewAgentSidebarWidth("artifact", w, el.parentElement),
       onEnterEditor: enterEditor,
     }),
     [
@@ -264,21 +281,22 @@ export function Workbench() {
       agentTerminalDockSlot,
     ],
   );
-  const editorToolMode = compact ? "overlay" : "docked";
-  const drawerOpen = isCompactDrawerOpen(compact, sidebarOpen, windowMode);
-  const terminalVisible =
-    terminal.visible &&
-    documentVisible &&
-    !agentSettingsPage &&
-    (windowMode === "agent" ? agentCenterVisible : !drawerOpen);
   return (
     <main
       className={`workbench workbench--${windowMode}${compact ? " workbench--compact" : ""}${agentLayout.navigationCollapsed ? " workbench--navigation-collapsed" : ""}`}
       style={workbenchGeometryStyle}
     >
+      {projectTransitioning && (
+        <div
+          className="workbench__transition-bar"
+          role="progressbar"
+          aria-label="Switching project"
+        />
+      )}
       <TitleBar
         mode={windowMode}
         onModeChange={setWindowMode}
+        onPreloadMode={preloadWindowMode}
         inert={resourceModal}
         agentNavigationCollapsed={!agentNavigationShown}
         onToggleAgentNavigation={toggleAgentNavigation}
@@ -286,7 +304,7 @@ export function Workbench() {
         artifactSlotRef={artifactToggleRef}
         notices={<WorkbenchNotices />}
       />
-      {isTauriRuntime() ? (
+      {isTauriRuntime() && (
         <LazyModuleBoundary
           label="Chat status"
           load={loadRailStatus}
@@ -295,12 +313,12 @@ export function Workbench() {
             <Observer visible={agentVisible && agentNavigationShown} />
           )}
         />
-      ) : null}
+      )}
       <AgentCenterKeeper
         windowMode={agentSettingsPage ? "editor" : windowMode}
       />
       <EditorContinuityKeeper windowMode={windowMode} />
-      {agentVisited ? (
+      {agentVisited && (
         <LazyModuleBoundary
           label="Agent workspace"
           load={loadAgentWorkbenchBody}
@@ -314,17 +332,17 @@ export function Workbench() {
             </AgentChatToolbarContext>
           )}
         />
-      ) : null}
-      {agentSettingsPage ? (
+      )}
+      {agentSettingsPage && (
         <LazyModuleBoundary
           label="Agent settings"
-          load={loadAgentSettings}
+          load={loadAgentSettingsSurface}
           render={(AgentSettingsSurface) => (
             <AgentSettingsSurface chatRuntimeOwned={agentVisited} />
           )}
         />
-      ) : null}
-      {windowMode === "editor" && !agentSettingsPage ? (
+      )}
+      {windowMode === "editor" && !agentSettingsPage && (
         <WorkbenchEditorBody
           compact={compact}
           documentVisible={documentVisible}
@@ -337,19 +355,20 @@ export function Workbench() {
           onOpenAgent={() => setWindowMode("agent")}
           terminalDockSlot={editorTerminalDockSlot}
         />
-      ) : null}
-      {(windowMode === "editor" || quickOpenOpen) && !agentSettingsPage ? (
+      )}
+      {(windowMode === "editor" || quickOpenOpen) && !agentSettingsPage && (
         <LazyModuleBoundary
           label="Quick Open controller"
           load={loadQuickOpenHost}
           fallback={null}
           render={(QuickOpenHost) => <QuickOpenHost windowMode={windowMode} />}
         />
-      ) : null}
-      {terminalVisited ? (
+      )}
+      {terminalVisited && (
         <LazyModuleBoundary
           label="Terminal"
           load={loadTerminalDock}
+          fallback={null}
           render={(TerminalDock) => (
             <TerminalDock
               container={terminalContainer}
@@ -362,7 +381,7 @@ export function Workbench() {
             />
           )}
         />
-      ) : null}
+      )}
       {windowMode === "editor" && (
         <StatusBar terminalControls={terminal.controls} />
       )}

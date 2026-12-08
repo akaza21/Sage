@@ -388,6 +388,26 @@ describe("workbench resource and project navigation", () => {
     );
   });
 
+  it("keeps phase ready across a project switch and never enters booting", async () => {
+    const harness = savedHarness("1.0.0");
+    restoreSwitchInto(harness, "saved-model");
+    const phases: string[] = [];
+    const transitioning: boolean[] = [];
+    const unsubscribe = useWorkbenchStore.subscribe((state) => {
+      phases.push(state.phase);
+      transitioning.push(state.projectTransitioning);
+    });
+    try {
+      await useWorkbenchStore.getState().switchProject("project-b");
+      expect(phases).not.toContain("booting");
+      expect(transitioning).toContain(true);
+      expect(useWorkbenchStore.getState().phase).toBe("ready");
+      expect(useWorkbenchStore.getState().projectTransitioning).toBe(false);
+    } finally {
+      unsubscribe();
+    }
+  });
+
   it("forces fresh discovery when the installed harness identity changes", async () => {
     useWorkbenchStore.setState({ harnesses: [savedHarness("1.0.0")] });
     const discovery = vi

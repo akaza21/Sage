@@ -142,22 +142,36 @@ export function keepActiveEditorBuffer(
       // holds: it cannot be edited while `saving`.
       if (result.outcome === "conflict") {
         const { disk, conflict } = result.document;
-        bridge.setActiveEditor(
-          {
-            ...current,
-            saving: false,
-            document: {
-              ...current.document,
-              disk,
-              conflict: conflict ?? EXTERNAL_CHANGE,
-            },
-          },
-          { tabStatus: "failed" },
+        setDiskConflict(
+          bridge,
+          current,
+          disk,
+          conflict ?? EXTERNAL_CHANGE,
+          "failed",
+          false,
         );
         return false;
       }
       return commitReadyEditor(controller, bridge, result.document);
     },
+  );
+}
+
+function setDiskConflict(
+  bridge: typeof filesEditorBridge,
+  current: Extract<ReturnType<typeof get>["activeEditor"], { phase: "ready" }>,
+  disk: EditorDocument["disk"],
+  conflict: EditorDocument["conflict"],
+  tabStatus: "failed" | null,
+  saving?: boolean,
+) {
+  bridge.setActiveEditor(
+    {
+      ...current,
+      ...(saving !== undefined && { saving }),
+      document: { ...current.document, disk, conflict },
+    },
+    { tabStatus },
   );
 }
 
@@ -176,16 +190,12 @@ export function reloadActiveEditor(resource: ResourceRef): Promise<boolean> {
         return false;
       }
       if (document.disk.fingerprint === ABSENT_FINGERPRINT) {
-        bridge.setActiveEditor(
-          {
-            ...current,
-            document: {
-              ...current.document,
-              disk: document.disk,
-              conflict: document.conflict,
-            },
-          },
-          { tabStatus: document.conflict ? "failed" : null },
+        setDiskConflict(
+          bridge,
+          current,
+          document.disk,
+          document.conflict,
+          document.conflict ? "failed" : null,
         );
         return false;
       }

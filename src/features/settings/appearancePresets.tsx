@@ -10,18 +10,10 @@ import { lucideIcon } from "../../ui/leanIconCore";
 import { ChevronRight, Laptop } from "../../ui/leanIcons";
 import { SettingsRow } from "./SettingsRow";
 
-const SunIcon = lucideIcon("sun", [
-  ["circle", { cx: "12", cy: "12", r: "4" }],
-  "M12 2v2",
-  "M12 20v2",
-  "m4.93 4.93 1.41 1.41",
-  "m17.66 17.66 1.41 1.41",
-  "M2 12h2",
-  "M20 12h2",
-  "m6.34 17.66-1.41 1.41",
-  "m19.07 4.93-1.41 1.41",
-]);
-const MoonIcon = lucideIcon("moon", ["M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"]);
+const SunIcon = lucideIcon(
+  "sun|c:12,12,4|M12 2v2|M12 20v2|m4.93 4.93 1.41 1.41|m17.66 17.66 1.41 1.41|M2 12h2|M20 12h2|m6.34 17.66-1.41 1.41|m19.07 4.93-1.41 1.41",
+);
+const MoonIcon = lucideIcon("moon|M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z");
 export const THEME_ICONS: Record<UiTheme, typeof Laptop> = {
   system: Laptop,
   light: SunIcon,

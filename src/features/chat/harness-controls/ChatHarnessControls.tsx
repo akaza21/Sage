@@ -17,7 +17,7 @@ import {
   sessionModeActions,
 } from "../../../domain/acp/acpSessionConfigControls";
 import { formatModelDisplayName } from "../../../domain/modelDisplayName";
-import { capitalizeLabel } from "../../../domain/text";
+import { formatEffortLabel } from "../../../domain/text";
 import { ComposerAccessControl } from "./ComposerAccessControl";
 import { composerOptionLabel } from "../composer/composerChrome";
 import { useComposerToolbarFit } from "../composer/useComposerToolbarFit";
@@ -163,7 +163,7 @@ export function ChatHarnessControls({
     (draftPickers?.effort?.toLowerCase() !== "default"
       ? draftPickers?.effort
       : undefined);
-  const effortLabel = effortName ? capitalizeLabel(effortName) : null;
+  const effortLabel = effortName ? formatEffortLabel(effortName) : null;
   const {
     choices: modelChoices,
     currentId: currentModelId,

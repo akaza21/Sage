@@ -1,7 +1,7 @@
 import {
-  MAX_PERF_SAMPLES,
   notifyPerfDiagnostics,
   perfDiagnosticsData,
+  pushBounded,
   type LongTaskSample,
   type PerfDiagnosticsSnapshot,
 } from "./perfDiagnosticsStore";
@@ -18,13 +18,10 @@ const round1 = (n: number) => Math.round(n * 10) / 10;
 
 function percentile(values: readonly number[], p: number): number | null {
   if (!values.length) return null;
-  const sorted = [...values].sort((a, b) => a - b);
+  const s = [...values].sort((a, b) => a - b);
   return round1(
-    sorted[
-      Math.min(
-        sorted.length - 1,
-        Math.max(0, Math.ceil((p / 100) * sorted.length) - 1),
-      )
+    s[
+      Math.min(s.length - 1, Math.max(0, Math.ceil((p / 100) * s.length) - 1))
     ]!,
   );
 }
@@ -42,13 +39,11 @@ function ensureLongTaskObserver(): void {
       for (const e of list.getEntries()) {
         longTaskCount += 1;
         if (e.duration > longTaskMaxMs) longTaskMaxMs = e.duration;
-        longTaskSamples.push({
+        pushBounded(longTaskSamples, {
           durationMs: round1(e.duration),
           startTime: Math.round(e.startTime),
           name: e.name || "self",
         });
-        if (longTaskSamples.length > MAX_PERF_SAMPLES)
-          longTaskSamples.splice(0, longTaskSamples.length - MAX_PERF_SAMPLES);
       }
       if (perfDiagnosticsData.listeners.size) notifyPerfDiagnostics();
     }).observe({ type: "longtask", buffered: true });
@@ -58,9 +53,13 @@ function ensureLongTaskObserver(): void {
 }
 
 function getPerfDiagnosticsSnapshot(): PerfDiagnosticsSnapshot {
-  const { gitStatusSamples, gitStatusCount } = perfDiagnosticsData;
+  const {
+    gitStatusSamples,
+    gitStatusCount,
+    loadingTraceSamples,
+    loadingTraceCount,
+  } = perfDiagnosticsData;
   const git = gitStatusSamples.map((s) => s.elapsedMs);
-  const task = longTaskSamples.map((s) => s.durationMs);
   return {
     gitStatusCount,
     gitStatusLatestMs: gitStatusSamples.at(-1)?.elapsedMs ?? null,
@@ -70,23 +69,26 @@ function getPerfDiagnosticsSnapshot(): PerfDiagnosticsSnapshot {
     longTaskSupported,
     longTaskCount,
     longTaskMaxMs: round1(longTaskMaxMs),
-    longTaskP95Ms: percentile(task, 95),
+    longTaskP95Ms: percentile(
+      longTaskSamples.map((s) => s.durationMs),
+      95,
+    ),
     longTaskSamples: [...longTaskSamples],
-  };
-}
-
-function subscribePerfDiagnostics(listener: () => void): () => void {
-  ensureLongTaskObserver();
-  perfDiagnosticsData.listeners.add(listener);
-  return () => {
-    perfDiagnosticsData.listeners.delete(listener);
+    loadingTraceCount,
+    loadingTraceMaxMs: Math.max(
+      0,
+      ...loadingTraceSamples.map((e) => e.visibleMs),
+    ),
+    loadingTraceSamples: [...loadingTraceSamples],
   };
 }
 
 export function resetPerfDiagnosticsForTest(): void {
   perfDiagnosticsData.gitStatusSamples.length = 0;
+  perfDiagnosticsData.loadingTraceSamples.length = 0;
   longTaskSamples.length = 0;
   perfDiagnosticsData.gitStatusCount = 0;
+  perfDiagnosticsData.loadingTraceCount = 0;
   longTaskCount = 0;
   longTaskMaxMs = 0;
   notifyPerfDiagnostics();
@@ -106,7 +108,12 @@ export async function togglePerfDiagnosticsOverlay(
   ensureLongTaskObserver();
   unmountOverlay = mountPerfDiagnosticsPanel(
     () => void togglePerfDiagnosticsOverlay(false),
-    { read: getPerfDiagnosticsSnapshot, subscribe: subscribePerfDiagnostics },
+    getPerfDiagnosticsSnapshot,
+    (listener) => {
+      ensureLongTaskObserver();
+      perfDiagnosticsData.listeners.add(listener);
+      return () => perfDiagnosticsData.listeners.delete(listener);
+    },
   );
   return true;
 }
@@ -131,12 +138,6 @@ export function installPerfDiagnosticsShortcut(): () => void {
     }
   };
   window.addEventListener("keydown", onKeyDown);
-  try {
-    if (localStorage.getItem("sage:perf-overlay") === "1")
-      void togglePerfDiagnosticsOverlay(true);
-  } catch {
-    // Ignore storage access failures.
-  }
   return () => {
     window.removeEventListener("keydown", onKeyDown);
     void togglePerfDiagnosticsOverlay(false);

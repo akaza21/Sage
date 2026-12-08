@@ -1,7 +1,11 @@
 import { SageMark } from "../ui/leanIconCore";
 import { useEffect, useState } from "react";
 
-import { LazyModuleBoundary } from "../ui/LazyModuleBoundary";
+import {
+  LazyModuleBoundary,
+  preloadLazyModule,
+  useLoadingTrace,
+} from "../ui/LazyModuleBoundary";
 import type { HarnessDefinition } from "../domain/harness";
 import { isTauriRuntime, listenNative } from "../ports/desktopRuntime";
 import {
@@ -69,8 +73,10 @@ export function App() {
   const phase = useWorkbenchPhase();
   const error = useWorkbenchError();
   const initialize = useWorkbenchInitialize();
+  useLoadingTrace(phase === "booting", "LaunchScreen", "boot");
 
   useEffect(() => {
+    preloadLazyModule(loadWorkbench);
     markStartup("bootstrap-dispatch");
     reportLaunchMilestone("first_paint");
     void initialize().then(() => {

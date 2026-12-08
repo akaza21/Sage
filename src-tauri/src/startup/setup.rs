@@ -29,6 +29,7 @@ pub(super) fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::
         app.path().app_local_data_dir()?,
     )?;
     fs::create_dir_all(profile.durable_dir())?;
+    crate::app_log::attach_log_dir(&profile.durable_dir().join("logs"));
     let profile_lock = match ProfileLock::acquire(profile.durable_dir()) {
         Ok(lock) => lock,
         Err(ProfileLockError::Held(_)) => {

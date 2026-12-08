@@ -121,6 +121,7 @@
   overflow-anchor: none;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
+  contain: layout style paint;
 }
 
 .message-list__content {

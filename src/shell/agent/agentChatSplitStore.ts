@@ -147,6 +147,10 @@ export interface AgentChatSplitState {
 
 export const useAgentChatSplitStore = create<AgentChatSplitState>(
   (set, get) => {
+    const currentFor = (projectId: string) => {
+      const cur = get().persistentPair;
+      return cur?.projectId === projectId ? cur : null;
+    };
     const save = (
       projectId: string,
       next: PersistentChatSplit,
@@ -211,9 +215,8 @@ export const useAgentChatSplitStore = create<AgentChatSplitState>(
         return next;
       },
       replaceFocusedSlot(projectId, focusedChatId, nextChatId) {
-        const cur = get().persistentPair;
-        if (cur?.projectId !== projectId || !isPersistentChatId(nextChatId))
-          return false;
+        const cur = currentFor(projectId);
+        if (!cur || !isPersistentChatId(nextChatId)) return false;
         if (isChatInSplitPair(cur, projectId, nextChatId)) return true;
         save(
           projectId,
@@ -224,8 +227,8 @@ export const useAgentChatSplitStore = create<AgentChatSplitState>(
         return true;
       },
       swapSplitPanes(projectId) {
-        const cur = get().persistentPair;
-        if (cur?.projectId !== projectId) return;
+        const cur = currentFor(projectId);
+        if (!cur) return;
         save(projectId, {
           projectId,
           primaryChatId: cur.secondaryChatId,
@@ -234,21 +237,20 @@ export const useAgentChatSplitStore = create<AgentChatSplitState>(
         });
       },
       setSplitPercent(projectId, splitPercent) {
-        const cur = get().persistentPair;
+        const cur = currentFor(projectId);
         const clamped = clampPct(splitPercent);
-        if (cur?.projectId !== projectId || clamped === cur.splitPercent)
-          return;
+        if (!cur || clamped === cur.splitPercent) return;
         set({ persistentPair: { ...cur, splitPercent: clamped } });
         cancelRatio();
         ratioTimer = setTimeout(() => {
           ratioTimer = null;
-          const latest = get().persistentPair;
-          if (latest?.projectId === projectId) persist(projectId, latest);
+          const latest = currentFor(projectId);
+          if (latest) persist(projectId, latest);
         }, 150);
       },
       closeSplitSlot(projectId, closingChatId) {
-        const cur = get().persistentPair;
-        if (cur?.projectId !== projectId) return null;
+        const cur = currentFor(projectId);
+        if (!cur) return null;
         const survivor =
           closingChatId === cur.primaryChatId
             ? cur.secondaryChatId
@@ -257,8 +259,7 @@ export const useAgentChatSplitStore = create<AgentChatSplitState>(
         return survivor;
       },
       clearChatSplit(projectId) {
-        if (get().persistentPair?.projectId === projectId)
-          set({ persistentPair: null });
+        if (currentFor(projectId)) set({ persistentPair: null });
         persist(projectId, null);
       },
       setPendingSplitOrigin: (pendingSplitOriginChatId) =>

@@ -152,254 +152,267 @@ export function createAcpProjectionStore(options?: { sharedCache?: boolean }) {
       writeCachedAcpPage({ page, retainedBytes, retentionIncomplete });
     }
   };
-  return create<AcpProjectionState>((set, get) => ({
-    ...initialState,
+  return create<AcpProjectionState>((set, get) => {
+    const commitPage = (
+      state: AcpProjectionState,
+      page: AcpChatPage,
+      retainedBytes: number,
+      incomplete: boolean,
+      extra: Partial<AcpProjectionState>,
+    ) => {
+      const retentionIncomplete = state.retentionIncomplete || incomplete;
+      persistCache(page, retainedBytes, retentionIncomplete);
+      set({ page, retainedBytes, retentionIncomplete, ...extra });
+    };
+    const takePending = <K extends "pendingChange" | "pendingConfigChange">(
+      key: K,
+    ) => {
+      const pending = get()[key];
+      if (pending) set({ [key]: null });
+      return pending;
+    };
+    return {
+      ...initialState,
 
-    activateScope: (scope) => {
-      const state = get();
-      if (sameScope(state.scope, scope)) return;
-      const sameChat =
-        state.page &&
-        state.page.projectId === scope.projectId &&
-        state.page.chatId === scope.chatId
-          ? {
-              page: state.page,
-              retainedBytes: state.retainedBytes,
-              retentionIncomplete: state.retentionIncomplete,
-            }
-          : sharedCache
-            ? peekCachedAcpPage(scope.projectId, scope.chatId)
+      activateScope: (scope) => {
+        const state = get();
+        if (sameScope(state.scope, scope)) return;
+        const sameChat =
+          state.page &&
+          state.page.projectId === scope.projectId &&
+          state.page.chatId === scope.chatId
+            ? {
+                page: state.page,
+                retainedBytes: state.retainedBytes,
+                retentionIncomplete: state.retentionIncomplete,
+              }
+            : sharedCache
+              ? peekCachedAcpPage(scope.projectId, scope.chatId)
+              : null;
+        set({
+          ...initialState,
+          scope,
+          ...(sameChat ?? {}),
+          requestSequence: state.requestSequence,
+          loadNonce: state.loadNonce,
+        });
+      },
+
+      requestReload: () => {
+        set({ error: null, loadNonce: get().loadNonce + 1 });
+      },
+
+      beginPageLoad: (cursor) => {
+        const scope = get().scope;
+        if (!scope) throw new Error("ACP projection scope is not active");
+        const sequence = get().requestSequence;
+        if (
+          !Number.isSafeInteger(sequence) ||
+          sequence >= MAX_REQUEST_SEQUENCE
+        ) {
+          throw new Error("ACP projection request limit reached; restart Sage");
+        }
+        const intent: AcpPageLoadIntent = {
+          ...scope,
+          requestSequence: sequence + 1,
+          cursor,
+        };
+        set({
+          [loadSlot(intent)]: intent,
+          requestSequence: intent.requestSequence,
+          [errorField(intent)]: null,
+        });
+        return intent;
+      },
+
+      completePageLoad: (intent, page) => {
+        const state = get();
+        const settled = {
+          [loadSlot(intent)]: null,
+          [errorField(intent)]: null,
+        };
+        if (
+          state[loadSlot(intent)]?.requestSequence !== intent.requestSequence ||
+          !sameScope(state.scope, intent) ||
+          page.projectId !== intent.projectId ||
+          page.chatId !== intent.chatId
+        ) {
+          return "ignoredStaleIntent";
+        }
+
+        const rejected = rejectedRevision(state.page, intent, page);
+        if (rejected) {
+          set(settled);
+          return rejected;
+        }
+
+        if (!intent.cursor && !sameRevisionOwner(state.page, page)) {
+          set(settled);
+          return "ignoredStaleIntent";
+        }
+        const source =
+          intent.cursor && state.page
+            ? mergeHistoryPage(state.page, page, intent.cursor)
             : null;
-      set({
-        ...initialState,
-        scope,
-        ...(sameChat ?? {}),
-        requestSequence: state.requestSequence,
-        loadNonce: state.loadNonce,
-      });
-    },
+        const retained = source
+          ? trimToByteLimit(preserveNewerConfig(state.page, source))
+          : retainNewest(state.page, page);
+        commitPage(
+          state,
+          retainUnchangedTurns(state.page, retained.page),
+          retained.retainedBytes,
+          retained.retentionIncomplete,
+          settled,
+        );
+        return "accepted";
+      },
 
-    requestReload: () => {
-      set({ error: null, loadNonce: get().loadNonce + 1 });
-    },
+      failPageLoad: (intent, message) => {
+        const state = get();
+        if (
+          state[loadSlot(intent)]?.requestSequence !== intent.requestSequence ||
+          !sameScope(state.scope, intent)
+        ) {
+          return false;
+        }
+        set({ [loadSlot(intent)]: null, [errorField(intent)]: message });
+        return true;
+      },
 
-    beginPageLoad: (cursor) => {
-      const scope = get().scope;
-      if (!scope) throw new Error("ACP projection scope is not active");
-      const sequence = get().requestSequence;
-      if (!Number.isSafeInteger(sequence) || sequence >= MAX_REQUEST_SEQUENCE) {
-        throw new Error("ACP projection request limit reached; restart Sage");
-      }
-      const intent: AcpPageLoadIntent = {
-        ...scope,
-        requestSequence: sequence + 1,
-        cursor,
-      };
-      set({
-        [loadSlot(intent)]: intent,
-        requestSequence: intent.requestSequence,
-        [errorField(intent)]: null,
-      });
-      return intent;
-    },
+      failRefresh: (message) => {
+        set({ error: message });
+      },
 
-    completePageLoad: (intent, page) => {
-      const state = get();
-      const settled = { [loadSlot(intent)]: null, [errorField(intent)]: null };
-      if (
-        state[loadSlot(intent)]?.requestSequence !== intent.requestSequence ||
-        !sameScope(state.scope, intent) ||
-        page.projectId !== intent.projectId ||
-        page.chatId !== intent.chatId
-      ) {
-        return "ignoredStaleIntent";
-      }
+      applyAuthoritativePage: (scope, page) => {
+        const state = get();
+        if (
+          !sameScope(state.scope, scope) ||
+          page.projectId !== scope.projectId ||
+          page.chatId !== scope.chatId
+        ) {
+          return "ignoredStaleIntent";
+        }
+        if (state.page) {
+          const comparison = compareDecimalRevision(
+            page.projectionRevision,
+            state.page.projectionRevision,
+          );
+          if (comparison === null) return "ignoredInvalidRevision";
+          if (comparison < 0) return "ignoredStaleRevision";
+        }
+        if (!sameRevisionOwner(state.page, page)) return "ignoredStaleIntent";
+        const retained = retainNewest(state.page, page);
+        commitPage(
+          state,
+          retainUnchangedTurns(state.page, retained.page),
+          retained.retainedBytes,
+          retained.retentionIncomplete,
+          { activeLoad: null, error: null },
+        );
+        return "accepted";
+      },
 
-      const rejected = rejectedRevision(state.page, intent, page);
-      if (rejected) {
-        set(settled);
-        return rejected;
-      }
-
-      if (!intent.cursor && !sameRevisionOwner(state.page, page)) {
-        set(settled);
-        return "ignoredStaleIntent";
-      }
-      const source =
-        intent.cursor && state.page
-          ? mergeHistoryPage(state.page, page, intent.cursor)
-          : null;
-      const retained = source
-        ? trimToByteLimit(preserveNewerConfig(state.page, source))
-        : retainNewest(state.page, page);
-      const nextPage = retainUnchangedTurns(state.page, retained.page);
-      const retentionIncomplete =
-        state.retentionIncomplete || retained.retentionIncomplete;
-      persistCache(nextPage, retained.retainedBytes, retentionIncomplete);
-      set({
-        page: nextPage,
-        retainedBytes: retained.retainedBytes,
-        retentionIncomplete,
-        ...settled,
-      });
-      return "accepted";
-    },
-
-    failPageLoad: (intent, message) => {
-      const state = get();
-      if (
-        state[loadSlot(intent)]?.requestSequence !== intent.requestSequence ||
-        !sameScope(state.scope, intent)
-      ) {
-        return false;
-      }
-      set({ [loadSlot(intent)]: null, [errorField(intent)]: message });
-      return true;
-    },
-
-    failRefresh: (message) => {
-      set({ error: message });
-    },
-
-    applyAuthoritativePage: (scope, page) => {
-      const state = get();
-      if (
-        !sameScope(state.scope, scope) ||
-        page.projectId !== scope.projectId ||
-        page.chatId !== scope.chatId
-      ) {
-        return "ignoredStaleIntent";
-      }
-      if (state.page) {
-        const comparison = compareDecimalRevision(
-          page.projectionRevision,
+      applyProjectionDelta: (event, patchPage) => {
+        const state = get();
+        if (
+          state.scope?.projectId !== event.projectId ||
+          state.scope.chatId !== event.chatId
+        )
+          return "ignoredStale";
+        if (!state.page) return "requiresRefresh";
+        const cmp = compareDecimalRevision(
+          event.projectionRevision,
           state.page.projectionRevision,
         );
-        if (comparison === null) return "ignoredInvalidRevision";
-        if (comparison < 0) return "ignoredStaleRevision";
-      }
-      if (!sameRevisionOwner(state.page, page)) return "ignoredStaleIntent";
-      const retained = retainNewest(state.page, page);
-      const nextPage = retainUnchangedTurns(state.page, retained.page);
-      const retentionIncomplete =
-        state.retentionIncomplete || retained.retentionIncomplete;
-      persistCache(nextPage, retained.retainedBytes, retentionIncomplete);
-      set({
-        page: nextPage,
-        retainedBytes: retained.retainedBytes,
-        retentionIncomplete,
-        activeLoad: null,
-        error: null,
-      });
-      return "accepted";
-    },
+        if (cmp === null || cmp <= 0) return "ignoredStale";
+        const patched = patchPage(state.page, event);
+        if (!patched) return "requiresRefresh";
+        const retained = trimToByteLimit(patched);
+        commitPage(
+          state,
+          retained.page,
+          retained.retainedBytes,
+          retained.retentionIncomplete,
+          {
+            lastDelta: {
+              sessionId: event.sessionId,
+              projectionRevision: event.projectionRevision,
+            },
+            error: null,
+          },
+        );
+        return "applied";
+      },
 
-    applyProjectionDelta: (event, patchPage) => {
-      const state = get();
-      if (
-        state.scope?.projectId !== event.projectId ||
-        state.scope.chatId !== event.chatId
-      )
-        return "ignoredStale";
-      if (!state.page) return "requiresRefresh";
-      const cmp = compareDecimalRevision(
-        event.projectionRevision,
-        state.page.projectionRevision,
-      );
-      if (cmp === null || cmp <= 0) return "ignoredStale";
-      const patched = patchPage(state.page, event);
-      if (!patched) return "requiresRefresh";
-      const retained = trimToByteLimit(patched);
-      const retentionIncomplete =
-        state.retentionIncomplete || retained.retentionIncomplete;
-      persistCache(retained.page, retained.retainedBytes, retentionIncomplete);
-      set({
-        page: retained.page,
-        retainedBytes: retained.retainedBytes,
-        retentionIncomplete,
-        lastDelta: {
-          sessionId: event.sessionId,
-          projectionRevision: event.projectionRevision,
-        },
-        error: null,
-      });
-      return "applied";
-    },
-
-    enqueueProjectionChange: (event) => {
-      const state = get();
-      if (
-        state.scope?.projectId !== event.projectId ||
-        state.scope.chatId !== event.chatId
-      )
-        return "ignoredStale";
-      if (
-        state.lastDelta?.sessionId === event.sessionId &&
-        (compareDecimalRevision(
+      enqueueProjectionChange: (event) => {
+        const state = get();
+        if (
+          state.scope?.projectId !== event.projectId ||
+          state.scope.chatId !== event.chatId
+        )
+          return "ignoredStale";
+        if (
+          state.lastDelta?.sessionId === event.sessionId &&
+          (compareDecimalRevision(
+            event.projectionRevision,
+            state.lastDelta.projectionRevision,
+          ) ?? -1) <= 0
+        )
+          return "ignoredStale";
+        const pending = state.pendingChange;
+        if (!pending) {
+          set({ pendingChange: event });
+          return "queued";
+        }
+        if (!sameNoticeTuple(pending, event)) return "requiresBootstrap";
+        const cmp = compareDecimalRevision(
           event.projectionRevision,
-          state.lastDelta.projectionRevision,
-        ) ?? -1) <= 0
-      )
-        return "ignoredStale";
-      const pending = state.pendingChange;
-      if (!pending) {
+          pending.projectionRevision,
+        );
+        if (cmp === null || cmp <= 0) return "ignoredStale";
         set({ pendingChange: event });
-        return "queued";
-      }
-      if (!sameNoticeTuple(pending, event)) return "requiresBootstrap";
-      const cmp = compareDecimalRevision(
-        event.projectionRevision,
-        pending.projectionRevision,
-      );
-      if (cmp === null || cmp <= 0) return "ignoredStale";
-      set({ pendingChange: event });
-      return "coalesced";
-    },
+        return "coalesced";
+      },
 
-    takeProjectionChange: () => {
-      const pending = get().pendingChange;
-      if (pending) set({ pendingChange: null });
-      return pending;
-    },
+      takeProjectionChange: () => takePending("pendingChange"),
 
-    enqueueSessionConfigChange: (scope, event) => {
-      const state = get();
-      if (
-        !sameScope(state.scope, scope) ||
-        !configNoticeMatches(state.scope, state.page, event)
-      )
-        return "ignoredStale";
-      const revision = state.page?.sessionConfig?.configRevision;
-      if (
-        revision &&
-        (compareDecimalRevision(event.configRevision, revision) ?? -1) <= 0
-      )
-        return "ignoredStale";
-      const pending = state.pendingConfigChange;
-      if (
-        pending &&
-        pending.sageAgentSessionId === event.sageAgentSessionId &&
-        pending.runtimeEpoch === event.runtimeEpoch &&
-        (compareDecimalRevision(event.configRevision, pending.configRevision) ??
-          -1) <= 0
-      )
-        return "ignoredStale";
-      set({ pendingConfigChange: event });
-      return pending ? "coalesced" : "queued";
-    },
-    takeSessionConfigChange: () => {
-      const pending = get().pendingConfigChange;
-      if (pending) set({ pendingConfigChange: null });
-      return pending;
-    },
-    clear: (keepCache = false) => {
-      const state = get();
-      if (sharedCache && !keepCache && state.scope) {
-        evictCachedAcpPage(state.scope.projectId, state.scope.chatId);
-      }
-      set({ ...initialState, requestSequence: state.requestSequence });
-    },
-  }));
+      enqueueSessionConfigChange: (scope, event) => {
+        const state = get();
+        if (
+          !sameScope(state.scope, scope) ||
+          !configNoticeMatches(state.scope, state.page, event)
+        )
+          return "ignoredStale";
+        const revision = state.page?.sessionConfig?.configRevision;
+        if (
+          revision &&
+          (compareDecimalRevision(event.configRevision, revision) ?? -1) <= 0
+        )
+          return "ignoredStale";
+        const pending = state.pendingConfigChange;
+        if (
+          pending &&
+          pending.sageAgentSessionId === event.sageAgentSessionId &&
+          pending.runtimeEpoch === event.runtimeEpoch &&
+          (compareDecimalRevision(
+            event.configRevision,
+            pending.configRevision,
+          ) ?? -1) <= 0
+        )
+          return "ignoredStale";
+        set({ pendingConfigChange: event });
+        return pending ? "coalesced" : "queued";
+      },
+      takeSessionConfigChange: () => takePending("pendingConfigChange"),
+      clear: (keepCache = false) => {
+        const state = get();
+        if (sharedCache && !keepCache && state.scope) {
+          evictCachedAcpPage(state.scope.projectId, state.scope.chatId);
+        }
+        set({ ...initialState, requestSequence: state.requestSequence });
+      },
+    };
+  });
 }
 
 export type AcpProjectionStore = ReturnType<typeof createAcpProjectionStore>;

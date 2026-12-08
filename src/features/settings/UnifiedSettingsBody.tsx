@@ -15,7 +15,11 @@ import {
   pagesWithMatches,
   type SettingsPageId,
 } from "../../domain/settingsNavigation";
-import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";
+import {
+  LazyModuleBoundary,
+  preloadLazyModule,
+} from "../../ui/LazyModuleBoundary";
+import { whenIdle } from "../../ui/useRetainedElement";
 import { Notice } from "../../ui/Notice";
 import {
   hasNavigationModifier,
@@ -111,6 +115,19 @@ export function UnifiedSettingsBody({
     (activePageId !== "harnesses" || HarnessSettings || harnessReady)
   )
     setShownPageId(activePageId);
+  useEffect(
+    () =>
+      whenIdle(() =>
+        [
+          loadHarnessModule,
+          loadVoiceSettings,
+          loadBrowserSettings,
+          loadDataSettings,
+          loadResourcesSettings,
+        ].forEach(preloadLazyModule),
+      ),
+    [],
+  );
   useEffect(() => {
     if (activePageId !== "harnesses" || HarnessSettings) return;
     deferredFrom.current = document.activeElement;

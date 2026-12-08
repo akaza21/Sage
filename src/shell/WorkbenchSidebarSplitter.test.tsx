@@ -1,6 +1,7 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
+import { isNativePageDragCovered } from "../ui/nativePageLayers";
 import { WorkbenchSidebarSplitter } from "./WorkbenchSidebarSplitter";
 import { resizeWorkbenchSidebar } from "./workbenchSidebarResize";
 
@@ -100,35 +101,59 @@ describe("WorkbenchSidebarSplitter", () => {
     ]);
   });
 
-  it("drives drag width through onPreview and commits onChange once on pointerUp", () => {
+  it("captures bounds once, coalesces onPreview per animation frame, covers native pages during drag, and commits onChange once on pointerUp", () => {
     const onPreview = vi.fn();
     const onChange = vi.fn();
-    render(
-      <div data-testid="drag-host">
-        <WorkbenchSidebarSplitter
-          ariaLabel="Resize rail"
-          side="leading"
-          value={360}
-          width={WIDTH}
-          onPreview={onPreview}
-          onChange={onChange}
-        />
-      </div>,
-    );
-    vi.spyOn(
-      screen.getByTestId("drag-host"),
-      "getBoundingClientRect",
-    ).mockReturnValue({ left: 0, right: 1200 } as DOMRect);
+    const pendingFrames: FrameRequestCallback[] = [];
+    const rafSpy = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation((cb) => {
+        pendingFrames.push(cb);
+        return pendingFrames.length;
+      });
+    const cancelSpy = vi
+      .spyOn(window, "cancelAnimationFrame")
+      .mockImplementation(() => undefined);
+    try {
+      render(
+        <div data-testid="drag-host">
+          <WorkbenchSidebarSplitter
+            ariaLabel="Resize rail"
+            side="leading"
+            value={360}
+            width={WIDTH}
+            onPreview={onPreview}
+            onChange={onChange}
+          />
+        </div>,
+      );
+      const rectSpy = vi
+        .spyOn(screen.getByTestId("drag-host"), "getBoundingClientRect")
+        .mockReturnValue({ left: 0, right: 1200 } as DOMRect);
 
-    const splitter = screen.getByRole("separator", { name: "Resize rail" });
-    fireEvent.pointerDown(splitter, { pointerId: 1, clientX: 380 });
-    fireEvent.pointerMove(splitter, { pointerId: 1, clientX: 420 });
-    fireEvent.pointerMove(splitter, { pointerId: 1, clientX: 460 });
-    expect(onPreview).toHaveBeenCalledTimes(3);
-    expect(onChange).not.toHaveBeenCalled();
+      const splitter = screen.getByRole("separator", { name: "Resize rail" });
+      expect(isNativePageDragCovered()).toBe(false);
+      fireEvent.pointerDown(splitter, { pointerId: 1, clientX: 380 });
+      expect(isNativePageDragCovered()).toBe(true);
+      expect(onPreview).toHaveBeenCalledTimes(1);
+      expect(onPreview).toHaveBeenLastCalledWith(380, splitter);
+      fireEvent.pointerMove(splitter, { pointerId: 1, clientX: 420 });
+      fireEvent.pointerMove(splitter, { pointerId: 1, clientX: 460 });
+      expect(rectSpy).toHaveBeenCalledTimes(1);
+      expect(onPreview).toHaveBeenCalledTimes(1);
+      expect(pendingFrames).toHaveLength(1);
+      act(() => pendingFrames.shift()?.(16));
+      expect(onPreview).toHaveBeenCalledTimes(2);
+      expect(onPreview).toHaveBeenLastCalledWith(460, splitter);
+      expect(onChange).not.toHaveBeenCalled();
 
-    fireEvent.pointerUp(splitter, { pointerId: 1, clientX: 460 });
-    expect(onChange).toHaveBeenCalledTimes(1);
-    expect(onChange).toHaveBeenCalledWith(460);
+      fireEvent.pointerUp(splitter, { pointerId: 1, clientX: 460 });
+      expect(isNativePageDragCovered()).toBe(false);
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(onChange).toHaveBeenCalledWith(460);
+    } finally {
+      rafSpy.mockRestore();
+      cancelSpy.mockRestore();
+    }
   });
 });
