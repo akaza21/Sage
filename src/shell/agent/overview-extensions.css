@@ -146,7 +146,7 @@
   top: 28px;
   right: 0;
   min-width: 204px;
-  max-height: 360px;
+  max-height: min(480px, calc(100vh - 120px));
   overflow-y: auto;
   z-index: var(--z-popover);
   padding: 6px;
