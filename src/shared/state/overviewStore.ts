@@ -172,16 +172,23 @@ export function subscribeOverviewPanel(
   const checkDock = () =>
     allowDock &&
     innerWidth >= 1100 &&
-    !document.querySelector(".agent-right-pane");
+    !document.querySelector(".agent-artifact-pane");
   onPrefs(useOverviewStore.getState().preferences);
   onDocked(checkDock());
   const unsub = useOverviewStore.subscribe((s) => onPrefs(s.preferences));
   void useOverviewStore.getState().loadPreferences();
   const onResize = () => onDocked(checkDock());
   addEventListener("resize", onResize);
+  const body = document.querySelector(".workbench--agent .workbench__body");
+  const observer =
+    body && typeof MutationObserver !== "undefined"
+      ? new MutationObserver(onResize)
+      : null;
+  observer?.observe(body!, { childList: true });
   return () => {
     unsub();
     removeEventListener("resize", onResize);
+    observer?.disconnect();
   };
 }
 
