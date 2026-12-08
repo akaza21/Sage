@@ -95,7 +95,7 @@
 
 .acp-tool-running > svg {
   flex: 0 0 auto;
-  animation: sage-spin var(--motion-duration-spin) linear infinite;
+  animation: sage-spin var(--motion-duration-spin) steps(12, end) infinite;
 }
 
 .acp-tool-rollup > summary::-webkit-details-marker {
@@ -138,33 +138,19 @@
 }
 
 .acp-live-shimmer {
-  background:
-    linear-gradient(
-        90deg,
-        transparent,
-        var(--color-text-emphasis) 34%,
-        var(--color-text-emphasis) 66%,
-        transparent
-      ) -176px
-      0 / 176px 100% no-repeat,
-    linear-gradient(var(--color-text-muted), var(--color-text-muted));
-  background-clip: text;
-  color: transparent;
-  animation: acp-live-shimmer var(--motion-duration-shimmer) linear infinite;
+  color: var(--color-text-emphasis);
+  animation: acp-live-shimmer var(--motion-duration-shimmer) ease-in-out
+    infinite;
 }
 
 @keyframes acp-live-shimmer {
-  0% {
-    background-position:
-      -176px 0,
-      0 0;
+  0%,
+  100% {
+    opacity: 0.62;
   }
 
-  35%,
-  100% {
-    background-position:
-      664px 0,
-      0 0;
+  50% {
+    opacity: 1;
   }
 }
 
@@ -324,7 +310,7 @@
   border: 1.5px solid var(--color-accent);
   border-top-color: transparent;
   background: transparent;
-  animation: sage-spin var(--motion-duration-spin) linear infinite;
+  animation: sage-spin var(--motion-duration-spin) steps(12, end) infinite;
 }
 
 .acp-cmd > header > span:first-of-type,

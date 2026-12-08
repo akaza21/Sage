@@ -197,16 +197,12 @@ export function ChatMarkdown({
   >(null);
   useEffect(() => {
     if (!hasPrUrl) return;
-    let live = true;
     let off: (() => void) | undefined;
-    void import("../../../../shared/state/overviewStore")
-      .then((m) => {
-        if (live)
-          off = m.subscribePrLookup((fn) => {
-            if (live) setLookupPr(() => fn);
-          });
-      })
-      .catch(() => undefined);
+    let live = true;
+    void import("../../../../shared/state/overviewStore").then((m) => {
+      if (live)
+        off = m.subscribePrLookup((fn) => live && setLookupPr(() => fn));
+    });
     return () => {
       live = false;
       off?.();

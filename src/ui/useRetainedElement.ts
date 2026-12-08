@@ -1,6 +1,4 @@
-import { useSyncExternalStore } from "react";
-import { useEffect } from "react";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 
 /** A callback-ref element that survives Activity hiding, which detaches refs but keeps the DOM node connected. */
 export function useRetainedElement<T extends Element>() {
@@ -54,6 +52,31 @@ export function useDocumentVisible() {
     subscribe,
     () => document.visibilityState !== "hidden",
   );
+}
+
+const reclaimers: (() => void)[] = [];
+export const onHiddenReclaim = (fn: () => void) => reclaimers.push(fn);
+
+let bound = false;
+export function bindWindowBlurPause(): void {
+  if (bound) return;
+  bound = true;
+  let b: ReturnType<typeof setTimeout> | undefined;
+  let h: ReturnType<typeof setTimeout> | undefined;
+  const ds = document.documentElement.dataset;
+  addEventListener("focus", () => {
+    clearTimeout(b);
+    delete ds.windowBlurred;
+  });
+  addEventListener("blur", () => {
+    clearTimeout(b);
+    b = setTimeout(() => (ds.windowBlurred = "true"), 3_000);
+  });
+  document.addEventListener("visibilitychange", () => {
+    clearTimeout(h);
+    if (document.visibilityState === "hidden")
+      h = setTimeout(() => reclaimers.forEach((f) => f()), 60_000);
+  });
 }
 
 /**

@@ -53,6 +53,7 @@ pub mod test_support;
 mod title_admission;
 mod title_process;
 mod transport;
+pub mod visibility;
 mod wire;
 
 pub use access_policy::{

@@ -118,43 +118,6 @@
   line-height: var(--line-height-body);
 }
 
-.chat-pr-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 1px 7px;
-  border-radius: var(--radius-pill);
-  border: 1px solid
-    color-mix(
-      in srgb,
-      var(--pr-tone, var(--color-border-subtle)) 38%,
-      transparent
-    );
-  background: color-mix(
-    in srgb,
-    var(--pr-tone, var(--color-fill-soft)) 12%,
-    transparent
-  );
-  color: var(--pr-tone, var(--color-text-primary));
-  font-size: var(--font-size-xs);
-  font-weight: 500;
-  text-transform: capitalize;
-  vertical-align: baseline;
-  cursor: pointer;
-}
-
-.chat-pr-pill[data-state="open"] {
-  --pr-tone: var(--color-success);
-}
-
-.chat-pr-pill[data-state="merged"] {
-  --pr-tone: var(--agent-subagent-violet);
-}
-
-.chat-pr-pill[data-state="closed"] {
-  --pr-tone: var(--color-danger);
-}
-
 .acp-markdown .markdown-table :is(th, td).markdown-table__unbroken,
 .acp-markdown .markdown-table :is(th, td) code {
   overflow-wrap: anywhere;

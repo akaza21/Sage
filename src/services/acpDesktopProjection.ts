@@ -12,9 +12,10 @@ import {
   isRecord,
   safeCounter,
   safeIdentifier,
+  safeIds,
   safeList,
   safeText,
-  safeTimestamp,
+  safeTurnTimes,
 } from "./acpDesktopGuards";
 import { safeItem } from "./acpDesktopResponseItems";
 
@@ -24,69 +25,40 @@ export function safeProjectionChanged(
   value: unknown,
 ): AcpProjectionChangedEvent | null {
   if (!isRecord(value)) return null;
-  const projectId = safeIdentifier(value.projectId);
-  const chatId = safeIdentifier(value.chatId);
-  const sessionId = safeIdentifier(value.sessionId);
-  const projectionRevision =
-    typeof value.projectionRevision === "string"
-      ? value.projectionRevision
-      : null;
-  if (
-    !projectId ||
-    !chatId ||
-    !sessionId ||
-    !projectionRevision ||
-    !/^[1-9][0-9]{0,19}$/.test(projectionRevision)
-  ) {
-    return null;
-  }
-  return {
-    projectId,
-    chatId,
-    sessionId,
-    projectionRevision,
-  } as AcpProjectionChangedEvent;
+  const ids = safeIds(value, ["projectId", "chatId", "sessionId"] as const);
+  const projectionRevision = safeCounter(value.projectionRevision, false);
+  return ids && projectionRevision
+    ? ({ ...ids, projectionRevision } as AcpProjectionChangedEvent)
+    : null;
 }
 
 export function safeProjectionDelta(
   value: unknown,
 ): AcpProjectionDeltaEvent | null {
-  if (!isRecord(value)) return null;
-  const projectId = safeIdentifier(value.projectId);
-  const chatId = safeIdentifier(value.chatId);
-  const sessionId = safeIdentifier(value.sessionId);
+  const base = safeProjectionChanged(value);
+  if (!base || !isRecord(value)) return null;
   const turnId = safeIdentifier(value.turnId);
-  const projectionRevision = safeCounter(value.projectionRevision, false);
   const turnRevision =
     value.turnRevision === undefined
       ? undefined
       : safeCounter(value.turnRevision, true);
   const items = safeList(value.items, MAX_DELTA_ITEMS, safeItem);
   if (
-    !projectId ||
-    !chatId ||
-    !sessionId ||
     !turnId ||
-    !projectionRevision ||
     turnRevision === null ||
-    !items ||
-    items.length === 0 ||
+    !items?.length ||
     items.some(
       (item) =>
-        item.projectId !== projectId ||
-        item.chatId !== chatId ||
-        item.sessionId !== sessionId ||
+        item.projectId !== base.projectId ||
+        item.chatId !== base.chatId ||
+        item.sessionId !== base.sessionId ||
         item.turnId !== turnId,
     )
   ) {
     return null;
   }
   return {
-    projectId: projectId as AcpProjectionDeltaEvent["projectId"],
-    chatId: chatId as AcpProjectionDeltaEvent["chatId"],
-    sessionId: sessionId as AcpProjectionDeltaEvent["sessionId"],
-    projectionRevision:
-      projectionRevision as AcpProjectionDeltaEvent["projectionRevision"],
+    ...base,
     turnId: turnId as AcpProjectionDeltaEvent["turnId"],
     ...(turnRevision
       ? {
@@ -101,40 +73,24 @@ export function safeProjectionDelta(
 
 export function safeChatStatus(value: unknown): AcpChatStatus | null {
   if (!isRecord(value)) return null;
-  const projectId = safeIdentifier(value.projectId);
-  const chatId = safeIdentifier(value.chatId);
+  const ids = safeIds(value, ["projectId", "chatId"] as const);
   const title = safeText(value.title, 8192);
-  if (!projectId || !chatId || title === null) return null;
+  if (!ids || title === null) return null;
   let latestTurn: AcpChatStatus["latestTurn"] = null;
   if (value.latestTurn !== null) {
     const turn = value.latestTurn;
     if (!isRecord(turn) || !isOneOf<TurnState>(turn.state, TURN_STATES))
       return null;
-    const updatedAt = safeTimestamp(turn.updatedAt);
-    const createdAt = safeTimestamp(turn.createdAt);
-    const terminalAt =
-      turn.terminalAt === null ? null : safeTimestamp(turn.terminalAt);
-    if (
-      updatedAt === null ||
-      createdAt === null ||
-      (terminalAt === null && turn.terminalAt !== null)
-    )
-      return null;
+    const times = safeTurnTimes(turn);
+    if (!times) return null;
     latestTurn = {
       state: turn.state,
-      updatedAt,
-      createdAt,
-      terminalAt,
+      ...times,
       signIn: turn.signIn === true || undefined,
       background: turn.background === true || undefined,
     };
   }
-  return {
-    projectId: projectId as AcpChatStatus["projectId"],
-    chatId: chatId as AcpChatStatus["chatId"],
-    title,
-    latestTurn,
-  };
+  return { ...ids, title, latestTurn } as AcpChatStatus;
 }
 
 const MAX_CHAT_STATUS_BATCH = 64;

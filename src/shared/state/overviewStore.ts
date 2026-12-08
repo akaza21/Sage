@@ -151,8 +151,7 @@ export function subscribeOverviewPanel(
 ): () => void {
   const checkDock = () =>
     allowDock &&
-    typeof window !== "undefined" &&
-    window.innerWidth >= 1100 &&
+    innerWidth >= 1100 &&
     !document.querySelector(".agent-right-pane");
   if (chatId)
     void useOverviewStore.getState().setChatOverviewOpen(chatId, true);
@@ -161,10 +160,10 @@ export function subscribeOverviewPanel(
   const unsub = useOverviewStore.subscribe((s) => onPrefs(s.preferences));
   void useOverviewStore.getState().loadPreferences();
   const onResize = () => onDocked(checkDock());
-  window.addEventListener("resize", onResize);
+  addEventListener("resize", onResize);
   return () => {
     unsub();
-    window.removeEventListener("resize", onResize);
+    removeEventListener("resize", onResize);
   };
 }
 
@@ -199,9 +198,15 @@ export function attachOverviewHeader(
       });
     }
   };
-  window.addEventListener("keydown", onKeyDown);
+  const onOpen = (event: Event) => {
+    const id = (event as CustomEvent<string>).detail;
+    if (!id || id === chatId) setOpen(true);
+  };
+  addEventListener("keydown", onKeyDown);
+  addEventListener("sage:open-overview", onOpen);
   return () => {
     live = false;
-    window.removeEventListener("keydown", onKeyDown);
+    removeEventListener("keydown", onKeyDown);
+    removeEventListener("sage:open-overview", onOpen);
   };
 }

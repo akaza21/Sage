@@ -13,11 +13,11 @@ import type {
   SageProjectId,
 } from "../../domain/acp";
 import { isTauriRuntime } from "../../ports/desktopRuntime";
-import { acpDesktop } from "../../services/acpDesktop";
+import { acpDesktop, isRecentDeltaRevision } from "../../services/acpDesktop";
 import { mirrorAgentRailStatuses } from "./useAgentRailProjection";
 
 const MAX_DIRTY_CHATS = 64;
-const STATUS_COALESCE_MS = 50;
+const STATUS_COALESCE_MS = 200;
 export function useAgentRailStatus(visible: boolean) {
   const visibility = useRef(visible);
   const wake = useRef<(() => void) | null>(null);
@@ -87,14 +87,10 @@ export function useAgentRailStatus(visible: boolean) {
         void refresh();
       }, STATUS_COALESCE_MS);
     };
+    const findChat = (id: string) =>
+      readWorkbenchTabs().find((t) => t.kind === "chat" && t.id === id);
     const enqueue = (chatId: string) => {
-      if (
-        !current() ||
-        !readWorkbenchTabs().some(
-          (tab) => tab.kind === "chat" && tab.id === chatId,
-        )
-      )
-        return;
+      if (!current() || !findChat(chatId)) return;
       if (dirty.size < MAX_DIRTY_CHATS) dirty.add(chatId);
       else if (!dirty.has(chatId)) rescanIndex ??= 0;
       schedule();
@@ -102,13 +98,16 @@ export function useAgentRailStatus(visible: boolean) {
     wake.current = schedule;
     void acpDesktop
       .subscribeProjectionChanges((event) => {
-        if (event.projectId === projectId) enqueue(event.chatId);
+        if (event.projectId !== projectId) return;
+        if (
+          isRecentDeltaRevision(event.chatId, event.projectionRevision) &&
+          findChat(event.chatId)?.status === "working"
+        )
+          return;
+        enqueue(event.chatId);
       })
       .then((dispose) => {
-        if (!current()) {
-          dispose();
-          return;
-        }
+        if (!current()) return dispose();
         unlisten = dispose;
         for (const tab of readWorkbenchTabs()) {
           if (tab.kind === "chat") enqueue(tab.id);
@@ -118,7 +117,7 @@ export function useAgentRailStatus(visible: boolean) {
     return () => {
       disposed = true;
       wake.current = null;
-      if (timer) clearTimeout(timer);
+      clearTimeout(timer);
       dirty.clear();
       unlisten?.();
     };

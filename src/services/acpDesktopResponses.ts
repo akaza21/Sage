@@ -102,7 +102,7 @@ function safeRewind(
   } = value;
   if (
     [conversation, files, forkAt, onResume, forkLatest].some(
-      (flag) => typeof flag !== "boolean",
+      (f) => typeof f !== "boolean",
     ) ||
     !isOneOf(targets, ["latestTurn", "anyTurn", "anyUserMessage"])
   )
@@ -182,18 +182,10 @@ export function safeAcpMutationResponse(
   if (!isRecord(value) || !isRecord(value.projection)) return null;
   const projection = value.projection;
   const ids = safeIds(projection, ["projectId", "chatId"] as const);
-  const projectId = ids?.projectId;
-  const chatId = ids?.chatId;
   const title = safeText(projection.title, 8192);
   const projectionRevision = safeCounter(projection.projectionRevision, true);
-  const currentSessionId =
-    projection.currentSessionId === null
-      ? null
-      : safeIdentifier(projection.currentSessionId);
-  const nextCursor =
-    projection.nextCursor === null
-      ? null
-      : safeIdentifier(projection.nextCursor);
+  const currentSessionId = safeNullableIdentifier(projection.currentSessionId);
+  const nextCursor = safeNullableIdentifier(projection.nextCursor);
   const forkedFrom =
     projection.forkedFrom === undefined
       ? undefined
@@ -210,34 +202,27 @@ export function safeAcpMutationResponse(
   const turns = safeList(projection.turns, MAX_PAGE_TURNS, safeTurn);
   if (
     forkedFrom === null ||
-    !projectId ||
-    !chatId ||
+    !ids ||
     title === null ||
     !projectionRevision ||
-    (projection.currentSessionId !== null && !currentSessionId) ||
+    currentSessionId === undefined ||
     !sessions ||
     !turns ||
-    (projection.nextCursor !== null && !nextCursor)
+    nextCursor === undefined
   )
     return null;
-  const safeSessions = sessions;
+  const { projectId, chatId } = ids;
   const sessionConfig =
     projection.sessionConfig == null
       ? null
       : decodeSessionConfig(projection.sessionConfig);
   if (projection.sessionConfig != null && !sessionConfig) return null;
-  // Restored config belongs to the session the next send runs: the current
-  // one, or with none the chat's last session, which a started session goes
-  // on from. It never sits beside a live one; anything else is dropped
-  // rather than shown.
   const restoredConfig =
     projection.restoredSessionConfig == null || sessionConfig
       ? null
       : decodeRestoredSessionConfig(projection.restoredSessionConfig);
   const restoredOwner =
-    currentSessionId === null
-      ? safeSessions.filter((session) => !session.legacy).at(-1)?.id
-      : currentSessionId;
+    currentSessionId ?? sessions.filter((s) => !s.legacy).at(-1)?.id;
   const restoredSessionConfig =
     restoredConfig &&
     restoredConfig.sageAgentSessionId === restoredOwner &&
@@ -252,43 +237,33 @@ export function safeAcpMutationResponse(
     projection.goal === undefined || !decodeGoal
       ? undefined
       : (decodeGoal(projection.goal) ?? { kind: "unavailable" as const });
-  const configOwner = safeSessions.find(
-    (session) => session.id === currentSessionId,
-  );
+  const configOwner = sessions.find((s) => s.id === currentSessionId);
   if (
-    sessionConfig &&
-    (sessionConfig.sageAgentSessionId !== currentSessionId ||
-      sessionConfig.runtimeEpoch !== configOwner?.runtimeEpoch ||
-      configOwner.residency !== "hot" ||
-      !["ready", "active"].includes(configOwner.state))
-  )
-    return null;
-  if (
-    safeSessions.some(
-      (session) =>
-        session.capabilities.configCount !==
-        (session.id === currentSessionId && !sessionConfig?.removed
+    (sessionConfig &&
+      (sessionConfig.sageAgentSessionId !== currentSessionId ||
+        sessionConfig.runtimeEpoch !== configOwner?.runtimeEpoch ||
+        configOwner.residency !== "hot" ||
+        !isOneOf(configOwner.state, ["ready", "active"]))) ||
+    sessions.some(
+      (s) =>
+        s.capabilities.configCount !==
+        (s.id === currentSessionId && !sessionConfig?.removed
           ? (sessionConfig?.configOptions.length ?? 0)
           : 0),
     )
   )
     return null;
-  const safeTurns = turns;
 
   let itemCount = 0;
   let activityCount = 0;
-  for (const turn of safeTurns) {
-    itemCount += turn.items.length;
-    activityCount += turn.activities.length;
-  }
-  const sessionIds = new Set(safeSessions.map((session) => session.id));
+  const sessionIds = new Set(sessions.map((session) => session.id));
   if (
-    itemCount > MAX_PAGE_ITEMS ||
-    activityCount > MAX_PAGE_ACTIVITIES ||
     (currentSessionId !== null &&
       !sessionIds.has(currentSessionId as AgentSessionProjection["id"])) ||
-    safeTurns.some(
+    turns.some(
       (turn) =>
+        (itemCount += turn.items.length) > MAX_PAGE_ITEMS ||
+        (activityCount += turn.activities.length) > MAX_PAGE_ACTIVITIES ||
         !sessionIds.has(turn.sessionId) ||
         turn.items.some(
           (item) =>
@@ -309,7 +284,7 @@ export function safeAcpMutationResponse(
       projectionRevision:
         projectionRevision as AcpChatPage["projectionRevision"],
       currentSessionId: currentSessionId as AcpChatPage["currentSessionId"],
-      sessions: safeSessions,
+      sessions,
       sessionConfig,
       ...(restoredSessionConfig && { restoredSessionConfig }),
       ...(sessionConfigNotice && { sessionConfigNotice }),
@@ -319,7 +294,7 @@ export function safeAcpMutationResponse(
       ...(projection.sessionSurface != null && {
         sessionSurface: projection.sessionSurface,
       }),
-      turns: safeTurns,
+      turns,
       nextCursor: nextCursor as AcpChatPage["nextCursor"],
       ...(forkedFrom
         ? { forkedFrom: forkedFrom as AcpChatPage["chatId"] }

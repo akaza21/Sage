@@ -167,14 +167,8 @@ fn poll_replacement<P: BrowserCapability>(
         return Ok(false);
     };
     if candidate.connected_since.is_none() {
-        // SAFETY: `candidate.pipe.0` owns a live non-blocking named-pipe server handle.
-        if unsafe {
-            ConnectNamedPipe(
-                candidate.pipe.0.as_raw_handle().cast(),
-                std::ptr::null_mut(),
-            )
-        } != 0
-        {
+        // SAFETY: `candidate.pipe` owns a live non-blocking named-pipe server handle.
+        if unsafe { ConnectNamedPipe(candidate.pipe.raw_handle(), std::ptr::null_mut()) } != 0 {
             candidate.connected_since = Some(Instant::now());
         } else {
             // SAFETY: `GetLastError` reads this thread's last Win32 error code with no preconditions.
@@ -309,7 +303,7 @@ fn new_listener(name: &str) -> Result<Listener, BrowserMcpError> {
     Ok(Listener {
         // SAFETY: `handle` was just created by `CreateNamedPipeW`, checked against
         // `INVALID_HANDLE_VALUE`, and has no other owner.
-        pipe: Pipe(unsafe { File::from_raw_handle(handle.cast()) }),
+        pipe: Pipe::new(unsafe { File::from_raw_handle(handle.cast()) }),
         connected_since: None,
     })
 }

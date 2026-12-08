@@ -2,6 +2,7 @@ import { useCallback, useState, useSyncExternalStore } from "react";
 import { acpProjectionStoreFor } from "../chat";
 import type { AcpChatPage } from "../../domain/acp/acpProjection";
 import type { FileDiff } from "../../domain/editor";
+import { onHiddenReclaim } from "../../ui/useRetainedElement";
 
 const MAX_ENTRIES = 32;
 const MAX_BYTES = 12 * 1024 * 1024;
@@ -40,9 +41,9 @@ export function writeCachedDiff(
   }
   const maxEntries = limits?.maxEntries ?? MAX_ENTRIES;
   const maxBytes = limits?.maxBytes ?? MAX_BYTES;
-  const maxEntry = Math.min(limits?.maxEntryBytes ?? MAX_ENTRY_BYTES, maxBytes);
   const bytes = estimateFileDiffBytes(diff);
-  if (bytes > maxEntry) return;
+  if (bytes > Math.min(limits?.maxEntryBytes ?? MAX_ENTRY_BYTES, maxBytes))
+    return;
   diffCache.set(cacheKey, { diff, bytes });
   diffCacheBytes += bytes;
   while (diffCache.size > maxEntries || diffCacheBytes > maxBytes) {
@@ -58,36 +59,32 @@ export function clearChangesFileDiffCacheForTest(): void {
   diffCacheBytes = 0;
 }
 
-const noopSubscribe = () => () => {};
-const nullSnapshot = () => null;
+onHiddenReclaim(clearChangesFileDiffCacheForTest);
+
+const emptySubscribe = () => () => {};
 
 export function useChangesPage(
   suppliedPage: AcpChatPage | null,
   storeChatId: string | null,
 ) {
-  const [heldSuppliedPage, setHeldSuppliedPage] = useState<AcpChatPage | null>(
-    () => suppliedPage,
-  );
+  const [held, setHeld] = useState(() => suppliedPage);
   const subscribe = useCallback(
     (onChange: () => void) =>
       storeChatId
         ? acpProjectionStoreFor(storeChatId).subscribe(onChange)
-        : noopSubscribe(),
+        : emptySubscribe(),
     [storeChatId],
   );
   const getSnapshot = useCallback(
     () =>
-      storeChatId
-        ? acpProjectionStoreFor(storeChatId).getState().page
-        : nullSnapshot(),
+      storeChatId ? acpProjectionStoreFor(storeChatId).getState().page : null,
     [storeChatId],
   );
   const storePage = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  const refresh = () => {
-    if (suppliedPage !== null) setHeldSuppliedPage(suppliedPage);
-  };
   return {
-    page: suppliedPage !== null ? heldSuppliedPage : storePage,
-    refresh,
+    page: suppliedPage !== null ? held : storePage,
+    refresh: () => {
+      if (suppliedPage !== null) setHeld(suppliedPage);
+    },
   };
 }

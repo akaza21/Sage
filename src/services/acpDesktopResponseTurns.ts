@@ -211,12 +211,10 @@ function safeTerminalReason(
     ])
   )
     return null;
-  const text = (v: unknown) =>
-    typeof v === "string" && v.length <= 8192 ? v : null;
-  const message = opt(value.message, text);
-  const remediation = opt(value.remediation, text);
+  const message = opt(value.message, (v) => safeText(v, 8192));
+  const remediation = opt(value.remediation, (v) => safeText(v, 8192));
   const resetsAtMs = opt(value.resetsAtMs, (r) =>
-    Number.isSafeInteger(r) && (r as number) > 0 ? (r as number) : null,
+    safeInt(r, 1, Number.MAX_SAFE_INTEGER),
   );
   if (message === null || remediation === null || resetsAtMs === null)
     return null;
@@ -293,8 +291,8 @@ export function safeTurn(value: unknown): TurnProjection | null {
     state: value.state,
     revision: revision as TurnProjection["revision"],
     ...times,
-    ...(usage !== undefined && { usage }),
-    ...(terminalReason !== undefined && { terminalReason }),
+    ...(usage && { usage }),
+    ...(terminalReason && { terminalReason }),
     items,
     activities,
     browserOperations,

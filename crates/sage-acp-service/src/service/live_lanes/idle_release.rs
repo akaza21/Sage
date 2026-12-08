@@ -14,6 +14,23 @@ use crate::service::background_terminals::TerminalsError;
 
 const HIDDEN_IDLE: Duration = Duration::from_secs(2 * 60);
 const SHOWN_IDLE: Duration = Duration::from_secs(5 * 60);
+const PRESSURE_HIDDEN_IDLE: Duration = Duration::from_secs(15);
+const PRESSURE_SHOWN_IDLE: Duration = Duration::from_secs(60);
+
+#[derive(Clone, Copy)]
+struct IdleLimits {
+    hidden: Duration,
+    shown: Duration,
+}
+
+const DEFAULT_IDLE_LIMITS: IdleLimits = IdleLimits {
+    hidden: HIDDEN_IDLE,
+    shown: SHOWN_IDLE,
+};
+const PRESSURE_IDLE_LIMITS: IdleLimits = IdleLimits {
+    hidden: PRESSURE_HIDDEN_IDLE,
+    shown: PRESSURE_SHOWN_IDLE,
+};
 
 #[derive(Debug, Default)]
 pub(crate) struct IdleRelease {
@@ -29,9 +46,20 @@ struct View {
 }
 
 impl View {
+    #[cfg(test)]
     fn due(&mut self, chat: &SageChatId, idle_since: Instant, now: Instant) -> bool {
+        self.due_with(chat, idle_since, now, DEFAULT_IDLE_LIMITS)
+    }
+
+    fn due_with(
+        &mut self,
+        chat: &SageChatId,
+        idle_since: Instant,
+        now: Instant,
+        limits: IdleLimits,
+    ) -> bool {
         let idle = now.saturating_duration_since(idle_since);
-        if idle >= SHOWN_IDLE {
+        if idle >= limits.shown {
             return true;
         }
         let Some(shown) = &self.shown else {
@@ -41,7 +69,7 @@ impl View {
             return false;
         }
         let hidden = self.hidden_since.entry(chat.clone()).or_insert(now);
-        idle >= HIDDEN_IDLE && now.saturating_duration_since(*hidden) >= HIDDEN_IDLE
+        idle >= limits.hidden && now.saturating_duration_since(*hidden) >= limits.hidden
     }
 }
 
@@ -62,6 +90,9 @@ impl AcpService {
     pub fn set_shown_chats(&self, chats: impl IntoIterator<Item = SageChatId>) {
         let now = Instant::now();
         let shown: HashSet<SageChatId> = chats.into_iter().collect();
+        sage_acp_core::visibility::set_shown_chat_ids(
+            shown.iter().map(|id| id.as_str().to_owned()),
+        );
         let mut view = self
             .idle_release
             .view
@@ -87,25 +118,49 @@ impl AcpService {
     }
 
     pub fn release_idle_runtimes(&self, now: Instant) -> Option<usize> {
+        self.release_idle_runtimes_with_pressure(now, false)
+    }
+
+    pub fn release_idle_runtimes_with_pressure(
+        &self,
+        now: Instant,
+        under_memory_pressure: bool,
+    ) -> Option<usize> {
         let release = &self.idle_release;
         let _sweep = release.sweep.lock().unwrap_or_else(PoisonError::into_inner);
         if release.is_stopped() {
             return None;
         }
+        let limits = if under_memory_pressure {
+            PRESSURE_IDLE_LIMITS
+        } else {
+            DEFAULT_IDLE_LIMITS
+        };
         let mut parked = 0;
-        for (index, owner, idle_since) in self.idle_runtimes_due(now) {
+        for (index, owner, idle_since) in self.idle_runtimes_due_with(now, limits) {
             if release.is_stopped() {
                 break;
             }
             let deadline = explicit_close_deadline();
-            parked += usize::from(self.park_idle_lane(index, &owner, idle_since, now, deadline));
+            parked += usize::from(
+                self.park_idle_lane_with(index, &owner, idle_since, now, deadline, limits),
+            );
         }
         Some(parked)
     }
 
+    #[cfg(test)]
     pub(in crate::service) fn idle_runtimes_due(
         &self,
         now: Instant,
+    ) -> Vec<(usize, RuntimeOwner, Instant)> {
+        self.idle_runtimes_due_with(now, DEFAULT_IDLE_LIMITS)
+    }
+
+    fn idle_runtimes_due_with(
+        &self,
+        now: Instant,
+        limits: IdleLimits,
     ) -> Vec<(usize, RuntimeOwner, Instant)> {
         let active: Vec<_> = self
             .lanes
@@ -129,15 +184,13 @@ impl AcpService {
             .filter_map(|(index, active)| {
                 let active = active?;
                 let idle_since = active.idle_since?;
-                view.due(&active.tree.chat_id, idle_since, now).then_some((
-                    index,
-                    active.tree,
-                    idle_since,
-                ))
+                view.due_with(&active.tree.chat_id, idle_since, now, limits)
+                    .then_some((index, active.tree, idle_since))
             })
             .collect()
     }
 
+    #[cfg(test)]
     pub(in crate::service) fn park_idle_lane(
         &self,
         index: usize,
@@ -145,6 +198,18 @@ impl AcpService {
         idle_since: Instant,
         now: Instant,
         deadline: Instant,
+    ) -> bool {
+        self.park_idle_lane_with(index, owner, idle_since, now, deadline, DEFAULT_IDLE_LIMITS)
+    }
+
+    fn park_idle_lane_with(
+        &self,
+        index: usize,
+        owner: &RuntimeOwner,
+        idle_since: Instant,
+        now: Instant,
+        deadline: Instant,
+        limits: IdleLimits,
     ) -> bool {
         if self.runs_background_work(owner) {
             return false;
@@ -167,7 +232,7 @@ impl AcpService {
                 .view
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .due(&owner.chat_id, idle_since, now)
+                .due_with(&owner.chat_id, idle_since, now, limits)
         };
         if !unchanged || !still_due() || !self.parks_resumably(index) {
             return false;

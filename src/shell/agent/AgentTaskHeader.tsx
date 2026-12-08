@@ -100,12 +100,16 @@ export function AgentTaskHeader({
   });
   const overviewChatId = tab?.id ?? "";
   useEffect(() => {
+    let live = true;
     let off: (() => void) | undefined;
-    void import("../../shared/state/overviewStore").then(
-      (m) =>
-        (off = m.attachOverviewHeader(overviewChatId, draft, setResourcesOpen)),
-    );
-    return () => off?.();
+    void import("../../shared/state/overviewStore").then((m) => {
+      if (live)
+        off = m.attachOverviewHeader(overviewChatId, draft, setResourcesOpen);
+    });
+    return () => {
+      live = false;
+      off?.();
+    };
   }, [overviewChatId, draft]);
   const projectId = project?.id;
   const valid = (page: AcpChatPage | null) =>
@@ -183,9 +187,7 @@ export function AgentTaskHeader({
         {status.hasPlan ? (
           <AgentTaskResourcesPart
             part="AgentHeaderProgressPill"
-            chatId={overviewChatId}
             page={planPage}
-            onOpen={() => setResourcesOpen(true)}
           />
         ) : badged ? (
           <span

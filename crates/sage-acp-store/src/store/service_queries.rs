@@ -35,12 +35,14 @@ pub fn browser_mcp_session_state_row(
     database: &Database,
     owner: &RuntimeOwner,
 ) -> Result<Option<(String, Option<String>)>, StoreError> {
-    Ok(database
-        .connection()
+    let conn = database.read_connection();
+    let mut stmt = conn.prepare_cached(
+        "SELECT s.state,e.state FROM agent_sessions s
+         LEFT JOIN session_runtime_epochs e ON e.session_id=s.id AND e.runtime_epoch=?4
+         WHERE s.project_id=?1 AND s.chat_id=?2 AND s.id=?3",
+    )?;
+    Ok(stmt
         .query_row(
-            "SELECT s.state,e.state FROM agent_sessions s
-             LEFT JOIN session_runtime_epochs e ON e.session_id=s.id AND e.runtime_epoch=?4
-             WHERE s.project_id=?1 AND s.chat_id=?2 AND s.id=?3",
             params![
                 owner.project_id.as_str(),
                 owner.chat_id.as_str(),

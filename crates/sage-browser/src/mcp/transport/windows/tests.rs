@@ -44,9 +44,9 @@ fn helper_can_detect_host_pipe_close_while_stdin_is_idle() {
         Instant::now() + Duration::from_secs(5),
     )
     .unwrap();
-    assert!(pipe_alive(&client.0));
+    assert!(pipe_alive(&client.file));
     drop(host);
-    assert!(!pipe_alive(&client.0));
+    assert!(!pipe_alive(&client.file));
 }
 
 #[test]

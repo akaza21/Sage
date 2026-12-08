@@ -10,6 +10,48 @@ use crate::state::AppState;
 
 const HEAP_COMPACT_COOLDOWN: Duration = Duration::from_secs(60);
 const PATH_INDEX_IDLE_EVICT: Duration = Duration::from_secs(120);
+#[cfg(any(windows, target_os = "linux"))]
+const LOW_AVAIL_RAM_BYTES: u64 = 1_536 * 1024 * 1024;
+#[cfg(windows)]
+const SMALL_HOST_RAM_BYTES: u64 = 9 * 1024 * 1024 * 1024;
+
+pub(crate) fn is_under_memory_pressure() -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+        let mut status = MEMORYSTATUSEX {
+            dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: `status` is initialized with `dwLength = size_of::<MEMORYSTATUSEX>()`.
+        if unsafe { GlobalMemoryStatusEx(&mut status) } == 0 {
+            return false;
+        }
+        status.ullAvailPhys < LOW_AVAIL_RAM_BYTES
+            || status.dwMemoryLoad >= 85
+            || (status.ullTotalPhys <= SMALL_HOST_RAM_BYTES && status.dwMemoryLoad >= 78)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        std::fs::read_to_string("/proc/meminfo")
+            .ok()
+            .and_then(|text| {
+                text.lines()
+                    .find(|line| line.starts_with("MemAvailable:"))
+                    .and_then(|line| line.split_whitespace().nth(1))
+                    .and_then(|kb| kb.parse::<u64>().ok())
+            })
+            .is_some_and(|kb| kb.saturating_mul(1024) < LOW_AVAIL_RAM_BYTES)
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        false
+    }
+}
+
+pub(crate) fn reclaim_on_pressure(app: &AppHandle) {
+    schedule_idle_memory_reclaim(app, true, false);
+}
 
 static LAST_HEAP_COMPACT: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
 
@@ -136,9 +178,12 @@ pub(crate) fn handle_window_event(app: &AppHandle, label: &str, event: &WindowEv
             schedule_idle_memory_reclaim(app, true, false);
         } else if matches!(event, WindowEvent::Resized(_))
             && let Some(window) = app.get_window(label)
-            && window.is_minimized().unwrap_or(false)
         {
-            schedule_idle_memory_reclaim(app, true, true);
+            let minimized = window.is_minimized().unwrap_or(false);
+            sage_acp_core::visibility::set_window_minimized(minimized);
+            if minimized {
+                schedule_idle_memory_reclaim(app, true, true);
+            }
         }
     }
 }
@@ -239,6 +284,7 @@ mod native {
                 applied_main,
                 "window memory target updated"
             );
+            sage_acp_core::visibility::set_window_minimized(target == MemoryTarget::Low);
             if target == MemoryTarget::Low {
                 schedule_idle_memory_reclaim(app, true, true);
             }

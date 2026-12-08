@@ -1,4 +1,4 @@
-import { useEffect, type ComponentProps } from "react";
+import type { ComponentProps } from "react";
 import type { AcpChatPage } from "../../domain/acp/acpProjection";
 import { Check } from "../../ui/leanIcons";
 import type { AgentResourcesPopover as ResourcesPopover } from "./AgentResourcesPopover";
@@ -26,23 +26,10 @@ export function PlanSummaryChip(
 }
 
 export function AgentHeaderProgressPill({
-  chatId,
   page,
-  onOpen,
 }: {
-  chatId: string;
   page: AcpChatPage | null;
-  onOpen: () => void;
 }) {
-  useEffect(() => {
-    const onEvent = (event: Event) => {
-      const id = (event as CustomEvent<string>).detail;
-      if (!id || id === chatId) onOpen();
-    };
-    const type = "sage:open-overview";
-    addEventListener(type, onEvent);
-    return () => removeEventListener(type, onEvent);
-  }, [chatId, onOpen]);
   if (!page) return null;
   const activeSession = page.currentSessionId ?? page.turns.at(-1)?.sessionId;
   let chosen: readonly { label: string; state: string }[] | null = null;

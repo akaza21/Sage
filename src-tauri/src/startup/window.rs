@@ -70,7 +70,7 @@ pub(super) fn build_main_window(
          --metrics-recording-only \
          --no-pings \
          --renderer-process-limit=1 \
-         --js-flags=\"--optimize-for-size --max-old-space-size=192\"",
+         --js-flags=\"--optimize-for-size --max-old-space-size=320\"",
     );
     #[cfg(windows)]
     let main_window = if main_window_config.decorations {

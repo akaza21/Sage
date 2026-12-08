@@ -14,6 +14,30 @@ use super::{
 
 pub(super) const FLUSH_INTERVAL_MILLIS: i64 = 50;
 pub(super) const FLUSH_PAYLOAD_BYTES: usize = 4 * 1024;
+const HIDDEN_FLUSH_INTERVAL_MILLIS: i64 = 750;
+const HIDDEN_FLUSH_PAYLOAD_BYTES: usize = 32 * 1024;
+
+fn flush_cadence(visible: bool) -> (i64, usize) {
+    if visible {
+        (FLUSH_INTERVAL_MILLIS, FLUSH_PAYLOAD_BYTES)
+    } else {
+        (HIDDEN_FLUSH_INTERVAL_MILLIS, HIDDEN_FLUSH_PAYLOAD_BYTES)
+    }
+}
+
+fn event_chat_visible(event: &DurableAdapterEvent) -> bool {
+    match event {
+        DurableAdapterEvent::Item { scope, .. }
+        | DurableAdapterEvent::UsageSnapshot { scope, .. }
+        | DurableAdapterEvent::ChildThreadItem { scope, .. } => {
+            sage_acp_core::visibility::is_chat_visible(scope.chat_id.as_str())
+        }
+        DurableAdapterEvent::Session { scope, .. } => {
+            sage_acp_core::visibility::is_chat_visible(scope.chat_id.as_str())
+        }
+        _ => true,
+    }
+}
 
 struct CommittedItemSummary {
     payload_bytes: usize,
@@ -58,6 +82,7 @@ pub(super) enum DeferredIngressState {
 pub(super) struct PendingIngress {
     facts: Vec<PendingFact>,
     deadline_millis: Option<i64>,
+    flush_payload_bytes: usize,
     retained_payload_bytes: usize,
     pending_delta_bytes: usize,
     actual_bytes: usize,
@@ -69,6 +94,7 @@ impl PendingIngress {
         Self {
             facts: Vec::new(),
             deadline_millis: None,
+            flush_payload_bytes: FLUSH_PAYLOAD_BYTES,
             retained_payload_bytes: 0,
             pending_delta_bytes: 0,
             actual_bytes: 0,
@@ -88,7 +114,7 @@ impl PendingIngress {
         let Some(deadline_millis) = self.deadline_millis else {
             return DeferredIngressState::Empty;
         };
-        if self.pending_delta_bytes >= FLUSH_PAYLOAD_BYTES || now_millis >= deadline_millis {
+        if self.pending_delta_bytes >= self.flush_payload_bytes || now_millis >= deadline_millis {
             DeferredIngressState::FlushNeeded {
                 deadline_millis,
                 retained_payload_bytes: self.retained_payload_bytes,
@@ -164,8 +190,14 @@ impl PendingIngress {
             accepted_any = true;
         }
         if accepted_any {
+            let visible = self
+                .facts
+                .last()
+                .is_none_or(|pending| event_chat_visible(&pending.fact.event));
+            let (interval_millis, byte_threshold) = flush_cadence(visible);
+            self.flush_payload_bytes = byte_threshold;
             if self.deadline_millis.is_none() {
-                self.deadline_millis = Some(now_millis.saturating_add(FLUSH_INTERVAL_MILLIS));
+                self.deadline_millis = Some(now_millis.saturating_add(interval_millis));
             }
             self.actual_bytes += source_bytes;
         }

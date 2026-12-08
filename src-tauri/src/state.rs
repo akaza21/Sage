@@ -98,7 +98,13 @@ impl AppState {
                     if let Some(voice) = app.try_state::<crate::voice_input::VoiceInputState>() {
                         voice.sweep_idle(&app);
                     }
-                    app.state::<AppState>().acp.release_idle_runtimes(now)
+                    let pressure = crate::window::memory::is_under_memory_pressure();
+                    if pressure {
+                        crate::window::memory::reclaim_on_pressure(&app);
+                    }
+                    app.state::<AppState>()
+                        .acp
+                        .release_idle_runtimes_with_pressure(now, pressure)
                 })
                 .await;
                 match swept {
@@ -380,7 +386,10 @@ impl DesktopProjectionSink {
     }
 
     async fn projection_delta(&self, event: &ProjectionChangedV1) -> Option<ProjectionDeltaV1> {
-        if self.app.webview_windows().is_empty() || self.database.profile_directory().is_err() {
+        if self.app.webview_windows().is_empty()
+            || self.database.profile_directory().is_err()
+            || !sage_acp_core::visibility::is_chat_visible(event.chat_id.as_str())
+        {
             return None;
         }
         let (database, deltas, event) = (self.database.clone(), self.deltas.clone(), event.clone());

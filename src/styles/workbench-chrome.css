@@ -58,9 +58,11 @@
     animation: none;
   }
 }
-.workbench[data-window-hidden="true"] *,
-.workbench[data-window-hidden="true"] *::before,
-.workbench[data-window-hidden="true"] *::after {
+:is(.workbench[data-window-hidden="true"], :root[data-window-blurred="true"]) *,
+:is(.workbench[data-window-hidden="true"], :root[data-window-blurred="true"])
+  *::before,
+:is(.workbench[data-window-hidden="true"], :root[data-window-blurred="true"])
+  *::after {
   animation-play-state: paused;
 }
 .title-bar {
