@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -30,6 +31,8 @@ import {
   directSqliteErrors,
   expandRustUseTree,
   pendingRuleErrors,
+  rustSrcIncludeTargetErrors,
+  rustSrcIncludeTargets,
   stringErrorNewtypeErrors,
   unboundedStdChannelErrors,
 } from "./rust-source-policy.mjs";
@@ -1351,4 +1354,93 @@ test("NEW-0812-1: 400-line production cap strips only strict #[cfg(test)] items 
   // prod_fn (3) + test_support_fn (5) + fixture_fn (4) + shared_fn (4) + acp_fixture_fn (4) = 20 lines.
   // unit_tests (7 lines) and all(test, feature="fixture") (4 lines) are stripped.
   assert.equal(rustProductionCapLineCount(source), 20);
+});
+
+test("REG-1b: rustSrcIncludeTargetErrors catches missing src/ include_str! and include_bytes! targets", () => {
+  const existing = new Set([
+    "src/ports/promptAttachments.ts",
+    "src/features/chat/acp/harnessRenderParity.fixture.json",
+  ]);
+  const sources = [
+    [
+      "crates/sage-acp-service/src/service/prompt_files/tests.rs",
+      [
+        'let ok = include_str!("../../../../../src/ports/promptAttachments.ts");',
+        'let moved = include_str!("../../../../../src/features/chat/composerPasteText.ts");',
+        'let raw = include_bytes!(r#"../../../../../src/features/missing.bin"#);',
+        '// include_str!("../../../../../src/ignored-comment.ts")',
+        'const DOC: &str = "include_str!(\\"../../../../../src/ignored-literal.ts\\")";',
+        'let local = include_str!("sibling-not-under-src.json");',
+      ].join("\n"),
+    ],
+    [
+      "crates/sage-acp-service/src/tests/render_parity.rs",
+      [
+        "const OK: &str = include_str!(concat!(",
+        '    env!("CARGO_MANIFEST_DIR"),',
+        '    "/../../src/features/chat/acp/harnessRenderParity.fixture.json"',
+        "));",
+        "const MISSING: &[u8] = include_bytes!(concat!(",
+        '    env!("CARGO_MANIFEST_DIR"),',
+        '    "/../../src/features/chat/acp/missing.fixture.json"',
+        "));",
+      ].join("\n"),
+    ],
+    [
+      "src-tauri/src/commands/project/workspace/replace/tests.rs",
+      'let limits = include_str!("../../../../../../src/features/search/workspaceSearchLimits.ts");',
+    ],
+  ];
+
+  assert.deepEqual(
+    rustSrcIncludeTargetErrors(sources, (target) => existing.has(target)),
+    [
+      "crates/sage-acp-service/src/service/prompt_files/tests.rs references missing frontend file src/features/chat/composerPasteText.ts via include_str!; update the Rust include path or restore the file.",
+      "crates/sage-acp-service/src/service/prompt_files/tests.rs references missing frontend file src/features/missing.bin via include_bytes!; update the Rust include path or restore the file.",
+      "crates/sage-acp-service/src/tests/render_parity.rs references missing frontend file src/features/chat/acp/missing.fixture.json via include_bytes!; update the Rust include path or restore the file.",
+      "src-tauri/src/commands/project/workspace/replace/tests.rs references missing frontend file src/features/search/workspaceSearchLimits.ts via include_str!; update the Rust include path or restore the file.",
+    ],
+  );
+});
+
+test("REG-1b: every workspace Rust include_str!/include_bytes! target under src/ exists", () => {
+  const walkRs = (dir) => {
+    const out = [];
+    if (!existsSync(dir)) return out;
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) out.push(...walkRs(full));
+      else if (entry.name.endsWith(".rs")) out.push(full);
+    }
+    return out;
+  };
+  const files = [
+    ...walkRs("crates"),
+    ...walkRs("src-tauri/src"),
+    ...walkRs("src-tauri/tests"),
+  ];
+  const sources = files.map((file) => [
+    file.split(path.sep).join("/"),
+    readFileSync(file, "utf8"),
+  ]);
+  const foundTargets = new Set(
+    sources.flatMap(([file, source]) =>
+      rustSrcIncludeTargets(file, source).map((entry) => entry.target),
+    ),
+  );
+  for (const expected of [
+    "src/domain/attachedContext.ts",
+    "src/ports/promptAttachments.ts",
+    "src/features/chat/composer/composerPasteText.ts",
+    "src/features/search/workspaceSearchLimits.ts",
+  ]) {
+    assert.ok(
+      foundTargets.has(expected),
+      `Expected workspace scan to discover Rust include target ${expected}`,
+    );
+  }
+  assert.deepEqual(
+    rustSrcIncludeTargetErrors(sources, (target) => existsSync(target)),
+    [],
+  );
 });
