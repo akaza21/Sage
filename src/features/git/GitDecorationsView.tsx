@@ -1,8 +1,7 @@
-import { useGitWorkbench } from "./state/selectors";
+import { useResourceGitDecoration } from "./state/selectors";
 import type { ResourceRef } from "../../domain/resource";
 import {
   gitDecorationAt,
-  resourceGitDecoration,
   rootGitDecorations,
   type GitDecoration,
 } from "./gitDecorations";
@@ -34,9 +33,7 @@ export function GitTabTitle({
   title: string;
   resource: ResourceRef;
 }) {
-  const git = useGitWorkbench((state) =>
-    resourceGitDecoration(state.repositories, resource),
-  );
+  const git = useResourceGitDecoration(resource);
   if (!git) return <span>{title}</span>;
   return (
     <>

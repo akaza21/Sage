@@ -1,7 +1,18 @@
+import {
+  readWorkbenchError,
+  useArchivedChats,
+  useOpenProject,
+  useProjectList,
+  useProjectTransitioning,
+  useUnscopedChats,
+} from "../../app/workbenchReads";
 import { useMemo, useState } from "react";
 import "./agent-archived-chats.css";
 import { RotateCcw, Trash2 } from "../../ui/leanIcons";
-import { useWorkbenchStore } from "../../app/store";
+import {
+  dispatchDeleteChat,
+  dispatchRestoreChat,
+} from "../state/railSelectors";
 import { errorMessage } from "../../domain/errors";
 import { useAgentSettingsState } from "../../shared/state/agentSettingsState";
 import { ConfirmDialog } from "../../ui/ConfirmDialog";
@@ -18,11 +29,11 @@ interface ArchivedRow {
 }
 
 export function AgentArchivedChatsView() {
-  const project = useWorkbenchStore((s) => s.project);
-  const projects = useWorkbenchStore((s) => s.projects);
-  const unscopedChats = useWorkbenchStore((s) => s.unscopedChats);
-  const activeArchived = useWorkbenchStore((s) => s.archivedChats);
-  const transitioning = useWorkbenchStore((s) => s.projectTransitioning);
+  const project = useOpenProject();
+  const projects = useProjectList();
+  const unscopedChats = useUnscopedChats();
+  const activeArchived = useArchivedChats();
+  const transitioning = useProjectTransitioning();
 
   const [scope, setScope] = useState<string>(ALL_SCOPE);
   const [query, setQuery] = useState("");
@@ -102,14 +113,13 @@ export function AgentArchivedChatsView() {
     setBusyId(row.id);
     setFeedback(null);
     try {
-      const store = useWorkbenchStore.getState();
-      const ok = await store.restoreChat(row.id, row.projectId);
+      const ok = await dispatchRestoreChat(row.id, row.projectId);
       setFeedback(
         ok
           ? { kind: "status", text: `Restored "${row.title}".` }
           : {
               kind: "error",
-              text: store.error ?? "Could not restore chat.",
+              text: readWorkbenchError() ?? "Could not restore chat.",
             },
       );
     } catch (cause) {
@@ -125,14 +135,13 @@ export function AgentArchivedChatsView() {
     setBusyId(row.id);
     setFeedback(null);
     try {
-      const store = useWorkbenchStore.getState();
-      const ok = await store.deleteChat(row.id, row.projectId);
+      const ok = await dispatchDeleteChat(row.id, row.projectId);
       setFeedback(
         ok
           ? { kind: "status", text: `Deleted "${row.title}".` }
           : {
               kind: "error",
-              text: store.error ?? "Could not delete chat.",
+              text: readWorkbenchError() ?? "Could not delete chat.",
             },
       );
     } catch (cause) {

@@ -1,6 +1,11 @@
-import { useWorkbenchStore } from "../../app/store";
+import {
+  readOpenProject,
+  readProjectTransitioning,
+  readWorkbenchTabs,
+} from "../../app/workbenchReads";
 import type { AcpChatStatus, TurnState } from "../../domain/acp";
 import type { SessionStatus } from "../../domain/chat";
+import { setWorkbenchTabs } from "../state/railSelectors";
 import { setAgentRailAttention } from "./agentRailInteractions";
 
 export function railStatusForTurn(state?: TurnState): SessionStatus {
@@ -14,15 +19,15 @@ export function railStatusForTurn(state?: TurnState): SessionStatus {
 
 export function mirrorAgentRailStatuses(pages: readonly AcpChatStatus[]) {
   if (pages.length === 0) return;
-  const state = useWorkbenchStore.getState();
-  if (state.projectTransitioning || !state.project) return;
+  const project = readOpenProject();
+  if (readProjectTransitioning() || !project) return;
   const byId = new Map<string, AcpChatStatus>();
   for (const page of pages) {
-    if (page.projectId === state.project.id) byId.set(page.chatId, page);
+    if (page.projectId === project.id) byId.set(page.chatId, page);
   }
   if (byId.size === 0) return;
   let changed = false;
-  const nextTabs = state.tabs.map((tab) => {
+  const nextTabs = readWorkbenchTabs().map((tab) => {
     if (tab.kind !== "chat") return tab;
     const page = byId.get(tab.id);
     if (!page) return tab;
@@ -63,7 +68,7 @@ export function mirrorAgentRailStatuses(pages: readonly AcpChatStatus[]) {
     changed = true;
     return { ...tab, title: page.title, status, updatedAt, finishedAt };
   });
-  if (changed) useWorkbenchStore.setState({ tabs: nextTabs });
+  if (changed) setWorkbenchTabs(nextTabs);
 }
 
 export function mirrorAgentRailStatus(page: AcpChatStatus) {

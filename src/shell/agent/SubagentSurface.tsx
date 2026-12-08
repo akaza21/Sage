@@ -1,14 +1,14 @@
+import { useNativeTransitionEpoch } from "../../app/workbenchReads";
 import { useCallback, useMemo, useState } from "react";
 import { useStore } from "zustand";
-import { acpProjectionStoreFor } from "../../app/acp/acpProjectionRegistry";
-import { useWorkbenchStore } from "../../app/store";
+import { acpProjectionStoreFor } from "../../features/chat";
 import type { AcpChatPage } from "../../domain/acp";
 import type { AgentPaneView } from "../../shared/state/agentPaneViews";
 import {
   formatEffortDisplayName,
   formatModelDisplayName,
 } from "../../domain/modelDisplayName";
-import { formatDuration } from "../../features/chat/agent";
+import { formatDuration } from "../../features/chat";
 import type { ChildTranscript } from "../../services/acpChildTranscript";
 import {
   liveAgent,
@@ -279,7 +279,7 @@ export function LiveSubagentSurface({
   agentKey: string | undefined;
 }) {
   const page = useStore(acpProjectionStoreFor(chatId), (state) => state.page);
-  const generation = useWorkbenchStore((state) => state.nativeTransitionEpoch);
+  const generation = useNativeTransitionEpoch();
   return page && itemId && agentKey ? (
     <SubagentSurface
       page={page}

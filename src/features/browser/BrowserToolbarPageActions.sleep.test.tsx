@@ -7,7 +7,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../../app/store";
-import { pinAgentChatOwner } from "../../app/chat/agentChatOwner";
+import { pinAgentChatOwner } from "../../shared/state/agentChatOwner";
 import { BrowserToolbarPageActions } from "./BrowserAttachmentControls";
 import { chatTab } from "../../test/__tests__/factories";
 

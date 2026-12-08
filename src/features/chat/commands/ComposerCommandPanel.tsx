@@ -1,13 +1,13 @@
 import { useId, useState, type RefObject } from "react";
 import "../../../styles/composer-command-panel.css";
-import { acpProjectionStoreFor } from "../../../app/acp/acpProjectionRegistry";
+import { acpProjectionStoreFor } from "../acp/state/acpProjectionRegistry";
 import {
   useAcpPageHead,
   useAcpPageSelect,
-} from "../../../app/acp/acpPageSelectors";
+} from "../acp/state/acpPageSelectors";
 import { useChatAccessStore } from "../state/sessionAccessActions";
-import { useSessionAccessModeStore } from "../../../app/chat/sessionAccessModeStore";
-import { useHarnessSlice } from "../../harness";
+import { useSessionAccessModeStore } from "../../../shared/state/sessionAccessModeStore";
+import { useHarnessAccessModesByBinding } from "../state/selectors";
 import type { SessionNotice } from "../../../domain/acp/acpProjection";
 import type { AcpCommandPanel } from "../../../domain/acp/acpCommand";
 import type { AcpUsageRequest } from "../../../domain/acp/acpUsage";
@@ -111,9 +111,7 @@ function SessionStatus({
   const context = useAcpPageSelect(chatId, currentChatUsage);
   const bid = page ? currentSession(page)?.bindingId : undefined;
   const config = page?.sessionConfig;
-  const capabilities = useHarnessSlice(
-    (s) => s.harnesses.find((h) => h.bindingId === bid)?.accessModes,
-  );
+  const capabilities = useHarnessAccessModesByBinding(bid);
   const stored = useSessionAccessModeStore((s) =>
     bid ? s.modes[bid] : undefined,
   );

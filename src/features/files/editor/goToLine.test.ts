@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { MAX_GOTO_LINE_POSITION } from "../../../app/editor/editorCaretStore";
+import { MAX_GOTO_LINE_POSITION } from "../state/editorCaretStore";
 import {
   MAX_GOTO_LINE_INPUT_CHARS,
   goToLineSelection,

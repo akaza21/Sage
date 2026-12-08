@@ -43,32 +43,12 @@ import type {
 } from "../features/git/state/types";
 import type { HarnessSlice } from "../features/harness/state/types";
 
-export type ChatFeatureSlice = ChatSlice &
-  NewChatDraftSlice &
-  ChatArchiveSlice &
-  ChatHandoffSlice &
-  ChatOwnershipSlice;
-export type FilesFeatureSlice = EditorSlice &
-  EditorConflictSlice &
-  FileCreateSlice &
-  FileNavigationSlice &
-  FileRenameSlice &
-  ResourceSlice &
-  ResourceTrashSlice;
-export type GitFeatureSlice = RepositoryInventorySlice &
-  RepositoryCheckoutSlice &
-  RepositoryCommitSlice &
-  RepositoryMutationSlice &
-  RepositoryRemoteSlice;
-
 export type {
-  BrowserSlice,
   ChatActionReport,
   ChatRowAction,
   CreateChatResult,
   DraftCreation,
   FileNavigationTarget,
-  HarnessSlice,
   NewChatDraft,
   NewChatDraftSlice,
   ResourceState,
@@ -162,30 +142,4 @@ export interface ProjectSlice {
   ensureLocalProject: () => Promise<void>;
   addProjectRoot: () => Promise<void>;
   switchProject: (projectId: string) => Promise<void>;
-}
-
-/**
- * A feature-scoped view of the one workbench store. Each feature's
- * `state/selectors.ts` binds the Zustand hook to the keys it declares, so a
- * feature can only read, write or subscribe to the workbench fields its
- * selector module lists. Same store, same subscriptions; narrower surface.
- */
-export type ScopedWorkbenchView<K extends keyof WorkbenchState> = Pick<
-  WorkbenchState,
-  K
->;
-export interface ScopedWorkbenchStore<K extends keyof WorkbenchState> {
-  <T>(selector: (state: ScopedWorkbenchView<K>) => T): T;
-  getState(): ScopedWorkbenchView<K>;
-  setState(
-    partial:
-      | Partial<ScopedWorkbenchView<K>>
-      | ((state: ScopedWorkbenchView<K>) => Partial<ScopedWorkbenchView<K>>),
-  ): void;
-  subscribe(
-    listener: (
-      state: ScopedWorkbenchView<K>,
-      previous: ScopedWorkbenchView<K>,
-    ) => void,
-  ): () => void;
 }

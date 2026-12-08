@@ -1,4 +1,9 @@
 import {
+  dispatchArchiveChat,
+  dispatchMoveChat,
+  dispatchPinChat,
+} from "../../app/workbenchReads";
+import {
   Archive,
   ArrowLeft,
   ArrowRightLeft,
@@ -16,11 +21,11 @@ import {
 } from "../../ui/leanIconNodesLazy";
 import { useState, type RefObject } from "react";
 import { MenuPopover } from "../../ui/MenuPopover";
-import { useWorkbenchStore } from "../../app/store";
+import { useMoveDestinationProjects } from "../state/railSelectors";
 import { useSplitMenuState } from "./railChatActions";
 import { agentChatMoveDestinations } from "./agentChatRail";
-import { ChatHandoffControl } from "../../features/chat/agent";
-import type { AgentSessionChrome } from "../../app/chat/agentChatOwner";
+import { ChatHandoffControl } from "../../features/chat";
+import type { AgentSessionChrome } from "../../shared/state/agentChatOwner";
 export function ProjectChatActionPopover({
   chatId,
   projectId,
@@ -50,9 +55,7 @@ export function ProjectChatActionPopover({
     setMoving(false);
   }
   const split = useSplitMenuState(projectId, chatId);
-  const projects = useWorkbenchStore((state) =>
-    open && moving ? state.projects : null,
-  );
+  const projects = useMoveDestinationProjects(open && moving);
   const destinations = projects
     ? agentChatMoveDestinations(projects, projectId)
     : [];
@@ -107,9 +110,7 @@ export function ProjectChatActionPopover({
                 aria-label={`Move chat to ${destination.name}`}
                 onClick={() =>
                   completeAction(() => {
-                    void useWorkbenchStore
-                      .getState()
-                      .moveChat(chatId, destination.id, projectId);
+                    void dispatchMoveChat(chatId, destination.id, projectId);
                   })
                 }
               >
@@ -195,7 +196,7 @@ export function ProjectChatActionPopover({
             role="menuitem"
             onClick={() =>
               completeAction(() => {
-                void useWorkbenchStore.getState().pinChat(chatId, projectId);
+                void dispatchPinChat(chatId, projectId);
               })
             }
           >
@@ -247,9 +248,7 @@ export function ProjectChatActionPopover({
               completeAction(
                 onArchive ??
                   (() => {
-                    void useWorkbenchStore
-                      .getState()
-                      .archiveChat(chatId, projectId, "row");
+                    void dispatchArchiveChat(chatId, projectId, "row");
                   }),
               )
             }

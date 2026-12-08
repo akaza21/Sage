@@ -1,3 +1,8 @@
+import {
+  dispatchCloseTab,
+  dispatchLoadEditor,
+  useOpenProjectName,
+} from "../../app/workbenchReads";
 import type { EditorView } from "@codemirror/view";
 import {
   lazy,
@@ -9,9 +14,14 @@ import {
   useState,
 } from "react";
 
-import { useEditorCaretPublisher } from "../../app/editor/editorCaretStore";
-import { watchEditorHistory } from "../../app/editor/editorHistory";
-import { useFilesWorkbench } from "./state/selectors";
+import { useEditorCaretPublisher } from "./state/editorCaretStore";
+import { watchEditorHistory } from "./state/editorHistory";
+import {
+  dispatchRevealFile,
+  dispatchSelectDirectory,
+  dispatchSetSidebarView,
+} from "../../app/workbenchReads";
+import { dispatchSelectRoot } from "./state/selectors";
 import {
   keymapBinding,
   matchesPlatformChord,
@@ -24,7 +34,7 @@ import { isLargeFileContent } from "./fileSurfaceCommandBus";
 import {
   subscribeEditorFocusRequest,
   takeEditorFocusRequest,
-} from "./editor/editorFocusRequest";
+} from "../../shared/state/workbenchSlots";
 import { registerReplaceEditor } from "./editor/editorTextReplace";
 import {
   registerFileSurfaceCommands,
@@ -56,11 +66,10 @@ const noop = () => undefined;
 const LIMIT_EXCEEDED_STATUS = `That edit was not applied: it would make this file larger than ${MAX_EDITABLE_CONTENT_MIB} MiB, the editor's limit.`;
 
 function selectBreadcrumbFolder(rootId: string, dir: string) {
-  const s = useFilesWorkbench.getState();
-  s.setSidebarView("explorer");
-  if (!dir) return s.selectRoot(rootId);
-  s.selectDirectory({ rootId, relativePath: dir });
-  void s.revealFile({ rootId, relativePath: `${dir}/_` });
+  dispatchSetSidebarView("explorer");
+  if (!dir) return dispatchSelectRoot(rootId);
+  dispatchSelectDirectory({ rootId, relativePath: dir });
+  void dispatchRevealFile({ rootId, relativePath: `${dir}/_` });
 }
 
 export function FileSurface(props: {
@@ -101,7 +110,7 @@ function TextFileSurface({
   hostHeader?: boolean;
 }) {
   const editorInputRef = useRef<EditorAdapterHandle>(null);
-  const projectName = useFilesWorkbench((state) => state.project?.name);
+  const projectName = useOpenProjectName();
   const findInputRef = useRef<HTMLInputElement>(null);
   const {
     resource,
@@ -287,7 +296,7 @@ function TextFileSurface({
             <button
               type="button"
               className="button button--primary button--compact"
-              onClick={() => useFilesWorkbench.getState().closeTab(tab.id)}
+              onClick={() => dispatchCloseTab(tab.id)}
             >
               Close tab
             </button>
@@ -295,9 +304,7 @@ function TextFileSurface({
           <button
             type="button"
             className="button button--compact"
-            onClick={() =>
-              void useFilesWorkbench.getState().loadEditor(resource)
-            }
+            onClick={() => void dispatchLoadEditor(resource)}
           >
             Retry
           </button>

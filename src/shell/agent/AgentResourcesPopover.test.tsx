@@ -3,20 +3,20 @@ import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import {
   seedSnapshotOwner,
   snapshotRef,
-} from "../../app/chat/agentDiff.fixture";
+} from "../../features/chat/state/agentDiff.fixture";
 import { useWorkbenchStore } from "../../app/store";
-import { clearAcpProjectionRegistry } from "../../app/acp/acpProjectionRegistry";
+import { clearAcpProjectionRegistry } from "../../features/chat/acp/state/acpProjectionRegistry";
 import { AgentTaskHeader } from "./AgentTaskHeader";
 import { AgentToolsContext } from "./AgentToolsProvider";
 import { useAgentChangesState } from "../../shared/state/agentChangesState";
-import { openAgentArtifact } from "../../app/chat/openAgentArtifact";
-import { useSubagentPaneStore } from "../../app/subagentPaneStore";
+import { openAgentArtifact } from "../../features/chat/state/openAgentArtifact";
+import { useSubagentPaneStore } from "../../shared/state/subagentPaneStore";
 import { useAgentPaneViews } from "../../shared/state/agentPaneViews";
 import { useChatArtifactsStore } from "../../shared/state/chatArtifactsStore";
 import type { AcpChatPage, AcpItem } from "../../domain/acp";
 import { chatTab, harness } from "../../test/__tests__/factories";
 
-vi.mock("../../app/chat/openAgentArtifact", () => ({
+vi.mock("../../features/chat/state/openAgentArtifact", () => ({
   openAgentArtifact: vi.fn(),
 }));
 

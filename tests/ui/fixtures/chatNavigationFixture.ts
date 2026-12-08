@@ -23,7 +23,7 @@ export async function openNavigationChat(
         { appendTurn, updateLatestTurn, JOURNEY_IDS },
         { publishJourneyPage },
       ] = await Promise.all([
-        import("/src/app/acp/acpProjectionRegistry.ts"),
+        import("/src/features/chat/acp/state/acpProjectionRegistry.ts"),
         import("/tests/ui/fixtures/agentTurnJourneyModel.ts"),
         import("/tests/ui/fixtures/agentTurnJourneyFixture.ts"),
       ]);

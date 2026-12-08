@@ -1,9 +1,9 @@
+import { readNativeTransitionEpoch } from "../../app/workbenchReads";
 import {
   signInHarnesses,
   signInProvider,
   subscribeAccountSignIn,
 } from "./harnessSignInProvider";
-import { useHarnessWorkbench } from "./state/selectors";
 import {
   harnessSignInFailures,
   harnessSignInEvidence,
@@ -156,8 +156,7 @@ export async function refreshHarnessSignIn(
   const provider = signInProvider(harnessId);
   if (!provider) return "unsupported";
   if (provider.refreshRequirement) return "unavailable";
-  const nativeTransitionEpoch =
-    useHarnessWorkbench.getState().nativeTransitionEpoch;
+  const nativeTransitionEpoch = readNativeTransitionEpoch();
   prune();
   identities.set(harnessId, provider.key);
   const request = Symbol();
@@ -181,8 +180,7 @@ export async function refreshHarnessSignIn(
   }
   if (
     signInProvider(harnessId)?.key === provider.key &&
-    useHarnessWorkbench.getState().nativeTransitionEpoch ===
-      nativeTransitionEpoch
+    readNativeTransitionEpoch() === nativeTransitionEpoch
   ) {
     publish(harnessId, {
       state: read.state,

@@ -8,12 +8,18 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
-import { useAcpPageSelect } from "../../../app/acp/acpPageSelectors";
-import { useChatWorkbench } from "../state/selectors";
+import { useAcpPageSelect } from "../acp/state/acpPageSelectors";
+import {
+  dispatchAttachChatContext,
+  dispatchCaptureChatOwnership,
+} from "../../../app/workbenchReads";
+import {
+  useChatAttachedContextList,
+  useChatTranscriptBusy,
+} from "../state/selectors";
 import {
   attachedContextKey,
   MAX_ATTACHED_CONTEXTS_PER_TURN,
-  type AttachedContext,
 } from "../../../domain/attachedContext";
 import {
   isTranscriptQuote,
@@ -40,7 +46,6 @@ export {
   SideChatHome,
 } from "../SideChatChrome";
 
-const EMPTY: readonly AttachedContext[] = [];
 const STATUS_MS = 4000;
 
 export function TranscriptInteractions({
@@ -77,13 +82,8 @@ function Interactions({
   scrollport: HTMLElement;
   initialKeyboard: boolean;
 }) {
-  const contexts = useChatWorkbench(
-    (state) => state.chatUiById[chatId]?.attachedContext ?? EMPTY,
-  );
-  const busy = useChatWorkbench(
-    (state) =>
-      state.projectTransitioning || Boolean(state.chatUiById[chatId]?.sending),
-  );
+  const contexts = useChatAttachedContextList(chatId);
+  const busy = useChatTranscriptBusy(chatId);
   const [editingKey, setEditingKey] = useState<string | null>(null);
   const [status, setStatus] = useState("");
   const keyboardOnce = useRef(initialKeyboard);
@@ -122,9 +122,8 @@ function Interactions({
     (quote) => attachedContextKey(quote) === editingKey,
   );
   const attach = (context: TranscriptQuoteContext) => {
-    const state = useChatWorkbench.getState();
-    const intent = state.captureChatOwnership(chatId);
-    return Boolean(intent && state.attachChatContext(intent, context));
+    const intent = dispatchCaptureChatOwnership(chatId);
+    return Boolean(intent && dispatchAttachChatContext(intent, context));
   };
   const add = (quote: TranscriptQuote) => {
     const context = { ...quoteContext(quote), ordinal: quotes.length + 1 };

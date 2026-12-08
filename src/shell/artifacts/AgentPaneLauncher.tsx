@@ -1,4 +1,11 @@
 import {
+  dispatchActivateTab,
+  useOpenProject,
+  useProjectGeneration,
+  useProjectTransitioning,
+  useWorkbenchTabs,
+} from "../../app/workbenchReads";
+import {
   useContext,
   useMemo,
   useState,
@@ -9,21 +16,18 @@ import {
 import { useStore } from "zustand";
 import { MessageSquare, Search } from "../../ui/leanIcons";
 import type { AcpChatPage } from "../../domain/acp/acpProjection";
-import { acpProjectionStoreFor } from "../../app/acp/acpProjectionRegistry";
-import { useAcpStructuralPage } from "../../app/acp/acpPageSelectors";
-import { validFocusedSubagentPage } from "../../app/subagentPaneStore";
-import { useWorkbenchStore } from "../../app/store";
-import { useTerminalDockStore } from "../../app/terminalDockStore";
+import { loadBrowserSurface } from "../../features/browser";
+import { acpProjectionStoreFor } from "../../features/chat";
+import { useAcpStructuralPage } from "../../features/chat";
+import { validFocusedSubagentPage } from "../../shared/state/subagentPaneStore";
+import { useTerminalDockStore } from "../../shared/state/terminalDockStore";
 import { chatDisplayTitle } from "../../domain/chatTitle";
-import { lazyParts, NoticePart } from "../../features/chat/agent";
+import { lazyParts, NoticePart } from "../../features/chat";
 import {
   countBackgroundActivities,
   projectRecentAgents,
 } from "./agentArtifactTabPresentation";
-import {
-  openPaneBrowser,
-  useBrowserPaneDisabled,
-} from "../../app/chat/openAgentInEditor";
+import { openPaneBrowser, useBrowserPaneDisabled } from "../../features/chat";
 import { useAgentChangesState } from "../../shared/state/agentChangesState";
 import { openAgentPaneView } from "../../shared/state/agentPaneViewOpen";
 import { selectAgentPaneView } from "../../shared/state/agentPaneViews";
@@ -48,11 +52,9 @@ const DelegatedPart = lazyParts<
 >(() => import("../agent/DelegatedSubthreads"));
 
 export function useOverviewPage(chatId: string) {
-  const project = useWorkbenchStore((state) => state.project);
-  const generation = useWorkbenchStore((state) => state.projectGeneration);
-  const transitioning = useWorkbenchStore(
-    (state) => state.projectTransitioning,
-  );
+  const project = useOpenProject();
+  const generation = useProjectGeneration();
+  const transitioning = useProjectTransitioning();
   // Task resources, subagents and counts derive from turn structure only.
   const page = useAcpStructuralPage(chatId);
   const scope = useStore(acpProjectionStoreFor(chatId), (state) => state.scope);
@@ -98,7 +100,7 @@ export function AgentOverviewEntries({
   const { page, validPage, project } = useOverviewPage(chatId);
   const projectId = project?.id ?? null;
   const { launch } = useContext(AgentToolsContext);
-  const tabs = useWorkbenchStore((state) => state.tabs);
+  const tabs = useWorkbenchTabs();
   const projected = useMemo(
     () => projectTaskResources(validPage ? page : null, chatId),
     [page, chatId, validPage],
@@ -169,10 +171,7 @@ export function AgentOverviewEntries({
             overviewRowButton(
               chatDisplayTitle(chat.title),
               <MessageSquare size={15} aria-hidden="true" />,
-              () =>
-                finish(
-                  () => void useWorkbenchStore.getState().activateTab(chat.id),
-                ),
+              () => finish(() => void dispatchActivateTab(chat.id)),
               {
                 key: chat.id,
                 ariaLabel: `Jump to ${chatDisplayTitle(chat.title)}`,
@@ -220,8 +219,7 @@ export function AgentPaneLauncher({
     const text = field instanceof HTMLInputElement ? field.value.trim() : "";
     if (!text) return;
     try {
-      const { resolveBrowserAddress } =
-        await import("../../features/browser/BrowserSurface");
+      const { resolveBrowserAddress } = await loadBrowserSurface();
       browse(resolveBrowserAddress(text));
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));

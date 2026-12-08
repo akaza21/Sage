@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   type SubagentPaneTarget,
   useSubagentPaneStore,
-} from "../../app/subagentPaneStore";
+} from "../../shared/state/subagentPaneStore";
 import type { AcpChatPage } from "../../domain/acp";
 import { SubagentSurface } from "./SubagentSurface";
 

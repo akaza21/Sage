@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 
-import { compareDecimalRevision } from "../../../../app/acp/acpProjectionMerge";
+import { compareDecimalRevision } from "../state/acpProjectionMerge";
 import type { AcpChatPage } from "../../../../domain/acp";
 
 const storageKey = "sage:renderer-recreation-focus:v1";

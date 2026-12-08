@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { IconButton } from "../../ui/QuestionBadgeIcon";
-import { useWorkbenchStore } from "../../app/store";
+import { useTerminalHandoffForScope } from "../state/selectors";
 import {
   closeUserTerminal,
   createUserTerminal,
@@ -59,9 +59,7 @@ export function TerminalDockPanel({
   const [message, setMessage] = useState<string | null>(null);
   // A pending handoff for this dock's chat and project takes the next new tab;
   // one for another chat or project stays pending until its sender expires it.
-  const handoff = useWorkbenchStore((state) =>
-    forScope(state.terminalHandoff, scope),
-  );
+  const handoff = useTerminalHandoffForScope(scope);
   // Short private fields (`l` list, `b` busy mask, `e` epoch, `c` autoClose).
   const ownerRef = useRef({
     l: [] as SessionEntry[],

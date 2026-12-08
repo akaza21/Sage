@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { projectNewChatDraft } from "../../../app/chat/newChatDraftState";
+import { projectNewChatDraft } from "../../project/state/newChatDraftState";
 import { useWorkbenchStore } from "../../../app/store";
 import { resetBrowserDesktopForTests } from "../../../../tests/ui/simulator/browserDesktop";
 import { noteDraftFiles } from "./draftFileHandoff";

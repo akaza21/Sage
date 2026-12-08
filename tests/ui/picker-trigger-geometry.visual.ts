@@ -131,7 +131,7 @@ for (const width of [1280, 960, 480]) {
       await settleChatProjections(page);
       await page.evaluate(async () => {
         const { useSessionAccessModeStore } =
-          await import("/src/app/chat/sessionAccessModeStore.ts");
+          await import("/src/shared/state/sessionAccessModeStore.ts");
         useSessionAccessModeStore.setState({
           ready: true,
           modes: { "visual-binding": "readOnly" },

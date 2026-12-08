@@ -17,9 +17,9 @@ import {
   browseForward,
   browseHistoryForOwner,
   clearBrowseSession,
-} from "./harnessBrowse";
-import { useHarnessBrowseSession } from "./harnessBrowseStore";
-import type { HarnessBrowseOwner } from "./harnessBrowse";
+} from "../../shared/state/harnessBrowse";
+import { useHarnessBrowseSession } from "../../shared/state/harnessBrowseStore";
+import type { HarnessBrowseOwner } from "../../shared/state/harnessBrowse";
 import { MenuPopover } from "../../ui/MenuPopover";
 import { Notice } from "../../ui/Notice";
 import { ResourceStateNotice } from "../../ui/ResourceStateNotice";

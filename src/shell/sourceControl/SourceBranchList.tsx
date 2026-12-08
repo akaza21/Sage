@@ -1,5 +1,11 @@
 import { useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { useGitSlice } from "../../features/git/sourceControlActions";
+import {
+  useCheckoutLocalBranch,
+  useCreateLocalBranch,
+  useDeleteLocalBranch,
+  useRenameLocalBranch,
+  useRepositoryCheckoutError,
+} from "../state/sourceControlSelectors";
 import type { RootRepositoryStatus } from "../../domain/repository";
 import {
   canCheckoutLocalBranch,
@@ -8,7 +14,7 @@ import {
   canRenameLocalBranch,
   isCurrentLocalBranch,
   MAX_LOCAL_BRANCHES,
-} from "../../features/git/localBranches";
+} from "../../features/git";
 import { MenuPopover } from "../../ui/MenuPopover";
 import { SearchablePicker } from "../../ui/SearchablePicker";
 import { ConfirmDialog } from "../../ui/ConfirmDialog";
@@ -44,11 +50,11 @@ export function SourceBranchList({
   const [checkoutFailed, setCheckoutFailed] = useState(false);
   const [pendingBranch, setPendingBranch] = useState<string | null>(null);
   if (disabled && pendingBranch) setPendingBranch(null);
-  const checkout = useGitSlice((state) => state.checkoutLocalBranch);
-  const create = useGitSlice((state) => state.createLocalBranch);
-  const rename = useGitSlice((state) => state.renameLocalBranch);
-  const remove = useGitSlice((state) => state.deleteLocalBranch);
-  const error = useGitSlice((state) => state.repositoryCheckoutError);
+  const checkout = useCheckoutLocalBranch();
+  const create = useCreateLocalBranch();
+  const rename = useRenameLocalBranch();
+  const remove = useDeleteLocalBranch();
+  const error = useRepositoryCheckoutError();
   const names = useMemo(
     () => (repository.branches ?? []).slice(0, MAX_LOCAL_BRANCHES),
     [repository.branches],

@@ -6,15 +6,15 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { acpProjectionStoreFor } from "../../app/acp/acpProjectionRegistry";
+import { acpProjectionStoreFor } from "../../features/chat/acp/state/acpProjectionRegistry";
 import {
   agentArtifactFollowRecordFor,
   useAgentArtifactFollowStore,
-} from "../../app/chat/agentArtifactFollowStore";
+} from "../../shared/state/agentArtifactFollowStore";
 import {
   clearAgentChatOwner,
   pinAgentChatOwner,
-} from "../../app/chat/agentChatOwner";
+} from "../../shared/state/agentChatOwner";
 import { usePinnedAppsStore } from "../../features/browser/state/pinnedAppsStore";
 import { useWorkbenchStore } from "../../app/store";
 import type { AgentArtifactOwner } from "../../domain/agentArtifact";

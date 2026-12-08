@@ -1,9 +1,9 @@
 import type { StoreApi } from "zustand";
 import { boundedChatError } from "../../../domain/chatOwnership";
-import { currentProjectLayout } from "../../../app/project/projectProjection";
+import { currentProjectLayout } from "../../project";
 import { errorMessage } from "../../../domain/errors";
 import { draftChatAccess } from "./chatAccessDrafts";
-import type { DraftFileHandoff } from "../../../app/chat/chatAccessDraftPort";
+import type { DraftFileHandoff } from "./chatAccessDraftPort";
 import { useChatEffortDraft } from "./chatEffortDraft";
 import {
   effectiveDraftChoice,

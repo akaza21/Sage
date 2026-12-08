@@ -17,7 +17,10 @@ type TerminalActivity = {
 async function attachNativeTerminal(page: Page, waitForControls = true) {
   await page.evaluate(async () => {
     const [{ useTerminalDockStore }, { useWorkbenchStore }] = await Promise.all(
-      [import("/src/app/terminalDockStore.ts"), import("/src/app/store.ts")],
+      [
+        import("/src/shared/state/terminalDockStore.ts"),
+        import("/src/app/store.ts"),
+      ],
     );
     let sequence = 0;
     const sessions = new Map<string, string>();

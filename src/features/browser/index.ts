@@ -1,8 +1,4 @@
 export { BrowserClearData } from "./BrowserClearData";
-export {
-  BrowserElementChipsSlot,
-  SentBrowserContext,
-} from "./BrowserElementChipsSlot";
 export { LiveTabSitePermissions } from "./BrowserSitePermissions";
 export { BrowserSitePermissionsGroup } from "./BrowserSiteSettings";
 export {
@@ -17,3 +13,9 @@ export {
 } from "./browserShortcutRegistry";
 export { useBrowserDownloads } from "./useBrowserDownloads";
 export { usePinnedAppsStore } from "./state/pinnedAppsStore";
+export { useBrowserAgentPresence } from "./state/browserAgentActivityStore";
+export {
+  loadBrowserElementChipsSlot,
+  loadBrowserNewTab,
+  loadBrowserSurface,
+} from "./state/pinnedAppSelectors";

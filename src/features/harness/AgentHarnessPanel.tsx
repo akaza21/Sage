@@ -1,4 +1,7 @@
-import { useHarnessWorkbench } from "./state/selectors";
+import {
+  selectDraftHarnessIfDraftMode,
+  useActiveAgentHarnessId,
+} from "./state/selectors";
 import { PickerLogo } from "../../ui/PickerLogo";
 import { Settings } from "../../ui/leanIcons";
 import { harnessRowStatus } from "../../domain/harnessAvailability";
@@ -21,11 +24,7 @@ const SIGN_IN_LABELS: Partial<Record<HarnessSignInState, string>> = {
 /** Agent rail Harnesses panel: availability, sign-in, durable usage rings, and settings link. */
 export function AgentHarnessPanel() {
   const harnesses = useHarnessSignIn();
-  const current = useHarnessWorkbench((s) =>
-    s.agentCenter === "draft" && s.newChatDraft
-      ? s.newChatDraft.harnessId
-      : s.selectedHarnessId,
-  );
+  const current = useActiveAgentHarnessId();
   const installed = harnesses
     .filter((h) => h.installState !== "notInstalled")
     .slice(0, MAX_LISTED);
@@ -47,14 +46,10 @@ export function AgentHarnessPanel() {
               aria-current={h.id === current || undefined}
               aria-label={`${h.name} — ${status}`}
               onClick={() => {
-                const s = useHarnessWorkbench.getState();
-                if (
-                  !row.disabledReason &&
-                  s.agentCenter === "draft" &&
-                  s.newChatDraft
-                )
-                  void s.selectDraftHarness(h.id);
-                else openHarnessSettings();
+                if (!(
+                  !row.disabledReason && selectDraftHarnessIfDraftMode(h.id)
+                ))
+                  openHarnessSettings();
               }}
             >
               <PickerLogo icon={h.brand ?? "generic"} />

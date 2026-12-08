@@ -1,12 +1,18 @@
-import { chatAccessDraftPort } from "../../../app/chat/chatAccessDraftPort";
-import { getChatSlice } from "../../../app/store";
+import {
+  dispatchCaptureChatOwnership,
+  dispatchDetachChatContext,
+  dispatchUpdateNewChatDraft,
+  readChatUiById,
+  readNewChatDraft,
+} from "../../../app/workbenchReads";
+import { chatAccessDraftPort } from "../state/chatAccessDraftPort";
 import type { DraftImage } from "../state/newChatDraftSlice";
 import {
   attachedContextKey,
   MAX_PROMPT_IMAGES,
 } from "../../../domain/attachedContext";
 
-const draftOf = () => getChatSlice().newChatDraft;
+const draftOf = () => readNewChatDraft();
 
 /**
  * Loaded only once a new-chat draft takes its first image, or sends with one.
@@ -28,7 +34,7 @@ export function addDraftImages(draftId: object, files: readonly File[]) {
     label: file.name.slice(0, 80),
     file,
   }));
-  getChatSlice().updateNewChatDraft({
+  dispatchUpdateNewChatDraft({
     images: [...(draftOf()?.images ?? []), ...added].slice(
       0,
       MAX_PROMPT_IMAGES,
@@ -43,7 +49,7 @@ async function sizeDraftImages(draftId: object, added: readonly DraftImage[]) {
     const bitmap = await createImageBitmap(image.file).catch(() => null);
     const current = draftOf();
     if (bitmap && current?.id === draftId && current.images?.includes(image))
-      getChatSlice().updateNewChatDraft({
+      dispatchUpdateNewChatDraft({
         images: current.images.map((held) =>
           held === image
             ? { ...image, width: bitmap.width, height: bitmap.height }
@@ -68,15 +74,14 @@ let undo = () => {};
 async function uploadDraftImages(chatId?: string) {
   if (!chatId) return undo();
   const { uploadChatImages, removeChatImage } = await transfer;
-  const { newChatDraft: draft, captureChatOwnership } = getChatSlice();
+  const draft = readNewChatDraft();
   // Without ownership the handoff's own check refuses the chat.
-  const intent = captureChatOwnership(chatId, draft?.id);
+  const intent = dispatchCaptureChatOwnership(chatId, draft?.id);
   if (!intent) return;
   undo = () => {
-    const now = getChatSlice();
-    for (const context of now.chatUiById[chatId]?.attachedContext ?? [])
+    for (const context of readChatUiById()[chatId]?.attachedContext ?? [])
       if (context.kind === "image") {
-        now.detachChatContext(intent, attachedContextKey(context));
+        dispatchDetachChatContext(intent, attachedContextKey(context));
         void removeChatImage(intent, context.artifactId).catch(Boolean);
       }
   };

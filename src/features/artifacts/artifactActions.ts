@@ -1,4 +1,11 @@
-import { useArtifactsWorkbench } from "./state/selectors";
+import {
+  dispatchActivateTab,
+  dispatchAttachChatContext,
+  dispatchCaptureChatOwnership,
+  dispatchDetachChatContext,
+  dispatchSetChatComposer,
+  readChatUiById,
+} from "../../app/workbenchReads";
 import {
   attachedContextKey,
   MAX_ATTACHED_CONTEXTS_PER_TURN,
@@ -43,10 +50,9 @@ export function attachArtifactAnnotationToChat(
   artifact: Pick<ArtifactSummary, "id" | "title" | "version">,
   annotation: ArtifactAnnotation,
 ): boolean {
-  const state = useArtifactsWorkbench.getState();
-  const intent = state.captureChatOwnership(chatId);
+  const intent = dispatchCaptureChatOwnership(chatId);
   if (!intent) return false;
-  return state.attachChatContext(
+  return dispatchAttachChatContext(
     intent,
     toArtifactAnnotationContext(artifact, annotation),
   );
@@ -57,8 +63,7 @@ export function detachArtifactAnnotationFromChat(
   artifactId: string,
   annotationId: string,
 ): boolean {
-  const state = useArtifactsWorkbench.getState();
-  const intent = state.captureChatOwnership(chatId);
+  const intent = dispatchCaptureChatOwnership(chatId);
   if (!intent) return false;
   const key = attachedContextKey({
     kind: "artifactAnnotation",
@@ -70,7 +75,7 @@ export function detachArtifactAnnotationFromChat(
     anchor: "",
     comment: "",
   });
-  return state.detachChatContext(intent, key);
+  return dispatchDetachChatContext(intent, key);
 }
 
 export async function submitPromptToChat(
@@ -81,22 +86,21 @@ export async function submitPromptToChat(
     onRestorePane?: () => void;
   },
 ): Promise<boolean> {
-  await useArtifactsWorkbench.getState().activateTab(chatId);
-  const state = useArtifactsWorkbench.getState();
-  const intent = state.captureChatOwnership(chatId);
+  await dispatchActivateTab(chatId);
+  const intent = dispatchCaptureChatOwnership(chatId);
   if (!intent) return false;
 
   for (const ctx of (options?.contexts ?? []).slice(
     0,
     MAX_ATTACHED_CONTEXTS_PER_TURN,
   )) {
-    state.attachChatContext(intent, ctx);
+    dispatchAttachChatContext(intent, ctx);
   }
 
   const trimmed = prompt.trim();
-  const existing = state.chatUiById[chatId]?.composerText ?? "";
+  const existing = readChatUiById()[chatId]?.composerText ?? "";
   const finalText = existing.trim() ? existing : trimmed;
-  if (finalText && !state.setChatComposer(intent, finalText)) return false;
+  if (finalText && !dispatchSetChatComposer(intent, finalText)) return false;
 
   options?.onRestorePane?.();
   const form = () =>

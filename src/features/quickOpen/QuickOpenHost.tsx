@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 
-import { useQuickOpenWorkbench } from "./state/selectors";
+import { subscribeRecentQuickOpenFiles } from "./state/selectors";
 import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";
 import { whenIdle } from "../../ui/useRetainedElement";
 
@@ -26,18 +26,7 @@ export function QuickOpenHost({
   const opening = useQuickOpenStore((state) => state.opening);
   const seed = useQuickOpenStore((state) => state.seed);
   useEffect(preloadWhenIdle, []);
-  useEffect(() => {
-    const note = (state: ReturnType<typeof useQuickOpenWorkbench.getState>) => {
-      const tab = state.tabs.find((item) => item.id === state.activeTabId);
-      if (state.project && tab?.kind === "file" && tab.resource) {
-        noteRecentFile(state.project.id, tab.resource);
-      }
-    };
-    note(useQuickOpenWorkbench.getState());
-    return useQuickOpenWorkbench.subscribe((state, previous) => {
-      if (state.activeTabId !== previous.activeTabId) note(state);
-    });
-  }, []);
+  useEffect(() => subscribeRecentQuickOpenFiles(noteRecentFile), []);
   if (!open) return null;
   return (
     <LazyModuleBoundary

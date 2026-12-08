@@ -20,7 +20,7 @@ import {
 import { leanIcon } from "../../../ui/leanIconCore";
 import { X } from "../../../ui/leanIcons";
 import { isSideChatId } from "../../../shared/state/sideChatState";
-import { SentBrowserContext } from "../../browser";
+import { WorkbenchSentBrowserContext as SentBrowserContext } from "../../../shared/state/workbenchSlots";
 import "./transcript-interactions.css";
 import { requestAnnotation, useAnnotationRequest } from "./transcriptSelection";
 

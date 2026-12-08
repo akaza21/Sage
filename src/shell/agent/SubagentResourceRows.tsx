@@ -1,7 +1,7 @@
+import { useHarnesses } from "../../app/workbenchReads";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { openSubagentTab } from "../../app/chat/agentArtifactOwnerCurrent";
-import { useWorkbenchStore } from "../../app/store";
+import { openSubagentTab } from "../../features/chat";
 import type { AcpChatPage } from "../../domain/acp/acpProjection";
 import { Check, Circle, CircleX, LoaderCircle } from "../../ui/leanIcons";
 import { PickerLogo } from "../../ui/PickerLogo";
@@ -139,7 +139,7 @@ export function SubagentResourceRows({
   onSelect: () => void;
 }) {
   const [showAll, setShowAll] = useState(false);
-  const harnesses = useWorkbenchStore((s) => s.harnesses);
+  const harnesses = useHarnesses();
   const now = useNow(agents.some((a) => liveAgent(a.status)));
   const times = page ? subagentTimes(page, agents) : null;
   const sessions = page?.sessions ?? [];

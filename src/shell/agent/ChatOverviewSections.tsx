@@ -2,9 +2,9 @@ import { useState, type ReactNode } from "react";
 import { FileDiff, FileText, Globe2 } from "../../ui/leanIcons";
 import { Workflow } from "../../ui/leanIconNodesLazy";
 import type { AcpChatPage } from "../../domain/acp/acpProjection";
-import type { ArtifactSummary } from "../../features/artifacts/types";
-import { openAgentArtifact } from "../../app/chat/openAgentArtifact";
-import { useSubagentPaneStore } from "../../app/subagentPaneStore";
+import type { ArtifactSummary } from "../../features/artifacts";
+import { openAgentArtifact } from "../../features/chat";
+import { useSubagentPaneStore } from "../../shared/state/subagentPaneStore";
 import { openAgentPaneView } from "../../shared/state/agentPaneViewOpen";
 import type { TaskChange } from "./taskResourceProjection";
 

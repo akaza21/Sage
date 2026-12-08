@@ -11,11 +11,11 @@ import {
 import { Copy, Ellipsis, FolderPlus } from "../../../ui/leanIcons";
 
 import {
-  useFilesWorkbench,
-  useSelectedResource,
+  subscribeFilesExplorerState,
+  useActiveEditorResource,
   useDirectoryListings,
+  useSelectedResource,
 } from "../state/selectors";
-import { selectOpenProject } from "../../../app/workbenchSelectors";
 import { MenuPopover } from "../../../ui/MenuPopover";
 import {
   pointerPopoverPosition,
@@ -30,14 +30,16 @@ import { ExplorerReleasesOpenFiles } from "../../../shared/state/workbenchSlots"
 import { RenameResourceControl } from "./RenameResourceControl";
 import { TrashResourceControl } from "./TrashResourceControl";
 import {
-  useProjectGeneration,
+  useAddProjectRoot,
   useNativeTransitionEpoch,
+  useOpenProject,
+  useProjectGeneration,
   useProjectTransitioning,
   useWorkbenchTabs,
 } from "../../../app/workbenchReads";
 
 export function ExplorerActionMenu() {
-  const project = useFilesWorkbench(selectOpenProject);
+  const project = useOpenProject();
   const projectGeneration = useProjectGeneration();
   const transitionEpoch = useNativeTransitionEpoch();
   const projectTransitioning = useProjectTransitioning();
@@ -45,9 +47,7 @@ export function ExplorerActionMenu() {
   const directoryListings = useDirectoryListings();
   const tabs = useWorkbenchTabs();
   // The resource only: the whole editor state changes with every keystroke.
-  const activeResource = useFilesWorkbench(
-    (state) => state.activeEditor?.resource ?? null,
-  );
+  const activeResource = useActiveEditorResource();
   const releaseOpenFiles = useContext(ExplorerReleasesOpenFiles);
   const action = explorerSelectionAction(
     {
@@ -58,7 +58,7 @@ export function ExplorerActionMenu() {
     },
     releaseOpenFiles,
   );
-  const addProjectRoot = useFilesWorkbench((state) => state.addProjectRoot);
+  const addProjectRoot = useAddProjectRoot();
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [openingFocus, setOpeningFocus] = useState<"first" | "last">("first");
@@ -123,7 +123,7 @@ export function ExplorerActionMenu() {
       projectGeneration,
       transitionEpoch,
     };
-    return useFilesWorkbench.subscribe((state) => {
+    return subscribeFilesExplorerState((state) => {
       if (!isExplorerScopeCurrent(state, scope)) {
         setOpen(false);
       }

@@ -1,4 +1,4 @@
-import { acpProjectionStoreFor } from "../../../src/app/acp/acpProjectionRegistry";
+import { acpProjectionStoreFor } from "../../../src/features/chat/acp/state/acpProjectionRegistry";
 import { useWorkbenchStore } from "../../../src/app/store";
 import type { AcpItem } from "../../../src/domain/acp";
 

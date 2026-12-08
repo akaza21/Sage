@@ -1,18 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { useBrowserWorkbench } from "./state/selectors";
 import type { WorkbenchTab } from "../../domain/chat";
+import { commitReopenedBrowserTab } from "./state/selectors";
 import { closeBrowser, openBrowser } from "../../ports/nativeBrowserPort";
 import { isTauriRuntime } from "../../ports/nativeInvoke";
 import {
-  useProjectTransitioning,
+  readOpenProject,
+  readProjectGeneration,
+  readProjectTransitioning,
+  useCloseTab,
   useOpenProjectId,
+  useProjectTransitioning,
 } from "../../app/workbenchReads";
 
 function sameProject(generation: number, projectId: string) {
-  const state = useBrowserWorkbench.getState();
   return (
-    state.projectGeneration === generation && state.project?.id === projectId
+    readProjectGeneration() === generation &&
+    readOpenProject()?.id === projectId
   );
 }
 
@@ -20,11 +24,10 @@ async function reopenClosedBrowserTab(
   closedTabId: string,
   url?: string | null,
 ): Promise<string | undefined> {
-  const initial = useBrowserWorkbench.getState();
-  const projectId = initial.project?.id;
-  if (!projectId || initial.projectTransitioning) return undefined;
+  const projectId = readOpenProject()?.id;
+  if (!projectId || readProjectTransitioning()) return undefined;
   if (!isTauriRuntime()) return "Requires the desktop app.";
-  const generation = initial.projectGeneration;
+  const generation = readProjectGeneration();
   try {
     const target = url?.trim() || undefined;
     const id = await openBrowser(target);
@@ -32,33 +35,7 @@ async function reopenClosedBrowserTab(
       await closeBrowser(id);
       return undefined;
     }
-    useBrowserWorkbench.setState((state) => {
-      const existing = state.tabs.find(
-        (tab) => tab.id === closedTabId && tab.kind === "browser",
-      );
-      if (!existing) return {};
-      const nextTab: WorkbenchTab = {
-        ...existing,
-        id,
-        ...(target && target.length <= 2048 ? { browserUrl: target } : {}),
-      };
-      delete nextTab.status;
-      return {
-        tabs: state.tabs.map((tab, index) => {
-          if (tab.id === closedTabId) return nextTab;
-          if (
-            tab.id === id &&
-            tab.kind === "browser" &&
-            tab.status === "closed"
-          )
-            return { ...tab, id: `${tab.id}-closed-${index}` };
-          return tab;
-        }),
-        activeTabId: state.activeTabId === closedTabId ? id : state.activeTabId,
-        userOpenedBrowserTabId: id,
-        activeEditor: null,
-      };
-    });
+    commitReopenedBrowserTab(closedTabId, id, target);
     return undefined;
   } catch {
     if (sameProject(generation, projectId))
@@ -68,7 +45,7 @@ async function reopenClosedBrowserTab(
 }
 
 export default function ClosedBrowserSurface({ tab }: { tab: WorkbenchTab }) {
-  const closeTab = useBrowserWorkbench((state) => state.closeTab);
+  const closeTab = useCloseTab();
   const projectId = useOpenProjectId();
   const projectTransitioning = useProjectTransitioning();
   const [error, setError] = useState<string | null>(null);

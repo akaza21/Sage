@@ -73,19 +73,19 @@ import {
   acpProjectionStoreFor,
   clearAcpProjectionRegistry,
   pinAcpProjectionIds,
-} from "../../app/acp/acpProjectionRegistry";
-import { useAgentArtifactAdmissionStore } from "../../app/chat/agentArtifactAdmissionStore";
+} from "../../features/chat/acp/state/acpProjectionRegistry";
+import { useAgentArtifactAdmissionStore } from "../../shared/state/agentArtifactAdmissionStore";
 import {
   agentArtifactFollowRecordFor,
   useAgentArtifactFollowStore,
-} from "../../app/chat/agentArtifactFollowStore";
+} from "../../shared/state/agentArtifactFollowStore";
 import {
   clearAgentChatOwner,
   pinAgentChatOwner,
-} from "../../app/chat/agentChatOwner";
+} from "../../shared/state/agentChatOwner";
 import { createBrowserSlice } from "../../features/browser/state/browserSlice";
 import { useWorkbenchStore } from "../../app/store";
-import { useSubagentPaneStore } from "../../app/subagentPaneStore";
+import { useSubagentPaneStore } from "../../shared/state/subagentPaneStore";
 import type {
   AcpChatPage,
   AcpItem,
@@ -101,7 +101,7 @@ import {
   clearBrowseSessions,
   setHarnessBrowseOwner,
   type HarnessBrowseOwner,
-} from "../../features/preview/harnessBrowse";
+} from "../../shared/state/harnessBrowse";
 import { usePreviewTargetLifetime } from "../../features/preview/usePreviewTargetLifetime";
 import { settleLazyModules } from "../../test/settleLazyModules";
 import { AgentArtifactPane as Pane } from "./AgentArtifactPane";

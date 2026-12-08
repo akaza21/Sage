@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { useEditorSettingsStore } from "../../app/editor/editorSettingsStore";
+import { useEditorSettingsStore } from "../../shared/state/editorSettingsStore";
 import { useWorkbenchStore } from "../../app/store";
 import type { WorkbenchTab } from "../../domain/chat";
 import type { EditorDocument, FileGitBase } from "../../domain/editor";

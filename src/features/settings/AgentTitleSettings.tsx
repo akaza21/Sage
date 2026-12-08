@@ -1,5 +1,9 @@
+import {
+  useHarnessModels,
+  useHarnesses,
+  useSelectedHarnessId,
+} from "../../app/workbenchReads";
 import { useEffect, useState } from "react";
-import { useHarnessSlice } from "../harness";
 import { errorMessage } from "../../domain/errors";
 import { isTauriRuntime } from "../../ports/nativeInvoke";
 import { getTitlePreferences, setTitlePreferences } from "./api/settingsApi";
@@ -42,9 +46,9 @@ function decodeTitlePreferences(raw: unknown): TitlePreferences {
 
 export default function AgentTitleSettings() {
   const native = isTauriRuntime();
-  const harnesses = useHarnessSlice((state) => state.harnesses);
-  const selectedHarnessId = useHarnessSlice((state) => state.selectedHarnessId);
-  const models = useHarnessSlice((state) => state.models);
+  const harnesses = useHarnesses();
+  const selectedHarnessId = useSelectedHarnessId();
+  const models = useHarnessModels();
   const harness = harnesses.find((item) => item.id === selectedHarnessId);
   const [prefs, setPrefs] = useState<TitlePreferences | null>(null);
   const [saving, setSaving] = useState(false);

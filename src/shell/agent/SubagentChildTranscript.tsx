@@ -1,8 +1,8 @@
 import type { AcpItem } from "../../domain/acp";
-import { PrimaryActivities } from "../../features/chat/agent";
-import { ItemView } from "../../features/chat/agent";
-import { WorkedTurnTerminal } from "../../features/chat/agent";
-import { AnswerActions } from "../../features/chat/agent";
+import { PrimaryActivities } from "../../features/chat";
+import { ItemView } from "../../features/chat";
+import { WorkedTurnTerminal } from "../../features/chat";
+import { AnswerActions } from "../../features/chat";
 import { ChevronDown, ChevronRight } from "../../ui/leanIcons";
 import {
   normalizeChildItem,

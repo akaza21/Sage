@@ -1,6 +1,5 @@
 import { useState } from "react";
 import {
-  useChatWorkbench,
   useChatHarnesses,
   useChatSelectedHarnessId,
   useChatHarnessDiscoveryPhase,
@@ -18,7 +17,12 @@ import type {
 } from "../conversation/useBoundGoalDetails";
 import { useAgentSettingsState } from "../../../shared/state/agentSettingsState";
 import "./build-notice.css";
-import { useProjectTransitioning } from "../../../app/workbenchReads";
+import {
+  dispatchCancelHarnessSignIn,
+  dispatchRetryHarnessDiscovery,
+  useHarnessDiscoveryError,
+  useProjectTransitioning,
+} from "../../../app/workbenchReads";
 
 /** Facts are shared; Settings retains its existing presentation until its phase. */
 export { AgentRailTelemetry } from "../AgentRailFooter";
@@ -37,10 +41,10 @@ export function HarnessDiscoveryNotice({
   const harnesses = useChatHarnesses();
   const selectedId = useChatSelectedHarnessId();
   const globalPhase = useChatHarnessDiscoveryPhase();
-  const error = useChatWorkbench((s) => s.harnessDiscoveryError);
+  const error = useHarnessDiscoveryError();
   const transitioning = useProjectTransitioning();
-  const { retryHarnessDiscovery: retry, cancelHarnessSignIn: cancel } =
-    useChatWorkbench.getState();
+  const retry = dispatchRetryHarnessDiscovery;
+  const cancel = dispatchCancelHarnessSignIn;
   const localDismissal = useState<HarnessNoticeDismissal[0]>({});
   const [dismissed, setDismissed] = dismissal ?? localDismissal;
   const dismiss = (kind: "build" | "release", identity: string) => () =>

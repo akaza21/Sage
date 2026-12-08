@@ -11,7 +11,7 @@ import {
 import {
   useAcpCurrentSession,
   useAcpPageSelect,
-} from "../../../app/acp/acpPageSelectors";
+} from "../acp/state/acpPageSelectors";
 import { AgentToolsContext } from "../../../shared/state/chatArtifactsStore";
 import { useActiveHarnessBrand } from "../harness-controls/useActiveHarnessBrand";
 import type {
@@ -31,7 +31,7 @@ import {
   flattenChoices,
 } from "../../../domain/acp/acpSessionConfigControls";
 import { withoutGovernedModes } from "../../../domain/acp/acpSessionAction";
-import { usePinnedAgentChatOwner } from "../../../app/chat/agentChatOwner";
+import { usePinnedAgentChatOwner } from "../../../shared/state/agentChatOwner";
 import type { AvailableAcpCommand } from "../../../services/acpCommandsDesktop";
 import { lazyParts } from "../../../ui/lazyPartsFactory";
 import type * as PanelChunk from "./ComposerCommandPanel";

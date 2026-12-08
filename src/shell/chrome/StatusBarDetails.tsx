@@ -1,5 +1,12 @@
+import {
+  useOpenProject,
+  useRepositories,
+  useSelectedRepository,
+  useSelectedRepositoryStatus,
+  useSelectedResource,
+} from "../../app/workbenchReads";
 import { useEffect, useState } from "react";
-import { useWorkbenchStore } from "../../app/store";
+import { useRepositoryControlsBusy } from "../state/sourceControlSelectors";
 import { GitBranch } from "../../ui/leanIcons";
 import type { ProjectRepositoryStatus } from "../../domain/repository";
 import { SourceBranchList } from "../sourceControl/SourceBranchList";
@@ -22,24 +29,12 @@ function repositoryStatusLabel(repositories: ProjectRepositoryStatus) {
 }
 
 export default function SourceBranchStatus() {
-  const repositories = useWorkbenchStore((state) => state.repositories);
-  const selectedRepository = useWorkbenchStore(
-    (state) => state.selectedRepository,
-  );
-  const selectedStatus = useWorkbenchStore(
-    (state) => state.selectedRepositoryStatus,
-  );
-  const selectedResource = useWorkbenchStore((state) => state.selectedResource);
-  const project = useWorkbenchStore((state) => state.project);
-  const busy = useWorkbenchStore(
-    (state) =>
-      state.projectTransitioning ||
-      state.repositoryRefreshing ||
-      !!state.repositoryCheckout ||
-      !!state.repositoryMutation ||
-      !!state.repositoryCommit ||
-      !!state.repositoryRemote,
-  );
+  const repositories = useRepositories();
+  const selectedRepository = useSelectedRepository();
+  const selectedStatus = useSelectedRepositoryStatus();
+  const selectedResource = useSelectedResource();
+  const project = useOpenProject();
+  const busy = useRepositoryControlsBusy();
   const [branchesOpen, setBranchesOpen] = useState(false);
   const repository = selectedRepository?.relativePath
     ? selectedStatus

@@ -1,10 +1,13 @@
 import { useEffect, useReducer, useRef, useState } from "react";
 import { Link2, MessageSquare } from "../../ui/leanIcons";
 import { MessageCircleQuestion, Unlink2 } from "../../ui/leanIconNodesLazy";
-import { usePinnedAgentChatOwner } from "../../app/chat/agentChatOwner";
-import { useBrowserWorkbench } from "./state/selectors";
+import { usePinnedAgentChatOwner } from "../../shared/state/agentChatOwner";
+import {
+  dispatchCaptureChatOwnership,
+  readActiveTabId,
+} from "../../app/workbenchReads";
 import type { BrowserOperationProjection } from "../../domain/browserOperation";
-import { clearBrowserAgentPresence } from "../../app/browser/browserAgentActivityStore";
+import { clearBrowserAgentPresence } from "./state/browserAgentActivityStore";
 import { BrowserAgentPresence } from "./BrowserAgentPresence";
 import { browserErrorMessage, subscribeBrowserTab } from "./browserTabEvents";
 import { isTauriRuntime } from "../../ports/desktopRuntime";
@@ -304,11 +307,10 @@ function BrowserAskPageButton({
   const focusedChatId = usePinnedAgentChatOwner();
 
   async function attach() {
-    const state = useBrowserWorkbench.getState();
     const intent = focusedChatId
-      ? state.captureChatOwnership(focusedChatId)
+      ? dispatchCaptureChatOwnership(focusedChatId)
       : null;
-    if (!intent || !ready || pending || state.activeTabId !== tabId) return;
+    if (!intent || !ready || pending || readActiveTabId() !== tabId) return;
     setPending(true);
     try {
       const { attachBrowserPageContext } =

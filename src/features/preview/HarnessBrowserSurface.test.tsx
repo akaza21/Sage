@@ -7,7 +7,7 @@ import {
   clearBrowseSessions,
   setHarnessBrowseOwner,
   type HarnessBrowseOwner,
-} from "./harnessBrowse";
+} from "../../shared/state/harnessBrowse";
 
 const ownerA = {
   projectId: "project-1",

@@ -6,7 +6,7 @@ import {
   type ComponentType,
   type ReactNode,
 } from "react";
-import { FeatureAdapterNotRegisteredError } from "../shared/state/featureAdapters";
+import { FeatureAdapterNotRegisteredError } from "../domain/errors";
 import { DeferredModuleSurface } from "./LazyModuleBoundary";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- keyed re-export of components

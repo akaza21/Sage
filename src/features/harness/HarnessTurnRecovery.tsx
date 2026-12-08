@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useHarnessWorkbench } from "./state/selectors";
+import { useTurnRecoveryHarness } from "./state/selectors";
 import type { AcpChatPage, AcpItem, TurnProjection } from "../../domain/acp";
 import type { HarnessDefinition } from "../../domain/harness";
 import { HarnessSignInRecovery } from "./HarnessSignInRecovery";
@@ -54,12 +54,7 @@ function HarnessTurnSignInRecovery({
   turn: TurnProjection;
 }) {
   const [done, setDone] = useState(() => answered.includes(turn.id));
-  const harness = useHarnessWorkbench((s) => {
-    if (done || s.chatUiById[page.chatId]?.errorKind === "signInRequired")
-      return undefined;
-    const id = page.sessions.find((x) => x.id === turn.sessionId)?.bindingId;
-    return s.harnesses.find((e) => e.bindingId === id);
-  });
+  const harness = useTurnRecoveryHarness(page, turn, done);
   return harness ? (
     <HarnessSignInRecovery
       refusal={

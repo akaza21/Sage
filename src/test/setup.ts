@@ -3,17 +3,19 @@ import { cleanup } from "@testing-library/react";
 
 import { afterEach, beforeAll, beforeEach, vi } from "vitest";
 
-import { resetHarnessModelCache } from "../app/harnessModelCache";
-import { registerAgentWorkbenchSlots } from "../shell/registerAgentWorkbenchSlots";
-import { registerShellWorkbenchSlots } from "../shell/registerShellWorkbenchSlots";
+import { resetHarnessModelCache } from "../features/harness/state/harnessModelCache";
 
-registerShellWorkbenchSlots();
-registerAgentWorkbenchSlots();
-
-// Some modules start a lazy load when they are imported (Explorer starts
-// with the workbench). Let those land before the first test, as they do long
-// before a person can act in the app, so no test depends on test order.
+// Register workbench slots inside beforeAll so every test file's hoisted
+// vi.mock() runs before feature barrels are evaluated, then wait for any
+// module-level lazy loads to settle before the first test runs.
 beforeAll(async () => {
+  const [{ registerShellWorkbenchSlots }, { registerAgentWorkbenchSlots }] =
+    await Promise.all([
+      import("../shell/registerShellWorkbenchSlots"),
+      import("../shell/registerAgentWorkbenchSlots"),
+    ]);
+  registerShellWorkbenchSlots();
+  registerAgentWorkbenchSlots();
   await vi.dynamicImportSettled();
 });
 

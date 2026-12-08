@@ -1,5 +1,5 @@
 import { useCallback, useState, useSyncExternalStore } from "react";
-import { acpProjectionStoreFor } from "../../app/acp/acpProjectionRegistry";
+import { acpProjectionStoreFor } from "../chat";
 import type { AcpChatPage } from "../../domain/acp/acpProjection";
 import type { FileDiff } from "../../domain/editor";
 

@@ -1,4 +1,10 @@
 import {
+  useOpenProject,
+  useProjectTransitioning,
+  useSidebarOpen,
+  useToggleSidebar,
+} from "../../app/workbenchReads";
+import {
   lazy,
   Suspense,
   useCallback,
@@ -7,7 +13,6 @@ import {
   type ComponentProps,
   type ReactNode,
 } from "react";
-import { useWorkbenchStore } from "../../app/store";
 import {
   formatKeymapChords,
   keymapBinding,
@@ -35,7 +40,7 @@ import {
 import {
   captureAgentChatReturnAnchor,
   takeAgentChatReturnAnchor,
-} from "../../app/chat/agentReturnAnchor";
+} from "../../features/chat";
 import { useShownAgentChatId } from "../agent/shownAgentChat";
 import {
   WORKBENCH_WINDOW_MODES,
@@ -74,12 +79,10 @@ export function TitleBar({
   /** Agent only: what the status bar carries in Editor. */
   notices?: ReactNode;
 }) {
-  const project = useWorkbenchStore((state) => state.project);
-  const projectTransitioning = useWorkbenchStore(
-    (state) => state.projectTransitioning,
-  );
-  const editorSidebarOpen = useWorkbenchStore((state) => state.sidebarOpen);
-  const toggleEditorSidebar = useWorkbenchStore((state) => state.toggleSidebar);
+  const project = useOpenProject();
+  const projectTransitioning = useProjectTransitioning();
+  const editorSidebarOpen = useSidebarOpen();
+  const toggleEditorSidebar = useToggleSidebar();
   const isAgent = mode === "agent";
   const chatSearchRef = useRef<HTMLButtonElement | null>(null);
   const modeRefs = useRef<Array<HTMLButtonElement | null>>([]);

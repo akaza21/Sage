@@ -1,16 +1,15 @@
+import { canGoBack, canGoForward, goBack, goForward } from "../files";
+import { closeActiveEditor, isEditorTabKind } from "../chat";
+import { requestSettingsPage } from "../../shared/state/workbenchSlots";
+import { useEditorSettingsStore } from "../../shared/state/editorSettingsStore";
 import {
-  canGoBack,
-  canGoForward,
-  goBack,
-  goForward,
-} from "../../app/editor/editorHistory";
-import {
-  closeActiveEditor,
-  isEditorTabKind,
-} from "../../app/chat/agentReturnAnchor";
-import { requestSettingsPage } from "../../app/workbenchSelectors";
-import { useEditorSettingsStore } from "../../app/editor/editorSettingsStore";
-import { useQuickOpenWorkbench } from "./state/selectors";
+  dispatchOpenNewChatDraft,
+  dispatchOpenSettings,
+  dispatchSetSidebarView,
+  dispatchToggleSidebar,
+  setWorkbenchError,
+} from "../../app/workbenchReads";
+import { readPaletteContext } from "./state/selectors";
 import type { SidebarView } from "../../app/store";
 import { formatKeymapChords, keymapBinding } from "../../domain/keymapRegistry";
 import { errorMessage } from "../../domain/errors";
@@ -35,9 +34,7 @@ const runConflictAction = (
 ) =>
   void loadEditorConflictActions()
     .then(action)
-    .catch((error: unknown) =>
-      useQuickOpenWorkbench.setState({ error: errorMessage(error) }),
-    );
+    .catch((error: unknown) => setWorkbenchError(errorMessage(error)));
 
 export interface PaletteCommand {
   id: string;
@@ -63,7 +60,7 @@ const AGENT_COMMANDS: ReadonlyArray<[string, string, string, boolean]> = [
 ];
 
 const toggleTerminalDock = () =>
-  void import("../../app/terminalDockStore").then(
+  void import("../../shared/state/terminalDockStore").then(
     ({ useTerminalDockStore }) => {
       const dock = useTerminalDockStore.getState();
       if (dock.ready) dock.setVisible(!dock.visible);
@@ -89,7 +86,7 @@ export function paletteCommands(
   apple: boolean,
   mode: WorkbenchWindowMode = "editor",
 ): PaletteCommand[] {
-  const store = useQuickOpenWorkbench.getState();
+  const store = readPaletteContext();
   const activeTab = store.tabs.find((tab) => tab.id === store.activeTabId);
   const commands: PaletteCommand[] = [];
   const add = (
@@ -118,7 +115,7 @@ export function paletteCommands(
     () => {
       useAgentSettingsState.getState().close();
       emit("sage:switch-window-mode", "agent");
-      void store.openNewChatDraft(null);
+      void dispatchOpenNewChatDraft(null);
     },
     shortcutOf("newTask", apple),
   );
@@ -208,12 +205,12 @@ export function paletteCommands(
     );
   }
   for (const [view, label] of VIEWS) {
-    add(`view.${view}`, label, () => store.setSidebarView(view));
+    add(`view.${view}`, label, () => dispatchSetSidebarView(view));
   }
   add(
     "toggleSidebar",
     "Toggle Left Sidebar",
-    () => store.toggleSidebar(),
+    () => dispatchToggleSidebar(),
     shortcutOf("toggleSidebar", apple),
   );
   add(
@@ -242,7 +239,7 @@ export function paletteCommands(
       "Open Settings",
       () => {
         requestSettingsPage(undefined, { focusSearch: true });
-        void store.openSettings();
+        void dispatchOpenSettings();
       },
       shortcutOf("openSettings", apple),
     );

@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { useUiAppearanceStore } from "../../app/uiAppearanceStore";
+import { useUiAppearanceStore } from "../../shared/state/uiAppearanceStore";
 import {
   CONVERSATION_STEPS,
   CONVERSATION_WIDTHS,

@@ -1,7 +1,6 @@
-import { useScopedAcpPage } from "../../app/acp/acpProjectionRegistry";
-import { useAgentChatFocus } from "../../app/chat/agentChatOwner";
+import { useScopedAcpPage } from "../chat";
+import { useAgentChatFocus } from "../../shared/state/agentChatOwner";
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { useSettingsWorkbench } from "./state/selectors";
 import { isTauriRuntime } from "../../ports/desktopRuntime";
 import { errorMessage } from "../../domain/errors";
 import { harnessAvailability } from "../../domain/harnessAvailability";
@@ -29,9 +28,10 @@ import {
 } from "./api/harnessOverrides";
 import { HarnessUpdateCheckSetting } from "./HarnessUpdateCheckSetting";
 import {
-  useProjectTransitioning,
-  useProjectGeneration,
+  dispatchSelectHarness,
   useOpenProjectId,
+  useProjectGeneration,
+  useProjectTransitioning,
 } from "../../app/workbenchReads";
 
 const GROUPS = [
@@ -53,7 +53,7 @@ export function AgentHarnessSettings({
   const selectedId = useSelectedHarnessId();
   const phase = useHarnessDiscoveryPhase();
   const transitioning = useProjectTransitioning();
-  const projectId = useSettingsWorkbench((state) => state.project?.id);
+  const projectId = useOpenProjectId() ?? undefined;
   const [overrides, setOverrides] = useState<HarnessOverride[]>([]);
   useSyncExternalStore(subscribeHarnessSignIn, harnessSignInRevision);
 
@@ -175,9 +175,7 @@ export function AgentHarnessSettings({
                 note={note}
                 selected={harness.id === selectedId}
                 disabled={disabled || !projectId}
-                onSelect={() =>
-                  void useSettingsWorkbench.getState().selectHarness(harness.id)
-                }
+                onSelect={() => void dispatchSelectHarness(harness.id)}
                 onOverridesChange={setOverrides}
               />
             ))}

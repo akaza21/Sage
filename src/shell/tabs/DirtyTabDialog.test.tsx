@@ -16,7 +16,7 @@ import type { ActiveEditorState } from "../../features/files/editor/fileEditorCo
 import {
   subscribeEditorFocusRequest,
   takeEditorFocusRequest,
-} from "../../features/files/editor/editorFocusRequest";
+} from "../../shared/state/workbenchSlots";
 import { DirtyTabDialog } from "./DirtyTabDialog";
 
 const initialState = useWorkbenchStore.getState();

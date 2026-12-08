@@ -1,13 +1,13 @@
 import { useContext, useEffect, useLayoutEffect } from "react";
 import { useStore } from "zustand";
-import { useShallowRead } from "../../../../app/acp/acpPageSelectors";
+import { useShallowRead } from "../state/acpPageSelectors";
 
 import {
   acpProjectionStoreFor,
   peekCachedAcpPage,
   releaseAcpProjectionStore,
-} from "../../../../app/acp/acpProjectionRegistry";
-import { useChatWorkbench } from "../../state/selectors";
+} from "../state/acpProjectionRegistry";
+import { useActiveTabKind } from "../../state/selectors";
 import type {
   AcpChatPage,
   ProjectGeneration,
@@ -88,10 +88,7 @@ export function useAcpChatProjection<T>(
   const nativeTransitionEpoch = useNativeTransitionEpoch();
   const projectTransitioning = useProjectTransitioning();
   const activeTabId = useActiveTabId();
-  const activeTabKind = useChatWorkbench(
-    (state) =>
-      state.tabs.find((tab) => tab.id === state.activeTabId)?.kind ?? null,
-  );
+  const activeTabKind = useActiveTabKind();
   const resolvedChatId =
     boundChatId ?? (activeTabKind === "chat" ? activeTabId : null);
   const store = acpProjectionStoreFor(boundChatId);

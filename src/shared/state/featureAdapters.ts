@@ -1,4 +1,10 @@
-import type { ComponentType, ReactNode, RefObject } from "react";
+import type { ComponentType, ReactNode } from "react";
+import { FeatureAdapterNotRegisteredError } from "../../domain/errors";
+import {
+  registerFieldMicLoader,
+  type FieldDictationMicSlotProps,
+} from "../../ui/LazyFieldMic";
+export { FeatureAdapterNotRegisteredError };
 import type { AcpItem, ProjectionRevision } from "../../domain/acp";
 import type {
   AcpChatPage,
@@ -11,6 +17,7 @@ import type { HarnessDefinition } from "../../domain/harness";
 import type { TranscriptQuote } from "../../domain/transcriptQuote";
 import type { FileDiff } from "../../domain/editor";
 import type { ProjectSummary } from "../../domain/project";
+import type { ProjectRepositoryStatus } from "../../domain/repository";
 import type { ResourceRef as Ref } from "../../domain/resource";
 import type {
   LiveProjectNotifyStamp as NotifyStamp,
@@ -54,17 +61,6 @@ export interface AgentDiffAdmissionAdapter {
   ) => boolean;
 }
 
-export interface FieldDictationMicSlotProps {
-  text: string;
-  onTextChange: (v: string) => void;
-  scope: string;
-  suspended?: boolean;
-  inputRef: RefObject<HTMLInputElement | HTMLTextAreaElement | null>;
-  maxBytes?: number;
-  singleLine?: boolean;
-  copyOnDismiss?: boolean;
-}
-
 type ImportedHistoryAdapter = {
   ImportSessionDialog: () => ReactNode;
   ImportedHistory: ComponentType<{ chatId: string }>;
@@ -103,7 +99,10 @@ type Span = { from: number; to: number; className: string };
 
 export interface FeatureAdapters {
   notify: Load<WorkspaceNotifyTuple>;
-  diff: Load<{ snapshotFileDiff: (r: Ref, o: string, n: string) => FileDiff }>;
+  diff: Load<{
+    MAX_SNAPSHOT_DISPLAY_LINES: number;
+    snapshotFileDiff: (r: Ref, o: string, n: string) => FileDiff;
+  }>;
   chatEdit: Load<{
     projectTurnEditSummary: (p: AcpChatPage, t: TurnProjection) => SummaryOut;
     projectChatEditSummary: (p: AcpChatPage) => SummaryOut;
@@ -168,16 +167,6 @@ const assertAllFeatureAdapterKeysListed: MissingFeatureAdapterKey extends never
   : never = true;
 void assertAllFeatureAdapterKeysListed;
 
-export class FeatureAdapterNotRegisteredError extends Error {
-  readonly key: FeatureAdapterKey;
-
-  constructor(key: FeatureAdapterKey) {
-    super(`Feature adapter "${key}" was called before registration.`);
-    this.name = "FeatureAdapterNotRegisteredError";
-    this.key = key;
-  }
-}
-
 const registry: Partial<FeatureAdapters> = {};
 
 function getFeatureAdapter<K extends FeatureAdapterKey>(
@@ -215,8 +204,28 @@ export function registerFeatureAdapters(next: Partial<FeatureAdapters>): void {
   Object.assign(registry, next);
 }
 
+registerFieldMicLoader(() => featureLoaders.fieldMic());
+
 /** App stores bound on creation so shared state never imports src/app. */
 export const agentPaneStores: {
   workbench?: { getState(): { activeTabId: string | null } };
   subagent?: { getState(): { select(selected: boolean): void } };
+  acp?: {
+    hasActiveTurn: (chatId: string | null | undefined) => boolean;
+    isPinned: (chatId: string | null | undefined) => boolean;
+    activeScopeChatId: () => string | null;
+    getSnapshot: (chatId: string) => {
+      scope: {
+        projectId: string;
+        chatId: string;
+        projectGeneration: string;
+      } | null;
+      page: AcpChatPage | null;
+    };
+  };
+} = {};
+
+/** Perf diagnostics hooks bound by src/app/perfDiagnosticsStore. */
+export const perfDiagnosticsHooks: {
+  recordGitStatusElapsed?: (status: ProjectRepositoryStatus) => void;
 } = {};

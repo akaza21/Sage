@@ -1,5 +1,8 @@
+import {
+  dispatchAddProjectRoot,
+  dispatchRetryHarnessDiscovery,
+} from "../../../app/workbenchReads";
 import type { RefObject } from "react";
-import { useChatWorkbench } from "../state/selectors";
 import { useAgentSettingsState } from "../../../shared/state/agentSettingsState";
 import type { HarnessBlock, HarnessBlockAction } from "./harnessBlockReason";
 
@@ -16,19 +19,13 @@ const ACTIONS: Record<
         )
         ?.click(),
   ],
-  addFolder: [
-    "Add a project folder",
-    () => void useChatWorkbench.getState().addProjectRoot(),
-  ],
+  addFolder: ["Add a project folder", () => void dispatchAddProjectRoot()],
   signIn: ["Sign in", () => useAgentSettingsState.getState().open("Harnesses")],
   install: [
     "Install",
     () => useAgentSettingsState.getState().open("Harnesses"),
   ],
-  retry: [
-    "Retry",
-    () => void useChatWorkbench.getState().retryHarnessDiscovery(),
-  ],
+  retry: ["Retry", () => void dispatchRetryHarnessDiscovery()],
 };
 
 /** A blocked composer's reason, with its ways out beside it. */

@@ -1,6 +1,9 @@
+import {
+  readWorkbenchError,
+  useCreateProject,
+} from "../../../app/workbenchReads";
 import { useId, useRef, useState, type FormEvent } from "react";
 
-import { useChatWorkbench } from "../state/selectors";
 import { errorMessage } from "../../../domain/errors";
 import {
   MAX_PROJECT_NAME_CHARS,
@@ -42,7 +45,7 @@ export function CreateProjectDialog({
   const locationMenuId = useId();
   const titleId = useId();
   const errorId = useId();
-  const createProject = useChatWorkbench((state) => state.createProject);
+  const createProject = useCreateProject();
   const projectName =
     name.trim() || folders[0]?.name.slice(0, MAX_PROJECT_NAME_CHARS) || "";
   const busy = picking || saving;
@@ -85,9 +88,7 @@ export function CreateProjectDialog({
       }
     }
     setSaving(false);
-    setError(
-      useChatWorkbench.getState().error ?? "The project could not be created.",
-    );
+    setError(readWorkbenchError() ?? "The project could not be created.");
     nameRef.current?.focus();
   };
 

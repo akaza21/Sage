@@ -4,14 +4,21 @@ import {
   effectiveDraftChoice,
   UNCONFIRMED_CHAT_ERROR,
 } from "../state/newChatDraftNavigation";
-import { draftOwnedChatId, type DraftImage } from "../state/newChatDraftSlice";
+import { type DraftImage } from "../state/newChatDraftSlice";
 import {
-  useChatWorkbench,
+  dispatchDiscardNewChatDraft,
+  dispatchReloadNewChatDraft,
+  dispatchSelectDraftHarness,
+  dispatchSelectDraftModel,
+} from "../state/chatActionSelectors";
+import {
   usePendingFirstSend,
   useChatHarnesses,
   useChatSelectedHarnessId,
   useChatHarnessModels,
   useChatHarnessDiscoveryPhase,
+  useDraftOwnsChat,
+  useProjectHasFolder,
 } from "../state/selectors";
 import { WorkbenchNewChatButton } from "../../../shared/state/workbenchSlots";
 import { ChatHome } from "./ChatHome";
@@ -22,6 +29,12 @@ import { preferredAvailableHarness } from "../../../domain/harness";
 import { harnessBlockReason } from "../harness-controls/harnessBlockReason";
 import { HarnessBlockNotice } from "../harness-controls/HarnessBlockNotice";
 import {
+  dispatchSendNewChatDraft,
+  dispatchUpdateNewChatDraft,
+  useDraftFocusRequest,
+  useHarnessDiscoveryError,
+  useHarnessDiscoveryFailureReason,
+  useNewChatDraft,
   useProjectList,
   useProjectTransitioning,
 } from "../../../app/workbenchReads";
@@ -74,37 +87,29 @@ export function NewChatDraftSurface({
 }: {
   navigationCollapsed?: boolean;
 }) {
-  const draft = useChatWorkbench((state) => state.newChatDraft);
-  const focusRequest = useChatWorkbench((state) => state.draftFocusRequest);
+  const draft = useNewChatDraft();
+  const focusRequest = useDraftFocusRequest();
   const projects = useProjectList();
   const harnesses = useChatHarnesses();
   const selectedHarnessId = useChatSelectedHarnessId();
   const models = useChatHarnessModels();
   const discoveryPhase = useChatHarnessDiscoveryPhase();
   // Set only while discovery has failed, which leaves no model to send with.
-  const discoveryError = useChatWorkbench(
-    (state) => state.harnessDiscoveryError,
-  );
-  const failureReason = useChatWorkbench(
-    (state) => state.harnessDiscoveryFailureReason,
-  );
-  const projectHasFolder = useChatWorkbench(
-    (state) => !!state.project?.roots.length,
-  );
+  const discoveryError = useHarnessDiscoveryError();
+  const failureReason = useHarnessDiscoveryFailureReason();
+  const projectHasFolder = useProjectHasFolder();
   const transitioning = useProjectTransitioning();
   const pendingFirstSend = usePendingFirstSend();
-  const {
-    reloadNewChatDraft: reload,
-    discardNewChatDraft: discard,
-    updateNewChatDraft: update,
-    selectDraftHarness: chooseHarness,
-    selectDraftModel: chooseModel,
-  } = useChatWorkbench.getState();
+  const reload = dispatchReloadNewChatDraft;
+  const discard = dispatchDiscardNewChatDraft;
+  const update = dispatchUpdateNewChatDraft;
+  const chooseHarness = dispatchSelectDraftHarness;
+  const chooseModel = dispatchSelectDraftModel;
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const surfaceRef = useRef<HTMLElement>(null);
   const imagePreviews = useDraftImagePreviews(draft?.images);
   const submitting = draft?.submission.status === "submitting";
-  const ownsChat = useChatWorkbench((state) => !!draftOwnedChatId(state));
+  const ownsChat = useDraftOwnsChat();
   const unconfirmed =
     draft?.submission.status === "unconfirmed" ||
     (draft?.submission.status === "submitting" &&
@@ -318,7 +323,7 @@ export function NewChatDraftSurface({
           newChat
           onSubmit={(event) => {
             event.preventDefault();
-            const send = useChatWorkbench.getState().sendNewChatDraft;
+            const send = dispatchSendNewChatDraft;
             void (intake?.finally(send) ?? send());
           }}
           onTextChange={(text) => update({ text })}

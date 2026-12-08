@@ -10,7 +10,7 @@ import {
   acpProjectionStoreFor,
   clearAcpProjectionRegistry,
   occupiedAcpProjectionSlotCount,
-} from "../../app/acp/acpProjectionRegistry";
+} from "./acp/state/acpProjectionRegistry";
 import {
   changeQueuedChatPrompt,
   persistQueuedChatPrompt,
@@ -18,12 +18,12 @@ import {
 import {
   clearAgentChatOwner,
   pinAgentChatOwner,
-} from "../../app/chat/agentChatOwner";
+} from "../../shared/state/agentChatOwner";
 import { AgentSettingsSurface } from "../settings/AgentSettingsSurface";
 import { useAgentSettingsState } from "../../shared/state/agentSettingsState";
 import { page as chatPage } from "./acp/acpProjection.fixture";
-import { emptyChatOwnershipEntry } from "../../app/chat/chatOwnershipProjection";
-import { useSessionAccessModeStore } from "../../app/chat/sessionAccessModeStore";
+import { emptyChatOwnershipEntry } from "../project/state/chatOwnershipProjection";
+import { useSessionAccessModeStore } from "../../shared/state/sessionAccessModeStore";
 import { useWorkbenchStore } from "../../app/store";
 import type {
   AcpChatPage,

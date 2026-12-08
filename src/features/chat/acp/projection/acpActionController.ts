@@ -12,8 +12,8 @@ import type {
 import type {
   AcpProjectionScope,
   ProjectionCommitDisposition,
-} from "../../../../app/acp/acpProjectionStore";
-import { chatAccessDraftPort } from "../../../../app/chat/chatAccessDraftPort";
+} from "../state/acpProjectionStore";
+import { chatAccessDraftPort } from "../../state/chatAccessDraftPort";
 import { AcpDesktopError, acpDesktop } from "../../../../services/acpDesktop";
 import {
   IDLE_ATTACHMENT_PROMPT,

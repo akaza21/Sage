@@ -64,7 +64,7 @@ import {
   type ViewUpdate,
 } from "@codemirror/view";
 
-import { useEditorSettingsStore } from "../../../app/editor/editorSettingsStore";
+import { useEditorSettingsStore } from "../../../shared/state/editorSettingsStore";
 import { usesMetaModifier } from "../../../ui/shortcutLabel";
 import type { EditorEditing } from "../../../domain/editorAppearance";
 

@@ -1,5 +1,12 @@
-import { acpProjectionStoreFor } from "../../app/acp/acpProjectionRegistry";
-import { useWorkbenchStore } from "../../app/store";
+import {
+  AgentChatRuntime,
+  acpProjectionStoreFor,
+  loadOpenAgentInEditor,
+} from "../../features/chat";
+import {
+  dispatchActivateTab,
+  readWorkbenchNavigationSnapshot,
+} from "../../app/workbenchReads";
 import { currentShownAgentChatId } from "./shownAgentChat";
 import { isAgentArtifactTabKind } from "../../shared/state/workbenchWindowMode";
 import {
@@ -9,7 +16,6 @@ import {
   useCallback,
   type ComponentProps,
 } from "react";
-import AgentChatRuntime from "../../features/chat/AgentChatRuntime";
 import { AgentChatRuntimeContext } from "./AgentChatRuntimeContext";
 import BodyView from "./AgentWorkbenchBodyView";
 import { registerAgentWorkbenchSlots } from "../registerAgentWorkbenchSlots";
@@ -30,7 +36,7 @@ export default function AgentWorkbenchHost({
   const [ids, setIds] = useState<readonly string[]>([]);
   const openArtifactInEditor = useCallback(
     async (tabId: string) => {
-      const before = useWorkbenchStore.getState();
+      const before = readWorkbenchNavigationSnapshot();
       if (
         before.projectTransitioning ||
         !before.tabs.some(
@@ -44,8 +50,7 @@ export default function AgentWorkbenchHost({
         const sessionId =
           acpProjectionStoreFor(chatId).getState().page?.currentSessionId ??
           null;
-        const { openAgentInEditor } =
-          await import("../../app/chat/openAgentInEditor");
+        const { openAgentInEditor } = await loadOpenAgentInEditor();
         const session = await openAgentInEditor({
           kind: "artifact",
           owner: { projectId, chatId, sessionId },
@@ -53,8 +58,8 @@ export default function AgentWorkbenchHost({
         });
         if (session) return;
       }
-      await before.activateTab(tabId);
-      const after = useWorkbenchStore.getState();
+      await dispatchActivateTab(tabId);
+      const after = readWorkbenchNavigationSnapshot();
       if (
         after.projectTransitioning ||
         after.projectGeneration !== before.projectGeneration ||

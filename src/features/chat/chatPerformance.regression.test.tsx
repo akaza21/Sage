@@ -2,8 +2,8 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { Profiler } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { clearAcpProjectionRegistry } from "../../app/acp/acpProjectionRegistry";
-import { useAcpProjectionStore } from "../../app/acp/acpProjectionStore";
+import { clearAcpProjectionRegistry } from "./acp/state/acpProjectionRegistry";
+import { useAcpProjectionStore } from "./acp/state/acpProjectionStore";
 import { useWorkbenchStore } from "../../app/store";
 import type {
   AcpChatPage,

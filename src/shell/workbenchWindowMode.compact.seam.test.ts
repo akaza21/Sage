@@ -10,8 +10,8 @@ import {
   vi,
 } from "vitest";
 
-import { useAgentArtifactAdmissionStore } from "../app/chat/agentArtifactAdmissionStore";
-import { clearAcpProjectionRegistry } from "../app/acp/acpProjectionRegistry";
+import { useAgentArtifactAdmissionStore } from "../shared/state/agentArtifactAdmissionStore";
+import { clearAcpProjectionRegistry } from "../features/chat/acp/state/acpProjectionRegistry";
 import { useWorkbenchStore } from "../app/store";
 import type { AgentArtifactOwner } from "../domain/agentArtifact";
 import { settleLazyModules } from "../test/settleLazyModules";

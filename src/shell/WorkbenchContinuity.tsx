@@ -1,9 +1,24 @@
+import {
+  dispatchActivateTab,
+  dispatchOpenNewChatDraft,
+  readActiveTabId,
+  readWorkbenchTabs,
+  useActiveTabId,
+  useHarnesses,
+  useNewChatDraftOpenOutcome,
+  useSelectedHarnessId,
+  useWorkbenchTabs,
+} from "../app/workbenchReads";
 import { useEffect, useRef } from "react";
-import { useWorkbenchStore } from "../app/store";
+import {
+  clearPendingFirstSend,
+  readAgentDraftContinuityState,
+  useAgentDraftContinuityProjectId,
+} from "./state/selectors";
 import {
   admitsFocusedCodexRendererRecreation,
   mountRendererRecreationPacketCollector,
-} from "../features/chat/shell";
+} from "../features/chat";
 import "./agent/harness-browser-mode.css";
 import "./workbench-window-mode.css";
 import {
@@ -19,8 +34,8 @@ export function EditorContinuityKeeper({
 }: {
   windowMode: WorkbenchWindowMode;
 }) {
-  const tabs = useWorkbenchStore((state) => state.tabs);
-  const activeTabId = useWorkbenchStore((state) => state.activeTabId);
+  const tabs = useWorkbenchTabs();
+  const activeTabId = useActiveTabId();
   const lastArtifactId = useRef<string | null>(null);
   const previousMode = useRef<WorkbenchWindowMode | null>(null);
 
@@ -36,19 +51,20 @@ export function EditorContinuityKeeper({
       windowMode === "editor" && previousMode.current !== "editor";
     previousMode.current = windowMode;
     if (!enteredEditor) return;
-    useWorkbenchStore.setState({ pendingFirstSend: null });
-    const state = useWorkbenchStore.getState();
+    clearPendingFirstSend();
+    const tabsSnapshot = readWorkbenchTabs();
+    const currentActiveTabId = readActiveTabId();
     const active =
-      state.tabs.find((tab) => tab.id === state.activeTabId) ?? null;
+      tabsSnapshot.find((tab) => tab.id === currentActiveTabId) ?? null;
     if (
       pendingSettingsOpen() ||
       (active &&
         (isAgentArtifactTabKind(active.kind) || active.kind === "settings"))
     )
       return;
-    const continuity = lastArtifactTabId(state.tabs, lastArtifactId.current);
-    if (continuity && continuity !== state.activeTabId) {
-      void state.activateTab(continuity);
+    const continuity = lastArtifactTabId(tabsSnapshot, lastArtifactId.current);
+    if (continuity && continuity !== currentActiveTabId) {
+      void dispatchActivateTab(continuity);
     }
   }, [windowMode]);
 
@@ -61,7 +77,7 @@ export function EditorContinuityKeeper({
 const NO_PROJECT = "";
 
 const needsAgentDraft = (
-  state: ReturnType<typeof useWorkbenchStore.getState>,
+  state: ReturnType<typeof readAgentDraftContinuityState>,
 ) =>
   !state.projectTransitioning &&
   state.agentCenter !== "draft" &&
@@ -72,18 +88,10 @@ export function AgentCenterKeeper({
 }: {
   windowMode: WorkbenchWindowMode;
 }) {
-  const newChatDraftOpenOutcome = useWorkbenchStore(
-    (state) => state.newChatDraftOpenOutcome,
-  );
-  const projectId = useWorkbenchStore((state) =>
-    windowMode === "agent" &&
-    (state.project || state.phase === "ready") &&
-    needsAgentDraft(state)
-      ? (state.project?.id ?? NO_PROJECT)
-      : null,
-  );
+  const newChatDraftOpenOutcome = useNewChatDraftOpenOutcome();
+  const projectId = useAgentDraftContinuityProjectId(windowMode);
   useEffect(() => {
-    const state = useWorkbenchStore.getState();
+    const state = readAgentDraftContinuityState();
     if (
       projectId !== null &&
       (state.project?.id ?? NO_PROJECT) === projectId &&
@@ -91,7 +99,7 @@ export function AgentCenterKeeper({
       !state.newChatDraftOpening &&
       state.newChatDraftOpenOutcome !== "failed"
     )
-      void state.openNewChatDraft(
+      void dispatchOpenNewChatDraft(
         !state.project
           ? null
           : state.project.isInternal
@@ -109,12 +117,10 @@ export function RendererRecreationPacketCollector({
 }: {
   windowMode: WorkbenchWindowMode;
 }) {
-  const tabs = useWorkbenchStore((state) => state.tabs);
-  const activeTabId = useWorkbenchStore((state) => state.activeTabId);
-  const harnesses = useWorkbenchStore((state) => state.harnesses);
-  const selectedHarnessId = useWorkbenchStore(
-    (state) => state.selectedHarnessId,
-  );
+  const tabs = useWorkbenchTabs();
+  const activeTabId = useActiveTabId();
+  const harnesses = useHarnesses();
+  const selectedHarnessId = useSelectedHarnessId();
   const activeTab = tabs.find((tab) => tab.id === activeTabId);
   const admitted = admitsFocusedCodexRendererRecreation({
     windowMode,

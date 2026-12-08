@@ -4,7 +4,7 @@ import { useWorkbenchStore } from "../../app/store";
 import {
   clearAgentChatOwner,
   pinAgentChatOwner,
-} from "../../app/chat/agentChatOwner";
+} from "../../shared/state/agentChatOwner";
 import {
   markChatRead,
   resetChatReadMarks,

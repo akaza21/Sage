@@ -1,4 +1,5 @@
-import { useWorkbenchStore } from "../../app/store";
+import { useOpenProjectId } from "../../app/workbenchReads";
+import { loadArtifactSurface } from "../../features/artifacts";
 import { lazyParts } from "../../ui/lazyPartsFactory";
 import { MermaidFigureBoundary } from "../../features/chat";
 import type { AgentPaneView } from "../../shared/state/agentPaneViews";
@@ -6,9 +7,7 @@ import type { AgentPaneView } from "../../shared/state/agentPaneViews";
 /** The one dynamic entry for the lazy SubagentSurface chunk. */
 export const loadSubagentSurface = () => import("../agent/SubagentSurface");
 
-const ArtifactPart = lazyParts(
-  () => import("../../features/artifacts/ArtifactSurface"),
-);
+const ArtifactPart = lazyParts(loadArtifactSurface);
 const BgTaskPart = lazyParts(() =>
   import("../agent/BackgroundTaskOutput").then(({ BackgroundTaskOutput }) => ({
     BackgroundTaskOutput,
@@ -31,7 +30,7 @@ export function AgentPaneViewCanvas({
   onToggleFullView?: () => void;
   onRestorePane?: () => void;
 }) {
-  const projectId = useWorkbenchStore((state) => state.project?.id ?? null);
+  const projectId = useOpenProjectId();
   return (
     <section
       className={`agent-pane-view agent-pane-view--${view.kind}`}

@@ -1,21 +1,27 @@
+import {
+  dispatchActivateTab,
+  dispatchCaptureChatOwnership,
+  dispatchSendPrompt,
+  dispatchSetChatComposer,
+  readActiveTabId,
+} from "../../../app/workbenchReads";
 import { useCallback } from "react";
-import { useChatWorkbench } from "../state/selectors";
+import {
+  useBoundAttachedContext,
+  useBoundChatError,
+  useBoundChatSending,
+  useBoundComposerTextValue,
+} from "../state/selectors";
+import { dispatchSetComposerText } from "../state/chatActionSelectors";
 import type { AcpChatPage } from "../../../domain/acp";
 import { useChatImageAttachments } from "./useChatImageAttachments";
 
 import { useChatQueueState } from "../useChatQueueState";
 
-const EMPTY_ATTACHED_CONTEXT = [] as const;
 export { laterTurnOrder } from "../useChatQueueState";
 
 export function useBoundComposerText(chatId?: string): string {
-  return useChatWorkbench((state) => {
-    if (!chatId) return state.composerText;
-    return (
-      state.chatUiById[chatId]?.composerText ??
-      (state.activeTabId === chatId ? state.composerText : "")
-    );
-  });
+  return useBoundComposerTextValue(chatId);
 }
 
 export function useBoundChatComposerMeta(
@@ -23,43 +29,32 @@ export function useBoundChatComposerMeta(
   page: AcpChatPage | null = null,
 ) {
   const queue = useChatQueueState(chatId, page);
-  const attachedContext = useChatWorkbench((state) => {
-    const ownerId = chatId ?? state.activeTabId;
-    return ownerId
-      ? (state.chatUiById[ownerId]?.attachedContext ?? EMPTY_ATTACHED_CONTEXT)
-      : EMPTY_ATTACHED_CONTEXT;
-  });
-  const sending = useChatWorkbench((state) =>
-    chatId ? (state.chatUiById[chatId]?.sending ?? false) : state.sending,
-  );
-  const chatError = useChatWorkbench((state) =>
-    chatId ? (state.chatUiById[chatId]?.error ?? null) : state.chatError,
-  );
+  const attachedContext = useBoundAttachedContext(chatId);
+  const sending = useBoundChatSending(chatId);
+  const chatError = useBoundChatError(chatId);
 
   const { imagePreviews, imageUploading, addImages, removeAttachedContext } =
     useChatImageAttachments(chatId, attachedContext);
 
   const setBoundComposerText = useCallback(
     (text: string) => {
-      const state = useChatWorkbench.getState();
       if (chatId) {
         // A bound chat that lost ownership writes nowhere, never into the
         // active chat's field.
-        const intent = state.captureChatOwnership(chatId);
-        if (intent) state.setChatComposer(intent, text);
+        const intent = dispatchCaptureChatOwnership(chatId);
+        if (intent) dispatchSetChatComposer(intent, text);
         return;
       }
-      state.setComposerText(text);
+      dispatchSetComposerText(text);
     },
     [chatId],
   );
 
   const sendBoundPrompt = useCallback(async () => {
-    const state = useChatWorkbench.getState();
-    if (chatId && state.activeTabId !== chatId) {
-      await state.activateTab(chatId);
+    if (chatId && readActiveTabId() !== chatId) {
+      await dispatchActivateTab(chatId);
     }
-    await useChatWorkbench.getState().sendPrompt();
+    await dispatchSendPrompt();
   }, [chatId]);
 
   return {

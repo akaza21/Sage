@@ -8,7 +8,7 @@ import {
   isBrowserElement,
   parseDiffLineCommentContext,
 } from "../../../domain/attachedContext";
-import { BrowserElementChipsSlot } from "../../browser";
+import { WorkbenchBrowserElementChips as BrowserElementChipsSlot } from "../../../shared/state/workbenchSlots";
 import ComposerAttachmentsLightbox from "./ComposerAttachmentsLightbox";
 
 // eslint-disable-next-line react-refresh/only-export-components -- pure label helper exported for unit tests without adding a module

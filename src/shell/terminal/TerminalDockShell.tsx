@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 
 import { usePortalHost } from "../../ui/usePortalHost";
 
-import { useWorkbenchStore } from "../../app/store";
+import { readWorkbenchNavigationSnapshot } from "../../app/workbenchReads";
+import { subscribeWorkbenchChanges } from "../state/selectors";
 import type { UserTerminalScope } from "../../services/userTerminalDesktop";
 import { forScope, TerminalDockPanel } from "./TerminalDockPanel";
 import type { WorkbenchWindowMode } from "../../shared/state/workbenchWindowMode";
@@ -13,7 +14,7 @@ function selectedScope(
   pinnedChatId: string | null,
   preferredChatId?: string,
 ): readonly [UserTerminalScope, number] | null {
-  const s = useWorkbenchStore.getState();
+  const s = readWorkbenchNavigationSnapshot();
   if (!s.project || s.projectTransitioning) return null;
   const next: UserTerminalScope = {
     projectId: s.project.id,
@@ -69,7 +70,7 @@ export default function TerminalDockForWorkbench({
   const hasAnyOwner = Boolean(owners.agent || owners.editor);
   useEffect(() => {
     if (!hasAnyOwner) return;
-    return useWorkbenchStore.subscribe(() => {
+    return subscribeWorkbenchChanges(() => {
       let currentInvalidated = false;
       setOwners((prev) => {
         let changed = false;

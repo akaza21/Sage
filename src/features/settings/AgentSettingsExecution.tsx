@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState } from "react";
-import { pinnedAcpProjectionIds } from "../../app/acp/acpProjectionRegistry";
+import { pinnedAcpProjectionIds } from "../chat";
 import { featureLoaders } from "../../shared/state/featureAdapters";
 
 const AgentChatRuntime = lazy(() => featureLoaders.chatRuntime());

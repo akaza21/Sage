@@ -14,11 +14,11 @@ import type { ResourceRef } from "../domain/resource";
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
 import { desktop } from "../services/desktop";
 import { useWorkbenchStore } from "./store";
-import { useAcpProjectionStore } from "./acp/acpProjectionStore";
+import { useAcpProjectionStore } from "../features/chat/acp/state/acpProjectionStore";
 import {
   acpProjectionStoreFor,
   releaseAcpProjectionStore,
-} from "./acp/acpProjectionRegistry";
+} from "../features/chat/acp/state/acpProjectionRegistry";
 
 const projectPort = getWorkbenchPorts().project;
 type WorkbenchPorts = ReturnType<typeof getWorkbenchPorts>;

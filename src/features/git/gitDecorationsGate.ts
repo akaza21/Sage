@@ -1,13 +1,8 @@
-import { markedGitState } from "../../domain/gitMutation";
-import type { ProjectRepositoryStatus } from "../../domain/repository";
-import type { ResourceRef } from "../../domain/resource";
-import { useEditorSettingsStore } from "../../app/editor/editorSettingsStore";
+import { useEditorSettingsStore } from "../../shared/state/editorSettingsStore";
 import { useRepositoryRoot } from "./state/selectors";
 import type { RootGitDecorations } from "./gitDecorations";
 import { useEffect, useState } from "react";
 import type * as GitDecorationsUi from "./GitDecorationsView";
-
-export { resourceHasGitMark };
 
 export type GitDecorationsUiModule = typeof GitDecorationsUi;
 
@@ -51,22 +46,4 @@ export function useRootGitDecorations(
   const root = useRepositoryRoot(rootId, enabled);
   const ui = useGitDecorationsUi(root !== undefined);
   return root && ui ? { decorations: ui.rootGitDecorations(root), ui } : null;
-}
-
-function resourceHasGitMark(
-  repositories: ProjectRepositoryStatus,
-  resource: ResourceRef,
-): boolean {
-  return (
-    repositories.roots
-      .find(
-        (root) =>
-          root.rootId === resource.rootId && root.state === "repository",
-      )
-      ?.changes.some(
-        (change) =>
-          change.resource.relativePath === resource.relativePath &&
-          markedGitState(change) !== null,
-      ) ?? false
-  );
 }

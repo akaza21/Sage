@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import type { AgentSessionChrome } from "../../app/chat/agentChatOwner";
+import type { AgentSessionChrome } from "../../shared/state/agentChatOwner";
 import { useWorkbenchStore } from "../../app/store";
 import { settleLazyModules } from "../../test/settleLazyModules";
 import type { WorkbenchTab } from "../../domain/chat";

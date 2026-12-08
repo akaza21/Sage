@@ -8,9 +8,9 @@ import {
   type ReactNode,
 } from "react";
 import { AgentArtifactTabStrip } from "./AgentArtifactTabStrip";
-import type { AgentArtifactTarget } from "../../app/chat/agentArtifactFollowStore";
+import type { AgentArtifactTarget } from "../../shared/state/agentArtifactFollowStore";
 import type { AgentArtifactOwner } from "../../domain/agentArtifact";
-import type { SubagentPaneTab } from "../../app/subagentPaneStore";
+import type { SubagentPaneTab } from "../../shared/state/subagentPaneStore";
 import { tab as makeTab } from "../../test/__tests__/factories";
 
 function Tabs({ changesTab }: { changesTab?: ReactNode }) {

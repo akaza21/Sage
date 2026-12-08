@@ -1,7 +1,11 @@
+import {
+  useActivateTab,
+  useCloseTab,
+  useWorkbenchTabs,
+} from "../../app/workbenchReads";
 import { useId, useMemo, useState, type RefObject } from "react";
-import { useWorkbenchStore } from "../../app/store";
 import type { WorkbenchTab } from "../../domain/chat";
-import { FileKindIcon } from "../../features/files/shell";
+import { FileKindIcon } from "../../features/files";
 import { GitCompareArrows, Globe2, Settings, X } from "../../ui/leanIcons";
 import { SearchablePickerPopover } from "../../ui/SearchablePickerPopover";
 import type { SearchablePickerOption } from "../../ui/PickerOption";
@@ -32,9 +36,9 @@ export function TabOverflowPicker({
   const [draft, setDraft] = useState("");
   const [query, setQuery] = useState("");
   const pickerId = useId();
-  const allTabs = useWorkbenchStore((state) => state.tabs);
-  const activateTab = useWorkbenchStore((state) => state.activateTab);
-  const closeTab = useWorkbenchStore((state) => state.closeTab);
+  const allTabs = useWorkbenchTabs();
+  const activateTab = useActivateTab();
+  const closeTab = useCloseTab();
 
   const candidates = useMemo<SearchablePickerOption[]>(
     () =>

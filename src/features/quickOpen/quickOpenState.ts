@@ -1,6 +1,11 @@
 import { create } from "zustand";
 
-import type { ResourceRef } from "../../domain/resource";
+import {
+  noteWorkbenchRecentFile as noteRecentFile,
+  readWorkbenchRecentFiles as recentFiles,
+} from "../../shared/state/workbenchSlots";
+
+export { noteRecentFile, recentFiles };
 
 export const useQuickOpenStore = create<{
   open: boolean;
@@ -20,26 +25,3 @@ export const openQuickOpen = () => {
 };
 export const openCommandPalette = () => openWith(">");
 export const closeQuickOpen = () => useQuickOpenStore.setState({ open: false });
-
-const MAX_RECENT_FILES = 50;
-let recentProject: string | null = null;
-let recent: ResourceRef[] = [];
-
-export function recentFiles(projectId: string): readonly ResourceRef[] {
-  return projectId === recentProject ? recent : [];
-}
-
-export function noteRecentFile(projectId: string, resource: ResourceRef) {
-  if (projectId !== recentProject) {
-    recentProject = projectId;
-    recent = [];
-  }
-  recent = [
-    resource,
-    ...recent.filter(
-      (item) =>
-        item.rootId !== resource.rootId ||
-        item.relativePath !== resource.relativePath,
-    ),
-  ].slice(0, MAX_RECENT_FILES);
-}

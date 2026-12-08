@@ -1,4 +1,4 @@
-import { acpProjectionStoreFor } from "../../../app/acp/acpProjectionRegistry";
+import { acpProjectionStoreFor } from "../acp/state/acpProjectionRegistry";
 import {
   insertSlashCommand,
   pickComposerSlashCommand,
@@ -35,7 +35,10 @@ import {
 } from "./insertSlashCommand";
 import { setPickedCommand } from "./slashCommandTurn";
 import { useDraftCommands } from "../home/draftCommands";
-import { useChatWorkbench } from "../state/selectors";
+import {
+  useDraftCommandsHarnessId,
+  useDraftCommandsProjectId,
+} from "../state/selectors";
 import type { AvailableAcpCommand } from "../../../services/acpCommandsDesktop";
 
 // Menus and typed sends share one lazy catalog entry and transport.
@@ -287,19 +290,8 @@ function useNewChatDraftCommands(
   on: boolean,
   coldBinding: string | null = null,
 ) {
-  const cold = coldBinding !== null;
-  const harnessId = useChatWorkbench((s) =>
-    on
-      ? s.newChatDraft?.harnessId
-      : cold
-        ? coldBinding
-          ? s.harnesses.find((h) => h.bindingId === coldBinding)?.id
-          : s.selectedHarnessId
-        : undefined,
-  );
-  const projectId = useChatWorkbench((s) =>
-    on ? s.newChatDraft?.projectId : cold ? s.project?.id : null,
-  );
+  const harnessId = useDraftCommandsHarnessId(on, coldBinding);
+  const projectId = useDraftCommandsProjectId(on, coldBinding);
   return useDraftCommands(harnessId ?? undefined, projectId ?? null);
 }
 

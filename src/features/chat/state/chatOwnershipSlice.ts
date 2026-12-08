@@ -8,8 +8,8 @@ import {
 import { errorMessage } from "../../../domain/errors";
 import { getWorkbenchPorts } from "../../../ports/workbenchRuntime";
 import { createAttachedContextActions } from "./chatAttachedContextState";
-import { emptyChatOwnershipEntry as emptyEntry } from "../../../app/chat/chatOwnershipProjection";
-import { nextProjectGeneration } from "../../../app/project/projectIntent";
+import { emptyChatOwnershipEntry as emptyEntry } from "../../project";
+import { nextProjectGeneration } from "../../project";
 import type { WorkbenchState } from "../../../app/storeTypes";
 import { draftOwnedChatId } from "./newChatDraftSlice";
 import type { ChatOwnershipSlice } from "./types";

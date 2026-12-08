@@ -11,8 +11,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import {
   acpProjectionStoreFor,
   clearAcpProjectionRegistry,
-} from "../../app/acp/acpProjectionRegistry";
-import { clearAgentChatOwner } from "../../app/chat/agentChatOwner";
+} from "../../features/chat/acp/state/acpProjectionRegistry";
+import { clearAgentChatOwner } from "../../shared/state/agentChatOwner";
 import { useWorkbenchStore } from "../../app/store";
 import { agentSessionFixture } from "../../domain/acp/acpProjection.fixture";
 import type { AcpChatPage, AcpProjectionChangedEvent } from "../../domain/acp";

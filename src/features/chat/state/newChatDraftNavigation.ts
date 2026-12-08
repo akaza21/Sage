@@ -1,5 +1,5 @@
 import type { StoreApi } from "zustand";
-import { agentChatFocus } from "../../../app/chat/agentChatOwner";
+import { agentChatFocus } from "../../../shared/state/agentChatOwner";
 import { sessionAccessModeCandidates } from "../../../domain/sessionAccessMode";
 import {
   preferredAvailableHarness,

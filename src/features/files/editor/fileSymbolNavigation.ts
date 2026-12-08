@@ -1,13 +1,15 @@
-import { getFilesSlice } from "../../../app/store";
+import { readActiveEditor } from "../../../app/workbenchReads";
 import { sameResource } from "../../../domain/resourceIdentity";
 import type { ResourceRef } from "../../../domain/resource";
-import {
-  findLocalSymbol,
-  type OutlineNavigationSelection,
-} from "../../outline";
+import { findWorkbenchLocalSymbol } from "../../../shared/state/workbenchSlots";
 import type { EditorAdapterHandle } from "./EditorAdapter";
 import { contentText, sameContent } from "./editorContent";
 import type { ActiveEditorState } from "./fileEditorController";
+
+export interface OutlineNavigationSelection {
+  start: number;
+  end: number;
+}
 
 export async function navigateFileSymbol(
   input: EditorAdapterHandle | null,
@@ -19,12 +21,12 @@ export async function navigateFileSymbol(
     return "Local symbol navigation is unavailable.";
   }
   const { content } = editor;
-  const target = await findLocalSymbol(
+  const target = await findWorkbenchLocalSymbol(
     resource.relativePath,
     contentText(content),
     selection,
   );
-  const current = getFilesSlice().activeEditor;
+  const current = readActiveEditor();
   if (
     current?.phase !== "ready" ||
     !sameResource(current.resource, resource) ||

@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { useState } from "react";
 import { useChatAccessStore } from "../state/sessionAccessActions";
-import { useSessionAccessModeStore } from "../../../app/chat/sessionAccessModeStore";
+import { useSessionAccessModeStore } from "../../../shared/state/sessionAccessModeStore";
 import {
   getWorkbenchPorts,
   resetWorkbenchPortsForTests,

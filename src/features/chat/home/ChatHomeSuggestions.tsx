@@ -1,4 +1,4 @@
-import { useHarnessSlice } from "../../harness";
+import { useHarnessModels } from "../../../app/workbenchReads";
 import {
   formatKeymapChords,
   keymapBinding,
@@ -21,7 +21,7 @@ export function ChatHomeSuggestions({
   modelId?: string | null;
   onSelectStarter?: (prompt: string) => void;
 }) {
-  const models = useHarnessSlice((s) => s.models);
+  const models = useHarnessModels();
   const apple = usesMetaModifier();
   const modelLabel = modelId
     ? (models.find((m) => m.id === modelId)?.name ??

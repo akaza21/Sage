@@ -1,10 +1,10 @@
+import { useHarnesses } from "../../app/workbenchReads";
 import { useMemo, type ReactNode, type RefObject } from "react";
 import { FileText, Folder, GitBranch, Globe2 } from "../../ui/leanIcons";
 import { PickerLogo } from "../../ui/PickerLogo";
-import { useWorkbenchStore } from "../../app/store";
 import { formatModelDisplayName } from "../../domain/modelDisplayName";
 import { MenuPopover } from "../../ui/MenuPopover";
-import { openPaneBrowser } from "../../app/chat/openAgentInEditor";
+import { openPaneBrowser } from "../../features/chat";
 import { useChatArtifacts } from "../../shared/state/chatArtifactsStore";
 import {
   AgentOverviewEntries,
@@ -43,7 +43,7 @@ export function AgentResourcesPopover({
   onDismiss: () => void;
 }) {
   const chatArtifacts = useChatArtifacts(chatId);
-  const harnesses = useWorkbenchStore((state) => state.harnesses);
+  const harnesses = useHarnesses();
   const { page, validPage, project } = useOverviewPage(chatId);
   const progress = useMemo(
     () => projectTaskProgress(validPage ? page : null, chatId),

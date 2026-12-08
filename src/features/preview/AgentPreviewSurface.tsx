@@ -9,8 +9,8 @@ import { createPortal } from "react-dom";
 
 import type { PreviewProjectionOwner } from "../../domain/previewProjection";
 import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";
-import type { HarnessBrowseOwner } from "./harnessBrowse";
-import { applyBrowseIntent } from "./harnessBrowse";
+import type { HarnessBrowseOwner } from "../../shared/state/harnessBrowse";
+import { applyBrowseIntent } from "../../shared/state/harnessBrowse";
 import {
   discoverPreviewTargets,
   getPreviewHealth,

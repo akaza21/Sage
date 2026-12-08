@@ -10,7 +10,7 @@ import {
   clearBrowseSessions,
   setHarnessBrowseOwner,
   type HarnessBrowseOwner,
-} from "../../../preview/harnessBrowse";
+} from "../../../../shared/state/harnessBrowse";
 import { dispatchBrowseFromAcpPage } from "./dispatchBrowse";
 
 afterEach(() => {

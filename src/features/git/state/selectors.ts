@@ -1,36 +1,26 @@
 import { useWorkbenchStore } from "../../../app/store";
-import type {
-  ScopedWorkbenchStore,
-  ScopedWorkbenchView,
-} from "../../../app/storeTypes";
+import type { WorkbenchState } from "../../../app/storeTypes";
+import type { ResourceRef } from "../../../domain/resource";
+import { resourceGitDecoration } from "../gitDecorations";
 
-// <keys>
-export type GitWorkbenchKey =
-  | "mutateRepositoryPaths"
-  | "nativeTransitionEpoch"
+export type GitProjectFence = Pick<
+  WorkbenchState,
   | "project"
   | "projectGeneration"
+  | "nativeTransitionEpoch"
   | "projectTransitioning"
-  | "refreshRepository"
-  | "repositories";
-// </keys>
-
-export const useGitWorkbench: ScopedWorkbenchStore<GitWorkbenchKey> =
-  useWorkbenchStore;
-
-/** The git feature's view of the workbench state. */
-export type GitWorkbenchView = ScopedWorkbenchView<GitWorkbenchKey>;
+>;
 
 /** The open project's per-root Git status. */
-export function useGitStatus(): GitWorkbenchView["repositories"] {
-  return useGitWorkbench((state) => state.repositories);
+export function useGitStatus(): WorkbenchState["repositories"] {
+  return useWorkbenchStore((state) => state.repositories);
 }
 
-type RepositoryRoot = GitWorkbenchView["repositories"]["roots"][number];
+type RepositoryRoot = WorkbenchState["repositories"]["roots"][number];
 
 /** One root's status, by root id. */
 export function selectRepositoryRoot(
-  state: Pick<GitWorkbenchView, "repositories">,
+  state: Pick<WorkbenchState, "repositories">,
   rootId: string,
 ): RepositoryRoot | undefined {
   return state.repositories.roots.find((root) => root.rootId === rootId);
@@ -41,19 +31,39 @@ export function useRepositoryRoot(
   rootId: string,
   enabled: boolean,
 ): RepositoryRoot | undefined {
-  return useGitWorkbench((state) => {
+  return useWorkbenchStore((state) => {
     const root = enabled ? selectRepositoryRoot(state, rootId) : undefined;
     return root?.state === "repository" ? root : undefined;
   });
 }
+
+export function useResourceGitDecoration(resource: ResourceRef) {
+  return useWorkbenchStore((state) =>
+    resourceGitDecoration(state.repositories, resource),
+  );
+}
+
+export function readGitMutationState() {
+  const s = useWorkbenchStore.getState();
+  return {
+    project: s.project,
+    projectGeneration: s.projectGeneration,
+    nativeTransitionEpoch: s.nativeTransitionEpoch,
+    projectTransitioning: s.projectTransitioning,
+    repositories: s.repositories,
+  };
+}
+
+export const dispatchMutateRepositoryPaths: WorkbenchState["mutateRepositoryPaths"] =
+  (...args) => useWorkbenchStore.getState().mutateRepositoryPaths(...args);
 
 /**
  * True while the open project, its generation and the native transition fence
  * are the ones `initial` captured and no transition is committing.
  */
 export function sameProjectFence(
-  state: GitWorkbenchView,
-  initial: GitWorkbenchView,
+  state: GitProjectFence,
+  initial: GitProjectFence,
 ): boolean {
   return (
     !state.projectTransitioning &&

@@ -1,6 +1,5 @@
 import { useId } from "react";
-import { useSettingsWorkbench } from "./state/selectors";
-import { useSessionAccessSelection } from "../../app/chat/chatAccessDraftPort";
+import { useSessionAccessSelection } from "../chat";
 import { harnessAvailability } from "../../domain/harnessAvailability";
 import { LazyHarnessNotice } from "../chat";
 import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";
@@ -17,6 +16,8 @@ import {
 import {
   useOpenProject,
   useProjectTransitioning,
+  useSelectHarness,
+  useSelectModel,
 } from "../../app/workbenchReads";
 
 // Native-only and below the fold, so it stays out of the Settings chunk.
@@ -38,8 +39,8 @@ export function AgentChatSettings({
   const phase = useHarnessDiscoveryPhase();
   const project = useOpenProject();
   const transitioning = useProjectTransitioning();
-  const selectHarness = useSettingsWorkbench((state) => state.selectHarness);
-  const selectModel = useSettingsWorkbench((state) => state.selectModel);
+  const selectHarness = useSelectHarness();
+  const selectModel = useSelectModel();
   const harness = harnesses.find((candidate) => candidate.id === harnessId);
   const access = useSessionAccessSelection(
     harness?.bindingId,

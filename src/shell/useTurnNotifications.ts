@@ -1,6 +1,11 @@
+import {
+  readActiveTabId,
+  readOpenProjectId,
+  readWorkbenchError,
+  setWorkbenchError,
+} from "../app/workbenchReads";
 import { useEffect } from "react";
-import { openNotifiedChat } from "../app/chat/openChat";
-import { useWorkbenchStore } from "../app/store";
+import { openNotifiedChat } from "../features/chat";
 import { useAgentSettingsState } from "../shared/state/agentSettingsState";
 import { nativeNotificationPort } from "../ports/nativeNotificationPort";
 import { isTauriRuntime } from "../ports/nativeInvoke";
@@ -30,13 +35,11 @@ export function useNotificationNavigation(enterAgent: () => void) {
     let disposed = false;
     const failed = () => {
       if (!disposed)
-        useWorkbenchStore.setState({
-          error: "The notification chat could not be opened.",
-        });
+        setWorkbenchError("The notification chat could not be opened.");
     };
     // A failed open or switch keeps its own error.
     const unreported = () => {
-      if (!useWorkbenchStore.getState().error) failed();
+      if (!readWorkbenchError()) failed();
     };
     // A click during a project switch waits in the held-open slot, loaded
     // through the lazy rail entry so it adds no core chunk. A
@@ -45,8 +48,7 @@ export function useNotificationNavigation(enterAgent: () => void) {
       open: async (projectId: string, chatId: string) => {
         if (disposed) return;
         await openNotifiedChat(projectId, chatId).catch(() => {});
-        const current = useWorkbenchStore.getState();
-        if (current.project?.id !== projectId || current.activeTabId !== chatId)
+        if (readOpenProjectId() !== projectId || readActiveTabId() !== chatId)
           return unreported();
         useAgentSettingsState.getState().close();
         enterAgent();

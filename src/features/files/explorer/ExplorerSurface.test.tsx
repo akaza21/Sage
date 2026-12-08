@@ -7,7 +7,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { useEditorSettingsStore } from "../../../app/editor/editorSettingsStore";
+import { useEditorSettingsStore } from "../../../shared/state/editorSettingsStore";
 import { useWorkbenchStore } from "../../../app/store";
 import { childResource, resourceKey } from "../../../domain/resourceIdentity";
 import { ExplorerSurface } from "./ExplorerSurface";

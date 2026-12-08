@@ -1,7 +1,4 @@
-import {
-  indexGitChanges,
-  latestCurrentSessionTurn,
-} from "../../app/chat/openAgentInEditor";
+import { indexGitChanges, latestCurrentSessionTurn } from "../chat";
 import type {
   AcpChatPage,
   FileOperation,

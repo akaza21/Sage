@@ -36,3 +36,6 @@ function targetKey(target: PreviewTargetRef | null) {
       ].join("\0")
     : "";
 }
+
+export const loadAgentPreviewSurface = () => import("./AgentPreviewSurface");
+export const loadPreviewSurface = () => import("./PreviewSurface");

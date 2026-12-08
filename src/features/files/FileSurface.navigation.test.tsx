@@ -10,7 +10,7 @@ import { undo } from "@codemirror/commands";
 import { EditorView } from "@codemirror/view";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { useEditorCaretStore } from "../../app/editor/editorCaretStore";
+import { useEditorCaretStore } from "./state/editorCaretStore";
 import { useWorkbenchStore } from "../../app/store";
 import type { WorkbenchTab } from "../../domain/chat";
 import type { EditorDocument } from "../../domain/editor";

@@ -21,13 +21,13 @@ import { preloadSearchablePicker } from "../../ui/searchablePickerLoad";
 import {
   acpProjectionStoreFor,
   clearAcpProjectionRegistry,
-} from "../../app/acp/acpProjectionRegistry";
+} from "./acp/state/acpProjectionRegistry";
 import {
   clearAgentChatOwner,
   pinAgentChatOwner,
-} from "../../app/chat/agentChatOwner";
-import { useAcpProjectionStore } from "../../app/acp/acpProjectionStore";
-import { useSessionAccessModeStore } from "../../app/chat/sessionAccessModeStore";
+} from "../../shared/state/agentChatOwner";
+import { useAcpProjectionStore } from "./acp/state/acpProjectionStore";
+import { useSessionAccessModeStore } from "../../shared/state/sessionAccessModeStore";
 import { useWorkbenchStore } from "../../app/store";
 import type { AcpChatPage, AcpItem } from "../../domain/acp";
 import type { ResourceRef } from "../../domain/resource";

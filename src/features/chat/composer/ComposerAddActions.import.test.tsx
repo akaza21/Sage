@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { acpProjectionStoreFor } from "../../../app/acp/acpProjectionRegistry";
-import { pinAgentChatOwner } from "../../../app/chat/agentChatOwner";
+import { acpProjectionStoreFor } from "../acp/state/acpProjectionRegistry";
+import { pinAgentChatOwner } from "../../../shared/state/agentChatOwner";
 import type { AcpChatPage } from "../../../domain/acp";
 import { AgentToolsContext } from "../../../shell/agent/AgentToolsProvider";
 import { ComposerSectionRows as ComposerAddActions } from "../commands/ComposerSectionMenu";

@@ -4,14 +4,20 @@ import { useContext, useEffect } from "react";
 import {
   AgentChatOwnerScopeContext,
   usePinnedAgentChatOwner,
-} from "../../app/chat/agentChatOwner";
+} from "../../shared/state/agentChatOwner";
 import {
+  dispatchAttachChatContext,
+  dispatchCaptureChatOwnership,
+  dispatchOpenFile,
+} from "../../app/workbenchReads";
+import {
+  dispatchLoadDiff,
+  evictCachedDiff,
   useCachedTabDiff,
   useDiffCommentBusy,
-  useDiffWorkbench,
 } from "./state/selectors";
-import { acpProjectionStoreFor } from "../../app/acp/acpProjectionRegistry";
-import { snapshotProjectionRevision } from "../../app/snapshotProjection";
+import { acpProjectionStoreFor } from "../chat";
+import { snapshotProjectionRevision } from "../files";
 import { diffCacheKey } from "../../domain/diffIdentity";
 import {
   SAVED_EDIT_UNAVAILABLE,
@@ -103,8 +109,10 @@ function DiffDocument({
 }) {
   const inChatScope = useContext(AgentChatOwnerScopeContext);
   const focusedChatId = usePinnedAgentChatOwner();
-  const { captureChatOwnership, attachChatContext, loadDiff, openFile } =
-    useDiffWorkbench.getState();
+  const captureChatOwnership = dispatchCaptureChatOwnership;
+  const attachChatContext = dispatchAttachChatContext;
+  const loadDiff = dispatchLoadDiff;
+  const openFile = dispatchOpenFile;
   const commentBusy = useDiffCommentBusy(focusedChatId);
   const { resource: tabResource, repository: tabRepository, diffRef } = tab;
   const snapshot = isSnapshotDiffTab(tab);
@@ -165,11 +173,7 @@ function DiffDocument({
     // The mounted, enabled Refresh button owns the availability checks.
     if (!tabResource) return;
     const key = diffCacheKey(tabRepository, tabResource, diffRef);
-    useDiffWorkbench.setState((state) => {
-      const diffs = { ...state.diffs };
-      delete diffs[key];
-      return { diffs };
-    });
+    evictCachedDiff(key);
     void loadDiff(tabResource, tabRepository, diffRef);
   };
 

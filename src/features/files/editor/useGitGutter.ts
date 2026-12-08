@@ -2,8 +2,8 @@ import type { Text } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { useEffect, useState } from "react";
 
-import { useEditorSettingsStore } from "../../../app/editor/editorSettingsStore";
-import { useFilesWorkbench } from "../state/selectors";
+import { useEditorSettingsStore } from "../../../shared/state/editorSettingsStore";
+import { useRootRepositoryState } from "../state/selectors";
 import type { ResourceRef } from "../../../domain/resource";
 import type * as GitGutterModule from "../gitGutter";
 
@@ -26,10 +26,7 @@ export function useGitGutter(
     (state) => state.settings["editor.gitGutter"],
   );
   const rootId = resource?.rootId;
-  const repository = useFilesWorkbench(
-    (state) =>
-      state.repositories.roots.find((root) => root.rootId === rootId)?.state,
-  );
+  const repository = useRootRepositoryState(rootId);
   const active = enabled && setting && repository === "repository";
   const [gutter, setGutter] = useState<{
     handle: GitGutterModule.GitGutter;

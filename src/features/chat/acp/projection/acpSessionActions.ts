@@ -1,4 +1,4 @@
-import { acpProjectionStoreFor } from "../../../../app/acp/acpProjectionRegistry";
+import { acpProjectionStoreFor } from "../state/acpProjectionRegistry";
 import { validateAttachedContexts } from "../../../../domain/attachedContext";
 import type { AttachedContext } from "../../../../domain/attachedContext";
 import type {

@@ -1,11 +1,13 @@
 import { useState } from "react";
 
 import { listenNative } from "../../ports/desktopRuntime";
-import { useBrowserWorkbench, browserTransitionStore } from "./state/selectors";
+import {
+  reconcileClearedBrowserTabs,
+  setBrowserClearStatus,
+} from "./state/selectors";
 import { ConfirmDialog } from "../../ui/ConfirmDialog";
 import { useClearProgress } from "./browserClearProgress";
 import { browserErrorMessage } from "./browserTabEvents";
-import { reconcileNativeClosedBrowserTabs } from "../../app/tabClosing";
 import {
   browserClearData,
   type BrowserClearDataCompletion,
@@ -19,7 +21,7 @@ function syncClearState(
   useClearProgress.setState(
     busy === undefined ? { error, success } : { busy, error, success },
   );
-  useBrowserWorkbench.setState({ error, browserClearNotice: success });
+  setBrowserClearStatus(error, success);
 }
 
 export function BrowserClearData({
@@ -60,11 +62,7 @@ export function BrowserClearData({
         },
       );
       const result = await browserClearData();
-      reconcileNativeClosedBrowserTabs(
-        browserTransitionStore.setState,
-        browserTransitionStore.getState,
-        result.closedTabIds,
-      );
+      reconcileClearedBrowserTabs(result.closedTabIds);
       if (result.pending) {
         pending = true;
         syncClearState(result.error, null);

@@ -8,7 +8,7 @@ import {
 import { EditorView } from "@codemirror/view";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { useEditorCaretStore } from "../../app/editor/editorCaretStore";
+import { useEditorCaretStore } from "./state/editorCaretStore";
 import { useWorkbenchStore } from "../../app/store";
 import type { WorkbenchTab } from "../../domain/chat";
 import type { EditorDocument } from "../../domain/editor";
@@ -248,7 +248,8 @@ describe("FileSurface durability cadence", () => {
   });
 
   it("focuses the editor of a File that New File just opened", async () => {
-    const { requestEditorFocus } = await import("./editor/editorFocusRequest");
+    const { requestEditorFocus } =
+      await import("../../shared/state/workbenchSlots");
     setReadyEditor();
     render(<FileSurface tab={tab} />);
     const editor = await screen.findByRole("textbox", {
@@ -264,7 +265,8 @@ describe("FileSurface durability cadence", () => {
   });
 
   it("takes a New File focus request made before its editor mounts", async () => {
-    const { requestEditorFocus } = await import("./editor/editorFocusRequest");
+    const { requestEditorFocus } =
+      await import("../../shared/state/workbenchSlots");
     requestEditorFocus(resource);
     setReadyEditor();
     render(<FileSurface tab={tab} />);

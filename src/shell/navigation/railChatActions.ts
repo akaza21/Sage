@@ -1,7 +1,17 @@
+import {
+  dispatchActivateTab,
+  dispatchArchiveChat,
+  dispatchPinChat,
+  dispatchRenameChat,
+  readActiveTabId,
+  readWorkbenchError,
+  useActiveTabId,
+  useOpenProjectId,
+} from "../../app/workbenchReads";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { usePinnedAgentChatOwner } from "../../app/chat/agentChatOwner";
-import { useWorkbenchStore } from "../../app/store";
-import { markChatUnread } from "../../features/chat/agent";
+import { usePinnedAgentChatOwner } from "../../shared/state/agentChatOwner";
+import { subscribeRailHoverDismiss } from "../state/railSelectors";
+import { markChatUnread } from "../../features/chat";
 import {
   getActiveSplitSnapshot,
   loadAgentChatSplitStore,
@@ -33,16 +43,7 @@ export function useRailHoverCard() {
     const events = ["scroll", "pointerdown", "contextmenu"] as const;
     events.forEach((ev) => window.addEventListener(ev, hide, true));
     window.addEventListener("blur", hide);
-    const unsubWorkbench = useWorkbenchStore.subscribe((state, prev) => {
-      if (
-        state.activeTabId !== prev.activeTabId ||
-        state.chatLayoutEpoch !== prev.chatLayoutEpoch ||
-        state.project?.id !== prev.project?.id ||
-        state.projectTransitioning !== prev.projectTransitioning
-      ) {
-        hide();
-      }
-    });
+    const unsubWorkbench = subscribeRailHoverDismiss(hide);
     let previousPair = getActiveSplitSnapshot().pair;
     const unsubSplit = subscribeActiveSplitSnapshot(() => {
       const nextPair = getActiveSplitSnapshot().pair;
@@ -89,20 +90,19 @@ export function archiveRailChatWithUndo(
   chatId: string,
   title: string,
 ) {
-  void useWorkbenchStore
-    .getState()
-    .archiveChat(chatId, projectId, "row")
-    .then((ok) => ok && setAgentRailArchiveUndo({ projectId, chatId, title }));
+  void dispatchArchiveChat(chatId, projectId, "row").then(
+    (ok) => ok && setAgentRailArchiveUndo({ projectId, chatId, title }),
+  );
 }
 
 export function pinRailChat(projectId: string, chatId: string) {
-  void useWorkbenchStore.getState().pinChat(chatId, projectId);
+  void dispatchPinChat(chatId, projectId);
 }
 
 export function useSplitMenuState(projectId: string, chatId: string) {
   const { pair } = useActiveSplitSnapshot();
-  const sameProject = useWorkbenchStore((s) => s.project?.id) === projectId;
-  const activeTabId = useWorkbenchStore((s) => s.activeTabId);
+  const sameProject = (useOpenProjectId() ?? undefined) === projectId;
+  const activeTabId = useActiveTabId();
   const focused = usePinnedAgentChatOwner() ?? activeTabId;
   const inSplit = Boolean(
     sameProject &&
@@ -124,8 +124,8 @@ export function useSplitMenuState(projectId: string, chatId: string) {
         const s = useAgentChatSplitStore.getState();
         if (inSplit) {
           const target = s.closeSplitSlot(projectId, chatId);
-          if (target && useWorkbenchStore.getState().activeTabId === chatId) {
-            void useWorkbenchStore.getState().activateTab(target);
+          if (target && readActiveTabId() === chatId) {
+            void dispatchActivateTab(target);
           }
         } else {
           s.openChatToSide(projectId, focused!, chatId);
@@ -152,17 +152,11 @@ export function useRailChatRename(
     event.preventDefault();
     setError(null);
     setSaving(true);
-    void useWorkbenchStore
-      .getState()
-      .renameChat(chatId, draft, projectId)
-      .then((ok) => {
-        if (ok) return onDone(chatId);
-        setSaving(false);
-        setError(
-          useWorkbenchStore.getState().error ??
-            "Chat rename could not be saved",
-        );
-      });
+    void dispatchRenameChat(chatId, draft, projectId).then((ok) => {
+      if (ok) return onDone(chatId);
+      setSaving(false);
+      setError(readWorkbenchError() ?? "Chat rename could not be saved");
+    });
   };
   return { draft, setDraft, saving, error, inputRef, onSubmit };
 }

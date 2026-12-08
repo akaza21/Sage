@@ -1,5 +1,5 @@
 import { lazy, Suspense, useId, useRef, useState } from "react";
-import { useSessionAccessSelection } from "../../../app/chat/chatAccessDraftPort";
+import { useSessionAccessSelection } from "../state/chatAccessDraftPort";
 import { SESSION_ACCESS_MODE_SCOPE } from "../../../domain/sessionAccessMode";
 import { Eye, Hand, Pencil } from "../../../ui/leanIcons";
 

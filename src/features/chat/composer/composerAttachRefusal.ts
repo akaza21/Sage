@@ -1,4 +1,4 @@
-import { acpProjectionStoreFor } from "../../../app/acp/acpProjectionRegistry";
+import { acpProjectionStoreFor } from "../acp/state/acpProjectionRegistry";
 import { isTauriRuntime } from "../../../ports/nativeInvoke";
 
 /**

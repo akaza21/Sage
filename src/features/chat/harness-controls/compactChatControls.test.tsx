@@ -5,7 +5,7 @@ import { ComposerModelControls } from "./ComposerModelControls";
 import { ComposerQueuedPrompts } from "../composer/ComposerQueuedPrompts";
 import { ChatHarnessControls } from "./ChatHarnessControls";
 import { ProjectScopeChip } from "../home/ProjectScopeChip";
-import { useSessionAccessModeStore } from "../../../app/chat/sessionAccessModeStore";
+import { useSessionAccessModeStore } from "../../../shared/state/sessionAccessModeStore";
 import { useWorkbenchStore } from "../../../app/store";
 import type { QueuedChatPrompt } from "../../../domain/chatOwnership";
 import { harness } from "../../../test/__tests__/factories";

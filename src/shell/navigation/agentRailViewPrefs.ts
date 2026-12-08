@@ -1,8 +1,11 @@
 import { useEffect, useSyncExternalStore } from "react";
-import { createSettingWriter } from "../../app/settingWriteQueue";
-import { useWorkbenchStore } from "../../app/store";
-import { draftShownFor } from "../../features/chat/shell";
-import { invokeNative, isTauriRuntime } from "../../ports/nativeInvoke";
+import { createSettingWriter } from "../../shared/state/settingWriteQueue";
+import { useDraftShownForChat } from "../state/selectors";
+import { isTauriRuntime } from "../../ports/desktopRuntime";
+import {
+  getAgentRailViewNative,
+  setAgentRailViewNative,
+} from "../../ports/workbenchNativePort";
 import {
   railChatIdIn,
   useSideChatState,
@@ -91,7 +94,7 @@ function persist(view: PersistedView, onSaved?: () => void) {
   writes.write(
     view,
     async (value) => {
-      await invokeNative("agent_rail_set_view", { view: value });
+      await setAgentRailViewNative(value);
       onSaved?.();
     },
     (p) => {
@@ -103,7 +106,7 @@ function persist(view: PersistedView, onSaved?: () => void) {
 
 export function restoreAgentRailViewPrefs(): Promise<void> {
   if (restored || !isTauriRuntime()) return Promise.resolve();
-  return (restoring ??= invokeNative("agent_rail_view")
+  return (restoring ??= getAgentRailViewNative()
     .then((stored) => {
       restored = true;
       const next = admitPrefs(stored);
@@ -196,5 +199,5 @@ export function useAgentRailViewPrefs(): AgentRailViewPrefs {
 
 export function useRailChatId(activeId: string | null) {
   const id = useSideChatState((state) => railChatIdIn(state.sides, activeId));
-  return useWorkbenchStore((state) => draftShownFor(state, id)) ? null : id;
+  return useDraftShownForChat(id) ? null : id;
 }

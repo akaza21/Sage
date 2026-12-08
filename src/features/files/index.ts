@@ -14,8 +14,16 @@ export {
   getFileEditorController,
   type EditorStateBridge,
 } from "./editor/fileEditorController";
-export const loadEditorConflictActions = () =>
-  import("./state/editorConflictActions");
+export {
+  loadCodeMirrorEditorRuntime,
+  loadEditorConflictActions,
+  loadEditorHistory,
+  loadEditorTextReplace,
+  loadExplorerSurface,
+  loadFileSurface,
+  loadSaveAllNotice,
+  loadSnapshotProjection,
+} from "./featureLoaders";
 export {
   fileSurfaceCommandAvailable,
   runFileSurfaceCommand,
@@ -37,3 +45,20 @@ export {
   markdownTextLocations,
   markdownTextTail,
 } from "./markdown/markdownTextLocations";
+export { FileKindIcon } from "./explorer/FileKindIcon";
+export {
+  caretStatusLabel,
+  useEditorCaretStore,
+} from "./state/editorCaretStore";
+export {
+  canGoBack,
+  canGoForward,
+  goBack,
+  goForward,
+  recentEditorFiles,
+} from "./state/editorHistory";
+export {
+  enqueueEditorOperation,
+  tabsWithEditorUpdate,
+} from "./state/editorOperations";
+export { snapshotProjectionRevision } from "./state/snapshotProjection";

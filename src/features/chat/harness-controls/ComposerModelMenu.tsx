@@ -5,7 +5,8 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { useChatWorkbench } from "../state/selectors";
+import { dispatchContinueInNewChat } from "../state/chatActionSelectors";
+import { useActiveHarnessDiscoveryPhase } from "../state/selectors";
 import type {
   AcpConfigOption,
   AcpConfigValue,
@@ -104,10 +105,9 @@ function UnifiedComposerModelBody(
   const listWrapRef = useRef<HTMLDivElement>(null);
   const allStarred = useAllStarredModels();
 
-  const activePhase = useChatWorkbench((s) =>
-    u.selectedHarnessId === s.selectedHarnessId
-      ? s.harnessDiscoveryPhase
-      : (u.discoveryPhase ?? "ready"),
+  const activePhase = useActiveHarnessDiscoveryPhase(
+    u.selectedHarnessId,
+    u.discoveryPhase,
   );
   const q = query.trim().toLocaleLowerCase();
   const filteredChoices = useMemo(
@@ -231,12 +231,7 @@ function UnifiedComposerModelBody(
             <button
               type="button"
               className="button button--compact"
-              onClick={() => {
-                const state = useChatWorkbench.getState();
-                void state.openNewChatDraft(
-                  state.project?.isInternal ? null : state.project?.id,
-                );
-              }}
+              onClick={dispatchContinueInNewChat}
             >
               Continue in a new chat
             </button>

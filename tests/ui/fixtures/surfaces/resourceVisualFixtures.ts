@@ -1,18 +1,18 @@
 import type { AcpChatPage } from "../../../../src/domain/acp";
 import type { AgentArtifactOwner } from "../../../../src/domain/agentArtifact";
-import type { HarnessBrowseOwner } from "../../../../src/features/preview/harnessBrowse";
+import type { HarnessBrowseOwner } from "../../../../src/shared/state/harnessBrowse";
 import type { WorkbenchTab } from "../../../../src/domain/chat";
 import { diffCacheKey } from "../../../../src/domain/diffIdentity";
-import { acpProjectionStoreFor } from "../../../../src/app/acp/acpProjectionRegistry";
-import { openAgentArtifact } from "../../../../src/app/chat/openAgentArtifact";
+import { acpProjectionStoreFor } from "../../../../src/features/chat/acp/state/acpProjectionRegistry";
+import { openAgentArtifact } from "../../../../src/features/chat/state/openAgentArtifact";
 import { useWorkbenchStore } from "../../../../src/app/store";
-import { useAgentArtifactAdmissionStore } from "../../../../src/app/chat/agentArtifactAdmissionStore";
-import { useAgentArtifactFollowStore } from "../../../../src/app/chat/agentArtifactFollowStore";
+import { useAgentArtifactAdmissionStore } from "../../../../src/shared/state/agentArtifactAdmissionStore";
+import { useAgentArtifactFollowStore } from "../../../../src/shared/state/agentArtifactFollowStore";
 import {
   applyBrowseIntent,
   clearBrowseSessions,
   setHarnessBrowseOwner,
-} from "../../../../src/features/preview/harnessBrowse";
+} from "../../../../src/shared/state/harnessBrowse";
 
 import { standardPage } from "../visualChatPages";
 import { VISUAL_PREVIEW_URL } from "../visualPreviewFixture";

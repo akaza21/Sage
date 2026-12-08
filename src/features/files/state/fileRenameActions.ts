@@ -11,12 +11,12 @@ import {
 } from "../../../domain/filePathContract";
 import type * as FileRenameResult from "../explorer/fileRenameResult";
 import { getWorkbenchPorts } from "../../../ports/workbenchRuntime";
-import { nextProjectGeneration } from "../../../app/project/projectIntent";
+import { nextProjectGeneration } from "../../project";
 import {
   projectResourceMutation,
   projectResourceMutationState,
 } from "./projectResourceMutation";
-import { remapExpandedResourceHierarchy } from "../../../app/editor/resourceStateHelpers";
+import { remapExpandedResourceHierarchy } from "./resourceStateHelpers";
 import type { WorkbenchState } from "../../../app/storeTypes";
 
 type Get = () => WorkbenchState;
@@ -202,8 +202,7 @@ export async function renameReleasingFile(
   } catch {
     return rename();
   }
-  const { moveReleasingFile } =
-    await import("../../../app/editor/openFileRelease");
+  const { moveReleasingFile } = await import("./openFileRelease");
   return moveReleasingFile(
     get,
     set,

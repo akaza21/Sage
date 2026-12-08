@@ -1,24 +1,27 @@
 import { useState } from "react";
 import {
   archivedChatsInScope,
+  dispatchRestoreArchivedChat,
   PRIVATE_ARCHIVE_SCOPE as PRIVATE,
-  useSettingsWorkbench,
 } from "./state/selectors";
 import { errorMessage } from "../../domain/errors";
 import { Notice } from "../../ui/Notice";
 import { AgentDataSettings } from "./AgentDataSettings";
 import { SettingsRow } from "./SettingsRow";
 import {
+  readWorkbenchError,
+  useArchivedChats,
   useOpenProject,
   useProjectList,
   useProjectTransitioning,
+  useUnscopedChats,
 } from "../../app/workbenchReads";
 
 export function AgentArchivedSettings() {
   const project = useOpenProject();
   const projects = useProjectList();
-  const unscopedChats = useSettingsWorkbench((state) => state.unscopedChats);
-  const archived = useSettingsWorkbench((state) => state.archivedChats);
+  const unscopedChats = useUnscopedChats();
+  const archived = useArchivedChats();
   const transitioning = useProjectTransitioning();
   const [chosenProject, setChosenProject] = useState<string | null>(null);
   const [offset, setOffset] = useState(0);
@@ -43,14 +46,13 @@ export function AgentArchivedSettings() {
     if (!ownerId || status.busy) return;
     setStatus({ busy: true });
     try {
-      const store = useSettingsWorkbench.getState();
       setStatus(
-        (await store.restoreChat(chatId, ownerId))
+        (await dispatchRestoreArchivedChat(chatId, ownerId))
           ? { message: "Chat unarchived." }
           : {
               error: {
                 chatId,
-                message: store.error ?? "Could not unarchive chat.",
+                message: readWorkbenchError() ?? "Could not unarchive chat.",
               },
             },
       );

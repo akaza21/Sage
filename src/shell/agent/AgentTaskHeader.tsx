@@ -1,4 +1,11 @@
 import {
+  dispatchActivateTab,
+  useOpenProject,
+  useProjectGeneration,
+  useProjectTransitioning,
+  useWorkbenchTabs,
+} from "../../app/workbenchReads";
+import {
   useCallback,
   useEffect,
   useId,
@@ -8,18 +15,14 @@ import {
   useState,
   type KeyboardEvent,
 } from "react";
-import { useWorkbenchStore } from "../../app/store";
-import {
-  useAcpPageSelect,
-  useAcpPageShallow,
-} from "../../app/acp/acpPageSelectors";
+import { useAcpPageSelect, useAcpPageShallow } from "../../features/chat";
 import type { AcpChatPage } from "../../domain/acp";
 import { overviewPageStats } from "./agentOverviewCounts";
 import { chatDisplayTitle } from "../../domain/chatTitle";
 import type { WorkbenchTab } from "../../domain/chat";
-import type { ChatLiveSnapshot } from "../../features/chat/agent";
-import type { AgentSessionChrome } from "../../app/chat/agentChatOwner";
-import { sessionRailLive } from "../../features/chat/agent";
+import type { ChatLiveSnapshot } from "../../features/chat";
+import type { AgentSessionChrome } from "../../shared/state/agentChatOwner";
+import { sessionRailLive } from "../../features/chat";
 import { useDismissLayer } from "../../ui/dismissLayer";
 import { lazyParts } from "../../ui/lazyPartsFactory";
 import type * as SplitPickerChunk from "./AgentSplitChatPicker";
@@ -67,10 +70,10 @@ export function AgentTaskHeader({
   onCloseCollapsedSplit?: () => void;
   splitPickerSignal?: number;
 }) {
-  const project = useWorkbenchStore((s) => s.project);
-  const tabs = useWorkbenchStore((s) => s.tabs);
-  const projectTransitioning = useWorkbenchStore((s) => s.projectTransitioning);
-  const generation = useWorkbenchStore((s) => s.projectGeneration);
+  const project = useOpenProject();
+  const tabs = useWorkbenchTabs();
+  const projectTransitioning = useProjectTransitioning();
+  const generation = useProjectGeneration();
   const [resourcesOpen, setResourcesOpen] = useState(false);
   const [splitPickerOpen, setSplitPickerOpen] = useState(false);
   const [showAllSources, setShowAllSources] = useState(false);
@@ -224,9 +227,7 @@ export function AgentTaskHeader({
     <header
       className={`agent-task-header${split && focused ? " agent-chat-pane-header--focused" : ""}`}
       onPointerDownCapture={
-        split && !focused
-          ? () => void useWorkbenchStore.getState().activateTab(tab.id)
-          : undefined
+        split && !focused ? () => void dispatchActivateTab(tab.id) : undefined
       }
       {...events}
     >

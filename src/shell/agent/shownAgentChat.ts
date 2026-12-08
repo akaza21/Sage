@@ -1,12 +1,20 @@
+import {
+  readActiveTabId,
+  readWorkbenchTabs,
+  useActiveTabId,
+  useWorkbenchTabs,
+} from "../../app/workbenchReads";
 // A side chat stands for its parent. The title bar and the chat history both
 // read the shown chat through here, so they never disagree.
 
 import {
   agentChatFocus,
   useAgentChatFocus,
-} from "../../app/chat/agentChatOwner";
-import { draftShownFor } from "../../features/chat/shell";
-import { useWorkbenchStore } from "../../app/store";
+} from "../../shared/state/agentChatOwner";
+import {
+  readDraftShownForChat,
+  useDraftShownForChat,
+} from "../state/selectors";
 import {
   railChatIdIn,
   useSideChatState,
@@ -35,19 +43,18 @@ function focusedRailChatId(input: {
 }
 
 export function currentShownAgentChatId(): string | null {
-  const state = useWorkbenchStore.getState();
   const id = focusedRailChatId({
-    tabs: state.tabs,
-    activeTabId: state.activeTabId,
+    tabs: readWorkbenchTabs(),
+    activeTabId: readActiveTabId(),
     agentFocusId: agentChatFocus(),
     sides: useSideChatState.getState().sides,
   });
-  return draftShownFor(state, id) ? null : id;
+  return readDraftShownForChat(id) ? null : id;
 }
 
 function useFocusedRailChatId(): string | null {
-  const tabs = useWorkbenchStore((state) => state.tabs);
-  const activeTabId = useWorkbenchStore((state) => state.activeTabId);
+  const tabs = useWorkbenchTabs();
+  const activeTabId = useActiveTabId();
   const agentFocusId = useAgentChatFocus();
   const sides = useSideChatState((state) => state.sides);
   return focusedRailChatId({ tabs, activeTabId, agentFocusId, sides });
@@ -55,12 +62,12 @@ function useFocusedRailChatId(): string | null {
 
 export function useDraftShown(): boolean {
   const id = useFocusedRailChatId();
-  return useWorkbenchStore((state) => draftShownFor(state, id));
+  return useDraftShownForChat(id);
 }
 
 /** The shown chat, kept current for a component. */
 export function useShownAgentChatId(): string | null {
   const id = useFocusedRailChatId();
-  const draftShown = useWorkbenchStore((state) => draftShownFor(state, id));
+  const draftShown = useDraftShownForChat(id);
   return draftShown ? null : id;
 }

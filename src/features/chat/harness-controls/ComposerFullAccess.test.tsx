@@ -7,7 +7,7 @@ import {
 } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { useChatAccessStore } from "../state/sessionAccessActions";
-import { useSessionAccessModeStore } from "../../../app/chat/sessionAccessModeStore";
+import { useSessionAccessModeStore } from "../../../shared/state/sessionAccessModeStore";
 import type { SessionAccessModeCapability } from "../../../domain/sessionAccessMode";
 import { resetWorkbenchPortsForTests } from "../../../ports/workbenchRuntime";
 import { ComposerAccessControl } from "./ComposerAccessControl";

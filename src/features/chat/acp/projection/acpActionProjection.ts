@@ -2,7 +2,7 @@ import type { AcpChatPage, AcpMutationResult } from "../../../../domain/acp";
 import type {
   AcpProjectionScope,
   ProjectionCommitDisposition,
-} from "../../../../app/acp/acpProjectionStore";
+} from "../state/acpProjectionStore";
 import type { AcpActionContext } from "./acpActionTypes";
 import { harnessSignInFailures } from "../../../../services/acpHarnessDesktop";
 import { currentSession } from "../turns/acpTurnState";

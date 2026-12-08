@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
-import { useAcpPageSelect } from "../../../../app/acp/acpPageSelectors";
-import { useChatWorkbench } from "../../state/selectors";
+import { useAcpPageSelect } from "../state/acpPageSelectors";
+import { readChatWorkbenchSnapshot } from "../../state/chatActionSelectors";
 import type { AgentDiffRef } from "../../../../domain/agentDiff";
 import { SAVED_EDIT_UNAVAILABLE } from "../../../../domain/agentDiffIdentity";
 import { errorMessage } from "../../../../domain/errors";
@@ -12,7 +12,7 @@ import {
   featureLoaders,
   type AgentDiffAdmissionAdapter,
 } from "../../../../shared/state/featureAdapters";
-import { DiffHunks, snapshotFileDiff } from "../../../diff";
+import { WorkbenchDiffHunks as DiffHunks } from "../../../../shared/state/workbenchSlots";
 import { acpDesktop } from "../../../../services/acpDesktop";
 import {
   useOpenProject,
@@ -55,7 +55,7 @@ export function InlineSavedDiff({
       ? `${page.projectId}\0${page.chatId}\0${page.currentSessionId}\0${page.projectionRevision}`
       : null,
   );
-  const current = useChatWorkbench.getState();
+  const current = readChatWorkbenchSnapshot();
   const revision = admission?.snapshotProjectionRevision(current, ref) ?? null;
   const admitted =
     sameResource(file, ref) &&
@@ -76,7 +76,7 @@ export function InlineSavedDiff({
         setLoad({
           phase: "loading",
           revision: module.snapshotProjectionRevision(
-            useChatWorkbench.getState(),
+            readChatWorkbenchSnapshot(),
             ref,
           ),
         });
@@ -94,7 +94,7 @@ export function InlineSavedDiff({
 
   useEffect(() => {
     if (!admission) return;
-    const owner = useChatWorkbench.getState();
+    const owner = readChatWorkbenchSnapshot();
     const expectedRevision = admission.snapshotProjectionRevision(owner, ref);
     if (
       !sameResource(file, ref) ||
@@ -105,16 +105,18 @@ export function InlineSavedDiff({
     const generation = owner.projectGeneration;
     const transitionEpoch = owner.nativeTransitionEpoch;
     let cancelled = false;
-    void acpDesktop
-      .getFileSnapshot({
+    void Promise.all([
+      acpDesktop.getFileSnapshot({
         ...ref,
         projectGeneration: String(transitionEpoch) as Parameters<
           typeof acpDesktop.getFileSnapshot
         >[0]["projectGeneration"],
         expectedProjectionRevision: expectedRevision,
-      })
-      .then((snapshot) => {
-        const latest = useChatWorkbench.getState();
+      }),
+      featureLoaders.diff(),
+    ])
+      .then(([snapshot, diffAdapter]) => {
+        const latest = readChatWorkbenchSnapshot();
         if (cancelled) return;
         if (
           latest.projectGeneration !== generation ||
@@ -131,7 +133,11 @@ export function InlineSavedDiff({
         setLoad({
           phase: "ready",
           revision: expectedRevision,
-          value: snapshotFileDiff(file, snapshot.oldText, snapshot.newText),
+          value: diffAdapter.snapshotFileDiff(
+            file,
+            snapshot.oldText,
+            snapshot.newText,
+          ),
         });
       })
       .catch((error) => {

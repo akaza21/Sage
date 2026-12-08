@@ -1,4 +1,2 @@
-export {
-  findLocalSymbol,
-  type OutlineNavigationSelection,
-} from "./outlineNavigation";
+export const loadOutlineNavigation = () => import("./outlineNavigation");
+export const loadOutlineSurface = () => import("./OutlineSurface");

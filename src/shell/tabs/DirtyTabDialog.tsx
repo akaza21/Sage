@@ -1,6 +1,17 @@
+import {
+  readActiveEditor,
+  readActiveTabId,
+  readPendingCloseTabId,
+  readWorkbenchTabs,
+} from "../../app/workbenchReads";
 import { useRef, useState } from "react";
 
-import { useWorkbenchStore } from "../../app/store";
+import {
+  dispatchCancelCloseTab,
+  dispatchDiscardAndCloseTab,
+  dispatchSaveAndCloseTab,
+  usePendingCloseTab,
+} from "../state/selectors";
 import { sameResource } from "../../domain/resourceIdentity";
 import { requestEditorFocus } from "../../shared/state/workbenchSlots";
 import { ModalDialog } from "../../ui/ModalDialog";
@@ -20,20 +31,16 @@ function DirtyTabConfirmation({
   const pendingActionRef = useRef<PendingCloseAction | null>(null);
   const pending = pendingAction !== null;
 
-  const activeCommands = () => {
-    const state = useWorkbenchStore.getState();
-    return !pendingActionRef.current && state.pendingCloseTabId === tabId
-      ? state
-      : null;
-  };
+  const canAct = () =>
+    !pendingActionRef.current && readPendingCloseTabId() === tabId;
   const dismiss = () => {
-    const state = activeCommands();
-    if (!state) return;
-    state.cancelCloseTab();
+    if (!canAct()) return;
+    dispatchCancelCloseTab();
     // Only an editor that is open can take the request, so a stale one never
     // steals the focus later.
-    const editor = state.activeEditor;
-    const active = state.tabs.find((tab) => tab.id === state.activeTabId);
+    const editor = readActiveEditor();
+    const activeTabId = readActiveTabId();
+    const active = readWorkbenchTabs().find((tab) => tab.id === activeTabId);
     if (
       active?.kind === "file" &&
       active.resource &&
@@ -44,16 +51,15 @@ function DirtyTabConfirmation({
     }
   };
   const run = async (action: PendingCloseAction) => {
-    const commands = activeCommands();
-    if (!commands) return;
+    if (!canAct()) return;
     pendingActionRef.current = action;
     setPendingAction(action);
     try {
       await (action === "save"
-        ? commands.saveAndCloseTab()
-        : commands.discardAndCloseTab());
+        ? dispatchSaveAndCloseTab()
+        : dispatchDiscardAndCloseTab());
     } finally {
-      if (useWorkbenchStore.getState().pendingCloseTabId === tabId) {
+      if (readPendingCloseTabId() === tabId) {
         pendingActionRef.current = null;
         setPendingAction(null);
       }
@@ -105,9 +111,7 @@ function DirtyTabConfirmation({
 }
 
 export function DirtyTabDialog() {
-  const tab = useWorkbenchStore((state) =>
-    state.tabs.find((candidate) => candidate.id === state.pendingCloseTabId),
-  );
+  const tab = usePendingCloseTab();
 
   if (!tab) {
     return null;

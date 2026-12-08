@@ -69,7 +69,7 @@ async function mountTabs(options: {
   const [{ useWorkbenchStore }, { useEditorSettingsStore }, { TabStrip }] =
     await Promise.all([
       import("../../app/store"),
-      import("../../app/editor/editorSettingsStore"),
+      import("../../shared/state/editorSettingsStore"),
       import("./TabStrip"),
     ]);
   const setDecorations = (on: boolean) =>

@@ -1,3 +1,4 @@
+import { dispatchOpenFile } from "../../app/workbenchReads";
 import { type ReactNode } from "react";
 import { ChevronRight, X } from "../../ui/leanIcons";
 
@@ -9,15 +10,14 @@ import {
   type EditorReviewFile,
   type EditorReviewScope,
   type EditorReviewSession,
-} from "../../app/editor/editorReviewScopeStore";
-import { useWorkbenchStore } from "../../app/store";
+} from "../../features/chat";
 import { resourceKey, sameResource } from "../../domain/resourceIdentity";
 import type {
   RepositoryRef,
   RootRepositoryStatus,
 } from "../../domain/repository";
 import type { ResourceRef } from "../../domain/resource";
-import { FileKindIcon } from "../../features/files/shell";
+import { FileKindIcon } from "../../features/files";
 
 export interface ScopedSourceControlState {
   active: boolean;
@@ -108,7 +108,7 @@ export function ScopedSourceControlHost({
   const openCommitted = (file: EditorReviewFile) => {
     if (file.diffRef) return void openReviewFileDiff(file);
     setActivePath(file.resource.relativePath);
-    void useWorkbenchStore.getState().openFile(file.resource);
+    void dispatchOpenFile(file.resource);
   };
 
   const filterChanges = (repository: RootRepositoryStatus) =>

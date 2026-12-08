@@ -1,4 +1,5 @@
-import { useChatWorkbench } from "../../state/selectors";
+import { dispatchLoadDirectory } from "../../../../app/workbenchReads";
+import { readChatWorkbenchSnapshot } from "../../state/chatActionSelectors";
 import { resourceKey } from "../../../../domain/resourceIdentity";
 import type { ResourceRef } from "../../../../domain/resource";
 import { acpDesktop } from "../../../../services/acpDesktop";
@@ -322,7 +323,7 @@ export async function resolveMarkdownRefs(
   links: (ResolvedChatFileRef | null)[];
   inlineRefs: ReadonlyMap<string, ResolvedInlineRef>;
 }> {
-  const getWb = useChatWorkbench.getState;
+  const getWb = readChatWorkbenchSnapshot;
   const wb = getWb();
   const rootKey =
     wb.project?.id === projectId
@@ -365,7 +366,7 @@ export async function resolveMarkdownRefs(
             };
             const key = resourceKey(parent);
             if (cur.directoryListings[key]?.phase !== "ready")
-              await cur.loadDirectory(parent);
+              await dispatchLoadDirectory(parent);
             const list = getWb().directoryListings[key];
             if (
               list?.phase === "ready" &&

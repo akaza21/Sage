@@ -4,17 +4,14 @@ import { resourceKey, sameResource } from "../../../domain/resourceIdentity";
 import type { CreateProjectFileResult } from "../../../domain/project";
 import type { ResourceRef } from "../../../domain/resource";
 import { getWorkbenchPorts } from "../../../ports/workbenchRuntime";
-import { editorNavigationUpdate } from "../../../app/workbenchSelectors";
-import {
-  matchesProjectIntent,
-  nextProjectGeneration,
-} from "../../../app/project/projectIntent";
-import { hasCreateMoveOrTransition } from "../../../app/project/projectProjection";
+import { editorNavigationUpdate } from "../../../shared/state/workbenchSlots";
+import { matchesProjectIntent, nextProjectGeneration } from "../../project";
+import { hasCreateMoveOrTransition } from "../../project";
 import {
   boundedExpandedUpdate,
   boundedResourceStateUpdate,
-} from "../../../app/editor/resourceStateHelpers";
-import { resourceTabUpdate } from "../../../app/editor/resourceTabs";
+} from "../state/resourceStateHelpers";
+import { resourceTabUpdate } from "../state/resourceTabs";
 import type { WorkbenchState } from "../../../app/storeTypes";
 import { newFileResource, validateNewFilePath } from "./newFileContract";
 

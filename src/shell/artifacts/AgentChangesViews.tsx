@@ -1,9 +1,8 @@
 import { Suspense } from "react";
+import { loadChangesSurface } from "../../features/diff";
 import { lazyParts } from "../../ui/lazyPartsFactory";
 
-const ChangesSurfacePart = lazyParts(
-  () => import("../../features/diff/ChangesSurface"),
-);
+const ChangesSurfacePart = lazyParts(loadChangesSurface);
 
 export function AgentChangesView({ chatId }: { chatId: string | null }) {
   return (

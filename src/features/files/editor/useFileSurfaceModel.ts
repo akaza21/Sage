@@ -7,8 +7,17 @@ import {
   type RefObject,
 } from "react";
 
-import { tabsWithEditorUpdate } from "../../../app/editor/editorOperations";
-import { useFilesWorkbench, useActiveFileDocument } from "../state/selectors";
+import {
+  dispatchFlushActiveEditor,
+  dispatchLoadEditor,
+} from "../../../app/workbenchReads";
+import {
+  dispatchConsumeFileNavigationTarget,
+  dispatchSaveActiveEditor,
+  dispatchUpdateEditorContent,
+  filesEditorBridge,
+  useActiveFileDocument,
+} from "../state/selectors";
 import { resourceKey, sameResource } from "../../../domain/resourceIdentity";
 import type { WorkbenchTab } from "../../../domain/chat";
 import { MAX_FIND_QUERY_LENGTH, contentText } from "./editorContent";
@@ -17,18 +26,16 @@ import { useEditorExternalWatch } from "./editorExternalWatch";
 import type { EditorAdapterHandle } from "./EditorAdapter";
 import type { FindControl, FindOpenRequest } from "./FileFindBar";
 import { fileNavigationSelection } from "./fileNavigation";
-import {
-  getFileEditorController,
-  type EditorStateBridge,
-} from "./fileEditorController";
+import { getFileEditorController } from "./fileEditorController";
 import {
   registerSaveFormatting,
   useFileEditorLifecycle,
 } from "./useFileEditorLifecycle";
 import {
-  useProjectTransitioning,
-  useProjectGeneration,
+  useFileNavigationTarget,
   useNativeTransitionEpoch,
+  useProjectGeneration,
+  useProjectTransitioning,
 } from "../../../app/workbenchReads";
 
 registerSaveFormatting();
@@ -44,31 +51,16 @@ export function useFileSurfaceModel(
   const activeResourceKey = resource ? resourceKey(resource) : "";
   const editor = useActiveFileDocument();
   const projectTransitioning = useProjectTransitioning();
-  const fileNavigationTarget = useFilesWorkbench(
-    (state) => state.fileNavigationTarget,
-  );
+  const fileNavigationTarget = useFileNavigationTarget();
   const projectGeneration = useProjectGeneration();
   const nativeTransitionEpoch = useNativeTransitionEpoch();
-  const {
-    loadEditor,
-    updateEditorContent,
-    flushActiveEditor,
-    saveActiveEditor,
-    consumeFileNavigationTarget,
-  } = useFilesWorkbench.getState();
+  const loadEditor = dispatchLoadEditor;
+  const updateEditorContent = dispatchUpdateEditorContent;
+  const flushActiveEditor = dispatchFlushActiveEditor;
+  const saveActiveEditor = dispatchSaveActiveEditor;
+  const consumeFileNavigationTarget = dispatchConsumeFileNavigationTarget;
   const controller = getFileEditorController();
-  const watchBridge = useMemo<EditorStateBridge>(
-    () => ({
-      getActiveEditor: () => useFilesWorkbench.getState().activeEditor,
-      setActiveEditor: (next, update) => {
-        useFilesWorkbench.setState((state) => ({
-          activeEditor: next,
-          tabs: tabsWithEditorUpdate(state.tabs, next.resource, update),
-        }));
-      },
-    }),
-    [],
-  );
+  const watchBridge = filesEditorBridge;
   const currentEditor =
     editor?.phase === "ready" && sameResource(editor.resource, resource)
       ? editor

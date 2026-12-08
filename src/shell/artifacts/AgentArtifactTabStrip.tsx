@@ -6,7 +6,7 @@ import { AgentArtifactFollowButton } from "./AgentArtifactFollowButton";
 import type {
   SubagentPaneTab,
   SubagentPaneTarget,
-} from "../../app/subagentPaneStore";
+} from "../../shared/state/subagentPaneStore";
 import { useRef, type ReactNode } from "react";
 import { SpacesPart } from "../registerShellWorkbenchSlots";
 import { useResourceTabStrip } from "../tabs/useResourceTabStrip";
@@ -17,11 +17,11 @@ import {
   type AgentArtifactFollowRecord,
   type AgentArtifactTarget,
   useAgentArtifactFollowStore,
-} from "../../app/chat/agentArtifactFollowStore";
+} from "../../shared/state/agentArtifactFollowStore";
 import type { AcpChatPage } from "../../domain/acp/acpProjection";
 import type { AgentArtifactOwner } from "../../domain/agentArtifact";
 import type { WorkbenchTab } from "../../domain/chat";
-import { FileKindIcon } from "../../features/files/shell";
+import { FileKindIcon } from "../../features/files";
 import { BrowserFavicon } from "../../ui/browserFavicon";
 import { artifactChipStatsForTab } from "./artifactChipStats";
 import {

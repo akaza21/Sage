@@ -98,6 +98,35 @@ module.exports = {
       },
     },
     {
+      name: "ui-not-to-shared",
+      severity: "error",
+      comment:
+        "src/ui/ sits below src/shared/; shared seams register into UI primitives instead of src/ui/ importing upward into src/shared/.",
+      from: {
+        path: "^src/ui/",
+        pathNot: "\\.(?:test|spec|fixture)\\.[cm]?[jt]sx?$",
+      },
+      to: {
+        path: "^src/shared/",
+        pathNot: "\\.(?:test|spec|fixture)\\.[cm]?[jt]sx?$",
+      },
+    },
+    {
+      name: "features-to-app-store-only",
+      severity: "error",
+      comment:
+        "Features may import from src/app/ only the root store composition and shared named reads (store.ts, storeTypes.ts, workbenchReads.ts).",
+      from: {
+        path: "^src/features/",
+        pathNot: "\\.(?:test|spec|fixture)\\.[cm]?[jt]sx?$",
+      },
+      to: {
+        path: "^src/app/",
+        pathNot:
+          "^src/app/(?:store|storeTypes|workbenchReads)\\.ts$|\\.(?:test|spec|fixture)\\.[cm]?[jt]sx?$",
+      },
+    },
+    {
       name: "no-cross-feature-deep",
       severity: "error",
       comment:
@@ -116,16 +145,30 @@ module.exports = {
       name: "no-shell-app-feature-deep",
       severity: "error",
       comment:
-        "Static imports from src/shell/ and src/app/ into features must stay at a feature's top-level public surface (src/features/<F>/*.ts(x)), never deep internal subdirectories (root store/style composition and lazy dynamic chunk facades are exempted).",
+        "All imports (static and dynamic) from src/shell/ and src/app/ into features must go through each feature's public index.ts barrel (only store.ts/storeTypes.ts slice wiring is exempted under app-store-feature-slices-only).",
       from: {
         path: "^src/(?:shell|app)/",
         pathNot:
-          "^src/app/(?:store\\.ts|storeTypes\\.ts|mountApp\\.tsx)$|\\.(?:test|spec|fixture)\\.[cm]?[jt]sx?$",
+          "^src/app/(?:store\\.ts|storeTypes\\.ts)$|\\.(?:test|spec|fixture)\\.[cm]?[jt]sx?$",
       },
       to: {
-        path: "^src/features/[^/]+/.+/",
-        pathNot: "\\.(?:test|spec|fixture)\\.[cm]?[jt]sx?$",
-        dependencyTypesNot: ["dynamic-import"],
+        path: "^src/features/[^/]+/",
+        pathNot:
+          "^src/features/[^/]+/index\\.tsx?$|\\.(?:test|spec|fixture)\\.[cm]?[jt]sx?$",
+      },
+    },
+    {
+      name: "app-store-feature-slices-only",
+      severity: "error",
+      comment:
+        "Root store composition (src/app/store.ts and src/app/storeTypes.ts) may import from features only public index.ts barrels, state/*Slice.ts, state/types.ts, browser/state/tabClosing.ts, and the lazy workspaceNotifyCompose adapter.",
+      from: {
+        path: "^src/app/(?:store\\.ts|storeTypes\\.ts)$",
+      },
+      to: {
+        path: "^src/features/[^/]+/",
+        pathNot:
+          "^src/features/(?:[^/]+/index\\.tsx?|[^/]+/state/(?:[A-Za-z0-9]*Slice|tabClosing|types)\\.ts|files/explorer/workspaceNotifyCompose\\.ts)$",
       },
     },
     {

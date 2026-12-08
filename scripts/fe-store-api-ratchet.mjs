@@ -1,11 +1,14 @@
-// FE-12 / FE-16 store and native-API ratchet for `src/features/`.
+// FE-12 / FE-16 store and native-API ratchet for `src/features/`, `src/shell/`,
+// and `src/app/`.
 //
-// Feature code reaches the workbench store only through its own
-// `state/selectors.ts` (or a `state/*Slice.ts` that defines the slice), and
-// reaches the desktop runtime only through `state/` or `api/` modules. Every
-// other production module in `src/features/` must name neither
-// `useWorkbenchStore` nor `invokeNative`. Tests are exempt: they fake the
-// native IPC edge and seed store state directly.
+// Production code reaches the workbench store only through `src/app/store.ts`,
+// `src/app/workbenchReads.ts`, named selector modules under `state/selectors.ts`
+// or `state/*Selectors.ts`, or feature slice definitions (`state/*Slice.ts`).
+// Generic store alias hooks (`use*Workbench`, `*TransitionStore`, `use*Slice`,
+// `get*Slice`) are forbidden everywhere. Desktop IPC (`invokeNative`) is
+// permitted only in `src/features/<feature>/api/` (and `src/ports/`/`src/services/`
+// outside the scanned layers). Tests are exempt: they fake the native IPC edge
+// and seed store state directly.
 //
 // Self-contained on purpose: no other repo script is imported.
 
@@ -15,6 +18,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 
 export const FEATURES_ROOT = "src/features";
+export const SCANNED_ROOTS = ["src/features", "src/shell", "src/app"];
 
 /** Each rule's allowed count is zero; the ratchet never admits a baseline. */
 export const RULES = [
@@ -22,14 +26,23 @@ export const RULES = [
     id: "useWorkbenchStore",
     pattern: /\buseWorkbenchStore\b/u,
     allowed: (rel) =>
-      /\/state\/(?:selectors|[A-Za-z0-9]*Slice)\.tsx?$/u.test(rel),
-    hint: "read and write through the feature's state/selectors.ts",
+      /^(?:src\/app\/(?:store|workbenchReads)\.ts|src\/shell\/state\/(?:selectors|[A-Za-z0-9]*Selectors)\.tsx?|src\/features\/[^/]+\/state\/(?:selectors|[A-Za-z0-9]*Selectors|[A-Za-z0-9]*Slice)\.tsx?)$/u.test(
+        rel,
+      ),
+    hint: "read and write through named selectors in workbenchReads.ts or state/selectors.ts",
+  },
+  {
+    id: "storeAlias",
+    pattern:
+      /\b(?:use[A-Z][A-Za-z0-9]*Workbench|[a-z][A-Za-z0-9]*TransitionStore|use[A-Z][A-Za-z0-9]*Slice|get[A-Z][A-Za-z0-9]*Slice)\b/u,
+    allowed: () => false,
+    hint: "export and call concrete named selectors instead of store alias hooks",
   },
   {
     id: "invokeNative",
     pattern: /\binvokeNative\b/u,
-    allowed: (rel) => /\/(?:state|api)\//u.test(rel),
-    hint: "call the desktop runtime through the feature's api/ module",
+    allowed: (rel) => /^src\/features\/[^/]+\/api\//u.test(rel),
+    hint: "call the desktop runtime through a typed port or feature api/ module",
   },
 ];
 
@@ -38,6 +51,16 @@ const TEST_FILE = /\.(?:test|spec|fixture)\.tsx?$|\.d\.ts$|\/__tests__\//u;
 
 function toPosix(filePath) {
   return filePath.split(path.sep).join("/");
+}
+
+/** True for production TypeScript under `src/features/`, `src/shell/`, or `src/app/`. */
+export function isTrackedProductionFile(rel) {
+  const posix = toPosix(rel);
+  return (
+    SCANNED_ROOTS.some((root) => posix.startsWith(`${root}/`)) &&
+    SOURCE_FILE.test(posix) &&
+    !TEST_FILE.test(posix)
+  );
 }
 
 /** True for production TypeScript under `src/features/`. */
@@ -109,10 +132,10 @@ export function stripCommentsAndStrings(source) {
   return out;
 }
 
-/** Every rule violation in one production feature file. */
+/** Every rule violation in one production file under the scanned roots. */
 export function scanSource(rel, source) {
   const posix = toPosix(rel);
-  if (!isFeatureProductionFile(posix)) return [];
+  if (!isTrackedProductionFile(posix)) return [];
   const lines = stripCommentsAndStrings(source).split("\n");
   const violations = [];
   for (const rule of RULES) {
@@ -143,11 +166,13 @@ async function walk(dir, root, files) {
   return files;
 }
 
-/** Scans `src/features/` under `root` and counts violations per rule. */
+/** Scans `src/features/`, `src/shell/`, and `src/app/` under `root`. */
 export async function runRatchet(root) {
-  const files = (await walk(path.join(root, FEATURES_ROOT), root, [])).filter(
-    isFeatureProductionFile,
-  );
+  const collected = [];
+  for (const dir of SCANNED_ROOTS) {
+    await walk(path.join(root, dir), root, collected);
+  }
+  const files = collected.filter(isTrackedProductionFile);
   const violations = [];
   for (const rel of files.sort()) {
     const source = await readFile(path.join(root, rel), "utf8");
@@ -160,7 +185,7 @@ export async function runRatchet(root) {
 
 export function formatReport({ scanned, counts, violations }) {
   const lines = [
-    `fe-store-api ratchet: scanned ${scanned} production files in ${FEATURES_ROOT}/`,
+    `fe-store-api ratchet: scanned ${scanned} production files in ${SCANNED_ROOTS.map((r) => `${r}/`).join(", ")}`,
     ...RULES.map(
       (rule) =>
         `  ${rule.id}: ${counts[rule.id]} direct reference(s) outside allowed modules (allowed 0)`,

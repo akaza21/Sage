@@ -5,7 +5,7 @@ import {
   useAgentArtifactFollowStore,
   type AgentArtifactFollowRecord,
   type AgentArtifactTarget,
-} from "../../app/chat/agentArtifactFollowStore";
+} from "../../shared/state/agentArtifactFollowStore";
 import type { AgentArtifactOwner } from "../../domain/agentArtifact";
 
 export function AgentArtifactFollowButton({

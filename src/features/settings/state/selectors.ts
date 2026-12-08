@@ -1,34 +1,6 @@
 import { useWorkbenchStore } from "../../../app/store";
-import type { StoreApi } from "zustand";
 import type { ArchivedChatSummary } from "../../../domain/chat";
 import type { ProjectListItem } from "../../../domain/project";
-import type {
-  ScopedWorkbenchStore,
-  WorkbenchState,
-} from "../../../app/storeTypes";
-
-// <keys>
-export type SettingsWorkbenchKey =
-  | "archivedChats"
-  | "browserClearNotice"
-  | "error"
-  | "project"
-  | "restoreChat"
-  | "selectHarness"
-  | "selectModel"
-  | "unscopedChats";
-// </keys>
-
-export const useSettingsWorkbench: ScopedWorkbenchStore<SettingsWorkbenchKey> =
-  useWorkbenchStore;
-
-/**
- * Whole-store seam for cross-slice transitions that commit an authoritative
- * projection (chat/project transition contexts, editor bridges, queue
- * persistence). Everything else reads and writes through the scoped hook.
- */
-export const settingsTransitionStore: StoreApi<WorkbenchState> =
-  useWorkbenchStore;
 
 /** The archive list's scope for chats that belong to no project. */
 export const PRIVATE_ARCHIVE_SCOPE = "scope:private";
@@ -64,4 +36,22 @@ export function archivedChatsInScope(
         scope,
         sources.projects.find((item) => item.id === scope)?.railArchived,
       );
+}
+
+export function dispatchRestoreArchivedChat(
+  chatId: string,
+  ownerId: string,
+): Promise<boolean> {
+  return useWorkbenchStore.getState().restoreChat(chatId, ownerId);
+}
+
+export function runSettingsStaleChatCleanup(
+  cleanUp: (
+    store: typeof useWorkbenchStore,
+    command: "delete_archived_chats" | "remove_project" | "delete_stale_chats",
+    target: { cutoff: number },
+  ) => Promise<{ committed: boolean; stopped: string | null }>,
+  cutoff: number,
+): Promise<{ committed: boolean; stopped: string | null }> {
+  return cleanUp(useWorkbenchStore, "delete_stale_chats", { cutoff });
 }

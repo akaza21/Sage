@@ -1,5 +1,10 @@
 import { useContext, useState, type FormEvent, type RefObject } from "react";
-import { useFilesWorkbench } from "../state/selectors";
+import {
+  dispatchRenameProjectFile,
+  dispatchRenameProjectFolder,
+  useFileRenameError,
+  useFileRenameInFlight,
+} from "../state/selectors";
 import { errorMessage } from "../../../domain/errors";
 import { parentResource } from "../../../domain/resourceIdentity";
 import type { ResourceRef } from "../../../domain/resource";
@@ -14,7 +19,10 @@ import {
   renameTargetResource,
 } from "../../../domain/filePathContract";
 import { previewParentPath, ResourceInlineForm } from "./ResourceInlineForm";
-import { useProjectTransitioning } from "../../../app/workbenchReads";
+import {
+  dispatchClearFileRenameError,
+  useProjectTransitioning,
+} from "../../../app/workbenchReads";
 
 export function RenameResourceControl({
   kind,
@@ -32,9 +40,9 @@ export function RenameResourceControl({
   const folder = kind === "Folder";
   const id = folder ? "rename-folder" : "rename-file";
   const projectTransitioning = useProjectTransitioning();
-  const inFlight = useFilesWorkbench((state) => state.fileRenameInFlight);
-  const nativeError = useFilesWorkbench((state) => state.fileRenameError);
-  const clearError = useFilesWorkbench.getState().clearFileRenameError;
+  const inFlight = useFileRenameInFlight();
+  const nativeError = useFileRenameError();
+  const clearError = dispatchClearFileRenameError;
   const releasesOpenFile = useContext(ExplorerReleasesOpenFiles) && !folder;
   const sourceOpen = useResourceHasOpenTab(source, folder, releasesOpenFile);
   const [basename, setBasename] = useState("");
@@ -59,12 +67,11 @@ export function RenameResourceControl({
     }
     setLocalError(null);
     await dialog.runWithTarget((target) => {
-      const store = useFilesWorkbench.getState();
       return folder
-        ? store.renameProjectFolder(target.source, basename)
+        ? dispatchRenameProjectFolder(target.source, basename)
         : releasesOpenFile
-          ? store.renameProjectFile(target.source, basename, true)
-          : store.renameProjectFile(target.source, basename);
+          ? dispatchRenameProjectFile(target.source, basename, true)
+          : dispatchRenameProjectFile(target.source, basename);
     });
   };
 

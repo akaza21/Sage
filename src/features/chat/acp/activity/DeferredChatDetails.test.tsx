@@ -5,7 +5,7 @@ import {
   DeferredInlineSavedDiff,
   DeferredTurnFileActivity,
 } from "./DeferredChatDetails";
-import { snapshotPage } from "../../../../app/chat/agentDiff.fixture";
+import { snapshotPage } from "../../state/agentDiff.fixture";
 
 const requests = vi.hoisted(() => ({
   diff: vi.fn(),

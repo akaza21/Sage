@@ -446,7 +446,7 @@ test("T22b: unchanged prompts follow eligibility updates without moving", async 
     const retained = await page.evaluate(async (availability) => {
       const { useWorkbenchStore } = await import("/src/app/store.ts");
       const { acpProjectionStoreFor } =
-        await import("/src/app/acp/acpProjectionRegistry.ts");
+        await import("/src/features/chat/acp/state/acpProjectionRegistry.ts");
       const projection = acpProjectionStoreFor(
         useWorkbenchStore.getState().activeTabId!,
       );

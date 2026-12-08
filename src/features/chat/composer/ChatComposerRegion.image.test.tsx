@@ -15,7 +15,7 @@ import { useWorkbenchStore } from "../../../app/store";
 import {
   acpProjectionStoreFor,
   clearAcpProjectionRegistry,
-} from "../../../app/acp/acpProjectionRegistry";
+} from "../acp/state/acpProjectionRegistry";
 import {
   agentSessionFixture,
   capabilitySetFixture,

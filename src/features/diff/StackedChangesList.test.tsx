@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { createRef } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { seedSnapshotOwner } from "../../app/chat/agentDiff.fixture";
+import { seedSnapshotOwner } from "../chat/state/agentDiff.fixture";
 import { useWorkbenchStore } from "../../app/store";
 import { resourceKey } from "../../domain/resourceIdentity";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";

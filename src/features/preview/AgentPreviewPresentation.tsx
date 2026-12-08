@@ -6,11 +6,11 @@ import type {
 } from "../../domain/previewProjection";
 import { ResourceStateNotice } from "../../ui/ResourceStateNotice";
 import { HarnessBrowserSurface } from "./HarnessBrowserSurface";
-import type { HarnessBrowseOwner } from "./harnessBrowse";
+import type { HarnessBrowseOwner } from "../../shared/state/harnessBrowse";
 import { PreviewLifecycleStatus } from "./PreviewLifecycleStatus";
 import { previewOrigin } from "./previewPresentation";
 import type { PreviewTargetRef } from "./api/previewDesktop";
-import { useHarnessBrowseSession } from "./harnessBrowseStore";
+import { useHarnessBrowseSession } from "../../shared/state/harnessBrowseStore";
 
 export function AgentPreviewPresentation({
   owner,

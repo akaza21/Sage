@@ -2,7 +2,7 @@ import { useDraftShown } from "./shownAgentChat";
 import { useEffect, useRef, type CSSProperties, type ReactNode } from "react";
 import type { PreviewTargetRef } from "../../domain/previewProjection";
 
-import { AgentChatOwnerScopeContext } from "../../app/chat/agentChatOwner";
+import { AgentChatOwnerScopeContext } from "../../shared/state/agentChatOwner";
 import { AgentArtifactPane } from "../artifacts/AgentArtifactPane";
 import { AgentChatPanes } from "./AgentChatPanes";
 import { AgentToolsProvider } from "./AgentToolsProvider";

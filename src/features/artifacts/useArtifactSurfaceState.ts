@@ -1,5 +1,5 @@
+import { readChatUiById } from "../../app/workbenchReads";
 import { useEffect, useState } from "react";
-import { useArtifactsWorkbench } from "./state/selectors";
 import { isArtifactAnnotation } from "../../domain/artifactAnnotationContext";
 import { errorMessage } from "../../domain/errors";
 import { useArtifactSummary } from "../../shared/state/chatArtifactsStore";
@@ -230,14 +230,12 @@ export function useArtifactSurfaceState({
     },
     handleToggleAttach: (annotation: ArtifactAnnotation) => {
       if (!record) return;
-      const attached = useArtifactsWorkbench
-        .getState()
-        .chatUiById[chatId]?.attachedContext.some(
-          (ctx) =>
-            isArtifactAnnotation(ctx) &&
-            ctx.artifactId === record.id &&
-            ctx.annotationId === annotation.id,
-        );
+      const attached = readChatUiById()[chatId]?.attachedContext.some(
+        (ctx) =>
+          isArtifactAnnotation(ctx) &&
+          ctx.artifactId === record.id &&
+          ctx.annotationId === annotation.id,
+      );
       if (attached)
         detachArtifactAnnotationFromChat(chatId, record.id, annotation.id);
       else attachArtifactAnnotationToChat(chatId, record, annotation);

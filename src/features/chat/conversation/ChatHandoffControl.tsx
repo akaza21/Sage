@@ -1,7 +1,7 @@
 import { ArrowRightLeft } from "../../../ui/leanIcons";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 
-import { useChatWorkbench } from "../state/selectors";
+import { subscribeChatHandoffFence } from "../state/chatActionSelectors";
 import type { AcpChatPage } from "../../../domain/acp";
 import {
   buildChatHandoffDraft,
@@ -92,7 +92,7 @@ export function ChatHandoffControl({
     );
   useEffect(() => {
     if (!intent) return;
-    return useChatWorkbench.subscribe((state) => {
+    return subscribeChatHandoffFence((state) => {
       if (
         state.projectTransitioning ||
         state.project?.id !== intent.projectId ||

@@ -1,6 +1,7 @@
-import { createSettingWriter } from "../app/settingWriteQueue";
-import { useWorkbenchStore } from "../app/store";
-import { invokeNative, isTauriRuntime } from "../ports/nativeInvoke";
+import { readBootstrapWorkbenchLayout } from "../app/workbenchReads";
+import { createSettingWriter } from "../shared/state/settingWriteQueue";
+import { isTauriRuntime } from "../ports/desktopRuntime";
+import { setWorkbenchLayoutNative } from "../ports/workbenchNativePort";
 import {
   AGENT_SIDEBAR_PANEL_WIDTH,
   EDITOR_TOOL_RAIL_WIDTH,
@@ -76,7 +77,7 @@ export function workbenchLayoutWritesIdle(): Promise<void> {
 }
 
 function restoreNativeLayout(): WorkbenchLayout {
-  const stored = useWorkbenchStore.getState().bootstrapWorkbenchLayout;
+  const stored = readBootstrapWorkbenchLayout();
   if (isLayoutRecord(stored)) {
     const layout = normalizeWorkbenchLayout(stored);
     writes.persisted(layout);
@@ -95,7 +96,7 @@ function persist(layout: WorkbenchLayout, onStored?: () => void) {
   writes.write(
     layout,
     async (value) => {
-      await invokeNative("set_workbench_layout", { layout: value });
+      await setWorkbenchLayoutNative(value);
       onStored?.();
     },
     // The rendered layout stays; the next change stores it again.

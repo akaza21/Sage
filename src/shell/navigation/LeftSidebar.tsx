@@ -1,3 +1,14 @@
+import {
+  dispatchLoadRepositoryInventory,
+  dispatchOpenNewChatDraft,
+  readWorkbenchTabs,
+  useActiveTabId,
+  useOpenProject,
+  useProjectList,
+  useProjectTransitioning,
+  useUnscopedChats,
+  useWorkbenchTabs,
+} from "../../app/workbenchReads";
 import { Plus, Search } from "../../ui/leanIcons";
 
 import {
@@ -10,8 +21,11 @@ import {
   type RefObject,
 } from "react";
 
-import { useWorkbenchStore } from "../../app/store";
-import { lazyParts, ChatSearchPart } from "../../features/chat/agent";
+import {
+  ChatSearchPart,
+  lazyParts,
+  loadCreateProjectDialog,
+} from "../../features/chat";
 import {
   CHAT_SEARCH_ALL_FOLDERS_ID,
   hasChatSearchFolderRequest,
@@ -39,9 +53,7 @@ import {
 const ArchiveNoticePart = lazyParts<typeof ArchiveNoticeChunk>(
   () => import("./AgentRailArchiveNotice"),
 );
-const CreateProjectPart = lazyParts(
-  () => import("../../features/chat/home/CreateProjectDialog"),
-);
+const CreateProjectPart = lazyParts(loadCreateProjectDialog);
 
 export function ChatSearchGate({
   triggerRef,
@@ -71,12 +83,12 @@ export const LeftSidebar = memo(function LeftSidebar({
   inert?: boolean;
   railRef?: (node: HTMLElement | null) => void;
 } = {}) {
-  const projects = useWorkbenchStore((s) => s.projects);
-  const unscopedChats = useWorkbenchStore((s) => s.unscopedChats);
-  const project = useWorkbenchStore((s) => s.project);
-  const tabs = useWorkbenchStore((s) => s.tabs);
-  const projectTransitioning = useWorkbenchStore((s) => s.projectTransitioning);
-  const activeTabId = useWorkbenchStore((s) => s.activeTabId);
+  const projects = useProjectList();
+  const unscopedChats = useUnscopedChats();
+  const project = useOpenProject();
+  const tabs = useWorkbenchTabs();
+  const projectTransitioning = useProjectTransitioning();
+  const activeTabId = useActiveTabId();
   const railChatId = useRailChatId(activeTabId);
   const previousChatId = useRef(railChatId);
   const [creatingProject, setCreatingProject] = useState(false);
@@ -101,9 +113,7 @@ export const LeftSidebar = memo(function LeftSidebar({
     if (projectTransitioning) return;
     if (previousChatId.current !== railChatId) {
       previousChatId.current = railChatId;
-      const active = useWorkbenchStore
-        .getState()
-        .tabs.find((tab) => tab.id === railChatId);
+      const active = readWorkbenchTabs().find((tab) => tab.id === railChatId);
       expandAgentRailSection("projects");
       expandAgentRailSection(
         active?.pinned ? "pinned" : `project:${project?.id}`,
@@ -126,10 +136,10 @@ export const LeftSidebar = memo(function LeftSidebar({
     : "";
   useEffect(() => {
     if (!rootScopeKey || projectTransitioning) return;
-    void useWorkbenchStore.getState().loadRepositoryInventory();
+    void dispatchLoadRepositoryInventory();
   }, [rootScopeKey, projectTransitioning]);
 
-  const createChat = useWorkbenchStore.getState().openNewChatDraft;
+  const createChat = dispatchOpenNewChatDraft;
   const openCreateProject = useCallback(() => setCreatingProject(true), []);
 
   return (

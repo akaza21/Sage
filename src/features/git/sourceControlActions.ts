@@ -1,10 +1,13 @@
-import { getGitSlice, useGitSlice } from "../../app/store";
 import {
+  dispatchLoadRepositoryInventory,
+  dispatchRefreshRepository,
+} from "../../app/workbenchReads";
+import {
+  dispatchMutateRepositoryPaths,
+  readGitMutationState,
   sameProjectFence,
   selectRepositoryRoot,
-  useGitWorkbench,
 } from "./state/selectors";
-export { useGitSlice };
 import {
   isConflictedChange,
   isSafeDiscardChange,
@@ -14,8 +17,8 @@ import type { FileChange, RootRepositoryStatus } from "../../domain/repository";
 export type SourceGroupAction = "stage" | "unstage" | "discard";
 
 export function refreshSourceControl(): void {
-  void useGitWorkbench.getState().refreshRepository();
-  void getGitSlice().loadRepositoryInventory();
+  void dispatchRefreshRepository();
+  void dispatchLoadRepositoryInventory();
 }
 
 export function sourceActionCandidates(
@@ -53,9 +56,9 @@ export async function mutateSourceGroup(
   repository: RootRepositoryStatus,
   action: SourceGroupAction,
 ): Promise<boolean> {
-  const initial = useGitWorkbench.getState();
+  const initial = readGitMutationState();
   const current = () => {
-    const state = useGitWorkbench.getState();
+    const state = readGitMutationState();
     const root = selectRepositoryRoot(state, repository.rootId);
     return (
       sameProjectFence(state, initial) &&
@@ -68,7 +71,7 @@ export async function mutateSourceGroup(
   return (
     changes.length > 0 &&
     current() &&
-    (await initial.mutateRepositoryPaths(
+    (await dispatchMutateRepositoryPaths(
       changes.map((change) => change.resource),
       action,
       action === "discard",

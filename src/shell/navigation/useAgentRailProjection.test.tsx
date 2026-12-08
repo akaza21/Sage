@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
-import { normalizeProjectionPage } from "../../app/acp/acpProjectionMerge";
+import { normalizeProjectionPage } from "../../features/chat/acp/state/acpProjectionMerge";
 import { useWorkbenchStore } from "../../app/store";
 import type { AcpChatPage, AcpChatStatus } from "../../domain/acp";
 import { page } from "../../features/chat/acp/acpProjection.fixture";

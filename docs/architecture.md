@@ -124,52 +124,63 @@ Dev / Feature-Gated:        sage-test-support ([dev-dependencies] / optional tes
 
 ## 8. Frontend Layering Rules
 
-Frontend modules follow a strict downward dependency flow enforced by `dependency-cruiser` (`npm run check:boundaries`, zero known violations in `.dependency-cruiser-known-violations.json`):
+Frontend modules follow a strict downward dependency flow enforced by `dependency-cruiser` (`npm run check:boundaries`, zero known violations in `.dependency-cruiser-known-violations.json`) and the store/IPC ratchet (`npm run check:fe-store-api`, zero violations across `src/features/`, `src/shell/`, and `src/app/`):
 
 ```text
 src/app/         Bootstrap (App.tsx, mountApp.tsx), root store composition
-                 (store.ts, storeTypes.ts), and domain-grouped coordinators
-                 (acp/, browser/, chat/, editor/, project/)
-   ↓             (features also read/subscribe to the root Zustand store in src/app/store.ts
-                  and app coordinators; src/app/ outside bootstrap/store never imports features)
-src/shell/       Shell frame, layout, slot/surface registration, and grouped chrome
+                 (store.ts, storeTypes.ts), shared named selectors/dispatchers
+                 (workbenchReads.ts), and lazy perf diagnostics overlay
+   ↓             (features may import from src/app/ ONLY store.ts, storeTypes.ts,
+                  and workbenchReads.ts; src/app/ outside App/store/storeTypes
+                  never imports features)
+src/shell/       Shell frame, layout, slot/surface registration, shell named
+                 selectors (state/*selectors*.ts), and grouped chrome
                  (agent/, artifacts/, chrome/, navigation/, sourceControl/, tabs/, terminal/)
-   ↓             (static feature imports route through feature index.ts / chunk-isolated shell.ts;
-                  lazy surfaces use direct dynamic import() facades)
-src/features/*   Feature slices & surfaces (public index.ts barrel; no deep cross-feature imports;
-                 chat/ grouped into acp/{activity,controls,projection,turns}, commands/, composer/,
-                 conversation/, harness-controls/, home/, lazy/, state/, transcript/, voice/;
-                 files/ grouped into editor/, explorer/, gitGutter/, markdown/, state/)
+   ↓             (all static and dynamic feature imports go exclusively through each
+                  feature's public index.ts barrel)
+src/features/*   Feature slices, state coordinators, and surfaces (public index.ts
+                 barrel; no deep cross-feature imports; no direct useWorkbenchStore
+                 outside state/*selectors*.ts and state/*Slice.ts; no invokeNative
+                 outside api/; chat/ grouped into acp/{activity,controls,projection,
+                 state,turns}, api/, commands/, composer/, conversation/,
+                 harness-controls/, home/, lazy/, state/, transcript/, voice/;
+                 files/ grouped into api/, editor/, explorer/, gitGutter/, markdown/,
+                 state/)
    ↓
 src/shared/      Typed cross-layer seams (featureAdapters.ts: 12 typed lazy adapter keys;
-                 workbenchSlots.ts; disposable shared UI state)
+                 workbenchSlots.tsx; disposable shared UI state and leaf stores)
+   ↓
 src/ui/, src/ports/, src/services/, src/styles/
                  Lower layers — never import upward into features, app, or shell
+                 (and src/ui/ never imports upward into src/shared/)
    ↓
 src/domain/      Pure dependency leaf (imports only src/domain/, including src/domain/acp/)
 ```
 
 ### Enforced `.dependency-cruiser.cjs` Rules
 
-All ten `.dependency-cruiser.cjs` rules run at `severity: "error"` with zero baselined violations:
+All thirteen `.dependency-cruiser.cjs` rules run at `severity: "error"` with zero baselined violations:
 
-| Rule                        | From                                                                 | Forbidden Target                                                                            | Rationale                                                                                                                    |
-| --------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `domain-is-leaf`            | `src/domain/**`                                                      | `src/**` outside `src/domain/**`                                                            | `src/domain/` is a pure dependency leaf (types, decoders, invariants).                                                       |
-| `lower-layers-not-up`       | `src/(ui\|ports\|services\|styles)/**`                               | `src/(features\|app\|shell)/**`                                                             | Lower infrastructure and UI primitive layers never depend upward on features, app, or shell.                                 |
-| `shared-not-to-features`    | `src/shared/**`                                                      | `src/features/**`                                                                           | Features register lazy adapters into typed shared seams (`src/shared/state/featureAdapters.ts`, 12 keys) instead.            |
-| `shared-not-to-app`         | `src/shared/**`                                                      | `src/app/**`                                                                                | App stores bind narrow reads into shared seams (`agentPaneStores`, `featureAdapters`) instead of `shared` importing `app`.   |
-| `shared-not-to-shell`       | `src/shared/**`                                                      | `src/shell/**`                                                                              | Shell registers slots into `src/shared/state/workbenchSlots.ts` instead of `shared` importing `shell`.                       |
-| `no-features-to-shell`      | `src/features/**`                                                    | `src/shell/**`                                                                              | Features must not import upward into `src/shell/`. Shared state and UI slots pass via `src/domain/`, `src/shared/`, or props.|
-| `no-cross-feature-deep`     | `src/features/<A>/**`                                                | `src/features/<B>/**` except `index.ts(x)`                                                  | Cross-feature imports go through the target feature's public `index.ts` barrel, never deep internal modules.                 |
-| `no-shell-app-feature-deep` | `src/(shell\|app)/**` (excl. `store.ts`, `storeTypes.ts`, `mountApp.tsx`) | Static imports into deep feature subdirectories (`src/features/<F>/<subpath>/**`) | Shell and app static imports stay at each feature's top-level public surface (`index.ts`, `shell.ts`, `agent.ts`, or top-level facades); dynamic lazy chunk facades (`import(...)`) and root slice wiring stay direct. |
-| `app-not-to-features`       | `src/app/**` (excl. `App.tsx`, `mountApp.tsx`, `store.ts`, `storeTypes.ts`) | `src/features/**`                                                                           | App coordinators stay feature-agnostic; feature slices live under `src/features/<feature>/state/` and register in `store.ts`. |
-| `no-circular`               | `src/**`                                                             | Any circular import chain in `src/**`                                                       | Cuts cycles with leaf modules or owner-registered typed seams.                                                               |
+| Rule                            | From                                                                 | Forbidden Target                                                                            | Rationale                                                                                                                    |
+| ------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `domain-is-leaf`                | `src/domain/**`                                                      | `src/**` outside `src/domain/**`                                                            | `src/domain/` is a pure dependency leaf (types, decoders, invariants).                                                       |
+| `lower-layers-not-up`           | `src/(ui\|ports\|services\|styles)/**`                               | `src/(features\|app\|shell)/**`                                                             | Lower infrastructure and UI primitive layers never depend upward on features, app, or shell.                                 |
+| `ui-not-to-shared`              | `src/ui/**`                                                          | `src/shared/**`                                                                             | `src/ui/` sits below `src/shared/`; shared seams inject loaders/callbacks into UI primitives rather than `ui` importing `shared`. |
+| `shared-not-to-features`        | `src/shared/**`                                                      | `src/features/**`                                                                           | Features register lazy adapters into typed shared seams (`src/shared/state/featureAdapters.ts`, 12 keys) instead.            |
+| `shared-not-to-app`             | `src/shared/**`                                                      | `src/app/**`                                                                                | App stores bind narrow reads into shared seams (`agentPaneStores`, `featureAdapters`) instead of `shared` importing `app`.   |
+| `shared-not-to-shell`           | `src/shared/**`                                                      | `src/shell/**`                                                                              | Shell registers slots into `src/shared/state/workbenchSlots.tsx` instead of `shared` importing `shell`.                      |
+| `no-features-to-shell`          | `src/features/**`                                                    | `src/shell/**`                                                                              | Features must not import upward into `src/shell/`. Shared state and UI slots pass via `src/domain/`, `src/shared/`, or props.|
+| `features-to-app-store-only`    | `src/features/**`                                                    | `src/app/**` except `store.ts`, `storeTypes.ts`, `workbenchReads.ts`                        | Features may import only root store composition and shared named reads from `src/app/`; feature coordinators live in `src/features/*/` or `src/shared/state/`. |
+| `no-cross-feature-deep`         | `src/features/<A>/**`                                                | `src/features/<B>/**` except `index.ts(x)`                                                  | Cross-feature imports go through the target feature's public `index.ts` barrel, never deep internal modules.                 |
+| `no-shell-app-feature-deep`     | `src/(shell\|app)/**` (excl. `store.ts`, `storeTypes.ts`)            | `src/features/<F>/**` except `index.ts(x)` (both static and dynamic `import()`)             | All shell and app imports into features go exclusively through each feature's public `index.ts` barrel (including lazy loader functions). |
+| `app-store-feature-slices-only` | `src/app/(store\|storeTypes).ts`                                     | `src/features/<F>/**` except `index.ts(x)`, `state/*Slice.ts`, `state/types.ts`, `browser/state/tabClosing.ts`, `files/explorer/workspaceNotifyCompose.ts` | Root store composition imports only declared slice factories, slice types, and narrow bootstrap adapters. |
+| `app-not-to-features`           | `src/app/**` (excl. `App.tsx`, `mountApp.tsx`, `store.ts`, `storeTypes.ts`) | `src/features/**`                                                                    | `src/app/` stays feature-agnostic outside root bootstrap and store composition.                                              |
+| `no-circular`                   | `src/**`                                                             | Any circular import chain in `src/**`                                                       | Cuts cycles with leaf modules or owner-registered typed seams.                                                               |
 
 **Typed seam & store notes:**
 
 - **`src/shared/state/featureAdapters.ts`:** Declares the 12-key `FeatureAdapters` contract (`notify`, `diff`, `chatEdit`, `admission`, `chatRuntime`, `history`, `transcript`, `codeMirror`, `textReplace`, `signIn`, `mermaid`, `fieldMic`), compile-time exhaustiveness-checked via `FEATURE_ADAPTER_KEYS` and verified at startup by `assertFeatureAdaptersRegistered()`.
-- **`features -> app/store`:** Feature modules intentionally read and dispatch against the composed Zustand workbench store (`src/app/store.ts`) and app-owned lifecycle registries (`src/app/acp/`, `src/app/chat/`, `src/app/editor/`), while `app-not-to-features` keeps `src/app/` coordinators decoupled from `src/features/` in the reverse direction (preventing cycles and preserving `no-circular`).
+- **Named selectors & typed IPC (`scripts/fe-store-api-ratchet.mjs`):** Production modules across `src/features/`, `src/shell/`, and `src/app/` read and mutate the workbench store exclusively through named hooks/readers/dispatchers in `src/app/workbenchReads.ts` or their layer's `state/*selectors*.ts` (never generic store aliases like `use*Workbench`, `*TransitionStore`, `use*Slice`, or `get*Slice`). Direct `invokeNative` calls are permitted only in `src/features/<feature>/api/` (plus `src/ports/` and `src/services/`).
 
 
 ## 9. Policy Ratchets & Tooling
@@ -186,7 +197,7 @@ Every debt baseline is a ratchet in both directions: new debt fails, and so does
 | Rust module two-way cycles | `scripts/rust-module-cycles.mjs` (`check:rust-cycles`) | `scripts/rust-module-cycles-baseline.json`                                    |
 | Small TS production files  | `scripts/small-ts-files-ratchet.mjs` (via `check-policy`) | `scripts/small-ts-files-baseline.json`                                     |
 | ESLint disable comments    | `scripts/eslint-disable-ratchet.mjs` (via `check-policy`) | `scripts/eslint-disable-baseline.json`                                     |
-| Feature store & IPC seam   | `scripts/fe-store-api-ratchet.mjs` (`check:fe-store-api`) | Zero baseline (`0` direct `useWorkbenchStore`/`invokeNative` in features)  |
+| Feature store & IPC seam   | `scripts/fe-store-api-ratchet.mjs` (`check:fe-store-api`) | Zero baseline (`0` direct `useWorkbenchStore`/alias/`invokeNative` across features, shell, app) |
 
 - **Line counts:** production lines may grow by at most 200 per area and in total; `SAGE_ALLOW_LOC_INCREASE=1` (the `loc-increase` pull request label) admits more. Files headed `// @generated` are not counted. Rust modules that compile only for tests count as test lines: test paths, the `fixture/`, `test_support/`, `wire_replay`, `wire_contract`, and `store_fixtures` trees, the `sage-test-support` and `sage-test-fixtures` crates, modules declared behind a test-only `cfg` (and everything below them), and files with no production items left once test-only items are removed. Individually gated items count as test lines too. A `cfg` is test-only when it cannot hold with `test` and the `test-support`, `fixture`, and `acp-fixture` features all off (for example `cfg(any(test, feature = "test-support"))` or `cfg(all(windows, feature = "fixture"))`, but not `cfg(any(test, debug_assertions))`); release builds never enable those features.
 - **Knip:** the full pass (`knip.json`) treats tests as entries; the production pass (`knip.prod.json`) starts only from `src/main.tsx` and leaves tests and test fixtures out of the project, so exports kept alive only by tests are reported there.

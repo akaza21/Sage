@@ -1,7 +1,11 @@
+import { dispatchOpenRailChat } from "../../app/workbenchReads";
 import { useEffect } from "react";
 
-import { chatPlacement, type ChatPlacement } from "../../app/chat/openChat";
-import { useWorkbenchStore } from "../../app/store";
+import { chatPlacement, type ChatPlacement } from "../../features/chat";
+import {
+  readHeldRailChatSnapshot,
+  subscribeProjectTransitionSettled,
+} from "../state/railSelectors";
 
 /** One caller's chat open: how to open, and whether a held one still applies. */
 export interface ChatOpen {
@@ -51,7 +55,7 @@ const keepUnlessNewlyArchived = (now: ChatPlacement, wasLive: boolean) =>
   !now.archived || !wasLive;
 
 function replayHeld() {
-  const state = useWorkbenchStore.getState();
+  const state = readHeldRailChatSnapshot();
   if (!held || inFlight > 0 || state.projectTransitioning) return;
   const { projectId, chatId, live, request } = held;
   // Clear before opening so a refused replay cannot loop.
@@ -75,7 +79,7 @@ export async function openChatWhenSettled(
   chatId: string,
   request: ChatOpen,
 ) {
-  const state = useWorkbenchStore.getState();
+  const state = readHeldRailChatSnapshot();
   if (state.projectTransitioning) {
     // Rails list bounded sets of live and archived chats, so only a listed
     // live chat is known not to be archived already.
@@ -84,10 +88,7 @@ export async function openChatWhenSettled(
     document.addEventListener("click", cancelOnOtherClick, true);
     if (!watching) {
       watching = true;
-      useWorkbenchStore.subscribe((next, previous) => {
-        if (previous.projectTransitioning && !next.projectTransitioning)
-          queueMicrotask(replayHeld);
-      });
+      subscribeProjectTransitionSettled(() => queueMicrotask(replayHeld));
     }
     return;
   }
@@ -103,8 +104,7 @@ export async function openChatWhenSettled(
 
 // A held rail click applies only to a chat still listed and not archived.
 const railOpen: ChatOpen = {
-  open: (project, chat) =>
-    useWorkbenchStore.getState().openRailChat(project, chat),
+  open: (project, chat) => dispatchOpenRailChat(project, chat),
   admit: ({ attached, archived }) => attached && !archived,
 };
 

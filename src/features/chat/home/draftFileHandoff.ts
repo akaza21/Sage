@@ -1,8 +1,15 @@
 import {
+  dispatchCaptureChatOwnership,
+  readNewChatDraft,
+} from "../../../app/workbenchReads";
+import {
   chatAccessDraftPort,
   type DraftFileHandoff,
-} from "../../../app/chat/chatAccessDraftPort";
-import { useChatWorkbench } from "../state/selectors";
+} from "../state/chatAccessDraftPort";
+import {
+  setNewChatDraftFileRevision,
+  subscribeDraftFileTokenRelease,
+} from "../state/chatActionSelectors";
 import { isTauriRuntime } from "../../../ports/nativeInvoke";
 import { nativePromptAttachments as port } from "../../../ports/nativePasswordsPort";
 import type { PromptChatOwner } from "../../../ports/promptAttachments";
@@ -12,7 +19,7 @@ import type { PromptChatOwner } from "../../../ports/promptAttachments";
 let handed: { chat: PromptChatOwner; token: string; revision: string } | null =
   null;
 
-const currentToken = () => useChatWorkbench.getState().newChatDraft?.fileToken;
+const currentToken = () => readNewChatDraft()?.fileToken;
 
 /** The draft's staged revision, as its composer shows it, so the draft counts
  * as holding work and its send hands over exactly that batch. */
@@ -20,15 +27,7 @@ export function noteDraftFiles(
   token: string | undefined,
   revision: string | null,
 ) {
-  const draft = useChatWorkbench.getState().newChatDraft;
-  if (
-    token &&
-    draft?.fileToken === token &&
-    (draft.fileRevision ?? null) !== revision
-  )
-    useChatWorkbench.setState({
-      newChatDraft: { ...draft, fileRevision: revision },
-    });
+  if (token) setNewChatDraftFileRevision(token, revision);
 }
 
 /** Ends a draft's native slot. A failure leaves one bounded batch that the
@@ -54,8 +53,8 @@ export function draftEnded(draftToken: string | undefined) {
  * does; when native refuses, it says the files stayed in the chat, unsent.
  */
 async function handOffDraftFiles(chatId?: string) {
-  const { newChatDraft: draft, captureChatOwnership } =
-    useChatWorkbench.getState();
+  const draft = readNewChatDraft();
+  const captureChatOwnership = dispatchCaptureChatOwnership;
   const token = draft?.fileToken;
   if (!chatId) {
     const back = handed;
@@ -105,7 +104,4 @@ chatAccessDraftPort.handOffDraftFiles = handOffDraftFiles as DraftFileHandoff;
 
 // A draft's slot ends with the draft, however it ends: discarded, replaced,
 // sent, or dropped by a project switch. A retarget keeps the draft's token.
-useChatWorkbench.subscribe((state, previous) => {
-  const token = previous.newChatDraft?.fileToken;
-  if (token && state.newChatDraft?.fileToken !== token) releaseDraftSlot(token);
-});
+subscribeDraftFileTokenRelease((token) => releaseDraftSlot(token));

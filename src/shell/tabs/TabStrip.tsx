@@ -1,4 +1,12 @@
 import {
+  useActivateTab,
+  useActiveTabId,
+  useCloseTab,
+  useCreateChat,
+  useOpenProject,
+  useWorkbenchTabs,
+} from "../../app/workbenchReads";
+import {
   ChevronDown,
   GitCompareArrows,
   Globe2,
@@ -12,14 +20,14 @@ import {
 import { lazy, Suspense, useCallback, useMemo, useRef, useState } from "react";
 
 import type { TabKind } from "../../domain/chat";
-import { orderedTabs } from "../../app/tabState";
-import { useWorkbenchStore } from "../../app/store";
-import { useEditorSettingsStore } from "../../app/editor/editorSettingsStore";
-import { FileKindIcon } from "../../features/files/shell";
-import { useBrowserAgentPresence } from "../../app/browser/browserAgentActivityStore";
+import { orderedTabs } from "../../domain/tabState";
+import { useHasGitRepository, useResourceHasGitMark } from "../state/selectors";
+import { useEditorSettingsStore } from "../../features/settings";
+import { FileKindIcon } from "../../features/files";
+import { useBrowserAgentPresence } from "../../features/browser";
 import type { WorkbenchTab } from "../../domain/chat";
 import { BrowserFavicon } from "../../ui/browserFavicon";
-import { resourceHasGitMark, useGitDecorationsUi } from "../../features/git";
+import { useGitDecorationsUi } from "../../features/git";
 import type { ResourceRef } from "../../domain/resource";
 import { disambiguateTabFolders } from "./tabDisambiguation";
 import { useResourceTabStrip } from "./useResourceTabStrip";
@@ -65,9 +73,7 @@ function BrowserTabPresence({
 }
 
 function PendingGitMark({ resource }: { resource: ResourceRef }) {
-  const marked = useWorkbenchStore((state) =>
-    resourceHasGitMark(state.repositories, resource),
-  );
+  const marked = useResourceHasGitMark(resource);
   return marked ? <span className="tab__git-slot" aria-hidden="true" /> : null;
 }
 
@@ -94,20 +100,16 @@ export function TabStrip({
   showNewChat = true,
   label = "Open tabs",
 }: TabStripProps = {}) {
-  const tabs = useWorkbenchStore((state) => state.tabs);
-  const activeTabId = useWorkbenchStore((state) => state.activeTabId);
-  const activateTab = useWorkbenchStore((state) => state.activateTab);
-  const closeTab = useWorkbenchStore((state) => state.closeTab);
-  const createChat = useWorkbenchStore((state) => state.createChat);
-  const project = useWorkbenchStore((state) => state.project);
+  const tabs = useWorkbenchTabs();
+  const activeTabId = useActiveTabId();
+  const activateTab = useActivateTab();
+  const closeTab = useCloseTab();
+  const createChat = useCreateChat();
+  const project = useOpenProject();
   const decorate = useEditorSettingsStore(
     (store) => store.settings["git.decorations"],
   );
-  const wantGit = useWorkbenchStore(
-    (state) =>
-      decorate &&
-      state.repositories.roots.some((root) => root.state === "repository"),
-  );
+  const wantGit = useHasGitRepository(decorate);
   const git = useGitDecorationsUi(wantGit);
   const attachedChatCount = tabs.filter((tab) => tab.kind === "chat").length;
   const visibleTabs = kinds

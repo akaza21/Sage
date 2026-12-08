@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from "react";
-import { preloadChatHandoffControl } from "../../features/chat/agent";
-import { lazyParts } from "../../features/chat/agent";
+import { preloadChatHandoffControl } from "../../features/chat";
+import { lazyParts } from "../../features/chat";
 import { MoreHorizontal } from "../../ui/leanIcons";
 import type * as ActionsChunk from "./ProjectChatActionPopover";
 import type { ProjectChatMenuProps } from "./ProjectChatActionPopover";

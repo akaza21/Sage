@@ -1,3 +1,4 @@
+import { useOpenProjectId } from "../../app/workbenchReads";
 import { useLayoutEffect, type ReactNode } from "react";
 import { ArrowLeft, ChevronRight, MessageSquare } from "../../ui/leanIcons";
 import { ChevronLeft } from "../../ui/leanIconNodesLazy";
@@ -5,13 +6,16 @@ import { ChevronLeft } from "../../ui/leanIconNodesLazy";
 import {
   AgentChatOwnerScopeContext,
   pinAgentChatOwner,
-} from "../../app/chat/agentChatOwner";
+} from "../../shared/state/agentChatOwner";
 import {
   openReviewFileDiff,
   reviewFilesForScope,
   useEditorReviewScopeStore,
-} from "../../app/editor/editorReviewScopeStore";
-import { useWorkbenchStore } from "../../app/store";
+} from "../../features/chat";
+import {
+  useChatAttachedContextCount,
+  useChatTabTitle,
+} from "../state/selectors";
 import { sameResource } from "../../domain/resourceIdentity";
 import type { WorkbenchTab } from "../../domain/chat";
 import { returnToAgentMode } from "../../shared/state/workbenchWindowMode";
@@ -25,19 +29,14 @@ export function EditorDiffReviewCanvas({
   onOpenAgent: () => void;
   children: ReactNode;
 }) {
-  const projectId = useWorkbenchStore((s) => s.project?.id ?? null);
+  const projectId = useOpenProjectId();
   const { session, togglePopover } = useEditorReviewScopeStore();
   const activeSession =
     session && projectId && session.projectId === projectId ? session : null;
   const chatId = activeSession?.chatId ?? null;
-  const chatTitle = useWorkbenchStore((s) => {
-    if (!chatId) return "Agent chat";
-    const raw = s.tabs.find((t) => t.id === chatId && t.kind === "chat")?.title;
-    return raw?.replace(/^Chat: /, "") || "Agent chat";
-  });
-  const commentCount = useWorkbenchStore((s) =>
-    chatId ? (s.chatUiById[chatId]?.attachedContext?.length ?? 0) : 0,
-  );
+  const rawTitle = useChatTabTitle(chatId);
+  const chatTitle = rawTitle?.replace(/^Chat: /, "") || "Agent chat";
+  const commentCount = useChatAttachedContextCount(chatId);
 
   useLayoutEffect(() => {
     if (chatId) pinAgentChatOwner(chatId, chatId);

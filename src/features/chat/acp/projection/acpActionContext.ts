@@ -1,5 +1,6 @@
-import { acpProjectionStoreFor } from "../../../../app/acp/acpProjectionRegistry";
-import { useChatWorkbench } from "../../state/selectors";
+import { acpProjectionStoreFor } from "../state/acpProjectionRegistry";
+import { dispatchCaptureChatOwnership } from "../../../../app/workbenchReads";
+import { readChatWorkbenchSnapshot } from "../../state/chatActionSelectors";
 import type { ProjectGeneration } from "../../../../domain/acp";
 import type { AcpActionContext } from "./acpActionTypes";
 
@@ -7,7 +8,7 @@ export function currentContext(
   boundChatId?: string | null,
 ): AcpActionContext | null {
   const projection = acpProjectionStoreFor(boundChatId).getState();
-  const workbench = useChatWorkbench.getState();
+  const workbench = readChatWorkbenchSnapshot();
   if (
     !projection.scope ||
     !projection.page ||
@@ -21,7 +22,7 @@ export function currentContext(
   ) {
     return null;
   }
-  const ownership = workbench.captureChatOwnership(projection.scope.chatId);
+  const ownership = dispatchCaptureChatOwnership(projection.scope.chatId);
   if (!ownership) return null;
   return {
     scope: projection.scope,

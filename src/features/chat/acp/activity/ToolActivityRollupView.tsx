@@ -1,5 +1,5 @@
 import { memo, useContext, useState } from "react";
-import { useUiAppearanceStore } from "../../../../app/uiAppearanceStore";
+import { useUiAppearanceStore } from "../../../../shared/state/uiAppearanceStore";
 import { type AgentArtifactOpenHandler } from "../../../../domain/agentArtifact";
 import { ChevronRight } from "../../../../ui/leanIcons";
 import { ToolItem } from "./ToolItem";

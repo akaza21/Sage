@@ -1,10 +1,18 @@
-import { useHarnessWorkbench } from "./state/selectors";
+import {
+  dispatchRetryHarnessDiscovery,
+  dispatchSelectHarness,
+} from "../../app/workbenchReads";
+import {
+  dispatchSignInHarnessWith,
+  readHarnessSignInSnapshot,
+  subscribeHarnessSignInState,
+} from "./state/selectors";
 import type { CodexAuthScope } from "../../domain/acp";
 import { safeFailure } from "../../services/acpDesktopCommand";
 import { acpDesktop } from "../../services/acpDesktop";
 import { acpHarnessDesktop } from "../../services/acpHarnessDesktop";
 
-const get = useHarnessWorkbench.getState;
+const get = readHarnessSignInSnapshot;
 
 export function signInHarnesses() {
   return get().harnesses.slice(0, 32);
@@ -39,10 +47,9 @@ export function signInProvider(harnessId: string) {
       backgroundCheck: false,
       refreshRequirement,
       status: async () => {
-        const before = get();
         if (!scope || providerStillMatches()?.refreshRequirement !== null)
           return { state: "unknown" as const, accountReadStartedAt: null };
-        const reading = before.retryHarnessDiscovery();
+        const reading = dispatchRetryHarnessDiscovery();
         const requestGeneration = get().harnessRequestGeneration;
         await reading;
         const current = get();
@@ -65,13 +72,13 @@ export function signInProvider(harnessId: string) {
       start: async () => {
         if (!scope) throw new Error("Open a workspace to sign in.");
         if (get().selectedHarnessId !== harnessId)
-          await get().selectHarness(harnessId);
+          await dispatchSelectHarness(harnessId);
         const current = get();
         if (
           providerStillMatches()?.key === key &&
           current.selectedHarnessId === harnessId
         )
-          await current.signInHarnessWith(
+          await dispatchSignInHarnessWith(
             acpHarnessDesktop.startCodexAuth,
             "waiting",
           );
@@ -115,7 +122,7 @@ export function subscribeAccountSignIn(
 ) {
   let previous: readonly unknown[] = [];
   const sync = () => {
-    const state = useHarnessWorkbench.getState();
+    const state = readHarnessSignInSnapshot();
     const next = [
       state.harnesses,
       state.selectedHarnessId,
@@ -153,7 +160,7 @@ export function subscribeAccountSignIn(
     }
     changed();
   };
-  const unsubscribe = useHarnessWorkbench.subscribe(sync);
+  const unsubscribe = subscribeHarnessSignInState(sync);
   sync();
   return unsubscribe;
 }

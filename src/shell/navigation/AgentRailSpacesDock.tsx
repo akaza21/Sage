@@ -1,3 +1,4 @@
+import { useOpenProjectId } from "../../app/workbenchReads";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Globe2 } from "../../ui/leanIcons";
@@ -8,7 +9,7 @@ import {
   type PopoverPoint,
 } from "../../ui/pointerPopoverPosition";
 import { usePinnedAppsStore } from "../../features/browser";
-import { useWorkbenchStore } from "../../app/store";
+import { useActiveBrowserTab } from "../state/railSelectors";
 import { BrowserFavicon } from "../../ui/browserFavicon";
 import type {
   PinnedAppScope,
@@ -37,13 +38,8 @@ export function AgentRailSpacesDock() {
   const openApp = usePinnedAppsStore((s) => s.open);
   const update = usePinnedAppsStore((s) => s.update);
   const unpin = usePinnedAppsStore((s) => s.unpin);
-  const currentProjectId = useWorkbenchStore((s) => s.project?.id ?? null);
-  const activeTab = useWorkbenchStore(
-    (s) =>
-      s.tabs.find(
-        (tab) => tab.id === s.activeTabId && tab.kind === "browser",
-      ) ?? null,
-  );
+  const currentProjectId = useOpenProjectId();
+  const activeTab = useActiveBrowserTab();
   const drag = useBrowserTabDrag();
   const pulsing = useSpacesRailPulsing();
   useBrowserTabPointerDrag();

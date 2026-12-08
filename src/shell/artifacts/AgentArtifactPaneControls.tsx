@@ -1,27 +1,17 @@
+import { useOpenProjectId } from "../../app/workbenchReads";
 import { Maximize2, Plus } from "../../ui/leanIcons";
-import { useWorkbenchStore } from "../../app/store";
-import { chatDisplayTitle } from "../../domain/chatTitle";
-import { useActiveSplitSnapshot } from "../agent/agentChatSplit";
 import {
-  browserTabCapacity,
-  useBrowserPaneError,
-} from "../../app/chat/openAgentInEditor";
+  useBrowserPaneStatusMessage,
+  useChatDisplayTitle,
+} from "../state/selectors";
+import { useActiveSplitSnapshot } from "../agent/agentChatSplit";
+import { browserTabCapacity, useBrowserPaneError } from "../../features/chat";
 
 export { browserTabCapacity, useBrowserPaneError };
 
-const BROWSER_TAB_LIMIT_MESSAGE =
-  "Browser tab limit reached. Close a browser tab to open another.";
-
 export function AgentBrowserPaneStatus() {
   const error = useBrowserPaneError((state) => state.error);
-  const message = useWorkbenchStore((state) => {
-    if (!state.project || state.projectTransitioning) return null;
-    if (!browserTabCapacity(state.tabs)) return BROWSER_TAB_LIMIT_MESSAGE;
-    return error?.projectId === state.project.id &&
-      error.message !== BROWSER_TAB_LIMIT_MESSAGE
-      ? error.message
-      : null;
-  });
+  const message = useBrowserPaneStatusMessage(error);
   return message ? <p role="status">{message}</p> : null;
 }
 
@@ -40,12 +30,8 @@ export function AgentArtifactPaneControls({
   onNewTab: () => void;
   focusedChatId?: string | null;
 }) {
-  const projectId = useWorkbenchStore((state) => state.project?.id ?? null);
-  const focusedTabTitle = useWorkbenchStore((state) => {
-    if (!focusedChatId) return null;
-    const found = state.tabs.find((tab) => tab.id === focusedChatId);
-    return found ? chatDisplayTitle(found.title) : null;
-  });
+  const projectId = useOpenProjectId();
+  const focusedTabTitle = useChatDisplayTitle(focusedChatId);
   const { pair } = useActiveSplitSnapshot();
   const splitActive = Boolean(
     projectId &&

@@ -247,7 +247,7 @@ it("keeps title ordering when native close fails and restores the tab", async ()
 
 it("records the owning chat on openBrowser and does not hijack activeTabId after switching chats", async () => {
   const { clearAgentChatOwner, pinAgentChatOwner } =
-    await import("../../../app/chat/agentChatOwner");
+    await import("../../../shared/state/agentChatOwner");
   const { archiveChatLayout } = await import("../../../domain/chatArchive");
   const original = useWorkbenchStore.getState();
   vi.stubGlobal("__TAURI_INTERNALS__", {});

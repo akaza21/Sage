@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 
 import type { AcpChatPage } from "../../domain/acp/acpProjection";
 import type { WorkbenchTab } from "../../domain/chat";
-import { FileKindIcon } from "../../features/files/shell";
+import { FileKindIcon } from "../../features/files";
 import { artifactChipStatsForTab } from "./artifactChipStats";
 
 export function AgentArtifactHeader({

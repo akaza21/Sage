@@ -40,13 +40,7 @@ export type QuickOpenInvoke = (
   args: Record<string, unknown>,
 ) => Promise<unknown>;
 
-let lastStamp = 0;
-
-/** Native keeps the highest generation across webview reloads, so these start from the clock, not zero. */
-export function nextQuickOpenStamp(now = Date.now()): number {
-  lastStamp = Math.max(now * 1000, lastStamp + 1);
-  return lastStamp;
-}
+export { nextWorkbenchQuickOpenStamp as nextQuickOpenStamp } from "../../shared/state/workbenchSlots";
 
 export function parseQuickOpenInput(text: string): {
   query: string;

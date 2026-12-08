@@ -1,6 +1,6 @@
 import { createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { acpProjectionStoreFor } from "../../../src/app/acp/acpProjectionRegistry";
+import { acpProjectionStoreFor } from "../../../src/features/chat/acp/state/acpProjectionRegistry";
 import { useWorkbenchStore } from "../../../src/app/store";
 import { installVisualScenario } from "./visualScenarioShell";
 import { installVisualComposerAccessFixture } from "./surfaces/composerAccessVisualFixture";

@@ -14,10 +14,10 @@ import { useWorkbenchStore } from "../../../app/store";
 import {
   pinAgentChatOwner,
   clearAgentChatOwner,
-} from "../../../app/chat/agentChatOwner";
-import * as workspaceNotify from "../../../app/project/workspaceNotifyLifecycle";
-import { clearAcpProjectionRegistry } from "../../../app/acp/acpProjectionRegistry";
-import { useSessionAccessModeStore } from "../../../app/chat/sessionAccessModeStore";
+} from "../../../shared/state/agentChatOwner";
+import * as workspaceNotify from "../../project/state/workspaceNotifyLifecycle";
+import { clearAcpProjectionRegistry } from "../acp/state/acpProjectionRegistry";
+import { useSessionAccessModeStore } from "../../../shared/state/sessionAccessModeStore";
 import { useChatAccessDrafts } from "../state/chatAccessDrafts";
 import { useChatEffortDraft } from "../state/chatEffortDraft";
 import { useChatAccessStore } from "../state/sessionAccessActions";

@@ -1,4 +1,5 @@
 import { invokeNative, isTauriRuntime } from "../../../ports/nativeInvoke";
+import { registerWorkbenchSlots } from "../../../shared/state/workbenchSlots";
 
 import {
   parseQuickOpenResponse,
@@ -20,6 +21,9 @@ let invoke: QuickOpenInvoke = invokeDesktop;
 
 export function setQuickOpenInvoke(next: QuickOpenInvoke | null) {
   invoke = next ?? invokeDesktop;
+  if (next) {
+    registerWorkbenchSlots({ queryQuickOpen });
+  }
 }
 
 export async function queryQuickOpen(

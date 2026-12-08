@@ -1,17 +1,27 @@
+import {
+  dispatchSetSidebarView,
+  useActiveTabId,
+  useWorkbenchTabs,
+} from "../app/workbenchReads";
 import { useEffect, useState } from "react";
 import { FileCode2 } from "../ui/leanIcons";
-import { useWorkbenchStore } from "../app/store";
+import {
+  useRepositoryMutationError,
+  useSaveAllFailedForCurrentProject,
+  useSourceControlSidebarOpen,
+} from "./state/selectors";
 import { resourceKey, sameResource } from "../domain/resourceIdentity";
 import { LazyModuleBoundary } from "../ui/LazyModuleBoundary";
 import { Notice } from "../ui/Notice";
 import { EditorWelcome } from "./EditorWelcome";
 import { renderFileOrDiffCanvas } from "./surfaceRegistry";
 import { isAgentArtifactTabKind } from "../shared/state/workbenchWindowMode";
+import { loadSaveAllNotice as loadSaveAllNoticeModule } from "../features/files";
 
 const loadSettingsSurface = () =>
   import("./SettingsSurface").then((m) => ({ default: m.SettingsSurface }));
 const loadSaveAllNotice = () =>
-  import("../features/files/SaveAllNotice").then((m) => ({
+  loadSaveAllNoticeModule().then((m) => ({
     default: m.SaveAllNotice,
   }));
 const loadEditorReview = () => import("./chrome/editorReviewLazy");
@@ -27,15 +37,11 @@ export function ActiveEditorCanvas({
 }: {
   onOpenAgent: () => void;
 }) {
-  const tabs = useWorkbenchStore((s) => s.tabs);
-  const activeTabId = useWorkbenchStore((s) => s.activeTabId);
-  const repoErr = useWorkbenchStore((s) => s.repositoryMutationError);
-  const scOpen = useWorkbenchStore(
-    (s) => s.sidebarOpen && s.sidebarView === "sourceControl",
-  );
-  const saveAllFailed = useWorkbenchStore(
-    (s) => !!s.saveAllReport && s.saveAllReport.projectId === s.project?.id,
-  );
+  const tabs = useWorkbenchTabs();
+  const activeTabId = useActiveTabId();
+  const repoErr = useRepositoryMutationError();
+  const scOpen = useSourceControlSidebarOpen();
+  const saveAllFailed = useSaveAllFailedForCurrentProject();
   const [reviewActive, setReviewActive] = useState(
     () =>
       typeof document !== "undefined" &&
@@ -99,8 +105,7 @@ export function ActiveEditorCanvas({
           message="Source Control has a problem with this file."
           action={{
             label: "Show in Source Control",
-            onClick: () =>
-              useWorkbenchStore.getState().setSidebarView("sourceControl"),
+            onClick: () => dispatchSetSidebarView("sourceControl"),
           }}
         />
       ) : null}
