@@ -99,6 +99,14 @@ export function AgentTaskHeader({
     onOutside: dismissPending,
   });
   const overviewChatId = tab?.id ?? "";
+  useEffect(() => {
+    let off: (() => void) | undefined;
+    void import("../../shared/state/overviewStore").then(
+      (m) =>
+        (off = m.attachOverviewHeader(overviewChatId, draft, setResourcesOpen)),
+    );
+    return () => off?.();
+  }, [overviewChatId, draft]);
   const projectId = project?.id;
   const valid = (page: AcpChatPage | null) =>
     page &&
@@ -169,8 +177,8 @@ export function AgentTaskHeader({
         aria-controls={resourcesId}
         aria-haspopup="dialog"
         aria-expanded={resourcesOpen}
-        title="Overview"
-        onClick={() => setResourcesOpen((o) => !o)}
+        title="Overview (Ctrl+Alt+O)"
+        onClick={() => setResourcesOpen((v) => !v)}
       >
         {status.hasPlan ? (
           <AgentTaskResourcesPart
@@ -198,6 +206,7 @@ export function AgentTaskHeader({
           showAllSources={showAllSources}
           onToggleSources={() => setShowAllSources((v) => !v)}
           onDismiss={() => setResourcesOpen(false)}
+          docked={!split}
         />
       ) : null}
     </div>

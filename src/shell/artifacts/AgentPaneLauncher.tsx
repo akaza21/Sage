@@ -43,6 +43,7 @@ import { loadSubagentSurface } from "./AgentPaneViewCanvas";
 import { projectTaskResources } from "../agent/taskResourceProjection";
 import {
   ChatArtifactsSection,
+  CollapsibleOverviewSection,
   overviewHeading,
   overviewRowButton,
 } from "../agent/ChatOverviewSections";
@@ -91,11 +92,18 @@ export function AgentOverviewEntries({
   chatId,
   onDone,
   focusReturn,
+  sectionVisibility,
+  backgroundTasksSlot,
   renderSections,
 }: {
   chatId: string;
   onDone: () => void;
   focusReturn?: RefObject<HTMLButtonElement | null>;
+  sectionVisibility?: {
+    subagents?: boolean;
+    backgroundTasks?: boolean;
+  };
+  backgroundTasksSlot?: ReactNode;
   renderSections?: (ctx: OverviewRenderContext) => [ReactNode, ReactNode];
 }) {
   const { page, validPage, project } = useOverviewPage(chatId);
@@ -134,9 +142,11 @@ export function AgentOverviewEntries({
     launch,
   };
   const [body, footer] = renderSections?.(ctx) ?? [null, null];
+  const showSubagents = sectionVisibility?.subagents !== false;
+  const showBgTasks = sectionVisibility?.backgroundTasks !== false;
   return (
     <>
-      {chatId && projectId ? (
+      {showSubagents && chatId && projectId ? (
         <DelegatedPart
           part="OverviewSubthreadsSection"
           projectId={projectId}
@@ -144,7 +154,7 @@ export function AgentOverviewEntries({
           onDone={onDone}
         />
       ) : null}
-      {recentAgents.length > 0 ? (
+      {showSubagents && recentAgents.length > 0 ? (
         <SubagentPart
           part="AgentTaskSubagentSummary"
           fallback={overviewHeading("Subagents", recentAgents.length)}
@@ -153,21 +163,28 @@ export function AgentOverviewEntries({
           onSelect={() => finish(() => focusReturn?.current?.focus())}
         />
       ) : null}
-      {taskCount > 0 && validPage && page?.sessionSurface ? (
-        <section aria-label="Background tasks">
-          {overviewHeading("Background tasks", taskCount)}
-          <NoticePart
-            part="ConversationView"
-            view="BackgroundProcesses"
-            surface={page.sessionSurface}
-            chatId={chatId}
-          />
-        </section>
-      ) : null}
+      {showBgTasks && validPage
+        ? (backgroundTasksSlot ??
+          (taskCount > 0 && page?.sessionSurface ? (
+            <CollapsibleOverviewSection
+              label="Background tasks"
+              count={taskCount}
+            >
+              <NoticePart
+                part="ConversationView"
+                view="BackgroundProcesses"
+                surface={page.sessionSurface}
+                chatId={chatId}
+              />
+            </CollapsibleOverviewSection>
+          ) : null))
+        : null}
       {body}
       {activeBgChats.length > 0 ? (
-        <section aria-label="Active background chats">
-          {overviewHeading("Active background chats", activeBgChats.length)}
+        <CollapsibleOverviewSection
+          label="Active background chats"
+          count={activeBgChats.length}
+        >
           {activeBgChats.map((chat) =>
             overviewRowButton(
               chatDisplayTitle(chat.title),
@@ -184,7 +201,7 @@ export function AgentOverviewEntries({
               },
             ),
           )}
-        </section>
+        </CollapsibleOverviewSection>
       ) : null}
       {footer}
     </>

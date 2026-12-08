@@ -321,6 +321,7 @@ impl PiTranslator {
         let output = tool_text(value.get("result"))?;
         let exit_code = tool_exit_code(value.get("result"));
         let images = tool_images(value.get("result"))?;
+        let plan = super::plan::tool_end_plan(value);
         let state = self
             .live_turn()?
             .tools
@@ -341,6 +342,9 @@ impl PiTranslator {
                     output,
                     exit_code,
                 }];
+                if let Some(entries) = plan {
+                    outputs.push(AdapterOutput::Plan(entries));
+                }
                 outputs.extend(images);
                 Ok(outputs)
             }
@@ -393,29 +397,26 @@ pub(super) fn diagnostic_notice(
 }
 
 fn required_tool_id(value: &Value) -> Result<String, AdapterError> {
-    external_id(
-        value
-            .get("toolCallId")
-            .or_else(|| value.get("tool_call_id"))
-            .or_else(|| value.get("id")),
-    )?
-    .ok_or(AdapterError::Malformed)
+    let field = value
+        .get("toolCallId")
+        .or_else(|| value.get("tool_call_id"))
+        .or_else(|| value.get("id"));
+    external_id(field)?.ok_or(AdapterError::Malformed)
 }
 
 fn message_id(value: &Value) -> Result<Option<String>, AdapterError> {
-    external_id(
-        value
-            .get("message")
-            .and_then(|message| message.get("id"))
-            .or_else(|| value.get("messageId"))
-            .or_else(|| value.get("message_id")),
-    )
+    let field = value
+        .get("message")
+        .and_then(|m| m.get("id"))
+        .or_else(|| value.get("messageId"))
+        .or_else(|| value.get("message_id"));
+    external_id(field)
 }
 
 fn assistant_message(value: &Value) -> bool {
     value
         .get("message")
-        .and_then(|message| message.get("role"))
+        .and_then(|m| m.get("role"))
         .and_then(Value::as_str)
-        .is_none_or(|role| role == "assistant")
+        .is_none_or(|r| r == "assistant")
 }

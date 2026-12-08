@@ -35,6 +35,7 @@ import {
   openChatArtifactView,
 } from "../../transcript/chatArtifactLinks";
 import { useChatArtifacts } from "../../../../shared/state/chatArtifactsStore";
+import type { ChatPullRequest } from "../../../../services/overviewPreferences";
 import { MermaidFigureBoundary } from "./MermaidFigureBoundary";
 import { ChatCodeBlock } from "./ChatCodeBlock";
 import type { StreamRuns } from "./streamTail";
@@ -190,6 +191,27 @@ export function ChatMarkdown({
     })();
   };
   const chatId = fileReferenceOwner?.chatId;
+  const hasPrUrl = text.includes("github.com/") && text.includes("/pull/");
+  const [lookupPr, setLookupPr] = useState<
+    ((url: string) => ChatPullRequest | undefined) | null
+  >(null);
+  useEffect(() => {
+    if (!hasPrUrl) return;
+    let live = true;
+    let off: (() => void) | undefined;
+    void import("../../../../shared/state/overviewStore")
+      .then((m) => {
+        if (live)
+          off = m.subscribePrLookup((fn) => {
+            if (live) setLookupPr(() => fn);
+          });
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+      off?.();
+    };
+  }, [hasPrUrl]);
   const renderLink = (index: number) => {
     const rawLink = document.fileLinks[index];
     const linkAction = (label: string, onClick: () => void) => (
@@ -221,14 +243,20 @@ export function ChatMarkdown({
   };
   const renderWebLink = (href: string, children: ReactNode): ReactNode => {
     const url = admitHttpWebUrl(href);
+    const pr = url ? lookupPr?.(url) : undefined;
     return url ? (
       <button
         type="button"
-        className="markdown-web-link markdown-web-link--interactive"
-        title={url}
+        className={
+          pr
+            ? "chat-pr-pill"
+            : "markdown-web-link markdown-web-link--interactive"
+        }
+        data-state={pr?.state}
+        title={pr?.title ? `${pr.repo}#${pr.number}: ${pr.title}` : url}
         onClick={() => openPaneBrowser(url, chatId)}
       >
-        {children}
+        {pr ? `#${pr.number} ${pr.state}` : children}
       </button>
     ) : (
       <span className="markdown-web-link" title={href}>

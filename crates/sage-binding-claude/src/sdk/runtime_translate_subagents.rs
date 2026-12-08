@@ -93,6 +93,53 @@ impl SdkTranslator {
                     NormalizedPayload::Text { text: safe },
                 )?);
             }
+            BridgeChildEvent::Thought { key, item_id, text } => {
+                if !self.children.children.contains_key(&key) {
+                    return Ok(());
+                }
+                let mut stream = ReplyStream::new(&text);
+                let shown = stream.finished();
+                let safe =
+                    SafeText::new("thought", shown).map_err(|_| AdapterRuntimeError::Frame)?;
+                out.push(child_live(
+                    &key,
+                    &item_id,
+                    None,
+                    ItemLifecycle::Completed,
+                    None,
+                    NormalizedPayload::ThoughtSummary { summary: safe },
+                )?);
+            }
+            BridgeChildEvent::ToolProgress { key, id, progress } => {
+                let Some(row) = self.children.children.get(&key) else {
+                    return Ok(());
+                };
+                let Some(tool) = row.tools.get(&id) else {
+                    return Ok(());
+                };
+                let progress = SafeText::new("toolProgress", progress.as_str())
+                    .ok()
+                    .map(Box::new);
+                out.push(child_live(
+                    &key,
+                    &id,
+                    None,
+                    ItemLifecycle::Streaming,
+                    Some(ToolState::InProgress),
+                    NormalizedPayload::ToolCall {
+                        category: tool.category,
+                        label: tool.label.clone(),
+                        input_summary: tool.input_summary.clone(),
+                        output_summary: None,
+                        locations: tool.locations.clone(),
+                        command_activity: Default::default(),
+                        execution: ToolExecution {
+                            progress,
+                            ..ToolExecution::default()
+                        },
+                    },
+                )?);
+            }
             BridgeChildEvent::ToolStart {
                 key,
                 id,

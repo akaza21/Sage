@@ -7,6 +7,7 @@ mod initialization;
 mod lifecycle;
 pub(crate) mod payload;
 mod pending;
+pub(crate) mod plan;
 mod responses;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};

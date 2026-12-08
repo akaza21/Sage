@@ -66,6 +66,14 @@ impl PiRuntime {
                     self.translator.mark_injected_user_message(digest);
                 }
             }
+            "sage.pi.plan.v1" => {
+                if let Some(entries) = crate::translator::plan::parse_bridge_plan(value)
+                    && self.active_turn.is_some()
+                {
+                    let event = self.plan_item(entries)?;
+                    return AdapterBatch::new(vec![event], Vec::new());
+                }
+            }
             _ => {}
         }
         AdapterBatch::new(Vec::new(), Vec::new())

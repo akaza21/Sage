@@ -127,6 +127,7 @@ impl PiRuntime {
     ) -> Result<(Option<AdapterEvent>, Option<AdapterEgress>), AdapterRuntimeError> {
         let pair = match output {
             AdapterOutput::Message(payload) => (Some(self.message_item(payload)?), None),
+            AdapterOutput::Plan(entries) => (Some(self.plan_item(entries)?), None),
             AdapterOutput::ConfigurationChanged => {
                 self.configuration_dirty = true;
                 self.configuration_models_pending = false;

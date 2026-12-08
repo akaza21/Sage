@@ -1,5 +1,11 @@
 import { useState, type ReactNode } from "react";
-import { FileText, FileDiff, Globe2 } from "../../ui/leanIcons";
+import {
+  ChevronDown,
+  ChevronRight,
+  FileText,
+  FileDiff,
+  Globe2,
+} from "../../ui/leanIcons";
 import { Workflow } from "../../ui/leanIconNodesLazy";
 
 import type { AcpChatPage } from "../../domain/acp/acpProjection";
@@ -21,6 +27,39 @@ export const overviewHeading = (text: string, count?: number) => (
     {count !== undefined ? countBadge(count) : null}
   </strong>
 );
+
+export function CollapsibleOverviewSection({
+  label,
+  count,
+  className,
+  children,
+}: {
+  label: string;
+  count?: number;
+  className?: string;
+  children: ReactNode;
+}) {
+  const [collapsed, setCollapsed] = useState(false);
+  return (
+    <section aria-label={label} className={className}>
+      <button
+        type="button"
+        className="agent-overview__section-toggle"
+        aria-expanded={!collapsed}
+        onClick={() => setCollapsed((v) => !v)}
+      >
+        {collapsed ? (
+          <ChevronRight size={13} aria-hidden="true" />
+        ) : (
+          <ChevronDown size={13} aria-hidden="true" />
+        )}
+        <span>{label}</span>
+        {count !== undefined ? countBadge(count) : null}
+      </button>
+      {!collapsed ? children : null}
+    </section>
+  );
+}
 
 function diffStatsNode(a: number | null, d: number | null) {
   if (a === null && d === null) return null;
@@ -111,8 +150,7 @@ export function ChatArtifactsSection({
       ? artifacts
       : artifacts.slice(0, maxCollapsed);
   return (
-    <section aria-label="Artifacts">
-      {overviewHeading("Artifacts", artifacts.length)}
+    <CollapsibleOverviewSection label="Artifacts" count={artifacts.length}>
       {visible.map((a) => {
         const Icon =
           a.kind === "diagram"
@@ -152,7 +190,7 @@ export function ChatArtifactsSection({
           {onOpenAll || !expanded ? "See all" : "Show less"}
         </button>
       ) : null}
-    </section>
+    </CollapsibleOverviewSection>
   );
 }
 
@@ -178,8 +216,7 @@ export function ChatChangesSection({
   const count = Math.max(changes.length, totalCount);
   if (!count) return null;
   return (
-    <section aria-label="Changed files">
-      {overviewHeading("Changed files", count)}
+    <CollapsibleOverviewSection label="Changed files" count={count}>
       {changes.slice(0, maxInline).map((c) =>
         overviewRowButton(
           c.label,
@@ -213,6 +250,6 @@ export function ChatChangesSection({
               : `View all ${count} changes`)}
         </button>
       ) : null}
-    </section>
+    </CollapsibleOverviewSection>
   );
 }

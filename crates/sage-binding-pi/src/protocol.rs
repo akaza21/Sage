@@ -257,6 +257,7 @@ pub(crate) enum AdapterOutput {
     CompactionCompleted(CompactionSummary),
     CompactionInterrupted,
     CompactionFailed,
+    Plan(Vec<sage_acp_protocol::intent::NormalizedPlanEntry>),
     ToolStarted {
         external_id: String,
         name: String,

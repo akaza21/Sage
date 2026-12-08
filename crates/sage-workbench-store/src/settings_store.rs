@@ -15,6 +15,8 @@ pub(crate) mod browser_download_folder;
 pub(crate) mod browser_preferences;
 pub(crate) mod browser_site_permissions;
 pub(crate) mod chat_access;
+pub(crate) mod chat_goals;
+pub(crate) mod chat_pull_requests;
 pub(crate) mod chat_read_marks;
 pub(crate) mod custom_acp_agents;
 mod draft_commands;
@@ -24,6 +26,7 @@ pub(crate) mod harness_overrides;
 mod harness_update_check;
 pub(crate) mod new_chat_defaults;
 pub(crate) mod notifications;
+pub(crate) mod overview_section_preferences;
 mod side_chat;
 mod starred_models;
 mod terminal_dock;
@@ -121,6 +124,9 @@ impl SettingsStore {
             draft_commands::migrate(&migration)?;
             starred_models::migrate(&migration)?;
             window_placement::migrate(&migration)?;
+            overview_section_preferences::migrate(&migration)?;
+            chat_goals::migrate(&migration)?;
+            chat_pull_requests::migrate(&migration)?;
             migration.commit().db()?;
         }
         Ok(Self(Arc::new(Mutex::new(connection))))

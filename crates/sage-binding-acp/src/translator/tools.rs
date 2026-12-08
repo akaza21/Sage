@@ -35,6 +35,9 @@ impl StandardAcpTranslator {
         resources: &impl ResourceMapper,
     ) -> Result<Vec<AdapterEvent>, TranslationError> {
         let id: ExternalId = RequiredText::new("toolCallId", string(update, "toolCallId")?)?;
+        if let Some(events) = self.try_focus_call(&id, update)? {
+            return Ok(events);
+        }
         if let Some(events) = self.try_step_plan_call(&id, update)? {
             return Ok(events);
         }
@@ -148,6 +151,9 @@ impl StandardAcpTranslator {
         resources: &impl ResourceMapper,
     ) -> Result<Vec<AdapterEvent>, TranslationError> {
         let id: ExternalId = RequiredText::new("toolCallId", string(update, "toolCallId")?)?;
+        if let Some(events) = self.try_focus_update(&id, update)? {
+            return Ok(events);
+        }
         if let Some(events) = self.try_step_plan_update(&id, update)? {
             return Ok(events);
         }

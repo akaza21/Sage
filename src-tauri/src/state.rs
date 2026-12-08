@@ -237,6 +237,7 @@ impl AppState {
         let mcp_app = goal_app.clone();
         acp.set_goal_notice_sink(std::sync::Arc::new(move |notice| {
             use tauri::Emitter;
+            crate::commands::settings::overview::persist_goal_notice(&goal_app, &notice);
             let _ = goal_app.emit("acp-goal-changed-v1", notice);
         }));
         acp.set_mcp_notice_sink(std::sync::Arc::new(

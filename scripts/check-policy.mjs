@@ -95,6 +95,10 @@ const reviewedSpawnModules = new Map([
     "Validated HTTPS system browser opener on macOS and Linux",
   ],
   [
+    "crates/sage-acp-service/src/pull_requests.rs",
+    "Bounded fixed-argv gh pr view metadata cache",
+  ],
+  [
     "crates/sage-binding-claude/src/sdk/probe.rs",
     "Bounded Claude Code model probe",
   ],

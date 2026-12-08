@@ -11,8 +11,8 @@ import path from "node:path";
 export const curatedPackageResources = Object.freeze([
   Object.freeze({
     path: "../crates/sage-binding-pi/src/bridge/extension.mjs",
-    bytes: 13145,
-    sha256: "6f680922e0765d4ec3e91655c232b242af0c3559b8cc84bc2ba57c3d8c8e5216",
+    bytes: 16522,
+    sha256: "9d2375e0aaac22eb5ac5e599be5a7aad5f884fb3a12336426e70ac2cb52f7fc7",
   }),
 ]);
 

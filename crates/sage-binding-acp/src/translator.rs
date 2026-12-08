@@ -19,12 +19,14 @@ use super::{
 #[cfg(any(test, feature = "test-support"))]
 use sage_acp_core::decode_frame;
 
+mod async_activity;
 mod coalesce;
 mod collaboration;
 mod decode;
 mod diff_content;
 mod diff_records;
 mod error;
+mod focus;
 mod images;
 mod open_items;
 mod permission_text;
@@ -44,6 +46,7 @@ use decode::{
     object, optional_external_key, plan_event, stated_context_window, string, unsupported_event,
     usage_object,
 };
+pub(crate) use focus::focus_activity_event;
 mod events;
 pub use error::TranslationError;
 pub use events::AdapterEvent;
@@ -61,6 +64,7 @@ pub struct StandardAcpTranslator {
     external_session_id: ExternalId,
     tools: BTreeMap<String, ToolState>,
     structural: structural_tools::StructuralToolState,
+    async_activity: async_activity::AsyncActivityState,
     tool_categories: BTreeMap<String, ToolCategory>,
     tool_labels: BTreeMap<String, SafeText<512>>,
     tool_inputs: BTreeMap<String, SafeText<65536>>,
@@ -115,6 +119,7 @@ impl StandardAcpTranslator {
             external_session_id: RequiredText::new("externalSessionId", external_session_id)?,
             tools: BTreeMap::new(),
             structural: structural_tools::StructuralToolState::default(),
+            async_activity: async_activity::AsyncActivityState::default(),
             tool_categories: BTreeMap::new(),
             tool_labels: BTreeMap::new(),
             tool_inputs: BTreeMap::new(),
@@ -170,7 +175,7 @@ impl StandardAcpTranslator {
         frame: Value,
         resources: &impl ResourceMapper,
     ) -> Result<Vec<AdapterEvent>, TranslationError> {
-        if self.terminal.is_some() {
+        if self.terminal.is_some() && !async_activity::is_async_update(&frame) {
             return Ok(vec![AdapterEvent::IgnoredLate]);
         }
         let method = frame
@@ -209,6 +214,13 @@ impl StandardAcpTranslator {
             }
             Some(SessionUpdateKind::ToolCallUpdate) => self.tool_update(update, resources)?,
             Some(SessionUpdateKind::UsageUpdate) => vec![self.usage_update(update)],
+            Some(
+                update_kind @ (SessionUpdateKind::AsyncTaskSpawned
+                | SessionUpdateKind::AsyncTaskProgress
+                | SessionUpdateKind::AsyncTaskStateUpdate
+                | SessionUpdateKind::SubagentSpawned
+                | SessionUpdateKind::SubagentStateUpdate),
+            ) => self.translate_async_update(update_kind, update)?,
             _ => match unmapped_update(self.profile, kind) {
                 UnmappedUpdate::Absorbed => vec![AdapterEvent::Absorbed],
                 UnmappedUpdate::Surfaced(reason) => vec![self.unsupported(kind, reason)?],
@@ -369,6 +381,7 @@ impl StandardAcpTranslator {
     fn clear_turn_items(&mut self) {
         self.tools.clear();
         self.structural.clear();
+        self.async_activity.clear_turn();
         self.tool_categories.clear();
         self.tool_labels.clear();
         self.tool_inputs.clear();

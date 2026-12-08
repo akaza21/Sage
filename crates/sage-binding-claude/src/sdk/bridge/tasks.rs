@@ -2,10 +2,10 @@ use std::collections::VecDeque;
 
 use serde_json::Value;
 
-use super::notices::{TASK_PREFIX, activity, clip};
+use super::notices::{TASK_PREFIX, activity, activity_with_command, clip};
 use super::{Inbound, SdkBridge};
 use sage_acp_protocol::intent::session_event::{
-    SESSION_ACTIVITY_LABEL_BYTES, SessionActivityState,
+    SESSION_ACTIVITY_COMMAND_LINE_BYTES, SESSION_ACTIVITY_LABEL_BYTES, SessionActivityState,
 };
 
 const BACKGROUND_TASK: &str = "backgroundTask";
@@ -19,6 +19,7 @@ struct Task {
     background: bool,
     subagent: bool,
     label: Option<String>,
+    command_line: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -59,6 +60,7 @@ impl Tasks {
                     background: flag != Some(false),
                     subagent: false,
                     label: None,
+                    command_line: None,
                 });
                 self.seen.len() - 1
             }
@@ -68,6 +70,9 @@ impl Tasks {
         task.subagent |= text("subagent_type").is_some();
         if let Some(description) = text("description") {
             task.label = Some(clip(description, SESSION_ACTIVITY_LABEL_BYTES));
+        }
+        if let Some(command) = text("command").or_else(|| text("cmd")) {
+            task.command_line = Some(clip(command, SESSION_ACTIVITY_COMMAND_LINE_BYTES));
         }
         let task = if last {
             self.seen.remove(index)?
@@ -126,7 +131,15 @@ impl SdkBridge {
                 sage_acp_core::OutputSource::File { path, identity },
             );
         }
-        activity(inbound, &id, kind, label, state, progress.as_deref());
+        activity_with_command(
+            inbound,
+            &id,
+            kind,
+            label,
+            state,
+            progress.as_deref(),
+            task.command_line.as_deref(),
+        );
     }
 
     pub(super) fn run_started(&mut self, own: bool, inbound: &mut Inbound) {

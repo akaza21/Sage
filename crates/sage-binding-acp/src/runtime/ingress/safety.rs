@@ -70,22 +70,47 @@ impl StandardAcpRuntime {
             if value["params"]["sessionId"].as_str() != Some(active.external_id.as_str()) {
                 return Err(AdapterRuntimeError::Frame);
             }
-            let event = match value["params"]["update"].get("title") {
-                None => None,
-                Some(Value::Null) => Some(sage_acp_core::harness_title_cleared()),
-                Some(Value::String(title)) => sage_acp_core::harness_title_event(title),
+            let mut batch_events = Vec::new();
+            match value["params"]["update"].get("title") {
+                None => {}
+                Some(Value::Null) => batch_events.push(SharedEvent::Session {
+                    id: self.session_identity(active.external_id.clone()),
+                    event: sage_acp_core::harness_title_cleared(),
+                }),
+                Some(Value::String(title)) => {
+                    if let Some(event) = sage_acp_core::harness_title_event(title) {
+                        batch_events.push(SharedEvent::Session {
+                            id: self.session_identity(active.external_id.clone()),
+                            event,
+                        });
+                    }
+                }
                 Some(_) => return Err(AdapterRuntimeError::Frame),
-            };
-            return AdapterBatch::new(
-                vec![match event {
-                    Some(event) => SharedEvent::Session {
-                        id: self.session_identity(active.external_id.clone()),
-                        event,
-                    },
-                    None => SharedEvent::Absorbed,
-                }],
-                Vec::new(),
-            );
+            }
+            if let Some(focus) = value["params"]["update"]
+                .get("focus")
+                .or_else(|| value["params"]["update"].get("status"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+                && let Ok(events) = super::super::super::translator::focus_activity_event(
+                    focus,
+                    sage_acp_protocol::intent::session_event::SessionActivityState::Running,
+                )
+            {
+                for event in events {
+                    if let StandardEvent::Session(session_event) = event {
+                        batch_events.push(SharedEvent::Session {
+                            id: self.session_identity(active.external_id.clone()),
+                            event: session_event,
+                        });
+                    }
+                }
+            }
+            if batch_events.is_empty() {
+                batch_events.push(SharedEvent::Absorbed);
+            }
+            return AdapterBatch::new(batch_events, Vec::new());
         }
         if let Some(active) = self.active.as_mut()
             && sage_acp_core::update_commands(

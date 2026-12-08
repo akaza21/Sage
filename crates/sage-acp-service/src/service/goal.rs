@@ -91,6 +91,11 @@ impl AcpService {
         }
     }
 
+    pub fn goal_snapshot_for_owner(&self, owner: &RuntimeOwner) -> Option<GoalState> {
+        self.lane_for(owner)
+            .and_then(|lane| lane.runtime.goal.snapshot(owner))
+    }
+
     pub(super) fn compose_goal(&self, page: &mut AcpChatPage) {
         page.goal = GoalState::Unsupported;
         let Some(session) = page

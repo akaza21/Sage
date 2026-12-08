@@ -53,7 +53,7 @@ export function ImportSessionDialog() {
       .catch((reason: unknown) => {
         if (live.current)
           setError(
-            `${errorMessage(reason)} Sessions are listed through a running Codex chat in this project.`,
+            `${errorMessage(reason)} Sessions are listed through a running harness chat in this project.`,
           );
       })
       .finally(() => live.current && setBusy(false));
@@ -75,7 +75,7 @@ export function ImportSessionDialog() {
         onClose();
       }}
     >
-      <h2 id={title}>Open a Codex CLI session</h2>
+      <h2 id={title}>Open a CLI session</h2>
       <div aria-busy={busy}>
         {sessions.map((session) => (
           <button
@@ -113,7 +113,7 @@ export function ImportSessionDialog() {
         ) : null}
       </div>
       {!busy && !error && sessions.length === 0 ? (
-        <p>No Codex CLI sessions for this project.</p>
+        <p>No importable CLI sessions for this project.</p>
       ) : null}
       {error ? <p role="alert">{error}</p> : null}
     </ModalDialog>

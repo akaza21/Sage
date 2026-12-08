@@ -1574,6 +1574,7 @@ fn a_running_background_task_on_the_surface_keeps_an_idle_runtime_until_it_ends(
                     .unwrap(),
                 state,
                 progress: None,
+                command_line: None,
                 in_previous_turn: false,
                 stoppable: true,
             }),

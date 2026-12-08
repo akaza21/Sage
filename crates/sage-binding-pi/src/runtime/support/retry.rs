@@ -45,6 +45,7 @@ impl PiRuntime {
                 progress: (!progress.is_empty())
                     .then(|| text("activityProgress", progress))
                     .transpose()?,
+                command_line: None,
                 in_previous_turn: false,
                 stoppable: state == SessionActivityState::Running,
             })),

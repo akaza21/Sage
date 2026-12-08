@@ -156,6 +156,7 @@ mod tests {
                     label: RequiredText::new("label", "npm run dev").unwrap(),
                     state,
                     progress: None,
+                    command_line: None,
                     in_previous_turn: false,
                     stoppable,
                 }),

@@ -268,7 +268,8 @@ fn observed_event(event: &AdapterEvent) -> Option<Value> {
         | AdapterEvent::UsageLimit(_)
         | AdapterEvent::ChildThreadItem { .. }
         | AdapterEvent::ChildLiveItem { .. }
-        | AdapterEvent::ChildTurnStatus { .. } => None,
+        | AdapterEvent::ChildTurnStatus { .. }
+        | AdapterEvent::Session(_) => None,
     }
 }
 
