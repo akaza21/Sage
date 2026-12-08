@@ -30,13 +30,15 @@ pub(crate) use bounds::{admit_capture_pixels, admit_screenshot};
 pub(crate) use contract::dispatch_json;
 pub use contract::{
     BrowserAction, BrowserCapability, BrowserCommand, BrowserFailure, BrowserRequest,
-    BrowserResponse, BrowserResult, BrowserScope, ElementHandle, FillSecret, SnapshotNode,
-    WaitCondition, dispatch,
+    BrowserResponse, BrowserResult, BrowserScope, ConsoleEntry, ElementHandle, FillSecret,
+    NetworkEntry, SnapshotNode, ViewportRegion, WaitCondition, dispatch,
 };
-pub(crate) use contract::{
-    ConsoleEntry, NetworkEntry, ViewportRegion, validate_request, validate_result,
+pub(crate) use contract::{validate_request, validate_result};
+pub use error::{
+    AttachmentError, BrowsingHistoryError, DeviceAdmitError, DownloadError, ElementError,
+    NavigationError, PageCaptureError, PopupSettleError, SitePermissionError,
+    SitePermissionStoreError, TeardownError,
 };
-pub use error::{AttachmentError, DownloadError, PopupSettleError, SitePermissionStoreError};
 pub use pinned_error::PinnedAppCallError;
 pub use redact::redact_console;
 pub(crate) use redact::{redact_url, safe_page_text};
@@ -59,19 +61,18 @@ pub use attachment::control::AgentControl;
 #[cfg(windows)]
 pub use attachment::developer::command::DeveloperCommand;
 pub use attachment::popup::AgentAction;
-pub use attachment::resources::DiagnosticScope;
 #[cfg(windows)]
 pub use attachment::resources::developer::DeveloperScope;
+pub use attachment::resources::{DiagnosticOperation, DiagnosticScope};
 pub use attachment::types::MAX_AGENT_TABS_PER_SESSION;
-pub use attachment::{AttachmentLease, BrowserAttachments};
+pub use attachment::{AgentSweepClaim, AttachmentLease, BrowserAttachments};
 pub use browsing_history::{BrowsingHistory, FILE_NAME as BROWSING_HISTORY_FILE_NAME};
-pub use developer::screenshot::ScreenshotCapture;
+pub use developer::screenshot::{CaptureClip, ScreenshotCapture};
 pub use developer::switch::{switch_generation, switch_is_current, with_switch_change};
 pub use developer::{
     CdpAuditEntry, CdpAuditOutcome, DeveloperModePolicy, allowed_methods, release_params,
     releases_on_completion,
 };
-#[cfg(any(not(windows), windows))]
 pub use device::UNAVAILABLE_REASON;
 #[cfg(any(windows, test, unix))]
 pub use device::emulation::{Left, apply_with};
@@ -80,7 +81,7 @@ pub use device::{
     admit as admit_device, held_after as device_held_after,
     unavailable_reason as device_unavailable_reason,
 };
-pub use devtools::capability::DevtoolsCapability;
+pub use devtools::capability::{DevtoolsCapability, DevtoolsPort, PageSnapshot};
 #[cfg(any(test, feature = "test-support"))]
 pub use devtools::cdp_lane;
 pub use devtools::cdp_port::evaluate::Serializer;
@@ -95,9 +96,11 @@ pub use devtools::cdp_port::page_context::{CapturedPageContext, capture_page_con
 pub use devtools::cdp_port::select::{PickedNode, inspected_node};
 pub use devtools::cdp_port::{CdpPort, release_developer_objects};
 pub use devtools::diagnostics::DiagnosticRings;
-pub use devtools::events::{Subscription, SubscriptionTable, ingest as ingest_cdp_event};
+pub use devtools::events::{
+    Subscription, SubscriptionLease, SubscriptionTable, ingest as ingest_cdp_event,
+};
 pub use devtools::lanes::AttachmentLanes;
-pub use devtools::snapshot::DocumentStamp;
+pub use devtools::snapshot::{DocumentStamp, NativeNode};
 pub use devtools::transport::{
     CdpTransport, OopifSession, Settled as TransportSettled, admit_request as admit_cdp_request,
 };
@@ -119,6 +122,7 @@ pub use downloads::io::{
     Deadline as DownloadDeadline, Destination as DownloadDestination, Executor as DownloadExecutor,
     acquire as acquire_download_io, executor as download_executor,
 };
+pub use downloads::placeholder::Placeholder as DownloadPlaceholder;
 pub use downloads::reservation::Reservation;
 #[cfg(any(test, feature = "test-support"))]
 pub use downloads::worker::flush as flush_downloads;
@@ -130,12 +134,8 @@ pub use element::{
     redacted as redacted_element, render_prompt as render_element_prompt,
 };
 pub use favicon::MAX_FAVICON_BYTES;
-pub use history::{BrowserHistory, MAX_BROWSER_HISTORY};
-#[cfg(all(
-    windows,
-    all(windows, any(test, feature = "test-support"), debug_assertions),
-    all(any(test, feature = "test-support"), debug_assertions)
-))]
+pub use history::{BrowserHistory, HistoryFinish, MAX_BROWSER_HISTORY};
+#[cfg(all(windows, any(test, feature = "test-support"), debug_assertions))]
 pub use mcp::transport::windows::connect_for_test;
 #[cfg(windows)]
 pub use mcp::transport::windows::{BrowserMcpPipeHost, run_stdio_helper_if_requested};
@@ -153,12 +153,12 @@ pub use passwords::clipboard::windows::clear_due as clipboard_clear_due;
 #[cfg(windows)]
 pub use passwords::clipboard::windows::copy_concealed;
 pub use passwords::clipboard::{
-    CLEAR_AFTER as CLIPBOARD_CLEAR_AFTER, PendingClear as PendingClipboardClear,
+    CLEAR_AFTER as CLIPBOARD_CLEAR_AFTER, CopiedText, PendingClear as PendingClipboardClear,
     expire as expire_clipboard, report_failure as report_clipboard_failure,
 };
 pub use passwords::secret::Secret as PasswordSecret;
-pub use passwords::state::{PasswordsOverview, PasswordsState};
-pub use passwords::store::MergeCounts;
+pub use passwords::state::{ImportRun, PasswordsOverview, PasswordsState};
+pub use passwords::store::{CredentialPage, CredentialSummary, MergeCounts};
 pub use passwords::{VaultError, VaultResult};
 pub use pause::{HAND_BACK_WAIT, POLL as PAUSE_POLL, PauseSignals, paused, run_with_pause};
 pub use permission::{

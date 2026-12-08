@@ -63,11 +63,9 @@ impl AcpService {
         project_root
             .revalidate()
             .map_err(|_| CodexSessionError::Intent)?;
-        let model_discovery = admitted.has_model_discovery().map_err(|error| {
-            CodexSessionError::Binding(
-                sage_binding_codex::CodexAdmissionUnavailable::from(error).into(),
-            )
-        })?;
+        let model_discovery = admitted
+            .has_model_discovery()
+            .map_err(CodexSessionError::Binding)?;
         if model_discovery {
             self.codex_discovery
                 .validate_session_model(
@@ -184,11 +182,9 @@ impl AcpService {
             .map_err(|_| CodexSessionError::Intent)?;
         let rewind_at = pending_cut(&self.database, &owner)?;
         let mode = activation_mode(session, native_root, model, rewind_at)?;
-        let ceiling = admitted.supported_capabilities().map_err(|error| {
-            CodexSessionError::Binding(
-                sage_binding_codex::CodexAdmissionUnavailable::from(error).into(),
-            )
-        })?;
+        let ceiling = admitted
+            .supported_capabilities()
+            .map_err(CodexSessionError::Binding)?;
         command.artifact_digest = identity.artifact_digest.to_owned();
         let intent = ActivationIntent {
             binding_digest: identity.binding_digest,

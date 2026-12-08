@@ -23,7 +23,7 @@ pub(crate) use ingress::decode_structure_with_catalog;
 pub use ingress::validate_structure;
 pub use request_digest::{request_payload_digest, request_value_digest};
 pub(crate) use writer::write_json_line_blocking;
-pub use writer::{FrameWriteOutcome, OutboundFrame, OutboundFrameClass};
+pub use writer::{FrameWriteError, FrameWriteOutcome, OutboundFrame, OutboundFrameClass};
 
 #[cfg(test)]
 mod tests;

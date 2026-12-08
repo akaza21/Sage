@@ -104,10 +104,10 @@ fn private_chat_session_uses_its_registered_folder_and_freezes_scope_before_a_tu
         };
         assert!(!native_root.starts_with(r"\\?\"));
         assert_eq!(
-            sage_project::authority_path_key(
+            sage_core::win32_path::authority_path_key(
                 &std::path::Path::new(native_root).canonicalize().unwrap(),
             ),
-            sage_project::authority_path_key(&folder.canonicalize().unwrap()),
+            sage_core::win32_path::authority_path_key(&folder.canonicalize().unwrap()),
         );
         assert!(
             service

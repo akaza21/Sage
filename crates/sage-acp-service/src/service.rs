@@ -62,7 +62,9 @@ pub(crate) use permission::tests::support::{
 };
 mod session;
 mod session_close;
-pub use permission::PermissionDecisionIntent;
+pub use chat_fork::ChatForkError;
+pub use native_read::NativeReadError;
+pub use permission::{PermissionDecisionIntent, PermissionDecisionResponse};
 pub(crate) mod catalog_capabilities;
 mod chat_fork;
 mod child_transcript;
@@ -104,6 +106,8 @@ mod test_hooks;
 #[cfg(windows)]
 pub use browser_mcp::session_state as browser_mcp_session_state;
 pub use host::{AcpHost, AcpHostError, HostFuture, McpListenerGuard};
+#[cfg(any(test, feature = "test-support"))]
+pub use test_hooks::PreparedActivationProbe;
 
 #[cfg(all(windows, feature = "fixture"))]
 pub use characterization::{
@@ -111,13 +115,13 @@ pub use characterization::{
     BINDING_ID as CHARACTERIZATION_BINDING_ID, CharacterizationArtifact, CharacterizationBinding,
     CharacterizationCase, CharacterizationError,
 };
-pub(crate) use codex_auth::CodexAuthManager;
-pub use codex_auth::{CodexAuthAction, PreparedCodexAuth};
+pub use codex_auth::{CodexAuthAction, CodexAuthManager, PreparedCodexAuth};
 mod codex_boundary;
 pub use codex_boundary::{
     CodexAdmissionRefusal, CodexApiKey, CodexAuthWindow, CodexDiscoveryWindow, CodexRunError,
+    CustomExecutableRefusal,
 };
-use codex_discovery::CodexDiscoveryManager;
+pub use codex_discovery::{CodexDiscoveryManager, PreparedCodexDiscovery};
 pub use codex_launch_failure::CodexLaunchSetupError;
 use configuration::ServiceConfiguration;
 pub use configuration::ServiceHostConfig;

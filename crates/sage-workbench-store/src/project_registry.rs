@@ -12,6 +12,7 @@ use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId, SageRootId};
 use sage_core::{
     error::{AppError, AppResult},
     time::now_millis,
+    win32_path::authority_path_key,
 };
 use sage_db::database::Database;
 use sage_domain::{
@@ -20,7 +21,7 @@ use sage_domain::{
 };
 use sage_project::{
     MAX_ROOTS_PER_PROJECT, ProjectRootAcquisitionError, ProjectRootAuthority, RootRecord,
-    authority_path_key, conservative_overlap_key, persisted_path_text,
+    conservative_overlap_key, persisted_path_text,
 };
 use sage_workspace::Workspace;
 use uuid::Uuid;

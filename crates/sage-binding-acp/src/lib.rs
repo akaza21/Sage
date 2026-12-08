@@ -30,10 +30,10 @@ mod tests;
 #[cfg(test)]
 mod tool_input_tests;
 
-pub use admission::AdmittedStandardAcpBinding;
-pub(crate) use admission::{
-    StandardAcpAdmissionError, StandardAcpArtifact, StandardAcpArtifactProvenance,
-    StandardAcpCandidate, admit,
+pub(crate) use admission::admit;
+pub use admission::{
+    AdmittedStandardAcpBinding, StandardAcpAdmissionError, StandardAcpArtifact,
+    StandardAcpArtifactProvenance, StandardAcpCandidate, StandardAcpLaunchExtension,
 };
 pub use antigravity::{
     ANTIGRAVITY_BINDING_ID, AntigravityAdmissionUnavailable, AntigravityBindingRegistration,
@@ -44,22 +44,24 @@ pub use custom::{CUSTOM_ACP_POLICY_ID, CustomAcpRegistration, CustomAcpUnavailab
 #[cfg(any(test, feature = "test-support"))]
 pub use custom_executable::write_test_executable;
 pub use custom_executable::{ExecutableRefusal, check_custom_executable};
-pub use handshake::StandardAcpHandshake;
-pub(crate) use handshake::StandardAcpHandshakeError;
+pub use handshake::{StandardAcpHandshake, StandardAcpHandshakeError};
 pub(crate) use launch::AcpLaunchAuthority;
 #[cfg(test)]
 pub(crate) use opencode::candidate_from_global_npm_shim;
 pub use opencode::{
     OPENCODE_BINDING_ID, OpenCodeAdmissionUnavailable, OpenCodeBindingRegistration,
 };
-pub(crate) use profile::NpmPackageManifestRequirement;
 #[cfg(any(test, feature = "test-support"))]
 pub use profile::PROFILES;
-pub use profile::{StandardAcpProfile, profile_for};
+pub use profile::{
+    NpmPackageManifestRequirement, StandardAcpCapabilityCeiling, StandardAcpClientCapabilities,
+    StandardAcpLaunchPolicy, StandardAcpProfile, StandardAcpVersionShape, profile_for,
+};
 pub use runtime::{StandardAcpBindingSource, StandardAcpRuntimeFactory};
+pub use surface::UnmappedUpdate;
 pub use translator::{
-    AdapterEvent as StandardAcpEvent, StandardAcpTranslator,
-    TranslationError as StandardAcpTranslationError,
+    AdapterEvent as StandardAcpEvent, PromptTerminal, StandardAcpTranslator,
+    TranslationError as StandardAcpTranslationError, UsageLimitClassification,
 };
 
 #[cfg(any(test, feature = "test-support"))]

@@ -91,8 +91,10 @@ fn private_chat_fixture_answer_reaches_the_view_after_command_creates_its_worksp
         assert!(!cwd.starts_with(r"\\?\"), "session cwd: {cwd}");
         let folder = directory.join("chat-workspaces").join(&project.id);
         assert_eq!(
-            sage_project::authority_path_key(&std::path::Path::new(&cwd).canonicalize().unwrap()),
-            sage_project::authority_path_key(&folder.canonicalize().unwrap()),
+            sage_core::win32_path::authority_path_key(
+                &std::path::Path::new(&cwd).canonicalize().unwrap()
+            ),
+            sage_core::win32_path::authority_path_key(&folder.canonicalize().unwrap()),
         );
         state
             .acp

@@ -34,7 +34,7 @@ pub use capacity::{TreeCapacityLease, TreeCapacityPool};
 pub use identity::ProcessIdentityReceipt;
 #[cfg(windows)]
 pub use identity::SpawnTimingReceipt;
-pub use manifest::ManifestExpectation;
+pub use manifest::{ManifestExpectation, ManifestGuard};
 pub use platform::{
     LaunchFailure, LaunchRecovery, PlatformSupervisor, RunningTree, StdinEndpoint, StdoutEndpoint,
     TreeControl,
@@ -44,7 +44,8 @@ pub use supervisor::EntryPointKind;
 pub use supervisor::TreeExit;
 pub use supervisor::ZeroProcessToken;
 pub use supervisor::{
-    ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec, RequiredContainment,
+    ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec, ProcessDeadlines,
+    RequiredContainment, TreeLimits,
 };
 #[cfg(all(any(test, feature = "test-support"), windows))]
 struct FixtureLiveProcess {

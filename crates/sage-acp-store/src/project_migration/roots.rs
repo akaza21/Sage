@@ -3,10 +3,13 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use sage_core::error::{AppError, AppResult};
+use sage_core::{
+    error::{AppError, AppResult},
+    win32_path::authority_path_key,
+};
 
 use sage_domain::resource::ResourceRef;
-use sage_project::{authority_path_key, conservative_overlap_key, persisted_path_text};
+use sage_project::{conservative_overlap_key, persisted_path_text};
 use sage_workspace::{Workspace, validate_contract_path};
 
 #[derive(Default)]

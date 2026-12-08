@@ -1,6 +1,6 @@
 [package]
 name = "sage-workbench-store"
-description = "Durable workbench SQLite store: projects, workbench layout, chats, settings, editor recovery buffers, and cleanup."
+description = "Durable workbench SQLite store: projects, workbench layout, chats, settings, editor recovery buffers, browser history/credentials/pinned apps, image artifacts, and cleanup."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

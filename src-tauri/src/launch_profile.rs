@@ -524,8 +524,7 @@ mod tests {
         ));
         assert!(
             !registry
-                .codex()
-                .admit()
+                .resolve(registry.codex().binding_id())
                 .unwrap()
                 .has_model_discovery()
                 .unwrap()

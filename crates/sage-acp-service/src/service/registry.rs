@@ -23,7 +23,7 @@ mod pi_native;
 mod record;
 mod record_reason;
 mod record_root;
-pub use record_root::CodexRootAuthorityStore;
+pub use record_root::{BindingProjectRootError, CodexRootAuthorityStore, StandardAcpProjectRoots};
 mod shell_facade;
 pub use shell_facade::{
     canonical_access_binding_key, check_custom_acp_executable, known_commands,
@@ -31,9 +31,11 @@ pub use shell_facade::{
     requires_prompt_image_echo_fit, use_pi_bridge_profile_copy,
 };
 mod standard_acp;
-pub(crate) use record::AdmittedBindingRecord;
 use record::{Admission, AdmittedBinding, RootPolicy};
-pub use record::{BindingProjectRoot, BindingRecord};
+pub use record::{
+    AdmittedBindingRecord, BindingIdentity, BindingProjectRoot, BindingRecord, BoundBuild,
+    LaunchEffortChoice,
+};
 #[cfg(all(any(test, feature = "test-support"), windows))]
 mod test_support;
 #[cfg(all(any(test, feature = "test-support"), windows))]
@@ -65,7 +67,7 @@ pub(crate) struct WireIdentity {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum RegistryAdmissionUnavailable {
+pub(crate) enum RegistryAdmissionUnavailable {
     #[error(transparent)]
     Codex(CodexAdmissionUnavailable),
     #[error(transparent)]

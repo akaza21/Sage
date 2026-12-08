@@ -37,8 +37,7 @@ pub(super) use available_commands::is_available_commands_update;
 pub use coordinator_journal::{
     CoordinatorActivationHandoff, CoordinatorActivationJournal, CoordinatorShutdownHandoff,
 };
-pub use parts::IdleActivationParts;
-pub(crate) use parts::{RecoveryActivationParts, TeardownActivationParts};
+pub use parts::{IdleActivationParts, RecoveryActivationParts, TeardownActivationParts};
 use sage_acp_core::ActivationMode;
 pub(crate) use startup_step::ActivationStartupStep;
 

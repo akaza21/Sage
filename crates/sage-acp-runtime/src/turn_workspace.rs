@@ -41,7 +41,6 @@ pub use ledger::{
     forget_unprepared, load, publish_baseline_failure, remember, remember_pending,
     turn_workspace_changes,
 };
-pub use sage_acp_store::invalidate_active;
 #[cfg(test)]
 pub(crate) use sage_acp_store::settle_terminal;
 pub use terminal_capture::prepare_terminal;

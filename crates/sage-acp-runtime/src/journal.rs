@@ -19,7 +19,7 @@ mod ack;
 mod execution;
 mod workspace_capture;
 use ack::Acknowledgement;
-pub(super) use ack::JournalTicket;
+pub use ack::JournalTicket;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JournalLane {

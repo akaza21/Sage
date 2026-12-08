@@ -77,7 +77,7 @@ fn malformed() -> AppError {
     invalid("image data is corrupt or truncated; export it again as PNG or JPEG")
 }
 
-pub use sage_core::limits::byte_size;
+use sage_core::limits::byte_size;
 
 /// The form `bounds` admits, or a refusal that names its limit and its fix.
 pub fn normalize(

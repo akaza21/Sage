@@ -264,7 +264,8 @@ fn the_webview_mirrors_the_native_caps() {
 
 #[test]
 fn limit_messages_name_their_caps_in_the_webview_units() {
-    let format_size = include_str!("../../../../../src/features/chat/composerPasteText.ts");
+    let format_size =
+        include_str!("../../../../../src/features/chat/composer/composerPasteText.ts");
     assert!(format_size.contains("Math.ceil(bytes / 1024)).toLocaleString(\"en-US\")} KB`"));
     let kb = |bytes: usize| format!("{} KB", bytes / 1024);
     assert_eq!(

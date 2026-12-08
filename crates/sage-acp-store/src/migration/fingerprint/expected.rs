@@ -349,46 +349,38 @@ fn expected_schema_connection(version: u32) -> AppResult<Connection> {
             .pragma_update(None, "user_version", undo_indexes)
             .db()?;
     }
+    use super::super as mig;
     for (migration_version, sql) in [
+        (mig::imported_history::VERSION, mig::imported_history::SQL),
         (
-            super::super::imported_history::VERSION,
-            super::super::imported_history::SQL,
+            mig::session_capabilities::VERSION,
+            mig::session_capabilities::SQL,
         ),
         (
-            super::super::session_capabilities::VERSION,
-            super::super::session_capabilities::SQL,
+            mig::child_thread_states::VERSION,
+            mig::child_thread_states::SQL,
+        ),
+        (mig::private_projects::VERSION, mig::private_projects::SQL),
+        (
+            mig::sign_in_evidence_indexes::VERSION,
+            mig::sign_in_evidence_indexes::SQL,
+        ),
+        (mig::agent_file_writes::VERSION, mig::agent_file_writes::SQL),
+        (
+            mig::catalog_capabilities::VERSION,
+            mig::catalog_capabilities::SQL,
         ),
         (
-            super::super::child_thread_states::VERSION,
-            super::super::child_thread_states::SQL,
+            mig::turn_usage_limit_reset::VERSION,
+            mig::turn_usage_limit_reset::SQL,
         ),
         (
-            super::super::private_projects::VERSION,
-            super::super::private_projects::SQL,
+            mig::delegation_and_limits::VERSION,
+            mig::delegation_and_limits::SQL,
         ),
         (
-            super::super::sign_in_evidence_indexes::VERSION,
-            super::super::sign_in_evidence_indexes::SQL,
-        ),
-        (
-            super::super::agent_file_writes::VERSION,
-            super::super::agent_file_writes::SQL,
-        ),
-        (
-            super::super::catalog_capabilities::VERSION,
-            super::super::catalog_capabilities::SQL,
-        ),
-        (
-            super::super::turn_usage_limit_reset::VERSION,
-            super::super::turn_usage_limit_reset::SQL,
-        ),
-        (
-            super::super::delegation_and_limits::VERSION,
-            super::super::delegation_and_limits::SQL,
-        ),
-        (
-            super::super::item_updated_index::VERSION,
-            super::super::item_updated_index::SQL,
+            mig::item_updated_index::VERSION,
+            mig::item_updated_index::SQL,
         ),
     ] {
         if version >= migration_version {

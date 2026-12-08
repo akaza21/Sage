@@ -16,9 +16,11 @@ mod transcript_quote;
 mod turn_undo;
 
 pub use attached_context::{
-    AttachedContext, AttachedContexts, DiffLineCommentContext, DiffLineSide,
+    AttachedContext, AttachedContextError, AttachedContexts, BrowserElementRefusal,
+    BrowserPageContext, BrowserPageKind, DiffLineCommentContext, DiffLineCommentKind, DiffLineSide,
     admit_browser_elements, effective_prompt,
 };
+pub use attached_context_artifact::{ArtifactAnnotationContext, ArtifactAnnotationKind};
 pub use chat_queue::{ChatQueueStore, DurableQueuedPrompt, QueuedPromptStatus};
 pub use delegation::mcp::{
     AgentsMcpServer, AgentsOrchestrationPort, DelegationPortError, HarnessListing, MessageArgs,
@@ -29,7 +31,7 @@ pub use delegation::{
     AGENTS_MCP_BRIDGE_ARG, DELEGATED_SUBTHREADS_CHANGED_EVENT, DelegatedSubthreadsChangedV1,
     access_mode_wire, clamp_access_mode, parse_access_mode,
 };
-pub use error::BrowserTabQueryError;
+pub use error::{BrowserAttachmentError, BrowserTabQueryError, PickedImageError, PromptDraftError};
 pub use ipc::{
     ACP_CHILD_PROJECTION_CHANGED_EVENT, ACP_PROJECTION_CHANGED_EVENT, ACP_PROJECTION_DELTA_EVENT,
     AccountReadFailure, AcpCapacityResource, AcpConflictResource, AcpFileSnapshotResponse,
@@ -41,6 +43,8 @@ pub use ipc::{
     validate_session_intent, validate_steer_intent,
 };
 pub use prompt_mentions::{MentionRoot, mention_tokens, resolve as resolve_mentions};
+#[cfg(any(test, feature = "test-support"))]
+pub use service::PreparedActivationProbe;
 pub use service::background_terminals::{
     TerminalsError, absent_runtime as absent_terminal_runtime,
 };
@@ -51,7 +55,8 @@ pub use service::browser_attached::{
 #[cfg(windows)]
 pub use service::browser_mcp_session_state;
 pub use service::browser_permission::{
-    BrowserPermissionOwner, ServiceBrowserPermissionDecider, is_browser_request_kind,
+    BrowserPermissionDecisionResponse, BrowserPermissionOwner, ServiceBrowserPermissionDecider,
+    is_browser_request_kind,
 };
 pub use service::file_rewind::FileRewindPreview;
 pub use service::handoff_context::attach_harness_switch_context;
@@ -59,22 +64,25 @@ pub use service::project_roots::ProjectRoots;
 pub use service::prompt_files::draft::DraftOwner;
 pub use service::prompt_files::limits::{DISPATCH_OVER, IMAGE_OVER_COUNT};
 pub use service::prompt_files::picked_images::{
-    DraftImage, PreparedImage, for_draft as draft_picked_images, prepare as prepare_picked_images,
-    prepare_image, store as store_picked_images, store_image, unstore as unstore_picked_images,
+    DraftImage, PickedImage, PreparedImage, for_draft as draft_picked_images,
+    prepare as prepare_picked_images, prepare_image, store as store_picked_images, store_image,
+    unstore as unstore_picked_images,
 };
 pub use service::prompt_files::read::{Picked, read_picked};
 pub use service::prompt_files::{
-    PASTED_TEXT_NAME, RetryOrigin, Selection, StagedFiles, attachment, release_detached,
-    retry_origin,
+    FileStages, FileSummary, PASTED_TEXT_NAME, RetryOrigin, Selection, StagedFiles, attachment,
+    release_detached, retry_origin,
 };
 pub use service::registry::access::{
     governs_session_modes, lists_mode, offers_mode, session_mode_for_binding,
     starting_access_modes, turn_mode_for_binding,
 };
 pub use service::registry::{
-    AuthProvider, BindingProjectRoot, BindingRecord, BindingRegistry, CodexRootAuthorityStore,
-    ModelProvider, RegistryUnavailable, canonical_access_binding_key, check_custom_acp_executable,
-    known_commands, observe_codex_host_present, pi_bridge_checkout_root, prompt_image_bounds,
+    AdmittedBindingRecord, AuthProvider, BindingIdentity, BindingProjectRoot,
+    BindingProjectRootError, BindingRecord, BindingRegistry, BoundBuild, CodexRootAuthorityStore,
+    LaunchEffortChoice, ModelProvider, RegistryUnavailable, StandardAcpProjectRoots,
+    canonical_access_binding_key, check_custom_acp_executable, known_commands,
+    observe_codex_host_present, pi_bridge_checkout_root, prompt_image_bounds,
     requires_prompt_image_echo_fit, use_pi_bridge_profile_copy,
 };
 #[cfg(all(any(test, feature = "test-support"), windows))]
@@ -89,28 +97,36 @@ pub use service::renderer_recreation_orchestrator::{
 #[cfg(any(test, feature = "test-support"))]
 pub use service::renderer_recreation_orchestrator::{RendererReload, RendererReloadError};
 pub use service::renderer_recreation_packet::{
+    RendererRecreationFrontendPacket as AdmittedRendererRecreationFrontendPacket,
     RendererRecreationPacketAdmitError, admit_renderer_recreation_frontend_packet,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use service::standard_auth::terminal_args_for_test as standard_auth_terminal_args_for_test;
 pub use service::standard_auth::{
-    StandardAcpAuthFailure, StandardAcpAuthOutcome, execute_authenticate as execute_standard_auth,
+    StandardAcpAuthFailure, StandardAcpAuthOutcome, TerminalSignInLaunch,
+    execute_authenticate as execute_standard_auth,
 };
-pub use service::usage::ProviderUsageSummaryDto;
+pub use service::usage::{
+    HarnessQuotaDto, ProviderSpendDto, ProviderUsageSummaryDto, QuotaWindowDto, SpendTotalsDto,
+};
 pub use service::{
-    AcpHost, AcpHostError, AcpService, ChildTranscriptRead, ChildTranscriptReadError,
-    CodexAdmissionRefusal, CodexApiKey, CodexAuthAction, CodexAuthWindow, CodexDiscoveryWindow,
-    CodexLaunchSetupError, CodexRunError, CodexSessionError, HostFuture, ImportLister,
-    ImportedHistory, LIVE_RUNTIME_LANES, ListedSessions, McpListenerGuard,
-    PermissionDecisionIntent, PreparedCodexAuth, QueueError, RendererRecreationUsage,
-    ServiceHostConfig, SessionDispatchError, UndoneRelaunchError, explicit_close_deadline,
+    AcpHost, AcpHostError, AcpService, ChatForkError, ChildTranscriptRead,
+    ChildTranscriptReadError, CodexAdmissionRefusal, CodexApiKey, CodexAuthAction,
+    CodexAuthManager, CodexAuthWindow, CodexDiscoveryManager, CodexDiscoveryWindow,
+    CodexLaunchSetupError, CodexRunError, CodexSessionError, CustomExecutableRefusal, HostFuture,
+    ImportLister, ImportedHistory, LIVE_RUNTIME_LANES, ListedSessions, McpListenerGuard,
+    NativeReadError, PermissionDecisionIntent, PermissionDecisionResponse, PreparedCodexAuth,
+    PreparedCodexDiscovery, QueueError, RendererRecreationUsage, ServiceHostConfig,
+    SessionDispatchError, UndoneRelaunchError, explicit_close_deadline,
 };
 #[cfg(all(windows, feature = "fixture"))]
 pub use service::{
     CHARACTERIZATION_BINDING_DIGEST, CHARACTERIZATION_BINDING_ID, CharacterizationArtifact,
     CharacterizationBinding, CharacterizationCase, CharacterizationError,
 };
-pub use transcript_quote::validate_quote_sources;
+pub use transcript_quote::{
+    QuoteKind, QuoteSourceMismatch, TranscriptQuoteContext, validate_quote_sources,
+};
 
 #[cfg(test)]
 mod wire_contract;

@@ -174,8 +174,10 @@ pub(super) fn admit_base(path: &Path) -> AppResult<()> {
         .ok_or_else(|| AppError::InvalidRequest("missing private Chat profile".into()))?
         .canonicalize()?;
     let canonical = path.canonicalize()?;
-    if canonical.parent().map(sage_project::authority_path_key)
-        != Some(sage_project::authority_path_key(&parent))
+    if canonical
+        .parent()
+        .map(sage_core::win32_path::authority_path_key)
+        != Some(sage_core::win32_path::authority_path_key(&parent))
     {
         return Err(AppError::InvalidRequest(
             "private Chat storage escaped its profile".into(),
