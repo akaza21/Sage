@@ -60,8 +60,9 @@ export default function TerminalDockForWorkbench({
   // instances and scrollback survive without remounting; reparenting happens
   // via usePortalHost above.
   const [owners, setOwners] = useState<ModeOwners>({});
+  const mounted = Boolean(container);
   const currentOwner = owners[windowMode] ?? null;
-  if (visible && !currentOwner) {
+  if (visible && mounted && !currentOwner) {
     const next = selectedScope(windowMode, pinnedChatId);
     if (next) {
       setOwners((prev) =>
@@ -69,29 +70,30 @@ export default function TerminalDockForWorkbench({
       );
     }
   }
-  const hasAnyOwner = Boolean(owners.agent || owners.editor);
   useEffect(() => {
-    if (!hasAnyOwner) return;
+    if (!owners.agent && !owners.editor) return;
     return subscribeWorkbenchChanges(() => {
+      // Wait for a project transition to settle before deciding whether a mode's
+      // terminal scope is stale; transient projectTransitioning must not drop
+      // live Editor or Agent sessions.
+      if (readWorkbenchNavigationSnapshot().projectTransitioning) return;
+      let changed = false;
       let currentInvalidated = false;
-      setOwners((prev) => {
-        let changed = false;
-        const updated: ModeOwners = { ...prev };
-        for (const mode of ["agent", "editor"] as const) {
-          const entry = prev[mode];
-          if (!entry) continue;
-          const next = selectedScope(mode, pinnedChatId, entry[0].chatId);
-          if (!next || !forScope(next[0], entry[0]) || next[1] !== entry[1]) {
-            delete updated[mode];
-            changed = true;
-            if (mode === windowMode) currentInvalidated = true;
-          }
+      const updated: ModeOwners = { ...owners };
+      for (const mode of ["agent", "editor"] as const) {
+        const entry = owners[mode];
+        if (!entry) continue;
+        const next = selectedScope(mode, pinnedChatId, entry[0].chatId);
+        if (!next || !forScope(next[0], entry[0]) || next[1] !== entry[1]) {
+          delete updated[mode];
+          changed = true;
+          if (mode === windowMode) currentInvalidated = true;
         }
-        return changed ? updated : prev;
-      });
+      }
+      if (changed) setOwners(updated);
       if (currentInvalidated) setOpen(false);
     });
-  }, [hasAnyOwner, setOpen, pinnedChatId, windowMode]);
+  }, [owners, setOpen, pinnedChatId, windowMode]);
   const entries = (["agent", "editor"] as const)
     .map((mode) => [mode, owners[mode]] as const)
     .filter((entry): entry is readonly [WorkbenchWindowMode, ModeOwner] =>
@@ -101,11 +103,11 @@ export default function TerminalDockForWorkbench({
     <>
       {entries.map(([mode, [scope]]) => (
         <TerminalDockPanel
-          key={`${mode}:${scope.chatId ?? ""}`}
+          key={`${mode}:${scope.projectId}:${scope.projectGeneration}:${scope.chatId ?? ""}`}
           scope={scope}
           onClose={onClose}
           inert={inert || mode !== windowMode}
-          visible={visible && mode === windowMode}
+          visible={visible && mounted && mode === windowMode}
           open={open}
         />
       ))}

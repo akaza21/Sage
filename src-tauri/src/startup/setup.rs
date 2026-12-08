@@ -31,7 +31,9 @@ pub(super) fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::
     fs::create_dir_all(profile.durable_dir())?;
     let profile_lock = match ProfileLock::acquire(profile.durable_dir()) {
         Ok(lock) => lock,
-        Err(ProfileLockError::Held(_)) => startup_refusal::exit(Refusal::ProfileInUse, &profile),
+        Err(ProfileLockError::Held(_)) => {
+            startup_refusal::exit(app.handle(), Refusal::ProfileInUse, &profile)
+        }
         Err(error) => return Err(error.into()),
     };
     app.manage(profile_lock);
@@ -55,12 +57,22 @@ pub(super) fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::
     } = startup_prep::open_parallel_stores(&profile);
     let database = match database {
         Ok(database) => database,
-        Err(error @ AppError::NewerProfile { .. }) => {
-            startup_refusal::exit(Refusal::NewerProfile(error.to_string()), &profile)
-        }
+        Err(error @ AppError::NewerProfile { .. }) => startup_refusal::exit(
+            app.handle(),
+            Refusal::NewerProfile(error.to_string()),
+            &profile,
+        ),
         Err(error) => return Err(error.into()),
     };
-    let settings = settings?;
+    let settings = match settings {
+        Ok(settings) => settings,
+        Err(error @ AppError::NewerProfile { .. }) => startup_refusal::exit(
+            app.handle(),
+            Refusal::NewerProfile(error.to_string()),
+            &profile,
+        ),
+        Err(error) => return Err(error.into()),
+    };
     let seed_project_root = if profile.is_disposable() {
         profile.project_root().map(ToOwned::to_owned)
     } else {

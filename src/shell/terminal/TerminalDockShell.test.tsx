@@ -368,3 +368,98 @@ it("opens a workspace terminal in Editor mode even from Settings or with backgro
     useWorkbenchStore.setState(original, true);
   }
 });
+
+it("preserves Editor and Agent terminal sessions across container detach and transient projectTransitioning", async () => {
+  const original = useWorkbenchStore.getState();
+  const editorSlot = document.createElement("div");
+  const agentSlot = document.createElement("div");
+  document.body.append(editorSlot, agentSlot);
+  useWorkbenchStore.setState({
+    project: { id: "project-1", name: "Project", roots: [] },
+    projectGeneration: 2,
+    nativeTransitionEpoch: 4,
+    projectTransitioning: false,
+    activeTabId: "chat-1",
+    tabs: [chatTab("chat-1")],
+  });
+  const onClose = vi.fn();
+  const { rerender, unmount } = render(
+    <TerminalDockForWorkbench
+      visible
+      open
+      container={editorSlot}
+      pinnedChatId={null}
+      windowMode="editor"
+      setOpen={onClose}
+    />,
+  );
+  try {
+    expect(
+      await screen.findByText(`Active session ${session(1).sessionId}`),
+    ).toBeVisible();
+
+    // Switching Editor -> Agent while Agent's container is momentarily null
+    // and projectTransitioning flickers must neither drop the Editor session
+    // nor strand Agent's dock empty with a disabled "+" button.
+    rerender(
+      <TerminalDockForWorkbench
+        visible
+        open
+        container={null}
+        pinnedChatId={null}
+        windowMode="agent"
+        setOpen={onClose}
+      />,
+    );
+    useWorkbenchStore.setState({ projectTransitioning: true });
+    useWorkbenchStore.setState({ projectTransitioning: false });
+    rerender(
+      <TerminalDockForWorkbench
+        visible
+        open
+        container={agentSlot}
+        pinnedChatId="chat-1"
+        windowMode="agent"
+        setOpen={onClose}
+      />,
+    );
+    expect(
+      await screen.findByText(`Active session ${session(2).sessionId}`),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "New terminal" })).toBeEnabled();
+    expect(native.close).not.toHaveBeenCalled();
+
+    // Returning Agent -> Editor restores the original Editor session intact.
+    rerender(
+      <TerminalDockForWorkbench
+        visible
+        open
+        container={null}
+        pinnedChatId="chat-1"
+        windowMode="editor"
+        setOpen={onClose}
+      />,
+    );
+    rerender(
+      <TerminalDockForWorkbench
+        visible
+        open
+        container={editorSlot}
+        pinnedChatId="chat-1"
+        windowMode="editor"
+        setOpen={onClose}
+      />,
+    );
+    expect(
+      await screen.findByText(`Active session ${session(1).sessionId}`),
+    ).toBeVisible();
+    expect(native.create).toHaveBeenCalledTimes(2);
+    expect(native.close).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  } finally {
+    unmount();
+    editorSlot.remove();
+    agentSlot.remove();
+    useWorkbenchStore.setState(original, true);
+  }
+});

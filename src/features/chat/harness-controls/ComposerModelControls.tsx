@@ -61,7 +61,12 @@ function ComposerEffortControl({
   onLabel?: (label: string | null) => void;
 }) {
   const choice = selectedConfigChoice(props.option);
-  const label = choice ? capitalizeLabel(choice.name) : null;
+  const label = choice
+    ? choice.value.trim().toLowerCase() === "xhigh" ||
+      choice.name.trim().toLowerCase() === "xhigh"
+      ? "Extra"
+      : capitalizeLabel(choice.name)
+    : null;
   useLayoutEffect(() => {
     if (mode === "label") onLabel?.(label);
   }, [label, mode, onLabel]);

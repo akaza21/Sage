@@ -78,11 +78,11 @@ pub(crate) fn ending(
     clippy::print_stderr,
     reason = "a refused launch tells the terminal why before the process exits"
 )]
-pub(crate) fn exit(refusal: Refusal, profile: &LaunchProfile) -> ! {
+pub(crate) fn exit(app: &tauri::AppHandle, refusal: Refusal, profile: &LaunchProfile) -> ! {
     let ending = ending(&refusal, profile, crate::profile_handoff::ring);
     eprintln!("{}", ending.stderr);
     if let Some(text) = ending.dialog {
-        show_native(text);
+        show_native(app, text);
     }
     std::process::exit(ending.code)
 }
@@ -98,9 +98,11 @@ fn own_profile_hint() -> String {
 }
 
 #[cfg(windows)]
-fn show_native(message: &str) {
+fn show_native(_app: &tauri::AppHandle, message: &str) {
     use windows::{
-        Win32::UI::WindowsAndMessaging::{MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MessageBoxW},
+        Win32::UI::WindowsAndMessaging::{
+            MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MB_TOPMOST, MessageBoxW,
+        },
         core::HSTRING,
     };
 
@@ -111,13 +113,21 @@ fn show_native(message: &str) {
             None,
             &HSTRING::from(message),
             &HSTRING::from("Sage"),
-            MB_OK | MB_ICONWARNING | MB_SETFOREGROUND,
+            MB_OK | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST,
         );
     }
 }
 
 #[cfg(not(windows))]
-fn show_native(_message: &str) {}
+fn show_native(app: &tauri::AppHandle, message: &str) {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+
+    app.dialog()
+        .message(message)
+        .title("Sage")
+        .kind(MessageDialogKind::Warning)
+        .blocking_show();
+}
 
 #[cfg(test)]
 mod tests {

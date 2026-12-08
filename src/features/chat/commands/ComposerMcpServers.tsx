@@ -2,8 +2,7 @@ import {
   clearTerminalHandoffIfMatches,
   setTerminalHandoffState,
 } from "../state/lazySelectors";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { readProjectGeneration } from "../../../app/workbenchReads";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 
 import {
   mcpReconnectOffered,
@@ -15,6 +14,8 @@ import {
 import type { AcpUsageRequest } from "../../../domain/acp/acpUsage";
 import { errorMessage } from "../../../domain/errors";
 import { acpMcpDesktop } from "../../../services/acpMcpDesktop";
+import { AgentToolsContext } from "../../../shared/state/chatArtifactsStore";
+import { useTerminalDockStore } from "../../../shared/state/terminalDockStore";
 
 const CONNECTION: Record<McpConnection, string> = {
   notStarted: "Not started",
@@ -41,6 +42,7 @@ export function ComposerMcpServers({
   request: AcpUsageRequest | null;
 }) {
   const [load, setLoad] = useState<McpLoad>({ kind: "loading" });
+  const tools = useContext(AgentToolsContext);
   // The one call running: a read, the reload, or a server's sign-in. The
   // session takes one at a time, so nothing else starts meanwhile.
   const [busy, setBusy] = useState<string | null>("read");
@@ -208,36 +210,36 @@ export function ComposerMcpServers({
                 actions?.signIn ? (
                   serverAction(server, "signIn", "Sign in", "Opening…")
                 ) : (
-                  <span className="composer-command-panel__detail">
-                    Sign in to this server from a terminal.
-                    {request ? (
-                      <>
-                        {" "}
-                        <button
-                          type="button"
-                          className="pill-button pill-button--inline"
-                          onClick={() => {
-                            const handoff = {
-                              projectId: request.projectId,
-                              projectGeneration: String(
-                                readProjectGeneration(),
-                              ),
-                              chatId: request.chatId,
-                              run: (
-                                type: ((text: string) => Promise<void>) | null,
-                              ) => {
-                                clearTerminalHandoffIfMatches(handoff);
-                                void type?.("claude mcp");
-                              },
-                            };
-                            setTerminalHandoffState(handoff);
-                          }}
-                        >
-                          Open terminal
-                        </button>
-                      </>
-                    ) : null}
-                  </span>
+                  <>
+                    <span className="composer-command-panel__detail">
+                      Sign in to this server from a terminal.
+                    </span>
+                    <button
+                      type="button"
+                      className="button button--compact"
+                      onClick={() => {
+                        const handoff = {
+                          projectId: request.projectId,
+                          projectGeneration: request.projectGeneration,
+                          chatId: request.chatId,
+                          run: (
+                            type: ((text: string) => Promise<void>) | null,
+                          ) => {
+                            clearTerminalHandoffIfMatches(handoff);
+                            void type?.("claude mcp");
+                          },
+                        };
+                        setTerminalHandoffState(handoff);
+                        if (tools.terminalAvailable) {
+                          tools.launch("terminal", request.chatId);
+                        } else {
+                          useTerminalDockStore.getState().setVisible(true);
+                        }
+                      }}
+                    >
+                      Open terminal
+                    </button>
+                  </>
                 )
               ) : actions?.reconnect && mcpReconnectOffered(server) ? (
                 serverAction(server, "reconnect", "Reconnect", "Reconnecting…")

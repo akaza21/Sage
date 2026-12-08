@@ -60,6 +60,12 @@ export function moveHorizontalFocus(
   return t ?? null;
 }
 
+const effortChipLabel = (value: string, name = value) =>
+  value.trim().toLowerCase() === "xhigh" ||
+  name.trim().toLowerCase() === "xhigh"
+    ? "Extra"
+    : capitalizeLabel(name);
+
 export function UnifiedEffortSection({
   menu,
 }: {
@@ -98,7 +104,7 @@ export function UnifiedEffortSection({
     current =
       (onChange ? value : hit ? stored.effort : "") || DEFAULT_EFFORT_DRAFT;
     choices = [...new Set([DEFAULT_EFFORT_DRAFT, ...levels, current])].map(
-      (v) => ({ value: v, name: v === "xhigh" ? "Extra" : v }),
+      (v) => ({ value: v, name: v }),
     );
     pick = (effort) => {
       if (disabled || effort === current) return;
@@ -143,7 +149,7 @@ export function UnifiedEffortSection({
             className="composer-unified__effort-pill"
             onClick={() => pick(c.value)}
           >
-            {capitalizeLabel(c.name)}
+            {effortChipLabel(c.value, c.name)}
           </button>
         ))}
       </div>
