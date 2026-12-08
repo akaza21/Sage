@@ -143,7 +143,7 @@ pub(crate) async fn create_chat_inner(
                 &chat_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
             ),
             Some(target) => {
-                sage_workbench_store::require_user_move_target(&database.connection(), &target)?;
+                sage_workbench_store::require_user_move_target(&database, &target)?;
                 let layout = current_layout.ok_or_else(|| {
                     AppError::InvalidRequest(
                         "Project Chat creation requires a current layout".into(),

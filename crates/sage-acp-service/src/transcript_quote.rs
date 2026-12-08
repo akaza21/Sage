@@ -293,12 +293,12 @@ mod tests {
     }
 
     fn validate_quote_source(
-        connection: &rusqlite::Connection,
+        database: &sage_db::database::Database,
         project_id: &str,
         quote: &TranscriptQuoteContext,
     ) -> Result<(), QuoteSourceMismatch> {
         let payload = sage_acp_store::visible_text_item_payload(
-            connection,
+            database,
             project_id,
             &quote.source_turn_id,
             &quote.source_item_id,
@@ -309,6 +309,13 @@ mod tests {
 
     #[test]
     fn quote_sources_must_be_a_durable_assistant_answer_long_enough_for_the_range() {
+        #[derive(Debug)]
+        struct TestAnchor;
+        impl sage_db::database::PathAnchor for TestAnchor {
+            fn verify_path(&self, _: &std::path::Path) -> sage_core::error::AppResult<()> {
+                Ok(())
+            }
+        }
         let connection = rusqlite::Connection::open_in_memory().unwrap();
         connection
             .execute_batch(
@@ -348,14 +355,22 @@ mod tests {
                 )
                 .unwrap();
         }
+        let database = sage_db::database::Database::open(
+            std::path::Path::new(":memory:"),
+            connection,
+            TestAnchor,
+            sage_db::database::DatabaseOptions {
+                reader_busy_timeout: std::time::Duration::from_millis(250),
+                storage_limits: sage_db::physical_storage::StorageLimits::production(),
+            },
+        )
+        .unwrap();
         let quote = |item: &str, turn: &str, end: u64| -> TranscriptQuoteContext {
             serde_json::from_value(serde_json::json!({"kind":"transcriptQuote","ordinal":1,"sourceTurnId":turn,"sourceItemId":item,"text":"answer","startOffset":0,"endOffset":end})).unwrap()
         };
+        assert!(validate_quote_source(&database, "project", &quote("answer", "turn", 16)).is_ok());
         assert!(
-            validate_quote_source(&connection, "project", &quote("answer", "turn", 16)).is_ok()
-        );
-        assert!(
-            validate_quote_source(&connection, "project", &quote("legacy-answer", "turn", 16))
+            validate_quote_source(&database, "project", &quote("legacy-answer", "turn", 16))
                 .is_ok()
         );
         for (item, turn, end, project) in [
@@ -367,7 +382,7 @@ mod tests {
             ("undone-answer", "undone-turn", 5, "project"),
         ] {
             assert!(
-                validate_quote_source(&connection, project, &quote(item, turn, end)).is_err(),
+                validate_quote_source(&database, project, &quote(item, turn, end)).is_err(),
                 "{item} {turn} {end} {project}"
             );
         }

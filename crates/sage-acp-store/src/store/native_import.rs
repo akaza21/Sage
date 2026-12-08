@@ -4,6 +4,7 @@
 //! resumes it; the history read at import is kept beside that session.
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use sage_db::database::Database;
 
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId},
@@ -23,13 +24,14 @@ const ADMITS_IMPORT: &str = "json_extract(s.capabilities_json,'$.nativeSessionIm
 /// `pinned` names the runtime that listed earlier pages, which alone may
 /// read a session it listed; without it, the most recently active one.
 pub fn import_lister(
-    connection: &Connection,
+    database: &Database,
     project_id: &SageProjectId,
     pinned: Option<(&SageAgentSessionId, RuntimeEpoch)>,
 ) -> Result<Option<RuntimeOwner>, StoreError> {
     let (session, epoch) = pinned.unzip();
     let epoch = epoch.map(|epoch| epoch.get() as i64);
-    let row: Option<(String, String, i64)> = connection
+    let row: Option<(String, String, i64)> = database
+        .connection()
         .query_row(
             &format!(
                 "SELECT s.chat_id,s.id,e.runtime_epoch FROM chat_session_heads h
@@ -161,6 +163,15 @@ pub struct ImportedSession {
 }
 
 pub fn imported_session(
+    database: &Database,
+    project_id: &SageProjectId,
+    chat_id: &SageChatId,
+    with_history: bool,
+) -> Result<Option<ImportedSession>, StoreError> {
+    imported_session_in(&database.connection(), project_id, chat_id, with_history)
+}
+
+pub(super) fn imported_session_in(
     connection: &Connection,
     project_id: &SageProjectId,
     chat_id: &SageChatId,
@@ -188,9 +199,10 @@ pub fn imported_session(
 /// 100 a listing asks the harness to leave out. A page is still filtered
 /// by `held_threads`, since an import refuses any thread a session holds.
 pub fn imported_threads(
-    connection: &Connection,
+    database: &Database,
     project_id: &SageProjectId,
 ) -> Result<Vec<String>, StoreError> {
+    let connection = database.connection();
     let mut statement = connection.prepare(
         "SELECT s.external_session_id FROM acp_imported_histories i
          JOIN agent_sessions s ON s.id=i.session_id
@@ -207,12 +219,13 @@ pub const HELD_THREADS: &str = "SELECT external_session_id FROM agent_sessions
      WHERE project_id=?1 AND external_session_id IN (SELECT value FROM json_each(?2))";
 
 pub fn held_threads(
-    connection: &Connection,
+    database: &Database,
     project_id: &SageProjectId,
     threads: &[&str],
 ) -> Result<std::collections::HashSet<String>, StoreError> {
     let threads =
         serde_json::to_string(threads).map_err(|_| StoreError::Corrupt("listed threads"))?;
+    let connection = database.connection();
     let mut statement = connection.prepare_cached(HELD_THREADS)?;
     let held = statement
         .query_map(params![project_id.as_str(), threads], |row| row.get(0))?

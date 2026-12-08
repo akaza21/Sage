@@ -143,7 +143,7 @@ impl Fixture {
                 .then(|| "00000000-0000-4000-8000-000000000002".into()),
             now_millis: 50,
         };
-        record_turn_undone(&mut self.database.connection(), &command)
+        record_turn_undone(&self.database, &command)
     }
 
     pub fn page_turns(&self) -> Vec<String> {

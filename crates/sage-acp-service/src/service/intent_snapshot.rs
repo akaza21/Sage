@@ -12,12 +12,8 @@ pub(super) fn load_intent_snapshot(
     project_generation: ProjectGeneration,
     chat_id: SageChatId,
 ) -> Result<IntentSnapshot, StoreError> {
-    let row = chat_intent_snapshot_row(
-        &database.read_connection(),
-        project_id.as_str(),
-        chat_id.as_str(),
-    )?
-    .ok_or(StoreError::Conflict { resource: "chat" })?;
+    let row = chat_intent_snapshot_row(database, project_id.as_str(), chat_id.as_str())?
+        .ok_or(StoreError::Conflict { resource: "chat" })?;
     Ok(IntentSnapshot {
         project_id,
         project_generation,

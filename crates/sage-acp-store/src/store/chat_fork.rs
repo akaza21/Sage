@@ -3,6 +3,7 @@
 //! `chat_lineage` row in the same transaction that creates the fork Chat.
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use sage_db::database::Database;
 
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId},
@@ -34,6 +35,15 @@ pub fn is_temporary(connection: &Connection, chat_id: &str) -> rusqlite::Result<
 /// The offer selects arbitrary prompt targets or a legacy latest-turn fork.
 /// Both require an idle head; temporary side chats are never fork sources.
 pub fn fork_source(
+    database: &Database,
+    project_id: &SageProjectId,
+    chat_id: &SageChatId,
+    turn_id: &SageTurnId,
+) -> Result<ForkSource, StoreError> {
+    fork_source_in(&database.connection(), project_id, chat_id, turn_id)
+}
+
+pub(super) fn fork_source_in(
     connection: &Connection,
     project_id: &SageProjectId,
     chat_id: &SageChatId,
@@ -80,7 +90,7 @@ pub fn fork_source(
             resource: "forkCapability",
         });
     }
-    super::turn_undo::intent::ensure_settled(connection, project_id.as_str(), chat_id.as_str())?;
+    super::turn_undo::intent::ensure_settled_in(connection, project_id.as_str(), chat_id.as_str())?;
     let target = if rewind.fork_latest
         || rewind.targets == sage_acp_protocol::intent::RewindTargets::LatestTurn
     {
@@ -152,7 +162,7 @@ pub fn install_fork(
     external_session_id: &ExternalId,
     now_millis: i64,
 ) -> Result<SageAgentSessionId, StoreError> {
-    let current = fork_source(
+    let current = fork_source_in(
         transaction,
         &source.project_id,
         &source.chat_id,

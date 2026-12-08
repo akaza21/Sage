@@ -19,27 +19,14 @@ pub fn attach_harness_switch_context(
     if is_leading_slash_command(&prompt) {
         return prompt;
     }
-    let rows = {
-        let connection = database.connection();
-        let has_turns =
-            sage_acp_store::session_has_turns(&connection, project_id, chat_id, session_id)
-                .unwrap_or(true);
-        if has_turns
-            || sage_acp_store::session_switch_carry_context(
-                &connection,
-                project_id,
-                chat_id,
-                session_id,
-            )
+    let Some(rows) =
+        sage_acp_store::load_handoff_text_items(database, project_id, chat_id, session_id)
             .ok()
             .flatten()
-                != Some(1)
-        {
-            return prompt;
-        }
-        sage_acp_store::prior_session_text_items(&connection, project_id, chat_id, session_id)
+    else {
+        return prompt;
     };
-    let Some(preamble) = rows.ok().and_then(build_handoff_preamble) else {
+    let Some(preamble) = build_handoff_preamble(rows) else {
         return prompt;
     };
     let original = prompt.clone();

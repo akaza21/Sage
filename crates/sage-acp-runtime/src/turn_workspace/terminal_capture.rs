@@ -92,11 +92,8 @@ pub fn prepare_terminal(
                 &job,
                 deadline.saturating_duration_since(std::time::Instant::now()),
             )?;
-            let connection = database
-                .write_connection()
-                .map_err(|_| StoreError::Corrupt("workspace capture storage"))?;
             sage_acp_store::save_terminal_workspace_json(
-                &connection,
+                database,
                 &job.session,
                 &job.key,
                 &json,
@@ -115,36 +112,19 @@ fn pending_scoped(
     epoch: u64,
     turn: Option<&str>,
 ) -> Result<Vec<CaptureJob>, StoreError> {
-    let connection = database.connection();
-    if !sage_acp_store::has_active_turn_for_capture(
-        &connection,
-        project,
-        chat,
-        session,
-        epoch,
-        turn,
-    )? {
+    let Some((rows, scope_inputs)) = sage_acp_store::pending_workspace_captures_for_active_turn(
+        database, project, chat, session, epoch, turn,
+    )?
+    else {
         return Ok(Vec::new());
-    }
-    let mut jobs = jobs(
-        session,
-        sage_acp_store::pending_workspace_captures(&connection, session)?,
-    );
-    if let Some(turn_id) = turn {
-        let has_tools =
-            sage_acp_store::turn_has_tool_items(&connection, project, chat, session, turn_id)?;
-        if has_tools
-            && super::edit_scope::classify_edit_scope(sage_acp_store::turn_edit_scope_inputs(
-                &connection,
-                project,
-                chat,
-                session,
-                turn_id,
-            )?) == super::edit_scope::TurnUntrackedEditScope::None
-        {
-            for job in &mut jobs {
-                job.skip_capture = true;
-            }
+    };
+    let mut jobs = jobs(session, rows);
+    if let Some(inputs) = scope_inputs
+        && super::edit_scope::classify_edit_scope(inputs)
+            == super::edit_scope::TurnUntrackedEditScope::None
+    {
+        for job in &mut jobs {
+            job.skip_capture = true;
         }
     }
     Ok(jobs)
@@ -257,20 +237,11 @@ pub(crate) fn discard_rejected_staging(
 ) {
     if matches!(result,Err(error) if !matches!(error,StoreError::CommitUnknown))
         && let Some(database) = database
-        && let Ok(connection) = database.write_connection()
     {
-        for mutation in mutations {
-            if let Some((project, chat, session, epoch, turn)) = terminal_scope(mutation) {
-                sage_acp_store::discard_terminal_workspace_staging(
-                    &connection,
-                    project,
-                    chat,
-                    session,
-                    epoch,
-                    turn,
-                );
-            }
-        }
+        sage_acp_store::discard_terminal_workspace_staging_scopes(
+            database,
+            mutations.iter().filter_map(terminal_scope),
+        );
     }
 }
 

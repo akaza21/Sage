@@ -5,6 +5,7 @@ use rusqlite::{OptionalExtension, params};
 use sage_acp_protocol::{
     contract::ProjectionRevision, intent::CapabilitySnapshotV1, scheduler::RuntimeOwner,
 };
+use sage_db::database::Database;
 
 use super::{StoreError, facts};
 
@@ -24,11 +25,14 @@ fn merge_catalog_fields(stored: &mut CapabilitySnapshotV1, clamped: &CapabilityS
 }
 
 pub fn refresh_catalog_capabilities(
-    connection: &mut rusqlite::Connection,
+    database: &Database,
     owner: &RuntimeOwner,
     clamped: &CapabilitySnapshotV1,
     now_millis: i64,
 ) -> Result<CatalogRefresh, StoreError> {
+    let mut connection = database
+        .write_connection()
+        .map_err(|_| StoreError::Corrupt("catalog capabilities storage"))?;
     let (project, chat, session) = (
         owner.project_id.as_str(),
         owner.chat_id.as_str(),

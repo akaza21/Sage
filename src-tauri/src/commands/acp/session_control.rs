@@ -171,7 +171,7 @@ pub(crate) async fn control_acp_session(
         }
         ControlIntent::StopActivity { activity_key } => {
             let activity_id = sage_acp_store::session_activity_id(
-                &state.database.connection(),
+                &state.database,
                 request.project_id.as_str(),
                 request.chat_id.as_str(),
                 request.session_id.as_str(),

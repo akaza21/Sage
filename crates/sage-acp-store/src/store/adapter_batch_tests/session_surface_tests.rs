@@ -411,8 +411,9 @@ fn chat_view_merges_background_tasks_across_sessions_and_marks_prior_non_stoppab
         )
         .unwrap();
 
+    let database = crate::store::wrap_in_memory(fixture.connection);
     let merged = super::super::session_surface::chat_view(
-        &fixture.connection,
+        &database,
         fixture.owner.project_id.as_str(),
         fixture.owner.chat_id.as_str(),
         second_session,

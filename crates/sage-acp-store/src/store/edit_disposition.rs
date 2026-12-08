@@ -1,6 +1,7 @@
 //! Durable persistence for agent edit dispositions on turn snapshots.
 
 use rusqlite::{OptionalExtension, params};
+use sage_db::database::Database;
 
 use sage_acp_protocol::contract::{
     EntityRevision, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId,
@@ -26,10 +27,11 @@ pub enum AgentEditDispositionState {
 }
 
 pub fn record_agent_edit_disposition_in(
-    connection: &mut rusqlite::Connection,
+    database: &Database,
     disposition: &AgentEditDisposition,
     now_millis: i64,
 ) -> Result<(), StoreError> {
+    let mut connection = database.connection();
     let transaction = connection.transaction()?;
     let revision: i64 = transaction
         .query_row(
@@ -129,6 +131,7 @@ mod tests {
                 params![session.session_id.as_str(), revision.get() as i64],
             )
             .unwrap();
+        let database = crate::store::wrap_in_memory(connection);
         let disposition = AgentEditDisposition {
             project_id: SageProjectId::parse("project-one").unwrap(),
             chat_id: SageChatId::parse("chat-one").unwrap(),
@@ -143,13 +146,14 @@ mod tests {
         };
 
         assert!(matches!(
-            record_agent_edit_disposition_in(&mut connection, &stale, 2),
+            record_agent_edit_disposition_in(&database, &stale, 2),
             Err(StoreError::Conflict {
                 resource: "turnRevision"
             })
         ));
-        record_agent_edit_disposition_in(&mut connection, &disposition, 2).unwrap();
+        record_agent_edit_disposition_in(&database, &disposition, 2).unwrap();
 
+        let connection = database.connection();
         let fact: (String, String, i64) = connection
             .query_row(
                 "SELECT kind,payload_json,projection_revision FROM session_facts
@@ -171,8 +175,9 @@ mod tests {
                 .unwrap(),
             revision.get() as i64,
         );
+        drop(connection);
         assert!(matches!(
-            record_agent_edit_disposition_in(&mut connection, &disposition, 3),
+            record_agent_edit_disposition_in(&database, &disposition, 3),
             Err(StoreError::Conflict {
                 resource: "agentEditDisposition"
             })

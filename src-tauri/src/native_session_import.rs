@@ -103,7 +103,7 @@ pub(crate) async fn read_imported_history(
     let chat = SageChatId::parse(chat_id).map_err(|error| error.to_string())?;
     let database = state.database.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let Some(imported) = imported_session(&database.connection(), &project, &chat, true)
+        let Some(imported) = imported_session(&database, &project, &chat, true)
             .map_err(|error| error.to_string())?
         else {
             return Ok(None);

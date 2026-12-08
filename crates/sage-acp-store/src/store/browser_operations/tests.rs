@@ -8,20 +8,23 @@ use super::{
     write::{finish, recover_started, start},
 };
 
-fn setup() -> rusqlite::Connection {
+fn setup() -> sage_db::database::Database {
     setup_at(std::path::Path::new(":memory:"))
 }
 
-fn open_at(path: &std::path::Path) -> rusqlite::Connection {
-    crate::migration::open_or_migrate(path)
-        .unwrap()
-        .into_parts()
-        .0
+fn open_at(path: &std::path::Path) -> sage_db::database::Database {
+    crate::store::wrap_database(
+        path,
+        crate::migration::open_or_migrate(path)
+            .unwrap()
+            .into_parts()
+            .0,
+    )
 }
 
-fn setup_at(path: &std::path::Path) -> rusqlite::Connection {
-    let connection = open_at(path);
-    connection.execute_batch(
+fn setup_at(path: &std::path::Path) -> sage_db::database::Database {
+    let database = open_at(path);
+    database.connection().execute_batch(
         "INSERT INTO projects(id,name,created_at,updated_at,last_opened_at) VALUES('project-one','Project',1,1,1);
          INSERT INTO project_roots(id,project_id,absolute_path,canonical_key,ordinal) VALUES('root-one','project-one','C:/project','c:/project',0);
          INSERT INTO chats(id,project_id,ordinal,title,projection_revision,created_at,updated_at) VALUES('chat-one','project-one',0,'Chat',0,1,1);
@@ -33,7 +36,7 @@ fn setup_at(path: &std::path::Path) -> rusqlite::Connection {
          INSERT INTO acp_session_usage(project_id,chat_id,session_id,turn_count,item_count,item_bytes,fact_count,fact_bytes,payload_bytes,revision) VALUES('project-one','chat-one','session-one',1,0,0,0,0,0,0);
          UPDATE acp_store_usage SET chat_count=1,session_count=1,turn_count=1 WHERE singleton=1;",
     ).unwrap();
-    connection
+    database
 }
 
 fn record(number: u32) -> BrowserOperationProjection {
@@ -56,18 +59,19 @@ fn record(number: u32) -> BrowserOperationProjection {
 
 #[test]
 fn browser_operation_is_durable_and_terminal_update_projects() {
-    let mut connection = setup();
+    let database = setup();
     let mut operation = record(1);
-    start(&mut connection, RuntimeEpoch::new(1).unwrap(), &operation).unwrap();
+    start(&database, RuntimeEpoch::new(1).unwrap(), &operation).unwrap();
     assert!(
-        connection
+        database
+            .connection()
             .execute("UPDATE session_facts SET payload_json=payload_json", [])
             .is_err()
     );
     operation.phase = "completed".into();
     operation.result_summary = Some("Page inspected".into());
     operation.updated_at += 1;
-    finish(&mut connection, &operation).unwrap();
+    finish(&database, &operation).unwrap();
     let turn = crate::store::history::TurnRow {
         id: "turn-browser".into(),
         project_id: "project-one".into(),
@@ -83,19 +87,20 @@ fn browser_operation_is_durable_and_terminal_update_projects() {
         terminal_at: None,
         item_before: None,
     };
-    let (operations, collapsed) = load(&connection, &turn).unwrap();
+    let (operations, collapsed) = load(&database.connection(), &turn).unwrap();
     assert_eq!(operations, vec![operation]);
     assert_eq!(collapsed, 0);
 }
 
 #[test]
 fn fill_value_cannot_enter_durable_browser_operation_projection() {
-    let mut connection = setup();
+    let database = setup();
     let mut operation = record(1);
     operation.operation = "act".into();
     operation.summary = "Fill field private-password".into();
-    assert!(start(&mut connection, RuntimeEpoch::new(1).unwrap(), &operation).is_err());
-    let persisted: i64 = connection
+    assert!(start(&database, RuntimeEpoch::new(1).unwrap(), &operation).is_err());
+    let persisted: i64 = database
+        .connection()
         .query_row(
             "SELECT COUNT(*) FROM session_facts WHERE kind='browserOperation'",
             [],
@@ -104,8 +109,9 @@ fn fill_value_cannot_enter_durable_browser_operation_projection() {
         .unwrap();
     assert_eq!(persisted, 0);
     operation.summary = "Fill field".into();
-    start(&mut connection, RuntimeEpoch::new(1).unwrap(), &operation).unwrap();
-    let fact: String = connection
+    start(&database, RuntimeEpoch::new(1).unwrap(), &operation).unwrap();
+    let fact: String = database
+        .connection()
         .query_row(
             "SELECT payload_json FROM session_facts WHERE kind='browserOperation'",
             [],
@@ -128,22 +134,23 @@ fn fill_value_cannot_enter_durable_browser_operation_projection() {
         terminal_at: None,
         item_before: None,
     };
-    let (projected, _) = load(&connection, &turn).unwrap();
+    let (projected, _) = load(&database.connection(), &turn).unwrap();
     assert_eq!(projected[0].summary, "Fill field");
     assert!(!format!("{projected:?}").contains("private-password"));
 }
 
 #[test]
 fn sensitive_navigation_path_cannot_enter_durable_projection() {
-    let mut connection = setup();
+    let database = setup();
     let mut operation = record(1);
     operation.operation = "navigate".into();
     operation.origin = "https://example.com".into();
     operation.summary = "Navigate to /reset/short-code".into();
-    assert!(start(&mut connection, RuntimeEpoch::new(1).unwrap(), &operation).is_err());
+    assert!(start(&database, RuntimeEpoch::new(1).unwrap(), &operation).is_err());
     operation.summary = "Navigate to origin".into();
-    start(&mut connection, RuntimeEpoch::new(1).unwrap(), &operation).unwrap();
-    let fact: String = connection
+    start(&database, RuntimeEpoch::new(1).unwrap(), &operation).unwrap();
+    let fact: String = database
+        .connection()
         .query_row(
             "SELECT payload_json FROM session_facts WHERE kind='browserOperation'",
             [],
@@ -155,19 +162,19 @@ fn sensitive_navigation_path_cannot_enter_durable_projection() {
 
 #[test]
 fn denied_and_unknown_outcomes_project_from_append_only_terminal_facts() {
-    let mut connection = setup();
+    let database = setup();
     let mut denied = record(1);
     let mut unknown = record(2);
-    start(&mut connection, RuntimeEpoch::new(1).unwrap(), &denied).unwrap();
-    start(&mut connection, RuntimeEpoch::new(1).unwrap(), &unknown).unwrap();
+    start(&database, RuntimeEpoch::new(1).unwrap(), &denied).unwrap();
+    start(&database, RuntimeEpoch::new(1).unwrap(), &unknown).unwrap();
     denied.phase = "denied".into();
     denied.result_summary = Some("Browser access denied".into());
     denied.updated_at += 1;
-    finish(&mut connection, &denied).unwrap();
+    finish(&database, &denied).unwrap();
     unknown.phase = "outcomeUnknown".into();
     unknown.result_summary = Some("Inspect page before retrying".into());
     unknown.updated_at += 1;
-    finish(&mut connection, &unknown).unwrap();
+    finish(&database, &unknown).unwrap();
     let turn = crate::store::history::TurnRow {
         id: "turn-browser".into(),
         project_id: "project-one".into(),
@@ -183,23 +190,19 @@ fn denied_and_unknown_outcomes_project_from_append_only_terminal_facts() {
         terminal_at: None,
         item_before: None,
     };
-    let (operations, collapsed) = load(&connection, &turn).unwrap();
+    let (operations, collapsed) = load(&database.connection(), &turn).unwrap();
     assert_eq!(operations, vec![denied, unknown]);
     assert_eq!(collapsed, 0);
 }
 
 #[test]
 fn oldest_operations_collapse_per_turn_and_restart_marks_lingering_start_unknown() {
-    let mut connection = setup();
+    let database = setup();
     for number in 1..=34 {
-        start(
-            &mut connection,
-            RuntimeEpoch::new(1).unwrap(),
-            &record(number),
-        )
-        .unwrap();
+        start(&database, RuntimeEpoch::new(1).unwrap(), &record(number)).unwrap();
     }
-    let count: i64 = connection
+    let count: i64 = database
+        .connection()
         .query_row(
             "SELECT COUNT(*) FROM session_facts WHERE kind='browserOperation'",
             [],
@@ -207,7 +210,8 @@ fn oldest_operations_collapse_per_turn_and_restart_marks_lingering_start_unknown
         )
         .unwrap();
     assert_eq!(count, 34);
-    let collapsed: i64 = connection
+    let collapsed: i64 = database
+        .connection()
         .query_row(
             "SELECT SUM(json_extract(payload_json,'$.count')) FROM session_facts WHERE kind='browserOperationsCollapsed'",
             [],
@@ -215,8 +219,9 @@ fn oldest_operations_collapse_per_turn_and_restart_marks_lingering_start_unknown
         )
         .unwrap();
     assert_eq!(collapsed, 2);
-    assert_eq!(recover_started(&mut connection, 100).unwrap(), 34);
-    let unknown: i64 = connection
+    assert_eq!(recover_started(&database, 100).unwrap(), 34);
+    let unknown: i64 = database
+        .connection()
         .query_row(
             "SELECT COUNT(*) FROM session_facts WHERE kind='browserOperationTerminal'
          AND json_extract(payload_json,'$.p')='outcomeUnknown'",
@@ -229,12 +234,13 @@ fn oldest_operations_collapse_per_turn_and_restart_marks_lingering_start_unknown
 
 #[test]
 fn oldest_chat_operation_collapses_across_turns() {
-    let mut connection = setup();
+    let database = setup();
     for number in 1..=129 {
         let mut operation = record(number);
         let turn = (number - 1) / 26;
         if turn != 0 {
             if number % 26 == 1 {
+                let connection = database.connection();
                 connection
                     .execute(
                         "UPDATE turns SET state='completed',terminal_at=?1 WHERE state='running'",
@@ -251,9 +257,10 @@ fn oldest_chat_operation_collapses_across_turns() {
             }
             operation.turn_id = SageTurnId::parse(format!("turn-{turn}")).unwrap();
         }
-        start(&mut connection, RuntimeEpoch::new(1).unwrap(), &operation).unwrap();
+        start(&database, RuntimeEpoch::new(1).unwrap(), &operation).unwrap();
     }
-    let count: i64 = connection
+    let count: i64 = database
+        .connection()
         .query_row(
             "SELECT COUNT(*) FROM session_facts WHERE kind='browserOperation'",
             [],
@@ -261,7 +268,8 @@ fn oldest_chat_operation_collapses_across_turns() {
         )
         .unwrap();
     assert_eq!(count, 129);
-    let collapsed: i64 = connection
+    let collapsed: i64 = database
+        .connection()
         .query_row(
             "SELECT SUM(json_extract(payload_json,'$.count')) FROM session_facts WHERE kind='browserOperationsCollapsed'",
             [],
@@ -273,20 +281,15 @@ fn oldest_chat_operation_collapses_across_turns() {
 
 #[test]
 fn completion_of_an_already_collapsed_operation_does_not_change_its_real_outcome() {
-    let mut connection = setup();
+    let database = setup();
     let mut oldest = record(1);
     for number in 1..=33 {
-        start(
-            &mut connection,
-            RuntimeEpoch::new(1).unwrap(),
-            &record(number),
-        )
-        .unwrap();
+        start(&database, RuntimeEpoch::new(1).unwrap(), &record(number)).unwrap();
     }
     oldest.phase = "completed".into();
     oldest.result_summary = Some("Page inspected".into());
     oldest.updated_at = 100;
-    assert!(finish(&mut connection, &oldest).is_ok());
+    assert!(finish(&database, &oldest).is_ok());
 }
 
 #[test]
@@ -294,22 +297,26 @@ fn terminal_record_fits_at_session_and_global_fact_byte_ceiling() {
     let limit = sage_core::limits::LIMITS.durable.fact_bytes_global as i64;
     for table in ["acp_session_usage", "acp_store_usage"] {
         for recovery in [false, true] {
-            let mut connection = setup();
+            let database = setup();
             let mut operation = record(1);
             let reservation = serde_json::to_string(&operation).unwrap().len() as i64
                 + super::write::TERMINAL_RESERVE_BYTES as i64;
             let sql = format!("UPDATE {table} SET fact_bytes=?1");
-            connection.execute(&sql, [limit - reservation]).unwrap();
-            start(&mut connection, RuntimeEpoch::new(1).unwrap(), &operation).unwrap();
+            database
+                .connection()
+                .execute(&sql, [limit - reservation])
+                .unwrap();
+            start(&database, RuntimeEpoch::new(1).unwrap(), &operation).unwrap();
             if recovery {
-                assert_eq!(recover_started(&mut connection, i64::MAX).unwrap(), 1);
+                assert_eq!(recover_started(&database, i64::MAX).unwrap(), 1);
             } else {
                 operation.phase = "outcomeUnknown".into();
                 operation.result_summary = Some("x".repeat(512));
                 operation.updated_at = i64::MAX;
-                finish(&mut connection, &operation).unwrap();
+                finish(&database, &operation).unwrap();
             }
-            let bytes: i64 = connection
+            let bytes: i64 = database
+                .connection()
                 .query_row(&format!("SELECT fact_bytes FROM {table}"), [], |row| {
                     row.get(0)
                 })
@@ -321,9 +328,10 @@ fn terminal_record_fits_at_session_and_global_fact_byte_ceiling() {
 
 #[test]
 fn restart_recovers_more_than_one_batch_of_unterminated_operations() {
-    let mut connection = setup();
+    let database = setup();
     let mut start_bytes = 0_i64;
     {
+        let mut connection = database.connection();
         let tx = connection.transaction().unwrap();
         let mut insert = tx.prepare_cached(
             "INSERT INTO session_facts(project_id,chat_id,session_id,sequence,turn_id,kind,payload_json,payload_bytes,payload_digest,projection_revision,created_at)
@@ -363,8 +371,9 @@ fn restart_recovers_more_than_one_batch_of_unterminated_operations() {
         .unwrap();
         tx.commit().unwrap();
     }
-    assert_eq!(recover_started(&mut connection, 100_000).unwrap(), 8_193);
-    let recovered: i64 = connection
+    assert_eq!(recover_started(&database, 100_000).unwrap(), 8_193);
+    let recovered: i64 = database
+        .connection()
         .query_row(
             "SELECT COUNT(*) FROM session_facts WHERE kind='browserOperationTerminal'",
             [],
@@ -372,7 +381,7 @@ fn restart_recovers_more_than_one_batch_of_unterminated_operations() {
         )
         .unwrap();
     assert_eq!(recovered, 8_193);
-    assert_eq!(recover_started(&mut connection, 100_001).unwrap(), 0);
+    assert_eq!(recover_started(&database, 100_001).unwrap(), 0);
 }
 
 fn turn_row(id: &str) -> crate::store::history::TurnRow {
@@ -393,7 +402,8 @@ fn turn_row(id: &str) -> crate::store::history::TurnRow {
     }
 }
 
-fn begin_turn(connection: &rusqlite::Connection, ordinal: i64) {
+fn begin_turn(database: &sage_db::database::Database, ordinal: i64) {
+    let connection = database.connection();
     connection
         .execute(
             "UPDATE turns SET state='completed',terminal_at=1 WHERE state='running'",
@@ -411,7 +421,7 @@ fn begin_turn(connection: &rusqlite::Connection, ordinal: i64) {
 
 #[test]
 fn each_turn_projects_only_its_own_operations_in_order() {
-    let mut connection = setup();
+    let database = setup();
     let epoch = RuntimeEpoch::new(1).unwrap();
     let mut started = Vec::new();
     for (number, turn) in [
@@ -422,13 +432,13 @@ fn each_turn_projects_only_its_own_operations_in_order() {
         (5, Some(2)),
     ] {
         if number == 3 || number == 5 {
-            begin_turn(&connection, turn.unwrap());
+            begin_turn(&database, turn.unwrap());
         }
         let mut operation = record(number);
         if let Some(turn) = turn {
             operation.turn_id = SageTurnId::parse(format!("turn-{turn}")).unwrap();
         }
-        start(&mut connection, epoch, &operation).unwrap();
+        start(&database, epoch, &operation).unwrap();
         started.push(operation);
     }
     for (index, phase) in [(0, "completed"), (3, "failed"), (1, "denied")] {
@@ -436,7 +446,7 @@ fn each_turn_projects_only_its_own_operations_in_order() {
         operation.phase = phase.into();
         operation.result_summary = Some(format!("{phase} {index}"));
         operation.updated_at += 10;
-        finish(&mut connection, operation).unwrap();
+        finish(&database, operation).unwrap();
     }
 
     for (turn, expected) in [
@@ -444,15 +454,18 @@ fn each_turn_projects_only_its_own_operations_in_order() {
         ("turn-1", &started[2..4]),
         ("turn-2", &started[4..5]),
     ] {
-        let (operations, collapsed) = load(&connection, &turn_row(turn)).unwrap();
+        let (operations, collapsed) = load(&database.connection(), &turn_row(turn)).unwrap();
         assert_eq!(operations, expected, "{turn}");
         assert_eq!(collapsed, 0);
     }
-    assert_eq!(load(&connection, &turn_row("turn-9")).unwrap().0, vec![]);
+    assert_eq!(
+        load(&database.connection(), &turn_row("turn-9")).unwrap().0,
+        vec![]
+    );
 }
 
 fn start_in_turn(
-    connection: &mut rusqlite::Connection,
+    database: &sage_db::database::Database,
     numbers: std::ops::RangeInclusive<u32>,
     turn: &str,
 ) -> Vec<BrowserOperationProjection> {
@@ -460,7 +473,7 @@ fn start_in_turn(
         .map(|number| {
             let mut operation = record(number);
             operation.turn_id = SageTurnId::parse(turn).unwrap();
-            start(connection, RuntimeEpoch::new(1).unwrap(), &operation).unwrap();
+            start(database, RuntimeEpoch::new(1).unwrap(), &operation).unwrap();
             operation
         })
         .collect()
@@ -468,37 +481,37 @@ fn start_in_turn(
 
 #[test]
 fn turn_page_hides_operations_collapsed_past_the_turn_cap() {
-    let mut connection = setup();
-    let earlier = start_in_turn(&mut connection, 1..=2, "turn-browser");
-    begin_turn(&connection, 1);
+    let database = setup();
+    let earlier = start_in_turn(&database, 1..=2, "turn-browser");
+    begin_turn(&database, 1);
     // Two past the per-Turn cap of 32, so the Turn's two oldest collapse.
-    let crowded = start_in_turn(&mut connection, 3..=36, "turn-1");
+    let crowded = start_in_turn(&database, 3..=36, "turn-1");
 
     assert_eq!(
-        load(&connection, &turn_row("turn-1")).unwrap(),
+        load(&database.connection(), &turn_row("turn-1")).unwrap(),
         (crowded[2..].to_vec(), 2)
     );
     assert_eq!(
-        load(&connection, &turn_row("turn-browser")).unwrap(),
+        load(&database.connection(), &turn_row("turn-browser")).unwrap(),
         (earlier, 0)
     );
 }
 
 #[test]
 fn turn_page_hides_operations_collapsed_past_the_chat_cap() {
-    let mut connection = setup();
+    let database = setup();
     let mut turns = vec![(
         "turn-browser".to_owned(),
-        start_in_turn(&mut connection, 1..=4, "turn-browser"),
+        start_in_turn(&database, 1..=4, "turn-browser"),
     )];
     // Five Turns of 25 stay under the per-Turn cap and bring the chat to 129
     // operations, one past its cap of 128, so only the chat's oldest operation
     // collapses, out of an earlier Turn.
     for ordinal in 1_u32..=5 {
-        begin_turn(&connection, i64::from(ordinal));
+        begin_turn(&database, i64::from(ordinal));
         let turn = format!("turn-{ordinal}");
         let first = 5 + (ordinal - 1) * 25;
-        let operations = start_in_turn(&mut connection, first..=first + 24, &turn);
+        let operations = start_in_turn(&database, first..=first + 24, &turn);
         turns.push((turn, operations));
     }
     turns[0].1.remove(0);
@@ -506,15 +519,20 @@ fn turn_page_hides_operations_collapsed_past_the_chat_cap() {
     for (index, (turn, operations)) in turns.into_iter().enumerate() {
         let collapsed = u64::from(index == 0);
         assert_eq!(
-            load(&connection, &turn_row(&turn)).unwrap(),
+            load(&database.connection(), &turn_row(&turn)).unwrap(),
             (operations, collapsed),
             "{turn}"
         );
     }
 }
 
-fn plan(connection: &rusqlite::Connection, sql: &str, values: &[&dyn rusqlite::ToSql]) -> String {
-    connection
+fn plan(
+    database: &sage_db::database::Database,
+    sql: &str,
+    values: &[&dyn rusqlite::ToSql],
+) -> String {
+    database
+        .connection()
         .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
         .unwrap()
         .query_map(values, |row| row.get::<_, String>(3))
@@ -529,20 +547,20 @@ fn fact_lookups_seek_their_index() {
     const TURN: &str = "idx_session_facts_turn";
     const TERMINAL: &str = "idx_session_facts_operation_terminal";
     const START: &str = "idx_session_facts_operation_start";
-    let connection = setup();
+    let database = setup();
     let owner: [&dyn rusqlite::ToSql; 4] = [&"project-one", &"chat-one", &"session-one", &"turn"];
     let cases = [
         (
-            plan(&connection, super::TURN_OPERATIONS_SQL, &owner),
+            plan(&database, super::TURN_OPERATIONS_SQL, &owner),
             [("start", TURN), ("marker", TURN)].as_slice(),
         ),
         (
-            plan(&connection, super::TERMINAL_SQL, &[&"session-one", &1_i64]),
+            plan(&database, super::TERMINAL_SQL, &[&"session-one", &1_i64]),
             [("session_facts", TERMINAL)].as_slice(),
         ),
         (
             plan(
-                &connection,
+                &database,
                 crate::store::turn_activity_facts::TURN_FACTS_SQL,
                 &[&"session-one", &"turn", &"sessionActivity", &80_i64],
             ),
@@ -550,7 +568,7 @@ fn fact_lookups_seek_their_index() {
         ),
         (
             plan(
-                &connection,
+                &database,
                 super::write::RECOVER_SQL,
                 &[&"session-one", &0_i64],
             ),
@@ -586,17 +604,18 @@ fn upgraded_store_with_a_duplicate_terminal_recovers_only_the_unfinished_operati
     let mut finished = record(1);
     let unfinished = record(2);
     {
-        let mut connection = setup_at(&path);
+        let database = setup_at(&path);
         for operation in [&finished, &unfinished] {
-            start(&mut connection, RuntimeEpoch::new(1).unwrap(), operation).unwrap();
+            start(&database, RuntimeEpoch::new(1).unwrap(), operation).unwrap();
         }
         finished.phase = "completed".into();
         finished.result_summary = Some("Page inspected".into());
         finished.updated_at += 1;
-        finish(&mut connection, &finished).unwrap();
+        finish(&database, &finished).unwrap();
         // Return the file to schema 26, before the operation indexes, with its
         // facts already written and a duplicate terminal an older store could
         // hold, so the next open has to upgrade it.
+        let connection = database.connection();
         crate::migration::test_schema::rollback_to_version(&connection, 26).unwrap();
         connection
             .execute_batch(
@@ -609,21 +628,22 @@ fn upgraded_store_with_a_duplicate_terminal_recovers_only_the_unfinished_operati
             .unwrap();
     }
 
-    let mut connection = open_at(&path);
-    let version: u32 = connection
+    let database = open_at(&path);
+    let version: u32 = database
+        .connection()
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
     assert_eq!(version, crate::migration::CURRENT_SCHEMA_VERSION);
-    assert_eq!(recover_started(&mut connection, 100).unwrap(), 1);
-    assert_eq!(recover_started(&mut connection, 101).unwrap(), 0);
+    assert_eq!(recover_started(&database, 100).unwrap(), 1);
+    assert_eq!(recover_started(&database, 101).unwrap(), 0);
     let mut unknown = unfinished;
     unknown.phase = "outcomeUnknown".into();
     unknown.result_summary = Some("Sage restarted before the browser result was known".into());
     unknown.updated_at = 100;
     assert_eq!(
-        load(&connection, &turn_row("turn-browser")).unwrap(),
+        load(&database.connection(), &turn_row("turn-browser")).unwrap(),
         (vec![finished, unknown], 0)
     );
-    drop(connection);
+    drop(database);
     std::fs::remove_dir_all(directory).unwrap();
 }

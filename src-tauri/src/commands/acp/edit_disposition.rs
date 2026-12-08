@@ -6,9 +6,7 @@ use sage_acp_protocol::contract::{
     EntityRevision, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId,
 };
 use sage_acp_service::{ACP_PROJECTION_CHANGED_EVENT, AcpIpcError, AcpMutationResponse};
-use sage_acp_store::{
-    AgentEditDisposition, AgentEditDispositionState, record_agent_edit_disposition_in,
-};
+use sage_acp_store::{AgentEditDisposition, AgentEditDispositionState};
 
 use super::{
     errors::{internal_error, store_error},
@@ -50,22 +48,19 @@ fn record_agent_edit_disposition_inner(
 ) -> Result<AcpMutationResponse, AcpIpcError> {
     let project_id = request.project_id.clone();
     let chat_id = request.chat_id.clone();
-    {
-        let mut connection = state.database.connection();
-        record_agent_edit_disposition_in(
-            &mut connection,
-            &AgentEditDisposition {
-                project_id: request.project_id,
-                chat_id: request.chat_id,
-                session_id: request.session_id,
-                turn_id: request.turn_id,
-                expected_revision: request.expected_revision,
-                state: request.state,
-            },
-            sage_core::time::now_millis(),
-        )
-        .map_err(store_error)?;
-    }
+    sage_acp_store::record_agent_edit_disposition_in(
+        &state.database,
+        &AgentEditDisposition {
+            project_id: request.project_id,
+            chat_id: request.chat_id,
+            session_id: request.session_id,
+            turn_id: request.turn_id,
+            expected_revision: request.expected_revision,
+            state: request.state,
+        },
+        sage_core::time::now_millis(),
+    )
+    .map_err(store_error)?;
     mutation_response(state, project_id, chat_id)
 }
 

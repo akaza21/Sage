@@ -7,7 +7,7 @@ pub fn session_state(
     database: &sage_db::database::Database,
     owner: &RuntimeOwner,
 ) -> BrowserMcpSessionState {
-    let row = sage_acp_store::browser_mcp_session_state_row(&database.connection(), owner);
+    let row = sage_acp_store::browser_mcp_session_state_row(database, owner);
     match row {
         Ok(Some((session, Some(epoch))))
             if matches!(

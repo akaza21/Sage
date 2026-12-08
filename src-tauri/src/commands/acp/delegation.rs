@@ -51,7 +51,7 @@ pub(crate) async fn list_delegated_subthreads_command(
         validate_chat_identifier("Parent Chat ID", parent).map_err(|e| e.to_string())?;
     }
     list_delegated_subthreads(
-        &state.database.connection(),
+        &state.database,
         &request.project_id,
         request.parent_chat_id.as_deref(),
     )
@@ -65,12 +65,8 @@ pub(crate) async fn open_delegated_subthread_command(
 ) -> Result<OpenDelegatedSubthreadResponse, String> {
     validate_chat_identifier("Project ID", &request.project_id).map_err(|e| e.to_string())?;
     validate_chat_identifier("Child Chat ID", &request.child_chat_id).map_err(|e| e.to_string())?;
-    let mut conn = state
-        .database
-        .write_connection()
-        .map_err(|e| e.to_string())?;
     let (parent_chat_id, title) =
-        ensure_subthread_tab_open(&mut conn, &request.project_id, &request.child_chat_id)
+        ensure_subthread_tab_open(&state.database, &request.project_id, &request.child_chat_id)
             .map_err(|e| e.to_string())?;
     Ok(OpenDelegatedSubthreadResponse {
         child_chat_id: request.child_chat_id,
@@ -88,7 +84,7 @@ pub(crate) async fn cancel_delegated_subthread_command(
     validate_chat_identifier("Project ID", &request.project_id).map_err(|e| e.to_string())?;
     validate_chat_identifier("Child Chat ID", &request.child_chat_id).map_err(|e| e.to_string())?;
     let parent_meta = sage_acp_store::delegated_subthread_lineage(
-        &state.database.connection(),
+        &state.database,
         &request.project_id,
         &request.child_chat_id,
     )

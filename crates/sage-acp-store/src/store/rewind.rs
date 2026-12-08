@@ -1,6 +1,7 @@
 //! Durable native turn correlations and admission of conversation targets.
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use sage_acp_protocol::{intent::ExternalId, session_control::ConversationTarget};
+use sage_db::database::Database;
 
 use super::{AdapterStoreOwner, StoreError, facts};
 
@@ -162,6 +163,16 @@ fn digest_identity(
 }
 
 pub fn suffix(
+    database: &Database,
+    project: &str,
+    chat: &str,
+    session: &str,
+    turn: &str,
+) -> Result<Vec<sage_acp_protocol::contract::SageTurnId>, StoreError> {
+    suffix_in(&database.connection(), project, chat, session, turn)
+}
+
+pub(crate) fn suffix_in(
     connection: &Connection,
     project: &str,
     chat: &str,

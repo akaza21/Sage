@@ -153,7 +153,7 @@ impl Written {
     fn untouched(&self) {
         let fixture = &self.history.fixture;
         sage_acp_store::ensure_turn_undo_settled(
-            &fixture.database.connection(),
+            &fixture.database,
             fixture.project.as_str(),
             fixture.chat.as_str(),
         )
@@ -163,7 +163,7 @@ impl Written {
 
     fn cut(&self, command: &TurnUndoneCommand) {
         let fixture = &self.history.fixture;
-        sage_acp_store::record_turn_undone(&mut fixture.database.connection(), command).unwrap();
+        sage_acp_store::record_turn_undone(&fixture.database, command).unwrap();
         assert!(fixture.page_turns().is_empty());
     }
 

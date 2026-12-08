@@ -36,7 +36,7 @@ fn write(fixture: &Fixture, turn: &str, path: &str, digest: Option<[u8; 32]>) ->
 }
 
 fn last(fixture: &Fixture) -> LastWrites {
-    last_writes(&fixture.database.connection(), "session-a").unwrap()
+    last_writes(&fixture.database, "session-a").unwrap()
 }
 
 fn rows(fixture: &Fixture) -> i64 {

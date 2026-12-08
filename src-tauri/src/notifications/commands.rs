@@ -83,8 +83,7 @@ pub(crate) async fn take_notification_chat(
         if id == 0 {
             return Ok(None);
         }
-        receipt_target(&state.database.connection(), id)
-            .map_err(|_| "notification chat unavailable".into())
+        receipt_target(&state.database, id).map_err(|_| "notification chat unavailable".into())
     })
     .await
     .map_err(|_| "notification chat unavailable".to_owned())?

@@ -44,16 +44,12 @@ impl CatalogCapabilities {
         let Ok(clamped) = intersect_capabilities(&self.curated, &advertised, &self.policy) else {
             return;
         };
-        let Ok(mut connection) = self.database.write_connection() else {
-            return;
-        };
         let result = refresh_catalog_capabilities(
-            &mut connection,
+            &self.database,
             &self.owner,
             &clamped,
             sage_core::time::now_millis(),
         );
-        drop(connection);
         match result {
             Ok(CatalogRefresh::Applied(projection_revision)) => {
                 self.stored = Some(advertised);

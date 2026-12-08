@@ -99,9 +99,12 @@ pub struct RecordedUndo {
 /// latest visible one (a prompt raced the undo) is refused: the harness
 /// rewound past a Turn the page still shows.
 pub fn record_turn_undone(
-    connection: &mut Connection,
+    database: &sage_db::database::Database,
     command: &TurnUndoneCommand,
 ) -> Result<RecordedUndo, StoreError> {
+    let mut connection = database
+        .write_connection()
+        .map_err(|_| StoreError::Corrupt("turn undo storage"))?;
     let transaction = connection.transaction()?;
     let recorded = record_turn_undone_in(&transaction, command)?;
     transaction
@@ -148,7 +151,7 @@ pub(super) fn record_turn_undone_in(
     let valid = if command.rewind_turns.is_empty() {
         super::session_surface::is_undoable_turn(transaction, project, chat, session, turn)?
     } else {
-        super::rewind::suffix(transaction, project, chat, session, turn)? == command.rewind_turns
+        super::rewind::suffix_in(transaction, project, chat, session, turn)? == command.rewind_turns
     };
     if !valid {
         return Err(StoreError::Conflict {
@@ -219,7 +222,7 @@ pub(super) fn record_turn_undone_in(
 /// A harness-initiated turn has no prompt to restore. A runtime checkpoint
 /// admits only the latest turn that the current process completed.
 pub fn undo_withheld(
-    connection: &Connection,
+    database: &sage_db::database::Database,
     session: &str,
     turn: &str,
     checkpoint_epoch: Option<u64>,
@@ -227,7 +230,8 @@ pub fn undo_withheld(
     let checkpoint_epoch = checkpoint_epoch
         .map(|epoch| i64::try_from(epoch).map_err(|_| StoreError::Corrupt("undo epoch")))
         .transpose()?;
-    connection
+    database
+        .connection()
         .query_row(
             concat!(
                 "SELECT (?3 IS NOT NULL AND (u.runtime_epoch<>?3 OR EXISTS(

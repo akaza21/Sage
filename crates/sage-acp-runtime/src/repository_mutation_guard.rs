@@ -2,7 +2,7 @@ use std::future::Future;
 
 use sage_acp_store::{
     RepositoryLeaseOutcome, acquire_repository_lease, clear_repository_lease,
-    ensure_registered_roots_within_limit, mark_repository_lease_kept, registered_project_roots,
+    mark_repository_lease_kept, registered_project_roots,
 };
 use sage_core::error::{AppError, AppResult, GitContainmentState};
 use sage_db::database::Database;
@@ -66,12 +66,11 @@ struct Lease {
 
 impl Drop for Lease {
     fn drop(&mut self) {
-        let connection = self.database.connection();
         if self.kept {
             tracing::warn!("repository lease kept until restart: Git may still be running");
         } else {
             for attempt in 0..2 {
-                match clear_repository_lease(&connection, &self.id) {
+                match clear_repository_lease(&self.database, &self.id) {
                     Ok(()) => return,
                     Err(error) => {
                         tracing::error!(?error, attempt, "repository lease could not be cleared")
@@ -79,7 +78,7 @@ impl Drop for Lease {
                 }
             }
         }
-        if let Err(error) = mark_repository_lease_kept(&connection, &self.id) {
+        if let Err(error) = mark_repository_lease_kept(&self.database, &self.id) {
             tracing::error!(
                 ?error,
                 "repository lease restart hint could not be recorded"
@@ -101,15 +100,13 @@ async fn acquire(
                 operation.refused("Sage couldn't reach the repository folder."),
             )
         })?;
-    let snapshot = ensure_registered_roots_within_limit(
-        registered_project_roots(&database.connection(), MAX_REGISTERED_ROOTS)?,
-        operation.refused("the Project registry exceeds its safety limit."),
-    )?;
+    let snapshot = registered_project_roots(database, MAX_REGISTERED_ROOTS)?.ok_or_else(|| {
+        AppError::ResourceLimit(operation.refused("the Project registry exceeds its safety limit."))
+    })?;
     let classification = identity::classify(&target, &snapshot, deadline).await;
     let id = uuid::Uuid::new_v4().to_string();
-    let mut connection = database.connection();
     match acquire_repository_lease(
-        &mut connection,
+        database,
         &id,
         MAX_REGISTERED_ROOTS,
         &classification.unrelated,

@@ -135,7 +135,7 @@ fn a_pre_upgrade_claude_turn_with_an_attachment_keeps_its_uuid_checkpoint_undo()
         command.cut_at.as_deref(),
         Some("00000000-0000-4000-8000-000000000002")
     );
-    record_turn_undone(&mut fixture.database.connection(), &command).unwrap();
+    record_turn_undone(&fixture.database, &command).unwrap();
     assert!(fixture.page_turns().is_empty());
     assert_eq!(
         fixture.pending(),

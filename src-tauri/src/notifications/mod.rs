@@ -74,7 +74,7 @@ pub(crate) fn start(app: &tauri::AppHandle) {
     ) else {
         return;
     };
-    if retire_pending_receipts(&state.database.connection()).is_err() {
+    if retire_pending_receipts(&state.database).is_err() {
         tracing::warn!("stale turn notification receipts could not be retired");
     }
     let enabled = state.settings.notification_preference().ok()
@@ -91,7 +91,7 @@ impl Notifications {
         if self.enabled.swap(enabled, Ordering::AcqRel) || !enabled {
             return;
         }
-        if retire_pending_receipts(&database.connection()).is_err() {
+        if retire_pending_receipts(database).is_err() {
             tracing::warn!("turn notification receipts could not be retired");
         }
         platform::prepare(app);
@@ -148,7 +148,7 @@ fn announce(app: &tauri::AppHandle, notice: &ProjectionChangedV1) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
     };
-    let Ok(claims) = claim_notification_receipt(&state.database.connection(), notice) else {
+    let Ok(claims) = claim_notification_receipt(&state.database, notice) else {
         tracing::warn!("turn notification receipt failed");
         return;
     };
@@ -171,7 +171,7 @@ fn should_show(app: &tauri::AppHandle, id: i64) -> bool {
     let Some(state) = app.try_state::<AppState>() else {
         return false;
     };
-    let Ok(Some(target)) = receipt_target(&state.database.connection(), id) else {
+    let Ok(Some(target)) = receipt_target(&state.database, id) else {
         return false;
     };
     let Some(window) = app.get_webview_window("main") else {
@@ -190,10 +190,7 @@ fn clicked(app: &tauri::AppHandle, id: i64, activation: Option<String>) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
     };
-    if !matches!(
-        receipt_target(&state.database.connection(), id),
-        Ok(Some(_))
-    ) {
+    if !matches!(receipt_target(&state.database, id), Ok(Some(_))) {
         return;
     }
     let Some(window) = app.get_webview_window("main") else {

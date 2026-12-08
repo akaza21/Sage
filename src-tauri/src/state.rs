@@ -370,8 +370,7 @@ impl DesktopProjectionSink {
                 Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
                 Err(std::sync::TryLockError::WouldBlock) => return None,
             };
-            let connection = database.try_pooled_read_connection()?;
-            tracker.compute(&connection, &event)
+            tracker.compute_pooled(&database, &event)
         })
         .await
         .ok()

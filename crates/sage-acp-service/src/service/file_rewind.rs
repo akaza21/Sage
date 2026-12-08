@@ -8,7 +8,7 @@ use sage_acp_protocol::{
     scheduler::RuntimeOwner,
     session_control::{ConversationTarget, SessionControl},
 };
-use sage_acp_store::{LastWrites, last_writes};
+use sage_acp_store::LastWrites;
 
 mod view;
 
@@ -289,7 +289,7 @@ impl AcpService {
         let probed = sage_core::rt::spawn_blocking(move || probe(&mapper, &files))
             .await
             .map_err(|_| SessionControlError::Unavailable)?;
-        let writes = last_writes(&self.database.connection(), owner.session_id.as_str())
+        let writes = sage_acp_store::last_writes(&self.database, owner.session_id.as_str())
             .map_err(|_| SessionControlError::RecoveryRequired(None))?;
         Ok(compare(probed, &writes))
     }
@@ -349,12 +349,10 @@ impl AcpService {
         &self,
         owner: &RuntimeOwner,
     ) -> Result<RewindCapability, SessionControlError> {
-        let json = sage_acp_store::session_capabilities_by_id(
-            &self.database.connection(),
-            owner.session_id.as_str(),
-        )
-        .map_err(|_| SessionControlError::RecoveryRequired(None))?
-        .ok_or(SessionControlError::RecoveryRequired(None))?;
+        let json =
+            sage_acp_store::session_capabilities_by_id(&self.database, owner.session_id.as_str())
+                .map_err(|_| SessionControlError::RecoveryRequired(None))?
+                .ok_or(SessionControlError::RecoveryRequired(None))?;
         serde_json::from_str::<sage_acp_protocol::intent::CapabilitySnapshotV1>(&json)
             .map(|capabilities| capabilities.rewind)
             .map_err(|_| SessionControlError::Unavailable)
@@ -365,8 +363,8 @@ impl AcpService {
         owner: &RuntimeOwner,
         turn: &SageTurnId,
     ) -> Result<ConversationTarget, SessionControlError> {
-        sage_acp_store::rewind_target(
-            &self.database.connection(),
+        sage_acp_store::load_rewind_target(
+            &self.database,
             owner.project_id.as_str(),
             owner.chat_id.as_str(),
             owner.session_id.as_str(),

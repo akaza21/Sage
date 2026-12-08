@@ -26,7 +26,7 @@ pub(crate) fn stage_turn_undo<E: std::fmt::Display>(
         runtime_epoch: owner.runtime_epoch,
         rewind_turns: if conversation_only {
             sage_acp_store::rewind_suffix(
-                &database.connection(),
+                database,
                 owner.project_id.as_str(),
                 owner.chat_id.as_str(),
                 owner.session_id.as_str(),
@@ -41,10 +41,7 @@ pub(crate) fn stage_turn_undo<E: std::fmt::Display>(
         cut_at,
         now_millis: sage_core::time::now_millis(),
     };
-    let mut connection = database
-        .write_connection()
-        .map_err(|_| SessionControlError::RecoveryRequired(None))?;
-    sage_acp_store::start_turn_undo_intent(&mut connection, &command)
+    sage_acp_store::start_turn_undo_intent(database, &command)
         .map_err(|_| SessionControlError::RecoveryRequired(None))?;
     Ok(command)
 }

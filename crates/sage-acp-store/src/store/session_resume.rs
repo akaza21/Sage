@@ -5,6 +5,7 @@
 //! activation resumes the linked native thread.
 
 use rusqlite::{OptionalExtension, params};
+use sage_db::database::Database;
 
 use sage_acp_protocol::{
     contract::{
@@ -43,7 +44,7 @@ pub struct ResumeEarlierSessionCommand {
 /// still `created` returns it as a duplicate; once it has started, the
 /// earlier session is no longer the head and a repeat is a conflict.
 pub fn link_resumed_session(
-    connection: &mut rusqlite::Connection,
+    database: &Database,
     command: ResumeEarlierSessionCommand,
 ) -> Result<SessionMutation, StoreError> {
     if !valid_digest(&command.binding_digest) {
@@ -52,6 +53,11 @@ pub fn link_resumed_session(
     let project = command.project_id.as_str();
     let chat = command.chat_id.as_str();
     let earlier = command.earlier_session_id.as_str();
+    let mut connection = database
+        .write_connection()
+        .map_err(|_| StoreError::Conflict {
+            resource: "session",
+        })?;
     let transaction = connection.transaction()?;
     if let Some(linked) = unstarted_continuation(&transaction, project, chat, earlier)? {
         return Ok(linked);

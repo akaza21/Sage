@@ -1,9 +1,11 @@
 use rusqlite::{Connection, OptionalExtension, params, types::ValueRef};
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
+use sage_db::database::Database;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use super::StoreError;
+use crate::db::SnapshotPin;
 
 const MAX_TABLE_ROWS: u64 = 200_000;
 const TABLES: [&str; 14] = [
@@ -44,13 +46,22 @@ struct TableSnapshot {
 
 impl RendererRecreationNativeSnapshot {
     pub fn capture(
-        connection: &Connection,
+        database: &Database,
+        pinned: Option<&SnapshotPin>,
         project_id: &SageProjectId,
         chat_id: &SageChatId,
         runtime_slot_active: u8,
         live_process_tree_reservations: u32,
         live_descendant_reservations: u32,
     ) -> Result<Self, StoreError> {
+        let guard;
+        let connection: &Connection = match pinned {
+            Some(pin) => &pin.0,
+            None => {
+                guard = database.connection();
+                &guard
+            }
+        };
         let chat_projection_revision = connection
             .query_row(
                 "SELECT projection_revision FROM chats WHERE project_id=?1 AND id=?2",

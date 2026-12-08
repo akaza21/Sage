@@ -2,6 +2,7 @@ use std::{fs, path::Path};
 
 use rusqlite::{Connection, params};
 use sage_acp_protocol::intent::ImageMediaType;
+use sage_db::database::Database;
 use sage_images::{
     TEST_PNG,
     attachment::{ImageAttachedContext, ImageAttachmentKind},
@@ -45,15 +46,13 @@ pub fn insert_test_image(
 }
 
 pub fn ingest_test_image(
-    connection: &Connection,
-    root: &Path,
+    database: &Database,
     project_id: &str,
     chat_id: &str,
     bytes: &[u8],
 ) -> sage_core::error::AppResult<ImageAttachedContext> {
     super::ingest_image(
-        connection,
-        root,
+        database,
         project_id,
         chat_id,
         ImageMediaType::Png,

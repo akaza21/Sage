@@ -1,4 +1,5 @@
 use rusqlite::{Connection, TransactionBehavior, params};
+use sage_db::database::Database;
 
 use sage_acp_protocol::contract::ProjectionRevision;
 
@@ -32,11 +33,12 @@ pub struct SpawnModel {
 /// Scans at most the owner's latest 256 spawn rows; the newest spawn of this
 /// child wins, matching the one-entry-per-spawn-invocation counting rule.
 pub fn load_spawn_model(
-    connection: &Connection,
+    database: &Database,
     owner: &RuntimeOwner,
     child_thread_id: &str,
 ) -> Result<Option<SpawnModel>, ChildTranscriptStoreError> {
     use sage_acp_protocol::intent::NormalizedPayload;
+    let connection = database.connection();
     let mut statement = connection.prepare(
         "SELECT payload_json,payload_digest FROM items
          WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND runtime_epoch=?4
@@ -150,7 +152,7 @@ pub fn verify_current_binding(
 }
 
 pub fn persist_snapshot(
-    connection: &mut Connection,
+    database: &Database,
     scope: &ChildTranscriptScope,
     snapshot: &ChildTranscriptSnapshot,
     now_millis: i64,
@@ -160,9 +162,10 @@ pub fn persist_snapshot(
     {
         return Err(ChildTranscriptStoreError::Stale);
     }
+    let mut connection = database.connection();
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     verify_current_binding(&transaction, scope)?;
-    let merged = match load_snapshot(&transaction, scope)? {
+    let merged = match load_snapshot_in(&transaction, scope)? {
         Some(existing) => merge_snapshots(snapshot, &existing)?,
         None => snapshot.clone(),
     };
@@ -269,6 +272,13 @@ fn write_snapshot_in(
 }
 
 pub fn load_snapshot(
+    database: &Database,
+    scope: &ChildTranscriptScope,
+) -> Result<Option<ChildTranscriptSnapshot>, ChildTranscriptStoreError> {
+    load_snapshot_in(&database.connection(), scope)
+}
+
+pub(super) fn load_snapshot_in(
     connection: &Connection,
     scope: &ChildTranscriptScope,
 ) -> Result<Option<ChildTranscriptSnapshot>, ChildTranscriptStoreError> {
@@ -301,13 +311,14 @@ pub fn load_snapshot(
 }
 
 pub fn load_earlier_snapshot(
-    connection: &Connection,
+    database: &Database,
     scope: &ChildTranscriptScope,
 ) -> Result<Option<ChildTranscriptSnapshot>, ChildTranscriptStoreError> {
     use rusqlite::OptionalExtension;
     let epoch = i64::try_from(scope.owner.runtime_epoch.get())
         .map_err(|_| ChildTranscriptStoreError::Stale)?;
-    let encoded: Option<String> = connection
+    let encoded: Option<String> = database
+        .connection()
         .query_row(
             "SELECT t.snapshot_json FROM acp_child_thread_transcripts t
          JOIN acp_child_thread_bindings b ON b.native_child_thread_id=t.native_child_thread_id

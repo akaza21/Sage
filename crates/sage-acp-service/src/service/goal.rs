@@ -40,7 +40,7 @@ impl AcpService {
             .for_owner(&owner)
             .map_err(|_| sage_acp_runtime::HostError::Intent)?;
         let json = sage_acp_store::session_capabilities_json(
-            &self.database.connection(),
+            &self.database,
             owner.session_id.as_str(),
             owner.project_id.as_str(),
             owner.chat_id.as_str(),

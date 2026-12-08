@@ -1,5 +1,6 @@
 use rusqlite::{OptionalExtension, params};
 use sage_core::encoded_len::encoded_len;
+use sage_db::database::Database;
 
 use crate::projection::AcpChatPage;
 use sage_acp_protocol::{
@@ -32,27 +33,35 @@ pub(super) struct TurnRow {
 /// A page whose history leaves `reserve` bytes of the page budget free for
 /// what the service adds to it.
 pub fn load_chat_page_reserving(
-    connection: &rusqlite::Connection,
+    database: &Database,
     project_id: SageProjectId,
     chat_id: SageChatId,
     cursor: Option<PageCursor>,
     reserve: usize,
 ) -> Result<AcpChatPage, StoreError> {
-    load_page(connection, project_id, chat_id, cursor, reserve, None)
+    load_page(
+        &database.read_connection(),
+        project_id,
+        chat_id,
+        cursor,
+        reserve,
+        None,
+    )
 }
 
 pub fn load_fork_history(
-    connection: &rusqlite::Connection,
+    database: &Database,
     project_id: SageProjectId,
     parent: SageChatId,
     child: SageChatId,
     cursor: Option<PageCursor>,
 ) -> Result<AcpChatPage, StoreError> {
-    let boundary = super::chat_fork::history_boundary(connection, &project_id, &parent, &child)?;
-    load_page(connection, project_id, parent, cursor, 0, Some(&boundary))
+    let connection = database.read_connection();
+    let boundary = super::chat_fork::history_boundary(&connection, &project_id, &parent, &child)?;
+    load_page(&connection, project_id, parent, cursor, 0, Some(&boundary))
 }
 
-fn load_page(
+pub(super) fn load_page(
     connection: &rusqlite::Connection,
     project_id: SageProjectId,
     chat_id: SageChatId,
@@ -103,7 +112,8 @@ fn load_page(
     let (forked_from, forked_from_turn_id) =
         super::chat_fork::forked_from(connection, &project_id, &chat_id)?.unzip();
     let imported_history =
-        super::native_import::imported_session(connection, &project_id, &chat_id, false)?.is_some();
+        super::native_import::imported_session_in(connection, &project_id, &chat_id, false)?
+            .is_some();
     let child_projection_epoch = super::child_transcript::child_projection_epoch(
         connection,
         project_id.as_str(),

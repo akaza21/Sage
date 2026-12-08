@@ -219,7 +219,7 @@ impl AcpService {
     }
 
     pub fn session_binding_id(&self, owner: &RuntimeOwner) -> Option<String> {
-        sage_acp_store::session_binding_id(&self.database.connection(), owner.session_id.as_str())
+        sage_acp_store::session_binding_id(&self.database, owner.session_id.as_str())
             .ok()
             .flatten()
     }
@@ -301,39 +301,18 @@ impl AcpService {
             }
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
-        let mut refreshed = std::collections::HashSet::new();
-        let conn = self.database.connection();
-        for (owner, cell, _) in &active_targets {
-            if !matches!(cell.state(), UsageState::Usage { .. }) {
-                continue;
-            }
-            if let Ok(Some(binding_id)) =
-                sage_acp_store::session_binding_id(&conn, owner.session_id.as_str())
-            {
-                refreshed.insert(binding_id);
-            }
-        }
-        refreshed
+        let ready_sessions = active_targets
+            .iter()
+            .filter(|(_, cell, _)| matches!(cell.state(), UsageState::Usage { .. }))
+            .map(|(owner, _, _)| owner.session_id.as_str());
+        sage_acp_store::session_binding_ids(&self.database, ready_sessions)
+            .into_values()
+            .collect()
     }
 
     pub fn provider_usage(&self) -> AppResult<ProviderUsageSummaryDto> {
         let now_ms = current_unix_ms();
-        match self.database.pinned_reader() {
-            Ok(Some(reader)) => {
-                let _ = self
-                    .database
-                    .provider_usage()
-                    .backfill_from_sage_connection(&reader, now_ms);
-            }
-            Ok(None) => {
-                let conn = self.database.connection();
-                let _ = self
-                    .database
-                    .provider_usage()
-                    .backfill_from_sage_connection(&conn, now_ms);
-            }
-            Err(_) => {}
-        }
+        self.database.backfill_provider_usage(now_ms);
         self.database
             .provider_usage()
             .query_summary(now_ms)

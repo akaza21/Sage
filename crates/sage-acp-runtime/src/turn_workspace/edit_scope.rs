@@ -17,13 +17,8 @@ pub fn turn_untracked_edit_scope(
     session_id: &str,
     turn_id: &str,
 ) -> Result<TurnUntrackedEditScope, StoreError> {
-    let inputs = sage_acp_store::turn_edit_scope_inputs(
-        &database.connection(),
-        project_id,
-        chat_id,
-        session_id,
-        turn_id,
-    )?;
+    let inputs =
+        sage_acp_store::turn_edit_scope_inputs(database, project_id, chat_id, session_id, turn_id)?;
     Ok(classify_edit_scope(inputs))
 }
 

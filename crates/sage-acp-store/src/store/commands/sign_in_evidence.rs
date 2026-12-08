@@ -1,6 +1,8 @@
 //! Native evidence keeps its terminal instant across command cleanup and replay.
 use super::super::{StoreError, facts};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{OptionalExtension, params};
+use sage_core::error::AppResult;
+use sage_db::database::Database;
 
 const REFUSAL_SQL: &str = "SELECT created_at FROM session_facts WHERE project_id=?1 AND chat_id=?2
          AND kind='commandSignInRefusal' AND json_extract(payload_json,'$.clientIntentId')=?3 LIMIT 1";
@@ -25,7 +27,16 @@ pub struct RefusalCommand<'a> {
 }
 
 pub fn command_terminal_at(
-    connection: &mut Connection,
+    database: &Database,
+    command: RefusalCommand<'_>,
+    now_millis: i64,
+) -> AppResult<Result<i64, StoreError>> {
+    let mut connection = database.write_connection()?;
+    Ok(command_terminal_at_in(&mut connection, command, now_millis))
+}
+
+pub(crate) fn command_terminal_at_in(
+    connection: &mut rusqlite::Connection,
     command: RefusalCommand<'_>,
     now_millis: i64,
 ) -> Result<i64, StoreError> {
@@ -96,7 +107,11 @@ pub fn command_terminal_at(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        REFUSAL_SQL, RefusalCommand, SESSION_SQL, StoreError, TERMINAL_SQL,
+        command_terminal_at_in as command_terminal_at,
+    };
+    use rusqlite::params;
     fn command(intent: &str) -> RefusalCommand<'_> {
         RefusalCommand {
             project_id: "project-one",

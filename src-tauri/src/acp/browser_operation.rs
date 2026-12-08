@@ -90,14 +90,8 @@ impl BrowserOperationObserver for ServiceBrowserOperationObserver {
             created_at: now,
             updated_at: now,
         };
-        let mut connection = app_state
-            .acp
-            .database()
-            .write_connection()
+        start_browser_operation(app_state.acp.database(), self.owner.runtime_epoch, &record)
             .map_err(|_| BrowserMcpError::Unavailable)?;
-        start_browser_operation(&mut connection, self.owner.runtime_epoch, &record)
-            .map_err(|_| BrowserMcpError::Unavailable)?;
-        drop(connection);
         self.emit(&record);
         self.current = Some(record);
         Ok(())
@@ -120,14 +114,8 @@ impl BrowserOperationObserver for ServiceBrowserOperationObserver {
         record.phase = phase.into();
         record.result_summary = Some(result);
         let app_state = self.app.state::<AppState>();
-        let mut connection = app_state
-            .acp
-            .database()
-            .write_connection()
+        finish_browser_operation(app_state.acp.database(), &record)
             .map_err(|_| BrowserMcpError::OutcomeUnknown)?;
-        finish_browser_operation(&mut connection, &record)
-            .map_err(|_| BrowserMcpError::OutcomeUnknown)?;
-        drop(connection);
         self.emit(&record);
         Ok(())
     }
