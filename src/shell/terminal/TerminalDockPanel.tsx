@@ -115,6 +115,7 @@ export function TerminalDockPanel({
     return () => {
       o.e++;
       o.b &= ~1;
+      setBusy((current) => current & ~1);
       o.l.splice(0).forEach(([s]) => {
         void closeUserTerminal(scope, s).catch(() => {});
       });
@@ -128,7 +129,7 @@ export function TerminalDockPanel({
     const epoch = o.e;
     // A tab in flight holds `create`; one that lands changes `entries` first.
     queueMicrotask(() => o.e === epoch && void autoCreate());
-  }, [visible, count, handoff]);
+  }, [visible, count, handoff, scope]);
 
   const close = (sessionId: string) =>
     runBusy(2, async (o) => {

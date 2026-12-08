@@ -559,4 +559,70 @@ describe("Unified Harness + Model + Effort picker", () => {
       within(dialog).getByText("Broken Harness can't start yet."),
     ).toBeVisible();
   });
+
+  it("displays Extra instead of raw Xhigh for xhigh thinking effort in a live chat", async () => {
+    useWorkbenchStore.setState({
+      project: { id: "project-a", name: "Alpha", roots: [] },
+      projectTransitioning: false,
+      harnesses: [claude],
+      selectedHarnessId: "claude",
+      models: modelsByHarness.claude,
+      harnessDiscoveryPhase: "ready",
+    });
+    const sessionConfig: AcpSessionConfig = {
+      sageAgentSessionId: "session-1",
+      runtimeEpoch: "1",
+      configRevision: "1",
+      modes: null,
+      confirmedModel: { id: "claude-opus-4-6", name: "Claude Opus 4.6" },
+      configOptions: [
+        {
+          id: "effort",
+          name: "Thinking effort",
+          category: "thought_level",
+          type: "select",
+          currentValue: "xhigh",
+          options: [
+            { value: "low", name: "low" },
+            { value: "medium", name: "medium" },
+            { value: "high", name: "high" },
+            { value: "xhigh", name: "xhigh" },
+            { value: "max", name: "max" },
+          ],
+        },
+      ],
+    };
+    render(
+      <ChatHarnessControls
+        availableBinding
+        canPrompt
+        modelLabelScope="project-a/chat-live"
+        sessionHarnessId="claude"
+        sessionModelId="claude-opus-4-6"
+        selectedHarnessId="claude"
+        selectedModelId="claude-opus-4-6"
+        projectName="Alpha"
+        turnBusy={false}
+        sessionConfig={sessionConfig}
+        modePending={false}
+        modeError={null}
+        focused={false}
+        onSetSessionMode={async () => {}}
+        onSetSessionConfigOption={async () => {}}
+        onSelectHarness={async () => {}}
+        onSelectModel={async () => {}}
+        onModeRemoved={() => {}}
+      />,
+    );
+    const trigger = screen.getByRole("button", { name: "Harness and model" });
+    expect(trigger).toHaveTextContent("Extra");
+    expect(trigger).not.toHaveTextContent("Xhigh");
+    fireEvent.click(trigger);
+    const dialog = await screen.findByRole("dialog", {
+      name: "Harness and model",
+    });
+    const extraPill = within(dialog).getByRole("radio", { name: "Extra" });
+    expect(extraPill).toHaveAttribute("aria-checked", "true");
+    expect(within(dialog).queryByRole("radio", { name: "Xhigh" })).toBeNull();
+  });
 });

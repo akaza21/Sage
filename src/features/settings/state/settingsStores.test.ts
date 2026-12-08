@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { deferred } from "../../../test/__tests__/factories";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -408,6 +410,34 @@ describe("ui appearance store", () => {
     expect(useUiAppearanceStore.getState().error).toBe(
       "Appearance settings could not be saved.",
     );
+  });
+
+  it("derives the shell font-size scale from --font-size-md so Interface font size scales sidebar, nav, and title bar", async () => {
+    await useUiAppearanceStore.getState().restore();
+    useUiAppearanceStore.getState().setAppearance({
+      ...DEFAULT_UI_APPEARANCE,
+      fontSize: 18,
+    });
+    expect(
+      document.documentElement.style.getPropertyValue("--font-size-md"),
+    ).toBe("18px");
+    const globalCss = readFileSync(
+      path.resolve(process.cwd(), "src/styles/global.css"),
+      "utf8",
+    );
+    for (const token of [
+      "--font-size-2xs",
+      "--font-size-xs",
+      "--font-size-sm",
+      "--font-size-lg",
+      "--font-size-heading",
+      "--font-size-xl",
+      "--font-size-2xl",
+    ]) {
+      expect(globalCss).toMatch(
+        new RegExp(`${token}:\\s*calc\\(var\\(--font-size-md\\)`),
+      );
+    }
   });
 });
 

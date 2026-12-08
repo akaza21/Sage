@@ -281,4 +281,61 @@ describe("workspace Search domain", () => {
       }),
     ).toThrow("invalid workspace Search response");
   });
+
+  it("accepts Rust after-file frontier continuation tokens (a: 1) on slow/timeLimit partial scans", () => {
+    const hash = "a".repeat(64);
+    const partialRoot = {
+      rootId: "root-a",
+      rootName: "Sage",
+      state: "partial" as const,
+      filesScanned: 1_200,
+      bytesScanned: 8 * 1024 * 1024,
+      entriesVisited: 1_400,
+      skippedFiles: 12,
+      errorCount: 0,
+      message: null,
+    };
+    const baseToken = {
+      v: 1,
+      g: 0,
+      e: 4,
+      c: 0,
+      w: 0,
+      f: hash,
+      q: hash,
+      r: "root-a",
+      p: "src/features/search/workspaceSearchDomain.ts",
+      l: 1,
+      o: 1,
+      a: 1,
+    };
+    const timeLimitResponse = {
+      requestId: "request-slow",
+      projectId: "project-a",
+      transitionEpoch: 4,
+      indexGeneration: 0,
+      query: "zzqqxxnomatch",
+      matches: [],
+      roots: [partialRoot],
+      truncated: true,
+      continuationToken: JSON.stringify(baseToken),
+      limitReasons: ["timeLimit" as const],
+      elapsedMs: 2_004,
+    };
+    expect(
+      parseWorkspaceSearchResponse(timeLimitResponse).limitReasons,
+    ).toEqual(["timeLimit"]);
+    expect(
+      parseWorkspaceSearchResponse({
+        ...timeLimitResponse,
+        continuationToken: JSON.stringify({ ...baseToken, x: 1 }),
+      }).truncated,
+    ).toBe(true);
+    expect(() =>
+      parseWorkspaceSearchResponse({
+        ...timeLimitResponse,
+        continuationToken: JSON.stringify({ ...baseToken, a: 0 }),
+      }),
+    ).toThrow("invalid workspace Search response");
+  });
 });

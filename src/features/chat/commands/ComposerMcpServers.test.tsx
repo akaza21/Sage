@@ -1,4 +1,11 @@
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   ProjectGeneration,
@@ -35,6 +42,8 @@ vi.mock("@tauri-apps/api/event", () => ({
 }));
 
 import { ComposerMcpServers } from "./ComposerMcpServers";
+import { useWorkbenchStore } from "../../../app/store";
+import { AgentToolsContext } from "../../../shared/state/chatArtifactsStore";
 import {
   clearTauriInternals,
   installTauriInternals,
@@ -120,5 +129,59 @@ describe("ComposerMcpServers", () => {
 
     await waitFor(() => expect(ipc.reads).toBe(2));
     await screen.findByText("Connected");
+  });
+
+  it("renders Open terminal as a compact button, opens the dock, and hands off `claude mcp` with native projectGeneration", async () => {
+    const originalHandoff = useWorkbenchStore.getState().terminalHandoff;
+    ipc.inventories = [
+      {
+        ...inventory("signInRequired"),
+        actions: { reload: true, signIn: false, reconnect: false },
+      },
+    ];
+    const launch = vi.fn();
+    try {
+      render(
+        <AgentToolsContext.Provider
+          value={{
+            chatAvailable: true,
+            terminalAvailable: true,
+            launch,
+          }}
+        >
+          <ComposerMcpServers
+            request={{
+              ...liveRequest,
+              projectGeneration: "7" as ProjectGeneration,
+            }}
+          />
+        </AgentToolsContext.Provider>,
+      );
+
+      const button = await screen.findByRole("button", {
+        name: "Open terminal",
+      });
+      expect(button).toHaveClass("button", "button--compact");
+      expect(button).not.toHaveClass("pill-button");
+
+      fireEvent.click(button);
+      expect(launch).toHaveBeenCalledExactlyOnceWith(
+        "terminal",
+        liveRequest.chatId,
+      );
+      const handoff = useWorkbenchStore.getState().terminalHandoff;
+      expect(handoff).toMatchObject({
+        projectId: liveRequest.projectId,
+        projectGeneration: "7",
+        chatId: liveRequest.chatId,
+      });
+
+      const type = vi.fn().mockResolvedValue(undefined);
+      handoff?.run(type);
+      expect(type).toHaveBeenCalledExactlyOnceWith("claude mcp");
+      expect(useWorkbenchStore.getState().terminalHandoff).toBeNull();
+    } finally {
+      useWorkbenchStore.setState({ terminalHandoff: originalHandoff });
+    }
   });
 });

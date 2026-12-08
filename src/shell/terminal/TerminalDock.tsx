@@ -234,6 +234,7 @@ export default function TerminalDock({
         sync?.();
         followTheme();
         if (terminal.rows > 0) terminal.refresh(0, terminal.rows - 1);
+        requestAnimationFrame(() => !stopped && showing && followTheme());
         terminal.focus();
       } else {
         observer.disconnect();

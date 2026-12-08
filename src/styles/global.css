@@ -357,27 +357,27 @@
   --font-family-mono:
     "Cascadia Code", ui-monospace, "SF Mono", Menlo, Consolas,
     "Liberation Mono", monospace;
-  --font-size-2xs: 11px;
-  --font-size-count: 11px;
-  --font-size-xs: 12px;
-  --font-size-sm: 13px;
   --font-size-md: 14px;
-  --font-size-lg: 16px;
-  --font-size-heading: 18px;
-  --font-size-xl: 20px;
-  --font-size-2xl: 24px;
-  --font-size-code-inline: 12.6px;
-  --font-size-code-block: 13px;
+  --font-size-2xs: calc(var(--font-size-md) - 3px);
+  --font-size-count: calc(var(--font-size-md) - 3px);
+  --font-size-xs: calc(var(--font-size-md) - 2px);
+  --font-size-sm: calc(var(--font-size-md) - 1px);
+  --font-size-lg: calc(var(--font-size-md) + 2px);
+  --font-size-heading: calc(var(--font-size-md) + 4px);
+  --font-size-xl: calc(var(--font-size-md) + 6px);
+  --font-size-2xl: calc(var(--font-size-md) + 10px);
+  --font-size-code-inline: calc(var(--font-size-md) * 0.9);
+  --font-size-code-block: calc(var(--font-size-md) - 1px);
   --line-height-tight: 1.3;
   --line-height-normal: 1.5;
   --line-height-relaxed: 1.65;
-  /* Fixed line boxes: 11 and 12 px text, 14 px text, chat prose, 18 and
-     20 px headings, 24 px display. */
-  --line-height-caption: 16px;
-  --line-height-body: 20px;
-  --line-height-prose: 22.75px;
-  --line-height-title: 28px;
-  --line-height-display: 32px;
+  /* Proportional line boxes matching the default 14px scale (16, 20, 22.75,
+     28, 32px) while scaling with Interface font size. */
+  --line-height-caption: calc(var(--font-size-xs) + 4px);
+  --line-height-body: calc(var(--font-size-md) + 6px);
+  --line-height-prose: calc(var(--font-size-md) * 1.625);
+  --line-height-title: calc(var(--font-size-xl) + 8px);
+  --line-height-display: calc(var(--font-size-2xl) + 8px);
   --font-weight-regular: 350;
   --font-weight-medium: 450;
   --font-weight-semibold: 550;

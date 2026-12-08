@@ -16,6 +16,8 @@ interface ContinuationToken {
   w: 0 | 1;
   /** Present, as 1, only for a regular-expression search. */
   x?: 1;
+  /** Present, as 1, when resuming after a scanned file frontier. */
+  a?: 1;
   f: string;
   q: string;
   r: string;
@@ -87,10 +89,13 @@ function readContinuationToken(value: string): ContinuationToken | null {
     "o",
   ];
   const regex = Object.hasOwn(token, "x");
+  const afterFile = Object.hasOwn(token, "a");
   if (
-    Object.keys(token).length !== expectedKeys.length + (regex ? 1 : 0) ||
+    Object.keys(token).length !==
+      expectedKeys.length + (regex ? 1 : 0) + (afterFile ? 1 : 0) ||
     !expectedKeys.every((key) => Object.hasOwn(token, key)) ||
-    (regex && token.x !== 1)
+    (regex && token.x !== 1) ||
+    (afterFile && token.a !== 1)
   ) {
     return null;
   }
