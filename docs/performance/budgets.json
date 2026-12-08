@@ -16,765 +16,749 @@
     "webSubagentLazyJsGzipBytes": 5580,
     "lazyFeatureChunks": [
       {
-        "entry": "src/features/chat/commands/ComposerCommandRuntime.tsx",
+        "group": "composer-command-runtime",
         "maxGzipBytes": 5400,
         "maxCssGzipBytes": 550,
         "reason": "Live command catalog, command editing, terminal-only catch and its terminal handoff, draft commands; loads with + menu or slash. Measured 5364 B JS, 353 B CSS."
       },
       {
-        "entry": "src/features/chat/commands/ComposerSectionMenu.tsx",
+        "group": "composer-section-menu",
         "maxGzipBytes": 5193,
         "maxCssGzipBytes": 920,
         "reason": "Shared capability and catalog section browser; loads only after composer + menu opens. CSS 869 B with smooth scroll fade and governed brand-colored slash pills."
       },
       {
-        "entry": "src/features/chatSearch/ChatSearchPalette.tsx",
+        "group": "chat-search-palette",
         "maxGzipBytes": 2719,
         "reason": "Search palette with its results list (one entry since results always mount with it): layout, bounded actions, scope tabs and rendering. Measured 2469 B plus 250 B."
       },
       {
-        "entry": "src/features/chat/home/ComposerLocationStrip.tsx",
+        "group": "composer-location-strip",
         "maxGzipBytes": 1750,
         "maxCssGzipBytes": 1900,
         "reason": "Execution target, project and Git branch chips load only for a new chat; branch menu loads on first open. CSS 1803 B includes SearchablePicker CSS moved off startup."
       },
       {
-        "entry": "src/shell/navigation/CollapsedProjectStatus.tsx",
+        "group": "collapsed-project-status",
         "maxGzipBytes": 950,
         "reason": "Collapsed-project status subscriptions mount only while the project is collapsed; expanded projects already show per-chat status. Kept off the first-chat static path."
       },
       {
-        "entry": "src/shell/navigation/ProjectChatNavigation.tsx",
+        "group": "project-chat-navigation",
         "maxGzipBytes": 4300,
         "reason": "Bounded project chat navigation, memoized ProjectChatRow, and hover card; menus and archived previews stay lazy. Measured 4231 B JS."
       },
       {
-        "entry": "src/features/chatSearch/chatSearchExecution.ts",
+        "group": "chat-search-execution",
         "maxGzipBytes": 1314,
         "reason": "Bounded public/private search fan-out; prewarmed only when search opens. Existing search and startup caps stay unchanged. Gave 686 to AG-8/AG-16 (Overview chunk, Mermaid card)."
       },
       {
-        "entry": "src/features/settings/AgentArchivedSettings.tsx",
+        "group": "agent-archived-settings",
         "maxGzipBytes": 1820,
         "reason": "Bounded archived public and private chat navigation; loaded only on Settings > Archived chats. Measured 1801 B after lazy chunk alias shift."
       },
       {
-        "entry": "src/features/settings/AgentTitleSettings.tsx",
+        "group": "agent-title-settings",
         "maxGzipBytes": 1400,
         "reason": "Chat title model & provider settings panel; loaded lazily only when opened in Settings. Measured 1202 B."
       },
       {
-        "entry": "src/features/chat/acp/controls/ComposerChrome.tsx",
+        "group": "composer-chrome",
         "maxGzipBytes": 1520,
         "reason": "Harness composer chrome (status lines, text widgets, composer offer, subtitle); fetched only while a live session reports some. 1184 B plus 250 B; 86 B from Quick Open (T10d-b)."
       },
       {
-        "entry": "src/features/chat/harness-controls/HarnessDiscoveryNotice.tsx",
+        "group": "harness-discovery-notice",
         "maxGzipBytes": 1910,
         "maxCssGzipBytes": 490,
         "reason": "Build, update and account notice, plus the harness menu's not-installed rows and discovery refresh (AG-5, +480 B from the effort and section menu caps). Off the first-Chat path."
       },
       {
-        "entry": "src/ui/tooltips.ts",
+        "group": "tooltips",
         "maxGzipBytes": 1450,
         "maxCssGzipBytes": 420,
         "reason": "Shared idle-lazy tooltip layer: rail right-placement, title-bar flip, resize/layout-shift hide, and popup/dialog suppression. Measured 1386 B JS, 381 B CSS."
       },
       {
-        "entry": "src/features/chat/commands/ComposerSlashController.tsx",
+        "group": "composer-slash-controller",
         "maxGzipBytes": 1800,
         "maxCssGzipBytes": 213,
         "reason": "Composer `/` controller: key guard, picked-command hint and the lazy menu and panel mounts. Loads on the field's first focus, keeping the first-Chat path to a stub. Measured 1783 B JS, 288 B CSS."
       },
       {
-        "entry": "src/features/chat/commands/ComposerSlashMenu.tsx",
+        "group": "composer-slash-menu",
         "maxGzipBytes": 2430,
         "reason": "Composer `/` menu: source groups, labels, searchable overflow, catalog truncation, name/alias search and panels. Loads with the first `/`. Measured 2180 B JS plus 250 B headroom."
       },
       {
-        "entry": "src/features/chat/commands/ComposerCommandPanel.tsx",
+        "group": "composer-command-panel",
         "maxGzipBytes": 3020,
         "maxCssGzipBytes": 520,
         "reason": "`/status` and `/mcp` panels, MCP port, decoder, per-harness actions and multi-window usage rings (Claude, Codex, Antigravity) with rail anchoring. Measured 3002 B JS, 491 B CSS."
       },
       {
-        "entry": "src/shell/agent/AgentTaskResources.tsx",
+        "group": "agent-task-resources",
         "maxGzipBytes": 879,
         "reason": "Agent header resources panel and inline rename form; prewarmed while idle or on header intent, mounted on first use and unmounted while closed. Measured 824 B; cap 907 B."
       },
       {
-        "entry": "src/features/chat/commands/ComposerMentionController.tsx",
+        "group": "composer-mention-controller",
         "maxGzipBytes": 2650,
         "reason": "Composer `@` file picker: controller, menu and its path-index queries; the shared listbox has its own entry. Loads with the draft's first `@`. Measured 2457 B JS."
       },
       {
-        "entry": "src/ui/TextFieldSuggestions.tsx",
+        "group": "text-field-suggestions",
         "maxGzipBytes": 1180,
         "maxCssGzipBytes": 920,
         "reason": "Suggestion listbox shared by composer `/` and `@` menus; loads with either controller. Measured 931 B JS, 871 B CSS with governed brand-colored slash pills."
       },
       {
-        "entry": "src/features/chat/composer/ComposerAttach.tsx",
+        "group": "composer-attach",
         "maxGzipBytes": 1595,
         "reason": "Composer Attach: its Files/Folder menu, refusals and natively picked images; the staged batch belongs to the paste part. Loads with the first press. Measured 1345 B; 767 B from Quick Open."
       },
       {
-        "entry": "src/features/harness/HarnessSignInStatus.tsx",
+        "group": "harness-sign-in-status",
         "maxGzipBytes": 3000,
         "reason": "Composer/account sign-in surfaces, sign-in menu, CLI refusal guidance and bounded polling; loads for visible supported harnesses or an auth refusal."
       },
       {
-        "entry": "src/features/quickOpen/paletteCommands.ts",
+        "group": "palette-commands",
         "maxGzipBytes": 1850,
         "reason": "Command Palette (>) catalog and subsequence matcher for Agent and Editor modes; loads only when command mode opens."
       },
       {
-        "entry": "src/features/harness/AcpAuthMethodPicker.tsx",
+        "group": "acp-auth-method-picker",
         "maxGzipBytes": 900,
         "reason": "Generic multi-method ACP authentication picker and bounded auth IPC client; loads lazily only when a Standard ACP harness refuses sign-in with multiple authMethods. Measured 784 B."
       },
       {
-        "entry": "src/services/acpHarnessAuthResponse.ts",
+        "group": "acp-harness-auth-response",
         "maxGzipBytes": 500,
         "reason": "Strict auth phase/scope/revision decoder loads alongside the native auth request, keeping account validation off startup and model discovery."
       },
       {
-        "entry": "src/features/chat/acp/turns/TurnEditSummary.tsx",
+        "group": "turn-edit-summary",
         "maxGzipBytes": 2860,
         "reason": "Current-chat edit disclosure with right-pane Changes routing, per-file focus and explicit Open in Editor; off first-Chat static path. Measured 2751 B JS."
       },
       {
-        "entry": "src/features/chat/acp/turns/turnWorkspaceChanges.ts",
+        "group": "turn-workspace-changes",
         "maxGzipBytes": 777,
         "reason": "Bounded native turn Git-summary decoding and disposable cache; loads only for a desktop edited-files card."
       },
       {
-        "entry": "src/shell/tabs/TabStrip.tsx",
+        "group": "tab-strip",
         "maxGzipBytes": 2500,
         "reason": "Editor mode File / Diff / Settings tab strip with disambiguation and overflow trigger; loads only in Editor mode."
       },
       {
-        "entry": "src/shell/agent/AgentChatSplitter.tsx",
+        "group": "agent-chat-splitter",
         "maxGzipBytes": 635,
         "reason": "Pointer and accessible keyboard resizing; loads only for an explicitly paired side chat and unmounts with the split."
       },
       {
-        "entry": "src/shell/navigation/AgentCollapsedNavigation.tsx",
+        "group": "agent-collapsed-navigation",
         "maxGzipBytes": 662,
         "reason": "Rail-only navigation, reveal/focus actions and header New chat; loads only when projects and chats are collapsed. The full sidebar unmounts."
       },
       {
-        "entry": "src/shell/artifacts/AgentArtifactHeader.tsx",
+        "group": "agent-artifact-header",
         "maxGzipBytes": 1413,
         "reason": "Per-resource artifact header; loads only when an admitted file or diff is visible."
       },
       {
-        "entry": "src/shell/navigation/AgentArchivedChatsView.tsx",
+        "group": "agent-archived-chats-view",
         "maxGzipBytes": 1880,
         "maxCssGzipBytes": 670,
         "reason": "Inline paginated archived chats view; loads only when Archived chats is selected in the Agent icon rail."
       },
       {
-        "entry": "src/features/diff/ChangesSurface.tsx",
+        "group": "changes-surface",
         "maxGzipBytes": 9800,
         "maxCssGzipBytes": 2000,
         "reason": "Agent right-pane multi-file Changes review (scopes, file rail, virtualized stacked diffs, zero-dep split diff, inline comments, Open in Editor). Measured 9527 B JS, 1859 B CSS."
       },
       {
-        "entry": "src/shell/artifacts/AgentArtifactTabStrip.tsx",
+        "group": "agent-artifact-tab-strip",
         "maxGzipBytes": 5000,
         "maxCssGzipBytes": 1500,
         "reason": "Right-pane expanded shell, focus trap, resource tab strip, Changes tab, chip stats (moved off agentOneChat startup) and pane controls; loads only once the right pane expands."
       },
       {
-        "entry": "src/features/files/MixedEolFileView.tsx",
+        "group": "mixed-eol-file-view",
         "maxGzipBytes": 1023,
         "maxCssGzipBytes": 208,
         "reason": "Read-only mixed-EOL viewer with bounded coalesced external refresh; loads only after the editor refuses mixed line endings."
       },
       {
-        "entry": "src/shell/agent/AgentResourcesPopover.tsx",
+        "group": "agent-resources-popover",
         "maxGzipBytes": 7400,
         "maxCssGzipBytes": 1600,
         "reason": "Overview card with unified taskResourceProjection, interactive Progress timeline, compact PlanSummaryChip, session context, launcher, Ask pill and canvas. Measured 7032 B JS, 1418 B CSS."
       },
       {
-        "entry": "src/shell/agent/DelegatedSubthreads.tsx",
+        "group": "delegated-subthreads",
         "maxGzipBytes": 2400,
         "maxCssGzipBytes": 900,
         "reason": "Nested sidebar delegated sub-threads and parent Overview Sub-threads rollup; loads only when a Chat owns delegated sub-threads."
       },
       {
-        "entry": "src/shell/agent/BackgroundTaskOutput.tsx",
+        "group": "background-task-output",
         "maxGzipBytes": 1470,
         "reason": "Background task streamed output reader; loads only when a readable background task tab opens."
       },
       {
-        "entry": "src/features/chat/harness-controls/ComposerAccessMenu.tsx",
+        "group": "composer-access-menu",
         "maxGzipBytes": 1790,
         "reason": "Access menu: its confirmations, per-chat access changes and the new modes' icons; loads on the first Access request. Measured 1673 B plus 7%."
       },
       {
-        "entry": "src/features/chat/composer/ComposerAddActions.tsx",
+        "group": "composer-add-actions",
         "maxGzipBytes": 3000,
         "reason": "Composer Add menu, image/goal actions and session controls load on first open, or to list models for a chat on another harness; closed composers need only the trigger."
       },
       {
-        "entry": "src/features/chat/harness-controls/ComposerModelMenu.tsx",
+        "group": "composer-model-menu",
         "maxGzipBytes": 4020,
         "maxCssGzipBytes": 280,
         "reason": "Unified Harness+Model+Effort popover with cross-harness Starred tab, model filter, and inline effort pills; loads on first open. Measured 3891 B JS, 254 B CSS."
       },
       {
-        "entry": "src/features/chat/harness-controls/ComposerEffortMenu.tsx",
-        "maxGzipBytes": 800,
-        "reason": "Thinking effort row and its submenu of the levels the harness lists, inside the model popover (AG-5: 533 B JS and its 180 B CSS cap moved out; its styles now ship with the model chip)."
-      },
-      {
-        "entry": "src/features/chat/acp/turns/TurnFileActivity.tsx",
+        "group": "turn-file-activity",
         "maxGzipBytes": 1055,
         "maxCssGzipBytes": 619,
         "reason": "root-qualified edited-files card, capped at 32 rows; loads only for a completed Turn with file edits. Measured JS 987 B and CSS 562 B; no dependencies."
       },
       {
-        "entry": "src/features/chat/ChatQueueExecution.tsx",
+        "group": "chat-queue-execution",
         "maxGzipBytes": 585,
         "reason": "queue execution and turn-start timeout effects load only with queued messages or a pending turn barrier; shared by awake chats and the Settings continuity keeper."
       },
       {
-        "entry": "src/features/settings/AgentNotificationSettings.tsx",
+        "group": "agent-notification-settings",
         "maxGzipBytes": 750,
         "reason": "native turn-notice preference control; loaded only on Settings > Chats. Measured 698 B; no dependencies."
       },
       {
-        "entry": "src/features/settings/AgentSettingsExecution.tsx",
+        "group": "agent-settings-execution",
         "maxGzipBytes": 843,
         "reason": "headless continuity for at most two pinned chats while Settings sleeps heavy workspace views; loaded only on Settings entry."
       },
       {
-        "entry": "src/features/settings/AgentSettingsSurface.tsx",
+        "group": "agent-settings-surface",
         "maxGzipBytes": 7450,
         "maxCssGzipBytes": 1800,
         "reason": "Unified searchable Settings body (including artifact preferences) shared by Agent modal and Editor Settings tab."
       },
       {
-        "entry": "src/features/settings/AppearanceThemeCustomizer.tsx",
+        "group": "appearance-theme-customizer",
         "maxGzipBytes": 3200,
         "maxCssGzipBytes": 900,
         "reason": "Appearance settings page (steps, theme/contrast/font, Dark/Light presets, color pickers, Code Preview, Advanced width/quota/motion); loads on Settings > Appearance."
       },
       {
-        "entry": "src/features/settings/AgentHarnessSettings.tsx",
+        "group": "agent-harness-settings",
         "maxGzipBytes": 3400,
         "reason": "Harnesses page: a card per harness with install, versions, probed sign-in, mount-time onboarding hydration and account blocks; loaded only by Settings > Harnesses. Measured 3301 B JS."
       },
       {
-        "entry": "src/features/settings/CustomAgentSettings.tsx",
+        "group": "custom-agent-settings",
         "maxGzipBytes": 1360,
         "reason": "Your ACP agents editor: at most four agents (name, executable, arguments, passed-through names) and the plain-text arguments hint; loaded only by Settings > Harnesses. Measured 1271 B plus 7%."
       },
       {
-        "entry": "src/features/settings/AgentBrowserSettings.tsx",
+        "group": "agent-browser-settings",
         "maxGzipBytes": 1668,
         "reason": "live-tab browser settings, history and reused native controls; loaded only by Settings > Browser. No browser commands run on the initial chat path."
       },
       {
-        "entry": "src/features/browser/BrowserDeviceController.tsx",
+        "group": "browser-device-controller",
         "maxGzipBytes": 3297,
         "maxCssGzipBytes": 1200,
         "reason": "Device toolbar (BF-7a): state, update queue, IPC, bar, grips, tokens and styles, off BrowserSurface; loads on Show device toolbar or a restore. Measured JS 3006 B, CSS 1087 B plus 10%."
       },
       {
-        "entry": "src/features/browser/BrowserNewTab.tsx",
+        "group": "browser-new-tab",
         "maxGzipBytes": 3820,
         "maxCssGzipBytes": 966,
         "reason": "New-tab tools (Changes, Terminal, Files, Artifacts, Side chat, New page) and chat resource picker; loads on New tab. Measured 3727 B JS, 898 B CSS."
       },
       {
-        "entry": "src/features/browser/BrowserNewTabHistory.tsx",
+        "group": "browser-new-tab-history",
         "maxGzipBytes": 1500,
         "maxCssGzipBytes": 800,
         "reason": "Browser New Tab frequent and recent browsing history highlights (with full history link); loads only when opening a New Tab in the Browser surface."
       },
       {
-        "entry": "src/shell/terminal/TerminalContextMenu.tsx",
+        "group": "terminal-context-menu",
         "maxGzipBytes": 1500,
         "reason": "Terminal clipboard shortcuts, theme sync, and right-click context menu (Copy, Paste, Clear, Kill); loads lazily with TerminalDock."
       },
       {
-        "entry": "src/features/chat/transcript/ChatNavigation.tsx",
+        "group": "chat-navigation",
         "maxGzipBytes": 7080,
         "maxCssGzipBytes": 1300,
         "reason": "Turn navigator (scroll-settle coalesced in useChatViewport for <= 0.1 commits/scroll frame) and Ctrl+F find in chat; loads after a Chat has Turns. Measured 7009 B JS."
       },
       {
-        "entry": "src/features/chat/transcript/TranscriptInteractions.tsx",
+        "group": "transcript-interactions",
         "maxGzipBytes": 8780,
         "maxCssGzipBytes": 1800,
         "reason": "Transcript selection popover, transcript and artifact annotations, and side chat; loads with a native Chat transcript. Measured 8637 B JS, 1658 B CSS."
       },
       {
-        "entry": "src/features/chat/acp/controls/PermissionPrompt.tsx",
+        "group": "permission-prompt",
         "maxGzipBytes": 2220,
         "maxCssGzipBytes": 1240,
         "reason": "Approval card above the composer: the harness's decisions as numbered options, Skip, Submit, write-in and scope seams, developer-mode variant. AG-7: +270 B JS, +285 B CSS from composer caps."
       },
       {
-        "entry": "src/features/chat/acp/controls/UserInputPrompt.tsx",
+        "group": "user-input-prompt",
         "maxGzipBytes": 4300,
         "maxCssGzipBytes": 2400,
         "reason": "Question and link card above the composer with answer-limit checks and lazy offline voice dictation on non-secret text fields."
       },
       {
-        "entry": "src/features/chat/acp/controls/SessionNoticeStrip.tsx",
+        "group": "session-notice-strip",
         "maxGzipBytes": 3680,
         "maxCssGzipBytes": 880,
         "reason": "Session notices, activities, inline Undo trigger, fork-gated actions trigger, usage-limit banner and dismissible MCP failure pill."
       },
       {
-        "entry": "src/features/chatSearch/ChatSearchControl.tsx",
+        "group": "chat-search-control",
         "maxGzipBytes": 3990,
         "reason": "Chat search dialog as a combobox with its results list, folder fan-out and native search adapter; loads on the first Search chats request (rail, title bar or Ctrl+K). Measured 3929 B JS."
       },
       {
-        "entry": "src/features/chat/conversation/ChatHandoffDialog.tsx",
+        "group": "chat-handoff-dialog",
         "maxGzipBytes": 1004,
         "maxCssGzipBytes": 1400,
         "reason": "Hand off this Chat dialog (target picker, prompt review, placement); loads on first Hand off. CSS 1327 B is SearchablePicker CSS moved off startup."
       },
       {
-        "entry": "src/features/chat/conversation/ChatHandoffControl.tsx",
+        "group": "chat-handoff-control",
         "maxGzipBytes": 1041,
         "reason": "Hand off trigger and intent for the Editor chat header and a chat row menu; Agent chrome renders neither on first paint. Measured 972 B, plus 7%."
       },
       {
-        "entry": "src/features/chat/conversation/BoundChatGoalControl.tsx",
+        "group": "bound-chat-goal-control",
         "maxGzipBytes": 2696,
         "maxCssGzipBytes": 850,
         "reason": "Capability-driven native Goal actions, mutations and six status labels: 2446 B JS, 595 B CSS, with at least 250 B headroom. Editor and details load only on request."
       },
       {
-        "entry": "src/services/acpGoalSubscription.ts",
+        "group": "acp-goal-subscription",
         "maxGzipBytes": 600,
         "reason": "The bounded native Goal notice decoder and subscription load only when an active native chat subscribes. No additional listener or queue is introduced."
       },
       {
-        "entry": "src/features/chat/conversation/GoalDetails.tsx",
+        "group": "goal-details",
         "maxGzipBytes": 1100,
         "maxCssGzipBytes": 650,
         "reason": "Shared native goal details and objective editor load only on request and unmount when closed. The strip and content have separate caps."
       },
       {
-        "entry": "src/features/chat/composer/ComposerAttachments.tsx",
+        "group": "composer-attachments",
         "maxGzipBytes": 1350,
         "reason": "Composer attachment chips, 56x56 image thumbnail cards and modal lightbox preview; loads with the first attached context. Measured 1247 B, plus ~8%."
       },
       {
-        "entry": "src/features/chat/transcript/ChatLegacyTranscript.tsx",
+        "group": "chat-legacy-transcript",
         "maxGzipBytes": 483,
         "reason": "Transcript of a chat without a native session, such as the development simulator's; native chats never load it. Measured 451 B, plus 7%."
       },
       {
-        "entry": "src/features/files/state/fileRenameActions.ts",
+        "group": "file-rename-actions",
         "maxGzipBytes": 1680,
         "reason": "File and folder rename with its projection, missing-file reconciliation, and intent checks; loads with the first rename. Measured 1643 B."
       },
       {
-        "entry": "src/features/chat/composer/ComposerQueuedPrompts.tsx",
+        "group": "composer-queued-prompts",
         "maxGzipBytes": 1405,
         "reason": "Queued-message rows above the composer (status, Steer, delete and More options); loads with the first queued message."
       },
       {
-        "entry": "src/shell/navigation/AgentRailOptionsPopover.tsx",
+        "group": "agent-rail-options-popover",
         "maxGzipBytes": 1920,
         "reason": "Sidebar options menu (Group By, Sort By, Archived Only, Advanced toggle) with submenu; loads on first open."
       },
       {
-        "entry": "src/shell/navigation/AgentRailAdvancedOptions.tsx",
+        "group": "agent-rail-advanced-options",
         "maxGzipBytes": 2150,
         "reason": "Sidebar Advanced options, Status grouping, and Archived Only inline view; loads on demand."
       },
       {
-        "entry": "src/shell/navigation/AgentProjectMenu.tsx",
+        "group": "agent-project-menu",
         "maxGzipBytes": 730,
         "reason": "Project menu surface isolated from the rail's static closure; rendered only in Agent mode. With the in-place Remove project confirm (+110 B moved from fileRenameActions)."
       },
       {
-        "entry": "src/shell/navigation/ProjectChatActionPopover.tsx",
+        "group": "project-chat-action-popover",
         "maxGzipBytes": 1208,
         "reason": "Chat row context actions; mounted only while a row menu is open."
       },
       {
-        "entry": "src/shell/navigation/ProjectChatRename.tsx",
+        "group": "project-chat-rename",
         "maxGzipBytes": 595,
         "reason": "Chat rename dialog; mounted only during a rename."
       },
       {
-        "entry": "src/shell/navigation/AgentRailArchiveNotice.tsx",
+        "group": "agent-rail-archive-notice",
         "maxGzipBytes": 500,
         "reason": "Memoized Archive Undo bottom-pinned toast; deferred until archive. Includes truncated title, inline Undo action, manual-restore cleanup, and explicit dismiss button. Measured 483 B JS."
       },
       {
-        "entry": "src/features/outline/OutlineSurface.tsx",
+        "group": "outline-surface",
         "maxGzipBytes": 1985,
         "reason": "Outline side panel (collapsible symbol tree and honest empty states); loads when the Outline view first opens. Measured 1835 B plus 10%."
       },
       {
-        "entry": "src/features/outline/syntaxOutline.ts",
+        "group": "syntax-outline",
         "maxGzipBytes": 2031,
         "reason": "Syntax-tree Outline builder (sliced incremental parse, nested per-language collectors); loads with the Outline view or first Go to Definition. Measured 1868 B plus 10%."
       },
       {
-        "entry": "src/features/files/editor/editorEditing.ts",
+        "group": "editor-editing",
         "maxGzipBytes": 4800,
         "reason": "Editor pack: editing features, box selection, indentOnInput, line move/copy/delete, select all; loads with first editable File. Measured 4563 B."
       },
       {
-        "entry": "src/features/files/editor/FileFindBar.tsx",
+        "group": "file-find-bar",
         "maxGzipBytes": 4010,
         "reason": "Editor pack: Find and Replace bar (EP-04 options, replace one/all, match marks, regex worker); preloaded idle. Measured 3977 B."
       },
       {
-        "entry": "src/features/files/gitGutter/index.ts",
+        "group": "index",
         "maxGzipBytes": 4353,
         "reason": "Editor pack: change markers of a File in a repository (EP-14 gutter, change peek with Revert, staged-text cache, worker client). Measured 3971 B plus 10%."
       },
       {
-        "entry": "src/features/files/editor/editorLanguageJavaScript.ts",
+        "group": "editor-language-java-script",
         "maxGzipBytes": 185,
         "reason": "Editor pack: JavaScript and TypeScript grammar; loads when a file of that language opens."
       },
       {
-        "entry": "src/features/files/editor/editorLanguageJson.ts",
+        "group": "editor-language-json",
         "maxGzipBytes": 1361,
         "reason": "Editor pack: JSON grammar; loads when a JSON file opens."
       },
       {
-        "entry": "src/features/files/editor/editorLanguageCss.ts",
+        "group": "editor-language-css",
         "maxGzipBytes": 98,
         "reason": "Editor pack: CSS grammar; loads when a CSS file opens."
       },
       {
-        "entry": "src/features/files/editor/editorLanguageHtml.ts",
+        "group": "editor-language-html",
         "maxGzipBytes": 135,
         "reason": "Editor pack: HTML grammar; loads when an HTML file opens."
       },
       {
-        "entry": "src/features/files/editor/editorLanguageMarkdown.ts",
+        "group": "editor-language-markdown",
         "maxGzipBytes": 13285,
         "reason": "Editor pack: Markdown grammar; loads when a Markdown file opens."
       },
       {
-        "entry": "src/features/files/editor/editorLanguagePython.ts",
+        "group": "editor-language-python",
         "maxGzipBytes": 17991,
         "reason": "Editor pack: Python grammar; loads when a Python file opens."
       },
       {
-        "entry": "src/features/files/editor/editorLanguageRust.ts",
+        "group": "editor-language-rust",
         "maxGzipBytes": 26000,
         "reason": "Editor pack: Rust grammar; loads when a Rust file opens."
       },
       {
-        "entry": "src/features/chat/acp/turns/streamTail.ts",
+        "group": "stream-tail",
         "maxGzipBytes": 428,
         "reason": "Stream-fade run tracker for streamed answers; its import starts with the transcript, off the first-Chat path."
       },
       {
-        "entry": "src/features/browser/BrowserDownloadsPanel.tsx",
+        "group": "browser-downloads-panel",
         "maxGzipBytes": 826,
         "maxCssGzipBytes": 500,
         "reason": "Browser download rows, transfer actions and their CSS; loads only while the downloads panel is open."
       },
       {
-        "entry": "src/shell/navigation/pinnedAppsLazy.ts",
+        "group": "pinned-apps-lazy",
         "maxGzipBytes": 5400,
         "maxCssGzipBytes": 1500,
         "reason": "Pinned browser apps sidebar section, pin popover, and Zustand store; loads lazily in Agent mode and for active browser tabs."
       },
       {
-        "entry": "src/features/browser/BrowserSurface.tsx",
+        "group": "browser-surface",
         "maxGzipBytes": 8980,
         "maxCssGzipBytes": 3147,
         "reason": "Browser toolbar, persistent History, page host, cover-snapshot LRU cache, and synchronous mode-switch hide; loads only for a Browser resource. Measured 8917 B JS."
       },
       {
-        "entry": "src/features/chat/acp/activity/BackgroundTerminals.tsx",
+        "group": "background-terminals",
         "maxGzipBytes": 800,
         "maxCssGzipBytes": 620,
         "reason": "Bounded background-terminals disclosure; loads only when a turn reports live background terminals. Measured 703 B JS, 540 B CSS."
       },
       {
-        "entry": "src/features/chat/acp/turns/MermaidFigure.tsx",
+        "group": "mermaid-figure",
         "maxGzipBytes": 2200,
         "reason": "Bounded Mermaid diagram presentation and Chat diagram card; loads only for a diagram in a rendered transcript (engine deduplicated into mermaidEngine)."
       },
       {
-        "entry": "src/features/chat/composer/chatImageTransfer.ts",
+        "group": "chat-image-transfer",
         "maxGzipBytes": 644,
         "reason": "Image attachment transfer adapter; loads only when images are chosen, pasted or dropped into a Chat."
       },
       {
-        "entry": "src/features/diff/DiffSurface.tsx",
+        "group": "diff-surface",
         "maxGzipBytes": 2175,
         "reason": "Per-file Diff resource surface with Editor review comment scope check; loads only when a Diff is opened in either workbench mode. Measured 2153 B."
       },
       {
-        "entry": "src/shell/tabs/TabOverflowPicker.tsx",
+        "group": "tab-overflow-picker",
         "maxGzipBytes": 1400,
         "reason": "Editor tab strip overflow picker popover with filter and batch close actions; loads only when tabs overflow and the user opens the picker."
       },
       {
-        "entry": "src/features/files/editor/fileSymbolNavigation.ts",
+        "group": "file-symbol-navigation",
         "maxGzipBytes": 887,
         "reason": "Same-file symbol navigation and stale-buffer guard; loads only on F12 or Go to Definition. Measured 823 B; cap 910 B."
       },
       {
-        "entry": "src/features/files/explorer/ExplorerSurface.tsx",
+        "group": "explorer-surface",
         "maxGzipBytes": 7200,
         "reason": "Editor Explorer file tree and sticky header; loads only when Explorer opens in Editor mode."
       },
       {
-        "entry": "src/features/files/FileSurface.tsx",
+        "group": "file-surface",
         "maxGzipBytes": 8100,
         "reason": "File resource surface, clickable breadcrumbs, editor host, calm binary notice and lazy ImageFileSurface dispatch; loads only when a File opens."
       },
       {
-        "entry": "src/features/files/ImageFileSurface.tsx",
+        "group": "image-file-surface",
         "maxGzipBytes": 1800,
         "maxCssGzipBytes": 850,
         "reason": "Lazy image preview surface for PNG/JPEG/GIF/WEBP/ICO/BMP/AVIF files; loads only when a supported raster image opens."
       },
       {
-        "entry": "src/features/preview/AgentPreviewPresentation.tsx",
+        "group": "agent-preview-presentation",
         "maxGzipBytes": 2407,
         "reason": "Agent artifact preview presentation; loads only when the Chat opens a Preview resource."
       },
       {
-        "entry": "src/features/preview/PreviewSurface.tsx",
+        "group": "preview-surface",
         "maxGzipBytes": 1378,
         "reason": "Preview resource surface; loads only when a Preview is selected."
       },
       {
-        "entry": "src/features/search/SearchSurface.tsx",
+        "group": "search-surface",
         "maxGzipBytes": 6700,
         "reason": "Editor Search tool, debounced live search, folder filter normalization, session state retention and bounded result list; loads only when Search is selected."
       },
       {
-        "entry": "src/features/search/WorkspaceReplaceParts.tsx",
+        "group": "workspace-replace-parts",
         "maxGzipBytes": 3500,
         "maxCssGzipBytes": 820,
         "reason": "Workspace Replace: field, row actions, whole-word regex preview and planning; loads when the user opens Replace, never with Search alone."
       },
       {
-        "entry": "src/features/search/workspaceReplaceApply.ts",
+        "group": "workspace-replace-apply",
         "maxGzipBytes": 2012,
         "reason": "Workspace Replace confirm dialog and apply: editor, buffer and disk writes and the guarded reopen; loads with the first preview."
       },
       {
-        "entry": "src/features/search/workspaceSearchDomain.ts",
+        "group": "workspace-search-domain",
         "maxGzipBytes": 2002,
         "reason": "Workspace Search response checks; preloaded when the Search panel mounts and awaited before a result shows."
       },
       {
-        "entry": "src/features/settings/openEditorSettings.ts",
+        "group": "open-editor-settings",
         "maxGzipBytes": 500,
         "reason": "Editor Settings resource action and pending-open guard across Agent-to-Editor mode switch; loads only on an explicit Settings request."
       },
       {
-        "entry": "src/shell/ActiveEditorCanvas.tsx",
+        "group": "active-editor-canvas",
         "maxGzipBytes": 1970,
         "reason": "Editor-only resource canvas with enriched EditorWelcome (shortcuts, recent files, Settings link) and lazy review mounts. Rebalanced -250 B from editorReviewLazy.ts (net 0 B)."
       },
       {
-        "entry": "src/shell/SettingsSurface.tsx",
+        "group": "settings-surface",
         "maxGzipBytes": 650,
         "reason": "Editor Settings tab host that lazily mounts UnifiedSettingsBody from AgentSettingsSurface (3000 B transferred to AgentSettingsSurface.tsx; combined cap unchanged at 7565 B)."
       },
       {
-        "entry": "src/shell/sourceControl/SourceControlView.tsx",
+        "group": "source-control-view",
         "maxGzipBytes": 7600,
         "maxCssGzipBytes": 1400,
         "reason": "Editor Source Control panel and bounded changes list with lazy Option C review filter mount; loads only when Source Control is selected. CSS 1327 B is SearchablePicker CSS moved off startup."
       },
       {
-        "entry": "src/shell/chrome/StatusBarDetails.tsx",
+        "group": "status-bar-details",
         "maxGzipBytes": 2600,
         "maxCssGzipBytes": 1400,
         "reason": "Visible native branch status and bounded branch quick pick shared with SCM; closed popovers unmount. CSS 1327 B is SearchablePicker CSS moved off startup."
       },
       {
-        "entry": "src/features/quickOpen/QuickOpen.tsx",
+        "group": "quick-open",
         "maxGzipBytes": 3623,
         "maxCssGzipBytes": 800,
         "reason": "Quick Open (Ctrl/Cmd+P, EP-08) and command list; loads idle or on first open. Gave 404 T6, 300 T11d, 200 T6b, 450 T6c, 86 T10d-b, 450 BG-TASKS, 780 limit banner, 767 Attach, 1100 AG-8."
       },
       {
-        "entry": "src/features/chat/composer/composerDictationRuntime.ts",
+        "group": "composer-dictation-runtime",
         "maxGzipBytes": 5200,
         "maxCssGzipBytes": 550,
         "reason": "Offline Parakeet voice dictation runtime, Freeze-and-Split reconciler, hotkey registry, clipboard fallback, and unready popover; loads lazily."
       },
       {
-        "entry": "src/features/chat/voice/FieldDictationMic.tsx",
+        "group": "field-dictation-mic",
         "maxGzipBytes": 600,
         "reason": "Shared lazy dictation control for annotation popovers, diff comments, and dialogs; keeps voice hooks off Editor diff and inactive popovers."
       },
       {
-        "entry": "src/features/settings/AgentVoiceSettings.tsx",
+        "group": "agent-voice-settings",
         "maxGzipBytes": 2600,
         "maxCssGzipBytes": 600,
         "reason": "Offline Parakeet model manager, microphone test, and idle-unload settings; loads only on Settings > Voice."
       },
       {
-        "entry": "src/features/chat/composer/ComposerUsageContext.tsx",
+        "group": "composer-usage-context",
         "maxGzipBytes": 910,
         "reason": "Reported context usage renders only after the harness supplies a known capacity; the idle composer does not load the meter. Measured 893 B."
       },
       {
-        "entry": "src/features/chat/composer/ComposerUsageLimits.tsx",
+        "group": "composer-usage-limits",
         "maxGzipBytes": 2120,
         "maxCssGzipBytes": 400,
         "reason": "Context window and session spend popover plus `/status` report; loads on click and unmounts when closed. Measured 2055 B JS, 397 B CSS."
       },
       {
-        "entry": "src/features/chat/home/CreateChatProjectDialog.tsx",
+        "group": "create-chat-project-dialog",
         "maxGzipBytes": 1050,
         "reason": "Creating a project from an unsent chat: dialog, refusal recovery and draft ownership handoff load only on New project; the closed picker retains no dialog."
       },
       {
-        "entry": "src/shell/agent/AgentSplitChatPicker.tsx",
+        "group": "agent-split-chat-picker",
         "maxGzipBytes": 1950,
         "reason": "Split chat picker popover, split controls, side-chat headers and active-split keyboard runtime; loads only on split open or active split."
       },
       {
-        "entry": "src/features/chat/composer/ComposerPaste.tsx",
+        "group": "composer-paste",
         "maxGzipBytes": 3800,
         "maxCssGzipBytes": 450,
         "reason": "Composer image/attachment paste and drop handling; loads on demand only when the user pastes or drops content into a composer."
       },
       {
-        "entry": "src/features/chat/state/runSetChatProject.ts",
+        "group": "run-set-chat-project",
         "maxGzipBytes": 500,
         "reason": "Reparenting an unsent chat and restoring its composer load only when its project changes; native SQLite remains authoritative."
       },
       {
-        "entry": "src/features/chat/state/runNewChatDraftSend.ts",
+        "group": "run-new-chat-draft-send",
         "maxGzipBytes": 1300,
         "reason": "First-send project creation, native ownership reconciliation and composer handoff have a separate on-send entry; all required chunks load before creating durable state."
       },
       {
-        "entry": "src/features/chat/home/ProjectScopeChip.tsx",
+        "group": "project-scope-chip",
         "maxGzipBytes": 1560,
         "maxCssGzipBytes": 2180,
         "reason": "Project selection, duplicate-name paths and pre-session scope controls load only with a visible project chip. CSS 2081 B includes SearchablePicker CSS moved off startup."
       },
       {
-        "entry": "src/features/chat/conversation/ConversationActions.tsx",
+        "group": "conversation-actions",
         "maxGzipBytes": 5460,
         "maxCssGzipBytes": 1250,
         "reason": "Prompt rewind/fork menus, confirmations, inline Undo last turn action, fork history, background tasks; loads on demand. Measured 5335 B JS, 1020 B CSS."
       },
       {
-        "entry": "src/features/artifacts/ArtifactSurface.tsx",
+        "group": "artifact-surface",
         "maxGzipBytes": 13600,
         "maxCssGzipBytes": 3150,
         "reason": "Local artifact viewer and editorial live-writing canvas (markdown, ToC, zoom, harness caret, diagram, sandboxed HTML, diff, annotations, clickable web links); loads on demand."
       },
       {
-        "entry": "src/features/artifacts/artifactSync.ts",
+        "group": "artifact-sync",
         "maxGzipBytes": 1700,
         "reason": "Chat artifact list sync, live mid-tool-call stream bridge, and event subscription; loads dynamically when a chat hydrates or receives artifact updates."
       },
       {
-        "entry": "src/features/chat/acp/activity/ArtifactCard.tsx",
+        "group": "artifact-card",
         "maxGzipBytes": 1100,
         "maxCssGzipBytes": 850,
         "reason": "Inline chat artifact summary card with live Writing state, Open, and Proceed actions; loads only when a turn has artifacts."
       },
       {
-        "entry": "src/features/chat/acp/activity/BrowserOperations.tsx",
+        "group": "browser-operations",
         "maxGzipBytes": 1480,
         "maxCssGzipBytes": 480,
         "reason": "Transcript browser-operation activity cards; loads only when a turn contains browser operations. Measured 1378 B JS, 442 B CSS."
       },
       {
-        "entry": "src/features/chat/state/chatArchiveActions.ts",
+        "group": "chat-archive-actions",
         "maxGzipBytes": 1800,
         "reason": "Chat archive and unarchive persistence actions; loads on demand only when archiving or restoring a chat."
       },
       {
-        "entry": "src/features/settings/HarnessConfigDrawer.tsx",
+        "group": "harness-config-drawer",
         "maxGzipBytes": 2290,
         "maxCssGzipBytes": 510,
         "reason": "Per-harness configuration drawer (binary/configDir overrides, version details, Codex API key); loads only when Configure opens. Measured 2136 B JS, 467 B CSS."
       },
       {
-        "entry": "src/shell/chrome/EditorStatusItems.tsx",
+        "group": "editor-status-items",
         "maxGzipBytes": 540,
         "reason": "Editor status bar caret position and Go to Line trigger; loads only when Editor mode renders an active File. Measured 484 B JS."
       },
       {
-        "entry": "src/shell/tabs/TabContextMenu.tsx",
+        "group": "tab-context-menu",
         "maxGzipBytes": 740,
         "reason": "Editor tab context menu (close others/right/saved, copy path, reveal); loads only on tab right-click. Measured 676 B JS."
       },
       {
-        "entry": "src/shell/chrome/TitleBarEditorControls.tsx",
+        "group": "title-bar-editor-controls",
         "maxGzipBytes": 1560,
         "reason": "Editor title bar navigation history, command palette trigger and layout toggles; loads only in Editor mode. Measured 1457 B JS."
       },
       {
-        "entry": "src/features/settings/SettingsPasswordsPage.tsx",
+        "group": "settings-passwords-page",
         "maxGzipBytes": 3460,
         "maxCssGzipBytes": 780,
         "reason": "Browser passwords settings page; loads only on Settings > Passwords. Measured 3231 B JS, 728 B CSS."
       },
       {
-        "entry": "src/features/settings/SettingsResourcesPage.tsx",
+        "group": "settings-resources-page",
         "maxGzipBytes": 4200,
         "maxCssGzipBytes": 1600,
         "reason": "Live CPU, memory, I/O, timeline, and process-tree monitor; loads only on Settings > Resources and sleeps when closed."
       },
       {
-        "entry": "src/features/settings/SettingsBrowserPage.tsx",
+        "group": "settings-browser-page",
         "maxGzipBytes": 2480,
         "maxCssGzipBytes": 260,
         "reason": "Editor Browser settings page; loads only on Settings > Browser. Measured 2313 B JS, 225 B CSS."
       },
       {
-        "entry": "src/features/browser/BrowserHistoryPage.tsx",
+        "group": "browser-history-page",
         "maxGzipBytes": 1940,
         "maxCssGzipBytes": 980,
         "reason": "Browser History page; loads only when History is opened. Measured 1812 B JS, 919 B CSS."
       },
       {
-        "entry": "src/features/browser/BrowserElementChips.tsx",
+        "group": "browser-element-chips",
         "maxGzipBytes": 1800,
         "maxCssGzipBytes": 980,
         "reason": "Browser Annotate element chips and hover card; loads only when a page element is annotated. Measured 1679 B JS, 919 B CSS."
       },
       {
-        "entry": "src/shell/chrome/editorReviewLazy.ts",
+        "group": "editor-review-lazy",
         "maxGzipBytes": 5350,
         "maxCssGzipBytes": 1900,
         "reason": "Option C Editor review lens: scope store, Source Control filter bar, Diff stepper bar, and floating/docked/pill Agent Chat popover; loads only on explicit review entry."
       },
       {
-        "entry": "src/features/artifacts/ArtifactHtmlView.tsx",
+        "group": "artifact-html-view",
         "maxGzipBytes": 1600,
         "maxCssGzipBytes": 250,
         "reason": "Sandboxed HTML artifact iframe preview; loads only when an HTML artifact opens."
-      },
-      {
-        "entry": "src/app/perfDiagnostics.ts",
-        "maxGzipBytes": 1850,
-        "reason": "Developer performance diagnostics overlay (Git status p50/p95 and Long Task observer); loads lazily only on Ctrl+Shift+Alt+D or opt-in localStorage flag."
-      },
-      {
-        "entry": "src/features/files/FileConflictNotice.tsx",
-        "maxGzipBytes": 1550,
-        "maxCssGzipBytes": 300,
-        "reason": "External disk-change conflict notice banner and compare trigger; loads lazily only when an open file conflicts with disk."
       }
     ],
     "windowsInstallerMb": 45,
@@ -848,17 +832,17 @@
       "hashMaskedRebase": "2026-11-12: path and initial-closure caps moved from emitted to hash-masked gzip bytes, so renaming an unrelated lazy chunk cannot move a startup path. Each cap was lowered by its path's masking difference on main (initial 146, agentOneChat 1346, editorShell 742, editorDiff 773, editorSearch 830, editorFile 1009 B), leaving headroom unchanged.",
       "desktopOptimization": "Desktop builds derive React/JSX named exports from the installed runtime and verify the resolved production/development export surface, eliminating repeated CommonJS property-call indirection without a fixed export allowlist. Missing or undefined virtual exports fail the build, and ESLint bans React namespace imports. jsx/jsxs share a binding only when the resolved production runtime exports the identical function. Development/browser builds keep normal resolution. AcpChatPresentation and shared chat helpers coalesce with eager tool presentation, excluding saved-diff/Mermaid renderers; saved diffs remain explicit-click lazy. CodeMirrorEditorRuntime coalesces with the base it always loads before any language facade. No language parser or Lezer LR engine enters the plain File closure.",
       "pf19Audit": {
-        "date": "2026-12-07",
+        "date": "2026-12-08",
         "measuredGzipBytes": {
-          "initial": 96832,
-          "agentOneChat": 210765,
-          "editorShell": 144961,
-          "editorDiff": 149404,
-          "editorSearch": 151519,
-          "editorFile": 260046,
-          "coreTotal": 469883
+          "initial": 97069,
+          "agentOneChat": 212234,
+          "editorShell": 145116,
+          "editorDiff": 149620,
+          "editorSearch": 151808,
+          "editorFile": 258827,
+          "coreTotal": 470771
         },
-        "reason": "Deferred eager file-editor controller (fileEditorController.ts) and Explorer create/trash action bodies (fileCreateSlice, resourceTrashSlice) off the initial closure (-2,304 B vs 99,136 B pre-audit HEAD, recovering the +1,748 B growth from 6d68dcf0's perfDiagnosticsStore/mountApp/projection edits), consolidated editor-file-shared + diff-rendering micro-chunks, and moved lazy perfDiagnostics.ts (1,716 B, with PerfDiagnosticsOverlay folded) and FileConflictNotice.tsx (1,340 B JS / 245 B CSS) under explicit lazyFeatureChunks caps. Tightened initial to 97,800 B (+968 B / 1.00% headroom), agentOneChat to 212,600 B (+1,835 B / 0.87% headroom), webTotalJsGzipBytes to 471,000 B (+1,117 B / 0.24% headroom), and Editor path caps to ~2% over measured gzip."
+        "reason": "Reverted MAX_LAZY_FEATURES from 141 back to 139 (138 entries after FE-5 removed ComposerEffortMenu), removing src/app/perfDiagnostics.ts and src/features/files/FileConflictNotice.tsx from lazyFeatureChunks, and migrated lazyFeatureChunks to manifest group keys. Cut 3,259 B real gzip from core JS (474,030 B un-lazied baseline -> 470,771 B) with zero cap increases via: replacing the sole @codemirror/autocomplete import (closeBrackets) with a self-contained closeBracketsExtension in codeMirrorExtensions.ts, desktop-native define typeof process='undefined' and propertyReadSideEffects=false, pinned SHA-256 pure annotation for unused @lezer/highlight classHighlighter, native-DOM PerfDiagnosticsOverlay, safe core micro-chunk consolidation (file-kind-icons, gitDecorationsGate, deferred-js), and targeted source tightening. Note: final integration pass will refresh measuredGzipBytes at the merge commit."
       }
     },
     "excludeHarnessProcesses": true,

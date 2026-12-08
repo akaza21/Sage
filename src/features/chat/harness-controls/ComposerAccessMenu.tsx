@@ -1,15 +1,24 @@
-import { useEffect, useState, type RefObject } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type RefObject,
+} from "react";
 import {
   grantChatAccess,
   PERMISSIVE_ACCESS as PERMISSIVE,
   prepareChatAccess,
 } from "../state/sessionAccessActions";
+import { flattenChoices } from "../../../domain/acp/acpSessionConfigControls";
 import type {
   SessionAccessMode,
   SessionAccessModeCapability,
 } from "../../../domain/sessionAccessMode";
 import { SESSION_ACCESS_MODE_SCOPE } from "../../../domain/sessionAccessMode";
-import { Check } from "../../../ui/leanIcons";
+import { capitalizeLabel } from "../../../domain/text";
+import { Brain, Check, ChevronRight } from "../../../ui/leanIcons";
 import { MenuPopover } from "../../../ui/MenuPopover";
 import { ModalDialog } from "../../../ui/ModalDialog";
 import { CHAT_ACCESS_ICONS as ICONS } from "./chatAccessIcons";
@@ -17,6 +26,7 @@ import {
   chooseAccess,
   CONFIRMED_ACCESS as CONFIRMED,
 } from "./chatAccessChoice";
+import type { ComposerEffortMenuProps } from "../composer/chatComposerRegionProps";
 
 const FULL_ACCESS: SessionAccessMode = "fullAccess";
 
@@ -194,5 +204,87 @@ export default function ComposerAccessMenu({
         );
       })}
     </MenuPopover>
+  );
+}
+
+/**
+ * The non-unified model popover's "Thinking effort" row and submenu.
+ */
+export function ComposerEffortMenu({
+  option,
+  disabled,
+  pending,
+  onSetOption,
+}: ComposerEffortMenuProps) {
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuId = useId();
+  const levels = flattenChoices(option);
+  const current = levels.find((l) => l.value === option.currentValue);
+  if (!current) return null;
+  const blocked = disabled || pending;
+  const close = () => (setOpen(false), triggerRef.current?.focus());
+  const stop = (e: KeyboardEvent, k: string, fn: () => void) =>
+    e.key === k && (e.preventDefault(), e.stopPropagation(), fn());
+  return (
+    <div className="composer-effort">
+      <button
+        ref={triggerRef}
+        type="button"
+        className="composer-effort__trigger"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        aria-disabled={blocked}
+        onClick={() => !blocked && setOpen(!open)}
+        onKeyDown={(e) =>
+          !blocked && stop(e, "ArrowRight", () => setOpen(true))
+        }
+      >
+        <Brain size={14} aria-hidden="true" />
+        <span>Thinking effort</span>
+        <span className="composer-effort__level">
+          {capitalizeLabel(current.name)}
+        </span>
+        <ChevronRight size={14} aria-hidden="true" />
+      </button>
+      <MenuPopover
+        id={menuId}
+        open={open}
+        ariaLabel="Thinking effort"
+        className="composer-effort__menu"
+        initialFocus="selected"
+        portalTarget="closest-popover"
+        triggerRef={triggerRef}
+        onDismiss={(r) => (r === "escape" ? close() : setOpen(false))}
+      >
+        <div onKeyDown={(e) => stop(e, "ArrowLeft", close)}>
+          {levels.map((l) => {
+            const checked = l.value === option.currentValue;
+            return (
+              <button
+                key={l.value}
+                type="button"
+                role="menuitemradio"
+                aria-checked={checked}
+                className="menu-item composer-effort__item"
+                onClick={() => (
+                  !blocked &&
+                    !checked &&
+                    void onSetOption(option.id, { value: l.value }),
+                  close()
+                )}
+              >
+                <span>{capitalizeLabel(l.name)}</span>
+                {l.value === option.defaultValue && (
+                  <span className="menu-description">Default</span>
+                )}
+                {checked && <Check size={14} aria-hidden="true" />}
+              </button>
+            );
+          })}
+        </div>
+      </MenuPopover>
+    </div>
   );
 }

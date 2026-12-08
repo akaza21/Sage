@@ -69,7 +69,7 @@
           }
           const isHuge = kind === "huge";
           const content = isHuge
-            ? buildLargeLogDoc(200_000)
+            ? buildLargeLogDoc(595_000)
             : buildTypeScriptDoc(6_000);
           const path = isHuge ? "huge.log" : "large.ts";
           const start = performance.now();
@@ -81,7 +81,7 @@
             path,
             content,
             disabled: false,
-            maxContentLength: 50 * 1024 * 1024,
+            maxContentLength: 60 * 1024 * 1024,
             appearance: {
               ...DEFAULT_EDITOR_APPEARANCE,
               indentGuides: true,

@@ -74,6 +74,13 @@ jobs:
         run: node scripts/collect-app-metrics.mjs --binary target/release/sage.exe --out work/perf/app-metrics.json
       - name: Enforce desktop runtime budgets against docs/performance/budgets.json
         run: node scripts/app-smoke.mjs --metrics work/perf/app-metrics.json --metrics-only
+      - name: Upload desktop runtime budget measurements
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-app-metrics
+          path: work/perf/app-metrics.json
+          if-no-files-found: ignore
 
   # The real-browser security lanes. Each drives a browser that the Rust test
   # phases cannot: WebView2 (a remote page probing Tauri IPC, popups, TLS,
@@ -139,6 +146,15 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: Run the Playwright visual suite shard
         run: npx playwright test --shard=${{ matrix.shard }}/4
+      - name: Upload Playwright performance budget measurements
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: playwright-visual-perf-shard-${{ matrix.shard }}
+          path: |
+            work/perf/chat-performance-budgets.json
+            work/perf/editor-scroll-budget.json
+          if-no-files-found: ignore
 
   # Packages build nightly and on request, rather than on every push.
   packages:

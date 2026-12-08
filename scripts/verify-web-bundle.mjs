@@ -206,6 +206,10 @@ export function verifyWebBundle(root) {
       (!Number.isInteger(mermaidLimit) || mermaidLimit < 1))
   )
     fail("web bundle limits are missing or invalid");
+  const chunkManifestPath = path.join(root, "scripts/chunk-manifest.json");
+  const manifestLazyFeatures = existsSync(chunkManifestPath)
+    ? (json(chunkManifestPath, "chunk manifest").lazyFeatures ?? null)
+    : null;
   const lazyFeatures = parseLazyFeatureBudgets(
     budgets.bundle?.lazyFeatureChunks,
     [
@@ -214,6 +218,7 @@ export function verifyWebBundle(root) {
       "src/shell/agent/SubagentSurface.tsx",
       "src/features/artifacts/mermaidEngine.ts",
     ],
+    manifestLazyFeatures,
   );
   const receipt = json(
     path.join(root, "dist/.sage-web-build-receipt.json"),

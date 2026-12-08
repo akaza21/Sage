@@ -11,6 +11,7 @@ import type {
   AcpGoalState,
 } from "../../../domain/acp/acpGoal";
 import type {
+  AcpConfigOption,
   AcpConfigValue,
   AcpSessionConfig,
 } from "../../../domain/acp/acpSessionConfig";
@@ -252,4 +253,47 @@ export interface UnifiedHarnessPickerProps {
   harnessSwitchDisabled: boolean;
   modelsLoading?: boolean;
   onSelectHarness: (harnessId: string, modelId?: string | null) => void;
+}
+
+export interface ComposerModelChoice {
+  id: string;
+  name: string;
+  group?: string;
+  isDefault?: boolean;
+}
+
+export interface DraftEffort {
+  chatId?: string;
+  value?: string | null;
+  onChange?: (value: string) => void;
+  bindingId: string;
+  modelId: string;
+  levels: readonly string[];
+}
+
+export interface ComposerEffortMenuProps {
+  option: Extract<AcpConfigOption, { type: "select" }>;
+  disabled: boolean;
+  pending: boolean;
+  onSetOption: (configId: string, value: AcpConfigValue) => Promise<unknown>;
+}
+
+export interface ComposerModelMenuProps {
+  triggerRef: RefObject<HTMLButtonElement | null>;
+  panelId: string;
+  choices:
+    | readonly ComposerModelChoice[]
+    | Extract<AcpConfigOption, { type: "select" }>;
+  selectedId: string | null;
+  contextWindow?: string | null;
+  disabled: boolean;
+  effortDisabled?: boolean;
+  pending?: boolean;
+  effortOption?: AcpConfigOption;
+  draftEffort?: DraftEffort;
+  unified?: UnifiedHarnessPickerProps;
+  onDismiss: () => void;
+  onSelect: (modelId: string) => void;
+  onSetOption?: (configId: string, value: AcpConfigValue) => Promise<unknown>;
+  children?: ReactNode;
 }

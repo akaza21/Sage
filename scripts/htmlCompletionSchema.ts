@@ -84,3 +84,67 @@ export function htmlCompletionSchemaPlugin(): Plugin {
     },
   };
 }
+
+const HIGHLIGHT_VERSION = "1.2.3";
+const HIGHLIGHT_SOURCE_SHA256 =
+  "01969c7657e12fa125543d7bfd1d6591f411fa92e5cae468ef00222a1018322f";
+const CLASS_HIGHLIGHTER_DECL = "const classHighlighter = tagHighlighter([";
+
+export function lezerClassHighlighterPlugin(): Plugin {
+  let transformCount = 0;
+  return {
+    name: "sage-lezer-class-highlighter-pure",
+    apply: "build",
+    enforce: "pre",
+    buildStart() {
+      transformCount = 0;
+    },
+    transform(source, id) {
+      if (
+        !/\/node_modules\/@lezer\/highlight\/dist\/index\.js$/.test(
+          id.replaceAll("\\", "/"),
+        )
+      )
+        return;
+      const { version } = JSON.parse(
+        readFileSync(path.resolve(path.dirname(id), "../package.json"), "utf8"),
+      ) as { version: string };
+      if (version !== HIGHLIGHT_VERSION) {
+        throw new Error(
+          `Lezer highlight version drift: expected ${HIGHLIGHT_VERSION}, got ${version}`,
+        );
+      }
+      if (
+        createHash("sha256").update(source).digest("hex") !==
+        HIGHLIGHT_SOURCE_SHA256
+      ) {
+        throw new Error(
+          "Lezer highlight content drift: review the pinned upstream source before updating the guard",
+        );
+      }
+      const pos = source.indexOf(CLASS_HIGHLIGHTER_DECL);
+      if (pos < 0) return;
+      const edit = new MagicString(source).overwrite(
+        pos,
+        pos + CLASS_HIGHLIGHTER_DECL.length,
+        "const classHighlighter = /*@__PURE__*/tagHighlighter([",
+      );
+      transformCount += 1;
+      return {
+        code: edit.toString(),
+        map: edit.generateMap({
+          source: id.replaceAll("\\", "/"),
+          includeContent: true,
+          hires: true,
+        }),
+      };
+    },
+    generateBundle() {
+      if (transformCount !== 1) {
+        this.error(
+          `Lezer classHighlighter pure transform must apply exactly once per build; got ${transformCount}`,
+        );
+      }
+    },
+  };
+}

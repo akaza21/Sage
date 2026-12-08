@@ -26,10 +26,10 @@ import {
   ComposerMenuLoading,
   ProjectScopeChip,
 } from "../commands/ComposerMenuLoading";
-import type { DraftEffort } from "./ComposerEffortControl";
 import {
   ComposerModelControls,
   useComposerModelSelection,
+  type DraftEffort,
 } from "./ComposerModelControls";
 import { useInheritedComposerModel } from "./inheritedComposerModelState";
 import { usePlanAccess } from "./usePlanAccess";

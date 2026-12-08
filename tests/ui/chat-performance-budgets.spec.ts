@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
@@ -96,18 +96,23 @@ test("ChatSurface runtime interaction budgets stay within docs/performance/budge
   );
 
   const commitsPerStreamUpdate = streaming.commitCount / 30;
-  console.log(
-    JSON.stringify({
-      budgets,
-      measured: {
-        chatSwitchP95Ms: chatSwitch.p95Ms,
-        inputToPaintP95Ms: typing.p95Ms,
-        commitsPerScrollFrame: scroll.commitsPerFrame,
-        commitsPerKeystroke: typing.commitsPerKeystroke,
-        commitsPerStreamingUpdate: commitsPerStreamUpdate,
-      },
-    }),
+  const report = {
+    budgets,
+    measured: {
+      chatSwitchP95Ms: chatSwitch.p95Ms,
+      inputToPaintP95Ms: typing.p95Ms,
+      commitsPerScrollFrame: scroll.commitsPerFrame,
+      commitsPerKeystroke: typing.commitsPerKeystroke,
+      commitsPerStreamingUpdate: commitsPerStreamUpdate,
+    },
+  };
+  const outFile = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    "../../work/perf/chat-performance-budgets.json",
   );
+  mkdirSync(path.dirname(outFile), { recursive: true });
+  writeFileSync(outFile, `${JSON.stringify(report, null, 2)}\n`);
+  console.log(JSON.stringify(report));
 
   expect(typing.value).toBe(sample);
   expect(chatSwitch.p95Ms).toBeLessThanOrEqual(budgets.tabSwitchP95Ms);

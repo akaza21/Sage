@@ -2,7 +2,6 @@ import { useEffect, useSyncExternalStore } from "react";
 import { isTauriRuntime } from "../../../ports/nativeInvoke";
 import { setModelStarredNative, getStarredModels } from "../api/chatApi";
 
-const EMPTY: readonly string[] = [];
 const snap = () => byBinding;
 const noop = () => undefined;
 let byBinding: Record<string, string[]> = {};
@@ -42,13 +41,6 @@ export function useAllStarredModels(): Readonly<Record<string, string[]>> {
     snap,
     snap,
   );
-}
-
-export function useStarredModelIds(
-  bindingId: string | null | undefined,
-): readonly string[] {
-  const map = useAllStarredModels();
-  return bindingId ? (map[bindingId] ?? EMPTY) : EMPTY;
 }
 
 export function resetStarredModelsForTest(): void {

@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
-import { useStore } from "zustand";
 
+import { useAcpPageSelect } from "../../../../app/acp/acpPageSelectors";
 import { acpProjectionStoreFor } from "../../../../app/acp/acpProjectionRegistry";
 import { useSessionAccessModeStore } from "../../../../app/chat/sessionAccessModeStore";
 import {
@@ -41,8 +41,17 @@ export const autoFilled = new Map<string, string>();
 
 export function useAcpChatActions(boundChatId?: string | null) {
   const [pendingPrompt, setPendingPrompt] = useState<string | null>(null);
-  const store = acpProjectionStoreFor(boundChatId);
-  const page = useStore(store, (projection) => projection.page);
+  const configSessionId = useAcpPageSelect(
+    boundChatId,
+    (page) => page?.sessionConfig?.sageAgentSessionId,
+  );
+  const configRuntimeEpoch = useAcpPageSelect(
+    boundChatId,
+    (page) => page?.sessionConfig?.runtimeEpoch,
+  );
+  const activeCancellableTurnId = useAcpPageSelect(boundChatId, (page) =>
+    page ? cancellableTurnId(page) : null,
+  );
   const chatUi = (state: ChatWorkbenchView) =>
     state.chatUiById[boundChatId ?? state.activeTabId ?? ""];
   const sending = useChatWorkbench((state) =>
@@ -67,8 +76,8 @@ export function useAcpChatActions(boundChatId?: string | null) {
     (state) => chatUi(state)?.modeChanging ?? false,
   );
   const modeOwnerMatches =
-    modeErrorOwner?.sessionId === page?.sessionConfig?.sageAgentSessionId &&
-    modeErrorOwner?.runtimeEpoch === page?.sessionConfig?.runtimeEpoch;
+    modeErrorOwner?.sessionId === configSessionId &&
+    modeErrorOwner?.runtimeEpoch === configRuntimeEpoch;
 
   const controller = useMemo(
     () =>
@@ -164,7 +173,7 @@ export function useAcpChatActions(boundChatId?: string | null) {
     errorUnavailableReason,
     modeError: modeOwnerMatches ? modeError : null,
     modeChanging: modeOwnerMatches && modeChanging,
-    cancellableTurnId: page ? cancellableTurnId(page) : null,
+    cancellableTurnId: activeCancellableTurnId,
     submit: controller.submit,
     runSessionAction: controller.runSessionAction,
     steer: controller.steer,
