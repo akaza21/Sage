@@ -1,8 +1,6 @@
 use tauri::State;
 
-#[cfg(test)]
-use super::repository_mutation_ops::checkout_git_local_branch_with;
-use super::repository_mutation_ops::{checkout_command_error, checkout_git_local_branch_inner};
+use super::repository_mutation_common::{checkout_command_error, run_git_checkout};
 use crate::state::AppState;
 use sage_domain::file_operations::{
     GitFileMutationCommandError, GitRepositoryCheckoutRequest, GitRepositoryCheckoutResult,
@@ -14,9 +12,14 @@ pub(crate) async fn checkout_git_local_branch(
     request: GitRepositoryCheckoutRequest,
     expected_transition_epoch: u64,
 ) -> Result<GitRepositoryCheckoutResult, GitFileMutationCommandError> {
-    checkout_git_local_branch_inner(&state, request, expected_transition_epoch)
-        .await
-        .map_err(checkout_command_error)
+    run_git_checkout(
+        &state,
+        request,
+        expected_transition_epoch,
+        std::future::ready(()),
+    )
+    .await
+    .map_err(checkout_command_error)
 }
 
 #[cfg(test)]

@@ -235,17 +235,17 @@ fn pi_150_clone_replies_also_fork_through_the_activation_idle_pump() {
     let files = Sessions::new();
     let adapter = ready_pi(&files);
     let scope = session_intent();
-    let activated = ActivatedSession {
-        binding_digest: scope.binding_digest,
-        project_id: scope.project_id,
-        chat_id: scope.chat_id,
-        session_id: scope.session_id,
-        runtime_epoch: scope.runtime_epoch,
-        external_session_id: ExternalId::new("session", HOME).unwrap(),
-        capabilities: adapter.capabilities().unwrap(),
-        models: Vec::new(),
-        next_model_cursor: None,
-    };
+    let activated = ActivatedSession::for_test(
+        sage_acp_protocol::scheduler::RuntimeOwner {
+            project_id: scope.project_id,
+            chat_id: scope.chat_id,
+            session_id: scope.session_id,
+            runtime_epoch: scope.runtime_epoch,
+        },
+        scope.binding_digest,
+        ExternalId::new("session", HOME).unwrap(),
+        adapter.capabilities().unwrap(),
+    );
     let mut idle = IdleActivationParts::new(adapter, (), Mapper, activated);
     let mut output = CaptureTransport(Vec::new());
     idle.write_fork(&mut output).unwrap();

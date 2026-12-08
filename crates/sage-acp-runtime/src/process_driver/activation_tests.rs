@@ -22,7 +22,7 @@ use sage_acp_protocol::{
         ProjectionRevision, RequiredText, RuntimeEpoch, SageAgentSessionId, SageChatId,
         SageProjectId,
     },
-    intent::{CapabilitySnapshotV1, ExternalId},
+    intent::ExternalId,
     scheduler::RuntimeOwner,
 };
 use sage_acp_store::CompleteActivationCommand;
@@ -35,7 +35,11 @@ fn activation_adapter(
     batches: impl Into<VecDeque<AdapterBatch>>,
 ) -> sage_acp_core::test_support::ScriptedAdapter {
     sage_acp_core::test_support::ScriptedAdapter::new()
-        .with_capabilities(capabilities())
+        .with_capabilities(sage_acp_core::test_support::capabilities_with(|c| {
+            c.protocol_version = RequiredText::new("protocolVersion", "acp-test-v1").unwrap();
+            c.resume_session = true;
+            c.load_session = true;
+        }))
         .with_batches(batches)
         .on_goal_get(|| {
             Ok(Some(AdapterEgress::new(
@@ -154,7 +158,12 @@ fn ready_activation_batches(mut extra: Vec<AdapterBatch>) -> Vec<AdapterBatch> {
     let mut batches = vec![
         AdapterBatch::new(
             vec![AdapterEvent::Initialized {
-                capabilities: capabilities(),
+                capabilities: sage_acp_core::test_support::capabilities_with(|c| {
+                    c.protocol_version =
+                        RequiredText::new("protocolVersion", "acp-test-v1").unwrap();
+                    c.resume_session = true;
+                    c.load_session = true;
+                }),
             }],
             vec![],
         )
@@ -574,8 +583,16 @@ fn intent() -> ActivationIntent {
             native_root: "/repo".into(),
             model: None,
         },
-        curated_ceiling: capabilities(),
-        sage_policy: capabilities(),
+        curated_ceiling: sage_acp_core::test_support::capabilities_with(|c| {
+            c.protocol_version = RequiredText::new("protocolVersion", "acp-test-v1").unwrap();
+            c.resume_session = true;
+            c.load_session = true;
+        }),
+        sage_policy: sage_acp_core::test_support::capabilities_with(|c| {
+            c.protocol_version = RequiredText::new("protocolVersion", "acp-test-v1").unwrap();
+            c.resume_session = true;
+            c.load_session = true;
+        }),
     }
 }
 
@@ -587,15 +604,6 @@ fn identity() -> AdapterIdentity {
         external_id: ExternalId::new("external", "external").unwrap(),
         turn_id: None,
         turn_client_message_id: None,
-    }
-}
-
-fn capabilities() -> CapabilitySnapshotV1 {
-    CapabilitySnapshotV1 {
-        protocol_version: RequiredText::new("protocolVersion", "acp-test-v1").unwrap(),
-        resume_session: true,
-        load_session: true,
-        ..sage_acp_core::test_support::default_capabilities()
     }
 }
 

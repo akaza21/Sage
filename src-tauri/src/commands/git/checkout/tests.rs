@@ -1,10 +1,34 @@
-use std::{fs, path::Path};
+use std::{fs, future::Future, path::Path};
 
 use super::*;
+use sage_core::error::AppResult;
+
+async fn checkout_git_local_branch_inner(
+    state: &AppState,
+    request: GitRepositoryCheckoutRequest,
+    expected_transition_epoch: u64,
+) -> AppResult<GitRepositoryCheckoutResult> {
+    run_git_checkout(
+        state,
+        request,
+        expected_transition_epoch,
+        std::future::ready(()),
+    )
+    .await
+}
+
+async fn checkout_git_local_branch_with(
+    state: &AppState,
+    request: GitRepositoryCheckoutRequest,
+    expected_transition_epoch: u64,
+    before_checkout: impl Future<Output = ()>,
+) -> AppResult<GitRepositoryCheckoutResult> {
+    run_git_checkout(state, request, expected_transition_epoch, before_checkout).await
+}
 use sage_acp_core::Prompt;
 use sage_acp_protocol::{
     contract::*,
-    intent::{BindingId, CapabilitySnapshotV1, ExternalId},
+    intent::{CapabilitySnapshotV1, ExternalId},
     lifecycle::{DeliveryState, TurnState},
 };
 use sage_acp_store::{
@@ -65,17 +89,11 @@ impl Fixture {
         let state = AppState::new(database);
         let started = start_session(
             &mut state.database.connection(),
-            StartSessionCommand {
-                project_id: SageProjectId::parse(&a.id).unwrap(),
-                chat_id: SageChatId::parse(&chat).unwrap(),
-                expected_projection_revision: ProjectionRevision::ZERO,
-                client_intent_id: ClientIntentId::new(),
-                binding_id: BindingId::new("binding", "fixture").unwrap(),
-                binding_digest: "a".repeat(64),
-                harness_version: None,
-                model_id: None,
-                now_millis: 1,
-            },
+            StartSessionCommand::for_test(
+                SageProjectId::parse(&a.id).unwrap(),
+                SageChatId::parse(&chat).unwrap(),
+                "fixture",
+            ),
         )
         .unwrap();
         activate_session(

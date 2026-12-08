@@ -186,22 +186,17 @@ fn start_next_session(
         .unwrap();
     sage_acp_store::start_session(
         &mut service.database.write_connection().unwrap(),
-        sage_acp_store::StartSessionCommand {
-            project_id: owner(1).project_id,
-            chat_id: owner(1).chat_id,
-            expected_projection_revision: sage_acp_protocol::contract::ProjectionRevision::new(
-                revision as u64,
-            )
-            .unwrap(),
-            client_intent_id: sage_acp_protocol::contract::ClientIntentId::parse("intent-next")
-                .unwrap(),
-            binding_id: sage_acp_protocol::intent::BindingId::new("bindingId", binding).unwrap(),
-            binding_digest: "a".repeat(64),
-            harness_version: None,
-            model_id: model
-                .map(|model| sage_acp_protocol::intent::ModelId::new("modelId", model).unwrap()),
-            now_millis: 2,
-        },
+        sage_acp_store::StartSessionCommand::for_test(
+            owner(1).project_id,
+            owner(1).chat_id,
+            binding,
+        )
+        .revision(sage_acp_protocol::contract::ProjectionRevision::new(revision as u64).unwrap())
+        .intent_str("intent-next")
+        .model_id(
+            model.map(|model| sage_acp_protocol::intent::ModelId::new("modelId", model).unwrap()),
+        )
+        .now(2),
     )
     .unwrap()
     .session_id

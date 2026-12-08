@@ -10,7 +10,7 @@ use sage_acp_protocol::{
         SageProjectId, SageRootId,
     },
     file_diff::{SnapshotReadError, pair_digest},
-    intent::{BindingId, SafeResourceLocation, SafeResourceRef},
+    intent::{SafeResourceLocation, SafeResourceRef},
 };
 use sage_acp_store::{
     ActivateSessionCommand, AdapterInboundBatchCommand, AdapterInboundEvent, AdapterStoreOwner,
@@ -208,17 +208,9 @@ fn file_backed_fixture() -> (Database, PathBuf, PathBuf, AdapterStoreOwner, Sage
         .unwrap();
     let started = start_session(
         &mut connection,
-        StartSessionCommand {
-            project_id: project_id.clone(),
-            chat_id: chat_id.clone(),
-            expected_projection_revision: ProjectionRevision::new(initial_projection).unwrap(),
-            client_intent_id: ClientIntentId::parse("reopen-start").unwrap(),
-            binding_id: BindingId::new("bindingId", "codex-app-server").unwrap(),
-            binding_digest: "a".repeat(64),
-            harness_version: None,
-            model_id: None,
-            now_millis: 1,
-        },
+        StartSessionCommand::for_test(project_id.clone(), chat_id.clone(), "codex-app-server")
+            .revision(ProjectionRevision::new(initial_projection).unwrap())
+            .intent_str("reopen-start"),
     )
     .unwrap();
     let _activated = activate_session(

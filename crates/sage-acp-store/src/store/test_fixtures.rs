@@ -5,7 +5,7 @@ use sage_acp_protocol::{
         ClientIntentId, ProjectGeneration, ProjectionRevision, RequiredText, RuntimeEpoch,
         SageAgentSessionId, SageChatId, SageProjectId, SageTurnId,
     },
-    intent::{BindingId, CapabilitySnapshotV1, ExternalId, ModelId},
+    intent::{BindingId, ExternalId, ModelId},
 };
 
 mod scenarios;
@@ -97,29 +97,80 @@ pub fn setup() -> Connection {
     connection
 }
 
+impl StartSessionCommand {
+    pub fn for_test(project_id: SageProjectId, chat_id: SageChatId, binding_id: &str) -> Self {
+        Self {
+            project_id,
+            chat_id,
+            expected_projection_revision: ProjectionRevision::ZERO,
+            client_intent_id: ClientIntentId::new(),
+            binding_id: BindingId::new("bindingId", binding_id).expect("test binding id"),
+            binding_digest: "a".repeat(64),
+            harness_version: None,
+            model_id: None,
+            now_millis: 1,
+        }
+    }
+
+    pub fn revision(mut self, revision: ProjectionRevision) -> Self {
+        self.expected_projection_revision = revision;
+        self
+    }
+
+    pub fn intent(mut self, client_intent_id: ClientIntentId) -> Self {
+        self.client_intent_id = client_intent_id;
+        self
+    }
+
+    pub fn intent_str(mut self, client_intent_id: &str) -> Self {
+        self.client_intent_id =
+            ClientIntentId::parse(client_intent_id).expect("test client intent id");
+        self
+    }
+
+    pub fn digest(mut self, binding_digest: impl Into<String>) -> Self {
+        self.binding_digest = binding_digest.into();
+        self
+    }
+
+    pub fn harness_version(mut self, version: &str) -> Self {
+        self.harness_version = Some(
+            sage_acp_protocol::contract::SafeText::new("version", version)
+                .expect("test harness version"),
+        );
+        self
+    }
+
+    pub fn model(mut self, model: &str) -> Self {
+        self.model_id = Some(ModelId::new("model", model).expect("test model id"));
+        self
+    }
+
+    pub fn model_id(mut self, model_id: Option<ModelId>) -> Self {
+        self.model_id = model_id;
+        self
+    }
+
+    pub fn now(mut self, now_millis: i64) -> Self {
+        self.now_millis = now_millis;
+        self
+    }
+}
+
 pub fn capabilities() -> String {
-    serde_json::to_string(&CapabilitySnapshotV1 {
-        protocol_version: RequiredText::new("protocol", "fixture-v1").unwrap(),
-        model_count: 1,
-        ..sage_acp_core::test_support::default_capabilities()
+    sage_acp_core::test_support::capabilities_json_with(|capabilities| {
+        capabilities.protocol_version = RequiredText::new("protocol", "fixture-v1").unwrap();
+        capabilities.model_count = 1;
     })
-    .unwrap()
 }
 
 pub fn start(expected: u64, intent: &str) -> StartSessionCommand {
-    StartSessionCommand {
-        project_id: SageProjectId::parse("project-one").unwrap(),
-        chat_id: SageChatId::parse("chat-one").unwrap(),
-        expected_projection_revision: ProjectionRevision::new(expected).unwrap(),
-        client_intent_id: ClientIntentId::parse(intent).unwrap(),
-        binding_id: BindingId::new("binding", "fixture").unwrap(),
-        binding_digest: "a".repeat(64),
-        harness_version: Some(
-            sage_acp_protocol::contract::SafeText::new("version", "1.0.0").unwrap(),
-        ),
-        model_id: Some(ModelId::new("model", "fixture-model").unwrap()),
-        now_millis: 10,
-    }
+    StartSessionCommand::for_test(project(), chat(), "fixture")
+        .revision(ProjectionRevision::new(expected).unwrap())
+        .intent_str(intent)
+        .harness_version("1.0.0")
+        .model("fixture-model")
+        .now(10)
 }
 
 pub struct Fixture {

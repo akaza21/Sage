@@ -40,6 +40,16 @@ pub fn default_capabilities() -> CapabilitySnapshotV1 {
     }
 }
 
+pub fn capabilities_with(edit: impl FnOnce(&mut CapabilitySnapshotV1)) -> CapabilitySnapshotV1 {
+    let mut capabilities = default_capabilities();
+    edit(&mut capabilities);
+    capabilities
+}
+
+pub fn capabilities_json_with(edit: impl FnOnce(&mut CapabilitySnapshotV1)) -> String {
+    serde_json::to_string(&capabilities_with(edit)).expect("serialize test capabilities")
+}
+
 pub fn test_owner(
     project_id: &str,
     chat_id: &str,

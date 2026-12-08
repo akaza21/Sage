@@ -263,17 +263,12 @@ fn oversized_title_pages_through_the_idle_pump_leave_foreground_prompts_usable()
             session_id: SageAgentSessionId::parse("session-title").unwrap(),
             runtime_epoch: RuntimeEpoch::new(1).unwrap(),
         };
-        let session = ActivatedSession {
-            binding_digest: [1; 32],
-            project_id: owner.project_id.clone(),
-            chat_id: owner.chat_id.clone(),
-            session_id: owner.session_id.clone(),
-            runtime_epoch: owner.runtime_epoch,
-            external_session_id: ExternalId::new("session", SESSION).unwrap(),
-            capabilities: fixture.runtime.capabilities().unwrap(),
-            models: Vec::new(),
-            next_model_cursor: None,
-        };
+        let session = ActivatedSession::for_test(
+            owner.clone(),
+            [1; 32],
+            ExternalId::new("session", SESSION).unwrap(),
+            fixture.runtime.capabilities().unwrap(),
+        );
         let replacement = NativeRuntime::new(sage_binding_codex::CodexRuntime::fixture(
             sage_binding_codex::Platform::WindowsX86_64,
         ));

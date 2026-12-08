@@ -6,11 +6,11 @@ use crate::test_support::WorkbenchStore;
 use crate::transcript_quote::Prompt;
 use sage_acp_protocol::{
     contract::{
-        ClientIntentId, ProjectGeneration, ProjectionRevision, RequiredText, RuntimeEpoch,
-        SageChatId, SageProjectId,
+        ClientIntentId, ProjectGeneration, ProjectionRevision, RuntimeEpoch, SageChatId,
+        SageProjectId,
     },
     intent::{
-        BindingId, CapabilitySnapshotV1, ExternalId, ModelId,
+        ExternalId, ModelId,
         session_event::{
             SessionActivityState, SessionNoticeLevel, SessionScopedEvent,
             fixtures::{activity, notice, title},
@@ -48,15 +48,6 @@ fn projection(connection: &rusqlite::Connection, chat_id: &SageChatId) -> Projec
     ProjectionRevision::new(revision as u64).unwrap()
 }
 
-fn capabilities() -> String {
-    serde_json::to_string(&CapabilitySnapshotV1 {
-        protocol_version: RequiredText::new("protocol", "fixture-v1").unwrap(),
-        model_count: 1,
-        ..sage_acp_core::test_support::default_capabilities()
-    })
-    .unwrap()
-}
-
 fn apply(database: &Database, owner: &AdapterStoreOwner, events: Vec<AdapterInboundEvent>) {
     let batch = AdapterInboundBatchCommand::new(owner.clone(), 1024, 4096, events).unwrap();
     apply_adapter_inbound_batch(&mut database.connection(), batch).unwrap();
@@ -89,17 +80,9 @@ fn idle_session() -> IdleSession {
     let initial = projection(&connection, &chat_id);
     let started = start_session(
         &mut connection,
-        StartSessionCommand {
-            project_id: project_id.clone(),
-            chat_id: chat_id.clone(),
-            expected_projection_revision: initial,
-            client_intent_id: ClientIntentId::parse("race-start").unwrap(),
-            binding_id: BindingId::new("binding", "fixture").unwrap(),
-            binding_digest: "a".repeat(64),
-            harness_version: None,
-            model_id: None,
-            now_millis: 1,
-        },
+        StartSessionCommand::for_test(project_id.clone(), chat_id.clone(), "fixture")
+            .revision(initial)
+            .intent_str("race-start"),
     )
     .unwrap();
     activate_session(
@@ -127,7 +110,7 @@ fn idle_session() -> IdleSession {
             binding_digest: "a".repeat(64),
             artifact_digest: "d".repeat(64),
             external_session_id: external_session_id.clone(),
-            capabilities_json: capabilities(),
+            capabilities_json: sage_acp_store::test_fixtures::capabilities(),
             now_millis: 3,
         },
     )

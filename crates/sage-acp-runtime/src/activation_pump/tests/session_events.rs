@@ -120,17 +120,17 @@ fn idle_parts_still_reject_turn_scoped_events_before_the_first_turn() {
         native_root: r"C:\repo".into(),
         model: None,
     });
-    let session = ActivatedSession {
-        binding_digest: activation.binding_digest,
-        project_id: activation.project_id,
-        chat_id: activation.chat_id,
-        session_id: activation.session_id,
-        external_session_id: ExternalId::new("thread", "external-1").unwrap(),
-        runtime_epoch: activation.runtime_epoch,
-        capabilities: advertised.clone(),
-        models: Vec::new(),
-        next_model_cursor: None,
-    };
+    let session = ActivatedSession::for_test(
+        RuntimeOwner {
+            project_id: activation.project_id,
+            chat_id: activation.chat_id,
+            session_id: activation.session_id,
+            runtime_epoch: activation.runtime_epoch,
+        },
+        activation.binding_digest,
+        ExternalId::new("thread", "external-1").unwrap(),
+        advertised.clone(),
+    );
     let mut idle =
         IdleActivationParts::new(adapter(advertised, vec![]), (), no_resources("1"), session);
     let turn_scoped = AdapterBatch::new(

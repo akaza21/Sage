@@ -3,17 +3,17 @@ use sage_test_support::test_diagnostics::capture_diagnostics;
 use crate::test_identity::{MANAGED_CODEX_HOME, user_agent};
 use serde_json::{Value, json};
 
+use sage_acp_core::NoResources as Mapper;
 use sage_acp_core::Prompt;
 use sage_acp_protocol::{
     contract::{RequiredText, RuntimeEpoch, SageAgentSessionId},
-    intent::{NormalizedPayload, SafeResourceRef, UnavailableResourceReason},
+    intent::NormalizedPayload,
     lifecycle::{ItemLifecycle, ServerRequestState},
 };
 
 use super::incoming::{ItemUpdateMode, UNPROJECTED_DIAGNOSTIC};
 use super::state::CodexAdapter;
 use super::{IncomingEvent, IngressDisposition};
-use sage_acp_core::ResourceMapper;
 
 const UNIMPLEMENTED_SERVER_REQUESTS: [&str; 4] = [
     "account/chatgptAuthTokens/refresh",
@@ -29,14 +29,6 @@ const UNPROJECTED_NOTIFICATIONS: [&str; 5] = [
     "thread/realtime/started",
     "turn/diff/updated",
 ];
-
-struct Mapper;
-
-impl ResourceMapper for Mapper {
-    fn map_existing(&self, _: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
-        Err(UnavailableResourceReason::Foreign)
-    }
-}
 
 pub(super) fn adapter() -> CodexAdapter {
     CodexAdapter::for_test(

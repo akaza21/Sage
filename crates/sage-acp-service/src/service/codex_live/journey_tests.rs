@@ -909,17 +909,10 @@ impl FixtureSetup {
         chat_id: &SageChatId,
         revision: ProjectionRevision,
     ) -> StartSessionCommand {
-        StartSessionCommand {
-            project_id: self.project_id.clone(),
-            chat_id: chat_id.clone(),
-            expected_projection_revision: revision,
-            client_intent_id: ClientIntentId::new(),
-            binding_id: BindingId::new("bindingId", "codex-app-server").unwrap(),
-            binding_digest: "forged".into(),
-            harness_version: None,
-            model_id: None,
-            now_millis: sage_core::time::now_millis(),
-        }
+        StartSessionCommand::for_test(self.project_id.clone(), chat_id.clone(), "codex-app-server")
+            .revision(revision)
+            .digest("forged")
+            .now(sage_core::time::now_millis())
     }
 
     fn activate_command(&self, owner: &RuntimeOwner) -> ActivateSessionCommand {

@@ -250,15 +250,8 @@ fn seed_binding(service: &AcpService, binding: &str) {
     let connection = service.database.connection();
     connection.execute("INSERT INTO projects(id,name,created_at,updated_at,last_opened_at) VALUES('project-restore','Restore',1,1,1)", []).unwrap();
     connection.execute("INSERT INTO chats(id,project_id,ordinal,title,projection_revision,created_at,updated_at) VALUES('chat-restore','project-restore',0,'Restore',0,1,1)", []).unwrap();
-    connection.execute("INSERT INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,binding_digest,external_session_id,capabilities_json,state,residency,created_at,updated_at) VALUES('session-restore','project-restore','chat-restore',0,?3,?1,'external-a',?2,'ready','cold',1,1)", [&"a".repeat(64), &capabilities(), binding]).unwrap();
-}
-
-fn capabilities() -> String {
-    serde_json::to_string(&sage_acp_protocol::intent::CapabilitySnapshotV1 {
-        resume_session: true,
-        ..sage_acp_core::test_support::default_capabilities()
-    })
-    .unwrap()
+    let caps = sage_acp_core::test_support::capabilities_json_with(|c| c.resume_session = true);
+    connection.execute("INSERT INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,binding_digest,external_session_id,capabilities_json,state,residency,created_at,updated_at) VALUES('session-restore','project-restore','chat-restore',0,?3,?1,'external-a',?2,'ready','cold',1,1)", [&"a".repeat(64), &caps, binding]).unwrap();
 }
 
 pub(super) fn effort(current: &str) -> Value {
