@@ -13,9 +13,11 @@ import {
 } from "./baseline-diff-check.mjs";
 import {
   budgetCapIncreases,
+  bundleGuardConstantRegressions,
   countEslintDisablesInSource,
   depcruiseRuleRegressions,
   eslintRuleRegressions,
+  feStoreApiRatchetRegressions,
   productionLineExceptionAdditions,
 } from "./lib/guardrail-diff.mjs";
 
@@ -251,6 +253,7 @@ test("guardrail diff helpers catch budget increases, rule downgrades, line excep
     "docs/performance/budgets.json: bundle.webPathJsGzipBytes.agentOneChat grew 213500 -> 214000 (+500)",
     "docs/performance/budgets.json: bundle.lazyFeatureChunks[src/a.tsx].maxGzipBytes grew 1000 -> 1200 (+200)",
     "docs/performance/budgets.json: runtime.warmWindowP95Ms grew 1500 -> 1600 (+100)",
+    'docs/performance/budgets.json: bundle.lazyFeatureChunks entry "src/new-lazy.tsx" was added (lowers core total)',
   ]);
 
   const baseDepcruise = `module.exports = { forbidden: [
@@ -384,6 +387,370 @@ test("baselineDiffCheck enforces guardrail diffs end-to-end against a git base",
     });
     assert.deepEqual(optedIn.errors, []);
     assert.equal(optedIn.allowed.length, 5);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("NEW-FE-4: depcruise rule body widenings (pathNot, dependencyTypesNot, path narrowing, options.exclude) fail closed while tightenings pass", () => {
+  const base = `module.exports = {
+    forbidden: [
+      {
+        name: "no-shell-app-feature-deep",
+        severity: "error",
+        from: {
+          path: "^src/(?:shell|app)/",
+          pathNot: "^src/app/(?:store\\\\.ts|mountApp\\\\.tsx)$|\\\\.test\\\\.ts$",
+        },
+        to: {
+          path: "^src/features/[^/]+/.+/",
+          pathNot: "\\\\.test\\\\.ts$",
+          dependencyTypesNot: ["dynamic-import"],
+        },
+      },
+    ],
+    options: {
+      exclude: { path: "\\\\.test\\\\.ts$|^src/test/" },
+    },
+  };`;
+
+  // Tightening: removing mountApp.tsx from pathNot, removing dynamic-import
+  // from dependencyTypesNot, widening positive from.path, and removing a branch
+  // from options.exclude all pass without opt-in.
+  const tightened = `module.exports = {
+    forbidden: [
+      {
+        name: "no-shell-app-feature-deep",
+        severity: "error",
+        from: {
+          path: "^src/(?:shell|app|shared)/",
+          pathNot: "^src/app/store\\\\.ts$|\\\\.test\\\\.ts$",
+        },
+        to: {
+          path: "^src/features/[^/]+/.+/",
+          pathNot: "\\\\.test\\\\.ts$",
+          dependencyTypesNot: [],
+        },
+      },
+    ],
+    options: {
+      exclude: { path: "\\\\.test\\\\.ts$" },
+    },
+  };`;
+  assert.deepEqual(depcruiseRuleRegressions(base, tightened), []);
+
+  // Widening from.pathNot fails.
+  const widenedPathNot = base.replace(
+    "store\\\\.ts|mountApp\\\\.tsx",
+    "store\\\\.ts|mountApp\\\\.tsx|sneaky\\\\.ts",
+  );
+  assert.deepEqual(depcruiseRuleRegressions(base, widenedPathNot), [
+    '.dependency-cruiser.cjs: error rule "no-shell-app-feature-deep" widened from.pathNot',
+  ]);
+
+  // Widening to.dependencyTypesNot fails.
+  const widenedDepTypes = base.replace(
+    '["dynamic-import"]',
+    '["dynamic-import", "type-only"]',
+  );
+  assert.deepEqual(depcruiseRuleRegressions(base, widenedDepTypes), [
+    '.dependency-cruiser.cjs: error rule "no-shell-app-feature-deep" widened to.dependencyTypesNot (added type-only)',
+  ]);
+
+  // Narrowing positive from.path fails.
+  const narrowedFromPath = base.replace("^src/(?:shell|app)/", "^src/shell/");
+  assert.deepEqual(depcruiseRuleRegressions(base, narrowedFromPath), [
+    '.dependency-cruiser.cjs: error rule "no-shell-app-feature-deep" narrowed from.path',
+  ]);
+
+  // Widening options.exclude fails.
+  const widenedExclude = base.replace(
+    "\\\\.test\\\\.ts$|^src/test/",
+    "\\\\.test\\\\.ts$|^src/test/|^src/legacy/",
+  );
+  assert.deepEqual(depcruiseRuleRegressions(base, widenedExclude), [
+    ".dependency-cruiser.cjs: options.exclude was widened",
+  ]);
+});
+
+test("NEW-FE-4: deleting optional budget caps or adding/deleting lazyFeatureChunks entries fails", () => {
+  const base = {
+    bundle: {
+      webTotalJsGzipBytes: 470000,
+      webMarkdownLazyJsGzipBytes: 46600,
+      webMermaidLazyJsGzipBytes: 1600000,
+      lazyFeatureChunks: [
+        { entry: "src/a.tsx", maxGzipBytes: 1000, maxCssGzipBytes: 300 },
+        { entry: "src/b.tsx", maxGzipBytes: 2000 },
+      ],
+    },
+  };
+
+  // Tightening a cap passes cleanly.
+  const tightened = {
+    bundle: {
+      webTotalJsGzipBytes: 465000,
+      webMarkdownLazyJsGzipBytes: 46000,
+      webMermaidLazyJsGzipBytes: 1500000,
+      lazyFeatureChunks: [
+        { entry: "src/a.tsx", maxGzipBytes: 950, maxCssGzipBytes: 280 },
+        { entry: "src/b.tsx", maxGzipBytes: 1900 },
+      ],
+    },
+  };
+  assert.deepEqual(budgetCapIncreases(base, tightened), []);
+
+  // Deleting an optional lazy cap + deleting maxCssGzipBytes + deleting a lazy
+  // entry + adding a new lazy entry are ALL caught.
+  const bypassed = {
+    bundle: {
+      webTotalJsGzipBytes: 465000,
+      webMermaidLazyJsGzipBytes: 1600000,
+      lazyFeatureChunks: [
+        { entry: "src/a.tsx", maxGzipBytes: 1000 },
+        { entry: "src/c.tsx", maxGzipBytes: 800 },
+      ],
+    },
+  };
+  assert.deepEqual(budgetCapIncreases(base, bypassed), [
+    "docs/performance/budgets.json: bundle.webMarkdownLazyJsGzipBytes cap was removed (was 46600)",
+    "docs/performance/budgets.json: bundle.lazyFeatureChunks[src/a.tsx].maxCssGzipBytes cap was removed (was 300)",
+    'docs/performance/budgets.json: bundle.lazyFeatureChunks entry "src/b.tsx" was removed',
+    'docs/performance/budgets.json: bundle.lazyFeatureChunks entry "src/c.tsx" was added (lowers core total)',
+  ]);
+});
+
+test("NEW-FE-4: raising MAX_LAZY_FEATURES and widening fe-store-api-ratchet allow-lists are caught while tightenings pass", () => {
+  const baseBundle = `const MAX_LAZY_FEATURES = 139;\nconst MAX_EDITOR_PACK_GZIP_BYTES = 40 * 1024;\n`;
+  assert.deepEqual(
+    bundleGuardConstantRegressions(
+      baseBundle,
+      `const MAX_LAZY_FEATURES = 135;\nconst MAX_EDITOR_PACK_GZIP_BYTES = 40 * 1024;\n`,
+      "scripts/web-bundle-lazy-features.mjs",
+    ),
+    [],
+  );
+  assert.deepEqual(
+    bundleGuardConstantRegressions(
+      baseBundle,
+      `const MAX_LAZY_FEATURES = 141;\nconst MAX_EDITOR_PACK_GZIP_BYTES = 45 * 1024;\n`,
+      "scripts/web-bundle-lazy-features.mjs",
+    ),
+    [
+      "scripts/web-bundle-lazy-features.mjs: MAX_LAZY_FEATURES grew 139 -> 141 (+2)",
+      "scripts/web-bundle-lazy-features.mjs: MAX_EDITOR_PACK_GZIP_BYTES grew 40960 -> 46080 (+5120)",
+    ],
+  );
+  assert.deepEqual(
+    bundleGuardConstantRegressions(
+      baseBundle,
+      `const MAX_EDITOR_PACK_GZIP_BYTES = 40 * 1024;\n`,
+      "scripts/verify-web-bundle.mjs",
+    ),
+    [
+      "scripts/verify-web-bundle.mjs: MAX_LAZY_FEATURES was removed or made non-constant (was 139)",
+    ],
+  );
+
+  const baseRatchet = `
+    export const FEATURES_ROOT = "src/features";
+    export const RULES = [
+      {
+        id: "useWorkbenchStore",
+        pattern: /\\buseWorkbenchStore\\b/u,
+        allowed: (rel) => /\\/state\\/(?:selectors|[A-Za-z0-9]*Slice)\\.tsx?$/u.test(rel),
+      },
+      {
+        id: "invokeNative",
+        pattern: /\\binvokeNative\\b/u,
+        allowed: (rel) => /\\/(?:state|api)\\//u.test(rel),
+      },
+    ];
+    const SOURCE_FILE = /\\.(?:ts|tsx)$/u;
+    const TEST_FILE = /\\.(?:test|spec|fixture)\\.tsx?$/u;
+  `;
+
+  // Tightening invokeNative allowed from state|api -> api only passes!
+  const tightenedRatchet = baseRatchet.replace(
+    "/\\/(?:state|api)\\//u",
+    "/\\/api\\//u",
+  );
+  assert.deepEqual(
+    feStoreApiRatchetRegressions(baseRatchet, tightenedRatchet),
+    [],
+  );
+
+  // Widening invokeNative allowed to include components/ fails!
+  const widenedAllowed = baseRatchet.replace(
+    "/\\/(?:state|api)\\//u",
+    "/\\/(?:state|api|components)\\//u",
+  );
+  assert.deepEqual(feStoreApiRatchetRegressions(baseRatchet, widenedAllowed), [
+    'scripts/fe-store-api-ratchet.mjs: rule "invokeNative" allow-list was widened',
+  ]);
+
+  // Adding a sneaky file exception via || fails!
+  const widenedOr = baseRatchet.replace(
+    "/\\/(?:state|api)\\//u.test(rel)",
+    '/\\/api\\//u.test(rel) || rel === "src/features/chat/Sneaky.tsx"',
+  );
+  assert.deepEqual(feStoreApiRatchetRegressions(baseRatchet, widenedOr), [
+    'scripts/fe-store-api-ratchet.mjs: rule "invokeNative" allow-list was widened',
+  ]);
+
+  // Widening TEST_FILE exclusion pattern fails!
+  const widenedTestFile = baseRatchet.replace(
+    "/\\.(?:test|spec|fixture)\\.tsx?$/u",
+    "/\\.(?:test|spec|fixture|legacy)\\.tsx?$/u",
+  );
+  assert.deepEqual(feStoreApiRatchetRegressions(baseRatchet, widenedTestFile), [
+    "scripts/fe-store-api-ratchet.mjs: TEST_FILE exclusion pattern was widened",
+  ]);
+});
+
+test("NEW-FE-4 & NEW-DD-6: baselineDiffCheck enforces every bypass end-to-end and passes with explicit opt-in", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "sage-new-fe4-dd6-"));
+  const git = (...args) =>
+    execFileSync("git", args, { cwd: dir, encoding: "utf8" });
+  const writeText = (file, text) => {
+    mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    writeFileSync(path.join(dir, file), text);
+  };
+  try {
+    git("init", "--quiet");
+    git("config", "user.email", "ratchet@example.invalid");
+    git("config", "user.name", "Ratchet Test");
+    git("config", "commit.gpgsign", "false");
+    writeText(
+      "docs/performance/budgets.json",
+      JSON.stringify({
+        bundle: {
+          webTotalJsGzipBytes: 470000,
+          webMarkdownLazyJsGzipBytes: 46600,
+          lazyFeatureChunks: [{ entry: "src/a.tsx", maxGzipBytes: 1000 }],
+        },
+      }),
+    );
+    writeText(
+      ".dependency-cruiser.cjs",
+      `module.exports = { forbidden: [{ name: "r1", severity: "error", from: { path: "^src/", pathNot: "\\\\.test\\\\.ts$" }, to: { path: "^src/shell/", dependencyTypesNot: ["dynamic-import"] } }], options: { exclude: { path: "\\\\.test\\\\.ts$" } } };\n`,
+    );
+    writeText(
+      "scripts/verify-web-bundle.mjs",
+      `const MAX_LAZY_FEATURES = 139;\n`,
+    );
+    writeText(
+      "scripts/web-bundle-lazy-features.mjs",
+      `const MAX_LAZY_FEATURES = 139;\n`,
+    );
+    writeText(
+      "scripts/fe-store-api-ratchet.mjs",
+      `export const FEATURES_ROOT = "src/features";\nexport const RULES = [{ id: "invokeNative", pattern: /\\binvokeNative\\b/u, allowed: (rel) => /\\/api\\//u.test(rel) }];\nconst TEST_FILE = /\\.test\\.ts$/u;\n`,
+    );
+    writeText("src/app.ts", "export const a = 1;\n");
+    writeText(
+      "scripts/line-count-baseline.json",
+      JSON.stringify({
+        areas: { "frontend-src": { production: 500, test: 0 } },
+        totalProduction: 500,
+        totalTest: 0,
+      }),
+    );
+    git("add", ".");
+    git("commit", "--quiet", "-m", "base");
+    const base = git("rev-parse", "HEAD").trim();
+
+    // Introduce every bypass without opt-in:
+    // 1. Delete optional cap + delete lazy entry + add lazy entry
+    writeText(
+      "docs/performance/budgets.json",
+      JSON.stringify({
+        bundle: {
+          webTotalJsGzipBytes: 470000,
+          lazyFeatureChunks: [{ entry: "src/new.tsx", maxGzipBytes: 500 }],
+        },
+      }),
+    );
+    // 2. Widen pathNot, dependencyTypesNot, options.exclude
+    writeText(
+      ".dependency-cruiser.cjs",
+      `module.exports = { forbidden: [{ name: "r1", severity: "error", from: { path: "^src/", pathNot: "\\\\.test\\\\.ts$|^src/bypass\\\\.ts$" }, to: { path: "^src/shell/", dependencyTypesNot: ["dynamic-import", "type-only"] } }], options: { exclude: { path: "\\\\.test\\\\.ts$|^src/ignored/" } } };\n`,
+    );
+    // 3. Raise MAX_LAZY_FEATURES in both bundle scripts
+    writeText(
+      "scripts/verify-web-bundle.mjs",
+      `const MAX_LAZY_FEATURES = 145;\n`,
+    );
+    writeText(
+      "scripts/web-bundle-lazy-features.mjs",
+      `const MAX_LAZY_FEATURES = 142;\n`,
+    );
+    // 4. Widen fe-store-api-ratchet allow-list
+    writeText(
+      "scripts/fe-store-api-ratchet.mjs",
+      `export const FEATURES_ROOT = "src/features";\nexport const RULES = [{ id: "invokeNative", pattern: /\\binvokeNative\\b/u, allowed: (rel) => /\\/(?:api|state)\\//u.test(rel) }];\nconst TEST_FILE = /\\.test\\.ts$/u;\n`,
+    );
+    // 5. NEW-DD-6: baseline looks lowered (500 -> 10) after classifier change,
+    //    yet single-classifier base had 1 line and regenerated baseline is 10 (+9)!
+    writeText(
+      "src/app.ts",
+      Array.from({ length: 10 }, (_, i) => `export const v${i} = ${i};`).join(
+        "\n",
+      ) + "\n",
+    );
+    writeText(
+      "scripts/line-count-baseline.json",
+      JSON.stringify({
+        areas: { "frontend-src": { production: 10, test: 0 } },
+        totalProduction: 10,
+        totalTest: 0,
+      }),
+    );
+
+    const strict = await baselineDiffCheck(dir, base, {});
+    assert.ok(
+      strict.errors.some((e) =>
+        e.includes("webMarkdownLazyJsGzipBytes cap was removed"),
+      ),
+    );
+    assert.ok(
+      strict.errors.some((e) => e.includes('entry "src/a.tsx" was removed')),
+    );
+    assert.ok(
+      strict.errors.some((e) => e.includes('entry "src/new.tsx" was added')),
+    );
+    assert.ok(strict.errors.some((e) => e.includes("widened from.pathNot")));
+    assert.ok(
+      strict.errors.some((e) => e.includes("widened to.dependencyTypesNot")),
+    );
+    assert.ok(
+      strict.errors.some((e) => e.includes("options.exclude was widened")),
+    );
+    assert.ok(
+      strict.errors.some((e) =>
+        e.includes("scripts/verify-web-bundle.mjs: MAX_LAZY_FEATURES grew"),
+      ),
+    );
+    assert.ok(
+      strict.errors.some((e) =>
+        e.includes(
+          "scripts/web-bundle-lazy-features.mjs: MAX_LAZY_FEATURES grew",
+        ),
+      ),
+    );
+    assert.ok(
+      strict.errors.some((e) =>
+        e.includes('rule "invokeNative" allow-list was widened'),
+      ),
+    );
+    assert.ok(strict.errors.some((e) => e.includes("single-classifier vs")));
+
+    const optedIn = await baselineDiffCheck(dir, base, {
+      SAGE_ALLOW_BASELINE_INCREASE: "1",
+      SAGE_ALLOW_LOC_INCREASE: "1",
+    });
+    assert.deepEqual(optedIn.errors, []);
+    assert.ok(optedIn.allowed.length >= 10);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
