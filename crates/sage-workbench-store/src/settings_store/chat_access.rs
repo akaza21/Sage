@@ -326,6 +326,19 @@ pub fn forget_removed_chat_access(
     if let Err(error) = result {
         tracing::warn!(?error, "Chat access cleanup will retry later");
     }
+    let overview_result = settings.retain_overview_chats(|chat_id| {
+        database
+            .connection()
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM chats WHERE id=?1)",
+                [chat_id],
+                |row| row.get::<_, bool>(0),
+            )
+            .db()
+    });
+    if let Err(error) = overview_result {
+        tracing::warn!(?error, "Overview chat cleanup will retry later");
+    }
 }
 
 #[cfg(test)]

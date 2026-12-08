@@ -18,7 +18,7 @@ use sage_acp_protocol::contract::RequiredText;
 
 #[derive(Debug, Default)]
 pub(super) struct CollaborationState {
-    tracks: BTreeMap<String, CollaborationTrack>,
+    pub(super) tracks: BTreeMap<String, CollaborationTrack>,
 }
 
 impl CollaborationState {
@@ -65,12 +65,12 @@ impl CollaborationState {
 }
 
 #[derive(Debug, Clone)]
-struct CollaborationTrack {
-    state: ToolState,
-    label: SafeText<512>,
-    message: Option<SafeText<16384>>,
-    model: Option<SafeText<256>>,
-    async_launched: bool,
+pub(super) struct CollaborationTrack {
+    pub(super) state: ToolState,
+    pub(super) label: SafeText<512>,
+    pub(super) message: Option<SafeText<16384>>,
+    pub(super) model: Option<SafeText<256>>,
+    pub(super) async_launched: bool,
 }
 
 struct CollaborationInput {
@@ -330,7 +330,7 @@ fn parse_collaboration_input(
     }))
 }
 
-fn child_key(id: &ExternalId, suffix: &str) -> Result<ExternalId, TranslationError> {
+pub(super) fn child_key(id: &ExternalId, suffix: &str) -> Result<ExternalId, TranslationError> {
     let base = id.as_str();
     let max_base = 512 - suffix.len() - 1;
     let prefix = &base[..base.len().min(max_base)];
@@ -340,7 +340,7 @@ fn child_key(id: &ExternalId, suffix: &str) -> Result<ExternalId, TranslationErr
     )?)
 }
 
-fn collaboration_event(
+pub(super) fn collaboration_event(
     id: &ExternalId,
     track: &CollaborationTrack,
 ) -> Result<AdapterEvent, TranslationError> {

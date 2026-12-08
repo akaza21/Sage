@@ -177,7 +177,6 @@ export function Workbench() {
     void useUiAppearanceStore.getState().restore();
     return whenIdle(() => {
       void import("../ui/tooltips").catch(() => {});
-      preloadLazyModule(loadTerminalDock);
       preloadLazyModule(loadAgentSettingsSurface);
     });
   }, []);
@@ -284,6 +283,7 @@ export function Workbench() {
   return (
     <main
       className={`workbench workbench--${windowMode}${compact ? " workbench--compact" : ""}${agentLayout.navigationCollapsed ? " workbench--navigation-collapsed" : ""}`}
+      data-window-hidden={documentVisible ? undefined : "true"}
       style={workbenchGeometryStyle}
     >
       {projectTransitioning && (

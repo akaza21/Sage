@@ -12,7 +12,7 @@ export const STAMP_INTERVAL_MS = 500;
  * check covers what no notice reaches, such as a linked worktree's Git
  * folder outside the watched roots. An idle window no longer asks twice a
  * second. */
-export const WATCHED_STAMP_INTERVAL_MS = 5_000;
+export const WATCHED_STAMP_INTERVAL_MS = 15_000;
 export const MIN_POLL_MS = 2_000;
 export const MAX_POLL_MS = 15_000;
 export const MIN_IDLE_POLL_MS = 30_000;

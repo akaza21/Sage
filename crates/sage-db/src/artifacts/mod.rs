@@ -63,6 +63,12 @@ impl ArtifactStore {
         self.files_root.as_deref().map(PathBuf::as_path)
     }
 
+    pub fn shrink_memory(&self) {
+        if let Ok(conn) = self.connection.try_lock() {
+            let _ = conn.execute_batch("PRAGMA shrink_memory;");
+        }
+    }
+
     pub fn create_artifact(&self, input: &CreateArtifactInput) -> AppResult<ArtifactRecord> {
         let mut connection = self.lock()?;
         let mut record = queries::create_artifact(&mut connection, input)?;

@@ -81,6 +81,7 @@ impl PiRuntime {
                 .map_err(|_| AdapterRuntimeError::Frame)?,
             state: SessionActivityState::Completed,
             progress,
+            command_line: None,
             stoppable: false,
             in_previous_turn: false,
         };

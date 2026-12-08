@@ -3,8 +3,10 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::Mutex,
-    time::SystemTime,
+    time::UNIX_EPOCH,
 };
+
+use serde::{Deserialize, Serialize};
 
 use super::{
     DiscoverySource, InstalledHarness, KNOWN_HARNESS_SPECS, ProbeLimits, candidates,
@@ -12,19 +14,74 @@ use super::{
     run_version_command,
 };
 
+const MAX_PERSISTED_DISPLAY_VERSIONS: usize = 32;
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct DisplayFileIdentity {
     canonical_path: PathBuf,
     byte_len: u64,
-    modified: SystemTime,
+    modified_ms: u128,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct PersistedDisplayEntry {
+    canonical_path: String,
+    byte_len: u64,
+    modified_ms: u128,
+    version: String,
 }
 
 #[derive(Debug, Default)]
 pub struct DisplayVersionCache {
     entries: Mutex<HashMap<DisplayFileIdentity, String>>,
+    persist_path: Option<PathBuf>,
 }
 
 impl DisplayVersionCache {
+    pub fn open_persisted(path: PathBuf) -> Self {
+        let mut map = HashMap::new();
+        if let Ok(raw) = fs::read_to_string(&path)
+            && let Ok(list) = serde_json::from_str::<Vec<PersistedDisplayEntry>>(&raw)
+        {
+            for item in list.into_iter().take(MAX_PERSISTED_DISPLAY_VERSIONS) {
+                map.insert(
+                    DisplayFileIdentity {
+                        canonical_path: PathBuf::from(item.canonical_path),
+                        byte_len: item.byte_len,
+                        modified_ms: item.modified_ms,
+                    },
+                    item.version,
+                );
+            }
+        }
+        Self {
+            entries: Mutex::new(map),
+            persist_path: Some(path),
+        }
+    }
+
+    fn persist_snapshot(&self, snapshot: &HashMap<DisplayFileIdentity, String>) {
+        let Some(path) = &self.persist_path else {
+            return;
+        };
+        let list: Vec<PersistedDisplayEntry> = snapshot
+            .iter()
+            .take(MAX_PERSISTED_DISPLAY_VERSIONS)
+            .map(|(id, version)| PersistedDisplayEntry {
+                canonical_path: id.canonical_path.to_string_lossy().into_owned(),
+                byte_len: id.byte_len,
+                modified_ms: id.modified_ms,
+                version: version.clone(),
+            })
+            .collect();
+        if let Ok(json) = serde_json::to_string(&list) {
+            let tmp = path.with_extension("json.tmp");
+            if fs::write(&tmp, json).is_ok() {
+                let _ = fs::rename(&tmp, path);
+            }
+        }
+    }
+
     fn version(&self, identity: &DisplayFileIdentity) -> Option<String> {
         self.entries
             .lock()
@@ -34,26 +91,48 @@ impl DisplayVersionCache {
     }
 
     fn insert(&self, identity: DisplayFileIdentity, version: String) {
-        self.entries
+        let mut guard = self
+            .entries
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(identity, version);
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let changed = guard.get(&identity).map(String::as_str) != Some(version.as_str());
+        if guard.len() >= MAX_PERSISTED_DISPLAY_VERSIONS
+            && !guard.contains_key(&identity)
+            && let Some(oldest) = guard.keys().next().cloned()
+        {
+            guard.remove(&oldest);
+        }
+        guard.insert(identity, version);
+        if changed {
+            self.persist_snapshot(&guard);
+        }
     }
 
     fn retain(&self, identities: &HashSet<DisplayFileIdentity>) {
-        self.entries
+        let mut guard = self
+            .entries
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .retain(|identity, _| identities.contains(identity));
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let before = guard.len();
+        guard.retain(|identity, _| identities.contains(identity));
+        if guard.len() != before {
+            self.persist_snapshot(&guard);
+        }
     }
 }
 
 fn display_file_identity(path: &Path) -> Option<DisplayFileIdentity> {
     let metadata = fs::metadata(path).ok()?;
+    let modified_ms = metadata
+        .modified()
+        .ok()?
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
     Some(DisplayFileIdentity {
         canonical_path: path.canonicalize().ok()?,
         byte_len: metadata.len(),
-        modified: metadata.modified().ok()?,
+        modified_ms,
     })
 }
 

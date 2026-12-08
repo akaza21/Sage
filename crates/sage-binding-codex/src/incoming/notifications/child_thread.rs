@@ -46,7 +46,18 @@ pub(in crate::incoming) fn item_event<M: ResourceMapper + ?Sized>(
     let item_id = text(item, "id", 512)?;
     if !matches!(
         item.get("type").and_then(Value::as_str),
-        Some("commandExecution" | "fileChange" | "reasoning" | "agentMessage" | "userMessage")
+        Some(
+            "commandExecution"
+                | "fileChange"
+                | "reasoning"
+                | "agentMessage"
+                | "userMessage"
+                | "mcpToolCall"
+                | "webSearch"
+                | "plan"
+                | "imageView"
+                | "collabAgentToolCall"
+        )
     ) {
         return Ok(IngressDisposition::IgnoredLate);
     }

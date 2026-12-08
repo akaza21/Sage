@@ -43,6 +43,10 @@ impl ChatSearchIndex {
             conn.pragma_update(None, "journal_mode", "WAL").db()?;
             conn.pragma_update(None, "synchronous", "NORMAL").db()?;
             conn.pragma_update(None, "busy_timeout", 2_000).db()?;
+            conn.pragma_update(None, "cache_size", -512).db()?;
+            conn.pragma_update(None, "wal_autocheckpoint", 256).db()?;
+            conn.pragma_update(None, "journal_size_limit", 8 * 1024 * 1024)
+                .db()?;
             conn
         } else {
             Connection::open_in_memory().db()?
@@ -52,6 +56,12 @@ impl ChatSearchIndex {
             connection: Mutex::new(connection),
             is_disk,
         })
+    }
+
+    pub fn shrink_memory(&self) {
+        if let Ok(conn) = self.connection.try_lock() {
+            let _ = conn.execute_batch("PRAGMA shrink_memory;");
+        }
     }
 
     pub fn watermark(&self, project_id: &str) -> AppResult<(i64, i64)> {

@@ -155,7 +155,7 @@ export default function sageBridge(pi) {
     const tool = pi.getAllTools().find((tool) => tool.name === event.toolName);
     if (
       (tool?.sourceInfo?.path === source &&
-        ["read", "write", "edit", "bash", ...artifactTools].includes(
+        ["read", "write", "edit", "bash", "todo", ...artifactTools].includes(
           event.toolName,
         )) ||
       (["read", "grep", "find", "ls"].includes(event.toolName) &&
@@ -242,6 +242,106 @@ export default function sageBridge(pi) {
           approve(toolCallId, "bash", args, signal, ctx),
         );
         return shell.execute(toolCallId, args, signal, update, ctx);
+      },
+    });
+    let todos = [];
+    let nextTodoId = 1;
+    const emitTodos = (ui) =>
+      ui?.setStatus(
+        "sage.pi.plan.v1",
+        JSON.stringify({ version: 1, entries: todos }),
+      );
+    const normStatus = (s, done) =>
+      ["pending", "in_progress", "completed", "failed", "skipped"].includes(s)
+        ? s
+        : done
+          ? "completed"
+          : "pending";
+    register({
+      name: "todo",
+      label: "todo",
+      description: "Manage a live step checklist shown in Sage Progress.",
+      parameters: {
+        type: "object",
+        properties: {
+          action: {
+            type: "string",
+            enum: ["list", "add", "toggle", "update", "set", "clear"],
+          },
+          id: { type: "number" },
+          text: { type: "string" },
+          status: {
+            type: "string",
+            enum: ["pending", "in_progress", "completed", "failed", "skipped"],
+          },
+          todos: { type: "array", items: { type: "object" } },
+        },
+        required: ["action"],
+        additionalProperties: false,
+      },
+      async execute(_id, args, _sig, _upd, toolCtx) {
+        const act = args?.action;
+        if (act === "clear") todos = [];
+        else if (
+          act === "add" &&
+          typeof args.text === "string" &&
+          args.text.trim()
+        ) {
+          if (todos.length < 128)
+            todos.push({
+              id: nextTodoId++,
+              label: args.text.trim().slice(0, 512),
+              status: normStatus(args.status, false),
+            });
+        } else if (act === "toggle") {
+          const t = todos.find((e) => e.id === args.id);
+          if (t) t.status = t.status === "completed" ? "pending" : "completed";
+        } else if (act === "update") {
+          const t = todos.find((e) => e.id === args.id);
+          if (t) {
+            if (typeof args.text === "string" && args.text.trim())
+              t.label = args.text.trim().slice(0, 512);
+            if (args.status) t.status = normStatus(args.status, false);
+          }
+        } else if (act === "set" && Array.isArray(args.todos)) {
+          todos = args.todos.slice(0, 128).flatMap((raw) => {
+            const label = String(raw?.label ?? raw?.text ?? raw?.content ?? "")
+              .trim()
+              .slice(0, 512);
+            return label
+              ? [
+                  {
+                    id: nextTodoId++,
+                    label,
+                    status: normStatus(raw?.status, raw?.done === true),
+                  },
+                ]
+              : [];
+          });
+        }
+        emitTodos(toolCtx?.ui ?? ctx.ui);
+        const text = todos.length
+          ? todos.map((e) => `[${e.status}] ${e.id}. ${e.label}`).join("\n")
+          : "No todos.";
+        return {
+          content: [{ type: "text", text }],
+          details: {
+            todos: todos.map((e) => ({
+              ...e,
+              text: e.label,
+              done: e.status === "completed",
+            })),
+          },
+        };
+      },
+    });
+    pi.registerCommand?.("todos", {
+      description: "Show current Sage Progress todo checklist",
+      handler: async (_args, cmdCtx) => {
+        const text = todos.length
+          ? todos.map((e) => `[${e.status}] ${e.id}. ${e.label}`).join("\n")
+          : "No todos.";
+        cmdCtx?.ui?.notify?.(text, "info");
       },
     });
     if (process.env.SAGE_ARTIFACT_TOOLS === "1") {

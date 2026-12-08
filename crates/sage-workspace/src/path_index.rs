@@ -4,6 +4,7 @@ pub mod query;
 mod score;
 #[cfg(test)]
 mod tests;
+mod walker;
 
 use std::{
     path::PathBuf,
@@ -14,6 +15,8 @@ use std::{
     },
     time::{Duration, Instant},
 };
+
+use walker::on_walker;
 
 use crate::{file_walk::MAX_WORKSPACE_FILES, ignore_rules::IgnoreRules, path_glob::PathGlobs};
 
@@ -59,6 +62,7 @@ impl ProjectIndex {
 
 struct Slot {
     index: Option<Arc<ProjectIndex>>,
+    last_used: Option<Instant>,
     refreshing: bool,
     epoch: u64,
     forgotten: Vec<(String, u64)>,
@@ -116,6 +120,7 @@ impl Drop for Walking {
 
 static INDEX: Mutex<Slot> = Mutex::new(Slot {
     index: None,
+    last_used: None,
     refreshing: false,
     epoch: 0,
     forgotten: Vec::new(),
@@ -128,7 +133,6 @@ static LATEST_GENERATION: AtomicU64 = AtomicU64::new(0);
 const WALKER_WAIT: Duration = Duration::from_secs(2);
 const WAIT_CHECK: Duration = Duration::from_millis(5);
 const TRIM_FROM: usize = 1 << 20;
-const MAX_QUEUED_WALKER_JOBS: usize = 16;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poison| poison.into_inner())
@@ -142,21 +146,53 @@ pub fn ticket() -> Ticket {
 }
 
 pub fn forget_project(project_id: &str) {
+    const MAX_FORGOTTEN_PROJECTS: usize = 32;
     let mut slot = lock(&INDEX);
     slot.epoch += 1;
     let epoch = slot.epoch;
     match slot.forgotten.iter_mut().find(|(id, _)| id == project_id) {
         Some(entry) => entry.1 = epoch,
-        None => slot.forgotten.push((project_id.to_owned(), epoch)),
+        None => {
+            if slot.forgotten.len() >= MAX_FORGOTTEN_PROJECTS {
+                slot.forgotten.remove(0);
+            }
+            slot.forgotten.push((project_id.to_owned(), epoch));
+        }
     }
     slot.stop_walks(|id| id == project_id);
     let dropped = slot
         .index
         .take_if(|index| index.inputs.project_id == project_id);
+    if dropped.is_some() {
+        slot.last_used = None;
+    }
     drop(slot);
     if let Some(index) = dropped {
         free_on_walker(index);
     }
+}
+
+pub fn evict_if_idle(max_age: Duration) {
+    let mut slot = lock(&INDEX);
+    if slot.refreshing {
+        return;
+    }
+    let stale = slot.last_used.is_none_or(|used| used.elapsed() >= max_age);
+    if !stale {
+        return;
+    }
+    let dropped = slot.index.take();
+    if dropped.is_some() {
+        slot.last_used = None;
+    }
+    drop(slot);
+    if let Some(index) = dropped {
+        free_on_walker(index);
+    }
+}
+
+pub fn evict_now() {
+    evict_if_idle(Duration::ZERO);
 }
 
 pub fn focus_project(project_id: &str) {
@@ -240,6 +276,7 @@ fn ready(
         return None;
     }
     slot.index = Some(Arc::clone(&index));
+    slot.last_used = Some(Instant::now());
     drop(slot);
     readied(index, true, false)
 }
@@ -247,6 +284,7 @@ fn ready(
 fn current(inputs: &IndexInputs, session: u64) -> Option<(Arc<ProjectIndex>, bool)> {
     let mut slot = lock(&INDEX);
     let index = slot.index.clone().filter(|index| &index.inputs == inputs)?;
+    slot.last_used = Some(Instant::now());
     if index.session == session || slot.refreshing {
         return Some((index, slot.refreshing));
     }
@@ -332,55 +370,6 @@ fn free_on_walker(index: Arc<ProjectIndex>) {
         drop(index);
         large
     }));
-}
-
-type Job = Box<dyn FnOnce() -> bool + Send>;
-
-fn release_freed_memory() {
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    // SAFETY: `malloc_trim` takes no pointers; it only returns free pages
-    // and may be called from any thread.
-    unsafe {
-        libc::malloc_trim(0);
-    }
-}
-
-fn on_walker(job: Job) -> bool {
-    static WALKER: Mutex<Option<mpsc::SyncSender<Job>>> = Mutex::new(None);
-    let mut walker = lock(&WALKER);
-    let job = match walker.as_ref() {
-        Some(sender) => match sender.try_send(job) {
-            Ok(()) => return true,
-            Err(mpsc::TrySendError::Full(job)) => {
-                drop(walker);
-                drop(job);
-                return false;
-            }
-            Err(mpsc::TrySendError::Disconnected(job)) => job,
-        },
-        None => job,
-    };
-    let (sender, jobs) = mpsc::sync_channel::<Job>(MAX_QUEUED_WALKER_JOBS);
-    let started = std::thread::Builder::new()
-        .name("quick-open-walk".into())
-        .spawn(move || {
-            for job in jobs {
-                if job() {
-                    release_freed_memory();
-                }
-            }
-        });
-    let rejected = match started {
-        Ok(_) => sender.try_send(job).err().map(|error| match error {
-            mpsc::TrySendError::Full(job) | mpsc::TrySendError::Disconnected(job) => job,
-        }),
-        Err(_) => Some(job),
-    };
-    if rejected.is_none() {
-        *walker = Some(sender);
-    }
-    drop(walker);
-    rejected.is_none()
 }
 
 fn build_index(

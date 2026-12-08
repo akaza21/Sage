@@ -24,6 +24,7 @@ pub fn activity(id: &str, state: SessionActivityState, progress: &str) -> Sessio
         label: RequiredText::new("activityLabel", "npm test").unwrap(),
         state,
         progress: Some(RequiredText::new("activityProgress", progress).unwrap()),
+        command_line: None,
         in_previous_turn: false,
         stoppable: false,
     }

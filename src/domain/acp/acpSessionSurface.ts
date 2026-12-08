@@ -7,6 +7,7 @@ export interface SessionActivity {
   label: string;
   state: SessionActivityState;
   progress: string | null;
+  commandLine?: string | null;
   stoppable: boolean;
 }
 

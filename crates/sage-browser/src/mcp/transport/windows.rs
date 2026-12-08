@@ -6,7 +6,6 @@ use crate::BrowserCapability;
 use std::ffi::c_void;
 use std::fs::{File, OpenOptions};
 use std::io::{BufReader, BufWriter};
-use std::mem::size_of;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle};
@@ -14,12 +13,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_MORE_DATA, ERROR_NO_DATA, ERROR_PIPE_CONNECTED, ERROR_PIPE_LISTENING,
-    GetLastError, HANDLE, INVALID_HANDLE_VALUE,
-};
-use windows_sys::Win32::Security::{
-    ACL, ACL_REVISION, AddAccessAllowedAce, GetLengthSid, GetTokenInformation, InitializeAcl,
-    InitializeSecurityDescriptor, IsValidSid, SECURITY_ATTRIBUTES, SECURITY_DESCRIPTOR,
-    SetSecurityDescriptorDacl, TOKEN_QUERY, TOKEN_USER, TokenUser,
+    GetLastError, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX, ReadFile, SECURITY_IMPERSONATION,
@@ -30,18 +24,20 @@ use windows_sys::Win32::System::Pipes::{
     PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_MESSAGE, PeekNamedPipe, SetNamedPipeHandleState,
     WaitNamedPipeW,
 };
-use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows_sys::Win32::System::Threading::{
+    OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+};
 
 const PIPE_PREFIX: &str = r"\\.\pipe\sage-browser-mcp-";
 const PIPE_BYTES: u32 = (2 * 1024 * 1024) + 1;
-const GENERIC_READ_WRITE: u32 = 0xc000_0000;
-const SECURITY_DESCRIPTOR_REVISION: u32 = 1;
 const ENV_PIPE: &str = "SAGE_BROWSER_MCP_PIPE";
 const ENV_PID: &str = "SAGE_BROWSER_MCP_HOST_PID";
 const ENV_SESSION: &str = "SAGE_BROWSER_MCP_SESSION";
 const ENV_TOKEN: &str = "SAGE_BROWSER_MCP_TOKEN";
 
 mod host;
+mod security;
+use security::{PipeSecurity, current_user_sid};
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -80,7 +76,7 @@ impl BrowserMcpPipeHost {
         Ok(Self {
             name,
             // SAFETY: `handle` is a newly created valid pipe handle with no other owner.
-            pipe: Pipe(unsafe { File::from_raw_handle(handle.cast()) }),
+            pipe: Pipe::new(unsafe { File::from_raw_handle(handle.cast()) }),
         })
     }
 
@@ -135,15 +131,30 @@ fn run_stdio_helper() -> Result<(), BrowserMcpError> {
     )?;
     let mut pipe = connect_client(&name, pid, Instant::now() + Duration::from_secs(10))?;
     let probe = pipe
-        .0
+        .file
         .try_clone()
         .map_err(|_| BrowserMcpError::Unavailable)?;
     std::thread::spawn(move || {
+        // SAFETY: `OpenProcess` with `PROCESS_SYNCHRONIZE` takes a PID and returns either null or a valid handle.
+        let parent = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
         loop {
             if !pipe_alive(&probe) {
+                if !parent.is_null() {
+                    // SAFETY: `parent` was returned by `OpenProcess` above and is closed once before exit.
+                    unsafe { CloseHandle(parent) };
+                }
                 std::process::exit(1);
             }
-            std::thread::sleep(Duration::from_millis(25));
+            if !parent.is_null() {
+                // SAFETY: `parent` is a valid synchronization handle owned by this thread.
+                if unsafe { WaitForSingleObject(parent, 500) } == WAIT_OBJECT_0 {
+                    // SAFETY: `parent` is closed once before exit.
+                    unsafe { CloseHandle(parent) };
+                    std::process::exit(1);
+                }
+            } else {
+                std::thread::sleep(Duration::from_millis(500));
+            }
         }
     });
     relay_stdio(
@@ -169,16 +180,71 @@ fn pipe_alive(file: &File) -> bool {
     }
 }
 
-struct Pipe(File);
+struct Pipe {
+    file: File,
+    idle_ms: u64,
+}
+
+impl Pipe {
+    fn new(file: File) -> Self {
+        Self { file, idle_ms: 10 }
+    }
+
+    fn raw_handle(&self) -> *mut c_void {
+        self.file.as_raw_handle().cast()
+    }
+}
 
 impl MessagePipe for Pipe {
     fn read(&mut self, maximum: usize) -> Result<Option<Vec<u8>>, BrowserMcpError> {
-        let mut bytes = vec![0_u8; maximum.checked_add(1).ok_or(BrowserMcpError::Capacity)?];
+        let mut available = 0_u32;
+        let mut left_in_message = 0_u32;
+        // SAFETY: `self.file` owns a live pipe handle; out-pointers are valid aligned stack locals.
+        let peeked = unsafe {
+            PeekNamedPipe(
+                self.raw_handle(),
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null_mut(),
+                &mut available,
+                &mut left_in_message,
+            )
+        };
+        if peeked == 0 {
+            // SAFETY: `GetLastError` reads thread-local Win32 error state with no preconditions.
+            return match unsafe { GetLastError() } {
+                ERROR_NO_DATA | ERROR_PIPE_LISTENING => {
+                    std::thread::sleep(Duration::from_millis(self.idle_ms));
+                    self.idle_ms = (self.idle_ms * 2).min(200);
+                    Ok(None)
+                }
+                _ => Err(BrowserMcpError::Unavailable),
+            };
+        }
+        if available == 0 {
+            std::thread::sleep(Duration::from_millis(self.idle_ms));
+            self.idle_ms = (self.idle_ms * 2).min(200);
+            return Ok(None);
+        }
+        self.idle_ms = 10;
+        let pending = if left_in_message > 0 {
+            left_in_message as usize
+        } else {
+            available as usize
+        };
+        if pending > maximum {
+            return Err(BrowserMcpError::Capacity);
+        }
+        let alloc_len = pending
+            .checked_add(1)
+            .ok_or(BrowserMcpError::Capacity)?
+            .min(maximum.checked_add(1).ok_or(BrowserMcpError::Capacity)?);
+        let mut bytes = vec![0_u8; alloc_len];
         let mut read = 0_u32;
-        // SAFETY: `self.0` is a live pipe handle; `bytes` and `&mut read` are valid writable buffers.
+        // SAFETY: `self.file` is a live pipe handle; `bytes` and `&mut read` are valid writable buffers.
         if unsafe {
             ReadFile(
-                self.0.as_raw_handle().cast(),
+                self.raw_handle(),
                 bytes.as_mut_ptr().cast(),
                 bytes.len() as u32,
                 &mut read,
@@ -194,10 +260,7 @@ impl MessagePipe for Pipe {
         }
         // SAFETY: `GetLastError` reads thread-local Win32 error state with no preconditions.
         match unsafe { GetLastError() } {
-            ERROR_NO_DATA | ERROR_PIPE_LISTENING => {
-                std::thread::sleep(Duration::from_millis(25));
-                Ok(None)
-            }
+            ERROR_NO_DATA | ERROR_PIPE_LISTENING => Ok(None),
             ERROR_MORE_DATA => Err(BrowserMcpError::Capacity),
             _ => Err(BrowserMcpError::Unavailable),
         }
@@ -208,10 +271,10 @@ impl MessagePipe for Pipe {
             return Err(BrowserMcpError::Capacity);
         }
         let mut written = 0_u32;
-        // SAFETY: `self.0` is a live pipe handle; `bytes` (<= `PIPE_BYTES`) and `&mut written` are valid.
+        // SAFETY: `self.file` is a live pipe handle; `bytes` (<= `PIPE_BYTES`) and `&mut written` are valid.
         if unsafe {
             WriteFile(
-                self.0.as_raw_handle().cast(),
+                self.raw_handle(),
                 bytes.as_ptr().cast(),
                 bytes.len() as u32,
                 &mut written,
@@ -242,8 +305,8 @@ fn accept(
             }
             BrowserMcpSessionState::Live => {}
         }
-        // SAFETY: `pipe.0` owns a live named-pipe server handle in non-overlapped (`PIPE_NOWAIT`) mode.
-        if unsafe { ConnectNamedPipe(pipe.0.as_raw_handle().cast(), std::ptr::null_mut()) } != 0 {
+        // SAFETY: `pipe` owns a live named-pipe server handle in non-overlapped (`PIPE_NOWAIT`) mode.
+        if unsafe { ConnectNamedPipe(pipe.raw_handle(), std::ptr::null_mut()) } != 0 {
             return (session_state() == BrowserMcpSessionState::Live)
                 .then_some(())
                 .ok_or(BrowserMcpError::Unavailable);
@@ -295,7 +358,7 @@ fn connect_client(
             if !ok || observed != expected_pid {
                 return Err(BrowserMcpError::Unauthorized);
             }
-            return Ok(Pipe(file));
+            return Ok(Pipe::new(file));
         }
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -324,98 +387,6 @@ fn validate_name(name: &str) -> Result<(), BrowserMcpError> {
         return Err(BrowserMcpError::Unauthorized);
     }
     Ok(())
-}
-
-fn current_user_sid() -> Result<Vec<u8>, BrowserMcpError> {
-    let mut token: HANDLE = std::ptr::null_mut();
-    // SAFETY: `GetCurrentProcess` returns a pseudo-handle; `&mut token` is closed before returning.
-    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
-        return Err(BrowserMcpError::Unauthorized);
-    }
-    let result = (|| {
-        let mut needed = 0_u32;
-        // SAFETY: `token` is live; null buffer with length 0 queries the required `TOKEN_USER` byte size.
-        unsafe { GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut needed) };
-        if needed == 0 || needed > 64 * 1024 {
-            return Err(BrowserMcpError::Unauthorized);
-        }
-        let mut words = vec![0_u64; (needed as usize).div_ceil(size_of::<u64>())];
-        let mut returned = 0_u32;
-        // SAFETY: `token` is live and `words` is 8-byte aligned with at least `needed` writable bytes.
-        if unsafe {
-            GetTokenInformation(
-                token,
-                TokenUser,
-                words.as_mut_ptr().cast(),
-                needed,
-                &mut returned,
-            )
-        } == 0
-            || returned > needed
-        {
-            return Err(BrowserMcpError::Unauthorized);
-        }
-        // SAFETY: `GetTokenInformation(TokenUser)` initialized a `TOKEN_USER` at the aligned start of `words`.
-        let sid = unsafe { (*(words.as_ptr().cast::<TOKEN_USER>())).User.Sid };
-        // SAFETY: `sid` points inside live `words` while `IsValidSid` validates it.
-        if sid.is_null() || unsafe { IsValidSid(sid) } == 0 {
-            return Err(BrowserMcpError::Unauthorized);
-        }
-        // SAFETY: `IsValidSid(sid)` succeeded above, so `GetLengthSid` reads a valid SID.
-        let length = unsafe { GetLengthSid(sid) } as usize;
-        if length == 0 || length > 68 {
-            return Err(BrowserMcpError::Unauthorized);
-        }
-        // SAFETY: `sid` is a valid initialized SID of `length` bytes inside `words`, which outlives the slice.
-        Ok(unsafe { std::slice::from_raw_parts(sid.cast::<u8>(), length) }.to_vec())
-    })();
-    // SAFETY: `token` was opened by `OpenProcessToken` above and is closed once here.
-    unsafe { CloseHandle(token) };
-    result
-}
-
-struct PipeSecurity {
-    _descriptor: Box<SECURITY_DESCRIPTOR>,
-    _acl: Vec<u64>,
-    attributes: SECURITY_ATTRIBUTES,
-}
-
-impl PipeSecurity {
-    fn new(user_sid: &[u8]) -> Result<Self, BrowserMcpError> {
-        if user_sid.is_empty() || user_sid.len() > 68 {
-            return Err(BrowserMcpError::Unauthorized);
-        }
-        let acl_bytes = (size_of::<ACL>() + 8 + user_sid.len() + 3) & !3;
-        let mut descriptor = Box::new(SECURITY_DESCRIPTOR::default());
-        let mut acl = vec![0_u64; acl_bytes.div_ceil(size_of::<u64>())];
-        let descriptor_ptr = std::ptr::from_mut(descriptor.as_mut()).cast();
-        let acl_ptr = acl.as_mut_ptr().cast::<ACL>();
-        // SAFETY: `descriptor_ptr` and `acl_ptr` point to owned aligned buffers sized for one ACE
-        // plus validated `user_sid`, and both stay alive inside `Self`.
-        let initialized = unsafe {
-            InitializeSecurityDescriptor(descriptor_ptr, SECURITY_DESCRIPTOR_REVISION) != 0
-                && InitializeAcl(acl_ptr, acl_bytes as u32, ACL_REVISION) != 0
-                && AddAccessAllowedAce(
-                    acl_ptr,
-                    ACL_REVISION,
-                    GENERIC_READ_WRITE,
-                    user_sid.as_ptr().cast_mut().cast(),
-                ) != 0
-                && SetSecurityDescriptorDacl(descriptor_ptr, 1, acl_ptr, 0) != 0
-        };
-        if !initialized {
-            return Err(BrowserMcpError::Unauthorized);
-        }
-        Ok(Self {
-            attributes: SECURITY_ATTRIBUTES {
-                nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
-                lpSecurityDescriptor: descriptor_ptr,
-                bInheritHandle: 0,
-            },
-            _descriptor: descriptor,
-            _acl: acl,
-        })
-    }
 }
 
 fn wide(value: &str) -> Vec<u16> {

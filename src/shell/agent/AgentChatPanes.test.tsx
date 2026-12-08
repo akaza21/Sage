@@ -396,10 +396,9 @@ describe("AgentTaskHeader working status", () => {
   it("opens and dismisses the Outputs, Subagents, and Sources panel", async () => {
     renderHeader(null);
     fireEvent.click(screen.getByRole("button", { name: "Overview" }));
-    expect(
-      await screen.findByRole("dialog", { name: "Overview" }),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("dialog", { name: "Overview" })).toHaveFocus();
+    const dialog = await screen.findByRole("dialog", { name: "Overview" });
+    expect(dialog).toBeInTheDocument();
+    expect(dialog.contains(document.activeElement)).toBe(true);
     // Empty slots are left out of the Overview card.
     expect(screen.queryByRole("region", { name: "Outputs" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Subagents" })).toBeNull();
@@ -626,8 +625,8 @@ describe("AgentTaskHeader working status", () => {
     renderHeader(null);
     fireEvent.click(screen.getByRole("button", { name: "Overview" }));
     expect(
-      within(screen.getByRole("region", { name: "Outputs" })).queryByText("1"),
-    ).toBeNull();
+      within(screen.getByRole("region", { name: "Outputs" })).getByText("1"),
+    ).toBeVisible();
     fireEvent.click(
       screen.getByRole("button", { name: "Open output report.md" }),
     );
@@ -742,8 +741,8 @@ describe("AgentTaskHeader working status", () => {
     renderHeader(null);
     fireEvent.click(screen.getByRole("button", { name: "Overview" }));
     expect(
-      within(screen.getByRole("region", { name: "Sources" })).queryByText("1"),
-    ).toBeNull();
+      within(screen.getByRole("region", { name: "Sources" })).getByText("1"),
+    ).toBeVisible();
     expect(
       screen.getByTitle(
         "example.com - Recorded source; not a live browser link",

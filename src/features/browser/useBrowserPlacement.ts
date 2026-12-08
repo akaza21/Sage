@@ -13,7 +13,7 @@ import {
 } from "../../ports/nativeBrowserPort";
 
 const COVER_SNAPSHOT_RE = /^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/;
-const MAX_CACHED_COVER_SNAPSHOTS = 8;
+const MAX_CACHED_COVER_SNAPSHOTS = 4;
 const pendingHide = new Map<string, Promise<unknown>>();
 const lastCoverSnapshots = new Map<string, string>();
 

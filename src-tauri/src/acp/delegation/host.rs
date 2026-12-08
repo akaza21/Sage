@@ -363,14 +363,27 @@ pub(crate) fn attach_agents_mcp(
     let _ = std::thread::Builder::new()
         .name("sage-agents-mcp-host".into())
         .spawn(move || {
+            let last_live = std::cell::Cell::new(None::<std::time::Instant>);
             host.serve(server, stop_bg, move || {
-                sage_acp_store::session_is_live(
+                if last_live
+                    .get()
+                    .is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(1))
+                {
+                    return true;
+                }
+                let live = sage_acp_store::session_is_live(
                     &db,
                     check_owner.project_id.as_str(),
                     check_owner.chat_id.as_str(),
                     check_owner.session_id.as_str(),
                 )
-                .unwrap_or(false)
+                .unwrap_or(false);
+                if live {
+                    last_live.set(Some(std::time::Instant::now()));
+                } else {
+                    last_live.set(None);
+                }
+                live
             });
         });
     Some(sage_acp_service::McpListenerGuard::new(stop))

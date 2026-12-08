@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { subscribeDocumentVisibility } from "../../ui/useRetainedElement";
 import { QuestionBadgeIcon } from "../../ui/QuestionBadgeIcon";
 import type { AgentRailTrailingState } from "./agentRailStatusView";
 import { ProjectChatRailGlyph } from "./ProjectChatRailGlyph";
@@ -21,20 +22,29 @@ export function agentRailHoverAge(updatedAt: number | undefined, now: number) {
 // One shared minute clock for row ages; it runs only while a row is shown.
 let minuteNow = Date.now();
 let minuteTimer: ReturnType<typeof setInterval> | undefined;
+let unsubVisibility: (() => void) | undefined;
 const minuteListeners = new Set<() => void>();
+
+function tickMinute() {
+  if (document.hidden) return;
+  minuteNow = Date.now();
+  minuteListeners.forEach((f) => f());
+}
 
 function subscribeMinute(listener: () => void) {
   minuteListeners.add(listener);
   if (!minuteTimer) {
     minuteNow = Date.now();
-    minuteTimer = setInterval(() => {
-      minuteNow = Date.now();
-      minuteListeners.forEach((notify) => notify());
-    }, 60_000);
+    minuteTimer = setInterval(tickMinute, 60_000);
+    unsubVisibility = subscribeDocumentVisibility(tickMinute);
   }
   return () => {
     minuteListeners.delete(listener);
-    if (!minuteListeners.size) minuteTimer = void clearInterval(minuteTimer);
+    if (!minuteListeners.size) {
+      minuteTimer = void clearInterval(minuteTimer);
+      unsubVisibility?.();
+      unsubVisibility = undefined;
+    }
   };
 }
 

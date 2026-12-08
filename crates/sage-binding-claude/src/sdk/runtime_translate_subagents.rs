@@ -15,7 +15,9 @@ use super::diffs::DiffStore;
 use super::{SdkTranslator, TurnIds, map_locations};
 use sage_acp_core::ReplyStream;
 use sage_acp_core::{AdapterEvent, AdapterRuntimeError, ResourceMapper, sanitize_command_summary};
-use sage_acp_core::{normalized_label_text, sanitized_command_output, sanitized_content_output};
+use sage_acp_core::{
+    normalized_label_text, normalized_text, sanitized_command_output, sanitized_content_output,
+};
 
 #[derive(Debug)]
 struct ChildTool {
@@ -37,6 +39,18 @@ struct ChildRow {
 #[derive(Debug, Default)]
 pub(super) struct ChildTranslator {
     children: BTreeMap<String, ChildRow>,
+}
+
+fn clip_child_text(input: &str) -> &str {
+    const MAX: usize = 262_144;
+    if input.len() <= MAX {
+        return input;
+    }
+    let mut end = MAX;
+    while end > 0 && !input.is_char_boundary(end) {
+        end -= 1;
+    }
+    &input[..end]
 }
 
 impl SdkTranslator {
@@ -83,7 +97,8 @@ impl SdkTranslator {
                 }
                 let mut stream = ReplyStream::new(&text);
                 let shown = stream.finished();
-                let safe = SafeText::new("text", shown).map_err(|_| AdapterRuntimeError::Frame)?;
+                let safe = normalized_text::<262_144>("text", clip_child_text(&shown))
+                    .map_err(|_| AdapterRuntimeError::Frame)?;
                 out.push(child_live(
                     &key,
                     &item_id,
@@ -91,6 +106,53 @@ impl SdkTranslator {
                     ItemLifecycle::Streaming,
                     None,
                     NormalizedPayload::Text { text: safe },
+                )?);
+            }
+            BridgeChildEvent::Thought { key, item_id, text } => {
+                if !self.children.children.contains_key(&key) {
+                    return Ok(());
+                }
+                let mut stream = ReplyStream::new(&text);
+                let shown = stream.finished();
+                let safe = normalized_text::<262_144>("thought", clip_child_text(&shown))
+                    .map_err(|_| AdapterRuntimeError::Frame)?;
+                out.push(child_live(
+                    &key,
+                    &item_id,
+                    None,
+                    ItemLifecycle::Completed,
+                    None,
+                    NormalizedPayload::ThoughtSummary { summary: safe },
+                )?);
+            }
+            BridgeChildEvent::ToolProgress { key, id, progress } => {
+                let Some(row) = self.children.children.get(&key) else {
+                    return Ok(());
+                };
+                let Some(tool) = row.tools.get(&id) else {
+                    return Ok(());
+                };
+                let progress = SafeText::new("toolProgress", progress.as_str())
+                    .ok()
+                    .map(Box::new);
+                out.push(child_live(
+                    &key,
+                    &id,
+                    None,
+                    ItemLifecycle::Streaming,
+                    Some(ToolState::InProgress),
+                    NormalizedPayload::ToolCall {
+                        category: tool.category,
+                        label: tool.label.clone(),
+                        input_summary: tool.input_summary.clone(),
+                        output_summary: None,
+                        locations: tool.locations.clone(),
+                        command_activity: Default::default(),
+                        execution: ToolExecution {
+                            progress,
+                            ..ToolExecution::default()
+                        },
+                    },
                 )?);
             }
             BridgeChildEvent::ToolStart {

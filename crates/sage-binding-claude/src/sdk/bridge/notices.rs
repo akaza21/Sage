@@ -7,9 +7,9 @@ use sage_acp_protocol::{
     intent::{
         ModelId,
         session_event::{
-            SESSION_ACTIVITY_LABEL_BYTES, SESSION_ACTIVITY_PROGRESS_BYTES,
-            SESSION_NOTICE_TEXT_BYTES, SessionActivity, SessionActivityState, SessionNotice,
-            SessionNoticeLevel, SessionScopedEvent,
+            SESSION_ACTIVITY_COMMAND_LINE_BYTES, SESSION_ACTIVITY_LABEL_BYTES,
+            SESSION_ACTIVITY_PROGRESS_BYTES, SESSION_NOTICE_TEXT_BYTES, SessionActivity,
+            SessionActivityState, SessionNotice, SessionNoticeLevel, SessionScopedEvent,
         },
     },
 };
@@ -316,6 +316,18 @@ pub(super) fn activity(
     state: SessionActivityState,
     progress: Option<&str>,
 ) {
+    activity_with_command(inbound, id, kind, label, state, progress, None);
+}
+
+pub(super) fn activity_with_command(
+    inbound: &mut Inbound,
+    id: &str,
+    kind: &'static str,
+    label: &str,
+    state: SessionActivityState,
+    progress: Option<&str>,
+    command_line: Option<&str>,
+) {
     let id_is_task = id.starts_with(TASK_PREFIX) && id.len() <= ID_BYTES;
     let (Ok(id), Ok(kind), Some(Ok(label))) = (
         sage_acp_protocol::intent::ExternalId::new("activityId", clip(id, ID_BYTES)),
@@ -328,6 +340,9 @@ pub(super) fn activity(
     let progress = progress
         .and_then(|text| prose(text, SESSION_ACTIVITY_PROGRESS_BYTES))
         .and_then(|text| RequiredText::new("activityProgress", text).ok());
+    let command_line = command_line
+        .and_then(|text| prose(text, SESSION_ACTIVITY_COMMAND_LINE_BYTES))
+        .and_then(|text| sage_acp_protocol::contract::SafeText::new("commandLine", text).ok());
     inbound
         .session
         .push(SessionScopedEvent::Activity(SessionActivity {
@@ -336,6 +351,7 @@ pub(super) fn activity(
             label,
             state,
             progress,
+            command_line,
             stoppable: id_is_task,
             in_previous_turn: false,
         }));

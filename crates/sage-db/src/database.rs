@@ -11,7 +11,7 @@ use rusqlite::Connection;
 use sage_core::error::AppResult;
 
 #[cfg(any(test, feature = "store-sql", feature = "test-support"))]
-const READ_POOL_SIZE: usize = 4;
+const READ_POOL_SIZE: usize = 2;
 
 #[cfg(any(test, feature = "store-sql", feature = "test-support"))]
 use crate::database_guards::ReadConnectionInner;
@@ -66,6 +66,7 @@ impl ReadPool {
             .db()?;
             reader.busy_timeout(busy_timeout).db()?;
             reader.pragma_update(None, "query_only", true).db()?;
+            reader.pragma_update(None, "cache_size", -1024).db()?;
             anchor.verify_path(path)?;
             connections.push(reader);
         }
@@ -172,6 +173,7 @@ impl Database {
         connection
             .pragma_update(None, "journal_size_limit", 8 * 1024 * 1024)
             .db()?;
+        connection.pragma_update(None, "cache_size", -1024).db()?;
         let physical_storage = Arc::new(PhysicalStorage::new(path, options.storage_limits));
         physical_storage.configure(&connection)?;
         let is_memory = path == Path::new(":memory:");
@@ -211,6 +213,7 @@ impl Database {
             .db()?;
             reader.busy_timeout(options.reader_busy_timeout).db()?;
             reader.pragma_update(None, "query_only", true).db()?;
+            reader.pragma_update(None, "cache_size", -1024).db()?;
             live_path_anchor.verify_path(path)?;
             Some(Arc::new(Mutex::new(Some(reader))))
         };
@@ -260,6 +263,28 @@ impl Database {
                     "image artifacts need a disk database".into(),
                 )
             })
+    }
+
+    pub fn shrink_memory(&self) {
+        if let Ok(conn) = self.connection.try_lock() {
+            let _ = conn.execute_batch("PRAGMA shrink_memory;");
+        }
+        if let Some(pool) = &self.read_pool
+            && let Ok(idle) = pool.idle.try_lock()
+        {
+            for conn in idle.iter() {
+                let _ = conn.execute_batch("PRAGMA shrink_memory;");
+            }
+        }
+        if let Some(reader) = &self.search_reader
+            && let Ok(guard) = reader.try_lock()
+            && let Some(conn) = guard.as_ref()
+        {
+            let _ = conn.execute_batch("PRAGMA shrink_memory;");
+        }
+        self.provider_usage.shrink_memory();
+        self.artifacts.shrink_memory();
+        self.chat_search_index.shrink_memory();
     }
 
     /// Closes all pooled read-only connections and checkpoints/truncates the WAL

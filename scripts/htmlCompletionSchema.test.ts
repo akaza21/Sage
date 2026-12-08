@@ -7,6 +7,7 @@ import {
   htmlCompletionSchemaPlugin,
   isolateHtmlCompletionSchema,
   lezerClassHighlighterPlugin,
+  mermaidPrunePlugin,
 } from "./htmlCompletionSchema";
 
 const source = readFileSync(
@@ -364,5 +365,54 @@ describe("guarded Lezer classHighlighter pure annotation", () => {
     await expect(run([highlightEntryId, highlightEntryId])).rejects.toThrow(
       /apply exactly once.*got 2/,
     );
+  });
+});
+
+describe("mermaidPrunePlugin", () => {
+  it("delegates pruned layouts to dagre and preserves standard diagram types", async () => {
+    const plugin = mermaidPrunePlugin();
+    const resolveId = plugin.resolveId;
+    const load = plugin.load;
+    if (typeof resolveId !== "function" || typeof load !== "function") {
+      throw new Error("Expected resolveId and load hooks");
+    }
+    const importer = path.resolve(
+      "node_modules/mermaid/dist/chunks/mermaid.core/chunk-A2MGBORI.mjs",
+    );
+    const elkId = await resolveId.call(
+      {} as never,
+      "./elk-O5DQBFGD.mjs",
+      importer,
+      {} as never,
+    );
+    expect(elkId).toBe("\0sage-mermaid-prune:layout");
+    const layoutStub = await load.call({} as never, String(elkId));
+    expect(String(layoutStub)).toMatch(/import\(.*dagre-[A-Z0-9]+\.mjs/);
+    expect(String(layoutStub)).not.toContain("Layout engine omitted");
+
+    for (const kept of [
+      "./flowDiagram-Z6JWZHQI.mjs",
+      "./sequenceDiagram-3LA2ROMG.mjs",
+      "./stateDiagram-v2-ATKHQDJO.mjs",
+      "./classDiagram-v2-KXABOMEV.mjs",
+      "./erDiagram-K3K3BIDK.mjs",
+      "./xychartDiagram-GDYJKCDI.mjs",
+    ]) {
+      expect(
+        await resolveId.call({} as never, kept, importer, {} as never),
+      ).toBeUndefined();
+    }
+
+    expect(
+      await resolveId.call(
+        {} as never,
+        "./ganttDiagram-3PRQTZWP.mjs",
+        importer,
+        {} as never,
+      ),
+    ).toBe("\0sage-mermaid-prune:diagram");
+    expect(
+      await resolveId.call({} as never, "katex", importer, {} as never),
+    ).toBe("\0sage-mermaid-prune:katex");
   });
 });

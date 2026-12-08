@@ -422,7 +422,11 @@ fn dense_child_and_parent_mcp_notifications_preserve_live_turns_and_fail_closed_
     let child_disp = adapter
         .ingest(&serde_json::to_vec(&child_mcp).unwrap(), &Mapper)
         .expect("dense child mcpToolCall must not fail parent session");
-    assert!(matches!(child_disp, IngressDisposition::IgnoredLate));
+    assert!(matches!(
+        child_disp,
+        IngressDisposition::Events(ref events)
+            if matches!(events.as_slice(), [IncomingEvent::ChildLiveItem { .. }])
+    ));
 
     let child_completed_activity = json!({"method":"item/completed","params":{
         "threadId":"thread-1","turnId":"turn-1","item":{

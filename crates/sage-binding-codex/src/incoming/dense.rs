@@ -187,7 +187,16 @@ fn compact_item_payload(item: &mut Map<String, Value>, is_bound_child: bool, met
     if is_bound_child
         && !matches!(
             kind.as_str(),
-            "commandExecution" | "fileChange" | "reasoning" | "agentMessage" | "userMessage"
+            "commandExecution"
+                | "fileChange"
+                | "reasoning"
+                | "agentMessage"
+                | "userMessage"
+                | "mcpToolCall"
+                | "webSearch"
+                | "plan"
+                | "imageView"
+                | "collabAgentToolCall"
         )
     {
         tracing::warn!(

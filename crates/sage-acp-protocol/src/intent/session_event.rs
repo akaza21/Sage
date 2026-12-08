@@ -9,6 +9,7 @@ pub(crate) const SESSION_NOTICE_SOURCE_BYTES: usize = 128;
 pub const SESSION_ACTIVITY_KIND_BYTES: usize = 64;
 pub const SESSION_ACTIVITY_LABEL_BYTES: usize = 256;
 pub const SESSION_ACTIVITY_PROGRESS_BYTES: usize = 512;
+pub const SESSION_ACTIVITY_COMMAND_LINE_BYTES: usize = 2048;
 pub const SESSION_NOTICES_MAX: usize = 16;
 pub const USAGE_LIMIT_LABEL_BYTES: usize = 128;
 /// Live activity rows kept per session; terminal rows are evicted first.
@@ -88,6 +89,8 @@ pub struct SessionActivity {
     pub label: RequiredText<SESSION_ACTIVITY_LABEL_BYTES>,
     pub state: SessionActivityState,
     pub progress: Option<RequiredText<SESSION_ACTIVITY_PROGRESS_BYTES>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command_line: Option<crate::contract::SafeText<SESSION_ACTIVITY_COMMAND_LINE_BYTES>>,
     /// The harness names the Turn before the batch's own (a hook that
     /// settles after its Turn ended), so the store records the row there.
     /// Routing only: the session surface never stores it.
@@ -299,15 +302,18 @@ impl SessionSurface {
     }
 
     fn upsert_activity(&mut self, activity: &SessionActivity) -> bool {
-        let activity = &SessionActivity {
+        let mut activity = SessionActivity {
             in_previous_turn: false,
             ..activity.clone()
         };
         if let Some(existing) = self.activities.iter_mut().find(|row| row.id == activity.id) {
-            if existing == activity {
+            if activity.command_line.is_none() {
+                activity.command_line = existing.command_line.clone();
+            }
+            if existing == &activity {
                 return false;
             }
-            *existing = activity.clone();
+            *existing = activity;
             return true;
         }
         if self.activities.len() == SESSION_ACTIVITIES_MAX {
@@ -318,7 +324,7 @@ impl SessionSurface {
                 .unwrap_or(0);
             self.activities.remove(evicted);
         }
-        self.activities.push(activity.clone());
+        self.activities.push(activity);
         true
     }
 }
@@ -361,6 +367,8 @@ pub struct SessionActivityView {
     pub label: RequiredText<SESSION_ACTIVITY_LABEL_BYTES>,
     pub state: SessionActivityState,
     pub progress: Option<RequiredText<SESSION_ACTIVITY_PROGRESS_BYTES>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command_line: Option<crate::contract::SafeText<SESSION_ACTIVITY_COMMAND_LINE_BYTES>>,
     pub stoppable: bool,
 }
 
@@ -378,6 +386,7 @@ impl SessionSurface {
                     label: activity.label.clone(),
                     state: activity.state,
                     progress: activity.progress.clone(),
+                    command_line: activity.command_line.clone(),
                     stoppable: activity.stoppable && !activity.state.is_terminal(),
                 })
                 .collect(),
@@ -405,6 +414,7 @@ impl SessionSurface {
                     SessionActivityState::Cancelled
                 },
                 progress: activity.progress.clone(),
+                command_line: activity.command_line.clone(),
                 stoppable: false,
             })
             .collect()

@@ -27,30 +27,41 @@
   inset: 0 0 auto 0;
   z-index: var(--z-overlay);
   height: 2px;
+  overflow: hidden;
   pointer-events: none;
+}
+.workbench__transition-bar::before {
+  content: "";
+  display: block;
+  width: 40%;
+  height: 100%;
   background: linear-gradient(
     90deg,
     transparent,
     var(--color-accent),
     transparent
   );
-  background-size: 40% 100%;
-  background-repeat: no-repeat;
   animation: sage-transition-bar 0.9s ease-in-out infinite;
 }
 @keyframes sage-transition-bar {
   from {
-    background-position-x: -40%;
+    transform: translateX(-100%);
   }
   to {
-    background-position-x: 140%;
+    transform: translateX(350%);
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .workbench__transition-bar {
+  .workbench__transition-bar::before {
+    width: 100%;
     background: var(--color-accent);
     animation: none;
   }
+}
+.workbench[data-window-hidden="true"] *,
+.workbench[data-window-hidden="true"] *::before,
+.workbench[data-window-hidden="true"] *::after {
+  animation-play-state: paused;
 }
 .title-bar {
   display: grid;

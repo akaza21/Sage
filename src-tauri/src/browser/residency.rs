@@ -8,8 +8,8 @@ use super::{
 use sage_browser::BrowserHistory;
 use sage_core::browser_url::admit_url;
 
-pub(crate) const FREEZE_AFTER: Duration = Duration::from_secs(45);
-pub(crate) const HIBERNATE_AFTER: Duration = Duration::from_secs(180);
+pub(crate) const FREEZE_AFTER: Duration = Duration::from_secs(20);
+pub(crate) const HIBERNATE_AFTER: Duration = Duration::from_secs(60);
 const SWEEP_INTERVAL: Duration = Duration::from_secs(15);
 pub(crate) const WAKE_WAIT_ATTEMPTS: u16 = 200;
 pub(crate) const WAKE_WAIT_INTERVAL: Duration = Duration::from_millis(25);
@@ -221,6 +221,9 @@ pub(crate) fn ensure_monitor_started(app: &AppHandle, state: &BrowserState) {
             }
             let browser = monitor_app.state::<BrowserState>();
             sweep_once(&monitor_app, &browser).await;
+            if super::session_anchor::stop_monitor_if_idle(&browser) {
+                break;
+            }
         }
     });
 }
@@ -398,6 +401,12 @@ pub(crate) async fn sweep_once(app: &AppHandle, state: &BrowserState) {
     }
     super::virtual_pool::hibernate_webviews(app, state, to_hibernate).await;
     super::virtual_pool::evict_lru_excess(app, state, None).await;
+    let has_live_tabs = state
+        .tabs
+        .lock()
+        .ok()
+        .is_some_and(|tabs| !tabs.entries.is_empty());
+    super::session_anchor::sweep_idle(app, state, has_live_tabs, now).await;
 }
 
 #[cfg(test)]

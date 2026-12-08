@@ -80,6 +80,7 @@ function ensureInitialized() {
     startOnLoad: false,
     securityLevel: "strict",
     theme: "base",
+    layout: "dagre",
     htmlLabels: false,
     flowchart: {
       htmlLabels: false,

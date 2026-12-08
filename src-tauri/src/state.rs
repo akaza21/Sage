@@ -80,22 +80,52 @@ impl AppState {
             let mut sweeps =
                 tokio::time::interval_at(tokio::time::Instant::now() + interval, interval);
             sweeps.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            let mut pressure_streak: u8 = 0;
             loop {
                 sweeps.tick().await;
+                let state = app.state::<AppState>();
+                if state.acp.is_idle_release_stopped() {
+                    break;
+                }
+                let voice_running = app
+                    .try_state::<crate::voice_input::VoiceInputState>()
+                    .is_some_and(|voice| voice.has_worker());
+                if !voice_running && !state.acp.has_active_lanes() {
+                    pressure_streak = 0;
+                    continue;
+                }
                 let app = app.clone();
+                let current_streak = pressure_streak;
                 let swept = tauri::async_runtime::spawn_blocking(move || {
                     let now = std::time::Instant::now();
                     if let Some(voice) = app.try_state::<crate::voice_input::VoiceInputState>() {
                         voice.sweep_idle(&app);
                     }
-                    app.state::<AppState>().acp.release_idle_runtimes(now)
+                    let raw_pressure = crate::window::memory::is_under_memory_pressure();
+                    let next_streak = if raw_pressure {
+                        current_streak.saturating_add(1)
+                    } else {
+                        0
+                    };
+                    let sustained_pressure = next_streak >= 2;
+                    if sustained_pressure {
+                        crate::window::memory::reclaim_on_pressure(&app);
+                    }
+                    let parked = app
+                        .state::<AppState>()
+                        .acp
+                        .release_idle_runtimes_with_pressure(now, sustained_pressure);
+                    (parked, next_streak)
                 })
                 .await;
                 match swept {
-                    Ok(Some(0)) => {}
-                    Ok(Some(parked)) => tracing::info!(parked, "released idle Chats' runtimes"),
+                    Ok((Some(0), next_streak)) => pressure_streak = next_streak,
+                    Ok((Some(parked), next_streak)) => {
+                        pressure_streak = next_streak;
+                        tracing::info!(parked, "released idle Chats' runtimes");
+                    }
                     Err(_) => tracing::warn!("an idle-release sweep failed"),
-                    Ok(None) => break,
+                    Ok((None, _)) => break,
                 }
             }
         });
@@ -227,6 +257,7 @@ impl AppState {
         let mcp_app = goal_app.clone();
         acp.set_goal_notice_sink(std::sync::Arc::new(move |notice| {
             use tauri::Emitter;
+            crate::commands::settings::overview::persist_goal_notice(&goal_app, &notice);
             let _ = goal_app.emit("acp-goal-changed-v1", notice);
         }));
         acp.set_mcp_notice_sink(std::sync::Arc::new(
@@ -242,12 +273,21 @@ impl AppState {
             harnesses.apply_presence(Vec::new());
         }
         sage_workbench_store::forget_removed_chat_access(&database, &settings);
+        let harness_version_cache = database
+            .profile_directory()
+            .ok()
+            .map(|dir| {
+                sage_acp_core::DisplayVersionCache::open_persisted(
+                    dir.join("harness-display-versions-v1.json"),
+                )
+            })
+            .unwrap_or_default();
         Ok(Self {
             database,
             settings,
             acp,
             harnesses,
-            harness_version_cache: sage_acp_core::DisplayVersionCache::default(),
+            harness_version_cache,
             editor_operations: EditorOperationCoordinator::default(),
             project_transitions: ProjectTransitionLock::new(transition_epoch),
             startup_recovery_notice: trash_recovery.map(|recovery| recovery.notice),
@@ -360,7 +400,10 @@ impl DesktopProjectionSink {
     }
 
     async fn projection_delta(&self, event: &ProjectionChangedV1) -> Option<ProjectionDeltaV1> {
-        if self.app.webview_windows().is_empty() || self.database.profile_directory().is_err() {
+        if self.app.webview_windows().is_empty()
+            || self.database.profile_directory().is_err()
+            || !sage_acp_core::visibility::is_chat_visible(event.chat_id.as_str())
+        {
             return None;
         }
         let (database, deltas, event) = (self.database.clone(), self.deltas.clone(), event.clone());

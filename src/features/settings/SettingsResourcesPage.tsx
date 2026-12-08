@@ -7,6 +7,7 @@ import {
   setResourceMonitorActive,
 } from "./api/resourceTelemetryApi";
 import { Notice } from "../../ui/Notice";
+import { SettingsRow } from "./SettingsRow";
 import { RefreshCw } from "../../ui/leanIcons";
 import {
   HISTORY_WINDOWS,
@@ -90,6 +91,28 @@ export function SettingsResourcesPage() {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
+  const [showActiveTasksFooter, setShowActiveTasksFooter] = useState(true);
+  useEffect(() => {
+    let live = true;
+    let unsub: (() => void) | undefined;
+    void import("../../shared/state/overviewStore")
+      .then(({ useOverviewStore }) => {
+        if (!live) return;
+        setShowActiveTasksFooter(
+          useOverviewStore.getState().preferences.showActiveTasksFooter,
+        );
+        unsub = useOverviewStore.subscribe((s) => {
+          if (live)
+            setShowActiveTasksFooter(s.preferences.showActiveTasksFooter);
+        });
+        void useOverviewStore.getState().loadPreferences();
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+      unsub?.();
+    };
+  }, []);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -128,7 +151,9 @@ export function SettingsResourcesPage() {
     const sampleTimer = window.setInterval(() => {
       if (document.visibilityState === "visible") void poll(false);
     }, SAMPLE_INTERVAL_MS);
-    const clockTimer = window.setInterval(() => setNowMs(Date.now()), 1_000);
+    const clockTimer = window.setInterval(() => {
+      if (document.visibilityState === "visible") setNowMs(Date.now());
+    }, 1_000);
     return () => {
       alive = false;
       window.clearInterval(sampleTimer);
@@ -321,6 +346,35 @@ export function SettingsResourcesPage() {
         collapsed={collapsed}
         onToggle={toggleNode}
       />
+
+      <section className="appearance-section" aria-label="Live Activity">
+        <h4>Live Activity</h4>
+        <div className="agent-settings__card">
+          <SettingsRow
+            title="Show active tasks above prompt"
+            description="Show a compact live activity bar above the composer while tasks, subagents, or goals are running."
+          >
+            <input
+              className="switch"
+              type="checkbox"
+              role="switch"
+              aria-label="Show active tasks above prompt"
+              checked={showActiveTasksFooter}
+              onChange={(event) => {
+                const next = event.target.checked;
+                setShowActiveTasksFooter(next);
+                void import("../../shared/state/overviewStore")
+                  .then(({ useOverviewStore }) =>
+                    useOverviewStore
+                      .getState()
+                      .updatePreferences({ showActiveTasksFooter: next }),
+                  )
+                  .catch(() => undefined);
+              }}
+            />
+          </SettingsRow>
+        </div>
+      </section>
     </div>
   );
 }

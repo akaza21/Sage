@@ -17,6 +17,7 @@ import { usePendingFirstSendForChat } from "./state/selectors";
 import { setPendingFirstSendState } from "./state/chatActionSelectors";
 import { composerProblem } from "./composer/ComposerStatusNotices";
 import { BoundChatComposerRegion } from "./composer/BoundChatComposerRegion";
+import { lazyParts } from "../../ui/lazyPartsFactory";
 import { ChatTranscript } from "./transcript/ChatTranscript";
 import { useUsageRequest } from "./acp/projection/chatUsage";
 import {
@@ -30,7 +31,6 @@ import {
   useRendererRecreationFocus,
 } from "./acp";
 import { useComposerFocusHotkey } from "./composer/composerChrome";
-import { lazyParts } from "../../ui/lazyPartsFactory";
 import { isSideChatId } from "../../shared/state/sideChatState";
 import { isNewProjectChat } from "./home/newProjectChat";
 import { useAgentSessionChromePublisher } from "./useAgentSessionChromePublisher";
@@ -47,7 +47,7 @@ import type * as SessionHeaderChunk from "./ChatSessionHeader";
 const SessionHeaderPart = lazyParts<typeof SessionHeaderChunk>(
   () => import("./ChatSessionHeader"),
 );
-import { SlashPart } from "./composer/composerLazyParts";
+import { LiveActivityPart, SlashPart } from "./composer/composerLazyParts";
 
 const EMPTY_PROJECT_ROOTS = [] as const;
 
@@ -297,6 +297,14 @@ export function ChatSurface({ chatId }: { chatId?: string } = {}) {
         homeModelId={selectedModelId}
         onSelectStarter={selectStarter}
       />
+
+      {useNativeAcp && acpPage ? (
+        <LiveActivityPart
+          part="ChatLiveActivityFooter"
+          chatId={chatId ?? null}
+          page={acpPage}
+        />
+      ) : null}
 
       <BoundChatComposerRegion
         chatId={chatId}

@@ -119,11 +119,21 @@ pub(in crate::sdk) enum BridgeChildEvent {
         item_id: String,
         text: String,
     },
+    Thought {
+        key: String,
+        item_id: String,
+        text: String,
+    },
     ToolStart {
         key: String,
         id: String,
         name: String,
         input: Value,
+    },
+    ToolProgress {
+        key: String,
+        id: String,
+        progress: String,
     },
     ToolFinish {
         key: String,

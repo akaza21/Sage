@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import MagicString from "magic-string";
 import type { Plugin } from "vite";
@@ -145,6 +145,66 @@ export function lezerClassHighlighterPlugin(): Plugin {
           `Lezer classHighlighter pure transform must apply exactly once per build; got ${transformCount}`,
         );
       }
+    },
+  };
+}
+
+const MERMAID_PRUNED_LAYOUTS =
+  /\/mermaid\/dist\/chunks\/mermaid\.core\/(?:elk|cose-bilkent|swimlanes|grid)-[A-Z0-9]+\.mjs$/;
+const MERMAID_DAGRE_LAYOUT = /^dagre-[A-Z0-9]+\.mjs$/;
+const MERMAID_PRUNED_DIAGRAMS =
+  /\/mermaid\/dist\/chunks\/mermaid\.core\/(?:c4Diagram|swimlanesDiagram|gitGraphDiagram|ganttDiagram|infoDiagram|pieDiagram|quadrantDiagram|requirementDiagram|journeyDiagram|timeline-definition|mindmap-definition|kanban-definition|sankeyDiagram|blockDiagram|architectureDiagram|ishikawaDiagram|vennDiagram|usecaseDiagram|wardleyDiagram|cynefinDiagram|railroadDiagram|ebnfDiagram|abnfDiagram|pegDiagram|diagram-[A-Z0-9]+)-[A-Z0-9]+\.mjs$|\/mermaid\/dist\/chunks\/mermaid\.core\/diagram-[A-Z0-9]+\.mjs$/;
+const MERMAID_STUB_PREFIX = "\0sage-mermaid-prune:";
+
+function findMermaidDagreChunk(dir: string): string | null {
+  const match = readdirSync(dir).find((name) =>
+    MERMAID_DAGRE_LAYOUT.test(name),
+  );
+  return match ? path.join(dir, match) : null;
+}
+
+export function mermaidPrunePlugin(): Plugin {
+  let dagreChunkPath: string | null | undefined;
+  return {
+    name: "sage-mermaid-prune",
+    apply: "build",
+    enforce: "pre",
+    buildStart() {
+      dagreChunkPath = undefined;
+    },
+    resolveId(source, importer) {
+      if (!importer) return;
+      const from = importer.replaceAll("\\", "/");
+      if (!from.includes("/node_modules/mermaid/")) return;
+      if (source === "katex") return `${MERMAID_STUB_PREFIX}katex`;
+      if (!source.startsWith(".")) return;
+      const resolved = path
+        .resolve(path.dirname(importer), source)
+        .replaceAll("\\", "/");
+      if (MERMAID_PRUNED_LAYOUTS.test(resolved)) {
+        if (dagreChunkPath === undefined) {
+          dagreChunkPath = findMermaidDagreChunk(path.dirname(importer));
+        }
+        return `${MERMAID_STUB_PREFIX}layout`;
+      }
+      if (MERMAID_PRUNED_DIAGRAMS.test(resolved)) {
+        return `${MERMAID_STUB_PREFIX}diagram`;
+      }
+    },
+    load(id) {
+      if (!id.startsWith(MERMAID_STUB_PREFIX)) return;
+      const kind = id.slice(MERMAID_STUB_PREFIX.length);
+      if (kind === "katex") {
+        return 'const E={"&":"&amp;","<":"&lt;",">":"&gt;","\\"":"&quot;","\'":"&#39;"};export default{renderToString:(s)=>String(s).replace(/[&<>"\']/g,(c)=>E[c])};';
+      }
+      if (kind === "layout") {
+        if (dagreChunkPath) {
+          const target = JSON.stringify(dagreChunkPath.replaceAll("\\", "/"));
+          return `export const render = async (...args) => (await import(${target})).render(...args);`;
+        }
+        return 'export const render = () => { throw new Error("Layout engine omitted"); };';
+      }
+      return 'export const diagram = { parser: { parse() { throw new Error("Unsupported Mermaid diagram type"); } } };';
     },
   };
 }

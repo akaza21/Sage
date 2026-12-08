@@ -58,6 +58,7 @@ pub(crate) fn handle_run_event(app_handle: &AppHandle, event: RunEvent) {
         } if label == "main"
     ) || matches!(&event, RunEvent::Exit)
     {
+        crate::editor_runtime::watch::stop_all_watches();
         if !GIT_EXIT.finished() && !sage_workspace_notify::cancel_all_workspace_watches() {
             warn!("workspace watcher Git cleanup did not settle before window teardown");
             GIT_EXIT.start(app_handle.clone(), 0);

@@ -59,6 +59,19 @@ pub(super) fn build_main_window(
             }
         });
     #[cfg(windows)]
+    let main_window = main_window.additional_browser_args(
+        "--disable-gpu \
+         --num-raster-threads=1 \
+         --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,OptimizationHints,MediaRouter,AutofillServerCommunication,BackForwardCache,PaintHolding \
+         --disable-background-networking \
+         --disable-component-update \
+         --disable-domain-reliability \
+         --disable-sync \
+         --metrics-recording-only \
+         --no-pings \
+         --js-flags=\"--max-old-space-size=320\"",
+    );
+    #[cfg(windows)]
     let main_window = if main_window_config.decorations {
         main_window
     } else {
@@ -75,15 +88,25 @@ pub(super) fn build_main_window(
     #[cfg(windows)]
     {
         let _ = built_window.with_webview(|platform| {
-            use webview2_com_sys::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings3;
+            use webview2_com_sys::Microsoft::Web::WebView2::Win32::{
+                ICoreWebView2Settings3, ICoreWebView2Settings4, ICoreWebView2Settings5,
+            };
             use windows_core::Interface;
             // SAFETY: platform.controller() is valid inside Tauri's with_webview callback on the WebView2 UI thread.
             unsafe {
                 if let Ok(core) = platform.controller().CoreWebView2()
                     && let Ok(settings) = core.Settings()
-                    && let Ok(settings3) = settings.cast::<ICoreWebView2Settings3>()
                 {
-                    let _ = settings3.SetAreBrowserAcceleratorKeysEnabled(false);
+                    if let Ok(settings3) = settings.cast::<ICoreWebView2Settings3>() {
+                        let _ = settings3.SetAreBrowserAcceleratorKeysEnabled(false);
+                    }
+                    if let Ok(settings4) = settings.cast::<ICoreWebView2Settings4>() {
+                        let _ = settings4.SetIsPasswordAutosaveEnabled(false);
+                        let _ = settings4.SetIsGeneralAutofillEnabled(false);
+                    }
+                    if let Ok(settings5) = settings.cast::<ICoreWebView2Settings5>() {
+                        let _ = settings5.SetIsPinchZoomEnabled(false);
+                    }
                 }
             }
         });

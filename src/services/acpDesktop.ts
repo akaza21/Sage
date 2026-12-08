@@ -32,7 +32,7 @@ import {
   safeProjectionChanged,
   safeProjectionDelta,
 } from "./acpDesktopProjection";
-import { isRecord, safeIdentifier } from "./acpDesktopGuards";
+import { isRecord, safeIdentifier, safeText } from "./acpDesktopGuards";
 import { safeAcpMutationResponse } from "./acpDesktopResponses";
 
 import { AcpDesktopError, invokeAcp } from "./acpDesktopCommand";
@@ -42,19 +42,22 @@ export { AcpDesktopError, safeFailure } from "./acpDesktopCommand";
 export const ACP_PROJECTION_CHANGED_EVENT = "acp-projection-changed-v1";
 export const ACP_PROJECTION_DELTA_EVENT = "acp-projection-delta-v1";
 
+const invalidProjection = (what: string) =>
+  new AcpDesktopError({
+    kind: "internal",
+    message: `${what} returned an invalid bounded projection.`,
+  });
+
 export async function invokeAcpMutation<Request extends object>(
   command: string,
   request: Request,
   decodeGoal?: (value: unknown) => AcpGoalState | null,
 ): Promise<AcpMutationResult> {
-  const response = await invokeAcp<unknown, Request>(command, request);
-  const safe = safeAcpMutationResponse(response, decodeGoal);
-  if (!safe) {
-    throw new AcpDesktopError({
-      kind: "internal",
-      message: "ACP mutation returned an invalid bounded projection.",
-    });
-  }
+  const safe = safeAcpMutationResponse(
+    await invokeAcp<unknown, Request>(command, request),
+    decodeGoal,
+  );
+  if (!safe) throw invalidProjection("ACP mutation");
   return safe;
 }
 
@@ -63,15 +66,41 @@ const acpMut =
   (request: Request): Promise<AcpMutationResult> =>
     invokeAcpMutation(command, request);
 
-const subscribeAcp =
-  <Event>(eventName: string, decode: (value: unknown) => Event | null) =>
-  async (onEvent: (event: Event) => void): Promise<() => void> =>
-    isTauriRuntime()
-      ? listenNative<unknown>(eventName, (event) => {
-          const normalized = decode(event.payload);
-          if (normalized) onEvent(normalized);
-        })
-      : () => undefined;
+const deltaRevs = new Map<string, string>();
+
+const subscribeAcp = <Event>(
+  eventName: string,
+  decode: (value: unknown) => Event | null,
+  onDecoded?: (event: Event) => void,
+) => {
+  const listeners = new Set<(event: Event) => void>();
+  let pending: Promise<() => void> | null = null;
+  return async (onEvent: (event: Event) => void): Promise<() => void> => {
+    if (!isTauriRuntime()) return () => undefined;
+    listeners.add(onEvent);
+    pending ??= listenNative<unknown>(eventName, (event) => {
+      if (!listeners.size) return;
+      const decoded = decode(event.payload);
+      if (!decoded) return;
+      onDecoded?.(decoded);
+      listeners.forEach((fn) => fn(decoded));
+    });
+    const dispose = await pending.catch((err) => {
+      pending = null;
+      listeners.delete(onEvent);
+      throw err;
+    });
+    return () => {
+      if (listeners.delete(onEvent) && !listeners.size) {
+        pending = null;
+        dispose();
+      }
+    };
+  };
+};
+
+export const isRecentDeltaRevision = (chatId: string, revision?: string) =>
+  Boolean(revision) && deltaRevs.get(chatId) === revision;
 
 export const acpDesktop = {
   getChatStatus,
@@ -88,13 +117,11 @@ export const acpDesktop = {
     >("resolve_chat_file_reference", { projectId, destination });
     if (!isRecord(value) || !isRecord(value.resource)) return null;
     const rootId = safeIdentifier(value.resource.rootId);
-    const relativePath = value.resource.relativePath;
+    const relativePath = safeText(value.resource.relativePath, 16_384);
     const lineNumber = value.lineNumber;
     if (
       !rootId ||
-      typeof relativePath !== "string" ||
       !relativePath ||
-      relativePath.length > 16_384 ||
       !(
         lineNumber === null ||
         (typeof lineNumber === "number" &&
@@ -136,13 +163,11 @@ export const acpDesktop = {
     request: GetAcpChatPageRequest,
     decodeGoal?: (value: unknown) => AcpGoalState | null,
   ): Promise<AcpChatPage> {
-    const page = await invokeAcp("get_acp_chat_page", request);
-    const safe = safeAcpMutationResponse({ projection: page }, decodeGoal);
-    if (!safe)
-      throw new AcpDesktopError({
-        kind: "internal",
-        message: "ACP page returned an invalid bounded projection.",
-      });
+    const safe = safeAcpMutationResponse(
+      { projection: await invokeAcp("get_acp_chat_page", request) },
+      decodeGoal,
+    );
+    if (!safe) throw invalidProjection("ACP page");
     return safe.projection;
   },
   startSession: acpMut<StartAcpSessionRequest>("start_acp_session"),
@@ -153,14 +178,8 @@ export const acpDesktop = {
   closeSession: acpMut<CloseAcpSessionRequest>("close_acp_session"),
   endSession: acpMut<EndAcpSessionRequest>("end_acp_session"),
   resolvePermissionDecision: (request: ResolvePermissionDecisionRequest) =>
-    resolvePermissionDecision(
-      request,
-      invokeAcp,
-      () =>
-        new AcpDesktopError({
-          kind: "internal",
-          message: "Permission decision returned an invalid bounded response.",
-        }),
+    resolvePermissionDecision(request, invokeAcp, () =>
+      invalidProjection("Permission decision"),
     ),
   async answerUserInput(request: AnswerUserInputRequest) {
     return (await import("./acpDesktopUserInputAnswer")).answerUserInput(
@@ -178,6 +197,10 @@ export const acpDesktop = {
   subscribeProjectionDeltas: subscribeAcp<AcpProjectionDeltaEvent>(
     ACP_PROJECTION_DELTA_EVENT,
     safeProjectionDelta,
+    (d) => {
+      if (deltaRevs.size >= 64) deltaRevs.clear();
+      deltaRevs.set(d.chatId, d.projectionRevision);
+    },
   ),
   subscribePreviewProjectionChanges,
 };

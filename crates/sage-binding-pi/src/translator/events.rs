@@ -393,29 +393,26 @@ pub(super) fn diagnostic_notice(
 }
 
 fn required_tool_id(value: &Value) -> Result<String, AdapterError> {
-    external_id(
-        value
-            .get("toolCallId")
-            .or_else(|| value.get("tool_call_id"))
-            .or_else(|| value.get("id")),
-    )?
-    .ok_or(AdapterError::Malformed)
+    let field = value
+        .get("toolCallId")
+        .or_else(|| value.get("tool_call_id"))
+        .or_else(|| value.get("id"));
+    external_id(field)?.ok_or(AdapterError::Malformed)
 }
 
 fn message_id(value: &Value) -> Result<Option<String>, AdapterError> {
-    external_id(
-        value
-            .get("message")
-            .and_then(|message| message.get("id"))
-            .or_else(|| value.get("messageId"))
-            .or_else(|| value.get("message_id")),
-    )
+    let field = value
+        .get("message")
+        .and_then(|m| m.get("id"))
+        .or_else(|| value.get("messageId"))
+        .or_else(|| value.get("message_id"));
+    external_id(field)
 }
 
 fn assistant_message(value: &Value) -> bool {
     value
         .get("message")
-        .and_then(|message| message.get("role"))
+        .and_then(|m| m.get("role"))
         .and_then(Value::as_str)
-        .is_none_or(|role| role == "assistant")
+        .is_none_or(|r| r == "assistant")
 }

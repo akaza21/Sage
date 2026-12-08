@@ -129,7 +129,12 @@ export function composerNativeRows(
     "compact",
   );
   if (props.importable)
-    action("import", "session", "Open a Codex CLI session", props.onImport);
+    action(
+      "import",
+      "session",
+      `Open a ${props.harnessName ?? "CLI"} session`,
+      props.onImport,
+    );
   action(
     "mcp",
     "connections",

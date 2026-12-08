@@ -1,8 +1,8 @@
 import type { EditorState, Text } from "@codemirror/state";
 
-const MAX_CACHED_EDITOR_STATES = 24;
-const MAX_CACHED_EDITOR_BYTES = 64 * 1024 * 1024;
-const MAX_CACHED_EDITOR_ENTRY_BYTES = 32 * 1024 * 1024;
+const MAX_CACHED_EDITOR_STATES = 16;
+const MAX_CACHED_EDITOR_BYTES = 24 * 1024 * 1024;
+const MAX_CACHED_EDITOR_ENTRY_BYTES = 12 * 1024 * 1024;
 const MAX_VIEWPORT_ONLY_ENTRIES = 32;
 
 export interface CachedEditorDocumentBase {

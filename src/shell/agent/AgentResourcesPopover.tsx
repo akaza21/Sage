@@ -1,11 +1,18 @@
 import { useHarnesses } from "../../app/workbenchReads";
-import { useMemo, type ReactNode, type RefObject } from "react";
-import { FileText, Folder, GitBranch, Globe2 } from "../../ui/leanIcons";
+import {
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import { FileText, Folder, Globe2 } from "../../ui/leanIcons";
 import { PickerLogo } from "../../ui/PickerLogo";
 import { formatModelDisplayName } from "../../domain/modelDisplayName";
 import { MenuPopover } from "../../ui/MenuPopover";
-import { openPaneBrowser } from "../../features/chat";
+import { lazyParts } from "../../ui/lazyPartsFactory";
 import { useChatArtifacts } from "../../shared/state/chatArtifactsStore";
+import type { OverviewSectionPreferences } from "../../services/overviewPreferences";
 import {
   AgentOverviewEntries,
   useOverviewPage,
@@ -14,13 +21,24 @@ import {
 import {
   ChatArtifactsSection,
   ChatChangesSection,
+  CollapsibleOverviewSection,
   openTaskChangeItem,
-  overviewHeading,
   overviewRowButton,
   sessionBelongsToChat,
 } from "./ChatOverviewSections";
 import { OverviewProgressSection } from "./OverviewProgressSection";
 import { projectTaskProgress } from "./taskResourceProjection";
+import type * as OverviewExtChunk from "./OverviewQuickNav";
+
+type OverviewExtComponents = Omit<
+  typeof OverviewExtChunk,
+  "subscribeOverviewPanel"
+>;
+const loadOverviewExt = () => import("./OverviewQuickNav");
+const OverviewExtPart = lazyParts<OverviewExtComponents>(
+  loadOverviewExt as () => Promise<OverviewExtComponents>,
+);
+const noopDismiss = () => {};
 
 export { AgentPaneLauncher } from "../artifacts/AgentPaneLauncher";
 export { AgentPaneAskPill } from "../artifacts/AgentPaneAskPill";
@@ -34,6 +52,7 @@ export function AgentResourcesPopover({
   showAllSources,
   onToggleSources,
   onDismiss,
+  docked = false,
 }: {
   chatId: string;
   resourcesId: string;
@@ -41,9 +60,32 @@ export function AgentResourcesPopover({
   showAllSources: boolean;
   onToggleSources: () => void;
   onDismiss: () => void;
+  docked?: boolean;
 }) {
   const chatArtifacts = useChatArtifacts(chatId);
   const harnesses = useHarnesses();
+  const [prefs, setPrefs] = useState<OverviewSectionPreferences | null>(null);
+  const [isDocked, setIsDocked] = useState(false);
+  useEffect(() => {
+    let live = true;
+    let dispose: (() => void) | undefined;
+    void loadOverviewExt()
+      .then(({ subscribeOverviewPanel }) => {
+        if (live) {
+          dispose = subscribeOverviewPanel(
+            chatId,
+            docked,
+            setPrefs,
+            setIsDocked,
+          );
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+      dispose?.();
+    };
+  }, [chatId, docked]);
   const { page, validPage, project } = useOverviewPage(chatId);
   const progress = useMemo(
     () => projectTaskProgress(validPage ? page : null, chatId),
@@ -64,11 +106,19 @@ export function AgentResourcesPopover({
     finish,
     launch,
   }: OverviewRenderContext): [ReactNode, ReactNode] => {
-    const section = (label: string, body: ReactNode, className?: string) => (
-      <section aria-label={label} className={className}>
-        {overviewHeading(label)}
+    const section = (
+      label: string,
+      body: ReactNode,
+      className?: string,
+      count?: number,
+    ) => (
+      <CollapsibleOverviewSection
+        label={label}
+        count={count}
+        className={className}
+      >
         {body}
-      </section>
+      </CollapsibleOverviewSection>
     );
     const ws = project?.name || project?.roots[0]?.name;
     const row = (
@@ -82,24 +132,43 @@ export function AgentResourcesPopover({
         <span>{label}</span>
       </span>
     );
-    const hasSessionDetails =
-      sc.harnesses.length > 0 ||
-      Boolean(ws) ||
-      sc.tools.length > 0 ||
-      changes.length > 0 ||
-      chatArtifacts.length > 0 ||
-      outputs.length > 0 ||
-      prs.length > 0 ||
-      sources.length > 0 ||
-      progress.totalCount > 0;
+    const hasAny = Boolean(
+      ws ||
+      sc.harnesses[0] ||
+      sc.tools[0] ||
+      changes[0] ||
+      chatArtifacts[0] ||
+      outputs[0] ||
+      prs[0] ||
+      sources[0] ||
+      progress.totalCount,
+    );
+    const rp = renderValidPage ? renderPage : null;
     return [
       <>
-        {!renderValidPage && !hasSessionDetails ? (
+        <OverviewExtPart
+          part="OverviewQuickNav"
+          chatId={chatId}
+          page={rp}
+          changes={changes}
+          changesCount={changesCount}
+          launch={launch}
+          finish={finish}
+        />
+        {prefs?.goals !== false ? (
+          <OverviewExtPart
+            part="OverviewGoalsSection"
+            chatId={chatId}
+            page={rp}
+          />
+        ) : null}
+        {!renderValidPage && !hasAny ? (
           <p className="agent-overview__empty">
             Start a prompt to see session details.
           </p>
         ) : null}
-        {sc.harnesses[0] || ws || sc.tools[0]
+        {prefs?.sessionDetails !== false &&
+        (sc.harnesses[0] || ws || sc.tools[0])
           ? section(
               "Session",
               <>
@@ -138,21 +207,25 @@ export function AgentResourcesPopover({
               "overview-session",
             )
           : null}
-        <ChatChangesSection
-          changes={changes}
-          totalCount={changesCount}
-          validPage={renderValidPage}
-          page={renderPage}
-          finish={finish}
-          maxInline={6}
-          onViewAll={() => finish(() => launch("changes", chatId))}
-        />
-        <ChatArtifactsSection
-          chatId={chatId}
-          artifacts={chatArtifacts}
-          onSelect={finish}
-        />
-        {outputs[0]
+        {prefs?.changedFiles !== false ? (
+          <ChatChangesSection
+            changes={changes}
+            totalCount={changesCount}
+            validPage={renderValidPage}
+            page={renderPage}
+            finish={finish}
+            maxInline={6}
+            onViewAll={() => finish(() => launch("changes", chatId))}
+          />
+        ) : null}
+        {prefs?.artifacts !== false ? (
+          <ChatArtifactsSection
+            chatId={chatId}
+            artifacts={chatArtifacts}
+            onSelect={finish}
+          />
+        ) : null}
+        {prefs?.outputs !== false && outputs[0]
           ? section(
               "Outputs",
               outputs.map((output) => {
@@ -173,28 +246,21 @@ export function AgentResourcesPopover({
                   },
                 );
               }),
+              undefined,
+              outputs.length,
             )
           : null}
       </>,
       <>
-        {prs[0]
-          ? section(
-              "Pull requests",
-              prs.map((pr) =>
-                overviewRowButton(
-                  pr.label,
-                  <GitBranch size={15} aria-hidden="true" />,
-                  () => finish(() => openPaneBrowser(pr.url, chatId)),
-                  {
-                    key: pr.url,
-                    ariaLabel: `Open PR ${pr.label}`,
-                    title: pr.url,
-                  },
-                ),
-              ),
-            )
-          : null}
-        {sources[0]
+        {prefs?.pullRequests !== false && prs[0] ? (
+          <OverviewExtPart
+            part="OverviewPullRequestsSection"
+            chatId={chatId}
+            prs={prs}
+            finish={finish}
+          />
+        ) : null}
+        {prefs?.sources !== false && sources[0]
           ? section(
               "Sources",
               <>
@@ -217,34 +283,75 @@ export function AgentResourcesPopover({
                   </button>
                 ) : null}
               </>,
+              undefined,
+              sources.length,
             )
           : null}
       </>,
     ];
   };
 
+  const done = isDocked ? noopDismiss : onDismiss;
+  const content = (
+    <>
+      <OverviewExtPart
+        part="OverviewHeader"
+        chatId={chatId}
+        preferences={prefs}
+        docked={isDocked}
+        onDismiss={onDismiss}
+      />
+      {prefs?.progress !== false ? (
+        <OverviewProgressSection
+          chatId={chatId}
+          progress={progress}
+          onDone={done}
+        />
+      ) : null}
+      <AgentOverviewEntries
+        chatId={chatId}
+        onDone={done}
+        focusReturn={isDocked ? undefined : resourcesTriggerRef}
+        sectionVisibility={{
+          subagents: prefs?.subagents !== false,
+          backgroundTasks: prefs?.backgroundTasks !== false,
+        }}
+        backgroundTasksSlot={
+          <OverviewExtPart
+            part="OverviewBackgroundTasks"
+            chatId={chatId}
+            page={validPage ? page : null}
+          />
+        }
+        renderSections={renderSections}
+      />
+    </>
+  );
+
+  const panelClass = "agent-task-header__resource-panel agent-overview";
+  if (isDocked) {
+    return (
+      <aside
+        id={resourcesId}
+        className={`${panelClass} agent-overview--docked`}
+        aria-label="Overview"
+      >
+        {content}
+      </aside>
+    );
+  }
+
   return (
     <MenuPopover
       id={resourcesId}
-      className="agent-task-header__resource-panel agent-overview"
+      className={panelClass}
       role="dialog"
       ariaLabel="Overview"
       open
       triggerRef={resourcesTriggerRef}
       onDismiss={onDismiss}
     >
-      {overviewHeading("Overview")}
-      <OverviewProgressSection
-        chatId={chatId}
-        progress={progress}
-        onDone={onDismiss}
-      />
-      <AgentOverviewEntries
-        chatId={chatId}
-        onDone={onDismiss}
-        focusReturn={resourcesTriggerRef}
-        renderSections={renderSections}
-      />
+      {content}
     </MenuPopover>
   );
 }

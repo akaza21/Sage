@@ -18,15 +18,19 @@ function activity(value: unknown): SessionActivity | null {
     return null;
   const kind = safeText(value.kind, 64);
   const label = safeText(value.label, 256);
-  const progress =
-    value.progress == null ? null : safeText(value.progress, 512);
-  if (!kind || !label || (value.progress != null && !progress)) return null;
+  const opt = (v: unknown, max: number) =>
+    v == null ? null : (safeText(v, max) ?? false);
+  const progress = opt(value.progress, 512);
+  const commandLine = opt(value.commandLine, 2048);
+  if (!kind || !label || progress === false || commandLine === false)
+    return null;
   return {
     key: value.key,
     kind,
     label,
     state: value.state,
     progress,
+    commandLine,
     stoppable: value.stoppable === true,
   };
 }

@@ -1,4 +1,5 @@
 import type { AcpChatPage } from "../../../../domain/acp";
+import { onHiddenReclaim } from "../../../../ui/useRetainedElement";
 import { compareDecimalRevision } from "./acpProjectionMerge";
 
 export interface CachedAcpProjection {
@@ -8,27 +9,25 @@ export interface CachedAcpProjection {
 }
 
 export const MAX_CACHED_ACP_PAGES = 10;
-const MAX_CACHED_ACP_BYTES = 24 * 1024 * 1024;
+const MAX_CACHED_ACP_BYTES = 12 * 1024 * 1024;
 
 const recentPages = new Map<string, CachedAcpProjection>();
 let totalCachedBytes = 0;
 
-function cacheKey(projectId: string, chatId: string): string {
-  return `${projectId}\0${chatId}`;
-}
+const keyOf = (p: string, c: string) => `${p}\0${c}`;
 
-function evictOldest(): void {
-  const oldest = recentPages.entries().next().value;
-  if (!oldest) return;
-  recentPages.delete(oldest[0]);
-  totalCachedBytes = Math.max(0, totalCachedBytes - oldest[1].retainedBytes);
+function dropKey(key: string): void {
+  const existing = recentPages.get(key);
+  if (!existing) return;
+  recentPages.delete(key);
+  totalCachedBytes = Math.max(0, totalCachedBytes - existing.retainedBytes);
 }
 
 export function peekCachedAcpPage(
   projectId: string,
   chatId: string,
 ): CachedAcpProjection | null {
-  const key = cacheKey(projectId, chatId);
+  const key = keyOf(projectId, chatId);
   const existing = recentPages.get(key);
   if (!existing) return null;
   recentPages.delete(key);
@@ -37,7 +36,7 @@ export function peekCachedAcpPage(
 }
 
 export function writeCachedAcpPage(entry: CachedAcpProjection): void {
-  const key = cacheKey(entry.page.projectId, entry.page.chatId);
+  const key = keyOf(entry.page.projectId, entry.page.chatId);
   const previous = recentPages.get(key);
   if (
     previous &&
@@ -46,13 +45,9 @@ export function writeCachedAcpPage(entry: CachedAcpProjection): void {
       entry.page.projectionRevision,
       previous.page.projectionRevision,
     ) ?? -1) < 0
-  ) {
+  )
     return;
-  }
-  if (previous) {
-    recentPages.delete(key);
-    totalCachedBytes = Math.max(0, totalCachedBytes - previous.retainedBytes);
-  }
+  dropKey(key);
   if (entry.retainedBytes > MAX_CACHED_ACP_BYTES) return;
   recentPages.set(key, entry);
   totalCachedBytes += entry.retainedBytes;
@@ -60,22 +55,22 @@ export function writeCachedAcpPage(entry: CachedAcpProjection): void {
     recentPages.size > MAX_CACHED_ACP_PAGES ||
     (totalCachedBytes > MAX_CACHED_ACP_BYTES && recentPages.size > 1)
   ) {
-    evictOldest();
+    const oldest = recentPages.keys().next().value;
+    if (oldest === undefined) break;
+    dropKey(oldest);
   }
 }
 
 export function evictCachedAcpPage(projectId: string, chatId: string): void {
-  const key = cacheKey(projectId, chatId);
-  const existing = recentPages.get(key);
-  if (!existing) return;
-  recentPages.delete(key);
-  totalCachedBytes = Math.max(0, totalCachedBytes - existing.retainedBytes);
+  dropKey(keyOf(projectId, chatId));
 }
 
 export function clearCachedAcpPages(): void {
   recentPages.clear();
   totalCachedBytes = 0;
 }
+
+onHiddenReclaim(clearCachedAcpPages);
 
 export function cachedAcpPageCount(): number {
   return recentPages.size;

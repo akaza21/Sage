@@ -90,6 +90,7 @@ pub enum AdapterEvent {
     Usage(NormalizedPayload),
     TurnSpend(sage_acp_protocol::usage::TurnSpendReport),
     UsageLimit(usage::UsageLimitClassification),
+    Session(sage_acp_protocol::intent::session_event::SessionScopedEvent),
     TurnRunning,
     TurnTerminal(PromptTerminal),
     Absorbed,

@@ -5,7 +5,12 @@ import { ComposerOptionsPart } from "../lazy/composerOptionsPart";
 import { preloadChatHandoffControl } from "../lazy/handoffControlPart";
 import type * as LocationChunk from "../home/ComposerLocationStrip";
 import type * as SlashChunk from "../commands/ComposerSlashController";
+import type * as LiveActivityChunk from "../ChatLiveActivityFooter";
 import { lazyParts } from "../../../ui/lazyPartsFactory";
+
+export const LiveActivityPart = lazyParts<typeof LiveActivityChunk>(
+  () => import("../ChatLiveActivityFooter"),
+);
 
 export const LocationPart = lazyParts<typeof LocationChunk>(
   () => import("../home/ComposerLocationStrip"),

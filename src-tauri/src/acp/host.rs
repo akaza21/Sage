@@ -174,12 +174,24 @@ mod browser_mcp {
         std::thread::Builder::new()
             .name(name)
             .spawn(move || {
+                let last_live = std::cell::Cell::new(None::<std::time::Instant>);
                 let _ = host.serve(&mut server, session_id.as_str(), || {
-                    if listener_revoked.load(Ordering::SeqCst) {
-                        BrowserMcpSessionState::Ended
-                    } else {
-                        browser_mcp_session_state(&database, &listener_owner)
+                    if listener_revoked.load(Ordering::Acquire) {
+                        return BrowserMcpSessionState::Ended;
                     }
+                    if last_live
+                        .get()
+                        .is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(1))
+                    {
+                        return BrowserMcpSessionState::Live;
+                    }
+                    let state = browser_mcp_session_state(&database, &listener_owner);
+                    if state == BrowserMcpSessionState::Live {
+                        last_live.set(Some(std::time::Instant::now()));
+                    } else {
+                        last_live.set(None);
+                    }
+                    state
                 });
             })
             .ok()?;

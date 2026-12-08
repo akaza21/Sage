@@ -15,6 +15,8 @@ pub(crate) mod browser_download_folder;
 pub(crate) mod browser_preferences;
 pub(crate) mod browser_site_permissions;
 pub(crate) mod chat_access;
+pub(crate) mod chat_goals;
+pub(crate) mod chat_pull_requests;
 pub(crate) mod chat_read_marks;
 pub(crate) mod custom_acp_agents;
 mod draft_commands;
@@ -24,6 +26,7 @@ pub(crate) mod harness_overrides;
 mod harness_update_check;
 pub(crate) mod new_chat_defaults;
 pub(crate) mod notifications;
+pub(crate) mod overview_section_preferences;
 mod side_chat;
 mod starred_models;
 mod terminal_dock;
@@ -46,7 +49,17 @@ impl SettingsStore {
     pub fn open(path: &Path) -> AppResult<Self> {
         let mut connection = Connection::open(path).db()?;
         connection.pragma_update(None, "journal_mode", "WAL").db()?;
+        connection
+            .pragma_update(None, "synchronous", "NORMAL")
+            .db()?;
         connection.pragma_update(None, "busy_timeout", 5_000).db()?;
+        connection.pragma_update(None, "cache_size", -512).db()?;
+        connection
+            .pragma_update(None, "wal_autocheckpoint", 256)
+            .db()?;
+        connection
+            .pragma_update(None, "journal_size_limit", 4 * 1024 * 1024)
+            .db()?;
         {
             let migration = connection.transaction().db()?;
             migration
@@ -111,6 +124,9 @@ impl SettingsStore {
             draft_commands::migrate(&migration)?;
             starred_models::migrate(&migration)?;
             window_placement::migrate(&migration)?;
+            overview_section_preferences::migrate(&migration)?;
+            chat_goals::migrate(&migration)?;
+            chat_pull_requests::migrate(&migration)?;
             migration.commit().db()?;
         }
         Ok(Self(Arc::new(Mutex::new(connection))))
@@ -119,6 +135,12 @@ impl SettingsStore {
     #[cfg(any(test, feature = "test-support"))]
     pub fn in_memory() -> AppResult<Self> {
         Self::open(Path::new(":memory:"))
+    }
+
+    pub fn shrink_memory(&self) {
+        if let Ok(conn) = self.0.try_lock() {
+            let _ = conn.execute_batch("PRAGMA shrink_memory;");
+        }
     }
 }
 

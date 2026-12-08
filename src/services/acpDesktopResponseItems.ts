@@ -137,10 +137,10 @@ export function safeItem(value: unknown): AcpItem | null {
     case "toolCall": {
       const presentation = safeToolPresentation(payload.presentation);
       const inputSummary = safeNullableText(payload.inputSummary, 65_536);
-      const outputSummary =
-        payload.outputSummary === undefined
-          ? null
-          : safeNullableText(payload.outputSummary, 65_536);
+      const outputSummary = safeNullableText(
+        payload.outputSummary ?? null,
+        65_536,
+      );
       return !isOneOf(toolState, TOOL_STATES) ||
         !presentation ||
         inputSummary === undefined ||

@@ -99,6 +99,7 @@ pub(super) fn hook_run(
         label: RequiredText::new("hookLabel", label).map_err(content)?,
         state,
         progress,
+        command_line: None,
         in_previous_turn: turn.is_some_and(|turn| adapter.turn_is_terminal(turn)),
         stoppable: false,
     };

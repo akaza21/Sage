@@ -276,6 +276,7 @@ impl FileStages {
         self.bound_sent(&key);
     }
     fn bound_sent(&mut self, keep: &(String, String)) {
+        const MAX_SENT_ENTRIES: usize = 64;
         loop {
             let held = self
                 .sent
@@ -284,11 +285,23 @@ impl FileStages {
                 .filter(|r| !r.0.is_empty());
             let count = held.clone().count();
             if count <= OWNER_COUNT && self.retained(None) <= STORE_BYTES {
-                return;
+                break;
             }
             if !self.release_oldest_sent(Some(keep)) {
-                return;
+                break;
             }
+        }
+        while self.sent.len() > MAX_SENT_ENTRIES {
+            let oldest = self
+                .sent
+                .iter()
+                .filter(|(k, s)| *k != keep && s.resources.is_none())
+                .min_by_key(|(_, s)| s.sequence)
+                .map(|(k, _)| k.clone());
+            let Some(oldest) = oldest else {
+                break;
+            };
+            self.sent.remove(&oldest);
         }
     }
     pub fn clear_chat(&mut self, project: &str, chat: &str) {

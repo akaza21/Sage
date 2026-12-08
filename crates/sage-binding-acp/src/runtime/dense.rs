@@ -54,7 +54,12 @@ pub(crate) fn try_compact_dense_notification(
         | "current_mode_update"
         | "config_option_update"
         | "session_info_update"
-        | "plan" => None,
+        | "plan"
+        | "async_task_spawned"
+        | "async_task_progress"
+        | "async_task_state_update"
+        | "subagent_spawned"
+        | "subagent_state_update" => None,
         "tool_call" | "tool_call_update" => {
             compact_acp_tool_update(update, &update_kind);
             Some(DenseAcpFrame::Compacted(value))

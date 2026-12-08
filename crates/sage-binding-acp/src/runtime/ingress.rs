@@ -263,6 +263,13 @@ impl StandardAcpRuntime {
                         .or_else(|| self.effective_model_id().map(|m| m.as_str().to_owned())),
                     provider_id: report.provider_id,
                 })?,
+                StandardEvent::Session(session_event) => {
+                    let active = self.active.as_ref().ok_or(AdapterRuntimeError::Frame)?;
+                    batch.push_event(SharedEvent::Session {
+                        id: self.session_identity(active.external_id.clone()),
+                        event: session_event,
+                    })?;
+                }
                 StandardEvent::UsageLimit(_)
                 | StandardEvent::ChildThreadItem { .. }
                 | StandardEvent::ChildLiveItem { .. }

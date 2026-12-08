@@ -44,9 +44,9 @@ fn helper_can_detect_host_pipe_close_while_stdin_is_idle() {
         Instant::now() + Duration::from_secs(5),
     )
     .unwrap();
-    assert!(pipe_alive(&client.0));
+    assert!(pipe_alive(&client.file));
     drop(host);
-    assert!(!pipe_alive(&client.0));
+    assert!(!pipe_alive(&client.file));
 }
 
 #[test]
@@ -242,4 +242,48 @@ fn failed_activation_closes_pending_listener() {
     std::thread::sleep(Duration::from_millis(20));
     ended.store(true, std::sync::atomic::Ordering::SeqCst);
     assert_eq!(waiter.join().unwrap(), Err(BrowserMcpError::Unavailable));
+}
+
+#[test]
+fn pipe_reads_two_queued_messages_whose_combined_size_exceeds_single_cap() {
+    let host = BrowserMcpPipeHost::bind().unwrap();
+    let name = host.name.clone();
+    let client_thread = std::thread::spawn(move || {
+        connect_client(
+            &name,
+            std::process::id(),
+            Instant::now() + Duration::from_secs(5),
+        )
+        .unwrap()
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    accept(&host.pipe, &|| {
+        if Instant::now() < deadline {
+            BrowserMcpSessionState::Live
+        } else {
+            BrowserMcpSessionState::Ended
+        }
+    })
+    .unwrap();
+    let mut server = host.pipe;
+    let mut client = client_thread.join().unwrap();
+    let cap = 256;
+    let first = vec![b'a'; 160];
+    let second = vec![b'b'; 160];
+    client.write(&first).unwrap();
+    client.write(&second).unwrap();
+    let mut read_next = || -> Vec<u8> {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            if let Some(frame) = server.read(cap).unwrap() {
+                return frame;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out reading queued pipe frame"
+            );
+        }
+    };
+    assert_eq!(read_next(), first);
+    assert_eq!(read_next(), second);
 }

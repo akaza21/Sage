@@ -41,3 +41,18 @@ fn without_a_view_report_no_chat_counts_as_hidden() {
     assert!(view.hidden_since.is_empty());
     assert!(view.due(&chat("c"), start, start + SHOWN_IDLE));
 }
+
+#[test]
+fn under_memory_pressure_uses_tighter_idle_limits() {
+    let start = Instant::now();
+    let mut view = View {
+        shown: Some([chat("shown")].into_iter().collect()),
+        ..View::default()
+    };
+    let s = Duration::from_secs;
+    assert!(!view.due_with(&chat("hidden"), start, start + s(10), PRESSURE_IDLE_LIMITS));
+    assert!(!view.due_with(&chat("hidden"), start, start + s(39), PRESSURE_IDLE_LIMITS));
+    assert!(view.due_with(&chat("hidden"), start, start + s(40), PRESSURE_IDLE_LIMITS));
+    assert!(!view.due_with(&chat("shown"), start, start + s(179), PRESSURE_IDLE_LIMITS));
+    assert!(view.due_with(&chat("shown"), start, start + s(180), PRESSURE_IDLE_LIMITS));
+}

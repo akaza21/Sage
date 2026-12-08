@@ -81,6 +81,22 @@ impl PiRuntime {
         })
     }
 
+    pub(super) fn plan_item(
+        &self,
+        entries: Vec<sage_acp_protocol::intent::NormalizedPlanEntry>,
+    ) -> Result<AdapterEvent, AdapterRuntimeError> {
+        let id = ExternalId::new("planItemId", crate::translator::plan::PI_PLAN_ITEM_ID)
+            .map_err(|_| AdapterRuntimeError::Frame)?;
+        let entries = sage_acp_protocol::contract::BoundedVec::new("planEntries", entries)
+            .map_err(|_| AdapterRuntimeError::Frame)?;
+        self.item(
+            id,
+            ItemLifecycle::Completed,
+            None,
+            NormalizedPayload::PlanEntries { entries },
+        )
+    }
+
     pub(super) fn require_turn(&self, turn_key: &str) -> Result<(), AdapterRuntimeError> {
         match self.active_turn.as_ref() {
             Some(turn) if turn.external_id.as_str() == turn_key => Ok(()),

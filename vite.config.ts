@@ -8,6 +8,7 @@ import { devBridgeRunPlugin } from "./scripts/devBridgeRun";
 import {
   htmlCompletionSchemaPlugin,
   lezerClassHighlighterPlugin,
+  mermaidPrunePlugin,
 } from "./scripts/htmlCompletionSchema";
 import { desktopReactRuntimeProjectionPlugin } from "./scripts/reactRuntimeProjection";
 import chunkManifest from "./scripts/chunk-manifest.json";
@@ -235,6 +236,7 @@ export default defineConfig(({ command, mode }) => ({
     simulatorWorkbenchRuntimePlugin(command, mode),
     htmlCompletionSchemaPlugin(),
     lezerClassHighlighterPlugin(),
+    mermaidPrunePlugin(),
     devBridgeRunPlugin(),
   ],
   clearScreen: false,

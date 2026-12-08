@@ -6,32 +6,30 @@ import { utf8ByteLength } from "../../../../domain/text";
  * mutates them, and a merge keeps the objects it does not replace, so a
  * refresh serializes only what changed instead of the whole retained page.
  */
-const entryBytes = new WeakMap<object, number>();
+const byteCache = new WeakMap<object, number>();
 
-function jsonBytes(value: unknown): number {
-  return utf8ByteLength(JSON.stringify(value));
-}
+const jsonBytes = (value: unknown) => utf8ByteLength(JSON.stringify(value));
 
-function entryByteLength(entry: object): number {
-  let bytes = entryBytes.get(entry);
-  if (bytes === undefined) {
-    bytes = jsonBytes(entry);
-    entryBytes.set(entry, bytes);
-  }
+function cachedBytes(key: object, compute: () => number): number {
+  let bytes = byteCache.get(key);
+  if (bytes === undefined) byteCache.set(key, (bytes = compute()));
   return bytes;
 }
 
 function entriesByteLength(entries: readonly object[]): number {
   let total = Math.max(0, entries.length - 1);
-  for (const entry of entries) total += entryByteLength(entry);
+  for (const entry of entries)
+    total += cachedBytes(entry, () => jsonBytes(entry));
   return total;
 }
 
 function turnByteLength(turn: TurnProjection): number {
-  return (
-    jsonBytes({ ...turn, items: [], activities: [] }) +
-    entriesByteLength(turn.items) +
-    entriesByteLength(turn.activities)
+  return cachedBytes(
+    turn,
+    () =>
+      jsonBytes({ ...turn, items: [], activities: [] }) +
+      entriesByteLength(turn.items) +
+      entriesByteLength(turn.activities),
   );
 }
 

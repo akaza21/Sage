@@ -60,10 +60,12 @@ pub(super) fn update_existing(
         .lifecycle
         .is_terminal()
         .then_some(command.now_millis);
-    transaction.execute(
-        "UPDATE items SET lifecycle=?2,tool_state=?3,payload_json=?4,payload_bytes=?5,
-         payload_digest=?6,revision=?7,updated_at=?8,terminal_at=?9 WHERE id=?1",
-        params![
+    transaction
+        .prepare_cached(
+            "UPDATE items SET lifecycle=?2,tool_state=?3,payload_json=?4,payload_bytes=?5,
+             payload_digest=?6,revision=?7,updated_at=?8,terminal_at=?9 WHERE id=?1",
+        )?
+        .execute(params![
             existing.item_id,
             item_lifecycle_text(command.lifecycle),
             command.tool_state.map(tool_state_text),
@@ -73,8 +75,7 @@ pub(super) fn update_existing(
             next.get() as i64,
             command.now_millis,
             terminal
-        ],
-    )?;
+        ])?;
     super::super::item_usage::update(transaction, command, 0, delta)?;
     let item_id =
         SageItemId::parse(existing.item_id).map_err(|_| StoreError::Corrupt("item id"))?;

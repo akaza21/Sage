@@ -105,9 +105,45 @@ impl SdkBridge {
                                 text: text.to_owned(),
                             });
                         }
+                        Some("thinking") => {
+                            let Some(thinking) = block
+                                .get("thinking")
+                                .or_else(|| block.get("text"))
+                                .and_then(Value::as_str)
+                                .filter(|text| !text.trim().is_empty())
+                            else {
+                                continue;
+                            };
+                            inbound.children.push(BridgeChildEvent::Thought {
+                                key: key.to_owned(),
+                                item_id: format!("{message_id}:thought:{index}"),
+                                text: thinking.to_owned(),
+                            });
+                        }
                         Some("tool_use") => self.child_tool(key, block, inbound),
                         _ => {}
                     }
+                }
+            }
+            Some("tool_progress") => {
+                let Some(id) = sdk.get("tool_use_id").and_then(Value::as_str) else {
+                    return;
+                };
+                if !self.child_tools.contains_key(id) {
+                    return;
+                }
+                if let Some(progress) = sdk
+                    .get("summary")
+                    .or_else(|| sdk.get("content"))
+                    .or_else(|| sdk.get("output"))
+                    .and_then(Value::as_str)
+                    .and_then(|text| prose(text, 512))
+                {
+                    inbound.children.push(BridgeChildEvent::ToolProgress {
+                        key: key.to_owned(),
+                        id: id.to_owned(),
+                        progress,
+                    });
                 }
             }
             Some("user") => {

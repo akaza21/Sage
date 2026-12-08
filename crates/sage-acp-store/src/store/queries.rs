@@ -75,13 +75,13 @@ pub fn session_is_live(
     chat_id: &str,
     session_id: &str,
 ) -> Result<bool, StoreError> {
-    Ok(database.connection().query_row(
+    let conn = database.read_connection();
+    let mut stmt = conn.prepare_cached(
         "SELECT EXISTS(SELECT 1 FROM agent_sessions
          WHERE project_id=?1 AND chat_id=?2 AND id=?3
            AND state IN ('created','starting','recovering','ready','active'))",
-        params![project_id, chat_id, session_id],
-        |row| row.get(0),
-    )?)
+    )?;
+    Ok(stmt.query_row(params![project_id, chat_id, session_id], |row| row.get(0))?)
 }
 
 pub fn latest_active_turn_for_chat(

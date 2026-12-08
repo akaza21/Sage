@@ -1,6 +1,6 @@
 {
   "threshold": 40,
-  "count": 138,
+  "count": 137,
   "files": [
     "src/devBridge/bridgeEntry.ts",
     "src/domain/acp/acpSessionSurface.ts",
@@ -34,7 +34,6 @@
     "src/features/chat/acp/turns/lazyMarkdown.tsx",
     "src/features/chat/composer/ComposerStatusNotices.tsx",
     "src/features/chat/composer/composerAttachRefusal.ts",
-    "src/features/chat/composer/composerLazyParts.tsx",
     "src/features/chat/conversation/BoundChatGoalControl.tsx",
     "src/features/chat/conversation/ConversationActions.tsx",
     "src/features/chat/conversation/GoalDetails.tsx",

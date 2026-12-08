@@ -1077,4 +1077,44 @@ describe("ACP desktop bridge", () => {
       }),
     ).rejects.toThrow(AcpDesktopError);
   });
+
+  it("multiplexes shared projection listeners across subscribers and recovers after listen rejection", async () => {
+    setDesktopRuntime(true);
+    const unlisten = vi.fn();
+    let handler: ((event: { payload: unknown }) => void) | undefined;
+    listenMock.mockClear();
+    listenMock.mockRejectedValueOnce(new Error("ipc busy"));
+    await expect(
+      acpDesktop.subscribeProjectionChanges(() => undefined),
+    ).rejects.toThrow("ipc busy");
+
+    listenMock.mockImplementationOnce(async (_name, cb) => {
+      handler = cb;
+      return unlisten;
+    });
+    const seenA: string[] = [];
+    const seenB: string[] = [];
+    const offA = await acpDesktop.subscribeProjectionChanges((e) =>
+      seenA.push(e.projectionRevision),
+    );
+    const offB = await acpDesktop.subscribeProjectionChanges((e) =>
+      seenB.push(e.projectionRevision),
+    );
+    expect(listenMock).toHaveBeenCalledTimes(2);
+    handler?.({
+      payload: {
+        projectId: "project-a",
+        chatId: "chat-a",
+        sessionId: "session-a",
+        projectionRevision: "11",
+      },
+    });
+    expect(seenA).toEqual(["11"]);
+    expect(seenB).toEqual(["11"]);
+
+    offA();
+    expect(unlisten).not.toHaveBeenCalled();
+    offB();
+    expect(unlisten).toHaveBeenCalledOnce();
+  });
 });

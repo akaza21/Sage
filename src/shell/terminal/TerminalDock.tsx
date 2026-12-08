@@ -225,7 +225,8 @@ export default function TerminalDock({
     const unsubscribeSettings = useEditorSettingsStore.subscribe(followTheme);
     (element as unknown as { __t?: unknown }).__t = [terminal, alive];
     const setShow = (show: boolean) => {
-      showing = opts.cursorBlink = show;
+      showing = show;
+      opts.cursorBlink = false;
       const ev = show ? "addEventListener" : "removeEventListener";
       palette?.[ev]("change", followTheme);
       self[ev]("resize", refreshDimensions);

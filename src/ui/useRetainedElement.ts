@@ -1,6 +1,4 @@
-import { useSyncExternalStore } from "react";
-import { useEffect } from "react";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 
 /** A callback-ref element that survives Activity hiding, which detaches refs but keeps the DOM node connected. */
 export function useRetainedElement<T extends Element>() {
@@ -44,16 +42,44 @@ export function useClearOnSuspend(clear: () => void) {
   useEffect(() => clear, [clear]);
 }
 
-function subscribe(notify: () => void) {
+export function subscribeDocumentVisibility(notify: () => void) {
   document.addEventListener("visibilitychange", notify);
   return () => document.removeEventListener("visibilitychange", notify);
 }
 
 export function useDocumentVisible() {
   return useSyncExternalStore(
-    subscribe,
+    subscribeDocumentVisibility,
     () => document.visibilityState !== "hidden",
   );
+}
+
+const reclaimers: (() => void)[] = [];
+let reclaimBound = false;
+let hiddenSinceMs = 0;
+
+export function onHiddenReclaim(fn: () => void): void {
+  reclaimers.push(fn);
+  if (reclaimBound || typeof document === "undefined") return;
+  reclaimBound = true;
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") {
+      hiddenSinceMs = Date.now();
+      return;
+    }
+    if (hiddenSinceMs > 0 && Date.now() - hiddenSinceMs >= 300_000) {
+      hiddenSinceMs = 0;
+      for (const reclaim of reclaimers) {
+        try {
+          reclaim();
+        } catch {
+          // Keep remaining reclaimers running.
+        }
+      }
+    } else {
+      hiddenSinceMs = 0;
+    }
+  });
 }
 
 /**

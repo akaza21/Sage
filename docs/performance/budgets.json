@@ -759,6 +759,23 @@
         "maxGzipBytes": 1600,
         "maxCssGzipBytes": 250,
         "reason": "Sandboxed HTML artifact iframe preview; loads only when an HTML artifact opens."
+      },
+      {
+        "group": "chat-live-activity-footer",
+        "maxGzipBytes": 2400,
+        "maxCssGzipBytes": 1000,
+        "reason": "Live activity footer & floating popover above the composer; loads lazily in native ACP chats."
+      },
+      {
+        "group": "overview-quick-nav",
+        "maxGzipBytes": 5400,
+        "maxCssGzipBytes": 2200,
+        "reason": "Overview panel extensions (QuickNav, Customize Menu, Goals, Background Tasks, Pull Requests & hover cards); loads lazily when Overview opens."
+      },
+      {
+        "group": "overview-store",
+        "maxGzipBytes": 2450,
+        "reason": "Lazy Zustand store + validated IPC client for Overview preferences, per-chat open state, header bindings, goals history, background terminals, and GitHub PR metadata. Measured 2252 B."
       }
     ],
     "windowsInstallerMb": 45,

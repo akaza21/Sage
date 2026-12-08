@@ -7,6 +7,7 @@ mod delegation;
 mod error;
 mod ipc;
 mod prompt_mentions;
+pub mod pull_requests;
 mod service;
 #[cfg(all(test, feature = "fixture"))]
 pub(crate) use sage_acp_store::store_fixtures;

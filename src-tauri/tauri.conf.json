@@ -67,6 +67,11 @@
       "icons/icon.ico"
     ],
     "resources": ["../crates/sage-binding-pi/src/bridge/extension.mjs"],
-    "shortDescription": "Persistent ACP-native agent development environment."
+    "shortDescription": "Persistent ACP-native agent development environment.",
+    "windows": {
+      "nsis": {
+        "compression": "lzma"
+      }
+    }
   }
 }

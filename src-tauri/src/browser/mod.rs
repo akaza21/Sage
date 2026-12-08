@@ -68,7 +68,7 @@ use popups::popup_target;
 #[cfg(test)]
 use profile::browser_profile_dir;
 
-pub(crate) const LIVE_WEBVIEW_SOFT_CAP: usize = 4;
+pub(crate) const LIVE_WEBVIEW_SOFT_CAP: usize = 2;
 
 pub(crate) struct BrowserState {
     profile_dir: PathBuf,

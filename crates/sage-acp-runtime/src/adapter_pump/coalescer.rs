@@ -14,6 +14,30 @@ use super::{
 
 pub(super) const FLUSH_INTERVAL_MILLIS: i64 = 50;
 pub(super) const FLUSH_PAYLOAD_BYTES: usize = 4 * 1024;
+const HIDDEN_FLUSH_INTERVAL_MILLIS: i64 = 750;
+const HIDDEN_FLUSH_PAYLOAD_BYTES: usize = 32 * 1024;
+
+fn flush_cadence(visible: bool) -> (i64, usize) {
+    if visible {
+        (FLUSH_INTERVAL_MILLIS, FLUSH_PAYLOAD_BYTES)
+    } else {
+        (HIDDEN_FLUSH_INTERVAL_MILLIS, HIDDEN_FLUSH_PAYLOAD_BYTES)
+    }
+}
+
+fn event_chat_visible(event: &DurableAdapterEvent) -> bool {
+    match event {
+        DurableAdapterEvent::Item { scope, .. }
+        | DurableAdapterEvent::UsageSnapshot { scope, .. }
+        | DurableAdapterEvent::ChildThreadItem { scope, .. } => {
+            sage_acp_core::visibility::is_chat_visible(scope.chat_id.as_str())
+        }
+        DurableAdapterEvent::Session { scope, .. } => {
+            sage_acp_core::visibility::is_chat_visible(scope.chat_id.as_str())
+        }
+        _ => true,
+    }
+}
 
 struct CommittedItemSummary {
     payload_bytes: usize,
@@ -57,7 +81,7 @@ pub(super) enum DeferredIngressState {
 
 pub(super) struct PendingIngress {
     facts: Vec<PendingFact>,
-    deadline_millis: Option<i64>,
+    first_queued_millis: Option<i64>,
     retained_payload_bytes: usize,
     pending_delta_bytes: usize,
     actual_bytes: usize,
@@ -68,7 +92,7 @@ impl PendingIngress {
     pub(super) fn new() -> Self {
         Self {
             facts: Vec::new(),
-            deadline_millis: None,
+            first_queued_millis: None,
             retained_payload_bytes: 0,
             pending_delta_bytes: 0,
             actual_bytes: 0,
@@ -80,15 +104,27 @@ impl PendingIngress {
         self.facts.is_empty()
     }
 
+    fn effective_cadence(&self) -> (i64, usize) {
+        let visible = self
+            .facts
+            .iter()
+            .any(|pending| event_chat_visible(&pending.fact.event));
+        flush_cadence(visible)
+    }
+
     pub(super) fn deadline_millis(&self) -> Option<i64> {
-        self.deadline_millis
+        let first = self.first_queued_millis?;
+        let (interval_millis, _) = self.effective_cadence();
+        Some(first.saturating_add(interval_millis))
     }
 
     pub(super) fn state(&self, now_millis: i64) -> DeferredIngressState {
-        let Some(deadline_millis) = self.deadline_millis else {
+        let Some(first) = self.first_queued_millis else {
             return DeferredIngressState::Empty;
         };
-        if self.pending_delta_bytes >= FLUSH_PAYLOAD_BYTES || now_millis >= deadline_millis {
+        let (interval_millis, byte_threshold) = self.effective_cadence();
+        let deadline_millis = first.saturating_add(interval_millis);
+        if self.pending_delta_bytes >= byte_threshold || now_millis >= deadline_millis {
             DeferredIngressState::FlushNeeded {
                 deadline_millis,
                 retained_payload_bytes: self.retained_payload_bytes,
@@ -164,8 +200,8 @@ impl PendingIngress {
             accepted_any = true;
         }
         if accepted_any {
-            if self.deadline_millis.is_none() {
-                self.deadline_millis = Some(now_millis.saturating_add(FLUSH_INTERVAL_MILLIS));
+            if self.first_queued_millis.is_none() {
+                self.first_queued_millis = Some(now_millis);
             }
             self.actual_bytes += source_bytes;
         }
@@ -175,7 +211,7 @@ impl PendingIngress {
     pub(super) fn take(&mut self) -> Result<(Vec<DurableAdapterEvent>, usize), AdapterPumpError> {
         let actual_bytes = self.actual_bytes;
         let mut facts = std::mem::take(&mut self.facts);
-        self.deadline_millis = None;
+        self.first_queued_millis = None;
         self.retained_payload_bytes = 0;
         self.pending_delta_bytes = 0;
         self.actual_bytes = 0;
@@ -231,7 +267,7 @@ impl PendingIngress {
 
     pub(super) fn clear(&mut self) {
         self.facts.clear();
-        self.deadline_millis = None;
+        self.first_queued_millis = None;
         self.retained_payload_bytes = 0;
         self.pending_delta_bytes = 0;
         self.actual_bytes = 0;

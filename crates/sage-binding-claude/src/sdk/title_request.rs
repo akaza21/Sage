@@ -14,6 +14,7 @@ const MAX_MODEL_ID_BYTES: usize = 128;
 const TITLE_ARGS: &[&str] = &[
     "--print",
     "--no-session-persistence",
+    "--strict-mcp-config",
     "--tools",
     "",
     "--output-format",

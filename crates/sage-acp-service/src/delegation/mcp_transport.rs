@@ -67,7 +67,7 @@ impl AgentsMcpTcpHost {
                         .spawn(move || handle_tcp_connection(stream, srv, digest, stop_conn));
                 }
                 Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
-                    std::thread::sleep(Duration::from_millis(50));
+                    std::thread::sleep(Duration::from_millis(250));
                 }
                 Err(_) => break,
             }

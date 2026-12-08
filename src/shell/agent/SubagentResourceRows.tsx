@@ -25,7 +25,8 @@ export const statusText = {
 export function useNow(live: boolean): number {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), live ? 1_000 : 60_000);
+    if (!live) return;
+    const timer = setInterval(() => setNow(Date.now()), 1_000);
     return () => clearInterval(timer);
   }, [live]);
   return now;

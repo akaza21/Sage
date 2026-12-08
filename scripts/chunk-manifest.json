@@ -681,7 +681,10 @@
     "browser-history-page": "src/features/browser/BrowserHistoryPage.tsx",
     "browser-element-chips": "src/features/browser/BrowserElementChips.tsx",
     "editor-review-lazy": "src/shell/chrome/editorReviewLazy.ts",
-    "artifact-html-view": "src/features/artifacts/ArtifactHtmlView.tsx"
+    "artifact-html-view": "src/features/artifacts/ArtifactHtmlView.tsx",
+    "chat-live-activity-footer": "src/features/chat/ChatLiveActivityFooter.tsx",
+    "overview-quick-nav": "src/shell/agent/OverviewQuickNav.tsx",
+    "overview-store": "src/shared/state/overviewStore.ts"
   },
   "dynamicFacades": {
     "composerMenu": [
