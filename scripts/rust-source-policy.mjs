@@ -4,7 +4,11 @@
 
 import path from "node:path";
 
-import { isRustTestPath, rustProductionCode } from "./lib/rust-source.mjs";
+import {
+  isRustTestPath,
+  maskRustLiteralsAndComments,
+  rustProductionCode,
+} from "./lib/rust-source.mjs";
 
 function relativePath(file) {
   return file.split(path.sep).join("/").replace(/^\.\//u, "");
@@ -181,6 +185,142 @@ export function pendingRuleErrors(sources, rule, pending, label, testOnly) {
       errors.push(
         `${file} no longer has a pending ${label} site; delete it from the pending list in scripts/rust-source-policy.mjs.`,
       );
+    }
+  }
+  return errors;
+}
+
+const RUST_INCLUDE_MACRO = /\b(include_(?:str|bytes))\s*!\s*\(/gu;
+const RUST_STRING_LITERAL =
+  /^(?:"((?:\\[\s\S]|[^"\\])*)"|r(#*)"([\s\S]*?)"\2)$/u;
+const RUST_MANIFEST_CONCAT =
+  /^concat\s*!\s*\(\s*env\s*!\s*\(\s*"CARGO_MANIFEST_DIR"\s*\)\s*,([\s\S]+)\)$/u;
+
+function decodeRustStringLiteral(token) {
+  const match = RUST_STRING_LITERAL.exec(token.trim());
+  if (!match) return null;
+  if (match[3] !== undefined) return match[3].replace(/\\/gu, "/");
+  return match[1].replace(/\\(.)/gu, "$1").replace(/\\/gu, "/");
+}
+
+function stripRustComments(text) {
+  let out = "";
+  let i = 0;
+  while (i < text.length) {
+    if (text.startsWith("//", i)) {
+      const end = text.indexOf("\n", i);
+      i = end < 0 ? text.length : end;
+      continue;
+    }
+    if (text.startsWith("/*", i)) {
+      let depth = 1;
+      i += 2;
+      while (i < text.length && depth > 0) {
+        if (text.startsWith("/*", i)) {
+          depth += 1;
+          i += 2;
+        } else if (text.startsWith("*/", i)) {
+          depth -= 1;
+          i += 2;
+        } else {
+          i += 1;
+        }
+      }
+      continue;
+    }
+    if (text[i] === '"') {
+      const start = i;
+      i += 1;
+      while (i < text.length) {
+        if (text[i] === "\\") i += 2;
+        else if (text[i] === '"') {
+          i += 1;
+          break;
+        } else {
+          i += 1;
+        }
+      }
+      out += text.slice(start, i);
+      continue;
+    }
+    out += text[i];
+    i += 1;
+  }
+  return out;
+}
+
+function rustCrateManifestDir(rel) {
+  if (rel.startsWith("src-tauri/")) return "src-tauri";
+  return /^crates\/[^/]+/u.exec(rel)?.[0] ?? null;
+}
+
+function resolveRustIncludeTarget(rel, argText) {
+  const cleaned = stripRustComments(argText).trim().replace(/,\s*$/u, "");
+  const direct = decodeRustStringLiteral(cleaned);
+  if (direct !== null) {
+    return path.posix.normalize(
+      path.posix.join(path.posix.dirname(rel), direct),
+    );
+  }
+  const concatMatch = RUST_MANIFEST_CONCAT.exec(cleaned);
+  if (!concatMatch) return null;
+  const manifestDir = rustCrateManifestDir(rel);
+  if (!manifestDir) return null;
+  const parts = [];
+  for (const part of concatMatch[1].split(",")) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    const decoded = decodeRustStringLiteral(trimmed);
+    if (decoded === null) return null;
+    parts.push(decoded);
+  }
+  if (parts.length === 0) return null;
+  const joined = parts.join("").replace(/^\/+/u, "");
+  return path.posix.normalize(path.posix.join(manifestDir, joined));
+}
+
+// REG-1b: Rust unit/integration tests under `crates/` and `src-tauri/` include
+// frontend files under `src/` via `include_str!`/`include_bytes!`. Catch moves
+// or deletions in the frontend `check:policy` lane before they break Rust on
+// `main`.
+export function rustSrcIncludeTargets(file, source) {
+  const rel = relativePath(file);
+  const masked = maskRustLiteralsAndComments(source);
+  const targets = [];
+  for (const match of masked.matchAll(RUST_INCLUDE_MACRO)) {
+    const macro = match[1];
+    const argStart = match.index + match[0].length;
+    let depth = 1;
+    let cursor = argStart;
+    while (cursor < masked.length && depth > 0) {
+      if (masked[cursor] === "(") depth += 1;
+      else if (masked[cursor] === ")") depth -= 1;
+      cursor += 1;
+    }
+    if (depth !== 0) continue;
+    const target = resolveRustIncludeTarget(
+      rel,
+      source.slice(argStart, cursor - 1),
+    );
+    if (target && target.startsWith("src/")) {
+      targets.push({ file: rel, macro, target });
+    }
+  }
+  return targets;
+}
+
+export function rustSrcIncludeTargetErrors(sources, exists) {
+  const errors = [];
+  for (const [file, source] of sources) {
+    for (const { file: rel, macro, target } of rustSrcIncludeTargets(
+      file,
+      source,
+    )) {
+      if (!exists(target)) {
+        errors.push(
+          `${rel} references missing frontend file ${target} via ${macro}!; update the Rust include path or restore the file.`,
+        );
+      }
     }
   }
   return errors;

@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
@@ -46,6 +47,7 @@ import {
   PENDING_STRING_ERROR_NEWTYPE_FILES,
   directSqliteErrors,
   pendingRuleErrors,
+  rustSrcIncludeTargetErrors,
   stringErrorNewtypeErrors,
   unboundedStdChannelErrors,
 } from "./rust-source-policy.mjs";
@@ -824,6 +826,25 @@ async function runPolicyChecks() {
   const scannedRustSources = [...scannedSources].filter(([file]) =>
     file.endsWith(".rs"),
   );
+  const tauriTestRustFiles = existsSync(path.join(root, "src-tauri/tests"))
+    ? (await filesBelow("src-tauri/tests")).filter((file) =>
+        file.endsWith(".rs"),
+      )
+    : [];
+  const rustIncludeSources = [
+    ...scannedRustSources,
+    ...(await Promise.all(
+      tauriTestRustFiles.map(async (file) => [
+        canonicalRelative(file),
+        await readFile(path.join(root, file), "utf8"),
+      ]),
+    )),
+  ];
+  for (const error of rustSrcIncludeTargetErrors(rustIncludeSources, (target) =>
+    existsSync(path.join(root, target)),
+  )) {
+    fail(error);
+  }
   const rustTestOnly = rustTestOnlyFiles(scannedRustSources);
   for (const [file, source] of scannedSources) {
     for (const error of testDoubleStructErrors(file, source, rustTestOnly)) {
